@@ -58,10 +58,13 @@ const alreadyApplied = (message, pin) =>
   /chat_not_modified|message is not modified/i.test(message) ||
   (pin ? /already pinned/i : /already unpinned|message is not pinned/i).test(message);
 
+const rightsDenied = (status, message) =>
+  status === 403 || (status === 400 && /\b(?:rights|admins?|administrators?|chat_admin_required)\b/i.test(message));
+
 const apply = async (strapi, worker, orderId, { call, now = Date.now, signal, batch }) => {
-  if (!(await worker.ready) || signal?.aborted || worker.pauseUntil > now()) return;
+  if (!(await worker.ready) || signal?.aborted) return;
   if (batch?.nextCall > now()) await batch.pause(batch.nextCall - now(), undefined, { signal });
-  if (signal?.aborted || worker.pauseUntil > now()) return;
+  if (signal?.aborted) return;
   const db = strapi.db.connection;
   const saved = await db(TABLE).where({ order_id: orderId }).first();
   const posts = await require("./posts").postsOf(strapi, orderId);
@@ -69,14 +72,22 @@ const apply = async (strapi, worker, orderId, { call, now = Date.now, signal, ba
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId }, select: ["orderStatus"],
   });
-  if (!order || signal?.aborted || worker.pauseUntil > now()) return;
+  if (!order || signal?.aborted) return;
   const target = ACTIVE.includes(order.orderStatus) && Number.isSafeInteger(first) && first > 0 ? first : null;
   const pending = saved?.state === "pending";
   const recorded = pending || saved?.state === "pinned" ? Number(saved.message_id) : null;
   if (!pending && recorded === target) return;
   const messageId = recorded ?? target;
+  const samePost = Number(saved?.message_id) === messageId;
+  if (samePost && saved.missing) return;
+  if (worker.pauseUntil > now()) {
+    if (saved && !pending) {
+      await db(TABLE).where({ order_id: orderId }).update({ state: "pending", message_id: messageId, missing: false });
+    }
+    return;
+  }
   const retryCutoff = now() + (batch ? SWEEP_TOLERANCE_MS : 0);
-  if (Number(saved?.message_id) === messageId && (saved.missing || saved.retry_at > retryCutoff)) return;
+  if (samePost && saved.retry_at > retryCutoff) return;
 
   const pin = messageId === target;
   const save = (state, { missing = false, retryAt = 0, pauseUntil = 0 } = {}) =>
@@ -104,7 +115,7 @@ const apply = async (strapi, worker, orderId, { call, now = Date.now, signal, ba
       strapi.log.warn("Order post pin failed" + (Number.isInteger(status) ? " HTTP " + status : ""));
       const denied = status >= 400 && status < 500 && status !== 408;
       if (!denied && !limited) return;
-      if (batch && (status === 400 || status === 403)) batch.denied = true;
+      if (batch && rightsDenied(status, message)) batch.denied = true;
       const retryAt = now() + (limited ? retryAfter * 1000 : RETRY_MS);
       if (limited) worker.pauseUntil = Math.max(worker.pauseUntil, retryAt);
       // A denial settles this attempt only. An earlier lost response is still unresolved.

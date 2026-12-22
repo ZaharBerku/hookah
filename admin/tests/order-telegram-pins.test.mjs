@@ -185,18 +185,40 @@ test("a denied retry cannot rule out a pin applied before a timeout", async () =
   assert.deepEqual(calls, [pin(order), pin(order), unpin(order)]);
 });
 
-for (const status of [400, 403]) {
-  test(`a ${status} denial stops only the current sweep`, async () => {
+for (const [status, description] of [
+  [403, "forbidden"], [400, "not enough rights to pin a message"],
+  [400, "CHAT_ADMIN_REQUIRED"], [400, "need administrator rights"],
+]) {
+  test(`a ${status} denial stops only the current sweep for ${description}`, async (t) => {
+    const warn = t.mock.method(strapi.log, "warn", () => {});
     const first = await post(PROCESSING);
     const second = await post(SHIPPED);
-    intercept = () => { throw new TelegramError("denied", status); };
+    intercept = () => { throw new TelegramError(description, status); };
     await start().tick();
     assert.deepEqual(calls, [pin(first)]);
+    assert.equal(warn.mock.calls.length, 1);
     intercept = null;
     await queueOrderPin(strapi, second.id);
     assert.deepEqual(calls, [pin(first), pin(second)]);
   });
 }
+
+test("a post-specific 400 retries without starving later orders", async () => {
+  const first = await post(PROCESSING);
+  const second = await post(SHIPPED);
+  const started = time;
+  intercept = (_, payload) => {
+    if (payload.message_id === first.messageId) throw new TelegramError("message can't be pinned", 400);
+  };
+  const scheduler = start();
+  await scheduler.tick();
+  assert.deepEqual(calls, [pin(first), pin(second)]);
+  await reconcile(first);
+  assert.equal(calls.length, 2);
+  time = started + 60_000;
+  await scheduler.tick();
+  assert.deepEqual(calls, [pin(first), pin(second), pin(first)]);
+});
 
 test("sweep calls are spaced like the active list even after a missing post", async () => {
   const first = await post(CONFIRMED);
@@ -243,6 +265,27 @@ test("retryAfter pauses the entire sweep and queued pins until the deadline", as
   time++;
   await start().tick();
   assert.deepEqual(calls, [pin(first), pin(first), pin(second)]);
+});
+
+test("closing and reopening a manually unpinned order during retryAfter restores its pin once", async () => {
+  const order = await post(PROCESSING);
+  const limited = await post(SHIPPED);
+  await reconcile(order);
+  assert.deepEqual(calls.splice(0), [pin(order)]);
+  intercept = () => { throw new TelegramError("slow down", 429, 13); };
+  const scheduler = start();
+  await scheduler.tick();
+  assert.deepEqual(calls.splice(0), [pin(limited)]);
+  intercept = null;
+  for (const status of [DONE, CONFIRMED]) {
+    await setStatus(order, status);
+    await queueOrderPin(strapi, order.id);
+  }
+  assert.deepEqual(calls, []);
+  time += 13_000;
+  await scheduler.tick();
+  await scheduler.tick();
+  assert.deepEqual(calls, [pin(order), pin(limited)]);
 });
 
 test("a missing post is retired even across later status changes", async () => {

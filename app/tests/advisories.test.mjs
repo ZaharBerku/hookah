@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { advise, adviseUnless } from "./support/advisories.mjs";
 
+const HELPER = new URL("./support/advisories.mjs", import.meta.url).href;
 const SUMMARY_SCRIPT = new URL("../scripts/advisory-summary.mjs", import.meta.url).pathname;
 
 function withEnv(file, run) {
@@ -58,10 +59,19 @@ test("adviseUnless(false) records an advisory", () => {
 
 test("without the env nothing is written and nothing throws", () => {
   const dir = mkdtempSync(join(tmpdir(), "advisories-"));
-  const file = join(dir, "out.jsonl");
+  const env = { ...process.env };
+  delete env.SEO_ADVISORIES_FILE;
   try {
-    withEnv(undefined, () => advise("links", "Hookah.Main", "x"));
-    assert.equal(existsSync(file), false);
+    execFileSync(
+      "node",
+      [
+        "--input-type=module",
+        "-e",
+        `import { advise } from ${JSON.stringify(HELPER)}; advise("links", "Hookah.Main", "x");`,
+      ],
+      { cwd: dir, env },
+    );
+    assert.deepEqual(readdirSync(dir), []);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -83,7 +93,10 @@ test("summary groups rows by rule, sorted by rule name", () => {
     });
     const out = summarize(file);
     assert.match(out, /\| Hookah\.Main \| 2\.1 per 100 words \|/);
-    assert.ok(out.indexOf("city") < out.indexOf("links"));
+    assert.deepEqual(
+      out.split("\n").filter((line) => line.startsWith("### ")),
+      ["### city", "### links"],
+    );
     assert.match(out, /2 advisories/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -92,4 +105,28 @@ test("summary groups rows by rule, sorted by rule name", () => {
 
 test("summary for a missing file says there are no advisories", () => {
   assert.equal(summarize(join(tmpdir(), "missing-advisories.jsonl")), "No SEO advisories.\n");
+});
+
+test("summary exits 0 with no advisories when the path is a directory", () => {
+  const dir = mkdtempSync(join(tmpdir(), "advisories-"));
+  try {
+    assert.equal(summarize(dir), "No SEO advisories.\n");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("summary ignores non-object JSON lines and keeps the valid records", () => {
+  const dir = mkdtempSync(join(tmpdir(), "advisories-"));
+  const file = join(dir, "out.jsonl");
+  try {
+    const record = (rule) => JSON.stringify({ rule, where: "W", detail: "D" });
+    writeFileSync(file, [record("links"), "null", "42", '"x"', "[]", "{bad", record("city")].join("\n"));
+    const out = summarize(file);
+    assert.match(out, /2 advisories in 2 rules/);
+    assert.match(out, /### city/);
+    assert.match(out, /### links/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

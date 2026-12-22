@@ -86,9 +86,3 @@ jobs:
         env:
           STRAPI_TEST_PG_URL: postgresql://postgres@127.0.0.1:5432/postgres
           S3_TEST_ENDPOINT: http://127.0.0.1:5000
-          SEO_ADVISORIES_FILE: ${{ runner.temp }}/seo-advisories.jsonl
-      - name: SEO advisories
-        if: always()
-        env:
-          SEO_ADVISORIES_FILE: ${{ runner.temp }}/seo-advisories.jsonl
-        run: node ../app/scripts/advisory-summary.mjs "$SEO_ADVISORIES_FILE" >> "$GITHUB_STEP_SUMMARY"

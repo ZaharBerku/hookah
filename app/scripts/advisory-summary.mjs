@@ -1,14 +1,21 @@
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 
 const EMPTY = "No SEO advisories.\n";
 
 function load(file) {
-  if (!file || !existsSync(file)) return [];
+  if (!file) return [];
+  let text;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return [];
+  }
   const rows = [];
-  for (const line of readFileSync(file, "utf8").split("\n")) {
+  for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      rows.push(JSON.parse(line));
+      const row = JSON.parse(line);
+      if (row && typeof row === "object" && !Array.isArray(row)) rows.push(row);
     } catch {
       // Skip a malformed line rather than lose the rest of the report.
     }

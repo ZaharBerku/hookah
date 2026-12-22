@@ -7,8 +7,10 @@ const {
 } = require("../../utils/order-stock");
 const { queueHeaderRefresh } = require("../../../../order-telegram/header");
 const { queueActiveRefresh } = require("../../../../order-telegram/active-scheduler");
+const { queueOrderPin } = require("../../../../order-telegram/pins");
 const { queueOrderReport } = require("../../../../order-report/events");
 const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
+const { linesMatchPost } = require("../../../../order-telegram/posts");
 const { trackStatusChange } = require("../../../../order-tracking/store");
 
 const instantOf = (value) => {
@@ -27,7 +29,13 @@ const stampStatusChange = (data) => async (trx, orderId, previous) => {
     data.statusCommentId = null;
   }
   if (data.orderStatus !== CANCELLED_STATUS) data.cancelReason = null;
-  await trackStatusChange(trx, orderId, previous, data);
+  const checkPost = () => linesMatchPost(strapi, { ...previous, id: orderId, orderStatus: data.orderStatus });
+  await trackStatusChange(trx, orderId, previous, data, () =>
+    strapi.db.savepoint(checkPost).catch((error) => {
+      strapi.log.warn(`Post lookup failed, clearing parcel positions (${error?.code ?? error?.name ?? "unknown"})`);
+      throw error;
+    })
+  );
 };
 
 module.exports = {
@@ -74,6 +82,7 @@ module.exports = {
     queueHeaderRefresh(strapi, event.result.id);
     queueOrderReport(strapi, event.result.id);
     queueActiveRefresh(strapi);
+    queueOrderPin(strapi, event.result.id);
   },
   afterDelete() {
     queueActiveRefresh(strapi);

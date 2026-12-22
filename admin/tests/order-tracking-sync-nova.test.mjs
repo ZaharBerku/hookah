@@ -114,20 +114,36 @@ test("transit descriptions corroborate only their own codes and never a receipt"
   }
 });
 
-test("a conflicting trustee phone blocks transit and stays blocked when later responses omit it", () => {
+test("a different trustee phone does not block transit or collection", () => {
   for (const [StatusCode, Status] of [
     [5, "Відправлення прямує до м. Київ."],
     [6, "Відправлення у м. Київ. Очікуйте повідомлення про прибуття"],
   ]) {
     const transit = { ...row, StatusCode, Status, RecipientDateTime: "", CreatedOnTheBasis: [] };
     assert.deepEqual(assess(order, transit, at), { stage: "accepted", identity: "matched" });
-    const conflict = assess(order, { ...transit, TrusteeRecipientPhone: "380500000001" }, at);
-    assert.equal(conflict.stage, "mismatch");
-    assert.equal(conflict.identity, "mismatch");
-    assert.ok(conflict.conflicts.trustee);
-    const next = assess(order, transit, at, conflict);
-    assert.deepEqual(next, conflict);
-    assert.deepEqual(assess(order, row, at, next), conflict);
+    const transitResult = assess(order, { ...transit, TrusteeRecipientPhone: "380500000001" }, at);
+    assert.equal(transitResult.stage, "accepted");
+    assert.equal(transitResult.identity, "matched");
+    assert.equal(transitResult.conflicts, undefined);
+    assert.deepEqual(assess(order, row, at, transitResult), { stage: "delivered", identity: "matched" });
+  }
+});
+
+test("a stored trustee conflict is dropped on the next assessment", () => {
+  const key = "recipient";
+  const transit = { ...row, StatusCode: 5, Status: undefined, RecipientDateTime: "" };
+  const previous = { stage: "mismatch", identity: "mismatch", conflicts: { trustee: key }, recipientKey: key };
+  assert.equal(assess(order, transit, at, previous, key).stage, "accepted");
+  assert.deepEqual(assess(order, null, at, previous, key), { stage: "retry" });
+});
+
+test("dropping a trustee conflict preserves a disputed recipient phone even without a carrier row", () => {
+  const key = "recipient";
+  const previous = { stage: "mismatch", identity: "mismatch", conflicts: { trustee: key, phone: key }, recipientKey: key };
+  for (const response of [row, null]) {
+    const result = assess(order, response, at, previous, key);
+    assert.equal(result.stage, "mismatch");
+    assert.deepEqual(result.conflicts, { phone: key });
   }
 });
 
@@ -207,11 +223,12 @@ test("compares explicit recipient evidence, never the request phone, sender or m
   assert.equal(phoneOf("0500000000"), phone);
   assert.equal(phoneOf("38050000000000"), null);
   assert.equal(assessWith({ PhoneRecipient: "", Phone: phone, PhoneSender: phone }).identity, "missing");
+  assert.equal(assessWith({ PhoneRecipient: "", TrusteeRecipientPhone: phone }).identity, "missing");
   assert.equal(assessWith({ PhoneRecipient: "38050*****00" }).identity, "missing");
   for (const fields of [
     { PhoneRecipient: "38050*****01" }, { PhoneRecipient: "380500000001" }, { PhoneRecipient: "0000" },
     { RecipientFullName: "Another Client" }, { PhoneRecipient: "", CityRecipient: "Львів" },
-    { RecipientFullNameEW: "Another Client" }, { TrusteeRecipientPhone: "380500000001" },
+    { RecipientFullNameEW: "Another Client" },
     { WarehouseRecipientNumber: 7 }, { WarehouseRecipient: "Відділення №7" },
   ]) assert.equal(assessWith(fields).identity, "mismatch");
 });
@@ -220,16 +237,23 @@ test("only an empty basis list clears the link check and other evidence still ap
   const direct = { CreatedOnTheBasis: [], Redelivery: 0 };
   assert.deepEqual(assessWith(direct), { stage: "delivered", identity: "matched" });
   assert.equal(assessWith({ ...direct, RecipientDateTime: undefined }).stage, "unknown");
-  assert.equal(assessWith({ ...direct, TrusteeRecipientPhone: "380500000001" }).stage, "mismatch");
+  assert.equal(assessWith({ ...direct, TrusteeRecipientPhone: "380500000001" }).stage, "delivered");
   assert.equal(assessWith({ ...direct, PartialReturnGoods: [{}] }).stage, "return");
   assert.equal(assessWith({ ...direct, ReturnNumber: ttn }).stage, "return");
   for (const fields of [
     { Redelivery: 1 }, { CreatedOnTheBasisNumber: [] }, { LastCreatedOnTheBasisDocumentType: "Return" },
-    { OwnerDocumentNumber: [] }, { UndeliveryReasons: [] },
+    { OwnerDocumentNumber: [] }, { UndeliveryReasonsDate: [] }, { UndeliveryReasonsSubtypeDescription: [] },
   ]) assert.equal(assessWith({ ...direct, ...fields }).stage, "linked");
   for (const CreatedOnTheBasis of [[ttn], [{}], [null], [[]], { length: 0 }, "[]", null, false, 0, ""]) {
     assert.equal(assessWith({ CreatedOnTheBasis }).stage, "linked");
   }
+});
+
+test("an empty undelivery reasons list allows a proven receipt", () => {
+  assert.deepEqual(assessWith({
+    CreatedOnTheBasis: [], PartialReturnGoods: [], UndeliveryReasons: [],
+    UndeliveryReasonsDate: "", UndeliveryReasonsSubtypeDescription: "", Redelivery: 0,
+  }), { stage: "delivered", identity: "matched" });
 });
 
 test("ambiguous links and failed attempts do not prove a return or a collection", () => {
@@ -240,6 +264,8 @@ test("ambiguous links and failed attempts do not prove a return or a collection"
     { Redelivery: 1 }, { RedeliveryNum: ttn }, { RedeliverySum: "500" }, { OwnerDocumentNumber: ttn },
     { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }, { LastCreatedOnTheBasisNumber: ttn },
     { CreatedOnTheBasis: ttn }, { UndeliveryReasons: "attempt" }, { UndeliveryReasonsSubtypeDescription: "absent" },
+    { UndeliveryReasons: [{}] }, { UndeliveryReasons: ["x"] }, { UndeliveryReasons: [[]] },
+    { UndeliveryReasons: [null] }, { UndeliveryReasons: { length: 0 } }, { UndeliveryReasons: "[]" },
     { Status: "Відправлення отримано. Зворотня доставка коштів" }, { Status: "Не отримано" },
     { Status: "Не отримано відправником" }, { IsReturn: "unknown" }, { LightReturnNumber: "pending" },
   ]) {
@@ -270,7 +296,7 @@ test("settlement prefixes normalize safely and only known spelling variants with
     assert.equal(assess(variant, parcel, at).identity, "missing");
     for (const extra of [
       { PhoneRecipient: "" }, { PhoneRecipient: "38050*****00" }, { PhoneRecipient: "380500000001" },
-      { TrusteeRecipientPhone: "380500000001" }, { WarehouseRecipientNumber: 44 },
+      { WarehouseRecipientNumber: 44 },
       { WarehouseRecipient: "Відділення 43" }, { RecipientFullNameEW: "Петренко Петро" },
       { CityRecipient: "Львів" },
     ]) assert.ok(["mismatch", "unknown"].includes(assess(variant, { ...parcel, ...extra }, at).stage));

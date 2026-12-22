@@ -855,6 +855,8 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange) => {
       if (statusChanged) {
         await onStatusChange(trx, orderId, {
           orderStatus: currentStatus,
+          order: row[orders.columns.order],
+          originalItems: row[orders.columns.originalItems],
           statusChangedAt: row[orders.columns.statusChangedAt],
         });
       }

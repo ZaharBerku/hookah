@@ -1,10 +1,12 @@
 "use strict";
 
 const { randomBytes } = require("node:crypto");
-const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
 const { ORDER_POST_UID } = require("./content-types");
 const { queueActiveRefresh } = require("./active-scheduler");
-const { FORWARDED_CONTINUATION } = require("./texts");
+const { queueOrderPin } = require("./pins");
+const { postMatchesItems } = require("./post-body");
+const { FORWARDED_CONTINUATION, STATUS } = require("./texts");
 
 const CONTINUATION_CLAIM_MS = 2 * 60 * 1000;
 
@@ -173,7 +175,10 @@ const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}
     }
     return registered;
   });
-  if (count) queueActiveRefresh(strapi);
+  if (count) {
+    queueActiveRefresh(strapi);
+    queueOrderPin(strapi, orderId);
+  }
   return count;
 };
 
@@ -235,10 +240,22 @@ const postsOf = async (strapi, orderId) => {
   }));
 };
 
+// Before the first item change the post is the only record of which line each position number means.
+const linesMatchPost = async (strapi, order) => {
+  if (order.orderStatus === STATUS.cancelled || parseOrderItems(order.originalItems) != null) return true;
+  const items = parseOrderItems(order.order);
+  const posts = await postsOf(strapi, order.id);
+  return postMatchesItems(
+    posts.map((post) => post.baseText ?? post.text ?? ""),
+    Array.isArray(items) ? items : [],
+  );
+};
+
 module.exports = {
   claimContinuation,
   findPostByThread,
   finishContinuation,
+  linesMatchPost,
   postsOf,
   recordThread,
   registerOrderPosts,

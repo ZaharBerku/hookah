@@ -1,30 +1,35 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  createContext,
+  createElement,
+  useContext,
+  useState
+} from "react";
 
-const createMenuStore = () => {
-  let open = false;
-  const listeners = new Set<() => void>();
-  const subscribe = (listener: () => void) => {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-      if (!listeners.size) open = false;
-    };
-  };
-  const setOpen = (next: boolean) => {
-    if (open === next) return;
-    open = next;
-    listeners.forEach((notify) => notify());
-  };
-  const getSnapshot = () => open;
-  return function useMenuOpen() {
-    return [
-      useSyncExternalStore(subscribe, getSnapshot, () => false),
-      setOpen
-    ] as const;
-  };
+type MenuState = [boolean, (open: boolean) => void];
+
+const MenuOpenContext = createContext<{
+  catalog: MenuState;
+  sidebar: MenuState;
+} | null>(null);
+
+export const MenuOpenProvider = ({ children }: { children: ReactNode }) => {
+  const catalog = useState(false);
+  const sidebar = useState(false);
+  return createElement(
+    MenuOpenContext.Provider,
+    { value: { catalog, sidebar } },
+    children
+  );
 };
 
-export const useCatalogOpen = createMenuStore();
-export const useSidebarOpen = createMenuStore();
+const useMenuOpen = () => {
+  const menus = useContext(MenuOpenContext);
+  if (!menus) throw new Error("Menu controls require MenuOpenProvider");
+  return menus;
+};
+
+export const useCatalogOpen = () => useMenuOpen().catalog;
+export const useSidebarOpen = () => useMenuOpen().sidebar;

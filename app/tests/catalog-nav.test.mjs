@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { mock, test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { renderMenu } from "./support/menu-open.mjs";
 
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
@@ -126,8 +127,9 @@ for (const locale of LOCALES) {
   });
 
   test(`${locale}: the mobile menu renders its sections and subsections as anchors while closed`, () => {
-    const SidebarPanel = molecule(loadFor(locale), "Sidebar", "SidebarPanel");
-    const html = renderToStaticMarkup(React.createElement(SidebarPanel, {}));
+    const load = loadFor(locale);
+    const SidebarPanel = molecule(load, "Sidebar", "SidebarPanel");
+    const html = renderMenu(load, SidebarPanel);
     assert.match(html, /<div id="[^"]+" tabindex="-1" inert=""/);
     const links = anchors(html);
     const hrefs = links.map(({ href }) => href);
@@ -306,12 +308,13 @@ test("clicks report the position a link has on screen, also inside accessory gro
     for (const name of ["Sidebar", "Menu"]) {
       const captured = [];
       const clicks = [];
+      const load = loadFor("uk", captured, clicks);
       const Component = molecule(
-        loadFor("uk", captured, clicks),
+        load,
         name,
         name === "Sidebar" ? "SidebarPanel" : "Menu"
       );
-      const html = renderToStaticMarkup(React.createElement(Component, {}));
+      const html = renderMenu(load, Component);
       const shown = [
         ...new Set(
           anchors(html)

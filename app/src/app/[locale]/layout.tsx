@@ -16,6 +16,7 @@ import NextTopLoader from "nextjs-toploader";
 import { ReactNode } from "react";
 import { Toaster } from "react-hot-toast";
 
+import { MenuOpenProvider } from "@/hooks/useMenuOpen";
 import { categoryLogos } from "@/lib/categoryLogos";
 import { CategoryLogosProvider } from "@/lib/categoryLogosContext";
 import { ApolloWrapper } from "@/lib/client";
@@ -53,10 +54,12 @@ export default async function RootLayout(
           <ApolloWrapper>
             <div className="w-full flex flex-col relative min-h-[100dvh]">
               <CategoryLogosProvider logos={logos}>
-                <RootHeader isCloseBanner={isCloseBanner} />
-                <RootMain>{children}</RootMain>
-                <CatalogPanel />
-                <SidebarPanel isCloseBanner={isCloseBanner} />
+                <MenuOpenProvider>
+                  <RootHeader isCloseBanner={isCloseBanner} />
+                  <RootMain>{children}</RootMain>
+                  <CatalogPanel />
+                  <SidebarPanel isCloseBanner={isCloseBanner} />
+                </MenuOpenProvider>
               </CategoryLogosProvider>
               <RootFooter params={params} />
               <BottomNav />

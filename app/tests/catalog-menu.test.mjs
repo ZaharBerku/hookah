@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { renderMenu } from "./support/menu-open.mjs";
 
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
@@ -84,7 +85,6 @@ const {
   popularFor
 } = load(resolve(src, "componets/molecules/Menu/index.tsx"));
 stubs["@/componets/molecules"] = { Menu };
-const catalog = load(resolve(src, "componets/molecules/Catalog/index.tsx"));
 
 const hrefs = (html) =>
   [...html.matchAll(/<a [^>]*?href="([^"]+)"/g)].map((m) => m[1]);
@@ -110,7 +110,6 @@ test("the header controls both menus and their links render once after main", as
       { Menu },
       { get: (target, key) => target[key] ?? empty }
     ),
-    "@/componets/molecules/Catalog": catalog,
     "@/componets/organisms": {
       AgeGate: empty,
       AnalyticSetup: empty,
@@ -131,6 +130,10 @@ test("the header controls both menus and their links render once after main", as
     "@/utils/helpers": { getLocale: ({ locale }) => locale }
   };
   const loadLayout = createLoader(layoutStubs);
+  const catalog = loadLayout(
+    resolve(src, "componets/molecules/Catalog/index.tsx")
+  );
+  layoutStubs["@/componets/molecules/Catalog"] = catalog;
   const sidebar = loadLayout(
     resolve(src, "componets/molecules/Sidebar/index.tsx")
   );
@@ -157,7 +160,7 @@ test("the header controls both menus and their links render once after main", as
   assert.deepEqual(
     hrefs(html.split("</main>")[1]),
     [catalog.CatalogPanel, sidebar.SidebarPanel].flatMap((Panel) =>
-      hrefs(renderToStaticMarkup(React.createElement(Panel)))
+      hrefs(renderMenu(loadLayout, Panel))
     )
   );
   assert.deepEqual(hrefs(header), []);
@@ -251,10 +254,11 @@ test("the fourth child hides on short screens and the rest stay out", () => {
 
 test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   stubs["@/hooks"].useMediaQuery = () => true;
-  const { CatalogPanel: MobileCatalog } = createLoader(stubs)(
+  const loadMobile = createLoader(stubs);
+  const { CatalogPanel: MobileCatalog } = loadMobile(
     resolve(src, "componets/molecules/Catalog/index.tsx")
   );
-  const html = renderToStaticMarkup(React.createElement(MobileCatalog));
+  const html = renderMenu(loadMobile, MobileCatalog);
   assert.match(html, /class="[^"]*max-md:hidden/);
   assert.deepEqual(sorted(hrefs(html)), sorted(menuLinks));
   stubs["@/hooks"].useMediaQuery = () => false;

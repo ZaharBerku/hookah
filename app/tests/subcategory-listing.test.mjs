@@ -78,6 +78,9 @@ const loadListing = ({ urlFilters = {} } = {}) => {
     "@/utils/helpers": { getLocale: ({ locale }) => locale }
   };
   const load = createLoader(stubs);
+  stubs["@/componets/atoms/TextLinks"] = load(
+    resolve(src, "componets/atoms/TextLinks/index.tsx")
+  );
   stubs["@/componets/molecules"] = {};
   Object.assign(
     stubs["@/componets/molecules"],
@@ -579,4 +582,22 @@ test("the listing intro paragraph is present only with intro text", () => {
     /<p [^>]*id="listing-intro"[^>]*>Available\.<\/p>/
   );
   assert.doesNotMatch(markup(undefined), /listing-intro|<p[ >]/);
+});
+
+test("listing and brand intros render localized links and preserve plain text", () => {
+  const { ProductsPage, BrandPage } = loadListing();
+  const props = { label: "Bowls", category: "accessory", list: null };
+  for (const render of [
+    (intro) => renderProductsPage(ProductsPage, { ...props, intro }),
+    (intro) => BrandPage({ ...props, slugBrand: "example", intro })
+  ]) {
+    assert.match(
+      renderToStaticMarkup(render("Available.")),
+      />Available\.<\/p>/
+    );
+    assert.match(
+      renderToStaticMarkup(render("See [a](/path).")),
+      /See <a [^>]*href="\/uk\/path"[^>]*>a<\/a>\.<\/p>/
+    );
+  }
 });

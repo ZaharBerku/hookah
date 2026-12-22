@@ -1,6 +1,7 @@
 "use client";
 
 import { Typography } from "@/componets/atoms";
+import { TextLinks } from "@/componets/atoms/TextLinks";
 import { FilterTabs } from "@/componets/molecules/FilterTabs";
 import { SiblingNav } from "@/componets/molecules/SiblingNav";
 import {
@@ -71,7 +72,7 @@ const SwipeWeightList: FC = () => {
 
 const BrandPage: FC<BrandPageProps> = ({
   label,
-  intro,
+  intro: introText,
   slugBrand,
   loading,
   category,
@@ -84,6 +85,9 @@ const BrandPage: FC<BrandPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
+  const intro = introText ? (
+    <TextLinks text={introText} locale={locale === "ru" ? "ru" : "uk"} />
+  ) : null;
   const filterScope = { category, type, subtype, brandSlug: slugBrand };
   const initialSort = parseSort(useSearchParams().getAll(SORT_PARAM));
   const listSort = currentSort;

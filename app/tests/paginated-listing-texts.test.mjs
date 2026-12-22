@@ -493,7 +493,7 @@ for (const [namespace, type] of [
 ]) {
   const category = namespace.toLowerCase();
   const path = type ? `${category}/[type]` : category;
-  test(`${path} shows its optional priced intro and FAQ heading on page 1 only`, async () => {
+  test(`${path} shows its optional priced intro on page 1 only`, async () => {
     const copy = { uk: structuredClone(messages.uk) };
     const section = copy.uk[namespace];
     const entry = type ? section.Types[type] : section.Main;

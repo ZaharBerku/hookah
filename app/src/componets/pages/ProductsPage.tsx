@@ -1,6 +1,7 @@
 "use client";
 
 import { Typography } from "@/componets/atoms";
+import { TextLinks } from "@/componets/atoms/TextLinks";
 import { DynamicLinkListList } from "@/componets/molecules";
 import { SiblingNav } from "@/componets/molecules/SiblingNav";
 import {
@@ -66,7 +67,7 @@ interface ProductsPageProps {
 
 const ProductsPage: FC<ProductsPageProps> = ({
   label,
-  intro,
+  intro: introText,
   loading,
   list,
   category,
@@ -82,6 +83,9 @@ const ProductsPage: FC<ProductsPageProps> = ({
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
+  const intro = introText ? (
+    <TextLinks text={introText} locale={locale === "ru" ? "ru" : "uk"} />
+  ) : null;
   const filterScope = { category, type, subtype, defaultFilter, landing };
   const searchParams = useSearchParams();
   const sortable = quary === GET_PRODUCTS_QUERY;

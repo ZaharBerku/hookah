@@ -154,10 +154,19 @@ const pages = Object.fromEntries(
   LOCALES.map((locale) => [locale, types(locale)])
 );
 
-test("every pending type exists in both locales", () => {
-  for (const key of PENDING)
+test("every pending type exists in both locales and still needs text changes", () => {
+  for (const key of PENDING) {
     for (const locale of LOCALES)
       assert.ok(nonEmpty(pages[locale][key]?.title), `${locale} ${key}`);
+    assert.throws(
+      () => {
+        for (const locale of LOCALES)
+          checkPage(pages[locale][key], locale, EXCEPTIONS[key]);
+      },
+      assert.AssertionError,
+      `Remove ${key} from PENDING: both locales meet the contract`
+    );
+  }
 });
 
 for (const key of new Set(

@@ -1,6 +1,6 @@
 "use strict";
 
-const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { ACTIVE, PUSH, SHIPMENTS, TRACKING, trackingConfig } = require("./store");
 
 const BASE = "https://api.novapost.com/v.1.0";
@@ -34,6 +34,29 @@ const pushConfig = (strapi) => {
     !/^https:\/\/[^/?#\s]+[^?#\s]*$/i.test(publicUrl) || !URL.canParse(publicUrl)) return { enabled: false };
   const url = publicUrl.replace(/\/+$/, "") + "/api/order-tracking/webhook";
   return { enabled: true, apiKey, secret, url };
+};
+
+const UNCLEAR = "?";
+
+const notifiedCodes = async (strapi, db, numbers) => {
+  if (!numbers.length || !pushConfig(strapi).enabled) return new Map();
+  const rows = await db(PUSH).whereIn("ttn", numbers).where({ removing: false }).whereNotNull("code").select("ttn", "code");
+  return new Map(rows.map(({ ttn, code }) => [ttn, code]));
+};
+
+// Clearing poll_at under the order lock discards a carrier answer requested before this notification.
+const recordNotification = async (strapi, ttn, { code, at }) => {
+  const shipment = await strapi.db.connection(SHIPMENTS).where({ ttn }).first("order_id");
+  if (!shipment) return;
+  await runLockedOrder(strapi, shipment.order_id, async ({ trx }) => {
+    const row = await trx(PUSH).where({ ttn }).first("code", "code_at");
+    const known = row?.code_at == null ? -Infinity : Number(row.code_at);
+    const dated = Number.isFinite(at);
+    if (row && dated && (at < known || (at === known && code === row.code))) return;
+    const clear = dated && at > known && /^\d{1,4}$/.test(code);
+    await trx(PUSH).where({ ttn }).update({ code: clear ? code : UNCLEAR, code_at: dated ? at : row?.code_at ?? null });
+    await trx(TRACKING).where({ order_id: shipment.order_id }).update({ settled_at: null, poll_at: null });
+  });
 };
 
 const request = async (state, { fetchImpl = fetch, signal }, path, method, jwt, body) => {
@@ -112,6 +135,7 @@ const ensureSubscription = async (call, { url, secret }, db) => {
     if (match) {
       const found = subscription(match.id);
       const update = await call(found.path, "PUT", body);
+      if (update.status === 404) await db(PUSH).update({ code: null, code_at: null });
       if (update.status < 200 || update.status >= 300) throw new Error("Push update failed");
       return found;
     }
@@ -143,7 +167,7 @@ const saveAdded = async (db, numbers, { status, data }, counters, subscriptionId
   const confirmed = new Set(data.addedNumbers.map((value) => typeof value === "number" ? String(value) : value));
   const added = numbers.filter((ttn) => confirmed.has(ttn));
   if (added.length) {
-    const confirmation = { subscription_id: subscriptionId, removing: false };
+    const confirmation = { subscription_id: subscriptionId, removing: false, code: null, code_at: null };
     await db(PUSH).insert(added.map((ttn) => ({ ttn, ...confirmation }))).onConflict("ttn").merge(confirmation);
   }
   counters.added += added.length;
@@ -183,6 +207,7 @@ const synchronize = async (strapi, state, options, counters) => {
       }
       const response = await call(path + "/numbers", method, { numbers });
       if (response.status === 404) {
+        await db(PUSH).where({ subscription_id: id }).update({ code: null, code_at: null });
         state.subscription = null;
         counters.failed++;
         return;
@@ -248,4 +273,6 @@ const queuePushSync = (strapi) => {
   }
 };
 
-module.exports = { startPush, stopPush, pushConfig, syncPush, queuePushSync, logPush };
+module.exports = {
+  startPush, stopPush, pushConfig, syncPush, queuePushSync, logPush, notifiedCodes, recordNotification,
+};

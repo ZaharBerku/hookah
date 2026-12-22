@@ -234,6 +234,17 @@ test("a plain-text successful update allows numbers to be added", async () => {
   assert.deepEqual(await recorded(), [a]);
 });
 
+test("an update refused as missing clears the recorded notifications", async () => {
+  await tracked([a]);
+  await f.db(table).insert({ ttn: a, subscription_id: "42", code: "5", code_at: 1 });
+  const summary = await run(({ path, method }) => {
+    if (path === list) return Response.json({ last_page: 1, items: [{ id: 42, type: "numbers", url }] });
+    if (method === "PUT") return new Response(null, { status: 404 });
+  });
+  assert.equal(summary.failed, 1);
+  assert.deepEqual(await f.db(table).first("code", "code_at"), { code: null, code_at: null });
+});
+
 test("stops after 20 pages without creating a duplicate on an incomplete search", async () => {
   const summary = await run(({ path }) => path !== auth && Response.json({ last_page: 21, items: [] }));
   assert.equal(summary.failed, 1);
@@ -346,9 +357,11 @@ for (const rejected of [1, 2]) {
 test("a missing subscription forces a fresh lookup on the next run", async () => {
   await tracked([a]);
   assert.equal((await run()).added, 1);
+  await f.db(table).update({ code: "5", code_at: 1 });
   await tracked([b]);
   assert.equal((await run(({ path }) => path === numbers && new Response(null, { status: 404 }))).failed, 1);
   assert.deepEqual(await recorded(), [a]);
+  assert.deepEqual(await f.db(table).first("code", "code_at"), { code: null, code_at: null });
   calls.length = 0;
   const replacement = subscribers + "/43/numbers";
   const summary = await run(({ path }) => {
@@ -473,12 +486,14 @@ test("a reopened order retries a lost removal as an addition until confirmed", a
   assert.equal(missed.missed, 1);
   assert.ok(marked);
   assert.ok((await f.db(table).first()).removing);
+  await f.db(table).update({ code: "5", code_at: 1 });
   const retry = await run(({ method, body }) => {
     if (method === "POST") for (const ttn of body.numbers) subscribed.add(ttn);
   });
   assert.equal(retry.added, 1);
   assert.ok(subscribed.has(a));
-  assert.ok(!(await f.db(table).first()).removing);
+  const readded = await f.db(table).first();
+  assert.deepEqual([Boolean(readded.removing), readded.code, readded.code_at], [false, null, null]);
   assert.deepEqual(await run(), empty);
   assert.deepEqual(calls.map(({ method, body }) => [method, body.numbers]), [["POST", [a]], ["POST", [a]]]);
 });

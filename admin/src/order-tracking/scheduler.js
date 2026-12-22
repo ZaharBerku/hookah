@@ -110,9 +110,15 @@ const startTracking = (strapi, { fetchImpl, now = Date.now, timers = globalThis 
     timer.unref();
     tick();
   };
+  const refresh = async (id) => {
+    let result;
+    await enqueue(async () => { result = await syncOrder(strapi, id, options); }, "Order tracking check failed");
+    return result;
+  };
   const scheduler = {
     tick,
     check,
+    refresh,
     async stop() {
       server.off("listening", listen);
       clearInterval(timer);
@@ -136,6 +142,7 @@ const bootTrackingWhenListening = (strapi) => {
 };
 
 const checkTracking = (strapi, entry) => schedulers.get(strapi)?.check(entry);
+const refreshTracking = (strapi, orderId) => schedulers.get(strapi)?.refresh(orderId);
 const stopTracking = (strapi) => schedulers.get(strapi)?.stop();
 
-module.exports = { bootTrackingWhenListening, checkTracking, startTracking, stopTracking };
+module.exports = { bootTrackingWhenListening, checkTracking, refreshTracking, startTracking, stopTracking };

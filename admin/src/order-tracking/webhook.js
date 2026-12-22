@@ -1,13 +1,13 @@
 "use strict";
 
 const { timingSafeEqual } = require("node:crypto");
-const { pushConfig } = require("./push");
+const { pushConfig, recordNotification } = require("./push");
 const { checkTracking } = require("./scheduler");
 
 const conflicting = Symbol("conflicting");
 
 const latestHint = (history) => {
-  if (!Array.isArray(history)) return null;
+  if (!Array.isArray(history)) return {};
   let latestTime = -Infinity;
   let latestFraction = "";
   let hint = null;
@@ -26,7 +26,7 @@ const latestHint = (history) => {
       hint = hint === null || hint === code ? code : conflicting;
     }
   }
-  return hint;
+  return { hint, at: Math.floor(latestTime / 1000) * 1_000_000 + Number(latestFraction) };
 };
 
 const registerOrderTrackingRoutes = (strapi) => {
@@ -36,7 +36,7 @@ const registerOrderTrackingRoutes = (strapi) => {
       method: "POST",
       path: "/order-tracking/webhook",
       config: { auth: false },
-      handler: (ctx) => {
+      handler: async (ctx) => {
         ctx.set("Cache-Control", "no-store");
         const config = pushConfig(strapi);
         if (!config.enabled) {
@@ -51,13 +51,22 @@ const registerOrderTrackingRoutes = (strapi) => {
           ctx.body = { error: "UNAUTHORIZED" };
           return;
         }
-        ctx.status = 200;
-        ctx.body = { ok: true };
         const body = ctx.request.body;
         const ttn = body?.number;
         if (typeof ttn === "string" && /^[1-9]\d{13}$/.test(ttn)) {
-          checkTracking(strapi, { ttn, hint: latestHint(body.history_tracking) });
+          const { hint = null, at } = latestHint(body.history_tracking);
+          const saved = await recordNotification(strapi, ttn, { code: typeof hint === "string" ? hint : "", at })
+            .then(() => true, () => false);
+          checkTracking(strapi, { ttn, hint });
+          if (!saved) {
+            strapi.log.warn("Tracking notification was not saved");
+            ctx.status = 503;
+            ctx.body = { error: "UNAVAILABLE" };
+            return;
+          }
         }
+        ctx.status = 200;
+        ctx.body = { ok: true };
       },
     }],
   });

@@ -195,6 +195,24 @@ test("off and dry-run leave the order, evidence, Telegram, stock and report unto
   assert.deepEqual(telegram.calls, []);
 });
 
+test("dry-run predicts shipping for transit with an inflected region but blocks a region conflict", async () => {
+  strapi.config.set("order-tracking", { ...live, mode: "dry-run" });
+  const { order, ttn } = await tracked();
+  await f.updateOrder(order, { address: "с. Іванівка, Київська обл." });
+  await settle();
+  telegram.calls.length = 0;
+  const parcel = row(ttn, 4, { Status: "Відправлення у місті Київ." });
+  const transit = await poll([{ ...parcel, CityRecipient: "Іванівка (Київській області)" }]);
+  assert.equal(transit.shipped, 1);
+  assert.equal(transit.done, 0);
+  const conflict = await poll([{ ...parcel, CityRecipient: "Іванівка, Одеської обл." }]);
+  assert.equal(conflict.problems.mismatch, 1);
+  assert.equal(conflict.shipped, 0);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.equal((await state(order)).shipments[0].carrier, null);
+  assert.deepEqual(telegram.calls, []);
+});
+
 test("dry-run logs only fixed counters for stages, identity checks and primary problems", async (t) => {
   strapi.config.set("order-tracking", { ...live, mode: "dry-run" });
   const data = new Map();

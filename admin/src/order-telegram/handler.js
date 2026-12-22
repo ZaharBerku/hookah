@@ -1,5 +1,6 @@
 "use strict";
 
+const { errors } = require("@strapi/utils");
 const { ERROR_CODES, ORDER_UID, parseOrderItems, runLockedOrder } = require("../api/order/utils/order-stock");
 const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
 const { queueOrderReport } = require("../order-report/events");
@@ -146,6 +147,14 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       }
       if (rejected) return admin ? "rejected" : "denied";
       return status === STATUS.shipped ? "same" : "changed";
+    }).catch(async (error) => {
+      const outOfStock = error?.details?.code === ERROR_CODES.outOfStock;
+      if (!outOfStock && !(error instanceof errors.ValidationError)) throw error;
+      if (!outOfStock) strapi.log.error("Order status change by shipping note failed validation");
+      if (comment.created || isEdit) {
+        await reply(messageId, outOfStock ? REPLIES.outOfStock : REPLIES.failed, { privateReply: true });
+      }
+      return "failed";
     });
     if (outcome === "denied" || outcome === "rejected") {
       await reply(messageId, outcome === "denied" ? REPLIES.notAdmin : trackingReplies.closedNote, { privateReply: true });

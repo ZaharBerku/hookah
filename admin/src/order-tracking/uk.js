@@ -4,10 +4,27 @@ const ttnLabel = /^ТТН\s+/iu;
 const resumeLayout = /^ку[іы]гьу$/iu;
 const novaName = "Нова пошта";
 const cityPrefix = /^(?:м|місто|с|село|смт|с-ще|сел|селище)(?:\.\s*|\s+)/iu;
-const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|\.)?(?=$|[\s,)])/iu;
+const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|астю|\.)?(?=$|[\s,)])/iu;
+const region = (value) => regionLabel.exec(value)?.[1].toLowerCase()
+  .replace(/[’'ʼ]/gu, "").replace(/([сцз]ьк)(?:ій|ої|ою|у)$/u, "$1а");
 const branchNumber = /(?:^|№|#|відділення|поштомат)\s*(\d+)/iu;
 const deliveryLabel = /^відправлення отримано(?: (\d{2}[.-]\d{2}[.-]\d{4}(?: \d{2}:\d{2}:\d{2})?))?\.?$/iu;
 const acceptanceLabel = /^(?:прибув на відділення|відправлення (?:прийнято|в дорозі|у відділенні|прибуло (?:до|у|на) відділення|передано кур’єру))\.?$/iu;
+const cityWord = /^(?!Не$|Невідомо$)[А-ЯІЇЄҐ][а-яіїєґ]+(?:[’'ʼ][а-яіїєґ]+)?$/u;
+const isTransitCity = (place) => {
+  const parts = place.split(/[ -]/);
+  return parts.length <= 2 && parts.every((part) => cityWord.test(part));
+};
+const inCity = /^відправлення у місті ([а-яіїєґ’'ʼ -]{2,80})\.?$/iu;
+const transitLabels = {
+  4: inCity,
+  41: inCity,
+  5: /^відправлення прямує до міста ([а-яіїєґ’'ʼ -]{2,80})\.?$/iu,
+  6: /^відправлення у місті ([а-яіїєґ’'ʼ -]{2,80}), орієнтовна доставка до відділення-([1-9]\d{0,5}) (\d{2})-(\d{2})\. очікуйте додаткове повідомлення про прибуття\.?$/iu,
+  7: /^прибув у відділення\.?$/iu,
+  8: /^прибув на відділення \(завантажено в поштомат\)\.?$/iu,
+  101: /^на шляху до одержувача\.?$/iu,
+};
 const returnLabel = /^повернення(?: відправнику)?\.?$|повернуто|повернено|повернення товару|часткове повернення|відправлення отримано (?:після повернення|відправником)/iu;
 const refusalLabel = /відмов(?:а від отримання|ився|илася|ивсь)/iu;
 const redirectLabel = /переадресовано/iu;
@@ -62,5 +79,5 @@ const replies = {
 
 module.exports = {
   ttnLabel, resumeLayout, replies, novaName, cityPrefix, branchNumber, spellingVariant,
-  regionLabel, deliveryLabel, acceptanceLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
+  region, deliveryLabel, acceptanceLabel, isTransitCity, transitLabels, returnLabel, refusalLabel, redirectLabel, problemLabel,
 };

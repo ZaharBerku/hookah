@@ -87,6 +87,46 @@ test("only supported descriptions can corroborate a receipt or acceptance code",
   }
 });
 
+const arrival = "Відправлення у місті Київ, орієнтовна доставка до ВІДДІЛЕННЯ-42 21-12. " +
+  "Очікуйте додаткове повідомлення про прибуття.";
+
+test("transit descriptions corroborate only their own codes and never a receipt", () => {
+  for (const [StatusCode, Status] of [
+    [4, "Відправлення у місті Київ."], ["41", "Відправлення у місті Київ."],
+    [5, "Відправлення прямує до міста Київ."], [6, arrival],
+    [7, "Прибув у відділення"], [8, "Прибув на відділення (завантажено в Поштомат)"],
+    [101, "На шляху до одержувача"], [4, "Відправлення у місті Кам’янець-Подільський."],
+    [5, "Відправлення прямує до міста Біла Церква."],
+  ]) {
+    const transit = { StatusCode, Status, RecipientDateTime: "" };
+    assert.deepEqual(assessWith(transit), { stage: "accepted", identity: "matched" }, Status);
+    assert.equal(assessWith({ ...transit, StatusCode: StatusCode === 5 ? 4 : 5 }).stage, "unknown");
+    assert.equal(assessWith({ Status }).stage, "unknown");
+    assert.equal(assessWith({ StatusCode, Status }).stage, "unknown");
+    assert.equal(assessWith({ ...transit, Status: Status + " Частково" }).stage, "linked");
+    assert.equal(assessWith({ ...transit, Status: Status + " Не передано" }).stage, "unknown");
+    assert.equal(assessWith({ ...transit, PartialReturnGoods: [{}] }).stage, "return");
+  }
+});
+
+test("incomplete, contradictory and unverified descriptions cannot authorize a transition", () => {
+  for (const [StatusCode, Status] of [
+    [4, "Відправлення у місті Київ не прийнято."], [41, "Відправлення у місті."],
+    [4, "Відправлення у місті Не Прийнято."], [41, "Відправлення у місті Невідомо."],
+    [5, "Відправлення прямує до міста Київ, але ще не надано до відправки."],
+    [5, "Відправлення не прямує до міста Київ."], [5, "Відправлення прямує до міста 123."],
+    [6, arrival.replace("21-12", "32-13")], [6, arrival.replace("21-12", "31-02")],
+    [6, arrival.replace("-42", "-43")], [6, arrival.split(". ")[0]],
+    [7, "Не прибув у відділення"], [8, "Прибув на відділення (не завантажено в Поштомат)"],
+    [101, "На шляху до одержувача лише частина відправлення"],
+  ]) assert.equal(assessWith({ StatusCode, Status, RecipientDateTime: "" }).stage, "unknown", Status);
+  for (const [StatusCode, Status] of [
+    [10, "Відправлення отримано 20.12.2026. Протягом доби ви одержите SMS-повідомлення про надходження " +
+      "грошового переказу та зможете отримати його в касі відділення «Нова пошта»."],
+    [11, "Відправлення отримано 20.12.2026. Грошовий переказ видано одержувачу."],
+  ]) assert.equal(assessWith({ StatusCode, Status }).stage, "unknown");
+});
+
 test("explicit regions and distinct name tokens must agree", () => {
   const location = { ...order, address: "с. Іванівка, Київська обл." };
   for (const CityRecipient of ["Іванівка (Одеська обл.)", "с. Іванівка, Одеська область"]) {
@@ -100,6 +140,25 @@ test("explicit regions and distinct name tokens must agree", () => {
   const repeated = { ...order, name: "Test", lastName: "Test" };
   assert.equal(assess(repeated, row, at).stage, "mismatch");
   assert.equal(assess(repeated, { ...row, RecipientFullName: "Test Test" }, at).identity, "matched");
+});
+
+test("inflected explicit regions agree in either direction without hiding other regions", () => {
+  const match = (expected, actual, previous) => assess({ ...order, address: "с. Іванівка, " + expected },
+    { ...row, CityRecipient: "Іванівка (" + actual + ")" }, at, previous);
+  for (const [expected, actual] of [
+    ["Київська обл.", "Київській області"], ["Київська обл.", "Київської обл."],
+    ["Київська обл.", "Київською областю"], ["Київська обл.", "Київську область"],
+    ["Донецька область", "Донецької обл."], ["Запорізька обл.", "Запорізькій області"],
+    ["Івано-Франківська обл.", "Івано-Франківської області"],
+  ]) {
+    assert.equal(match(expected, actual).identity, "matched", actual);
+    assert.equal(match(actual, expected).identity, "matched", expected);
+    assert.ok(match(expected, "Одеській області").conflicts.region);
+  }
+  const conflict = match("Київська обл.", "Одеської обл.");
+  assert.ok(conflict.conflicts.region);
+  assert.equal(match("Київська обл.", "Київської обл.", conflict).stage, "mismatch");
+  assert.equal(match("Одеська обл.", "Одеській області", conflict).identity, "matched");
 });
 
 test("compatible masked names and initials require review and cannot erase visible conflicts", () => {

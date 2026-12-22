@@ -3,12 +3,13 @@
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
 const {
-  cityPrefix, regionLabel, branchNumber, spellingVariant, deliveryLabel, acceptanceLabel,
+  cityPrefix, region, branchNumber, spellingVariant, deliveryLabel, acceptanceLabel, isTransitCity, transitLabels,
   returnLabel, refusalLabel, redirectLabel, problemLabel,
 } = require("./uk");
 
 const ACCEPTED = new Set(["4", "41", "5", "6", "7", "8", "101"]);
 const RECEIVED = new Set(["9", "10", "11"]);
+const MAX_DAY = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const BLOCKED = new Set(["mismatch", "old", "return", "refused", "deleted", "redirected"]);
 const kyiv = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Kyiv", dateStyle: "short", timeStyle: "medium" });
 
@@ -37,8 +38,8 @@ const indirect = (row) => [
 
 const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
 const city = (value) => words(String(value ?? "").split(/[,(]/)[0].trim().replace(cityPrefix, ""));
-const region = (value) => words(regionLabel.exec(value)?.[1])[0];
 const branch = (value) => branchNumber.exec(value)?.[1];
+const recipientBranches = (row) => [row.WarehouseRecipientNumber, branch(row.WarehouseRecipient)].filter(filled);
 
 const comparePhone = (phone, value) => {
   if (value == null || value === "") return "missing";
@@ -115,7 +116,7 @@ const recipientChecks = (order, row) => {
   const phone = phoneOf(order.phoneNumber);
   const name = [...words(order.name), ...words(order.lastName)];
   const number = branch(order.department);
-  const branches = [row.WarehouseRecipientNumber, branch(row.WarehouseRecipient)].filter(filled);
+  const branches = recipientBranches(row);
   const expectedRegion = region(order.address);
   const actualRegion = region(row.CityRecipient);
   return {
@@ -129,6 +130,17 @@ const recipientChecks = (order, row) => {
     branch: !number || !branches.length ? "missing" :
       branches.every((value) => number === String(value)) ? "matched" : "mismatch",
   };
+};
+
+const corroboratesAcceptance = (order, row, code, label) => {
+  if (acceptanceLabel.test(label)) return true;
+  const match = transitLabels[code]?.exec(label);
+  if (!match) return false;
+  const [, place, number, day, month] = match;
+  if (place && !isTransitCity(place)) return false;
+  if (!number) return true;
+  const branches = [branch(order.department), ...recipientBranches(row)].filter(filled);
+  return Number(day) > 0 && Number(day) <= MAX_DAY[Number(month)] && branches.every((value) => number === String(value));
 };
 
 const stageOf = (order, row, now) => {
@@ -155,7 +167,8 @@ const stageOf = (order, row, now) => {
   }
   if (filled(row.RecipientDateTime) || deliveryLabel.test(label)) return "unknown";
   if (code === "1") return "created";
-  return ACCEPTED.has(code) && (row.Status == null || acceptanceLabel.test(label)) ? "accepted" : "unknown";
+  return ACCEPTED.has(code) && (row.Status == null || corroboratesAcceptance(order, row, code, label))
+    ? "accepted" : "unknown";
 };
 
 const assess = (order, row, now, previous, key = recipientKey(order)) => {

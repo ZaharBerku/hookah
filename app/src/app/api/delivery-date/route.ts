@@ -4,16 +4,20 @@ import { DELIVERY_TYPES, type DeliveryType } from "@/lib/delivery";
 import {
   SENDER_CITY_REF,
   SERVICE_TYPES,
-  cacheSeconds,
+  cacheControl,
   carrierEndpoint,
   dispatchDates,
   isCityRef,
   readDeliveryDate,
   toRange
 } from "@/lib/deliveryEstimate";
+import { createRateLimiter } from "@/lib/rateLimit";
 import { env } from "@/utils/config";
+import { getClientIp } from "@/utils/helpers/getClientIp";
 
 const CARRIER_TIMEOUT_MS = 6000;
+const NO_STORE = { "Cache-Control": "no-store" };
+const rateLimiter = createRateLimiter({ limit: 120, windowMs: 10 * 60 * 1000 });
 
 const isDeliveryType = (value: string | null): value is DeliveryType =>
   DELIVERY_TYPES.includes(value as DeliveryType);
@@ -50,6 +54,19 @@ export async function GET(request: NextRequest) {
   if (!isCityRef(cityRef) || !isDeliveryType(type)) {
     return NextResponse.json({ error: "Invalid request" }, { status: 400 });
   }
+  const limit = rateLimiter.check(await getClientIp());
+  if (!limit.allowed) {
+    return NextResponse.json(
+      { error: "Too many requests" },
+      {
+        status: 429,
+        headers: {
+          ...NO_STORE,
+          "Retry-After": String(limit.retryAfterSeconds)
+        }
+      }
+    );
+  }
 
   const now = new Date();
   const range = await Promise.all(
@@ -67,8 +84,6 @@ export async function GET(request: NextRequest) {
     );
   }
   return NextResponse.json(range, {
-    headers: {
-      "Cache-Control": `public, max-age=0, s-maxage=${cacheSeconds(now)}`
-    }
+    headers: { "Cache-Control": cacheControl(now, new Date()) }
   });
 }

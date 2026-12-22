@@ -23,18 +23,19 @@ const CALENDAR_DAY = /^(\d{4}-\d{2}-\d{2})(?:[ T]|$)/;
 const MAX_CACHE_SECONDS = 3600;
 const DAY_SECONDS = 86400;
 
-const kyivClock = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Europe/Kyiv",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23"
-});
+let kyivClock: Intl.DateTimeFormat | undefined;
 
 const kyivParts = (now: Date) => {
+  kyivClock ??= new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/Kyiv",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23"
+  });
   const parts: Record<string, number> = {};
   for (const { type, value } of kyivClock.formatToParts(now)) {
     if (type !== "literal") parts[type] = Number(value);
@@ -46,6 +47,16 @@ const pad = (value: number) => String(value).padStart(2, "0");
 
 export const isCityRef = (value: unknown): value is string =>
   typeof value === "string" && CITY_REF.test(value);
+
+export const isCalendarDay = (value: unknown): value is string => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const date = new Date(`${value}T00:00:00Z`);
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  );
+};
 
 export const dispatchDates = (now: Date): [string, string] => {
   const { year, month, day } = kyivParts(now);
@@ -65,7 +76,8 @@ export const readDeliveryDate = (payload: unknown): string | null => {
   const date = Array.isArray(answer.data)
     ? answer.data[0]?.DeliveryDate?.date
     : undefined;
-  return typeof date === "string" ? CALENDAR_DAY.exec(date)?.[1] ?? null : null;
+  const day = typeof date === "string" ? CALENDAR_DAY.exec(date)?.[1] : null;
+  return isCalendarDay(day) ? day : null;
 };
 
 export const toRange = (dates: (string | null)[]): DeliveryRange | null => {
@@ -82,6 +94,14 @@ export const cacheSeconds = (now: Date): number => {
     (hour * 3600 + minute * 60 + second) -
     now.getMilliseconds() / 1000;
   return Math.max(1, Math.min(MAX_CACHE_SECONDS, Math.floor(left)));
+};
+
+export const cacheControl = (startedAt: Date, now: Date): string => {
+  const started = kyivParts(startedAt);
+  const current = kyivParts(now);
+  return started.day === current.day && started.month === current.month
+    ? `public, max-age=0, s-maxage=${cacheSeconds(now)}`
+    : "no-store";
 };
 
 export const formatRange = (range: DeliveryRange, locale: string): string => {

@@ -28,7 +28,9 @@ const useDeliveryEstimate = (
       .then((range) => {
         if (current) setLoaded({ key: keyOf(cityRef, type), range });
       })
-      .catch(() => {});
+      .catch(() => {
+        if (current) setLoaded(null);
+      });
     return () => {
       current = false;
     };

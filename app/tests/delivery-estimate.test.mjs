@@ -7,10 +7,12 @@ import { createLoader } from "./support/load-tsx.mjs";
 
 const {
   SERVICE_TYPES,
+  cacheControl,
   carrierEndpoint,
   cacheSeconds,
   dispatchDates,
   formatRange,
+  isCalendarDay,
   isCityRef,
   readDeliveryDate,
   toRange
@@ -52,6 +54,18 @@ test("a failed or malformed carrier answer gives no date", () => {
   assert.equal(readDeliveryDate({ success: true, data: [{}] }), null);
   assert.equal(readDeliveryDate(null), null);
   assert.equal(readDeliveryDate("oops"), null);
+});
+
+test("a day the calendar does not have is never taken for a date", () => {
+  assert.equal(readDeliveryDate(answer("0000-00-00 00:00:00.000000")), null);
+  assert.equal(readDeliveryDate(answer("2026-13-01 15:00:00.000000")), null);
+  assert.equal(readDeliveryDate(answer("2026-02-30 15:00:00.000000")), null);
+  assert.equal(isCalendarDay("2026-12-24"), true);
+  assert.equal(isCalendarDay("2028-02-29"), true);
+  assert.equal(isCalendarDay("2026-02-29"), false);
+  assert.equal(isCalendarDay("2026-13-01"), false);
+  assert.equal(isCalendarDay("24.12.2026"), false);
+  assert.equal(isCalendarDay(null), false);
 });
 
 test("the range runs from the earliest to the latest date", () => {
@@ -101,6 +115,42 @@ test("an estimate is cached for an hour but never past Kyiv midnight", () => {
   assert.equal(cacheSeconds(new Date("2026-12-22T10:00:00Z")), 3600);
   assert.equal(cacheSeconds(new Date("2026-12-22T21:50:00Z")), 600);
   assert.equal(cacheSeconds(new Date("2026-12-22T21:59:59.900Z")), 1);
+});
+
+test("an estimate that crossed Kyiv midnight while it was fetched is not cached", () => {
+  assert.equal(
+    cacheControl(
+      new Date("2026-12-22T21:50:00Z"),
+      new Date("2026-12-22T21:50:05Z")
+    ),
+    "public, max-age=0, s-maxage=595"
+  );
+  assert.equal(
+    cacheControl(
+      new Date("2026-12-22T21:59:57Z"),
+      new Date("2026-12-22T22:00:02Z")
+    ),
+    "no-store"
+  );
+});
+
+test("a browser without the Kyiv time zone still formats the dates", () => {
+  const Original = Intl.DateTimeFormat;
+  Intl.DateTimeFormat = function (locale, options) {
+    if (options?.timeZone === "Europe/Kyiv") {
+      throw new RangeError("Invalid time zone specified: Europe/Kyiv");
+    }
+    return new Original(locale, options);
+  };
+  try {
+    const fresh = createLoader({})(resolve(src, "lib/deliveryEstimate.ts"));
+    assert.equal(
+      fresh.formatRange({ from: "2026-12-24", to: "2026-12-25" }, "uk"),
+      "24–25 грудня"
+    );
+  } finally {
+    Intl.DateTimeFormat = Original;
+  }
 });
 
 test("each delivery type maps to a carrier service", () => {
@@ -235,4 +285,19 @@ test("a failed estimate shows nothing and clearing the city hides it", async () 
   await flush();
   assert.equal(render(fetchRange, "odesa", "warehouse"), null);
   assert.equal(render(fetchRange, null, "warehouse"), null);
+});
+
+test("a failed refresh drops the estimate it was meant to replace", async () => {
+  let fail = false;
+  const fetchRange = () =>
+    fail ? Promise.reject(new Error()) : Promise.resolve(lviv);
+  const render = createEstimateRunner();
+  render(fetchRange, "lviv", "warehouse");
+  await flush();
+  assert.deepEqual(render(fetchRange, "lviv", "warehouse"), lviv);
+  render(fetchRange, "lviv", "courier");
+  fail = true;
+  render(fetchRange, "lviv", "warehouse");
+  await flush();
+  assert.equal(render(fetchRange, "lviv", "warehouse"), null);
 });

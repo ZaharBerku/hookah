@@ -189,16 +189,29 @@ const CITY_ENTRIES = Object.fromEntries(
 
 const words = (list) => new Set(list.split(" "));
 
-const CITY_ABBREVIATIONS = "м г";
-
+// Only words that can never be a predicate, an answer or a comparison.
 const FUNCTION_WORDS = {
   uk: words(
-    `в у на до з із зі від по за для при про під над між через без біля після навколо замість крім серед й і та а але або чи ні ${CITY_ABBREVIATIONS}`
+    "в у на до з із зі від по для при про під над між через без замість крім серед й і та а але або чи ж би"
   ),
   ru: words(
-    `в во на до из с со от по за для при про над между через без около после вокруг вместо кроме среди и а но или либо ни к ко о об ${CITY_ABBREVIATIONS}`
+    "в во на до из с со от по для при про над между через без вместо кроме среди и а но или либо к ко о об ж же бы"
   )
 };
+
+const CITY_ABBREVIATIONS = words("м г");
+
+const RUN_WORDS = Object.fromEntries(
+  LOCALES.map((locale) => [
+    locale,
+    new Set([...FUNCTION_WORDS[locale], ...CITY_ABBREVIATIONS])
+  ])
+);
+
+// The only anchors the hard check ignores; wider wording stays advisory.
+const HARD_GENERIC_ANCHOR_WORDS = words(
+  "тут сюди посилання посиланням здесь сюда ссылка ссылке"
+);
 
 const GENERIC_ANCHOR_WORDS = words(
   "тут сюди посилання посиланням детальніше докладніше більше далі натисніть перейдіть дивіться читайте больше здесь сюда ссылка ссылке ссылку ссылкой подробнее детальнее далее нажмите перейдите смотрите"
@@ -320,7 +333,7 @@ const isRunGap = (gap, locale) =>
   /^[\p{L}\s,;./|•·–—-]*$/u.test(gap) &&
   wordsOf(gap).every(
     ([word]) =>
-      FUNCTION_WORDS[locale].has(word.toLowerCase()) ||
+      RUN_WORDS[locale].has(word.toLowerCase()) ||
       RUN_GAP_WORDS.has(word.toLowerCase())
   );
 
@@ -356,14 +369,30 @@ export function citiesIn(text, locale) {
   };
 }
 
-function contentWords(text, locale, spans, anchors) {
+const CITY_MARKER = /^\.\s*/u;
+
+// "м." or "г." counts as a marker only with its period right before a city.
+const isCityMarker = (text, word, index, spans) => {
+  if (!CITY_ABBREVIATIONS.has(word.toLowerCase())) return false;
+  const after = text.slice(index + word.length).match(CITY_MARKER);
+  return (
+    Boolean(after) &&
+    spans.some(([from]) => from === index + word.length + after[0].length)
+  );
+};
+
+function contentWords(text, locale, spans, anchors, hard = false) {
+  const generic = hard ? HARD_GENERIC_ANCHOR_WORDS : GENERIC_ANCHOR_WORDS;
   return wordsOf(text).filter(({ 0: word, index }) => {
     if (spans.some(([from, to]) => index < to && index + word.length > from))
       return false;
     const lower = word.toLowerCase();
-    return outside(index, anchors)
-      ? !FUNCTION_WORDS[locale].has(lower)
-      : !GENERIC_ANCHOR_WORDS.has(lower);
+    if (outside(index, anchors))
+      return !(
+        FUNCTION_WORDS[locale].has(lower) ||
+        isCityMarker(text, word, index, spans)
+      );
+    return !generic.has(lower);
   });
 }
 
@@ -376,6 +405,7 @@ function analyse(sentence, locale) {
     count,
     spans,
     words: contentWords(text, locale, spans, anchors).length,
+    hardWords: contentWords(text, locale, spans, anchors, true).length,
     fact: hasFact(text, locale)
   };
 }
@@ -383,19 +413,19 @@ function analyse(sentence, locale) {
 // The only hard failure, read on a whole message string: two or more cities and
 // no word besides them and no number, number word or placeholder.
 export function bareCityList(message, locale) {
-  const { count, words, fact } = analyse(message, locale);
-  if (count < 2 || fact || words > 0) return null;
+  const { count, hardWords, fact } = analyse(message, locale);
+  if (count < 2 || fact || hardWords > 0) return null;
   return `names ${count} cities and states nothing else`;
 }
 
 const functionWordsAtEnd = (locale) =>
   new RegExp(
-    `(?:(?<!\\p{L})(?:${[...FUNCTION_WORDS[locale]].join("|")})\\.?\\s*)+$`,
+    `(?:(?<!\\p{L})(?:${[...RUN_WORDS[locale]].join("|")})\\.?\\s*)+$`,
     "iu"
   );
 const functionWordsAtStart = (locale) =>
   new RegExp(
-    `^\\s*(?:(?:${[...FUNCTION_WORDS[locale]].join("|")})(?!\\p{L})\\.?\\s*)+`,
+    `^\\s*(?:(?:${[...RUN_WORDS[locale]].join("|")})(?!\\p{L})\\.?\\s*)+`,
     "iu"
   );
 

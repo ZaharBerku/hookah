@@ -7,10 +7,11 @@ const API_URL = "https://api.telegram.org";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
 class TelegramError extends Error {
-  constructor(message, status = null) {
+  constructor(message, status = null, retryAfter) {
     super(message);
     this.name = "TelegramError";
     this.status = status;
+    if (Number.isSafeInteger(retryAfter) && retryAfter > 0) this.retryAfter = retryAfter;
   }
 }
 
@@ -41,7 +42,9 @@ const createTelegramClient = ({ token, fetchImpl = globalThis.fetch, timeoutMs =
     }
     if (!response.ok || body?.ok !== true) {
       const description = typeof body?.description === "string" ? `: ${scrub(body.description, token).slice(0, 200)}` : "";
-      throw new TelegramError(`Telegram answered HTTP ${response.status}${description}`, response.status);
+      throw new TelegramError(
+        `Telegram answered HTTP ${response.status}${description}`, response.status, body?.parameters?.retry_after
+      );
     }
     return body.result ?? null;
   };

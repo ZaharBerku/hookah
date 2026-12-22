@@ -1,0 +1,88 @@
+"use strict";
+
+const ttnLabel = /^ТТН\s+/iu;
+const resumeLayout = /^ку[іы]гьу$/iu;
+const novaName = "Нова пошта";
+const cityPrefix = /^(?:м|місто|с|село|смт|с-ще|сел|селище)(?:\.\s*|\s+)/iu;
+const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|астю|\.)?(?=$|[\s,)])/iu;
+const region = (value) => regionLabel.exec(value)?.[1].toLowerCase()
+  .replace(/[’'ʼ]/gu, "").replace(/([сцз]ьк)(?:ій|ої|ою|у)$/u, "$1а");
+const branchNumber = /(?:^|№|#|відділення|поштомат)\s*(\d+)/iu;
+const deliveryLabel = /^відправлення отримано(?: (\d{2}[.-]\d{2}[.-]\d{4}(?: \d{2}:\d{2}:\d{2})?))?\.?$/iu;
+const acceptanceLabel = /^(?:прибув на відділення|відправлення (?:прийнято|в дорозі|у відділенні|прибуло (?:до|у|на) відділення|передано кур’єру))\.?$/iu;
+const cityWord = /^(?!Не$|Невідомо$)[А-ЯІЇЄҐ][а-яіїєґ]+(?:[’'ʼ][а-яіїєґ]+)?$/u;
+const isTransitCity = (place) => {
+  const parts = place.split(/[ -]/);
+  return parts.length <= 2 && parts.every((part) => cityWord.test(part));
+};
+const inCity = /^відправлення у місті ([а-яіїєґ’'ʼ -]{2,80})\.?$/iu;
+const transitLabels = {
+  4: inCity,
+  41: inCity,
+  5: /^відправлення прямує до міста ([а-яіїєґ’'ʼ -]{2,80})\.?$/iu,
+  6: /^відправлення у місті ([а-яіїєґ’'ʼ -]{2,80}), орієнтовна доставка до відділення-([1-9]\d{0,5}) (\d{2})-(\d{2})\. очікуйте додаткове повідомлення про прибуття\.?$/iu,
+  7: /^прибув у відділення\.?$/iu,
+  8: /^прибув на відділення \(завантажено в поштомат\)\.?$/iu,
+  101: /^на шляху до одержувача\.?$/iu,
+};
+const shortTransitLabels = {
+  5: /^відправлення прямує до м\. ([а-яіїєґ’'ʼ -]{2,80})\.$/iu,
+  6: /^відправлення у м\. ([а-яіїєґ’'ʼ -]{2,80})\. очікуйте повідомлення про прибуття$/iu,
+};
+const matchTransitLabel = (code, label) => transitLabels[code]?.exec(label) ?? shortTransitLabels[code]?.exec(label);
+const returnLabel = /^повернення(?: відправнику)?\.?$|повернуто|повернено|повернення товару|часткове повернення|відправлення отримано (?:після повернення|відправником)/iu;
+const refusalLabel = /відмов(?:а від отримання|ився|илася|ивсь)/iu;
+const redirectLabel = /переадресовано/iu;
+const problemLabel = /повернен|поверну|відмов|не отриман|зворотн|переадрес|скасова|відправник(?:ом|у)|частков/iu;
+
+const aliases = { киев: "київ", kiev: "kyiv", иван: "іван" };
+const latin = {
+  а: "a", б: "b", в: "v", г: "h", ґ: "g", д: "d", е: "e", є: "ie", ж: "zh", з: "z",
+  и: "y", і: "i", ї: "i", й: "i", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p",
+  р: "r", с: "s", т: "t", у: "u", ф: "f", х: "kh", ц: "ts", ч: "ch", ш: "sh",
+  щ: "shch", ь: "", ю: "iu", я: "ia",
+};
+const spellingVariant = (left, right) => {
+  const a = Object.hasOwn(aliases, left) ? aliases[left] : left;
+  const b = Object.hasOwn(aliases, right) ? aliases[right] : right;
+  if (a === b) return true;
+  const [native, roman] = /^[a-z]+$/.test(a) ? [b, a] : [a, b];
+  if (!/^[a-z]+$/.test(roman) || !/^[а-яіїєґ]+$/u.test(native)) return false;
+  return [...native].map((char) => latin[char] ?? char).join("") === roman;
+};
+
+const replies = {
+  invalid: "Вкажи 14 цифр ТТН після 📦. Для кількох посилок напиши 📦 1/2 номер.",
+  denied: "Змінювати ТТН можуть лише адміністратори групи.",
+  closed: "Замовлення закрите. ТТН не змінено.",
+  closedNote: "Замовлення закрите. Щоб вручну поставити «Відправлено», напиши окремий 📦.",
+  inactive: "Спершу встанови активний статус замовлення. Якщо клієнт підтвердив замовлення, напиши 👌, а потім додай ТТН.",
+  occupied: "Місце зайняте. Для заміни напиши 📦 replace 1/2 номер зі своїм місцем і кількістю.",
+  conflict: "Кількість посилок не збігається. Для зміни напиши 📦 total і нову кількість.",
+  used: "Ця ТТН вже зареєстрована. Знайди номер у пошуку групи. Якщо прив’язка помилкова й замовлення ще не виконане, " +
+    "напиши під тим замовленням 📦 remove N, де N — місце посилки, і підтвердь вилучення.",
+  absent: "Немає такої посилки. Перевір місце й номер ТТН.",
+  same: "Кількість посилок не змінилася.",
+  blocked: "Підтвердження доступне лише за браку даних або неоднозначного написання без явних суперечностей.",
+  running: "Автоматичні зміни статусу для цього замовлення вже дозволені.",
+  resume: "Дозволити автоматичну зміну статусу після наступної перевірки всіх ТТН?",
+  resumed: "Автоматичні зміни статусу дозволено. ТТН не змінено.",
+  verified: "Прив’язку вже підтверджено.",
+  stale: "Підтвердження недійсне. Перевір дані та надішли команду ще раз.",
+  progress: (count, total) => `📦 Зареєстровано ТТН: ${count}/${total}.`,
+  remove: (slot, suffix) => `Вилучити прив’язку ТТН №${slot} (…${suffix}) до цього замовлення?`,
+  cleared: "Прив’язку вилучено. У замовленні більше немає ТТН.",
+  replace: (slot, old, next) => `Замінити ТТН №${slot} з …${old} на …${next}?`,
+  total: (old, next, removed, clears) => (clears
+    ? "Вилучити всі прив’язки ТТН і скинути кількість посилок?"
+    : `Змінити кількість посилок з ${old} на ${next}?`) +
+    (removed.length ? ` Буде вилучено: ${removed.join(", ")}.` : ""),
+  verify: (slot, suffix) => `Отримувача посилки №${slot} (…${suffix}) перевірено вручну?`,
+  confirm: (summary, token) => `${summary}\nДля підтвердження протягом 10 хвилин напиши\n📦 confirm ${token}`,
+  confirmed: "Прив’язку ТТН підтверджено. Видачу перевірить бот.",
+};
+
+module.exports = {
+  ttnLabel, resumeLayout, replies, novaName, cityPrefix, branchNumber, spellingVariant,
+  region, deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
+};

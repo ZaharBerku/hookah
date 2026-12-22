@@ -33,6 +33,10 @@ const { supplierWatchSettingsMiddleware } = require("./api/supplier-watch-settin
 const { registerOwnStockRoutes } = require("./supplier-watch/own-stock-routes");
 const { registerPriceRuleRoutes } = require("./supplier-watch/price-rule-routes");
 const { SUPPLIER_WATCH_UIDS } = require("./supplier-watch/content-types");
+const { ensureOrderTracking } = require("./order-tracking/store");
+const { ensureActiveIndex } = require("./order-telegram/active-index");
+const { startActiveIndex, stopActiveIndex } = require("./order-telegram/active-scheduler");
+const { bootTrackingWhenListening, stopTracking } = require("./order-tracking/scheduler");
 const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
 const { REVIEW_UID } = require("./reviews/content-types");
 const { reviewDocumentMiddleware } = require("./reviews/document-middleware");
@@ -180,6 +184,8 @@ module.exports = {
     registerStorefrontOrderRoutes(strapi);
     registerReviewRoutes(strapi);
     registerOrderTelegramRoutes(strapi);
+    await ensureOrderTracking(strapi);
+    await ensureActiveIndex(strapi);
     await ensureCatalogState(strapi);
     await ensureStorefrontDelivery(strapi);
     await fillMissingStockBase(strapi);
@@ -189,10 +195,14 @@ module.exports = {
     await bootSupplierLinks(strapi);
     bootSupplierWatchWhenListening(strapi);
     bootOrderTelegramWhenListening(strapi);
+    if (process.env.NODE_ENV !== "test") startActiveIndex(strapi);
     bootOrderReportWhenListening(strapi);
+    bootTrackingWhenListening(strapi);
     ratingChecks.set(strapi, reconcileProductRatings(strapi));
   },
   async destroy({ strapi }) {
+    await stopActiveIndex(strapi);
+    await stopTracking(strapi);
     await ratingChecks.get(strapi);
     await stopSupplierWatchScheduler(strapi);
     await stopOrderReportReconcile(strapi);

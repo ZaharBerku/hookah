@@ -3,12 +3,14 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
-import { PROCESSING, createOrderFixtures } from "./order-fixtures.mjs";
-import { startStrapi } from "./support/strapi.mjs";
+import { PROCESSING, SHIPPED, captureErrorLogs, createOrderFixtures } from "./order-fixtures.mjs";
+import { dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
+const { LOCK_WAIT } = require("../src/api/order/utils/order-stock.js");
 const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
 const { registerOrderPosts } = require("../src/order-telegram/posts.js");
+const { REPLIES } = require("../src/order-telegram/texts.js");
 const {
   bootOrderTelegram,
   bootOrderTelegramWhenListening,
@@ -90,8 +92,83 @@ const postedOrder = async () => {
   const copy = fixture("automatic-copy");
   copy.message.message_id = thread;
   copy.message.forward_origin.message_id = channelMessageId;
-  return { order, thread, copy };
+  return { order, thread, copy, coal };
 };
+
+const unreservedShippingNote = async () => {
+  const { order, thread, copy, coal } = await postedOrder();
+  assert.equal((await post(copy)).status, 200);
+  await f.orders().where({ id: order.id }).update({ stock_reserved: false });
+  const note = fixture("admin-reply");
+  Object.assign(note.message, { message_id: newId(), message_thread_id: thread, text: "📦 ok" });
+  return { order, coal, note };
+};
+
+const decision = async (note) => (await strapi.db.query(ORDER_COMMENT_UID).findOne({
+  where: { messageId: note.message.message_id },
+})).statusSet;
+
+for (const [failure, expected] of [["a stock shortage", REPLIES.outOfStock], ["invalid items", REPLIES.failed]]) {
+  test(`a shipping note with ${failure} rolls back and replies once without a 500`, async (t) => {
+    const { order, coal, note } = await unreservedShippingNote();
+    const items = [];
+    if (expected === REPLIES.outOfStock) {
+      const unavailable = await f.catalog.coal(0);
+      items.push(...await f.storedItems(order), { compositeId: unavailable.compositeId, quantity: 1 });
+    } else {
+      client.failures.set("sendMessage", new Error("private reply details"));
+    }
+    await f.orders().where({ id: order.id }).update({ order: JSON.stringify(items) });
+    const before = await f.orderRow(order);
+    const stock = await f.stock(coal);
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+
+    assert.equal((await post(note)).status, 200);
+    resetOrderTelegramHandler(strapi);
+    assert.equal(await handlerOf(strapi).handle(note), "failed");
+    assert.equal(await decision(note), null);
+    assert.deepEqual(await f.orderRow(order), before);
+    assert.deepEqual(await f.stock(coal), stock);
+    assert.deepEqual(client.calls.filter(({ method }) => method !== "getChatMember"), [{
+      method: "sendMessage",
+      params: {
+        chat_id: GROUP_ID, text: expected,
+        reply_parameters: { message_id: note.message.message_id },
+      },
+    }]);
+    assert.doesNotMatch(JSON.stringify(logs.logged), /private reply details|not enough stock|order items|📦 ok/i);
+  });
+}
+
+test("a busy shipping note retries through the webhook and ships only once", {
+  skip: dialect !== "postgres" && "requires concurrent row locks",
+}, async (t) => {
+  const { order, coal, note } = await unreservedShippingNote();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  const budget = LOCK_WAIT.budgetMs;
+  const blocker = await f.db.transaction();
+  try {
+    await f.products().transacting(blocker).where({ document_id: coal.documentId }).forUpdate().select("id");
+    LOCK_WAIT.budgetMs = 100;
+    assert.equal((await post(note)).status, 500);
+  } finally {
+    LOCK_WAIT.budgetMs = budget;
+    await blocker.rollback();
+  }
+  assert.equal(await decision(note), null);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.equal(await f.isReserved(order), false);
+  assert.deepEqual(logs.logged, [["Telegram update was not handled: Could not process a shipping note"]]);
+  assert.equal((await post(note)).status, 200);
+  assert.equal((await post(note)).status, 200);
+  assert.equal(await decision(note), SHIPPED);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.equal(await f.isReserved(order), true);
+  assert.equal(client.calls.filter(({ method }) => method === "setMessageReaction").length, 1);
+  assert.equal(client.calls.filter(({ method }) => method === "sendMessage").length, 0);
+});
 
 test("the webhook answers 503 while the bot is not configured", async () => {
   strapi.config.set("order-telegram", { ...CONFIG, botToken: "" });

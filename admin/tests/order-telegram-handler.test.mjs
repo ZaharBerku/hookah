@@ -435,7 +435,7 @@ test("overlapping deliveries of one update apply it once", async () => {
 test("an edit of an older comment only updates its text; removing the emoji keeps the status", async () => {
   const order = await postedOrder();
   const older = commentOn(order, "admin-comment");
-  const latest = commentOn(order, "admin-reply");
+  const latest = commentOn(order, "admin-reply", { text: "📦️" });
   const olderId = messageOf(older).message_id;
   const latestId = messageOf(latest).message_id;
   assert.equal(await handle(older), "changed");
@@ -488,7 +488,7 @@ test("a comment with the current status only gets 👍", async () => {
   assert.deepEqual(replies(), []);
 });
 
-test("an edit of the status comment from ✅ to 📦 changes the status", async () => {
+test("only a bare parcel edit can reopen a completed order for shipping", async () => {
   const order = await postedOrder();
   const update = commentOn(order, "admin-comment");
   const messageId = messageOf(update).message_id;
@@ -496,13 +496,18 @@ test("an edit of the status comment from ✅ to 📦 changes the status", async 
   client.calls.length = 0;
 
   const edit = withMessage("comment-edit", { message_id: messageId, message_thread_id: order.thread });
+  assert.equal(await handle(edit), "note");
+  assert.equal(await f.statusOf(order), DONE);
+  assert.deepEqual(headerEdits(), []);
+  edit.edited_message.text = "📦";
+  edit.edited_message.edit_date += 1;
   assert.equal(await handle(edit), "changed");
 
   const row = await orderRow(order);
   assert.equal(row.orderStatus, SHIPPED);
   assert.equal(Number(row.statusCommentId), messageId);
   const comment = await commentRow(messageId);
-  assert.equal(comment.text, "📦 ТТН 123, ще в дорозі");
+  assert.equal(comment.text, "📦");
   assert.equal(comment.statusSet, SHIPPED);
   assert.ok(comment.editedAt);
   assertThumbsUp(messageId);

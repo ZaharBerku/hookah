@@ -630,6 +630,22 @@ Setup:
 Message ids are stored as unique: the feature assumes one channel and one discussion group.
 Comments and header edits of one order are serialized in memory, which assumes a single Strapi instance.
 
+### Pinned active orders
+
+Set `ORDER_TELEGRAM_ACTIVE_INDEX=true` on the Strapi HTTP server and restart to enable the list. It defaults to off and works independently of carrier polling. Configure all five order bot settings above. The bot needs channel administrator rights to post and edit messages (`can_post_messages` and `can_edit_messages`, including pinning in a channel). Use a private staff channel and its numeric `-100…` ID. The list and the original posts are visible to channel members.
+
+The bot silently pins the first page after publishing it, even for an empty list. It retries until Telegram confirms the pin, then leaves it alone. If staff unpin that message, it stays unpinned across refreshes and restarts. Staff can pin it again manually. Deleting the first page makes the bot publish and pin a replacement. The bot never unpins or deletes messages.
+
+Every open order appears, including older rows without a status, post or waybill. Only completed and cancelled orders are excluded. The number links to the first registered part of the order when available. Use the comments under that order for commands. A missing post leaves a plain number. The list shows problems first, then order numbers in ascending order within each priority. The fraction counts verified collections out of expected parcels. Carrier acceptance alone does not establish arrival or collection.
+
+Each page holds at most 25 orders. The first page shows the total and links to the second and last pages. Other pages link to the first and their neighbors. Appending an order usually changes only the summary and the last page. Opening a new page also changes the previous last page. A change in priority or the removal of an early order can shift rows across many pages.
+
+The HTTP process refreshes at startup, coalesces committed changes for 1.5 seconds and reconciles every minute. It edits the first page first, resumes where it left off on long lists and clears unused pages last for later reuse. Unchanged active pages become eligible for a repair edit after 15 minutes. A missing page gets a replacement and updated links. During a large refresh, some links can temporarily lead to a heading or older content. Order rows are written only after the message ID is saved. If an initial send succeeds but its response is lost, an unpinned heading can remain.
+
+The index spaces requests at least four seconds apart per channel, including across batches and restarts. This budgets 15 requests per minute for the index. Other bot activity shares the channel limit. After about 12 requests the worker finishes the current page and schedules another batch with fresh order data. A 400 or 403 denial of pinning delays the next pin attempt for that message by one minute, even across restarts. Page edits and cleanup continue. A replacement first page gets its own pin attempt. Telegram's `retry_after` stops the entire batch immediately and takes priority over the default one-minute delay. After a permission failure, restore the bot's channel rights and allow the next retry.
+
+Preserve the private `order_telegram_active_index` table across restarts. It stores the channel, page IDs, pin confirmation, content digests, check times, progress, worker lease and request deadlines. Setting the flag to `false` stops updates after restart and leaves the last messages in place.
+
 ### Commands in the order comments
 
 Only group administrators can run commands; anyone else gets a reply and nothing changes. A command is the emoji at the start of a new comment. Positions are the 1-based item numbers of the order's first posts (`1️⃣`, `2️⃣`, …); `№` or `#` before a number is accepted, and `х2` (Latin or Cyrillic `x`, `×` or `*`) after a position limits the quantity. Numbers can also be typed as the keycap emoji the post uses (`1️⃣0️⃣` or `🔟` is position 10) or in other Unicode digits. Text after the positions is a free note. A quantity of 0 or of three or more digits rejects the whole command, and so do more than 20 positions.
@@ -654,6 +670,44 @@ Known limits:
 - An order form opened in the admin panel before a Telegram item change and saved afterwards is refused with "Items of an order that is not cancelled cannot be edited" unless the order is cancelled. On a cancelled order such a stale save overwrites the items and the order stops accepting item commands. Reload the form before saving.
 - The hold ends after seven days even when the supplier site still lists the product wrongly.
 - Analytics outside Strapi (Google Analytics) keep the original purchase.
+
+### Nova Poshta tracking
+
+The Strapi HTTP process checks open orders at startup and every 15 minutes when polling is enabled. Private tracking tables live outside the public order schema. Telegram commands work with polling disabled. A bare 📦 still sets the shipping status manually. A shipping note such as `📦 ok` can ship an active order. On completed or cancelled orders the bot keeps the note and explains how to use a bare 📦. The order lock protects the decision, including a refusal. Replaying the message after reopening cannot apply a rejected note. Temporary failures remain retryable.
+
+| Server setting | Effect |
+| --- | --- |
+| `ORDER_TRACKING_MODE=off` | Default. No carrier calls or automatic transitions. Expired command payloads are cleared in every mode. Replay markers remain. |
+| `ORDER_TRACKING_NOVA_API_KEY` | Private Strapi secret for `TrackingDocument.getStatusDocuments`. Use a dedicated server key. Never expose it to the storefront or print requests and responses. |
+| `ORDER_TRACKING_MODE=dry-run` | Sends registered numbers and the normalized recipient phone to Nova Poshta. Logs aggregate predictions only. The fixed counters `stages` and `identities` count parcels. Each affected order contributes its highest-priority issue to `problems`. No order IDs, personal data, external codes or error texts appear in these counts. Leaves evidence, orders, stock, reports and Telegram untouched. |
+| `ORDER_TRACKING_MODE=live` | Requires the key and `ORDER_TRACKING_VERIFIED=own-and-partner`. Missing credentials, missing confirmation or an unknown mode disable polling. |
+
+Keep live mode disabled until an authorized operator checks both shop and partner responses against known shipment histories. Include a cash-on-delivery shipment from each source. Confirm the date formats, direct shipment fields, masked and missing recipient data, settlement names and branch numbers, collection, refusals, returns and linked money transfers. Compare dry-run totals on a controlled set. Set the verification flag only after both checks pass. To stop automatic writes, set the mode to `off` and restart Strapi.
+
+Register one number with `📦 <number>` or one slot at a time with `📦 2/3 <number>`. An older order without a status stays in the list. Set an active status before registering its first number. Use the final expected count. A missing slot prevents both transitions. To correct a link use `📦 replace 2/3 <number>`, `📦 remove 2` or `📦 total 3`. The same administrator must reply under the same order with `📦 confirm <code>` within ten minutes. Telegram identifies anonymous administrators by the sending chat, so those posting as the same chat share one identity. Removing the last number clears tracking, including when a smaller total removes every registered slot. Tracking comments are visible to members of the Telegram group.
+
+For `verify`, independently check the recipient of the direct shipment, then use `📦 verify 2 <number>` followed by confirmation. This approves only the association for that recipient and number. A missing or compatible masked phone requires review. Compatible initials and masked names require manual confirmation or a later exact match for the masked field. Each name token can match only once. Common settlement prefixes with or without a dot are ignored. The bot compares regions when both addresses explicitly name one. Recognized spelling variants and transliterations require an exact recipient phone and manual review. Other name, city, region, branch and phone conflicts block verification. After correcting the recipient in Strapi, wait for fresh direct evidence covering each conflicting field. An omitted field cannot clear a conflict.
+
+If `PhoneRecipient` matches the order but `TrusteeRecipientPhone` differs, the bot flags a mismatch even while the parcel is in transit. This blocks automatic shipment and completion. Neither `📦 verify` nor a later response that omits the trustee phone clears the mismatch. Check the shipment and update the order status manually. Leave correct customer details unchanged.
+
+Forward changes between processing, confirmed and shipped keep tracking active, including standalone 👌 and 📦. A backstep, reopening a closed order or a missing or inconsistent status stamp pauses automatic transitions. Later forward commands, slot edits and recipient verification preserve the pause. To resume an open tracked order, send `📦 resume` and then `📦 confirm <code>`. This keeps all numbers and waits for fresh carrier evidence. Repeating a number or a count has no effect.
+
+One sequential request per order covers at most 99 numbers, with a ten-second timeout and a 2 MiB response limit. Each transition requires a single successful response covering every slot from 1 through N. The poller checks `Number`, the creation time against the order, and `PhoneRecipient` against the order phone. It checks available recipient names, city and branch for conflicts. The request phone, a masked phone and the sender phone cannot establish identity. Dates are interpreted in Kyiv time to the second. Unknown formats and ambiguous times require review.
+
+- Code 1 means the label exists. Codes 4–8, 41 and 101 count as carrier acceptance. The order ships once all parcels are accepted or collected. When a status description is present, the bot requires a recognized description for acceptance or full collection. Unsupported or contradictory wording and partial collection prevent both transitions.
+- Codes 9–11 also require a valid `RecipientDateTime` after creation and by the time of the check. Only full collection completes an order. The [tracking field reference](https://pkg.go.dev/github.com/RomaBilka/parcel-tracking/pkg/determine-delivery/carriers/np) distinguishes collection from branch arrival. See also [Nova Poshta's return linkage](https://novaposhta.ua/additional-services/easy-return/).
+- Both `OwnerDocumentType` and `LastCreatedOnTheBasisDocumentType` must be present and empty. Ambiguous links, redelivery or cash-on-delivery fields and unsuccessful delivery attempts produce `linked`. Code 106 alone also means `linked` and can never authorize completion. Independent evidence of a return still blocks the number. Neither transition is allowed until a fresh direct response clears the ambiguity. A persistent transfer may need manual completion. No payout is inferred.
+- A return or partial return, refusal, redirection, deletion or waybill predating the order keeps that number blocked on later polls. Correct the link or handle the order manually. The `resume` command cannot clear this block.
+
+Carrier calls run outside the order lock. Each status transition checks the previous status and timestamp under the same order lock, invalidates pending confirmations and advances or clears the tracking stamp. An in-flight poll must still match its original claim, status stamp, order, recipient and complete shipment snapshot. Temporary errors retry on the next sweep. Status changes use the normal stock lifecycle, Telegram header refresh and sheet paid rule. The next live sweep repairs missed header updates, including completed orders. The existing report reconciliation covers recent changes.
+
+After a transition rolls back, the worker repeats the same checks under the order lock before recording a warning. The active list shows `Не вдалося змінити статус` for that recipient and tracking state. The next successful reconciliation clears the warning. A changed recipient, status or parcel set invalidates it. The warning carries no carrier response or exception text.
+
+`readTrackingProgress(strapi, orderIds, now = Date.now())` in `src/order-tracking/progress.js` returns a map from numeric order IDs to `{ total, registered, accepted, delivered, problem }`. Accepted includes delivered. Untracked orders have zero counts. Deleted orders are omitted. No personal data or waybill numbers are exposed. The first applicable code in the exported `PROBLEM_PRIORITY` wins across all slots and the order itself, or `null` if none applies.
+
+1. `refused`, `return`, `redirected`, `deleted`, `old`, `mismatch`
+2. `linked`, `slots`, `verify`, `manual`
+3. `unknown`, `stale`, `retry`
 
 ### Storefront settings
 

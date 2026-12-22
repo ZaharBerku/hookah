@@ -1,0 +1,352 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createRequire } from "node:module";
+
+const require = createRequire(import.meta.url);
+const { assess } = require("../src/order-tracking/evidence");
+const { getDocuments, phoneOf } = require("../src/order-tracking/nova");
+const { trackingConfig } = require("../src/order-tracking/sync");
+const { progressOf } = require("../src/order-tracking/progress");
+const config = require("../config/order-tracking");
+
+const at = Date.parse("2026-12-20T10:00:00Z");
+const order = {
+  createdAt: "2026-12-18T09:00:00Z", name: "Test", lastName: "User",
+  phoneNumber: "+380 50 000 00 00", address: "м. Київ, Київська обл.", department: "Відділення №42",
+};
+const ttn = "99999999999991";
+const phone = "380500000000";
+const row = {
+  Number: ttn, PhoneRecipient: phone, StatusCode: "9", Status: "Відправлення отримано",
+  OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "", DateCreated: "18-12-2026 11:00:00",
+  RecipientDateTime: "20.12.2026 12:00:00", RecipientFullName: "User Test Other",
+  CityRecipient: "Київ", WarehouseRecipientNumber: "42", PossibilityLightReturn: true, PartialReturnGoods: [],
+};
+const assessWith = (fields) => assess(order, { ...row, ...fields }, at);
+const request = { shipments: [{ ttn }], apiKey: "test-only", phoneNumber: order.phoneNumber };
+
+test("tracking is opt-in and live requires separate verification and a private key", () => {
+  const read = (env) => trackingConfig({ config: { get: () => config({ env: (key, fallback) => env[key] ?? fallback }) } });
+  const live = { ORDER_TRACKING_MODE: "live", ORDER_TRACKING_NOVA_API_KEY: "local" };
+  const verified = { ORDER_TRACKING_VERIFIED: "own-and-partner" };
+  assert.equal(read({}).mode, "off");
+  assert.equal(read(live).mode, "off");
+  assert.equal(read({ ...verified, ORDER_TRACKING_MODE: "live", NEXT_PUBLIC_NOVA_API_KEY: "other" }).mode, "off");
+  assert.equal(read({ ...live, ...verified, ORDER_TRACKING_MODE: "LIVE" }).mode, "off");
+  assert.equal(read({ ...live, ...verified }).mode, "live");
+  assert.equal(read({ ...live, ORDER_TRACKING_MODE: "dry-run" }).mode, "dry-run");
+});
+
+test("only receipt codes with a timely recipient collection on a direct document count", () => {
+  for (const StatusCode of ["9", 9, 10, "11"]) {
+    assert.deepEqual(assessWith({ StatusCode }), { stage: "delivered", identity: "matched" });
+  }
+  const noReceipt = { RecipientDateTime: "", Status: undefined };
+  for (const StatusCode of [4, 41, "5", 6, 7, 8, "101"]) {
+    assert.equal(assessWith({ ...noReceipt, StatusCode }).stage, "accepted");
+  }
+  assert.equal(assessWith({ ...noReceipt, StatusCode: 1 }).stage, "created");
+  for (const StatusCode of [2, 3, 12, 102, 103, 104, 105, 106, 111, 112, 500, "09", "9 ", [9], null]) {
+    assert.ok(!["created", "accepted", "delivered"].includes(assessWith({ StatusCode }).stage));
+  }
+  for (const fields of [
+    { StatusCode: 7 }, { Status: "Прибув на відділення" }, { Status: "Відправлення отримано після повернення" },
+    { Status: "Відправлення отримано відправником" }, { Status: [row.Status] }, { PartialReturnGoods: [{}] },
+    { RecipientDateTime: null, ActualDeliveryDate: row.RecipientDateTime },
+    { RecipientDateTime: "20.12.2026 12:00:01" }, { RecipientDateTime: "18.12.2026 10:59:59" },
+    { RecipientDateTime: "20-12.2026 12:00:00" }, { RecipientDateTime: row.DateCreated },
+    { DateCreated: "18-12-2026 10:59:59" }, { DateCreated: "2026-12-20 12:00:01" },
+    { DateCreated: undefined }, { RecipientDateTime: "31.11.2026 11:00:00" },
+    { OwnerDocumentType: undefined }, { OwnerDocumentType: "Return" }, { OwnerDocumentNumber: ttn },
+    { LastCreatedOnTheBasisDocumentType: "Redirecting" }, { CreatedOnTheBasis: ttn },
+    { LightReturnNumber: ttn }, { IsLightReturn: true }, { Redelivery: "1" }, { PartialReturnGoods: true },
+    { UndeliveryReasons: "refused" }, { LastCreatedOnTheBasisNumber: ttn },
+  ]) {
+    const result = assessWith(fields);
+    assert.notEqual(result.stage, "delivered", JSON.stringify(fields));
+    assert.notEqual(result.identity, "missing");
+  }
+});
+
+test("only supported descriptions can corroborate a receipt or acceptance code", () => {
+  for (const Status of ["Відправлення отримано.", "Відправлення отримано 20.12.2026 12:00:00"]) {
+    assert.equal(assessWith({ Status }).stage, "delivered");
+  }
+  for (const Status of [
+    "Відправлення отримано частково", "Відправлення отримано. Не повністю",
+    "Відправлення отримано 19.12.2026", "Відправлення отримано невідомо ким",
+  ]) assert.notEqual(assessWith({ Status }).stage, "delivered");
+  const acceptance = { StatusCode: 7, RecipientDateTime: "" };
+  assert.equal(assessWith({ ...acceptance, Status: "Прибув на відділення" }).stage, "accepted");
+  for (const Status of ["Відправник створив накладну, але ще не надав до відправки",
+    "Відправлення отримано частково", "Невідомий стан", ""]) {
+    assert.notEqual(assessWith({ ...acceptance, Status }).stage, "accepted");
+  }
+  for (const Status of ["Часткове повернення товару", "Частину посилки повернено", "Відправлення частково повернуто"]) {
+    assert.equal(assessWith({ StatusCode: 106, Status }).stage, "return");
+  }
+});
+
+const arrival = "Відправлення у місті Київ, орієнтовна доставка до ВІДДІЛЕННЯ-42 21-12. " +
+  "Очікуйте додаткове повідомлення про прибуття.";
+
+test("transit descriptions corroborate only their own codes and never a receipt", () => {
+  for (const [StatusCode, Status] of [
+    [4, "Відправлення у місті Київ."], ["41", "Відправлення у місті Київ."],
+    [5, "Відправлення прямує до міста Київ."], [6, arrival],
+    [5, "Відправлення прямує до м. Дніпро."],
+    [6, "Відправлення у м. Чернівці. Очікуйте повідомлення про прибуття"],
+    [7, "Прибув у відділення"], [8, "Прибув на відділення (завантажено в Поштомат)"],
+    [101, "На шляху до одержувача"], [4, "Відправлення у місті Кам’янець-Подільський."],
+    [5, "Відправлення прямує до міста Біла Церква."],
+  ]) {
+    const transit = { StatusCode, Status, RecipientDateTime: "" };
+    assert.deepEqual(assessWith(transit), { stage: "accepted", identity: "matched" }, Status);
+    for (const other of [4, 5, 6, 7]) {
+      if (other === StatusCode || (other === 4 && StatusCode === "41")) continue;
+      assert.equal(assessWith({ ...transit, StatusCode: other }).stage, "unknown");
+    }
+    assert.equal(assessWith({ Status }).stage, "unknown");
+    assert.equal(assessWith({ StatusCode, Status }).stage, "unknown");
+    assert.equal(assessWith({ ...transit, Status: Status + " Частково" }).stage, "linked");
+    assert.equal(assessWith({ ...transit, Status: Status + " Не передано" }).stage, "unknown");
+    assert.equal(assessWith({ ...transit, PartialReturnGoods: [{}] }).stage, "return");
+  }
+});
+
+test("a conflicting trustee phone blocks transit and stays blocked when later responses omit it", () => {
+  for (const [StatusCode, Status] of [
+    [5, "Відправлення прямує до м. Київ."],
+    [6, "Відправлення у м. Київ. Очікуйте повідомлення про прибуття"],
+  ]) {
+    const transit = { ...row, StatusCode, Status, RecipientDateTime: "", CreatedOnTheBasis: [] };
+    assert.deepEqual(assess(order, transit, at), { stage: "accepted", identity: "matched" });
+    const conflict = assess(order, { ...transit, TrusteeRecipientPhone: "380500000001" }, at);
+    assert.equal(conflict.stage, "mismatch");
+    assert.equal(conflict.identity, "mismatch");
+    assert.ok(conflict.conflicts.trustee);
+    const next = assess(order, transit, at, conflict);
+    assert.deepEqual(next, conflict);
+    assert.deepEqual(assess(order, row, at, next), conflict);
+  }
+});
+
+test("incomplete, contradictory and unverified descriptions cannot authorize a transition", () => {
+  for (const [StatusCode, Status] of [
+    [4, "Відправлення у місті Київ не прийнято."], [41, "Відправлення у місті."],
+    [4, "Відправлення у місті Не Прийнято."], [41, "Відправлення у місті Невідомо."],
+    [5, "Відправлення прямує до міста Київ, але ще не надано до відправки."],
+    [5, "Відправлення не прямує до міста Київ."], [5, "Відправлення прямує до міста 123."],
+    [5, "Відправлення прямує до м. Не Прийнято."], [5, "Відправлення прямує до м. Дніпро"],
+    [6, "Відправлення у м. Чернівці."], [6, "Відправлення у м. Невідомо. Очікуйте повідомлення про прибуття"],
+    [6, "Відправлення у місті Чернівці. Очікуйте повідомлення про прибуття"],
+    [6, arrival.replace("21-12", "32-13")], [6, arrival.replace("21-12", "31-02")],
+    [6, arrival.replace("-42", "-43")], [6, arrival.split(". ")[0]],
+    [7, "Не прибув у відділення"], [8, "Прибув на відділення (не завантажено в Поштомат)"],
+    [101, "На шляху до одержувача лише частина відправлення"],
+  ]) assert.equal(assessWith({ StatusCode, Status, RecipientDateTime: "" }).stage, "unknown", Status);
+  for (const [StatusCode, Status] of [
+    [10, "Відправлення отримано 20.12.2026. Протягом доби ви одержите SMS-повідомлення про надходження " +
+      "грошового переказу та зможете отримати його в касі відділення «Нова пошта»."],
+    [11, "Відправлення отримано 20.12.2026. Грошовий переказ видано одержувачу."],
+  ]) assert.equal(assessWith({ StatusCode, Status }).stage, "unknown");
+});
+
+test("explicit regions and distinct name tokens must agree", () => {
+  const location = { ...order, address: "с. Іванівка, Київська обл." };
+  for (const CityRecipient of ["Іванівка (Одеська обл.)", "с. Іванівка, Одеська область"]) {
+    assert.equal(assess(location, { ...row, CityRecipient }, at).stage, "mismatch");
+  }
+  for (const CityRecipient of ["Іванівка (Київська область)", "Іванівка"]) {
+    assert.equal(assess(location, { ...row, CityRecipient }, at).identity, "matched");
+  }
+  assert.equal(assess({ ...location, address: "Іванівка" },
+    { ...row, CityRecipient: "Іванівка (Одеська обл.)" }, at).identity, "matched");
+  const repeated = { ...order, name: "Test", lastName: "Test" };
+  assert.equal(assess(repeated, row, at).stage, "mismatch");
+  assert.equal(assess(repeated, { ...row, RecipientFullName: "Test Test" }, at).identity, "matched");
+});
+
+test("inflected explicit regions agree in either direction without hiding other regions", () => {
+  const match = (expected, actual, previous) => assess({ ...order, address: "с. Іванівка, " + expected },
+    { ...row, CityRecipient: "Іванівка (" + actual + ")" }, at, previous);
+  for (const [expected, actual] of [
+    ["Київська обл.", "Київській області"], ["Київська обл.", "Київської обл."],
+    ["Київська обл.", "Київською областю"], ["Київська обл.", "Київську область"],
+    ["Донецька область", "Донецької обл."], ["Запорізька обл.", "Запорізькій області"],
+    ["Івано-Франківська обл.", "Івано-Франківської області"],
+  ]) {
+    assert.equal(match(expected, actual).identity, "matched", actual);
+    assert.equal(match(actual, expected).identity, "matched", expected);
+    assert.ok(match(expected, "Одеській області").conflicts.region);
+  }
+  const conflict = match("Київська обл.", "Одеської обл.");
+  assert.ok(conflict.conflicts.region);
+  assert.equal(match("Київська обл.", "Київської обл.", conflict).stage, "mismatch");
+  assert.equal(match("Одеська обл.", "Одеській області", conflict).identity, "matched");
+});
+
+test("compatible masked names and initials require review and cannot erase visible conflicts", () => {
+  const recipient = { ...order, name: "Іван", lastName: "Петренко" };
+  const withName = (RecipientFullName, extra, previous) =>
+    assess(recipient, { ...row, RecipientFullName, ...extra }, at, previous);
+  for (const name of ["***", "Петренко І.", "Петренко І. М.", "П*******о І***", "І. Петренко", "І*** Петренко", "*** І***"]) {
+    assert.equal(withName(name).identity, "missing", name);
+    assert.equal(withName(name, { PhoneRecipient: "" }).identity, "missing");
+    assert.equal(withName(name, { RecipientFullNameEW: "Петренко Петро" }).stage, "mismatch");
+    assert.equal(withName(name, { WarehouseRecipientNumber: 7 }).stage, "mismatch");
+  }
+  for (const name of ["Петренко П.", "К*******о І***", "Петренко Петро", "*** Коваленко"]) {
+    assert.equal(withName(name).stage, "mismatch", name);
+  }
+  assert.equal(withName("Петренко І.", {}, withName("Петренко Петро")).stage, "mismatch");
+  assert.equal(withName("???").stage, "unknown");
+});
+
+test("compares explicit recipient evidence, never the request phone, sender or masked suffix", () => {
+  assert.equal(phoneOf("0500000000"), phone);
+  assert.equal(phoneOf("38050000000000"), null);
+  assert.equal(assessWith({ PhoneRecipient: "", Phone: phone, PhoneSender: phone }).identity, "missing");
+  assert.equal(assessWith({ PhoneRecipient: "38050*****00" }).identity, "missing");
+  for (const fields of [
+    { PhoneRecipient: "38050*****01" }, { PhoneRecipient: "380500000001" }, { PhoneRecipient: "0000" },
+    { RecipientFullName: "Another Client" }, { PhoneRecipient: "", CityRecipient: "Львів" },
+    { RecipientFullNameEW: "Another Client" }, { TrusteeRecipientPhone: "380500000001" },
+    { WarehouseRecipientNumber: 7 }, { WarehouseRecipient: "Відділення №7" },
+  ]) assert.equal(assessWith(fields).identity, "mismatch");
+});
+
+test("only an empty basis list clears the link check and other evidence still applies", () => {
+  const direct = { CreatedOnTheBasis: [], Redelivery: 0 };
+  assert.deepEqual(assessWith(direct), { stage: "delivered", identity: "matched" });
+  assert.equal(assessWith({ ...direct, RecipientDateTime: undefined }).stage, "unknown");
+  assert.equal(assessWith({ ...direct, TrusteeRecipientPhone: "380500000001" }).stage, "mismatch");
+  assert.equal(assessWith({ ...direct, PartialReturnGoods: [{}] }).stage, "return");
+  assert.equal(assessWith({ ...direct, ReturnNumber: ttn }).stage, "return");
+  for (const fields of [
+    { Redelivery: 1 }, { CreatedOnTheBasisNumber: [] }, { LastCreatedOnTheBasisDocumentType: "Return" },
+    { OwnerDocumentNumber: [] }, { UndeliveryReasons: [] },
+  ]) assert.equal(assessWith({ ...direct, ...fields }).stage, "linked");
+  for (const CreatedOnTheBasis of [[ttn], [{}], [null], [[]], { length: 0 }, "[]", null, false, 0, ""]) {
+    assert.equal(assessWith({ CreatedOnTheBasis }).stage, "linked");
+  }
+});
+
+test("ambiguous links and failed attempts do not prove a return or a collection", () => {
+  assert.deepEqual(assessWith({ StatusCode: 106 }), { stage: "linked" });
+  assert.deepEqual(assessWith({ StatusCode: "106", IsReturn: true }), { stage: "return" });
+  assert.deepEqual(assessWith({ StatusCode: "106", Status: "Відправлення повернуто" }), { stage: "return" });
+  for (const fields of [
+    { Redelivery: 1 }, { RedeliveryNum: ttn }, { RedeliverySum: "500" }, { OwnerDocumentNumber: ttn },
+    { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }, { LastCreatedOnTheBasisNumber: ttn },
+    { CreatedOnTheBasis: ttn }, { UndeliveryReasons: "attempt" }, { UndeliveryReasonsSubtypeDescription: "absent" },
+    { Status: "Відправлення отримано. Зворотня доставка коштів" }, { Status: "Не отримано" },
+    { Status: "Не отримано відправником" }, { IsReturn: "unknown" }, { LightReturnNumber: "pending" },
+  ]) {
+    for (const StatusCode of [7, 9, 10, 11]) {
+      assert.deepEqual(assessWith({ StatusCode, ...fields }), { stage: "linked" });
+    }
+  }
+  for (const fields of [
+    { IsReturn: true }, { ReturnNumber: ttn }, { LightReturnNumber: ttn }, { PartialReturnGoods: [{}] },
+    { Status: "Відправлення отримано відправником" }, { Status: "Відправлення повернуто" }, { StatusCode: 105 },
+  ]) assert.equal(assessWith({ ...fields, Redelivery: 1 }).stage, "return");
+  assert.equal(assessWith({ Redelivery: 1, PhoneRecipient: "380500000001" }).stage, "mismatch");
+  assert.equal(assessWith({ RecipientFullName: "***" }).identity, "missing");
+  assert.notEqual(assessWith({ CityRecipient: {} }).stage, "delivered");
+});
+
+test("settlement prefixes normalize safely and only known spelling variants with exact phones allow review", () => {
+  const recipient = { ...order, name: "Іван", lastName: "Петренко" };
+  const parcel = { ...row, RecipientFullName: "Петренко Іван" };
+  for (const prefix of ["м.", "м ", "с. ", "с ", "смт ", "смт. ", "с-ще ", "с-ще. ", "сел ", "селище "]) {
+    assert.equal(assess({ ...recipient, address: prefix + "Козин, обл." },
+      { ...parcel, CityRecipient: "Козин" }, at).identity, "matched", prefix);
+  }
+  for (const fields of [
+    { address: "Киев" }, { address: "Kyiv" }, { name: "Ivan", lastName: "Petrenko" }, { name: "Иван" },
+  ]) {
+    const variant = { ...recipient, ...fields };
+    assert.equal(assess(variant, parcel, at).identity, "missing");
+    for (const extra of [
+      { PhoneRecipient: "" }, { PhoneRecipient: "38050*****00" }, { PhoneRecipient: "380500000001" },
+      { TrusteeRecipientPhone: "380500000001" }, { WarehouseRecipientNumber: 44 },
+      { WarehouseRecipient: "Відділення 43" }, { RecipientFullNameEW: "Петренко Петро" },
+      { CityRecipient: "Львів" },
+    ]) assert.ok(["mismatch", "unknown"].includes(assess(variant, { ...parcel, ...extra }, at).stage));
+  }
+  for (const fields of [
+    { address: "Суми" }, { name: "Petro" }, { name: "Ivan", lastName: "Petryk" }, { department: "Відділення 43" },
+  ]) assert.equal(assess({ ...recipient, ...fields }, parcel, at).stage, "mismatch");
+});
+
+test("one bounded POST matches by number and keeps secrets out of the URL", async () => {
+  let call;
+  const fetchImpl = async (url, options) => {
+    call = { url, options };
+    return Response.json({ success: true, errors: [], data: [row] });
+  };
+  assert.deepEqual((await getDocuments({ ...request, fetchImpl })).get(ttn), row);
+  assert.equal(call.url, "https://api.novaposhta.ua/v2.0/json/");
+  assert.equal(call.options.redirect, "error");
+  assert.equal(call.options.method, "POST");
+  assert.ok(call.options.signal instanceof AbortSignal);
+  assert.deepEqual(JSON.parse(call.options.body), {
+    apiKey: request.apiKey, modelName: "TrackingDocument", calledMethod: "getStatusDocuments",
+    methodProperties: { Documents: [{ DocumentNumber: ttn, Phone: phone }] },
+  });
+  call = null;
+  for (const shipments of [[], [{ ttn: "junk" }], [{ ttn }, { ttn }],
+    Array.from({ length: 100 }, (_, i) => ({ ttn: String(99000000000000 + i) }))]) {
+    assert.equal(await getDocuments({ ...request, shipments, fetchImpl }), null);
+  }
+  assert.equal(call, null);
+});
+
+test("drops conflicting, oversized, malformed, unsuccessful or ambiguous replies", async () => {
+  const body = { success: true, data: [row] };
+  for (const extra of [
+    { success: "true" }, { success: false }, { errors: ["error"] }, { warnings: ["warning"] },
+    { errorCodes: [1] }, { data: {} }, { data: [row, row] }, { data: [row, { Number: "unknown" }] },
+    { data: [null] }, { data: [{ ...row, Number: Number(ttn) }] }, { noise: "x".repeat(2_100_000) },
+  ]) {
+    assert.equal(await getDocuments({ ...request, fetchImpl: async () => Response.json({ ...body, ...extra }) }), null);
+  }
+  for (const fetchImpl of [
+    async () => new Response("bad json"), async () => Response.json(body, { status: 429 }),
+    async () => { throw new Error(request.apiKey); },
+    async () => Response.json(body, { headers: { "content-length": "3000000" } }),
+  ]) assert.equal(await getDocuments({ ...request, fetchImpl }), null);
+});
+
+test("counts verified, fresh, contiguous slots and exposes only a fixed problem vocabulary", () => {
+  const slot = (slot) => ({ slot, carrier: { stage: "delivered", identity: "matched", checkedAt: at, recipientKey: "key" } });
+  const progress = (shipments) => progressOf({ shipments, total: 2 }, "key", at);
+  assert.equal(progress([slot(1), slot(3)]).problem, "slots");
+  assert.equal(progress([slot(1), slot(1)]).problem, "slots");
+  assert.equal(progress([slot(1), { slot: 2, carrier: { ...slot(2).carrier, stage: ttn } }]).problem, "unknown");
+  assert.equal(progress([slot(1), { slot: 2, carrier: { ...slot(2).carrier, recipientKey: "other" } }]).delivered, 1);
+  assert.equal(progressOf({ shipments: [slot(1)], total: 1 }, "key", at + 1800001).problem, "stale");
+});
+
+test("problem priority is stable across slots, missing parcels and manual holds", () => {
+  const problems = ["refused", "return", "redirected", "deleted", "old", "mismatch", "linked",
+    "slots", "verify", "manual", "unknown", "stale", "retry"];
+  const check = (pair) => {
+    const shipments = pair.filter((problem) => !["slots", "manual"].includes(problem)).map((problem, i) => ({
+      slot: i + 1,
+      carrier: {
+        stage: problem === "verify" ? "delivered" : problem,
+        identity: "missing", checkedAt: problem === "stale" ? 0 : at, recipientKey: "key",
+      },
+    }));
+    const total = shipments.length + Number(pair.includes("slots"));
+    return progressOf({ total, shipments }, "key", at, pair.includes("manual")).problem;
+  };
+  for (const [i, first] of problems.entries()) {
+    for (const second of problems.slice(i + 1)) {
+      assert.equal(check([first, second]), first, first + " before " + second);
+      assert.equal(check([second, first]), first, second + " before " + first);
+    }
+  }
+});

@@ -133,7 +133,7 @@ const saveComment = async (strapi, orderId, described) => {
     }
     const previousText = row[c.text] ?? null;
     if (isOlderThanStored(described, row[c.editedAt])) {
-      return { id: row.id, created: false, previousText, text: previousText ?? "" };
+      return { id: row.id, created: false, previousText, text: previousText ?? "", outdated: true };
     }
     await t.comments(trx).where("id", row.id).update(changes);
     return { id: row.id, created: false, previousText, text: described.text };

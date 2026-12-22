@@ -88,11 +88,11 @@ const stageOf = (order, row, now) => {
   if (code === "102" || code === "103" || refusalLabel.test(label)) return "refused";
   if (code === "2") return "deleted";
   if (code === "104" || redirectLabel.test(label)) return "redirected";
-  if (code === "105" || code === "106" || returned(row) || returnLabel.test(label)) return "return";
+  if (code === "105" || returned(row) || returnLabel.test(label)) return "return";
   const created = carrierTime(row.DateCreated);
   const placed = order.createdAt ? new Date(order.createdAt).getTime() : NaN;
   if (created < Math.floor(placed / 1000) * 1000) return "old";
-  if (indirect(row) || problemLabel.test(label)) return "linked";
+  if (code === "106" || indirect(row) || problemLabel.test(label)) return "linked";
   if (!Number.isFinite(placed) || !Number.isFinite(created) || created > now ||
     row.OwnerDocumentType !== "" || row.LastCreatedOnTheBasisDocumentType !== "" ||
     (row.Status != null && typeof row.Status !== "string")) return "unknown";

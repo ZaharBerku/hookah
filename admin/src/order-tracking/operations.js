@@ -3,6 +3,7 @@
 const { randomBytes } = require("node:crypto");
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { STATUS } = require("../order-telegram/texts");
+const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const {
   TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, freshEvidence, readTracking, recipientKey, statusStamp,
 } = require("./store");
@@ -123,7 +124,9 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
       await trx(COMMANDS).where({ message_id: messageId }).update({ token, proposal });
       return { outcome: "pending", text: replies.confirm(check.summary, token) };
     }
-    return mutate(trx, orderId, state, command, recipient, order);
+    const result = await mutate(trx, orderId, state, command, recipient, order);
+    if (result.outcome === "tracking") queueActiveRefresh(strapi);
+    return result;
   });
 
 module.exports = { applyTracking };

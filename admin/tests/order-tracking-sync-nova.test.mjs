@@ -82,6 +82,9 @@ test("compares explicit recipient evidence, never the request phone, sender or m
 });
 
 test("ambiguous links and failed attempts do not prove a return or a collection", () => {
+  assert.deepEqual(assessWith({ StatusCode: 106 }), { stage: "linked" });
+  assert.deepEqual(assessWith({ StatusCode: "106", IsReturn: true }), { stage: "return" });
+  assert.deepEqual(assessWith({ StatusCode: "106", Status: "Відправлення повернуто" }), { stage: "return" });
   for (const fields of [
     { Redelivery: 1 }, { RedeliveryNum: ttn }, { RedeliverySum: "500" }, { OwnerDocumentNumber: ttn },
     { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }, { LastCreatedOnTheBasisNumber: ttn },

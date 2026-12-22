@@ -257,6 +257,7 @@ test("a linked transfer or failed attempt blocks both transitions until fresh di
     row(ttn, 7, { Redelivery: 1 }), row(ttn, 10, { RedeliveryNum: number() }),
     row(ttn, 11, { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }),
     row(ttn, 9, { UndeliveryReasonsSubtypeDescription: "absent", PhoneRecipient: "" }),
+    row(ttn, 106, { Status: "Одержано і створено ЄН зворотньої доставки", RecipientDateTime: "20.12.2026 12:00:00" }),
   ]) {
     assert.equal((await poll([parcel])).problem, 1);
     assert.deepEqual(await progress(order), { total: 1, registered: 1, accepted: 0, delivered: 0, problem: "linked" });

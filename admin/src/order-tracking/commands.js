@@ -12,10 +12,25 @@ const verify = /^verify\s+([1-9]\d?)\s+([1-9]\d{13})$/;
 const total = /^total\s+([1-9]\d?)$/;
 const confirm = /^confirm\s+([a-f0-9]{12})$/;
 
+const withinEdits = (word, target, left) => {
+  if (!left) return word === target;
+  if (Math.abs(word.length - target.length) > left) return false;
+  if (!word || !target) return true;
+  if (word[0] === target[0]) return withinEdits(word.slice(1), target.slice(1), left);
+  return withinEdits(word.slice(1), target.slice(1), left - 1) ||
+    withinEdits(word.slice(1), target, left - 1) || withinEdits(word, target.slice(1), left - 1);
+};
+
+const resemblesResume = (text) => {
+  const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu);
+  if (!words) return false;
+  return withinEdits(words[0], "resume", 2) || withinEdits(words.join(""), "resume", 2);
+};
+
 const parseTracking = (rest) => {
   const text = rest.trim();
   if (text === "resume") return { type: "tracking", kind: "resume" };
-  const looksLikeCommand = trackingStart.test(text) || tokenArgument.test(text) ||
+  const looksLikeCommand = trackingStart.test(text) || resemblesResume(text) || tokenArgument.test(text) ||
     latinSlotStart.test(text) || (slotArgument.test(text) && !ttnLabel.test(text));
   if (!looksLikeCommand && (text.match(/\p{N}/gu)?.length ?? 0) < 10) return null;
   const shipment = parcel.exec(text);

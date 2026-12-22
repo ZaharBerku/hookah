@@ -1,4 +1,5 @@
 module.exports = ({ env }) => ({
+  activeIndex: env("ORDER_TELEGRAM_ACTIVE_INDEX", "false") === "true",
   botToken: env("ORDER_TELEGRAM_BOT_TOKEN", ""),
   webhookSecret: env("ORDER_TELEGRAM_WEBHOOK_SECRET", ""),
   channelId: env("ORDER_TELEGRAM_CHANNEL_ID", ""),

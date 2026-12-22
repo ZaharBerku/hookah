@@ -34,6 +34,8 @@ test("malformed tracking input must never mark an order shipped", () => {
     `1/0 ${ttn}`, `2/1 ${ttn}`, `0/1 ${ttn}`, `1/100 ${ttn}`, `01/2 ${ttn}`, `/2 ${ttn}`,
     "1/2", "total", "total 0", "replace", `replace ${ttn}`, "verify 1", "confirm", "confirm xyz", "１２３",
     "remove", "remove 0", "remove 01", "remove 100", "remove 2/3", "remove 1 extra", "remove1", "resume 1", "Resume",
+    "resum", "rsume", "resme", "resuem", "resu", "resuume", "reusme", "res.me", "re sume", "/RESME!", "resme please",
+    "rеsumе", "résumé",
     "куьщму 1", "remve 1", "totl 2", "confrim 3fa9b1c2d4e5", "сщташкь abcdefabcdef",
     "remvoe1", "totla: 2", "remve 2/3", "remve 1 extra", "confrm abcdefabcdef", "ещефд 2",
     "REMOVE ?", "Confirm 123", "Total -1", "ТТН 1234567890", "ТТН 0000 0000 0000 00",

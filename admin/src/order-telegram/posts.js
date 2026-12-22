@@ -3,6 +3,7 @@
 const { randomBytes } = require("node:crypto");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { ORDER_POST_UID } = require("./content-types");
+const { queueActiveRefresh } = require("./active-scheduler");
 const { FORWARDED_CONTINUATION } = require("./texts");
 
 const CONTINUATION_CLAIM_MS = 2 * 60 * 1000;
@@ -116,7 +117,7 @@ const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}
   if (posts.length === 0) return 0;
   const t = getPostTables(strapi);
   const now = new Date();
-  return strapi.db.connection.transaction(async (trx) => {
+  const count = await strapi.db.connection.transaction(async (trx) => {
     let registered = 0;
     for (const [index, post] of posts.entries()) {
       const part = firstPart + index;
@@ -172,6 +173,8 @@ const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}
     }
     return registered;
   });
+  if (count) queueActiveRefresh(strapi);
+  return count;
 };
 
 const recordThread = async (strapi, { channelMessageId, threadMessageId, text }) => {

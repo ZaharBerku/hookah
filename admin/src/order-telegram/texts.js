@@ -148,7 +148,32 @@ const splitReply = (text) => {
 const ANONYMOUS_ADMIN = "анонімний адмін";
 const ADMIN_PANEL = "адмінка";
 
+const ACTIVE_LIST = {
+  title: (total) => `📋 <b>Активні замовлення · ${total}</b>`,
+  placeholder: "📋 Список активних замовлень",
+  retired: "Ця сторінка порожня. Актуальний список у закріпленому дописі.",
+  noPost: "без допису",
+  noTracking: "без ТТН",
+  delivered: (count, total) => `видано ${count}/${total}`,
+  problems: {
+    refused: "Відмова",
+    return: "Повернення",
+    redirected: "Переадресування",
+    deleted: "ТТН видалено",
+    old: "Стара ТТН",
+    mismatch: "Дані одержувача не збігаються",
+    linked: "Уточнити статус у НП",
+    slots: "Бракує ТТН",
+    verify: "Перевірити одержувача",
+    manual: "Пауза · 📦 resume",
+    unknown: "Невідомий статус",
+    stale: "Застарілі дані",
+    retry: "Повтор запиту",
+  },
+};
+
 module.exports = {
+  ACTIVE_LIST,
   TEXT_MAX,
   continuationTitle,
   FORWARDED_CONTINUATION,

@@ -6,6 +6,7 @@ const {
   syncOrderUpdate,
 } = require("../../utils/order-stock");
 const { queueHeaderRefresh } = require("../../../../order-telegram/header");
+const { queueActiveRefresh } = require("../../../../order-telegram/active-scheduler");
 const { queueOrderReport } = require("../../../../order-report/events");
 const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
 const { trackStatusChange } = require("../../../../order-tracking/store");
@@ -57,6 +58,7 @@ module.exports = {
       throw error;
     }
     queueOrderReport(strapi, result.id);
+    queueActiveRefresh(strapi);
   },
   async beforeUpdate(event) {
     const { where, data } = event.params;
@@ -71,5 +73,12 @@ module.exports = {
     if (event.result?.id == null) return;
     queueHeaderRefresh(strapi, event.result.id);
     queueOrderReport(strapi, event.result.id);
+    queueActiveRefresh(strapi);
+  },
+  afterDelete() {
+    queueActiveRefresh(strapi);
+  },
+  afterDeleteMany() {
+    queueActiveRefresh(strapi);
   },
 };

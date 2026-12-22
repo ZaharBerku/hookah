@@ -3,6 +3,7 @@
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { refreshOrderHeader } = require("../order-telegram/header");
+const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { STATUS } = require("../order-telegram/texts");
 const { observe } = require("./evidence");
 const { getDocuments } = require("./nova");
@@ -71,6 +72,7 @@ const reconcile = (strapi, snapshot, rows, { now, live, signal }) => {
       const stamp = statusStamp(saved);
       await tracking.update({ status_stamp: stamp, pending_header: stamp });
     }
+    queueActiveRefresh(strapi);
     return outcome;
   });
 };

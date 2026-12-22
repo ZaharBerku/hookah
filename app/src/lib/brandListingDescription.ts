@@ -60,7 +60,8 @@ function firstName(products: unknown[]) {
   for (const row of products) {
     const name = (row as { attributes?: { name?: unknown } } | null)?.attributes
       ?.name;
-    if (typeof name === "string" && name.trim()) return normalize(name);
+    if (typeof name === "string" && name.trim())
+      return normalize(name).replaceAll("«", "„").replaceAll("»", "“");
   }
 }
 
@@ -87,8 +88,10 @@ export async function brandListingDescription(
           { page }
         )
       : "";
-  const subject = normalize(heading) + suffix + ".";
-  const age = category === "pod" || category === "bong" ? t("age") : "";
+  const label = normalize(heading) + suffix;
+  const subject = label + ".";
+  const restricted = category === "bong" || category === "pod";
+  const age = restricted ? t("age") : "";
   const compose = (...facts: string[]) =>
     [subject, ...facts, age].filter(Boolean).join(" ");
   const total = list?.pagination?.total;
@@ -105,7 +108,7 @@ export async function brandListingDescription(
 
   const form = new Intl.PluralRules(locale).select(total);
   const values = { total: String(total), unit: t(form) };
-  if (category === "bong" || category === "pod") {
+  if (restricted && t.has(`details.${input.type}`)) {
     const count = t("sectionCount", values);
     const details = t(`details.${input.type}`, { name: input.name });
     const full = compose(count, details, t("deliveryCompact"));
@@ -118,8 +121,9 @@ export async function brandListingDescription(
   const shortDelivery = t("deliveryShort");
   const options: string[] = [];
   if (product) {
+    const subtype = category === "accessory" && input.subtype;
     const key =
-      category === "accessory" && input.subtype
+      restricted || subtype
         ? total === 1
           ? "subtypeSingle"
           : "subtypeSelection"
@@ -127,11 +131,25 @@ export async function brandListingDescription(
           ? "single"
           : "briefSelection";
     const selection = t(key, { ...values, product });
-    options.push(
-      compose(selection, delivery),
-      compose(selection, shortDelivery),
-      compose(selection)
-    );
+    if (restricted) {
+      options.push(
+        compose(selection, t("deliveryCompact")),
+        compose(selection)
+      );
+      if (total > 1)
+        options.push(
+          t("compactSelection", { heading: label, ...values, product }) +
+            " " +
+            age
+        );
+    } else {
+      options.push(
+        compose(selection, delivery),
+        compose(selection, shortDelivery)
+      );
+      if (subtype) options.push(compose(selection, t("deliveryCountry")));
+      options.push(compose(selection));
+    }
   }
   options.push(compose(count, delivery), compose(count, shortDelivery));
   return options.find(fits) ?? compose(count);

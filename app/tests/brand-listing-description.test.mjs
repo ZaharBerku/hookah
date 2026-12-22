@@ -121,34 +121,105 @@ for (const locale of ["uk", "ru"]) {
     assert.match(text, /6 пози/);
     assert.ok(!text.includes(name));
   });
-  test(`${locale} keeps cartridge compatibility separate from device and grinder facts`, async () => {
-    const cartridge = await describe(listing(2, "Special"), {
-      category: "pod",
-      type: "kartrydzhi",
-      name: "Elf Bar",
-      heading: uk ? "Картриджі Elf Bar" : "Картриджи Elf Bar"
-    });
-    assert.match(
-      cartridge,
+  test(`${locale} keeps a feminine product name in the nominative in both subtype forms`, async () => {
+    const options = {
+      subtype: "hlyniani",
+      name: "Gorilla",
+      slug: "gorilla",
+      heading: uk
+        ? "Глиняні чаші Gorilla для кальяну"
+        : "Глиняные чаши Gorilla для кальяна"
+    };
+    const product = uk
+      ? "Чаша для кальяну Gorilla Phunell"
+      : "Чаша для кальяна Gorilla Phunell";
+    assert.equal(
+      await describe(listing(1, product), options),
       uk
-        ? /опір, тип заправки й сумісні пристрої/
-        : /сопротивление, способ заправки и совместимые устройства/
+        ? "Глиняні чаші Gorilla для кальяну. У розділі одна позиція: «Чаша для кальяну Gorilla Phunell». Відправляємо з Києва Новою поштою по всій Україні."
+        : "Глиняные чаши Gorilla для кальяна. В разделе одна позиция: «Чаша для кальяна Gorilla Phunell». Отправляем заказы из Киева Новой почтой по всей Украине."
     );
-    assert.doesNotMatch(cartridge, /Special|акумулятора|аккумулятора/);
-    assert.ok(cartridge.endsWith(age));
-    const grinder = await describe(listing(5), {
+    assert.equal(
+      await describe(listing(6, product), options),
+      uk
+        ? "Глиняні чаші Gorilla для кальяну. У розділі 6 позицій, зокрема «Чаша для кальяну Gorilla Phunell». Відправляємо з Києва Новою поштою по всій Україні."
+        : "Глиняные чаши Gorilla для кальяна. В разделе 6 позиций, среди них «Чаша для кальяна Gorilla Phunell». Отправляем заказы из Киева Новой почтой по всей Украине."
+    );
+  });
+  test(`${locale} uses inner quotation marks within product names`, async () => {
+    assert.match(
+      await describe(listing(1, "Storm «Bolt» Black")),
+      /«Storm „Bolt“ Black»/
+    );
+  });
+  test(`${locale} falls back to an example for unknown restricted types`, async () => {
+    for (const category of ["bong", "pod"]) {
+      const text = await describe(listing(2, "Model Blue"), {
+        category,
+        type: "new-type",
+        heading: "Storm"
+      });
+      assert.ok(
+        text.includes(
+          uk
+            ? "У розділі 2 позиції, зокрема «Model Blue»."
+            : "В разделе 2 позиции, среди них «Model Blue»."
+        )
+      );
+      assert.doesNotMatch(text, /BrandListing|new-type/);
+      assert.ok(text.endsWith(age));
+    }
+  });
+  test(`${locale} shows examples instead of unverified card details`, async () => {
+    for (const [category, type] of [
+      ["pod", "kartrydzhi"],
+      ["bong", "hryndery"],
+      ["bong", "trubky"],
+      ["bong", "sitky"],
+      ["bong", "papir-ta-konusy"],
+      ["bong", "vaporaizery"]
+    ]) {
+      const text = await describe(listing(1, "Model Black"), {
+        category,
+        type,
+        heading: "Storm"
+      });
+      assert.ok(
+        text.includes(
+          uk
+            ? "У розділі одна позиція: «Model Black»."
+            : "В разделе одна позиция: «Model Black»."
+        ),
+        text
+      );
+      assert.ok(text.endsWith(age));
+    }
+  });
+  test(`${locale} keeps a long restricted example and the age notice without delivery`, async () => {
+    const product = uk
+      ? "Папір для самокруток Juicy Jay's Strawberry Kiwi King Size Slim, 32 аркуші"
+      : "Бумага для самокруток Juicy Jay's Strawberry Kiwi King Size Slim, 32 листа";
+    const text = await describe(listing(8, product), {
       category: "bong",
-      type: "hryndery",
-      name: "Amsterdam",
-      heading: uk ? "Гриндери Amsterdam" : "Гриндеры Amsterdam"
+      type: "papir-ta-konusy",
+      name: "Juicy Jays",
+      heading: uk ? "Папір і конуси Juicy Jays" : "Бумага и конусы Juicy Jays"
     });
-    assert.match(
-      grinder,
-      uk
-        ? /кількість частин, матеріал і діаметр/
-        : /число частей, материал и диаметр/
-    );
-    assert.ok(grinder.endsWith(age));
+    assert.ok(text.includes(`«${product}»`), text);
+    assert.ok(text.endsWith(age));
+    assert.ok(lengthOf(text) <= 160, text);
+    assert.doesNotMatch(text, /Доставка/);
+  });
+  test(`${locale} identifies joint diameter in the model name`, async () => {
+    const text = await describe(listing(7), {
+      category: "bong",
+      type: "shlify",
+      name: "Amsterdam",
+      heading: uk ? "Шліфи та чаші Amsterdam" : "Шлифы и чаши Amsterdam"
+    });
+    assert.match(text, uk ? /діаметр шліфа/ : /диаметр шлифа/);
+    assert.doesNotMatch(text, /тип з’єднання|тип соединения/);
+    assert.ok(text.endsWith(age));
   });
   test(`${locale} measures normalized written copy in Unicode code points`, async () => {
     const short = "🌿".repeat(87) + "   X";
@@ -189,6 +260,13 @@ for (const locale of ["uk", "ru"]) {
               ? /опір картриджа|сопротивление картриджа/
               : /матеріал і висоту|материал и высота/
           );
+        if (category === "pod" && list?.pagination.total === 5) {
+          assert.match(
+            text,
+            uk ? /У картці кожної моделі/ : /В каждой карточке/
+          );
+          assert.ok(lengthOf(text) <= 160, text);
+        }
         if (category === "pod")
           assert.doesNotMatch(
             text,

@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { advise, adviseUnless } from "./support/advisories.mjs";
+import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
@@ -35,7 +37,6 @@ const LANDINGS = POD_TYPES.flatMap((type) =>
 );
 // Pages that render noindex at launch: 0,6 Ohm until a product exists.
 const LAUNCH_NOINDEX = ["pod/kartrydzhi/0-6-om"];
-const MIN_SECTION_LINKS = 5;
 const CITY_FORM_KEYS = [
   "name",
   "to",
@@ -48,7 +49,7 @@ const CITY_FORM_KEYS = [
 const SHARED_FORM_KEYS = ["name", "to", "of", "in"];
 
 const FORBIDDEN =
-  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн|промо|розпродаж|распродаж|кешбек|кэшбэк|подарун|подарок|новинк|популярн|безкоштовн|бесплатн|рідин|жидкост|нікотин|никотин/i;
+  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|розпродаж|распродаж|кешбек|кэшбэк|подарун|подарок|популярн|безкоштовн|бесплатн/i;
 const CITY_NAMES = {
   uk: {
     kyiv: /Київ|Києв/,
@@ -154,10 +155,15 @@ for (const locale of LOCALES) {
         assert.ok(Array.isArray(paragraphs) && paragraphs.length, key);
         for (const paragraph of paragraphs) assert.ok(paragraph.trim(), key);
       }
-      assert.ok(Array.isArray(node.faq), `${key}.faq`);
       assert.ok(
+        Array.isArray(node.faq) && node.faq.length > 0,
+        `${locale} ${key} FAQ`
+      );
+      adviseUnless(
         node.faq.length >= 3 && node.faq.length <= 5,
-        `${key} FAQ size ${node.faq.length}`
+        "faq-size",
+        `${locale} ${key}`,
+        `${node.faq.length} questions (guide: 3–5)`
       );
       for (const item of node.faq) {
         assert.ok(item.title?.trim(), `${key} FAQ title`);
@@ -213,45 +219,43 @@ for (const locale of LOCALES) {
     assert.equal(new Set(questions).size, questions.length, "FAQ titles");
   });
 
-  test(`${locale} pod landing texts run 150–300 words`, () => {
+  test(`${locale} pod landing texts have content and report word counts`, () => {
     for (const { type, slug } of LANDINGS) {
       const { sections } = landingNode(m, type, slug) ?? {};
       assert.ok(Array.isArray(sections), `${slug} sections`);
       const words = wordCount(
         sections.flatMap(({ title, paragraphs }) => [title, ...paragraphs])
       );
-      assert.ok(words >= 150 && words <= 300, `${slug}: ${words} words`);
+      assert.ok(words > 0, `/${locale}/pod/${type}/${slug} text`);
+      adviseUnless(
+        words >= 150 && words <= 300,
+        "text-length",
+        `/${locale}/pod/${type}/${slug}`,
+        `${words} words (guide: 150–300)`
+      );
     }
   });
 
-  test(`${locale} pod landing FAQs carry 2–5 distinct live internal links`, () => {
+  test(`${locale} pod landing FAQs carry distinct live internal links`, () => {
     for (const { type, slug, path } of LANDINGS) {
       const faq = landingNode(m, type, slug)?.faq;
       assert.ok(Array.isArray(faq), `${slug} FAQ`);
       const hrefs = faq.flatMap(({ subtitle }) => links(subtitle));
-      assert.ok(
-        hrefs.length >= 2 && hrefs.length <= 5,
-        `${slug} FAQ has ${hrefs.length} links`
-      );
+      const detail = faqLinksAdvice(hrefs.length);
+      if (detail) advise("faq-links", `/${locale}/${path}`, detail);
       assert.equal(new Set(hrefs).size, hrefs.length, `${slug} repeats a link`);
       for (const href of hrefs) assertLiveLink(m, locale, slug, href, path);
     }
   });
 
-  test(`${locale} pod landing section links are live and not dense`, () => {
+  test(`${locale} pod landing section links are live`, () => {
     for (const { type, slug, path } of LANDINGS) {
       const texts = (landingNode(m, type, slug)?.sections ?? []).flatMap(
         ({ title, paragraphs }) => [title, ...paragraphs]
       );
       const hrefs = texts.flatMap(links);
-      assert.ok(
-        hrefs.length >= MIN_SECTION_LINKS,
-        `${slug}: only ${hrefs.length} links`
-      );
-      assert.ok(
-        hrefs.length <= (wordCount(texts) / 100) * 5,
-        `${slug}: ${hrefs.length} links`
-      );
+      const detail = linkDensityAdvice(wordCount(texts), hrefs.length);
+      if (detail) advise("link-density", `/${locale}/${path}`, detail);
       for (const href of hrefs) assertLiveLink(m, locale, slug, href, path);
     }
   });

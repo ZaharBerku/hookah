@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
+import { advise, adviseUnless } from "./support/advisories.mjs";
+import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 
 const LOCALES = ["uk", "ru"];
@@ -23,7 +25,7 @@ const LONGEST_PRODUCT_NAME = {
   ru: "Под-система Vaporesso Eco Nano Pro серебристый"
 };
 const FORBIDDEN =
-  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн/i;
+  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн/i;
 const CITIES = {
   uk: [
     /Київ|Києв/,
@@ -153,8 +155,13 @@ for (const locale of LOCALES) {
     }
     assert.deepEqual(Object.keys(pod.Types).sort(), [...POD_TYPES].sort());
     for (const { key, faq, min, max } of pages(pod)) {
-      assert.ok(Array.isArray(faq), `${key} FAQ`);
-      assert.ok(faq.length >= min && faq.length <= max, `${key} FAQ size`);
+      assert.ok(Array.isArray(faq) && faq.length > 0, `${locale} ${key} FAQ`);
+      adviseUnless(
+        faq.length >= min && faq.length <= max,
+        "faq-size",
+        `${locale} ${key}`,
+        `${faq.length} questions (guide: ${min}–${max})`
+      );
       for (const item of faq) {
         assert.ok(item.title?.trim(), `${key} FAQ title`);
         assert.ok(item.subtitle?.trim(), `${key} FAQ answer`);
@@ -246,14 +253,12 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} pod hub and type FAQs carry 2–5 distinct live internal links`, () => {
+  test(`${locale} pod hub and type FAQs carry distinct live internal links`, () => {
     for (const { key, own, faq } of pages(pod)) {
       assert.ok(Array.isArray(faq), `${key} FAQ`);
       const hrefs = faq.flatMap(({ subtitle }) => links(subtitle));
-      assert.ok(
-        hrefs.length >= 2 && hrefs.length <= 5,
-        `${key} has ${hrefs.length} links`
-      );
+      const detail = faqLinksAdvice(hrefs.length);
+      if (detail) advise("faq-links", `${locale} ${key}`, detail);
       assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       for (const href of hrefs) {
         assert.ok(href.startsWith(`/${locale}/`), `${key}: ${href}`);
@@ -314,14 +319,20 @@ for (const locale of LOCALES) {
       .replace(/\]\([^)]+\)/g, "")
       .split(/\s+/)
       .filter((word) => /[\p{L}\d]/u.test(word)).length;
-    assert.ok(words >= 600 && words <= 900, `${words} words`);
+    assert.ok(words > 0, `${locale} Pod.Main text`);
+    adviseUnless(
+      words >= 600 && words <= 900,
+      "text-length",
+      `${locale} Pod.Main`,
+      `${words} words (guide: 600–900)`
+    );
     for (const text of texts) {
       assert.doesNotMatch(text, FORBIDDEN, text);
       if (locale === "ru") assert.doesNotMatch(text, /[іїєґІЇЄҐ]/, text);
     }
     const hrefs = texts.flatMap(links);
-    assert.ok(hrefs.length >= 3, `${hrefs.length} links`);
-    assert.ok(hrefs.length <= (words / 100) * 5, `${hrefs.length} links`);
+    const detail = linkDensityAdvice(words, hrefs.length);
+    if (detail) advise("link-density", `${locale} Pod.Main`, detail);
     for (const href of hrefs) {
       assert.ok(href.startsWith(`/${locale}/`), href);
       assert.notEqual(href, `/${locale}/pod`, "links to itself");

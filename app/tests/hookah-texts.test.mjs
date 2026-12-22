@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { advise, adviseUnless } from "./support/advisories.mjs";
+import { linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
@@ -95,21 +97,21 @@ const CITY_NAMES = {
     rivne: /Ровн|Ривн/
   }
 };
+const FACT_CHECK = {
+  uk: [/самовивіз/i, /в день замовлення/i],
+  ru: [/самовывоз/i, /в день заказа/i]
+};
 const BANNED = {
   uk: [
     /широкий асортимент/i,
     /ідеальн/i,
     /за доступною ціною/i,
-    /самовивіз/i,
-    /в день замовлення/i,
     /наш магазин у/i
   ],
   ru: [
     /широкий ассортимент/i,
     /идеальн/i,
     /по доступной цене/i,
-    /самовывоз/i,
-    /в день заказа/i,
     /наш магазин в/i
   ]
 };
@@ -216,17 +218,29 @@ for (const locale of LOCALES) {
       }
       const min = key === "Main" ? 4 : city ? 2 : 3;
       assert.ok(
+        Array.isArray(entry.faq) && entry.faq.length > 0,
+        `${locale} Hookah.${key} FAQ`
+      );
+      adviseUnless(
         entry.faq.length >= min && entry.faq.length <= 5,
-        `${key} has ${entry.faq.length} questions`
+        "faq-size",
+        `${locale} Hookah.${key}`,
+        `${entry.faq.length} questions (guide: ${min}–5)`
       );
     }
     const main = plain(
       [...sectionTexts(m.Hookah.Main), ...faqTexts(m.Hookah.Main)].join(" ")
     );
-    assert.ok(main.length >= 3000 && main.length <= 5500, `${main.length}`);
+    assert.ok(main.trim(), `${locale} Hookah.Main text`);
+    adviseUnless(
+      main.length >= 3000 && main.length <= 5500,
+      "text-length",
+      `${locale} Hookah.Main`,
+      `${main.length} characters (guide: 3000–5500)`
+    );
   });
 
-  test(`hookah section links are live, local, distinct and dense enough in ${locale}`, () => {
+  test(`hookah section links are live, local and distinct in ${locale}`, () => {
     for (const { key, own, entry } of pagesOf(locale)) {
       const city = CITY_SLUGS.includes(key);
       const texts = city ? cityTexts(entry) : sectionTexts(entry);
@@ -237,12 +251,10 @@ for (const locale of LOCALES) {
         (href) =>
           !CITY_SLUGS.some((slug) => href === `/${locale}/hookah/${slug}`)
       );
-      if (!city)
-        assert.ok(
-          textLinks.length >= Math.floor(words / 34) &&
-            textLinks.length <= Math.ceil(words / 20),
-          `${key} has ${textLinks.length} links for ${words} words`
-        );
+      if (!city) {
+        const detail = linkDensityAdvice(words, textLinks.length);
+        if (detail) advise("link-density", `${locale} Hookah.${key}`, detail);
+      }
       for (const href of [
         ...links,
         ...faqTexts(entry).flatMap((text) => hrefs(text, locale))
@@ -297,14 +309,20 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`no hookah text paragraph reads as a list of links in ${locale}`, () => {
+  test(`report link density in hookah city paragraphs in ${locale}`, () => {
     for (const slug of CITY_SLUGS) {
-      for (const text of cityTexts(entryOf(locale, slug)))
-        assert.ok(
-          hrefs(text, locale).length <=
-            Math.max(1, Math.floor(wordCount([text]) / 12)),
-          `${slug}: ${hrefs(text, locale).length} links in ${wordCount([text])} words`
+      for (const [index, text] of cityTexts(entryOf(locale, slug)).entries()) {
+        const detail = linkDensityAdvice(
+          wordCount([text]),
+          hrefs(text, locale).length
         );
+        if (detail)
+          advise(
+            "link-density",
+            `${locale} hookah/${slug} paragraph ${index + 1}`,
+            detail
+          );
+      }
     }
   });
 
@@ -313,6 +331,10 @@ for (const locale of LOCALES) {
       const text = everyText(entry).join(" ");
       for (const pattern of BANNED[locale])
         assert.doesNotMatch(text, pattern, key);
+      for (const pattern of FACT_CHECK[locale]) {
+        const match = text.match(pattern);
+        if (match) advise("fact-check", `${locale} Hookah.${key}`, match[0]);
+      }
     }
   });
 

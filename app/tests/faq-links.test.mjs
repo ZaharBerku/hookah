@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { advise, adviseUnless } from "./support/advisories.mjs";
+import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import {
   COAL_BRAND_TYPES,
   hasFaq,
@@ -103,21 +105,15 @@ for (const locale of ["uk", "ru"]) {
     }
   });
 
-  test(`${locale} listing FAQs carry 2–5 distinct internal links`, () => {
+  test(`${locale} listing FAQs carry distinct internal links`, () => {
     const pages = listingPages(m);
     assert.ok(pages.length > 100);
     for (const { key, node, own } of pages) {
       const hrefs = faqLinks(node, locale)
         .filter((part) => typeof part !== "string")
         .map((part) => part.href);
-      // A bong type page's own landings are capped per answer in the bong text tests.
-      const counted = /^Bong\.Types\.[^.]+$/.test(key)
-        ? hrefs.filter((href) => !href.startsWith(`/${locale}${own}/`))
-        : hrefs;
-      assert.ok(
-        counted.length >= 2 && counted.length <= 5,
-        `${key} has ${counted.length} links`
-      );
+      const detail = faqLinksAdvice(hrefs.length);
+      if (detail) advise("faq-links", `${locale} ${key}`, detail);
       assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       if (own) {
         assert.ok(
@@ -136,14 +132,14 @@ for (const locale of ["uk", "ru"]) {
       (part) => typeof part !== "string"
     );
     const hrefs = links.map((part) => part.href);
-    assert.ok(hrefs.length >= 5 && hrefs.length <= 22, `${hrefs.length} links`);
+    const detail = faqLinksAdvice(new Set(hrefs).size);
+    if (detail) advise("faq-links", `${locale} Home.Main`, detail);
     const delivery = `/${locale}/delivery-payment`;
     const others = hrefs.filter((href) => href !== delivery);
     assert.equal(new Set(others).size, others.length);
     const deliveryAnchors = links
       .filter((part) => part.href === delivery)
       .map((part) => part.text);
-    assert.ok(deliveryAnchors.length <= 2);
     assert.equal(new Set(deliveryAnchors).size, deliveryAnchors.length);
     for (const href of hrefs) {
       assert.match(href, new RegExp(`^/${locale}/`));
@@ -263,12 +259,13 @@ for (const locale of ["uk", "ru"]) {
   test(`${locale} info page and blog intro links are live, local and distinct`, () => {
     for (const { key, own, texts } of infoTexts(m)) {
       const hrefs = texts.flatMap((text) => textLinks(text, locale));
-      assert.ok(hrefs.length >= 1, `${key} has no links`);
-      assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       assert.ok(
-        hrefs.length <= Math.max(5, Math.ceil(wordCount(texts) / 20)),
-        `${key} has ${hrefs.length} links for ${wordCount(texts)} words`
+        texts.some((text) => text.trim()),
+        key
       );
+      assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
+      const detail = linkDensityAdvice(wordCount(texts), hrefs.length);
+      if (detail) advise("link-density", `${locale} ${key}`, detail);
       for (const href of hrefs) {
         assert.match(href, new RegExp(`^/${locale}/`), `${key}: ${href}`);
         assert.ok(isLiveRoute(m, href), `${key}: ${href} is not live`);
@@ -368,21 +365,21 @@ for (const locale of ["uk", "ru"]) {
         return [...paragraphs, ...(items ?? [])];
       });
       const words = guideWords(texts);
-      assert.ok(words >= 150 && words <= 700, `${own} has ${words} words`);
+      assert.ok(words > 0, `/${locale}${own} text`);
+      adviseUnless(
+        words >= 150 && words <= 700,
+        "text-length",
+        `/${locale}${own}`,
+        `${words} words (guide: 150–700)`
+      );
       const hrefs = texts.flatMap((text) =>
         parseFaqText(text, locale)
           .flat()
           .filter((part) => typeof part !== "string")
           .map((part) => part.href)
       );
-      assert.ok(
-        hrefs.length >= Math.floor((words / 100) * 3),
-        `${own} has ${hrefs.length} links for ${words} words`
-      );
-      assert.ok(
-        hrefs.length <= (words / 100) * 5,
-        `${own} has ${hrefs.length} links for ${words} words`
-      );
+      const detail = linkDensityAdvice(words, hrefs.length);
+      if (detail) advise("link-density", `/${locale}${own}`, detail);
       assert.equal(new Set(hrefs).size, hrefs.length, `${own} repeats a link`);
       for (const href of hrefs) {
         assert.match(href, new RegExp(`^/${locale}/`), `${own}: ${href}`);

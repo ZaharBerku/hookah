@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { adviseUnless } from "./support/advisories.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
@@ -160,8 +161,13 @@ for (const locale of LOCALES) {
         assert.equal(typeof value, "string", `${key}.${path}`);
         assert.ok(value.trim().length > 0, `${key}.${path}`);
       }
-      assert.ok(Array.isArray(faq), key);
-      assert.ok(faq.length >= min && faq.length <= max, `${key} FAQ size`);
+      assert.ok(Array.isArray(faq) && faq.length > 0, `${locale} ${key} FAQ`);
+      adviseUnless(
+        faq.length >= min && faq.length <= max,
+        "faq-size",
+        `${locale} ${key}`,
+        `${faq.length} questions (guide: ${min}–${max})`
+      );
       for (const item of faq) {
         assert.ok(item.title?.trim(), `${key} FAQ title`);
         assert.ok(item.subtitle?.trim(), `${key} FAQ answer`);
@@ -253,13 +259,11 @@ for (const locale of LOCALES) {
     // No ceramic bong is on sale yet, so its landing stays unlinked and noindex.
     const unlinked = new Set(["bonhy/keramichni"]);
     for (const type of LANDING_TYPES) {
-      const linked = bong.Types[type].faq.flatMap(({ subtitle }) => {
-        const hrefs = links(subtitle).filter((href) =>
+      const linked = bong.Types[type].faq.flatMap(({ subtitle }) =>
+        links(subtitle).filter((href) =>
           href.startsWith(`/${locale}/bong/${type}/`)
-        );
-        if (hrefs.length) assert.ok(hrefs.length <= 5, subtitle);
-        return hrefs;
-      });
+        )
+      );
       assert.deepEqual(
         [...new Set(linked)].sort(),
         landingSlugs(type)

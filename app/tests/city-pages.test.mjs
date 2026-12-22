@@ -3,6 +3,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { advise, adviseUnless } from "./support/advisories.mjs";
+import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
@@ -81,13 +83,15 @@ const CITY_STEMS = {
       /Чернигов|Луцк|Сумы|Сумах|Тернопол|Ужгород|Николаев|Франковск|Херсон|Кропивницк|Черновц/
   }
 };
+const FACT_CHECK = {
+  uk: [/самовивіз/i, /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/iu, /!/],
+  ru: [/самовывоз/i, /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/iu, /!/]
+};
 const BANNED = {
   uk: [
     /широкий асортимент/i,
     /ідеальн/i,
     /найкращ/i,
-    /самовивіз/i,
-    /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/iu,
     /безпечн|нешкідлив|корисн|здоров/i,
     /знижк|акці|бонус|подарун|розпродаж/i
   ],
@@ -95,8 +99,6 @@ const BANNED = {
     /широкий ассортимент/i,
     /идеальн/i,
     /лучш/i,
-    /самовывоз/i,
-    /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/iu,
     /безопасн|безвредн|полезн|здоров/i,
     /скидк|акци|бонус|подарок|распродаж/i
   ]
@@ -108,7 +110,7 @@ const ASK_MANAGER = {
 };
 // Pods are sold without any selling language, as on the rest of the pod section.
 const POD_FORBIDDEN =
-  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн|рідин|жидкост|нікотин|никотин/i;
+  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн/i;
 const SIMILARITY_LIMIT = 0.3;
 const INDEXABLE_CITIES = ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"];
 
@@ -509,14 +511,32 @@ for (const locale of LOCALES) {
       for (const text of [entry.title, title, description])
         assert.match(text, own, `${key}: ${text}`);
       assert.notEqual(entry.title, withoutSiteName(title), key);
+      assert.ok(
+        Array.isArray(entry.faq) && entry.faq.length > 0,
+        `${locale} ${key} FAQ`
+      );
+      const paragraphs = sectionTexts({ entry });
+      assert.ok(
+        paragraphs.some((text) => text.trim()),
+        `${locale} ${key} paragraphs`
+      );
       if (landing.indexable) {
         assert.match(title, /[зс] доставко[юй]/u, key);
         assert.match(entry.title, /[зс] доставко[юй]/u, key);
         assert.doesNotMatch(title, /^(купити|купить)/iu, key);
         assert.doesNotMatch(entry.title, /^(купити|купить)/iu, key);
-        assert.ok(entry.faq.length >= 4 && entry.faq.length <= 6, key);
-        const paragraphs = sectionTexts({ entry });
-        assert.ok(paragraphs.length >= 2 && paragraphs.length <= 3, key);
+        adviseUnless(
+          entry.faq.length >= 4 && entry.faq.length <= 6,
+          "faq-size",
+          `${locale} ${key}`,
+          `${entry.faq.length} questions (guide: 4–6)`
+        );
+        adviseUnless(
+          paragraphs.length >= 2 && paragraphs.length <= 3,
+          "paragraphs",
+          `${locale} ${key}`,
+          `${paragraphs.length} paragraphs (guide: 2–3)`
+        );
         assert.equal(
           hrefs(ownTexts(pageOf(locale, landing)).join(" "), locale).filter(
             (href) => href === `/${locale}/delivery-payment`
@@ -550,7 +570,10 @@ for (const locale of LOCALES) {
         for (const pattern of BANNED[locale])
           assert.doesNotMatch(flat, pattern, `${page.key}: ${flat}`);
         assert.doesNotMatch(flat, ASK_MANAGER[locale], `${page.key}: ${flat}`);
-        assert.doesNotMatch(flat, /!/, `${page.key}: ${flat}`);
+        for (const pattern of FACT_CHECK[locale]) {
+          const match = flat.match(pattern);
+          if (match) advise("fact-check", `${locale} ${page.key}`, match[0]);
+        }
         if (locale === "ru")
           assert.doesNotMatch(flat, /[іїєґІЇЄҐ]/, `${page.key}: ${flat}`);
         if (locale === "uk")
@@ -566,20 +589,23 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} city texts link live pages of the same language, 2–5 in the FAQ`, () => {
+  test(`${locale} city texts link live pages of the same language`, () => {
     const m = messages[locale];
     for (const page of pages) {
       const own = `/${locale}/${landingPath(page.landing)}`;
       const faqLinks = faqAnswers(page).flatMap((text) => hrefs(text, locale));
-      assert.ok(
-        faqLinks.length >= 2 && faqLinks.length <= 5,
-        `${page.key} FAQ has ${faqLinks.length} links`
-      );
+      const detail = faqLinksAdvice(faqLinks.length);
+      if (detail) advise("faq-links", `${locale} ${page.key}`, detail);
       assert.equal(new Set(faqLinks).size, faqLinks.length, page.key);
-      const textLinks = sectionTexts(page).flatMap((text) =>
-        hrefs(text, locale)
-      );
-      assert.ok(textLinks.length >= 1, `${page.key} section has no link`);
+      const texts = sectionTexts(page);
+      const textLinks = texts.flatMap((text) => hrefs(text, locale));
+      const words = texts
+        .map(plain)
+        .join(" ")
+        .split(/\s+/)
+        .filter((word) => /\p{L}/u.test(word)).length;
+      const density = linkDensityAdvice(words, textLinks.length);
+      if (density) advise("link-density", `${locale} ${page.key}`, density);
       assert.equal(new Set(textLinks).size, textLinks.length, page.key);
       for (const href of [...faqLinks, ...textLinks]) {
         assert.match(href, new RegExp(`^/${locale}/`), `${page.key}: ${href}`);

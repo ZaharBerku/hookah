@@ -1,6 +1,6 @@
 import { GET_CATEGORY_MIN_PRICE_QUERY } from "@/query/schema";
 
-import { LISTS_PAGE_TAG, markCatalogDegraded } from "@/lib/catalogRead";
+import { listPageTags, markCatalogDegraded } from "@/lib/catalogRead";
 import { cachedQuery } from "@/lib/server";
 import { listSplit } from "@/utils/catalog/productPage";
 import {
@@ -63,7 +63,7 @@ export const getCategoryPriceRange = async (
           or: [{ discount: { null: true } }, { discount: { lt: 1 } }]
         }
       },
-      pageTags: [LISTS_PAGE_TAG]
+      pageTags: listPageTags({ category, type, brandSlug })
     });
     const data = result?.data;
     const lowest = pricesOf(

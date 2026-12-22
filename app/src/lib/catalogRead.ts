@@ -147,6 +147,107 @@ export const groupPageTag = (group: string) => {
 
 export const LISTS_PAGE_TAG = "catalog:lists";
 
+/** Listings across categories; a stock change can alter which products they show. */
+export const STOCK_LISTS_PAGE_TAG = "catalog:lists:stock";
+
+/** Lists of products in stock across the promo categories. */
+export const PROMO_LISTS_PAGE_TAG = "catalog:lists:promo";
+
+export const PROMO_LIST_PAGE_TAGS = [LISTS_PAGE_TAG, PROMO_LISTS_PAGE_TAG];
+
+/** Listings that show too many products to name each; every limited change refreshes them. */
+export const UNBOUNDED_LISTS_PAGE_TAG = "catalog:lists:any";
+
+const FIXED_LIST_MARK = "catalog:lists:fixed";
+
+/** Tags of a hand-picked list: only a change of a product it shows alters it, and the caller tags those. */
+export const FIXED_LIST_PAGE_TAGS = [LISTS_PAGE_TAG, FIXED_LIST_MARK];
+
+const LIST_PAGE_TAG_PREFIX = "catalog:l:";
+const READ_PAGE_TAG_PREFIX = "catalog:r:";
+const STOCK_LIST_PAGE_TAG_PREFIX = "catalog:s:";
+const LIST_KEY = /^[a-z0-9][a-z0-9-]{0,59}(?::[tb]:[a-z0-9][a-z0-9-]{0,59})?$/;
+const MAX_SHOWN_PRODUCTS = 64;
+
+export const isListKey = (key: unknown): key is string =>
+  typeof key === "string" && LIST_KEY.test(key);
+
+export const listPageTag = (key: string) => `${LIST_PAGE_TAG_PREFIX}${key}`;
+
+export const stockListPageTag = (key: string) =>
+  `${STOCK_LIST_PAGE_TAG_PREFIX}${key}`;
+
+type ListRoute = {
+  category?: string | null;
+  type?: string | null;
+  brandSlug?: string | null;
+};
+
+const listKeyOf = ({ category, type, brandSlug }: ListRoute = {}) => {
+  const key = brandSlug
+    ? `${category}:b:${brandSlug}`
+    : type
+      ? `${category}:t:${type}`
+      : category;
+  return category && isListKey(key) ? key : null;
+};
+
+/** Tags of a listing whose products all share the route's category, and its brand or type when given. */
+export const listPageTags = (route?: ListRoute) => {
+  const key = listKeyOf(route);
+  return key ? [LISTS_PAGE_TAG, listPageTag(key)] : [LISTS_PAGE_TAG];
+};
+
+/** Tags of a selection out of one listing: a stock change inside that listing can alter which products it shows. The caller tags the products it ends up showing. */
+export const selectionPageTags = (route?: ListRoute) => {
+  const key = listKeyOf(route);
+  return key ? [LISTS_PAGE_TAG, stockListPageTag(key)] : [LISTS_PAGE_TAG];
+};
+
+const unnamedList = (tags: string[]) =>
+  tags.includes(LISTS_PAGE_TAG) &&
+  !tags.some((tag) => tag.startsWith(LIST_PAGE_TAG_PREFIX));
+
+const ofSelection = (tags: string[]) =>
+  tags.some((tag) => tag.startsWith(STOCK_LIST_PAGE_TAG_PREFIX));
+
+const withStockLists = (tags: string[]) =>
+  unnamedList(tags) &&
+  !tags.includes(FIXED_LIST_MARK) &&
+  !tags.includes(PROMO_LISTS_PAGE_TAG) &&
+  !ofSelection(tags)
+    ? [...tags, STOCK_LISTS_PAGE_TAG]
+    : tags;
+
+/** Tags of the products a list shows, or the tag every limited change refreshes when they are too many to name. */
+export const shownProductPageTags = (compositeIds: string[]) =>
+  compositeIds.length > MAX_SHOWN_PRODUCTS
+    ? [UNBOUNDED_LISTS_PAGE_TAG]
+    : compositeIds.map(productPageTag);
+
+/** A product named by its number, for a list that waits for it to come back in stock. */
+export const productNumberPageTag = (odId: number) => `catalog:n:${odId}`;
+
+const compositeIdsIn = (value: unknown, found = new Set<string>()) => {
+  if (Array.isArray(value)) {
+    for (const item of value) compositeIdsIn(item, found);
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      if (key !== "compositeId") compositeIdsIn(item, found);
+      else if (typeof item === "string" && item) found.add(item);
+    }
+  }
+  return found;
+};
+
+// A listing that names none of its own is refreshed with each product it shows.
+const shownProductTags = (tags: string[], value: unknown) => {
+  const own = ofSelection(tags) || tags.includes(FIXED_LIST_MARK);
+  return unnamedList(tags) && !own
+    ? shownProductPageTags(Array.from(compositeIdsIn(value)))
+    : [];
+};
+
 const cacheOf = (store?: RenderStore) => {
   const cache = store?.incrementalCache ?? (global as any).__incrementalCache;
   if (!cache) throw new Error("The catalog data cache is unavailable");
@@ -729,6 +830,10 @@ const markHealed = (tags: string[]) => {
 
 // A page stored with a previous answer is marked stale again once the new one is in the data cache;
 // a failed load is retried once for this.
+// A list shown from an older answer is refreshed through a tag of that read alone.
+const healTagsOf = (tags: string[] = [], key: string) =>
+  tags.includes(LISTS_PAGE_TAG) ? [`${READ_PAGE_TAG_PREFIX}${key}`] : tags;
+
 const healAfter = (
   stored: () => Promise<boolean>,
   tags: string[] = [],
@@ -820,6 +925,7 @@ export async function catalogReadResult<T>(
 ): Promise<CatalogReadResult<T>> {
   const { value, current, confirmed, scopes, latest, at } =
     await readCatalog(options);
+  addPageTags(shownProductTags(options.pageTags ?? [], value));
   const store = renderStore();
   if (store?.isStaticGeneration) {
     const reads = renderReads.get(store) ?? [];
@@ -850,7 +956,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const store = renderStore();
   const cache = cacheOf(store);
   const isr = Boolean(store?.isStaticGeneration);
-  addPageTags(["catalog", ...(options.pageTags ?? [])]);
+  addPageTags(["catalog", ...withStockLists(options.pageTags ?? [])]);
   const { state, confirmed } = await stateFor(
     store,
     cache,
@@ -944,6 +1050,7 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     alternateKnown: Boolean(matching),
     memoryKey
   };
+  const healTags = healTagsOf(options.pageTags, ownKey);
   const previousAnswer = (entry = fallback!) => answer(entry.value as T, false);
   if (fallback && !isr) {
     if (!recentlyFailed(hashed)) detach(startLoad(hashed, options, context));
@@ -965,16 +1072,18 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     if (!standIn) throw error;
     degrade(store, DEGRADED_REVALIDATE_S);
     if (isr && fallback) {
+      addPageTags(healTags);
       healAfter(
         () => startLoad(hashed, options, context).stored,
-        options.pageTags,
+        healTags,
         HEAL_RETRY_MS
       );
     }
     return previousAnswer(standIn);
   }
   degrade(store, DEGRADED_REVALIDATE_S);
-  healAfter(() => load.stored, options.pageTags);
+  addPageTags(healTags);
+  healAfter(() => load.stored, healTags);
   return previousAnswer();
 }
 

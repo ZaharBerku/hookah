@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
+import { runInRender } from "./support/next-store.mjs";
+
+globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
 
 const baseUrl = "https://fixture.example";
 const updatedAt = "2026-11-26T12:00:00.000Z";
@@ -28,6 +32,7 @@ const product = (name, category) => ({
   id: name,
   attributes: {
     name,
+    compositeId: `1-${name}`,
     category: category ? { data: { attributes: { name: category } } } : null
   }
 });
@@ -228,7 +233,7 @@ test("only products with an explicitly allowed non-tobacco category reach the ar
     product("no-category", null),
     product("unknown", "other")
   ];
-  const { filterArticleProducts, getArticle } = setup({
+  const { filterArticleProducts, getArticle, load } = setup({
     answer: () => page([{ slug: "fixture", localizations: [] }]),
     detail: () => article("fixture", { products: { data: products } })
   });
@@ -236,11 +241,20 @@ test("only products with an explicitly allowed non-tobacco category reach the ar
     filterArticleProducts(products).map(({ id }) => id),
     ["coal", "hookah", "accessory"]
   );
-  const row = await getArticle("uk", "fixture");
+  const { renderStore } = load(join(src, "lib/nextStore.ts"));
+  const [row, tags] = await runInRender(
+    { urlPathname: "/uk/blog/fixture", isStaticGeneration: true },
+    async () => [await getArticle("uk", "fixture"), renderStore().tags]
+  );
   assert.deepEqual(
     row.products.data.map(({ id }) => id),
     ["coal", "hookah", "accessory"]
   );
+  assert.deepEqual(tags, [
+    "catalog:c:1-coal",
+    "catalog:c:1-hookah",
+    "catalog:c:1-accessory"
+  ]);
   assert.equal(products.length, 6);
 });
 

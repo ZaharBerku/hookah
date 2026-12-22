@@ -2,8 +2,15 @@ import { waitUntil } from "@vercel/functions";
 
 import {
   LISTS_PAGE_TAG,
+  PROMO_LISTS_PAGE_TAG,
+  STOCK_LISTS_PAGE_TAG,
+  UNBOUNDED_LISTS_PAGE_TAG,
   groupPageTag,
-  productPageTag
+  isListKey,
+  listPageTag,
+  productNumberPageTag,
+  productPageTag,
+  stockListPageTag
 } from "@/lib/catalogRead";
 import {
   type CatalogCache,
@@ -21,6 +28,7 @@ import {
   purgePageTags
 } from "@/lib/pagePurge";
 import { invalidateSitemap } from "@/lib/sitemapSnapshot";
+import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import { parseOdId } from "@/utils/seo/productRoute";
 
 export { PublishError, publishErrorCode };
@@ -31,6 +39,9 @@ export type CatalogChange = {
   all?: boolean;
   products?: CatalogProduct[];
   groups?: string[];
+  lists?: string[];
+  stockLists?: string[];
+  stockProducts?: number[];
 };
 
 export type PublishRequest = CatalogChange & {
@@ -47,13 +58,34 @@ const ORDER_PUBLICATION_PATH = "/api/storefront/order-publications";
 const PUBLICATION_TIMEOUT_MS = 5000;
 const MAX_PRODUCTS = 200;
 const MAX_GROUPS = 50;
+const MAX_LISTS = 150;
 const GROUP = /^tobacco:[a-z0-9][a-z0-9-]{0,99}$/;
 const ORDER_PUBLISH_TIMEOUT_MS = 8000;
 // Pages whose render was already past its publication check when the first purge arrived are
 // marked stale once more.
 const SECOND_PURGE_MS = 3000;
 
+// Listings a change is limited to; anything else leaves every listing in scope.
+const normalizeLists = (lists: unknown) => {
+  if (!Array.isArray(lists) || !lists.every(isListKey)) return undefined;
+  const keys = Array.from(new Set<string>(lists)).sort();
+  return keys.length <= MAX_LISTS ? keys : undefined;
+};
+
 /** A change the CMS can scope; anything it cannot describe is a full refresh. */
+// Numbers of the products whose stock moved; anything else leaves every listing in scope.
+const normalizeNumbers = (numbers: unknown) => {
+  if (numbers === undefined) return [];
+  if (
+    !Array.isArray(numbers) ||
+    numbers.length > MAX_PRODUCTS ||
+    !numbers.every((number) => parseOdId(String(number)) === number)
+  ) {
+    return undefined;
+  }
+  return Array.from(new Set<number>(numbers)).sort((a, b) => a - b);
+};
+
 export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
   if (change.all === true || !Array.isArray(change.products)) {
     return { all: true };
@@ -92,17 +124,41 @@ export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
               typeof group === "string" && GROUP.test(group)
           )
         )
-      )
-        .sort()
-        .slice(0, MAX_GROUPS)
+      ).sort()
     : [];
-  return groups.length ? { products, groups } : { products };
+  if (groups.length > MAX_GROUPS) return { all: true };
+  const stockLists =
+    change.stockLists === undefined ? [] : normalizeLists(change.stockLists);
+  const stockProducts = normalizeNumbers(change.stockProducts);
+  const lists = stockLists && stockProducts && normalizeLists(change.lists);
+  return {
+    products,
+    ...(groups.length && { groups }),
+    ...(lists && { lists }),
+    ...(lists && stockLists?.length && { stockLists }),
+    ...(lists && stockProducts?.length && { stockProducts })
+  };
 };
 
-/** Public page tags affected by a change: the products, pages that list them or derive from their group, or every catalog page. */
+const inPromoLists = (key: string) =>
+  !(NO_PROMO_CATEGORIES as readonly string[]).includes(key.split(":")[0]);
+
+/** Public page tags affected by a change: the products and every page that shows one, listings they can enter or leave, pages derived from their group, or every catalog page. */
 export const pageTagsFor = (change: CatalogChange) => {
   if (change.all || !change.products) return ["catalog"];
   const tags = new Set<string>([LISTS_PAGE_TAG]);
+  if (change.lists) {
+    const stock = change.stockLists ?? [];
+    tags.clear();
+    tags.add(UNBOUNDED_LISTS_PAGE_TAG);
+    if (stock.length) tags.add(STOCK_LISTS_PAGE_TAG);
+    if (stock.some(inPromoLists)) tags.add(PROMO_LISTS_PAGE_TAG);
+    for (const key of stock) tags.add(stockListPageTag(key));
+    for (const odId of change.stockProducts ?? []) {
+      tags.add(productNumberPageTag(odId));
+    }
+    for (const key of change.lists) tags.add(listPageTag(key));
+  }
   for (const { compositeId } of change.products) {
     if (compositeId) tags.add(productPageTag(compositeId));
   }

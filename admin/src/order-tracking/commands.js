@@ -58,6 +58,7 @@ const parseTracking = (rest) => {
       if (list === undefined) return command;
       const positions = parsePositions(list);
       if (positions) return { ...command, positions };
+      return { type: "tracking", kind: "invalid", reason: "positions" };
     }
   }
   const removal = remove.exec(text);

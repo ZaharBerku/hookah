@@ -78,7 +78,8 @@ const validate = async (trx, state, command, recipient, now, order) => {
   if (await trx(SHIPMENTS).where({ ttn }).first("slot")) return reject(replies.used);
   if (kind === "add") return current ? reject(replies.occupied) : {};
   const summary = replies.replace(slot, suffix(current.ttn), suffix(ttn));
-  return { summary: command.positions ? summary + replies.withPositions(command.positions) : summary };
+  const positions = command.positions ?? current.positions;
+  return { summary: positions ? summary + replies.withPositions(positions) : summary };
 };
 
 const mutate = async (trx, orderId, state, command, recipient, order) => {
@@ -119,7 +120,8 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
   if (kind === "resume") return { outcome: "tracking", text: replies.resumed };
   if (!total) return { outcome: "tracking", text: replies.cleared };
   if (kind === "verify") return { outcome: "tracking", text: replies.confirmed };
-  return progress(count, total, command.positions);
+  const carried = kind === "replace" && state.shipments.find((entry) => entry.slot === slot).positions;
+  return progress(count, total, command.positions ?? carried);
 };
 
 const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now }) =>
@@ -128,7 +130,9 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
       .onConflict("message_id").ignore().returning("message_id");
     if (!event) return { outcome: "duplicate" };
     if (!admin) return { outcome: "denied", text: replies.denied };
-    if (command.kind === "invalid") return reject(replies.invalid);
+    if (command.kind === "invalid") {
+      return reject(command.reason === "positions" ? replies.invalidPositions : replies.invalid);
+    }
     const status = row[orders.columns.orderStatus];
     if (status === STATUS.done) return reject(replies.closed);
 

@@ -98,6 +98,17 @@ test("registration uses the line numbers shown before the first item change", as
   assert.equal(positionList([1, 2, 3, 4, 7]), "1–4, 7");
 });
 
+test("a malformed position list gets its own guidance only after a valid waybill", async () => {
+  const order = await parcelOrder();
+  for (const list of ["4-1", "100", "a", ""]) {
+    assert.equal(await send(order, `${number()}: ${list}`), "rejected");
+    assert.match(replies().at(-1), /: 1-4, 7/);
+  }
+  assert.equal(await send(order, "123: 4-1"), "rejected");
+  assert.equal(replies().at(-1), trackingReplies.invalid);
+  assert.deepEqual(await parcelPositions(order), []);
+});
+
 test("missing and zero-quantity positions reject the whole list without renumbering remaining lines", async () => {
   const order = await parcelOrder([{ position: 2, quantity: 0 }, { position: 4, quantity: 1 }]);
   for (const bad of [9, 2, 1]) {
@@ -168,8 +179,10 @@ test("changing positions requires confirmation and rechecks the current order li
 test("replacement preserves positions unless the confirmed command supplies a new list", async () => {
   const order = await parcelOrder();
   assert.equal(await send(order, number() + ": 1"), "tracking");
-  assert.equal(await send(order, await propose(order, `replace 1/1 ${number()}`)), "tracking");
-  assert.equal(replies().at(-1), trackingReplies.progress(1, 1));
+  const keep = await propose(order, `replace 1/1 ${number()}`);
+  assert.ok(replies().at(-1).includes(trackingReplies.withPositions([1])));
+  assert.equal(await send(order, keep), "tracking");
+  assert.equal(replies().at(-1), trackingReplies.progress(1, 1) + trackingReplies.withPositions([1]));
   assert.deepEqual(await parcelPositions(order), [[1]]);
   const next = number();
   const approval = await propose(order, `replace 1/1 ${next}: 2`);

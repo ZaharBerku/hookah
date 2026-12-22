@@ -87,8 +87,8 @@ const postRaw = async (body, key, status) => {
 };
 
 const post = (body, key = secret, status = 200) => postRaw(JSON.stringify(body), key, status);
-const subscribe = (numbers, notified = true) =>
-  f.db(PUSH).insert(numbers.map((ttn) => ({ ttn, subscription_id: "sub", notified })));
+const subscribe = (numbers, code = "7") =>
+  f.db(PUSH).insert(numbers.map((ttn) => ({ ttn, subscription_id: "sub", code })));
 
 before(async () => {
   app = await startStrapi({ name: "tracking_webhook", listen: true });
@@ -289,7 +289,7 @@ test("an order whose parcels all send notifications is swept once a day", async 
 for (const [name, prepare] of [
   ["one parcel has sent no notification", async () => {
     await subscribe([a]);
-    await subscribe([b], false);
+    await subscribe([b], null);
   }],
   ["one parcel is leaving the subscription", async () => {
     await subscribe([a, b]);
@@ -316,11 +316,12 @@ for (const [name, prepare] of [
 
 test("a notification is confirmed by one regular sweep before the order returns to the daily sweep", async () => {
   await tracked();
-  await subscribe([a], false);
+  await subscribe([a], null);
   const scheduler = await start();
   await post(notice(a, 7));
   await scheduler.tick();
-  assert.deepEqual(await f.db(PUSH).first("notified", "code").then(({ notified, code }) => [Boolean(notified), code]), [true, "7"]);
+  const row = await f.db(PUSH).first();
+  assert.deepEqual([row.code, Number(row.code_at)], ["7", Date.parse("2026-12-20T10:05:00Z")]);
   assert.equal(calls.length, 2);
   time += 900_000;
   await scheduler.tick();
@@ -328,6 +329,68 @@ test("a notification is confirmed by one regular sweep before the order returns 
   time += 900_000;
   await scheduler.tick();
   assert.equal(calls.length, 3);
+});
+
+test("an older or repeated notification keeps the recorded status, and an unclear one keeps the 15-minute sweep", async () => {
+  await tracked();
+  await subscribe([a], null);
+  const scheduler = await start();
+  const at = (code, date) => ({ number: a, history_tracking: [{ code, date }] });
+  await post(at("7", "2026-12-20T10:05:00.000000Z"));
+  await scheduler.tick();
+  time += 900_000;
+  await scheduler.tick();
+  assert.equal(Number((await f.db(TRACKING).first()).settled_at), time);
+  await post(at("5", "2026-12-20T10:03:00.000000Z"));
+  await post(at("7", "2026-12-20T10:05:00.000000Z"));
+  await scheduler.tick();
+  const row = await f.db(PUSH).first();
+  assert.deepEqual([row.code, Number(row.code_at)], ["7", Date.parse("2026-12-20T10:05:00Z")]);
+  time += 900_000;
+  await scheduler.tick();
+  assert.equal(Number((await f.db(TRACKING).first()).settled_at), time);
+  for (const unclear of [at("9", "2026-12-20T10:05:00.000000Z"), { number: a }]) {
+    await f.db(TRACKING).update({ settled_at: time });
+    await f.db(PUSH).update({ code: "7" });
+    await post(unclear);
+    assert.equal((await f.db(PUSH).first()).code, "?");
+    assert.equal((await f.db(TRACKING).first()).settled_at, null);
+  }
+  await scheduler.tick();
+  const before = calls.length;
+  time += 900_000;
+  await scheduler.tick();
+  time += 900_000;
+  await scheduler.tick();
+  assert.equal(calls.length, before + 2);
+});
+
+test("a notification that cannot be saved is refused and still checked", async () => {
+  await tracked();
+  const scheduler = await start();
+  const connection = strapi.db.connection;
+  let failing = true;
+  strapi.db.connection = new Proxy(connection, {
+    apply(target, self, args) {
+      if (failing && args[0] === SHIPMENTS) {
+        failing = false;
+        throw new Error("offline");
+      }
+      return Reflect.apply(target, self, args);
+    },
+  });
+  try {
+    const response = await fetch(app.url + "/api/order-tracking/webhook", {
+      method: "POST", headers: { "content-type": "application/json", "x-np-key": secret },
+      body: JSON.stringify(notice(a, 7)), signal: AbortSignal.timeout(3000),
+    });
+    assert.equal(response.status, 500);
+  } finally {
+    strapi.db.connection = connection;
+  }
+  await scheduler.tick();
+  assert.equal(failing, false);
+  assert.equal(calls.length, 2);
 });
 
 test("the 15-minute sweep keeps looking for a notified status that the carrier poll does not show yet", async () => {

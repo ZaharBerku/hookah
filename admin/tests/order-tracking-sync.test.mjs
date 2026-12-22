@@ -1017,7 +1017,7 @@ test("stale missing identity and an incomplete delivery never authorize manual v
 const notifying = async (order, ttn) => {
   strapi.config.set("order-tracking", { ...live, webhookSecret: "s".repeat(32) });
   strapi.config.set("order-telegram", { channelId: "-1001000", publicUrl: "https://shop.example" });
-  await f.db(PUSH).insert({ ttn, subscription_id: "sub", notified: true });
+  await f.db(PUSH).insert({ ttn, subscription_id: "sub", code: "9" });
   await f.db(TRACKING).where({ order_id: order.id }).update({ settled_at: time });
 };
 
@@ -1042,7 +1042,7 @@ test("a recipient confirmation asks the carrier first, so a daily-swept parcel c
   await notifying(order, ttn);
   time += 3 * 60 * 60_000;
   let requests = 0;
-  let interrupted = true;
+  let interrupted = false;
   const scheduler = startTracking(strapi, {
     now,
     fetchImpl: async (url) => {
@@ -1055,15 +1055,16 @@ test("a recipient confirmation asks the carrier first, so a daily-swept parcel c
   await scheduler.tick();
   assert.equal(requests, 0);
   const send = await threadFor(order);
-  await f.db(SHIPMENTS).update({ carrier: JSON.stringify({ ...(await state(order)).shipments[0].carrier, checkedAt: time }) });
-  assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
-  interrupted = false;
-  requests = 0;
   assert.equal(await send(`📦 verify 1 ${ttn}`), "pending");
   assert.equal(requests, 1);
   const approval = telegram.calls.at(-1).params.text.match(/confirm [a-f0-9]+/)[0];
+  interrupted = true;
+  assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
+  assert.equal(requests, 2);
+  await stopTracking(strapi);
+  assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
   assert.equal(await send("📦 " + approval), "tracking");
-  assert.equal(requests, 1);
+  assert.equal(requests, 2);
   assert.equal((await state(order)).shipments[0].confirmedFor, recipientKey(await recipient(order)));
 });
 

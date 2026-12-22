@@ -83,11 +83,11 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
       table.boolean("removing").notNullable().defaultTo(false);
     });
   }
-  if (!(await trx.schema.hasColumn(PUSH, "notified"))) {
-    await trx.schema.alterTable(PUSH, (table) => {
-      table.boolean("notified").notNullable().defaultTo(false);
-      table.string("code", 4);
-    });
+  for (const [column, add] of [
+    ["code", (table) => table.string("code", 4)],
+    ["code_at", (table) => table.bigInteger("code_at")],
+  ]) {
+    if (!(await trx.schema.hasColumn(PUSH, column))) await trx.schema.alterTable(PUSH, add);
   }
   if (!(await trx.schema.hasTable(COMMANDS))) {
     await trx.schema.createTable(COMMANDS, (table) => {

@@ -7,7 +7,7 @@ const { checkTracking } = require("./scheduler");
 const conflicting = Symbol("conflicting");
 
 const latestHint = (history) => {
-  if (!Array.isArray(history)) return null;
+  if (!Array.isArray(history)) return {};
   let latestTime = -Infinity;
   let latestFraction = "";
   let hint = null;
@@ -26,7 +26,7 @@ const latestHint = (history) => {
       hint = hint === null || hint === code ? code : conflicting;
     }
   }
-  return hint;
+  return { hint, at: latestTime };
 };
 
 const registerOrderTrackingRoutes = (strapi) => {
@@ -54,9 +54,12 @@ const registerOrderTrackingRoutes = (strapi) => {
         const body = ctx.request.body;
         const ttn = body?.number;
         if (typeof ttn === "string" && /^[1-9]\d{13}$/.test(ttn)) {
-          const hint = latestHint(body.history_tracking);
-          await recordNotification(strapi, ttn, typeof hint === "string" ? hint : "");
-          checkTracking(strapi, { ttn, hint });
+          const { hint = null, at } = latestHint(body.history_tracking);
+          try {
+            await recordNotification(strapi, ttn, { code: typeof hint === "string" ? hint : "", at });
+          } finally {
+            checkTracking(strapi, { ttn, hint });
+          }
         }
         ctx.status = 200;
         ctx.body = { ok: true };

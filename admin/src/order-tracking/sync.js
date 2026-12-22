@@ -33,10 +33,8 @@ const sweepInterval = async (strapi, trx, row, { shipments }, key) => {
 
 const confirmsNotifications = async (strapi, trx, shipments, rows) => {
   const codes = await notifiedCodes(strapi, trx, shipments.map(({ ttn }) => ttn));
-  return shipments.length > 0 && codes.size === shipments.length && shipments.every(({ ttn }) => {
-    const code = codes.get(ttn);
-    return code == null || code === String(rows?.get(ttn)?.StatusCode);
-  });
+  return shipments.length > 0 && codes.size === shipments.length &&
+    shipments.every(({ ttn }) => codes.get(ttn) === String(rows?.get(ttn)?.StatusCode));
 };
 
 const claim = (strapi, id, at, { live, onDemand }) => runLockedOrder(strapi, id, async ({ trx }) => {

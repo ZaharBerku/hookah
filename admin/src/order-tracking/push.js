@@ -1,6 +1,6 @@
 "use strict";
 
-const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { ACTIVE, PUSH, SHIPMENTS, TRACKING, trackingConfig } = require("./store");
 
 const BASE = "https://api.novapost.com/v.1.0";
@@ -36,18 +36,27 @@ const pushConfig = (strapi) => {
   return { enabled: true, apiKey, secret, url };
 };
 
+const UNCLEAR = "?";
+
 const notifiedCodes = async (strapi, db, numbers) => {
   if (!numbers.length || !pushConfig(strapi).enabled) return new Map();
-  const rows = await db(PUSH).whereIn("ttn", numbers).where({ removing: false, notified: true }).select("ttn", "code");
+  const rows = await db(PUSH).whereIn("ttn", numbers).where({ removing: false }).whereNotNull("code").select("ttn", "code");
   return new Map(rows.map(({ ttn, code }) => [ttn, code]));
 };
 
-// A notification ends the order's daily sweep and voids a carrier answer that is still on its way.
-const recordNotification = async (strapi, ttn, code) => {
-  const db = strapi.db.connection;
-  await db(PUSH).where({ ttn }).update({ notified: true, code: /^\d{1,4}$/.test(code) ? code : null });
-  await db(TRACKING).whereIn("order_id", db(SHIPMENTS).where({ ttn }).select("order_id"))
-    .update({ settled_at: null, poll_at: null });
+// The order lock orders this write against a sweep that is deciding whether the order is settled.
+const recordNotification = async (strapi, ttn, { code, at }) => {
+  const shipment = await strapi.db.connection(SHIPMENTS).where({ ttn }).first("order_id");
+  if (!shipment) return;
+  await runLockedOrder(strapi, shipment.order_id, async ({ trx }) => {
+    const row = await trx(PUSH).where({ ttn }).first("code", "code_at");
+    const known = row?.code_at == null ? -Infinity : Number(row.code_at);
+    const dated = Number.isFinite(at);
+    if (row && dated && (at < known || (at === known && code === row.code))) return;
+    const clear = dated && at > known && /^\d{1,4}$/.test(code);
+    await trx(PUSH).where({ ttn }).update({ code: clear ? code : UNCLEAR, code_at: dated ? at : row?.code_at ?? null });
+    await trx(TRACKING).where({ order_id: shipment.order_id }).update({ settled_at: null });
+  });
 };
 
 const request = async (state, { fetchImpl = fetch, signal }, path, method, jwt, body) => {
@@ -157,7 +166,7 @@ const saveAdded = async (db, numbers, { status, data }, counters, subscriptionId
   const confirmed = new Set(data.addedNumbers.map((value) => typeof value === "number" ? String(value) : value));
   const added = numbers.filter((ttn) => confirmed.has(ttn));
   if (added.length) {
-    const confirmation = { subscription_id: subscriptionId, removing: false, notified: false, code: null };
+    const confirmation = { subscription_id: subscriptionId, removing: false, code: null, code_at: null };
     await db(PUSH).insert(added.map((ttn) => ({ ttn, ...confirmation }))).onConflict("ttn").merge(confirmation);
   }
   counters.added += added.length;
@@ -197,7 +206,7 @@ const synchronize = async (strapi, state, options, counters) => {
       }
       const response = await call(path + "/numbers", method, { numbers });
       if (response.status === 404) {
-        await db(PUSH).where({ subscription_id: id }).update({ notified: false, code: null });
+        await db(PUSH).where({ subscription_id: id }).update({ code: null, code_at: null });
         state.subscription = null;
         counters.failed++;
         return;

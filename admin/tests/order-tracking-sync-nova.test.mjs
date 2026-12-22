@@ -106,7 +106,7 @@ test("compatible masked names and initials require review and cannot erase visib
   const recipient = { ...order, name: "Іван", lastName: "Петренко" };
   const withName = (RecipientFullName, extra, previous) =>
     assess(recipient, { ...row, RecipientFullName, ...extra }, at, previous);
-  for (const name of ["***", "Петренко І.", "П*******о І***", "І. Петренко", "І*** Петренко", "*** І***"]) {
+  for (const name of ["***", "Петренко І.", "Петренко І. М.", "П*******о І***", "І. Петренко", "І*** Петренко", "*** І***"]) {
     assert.equal(withName(name).identity, "missing", name);
     assert.equal(withName(name, { PhoneRecipient: "" }).identity, "missing");
     assert.equal(withName(name, { RecipientFullNameEW: "Петренко Петро" }).stage, "mismatch");

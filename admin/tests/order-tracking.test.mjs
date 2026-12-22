@@ -10,7 +10,7 @@ const { createUpdateHandler } = require("../src/order-telegram/handler");
 const { registerOrderPosts, recordThread } = require("../src/order-telegram/posts");
 const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types");
 const { loadActiveOrders } = require("../src/order-telegram/active-pages");
-const { ensureOrderTracking, readTracking, recipientKey, SHIPMENTS } = require("../src/order-tracking/store");
+const { COMMANDS, ensureOrderTracking, readTracking, recipientKey, SHIPMENTS } = require("../src/order-tracking/store");
 
 const config = { channelId: -100101, groupId: -100102 };
 let app, strapi, f, client, handler, members, time;
@@ -226,7 +226,7 @@ for (const [name, emoji, status] of [
     assert.equal(Number(row.status_comment_id), original.message_id);
     const stock = await f.stock(product);
     const tracked = await state(order);
-    const inputs = ["куьщму 1", "remve 1", "totl 2", "confrim 3fa9b1c2d4e5"];
+    const inputs = ["куьщму 1", "remve 1", "totl 2", "confrim 3fa9b1c2d4e5", "куігьу", "куыгьу"];
     if (status !== CONFIRMED) inputs.push("ok", "👍", "відправлено 2 посилки", "ТТН 1");
     let editDate = original.date;
     for (const input of inputs) {
@@ -261,6 +261,21 @@ test("a rejected shipping note stays readable and cannot be replayed after reope
   const saved = await strapi.db.query(ORDER_COMMENT_UID).findOne({ where: { messageId: note.message.message_id } });
   assert.equal(saved.text, note.message.text);
   assert.match(saved.summary, /📦 ok/);
+});
+
+test("an older tracking rejection stays terminal while edits of the current status still work", async () => {
+  const order = await postedOrder();
+  const note = message(order, "ok");
+  await f.db(COMMANDS).insert({ order_id: order.id, message_id: note.message_id });
+  assert.equal(await handler.handle({ message: note }), "duplicate");
+  assert.equal(await f.statusOf(order), PROCESSING);
+  const original = { ...message(order, ""), text: "👌" };
+  assert.equal(await handler.handle({ message: original }), "changed");
+  const edit = { ...original, edit_date: original.date + 1, text: "📦 ok" };
+  time += 1000;
+  assert.equal(await handler.handle({ edited_message: edit }), "changed");
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.equal(await makeHandler().handle({ message: original }), "duplicate");
 });
 
 test("a cancellation during the admin check prevents shipping on the first and later deliveries", async () => {

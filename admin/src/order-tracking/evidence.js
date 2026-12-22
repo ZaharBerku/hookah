@@ -99,11 +99,13 @@ const compareName = (expected, value) => {
   if (!expected.length) return partial.length ? "masked" : "missing";
   if (!partial.length) return remaining.length ? "mismatch" : result;
   if (remaining.length && unmatched) return "mismatch";
-  const visible = (token) => token.replace(/\*/g, "").length;
-  for (const token of partial.sort((a, b) => visible(b) - visible(a))) {
-    if (!remaining.length) break;
-    const index = remaining.findIndex((word) => compatibleMask(word, token));
-    if (index < 0) return expected.some((word) => compatibleMask(word, token)) ? "unknown" : "mismatch";
+  if (!remaining.length) return "masked";
+  const choices = partial.slice(0, remaining.length)
+    .map((token) => remaining.filter((word) => compatibleMask(word, token)));
+  for (const options of choices.sort((a, b) => a.length - b.length)) {
+    if (!options.length) return "mismatch";
+    const index = remaining.findIndex((word) => options.includes(word));
+    if (index < 0) return "unknown";
     remaining.splice(index, 1);
   }
   return "masked";

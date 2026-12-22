@@ -326,6 +326,54 @@ test("an exact phone and compatible spelling require approval, but a different p
   assert.equal(await f.statusOf(order), SHIPPED);
 });
 
+test("partial collection and unsupported acceptance cannot ship or pay, and a partial return stays blocked", async () => {
+  const { order, ttn } = await tracked();
+  strapi.orderReportClient = report.client;
+  for (const parcel of [
+    row(ttn, 7, { Status: "Відправник створив накладну, але ще не надав до відправки" }),
+    row(ttn, 9, { Status: "Відправлення отримано частково" }),
+    row(ttn, 106, { Status: "Часткове повернення товару" }), row(ttn, 9),
+  ]) {
+    assert.equal((await poll([parcel])).problem, 1);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    next();
+  }
+  assert.equal((await progress(order)).problem, "return");
+  assert.deepEqual(report.calls, []);
+  assert.deepEqual(telegram.calls, []);
+});
+
+test("a region conflict needs fresh explicit evidence for the corrected region", async () => {
+  const { order, ttn } = await tracked();
+  await f.updateOrder(order, { address: "с. Іванівка, Київська обл.", department: "Відділення №1" });
+  const parcel = row(ttn, 9, { CityRecipient: "Іванівка (Одеська обл.)", WarehouseRecipientNumber: "1" });
+  await poll([parcel]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  assert.equal((await command(order, "verify 1 " + ttn)).outcome, "rejected");
+  await f.updateOrder(order, { address: "с. Іванівка, Одеська обл." });
+  next();
+  await poll([{ ...parcel, CityRecipient: "Іванівка" }]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  next();
+  assert.equal((await poll([parcel])).done, 1);
+});
+
+for (const approved of [false, true]) {
+  test("masked names require " + (approved ? "manual approval" : "later exact evidence") + " before completion", async () => {
+    const { order, ttn } = await tracked();
+    await f.updateOrder(order, { name: "Іван", lastName: "Петренко" });
+    for (const name of ["***", "Петренко І.", "П*******о І***", undefined]) {
+      await poll([row(ttn, 9, { RecipientFullName: name })]);
+      assert.equal((await progress(order)).problem, "verify");
+      assert.equal(await f.statusOf(order), PROCESSING);
+      next();
+    }
+    if (approved) await confirm(order, "verify 1 " + ttn);
+    const name = approved ? "***" : "Петренко Іван";
+    assert.equal((await poll([row(ttn, 9, { RecipientFullName: name })])).done, 1);
+  });
+}
+
 test("a refusal, a return link and an old document stay blocked even if a later reply omits the conflict", async () => {
   const order = await makeOrder();
   const numbers = [number(), number(), number()];

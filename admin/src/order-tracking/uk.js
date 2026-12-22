@@ -4,12 +4,14 @@ const ttnLabel = /^ТТН\s+/iu;
 const resumeLayout = /^ку[іы]гьу$/iu;
 const novaName = "Нова пошта";
 const cityPrefix = /^(?:м|місто|с|село|смт|с-ще|сел|селище)(?:\.\s*|\s+)/iu;
+const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|\.)?(?=$|[\s,)])/iu;
 const branchNumber = /(?:^|№|#|відділення|поштомат)\s*(\d+)/iu;
-const deliveryLabel = /^відправлення отримано(?:[.\s]|$)/iu;
-const returnLabel = /^(?:(?:відправлення |посилку )?(?:повернуто|повернено)|повернення(?: відправнику)?$|відправлення отримано (?:після повернення|відправником))/iu;
+const deliveryLabel = /^відправлення отримано(?: (\d{2}[.-]\d{2}[.-]\d{4}(?: \d{2}:\d{2}:\d{2})?))?\.?$/iu;
+const acceptanceLabel = /^(?:прибув на відділення|відправлення (?:прийнято|в дорозі|у відділенні|прибуло (?:до|у|на) відділення|передано кур’єру))\.?$/iu;
+const returnLabel = /^повернення(?: відправнику)?\.?$|повернуто|повернено|повернення товару|часткове повернення|відправлення отримано (?:після повернення|відправником)/iu;
 const refusalLabel = /відмов(?:а від отримання|ився|илася|ивсь)/iu;
 const redirectLabel = /переадресовано/iu;
-const problemLabel = /повернен|поверну|відмов|не отриман|зворотн|переадрес|скасова|відправник(?:ом|у)/iu;
+const problemLabel = /повернен|поверну|відмов|не отриман|зворотн|переадрес|скасова|відправник(?:ом|у)|частков/iu;
 
 const aliases = { киев: "київ", kiev: "kyiv", иван: "іван" };
 const latin = {
@@ -60,5 +62,5 @@ const replies = {
 
 module.exports = {
   ttnLabel, resumeLayout, replies, novaName, cityPrefix, branchNumber, spellingVariant,
-  deliveryLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
+  regionLabel, deliveryLabel, acceptanceLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
 };

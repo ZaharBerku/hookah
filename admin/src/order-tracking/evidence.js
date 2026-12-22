@@ -3,7 +3,8 @@
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
 const {
-  cityPrefix, branchNumber, spellingVariant, deliveryLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
+  cityPrefix, regionLabel, branchNumber, spellingVariant, deliveryLabel, acceptanceLabel,
+  returnLabel, refusalLabel, redirectLabel, problemLabel,
 } = require("./uk");
 
 const ACCEPTED = new Set(["4", "41", "5", "6", "7", "8", "101"]);
@@ -36,6 +37,7 @@ const indirect = (row) => [
 
 const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
 const city = (value) => words(String(value ?? "").split(/[,(]/)[0].trim().replace(cityPrefix, ""));
+const region = (value) => words(regionLabel.exec(value)?.[1])[0];
 const branch = (value) => branchNumber.exec(value)?.[1];
 
 const comparePhone = (phone, value) => {
@@ -49,20 +51,62 @@ const comparePhone = (phone, value) => {
   return phone && phoneOf(value) === phone ? "matched" : "mismatch";
 };
 
-const compareWords = (expected, value, ordered = false) => {
+const compareCity = (expected, value) => {
   if (!expected.length || value == null || value === "") return "missing";
   if (typeof value !== "string") return "mismatch";
-  const actual = ordered ? city(value) : words(value);
-  if (!actual.length) return "mismatch";
-  if (ordered && expected.length !== actual.length) return "mismatch";
+  const actual = city(value);
+  if (expected.length !== actual.length) return "mismatch";
   let result = "matched";
   for (const [index, word] of expected.entries()) {
-    const options = ordered ? [actual[index]] : actual;
-    if (options.includes(word)) continue;
-    if (!options.some((other) => spellingVariant(word, other))) return "mismatch";
+    if (actual[index] === word) continue;
+    if (!spellingVariant(word, actual[index])) return "mismatch";
     result = "variant";
   }
   return result;
+};
+
+const compatibleMask = (word, token) => {
+  if (token.length === 1 && token !== "*") return word.startsWith(token) || spellingVariant(word[0], token);
+  const [start, end] = token.split(/\*+/);
+  return word.startsWith(start) && word.endsWith(end);
+};
+
+const compareName = (expected, value) => {
+  if (value == null || value === "") return "missing";
+  if (typeof value !== "string" || !/^[\p{L}’'ʼ.*\s-]+$/u.test(value)) return "unknown";
+  const tokens = value.toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}*]+/gu) ?? [];
+  if (!tokens.length || tokens.some((token) => /\*\p{L}+\*/u.test(token))) return "unknown";
+  const partial = [];
+  const remaining = [...expected];
+  let unmatched = false;
+  let result = "matched";
+  for (const token of tokens) {
+    if (token.includes("*") || token.length === 1) {
+      partial.push(token);
+      continue;
+    }
+    let index = remaining.indexOf(token);
+    if (index < 0) {
+      index = remaining.findIndex((word) => spellingVariant(word, token));
+      if (index < 0) {
+        unmatched = true;
+        continue;
+      }
+      result = "variant";
+    }
+    remaining.splice(index, 1);
+  }
+  if (!expected.length) return partial.length ? "masked" : "missing";
+  if (!partial.length) return remaining.length ? "mismatch" : result;
+  if (remaining.length && unmatched) return "mismatch";
+  const visible = (token) => token.replace(/\*/g, "").length;
+  for (const token of partial.sort((a, b) => visible(b) - visible(a))) {
+    if (!remaining.length) break;
+    const index = remaining.findIndex((word) => compatibleMask(word, token));
+    if (index < 0) return expected.some((word) => compatibleMask(word, token)) ? "unknown" : "mismatch";
+    remaining.splice(index, 1);
+  }
+  return "masked";
 };
 
 const recipientChecks = (order, row) => {
@@ -70,13 +114,16 @@ const recipientChecks = (order, row) => {
   const name = [...words(order.name), ...words(order.lastName)];
   const number = branch(order.department);
   const branches = [row.WarehouseRecipientNumber, branch(row.WarehouseRecipient)].filter(filled);
+  const expectedRegion = region(order.address);
+  const actualRegion = region(row.CityRecipient);
   return {
     phone: comparePhone(phone, row.PhoneRecipient),
     trustee: !filled(row.TrusteeRecipientPhone) ? "missing" :
       phone && phoneOf(row.TrusteeRecipientPhone) === phone ? "matched" : "mismatch",
-    name: compareWords(name, row.RecipientFullName),
-    nameEW: compareWords(name, row.RecipientFullNameEW),
-    city: compareWords(city(order.address), row.CityRecipient, true),
+    name: compareName(name, row.RecipientFullName),
+    nameEW: compareName(name, row.RecipientFullNameEW),
+    city: compareCity(city(order.address), row.CityRecipient),
+    region: !expectedRegion || !actualRegion ? "missing" : expectedRegion === actualRegion ? "matched" : "mismatch",
     branch: !number || !branches.length ? "missing" :
       branches.every((value) => number === String(value)) ? "matched" : "mismatch",
   };
@@ -84,7 +131,7 @@ const recipientChecks = (order, row) => {
 
 const stageOf = (order, row, now) => {
   const code = typeof row.StatusCode === "string" || Number.isInteger(row.StatusCode) ? String(row.StatusCode) : "";
-  const label = typeof row.Status === "string" ? row.Status : "";
+  const label = typeof row.Status === "string" ? row.Status.trim().replace(/\s+/g, " ") : "";
   if (code === "102" || code === "103" || refusalLabel.test(label)) return "refused";
   if (code === "2") return "deleted";
   if (code === "104" || redirectLabel.test(label)) return "redirected";
@@ -98,19 +145,22 @@ const stageOf = (order, row, now) => {
     (row.Status != null && typeof row.Status !== "string")) return "unknown";
   if (RECEIVED.has(code)) {
     const collected = carrierTime(row.RecipientDateTime);
-    if (!(collected > created && collected <= now) || (row.Status != null && !deliveryLabel.test(row.Status))) {
-      return "unknown";
-    }
+    if (!(collected > created && collected <= now)) return "unknown";
+    const receipt = deliveryLabel.exec(label);
+    if (row.Status != null && !receipt) return "unknown";
+    if (receipt?.[1] && !row.RecipientDateTime.startsWith(receipt[1])) return "unknown";
     return "delivered";
   }
-  if (filled(row.RecipientDateTime) || deliveryLabel.test(row.Status)) return "unknown";
+  if (filled(row.RecipientDateTime) || deliveryLabel.test(label)) return "unknown";
   if (code === "1") return "created";
-  return ACCEPTED.has(code) ? "accepted" : "unknown";
+  return ACCEPTED.has(code) && (row.Status == null || acceptanceLabel.test(label)) ? "accepted" : "unknown";
 };
 
 const assess = (order, row, now, previous, key = recipientKey(order)) => {
   const mismatch = previous?.stage === "mismatch";
-  if (!row) return mismatch ? previous : { stage: "retry" };
+  const masked = new Set(previous?.masked);
+  const withMasks = (result) => masked.size ? { ...result, masked: [...masked] } : result;
+  if (!row) return mismatch ? previous : withMasks({ stage: "retry" });
   const stage = stageOf(order, row, now);
   if (BLOCKED.has(stage)) return { stage };
   const direct = ["created", "accepted", "delivered"].includes(stage);
@@ -118,15 +168,19 @@ const assess = (order, row, now, previous, key = recipientKey(order)) => {
   const conflicts = mismatch ? { ...(previous.conflicts ?? { phone: previous.recipientKey }) } : {};
   for (const [field, result] of Object.entries(checks)) {
     if (result === "mismatch") conflicts[field] = key;
+    if (result === "masked") masked.add(field);
+    if (direct && result === "matched") masked.delete(field);
     // Only new, direct evidence for the disputed field can clear a conflict after a recipient edit.
     const compatible = result === "matched" || (result === "variant" && checks.phone === "matched");
     if (direct && compatible && conflicts[field] !== key) delete conflicts[field];
   }
-  if (Object.keys(conflicts).length) return { stage: "mismatch", identity: "mismatch", conflicts };
-  if (!direct) return { stage };
+  if (Object.keys(conflicts).length) return withMasks({ stage: "mismatch", identity: "mismatch", conflicts });
+  if (!direct) return withMasks({ stage });
   const variant = Object.values(checks).includes("variant");
-  if (variant && checks.phone !== "matched") return { stage: "unknown" };
-  return { stage, identity: variant ? "missing" : checks.phone };
+  if (Object.values(checks).includes("unknown") || (variant && checks.phone !== "matched")) {
+    return withMasks({ stage: "unknown" });
+  }
+  return withMasks({ stage, identity: variant || masked.size ? "missing" : checks.phone });
 };
 
 const observe = (shipment, order, rows, key, checkedAt) => {

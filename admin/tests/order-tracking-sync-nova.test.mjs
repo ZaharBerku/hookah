@@ -68,6 +68,57 @@ test("only receipt codes with a timely recipient collection on a direct document
   }
 });
 
+test("only supported descriptions can corroborate a receipt or acceptance code", () => {
+  for (const Status of ["Відправлення отримано.", "Відправлення отримано 20.12.2026 12:00:00"]) {
+    assert.equal(assessWith({ Status }).stage, "delivered");
+  }
+  for (const Status of [
+    "Відправлення отримано частково", "Відправлення отримано. Не повністю",
+    "Відправлення отримано 19.12.2026", "Відправлення отримано невідомо ким",
+  ]) assert.notEqual(assessWith({ Status }).stage, "delivered");
+  const acceptance = { StatusCode: 7, RecipientDateTime: "" };
+  assert.equal(assessWith({ ...acceptance, Status: "Прибув на відділення" }).stage, "accepted");
+  for (const Status of ["Відправник створив накладну, але ще не надав до відправки",
+    "Відправлення отримано частково", "Невідомий стан", ""]) {
+    assert.notEqual(assessWith({ ...acceptance, Status }).stage, "accepted");
+  }
+  for (const Status of ["Часткове повернення товару", "Частину посилки повернено", "Відправлення частково повернуто"]) {
+    assert.equal(assessWith({ StatusCode: 106, Status }).stage, "return");
+  }
+});
+
+test("explicit regions and distinct name tokens must agree", () => {
+  const location = { ...order, address: "с. Іванівка, Київська обл." };
+  for (const CityRecipient of ["Іванівка (Одеська обл.)", "с. Іванівка, Одеська область"]) {
+    assert.equal(assess(location, { ...row, CityRecipient }, at).stage, "mismatch");
+  }
+  for (const CityRecipient of ["Іванівка (Київська область)", "Іванівка"]) {
+    assert.equal(assess(location, { ...row, CityRecipient }, at).identity, "matched");
+  }
+  assert.equal(assess({ ...location, address: "Іванівка" },
+    { ...row, CityRecipient: "Іванівка (Одеська обл.)" }, at).identity, "matched");
+  const repeated = { ...order, name: "Test", lastName: "Test" };
+  assert.equal(assess(repeated, row, at).stage, "mismatch");
+  assert.equal(assess(repeated, { ...row, RecipientFullName: "Test Test" }, at).identity, "matched");
+});
+
+test("compatible masked names and initials require review and cannot erase visible conflicts", () => {
+  const recipient = { ...order, name: "Іван", lastName: "Петренко" };
+  const withName = (RecipientFullName, extra, previous) =>
+    assess(recipient, { ...row, RecipientFullName, ...extra }, at, previous);
+  for (const name of ["***", "Петренко І.", "П*******о І***", "І. Петренко", "І*** Петренко", "*** І***"]) {
+    assert.equal(withName(name).identity, "missing", name);
+    assert.equal(withName(name, { PhoneRecipient: "" }).identity, "missing");
+    assert.equal(withName(name, { RecipientFullNameEW: "Петренко Петро" }).stage, "mismatch");
+    assert.equal(withName(name, { WarehouseRecipientNumber: 7 }).stage, "mismatch");
+  }
+  for (const name of ["Петренко П.", "К*******о І***", "Петренко Петро", "*** Коваленко"]) {
+    assert.equal(withName(name).stage, "mismatch", name);
+  }
+  assert.equal(withName("Петренко І.", {}, withName("Петренко Петро")).stage, "mismatch");
+  assert.equal(withName("???").stage, "unknown");
+});
+
 test("compares explicit recipient evidence, never the request phone, sender or masked suffix", () => {
   assert.equal(phoneOf("0500000000"), phone);
   assert.equal(phoneOf("38050000000000"), null);
@@ -101,7 +152,7 @@ test("ambiguous links and failed attempts do not prove a return or a collection"
     { Status: "Відправлення отримано відправником" }, { Status: "Відправлення повернуто" }, { StatusCode: 105 },
   ]) assert.equal(assessWith({ ...fields, Redelivery: 1 }).stage, "return");
   assert.equal(assessWith({ Redelivery: 1, PhoneRecipient: "380500000001" }).stage, "mismatch");
-  assert.notEqual(assessWith({ RecipientFullName: "***" }).stage, "delivered");
+  assert.equal(assessWith({ RecipientFullName: "***" }).identity, "missing");
   assert.notEqual(assessWith({ CityRecipient: {} }).stage, "delivered");
 });
 

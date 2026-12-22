@@ -1,9 +1,6 @@
 name: Warm cache
 
 on:
-  repository_dispatch:
-    types:
-      - vercel.deployment.promoted
   workflow_dispatch:
 
 concurrency:

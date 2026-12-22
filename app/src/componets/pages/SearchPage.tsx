@@ -86,6 +86,7 @@ const SearchPage: FC<SearchPageProps> = ({
         <>
           <h2 className="sr-only">{t("A11y.searchResults")}</h2>
           <ProductSection
+            cardHeading="h3"
             data={products}
             fetchPaginationProduct={failed ? undefined : fetchPaginationProduct}
             paginationData={pagination}

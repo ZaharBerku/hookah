@@ -29,8 +29,12 @@ const stampStatusChange = (data) => async (trx, orderId, previous) => {
     data.statusCommentId = null;
   }
   if (data.orderStatus !== CANCELLED_STATUS) data.cancelReason = null;
+  const checkPost = () => linesMatchPost(strapi, { ...previous, id: orderId, orderStatus: data.orderStatus });
   await trackStatusChange(trx, orderId, previous, data, () =>
-    linesMatchPost(strapi, { ...previous, id: orderId, orderStatus: data.orderStatus })
+    strapi.db.savepoint(checkPost).catch((error) => {
+      strapi.log.warn(`Post lookup failed, clearing parcel positions (${error?.code ?? error?.name ?? "unknown"})`);
+      throw error;
+    })
   );
 };
 

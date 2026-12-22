@@ -1687,7 +1687,7 @@ for (const { name, edit, viaDone, lookupFails } of [
   { name: "reopening clears swapped parcel positions and cash", edit: "swap" },
   { name: "reopening clears positions and cash after a bot removal and a manual replacement", edit: "replace" },
   { name: "leaving cancellation for completion clears swapped positions before reopening", edit: "swap", viaDone: true },
-  { name: "reopening clears positions without blocking the order when the post check fails", lookupFails: true },
+  { name: "reopening clears positions without blocking the order when the post query fails in SQL", lookupFails: true },
 ]) {
   test(name, async (t) => {
     const previous = strapi.config.get("order-tracking");
@@ -1716,18 +1716,26 @@ for (const { name, edit, viaDone, lookupFails } of [
       await f.updateOrder(order, { orderStatus: DONE });
       assert.equal((await readTracking(f.db, order.id)).shipments[0].positions, null);
     }
+    const warnings = [];
     if (lookupFails) {
       await settle();
+      t.mock.method(strapi.log, "warn", (...args) => warnings.push(args));
       const unsubscribe = strapi.db.lifecycles.subscribe({
         models: [ORDER_POST_UID],
-        beforeFindMany() {
+        beforeFindMany({ params }) {
           unsubscribe();
-          throw new Error("post lookup failed");
+          params.select = ["missing_post_column"];
         },
       });
     }
     await f.updateOrder(order, { orderStatus: PROCESSING });
     await settle();
+    assert.equal(await f.statusOf(order), PROCESSING);
+    if (lookupFails) {
+      const code = app.dialect === "postgres" ? "42703" : "SQLITE_ERROR";
+      const postWarnings = warnings.filter(([message]) => String(message).startsWith("Post lookup failed"));
+      assert.deepEqual(postWarnings, [[`Post lookup failed, clearing parcel positions (${code})`]]);
+    }
     const [shipment] = (await readTracking(f.db, order.id)).shipments;
     assert.equal(shipment.ttn, ttn);
     assert.equal(shipment.collectedFor, key);

@@ -409,6 +409,49 @@ const breadcrumbJsonLd = (props) => {
   return JSON.parse(json);
 };
 
+test("city selection HTML lists card URLs in display order and omits an empty list", (t) => {
+  withBase(t);
+  const { LandingSelection } = createLoader({
+    "@/componets/organisms/ProductSection": { ProductSection: () => null },
+    "@/utils/navigation/link": "a"
+  })(resolve(src, "componets/organisms/LandingSelection/index.tsx"));
+  const render = (products) => {
+    const html = renderToStaticMarkup(
+      createElement(LandingSelection, {
+        label: "Swipe in Kyiv",
+        locale: "uk",
+        products,
+        all: { href: "/uk/tobacco/swipe", label: "All Swipe" }
+      })
+    );
+    assert.match(html, /<h1\b[^>]*>Swipe in Kyiv<\/h1>/);
+    assert.match(
+      html,
+      /<a\b[^>]*href="\/uk\/tobacco\/swipe"[^>]*>All Swipe<\/a>/
+    );
+    return [
+      ...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)
+    ]
+      .map(([, json]) => JSON.parse(json))
+      .filter((data) => data["@type"] === "ItemList");
+  };
+  const lists = render([card(2), card(1)]);
+  assert.equal(lists.length, 1);
+  assert.deepEqual(lists[0].itemListElement, [
+    {
+      "@type": "ListItem",
+      position: 1,
+      url: BASE + "/uk/tobacco/swipe/2-product"
+    },
+    {
+      "@type": "ListItem",
+      position: 2,
+      url: BASE + "/uk/tobacco/swipe/1-product"
+    }
+  ]);
+  assert.deepEqual(render([]), []);
+});
+
 const alternates = (locale, path, suffix = "") => ({
   canonical: `${BASE}/${locale}/${path}${suffix}`,
   languages: {

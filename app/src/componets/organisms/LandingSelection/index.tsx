@@ -1,11 +1,13 @@
 import { colorClasses } from "@/componets/atoms/Button/index.constants";
 import { TextLinks } from "@/componets/atoms/TextLinks";
 import { Typography } from "@/componets/atoms/Typography";
+import { Head } from "@/componets/molecules/Head";
 import { ProductSection } from "@/componets/organisms/ProductSection";
 import clsx from "clsx";
 import { FC } from "react";
 
 import Link from "@/utils/navigation/link";
+import { cityItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 
 interface LandingSelectionProps {
   label: string;
@@ -50,6 +52,7 @@ const LandingSelection: FC<LandingSelectionProps> = ({
     {text ? (
       <p className="text-black text-opacity-70 text-sm font-normal">{text}</p>
     ) : null}
+    <Head structuredData={cityItemListJsonLd(locale, products)} />
     <ProductSection data={products} cardHeading={heading ? "h3" : "h2"} />
     <Link
       href={all.href}

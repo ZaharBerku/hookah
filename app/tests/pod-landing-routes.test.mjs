@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
+const { renderToStaticMarkup } = appRequire("react-dom/server");
 const { createTranslator } = appRequire("next-intl");
 const { getSortedRoutes } = appRequire(
   "next/dist/shared/lib/router/utils/sorted-routes"
@@ -181,12 +182,10 @@ const strapi =
     return { data: answer() };
   };
 
-const Head = () => null;
-
 const loadLanding = (total, picks, listed) => {
   const answer = strapi(total, picks, listed);
   return createLoader({
-    "@/componets/molecules/Head": { Head },
+    "@/utils/navigation/link": "a",
     "@/componets/molecules/Breadcrumb": { Breadcrumb: stub },
     "@/componets/organisms/LandingSelection": { LandingSelection: stub },
     "@/componets/organisms/SectionFAQ": { SectionFAQ: stub },
@@ -248,15 +247,16 @@ for (const locale of LOCALES) {
     );
   });
 
-  test(`a pod landing has no ItemList while a hookah landing has one in ${locale}`, async (t) => {
+  test(`only first-page city listings have a pod ItemList in ${locale}`, async (t) => {
     withBase(t);
     const listed = (category) => {
-      const { id, attributes } = card(1);
+      const { id, attributes } = card(2364);
       return [
         {
           id,
           attributes: {
             ...attributes,
+            compositeId: "2364-pod-sistema-vaporesso-eco-nano-2-night-dark",
             category: { data: { attributes: { name: category } } },
             type: { data: { attributes: { slugType: "pod-systemy" } } },
             previewImage: {
@@ -266,14 +266,29 @@ for (const locale of LOCALES) {
         }
       ];
     };
-    const itemList = async (section, slug, category) => {
-      const tree = await loadLanding(1, false, listed(category))
+    const itemList = async (section, slug, category, page = "1") => {
+      const tree = await loadLanding(
+        page === "1" ? 1 : 25,
+        false,
+        listed(category)
+      )
         .catalogLandingRoute(section, slug)
-        .Page(request(locale));
-      const heads = [tree.props.children]
-        .flat(Infinity)
-        .filter((node) => node?.type === Head);
-      return heads.find(({ key }) => key === "item-list")?.props.structuredData;
+        .Page(request(locale, { page }));
+      const html = renderToStaticMarkup(tree);
+      const scripts = [
+        ...html.matchAll(
+          /<script type="application\/ld\+json">(.*?)<\/script>/g
+        )
+      ].map(([, json]) => JSON.parse(json));
+      if (slug === "rivne") {
+        assert.equal(
+          scripts.some((data) => data["@type"] === "FAQPage"),
+          page === "1"
+        );
+      }
+      const lists = scripts.filter((data) => data["@type"] === "ItemList");
+      assert.ok(lists.length <= 1);
+      return lists[0];
     };
     assert.equal(await itemList("pod", "do-500-hrn", "pod"), undefined);
     assert.equal(await itemList("cartridge", "0-6-om", "pod"), undefined);
@@ -281,6 +296,19 @@ for (const locale of LOCALES) {
       (await itemList("hookah", "kalyany-do-1500-hrn", "hookah"))?.["@type"],
       "ItemList"
     );
+    assert.equal(await itemList("pod", "rivne", "pod", "2"), undefined);
+    assert.deepEqual(await itemList("pod", "rivne", "pod"), {
+      "@context": "https://schema.org",
+      "@type": "ItemList",
+      numberOfItems: 1,
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          url: `${BASE}/${locale}/pod/pod-systemy/vaporesso/2364-pod-sistema-vaporesso-eco-nano-2-night-dark`
+        }
+      ]
+    });
   });
 
   test(`pod city pages are indexable with texts and products in ${locale}`, async (t) => {

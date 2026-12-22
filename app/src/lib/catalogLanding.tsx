@@ -54,7 +54,10 @@ import {
   getBreadcrumbProps
 } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
-import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
+import {
+  cityItemListJsonLd,
+  productItemListJsonLd
+} from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export type CatalogLandingPageProps = {
@@ -161,7 +164,9 @@ async function listingContent(
       structuredData={
         !(NO_PROMO_CATEGORIES as readonly string[]).includes(category)
           ? productItemListJsonLd(locale, initialList)
-          : undefined
+          : landing.city && initialList && !isLaterListPage(searchParams)
+            ? cityItemListJsonLd(locale, initialList.products)
+            : undefined
       }
     />,
     content

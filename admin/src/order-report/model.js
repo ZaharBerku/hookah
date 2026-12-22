@@ -129,12 +129,16 @@ const positionRows = (order, view) => {
   });
 };
 
+const discountedUnitPrice = (price, discount) => {
+  const listed = Number(price) || 0;
+  const cut = Number(discount) || 0;
+  return cut ? Math.floor(listed - listed * (cut / 100)) : listed;
+};
+
 const marginPercent = ({ price, discount, purchasePrice }) => {
   if (purchasePrice === null || purchasePrice === undefined || purchasePrice === "") return null;
   const cost = Number(purchasePrice);
-  const listed = Number(price) || 0;
-  const cut = Number(discount) || 0;
-  const sold = cut ? Math.floor(listed - listed * (cut / 100)) : listed;
+  const sold = discountedUnitPrice(price, discount);
   if (!Number.isFinite(cost) || cost < 0 || sold <= 0) return null;
   return ((sold - cost) / sold) * 100;
 };
@@ -169,7 +173,7 @@ const partialCash = ({ rows, collected, packing }) => {
   let cash = 0;
   for (const { position, quantity, price, discount, share } of rows) {
     if (!positions.has(position) || !Number.isFinite(share)) continue;
-    const line = quantity * Math.floor(price * (1 - discount / 100));
+    const line = quantity * discountedUnitPrice(price, discount);
     cash += line * share / 100;
   }
   return Math.round((cash - packing) * 100) / 100;

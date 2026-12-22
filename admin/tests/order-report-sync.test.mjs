@@ -929,15 +929,17 @@ test("removed positions contribute nothing and the last removal clears partial c
 });
 
 for (const [name, status, expected] of [["completion", DONE, "Так"], ["cancellation", CANCELLED, "Ні"]]) {
-  test(name + " clears frozen cash and sets the paid value", async (t) => {
-    const { fake, order } = await collectedOrder(t);
-    await sync(fake, order);
-    assert.equal(fake.cell(INCOME, "W2"), 150);
-    trackingMode("off");
-    await f.updateOrder(order, { orderStatus: status });
-    await sync(fake, order);
-    assert.deepEqual(payment(fake), [expected, expected, undefined]);
-  });
+  for (const mode of ["live", "off"]) {
+    test(`${name} clears partial cash and sets the paid value with tracking ${mode}`, async (t) => {
+      const { fake, order } = await collectedOrder(t);
+      await sync(fake, order);
+      assert.deepEqual(payment(fake), ["Частково", "Частково", 150]);
+      trackingMode(mode);
+      await f.updateOrder(order, { orderStatus: status });
+      await sync(fake, order);
+      assert.deepEqual(payment(fake), [expected, expected, undefined]);
+    });
+  }
 }
 
 test("a recipient change clears partial cash only once live tracking resumes", async (t) => {

@@ -904,7 +904,9 @@ test("a replacement queued behind a failing transition wins before the retry mar
   }
   assert.equal((await attempt).failed, 1);
   assert.equal((await change).outcome, "tracking");
-  assert.equal((await state(order)).shipments[0].ttn, replacement);
+  const [shipment] = (await state(order)).shipments;
+  assert.equal(shipment.ttn, replacement);
+  assert.equal(shipment.collectedFor, null);
   assert.equal((await progress(order)).problem, null);
   assert.equal((await f.db(TRACKING).where({ order_id: order.id }).first()).failed_for, null);
 });

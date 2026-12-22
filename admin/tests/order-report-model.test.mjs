@@ -550,6 +550,13 @@ test("partial cash counts collected quantities and subtracts packing once", () =
   assert.equal(partialCash({ rows, collected: [], packing: 0 }), 0);
 });
 
+for (const [quantity, expected] of [[1, 69.02], [3, 207.06]]) {
+  test(`partial cash uses the sheet's discounted unit price for quantity ${quantity}`, () => {
+    const rows = [{ position: 1, quantity, price: 170, discount: 30, share: 58 }];
+    assert.equal(partialCash({ rows, collected: [1], packing: 0 }), expected);
+  });
+}
+
 test("partial cash ignores invalid shares, keeps losses and rounds only the final amount", () => {
   const rows = [Infinity, "invalid", 0.4, 0.4].map((share, index) => ({
     position: index + 1, quantity: 1, price: 1, discount: 0, share,

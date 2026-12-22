@@ -73,8 +73,7 @@ test("product cards follow the page title without skipping a heading level", () 
   assert.deepEqual(headingsOf(underSection), ["h3"]);
 });
 
-test("a landing selection nests its cards under its own heading when it has one", () => {
-  const sections = [];
+const renderSelection = (sections, props) => {
   const { LandingSelection } = createLoader({
     "@/componets/atoms/Button/index.constants": { colorClasses: {} },
     "@/componets/atoms/TextLinks": { TextLinks: ({ text }) => text },
@@ -86,15 +85,46 @@ test("a landing selection nests its cards under its own heading when it has one"
     },
     "@/utils/navigation/link": { __esModule: true, default: () => null }
   })(resolve(src, "componets/organisms/LandingSelection/index.tsx"));
-  const props = {
+  const selection = React.createElement(LandingSelection, {
     label: "Hookahs in Kyiv",
     locale: "uk",
     products: [product("1")],
-    all: { href: "/hookah", label: "All" }
-  };
-  renderToStaticMarkup(
-    React.createElement(LandingSelection, { ...props, heading: "Picks" })
+    all: { href: "/hookah", label: "All" },
+    ...props
+  });
+  return renderToStaticMarkup(
+    React.createElement(
+      "html",
+      null,
+      React.createElement("body", null, selection)
+    )
   );
-  renderToStaticMarkup(React.createElement(LandingSelection, props));
+};
+
+test("a landing selection nests its cards under its own heading when it has one", () => {
+  const sections = [];
+  renderSelection(sections, { heading: "Picks" });
+  renderSelection(sections);
   assert.deepEqual(sections, ["h3", "h2"]);
+});
+
+test("a city selection waits only for its first intro paragraph", () => {
+  const html = renderSelection([], { intro: ["First", "Second"] });
+  const head = html.match(/<head>(.*?)<\/head>/s)[1];
+  assert.match(
+    head,
+    /<link rel="expect" href="#listing-intro" blocking="render"/
+  );
+  assert.equal(html.match(/rel="expect"/g).length, 1);
+  assert.equal(html.match(/id="listing-intro"/g).length, 1);
+  assert.match(
+    html,
+    /<\/h1><p id="listing-intro"[^>]*>First<\/p><p[^>]*>Second<\/p>/
+  );
+  for (const intro of [undefined, []]) {
+    assert.doesNotMatch(
+      renderSelection([], { intro, text: "Selection" }),
+      /rel="expect"|id="listing-intro"/
+    );
+  }
 });

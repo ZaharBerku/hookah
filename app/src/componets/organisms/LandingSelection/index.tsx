@@ -1,8 +1,8 @@
 import { colorClasses } from "@/componets/atoms/Button/index.constants";
 import { TextLinks } from "@/componets/atoms/TextLinks";
 import { Typography } from "@/componets/atoms/Typography";
+import { ListingIntro } from "@/componets/molecules/ListingIntro";
 import { ProductSection } from "@/componets/organisms/ProductSection";
-import { ListingIntro } from "@/componets/pages/ListingIntro";
 import clsx from "clsx";
 import { FC } from "react";
 

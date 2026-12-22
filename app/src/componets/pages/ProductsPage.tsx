@@ -2,6 +2,7 @@
 
 import { Typography } from "@/componets/atoms";
 import { DynamicLinkListList } from "@/componets/molecules";
+import { ListingIntro } from "@/componets/molecules/ListingIntro";
 import { SiblingNav } from "@/componets/molecules/SiblingNav";
 import {
   ProductSection,
@@ -46,8 +47,6 @@ import {
 } from "@/utils/catalog/sort";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
-
-import { ListingIntro } from "./ListingIntro";
 
 interface ProductsPageProps {
   label: string;

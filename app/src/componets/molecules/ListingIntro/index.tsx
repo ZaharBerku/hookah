@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 const introId = "listing-intro";
 
-export const ListingIntro = ({
+const ListingIntro = ({
   intro,
   className = "text-black text-opacity-70 text-sm font-normal"
 }: {
@@ -17,3 +17,5 @@ export const ListingIntro = ({
       </p>
     </>
   ) : null;
+
+export { ListingIntro };

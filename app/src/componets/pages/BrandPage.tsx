@@ -2,6 +2,7 @@
 
 import { Typography } from "@/componets/atoms";
 import { FilterTabs } from "@/componets/molecules/FilterTabs";
+import { ListingIntro } from "@/componets/molecules/ListingIntro";
 import { SiblingNav } from "@/componets/molecules/SiblingNav";
 import {
   Cards,
@@ -38,8 +39,6 @@ import { SORT_PARAM, currentSort, parseSort } from "@/utils/catalog/sort";
 import { SWIPE_WEIGHTS } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
-
-import { ListingIntro } from "./ListingIntro";
 
 interface BrandPageProps {
   label: string;

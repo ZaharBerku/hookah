@@ -82,7 +82,8 @@ const loadListing = ({ urlFilters = {} } = {}) => {
   Object.assign(
     stubs["@/componets/molecules"],
     load(resolve(src, "componets/molecules/DynamicLinkListList/index.tsx")),
-    load(resolve(src, "componets/molecules/FilterTabs/index.tsx"))
+    load(resolve(src, "componets/molecules/FilterTabs/index.tsx")),
+    load(resolve(src, "componets/molecules/ListingIntro/index.tsx"))
   );
   return {
     calls,

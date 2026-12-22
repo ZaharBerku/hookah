@@ -117,9 +117,12 @@ test("a city selection waits only for its first intro paragraph", () => {
   );
   assert.equal(html.match(/rel="expect"/g).length, 1);
   assert.equal(html.match(/id="listing-intro"/g).length, 1);
-  assert.match(
-    html,
-    /<\/h1><p id="listing-intro"[^>]*>First<\/p><p[^>]*>Second<\/p>/
+  const classes =
+    "max-w-4xl text-black text-opacity-70 text-sm leading-relaxed";
+  assert.ok(
+    html.includes(
+      `</h1><p id="listing-intro" class="${classes}">First</p><p class="${classes}">Second</p>`
+    )
   );
   for (const intro of [undefined, []]) {
     assert.doesNotMatch(

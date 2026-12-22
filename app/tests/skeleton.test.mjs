@@ -79,3 +79,30 @@ test("loading reveals the same children and stops the shimmer", () => {
   }
   assert.match(html, /<span>Price<\/span><\/div><\/div>$/);
 });
+
+test("Tailwind preserves the default duration and custom transitions", async () => {
+  const postcss = appRequire("postcss");
+  const tailwind = appRequire("tailwindcss");
+  const config = load(resolve(src, "../tailwind.config.ts")).default;
+  const { root } = await postcss([
+    tailwind({
+      ...config,
+      content: [{ raw: "transition transition-background transition-height" }]
+    })
+  ]).process("@tailwind utilities;", { from: undefined });
+
+  const declaration = (selector, property) =>
+    root.nodes
+      .find((rule) => rule.selector === selector)
+      ?.nodes.find((node) => node.prop === property)?.value;
+
+  assert.equal(declaration(".transition", "transition-duration"), "250ms");
+  assert.equal(
+    declaration(".transition-background", "transition"),
+    "background 250ms ease"
+  );
+  assert.equal(
+    declaration(".transition-height", "transition"),
+    "height 250ms ease"
+  );
+});

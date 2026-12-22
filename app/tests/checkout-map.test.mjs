@@ -7,8 +7,8 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 
 const LVIV = {
   label: "м. Львів, Львівська обл.",
-  value: "lviv-settlement",
-  deliveryCity: "lviv-city",
+  value: "e71abb60-4b33-11e4-ab6d-005056801329",
+  deliveryCity: "db5c88f5-391c-11dd-90d9-001a92567626",
   name: "Львів",
   area: "Львівська"
 };
@@ -256,32 +256,74 @@ test("a namesake in another region never keeps the previous city", async () => {
   assert.equal(form.estimate.cityRef, null);
 });
 
-test("a branch in the chosen city leaves the city alone", async () => {
+test("a branch in the chosen city brings the same city back once it is confirmed", async () => {
   const form = mountForm();
   form.settlementBranches[LVIV.value] = [{ Description: "Львів 1", Ref: "l1" }];
   await form.chooseCity(LVIV);
   form.map.options.onSelect(lvivDivision);
   let fields = form.view();
-  assert.equal(fields.city.currentValue, LVIV.label);
-  assert.equal(form.estimate.cityRef, LVIV.deliveryCity);
-  assert.deepEqual(labels(fields.warehouses.options), [
-    lvivDivision.name,
-    "Львів 1"
-  ]);
-  await form.answerLookup({ ...lvivRecord, SettlementRef: LVIV.value });
+  assert.equal(fields.city.currentValue, "місто Львів, Львівська область");
+  assert.deepEqual(labels(fields.warehouses.options), [lvivDivision.name]);
+  assert.equal(form.estimate.cityRef, null);
+
+  await form.answerLookup({
+    ...lvivRecord,
+    SettlementRef: LVIV.value,
+    CityRef: LVIV.deliveryCity
+  });
   fields = form.view();
   assert.equal(fields.city.currentValue, LVIV.label);
   assert.equal(fields.warehouses.currentValue, lvivDivision.name);
-  assert.equal(form.map.options.city.fromMap, false);
+  assert.equal(form.estimate.cityRef, LVIV.deliveryCity);
+  assert.equal(form.map.options.city.fromMap, true);
 });
 
-test("the exact branch record overrules a look-alike city", async () => {
+test("a look-alike of the chosen city never keeps that city or its branches", async () => {
+  const sambir = {
+    label: "м. Самбір, Самбірський р-н, Львівська обл.",
+    value: "5ec09d88-e1c2-11e3-8c4a-0050568002cf",
+    deliveryCity: "6ec09d88-e1c2-11e3-8c4a-0050568002cf",
+    name: "Самбір",
+    area: "Львівська"
+  };
   const form = mountForm();
-  await form.chooseCity(LVIV);
-  form.map.options.onSelect(lvivDivision);
-  await form.answerLookup(lvivRecord);
-  assert.equal(form.view().city.currentValue, "місто Львів, Львівська");
-  assert.equal(form.estimate.cityRef, lvivRecord.CityRef);
+  form.settlementBranches[sambir.value] = [
+    { Description: "Самбір 1", Ref: "s1" }
+  ];
+  await form.chooseCity(sambir);
+  form.map.options.onSelect({
+    name: "Відділення №1: вул. Галицька, 1",
+    externalId: NOVE_LVIV_BRANCH,
+    address:
+      "82000, Україна, Львівська область, Самбірський район, місто Старий Самбір",
+    addressParts: { city: "місто Старий Самбір", region: "Самбірський район" }
+  });
+  let fields = form.view();
+  assert.equal(
+    fields.city.currentValue,
+    "місто Старий Самбір, Самбірський район"
+  );
+  assert.deepEqual(labels(fields.warehouses.options), [
+    "Відділення №1: вул. Галицька, 1"
+  ]);
+  assert.equal(form.estimate.cityRef, null);
+
+  await form.answerLookup(null);
+  fields = form.view();
+  assert.equal(
+    fields.city.currentValue,
+    "місто Старий Самбір, Самбірський район"
+  );
+  assert.equal(form.estimate.cityRef, null);
+});
+
+test("one city never shows twice among the city options", async () => {
+  const form = mountForm();
+  form.map.options.onSelect(noveDivision);
+  await form.answerLookup(noveRecord);
+  form.list.data = [{ ...NOVE_KYIV }, LVIV];
+  const { city } = form.view();
+  assert.deepEqual(labels(city.options), [city.currentValue, LVIV.label]);
 });
 
 test("a city typed while the map's city is looked up is not overwritten", async () => {

@@ -301,3 +301,22 @@ test("a failed refresh drops the estimate it was meant to replace", async () => 
   await flush();
   assert.equal(render(fetchRange, "lviv", "warehouse"), null);
 });
+
+test("going back to a delivery type shows no estimate until it is fetched again", async () => {
+  const again = deferred();
+  let calls = 0;
+  const fetchRange = (cityRef, type) => {
+    calls += 1;
+    if (type === "courier") return new Promise(() => {});
+    return calls === 1 ? Promise.resolve(lviv) : again.promise;
+  };
+  const render = createEstimateRunner();
+  render(fetchRange, "lviv", "warehouse");
+  await flush();
+  assert.deepEqual(render(fetchRange, "lviv", "warehouse"), lviv);
+  render(fetchRange, "lviv", "courier");
+  assert.equal(render(fetchRange, "lviv", "warehouse"), null);
+  again.resolve(odesa);
+  await flush();
+  assert.deepEqual(render(fetchRange, "lviv", "warehouse"), odesa);
+});

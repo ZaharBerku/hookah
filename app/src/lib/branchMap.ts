@@ -32,11 +32,6 @@ export type City = {
 const clean = (value: unknown) =>
   typeof value === "string" ? value.trim() : "";
 
-const fold = (value: unknown) =>
-  clean(value)
-    .toLowerCase()
-    .replace(/[’'ʼ`]/gu, "'");
-
 const isRef = (value: unknown): value is string =>
   typeof value === "string" && REF.test(value);
 
@@ -87,13 +82,3 @@ export const cityOf = (settlement: Settlement): City => ({
   name: settlement.MainDescription,
   area: settlement.Area
 });
-
-export const staysInCity = (city: City, division: MapDivision): boolean => {
-  const name = fold(city.name);
-  const picked = fold(division.addressParts?.city);
-  if (!name || (picked !== name && !picked.endsWith(` ${name}`))) return false;
-  const area = fold(city.area);
-  if (area && !fold(division.address).includes(area)) return false;
-  const district = fold(division.addressParts?.region).split(" ")[0];
-  return !district || fold(city.label).includes(district);
-};

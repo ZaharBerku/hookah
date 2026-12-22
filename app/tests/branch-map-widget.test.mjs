@@ -104,6 +104,7 @@ test("a map that never gets ready is closed and can be opened again", async () =
   assert.equal(map.widgets.length, 2);
   assert.deepEqual(map.widgets[1].calls, ["show"]);
   assert.equal(map.render().status, "ready");
+  map.unmount();
 });
 
 test("a map that got ready or was closed by the buyer is left alone", async () => {
@@ -144,6 +145,36 @@ test("a map still loading when the buyer switches to courier never opens", async
   map.render().open();
   await flush();
   assert.equal(map.widgets.length, 0);
+});
+
+test("a map load the buyer left for courier does not open on its own later", async () => {
+  const map = mountMap();
+  map.render().open();
+  map.render({ enabled: false });
+  assert.equal(map.render({ enabled: true }).status, "idle");
+  await map.sdkArrives();
+  assert.equal(map.widgets.length, 0);
+  assert.equal(map.render().status, "idle");
+  map.render().open();
+  await flush();
+  assert.equal(map.widgets.length, 1);
+  assert.deepEqual(map.widgets[0].calls, ["show"]);
+  map.unmount();
+});
+
+test("a map script that never arrives ends in the error, not in endless loading", async () => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  const map = mountMap();
+  map.render().open();
+  assert.equal(map.render().status, "loading");
+  mock.timers.tick(map.timeout);
+  await flush();
+  assert.equal(map.render().status, "error");
+  map.render().open();
+  assert.equal(map.scripts.length, 2);
+  await map.sdkArrives();
+  assert.equal(map.render().status, "ready");
+  map.unmount();
 });
 
 test("switching to courier closes the map and mutes it", async () => {

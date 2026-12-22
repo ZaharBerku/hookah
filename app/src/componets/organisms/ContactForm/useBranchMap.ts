@@ -42,13 +42,16 @@ const loadSdk = () => {
   sdk ??= new Promise<BranchMapSdk>((resolve, reject) => {
     const script = document.createElement("script");
     const fail = () => {
+      clearTimeout(timer);
       script.remove();
       sdk = null;
       reject(new Error("Branch map failed to load"));
     };
+    const timer = setTimeout(fail, BRANCH_MAP_READY_TIMEOUT);
     script.src = BRANCH_MAP_SDK;
     script.async = true;
     script.onload = () => {
+      clearTimeout(timer);
       const loaded = readSdk();
       if (loaded?.NovaPostWidget) resolve(loaded);
       else fail();
@@ -63,6 +66,7 @@ const useBranchMap = (options: BranchMapOptions) => {
   const [status, setStatus] = useState<BranchMapStatus>("idle");
   const widget = useRef<BranchMapWidget | null>(null);
   const loading = useRef(false);
+  const attempt = useRef(0);
   const mounted = useRef(true);
   const ready = useRef(false);
   const readyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -74,6 +78,11 @@ const useBranchMap = (options: BranchMapOptions) => {
   });
 
   const { enabled } = options;
+  const [wasEnabled, setWasEnabled] = useState(enabled);
+  if (wasEnabled !== enabled) {
+    setWasEnabled(enabled);
+    if (!enabled) setStatus("idle");
+  }
   const cityKey = options.city?.key ?? null;
   const cityName = options.city?.name ?? null;
   const fromMap = options.city?.fromMap ?? false;
@@ -118,6 +127,8 @@ const useBranchMap = (options: BranchMapOptions) => {
 
   useEffect(() => {
     if (enabled) return;
+    attempt.current += 1;
+    loading.current = false;
     if (ready.current) widget.current?.hide();
     else discard();
   }, [enabled, discard]);
@@ -137,15 +148,12 @@ const useBranchMap = (options: BranchMapOptions) => {
       return;
     }
     if (loading.current) return;
+    const started = ++attempt.current;
     loading.current = true;
     setStatus("loading");
     try {
       const { NovaPostWidget } = await loadSdk();
-      if (!mounted.current) return;
-      if (!latest.current.enabled) {
-        setStatus("idle");
-        return;
-      }
+      if (!mounted.current || started !== attempt.current) return;
       const city = latest.current.city;
       ready.current = false;
       widget.current = new NovaPostWidget({
@@ -177,9 +185,9 @@ const useBranchMap = (options: BranchMapOptions) => {
       shownCity.current = city?.key ?? null;
       present();
     } catch {
-      if (mounted.current) setStatus("error");
+      if (mounted.current && started === attempt.current) setStatus("error");
     } finally {
-      loading.current = false;
+      if (started === attempt.current) loading.current = false;
     }
   }, [fail, present, stopWaiting]);
 

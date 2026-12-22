@@ -4,8 +4,9 @@ import { test } from "node:test";
 
 import { load, src } from "./helpers/load-ts.mjs";
 
-const { branchCity, branchLabel, branchRef, settlementCity, staysInCity } =
-  load(resolve(src, "lib/branchMap.ts"));
+const { branchCity, branchLabel, branchRef, settlementCity } = load(
+  resolve(src, "lib/branchMap.ts")
+);
 
 test("a branch picked on the map is stored under its full name", () => {
   assert.equal(
@@ -41,14 +42,6 @@ const noveDivision = {
   address:
     "08168, Україна, Київська область, Києво-Святошинський район, село Нове, Кочергіна, 2а",
   addressParts: { city: "село Нове", region: "Києво-Святошинський район" }
-};
-
-const noveKyiv = {
-  label: "с. Нове, Києво-Святошинський р-н, Київська обл.",
-  value: NOVE_SETTLEMENT,
-  deliveryCity: NOVE_CITY,
-  name: "Нове",
-  area: "Київська"
 };
 
 test("the carrier's own branch id is read from a map branch", () => {
@@ -103,57 +96,6 @@ test("an incomplete branch record gives no settlement", () => {
   assert.equal(settlementCity({ ...record, SettlementDescription: " " }), null);
   assert.equal(settlementCity(undefined), null);
   assert.equal(settlementCity("oops"), null);
-});
-
-test("a branch in the chosen settlement keeps the city as it is", () => {
-  assert.equal(staysInCity(noveKyiv, noveDivision), true);
-  assert.equal(
-    staysInCity(
-      {
-        label: "м. Львів, Львівська обл.",
-        value: "a",
-        deliveryCity: "b",
-        name: "Львів",
-        area: "Львівська"
-      },
-      {
-        address:
-          "79018, Україна, Львівська область, місто Львів, Городоцька, 359",
-        addressParts: { city: "місто Львів", region: "Львівська область" }
-      }
-    ),
-    true
-  );
-});
-
-test("a namesake in another region or district is a different city", () => {
-  assert.equal(
-    staysInCity(noveKyiv, {
-      address:
-        "81000, Україна, Львівська область, Яворівський район, село Нове",
-      addressParts: { city: "село Нове", region: "Яворівський район" }
-    }),
-    false
-  );
-  assert.equal(
-    staysInCity(noveKyiv, {
-      address: "08000, Україна, Київська область, Бучанський район, село Нове",
-      addressParts: { city: "село Нове", region: "Бучанський район" }
-    }),
-    false
-  );
-});
-
-test("another settlement is never taken for the chosen one", () => {
-  assert.equal(
-    staysInCity(noveKyiv, {
-      address: "08168, Україна, Київська область, село Новеньке",
-      addressParts: { city: "село Новеньке" }
-    }),
-    false
-  );
-  assert.equal(staysInCity(noveKyiv, { addressParts: {} }), false);
-  assert.equal(staysInCity(noveKyiv, {}), false);
 });
 
 test("the city shown for an unmatched branch carries its district", () => {

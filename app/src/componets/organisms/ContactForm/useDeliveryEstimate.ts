@@ -33,6 +33,7 @@ const useDeliveryEstimate = (
       });
     return () => {
       current = false;
+      setLoaded(null);
     };
   }, [fetchRange, cityRef, type]);
 

@@ -17,8 +17,7 @@ import {
   branchLabel,
   branchRef,
   cityOf,
-  settlementCity,
-  staysInCity
+  settlementCity
 } from "@/lib/branchMap";
 import {
   ADDRESS_LIMITS,
@@ -190,14 +189,11 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const adoptMapCity = async (division: MapDivision) => {
     const lookup = ++cityLookup.current;
     const before = selectedCity;
-    const stays = before !== null && staysInCity(before, division);
-    if (!stays) {
-      const text = branchCity(division);
-      setSelectedCity(null);
-      warehouses.reset();
-      setMapCityText(text);
-      formik.setFieldValue("city", text);
-    }
+    const text = branchCity(division);
+    setSelectedCity(null);
+    warehouses.reset();
+    setMapCityText(text);
+    formik.setFieldValue("city", text);
     const ref = branchRef(division);
     if (!ref) return;
     try {
@@ -209,7 +205,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       const found = settlementCity(response?.data?.[0]);
       if (!found || lookup !== cityLookup.current) return;
       if (found.value === before?.value) {
-        if (!stays) moveToMapCity(before);
+        moveToMapCity(before);
         return;
       }
       const city = await listedCity(found);
@@ -260,7 +256,12 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     shownCity &&
     shownCity.label === formik.values.city &&
     !list.data.some((option: OptionsType) => option.label === shownCity.label)
-      ? [shownCity, ...list.data]
+      ? [
+          shownCity,
+          ...list.data.filter(
+            (option: OptionsType) => option.value !== shownCity.value
+          )
+        ]
       : list.data;
 
   const estimate = useDeliveryEstimate(

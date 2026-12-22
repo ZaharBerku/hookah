@@ -6,6 +6,7 @@ const { STATUS } = require("../order-telegram/texts");
 
 const TRACKING = "order_tracking";
 const SHIPMENTS = "order_tracking_shipments";
+const PUSH = "order_tracking_push";
 const COMMANDS = "order_tracking_commands";
 const INSTALL_LOCK = 815_200_404;
 const POLL_MS = 15 * 60_000;
@@ -62,6 +63,11 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
   if (!(await trx.schema.hasColumn(SHIPMENTS, "collected_for"))) {
     await trx.schema.alterTable(SHIPMENTS, (table) => {
       table.string("collected_for", 64);
+    });
+  }
+  if (!(await trx.schema.hasTable(PUSH))) {
+    await trx.schema.createTable(PUSH, (table) => {
+      table.string("ttn", 14).primary();
     });
   }
   if (!(await trx.schema.hasTable(COMMANDS))) {
@@ -143,6 +149,6 @@ const readTracking = async (db, orderId) => {
 };
 
 module.exports = {
-  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, trackingConfig, ensureOrderTracking,
+  TRACKING, SHIPMENTS, PUSH, COMMANDS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, trackingConfig, ensureOrderTracking,
   recipientKey, statusStamp, trackStatusChange, freshEvidence, expireProposals, trackingEvent, trackingRows, readTracking,
 };

@@ -1,0 +1,205 @@
+"use strict";
+
+const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { ACTIVE, PUSH, SHIPMENTS, TRACKING, trackingConfig } = require("./store");
+
+const BASE = "https://api.novapost.com/v.1.0";
+const SUBSCRIBERS = "/tracking-push/subscribers";
+const MAX_BYTES = 2 * 1024 * 1024;
+const TOKEN_MS = 45 * 60_000;
+const states = new WeakMap();
+
+const pushConfig = (strapi) => {
+  const { mode, apiKey } = trackingConfig(strapi);
+  const secret = String(strapi.config.get("order-tracking", {}).webhookSecret ?? "").trim();
+  const publicUrl = String(strapi.config.get("order-telegram.publicUrl", "") ?? "").trim();
+  if (mode !== "live" || !/^[A-Za-z0-9]{32,600}$/.test(secret) ||
+    !/^https:\/\/[^/?#\s]+[^?#\s]*$/i.test(publicUrl) || !URL.canParse(publicUrl)) return { enabled: false };
+  const url = publicUrl.replace(/\/+$/, "") + "/api/order-tracking/webhook";
+  return { enabled: true, apiKey, secret, url };
+};
+
+const request = async ({ fetchImpl = fetch, signal }, path, method, jwt, body) => {
+  const timeout = AbortSignal.timeout(10_000);
+  const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  combined.throwIfAborted();
+  const headers = {};
+  if (jwt) headers.Authorization = jwt;
+  if (body) headers["content-type"] = "application/json";
+  const response = await fetchImpl(BASE + path, {
+    method, headers, body: JSON.stringify(body), signal: combined, redirect: "error", cache: "no-store",
+  });
+  const { status } = response;
+  if (!response.ok && !(status === 400 && method === "POST" && path.endsWith("/numbers"))) {
+    await response.body?.cancel();
+    return { status };
+  }
+  if (Number(response.headers.get("content-length")) > MAX_BYTES) {
+    await response.body?.cancel();
+    throw new Error("Push response too large");
+  }
+  const parts = [];
+  let size = 0;
+  if (response.body) {
+    for await (const part of response.body) {
+      size += part.byteLength;
+      if (size > MAX_BYTES) throw new Error("Push response too large");
+      parts.push(part);
+    }
+  }
+  combined.throwIfAborted();
+  return { status, data: size ? JSON.parse(Buffer.concat(parts).toString("utf8")) : null };
+};
+
+const client = (state, { apiKey }, options) => async (path, method = "GET", body) => {
+  const { now = Date.now } = options;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (!state.jwt || now() >= state.expires) {
+      const auth = await request(options, "/clients/authorization?apiKey=" + encodeURIComponent(apiKey), "GET");
+      if (auth.status !== 200 || typeof auth.data?.jwt !== "string" || !auth.data.jwt.trim()) {
+        throw new Error("Push authorization failed");
+      }
+      state.jwt = auth.data.jwt;
+      state.expires = now() + TOKEN_MS;
+    }
+    const response = await request(options, path, method, state.jwt, body);
+    if (response.status !== 401) return response;
+    state.jwt = null;
+  }
+  throw new Error("Push authorization rejected");
+};
+
+const subscriberPath = (id) => {
+  if (!(Number.isSafeInteger(id) || (typeof id === "string" && id.trim() && !/^\.{1,2}$/.test(id)))) {
+    throw new Error("Invalid push subscriber");
+  }
+  return SUBSCRIBERS + "/" + encodeURIComponent(id);
+};
+
+const ensureSubscription = async (call, { url, secret }, db) => {
+  const body = {
+    type: "numbers", url, isActive: true, contentType: "application/json",
+    secretToken: secret, secretTokenHeaderName: "X-NP-Key",
+  };
+  for (let page = 1; page <= 20; page++) {
+    const { status, data } = await call(SUBSCRIBERS + "?page=" + page);
+    if (status !== 200 || !Array.isArray(data?.items)) throw new Error("Push lookup failed");
+    const match = data.items.find((item) => item?.type === "numbers" && item.url === url);
+    if (match) {
+      const path = subscriberPath(match.id);
+      const update = await call(path, "PUT", body);
+      if (update.status < 200 || update.status >= 300) throw new Error("Push update failed");
+      return path;
+    }
+    if (!Number.isInteger(data.last_page) || data.last_page < 0) throw new Error("Invalid push page");
+    if (page >= data.last_page) {
+      const created = await call(SUBSCRIBERS, "POST", body);
+      if (created.status !== 201) throw new Error("Push creation failed");
+      const path = subscriberPath(created.data?.id);
+      // Confirmations for a previous subscription do not apply to a new, empty one.
+      await db(PUSH).delete();
+      return path;
+    }
+  }
+  throw new Error("Push lookup incomplete");
+};
+
+const desiredNumbers = async (strapi) => {
+  const { tableName, attributes } = strapi.db.metadata.get(ORDER_UID);
+  return strapi.db.connection(SHIPMENTS)
+    .join(TRACKING, TRACKING + ".order_id", SHIPMENTS + ".order_id")
+    .join(tableName, tableName + ".id", TRACKING + ".order_id")
+    .whereIn(tableName + "." + attributes.orderStatus.columnName, ACTIVE)
+    .where(TRACKING + ".total", ">", 0).orderBy(SHIPMENTS + ".ttn").pluck(SHIPMENTS + ".ttn");
+};
+
+const saveAdded = async (db, numbers, { status, data }, counters) => {
+  if (![200, 400].includes(status) || !Array.isArray(data?.addedNumbers) || !Array.isArray(data.missedNumbers)) {
+    throw new Error("Push addition failed");
+  }
+  const confirmed = new Set(data.addedNumbers);
+  const added = numbers.filter((ttn) => confirmed.has(ttn));
+  if (added.length) {
+    await db(PUSH).insert(added.map((ttn) => ({ ttn }))).onConflict("ttn").ignore();
+  }
+  counters.added += added.length;
+  counters.missed += numbers.length - added.length;
+};
+
+const saveRemoved = async (db, numbers, { status, data }, counters) => {
+  if (status !== 200 || !["success", "partial_success"].includes(data?.status)) {
+    throw new Error("Push removal failed");
+  }
+  await db(PUSH).whereIn("ttn", numbers).delete();
+  counters.removed += numbers.length;
+};
+
+const synchronize = async (strapi, state, options, counters) => {
+  const config = pushConfig(strapi);
+  if (!config.enabled || options.signal?.aborted) return;
+  const call = client(state, config, options);
+  const db = strapi.db.connection;
+  state.path ??= await ensureSubscription(call, config, db);
+  const desired = new Set(await desiredNumbers(strapi));
+  const recorded = new Set(await db(PUSH).orderBy("ttn").pluck("ttn"));
+  const add = [...desired].filter((ttn) => !recorded.has(ttn));
+  const remove = [...recorded].filter((ttn) => !desired.has(ttn));
+  for (const [method, changes, save] of [["POST", add, saveAdded], ["DELETE", remove, saveRemoved]]) {
+    for (let i = 0; i < changes.length; i += 100) {
+      if (options.signal?.aborted) return;
+      const numbers = changes.slice(i, i + 100);
+      const response = await call(state.path + "/numbers", method, { numbers });
+      if (response.status === 404) {
+        state.path = null;
+        counters.failed++;
+        return;
+      }
+      try {
+        await save(db, numbers, response, counters);
+      } catch {
+        counters.failed++;
+      }
+    }
+  }
+};
+
+const syncPush = (strapi, options = {}) => {
+  let state = states.get(strapi);
+  if (!state) states.set(strapi, (state = {}));
+  if (state.current) {
+    state.pending = options;
+    return state.current;
+  }
+  state.current = (async () => {
+    const counters = { added: 0, missed: 0, removed: 0, failed: 0 };
+    do {
+      state.pending = null;
+      try {
+        await synchronize(strapi, state, options, counters);
+      } catch {
+        counters.failed++;
+      }
+      options = state.pending;
+    } while (options);
+    state.current = null;
+    return counters;
+  })();
+  return state.current;
+};
+
+const queuePushSync = (strapi) => {
+  const failed = () => strapi.log.warn("Order tracking push deferred");
+  try {
+    const runner = strapi.orderTrackingPushRunner;
+    if ((!runner && process.env.NODE_ENV === "test") || !pushConfig(strapi).enabled) return;
+    const run = () => {
+      Promise.resolve().then(() => (runner ?? syncPush)(strapi)).catch(failed);
+    };
+    if (!strapi.db.inTransaction()) return run();
+    strapi.db.transaction(({ onCommit }) => onCommit(run)).catch(failed);
+  } catch {
+    failed();
+  }
+};
+
+module.exports = { pushConfig, syncPush, queuePushSync };

@@ -11,6 +11,11 @@ let loading = false;
 let failed = false;
 let landing: { href: string; at: Date } | undefined;
 let pending: [string, Record<string, unknown>, Date][] = [];
+let interacted = false;
+let watching = false;
+
+const INTERACTIONS = ["pointerdown", "keydown", "touchstart", "scroll"];
+const LISTENER = { capture: true, passive: true };
 
 export const isPostHogEnabled = () =>
   process.env.NEXT_PUBLIC_NODE_ENV !== "dev" &&
@@ -40,6 +45,22 @@ function captureLanding(posthog: PostHog) {
   );
 }
 
+function onFirstInteraction() {
+  for (const type of INTERACTIONS) {
+    window.removeEventListener(type, onFirstInteraction, LISTENER);
+  }
+  interacted = true;
+  client?.startSessionRecording();
+}
+
+export function watchFirstInteraction() {
+  if (watching || !isPostHogEnabled()) return;
+  watching = true;
+  for (const type of INTERACTIONS) {
+    window.addEventListener(type, onFirstInteraction, LISTENER);
+  }
+}
+
 export function loadPostHog() {
   if (loading || client || !isPostHogEnabled()) return;
   loading = true;
@@ -49,9 +70,14 @@ export function loadPostHog() {
         api_host: "/ingest",
         ui_host: "https://eu.posthog.com",
         defaults: "2026-08-30",
-        person_profiles: "identified_only"
+        person_profiles: "identified_only",
+        // The SDK downloads its surveys bundle even when the project has none.
+        disable_surveys: true,
+        disable_session_recording: true
       });
       client = posthog;
+      if (interacted) posthog.startSessionRecording();
+      else watchFirstInteraction();
       captureLanding(posthog);
       for (const [event, properties, timestamp] of pending.splice(0)) {
         posthog.capture(event, properties, { timestamp });

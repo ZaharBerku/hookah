@@ -72,6 +72,7 @@ const openTab = ({
   });
   shared.tabs.push(win);
   const posthog = { inits: [], captured: [] };
+  const recordings = { started: 0 };
   const posthogFailures = { count: posthogFailCount };
   const context = createContext({
     ...(ssr ? {} : { window: win, document: { readyState: "complete" } }),
@@ -106,7 +107,8 @@ const openTab = ({
               event,
               structuredClone(properties),
               options?.timestamp
-            ])
+            ]),
+          startSessionRecording: () => recordings.started++
         }
       }
     },
@@ -140,6 +142,7 @@ const openTab = ({
       for (const effect of effects.splice(0)) effect();
     },
     posthog,
+    recordings,
     posthogApi: () => load(resolve(src, "lib/posthog.ts")),
     async mountPostHog() {
       const { PostHogAnalytics } = load(
@@ -586,6 +589,32 @@ test("PostHog loads only on the production storefront host with a key", async ()
   assert.equal(live.posthog.inits.length, 1);
   assert.equal(live.posthog.inits[0].key, "phc_test");
   assert.equal(live.posthog.inits[0].config.api_host, "/ingest");
+});
+
+test("PostHog skips the surveys bundle and records a session from the first interaction", async () => {
+  const tab = openTab({ env: posthogEnv });
+  await tab.mountPostHog();
+  const [{ config }] = tab.posthog.inits;
+  assert.equal(config.disable_surveys, true);
+  assert.equal(config.disable_session_recording, true);
+  assert.equal(tab.recordings.started, 0);
+  tab.win.dispatchEvent(new Event("scroll"));
+  tab.win.dispatchEvent(new Event("pointerdown"));
+  tab.win.dispatchEvent(new Event("keydown"));
+  assert.equal(tab.recordings.started, 1);
+});
+
+test("an interaction before PostHog loads starts the recording as soon as it loads", async () => {
+  const tab = openTab({ env: posthogEnv });
+  const { watchFirstInteraction, loadPostHog } = tab.posthogApi();
+  watchFirstInteraction();
+  tab.win.dispatchEvent(new Event("touchstart"));
+  assert.equal(tab.recordings.started, 0);
+  loadPostHog();
+  await setImmediate();
+  assert.equal(tab.recordings.started, 1);
+  tab.win.dispatchEvent(new Event("touchstart"));
+  assert.equal(tab.recordings.started, 1);
 });
 
 test("PostHog receives commerce events sent before and after it loads", async () => {

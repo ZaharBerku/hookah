@@ -820,6 +820,8 @@ test("through the real sender, a mixed basket after two banners carries the late
   });
   const context = createContext({
     window: win,
+    document: { referrer: "", title: "Cart" },
+    URL,
     Date,
     setTimeout,
     clearTimeout,
@@ -868,11 +870,12 @@ test("through the real sender, a mixed basket after two banners carries the late
   cartAnalytics.trackCheckoutEntry(cart, cartAnalytics.takeCheckoutEntry());
   cartAnalytics.trackPurchase(receipt, cart);
   cartAnalytics.trackPurchase(receipt, cart);
+  win.location.pathname = "/uk/complete";
   answerSessions();
   await setImmediate();
 
   const events = calls()
-    .filter(([command]) => command === "event")
+    .filter(([command, name]) => command === "event" && name !== "page_view")
     .map(([, name, data]) => [name, JSON.parse(JSON.stringify(data))]);
   assert.deepEqual(
     events.map(([name, data]) => [name, data.banner_id]),
@@ -889,6 +892,8 @@ test("through the real sender, a mixed basket after two banners carries the late
   const [, purchase] = events.at(-1);
   assert.equal(purchase.transaction_id, "74");
   assert.equal(purchase.value, 640);
+  assert.equal(purchase.page_location, "https://hookahstore.com.ua/uk");
+  assert.equal(events[5][1].page_location, "https://hookahstore.com.ua/uk");
   assert.deepEqual(
     purchase.items.map(({ item_id, item_category, quantity, promotion_id }) => [
       item_id,

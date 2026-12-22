@@ -18,7 +18,6 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  Suspense,
   useCallback
 } from "react";
 import toast from "react-hot-toast";
@@ -270,9 +269,7 @@ const ProductsPage: FC<ProductsPageProps> = (props) => {
     <section className="relative flex flex-col gap-4 w-full">
       <Typography className="select-none" tag="h1" text={label} />
       <ListingIntro intro={intro} />
-      <Suspense fallback={<Cards />}>
-        <ProductList {...props} />
-      </Suspense>
+      <ProductList {...props} />
     </section>
   );
 };

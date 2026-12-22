@@ -1,4 +1,5 @@
 // Every indexable listing, landing and info page with the SEO texts it renders from messages.
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -31,6 +32,8 @@ const load = createLoader({
   }
 });
 const lib = (path) => load(resolve(src, path));
+const { brandListingDescription } = lib("lib/brandListingDescription.ts");
+const { brandListingHeading } = lib("lib/brandListingHeading.ts");
 const { getBrandTexts } = lib("lib/brandTexts.ts");
 const { listingCityMenu } = lib("lib/landingCityLinks.ts");
 const listingCityTexts = async (locale, listing) =>
@@ -50,15 +53,21 @@ const {
 } = lib("utils/catalog/cityDelivery.ts");
 const { landingsOf } = lib("utils/catalog/bong.ts");
 const { isSubtypeOf, subtypeSlugs } = lib("utils/catalog/subtypes.ts");
-const { hasTypeBrandDescription, hasTypePriceTitle, typeTextSections } = lib(
+const { hasTypePriceTitle, typeTextSections } = lib(
   "utils/catalog/listingType.ts"
 );
 const { fillSectionPrices } = lib("utils/catalog/textPrices.ts");
 const { isUnbranded } = lib("utils/catalog/unbranded.ts");
 const { INFO_PAGES } = lib("utils/seo/infoPages.ts");
 
-// Brand pages without written texts exist only in the CMS; this lists the ones in the sitemap.
-const LIVE_BRAND_PAGES = readJson("../fixtures/brand-pages.json");
+// Audited products are grouped by parent URL. Subtype samples are constructed separately.
+const { names, listings } = readJson("../fixtures/brand-listing-samples.json");
+const LIVE_BRAND_PAGES = [
+  ...new Set([
+    ...readJson("../fixtures/brand-pages.json"),
+    ...Object.keys(listings)
+  ])
+];
 
 // Stand-ins for live catalog numbers.
 const PRICES = {
@@ -317,13 +326,52 @@ async function pagesOf(locale) {
     { context, fallbackDescription, resolve, extra = [] }
   ) => {
     const brandTexts = await getBrandTexts(locale, namespace, name, context);
-    const { title, titles, description, heading } = {
+    const parts = path.split("/");
+    const slug = parts.pop();
+    const [category, type, subtype] = parts;
+    const {
+      title,
+      titles,
+      heading: plainHeading
+    } = {
       title: brandTexts.title,
-      description: brandTexts.description,
       heading: brandTexts.heading,
       ...resolve?.(brandTexts)
     };
-    const text = description ?? fallbackDescription;
+    const heading = type
+      ? await brandListingHeading({
+          locale,
+          category,
+          type,
+          subtype,
+          slug,
+          name,
+          written: brandTexts.heading
+        })
+      : plainHeading;
+    const sample = listings[path];
+    assert.ok(sample, path);
+    const text =
+      category === "tobacco"
+        ? brandTexts.description ?? fallbackDescription
+        : await brandListingDescription({
+            locale,
+            category,
+            heading,
+            page: 1,
+            type,
+            subtype,
+            slug,
+            name:
+              category === "accessory" ? nameOf(slug) : nameOf(slug, "inline"),
+            written: brandTexts.description,
+            list: {
+              pagination: { total: sample.total },
+              products: sample[locale]
+                ? [{ attributes: { name: sample[locale] } }]
+                : []
+            }
+          });
     const allTitles = titles ?? [title];
     add(path, {
       titles: allTitles,
@@ -338,27 +386,31 @@ async function pagesOf(locale) {
     });
   };
   const nameOf = (slug, form = "name") =>
-    isUnbranded(slug) ? t("Unbranded")(form) : titleCase(slug);
-  const slugValue = (slug) => slug.replace(/-/g, "_");
-
+    isUnbranded(slug) ? t("Unbranded")(form) : names[slug] ?? titleCase(slug);
   const hookahMeta = t("Hookah.Metadata");
   for (const slug of withTextsOrLive(all.Hookah.Brands, "hookah")) {
     // The unbranded hookah listing is noindex.
     if (isUnbranded(slug)) continue;
-    const name = titleCase(slug);
+    const name = nameOf(slug);
+    const { kind = hookahMeta("brandKind"), alias } =
+      all.Hookah.Brands[slug] ?? {};
     const values = {
       brand: name,
-      kind: all.Hookah.Brands[slug]?.kind ?? hookahMeta("brandKind"),
+      kind: alias ? kind.toLocaleLowerCase(locale) : kind,
+      alias,
       price: PRICES.price
     };
+    const key = alias ? "brandTitleNamed" : "brandTitle";
     await brand(`hookah/${slug}`, `Hookah.Brands.${slug}`, name, {
-      fallbackDescription: t("Hookah.Brands")("description", { brand: name }),
       resolve: () => ({
         titles: [
-          hookahMeta("brandTitleWithPrice", values),
-          hookahMeta("brandTitle", values)
+          hookahMeta(key + "WithPrice", values),
+          hookahMeta(key, values)
         ],
-        heading: hookahMeta("brandHeading", values)
+        heading: hookahMeta("brandHeading", {
+          kind,
+          brand: alias ? `${name} (${alias})` : name
+        })
       })
     });
   }
@@ -389,57 +441,33 @@ async function pagesOf(locale) {
     item.startsWith("coal/")
   )) {
     const [, type, slug] = path.split("/");
-    const name = titleCase(slug);
-    const description = t("Coal.Brands")("description", { name });
-    await brand(path, `Coal.Brands.${slug}`, name, {
-      context: all.Coal.Types[type].title,
-      fallbackDescription: description,
-      // The page always shows the category description.
-      resolve: () => ({ description })
+    await brand(path, `Coal.Brands.${slug}`, nameOf(slug), {
+      context: all.Coal.Types[type].title
     });
   }
 
   for (const [type, entry] of typesOf(all.Accessory.Types)) {
     const slugs = withTextsOrLive(entry.Brands, `accessory/${type}`);
     for (const slug of slugs.filter((item) => !isSubtypeOf(type, item))) {
-      const name = nameOf(slug);
       await brand(
         `accessory/${type}/${slug}`,
         `Accessory.Types.${type}.Brands.${slug}`,
         nameOf(slug, "inline"),
-        {
-          context: entry.title,
-          fallbackDescription: t(`Accessory.Types.${type}.Brands`)(
-            "description",
-            { name, slug: slugValue(slug) }
-          )
-        }
+        { context: entry.title }
       );
     }
     for (const subtype of subtypeSlugs(type)) {
       const subtypeEntry = entry.Subtypes?.[subtype];
       if (!subtypeEntry) continue;
-      const descriptions = t(
-        hasTypeBrandDescription(subtypeEntry)
-          ? `Accessory.Types.${type}.Subtypes.${subtype}.Brands`
-          : `Accessory.Types.${type}.Brands`
-      );
       for (const slug of withTextsOrLive(
         subtypeEntry.Brands,
         `accessory/${type}/${subtype}`
       )) {
-        const name = nameOf(slug);
         await brand(
           `accessory/${type}/${subtype}/${slug}`,
           `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${slug}`,
           nameOf(slug, "inline"),
-          {
-            context: subtypeEntry.title,
-            fallbackDescription: descriptions("description", {
-              name,
-              slug: slugValue(slug)
-            })
-          }
+          { context: subtypeEntry.title }
         );
       }
     }
@@ -461,23 +489,13 @@ async function pagesOf(locale) {
         await brand(
           `${category}/${type}/${slug}`,
           `${namespace}.${slug}`,
-          titleCase(slug),
+          names[slug] ?? titleCase(slug),
           {
-            fallbackDescription: texts("description", {
-              name,
-              slug: slugValue(slug)
-            }),
             resolve: ({ hasFaq, writtenTitle, title }) => ({
               title:
                 hasFaq && (writtenTitle || category === "bong")
                   ? title
-                  : texts("Metadata.title", { name }),
-              heading: hasFaq ? name : texts("title", { name }),
-              // Bong and pod pages ignore a written brand description.
-              description: texts("description", {
-                name,
-                slug: slugValue(slug)
-              })
+                  : texts("Metadata.title", { name })
             })
           }
         );

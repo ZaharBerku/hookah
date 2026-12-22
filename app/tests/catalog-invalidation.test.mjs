@@ -184,7 +184,8 @@ test("a change limited to listings touches those and pages showing its products 
     pageTagsFor({
       products,
       lists: ["coal", "hookah", "hookah:b:amy"],
-      stockLists: ["hookah", "hookah:b:amy"]
+      stockLists: ["hookah", "hookah:b:amy"],
+      stockProducts: [808]
     }),
     [
       "catalog:lists:any",
@@ -192,6 +193,7 @@ test("a change limited to listings touches those and pages showing its products 
       "catalog:lists:promo",
       "catalog:s:hookah",
       "catalog:s:hookah:b:amy",
+      "catalog:n:808",
       "catalog:l:coal",
       "catalog:l:hookah",
       "catalog:l:hookah:b:amy",
@@ -251,6 +253,27 @@ test("a change limited to listings touches those and pages showing its products 
   for (const unknown of [null, "hookah", true, ["Hookah"], [7]]) {
     assert.deepEqual(
       normalizeChange({ products, lists: ["hookah"], stockLists: unknown }),
+      { products },
+      JSON.stringify(unknown)
+    );
+  }
+  assert.deepEqual(
+    normalizeChange({
+      products,
+      lists: ["hookah"],
+      stockLists: ["hookah"],
+      stockProducts: [808, 5, 808]
+    }),
+    {
+      products,
+      lists: ["hookah"],
+      stockLists: ["hookah"],
+      stockProducts: [5, 808]
+    }
+  );
+  for (const unknown of [null, 808, ["808"], [0], [1.5], [-3]]) {
+    assert.deepEqual(
+      normalizeChange({ products, lists: ["hookah"], stockProducts: unknown }),
       { products },
       JSON.stringify(unknown)
     );

@@ -237,11 +237,6 @@ test("a list across categories tags its page with each product it shows", async 
   };
   const { FIXED_LIST_PAGE_TAGS, LISTS_PAGE_TAG } = setUp();
   assert.deepEqual(await read(FIXED_LIST_PAGE_TAGS, picked), [
-    ...shown,
-    "catalog:lists",
-    "catalog:lists:fixed"
-  ]);
-  assert.deepEqual(await read(FIXED_LIST_PAGE_TAGS, { cityReviews: [] }), [
     "catalog:lists",
     "catalog:lists:fixed"
   ]);
@@ -295,21 +290,36 @@ test("a city selection is refreshed with the products it shows and with stock mo
       world.getLandingSelection("uk", world.catalogLandingOf(section, "kyiv"))
     );
   const { LANDING_SELECTIONS } = setUp();
-  const picks = LANDING_SELECTIONS.hookah.kyiv.products.map(({ id }) => id);
-  const own = ["catalog:lists", "catalog:s:hookah"];
+  const picksOf = (section) =>
+    LANDING_SELECTIONS[section].kyiv.products.map(({ id }) => id);
+  const numbers = (ids) => ids.map((id) => `catalog:n:${id}`).sort();
+  const picks = picksOf("hookah");
+  const filled = ["catalog:lists", ...numbers(picks), "catalog:s:hookah"];
 
   assert.deepEqual(
     await tagsOfSelection(setUp(picks.map(row), [row(7001)]), "hookah"),
-    [...picks.map((id) => `catalog:c:${id}-x`).sort(), ...own]
+    [...picks.map((id) => `catalog:c:${id}-x`).sort(), ...filled]
   );
   assert.deepEqual(
     await tagsOfSelection(setUp([row(picks[0])], [row(7001)]), "hookah"),
-    ["catalog:c:7001-x", `catalog:c:${picks[0]}-x`, ...own]
+    ["catalog:c:7001-x", `catalog:c:${picks[0]}-x`, ...filled]
   );
   assert.deepEqual(
     await tagsOfSelection(setUp([row(picks[0])], [row(7001)]), "swipe"),
-    ["catalog:c:7001-x", "catalog:lists", "catalog:s:tobacco:b:swipe"]
+    [
+      "catalog:c:7001-x",
+      "catalog:lists",
+      ...numbers(picksOf("swipe")),
+      "catalog:s:tobacco:b:swipe"
+    ]
   );
+  const coal = picksOf("coal");
+  assert.deepEqual(await tagsOfSelection(setUp([row(coal[0])]), "coal"), [
+    `catalog:c:${coal[0]}-x`,
+    "catalog:lists",
+    "catalog:lists:fixed",
+    ...numbers(coal)
+  ]);
 });
 
 test("the home lists leave out exactly the categories their page tag stands for", () => {

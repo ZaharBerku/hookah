@@ -160,7 +160,7 @@ export const UNBOUNDED_LISTS_PAGE_TAG = "catalog:lists:any";
 
 const FIXED_LIST_MARK = "catalog:lists:fixed";
 
-/** Tags of a hand-picked list: only a change of a product it shows alters it. */
+/** Tags of a hand-picked list: only a change of a product it shows alters it, and the caller tags those. */
 export const FIXED_LIST_PAGE_TAGS = [LISTS_PAGE_TAG, FIXED_LIST_MARK];
 
 const LIST_PAGE_TAG_PREFIX = "catalog:l:";
@@ -219,6 +219,15 @@ const withStockLists = (tags: string[]) =>
     ? [...tags, STOCK_LISTS_PAGE_TAG]
     : tags;
 
+/** Tags of the products a list shows, or the tag every limited change refreshes when they are too many to name. */
+export const shownProductPageTags = (compositeIds: string[]) =>
+  compositeIds.length > MAX_SHOWN_PRODUCTS
+    ? [UNBOUNDED_LISTS_PAGE_TAG]
+    : compositeIds.map(productPageTag);
+
+/** A product named by its number, for a list that waits for it to come back in stock. */
+export const productNumberPageTag = (odId: number) => `catalog:n:${odId}`;
+
 const compositeIdsIn = (value: unknown, found = new Set<string>()) => {
   if (Array.isArray(value)) {
     for (const item of value) compositeIdsIn(item, found);
@@ -233,11 +242,10 @@ const compositeIdsIn = (value: unknown, found = new Set<string>()) => {
 
 // A listing that names none of its own is refreshed with each product it shows.
 const shownProductTags = (tags: string[], value: unknown) => {
-  if (!unnamedList(tags) || ofSelection(tags)) return [];
-  const ids = Array.from(compositeIdsIn(value));
-  return ids.length > MAX_SHOWN_PRODUCTS
-    ? [UNBOUNDED_LISTS_PAGE_TAG]
-    : ids.map(productPageTag);
+  const own = ofSelection(tags) || tags.includes(FIXED_LIST_MARK);
+  return unnamedList(tags) && !own
+    ? shownProductPageTags(Array.from(compositeIdsIn(value)))
+    : [];
 };
 
 const cacheOf = (store?: RenderStore) => {

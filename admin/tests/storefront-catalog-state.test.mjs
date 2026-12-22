@@ -117,6 +117,17 @@ test("a change keeps the listings it is limited to only while every one of them 
   for (const stockLists of [null, "hookah", true, ["Hookah"], [7]]) {
     assert.deepEqual(normalizeChange({ products, lists: ["hookah"], stockLists }), { products }, JSON.stringify(stockLists));
   }
+  assert.deepEqual(
+    normalizeChange({ products, lists: ["hookah"], stockLists: ["hookah"], stockProducts: [9, 1, 9] }),
+    { products, lists: ["hookah"], stockLists: ["hookah"], stockProducts: [1, 9] }
+  );
+  for (const stockProducts of [null, 9, ["9"], [0], [1.5], [-3]]) {
+    assert.deepEqual(
+      normalizeChange({ products, lists: ["hookah"], stockProducts }),
+      { products },
+      JSON.stringify(stockProducts)
+    );
+  }
   assert.deepEqual(normalizeChange({ all: true, lists: ["hookah"] }), { all: true });
   assert.deepEqual(
     mergeChanges(
@@ -127,10 +138,15 @@ test("a change keeps the listings it is limited to only while every one of them 
   );
   assert.deepEqual(
     mergeChanges(
-      { products: [{ odId: 1 }], lists: ["coal"], stockLists: ["coal"] },
-      { products: [{ odId: 2 }], lists: ["hookah"], stockLists: ["hookah"] }
+      { products: [{ odId: 1 }], lists: ["coal"], stockLists: ["coal"], stockProducts: [1] },
+      { products: [{ odId: 2 }], lists: ["hookah"], stockLists: ["hookah"], stockProducts: [2] }
     ),
-    { products: [{ odId: 1 }, { odId: 2 }], lists: ["coal", "hookah"], stockLists: ["coal", "hookah"] }
+    {
+      products: [{ odId: 1 }, { odId: 2 }],
+      lists: ["coal", "hookah"],
+      stockLists: ["coal", "hookah"],
+      stockProducts: [1, 2],
+    }
   );
   assert.deepEqual(
     mergeChanges({ products: [{ odId: 1 }], lists: ["coal"] }, { products: [{ odId: 2 }], lists: [] }),
@@ -320,6 +336,7 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
     });
     assert.deepEqual(restocked.lists, change.lists);
     assert.deepEqual(restocked.stockLists, ["coal"]);
+    assert.deepEqual(restocked.stockProducts, [Number(plain.odId)]);
 
     assert.equal(await priceChangeOfDocuments(strapi, [draft.documentId]), null);
     const unlimited = await priceChangeOfDocuments(strapi, [placed.documentId, unplaced.documentId]);
@@ -336,6 +353,7 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
     const { scope } = await publishCatalog(strapi, restocked);
     assert.deepEqual(scope.lists, restocked.lists);
     assert.deepEqual(scope.stockLists, ["coal"]);
+    assert.deepEqual(scope.stockProducts, [Number(plain.odId)]);
   });
 
   test("tobacco of a brand whose slug cannot name a group refreshes everything", async () => {

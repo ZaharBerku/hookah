@@ -5,12 +5,14 @@ import {
 } from "@/query/landingSelection";
 
 import {
+  FIXED_LIST_PAGE_TAGS,
   addPageTags,
   listPageTags,
   markCatalogDegraded,
   memoizeInRender,
-  productPageTag,
-  selectionPageTags
+  productNumberPageTag,
+  selectionPageTags,
+  shownProductPageTags
 } from "@/lib/catalogRead";
 import {
   type ListSearchParams,
@@ -63,10 +65,11 @@ const selectionRead = (locale: "uk" | "ru", filters: SelectionFilters) => {
   };
 };
 
-// Every product of a selection comes out of its section's listing; a fill-up ordered by price follows every price there.
+// A list of picks alone changes only with them. A fill-up comes out of the section's listing, and one ordered by price follows every price there.
 const pageTagsOf = ({ section, filter, selection }: CatalogLanding) => {
+  if (!selection?.fill?.length) return FIXED_LIST_PAGE_TAGS;
   const route = ownsRoute({ landing: filter }) ? LANDING_SECTIONS[section] : {};
-  const byPrice = sortFields(selection?.fillSort ?? "popular").some((field) =>
+  const byPrice = sortFields(selection.fillSort ?? "popular").some((field) =>
     field.startsWith("price:")
   );
   return byPrice ? listPageTags(route) : selectionPageTags(route);
@@ -129,12 +132,12 @@ const listedSelection = async (
     data?.picked?.data?.filter(isRenderable),
     data?.fill?.data?.filter(isRenderable)
   );
-  addPageTags(
-    products
-      .map(({ attributes }) => attributes.compositeId)
-      .filter(Boolean)
-      .map(productPageTag)
-  );
+  addPageTags([
+    ...filters.ids.map(productNumberPageTag),
+    ...shownProductPageTags(
+      products.flatMap(({ attributes }) => attributes.compositeId ?? [])
+    )
+  ]);
   return { products };
 };
 

@@ -169,7 +169,8 @@ test("a CMS change list is passed on, and an unreadable or oversized body means 
       revision: 10,
       products,
       lists: ["coal", "coal:b:x"],
-      stockLists: ["coal"]
+      stockLists: ["coal"],
+      stockProducts: [443]
     })
   );
   await call(
@@ -195,6 +196,7 @@ test("a CMS change list is passed on, and an unreadable or oversized body means 
       products,
       lists: ["coal", "coal:b:x"],
       stockLists: ["coal"],
+      stockProducts: [443],
       revision: 10
     },
     { all: true },

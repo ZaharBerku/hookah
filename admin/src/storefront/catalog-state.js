@@ -71,6 +71,14 @@ const normalizeLists = (lists) => {
   return keys.length <= MAX_LISTS ? keys : undefined;
 };
 
+/** Numbers of the products whose stock moved; `undefined` leaves every listing in scope. */
+const normalizeNumbers = (numbers) => {
+  if (numbers === undefined) return [];
+  if (!Array.isArray(numbers) || numbers.length > MAX_PRODUCTS) return undefined;
+  if (!numbers.every((number) => parseProductNumber(number) === number)) return undefined;
+  return [...new Set(numbers)].sort((a, b) => a - b);
+};
+
 /** A change list the storefront can scope, or `{ all: true }` when it cannot. */
 const normalizeChange = (change = {}) => {
   if (change.all === true || !Array.isArray(change.products)) return { all: true };
@@ -89,12 +97,14 @@ const normalizeChange = (change = {}) => {
   const groups = normalizeGroups(change.groups);
   if (groups.length > MAX_GROUPS) return { all: true };
   const stockLists = change.stockLists === undefined ? [] : normalizeLists(change.stockLists);
-  const lists = stockLists && normalizeLists(change.lists);
+  const stockProducts = normalizeNumbers(change.stockProducts);
+  const lists = stockLists && stockProducts && normalizeLists(change.lists);
   return {
     products,
     ...(groups.length && { groups }),
     ...(lists && { lists }),
     ...(lists && stockLists.length && { stockLists }),
+    ...(lists && stockProducts.length && { stockProducts }),
   };
 };
 
@@ -109,6 +119,7 @@ const mergeChanges = (a, b) => {
       b.lists && {
         lists: [...a.lists, ...b.lists],
         stockLists: [...(a.stockLists ?? []), ...(b.stockLists ?? [])],
+        stockProducts: [...(a.stockProducts ?? []), ...(b.stockProducts ?? [])],
       }),
   });
 };
@@ -242,11 +253,8 @@ const brandSlugsOfTobacco = (strapi, db, products) => {
     .distinct({ slug: `b.${column(brand, "slug")}` });
 };
 
-/**
- * Published rows of the given documents as a change of price, limited to the listings that can show
- * them, with the listings of those whose stock moved; `null` when none is published. Listings stay
- * unlimited when a row cannot be placed.
- */
+// The documents' published rows as a change limited to their listings, naming those whose stock
+// moved; `null` when none is published, and unlimited when a row cannot be placed.
 const priceChangeOfDocuments = async (strapi, documentIds, { stockDocumentIds = [] } = {}) => {
   if (documentIds.length > MAX_PRODUCTS) return { all: true };
   const product = strapi.db.metadata.get(PRODUCT_UID);
@@ -280,7 +288,8 @@ const priceChangeOfDocuments = async (strapi, documentIds, { stockDocumentIds = 
   const restocked = new Set(stockDocumentIds);
   const lists = new Set();
   const stockLists = new Set();
-  for (const { document_id: documentId, composite_id: compositeId, category, type, brand } of rows) {
+  const stockProducts = new Set();
+  for (const { document_id: documentId, od_id: odId, composite_id: compositeId, category, type, brand } of rows) {
     const known = [type, brand].every((value) => value == null || LIST_PART.test(value));
     if (!compositeId || !LIST_PART.test(category ?? "") || !known) return normalizeChange({ products });
     const keys = [category];
@@ -290,8 +299,14 @@ const priceChangeOfDocuments = async (strapi, documentIds, { stockDocumentIds = 
       lists.add(key);
       if (restocked.has(documentId)) stockLists.add(key);
     }
+    if (restocked.has(documentId) && odId != null) stockProducts.add(Number(odId));
   }
-  return normalizeChange({ products, lists: [...lists], stockLists: [...stockLists] });
+  return normalizeChange({
+    products,
+    lists: [...lists],
+    stockLists: [...stockLists],
+    stockProducts: [...stockProducts],
+  });
 };
 
 // Pages of a tobacco brand show weights derived from all its products. On PostgreSQL the brands are

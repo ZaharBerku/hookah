@@ -8,6 +8,7 @@ import {
   groupPageTag,
   isListKey,
   listPageTag,
+  productNumberPageTag,
   productPageTag,
   stockListPageTag
 } from "@/lib/catalogRead";
@@ -40,6 +41,7 @@ export type CatalogChange = {
   groups?: string[];
   lists?: string[];
   stockLists?: string[];
+  stockProducts?: number[];
 };
 
 export type PublishRequest = CatalogChange & {
@@ -71,6 +73,19 @@ const normalizeLists = (lists: unknown) => {
 };
 
 /** A change the CMS can scope; anything it cannot describe is a full refresh. */
+// Numbers of the products whose stock moved; anything else leaves every listing in scope.
+const normalizeNumbers = (numbers: unknown) => {
+  if (numbers === undefined) return [];
+  if (
+    !Array.isArray(numbers) ||
+    numbers.length > MAX_PRODUCTS ||
+    !numbers.every((number) => parseOdId(String(number)) === number)
+  ) {
+    return undefined;
+  }
+  return Array.from(new Set<number>(numbers)).sort((a, b) => a - b);
+};
+
 export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
   if (change.all === true || !Array.isArray(change.products)) {
     return { all: true };
@@ -114,12 +129,14 @@ export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
   if (groups.length > MAX_GROUPS) return { all: true };
   const stockLists =
     change.stockLists === undefined ? [] : normalizeLists(change.stockLists);
-  const lists = stockLists && normalizeLists(change.lists);
+  const stockProducts = normalizeNumbers(change.stockProducts);
+  const lists = stockLists && stockProducts && normalizeLists(change.lists);
   return {
     products,
     ...(groups.length && { groups }),
     ...(lists && { lists }),
-    ...(lists && stockLists?.length && { stockLists })
+    ...(lists && stockLists?.length && { stockLists }),
+    ...(lists && stockProducts?.length && { stockProducts })
   };
 };
 
@@ -137,6 +154,9 @@ export const pageTagsFor = (change: CatalogChange) => {
     if (stock.length) tags.add(STOCK_LISTS_PAGE_TAG);
     if (stock.some(inPromoLists)) tags.add(PROMO_LISTS_PAGE_TAG);
     for (const key of stock) tags.add(stockListPageTag(key));
+    for (const odId of change.stockProducts ?? []) {
+      tags.add(productNumberPageTag(odId));
+    }
     for (const key of change.lists) tags.add(listPageTag(key));
   }
   for (const { compositeId } of change.products) {

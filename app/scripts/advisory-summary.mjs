@@ -15,7 +15,14 @@ function load(file) {
     if (!line.trim()) continue;
     try {
       const row = JSON.parse(line);
-      if (row && typeof row === "object" && !Array.isArray(row)) rows.push(row);
+      if (
+        row &&
+        typeof row.rule === "string" &&
+        typeof row.where === "string" &&
+        typeof row.detail === "string"
+      ) {
+        rows.push(row);
+      }
     } catch {
       // Skip a malformed line rather than lose the rest of the report.
     }

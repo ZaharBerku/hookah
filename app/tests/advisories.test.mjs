@@ -130,3 +130,28 @@ test("summary ignores non-object JSON lines and keeps the valid records", () => 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("summary skips records whose fields are not strings and exits 0", () => {
+  const dir = mkdtempSync(join(tmpdir(), "advisories-"));
+  const file = join(dir, "out.jsonl");
+  try {
+    const record = (rule) => JSON.stringify({ rule, where: "W", detail: "D" });
+    writeFileSync(
+      file,
+      [
+        record("links"),
+        '{"rule":"links","where":"X","detail":{"toString":null}}',
+        '{"rule":{"toString":null},"where":"X","detail":"D"}',
+        '{"rule":"links","where":{"toString":null},"detail":"D"}',
+        '{"rule":"links","where":"X"}',
+        record("city"),
+      ].join("\n"),
+    );
+    const out = summarize(file);
+    assert.match(out, /2 advisories in 2 rules/);
+    assert.match(out, /### city/);
+    assert.match(out, /### links/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

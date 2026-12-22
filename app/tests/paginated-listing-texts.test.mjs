@@ -523,8 +523,12 @@ for (const locale of LOCALES) {
         assert.equal(list(tree).props.label, first.title ?? pageName[locale]);
         assert.equal(metadata.title, first.Metadata.title);
         if (route === "bong brand") {
-          assert.ok(metadata.description.startsWith(pageName[locale] + "."));
-          assert.match(metadata.description, /80 пози/);
+          assert.equal(
+            metadata.description,
+            locale === "uk"
+              ? "Бонги бренду Brand storm. У розділі 80 позицій. У назві бонга Brand storm вказано матеріал і висоту. Доставка Новою поштою. Продаж лише особам від 18 років."
+              : "Бонги Brand storm. В разделе 80 позиций. В названии бонга Brand storm указаны материал и высота. Доставка Новой почтой. Продажа только лицам от 18 лет."
+          );
         } else assert.equal(metadata.description, first.Metadata.description);
       }
       const number = locale === "uk" && route === "bong type" ? "3" : "2";
@@ -546,8 +550,12 @@ for (const locale of LOCALES) {
           `${metadataName[locale]} — ${suffix} ${current} | Hookah Store`
         );
         if (route === "bong brand") {
-          assert.ok(metadata.description.startsWith(heading + "."));
-          assert.match(metadata.description, /80 пози/);
+          assert.equal(
+            metadata.description,
+            locale === "uk"
+              ? "Бонги бренду Brand storm — стор. 2. У розділі 80 позицій. У назві бонга Brand storm вказано матеріал і висоту. Продаж лише особам від 18 років."
+              : "Бонги Brand storm — стр. 2. В разделе 80 позиций. В названии бонга Brand storm указаны материал и высота. Доставка Новой почтой. Продажа только лицам от 18 лет."
+          );
           assert.equal(metadata.twitter.description, metadata.description);
         } else
           assert.equal(

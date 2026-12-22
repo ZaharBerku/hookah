@@ -1,19 +1,12 @@
 {
   "uk": {
     "similarity": {
-      "/accessory/kolbi/pid-ushchilnyuvach/craft | /accessory/kolbi/pid-ushchilnyuvach/karma": 0.531,
+      "/accessory/kolbi/pid-ushchilnyuvach/craft | /accessory/kolbi/pid-ushchilnyuvach/karma": 0.5,
       "/accessory/kolbi/pid-rizbu-ta-klik/hookah-store | /accessory/kolbi/pid-rizbu-ta-klik/steamulation": 0.406,
       "/accessory/kolbi/pid-rizbu-ta-klik/gorilla | /accessory/kolbi/pid-rizbu-ta-klik/steamulation": 0.394,
       "/accessory/kolbi/pid-rizbu-ta-klik/gorilla | /accessory/kolbi/pid-rizbu-ta-klik/hookah-store": 0.361,
-      "/accessory/kolbi/pid-rizbu-ta-klik/steamulation | /accessory/kolbi/pid-rizbu-ta-klik/yahya": 0.344,
-      "/accessory/kolbi/pid-rizbu-ta-klik/gorilla | /accessory/kolbi/pid-rizbu-ta-klik/yahya": 0.343,
-      "/accessory/kolbi/pid-ushchilnyuvach/gorilla | /accessory/kolbi/pid-ushchilnyuvach/karma": 0.343,
-      "/accessory/kolbi/pid-ushchilnyuvach/craft | /accessory/kolbi/pid-ushchilnyuvach/gorilla": 0.333,
       "/accessory/kolbi/pid-ushchilnyuvach/gorilla | /accessory/kolbi/pid-ushchilnyuvach/steamulation": 0.333,
-      "/accessory/kolbi/pid-ushchilnyuvach/karma | /accessory/kolbi/pid-ushchilnyuvach/steamulation": 0.324,
-      "/accessory/kolbi/pid-rizbu-ta-klik/hookah-store | /accessory/kolbi/pid-rizbu-ta-klik/yahya": 0.314,
-      "/accessory/kolbi/pid-ushchilnyuvach/craft | /accessory/kolbi/pid-ushchilnyuvach/steamulation": 0.314,
-      "/accessory/kolbi/pid-rizbu-ta-klik/hornet | /accessory/kolbi/pid-rizbu-ta-klik/steamulation": 0.306
+      "/accessory/kolbi/pid-ushchilnyuvach/karma | /accessory/kolbi/pid-ushchilnyuvach/steamulation": 0.303
     },
     "sentences": {
       "/accessory/shhipczi/gramm | /accessory/shhipczi/yahya": ["e6ac76cc"],
@@ -26,19 +19,11 @@
   },
   "ru": {
     "similarity": {
-      "/accessory/kolbi/pid-ushchilnyuvach/craft | /accessory/kolbi/pid-ushchilnyuvach/karma": 0.531,
+      "/accessory/kolbi/pid-ushchilnyuvach/craft | /accessory/kolbi/pid-ushchilnyuvach/karma": 0.516,
       "/accessory/kolbi/pid-rizbu-ta-klik/hookah-store | /accessory/kolbi/pid-rizbu-ta-klik/steamulation": 0.406,
       "/accessory/kolbi/pid-rizbu-ta-klik/gorilla | /accessory/kolbi/pid-rizbu-ta-klik/steamulation": 0.394,
       "/accessory/kolbi/pid-rizbu-ta-klik/gorilla | /accessory/kolbi/pid-rizbu-ta-klik/hookah-store": 0.361,
-      "/accessory/kolbi/pid-rizbu-ta-klik/steamulation | /accessory/kolbi/pid-rizbu-ta-klik/yahya": 0.344,
-      "/accessory/kolbi/pid-rizbu-ta-klik/gorilla | /accessory/kolbi/pid-rizbu-ta-klik/yahya": 0.343,
-      "/accessory/kolbi/pid-ushchilnyuvach/gorilla | /accessory/kolbi/pid-ushchilnyuvach/karma": 0.343,
-      "/accessory/kolbi/pid-ushchilnyuvach/craft | /accessory/kolbi/pid-ushchilnyuvach/gorilla": 0.333,
-      "/accessory/kolbi/pid-ushchilnyuvach/gorilla | /accessory/kolbi/pid-ushchilnyuvach/steamulation": 0.333,
-      "/accessory/kolbi/pid-ushchilnyuvach/karma | /accessory/kolbi/pid-ushchilnyuvach/steamulation": 0.324,
-      "/accessory/kolbi/pid-rizbu-ta-klik/hookah-store | /accessory/kolbi/pid-rizbu-ta-klik/yahya": 0.314,
-      "/accessory/kolbi/pid-ushchilnyuvach/craft | /accessory/kolbi/pid-ushchilnyuvach/steamulation": 0.314,
-      "/accessory/kolbi/pid-rizbu-ta-klik/hornet | /accessory/kolbi/pid-rizbu-ta-klik/steamulation": 0.306
+      "/accessory/kolbi/pid-ushchilnyuvach/gorilla | /accessory/kolbi/pid-ushchilnyuvach/steamulation": 0.333
     },
     "sentences": {
       "/hookah/gramm | /hookah/yahya": ["30006146", "88eb520a"],

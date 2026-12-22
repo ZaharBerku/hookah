@@ -130,7 +130,14 @@ test("a failed brand listing read does not report zero products", async () => {
       params: { locale, brand: "aroma" },
       searchParams: {}
     });
-    assert.match(meta.description, /не вдалося|не удалось/);
+    assert.ok(
+      meta.description.endsWith(
+        locale === "uk"
+          ? "Ціну й наявність вказано в картці кожного товару. Доставка Новою поштою з Києва."
+          : "Цена и наличие указаны в карточке каждого товара. Доставка Новой почтой из Киева."
+      )
+    );
+    assert.doesNotMatch(meta.description, /не вдалося|не удалось|\d+ пози/);
     assert.doesNotMatch(meta.description, /немає товарів|нет товаров/);
   }
 });

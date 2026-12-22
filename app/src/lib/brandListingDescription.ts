@@ -4,12 +4,21 @@ import type { InitialProductList } from "@/utils/catalog/filters";
 
 type DescriptionInput = {
   locale: "uk" | "ru";
-  category: "hookah" | "coal" | "accessory" | "bong" | "pod";
   heading: string;
   page: number;
   list: InitialProductList | null;
   written?: string;
-};
+} & (
+  | { category: "hookah" | "coal" }
+  | { category: "bong" | "pod"; type: string; name: string }
+  | {
+      category: "accessory";
+      type: string;
+      subtype?: string;
+      name: string;
+      slug: string;
+    }
+);
 
 const normalize = (text: string) => text.trim().replace(/\s+/g, " ");
 const lengthOf = (text: string) => Array.from(normalize(text)).length;
@@ -17,7 +26,35 @@ const fits = (text: string) => {
   const length = lengthOf(text);
   return length >= 90 && length <= 160;
 };
-const fixedHryvniaPrice = /\d\s*(?:\u0433\u0440\u043d|\u20b4)/iu;
+// Hryvnia sign on either side, or the abbreviation and Ukrainian/Russian currency names after a number.
+const fixedHryvniaPrice =
+  /\u20b4\s*\d|\d\s*(?:\u20b4|\u0433\u0440(?:\u043d|\u0438\u0432\u0435\u043d\u044c?))/iu;
+
+async function accessoryBrandDescription({
+  locale,
+  type,
+  subtype,
+  slug,
+  name
+}: Extract<DescriptionInput, { category: "accessory" }>) {
+  const namespace = subtype
+    ? `Accessory.Types.${type}.Subtypes.${subtype}.Brands`
+    : `Accessory.Types.${type}.Brands`;
+  const t = await getTranslations({ locale, namespace });
+  const selector = /^\s*\{\s*(name|slug)\s*,\s*select\s*,/.exec(
+    t.raw("description")
+  )?.[1];
+  if (!selector) return;
+  const values = { name, slug: slug.replace(/-/g, "_") };
+  const selected = t("description", values);
+  // The fallback can interpolate the selector itself, including the brand name.
+  const sentinel = "__missing brand__";
+  const fallback = t("description", {
+    ...values,
+    [selector]: sentinel
+  }).replaceAll(sentinel, () => (selector === "name" ? name : values.slug));
+  return selected === fallback ? undefined : selected;
+}
 
 function firstName(products: unknown[]) {
   for (const row of products) {
@@ -27,22 +64,19 @@ function firstName(products: unknown[]) {
   }
 }
 
-export async function brandListingDescription({
-  locale,
-  category,
-  heading,
-  page,
-  list,
-  written
-}: DescriptionInput): Promise<string> {
-  if (
-    page === 1 &&
-    (category === "hookah" || category === "accessory") &&
-    written &&
-    lengthOf(written) >= 90 &&
-    !fixedHryvniaPrice.test(written)
-  )
-    return written;
+export async function brandListingDescription(
+  input: DescriptionInput
+): Promise<string> {
+  const { locale, category, heading, page, list } = input;
+  if (page === 1 && (category === "hookah" || category === "accessory")) {
+    const written =
+      input.written ??
+      (category === "accessory"
+        ? await accessoryBrandDescription(input)
+        : undefined);
+    if (written && lengthOf(written) >= 90 && !fixedHryvniaPrice.test(written))
+      return written;
+  }
 
   const t = await getTranslations({ locale, namespace: "BrandListing" });
   const suffix =
@@ -59,28 +93,46 @@ export async function brandListingDescription({
     [subject, ...facts, age].filter(Boolean).join(" ");
   const total = list?.pagination?.total;
   if (total === 0) return compose(t("empty"));
-  if (!list || total === undefined || !Number.isSafeInteger(total) || total < 0)
-    return compose(t("unknown"));
+  if (
+    !list ||
+    total === undefined ||
+    !Number.isSafeInteger(total) ||
+    total < 0
+  ) {
+    const text = compose(t("unknown"), t("deliveryShort"));
+    return lengthOf(text) < 90 ? compose(t("unknown"), t("delivery")) : text;
+  }
 
   const form = new Intl.PluralRules(locale).select(total);
   const values = { total: String(total), unit: t(form) };
+  if (category === "bong" || category === "pod") {
+    const count = t("sectionCount", values);
+    const details = t(`details.${input.type}`, { name: input.name });
+    const full = compose(count, details, t("deliveryCompact"));
+    return fits(full) ? full : compose(count, details);
+  }
+
   const count = t("count", values);
-  const product = category === "pod" ? undefined : firstName(list.products);
+  const product = firstName(list.products);
   const delivery = t("delivery");
   const shortDelivery = t("deliveryShort");
   const options: string[] = [];
   if (product) {
-    const example = t("example", { product });
+    const key =
+      category === "accessory" && input.subtype
+        ? total === 1
+          ? "subtypeSingle"
+          : "subtypeSelection"
+        : total === 1
+          ? "single"
+          : "briefSelection";
+    const selection = t(key, { ...values, product });
     options.push(
-      compose(count, example, delivery),
-      compose(example, count, shortDelivery),
-      compose(example, count),
-      compose(
-        t(total === 1 ? "single" : "briefSelection", { ...values, product })
-      )
+      compose(selection, delivery),
+      compose(selection, shortDelivery),
+      compose(selection)
     );
   }
   options.push(compose(count, delivery), compose(count, shortDelivery));
-  if (list.products.length) options.push(compose(count, t("card")));
   return options.find(fits) ?? compose(count);
 }

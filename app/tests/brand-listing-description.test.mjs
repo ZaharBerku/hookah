@@ -42,6 +42,9 @@ for (const locale of ["uk", "ru"]) {
     const text = await brandListingDescription({
       locale,
       category: "accessory",
+      type: "chasha",
+      slug: "storm",
+      name: "Storm",
       heading,
       page: 1,
       list,
@@ -58,6 +61,8 @@ for (const locale of ["uk", "ru"]) {
     for (const [total, form] of [
       [1, 0],
       [2, 1],
+      [3, 1],
+      [4, 1],
       [5, 2],
       [11, 2],
       [12, 2],
@@ -69,10 +74,28 @@ for (const locale of ["uk", "ru"]) {
       [101, 0]
     ]) {
       const text = await describe(listing(total, "Storm Bolt"));
-      assert.ok(text.includes(`${total} ${units[form]}.`), text);
+      const count =
+        total === 1 ? `одна ${units[form]}:` : `${total} ${units[form]},`;
+      assert.ok(text.includes(count), text);
       assert.ok(text.includes("«Storm Bolt»"), text);
       assert.ok(lengthOf(text) <= 160, text);
     }
+  });
+  test(`${locale} keeps long names whole when only the selection fits`, async () => {
+    const product =
+      "Storm Hookah Limited Edition Matt Black Silver Collection 2026 Special Edition";
+    assert.equal(
+      await describe(listing(1, product)),
+      uk
+        ? `${heading}. У цьому розділі одна позиція: «${product}».`
+        : `${heading}. В этом разделе одна позиция: «${product}».`
+    );
+    assert.equal(
+      await describe(listing(6, product)),
+      uk
+        ? `${heading}. У цьому розділі Hookah Store 6 позицій, зокрема «${product}».`
+        : `${heading}. В этом разделе Hookah Store 6 позиций, в том числе «${product}».`
+    );
   });
   test(`${locale} uses the first nonblank name whole or falls back to delivery`, async () => {
     assert.match(
@@ -86,6 +109,46 @@ for (const locale of ["uk", "ru"]) {
     }
     const long = heading.repeat(9);
     assert.ok((await describe(listing(1), { heading: long })).startsWith(long));
+  });
+  test(`${locale} ignores a long other branch interpolating its name selector`, async () => {
+    const name = "Example".repeat(15);
+    const text = await describe(listing(6), {
+      type: "koshyky-dlia-vuhillia",
+      slug: "example",
+      name,
+      heading: uk ? "Кошики для вугілля" : "Корзины для угля"
+    });
+    assert.match(text, /6 пози/);
+    assert.ok(!text.includes(name));
+  });
+  test(`${locale} keeps cartridge compatibility separate from device and grinder facts`, async () => {
+    const cartridge = await describe(listing(2, "Special"), {
+      category: "pod",
+      type: "kartrydzhi",
+      name: "Elf Bar",
+      heading: uk ? "Картриджі Elf Bar" : "Картриджи Elf Bar"
+    });
+    assert.match(
+      cartridge,
+      uk
+        ? /опір, тип заправки й сумісні пристрої/
+        : /сопротивление, способ заправки и совместимые устройства/
+    );
+    assert.doesNotMatch(cartridge, /Special|акумулятора|аккумулятора/);
+    assert.ok(cartridge.endsWith(age));
+    const grinder = await describe(listing(5), {
+      category: "bong",
+      type: "hryndery",
+      name: "Amsterdam",
+      heading: uk ? "Гриндери Amsterdam" : "Гриндеры Amsterdam"
+    });
+    assert.match(
+      grinder,
+      uk
+        ? /кількість частин, матеріал і діаметр/
+        : /число частей, материал и диаметр/
+    );
+    assert.ok(grinder.endsWith(age));
   });
   test(`${locale} measures normalized written copy in Unicode code points`, async () => {
     const short = "🌿".repeat(87) + "   X";
@@ -105,6 +168,8 @@ for (const locale of ["uk", "ru"]) {
       ]) {
         const text = await describe(list, {
           category,
+          name: category === "pod" ? "Elf Bar" : "Storm",
+          type: category === "pod" ? "pod-systemy" : "bonhy",
           heading:
             category === "pod"
               ? uk
@@ -116,7 +181,14 @@ for (const locale of ["uk", "ru"]) {
         if (list?.pagination.total === 0)
           assert.match(text, /немає товарів|нет товаров/);
         else if (list?.pagination.total !== 5)
-          assert.match(text, /не вдалося|не удалось/);
+          assert.match(text, /Ціну й наявність|Цена и наличие/);
+        else
+          assert.match(
+            text,
+            category === "pod"
+              ? /опір картриджа|сопротивление картриджа/
+              : /матеріал і висоту|материал и высота/
+          );
         if (category === "pod")
           assert.doesNotMatch(
             text,
@@ -138,6 +210,18 @@ for (const locale of ["uk", "ru"]) {
       messages[locale].Accessory.Types.kalaudi.Brands.kaloud.Metadata
         .description;
     assert.match(await describe(listing(2), { written: kaloud }), /2 пози/);
+    for (const price of [
+      "135 грн",
+      "135 ₴",
+      "₴135",
+      "135 гривень",
+      "135 гривен"
+    ]) {
+      assert.match(
+        await describe(listing(2), { written: written + " " + price }),
+        /2 пози/
+      );
+    }
   });
 }
 

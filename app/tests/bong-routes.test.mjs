@@ -434,6 +434,25 @@ for (const locale of LOCALES) {
       ? `${heading}. У цьому розділі Hookah Store зараз немає товарів. Інші бренди можна переглянути в каталозі. Продаж лише особам від 18 років.`
       : `${heading}. В этом разделе Hookah Store сейчас нет товаров. Другие марки представлены в каталоге магазина. Продажа только лицам от 18 лет.`;
 
+  test(`a filtered bong brand skips counts and keeps the age notice in ${locale}`, async (t) => {
+    withBase(t);
+    const route = loadRoute(BRAND, strapi({ brands: [STORM], total: 7 }));
+    const metadata = await route.generateMetadata(
+      request(
+        locale,
+        { type: "bonhy", brand: "storm-hookah" },
+        { "currentProduct.bong.material.in": "glass" }
+      )
+    );
+    assert.equal(
+      metadata.description,
+      locale === "uk"
+        ? "Бонги бренду Storm. Ціну й наявність вказано в картці кожного товару. Доставка Новою поштою з Києва. Продаж лише особам від 18 років."
+        : "Бонги Storm. Цена и наличие указаны в карточке каждого товара. Доставка Новой почтой из Киева. Продажа только лицам от 18 лет."
+    );
+    assert.deepEqual(metadata.robots, NOINDEX);
+  });
+
   test(`a bong brand page gets fallback texts in ${locale}`, async (t) => {
     withBase(t);
     const params = { type: "bonhy", brand: "storm-hookah" };

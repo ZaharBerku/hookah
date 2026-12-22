@@ -1,4 +1,5 @@
 // Every indexable listing, landing and info page with the SEO texts it renders from messages.
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -349,6 +350,7 @@ async function pagesOf(locale) {
         })
       : plainHeading;
     const sample = listings[path];
+    assert.ok(sample, path);
     const text =
       category === "tobacco"
         ? brandTexts.description ?? fallbackDescription
@@ -357,15 +359,18 @@ async function pagesOf(locale) {
             category,
             heading,
             page: 1,
+            type,
+            subtype,
+            slug,
+            name:
+              category === "accessory" ? nameOf(slug) : nameOf(slug, "inline"),
             written: brandTexts.description,
-            list: sample
-              ? {
-                  pagination: { total: sample.total },
-                  products: sample[locale]
-                    ? [{ attributes: { name: sample[locale] } }]
-                    : []
-                }
-              : null
+            list: {
+              pagination: { total: sample.total },
+              products: sample[locale]
+                ? [{ attributes: { name: sample[locale] } }]
+                : []
+            }
           });
     const allTitles = titles ?? [title];
     add(path, {

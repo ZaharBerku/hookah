@@ -239,8 +239,8 @@ test("sub-category pages set canonical, hreflang and breadcrumbs", async (t) => 
     assert.equal(
       brandMeta.description,
       locale === "uk"
-        ? "Глиняні чаші Gorilla для кальяну. У каталозі Hookah Store — 1 позиція. Відправляємо замовлення з Києва Новою поштою по всій Україні."
-        : "Глиняные чаши Gorilla для кальяна. В каталоге Hookah Store 1 позиция. Отправляем заказы из Киева Новой почтой по всей Украине."
+        ? "Глиняні чаші Gorilla для кальяну. У цьому розділі Hookah Store 1 позиція. Відправляємо з Києва Новою поштою по всій Україні."
+        : "Глиняные чаши Gorilla для кальяна. В этом разделе Hookah Store 1 позиция. Отправляем заказы из Киева Новой почтой по всей Украине."
     );
     const ownMeta = await brand.generateMetadata({
       params: { locale, type: "chasha", brand: "storm" },

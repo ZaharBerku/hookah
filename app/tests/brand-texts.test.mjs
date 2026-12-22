@@ -34,6 +34,15 @@ const lookup = (tree, path) =>
 const intl = {
   getMessages: async ({ locale }) => messages[locale],
   getTranslations: async ({ locale, namespace }) => {
+    if (
+      namespace.startsWith("Accessory.Types.") &&
+      namespace.endsWith(".Brands")
+    )
+      return require("next-intl").createTranslator({
+        locale,
+        namespace,
+        messages: messages[locale]
+      });
     const t = (key, values = {}) => {
       const message = lookup(messages[locale], `${namespace}.${key}`);
       if (typeof message !== "string") return `${namespace}.${key}`;
@@ -197,8 +206,86 @@ const labelOf = (node) => {
 
 const generatedDescription = (locale, heading) =>
   locale === "uk"
-    ? `${heading}. У каталозі Hookah Store — 9 позицій. Відправляємо замовлення з Києва Новою поштою по всій Україні.`
-    : `${heading}. В каталоге Hookah Store 9 позиций. Отправляем заказы из Киева Новой почтой по всей Украине.`;
+    ? `${heading}. У цьому розділі Hookah Store 9 позицій. Відправляємо з Києва Новою поштою по всій Україні.`
+    : `${heading}. В этом разделе Hookah Store 9 позиций. Отправляем заказы из Киева Новой почтой по всей Украине.`;
+
+for (const locale of ["uk", "ru"]) {
+  const uk = locale === "uk";
+  for (const [type, expected] of [
+    [
+      "koshyky-dlia-vuhillia",
+      uk
+        ? "Кошики Hornet для вугілля. Діаметр Silver — 13 см, Small — 14 см, Classic — 15,5 см, Big — 17,5 см. Є також велика матова модель із нержавіючої сталі."
+        : "Корзины Hornet для угля. Диаметр Silver — 13 см, Small — 14 см, Classic — 15,5 см, Big — 17,5 см. Есть также большая матовая модель из нержавеющей стали."
+    ],
+    [
+      "rozpaliuvachi-dlia-vuhillia",
+      uk
+        ? "Плитки Hornet на 450 і 600 Вт, змінний ТЕН для Boko 3.0 Lite та акумуляторний пилосос для попелу й розкурювання кальяну."
+        : "Плитки Hornet на 450 и 600 Вт, сменный ТЭН для Boko 3.0 Lite и аккумуляторный пылесос для пепла и раскуривания кальяна."
+    ],
+    [
+      "sumky-dlia-kalianu",
+      uk
+        ? "Сумки Hornet Small і Big із внутрішніми перегородками та рюкзак Eco-leather із плечовими лямками. Габарити вказано для кожної моделі."
+        : "Сумки Hornet Small и Big с внутренними перегородками и рюкзак Eco-leather с плечевыми лямками. Габариты указаны для каждой модели."
+    ]
+  ]) {
+    test(`${locale} preserves the Hornet select branch for ${type}`, async () => {
+      const meta = await loadAccessoryBrandPage(
+        "Hornet",
+        "hornet"
+      ).generateMetadata({
+        params: { locale, type, brand: "hornet" },
+        searchParams: {}
+      });
+      assert.equal(meta.description, expected);
+      assert.equal(meta.openGraph.description, expected);
+      assert.equal(meta.twitter.description, expected);
+    });
+  }
+  test(`${locale} maps hyphens to underscores for ICU slug selectors`, async () => {
+    const meta = await loadAccessoryBrandPage(
+      "Schmand Weg",
+      "schmand-weg"
+    ).generateMetadata({
+      params: {
+        locale,
+        type: "shchitky-ta-ochyshchuvachi",
+        brand: "schmand-weg"
+      },
+      searchParams: {}
+    });
+    assert.equal(
+      meta.description,
+      uk
+        ? "Порошковий очищувач Schmand Weg для скляних виробів. Продається в банці з кришкою, артикул постачальника 89184."
+        : "Порошковый очиститель Schmand Weg для стеклянных изделий. Продаётся в банке с крышкой, артикул поставщика 89184."
+    );
+  });
+  test(`${locale} replaces a short select branch and ignores generic fallback copy`, async () => {
+    for (const [type, brand, name, heading] of [
+      [
+        "shchitky-ta-ochyshchuvachi",
+        "aroma",
+        "AROMA",
+        uk ? "Щітки та очищувачі AROMA" : "Щётки и очистители AROMA"
+      ],
+      [
+        "mundshtuki",
+        "another",
+        "Another",
+        uk ? "Мундштуки Another для кальяну" : "Мундштуки Another для кальяна"
+      ]
+    ]) {
+      const meta = await loadAccessoryBrandPage(name, brand).generateMetadata({
+        params: { locale, type, brand },
+        searchParams: {}
+      });
+      assert.equal(meta.description, generatedDescription(locale, heading));
+    }
+  });
+}
 
 const HOOKAH_BRAND = {
   uk: {
@@ -431,6 +518,12 @@ test("the hookah page for the store's own brand is named unbranded and kept out 
       HOOKAH_BRAND[locale].title(messages[locale].Unbranded.inline)
     );
     assert.deepEqual(metadata.robots, { index: false, follow: true });
+    assert.equal(
+      metadata.description,
+      locale === "uk"
+        ? "Без бренду. Ціну й наявність вказано в картці кожного товару. Доставка Новою поштою з Києва."
+        : "Без бренда. Цена и наличие указаны в карточке каждого товара. Доставка Новой почтой из Киева."
+    );
   }
   assert.deepEqual(priceReads, []);
 });
@@ -505,7 +598,7 @@ test("a hookah brand without a logo shares the canonical preview", async () => {
   });
   assert.equal(
     ru.description,
-    "Кальяны и шахты Moze. В каталоге Hookah Store 9 позиций. В списке есть «Moze Breeze Two». Отправляем заказы из Киева Новой почтой по всей Украине."
+    "Кальяны и шахты Moze. В этом разделе Hookah Store 9 позиций, в том числе «Moze Breeze Two». Отправляем заказы из Киева Новой почтой по всей Украине."
   );
   assert.equal(ru.openGraph.description, ru.description);
   assert.equal(ru.twitter.description, ru.description);

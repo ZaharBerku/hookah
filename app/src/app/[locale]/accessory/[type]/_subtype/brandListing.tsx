@@ -162,6 +162,10 @@ export async function subtypeBrandMetadata(
     brandSlug: brand
   });
   const description = await brandListingDescription({
+    type,
+    slug: brand,
+    name,
+    subtype,
     locale,
     category: "accessory",
     heading: await brandListingHeading({

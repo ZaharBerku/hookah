@@ -185,6 +185,9 @@ export async function generateMetadata(props: {
     brandSlug: params.brand
   });
   const description = await brandListingDescription({
+    type: params.type,
+    slug: params.brand,
+    name: brandName,
     locale,
     category: "accessory",
     heading: await brandListingHeading({

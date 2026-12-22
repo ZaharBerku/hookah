@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { advise, adviseUnless } from "./support/advisories.mjs";
-import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
+import { adviseDetails, adviseUnless } from "./support/advisories.mjs";
+import { linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 
 const LOCALES = ["uk", "ru"];
@@ -159,7 +159,7 @@ for (const locale of LOCALES) {
       adviseUnless(
         faq.length >= min && faq.length <= max,
         "faq-size",
-        `${locale} ${key}`,
+        `${locale} ${key === "Pod" ? "Pod.Main" : key}`,
         `${faq.length} questions (guide: ${min}–${max})`
       );
       for (const item of faq) {
@@ -257,8 +257,6 @@ for (const locale of LOCALES) {
     for (const { key, own, faq } of pages(pod)) {
       assert.ok(Array.isArray(faq), `${key} FAQ`);
       const hrefs = faq.flatMap(({ subtitle }) => links(subtitle));
-      const detail = faqLinksAdvice(hrefs.length);
-      if (detail) advise("faq-links", `${locale} ${key}`, detail);
       assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       for (const href of hrefs) {
         assert.ok(href.startsWith(`/${locale}/`), `${key}: ${href}`);
@@ -331,8 +329,11 @@ for (const locale of LOCALES) {
       if (locale === "ru") assert.doesNotMatch(text, /[іїєґІЇЄҐ]/, text);
     }
     const hrefs = texts.flatMap(links);
-    const detail = linkDensityAdvice(words, hrefs.length);
-    if (detail) advise("link-density", `${locale} Pod.Main`, detail);
+    adviseDetails(
+      "link-density",
+      `${locale} Pod.Main`,
+      linkDensityAdvice(words, hrefs.length)
+    );
     for (const href of hrefs) {
       assert.ok(href.startsWith(`/${locale}/`), href);
       assert.notEqual(href, `/${locale}/pod`, "links to itself");

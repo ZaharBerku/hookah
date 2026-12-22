@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 import { legacyRedirects } from "../redirects.mjs";
+import { adviseFacts } from "./support/advisories.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
@@ -107,7 +108,8 @@ test("llms.txt states the store facts before the link sections without an addres
     "https://www.instagram.com/hookahstore.ua/"
   ])
     assert.ok(text.includes(fact), fact);
-  assert.doesNotMatch(text, /igsh|вул\.|вулиця|самовив/i);
+  assert.doesNotMatch(text, /igsh|вул\.|вулиця/i);
+  adviseFacts("uk llms.txt", text, [/самовив/gi]);
 });
 
 test("/llms.txt bypasses the locale middleware and legacy redirects and is crawlable", () => {

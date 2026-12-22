@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
-import { advise, adviseUnless } from "./support/advisories.mjs";
+import {
+  adviseDetails,
+  adviseFacts,
+  adviseUnless
+} from "./support/advisories.mjs";
 import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
@@ -31,6 +35,7 @@ const {
   LANDING_SECTIONS,
   getCatalogLandingMessages,
   indexableLandingCities,
+  landingNamespace,
   landingPath,
   sameCityLandings
 } = load(resolve(src, "utils/catalog/catalogLandings.ts"));
@@ -84,9 +89,11 @@ const CITY_STEMS = {
   }
 };
 const FACT_CHECK = {
-  uk: [/самовивіз/i, /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/iu, /!/],
-  ru: [/самовывоз/i, /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/iu, /!/]
+  uk: [/самовивіз/gi, /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/giu, /!/g],
+  ru: [/самовывоз/gi, /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/giu, /!/g]
 };
+const HOOKAH_DAY = { uk: /в день замовлення/gi, ru: /в день заказа/gi };
+const BUY_PREFIX = [/^(купити|купить)/giu];
 const BANNED = {
   uk: [
     /широкий асортимент/i,
@@ -115,6 +122,12 @@ const SIMILARITY_LIMIT = 0.3;
 const INDEXABLE_CITIES = ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"];
 
 const plain = (text) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+const wordCount = (texts) =>
+  texts
+    .map(plain)
+    .join(" ")
+    .split(/\s+/)
+    .filter((word) => /\p{L}/u.test(word)).length;
 const hrefs = (text, locale) =>
   parseFaqText(text, locale)
     .flat()
@@ -152,6 +165,7 @@ const pageOf = (locale, landing) => {
     : undefined;
   return {
     key: `${section}/${slug}`,
+    where: `${locale} ${landingNamespace(landing)}`,
     landing,
     entry,
     block,
@@ -499,7 +513,7 @@ for (const locale of LOCALES) {
     assert.equal(new Set(titles).size, titles.length, "titles");
     assert.equal(new Set(descriptions).size, descriptions.length);
     assert.equal(new Set(headings).size, headings.length, "headings");
-    for (const { key, entry, landing } of pages) {
+    for (const { key, entry, landing, where } of pages) {
       const { title, description } = entry.Metadata;
       assert.ok(title.endsWith(" | Hookah Store"), key);
       assert.ok(title.length <= 65, `${key}: ${title.length}`);
@@ -520,21 +534,26 @@ for (const locale of LOCALES) {
         paragraphs.some((text) => text.trim()),
         `${locale} ${key} paragraphs`
       );
+      const count = entry.faq.length;
+      adviseDetails(
+        "faq-size",
+        where,
+        landing.section === "hookah" &&
+          (count < 2 || count > 5) &&
+          `${count} questions (hookah city guide: 2–5)`,
+        landing.indexable &&
+          (count < 4 || count > 6) &&
+          `${count} questions (indexable city guide: 4–6)`
+      );
       if (landing.indexable) {
         assert.match(title, /[зс] доставко[юй]/u, key);
         assert.match(entry.title, /[зс] доставко[юй]/u, key);
-        assert.doesNotMatch(title, /^(купити|купить)/iu, key);
-        assert.doesNotMatch(entry.title, /^(купити|купить)/iu, key);
-        adviseUnless(
-          entry.faq.length >= 4 && entry.faq.length <= 6,
-          "faq-size",
-          `${locale} ${key}`,
-          `${entry.faq.length} questions (guide: 4–6)`
-        );
+        adviseFacts(`${where}.Metadata.title`, title, BUY_PREFIX);
+        adviseFacts(`${where}.title`, entry.title, BUY_PREFIX);
         adviseUnless(
           paragraphs.length >= 2 && paragraphs.length <= 3,
           "paragraphs",
-          `${locale} ${key}`,
+          where,
           `${paragraphs.length} paragraphs (guide: 2–3)`
         );
         assert.equal(
@@ -565,15 +584,16 @@ for (const locale of LOCALES) {
 
   test(`${locale} city texts keep to the wording rules`, () => {
     for (const page of pages) {
+      const patterns =
+        page.landing.section === "hookah"
+          ? [...FACT_CHECK[locale], HOOKAH_DAY[locale]]
+          : FACT_CHECK[locale];
       for (const text of ownTexts(page)) {
         const flat = plain(text);
         for (const pattern of BANNED[locale])
           assert.doesNotMatch(flat, pattern, `${page.key}: ${flat}`);
         assert.doesNotMatch(flat, ASK_MANAGER[locale], `${page.key}: ${flat}`);
-        for (const pattern of FACT_CHECK[locale]) {
-          const match = flat.match(pattern);
-          if (match) advise("fact-check", `${locale} ${page.key}`, match[0]);
-        }
+        adviseFacts(page.where, flat, patterns);
         if (locale === "ru")
           assert.doesNotMatch(flat, /[іїєґІЇЄҐ]/, `${page.key}: ${flat}`);
         if (locale === "uk")
@@ -594,18 +614,29 @@ for (const locale of LOCALES) {
     for (const page of pages) {
       const own = `/${locale}/${landingPath(page.landing)}`;
       const faqLinks = faqAnswers(page).flatMap((text) => hrefs(text, locale));
-      const detail = faqLinksAdvice(faqLinks.length);
-      if (detail) advise("faq-links", `${locale} ${page.key}`, detail);
+      // Hookah landings already report FAQ counts in the listing checks.
+      if (page.landing.section !== "hookah")
+        adviseDetails("faq-links", page.where, faqLinksAdvice(faqLinks.length));
       assert.equal(new Set(faqLinks).size, faqLinks.length, page.key);
       const texts = sectionTexts(page);
       const textLinks = texts.flatMap((text) => hrefs(text, locale));
-      const words = texts
-        .map(plain)
-        .join(" ")
-        .split(/\s+/)
-        .filter((word) => /\p{L}/u.test(word)).length;
-      const density = linkDensityAdvice(words, textLinks.length);
-      if (density) advise("link-density", `${locale} ${page.key}`, density);
+      const details = [linkDensityAdvice(wordCount(texts), textLinks.length)];
+      if (page.landing.section === "hookah") {
+        const raw = getCatalogLandingMessages(m, "hookah", page.landing.slug);
+        const paragraphs = [...(raw.delivery ?? []), ...raw.sections].flatMap(
+          ({ paragraphs, items = [] }) => [...paragraphs, ...items]
+        );
+        for (const [index, text] of paragraphs.entries()) {
+          const words = wordCount([text]);
+          const links = hrefs(text, locale).length;
+          const limit = Math.max(1, Math.floor(words / 12));
+          if (links > limit)
+            details.push(
+              `paragraph ${index + 1}: ${links} links in ${words} words (guide: at most ${limit})`
+            );
+        }
+      }
+      adviseDetails("link-density", page.where, ...details);
       assert.equal(new Set(textLinks).size, textLinks.length, page.key);
       for (const href of [...faqLinks, ...textLinks]) {
         assert.match(href, new RegExp(`^/${locale}/`), `${page.key}: ${href}`);

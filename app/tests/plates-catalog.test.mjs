@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { checkAccessoryFaq } from "./support/accessory-faq.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const type = "tarilki";
@@ -103,7 +104,7 @@ test("plates and their brands have localized titles and FAQ", () => {
     assert.ok(texts.Metadata.title.trim());
     assert.ok(texts.Metadata.description.trim());
     assert.ok(texts.title.trim());
-    assert.ok(texts.faq.length >= 3);
+    checkAccessoryFaq(texts.faq, locale, type);
     assert.match(texts.Brands.description, /\{name\}/);
     assert.deepEqual(
       Object.keys(texts.Brands)
@@ -116,7 +117,7 @@ test("plates and their brands have localized titles and FAQ", () => {
       const brand = texts.Brands[slug];
       assert.ok(brand.Metadata.title.includes(name));
       assert.ok(brand.title.includes(name));
-      assert.ok(brand.faq.length >= 3 && brand.faq.length <= 4);
+      checkAccessoryFaq(brand.faq, locale, type, slug);
     }
 
     const titles = [

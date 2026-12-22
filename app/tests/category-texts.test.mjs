@@ -4,7 +4,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
-import { advise, adviseUnless } from "./support/advisories.mjs";
+import {
+  adviseDetails,
+  adviseFacts,
+  adviseUnless
+} from "./support/advisories.mjs";
 import { linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
@@ -116,8 +120,8 @@ const CITIES = {
   ]
 };
 const FACT_CHECK = {
-  uk: [/самовивіз/i, /в день замовлення/i, /безкоштовн(а|у|ою) доставк/i],
-  ru: [/самовывоз/i, /в день заказа/i, /бесплатн(ая|ую|ой) доставк/i]
+  uk: [/самовивіз/gi, /в день замовлення/gi, /безкоштовн(а|у|ою) доставк/gi],
+  ru: [/самовывоз/gi, /в день заказа/gi, /бесплатн(ая|ую|ой) доставк/gi]
 };
 const BANNED = {
   uk: [
@@ -196,15 +200,15 @@ const otherCatalogTexts = (m, ownPath) => {
   for (const namespace of CATALOG_NAMESPACES) walk(m[namespace], namespace);
   return found;
 };
-const sectionsPath = {
-  bonhy: "Bong.Types.bonhy.sections",
-  chasha: "Accessory.Types.chasha.sections",
-  tobacco: "Tobacco.Main.sections",
-  kalaudi: "Accessory.Types.kalaudi.sections",
-  kolbi: "Accessory.Types.kolbi.sections",
-  shlangi: "Accessory.Types.shlangi.sections",
-  mundshtuki: "Accessory.Types.mundshtuki.sections",
-  kokosove: "Coal.Types.kokosove.sections"
+const pagePath = {
+  bonhy: "Bong.Types.bonhy",
+  chasha: "Accessory.Types.chasha",
+  tobacco: "Tobacco.Main",
+  kalaudi: "Accessory.Types.kalaudi",
+  kolbi: "Accessory.Types.kolbi",
+  shlangi: "Accessory.Types.shlangi",
+  mundshtuki: "Accessory.Types.mundshtuki",
+  kokosove: "Coal.Types.kokosove"
 };
 
 for (const locale of LOCALES) {
@@ -222,27 +226,22 @@ for (const locale of LOCALES) {
       }
       const words = wordCount(paragraphsOf(sections));
       const [min, max] = PAGES[key].words;
-      assert.ok(words > 0, `${locale} ${sectionsPath[key]} text`);
-      adviseUnless(
-        words >= min && words <= max,
-        "text-length",
-        `${locale} ${sectionsPath[key]}`,
-        `${words} words (guide: ${min}–${max})`
-      );
+      assert.ok(words > 0, `${locale} ${pagePath[key]} text`);
+      const details = [];
+      if (words < min || words > max)
+        details.push(`${words} words (guide: ${min}–${max})`);
+      if (key === "bonhy") {
+        assert.deepEqual(
+          titled.map(({ title }) => title),
+          BONG_HEADINGS[locale]
+        );
+        const introWords = wordCount(paragraphsOf([intro]));
+        assert.ok(introWords > 0, `${locale} Bong.Types.bonhy intro text`);
+        if (introWords < 60 || introWords > 90)
+          details.push(`${introWords} intro words (guide: 60–90)`);
+      }
+      adviseDetails("text-length", `${locale} ${pagePath[key]}`, ...details);
     }
-    const bong = m.Bong.Types.bonhy.sections;
-    const intro = wordCount(paragraphsOf([bong[0]]));
-    assert.ok(intro > 0, `${locale} Bong.Types.bonhy intro text`);
-    adviseUnless(
-      intro >= 60 && intro <= 90,
-      "text-length",
-      `${locale} Bong.Types.bonhy intro`,
-      `${intro} words (guide: 60–90)`
-    );
-    assert.deepEqual(
-      bong.slice(1).map(({ title }) => title),
-      BONG_HEADINGS[locale]
-    );
   });
 
   test(`bong, bowl and mixes text links are live, local and distinct in ${locale}`, () => {
@@ -251,9 +250,11 @@ for (const locale of LOCALES) {
       const links = linksOf(sections, locale);
       const words = wordCount(paragraphsOf(sections));
       assert.equal(new Set(links).size, links.length, `${key} repeats a link`);
-      const detail = linkDensityAdvice(words, links.length);
-      if (detail)
-        advise("link-density", `${locale} ${sectionsPath[key]}`, detail);
+      adviseDetails(
+        "link-density",
+        `${locale} ${pagePath[key]}`,
+        linkDensityAdvice(words, links.length)
+      );
       for (const href of links) {
         assert.match(href, new RegExp(`^/${locale}/`), `${key}: ${href}`);
         assert.ok(isLiveRoute(m, href), `${key}: ${href} is not live`);
@@ -294,7 +295,10 @@ for (const locale of LOCALES) {
   test(`bong, bowl and mixes texts share no 6-word phrase with other catalog texts in ${locale}`, () => {
     for (const key of KEYS) {
       const own = phrasesOf(sectionText(PAGES[key].entry(m).sections));
-      for (const { path, texts } of otherCatalogTexts(m, sectionsPath[key])) {
+      for (const { path, texts } of otherCatalogTexts(
+        m,
+        `${pagePath[key]}.sections`
+      )) {
         const shared = [...phrasesOf(texts)].filter((phrase) =>
           own.has(phrase)
         );
@@ -348,15 +352,7 @@ for (const locale of LOCALES) {
         const flat = plain(text);
         for (const pattern of BANNED[locale])
           assert.doesNotMatch(flat, pattern, `${key}: ${text}`);
-        for (const pattern of FACT_CHECK[locale]) {
-          const match = flat.match(pattern);
-          if (match)
-            advise(
-              "fact-check",
-              `${locale} ${sectionsPath[key]} and FAQ`,
-              match[0]
-            );
-        }
+        adviseFacts(`${locale} ${pagePath[key]}`, flat, FACT_CHECK[locale]);
       }
     }
     const bong = plain(sectionText(m.Bong.Types.bonhy.sections).join(" "));

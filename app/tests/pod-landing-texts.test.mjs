@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
-import { advise, adviseUnless } from "./support/advisories.mjs";
+import { adviseDetails, adviseUnless } from "./support/advisories.mjs";
 import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
@@ -99,8 +99,8 @@ const numbers = (text) =>
     ([value]) => value
   );
 
-const landingNode = (m, type, slug) =>
-  get(m, `Pod.Types.${type}.Landings.${slug}`);
+const landingKey = (type, slug) => `Pod.Types.${type}.Landings.${slug}`;
+const landingNode = (m, type, slug) => get(m, landingKey(type, slug));
 
 const landingTexts = (node) =>
   strings({
@@ -137,7 +137,7 @@ for (const locale of LOCALES) {
   test(`${locale} pod landing keys exist`, () => {
     for (const { type, slug } of LANDINGS) {
       const node = landingNode(m, type, slug);
-      const key = `Pod.Types.${type}.Landings.${slug}`;
+      const key = landingKey(type, slug);
       for (const path of [
         "name",
         "title",
@@ -230,7 +230,7 @@ for (const locale of LOCALES) {
       adviseUnless(
         words >= 150 && words <= 300,
         "text-length",
-        `/${locale}/pod/${type}/${slug}`,
+        `${locale} ${landingKey(type, slug)}`,
         `${words} words (guide: 150–300)`
       );
     }
@@ -241,8 +241,11 @@ for (const locale of LOCALES) {
       const faq = landingNode(m, type, slug)?.faq;
       assert.ok(Array.isArray(faq), `${slug} FAQ`);
       const hrefs = faq.flatMap(({ subtitle }) => links(subtitle));
-      const detail = faqLinksAdvice(hrefs.length);
-      if (detail) advise("faq-links", `/${locale}/${path}`, detail);
+      adviseDetails(
+        "faq-links",
+        `${locale} ${landingKey(type, slug)}`,
+        faqLinksAdvice(hrefs.length)
+      );
       assert.equal(new Set(hrefs).size, hrefs.length, `${slug} repeats a link`);
       for (const href of hrefs) assertLiveLink(m, locale, slug, href, path);
     }
@@ -254,8 +257,11 @@ for (const locale of LOCALES) {
         ({ title, paragraphs }) => [title, ...paragraphs]
       );
       const hrefs = texts.flatMap(links);
-      const detail = linkDensityAdvice(wordCount(texts), hrefs.length);
-      if (detail) advise("link-density", `/${locale}/${path}`, detail);
+      adviseDetails(
+        "link-density",
+        `${locale} ${landingKey(type, slug)}`,
+        linkDensityAdvice(wordCount(texts), hrefs.length)
+      );
       for (const href of hrefs) assertLiveLink(m, locale, slug, href, path);
     }
   });

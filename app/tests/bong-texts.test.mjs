@@ -165,7 +165,7 @@ for (const locale of LOCALES) {
       adviseUnless(
         faq.length >= min && faq.length <= max,
         "faq-size",
-        `${locale} ${key}`,
+        `${locale} ${key === "Bong" ? "Bong.Main" : key}`,
         `${faq.length} questions (guide: ${min}–${max})`
       );
       for (const item of faq) {

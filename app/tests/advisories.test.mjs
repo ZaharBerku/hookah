@@ -5,7 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
-import { advise, adviseUnless } from "./support/advisories.mjs";
+import {
+  advise,
+  adviseDetails,
+  adviseFacts,
+  adviseUnless
+} from "./support/advisories.mjs";
 
 const HELPER = new URL("./support/advisories.mjs", import.meta.url).href;
 const SUMMARY_SCRIPT = new URL("../scripts/advisory-summary.mjs", import.meta.url).pathname;
@@ -151,6 +156,31 @@ test("summary skips records whose fields are not strings and exits 0", () => {
     assert.match(out, /2 advisories in 2 rules/);
     assert.match(out, /### city/);
     assert.match(out, /### links/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("each occurrence is shown in context and page guidance is grouped", () => {
+  const dir = mkdtempSync(join(tmpdir(), "advisories-"));
+  const file = join(dir, "out.jsonl");
+  try {
+    const where = "uk Hookah.Main";
+    withEnv(file, () => {
+      adviseFacts(where, "Pickup today. Pickup tomorrow!", [/pickup/gi, /!/g]);
+      adviseDetails("link-density", where, null);
+      adviseDetails("link-density", where, "page", null, "paragraph 2");
+    });
+    const rows = readFileSync(file, "utf8").trim().split("\n").map(JSON.parse);
+    assert.deepEqual(
+      rows.map(({ detail }) => detail),
+      [
+        "**Pickup** today. Pickup tomorrow!",
+        "Pickup today. **Pickup** tomorrow!",
+        "Pickup today. Pickup tomorrow**!**",
+        "page; paragraph 2"
+      ]
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

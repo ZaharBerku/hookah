@@ -3,7 +3,11 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
-import { advise, adviseUnless } from "./support/advisories.mjs";
+import {
+  adviseDetails,
+  adviseFacts,
+  adviseUnless
+} from "./support/advisories.mjs";
 import { linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
@@ -98,8 +102,8 @@ const CITY_NAMES = {
   }
 };
 const FACT_CHECK = {
-  uk: [/самовивіз/i, /в день замовлення/i],
-  ru: [/самовывоз/i, /в день заказа/i]
+  uk: [/самовивіз/gi, /в день замовлення/gi],
+  ru: [/самовывоз/gi, /в день заказа/gi]
 };
 const BANNED = {
   uk: [
@@ -157,6 +161,8 @@ const { getCatalogLandingMessages } = load(
 const entryOf = (locale, slug) =>
   getCatalogLandingMessages(messages[locale], "hookah", slug);
 
+const pagePath = (key) =>
+  key === "Main" ? "Hookah.Main" : `Hookah.Landings.${key}`;
 const pagesOf = (locale) => {
   const { Hookah } = messages[locale];
   return [
@@ -216,15 +222,16 @@ for (const locale of LOCALES) {
           );
         assert.ok(paragraphs.length >= 1, `${key}: ${title}`);
       }
-      const min = key === "Main" ? 4 : city ? 2 : 3;
       assert.ok(
         Array.isArray(entry.faq) && entry.faq.length > 0,
-        `${locale} Hookah.${key} FAQ`
+        `${locale} ${pagePath(key)} FAQ`
       );
+      if (city) continue;
+      const min = key === "Main" ? 4 : 3;
       adviseUnless(
         entry.faq.length >= min && entry.faq.length <= 5,
         "faq-size",
-        `${locale} Hookah.${key}`,
+        `${locale} ${pagePath(key)}`,
         `${entry.faq.length} questions (guide: ${min}–5)`
       );
     }
@@ -251,10 +258,12 @@ for (const locale of LOCALES) {
         (href) =>
           !CITY_SLUGS.some((slug) => href === `/${locale}/hookah/${slug}`)
       );
-      if (!city) {
-        const detail = linkDensityAdvice(words, textLinks.length);
-        if (detail) advise("link-density", `${locale} Hookah.${key}`, detail);
-      }
+      if (!city)
+        adviseDetails(
+          "link-density",
+          `${locale} ${pagePath(key)}`,
+          linkDensityAdvice(words, textLinks.length)
+        );
       for (const href of [
         ...links,
         ...faqTexts(entry).flatMap((text) => hrefs(text, locale))
@@ -309,32 +318,22 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`report link density in hookah city paragraphs in ${locale}`, () => {
-    for (const slug of CITY_SLUGS) {
-      for (const [index, text] of cityTexts(entryOf(locale, slug)).entries()) {
-        const detail = linkDensityAdvice(
-          wordCount([text]),
-          hrefs(text, locale).length
-        );
-        if (detail)
-          advise(
-            "link-density",
-            `${locale} hookah/${slug} paragraph ${index + 1}`,
-            detail
-          );
-      }
-    }
-  });
-
   test(`hookah texts avoid filler and invented local claims in ${locale}`, () => {
     for (const { key, entry } of pagesOf(locale)) {
-      const text = everyText(entry).join(" ");
+      const texts = everyText(entry);
+      const text = texts.join(" ");
       for (const pattern of BANNED[locale])
         assert.doesNotMatch(text, pattern, key);
-      for (const pattern of FACT_CHECK[locale]) {
-        const match = text.match(pattern);
-        if (match) advise("fact-check", `${locale} Hookah.${key}`, match[0]);
-      }
+      // City checks cover all rendered copy except list items.
+      const claims = CITY_SLUGS.includes(key)
+        ? allSections(entry).flatMap(({ items = [] }) => items)
+        : texts;
+      for (const value of claims)
+        adviseFacts(
+          `${locale} ${pagePath(key)}`,
+          plain(value),
+          FACT_CHECK[locale]
+        );
     }
   });
 

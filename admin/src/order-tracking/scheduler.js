@@ -2,7 +2,7 @@
 
 const { expireProposals, POLL_MS } = require("./store");
 const { syncTracking, trackingConfig } = require("./sync");
-const { syncPush } = require("./push");
+const { syncPush, logPush } = require("./push");
 
 const schedulers = new WeakMap();
 
@@ -18,7 +18,7 @@ const startTracking = (strapi, { fetchImpl, now = Date.now } = {}) => {
     const summary = await syncTracking(strapi, { fetchImpl, now, signal: controller.signal });
     if (summary.mode !== "off") strapi.log.info("Order tracking " + JSON.stringify(summary));
     const push = await syncPush(strapi, { fetchImpl, now, signal: controller.signal });
-    if (Object.values(push).some(Boolean)) strapi.log.info("Order tracking push " + JSON.stringify(push));
+    logPush(strapi, push);
   };
   const tick = () => {
     if (controller.signal.aborted) return;

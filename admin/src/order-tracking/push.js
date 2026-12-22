@@ -30,7 +30,8 @@ const request = async ({ fetchImpl = fetch, signal }, path, method, jwt, body) =
     method, headers, body: JSON.stringify(body), signal: combined, redirect: "error", cache: "no-store",
   });
   const { status } = response;
-  if (!response.ok && !(status === 400 && method === "POST" && path.endsWith("/numbers"))) {
+  const missedAdd = status === 400 && method === "POST" && path.endsWith("/numbers");
+  if (method === "PUT" || (!response.ok && !missedAdd)) {
     await response.body?.cancel();
     return { status };
   }
@@ -84,7 +85,8 @@ const ensureSubscription = async (call, { url, secret }, db) => {
   for (let page = 1; page <= 20; page++) {
     const { status, data } = await call(SUBSCRIBERS + "?page=" + page);
     if (status !== 200 || !Array.isArray(data?.items)) throw new Error("Push lookup failed");
-    const match = data.items.find((item) => item?.type === "numbers" && item.url === url);
+    const match = data.items.find((item) => item?.type === "numbers" &&
+      typeof item.url === "string" && item.url.replace(/\/+$/, "") === url);
     if (match) {
       const path = subscriberPath(match.id);
       const update = await call(path, "PUT", body);
@@ -93,12 +95,11 @@ const ensureSubscription = async (call, { url, secret }, db) => {
     }
     if (!Number.isInteger(data.last_page) || data.last_page < 0) throw new Error("Invalid push page");
     if (page >= data.last_page) {
+      // Creation can succeed even if its response is lost.
+      await db(PUSH).delete();
       const created = await call(SUBSCRIBERS, "POST", body);
       if (created.status !== 201) throw new Error("Push creation failed");
-      const path = subscriberPath(created.data?.id);
-      // Confirmations for a previous subscription do not apply to a new, empty one.
-      await db(PUSH).delete();
-      return path;
+      return subscriberPath(created.data?.id);
     }
   }
   throw new Error("Push lookup incomplete");
@@ -117,7 +118,7 @@ const saveAdded = async (db, numbers, { status, data }, counters) => {
   if (![200, 400].includes(status) || !Array.isArray(data?.addedNumbers) || !Array.isArray(data.missedNumbers)) {
     throw new Error("Push addition failed");
   }
-  const confirmed = new Set(data.addedNumbers);
+  const confirmed = new Set(data.addedNumbers.map((value) => typeof value === "number" ? String(value) : value));
   const added = numbers.filter((ttn) => confirmed.has(ttn));
   if (added.length) {
     await db(PUSH).insert(added.map((ttn) => ({ ttn }))).onConflict("ttn").ignore();
@@ -187,13 +188,22 @@ const syncPush = (strapi, options = {}) => {
   return state.current;
 };
 
+const logPush = (strapi, { added, missed, removed, failed } = {}) => {
+  if (added || missed || removed || failed) {
+    strapi.log.info("Order tracking push " + JSON.stringify({ added, missed, removed, failed }));
+  }
+};
+
 const queuePushSync = (strapi) => {
   const failed = () => strapi.log.warn("Order tracking push deferred");
   try {
     const runner = strapi.orderTrackingPushRunner;
     if ((!runner && process.env.NODE_ENV === "test") || !pushConfig(strapi).enabled) return;
     const run = () => {
-      Promise.resolve().then(() => (runner ?? syncPush)(strapi)).catch(failed);
+      Promise.resolve()
+        .then(() => (runner ?? syncPush)(strapi))
+        .then((counters) => logPush(strapi, counters))
+        .catch(failed);
     };
     if (!strapi.db.inTransaction()) return run();
     strapi.db.transaction(({ onCommit }) => onCommit(run)).catch(failed);
@@ -202,4 +212,4 @@ const queuePushSync = (strapi) => {
   }
 };
 
-module.exports = { pushConfig, syncPush, queuePushSync };
+module.exports = { pushConfig, syncPush, queuePushSync, logPush };

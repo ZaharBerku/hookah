@@ -121,6 +121,20 @@ test("a tracking command queues one refresh after commit and none after rollback
 
 const run = (respond, signal) => syncPush(strapi, { fetchImpl: carrier(respond), now, signal });
 
+test("queued sync logs only non-zero counters even when a failure resolves normally", async () => {
+  strapi.orderTrackingPushRunner = () => run(({ path }) => {
+    throw new Error([path, a, secret, live.apiKey, "test-jwt"].join(" "));
+  });
+  queuePushSync(strapi);
+  await new Promise(setImmediate);
+  assert.deepEqual(logs, [["Order tracking push " + JSON.stringify({ ...empty, failed: 1 })]]);
+  logs.length = 0;
+  strapi.orderTrackingPushRunner = () => empty;
+  queuePushSync(strapi);
+  await new Promise(setImmediate);
+  assert.deepEqual(logs, []);
+});
+
 test("disabled or malformed configuration makes no requests and queues no work", async () => {
   let queued = 0;
   strapi.orderTrackingPushRunner = () => { queued++; };
@@ -164,6 +178,29 @@ test("creates a numbers subscription and records only requested confirmed number
   assert.deepEqual(await recorded(), [a, c]);
 });
 
+test("numeric results confirm only requested numbers and retry missed numbers", async () => {
+  await tracked([a, b]);
+  const result = await run(({ path }) => path === numbers &&
+    Response.json({ addedNumbers: [Number(a), Number(c)], missedNumbers: [Number(b), Number(c)] }));
+  assert.deepEqual(await recorded(), [a]);
+  assert.deepEqual(result, { ...empty, added: 1, missed: 1 });
+  calls.length = 0;
+  assert.deepEqual(await run(), { ...empty, added: 1 });
+  assert.deepEqual(calls.map(({ body }) => body), [{ numbers: [b] }]);
+});
+
+test("a trailing slash on the listed webhook URL refreshes the numbers subscription without creating one", async () => {
+  const result = await run(({ path }) => path === list && Response.json({ last_page: 1, items: [
+    { id: 41, type: "account", url: url + "/" },
+    { id: 42, type: "numbers", url: url + "/" },
+  ] }));
+  assert.deepEqual(result, empty);
+  assert.deepEqual(calls.map(({ method, path }) => [method, path]), [
+    ["GET", auth], ["GET", list], ["PUT", subscribers + "/42"],
+  ]);
+  assert.deepEqual(calls.at(-1).body, subscription);
+});
+
 test("refreshes only the first matching subscription, including matches on later pages", async () => {
   await tracked([a]);
   const page2 = subscribers + "?page=2";
@@ -185,6 +222,18 @@ test("refreshes only the first matching subscription, including matches on later
   assert.deepEqual(calls, []);
 });
 
+test("a plain-text successful update allows numbers to be added", async () => {
+  await tracked([a]);
+  const update = new Response("OK", { status: 200 });
+  const result = await run(({ path, method }) => {
+    if (path === list) return Response.json({ last_page: 1, items: [{ id: 42, type: "numbers", url }] });
+    if (method === "PUT") return update;
+  });
+  assert.deepEqual(result, { ...empty, added: 1 });
+  assert.equal(update.bodyUsed, true);
+  assert.deepEqual(await recorded(), [a]);
+});
+
 test("stops after 20 pages without creating a duplicate on an incomplete search", async () => {
   const summary = await run(({ path }) => path !== auth && Response.json({ last_page: 21, items: [] }));
   assert.equal(summary.failed, 1);
@@ -192,14 +241,13 @@ test("stops after 20 pages without creating a duplicate on an incomplete search"
   assert.equal(calls.at(-1).path, subscribers + "?page=20");
 });
 
-test("failed setup preserves confirmations and retries the full update before touching numbers", async () => {
+test("failed authorization, lookup or update preserves confirmations and retries the full update", async () => {
   await tracked([a, b]);
   await f.db(table).insert({ ttn: a });
   const found = () => Response.json({ last_page: 1, items: [{ id: 42, type: "numbers", url }] });
   for (const respond of [
     () => Response.json({ jwt: "" }),
     ({ path }) => path === list && Response.json({ error: "unavailable" }),
-    ({ path }) => path === subscribers && Response.json({}, { status: 201 }),
     ({ path }) => path === list ? found() : new Response(null, { status: 503 }),
   ]) {
     assert.deepEqual(await run(respond), { ...empty, failed: 1 });
@@ -210,6 +258,27 @@ test("failed setup preserves confirmations and retries the full update before to
   assert.equal((await run(({ path }) => path === list && found())).added, 1);
   assert.deepEqual(calls.map(({ path }) => path), [list, subscribers + "/42", numbers]);
   assert.deepEqual(calls.at(-1).body, { numbers: [b] });
+});
+
+test("clears old confirmations before creation and resends all open numbers after a missing id", async () => {
+  await tracked([a, b]);
+  await f.db(table).insert({ ttn: a });
+  let atCreation;
+  const result = await run(async ({ path }) => {
+    if (path !== subscribers) return;
+    atCreation = await recorded();
+    return Response.json({}, { status: 201 });
+  });
+  assert.deepEqual(result, { ...empty, failed: 1 });
+  assert.deepEqual(atCreation, []);
+  assert.deepEqual(await recorded(), []);
+  calls.length = 0;
+  const retry = await run(({ path }) => path === list &&
+    Response.json({ last_page: 1, items: [{ id: 42, type: "numbers", url }] }));
+  assert.deepEqual(calls.map(({ path }) => path), [list, subscribers + "/42", numbers]);
+  assert.deepEqual(calls.at(-1).body, { numbers: [a, b] });
+  assert.deepEqual(retry, { ...empty, added: 2 });
+  assert.deepEqual(await recorded(), [a, b]);
 });
 
 for (const status of ["success", "partial_success", "error", "unavailable"]) {

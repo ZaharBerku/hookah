@@ -1,13 +1,15 @@
 "use strict";
 
+const { setTimeout: delay } = require("node:timers/promises");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { ACTIVE } = require("../order-tracking/store");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
-const { STATUS } = require("./texts");
 
 const TABLE = "order_telegram_pins";
 const INSTALL_LOCK = 815_200_406;
-const ACTIVE = [STATUS.processing, STATUS.confirmed, STATUS.shipped];
 const RETRY_MS = 60_000;
+const SWEEP_TOLERANCE_MS = 5000;
+const CALL_SPACING_MS = 4000;
 const workers = new WeakMap();
 const schedulers = new WeakMap();
 
@@ -41,9 +43,11 @@ const workerFor = (strapi) => {
     const worker = { chains: new Map(), pauseUntil: 0 };
     worker.ready = install(strapi).then((until) => {
       worker.pauseUntil = until;
-    }).catch((error) => {
+      return true;
+    }).catch(() => {
       workers.delete(strapi);
-      throw error;
+      strapi.log.warn("Order post pin table installation failed");
+      return false;
     });
     workers.set(strapi, worker);
   }
@@ -54,8 +58,9 @@ const alreadyApplied = (message, pin) =>
   /chat_not_modified|message is not modified/i.test(message) ||
   (pin ? /already pinned/i : /already unpinned|message is not pinned/i).test(message);
 
-const apply = async (strapi, worker, orderId, { call, now = Date.now, signal }) => {
-  await worker.ready;
+const apply = async (strapi, worker, orderId, { call, now = Date.now, signal, batch }) => {
+  if (!(await worker.ready) || signal?.aborted || worker.pauseUntil > now()) return;
+  if (batch?.nextCall > now()) await batch.pause(batch.nextCall - now(), undefined, { signal });
   if (signal?.aborted || worker.pauseUntil > now()) return;
   const db = strapi.db.connection;
   const saved = await db(TABLE).where({ order_id: orderId }).first();
@@ -66,12 +71,14 @@ const apply = async (strapi, worker, orderId, { call, now = Date.now, signal }) 
   });
   if (!order || signal?.aborted || worker.pauseUntil > now()) return;
   const target = ACTIVE.includes(order.orderStatus) && Number.isSafeInteger(first) && first > 0 ? first : null;
-  const pinned = saved?.state === "pinned" ? Number(saved.message_id) : null;
-  if (pinned === target) return;
-  const messageId = pinned ?? target;
-  if (Number(saved?.message_id) === messageId && (saved.missing || saved.retry_at > now())) return;
+  const pending = saved?.state === "pending";
+  const recorded = pending || saved?.state === "pinned" ? Number(saved.message_id) : null;
+  if (!pending && recorded === target) return;
+  const messageId = recorded ?? target;
+  const retryCutoff = now() + (batch ? SWEEP_TOLERANCE_MS : 0);
+  if (Number(saved?.message_id) === messageId && (saved.missing || saved.retry_at > retryCutoff)) return;
 
-  const pin = pinned === null;
+  const pin = messageId === target;
   const save = (state, { missing = false, retryAt = 0, pauseUntil = 0 } = {}) =>
     db(TABLE).insert({
       order_id: orderId, message_id: messageId, state, missing, retry_at: retryAt, pause_until: pauseUntil,
@@ -82,6 +89,9 @@ const apply = async (strapi, worker, orderId, { call, now = Date.now, signal }) 
     call = (method, payload) => client.call(method, { chat_id: channelId, ...payload });
   }
   let missing = false;
+  await save("pending");
+  if (signal?.aborted || worker.pauseUntil > now()) return;
+  if (batch) batch.nextCall = now() + CALL_SPACING_MS;
   try {
     if (pin) await call("pinChatMessage", { message_id: messageId, disable_notification: true });
     else await call("unpinChatMessage", { message_id: messageId });
@@ -91,16 +101,21 @@ const apply = async (strapi, worker, orderId, { call, now = Date.now, signal }) 
     missing = status === 400 && /message(?: to (?:un)?pin)? not found|message_id_invalid/i.test(message);
     const unchanged = status === 400 && alreadyApplied(message, pin);
     if (limited || (!missing && !unchanged)) {
+      strapi.log.warn("Order post pin failed" + (Number.isInteger(status) ? " HTTP " + status : ""));
+      const denied = status >= 400 && status < 500 && status !== 408;
+      if (!denied && !limited) return;
+      if (batch && (status === 400 || status === 403)) batch.denied = true;
       const retryAt = now() + (limited ? retryAfter * 1000 : RETRY_MS);
       if (limited) worker.pauseUntil = Math.max(worker.pauseUntil, retryAt);
-      strapi.log.warn("Order post pin failed" + (Number.isInteger(status) ? " HTTP " + status : ""));
-      await save(pin ? "unpinned" : "pinned", { retryAt, pauseUntil: limited ? retryAt : 0 });
+      // A denial settles this attempt only. An earlier lost response is still unresolved.
+      const previous = pin ? "unpinned" : "pinned";
+      await save(denied && !pending ? previous : "pending", { retryAt, pauseUntil: limited ? retryAt : 0 });
       return;
     }
   }
   await save(pin && !missing ? "pinned" : "unpinned", { missing });
   // A different part one can replace the previous target. Release the old pin first.
-  if (!pin && target) await apply(strapi, worker, orderId, { call, now, signal });
+  if (!pin && target) await apply(strapi, worker, orderId, { call, now, signal, batch });
 };
 
 const deferred = (strapi) => strapi.log.warn("Order post pin deferred");
@@ -112,7 +127,9 @@ const reconcileOrderPin = async (strapi, orderId, options = {}) => {
     const key = String(orderId);
     const run = (worker.chains.get(key) ?? Promise.resolve())
       .then(() => apply(strapi, worker, orderId, options))
-      .catch(() => deferred(strapi));
+      .catch((error) => {
+        if (!options.signal?.aborted || error?.name !== "AbortError") deferred(strapi);
+      });
     worker.chains.set(key, run);
     await run;
     if (worker.chains.get(key) === run) worker.chains.delete(key);
@@ -121,13 +138,13 @@ const reconcileOrderPin = async (strapi, orderId, options = {}) => {
   }
 };
 
-const sweep = async (strapi, { now = Date.now, signal, call }) => {
+const sweep = async (strapi, { now = Date.now, signal, call, pause = delay }) => {
   if (!enabled(strapi)) return;
   const worker = workerFor(strapi);
-  await worker.ready;
-  if (signal.aborted || worker.pauseUntil > now()) return;
-  const rows = await strapi.db.connection(TABLE).where({ state: "pinned" }).select("order_id", "message_id");
-  const pinned = new Map(rows.map((row) => [Number(row.order_id), Number(row.message_id)]));
+  if (!(await worker.ready) || signal.aborted || worker.pauseUntil > now()) return;
+  const rows = await strapi.db.connection(TABLE).whereIn("state", ["pinned", "pending"])
+    .select("order_id", "message_id", "state");
+  const recorded = new Map(rows.map((row) => [Number(row.order_id), row]));
   const active = await strapi.db.query(ORDER_UID).findMany({
     where: { orderStatus: { $in: ACTIVE } },
     select: ["id"],
@@ -143,12 +160,14 @@ const sweep = async (strapi, { now = Date.now, signal, call }) => {
   const pending = [];
   for (const { id, posts } of active) {
     if (!posts.length) continue;
-    if (Number(posts[0].channelMessageId) !== pinned.get(id)) pending.push(id);
-    pinned.delete(id);
+    const row = recorded.get(id);
+    if (row?.state !== "pinned" || Number(posts[0].channelMessageId) !== Number(row.message_id)) pending.push(id);
+    recorded.delete(id);
   }
-  for (const id of [...pending, ...pinned.keys()]) {
-    if (signal.aborted || worker.pauseUntil > now()) break;
-    await reconcileOrderPin(strapi, id, { call, now, signal });
+  const batch = { pause, nextCall: 0, denied: false };
+  for (const id of [...pending, ...recorded.keys()]) {
+    if (batch.denied || signal.aborted || worker.pauseUntil > now()) break;
+    await reconcileOrderPin(strapi, id, { call, now, signal, batch });
   }
 };
 

@@ -18,6 +18,7 @@ let app, strapi, f, calls, time, intercept;
 let nextId = 8000;
 const options = {
   now: () => time,
+  pause: async (ms) => { time += ms; },
   async call(method, payload) {
     calls.push({ method, ...payload });
     await intercept?.(method, payload);
@@ -115,6 +116,119 @@ test("denials preserve the last applied state and defer retries for one minute",
   ]);
 });
 
+test("cancellation reverses a pin whose response timed out", async () => {
+  const order = await post(PROCESSING);
+  intercept = () => { throw new Error("request timed out"); };
+  await reconcile(order);
+  intercept = null;
+  await setStatus(order, CANCELLED);
+  await reconcile(order);
+  await reconcile(order);
+  assert.deepEqual(calls, [pin(order), unpin(order)]);
+});
+
+test("reopening reverses an unpin whose response timed out", async () => {
+  const order = await post(CONFIRMED);
+  await reconcile(order);
+  await setStatus(order, DONE);
+  intercept = () => { throw new Error("request timed out"); };
+  await reconcile(order);
+  intercept = null;
+  await setStatus(order, SHIPPED);
+  await reconcile(order);
+  await reconcile(order);
+  assert.deepEqual(calls, [pin(order), unpin(order), pin(order)]);
+});
+
+test("the sweep repairs a closed order left pending across restart", async () => {
+  const order = await post(PROCESSING);
+  let inFlight;
+  intercept = async () => {
+    inFlight = await strapi.db.connection("order_telegram_pins").where({ order_id: order.id }).first();
+    throw new TelegramError("bad gateway", 502);
+  };
+  await start().tick();
+  await stopOrderPins(strapi);
+  intercept = null;
+  await setStatus(order, DONE);
+  await start().tick();
+  assert.deepEqual(calls, [pin(order), unpin(order)]);
+  assert.equal(inFlight?.state, "pending");
+  assert.equal(Number(inFlight.message_id), order.messageId);
+});
+
+test("the next default sweep retries a denial even when the request took time", async () => {
+  const order = await post(PROCESSING);
+  const started = time;
+  intercept = () => {
+    time += 1500;
+    throw new TelegramError("denied", 403);
+  };
+  const scheduler = start();
+  await scheduler.tick();
+  intercept = null;
+  time = started + 60_000;
+  await scheduler.tick();
+  assert.deepEqual(calls, [pin(order), pin(order)]);
+});
+
+test("a denied retry cannot rule out a pin applied before a timeout", async () => {
+  const order = await post(PROCESSING);
+  intercept = () => { throw new Error("request timed out"); };
+  await reconcile(order);
+  intercept = () => { throw new TelegramError("denied", 403); };
+  await start().tick();
+  intercept = null;
+  await setStatus(order, CANCELLED);
+  time += 60_000;
+  await start().tick();
+  assert.deepEqual(calls, [pin(order), pin(order), unpin(order)]);
+});
+
+for (const status of [400, 403]) {
+  test(`a ${status} denial stops only the current sweep`, async () => {
+    const first = await post(PROCESSING);
+    const second = await post(SHIPPED);
+    intercept = () => { throw new TelegramError("denied", status); };
+    await start().tick();
+    assert.deepEqual(calls, [pin(first)]);
+    intercept = null;
+    await queueOrderPin(strapi, second.id);
+    assert.deepEqual(calls, [pin(first), pin(second)]);
+  });
+}
+
+test("sweep calls are spaced like the active list even after a missing post", async () => {
+  const first = await post(CONFIRMED);
+  const second = await post(PROCESSING);
+  const started = time;
+  const attempts = [];
+  intercept = () => {
+    attempts.push(time - started);
+    if (attempts.length === 1) throw new TelegramError("message to pin not found", 400);
+  };
+  await start().tick();
+  assert.deepEqual(calls, [pin(first), pin(second)]);
+  assert.deepEqual(attempts, [0, 4000]);
+});
+
+test("shutdown aborts the wait between sweep calls", async () => {
+  const first = await post(CONFIRMED);
+  await post(PROCESSING);
+  let waiting;
+  startOrderPins(strapi, {
+    ...options,
+    pause(ms, value, { signal }) {
+      waiting = signal;
+      return delay(ms, value, { signal });
+    },
+  });
+  await waitFor(() => waiting || calls.length > 1);
+  await stopOrderPins(strapi);
+  assert.equal(waiting?.aborted, true);
+  assert.deepEqual(calls, [pin(first)]);
+});
+
 test("retryAfter pauses the entire sweep and queued pins until the deadline", async () => {
   const first = await post(PROCESSING);
   const second = await post(SHIPPED);
@@ -210,7 +324,7 @@ test("registration and committed updates use the configured channel and isolate 
   assert.deepEqual(calls, [pin(order), unpin(order)].map((action) => ({ chat_id: Number(config.channelId), ...action })));
 });
 
-test("a delayed unpin cannot finish after the subsequent reopen pin", async () => {
+test("a queued reconcile reads the status committed while the prior unpin is in flight", async () => {
   const order = await post(PROCESSING);
   await reconcile(order);
   const held = Promise.withResolvers();
@@ -222,11 +336,35 @@ test("a delayed unpin cannot finish after the subsequent reopen pin", async () =
   await setStatus(order, DONE);
   const closing = reconcile(order);
   await waitFor(() => calls.length === 2);
-  await setStatus(order, CONFIRMED);
   const reopening = reconcile(order);
-  await delay(25);
-  held.resolve();
+  try {
+    await delay(25);
+    await setStatus(order, CONFIRMED);
+  } finally {
+    held.resolve();
+  }
   await Promise.all([closing, reopening]);
   assert.deepEqual(applied, ["unpinChatMessage", "pinChatMessage"]);
   assert.deepEqual(calls, [pin(order), unpin(order), pin(order)]);
+  const saved = await strapi.db.connection("order_telegram_pins").where({ order_id: order.id }).first();
+  assert.equal(saved.state, "pinned");
+});
+
+test("a failed table install is isolated from the queue and retried on the next attempt", async (t) => {
+  await start().tick();
+  await stopOrderPins(strapi);
+  const order = await post(PROCESSING);
+  const warn = t.mock.method(strapi.log, "warn", () => {});
+  const db = strapi.db.connection;
+  await db.schema.dropTableIfExists("order_telegram_pins");
+  const failure = t.mock.method(db, "transaction", async () => { throw new Error("Private Buyer"); });
+  await start().tick();
+  await assert.doesNotReject(queueOrderPin(strapi, order.id));
+  assert.deepEqual(calls, []);
+  failure.mock.restore();
+  await queueOrderPin(strapi, order.id);
+  assert.deepEqual(calls, [pin(order)]);
+  assert.deepEqual(warn.mock.calls.map(({ arguments: args }) => args), [
+    ["Order post pin table installation failed"], ["Order post pin table installation failed"],
+  ]);
 });

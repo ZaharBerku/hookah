@@ -652,7 +652,9 @@ Set `ORDER_TELEGRAM_PIN_ORDERS=true` on the Strapi HTTP server and restart. This
 
 At startup and after publication, the bot silently pins only the first part of each order in `В обробці`, `Підтверджено` or `Відправлено`. It skips old orders without a status. It unpins its own order posts when the status changes to `Виконано` or `Скасовано` and pins them again if reopened. Telegram may show a “pinned a message” service line. The bot leaves that line in place.
 
-Preserve the private `order_telegram_pins` table across restarts. It records the message ID, last applied state and retry deadlines per order. Each successful action runs once per transition, so manual changes stay in place until the next transition between open and closed. The bot checks for missed updates every minute, skips deleted posts and waits a minute after a permission denial. Telegram’s `retry_after` pauses all order post pin and unpin requests until the deadline. Disabling the flag leaves existing pins in place.
+If you unpin an open order by hand, the bot pins it again only after the order closes and reopens. Moving between open statuses does not trigger another pin. Deleting an open order removes its pin record and leaves the post pinned, so you must unpin it by hand.
+
+Preserve the private `order_telegram_pins` table across restarts. It records the message ID, pin state and retry deadlines per order. If a request is still pending after a restart or a lost response, the bot retries according to the current order status. The bot checks for missed updates every minute, skips deleted posts and stops the current sweep after a permission denial. Telegram’s `retry_after` pauses all order post pin and unpin requests until the deadline. Disabling the flag leaves existing pins in place.
 
 ### Commands in the order comments
 

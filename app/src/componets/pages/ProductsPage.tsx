@@ -65,10 +65,7 @@ interface ProductsPageProps {
   sibling?: string;
 }
 
-const ProductsPage: FC<ProductsPageProps> = ({
-  label,
-  intro,
-  loading,
+const ProductList: FC<ProductsPageProps> = ({
   list,
   category,
   type,
@@ -226,15 +223,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
     await fetchFilterProduct(values);
   };
 
-  if (loading) {
-    return <Cards />;
-  }
-
   return (
-    <section className="relative flex flex-col gap-4 w-full">
-      <Typography className="select-none" tag="h1" text={label} />
-      <ListingIntro intro={intro} />
-
+    <>
       {category && sibling ? (
         <SiblingNav category={category} current={sibling} />
       ) : null}
@@ -265,15 +255,26 @@ const ProductsPage: FC<ProductsPageProps> = ({
           />
         )}
       </WrapperProductWithFilter>
+    </>
+  );
+};
+
+const ProductsPage: FC<ProductsPageProps> = (props) => {
+  const { label, intro, loading } = props;
+
+  if (loading) {
+    return <Cards />;
+  }
+
+  return (
+    <section className="relative flex flex-col gap-4 w-full">
+      <Typography className="select-none" tag="h1" text={label} />
+      <ListingIntro intro={intro} />
+      <Suspense fallback={<Cards />}>
+        <ProductList {...props} />
+      </Suspense>
     </section>
   );
 };
 
-const SuspendedProductsPage: FC<ProductsPageProps> = (props) => {
-  return (
-    <Suspense fallback={<Cards />}>
-      <ProductsPage {...props} />
-    </Suspense>
-  );
-};
-export { SuspendedProductsPage as ProductsPage };
+export { ProductsPage };

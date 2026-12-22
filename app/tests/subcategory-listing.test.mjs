@@ -4,9 +4,11 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { renderProductsPage } from "./support/products-page.mjs";
 
 const React = appRequire("react");
-const { renderToStaticMarkup } = appRequire("react-dom/server");
+const { renderToReadableStream, renderToStaticMarkup } =
+  appRequire("react-dom/server");
 const { createTranslator } = appRequire("next-intl");
 
 const productsAnswer = (page = 1) => ({
@@ -17,7 +19,7 @@ const productsAnswer = (page = 1) => ({
   counted: { meta: { pagination: { total: 0 } } }
 });
 
-const loadListing = ({ urlFilters = {} } = {}) => {
+const loadListing = ({ urlFilters = {}, overrides = {} } = {}) => {
   const calls = [];
   const urlChanges = [];
   const ProductSection = () => null;
@@ -35,7 +37,7 @@ const loadListing = ({ urlFilters = {} } = {}) => {
       useRef: (current) => ({ current }),
       useCallback: (fn) => fn
     },
-    "@/componets/atoms": { Typography: () => null },
+    "@/componets/atoms": {},
     "@/componets/organisms": {
       Cards,
       ProductSection,
@@ -75,9 +77,18 @@ const loadListing = ({ urlFilters = {} } = {}) => {
     "@/lib/server": {
       cachedQuery: async () => ({ data: productsAnswer() })
     },
-    "@/utils/helpers": { getLocale: ({ locale }) => locale }
+    "@/utils/helpers": { getLocale: ({ locale }) => locale },
+    ...overrides
   };
   const load = createLoader(stubs);
+  Object.assign(
+    stubs["@/utils/helpers"],
+    load(resolve(src, "utils/helpers/createComponent.helper.tsx"))
+  );
+  Object.assign(
+    stubs["@/componets/atoms"],
+    load(resolve(src, "componets/atoms/Typography/index.tsx"))
+  );
   stubs["@/componets/molecules"] = {};
   Object.assign(
     stubs["@/componets/molecules"],
@@ -101,9 +112,6 @@ const withWindow = (t) => {
   globalThis.window = { location: { search: "" }, scrollY: 0 };
   t.after(() => delete globalThis.window);
 };
-
-const renderProductsPage = (ProductsPage, props) =>
-  ProductsPage(props).props.children.type(props);
 
 const childrenOf = (tree) => [tree.props.children].flat(Infinity);
 
@@ -157,6 +165,100 @@ test("category and brand listings hoist the expectation only with the intro para
     }
   }
 });
+
+for (const mode of ["ready", "suspended", "failed"]) {
+  test(`the category shell keeps the heading and intro when the list is ${mode}`, async () => {
+    const pending = Promise.withResolvers();
+    let suspended = mode === "suspended";
+    const errors = [];
+    const { ProductsPage, DynamicLinkListList, getInitialProductList } =
+      loadListing({
+        overrides: {
+          react: React,
+          "next/navigation": {
+            useSearchParams: () => {
+              if (suspended) throw pending.promise;
+              return new URLSearchParams();
+            }
+          },
+          "@/componets/organisms": {
+            Cards: () => React.createElement("div", null, "Cards"),
+            ProductSection: () => React.createElement("div", null, "Products"),
+            WrapperProductWithFilter: ({ children }) =>
+              React.createElement("aside", null, children)
+          }
+        }
+      });
+    const tiles = { category: "accessory", list: [brand] };
+    const page = React.createElement(ProductsPage, {
+      category: tiles.category,
+      initialList: await getInitialProductList({
+        locale: "uk",
+        category: tiles.category
+      }),
+      label: "Bowls",
+      intro: "Listing summary",
+      list: mode === "failed" ? [{ id: "17", attributes: null }] : tiles.list
+    });
+    const stream = await renderToReadableStream(
+      React.createElement(
+        "html",
+        null,
+        React.createElement(
+          "body",
+          null,
+          React.createElement("main", null, page)
+        )
+      ),
+      {
+        onError: (error) => {
+          errors.push(error.name);
+        }
+      }
+    );
+    let html = "";
+    for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
+      html += chunk;
+      suspended = false;
+      pending.resolve();
+    }
+
+    assert.deepEqual(errors, mode === "failed" ? ["TypeError"] : []);
+    assert.match(
+      html,
+      /<head><link rel="expect" href="#listing-intro" blocking="render"\/><\/head>/
+    );
+    assert.equal(html.match(/rel="expect"/g)?.length, 1);
+    assert.equal(html.match(/id="listing-intro"/g)?.length, 1);
+    const shell = html
+      .match(/<main>(.*?)<\/main>/s)[1]
+      .replace(/<!--.*?-->|<template.*?<\/template>/gs, "");
+    const links = renderToStaticMarkup(
+      React.createElement(DynamicLinkListList, tiles)
+    );
+    const content =
+      mode === "ready"
+        ? `${links}<aside><div>Products</div></aside>`
+        : "<div>Cards</div>";
+    assert.equal(
+      shell,
+      '<section class="relative flex flex-col gap-4 w-full">' +
+        '<h1 class="text-4xl text-black font-bold select-none">Bowls</h1>' +
+        '<p id="listing-intro" class="text-black text-opacity-70 text-sm font-normal">Listing summary</p>' +
+        content +
+        "</section>"
+    );
+    if (mode === "suspended") {
+      assert.ok(html.indexOf(links) > html.indexOf("</main>"));
+    }
+    if (mode === "ready") {
+      assert.equal(
+        renderToStaticMarkup(React.cloneElement(page, { loading: true })),
+        "<div>Cards</div>"
+      );
+    }
+  });
+}
 
 test("sub-category scope reaches every list request", async (t) => {
   withWindow(t);

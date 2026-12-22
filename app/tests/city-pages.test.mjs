@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import {
+  DELIVERY_FACT_PATTERNS,
   adviseDetails,
   adviseFacts,
   adviseUnless
@@ -92,10 +93,17 @@ const CITY_STEMS = {
   }
 };
 const FACT_CHECK = {
-  uk: [/самовивіз/gi, /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/giu, /!/g],
-  ru: [/самовывоз/gi, /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/giu, /!/g]
+  uk: [
+    ...DELIVERY_FACT_PATTERNS.uk,
+    /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/giu,
+    /!/g
+  ],
+  ru: [
+    ...DELIVERY_FACT_PATTERNS.ru,
+    /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/giu,
+    /!/g
+  ]
 };
-const HOOKAH_DAY = { uk: /в день замовлення/gi, ru: /в день заказа/gi };
 const BUY_PREFIX = [/^(купити|купить)/giu];
 const BANNED = {
   uk: [
@@ -568,16 +576,12 @@ for (const locale of LOCALES) {
 
   test(`${locale} city texts keep to the wording rules`, () => {
     for (const page of pages) {
-      const patterns =
-        page.landing.section === "hookah"
-          ? [...FACT_CHECK[locale], HOOKAH_DAY[locale]]
-          : FACT_CHECK[locale];
       for (const text of ownTexts(page)) {
         const flat = plain(text);
         for (const pattern of BANNED[locale])
           assert.doesNotMatch(flat, pattern, `${page.key}: ${flat}`);
         assert.doesNotMatch(flat, ASK_MANAGER[locale], `${page.key}: ${flat}`);
-        adviseFacts(page.where, flat, patterns);
+        adviseFacts(page.where, flat, FACT_CHECK[locale]);
         if (locale === "ru")
           assert.doesNotMatch(flat, /[іїєґІЇЄҐ]/, `${page.key}: ${flat}`);
         if (locale === "uk")
@@ -597,6 +601,23 @@ for (const locale of LOCALES) {
     const m = messages[locale];
     for (const page of pages) {
       const own = `/${locale}/${landingPath(page.landing)}`;
+      const { section, slug } = page.landing;
+      const raw = getCatalogLandingMessages(m, section, slug);
+      const blocks = [
+        ...[...(raw.delivery ?? []), ...raw.sections].flatMap(
+          ({ paragraphs }) => paragraphs
+        ),
+        ...faqAnswers({ entry: raw })
+      ];
+      for (const block of blocks) {
+        if (/\{\w+\}/.test(block))
+          adviseUnless(
+            hrefs(block, locale).includes(`/${locale}/delivery-payment`),
+            "delivery-link",
+            page.where,
+            block
+          );
+      }
       const faqLinks = faqAnswers(page).flatMap((text) => hrefs(text, locale));
       // Hookah landings already report FAQ counts in the listing checks.
       if (page.landing.section !== "hookah")
@@ -606,7 +627,6 @@ for (const locale of LOCALES) {
       const textLinks = texts.flatMap((text) => hrefs(text, locale));
       const details = [linkDensityAdvice(wordCount(texts), textLinks.length)];
       if (page.landing.section === "hookah") {
-        const raw = getCatalogLandingMessages(m, "hookah", page.landing.slug);
         const paragraphs = [...(raw.delivery ?? []), ...raw.sections].flatMap(
           ({ paragraphs, items = [] }) => [...paragraphs, ...items]
         );
@@ -832,11 +852,7 @@ for (const locale of LOCALES)
         landing.slug
       );
       assert.equal(typeof selectionText, "string", key);
-      assert.doesNotMatch(
-        selectionText,
-        /\d+\s*(шт|моделей|моделі|пач)/u,
-        key
-      );
+      assert.doesNotMatch(selectionText, /\d+\s*(шт|моделей|моделі|пач)/u, key);
       const slugs = reachable(landing.section, landing.selection).map(
         ({ href }) => `-${href}-`
       );

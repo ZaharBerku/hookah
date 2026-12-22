@@ -5,8 +5,8 @@ export function advise(rule, where, detail) {
   if (!file) return;
   try {
     appendFileSync(file, `${JSON.stringify({ rule, where, detail })}\n`);
-  } catch {
-    // Advisories are best-effort and must never fail a test run.
+  } catch (error) {
+    console.error("Cannot write SEO advisories:", error.message);
   }
 }
 
@@ -18,6 +18,19 @@ export function adviseDetails(rule, where, ...details) {
   const detail = details.filter(Boolean).join("; ");
   if (detail) advise(rule, where, detail);
 }
+
+export const DELIVERY_FACT_PATTERNS = {
+  uk: [
+    /самовивіз/gi,
+    /(?<!\p{L})[ув]\s+день\s+замовлення/giu,
+    /безкоштовн\p{L}*\s+доставк/giu
+  ],
+  ru: [
+    /самовывоз/gi,
+    /(?<!\p{L})[ув]\s+день\s+заказа/giu,
+    /бесплатн\p{L}*\s+доставк/giu
+  ]
+};
 
 export function adviseFacts(where, text, patterns) {
   for (const pattern of patterns) {

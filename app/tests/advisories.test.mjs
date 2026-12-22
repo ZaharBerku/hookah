@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +7,7 @@ import { test } from "node:test";
 
 import {
   advise,
+  DELIVERY_FACT_PATTERNS,
   adviseDetails,
   adviseFacts,
   adviseUnless
@@ -82,10 +83,24 @@ test("without the env nothing is written and nothing throws", () => {
   }
 });
 
+test("shared delivery checks cover case forms and order-day wording", () => {
+  for (const [locale, text] of [
+    ["uk", "Безкоштовної доставки немає. У день замовлення. В день замовлення."],
+    ["ru", "Бесплатной доставки нет. В день заказа. Бесплатную доставку."]
+  ]) {
+    const hits = DELIVERY_FACT_PATTERNS[locale].flatMap((pattern) => [...text.matchAll(pattern)]);
+    assert.equal(hits.length, 3);
+  }
+});
+
 test("an unwritable target never throws", () => {
-  withEnv(join(tmpdir(), "no-such-dir-advisories", "out.jsonl"), () => {
-    assert.doesNotThrow(() => advise("links", "a", "b"));
-  });
+  const result = spawnSync("node", [
+    "--input-type=module",
+    "-e",
+    `import { advise } from ${JSON.stringify(HELPER)}; advise("links", "a", "b");`
+  ], { encoding: "utf8", env: { ...process.env, SEO_ADVISORIES_FILE: tmpdir() } });
+  assert.equal(result.status, 0);
+  assert.match(result.stderr, /Cannot write SEO advisories/);
 });
 
 test("summary groups rows by rule, sorted by rule name", () => {
@@ -115,7 +130,10 @@ test("summary for a missing file says there are no advisories", () => {
 test("summary exits 0 with no advisories when the path is a directory", () => {
   const dir = mkdtempSync(join(tmpdir(), "advisories-"));
   try {
-    assert.equal(summarize(dir), "No SEO advisories.\n");
+    const result = spawnSync("node", [SUMMARY_SCRIPT, dir], { encoding: "utf8" });
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, "No SEO advisories.\n");
+    assert.match(result.stderr, /Cannot read SEO advisories/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

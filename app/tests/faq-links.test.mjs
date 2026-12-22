@@ -112,14 +112,10 @@ for (const locale of ["uk", "ru"]) {
       const hrefs = faqLinks(node, locale)
         .filter((part) => typeof part !== "string")
         .map((part) => part.href);
-      // Bong types must link every stocked landing of their own.
-      const counted = /^Bong\.Types\.[^.]+$/.test(key)
-        ? hrefs.filter((href) => !href.startsWith(`/${locale}${own}/`))
-        : hrefs;
       adviseDetails(
         "faq-links",
         `${locale} ${key}`,
-        faqLinksAdvice(counted.length)
+        faqLinksAdvice(new Set(hrefs).size)
       );
       assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       if (own) {

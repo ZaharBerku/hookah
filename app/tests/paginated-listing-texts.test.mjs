@@ -140,7 +140,7 @@ const ROUTES = [
   ["hookah hub", "app/[locale]/hookah/page.tsx", {}],
   ["hookah brand", "app/[locale]/hookah/[brand]/page.tsx", { brand: "yahya" }],
   ["hookah landing", "app/[locale]/hookah/kalyany-do-30-sm/page.tsx", {}],
-  ["hookah city", "app/[locale]/hookah/cherkasy/page.tsx", {}],
+  ["coal city", "app/[locale]/coal/cherkasy/page.tsx", {}],
   ["accessory hub", "app/[locale]/accessory/page.tsx", {}],
   [
     "accessory type",
@@ -467,7 +467,7 @@ for (const locale of LOCALES) {
   });
 
   test(`${locale} a city listing shows its delivery block on page 1 only`, async () => {
-    const file = "app/[locale]/hookah/cherkasy/page.tsx";
+    const file = "app/[locale]/coal/cherkasy/page.tsx";
     const first = await render(file, locale, {}, {});
     const later = await render(file, locale, {}, { page: "2" });
     assert.equal(all(first, CityDelivery).length, 1);

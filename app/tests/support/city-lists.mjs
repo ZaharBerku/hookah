@@ -161,7 +161,7 @@ const compile = (id, cityForms) => ({
       .sort((a, b) => b.length - a.length)
       .map(formPattern)
       .join("|")})(?![\\p{L}\\p{M}])`,
-    "gu"
+    "giu"
   )
 });
 
@@ -191,11 +191,9 @@ const words = (list) => new Set(list.split(" "));
 
 // Only words that can never be a predicate, an answer or a comparison.
 const FUNCTION_WORDS = {
-  uk: words(
-    "в у на до з із зі від по для при про під над між через без замість крім серед й і та а але або чи ж би"
-  ),
+  uk: words("в у на до з із зі від по для при про й і та а але або чи ж би"),
   ru: words(
-    "в во на до из с со от по для при про над между через без вместо кроме среди и а но или либо к ко о об ж же бы"
+    "в во на до из с со от по для при про и а но или либо к ко о об ж же бы"
   )
 };
 
@@ -204,7 +202,12 @@ const CITY_ABBREVIATIONS = words("м г");
 const RUN_WORDS = Object.fromEntries(
   LOCALES.map((locale) => [
     locale,
-    new Set([...FUNCTION_WORDS[locale], ...CITY_ABBREVIATIONS])
+    new Set([
+      ...FUNCTION_WORDS[locale],
+      ...CITY_ABBREVIATIONS,
+      "місто",
+      "город"
+    ])
   ])
 );
 
@@ -330,7 +333,7 @@ const withoutAnchors = (text, anchors) =>
 
 const isRunGap = (gap, locale) =>
   gap.length > 0 &&
-  /^[\p{L}\s,;./|•·–—-]*$/u.test(gap) &&
+  /^[\p{L}\s,;.:…+/|•·–—-]*$/u.test(gap) &&
   wordsOf(gap).every(
     ([word]) =>
       RUN_WORDS[locale].has(word.toLowerCase()) ||
@@ -347,18 +350,16 @@ export function citiesIn(text, locale) {
         from: match.index,
         to: match.index + match[0].length
       });
-  const next = (city) =>
-    found
-      .filter(({ from }) => from >= city.to)
-      .sort((a, b) => a.from - b.from)[0];
-  // A form that is also an ordinary word opens a sentence as a city only when
-  // it stands alone or is listed with another city.
   const kept = found.filter((city) => {
-    if (!AMBIGUOUS_FORMS.has(city.form) || city.from !== 0) return true;
-    const following = next(city);
-    return (
-      text.trim() === city.form ||
-      (following && isRunGap(text.slice(city.to, following.from), locale))
+    if (city.id !== "rivne") return true;
+    if (text.trim() === city.form) return true;
+    if (AMBIGUOUS_FORMS.has(city.form) && text.slice(0, city.from).trim())
+      return true;
+    return found.some((other) =>
+      other.from > city.from
+        ? isRunGap(text.slice(city.to, other.from), locale)
+        : other.to <= city.from &&
+          isRunGap(text.slice(other.to, city.from), locale)
     );
   });
   const ids = new Set(kept.map(({ id }) => id));
@@ -369,12 +370,14 @@ export function citiesIn(text, locale) {
   };
 }
 
-const CITY_MARKER = /^\.\s*/u;
+const CITY_WORDS = words("місто город");
 
 // "м." or "г." counts as a marker only with its period right before a city.
 const isCityMarker = (text, word, index, spans) => {
-  if (!CITY_ABBREVIATIONS.has(word.toLowerCase())) return false;
-  const after = text.slice(index + word.length).match(CITY_MARKER);
+  const lower = word.toLowerCase();
+  if (!CITY_ABBREVIATIONS.has(lower) && !CITY_WORDS.has(lower)) return false;
+  const marker = CITY_ABBREVIATIONS.has(lower) ? /^\.\s*/u : /^\s+/u;
+  const after = text.slice(index + word.length).match(marker);
   return (
     Boolean(after) &&
     spans.some(([from]) => from === index + word.length + after[0].length)
@@ -387,17 +390,31 @@ function contentWords(text, locale, spans, anchors, hard = false) {
     if (spans.some(([from, to]) => index < to && index + word.length > from))
       return false;
     const lower = word.toLowerCase();
-    if (outside(index, anchors))
-      return !(
-        FUNCTION_WORDS[locale].has(lower) ||
-        isCityMarker(text, word, index, spans)
-      );
-    return !generic.has(lower);
+    const anchor = anchors.find(({ from, to }) => index >= from && index < to);
+    if (anchor) {
+      if (generic.has(lower)) return false;
+      const label = text.slice(anchor.from, anchor.to);
+      if (/^(?:за\s+посиланням|по\s+ссылке)$/iu.test(label.trim()))
+        return false;
+      if (!spans.some(([from, to]) => from < anchor.to && to > anchor.from))
+        return true;
+    }
+    return !(
+      FUNCTION_WORDS[locale].has(lower) ||
+      isCityMarker(text, word, index, spans)
+    );
   });
 }
 
 function analyse(sentence, locale) {
-  const { text, anchors } = flatten(sentence, locale);
+  const { text: visible, anchors } = flatten(sentence, locale);
+  // Preserve offsets into the visible text when masking list syntax.
+  const numbered = /^\s*\d+[.)]\s+[\s\S]*\s\d+[.)]\s+/u.test(visible);
+  const text = visible.replace(
+    /(?<!\p{L})(?:а\s+також|а\s+также|та\s+ін\.|и\s+др\.)(?!\p{L})|(?<!\S)\d+[.)](?=\s+\p{L})/giu,
+    (match) =>
+      !numbered && /^\d/.test(match) ? match : " ".repeat(match.length)
+  );
   const { count, spans } = citiesIn(text, locale);
   return {
     text,
@@ -413,8 +430,20 @@ function analyse(sentence, locale) {
 // The only hard failure, read on a whole message string: two or more cities and
 // no word besides them and no number, number word or placeholder.
 export function bareCityList(message, locale) {
-  const { count, hardWords, fact } = analyse(message, locale);
+  const { count, hardWords, fact, text, spans } = analyse(message, locale);
   if (count < 2 || fact || hardWords > 0) return null;
+  const ordered = [...spans].sort(([a], [b]) => a - b);
+  if (
+    ordered.some(
+      ([from, to], i) =>
+        i + 1 < ordered.length &&
+        /(?<!\p{L})(?:з|із|зі|від|из|с|со|от)\s+$/iu.test(
+          text.slice(0, from)
+        ) &&
+        /^\s+(?:до|в|у|во|к|ко)\s+$/iu.test(text.slice(to, ordered[i + 1][0]))
+    )
+  )
+    return null;
   return `names ${count} cities and states nothing else`;
 }
 

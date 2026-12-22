@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import {
+  DELIVERY_FACT_PATTERNS,
   adviseDetails,
   adviseFacts,
   adviseUnless
@@ -95,10 +96,6 @@ const BONG_HEADINGS = {
 const BONG_PURPOSE = {
   uk: "для курильних сумішей і трав'яних зборів",
   ru: "для курительных смесей и травяных сборов"
-};
-const FACT_CHECK = {
-  uk: [/самовивіз/gi, /в день замовлення/gi, /безкоштовн(а|у|ою) доставк/gi],
-  ru: [/самовывоз/gi, /в день заказа/gi, /бесплатн(ая|ую|ой) доставк/gi]
 };
 const BANNED = {
   uk: [
@@ -312,7 +309,7 @@ for (const locale of LOCALES) {
         const flat = plain(text);
         for (const pattern of BANNED[locale])
           assert.doesNotMatch(flat, pattern, `${key}: ${text}`);
-        adviseFacts(`${locale} ${pagePath[key]}`, flat, FACT_CHECK[locale]);
+        adviseFacts(`${locale} ${pagePath[key]}`, flat, DELIVERY_FACT_PATTERNS[locale]);
       }
     }
     const bong = plain(sectionText(m.Bong.Types.bonhy.sections).join(" "));

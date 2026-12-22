@@ -7,7 +7,9 @@ function load(file) {
   let text;
   try {
     text = readFileSync(file, "utf8");
-  } catch {
+  } catch (error) {
+    if (error.code !== "ENOENT")
+      console.error("Cannot read SEO advisories:", error.message);
     return [];
   }
   const rows = [];

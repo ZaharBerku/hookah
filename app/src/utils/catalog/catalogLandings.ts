@@ -38,7 +38,7 @@ export const MAIN_CITIES = [
 ] as const satisfies readonly CitySlug[];
 
 // Bump with every edit of city texts or delivery data: no city sitemap entry is older.
-export const CITY_PAGES_EDITED_AT = new Date("2026-12-22T18:40:25.272Z");
+export const CITY_PAGES_EDITED_AT = new Date("2026-12-22T18:53:13.249Z");
 
 export interface LandingSection {
   path: string;

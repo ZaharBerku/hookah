@@ -1,6 +1,8 @@
 import { BottomNav } from "@/componets/molecules/BottomNav";
+import { CatalogPanel } from "@/componets/molecules/Catalog";
 import { Modals } from "@/componets/molecules/Modals";
 import { SearchSheet } from "@/componets/molecules/SearchSheet";
+import { SidebarPanel } from "@/componets/molecules/Sidebar";
 import { AgeGate } from "@/componets/organisms/AgeGate";
 import { AnalyticSetup } from "@/componets/organisms/AnalyticSetup";
 import { RootFooter } from "@/componets/templates/RootFooter";
@@ -54,6 +56,8 @@ export default async function RootLayout(
               <CategoryLogosProvider logos={logos}>
                 <RootHeader isCloseBanner={isCloseBanner} />
                 <RootMain>{children}</RootMain>
+                <CatalogPanel />
+                <SidebarPanel isCloseBanner={isCloseBanner} />
               </CategoryLogosProvider>
               <RootFooter params={params} />
               <BottomNav />

@@ -109,6 +109,54 @@ const childrenOf = (tree) => [tree.props.children].flat(Infinity);
 const brand = { id: "7", attributes: { name: "YAHYA", slug: "yahya" } };
 const hrefs = (html) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
 
+test("category and brand listings hoist the expectation only with the intro paragraph", () => {
+  const { ProductsPage, BrandPage } = loadListing();
+  for (const Page of [ProductsPage, BrandPage]) {
+    const render = (intro, loading = false) =>
+      renderToStaticMarkup(
+        React.createElement(
+          "html",
+          null,
+          React.createElement(
+            "body",
+            null,
+            React.createElement(
+              "main",
+              null,
+              React.createElement(Page, {
+                label: "Bowls",
+                category: "accessory",
+                list: null,
+                slugBrand: "yahya",
+                intro,
+                loading
+              })
+            )
+          )
+        )
+      );
+    const html = render("Listing summary");
+    const head = html.match(/<head>(.*?)<\/head>/s)[1];
+    const link = head.match(
+      /<link rel="expect" href="#([^"]+)" blocking="render"/
+    );
+    assert.ok(link);
+    assert.equal(html.split('rel="expect"').length, 2);
+    assert.equal(html.split(`id="${link[1]}"`).length, 2);
+    assert.match(
+      html,
+      new RegExp(
+        `<main>.*<p id="${link[1]}"[^>]*>Listing summary</p>.*</main>`,
+        "s"
+      )
+    );
+    for (const without of [render(), render(""), render("Loading", true)]) {
+      assert.doesNotMatch(without, /rel="expect"/);
+      assert.ok(!without.includes(`id="${link[1]}"`));
+    }
+  }
+});
+
 test("sub-category scope reaches every list request", async (t) => {
   withWindow(t);
   const subtype = { slug: { eq: "hlyniani" } };

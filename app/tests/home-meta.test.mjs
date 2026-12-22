@@ -19,6 +19,8 @@ const messages = Object.fromEntries(
 const stub = new Proxy({}, { get: () => () => null });
 const layout = createLoader({
   "@/componets/molecules/BottomNav": stub,
+  "@/componets/molecules/Catalog": stub,
+  "@/componets/molecules/Sidebar": stub,
   "@/componets/molecules/Modals": stub,
   "@/componets/molecules/SearchSheet": stub,
   "@/componets/organisms/AgeGate": stub,

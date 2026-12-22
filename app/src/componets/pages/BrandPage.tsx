@@ -39,6 +39,8 @@ import { SWIPE_WEIGHTS } from "@/utils/catalog/tobaccoWeight";
 import { getLocale } from "@/utils/helpers";
 import { CategoryType } from "@/utils/types";
 
+import { ListingIntro } from "./ListingIntro";
+
 interface BrandPageProps {
   label: string;
   intro?: string;
@@ -220,11 +222,7 @@ const BrandPage: FC<BrandPageProps> = ({
   return (
     <section className="relative flex flex-col gap-4 w-full">
       <Typography tag="h1" text={label} />
-      {intro ? (
-        <p className="text-black text-opacity-70 text-sm font-normal">
-          {intro}
-        </p>
-      ) : null}
+      <ListingIntro intro={intro} />
       {category && sibling ? (
         <SiblingNav category={category} current={sibling} />
       ) : null}

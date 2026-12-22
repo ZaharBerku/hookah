@@ -8,6 +8,7 @@ const require = createRequire(import.meta.url);
 const { startTracking, stopTracking } = require("../src/order-tracking/scheduler");
 const { TRACKING, SHIPMENTS, PUSH, statusStamp } = require("../src/order-tracking/store");
 const { syncOrder } = require("../src/order-tracking/sync");
+const { readTrackingProgress } = require("../src/order-tracking/progress");
 
 const secret = "testSecret123456".repeat(2);
 const live = { mode: "live", verified: true, apiKey: "test-key", webhookSecret: secret };
@@ -20,12 +21,12 @@ const notice = (number, code) => ({
     { code: "7", date: "2026-12-20T09:17:00.000000Z" },
   ],
 });
-const answer = (numbers, code = 7) => Response.json({
+const answer = (numbers, code = 7, extra = () => ({})) => Response.json({
   success: true,
   data: numbers.map((Number) => ({
     Number, StatusCode: code, OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "",
     PhoneRecipient: phone, DateCreated: "18-12-2026 13:00:00", CreatedOnTheBasis: [], Redelivery: 0,
-    RecipientDateTime: code === 9 ? "20.12.2026 12:00:00" : "",
+    RecipientDateTime: code === 9 ? "20.12.2026 12:00:00" : "", ...extra(Number),
   })),
 });
 
@@ -313,6 +314,19 @@ for (const [name, prepare] of [
     assert.equal(calls.length, 2);
   });
 }
+
+test("matching codes without a normal carrier state keep the 15-minute sweep", async () => {
+  const order = await tracked([a, b]);
+  await subscribe([a, b], "9");
+  respond = (numbers) => answer(numbers, 9, (number) => number === b ? { RecipientDateTime: "" } : {});
+  const scheduler = await start();
+  assert.equal((await f.db(TRACKING).first()).settled_at, null);
+  const progress = (await readTrackingProgress(strapi, [order.id], time + 1_800_001)).get(order.id);
+  assert.deepEqual([progress.delivered, progress.problem], [0, "stale"]);
+  time += 900_000;
+  await scheduler.tick();
+  assert.equal(calls.length, 2);
+});
 
 test("a notification is confirmed by one regular sweep before the order returns to the daily sweep", async () => {
   await tracked();

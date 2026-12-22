@@ -8,7 +8,7 @@ const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { STATUS } = require("../order-telegram/texts");
 const { BLOCKED, observe, provenReceipt } = require("./evidence");
 const { getDocuments } = require("./nova");
-const { PROBLEM_PRIORITY, progressOf } = require("./progress");
+const { PROBLEM_PRIORITY, progressOf, settledEvidence } = require("./progress");
 const { notifiedCodes } = require("./push");
 const {
   TRACKING, SHIPMENTS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, SWEEP_MS, trackingConfig, readTracking, recipientKey,
@@ -21,20 +21,16 @@ const orderOf = (strapi, id) => strapi.db.query(ORDER_UID).findOne({
   select: ["id", "documentId", "orderStatus", "statusChangedAt", "createdAt", "updatedAt", ...RECIPIENT_FIELDS],
 });
 
-const SETTLED = new Set(["created", "accepted", "delivered"]);
-
 // An order waits for the daily sweep only while nothing but a carrier notification can move it.
 const sweepInterval = async (strapi, trx, row, { shipments }, key) => {
-  if (row.settled_at == null || !shipments.length ||
-    shipments.some(({ carrier }) => carrier?.recipientKey !== key || !SETTLED.has(carrier.stage))) return POLL_MS;
+  if (row.settled_at == null || !settledEvidence(shipments, key)) return POLL_MS;
   const codes = await notifiedCodes(strapi, trx, shipments.map(({ ttn }) => ttn));
   return codes.size === shipments.length ? SWEEP_MS : POLL_MS;
 };
 
 const confirmsNotifications = async (strapi, trx, shipments, rows) => {
   const codes = await notifiedCodes(strapi, trx, shipments.map(({ ttn }) => ttn));
-  return shipments.length > 0 && codes.size === shipments.length &&
-    shipments.every(({ ttn }) => codes.get(ttn) === String(rows?.get(ttn)?.StatusCode));
+  return codes.size === shipments.length && shipments.every(({ ttn }) => codes.get(ttn) === String(rows?.get(ttn)?.StatusCode));
 };
 
 const claim = (strapi, id, at, { live, onDemand }) => runLockedOrder(strapi, id, async ({ trx }) => {
@@ -132,8 +128,9 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     } else if (current.failed_for != null) {
       await tracking.update({ failed_for: null });
     }
-    // Only a regular sweep that saw every notified status returns the order to the daily sweep.
-    if (!options.onDemand && await confirmsNotifications(strapi, trx, shipments, rows)) {
+    // Only a regular sweep that saw every notified status in a normal state returns the order to the daily sweep.
+    if (!options.onDemand && settledEvidence(shipments, key) &&
+      await confirmsNotifications(strapi, trx, shipments, rows)) {
       await trx(TRACKING).where({ order_id: id }).update({ settled_at: checkedAt });
     }
     if (collectionChanged) queueOrderReport(strapi, id);

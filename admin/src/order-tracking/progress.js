@@ -13,6 +13,11 @@ const PROBLEM_PRIORITY = Object.freeze([
   "slots", "verify", "manual", "transition", "unknown", "stale", "retry",
 ]);
 
+const SETTLED = new Set(["created", "accepted", "delivered"]);
+
+const settledEvidence = (shipments, key) => shipments.length > 0 &&
+  shipments.every(({ carrier }) => carrier?.recipientKey === key && SETTLED.has(carrier.stage));
+
 const progressOf = ({ total, shipments, daily }, key, now, manual = false) => {
   const result = { total, registered: shipments.length, delivered: 0, accepted: 0, problem: null };
   if (!total && !shipments.length) return result;
@@ -28,7 +33,7 @@ const progressOf = ({ total, shipments, daily }, key, now, manual = false) => {
       problems.add(stage);
     } else if (!freshEvidence(carrier, key, now, daily ? SWEEP_MS : POLL_MS)) {
       problems.add("stale");
-    } else if (!["accepted", "created", "delivered"].includes(stage)) {
+    } else if (!SETTLED.has(stage)) {
       problems.add(stage === "retry" || stage === "linked" ? stage : "unknown");
     } else if (provenReceipt(shipment, key)) {
       result.accepted += 1;
@@ -60,12 +65,13 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
       const group = grouped.get(order.id) ?? [];
       const total = group[0]?.total ?? 0;
       const parcels = group.filter((row) => row.slot != null);
-      const daily = group[0]?.settled_at != null && parcels.every((row) => notified.has(row.ttn));
       const shipments = parcels.map((row) => ({
         slot: row.slot, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
       }));
       const manual = group[0]?.status_stamp !== statusStamp(order);
       const key = recipientKey(order);
+      const daily = group[0]?.settled_at != null && settledEvidence(shipments, key) &&
+        parcels.every((row) => notified.has(row.ttn));
       const progress = progressOf({ total, shipments, daily }, key, now, manual);
       if (!manual && group[0]?.failed_for === key) progress.problem = "transition";
       result.set(order.id, progress);
@@ -74,4 +80,4 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
   return result;
 };
 
-module.exports = { PROBLEM_PRIORITY, progressOf, readTrackingProgress };
+module.exports = { PROBLEM_PRIORITY, progressOf, readTrackingProgress, settledEvidence };

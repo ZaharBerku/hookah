@@ -7,6 +7,7 @@ import { createLoader } from "./support/load-tsx.mjs";
 
 const {
   SERVICE_TYPES,
+  carrierEndpoint,
   cacheSeconds,
   dispatchDates,
   formatRange,
@@ -107,6 +108,22 @@ test("each delivery type maps to a carrier service", () => {
     warehouse: "WarehouseWarehouse",
     courier: "WarehouseDoors"
   });
+});
+
+test("the carrier endpoint ends with a slash so a POST is never redirected", () => {
+  assert.equal(
+    carrierEndpoint("https://api.novaposhta.ua/v2.0/json"),
+    "https://api.novaposhta.ua/v2.0/json/"
+  );
+  assert.equal(
+    carrierEndpoint(" https://api.novaposhta.ua/v2.0/json/ "),
+    "https://api.novaposhta.ua/v2.0/json/"
+  );
+  assert.equal(
+    carrierEndpoint(undefined),
+    "https://api.novaposhta.ua/v2.0/json/"
+  );
+  assert.equal(carrierEndpoint(""), "https://api.novaposhta.ua/v2.0/json/");
 });
 
 const createEstimateRunner = () => {

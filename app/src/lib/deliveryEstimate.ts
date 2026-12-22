@@ -4,6 +4,14 @@ export type DeliveryRange = { from: string; to: string };
 
 export const SENDER_CITY_REF = "8d5a980d-391c-11dd-90d9-001a92567626";
 
+const CARRIER_API = "https://api.novaposhta.ua/v2.0/json/";
+
+export const carrierEndpoint = (configured: string | undefined): string => {
+  const url = configured?.trim();
+  if (!url) return CARRIER_API;
+  return url.endsWith("/") ? url : `${url}/`;
+};
+
 export const SERVICE_TYPES: Record<DeliveryType, string> = {
   warehouse: "WarehouseWarehouse",
   courier: "WarehouseDoors"

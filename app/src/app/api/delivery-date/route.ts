@@ -5,6 +5,7 @@ import {
   SENDER_CITY_REF,
   SERVICE_TYPES,
   cacheSeconds,
+  carrierEndpoint,
   dispatchDates,
   isCityRef,
   readDeliveryDate,
@@ -22,7 +23,7 @@ const askCarrier = async (
   type: DeliveryType,
   dispatchDate: string
 ) => {
-  const response = await fetch(env.NOVA_API as string, {
+  const response = await fetch(carrierEndpoint(env.NOVA_API), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -55,7 +56,10 @@ export async function GET(request: NextRequest) {
     dispatchDates(now).map((date) => askCarrier(cityRef, type, date))
   )
     .then(toRange)
-    .catch(() => null);
+    .catch((error) => {
+      console.error("Delivery date request failed:", error);
+      return null;
+    });
   if (!range) {
     return NextResponse.json(
       { error: "Delivery date is unavailable" },

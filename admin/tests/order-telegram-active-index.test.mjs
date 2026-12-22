@@ -224,14 +224,15 @@ test("a persistent pin denial keeps all three pages current until rights return"
   };
   for (let round = 0; round < 10; round++) {
     if (round === 5) orders.push(await insert());
-    assert.equal(await refresh(), "failed");
+    assert.equal(await refresh(), "ok");
     assert.equal(root(), undefined);
     assert.equal(messages.size, 3);
     assert.deepEqual([...messages.values()].join("").match(/№\d+/g), orders.map(({ id }) => "№" + id));
-    assert.equal(await refresh(), "busy");
+    assert.equal(await refresh(), "ok");
     time += 61_000;
   }
   assert.equal(pinCalls().length, 10);
+  assert.equal(logs.length, 10);
   assert.match(logs[0], /pin.*HTTP 400/i);
   assert.doesNotMatch(logs.join(""), /fake:local/);
   delete client.intercept;
@@ -245,6 +246,33 @@ test("a persistent pin denial keeps all three pages current until rights return"
   assert.equal(sends().length, 3);
 });
 
+test("a pin cooldown survives new workers without delaying edits or a replacement pin", async () => {
+  await batch(30);
+  const starts = [];
+  client.intercept = (method) => {
+    starts.push(time);
+    time += 150;
+    if (method === "pinChatMessage" && pinCalls().length === 1) throw new TelegramError("Forbidden", 403);
+  };
+  assert.equal(await refresh(), "ok");
+  const first = pinCalls()[0].message_id;
+  const deniedAt = starts[calls.indexOf(pinCalls()[0])];
+  const extra = await insert();
+  time += 1500;
+  assert.equal(await refresh(), "ok");
+  assert.equal(pinCalls().length, 1);
+  assert.match(messages.get(first), /Активні замовлення · 31/);
+  assert.ok([...messages.values()].at(-1).includes("№" + extra.id));
+  messages.delete(first);
+  await insert();
+  assert.equal(await refresh(), "ok");
+  assert.ok(time < deniedAt + 60_000);
+  assert.equal(pinCalls().length, 2);
+  assert.notEqual(root(), first);
+  assert.equal(root(), pinCalls()[1].message_id);
+  assert.ok(starts.slice(1).every((start, i) => start - starts[i] >= 4000));
+});
+
 test("a forbidden pin allows multi-batch updates, repairs behind the cursor and retirement", async () => {
   const orders = await batch(500);
   client.intercept = (method) => {
@@ -252,7 +280,7 @@ test("a forbidden pin allows multi-batch updates, repairs behind the cursor and 
   };
   assert.equal(await refresh(), "pending");
   await f.orders().where({ id: orders[25].id }).update({ status: CONFIRMED });
-  assert.equal(await drain(), "failed");
+  assert.equal(await drain(), "ok");
   assert.equal(messages.size, 20);
   const all = [...messages.values()].join("\n");
   assert.equal(new Set(all.match(/№\d+/g)).size, 500);
@@ -261,7 +289,7 @@ test("a forbidden pin allows multi-batch updates, repairs behind the cursor and 
   time += 61_000;
   await f.orders().where("id", ">", orders[25].id).update({ status: DONE });
   assert.equal(await refresh(), "pending");
-  assert.equal(await drain(), "failed");
+  assert.equal(await drain(), "ok");
   assert.equal(root(), undefined);
   const [first, second, ...retired] = messages.values();
   assert.match(first, /Активні замовлення · 26/);
@@ -296,7 +324,7 @@ test("a permission failure or unknown edit error keeps the saved ID and never le
   client.intercept = (method) => {
     if (method === "pinChatMessage") throw new TelegramError("Forbidden " + token + phone + ttn, 403);
   };
-  assert.equal(await refresh(), "failed");
+  assert.equal(await refresh(), "ok");
   assert.equal(root(), undefined);
   time += 3600_000;
   delete client.intercept;

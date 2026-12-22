@@ -10,6 +10,7 @@ const TABLE = "order_telegram_active_index";
 const INSTALL_LOCK = 815_200_405;
 const REPAIR_MS = 15 * 60_000;
 const CALL_SPACING_MS = 4000;
+const PIN_RETRY_MS = 60_000;
 const BATCH_CALLS = 12;
 
 const ensureActiveIndex = (strapi) => strapi.db.connection.transaction(async (trx) => {
@@ -69,15 +70,7 @@ const missing = (error) => error.status === 400 && /message(?: to edit| to pin)?
 const unchanged = (error) => error.status === 400 && /message is not modified/i.test(error.message);
 const digestOf = (text) => createHash("sha256").update(text).digest("hex");
 
-class PinDenied extends Error {
-  constructor(messageId, status) {
-    super("Pin denied");
-    this.messageId = messageId;
-    this.status = status;
-  }
-}
-
-const publish = async (lease, renderers, call, now, full) => {
+const publish = async (lease, renderers, { call, now, full, log, signal }) => {
   const { pages } = lease;
   const ids = pages.map((page) => page?.id);
   const allocate = async (index) => {
@@ -106,20 +99,23 @@ const publish = async (lease, renderers, call, now, full) => {
     await lease.save();
   };
 
-  let deniedPin;
   const pin = async () => {
     const first = pages[0];
-    if (first.pinnedAt != null || first.id === deniedPin?.messageId) return;
+    if (first.pinnedAt != null || first.pinRetryAt > now()) return;
     try {
       await call("pinChatMessage", { message_id: first.id, disable_notification: true });
     } catch (error) {
       if (error.retryAfter || missing(error) || ![400, 403].includes(error.status)) throw error;
       if (error.status !== 400 || !/chat_not_modified|message is not modified|already pinned/i.test(error.message)) {
-        deniedPin = new PinDenied(first.id, error.status);
+        signal?.throwIfAborted();
+        first.pinRetryAt = now() + PIN_RETRY_MS;
+        await lease.save();
+        log.warn(`Active order list pin failed HTTP ${error.status}. Retrying after ${PIN_RETRY_MS / 1000}s.`);
         return;
       }
     }
     first.pinnedAt = now();
+    delete first.pinRetryAt;
     await lease.save();
   };
 
@@ -167,7 +163,6 @@ const publish = async (lease, renderers, call, now, full) => {
     if (pages[i]) await update(i, ACTIVE_LIST.retired);
   }
   lease.nextPage = 1;
-  if (deniedPin?.messageId === pages[0].id) throw deniedPin;
   return "ok";
 };
 
@@ -190,14 +185,15 @@ const refreshActiveIndex = async (strapi, { now = Date.now, pause = delay, signa
   };
   try {
     const orders = await loadActiveOrders(strapi, now());
-    return await publish(lease, buildActivePages(channelId, orders), call, now, () => calls >= BATCH_CALLS);
+    return await publish(lease, buildActivePages(channelId, orders), {
+      call, now, full: () => calls >= BATCH_CALLS, log: strapi.log, signal,
+    });
   } catch (error) {
     if (signal?.aborted && error.name === "AbortError") return "off";
     const seconds = Number.isSafeInteger(error.retryAfter) && error.retryAfter > 0 ? error.retryAfter : 60;
     retryAt = now() + seconds * 1000;
     const status = Number.isInteger(error.status) ? " HTTP " + error.status : "";
-    const action = error instanceof PinDenied ? "pin" : "update";
-    strapi.log.warn(`Active order list ${action} failed${status}. Retrying after ${seconds}s.`);
+    strapi.log.warn(`Active order list update failed${status}. Retrying after ${seconds}s.`);
     return "failed";
   } finally {
     await lease.release(retryAt);

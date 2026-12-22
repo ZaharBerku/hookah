@@ -77,15 +77,35 @@ const cityRef = async ({ slug, name, area, settlementType }) => {
 };
 
 const warehouses = async (ref) => {
-  const all = [];
+  const points = new Map();
+  let expected;
   for (let page = 1; ; page++) {
-    const { data } = await call("Address", "getWarehouses", {
+    const { data, info } = await call("Address", "getWarehouses", {
       CityRef: ref,
       Limit: "500",
       Page: String(page)
     });
-    all.push(...data);
-    if (data.length < 500) return all;
+    const total = Number(info?.totalCount);
+    expected ??= total;
+    if (
+      !Number.isSafeInteger(total) ||
+      total !== expected ||
+      !data.length ||
+      points.size + data.length > total
+    )
+      throw new RecordingError("Incomplete or inconsistent warehouse list");
+    for (const point of data) {
+      if (point?.CityRef !== ref)
+        throw new RecordingError("Warehouse belongs to another city");
+      if (
+        typeof point.Ref !== "string" ||
+        !point.Ref.trim() ||
+        points.has(point.Ref)
+      )
+        throw new RecordingError("Invalid or repeated warehouse reference");
+      points.set(point.Ref, point);
+    }
+    if (points.size === expected) return [...points.values()];
   }
 };
 

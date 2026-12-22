@@ -112,10 +112,33 @@ function stubNova() {
         }
       ];
     } else if (calledMethod === "getWarehouses") {
-      data =
-        scenario === "empty"
-          ? []
-          : [{ CategoryOfWarehouse: "Branch", WarehouseStatus: "Working" }];
+      const total = scenario === "empty" ? 0 : 673;
+      const size = scenario === "small pages" ? 100 : Number(props.Limit);
+      const page = Number(props.Page);
+      const start =
+        scenario === "repeated page" && page === 2 ? 0 : (page - 1) * size;
+      const end =
+        scenario === "truncated" && page > 1
+          ? start
+          : Math.min(start + size, total);
+      data = Array.from({ length: end - start }, (_, index) => {
+        const id = start + index;
+        return {
+          Ref: String(scenario === "duplicate point" && id === 500 ? 499 : id),
+          CityRef:
+            scenario === "wrong city" && id === 600 ? "other" : props.CityRef,
+          CategoryOfWarehouse:
+            id < 27 ? "Branch" : id < 645 ? "Postomat" : "DropOff",
+          WarehouseStatus: "Working",
+          PostMachineType:
+            id >= 27 && id < 200 ? "ForResidentsOfEntrance" : undefined
+        };
+      });
+      return Response.json({
+        success: true,
+        data,
+        info: { totalCount: String(total) }
+      });
     } else throw new Error("unknown method");
     return Response.json({ success: true, data });
   };
@@ -197,6 +220,20 @@ test("a subset leaves Kyiv and all other unrequested cities untouched", (t) => {
   assert.deepEqual(next, previous);
 });
 
+for (const [scenario, pages] of [
+  ["500 + 173", 2],
+  ["small pages", 7]
+]) {
+  test(`collects all 673 warehouse records with ${scenario}`, (t) => {
+    const { status, output, stdout, stderr } = run(t, scenario);
+    assert.equal(status, 0, stderr);
+    assert.equal(stdout.match(/getWarehouses/g)?.length, pages);
+    const city = JSON.parse(output).cities.kharkiv;
+    assert.equal(city.branches, 27);
+    assert.equal(city.postomats, 445);
+  });
+}
+
 test("a full refresh drops old dates and applies the Kyiv override", (t) => {
   const { status, output, stderr } = run(t, "full");
   assert.equal(status, 0, stderr);
@@ -215,6 +252,10 @@ for (const [scenario, only] of [
   ["missing"],
   ["date"],
   ["empty"],
+  ["truncated"],
+  ["repeated page"],
+  ["wrong city"],
+  ["duplicate point"],
   ["sender"],
   ["parcels"],
   ["failure"],

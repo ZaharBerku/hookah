@@ -19,7 +19,7 @@ parser.add_argument("email_file")
 parser.add_argument("password_file")
 parser.add_argument("image_dir")
 parser.add_argument("folder_name")
-parser.add_argument("--strapi", default="https://hookah-v5.onrender.com")
+parser.add_argument("--strapi", default="https://cms.hookahstore.com.ua")
 args = parser.parse_args()
 base = args.strapi.rstrip("/")
 

@@ -6,7 +6,7 @@ import axios from "axios";
 import clsx from "clsx";
 import type { FormikValues } from "formik";
 import { useLocale, useTranslations } from "next-intl";
-import { type ChangeEvent, type FC, type Key, useId, useState } from "react";
+import { type ChangeEvent, type FC, useId, useState } from "react";
 
 import { useAsyncList } from "@/hooks/index";
 import {
@@ -14,14 +14,32 @@ import {
   DELIVERY_TYPES,
   type DeliveryType
 } from "@/lib/delivery";
+import { type DeliveryRange, formatRange } from "@/lib/deliveryEstimate";
 import { UA_PHONE_FORMAT, normalizeUaPhoneDigits } from "@/lib/phone";
 import type { OptionsType } from "@/utils/types";
 
+import { useDeliveryEstimate } from "./useDeliveryEstimate";
 import { type WarehouseQuery, useWarehouses } from "./useWarehouses";
 
 interface ContactFormProps {
   formik: FormikValues;
 }
+
+type CityOption = OptionsType & {
+  deliveryCity: string;
+  name: string;
+  area: string;
+};
+
+const fetchDeliveryRange = async (cityRef: string, type: DeliveryType) => {
+  const { data } = await axios.get<DeliveryRange>("/api/delivery-date", {
+    params: { cityRef, type }
+  });
+  if (typeof data?.from !== "string" || typeof data?.to !== "string") {
+    throw new Error("Delivery date request failed");
+  }
+  return data;
+};
 
 const ADDRESS_AUTOCOMPLETE = {
   street: "address-line1",
@@ -33,7 +51,8 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const currentLocation = useLocale();
   const t = useTranslations("ContactForm");
   // const localeUser = useGetLocaleUser()
-  const [selectCityRef, setSlectCityRef] = useState<Key | null>(null);
+  const [selectedCity, setSelectedCity] = useState<CityOption | null>(null);
+  const selectCityRef = selectedCity?.value ?? null;
   const courierNoteId = useId();
 
   const fetchNovaPoshta = async (query: any) => {
@@ -70,14 +89,20 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     asyncFunction: async (query) => {
       const { data } = await fetchNovaPoshta(query);
       const options = data.at(0).Addresses.map((item: any) => {
-        return { label: item.Present, value: item.Ref };
+        return {
+          label: item.Present,
+          value: item.Ref,
+          deliveryCity: item.DeliveryCity,
+          name: item.MainDescription,
+          area: item.Area
+        };
       });
       return options;
     }
   });
 
   const forgetCity = () => {
-    setSlectCityRef(null);
+    setSelectedCity(null);
     warehouses.reset();
     formik.setFieldValue("warehouses", "");
   };
@@ -92,11 +117,11 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     if (selectCityRef) forgetCity();
   };
 
-  const handleSelectCity = (option: OptionsType) => {
+  const handleSelectCity = (option: CityOption) => {
     formik.setFieldValue("city", option.label);
     if (option.value === selectCityRef) return;
     forgetCity();
-    setSlectCityRef(option.value);
+    setSelectedCity(option);
     if (formik.values.deliveryType !== "courier") {
       warehouses.load(String(option.value));
     }
@@ -117,6 +142,12 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   };
 
   const isCourier = formik.values.deliveryType === "courier";
+
+  const estimate = useDeliveryEstimate(
+    fetchDeliveryRange,
+    selectedCity?.deliveryCity || null,
+    formik.values.deliveryType
+  );
 
   const addressField = (
     field: keyof typeof ADDRESS_LIMITS,
@@ -273,7 +304,9 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
               handleOpenCity();
             }
           }}
-          handleOptionClick={handleSelectCity}
+          handleOptionClick={(option: OptionsType) =>
+            handleSelectCity(option as CityOption)
+          }
         />
         {isCourier ? (
           <>
@@ -315,6 +348,17 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           />
         )}
       </div>
+      {selectedCity && (
+        <p
+          className="min-h-5 text-sm text-black text-opacity-60"
+          aria-live="polite"
+        >
+          {estimate &&
+            t("deliveryEstimate", {
+              dates: formatRange(estimate, currentLocation)
+            })}
+        </p>
+      )}
     </div>
   );
 };

@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { load, src } from "./helpers/load-ts.mjs";
+import { createLoader } from "./support/load-tsx.mjs";
 
 const {
   SERVICE_TYPES,
@@ -106,4 +107,115 @@ test("each delivery type maps to a carrier service", () => {
     warehouse: "WarehouseWarehouse",
     courier: "WarehouseDoors"
   });
+});
+
+const createEstimateRunner = () => {
+  const slots = [];
+  let cursor = 0;
+  const slot = (init) => {
+    const index = cursor++;
+    if (!(index in slots)) slots[index] = init();
+    return slots[index];
+  };
+  const react = {
+    useState: (initial) => {
+      const entry = slot(() => {
+        const state = { value: initial };
+        state.set = (next) => {
+          state.value = typeof next === "function" ? next(state.value) : next;
+        };
+        return state;
+      });
+      return [entry.value, entry.set];
+    },
+    useRef: (initial) => slot(() => ({ current: initial })),
+    useEffect: (effect, deps) => {
+      const entry = slot(() => ({ deps: null, cleanup: undefined }));
+      if (entry.deps && deps.every((dep, index) => dep === entry.deps[index])) {
+        return;
+      }
+      entry.cleanup?.();
+      entry.deps = deps;
+      entry.cleanup = effect();
+    }
+  };
+  const { useDeliveryEstimate } = createLoader({ react })(
+    resolve(src, "componets/organisms/ContactForm/useDeliveryEstimate.ts")
+  );
+  return (fetchRange, cityRef, type) => {
+    cursor = 0;
+    return useDeliveryEstimate(fetchRange, cityRef, type);
+  };
+};
+
+const deferred = () => {
+  let resolve;
+  let reject;
+  const promise = new Promise((ok, fail) => {
+    resolve = ok;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
+};
+
+const flush = () => new Promise((done) => setImmediate(done));
+
+const lviv = { from: "2026-12-24", to: "2026-12-25" };
+const odesa = { from: "2026-12-25", to: "2026-12-26" };
+
+test("the estimate appears once the carrier answers for the chosen city", async () => {
+  const calls = [];
+  const answer = deferred();
+  const fetchRange = (cityRef, type) => {
+    calls.push([cityRef, type]);
+    return answer.promise;
+  };
+  const render = createEstimateRunner();
+  assert.equal(render(fetchRange, null, "warehouse"), null);
+  assert.deepEqual(calls, []);
+  assert.equal(render(fetchRange, "lviv", "warehouse"), null);
+  assert.deepEqual(calls, [["lviv", "warehouse"]]);
+  answer.resolve(lviv);
+  await flush();
+  assert.deepEqual(render(fetchRange, "lviv", "warehouse"), lviv);
+});
+
+test("a late answer for the previous city never shows for the new one", async () => {
+  const answers = { lviv: deferred(), odesa: deferred() };
+  const fetchRange = (cityRef) => answers[cityRef].promise;
+  const render = createEstimateRunner();
+  render(fetchRange, "lviv", "warehouse");
+  render(fetchRange, "odesa", "warehouse");
+  answers.odesa.resolve(odesa);
+  await flush();
+  answers.lviv.resolve(lviv);
+  await flush();
+  assert.deepEqual(render(fetchRange, "odesa", "warehouse"), odesa);
+});
+
+test("changing the delivery type hides the estimate until the new one arrives", async () => {
+  const courier = deferred();
+  const fetchRange = (cityRef, type) =>
+    type === "courier" ? courier.promise : Promise.resolve(lviv);
+  const render = createEstimateRunner();
+  render(fetchRange, "lviv", "warehouse");
+  await flush();
+  assert.deepEqual(render(fetchRange, "lviv", "warehouse"), lviv);
+  assert.equal(render(fetchRange, "lviv", "courier"), null);
+  courier.resolve(odesa);
+  await flush();
+  assert.deepEqual(render(fetchRange, "lviv", "courier"), odesa);
+});
+
+test("a failed estimate shows nothing and clearing the city hides it", async () => {
+  const fetchRange = (cityRef) =>
+    cityRef === "lviv" ? Promise.resolve(lviv) : Promise.reject(new Error());
+  const render = createEstimateRunner();
+  render(fetchRange, "lviv", "warehouse");
+  await flush();
+  assert.deepEqual(render(fetchRange, "lviv", "warehouse"), lviv);
+  assert.equal(render(fetchRange, "odesa", "warehouse"), null);
+  await flush();
+  assert.equal(render(fetchRange, "odesa", "warehouse"), null);
+  assert.equal(render(fetchRange, null, "warehouse"), null);
 });

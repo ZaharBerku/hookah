@@ -93,12 +93,10 @@ const pluralIndex = (count: number) => {
 };
 
 const days = (texts: DeliveryTexts, count: number) =>
-  `${count} ${texts.dayForms[pluralIndex(count)]}`;
+  `${count > 1 ? "1–" : ""}${count} ${texts.dayForms[pluralIndex(count)]}`;
 
 const term = (texts: DeliveryTexts, count: number) =>
-  count === 1
-    ? texts.nextDay
-    : fill(texts.inDays, { days: days(texts, count) });
+  count === 1 ? texts.nextDay : fill(texts.inDays, { days: count });
 
 const money = (value: number) => String(Math.round(value));
 

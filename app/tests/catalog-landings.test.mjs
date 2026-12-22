@@ -31,6 +31,13 @@ const registry = createLoader({})(resolve(src, LANDINGS_MODULE));
 const { CITY_SLUGS, LANDING_SECTIONS, LANDING_SECTION_KEYS, landingCities } =
   registry;
 const { MAIN_CITIES } = registry;
+const fresh = [
+  "ivano-frankivsk",
+  "ternopil",
+  "lutsk",
+  "uzhhorod",
+  "chernivtsi"
+];
 
 const markdownLinks = (text) =>
   [...text.matchAll(/\[([^\]]+)\]\(([^)]+)\)/g)].map(([, name, href]) => [
@@ -95,7 +102,7 @@ test("the registry keeps every section's landings on unique, product-free slugs"
     resolve(src, "utils/seo/productRoute.ts")
   );
   for (const city of CITY_SLUGS) {
-    assert.match(city, /^[a-z]+$/, city);
+    assert.match(city, /^[a-z]+(?:-[a-z]+)*$/, city);
     assert.equal(parseOdId(city), undefined, city);
     for (const locale of LOCALES) {
       assert.equal(
@@ -452,6 +459,127 @@ test("city selection HTML lists card URLs in display order and omits an empty li
   assert.deepEqual(render([]), []);
 });
 
+test("five new cities have complete routes, selections and sitemap pairs", (t) => {
+  withBase(t);
+  const all = registry.CATALOG_LANDINGS;
+  const cities = all.filter((x) => x.city);
+  assert.equal(cities.length, 85);
+  assert.equal(all.length, 103);
+  assert.equal(cities.filter((x) => x.selection).length, 64);
+  assert.deepEqual(CITY_SLUGS.slice(-5), fresh);
+  const totals = Object.fromEntries(
+    all.map((x) => [registry.landingPath(x), 1])
+  );
+  const sitemap = createLoader({})(
+    resolve(src, "app/sitemapCatalogLandings.ts")
+  ).default;
+  const entries = sitemap(
+    { uk: new Map(), ru: new Map() },
+    { uk: totals, ru: totals }
+  );
+  assert.equal(new Set(entries.map((e) => e.url)).size, 206);
+  assert.equal(entries.length, 206);
+  for (const landing of cities) {
+    const { section, slug } = landing;
+    const path = registry.landingPath(landing);
+    if (fresh.includes(slug)) assert.ok(landing.selection, path);
+    for (const locale of LOCALES) {
+      const m = realMessages[locale];
+      assert.ok(registry.getCatalogLandingMessages(m, section, slug), path);
+      assert.equal(registry.sameCityLandings(landing, m).length, 4);
+      assert.equal(routeFor("/" + locale + "/" + path), "/[locale]/" + path);
+      assert.equal(
+        routeFor("/" + locale + "/cached-listing/" + path),
+        "/[locale]/cached-listing/" + path
+      );
+      assert.ok(
+        entries.some((e) => e.url === BASE + "/" + locale + "/" + path),
+        path
+      );
+    }
+  }
+
+  const { renderSitemapXml } = createLoader({})(
+    resolve(src, "utils/seo/sitemapXml.ts")
+  );
+  const path = "tobacco/swipe/ivano-frankivsk";
+  const xml = renderSitemapXml(
+    sitemap(
+      { uk: new Map(), ru: new Map() },
+      { uk: { [path]: 1 }, ru: { [path]: 0 } }
+    )
+  );
+  assert.ok(xml.includes(`<loc>${BASE}/uk/${path}</loc>`));
+  assert.doesNotMatch(xml, /\/ru\/|hreflang=/);
+});
+
+test("each new selection links its parent and four localized siblings", async (t) => {
+  withBase(t);
+  const { catalogLandingRoute } = loadLanding({ answer: strapi({ total: 5 }) });
+  for (const landing of registry.CATALOG_LANDINGS.filter((x) =>
+    fresh.includes(x.slug)
+  )) {
+    const { section, slug } = landing;
+    const route = catalogLandingRoute(section, slug);
+    for (const locale of LOCALES) {
+      const tree = await route.Page(request(locale));
+      assert.equal(
+        find(tree, LandingSelection).props.all.href,
+        `/${locale}/${LANDING_SECTIONS[section].path}`
+      );
+      const expected = ["hookah", "swipe", "coal", "bong", "pod"]
+        .filter((key) => key !== section)
+        .map((key) => `/${locale}/${LANDING_SECTIONS[key].path}/${slug}`);
+      assert.deepEqual(
+        markdownLinks(find(tree, CityDelivery).props.sameCity)
+          .map(([href]) => href)
+          .sort(),
+        expected.sort()
+      );
+    }
+  }
+});
+
+test("landing totals have distinct aliases and complete filters across both groups", () => {
+  const {
+    landingIndexes,
+    landingTotalsVariables,
+    LANDING_TOTALS_QUERY,
+    POD_LANDING_TOTALS_QUERY
+  } = createLoader({})(resolve(src, "query/landingTotals.ts"));
+  const aliases = [];
+  for (const [group, count, query] of [
+    ["base", 80, LANDING_TOTALS_QUERY],
+    ["pod", 23, POD_LANDING_TOTALS_QUERY]
+  ]) {
+    const indexes = landingIndexes(group);
+    assert.equal(indexes.length, count);
+    const names = query.definitions[0].selectionSet.selections.map(
+      (field) => field.alias.value
+    );
+    assert.deepEqual(
+      names,
+      indexes.map((i) => "l" + i)
+    );
+    aliases.push(...names);
+    for (const locale of LOCALES) {
+      const variables = landingTotalsVariables(locale, { group });
+      assert.deepEqual(Object.keys(variables), ["locale", ...names]);
+      for (const i of indexes) {
+        const filters = variables["l" + i];
+        const landing = registry.CATALOG_LANDINGS[i];
+        assert.ok(filters);
+        assert.deepEqual(filters, registry.landingCountFilters(landing));
+        if (landing.section === "hookah" && fresh.includes(landing.slug)) {
+          const { picked, fill } = registry.landingSelectionFilters(landing);
+          assert.deepEqual(filters, { or: [picked, fill] });
+        }
+      }
+    }
+  }
+  assert.equal(new Set(aliases).size, registry.CATALOG_LANDINGS.length);
+});
+
 const alternates = (locale, path, suffix = "") => ({
   canonical: `${BASE}/${locale}/${path}${suffix}`,
   languages: {
@@ -587,7 +715,7 @@ for (const locale of LOCALES) {
     for (const section of ["bong", "coal", "pod"]) {
       const menu = landingCityMenu(messages, locale, section);
       for (const city of CITY_SLUGS.filter(
-        (slug) => !MAIN_CITIES.includes(slug)
+        (slug) => !MAIN_CITIES.includes(slug) && !fresh.includes(slug)
       )) {
         const path = `${LANDING_SECTIONS[section].path}/${city}`;
         const route = load(join(appDir, "[locale]", path, "page.tsx"));
@@ -635,7 +763,13 @@ for (const locale of LOCALES) {
     }
   });
 
-  for (const [scenario, incomplete] of [
+  for (const [scenario, incomplete, slug = "rivne", onlySection] of [
+    [
+      "missing selection copy",
+      (entry) => ({ ...entry, selectionText: undefined }),
+      "ivano-frankivsk",
+      "swipe"
+    ],
     ["missing", () => undefined],
     ["blank heading only", () => ({ title: "" })],
     [
@@ -647,15 +781,17 @@ for (const locale of LOCALES) {
       withBase(t);
       const other = locale === "uk" ? "ru" : "uk";
       const localized = structuredClone(realMessages);
-      const slug = "rivne";
-      const entries = (m) => [
-        m.Hookah.Landings,
-        m.CityLandings.swipe.Cities,
-        m.CityLandings.bong.Cities,
-        m.CityLandings.coal.Cities,
-        m.Pod.Types["pod-systemy"].Landings
-      ];
-      for (const entriesByCity of entries(localized[locale])) {
+      const m = localized[locale];
+      const entries = {
+        hookah: m.Hookah.Landings,
+        swipe: m.CityLandings.swipe.Cities,
+        bong: m.CityLandings.bong.Cities,
+        coal: m.CityLandings.coal.Cities,
+        pod: m.Pod.Types["pod-systemy"].Landings
+      };
+      const sections = onlySection ? [onlySection] : Object.keys(entries);
+      for (const section of sections) {
+        const entriesByCity = entries[section];
         const entry = incomplete(entriesByCity[slug]);
         if (entry) entriesByCity[slug] = entry;
         else delete entriesByCity[slug];
@@ -674,9 +810,22 @@ for (const locale of LOCALES) {
       const { catalogLandingRoute } = loader(
         resolve(src, "lib/catalogLanding.tsx")
       );
-      for (const section of ["hookah", "swipe", "bong", "coal", "pod"]) {
+      for (const section of sections) {
         const landing = registry.catalogLandingOf(section, slug);
         const path = registry.landingPath(landing);
+        const sibling = registry.catalogLandingOf(
+          section === "hookah" ? "swipe" : "hookah",
+          slug
+        );
+        for (const language of LOCALES) {
+          assert.equal(
+            registry
+              .sameCityLandings(sibling, localized[language])
+              .some((x) => x.section === section),
+            language === other,
+            path
+          );
+        }
         const totals = { [path]: 5 };
         assert.deepEqual(
           sitemap(
@@ -975,7 +1124,7 @@ for (const locale of LOCALES) {
   test(`bong and coal city pages select their own products and metadata in ${locale}`, async (t) => {
     withBase(t);
     for (const section of EXPANDED_SECTIONS) {
-      for (const city of MAIN_CITIES) {
+      for (const city of [...MAIN_CITIES, ...fresh]) {
         const landing = registry.catalogLandingOf(section, city);
         const path = registry.landingPath(landing);
         const texts = realMessages[locale].CityLandings[section].Cities[city];
@@ -1026,7 +1175,7 @@ for (const locale of LOCALES) {
   });
 }
 
-test("bong and coal city routes serve cached copies and only selections strip list parameters", async () => {
+test("city routes serve cached copies and only selections strip list parameters", async () => {
   const { AsyncLocalStorage } = await import("node:async_hooks");
   globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
   const { NextRequest } = appRequire("next/server");
@@ -1035,7 +1184,7 @@ test("bong and coal city routes serve cached copies and only selections strip li
   try {
     const middleware = createLoader({})(join(src, "middleware.ts")).default;
     for (const locale of LOCALES) {
-      for (const section of EXPANDED_SECTIONS) {
+      for (const section of [...EXPANDED_SECTIONS, "pod", "hookah"]) {
         for (const city of CITY_SLUGS) {
           const path = registry.landingPath(
             registry.catalogLandingOf(section, city)
@@ -1049,7 +1198,11 @@ test("bong and coal city routes serve cached copies and only selections strip li
           const redirect = await middleware(
             new NextRequest(`${url}?page=2&sort=cheap&utm_source=test`)
           );
-          if (MAIN_CITIES.includes(city)) {
+          if (
+            section === "hookah" ||
+            MAIN_CITIES.includes(city) ||
+            fresh.includes(city)
+          ) {
             assert.equal(redirect.status, 308);
             assert.equal(
               redirect.headers.get("location"),

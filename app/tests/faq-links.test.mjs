@@ -207,7 +207,7 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk/blog/unknown-article",
     "/uk/hookah/yahya/extra",
     "/uk/hookah/kyiv/extra",
-    "/uk/hookah/lutsk"
+    "/uk/hookah/unknown-city"
   ]) {
     assert.equal(isLiveRoute(m, path), false, path);
   }
@@ -217,6 +217,7 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk/hookah/gramm",
     "/uk/hookah/kyiv",
     "/uk/hookah/odesa",
+    "/uk/hookah/lutsk",
     "/uk/hookah/nerzhaviyucha-stal",
     "/uk/tobacco/swipe",
     "/uk/coal/kokosove/ignis",

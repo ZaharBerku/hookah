@@ -17,7 +17,6 @@ const validate = async (trx, state, command, recipient, now, order) => {
   const { kind, slot, ttn, total } = command;
   if (kind === "resume") {
     if (!state.total || !state.shipments.length) return reject(replies.absent);
-    if (!ACTIVE.includes(order.orderStatus)) return reject(replies.closed);
     const row = await trx(TRACKING).where({ order_id: order.id }).first("status_stamp");
     if (row.status_stamp === statusStamp(order)) return reject(replies.running);
     return { summary: replies.resume };
@@ -32,7 +31,7 @@ const validate = async (trx, state, command, recipient, now, order) => {
     if (total === state.total) return reject(replies.same);
     const removed = state.shipments.filter((entry) => entry.slot > total)
       .map((entry) => `№${entry.slot} (…${suffix(entry.ttn)})`);
-    return { summary: replies.total(state.total, total, removed) };
+    return { summary: replies.total(state.total, total, removed, removed.length === state.shipments.length) };
   }
   if (kind === "verify") {
     if (current?.ttn !== ttn) return reject(replies.absent);
@@ -56,7 +55,6 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
   const shipments = () => trx(SHIPMENTS).where({ order_id: orderId });
   if (kind === "remove") {
     count -= await shipments().where({ slot }).delete();
-    if (!count) total = 0;
   } else if (kind === "total") {
     count -= await shipments().where("slot", ">", total).delete();
   } else if (kind === "verify") {
@@ -78,6 +76,7 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
       throw error;
     }
   }
+  if (!count) total = 0;
   const update = { total, version: state.version + 1, poll_at: null };
   if (!state.total || kind === "resume") update.status_stamp = statusStamp(order);
   await trx(TRACKING).insert({ order_id: orderId, ...update }).onConflict("order_id").merge(update);
@@ -115,7 +114,9 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
       if (proposal.stamp !== stamp || proposal.expires <= now().getTime()) return reject(replies.stale);
       command = proposal.command;
     }
-    if (status === STATUS.cancelled && command.kind !== "remove") return reject(replies.closed);
+    if (command.kind !== "remove" && !ACTIVE.includes(status)) {
+      return reject(status === STATUS.cancelled ? replies.closed : replies.inactive);
+    }
     const check = await validate(trx, state, command, recipient, now, order);
     if (check.outcome) return check;
     if (check.summary && !confirming) {

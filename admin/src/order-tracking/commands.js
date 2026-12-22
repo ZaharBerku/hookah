@@ -1,6 +1,6 @@
 "use strict";
 
-const { ttnLabel } = require("./uk");
+const { ttnLabel, resumeLayout } = require("./uk");
 
 const trackingStart = /^[^\p{L}\p{N}]*(?:\p{N}|replace|remove|resume|verify|total|confirm)/iu;
 const slotArgument = /^[^\p{L}\p{N}]*\p{L}+[^\p{L}\p{N}]*\p{N}+(?:\/\p{N}+)?[^\p{L}\p{N}]*$/u;
@@ -24,7 +24,7 @@ const withinEdits = (word, target, left) => {
 const resemblesResume = (text) => {
   const words = text.toLowerCase().match(/[\p{L}\p{N}]+/gu);
   if (!words) return false;
-  return withinEdits(words[0], "resume", 2) || withinEdits(words.join(""), "resume", 2);
+  return [words[0], words.join("")].some((word) => resumeLayout.test(word) || withinEdits(word, "resume", 2));
 };
 
 const parseTracking = (rest) => {

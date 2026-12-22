@@ -1,6 +1,7 @@
 "use strict";
 
 const ttnLabel = /^ТТН\s+/iu;
+const resumeLayout = /^ку[іы]гьу$/iu;
 const novaName = "Нова пошта";
 const cityPrefix = /^(?:м|місто|с|село|смт|с-ще|сел|селище)(?:\.\s*|\s+)/iu;
 const branchNumber = /(?:^|№|#|відділення|поштомат)\s*(\d+)/iu;
@@ -30,6 +31,8 @@ const replies = {
   invalid: "Вкажи 14 цифр ТТН після 📦. Для кількох посилок напиши 📦 1/2 номер.",
   denied: "Змінювати ТТН можуть лише адміністратори групи.",
   closed: "Замовлення закрите. ТТН не змінено.",
+  closedNote: "Замовлення закрите. Щоб вручну поставити «Відправлено», напиши окремий 📦.",
+  inactive: "Спершу встанови активний статус замовлення. Якщо клієнт підтвердив замовлення, напиши 👌, а потім додай ТТН.",
   occupied: "Місце зайняте. Для заміни напиши 📦 replace 1/2 номер зі своїм місцем і кількістю.",
   conflict: "Кількість посилок не збігається. Для зміни напиши 📦 total і нову кількість.",
   used: "Ця ТТН вже зареєстрована. Знайди номер у пошуку групи. Якщо прив’язка помилкова й замовлення ще не виконане, " +
@@ -46,7 +49,9 @@ const replies = {
   remove: (slot, suffix) => `Вилучити прив’язку ТТН №${slot} (…${suffix}) до цього замовлення?`,
   cleared: "Прив’язку вилучено. У замовленні більше немає ТТН.",
   replace: (slot, old, next) => `Замінити ТТН №${slot} з …${old} на …${next}?`,
-  total: (old, next, removed) => `Змінити кількість посилок з ${old} на ${next}?` +
+  total: (old, next, removed, clears) => (clears
+    ? "Вилучити всі прив’язки ТТН і скинути кількість посилок?"
+    : `Змінити кількість посилок з ${old} на ${next}?`) +
     (removed.length ? ` Буде вилучено: ${removed.join(", ")}.` : ""),
   verify: (slot, suffix) => `Отримувача посилки №${slot} (…${suffix}) перевірено вручну?`,
   confirm: (summary, token) => `${summary}\nДля підтвердження протягом 10 хвилин напиши\n📦 confirm ${token}`,
@@ -54,6 +59,6 @@ const replies = {
 };
 
 module.exports = {
-  ttnLabel, replies, novaName, cityPrefix, branchNumber, spellingVariant,
+  ttnLabel, resumeLayout, replies, novaName, cityPrefix, branchNumber, spellingVariant,
   deliveryLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
 };

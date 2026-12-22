@@ -67,6 +67,7 @@ const mountForm = () => {
   const runner = createHookRunner();
   const branchLookups = [];
   const settlementBranches = {};
+  const settlements = [];
   const map = {};
   const estimate = {};
   const list = { data: [], isLoading: false, fetch: () => {} };
@@ -91,6 +92,11 @@ const mountForm = () => {
             const lookup = deferred();
             branchLookups.push({ ref: params.warehouseRef, ...lookup });
             return { data: await lookup.promise };
+          }
+          if (params.cityName) {
+            return {
+              data: { success: true, data: [{ Addresses: settlements }] }
+            };
           }
           return {
             data: {
@@ -165,6 +171,7 @@ const mountForm = () => {
     list,
     branchLookups,
     settlementBranches,
+    settlements,
     answerLookup,
     failLookup,
     chooseCity
@@ -211,6 +218,31 @@ test("a branch picked on the map in another city moves the form to that city", a
     name: "Нове",
     fromMap: true
   });
+});
+
+test("a city the map picked is written the way the city list writes it", async () => {
+  const form = mountForm();
+  form.settlements.push(
+    {
+      Present: "м. Нове, Кіровоградський р-н, Кіровоградська обл.",
+      MainDescription: "Нове",
+      Area: "Кіровоградська",
+      Ref: "e71bb40c-4b33-11e4-ab6d-005056801329",
+      DeliveryCity: "b3debcea-89b4-11e3-b441-0050568002cf"
+    },
+    {
+      Present: NOVE_KYIV.label,
+      MainDescription: NOVE_KYIV.name,
+      Area: NOVE_KYIV.area,
+      Ref: NOVE_KYIV.value,
+      DeliveryCity: NOVE_KYIV.deliveryCity
+    }
+  );
+  form.map.options.onSelect(noveDivision);
+  await form.answerLookup(noveRecord);
+  assert.equal(form.view().city.currentValue, NOVE_KYIV.label);
+  assert.equal(form.estimate.cityRef, NOVE_KYIV.deliveryCity);
+  assert.equal(form.map.options.city.fromMap, true);
 });
 
 test("a namesake in another region never keeps the previous city", async () => {

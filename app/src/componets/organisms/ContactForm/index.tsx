@@ -12,6 +12,7 @@ import { useAsyncList } from "@/hooks/index";
 import {
   type City,
   type MapDivision,
+  type Settlement,
   branchCity,
   branchLabel,
   branchRef,
@@ -172,6 +173,20 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     formik.setFieldValue("city", city.label);
   };
 
+  const listedCity = async (city: City) => {
+    try {
+      const { data } = await fetchNovaPoshta({
+        location: currentLocation,
+        cityName: city.name
+      });
+      const addresses: Settlement[] | undefined = data?.[0]?.Addresses;
+      const listed = addresses?.find((address) => address.Ref === city.value);
+      return listed ? cityOf(listed) : city;
+    } catch {
+      return city;
+    }
+  };
+
   const adoptMapCity = async (division: MapDivision) => {
     const lookup = ++cityLookup.current;
     const before = selectedCity;
@@ -193,8 +208,12 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       });
       const found = settlementCity(response?.data?.[0]);
       if (!found || lookup !== cityLookup.current) return;
-      if (found.value !== before?.value) moveToMapCity(found);
-      else if (!stays) moveToMapCity(before);
+      if (found.value === before?.value) {
+        if (!stays) moveToMapCity(before);
+        return;
+      }
+      const city = await listedCity(found);
+      if (lookup === cityLookup.current) moveToMapCity(city);
     } catch {
       // The branch and the city text from the map are already in the form.
     }

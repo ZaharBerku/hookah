@@ -185,7 +185,6 @@ for (const locale of LOCALES) {
         "@/hooks": {
           useStores: () => ({ cart: { totalProductsQuantity: quantity } })
         },
-        "@nextui-org/skeleton": { Skeleton: () => null },
         // Starts the client-only flag as true so the link renders on the server.
         react: { ...React, useState: () => React.useState(true) }
       })(resolve(src, "componets/molecules/ShoppingCart/index.tsx"));

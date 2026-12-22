@@ -8,7 +8,6 @@ import { AnalyticSetup } from "@/componets/organisms/AnalyticSetup";
 import { RootFooter } from "@/componets/templates/RootFooter";
 import { RootHeader } from "@/componets/templates/RootHeader";
 import { RootMain } from "@/componets/templates/RootMain";
-import { NextUIProvider } from "@nextui-org/system";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages } from "next-intl/server";
@@ -52,7 +51,7 @@ export default async function RootLayout(
         />
         <NextIntlClientProvider messages={pickClientMessages(messages)}>
           <ApolloWrapper>
-            <NextUIProvider className="w-full flex flex-col relative min-h-[100dvh]">
+            <div className="w-full flex flex-col relative min-h-[100dvh]">
               <CategoryLogosProvider logos={logos}>
                 <RootHeader isCloseBanner={isCloseBanner} />
                 <RootMain>{children}</RootMain>
@@ -64,7 +63,7 @@ export default async function RootLayout(
               <SearchSheet />
               <Modals />
               <Toaster />
-            </NextUIProvider>
+            </div>
           </ApolloWrapper>
         </NextIntlClientProvider>
         <SpeedInsights />

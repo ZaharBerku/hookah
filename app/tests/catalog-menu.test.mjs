@@ -117,7 +117,6 @@ test("the header controls both menus and their links render once after main", as
       SnowEffect: empty
     },
     "@/componets/templates/RootFooter": { RootFooter: empty },
-    "@nextui-org/system": { NextUIProvider: pass },
     "@vercel/speed-insights/next": { SpeedInsights: empty },
     "next-intl": { ...stubs["next-intl"], NextIntlClientProvider: pass },
     "next-intl/server": {

@@ -28,7 +28,6 @@ const layout = createLoader({
   "@/componets/templates/RootFooter": stub,
   "@/componets/templates/RootHeader": stub,
   "@/componets/templates/RootMain": stub,
-  "@nextui-org/system": stub,
   "@vercel/speed-insights/next": stub,
   "next-intl": stub,
   "next-intl/server": {

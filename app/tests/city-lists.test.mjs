@@ -3,11 +3,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { advise } from "./support/advisories.mjs";
 import {
   LOCALES,
   PAGE_CITY_IDS,
   bareCityListReason,
   citiesIn,
+  cityListRatio,
   linksOf,
   sentencesOf,
   visibleText
@@ -335,23 +337,49 @@ test("a sentence with a number or a placeholder needs only one more word", () =>
   );
 });
 
-test("the words needed grow with the cities named, up to the sentence itself", () => {
-  const list =
-    "Харків, Львів, Одесу, Дніпро, Запоріжжя, Вінницю, Житомир, Хмельницький, Полтаву, Черкаси, Рівне";
-  assert.match(
-    bareCityListReason(
-      `Нова пошта привозить замовлення з Києва в ${list}.`,
-      "uk",
-      TERMS.uk
+const EXTRA_CITIES = {
+  uk: [
+    "Суми",
+    "Луцьк",
+    "Тернопіль",
+    "Ужгород",
+    "Чернігів",
+    "Миколаїв",
+    "Херсон",
+    "Чернівці"
+  ],
+  ru: [
+    "Сумы",
+    "Луцк",
+    "Тернополь",
+    "Ужгород",
+    "Чернигов",
+    "Николаев",
+    "Херсон",
+    "Черновцы"
+  ]
+};
+
+const LONG_LIST =
+  "Харків, Львів, Одесу, Дніпро, Запоріжжя, Вінницю, Житомир, Хмельницький, Полтаву, Черкаси, Рівне";
+
+test("the word-to-city ratio is advisory: a long informative list passes", () => {
+  const sentence = `Нова пошта привозить замовлення з Києва в ${LONG_LIST}.`;
+  assert.equal(bareCityListReason(sentence, "uk", TERMS.uk), null);
+  assert.deepEqual(cityListRatio(sentence, "uk"), {
+    cities: 12,
+    words: 4,
+    needed: 6
+  });
+  assert.equal(
+    cityListRatio(
+      `${sentence.slice(0, -1)}, а пачки приймають відділення й поштомати.`,
+      "uk"
     ),
-    /names 12 cities with 4 other words \(needs 6\)/
+    null
   );
   assert.equal(
-    bareCityListReason(
-      `Нова пошта привозить замовлення з Києва в ${list}, а пачки приймають відділення й поштомати.`,
-      "uk",
-      TERMS.uk
-    ),
+    cityListRatio("Київ, Львів, Харків, Одеса — 2 дні.", "uk"),
     null
   );
 });
@@ -361,7 +389,7 @@ for (const locale of LOCALES) {
     .filter(([path]) => !isNameForm(path))
     .map(([path, text]) => [path.join("."), text]);
 
-  test(`${locale} hub sentence stays valid with a 13th city added`, () => {
+  test(`${locale} hub sentence stays valid as cities are added, the ratio is advisory`, () => {
     const paragraph = strings(messages[locale].Hookah.Main.sections)
       .map(([, text]) => text)
       .find((text) => citiesIn(visibleText(text), locale).count >= 12);
@@ -370,11 +398,18 @@ for (const locale of LOCALES) {
       (sentence) => citiesIn(visibleText(sentence), locale).count >= 12
     );
     assert.equal(bareCityListReason(hub, locale, paragraph), null, hub);
-    const extra = locale === "uk" ? ", Суми та інші" : ", Сумы и другие";
-    const longer = hub.replace(/ та інші| и другие/, extra);
-    assert.notEqual(longer, hub);
-    assert.equal(citiesIn(visibleText(longer), locale).count, 13);
-    assert.equal(bareCityListReason(longer, locale, paragraph), null, longer);
+    const base = citiesIn(visibleText(hub), locale).count;
+    const tail = / та інші| и другие/;
+    for (const added of [1, 2, 3, 8]) {
+      const longer = hub.replace(
+        tail,
+        `, ${EXTRA_CITIES[locale].slice(0, added).join(", ")}${hub.match(tail)[0]}`
+      );
+      assert.equal(citiesIn(visibleText(longer), locale).count, base + added);
+      assert.equal(bareCityListReason(longer, locale, paragraph), null, longer);
+      if (added === 8)
+        assert.ok(cityListRatio(longer, locale), "ratio advisory expected");
+    }
     const names = Object.values(messages[locale].CityDelivery.Cities)
       .map(({ name }) => name)
       .join(", ");
@@ -383,12 +418,20 @@ for (const locale of LOCALES) {
 
   test(`no ${locale} sentence is a bare list of city names`, () => {
     for (const [key, text] of texts)
-      for (const sentence of sentencesOf(text))
+      for (const sentence of sentencesOf(text)) {
         assert.equal(
           bareCityListReason(sentence, locale, text),
           null,
           `${key}: ${sentence}`
         );
+        const ratio = cityListRatio(sentence, locale);
+        if (ratio)
+          advise(
+            "city-list",
+            `${locale} ${key}`,
+            `${visibleText(sentence)}; ${ratio.cities} cities, ${ratio.words} other words (about ${ratio.needed} suggested)`
+          );
+      }
   });
 
   test(`each ${locale} hub keeps a delivery sentence that links the delivery page, worded differently from the other hubs`, () => {

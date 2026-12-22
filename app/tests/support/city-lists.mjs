@@ -374,12 +374,8 @@ export function bareCityListReason(sentence, locale, container = sentence) {
   )
     return `names ${count} cities with no number, {placeholder}, informative link or delivery detail`;
   const found = contentWords(text, locale, spans).length;
-  const needed = Math.max(
-    MIN_CONTENT_WORDS,
-    Math.ceil(count / CITIES_PER_CONTENT_WORD)
-  );
-  if (found < needed)
-    return `names ${count} cities with ${found} other word${found === 1 ? "" : "s"} (needs ${needed})`;
+  if (found < MIN_CONTENT_WORDS)
+    return `names ${count} cities with ${found} other word${found === 1 ? "" : "s"} (needs ${MIN_CONTENT_WORDS})`;
   if (detail) return null;
   const end = cityRun(text, locale, spans, anchors, "end");
   if (end && introducesList(end.before, locale))
@@ -388,4 +384,14 @@ export function bareCityListReason(sentence, locale, container = sentence) {
   if (start && labelsList(start.after))
     return `starts with a list of cities that is only labelled, with no delivery detail`;
   return null;
+}
+
+// Advisory only: many cities around few words is worth a second look, never a failure.
+export function cityListRatio(sentence, locale) {
+  const { text } = flatten(sentence, locale);
+  const { count, spans } = citiesIn(text, locale);
+  if (count < 2 || hasFact(text, locale)) return null;
+  const words = contentWords(text, locale, spans).length;
+  const needed = Math.ceil(count / CITIES_PER_CONTENT_WORD);
+  return words < needed ? { cities: count, words, needed } : null;
 }

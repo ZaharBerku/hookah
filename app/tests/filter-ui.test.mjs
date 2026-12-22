@@ -371,7 +371,7 @@ test("previous counts render muted while new ones load", () => {
   assert.doesNotMatch(fresh.html, />Beta</);
   assert.equal(countClasses(fresh.html).length, 3);
   for (const classes of countClasses(fresh.html)) {
-    assert.ok(classes.includes("text-opacity-40"));
+    assert.ok(classes.includes("text-opacity-60"));
     assert.ok(!classes.some((c) => /^opacity-/.test(c)));
   }
 

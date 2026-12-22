@@ -363,7 +363,7 @@ test("a written heading does not replace the hookah brand H1", async (t) => {
   }
 });
 
-test("page 2 of a hookah brand uses the unpriced breadcrumb name", async () => {
+test("page 2 of a hookah brand repeats its unpriced heading", async () => {
   const productList = {
     canonicalListPage: (searchParams) => Number(searchParams?.page ?? 1),
     getInitialProductList: async () => ({ products: [] })
@@ -389,7 +389,11 @@ test("page 2 of a hookah brand uses the unpriced breadcrumb name", async () => {
       params: { locale, brand: "karma" },
       searchParams: { page: "2" }
     };
-    const paged = `Karma ${suffix} | Hookah Store`;
+    const paged = `${
+      locale === "uk"
+        ? "Шахти та кальяни Karma (Карма)"
+        : "Шахты и кальяны Karma (Карма)"
+    } ${suffix} | Hookah Store`;
     assert.equal((await priced.generateMetadata(request)).title, paged);
     assert.equal((await unpriced.generateMetadata(request)).title, paged);
   }

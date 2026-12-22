@@ -107,7 +107,10 @@ export async function generateMetadata(props: {
     locale,
     searchParams,
     await categoryMetadataText(Category.BONG, t),
-    breadcrumbSegments
+    breadcrumbSegments,
+    {
+      heading: (await getTranslations({ locale, namespace: "Bong" }))("title")
+    }
   );
   return {
     title,

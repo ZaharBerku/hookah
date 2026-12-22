@@ -200,7 +200,15 @@ export async function generateMetadata(props: {
     locale,
     searchParams,
     text,
-    breadcrumbSegments(params)
+    breadcrumbSegments(params),
+    {
+      heading: (
+        await getTranslations({
+          locale,
+          namespace: `Bong.Types.${params.type}`
+        })
+      )("title")
+    }
   );
   return {
     title,

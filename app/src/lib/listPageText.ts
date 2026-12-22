@@ -11,6 +11,13 @@ import {
 const BRAND_SUFFIX = " | Hookah Store";
 
 type ListText = { title: string; description: string };
+type LaterPageText = { heading?: string } | ListText;
+
+const SELLING = /купи|купу|покупа|грн/iu;
+
+// A later page repeats the page 1 heading unless it sells or names a price.
+const laterPageName = (heading: string | undefined) =>
+  heading && !SELLING.test(heading) ? heading : undefined;
 
 export const isLaterListPage = (searchParams: ListSearchParams | undefined) =>
   canonicalListPage(searchParams) > 1;
@@ -41,11 +48,11 @@ export const listPageText = async (
   searchParams: ListSearchParams | undefined,
   { title, description }: ListText,
   segments: Parameters<typeof getBreadcrumbProps>[1],
-  laterPage?: ListText
+  laterPage: LaterPageText = {}
 ): Promise<ListText> => {
   const page = canonicalListPage(searchParams);
   if (page <= 1) return { title, description };
-  if (laterPage) {
+  if ("title" in laterPage) {
     const t = await paginationTranslations(locale);
     const suffix = t("pageSuffix", { page });
     return {
@@ -53,8 +60,10 @@ export const listPageText = async (
       description: `${laterPage.description} ${suffix}`
     };
   }
-  const { items } = await getBreadcrumbProps(locale, segments);
-  return paginatedListText(locale, items.at(-1)!.name, page);
+  const name =
+    laterPageName(laterPage.heading) ??
+    (await getBreadcrumbProps(locale, segments)).items.at(-1)!.name;
+  return paginatedListText(locale, name, page);
 };
 
 export const listPageHeading = async (
@@ -67,7 +76,11 @@ export const listPageHeading = async (
   const page = canonicalListPage(searchParams);
   if (page <= 1) return heading;
   const t = await paginationTranslations(locale);
-  return paginatedHeading(t, laterHeading ?? items.at(-1)!.name, page);
+  return paginatedHeading(
+    t,
+    laterHeading ?? laterPageName(heading) ?? items.at(-1)!.name,
+    page
+  );
 };
 
 interface PlainListInput {

@@ -214,6 +214,8 @@ const WITHOUT_FAQ_DATA = [
   "accessory brand"
 ];
 
+const SELLING = /купи|купу|покупа|грн/iu;
+
 const elements = (tree) =>
   [tree?.props?.children].flat(Infinity).filter(Boolean);
 const all = (tree, type) =>
@@ -249,11 +251,24 @@ for (const locale of LOCALES) {
           ? messages[locale].Tobacco.Brands[params.brand].paginated
           : undefined;
 
-      assert.ok(list(first).props.label, name);
-      assert.equal(
-        list(later).props.label,
-        `${paginated?.heading ?? nameFromBreadcrumb} ${suffix(3)}`
-      );
+      const firstHeading = list(first).props.label;
+      assert.ok(firstHeading, name);
+      const laterName =
+        paginated?.heading ??
+        (SELLING.test(firstHeading) ? nameFromBreadcrumb : firstHeading);
+      assert.equal(list(later).props.label, `${laterName} ${suffix(3)}`);
+      assert.doesNotMatch(list(later).props.label, SELLING, name);
+      if (!paginated) {
+        const metadata = await loadRoute(file).generateMetadata({
+          params: { locale, ...params },
+          searchParams: { page: "3" }
+        });
+        assert.equal(
+          metadata.title,
+          `${list(later).props.label} | Hookah Store`,
+          name
+        );
+      }
       assert.equal(list(later).props.initialList.pagination.page, 3);
       assert.deepEqual(texts(later), [], name);
       assert.equal(schemaTypes(later).includes("FAQPage"), false, name);
@@ -331,11 +346,13 @@ const SEO_ROUTES = {
   "accessory kolbi": {
     path: "accessory/kolbi",
     name: { uk: "Колби", ru: "Колбы" },
+    heading: { uk: "Колби для кальяну", ru: "Колбы для кальяна" },
     texts: (messages) => messages.Accessory.Types.kolbi
   },
   "bong brand": {
     path: "bong/bonhy/storm",
     name: { uk: "Brand storm", ru: "Brand storm" },
+    heading: { uk: "Бонги Brand storm", ru: "Бонги Brand storm" },
     texts: (messages) => {
       const { title, Metadata, description } = messages.Bong.Types.bonhy.Brands;
       const fill = (text) => text.replace("{name}", "Brand storm");
@@ -353,9 +370,14 @@ const SEO_ROUTES = {
 for (const locale of LOCALES) {
   for (const [route, file, params] of ROUTES) {
     if (!Object.hasOwn(SEO_ROUTES, route)) continue;
-    const { path, name, texts: firstPageTexts } = SEO_ROUTES[route];
+    const {
+      path,
+      name,
+      heading: pageName = name,
+      texts: firstPageTexts
+    } = SEO_ROUTES[route];
 
-    test(`${locale} ${route}: page 2 uses the breadcrumb name in its heading and metadata`, async () => {
+    test(`${locale} ${route}: page 2 uses the unselling heading or the breadcrumb name`, async () => {
       const page = loadRoute(file);
       const request = (searchParams) => ({
         params: { locale, ...params },
@@ -387,11 +409,11 @@ for (const locale of LOCALES) {
         const catalog = locale === "uk" ? "каталогу" : "каталога";
 
         assert.equal(breadcrumb.name, label);
-        assert.equal(heading, `${label} — ${suffix} ${current}`);
+        assert.equal(heading, `${pageName[locale]} — ${suffix} ${current}`);
         assert.equal(metadata.title, `${heading} | Hookah Store`);
         assert.equal(
           metadata.description,
-          `${label}: ${description} ${current} ${catalog} Hookah Store.`
+          `${pageName[locale]}: ${description} ${current} ${catalog} Hookah Store.`
         );
         for (const text of [heading, metadata.title, metadata.description]) {
           assert.doesNotMatch(text, /купити|купить|грн/iu);

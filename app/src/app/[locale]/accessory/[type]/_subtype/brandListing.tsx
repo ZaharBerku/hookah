@@ -140,15 +140,18 @@ export async function subtypeBrandMetadata(
       ? `Accessory.Types.${type}.Subtypes.${subtype}.Brands`
       : `Accessory.Types.${type}.Brands`
   });
-  const { title: brandTitle, description: brandDescription } =
-    await getBrandTexts(
-      locale,
-      `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`,
-      isUnbranded(brand)
-        ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
-        : name,
-      typeof entry.title === "string" ? entry.title : undefined
-    );
+  const {
+    title: brandTitle,
+    description: brandDescription,
+    heading
+  } = await getBrandTexts(
+    locale,
+    `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`,
+    isUnbranded(brand)
+      ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
+      : name,
+    typeof entry.title === "string" ? entry.title : undefined
+  );
   const { title, description } = await listPageText(
     locale,
     searchParams,
@@ -158,7 +161,8 @@ export async function subtypeBrandMetadata(
         brandDescription ??
         t("description", { name, slug: brand.replace(/-/g, "_") })
     },
-    breadcrumbSegments(type, current, brand, name)
+    breadcrumbSegments(type, current, brand, name),
+    { heading }
   );
   return {
     title,

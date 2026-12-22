@@ -151,7 +151,11 @@ export async function generateMetadata(props: {
     locale,
     namespace: `Bong.Types.${params.type}.Brands`
   });
-  const { title: brandTitle, name } = await bongBrandTexts(
+  const {
+    title: brandTitle,
+    name,
+    heading
+  } = await bongBrandTexts(
     locale,
     params.type,
     params.brand,
@@ -167,7 +171,8 @@ export async function generateMetadata(props: {
         slug: params.brand.replace(/-/g, "_")
       })
     },
-    breadcrumbSegments(params, brand?.name ?? params.brand)
+    breadcrumbSegments(params, brand?.name ?? params.brand),
+    { heading }
   );
   return {
     title,

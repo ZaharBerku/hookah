@@ -162,15 +162,18 @@ export async function generateMetadata(props: {
     namespace: `Accessory.Types.${params.type}.Brands`
   });
   const brandName = await brandDisplayName(locale, params.brand, brand?.name);
-  const { title: brandTitle, description: brandDescription } =
-    await getBrandTexts(
-      locale,
-      `Accessory.Types.${params.type}.Brands.${params.brand}`,
-      isUnbranded(params.brand)
-        ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
-        : brandName,
-      await listingTypeTitle(locale, "Accessory", params.type)
-    );
+  const {
+    title: brandTitle,
+    description: brandDescription,
+    heading
+  } = await getBrandTexts(
+    locale,
+    `Accessory.Types.${params.type}.Brands.${params.brand}`,
+    isUnbranded(params.brand)
+      ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
+      : brandName,
+    await listingTypeTitle(locale, "Accessory", params.type)
+  );
   const { title, description } = await listPageText(
     locale,
     searchParams,
@@ -183,7 +186,8 @@ export async function generateMetadata(props: {
           slug: params.brand.replace(/-/g, "_")
         })
     },
-    breadcrumbSegments(params, brand?.name ?? params.brand)
+    breadcrumbSegments(params, brand?.name ?? params.brand),
+    { heading }
   );
   const subtype = await brandSubtypeHome(locale, params.type, params.brand);
   const canonicalPath = subtype

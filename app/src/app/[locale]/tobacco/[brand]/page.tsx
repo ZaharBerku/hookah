@@ -177,6 +177,7 @@ export async function generateMetadata(props: {
   const {
     title: brandTitle,
     description: brandDescription,
+    heading,
     paginated
   } = await getBrandTexts(
     locale,
@@ -193,10 +194,9 @@ export async function generateMetadata(props: {
     searchParams,
     firstPage,
     breadcrumbSegments(params, brand.name),
-    paginated && {
-      title: paginated.title,
-      description: firstPage.description
-    }
+    paginated
+      ? { title: paginated.title, description: firstPage.description }
+      : { heading }
   );
   return {
     title,

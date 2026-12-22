@@ -137,7 +137,10 @@ export async function generateMetadata(props: {
     locale,
     searchParams,
     await categoryMetadataText(Category.HOOKAH, t, { withRange: true }),
-    breadcrumbSegments
+    breadcrumbSegments,
+    {
+      heading: (await getTranslations({ locale, namespace: "Hookah" }))("title")
+    }
   );
   return {
     title,

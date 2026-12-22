@@ -119,7 +119,9 @@ for (const [route, params] of [
           ? locale === "uk"
             ? "Кальяни"
             : "Кальяны"
-          : "Karma";
+          : locale === "uk"
+            ? "Шахти та кальяни Karma (Карма)"
+            : "Шахты и кальяны Karma (Карма)";
       assert.equal(third.title, `${name} ${SUFFIX[locale]} | Hookah Store`);
       assert.equal(third.description, pageDescription(locale, name, 3));
       assert.equal(third.openGraph.title, third.title);

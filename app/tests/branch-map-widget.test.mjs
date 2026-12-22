@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, mock, test } from "node:test";
 
@@ -263,4 +264,12 @@ test("a blocked map script shows the error and a retry loads it again", async ()
   await map.sdkArrives();
   assert.equal(map.render().status, "ready");
   map.unmount();
+});
+
+test("the map window never grows past the visible part of the screen", () => {
+  const css = readFileSync(resolve(src, "app/globals.css"), "utf8");
+  const [, rule] =
+    css.match(/\[data-nova-post-widget-popup\]\s*{([^}]*)}/) ?? [];
+  assert.ok(rule, "no rule for the carrier's map window");
+  assert.match(rule, /max-height:\s*100%;/);
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import debounce from "debounce";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 interface AsyncListOptions<T> {
   initialQuery?: any;
@@ -11,6 +11,7 @@ interface AsyncListOptions<T> {
 interface AsyncListReturn<T> {
   data: T[];
   isLoading: boolean;
+  isPending: boolean;
   error: Error | null;
   fetch: (query: any) => void;
   cancel: () => void;
@@ -22,20 +23,26 @@ const useAsyncList = <T,>({
 }: AsyncListOptions<T>): AsyncListReturn<T> => {
   const [data, setData] = useState<T[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const latest = useRef(0);
 
   const debouncedFetch = useMemo(
     () =>
-      debounce(async (query: any) => {
+      debounce(async (query: any, id: number) => {
         setIsLoading(true);
         try {
           const data = await asyncFunction({ ...initialQuery, ...query });
+          if (id !== latest.current) return;
           setData(data);
           setError(null);
         } catch (err) {
-          setError(err as Error);
+          if (id === latest.current) setError(err as Error);
         } finally {
-          setIsLoading(false);
+          if (id === latest.current) {
+            setIsLoading(false);
+            setIsPending(false);
+          }
         }
       }, 700),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -48,16 +55,23 @@ const useAsyncList = <T,>({
   // and callers invoke `list.fetch()` on a new object every render.
   const fetch = useCallback(
     (query: any) => {
-      debouncedFetch(query);
+      setIsPending(true);
+      debouncedFetch(query, ++latest.current);
     },
     [debouncedFetch]
   );
 
-  const cancel = useCallback(() => debouncedFetch.clear(), [debouncedFetch]);
+  const cancel = useCallback(() => {
+    latest.current += 1;
+    debouncedFetch.clear();
+    setIsLoading(false);
+    setIsPending(false);
+  }, [debouncedFetch]);
 
   return {
     data,
     isLoading,
+    isPending,
     error,
     fetch,
     cancel

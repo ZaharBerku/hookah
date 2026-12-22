@@ -4,7 +4,8 @@ import {
   type AnalyticsPage,
   createAnalyticsLoader,
   currentPage,
-  observeEarlyPages
+  observeEarlyPages,
+  tryBrowser
 } from "@/lib/analyticsStartup";
 import { isAnalyticsHost } from "@/lib/googleTag";
 
@@ -60,15 +61,21 @@ function rememberPages() {
   stopPages ??= observeEarlyPages((page) => {
     const path = new URL(page.href).pathname;
     if (path === lastPath) return;
-    if (!lastPath && document.visibilityState === "hidden") {
+    if (!lastPath && tryBrowser(() => document.visibilityState) === "hidden") {
       firstVisibility = new Promise<void>((resolve) => {
         const visible = () => {
-          if (document.visibilityState !== "visible") return;
+          if (tryBrowser(() => document.visibilityState) === "hidden") return;
           page.at.setTime(Date.now());
-          document.removeEventListener("visibilitychange", visible);
+          tryBrowser(() =>
+            document.removeEventListener("visibilitychange", visible)
+          );
           resolve();
         };
-        document.addEventListener("visibilitychange", visible);
+        try {
+          document.addEventListener("visibilitychange", visible);
+        } catch {
+          resolve();
+        }
       });
     }
     lastPath = path;

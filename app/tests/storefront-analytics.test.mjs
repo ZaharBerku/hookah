@@ -40,6 +40,7 @@ const openTab = ({
   env = {},
   blockedStorage = false,
   ssr = false,
+  withoutDocument = false,
   host = "hookahstore.com.ua",
   posthogFailCount = 0,
   importFails = false,
@@ -111,6 +112,7 @@ const openTab = ({
     clearTimeout,
     process: { env: { NEXT_PUBLIC_MEASUREMENT_ID: id, ...env } }
   });
+  if (withoutDocument) delete context.document;
   const effects = [];
   const react = appRequire("react");
   const load = createLoader(
@@ -189,9 +191,10 @@ const openTab = ({
     historyConfig,
     imports,
     async runEarlyScript() {
+      const AgeGate = () => null;
       const { default: layout } = createLoader({
         "@/componets/molecules": {},
-        "@/componets/organisms": {},
+        "@/componets/organisms": { AgeGate },
         "@/componets/templates": {},
         "@vercel/speed-insights/next": {},
         "next-intl": {},
@@ -212,7 +215,8 @@ const openTab = ({
       })(resolve(src, "app/[locale]/layout.tsx"));
       const html = await layout({ params: { locale: "uk" } });
       const body = html.props.children.find((child) => child.type === "body");
-      const [script] = body.props.children;
+      const [gate, script] = body.props.children;
+      assert.equal(gate.type, AgeGate);
       assert.equal(script.type, "script");
       runInContext(script.props.dangerouslySetInnerHTML.__html, context);
     },
@@ -265,6 +269,34 @@ const eventContext = {
 };
 
 const landing = { ...eventContext, page_referrer: "https://search.example/" };
+
+test("a click without document or history still queues the selection", () => {
+  const tab = openTab({
+    withoutDocument: true,
+    env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" }
+  });
+  delete tab.win.history;
+  assert.doesNotThrow(() => tab.trackPromotionClick("home_hookah_gift"));
+  assert.equal(tab.events("select_promotion")[0].banner_id, "home_hookah_gift");
+  assert.equal(tab.events("page_view").length, 0);
+});
+
+test("blocked history and document properties do not interrupt tracking", async () => {
+  const tab = openTab({ env: { NEXT_PUBLIC_POSTHOG_KEY: "phc_test" } });
+  const denied = {
+    get() {
+      throw new Error("Denied");
+    }
+  };
+  Object.defineProperty(tab.win, "history", denied);
+  Object.defineProperty(tab.document, "referrer", denied);
+  Object.defineProperty(tab.document, "visibilityState", denied);
+  tab.trackSearch("mint");
+  await tab.mountPostHog();
+  await tab.interact();
+  assert.equal(tab.events("search")[0].search_term, "mint");
+  assert.ok(tab.posthog.captured.some(([name]) => name === "search"));
+});
 
 test("a click before mount queues the landing view before the selection", () => {
   const tab = openTab();

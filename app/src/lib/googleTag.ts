@@ -1,7 +1,8 @@
 import {
   currentPage,
   createAnalyticsLoader,
-  observeEarlyPages
+  observeEarlyPages,
+  tryBrowser
 } from "@/lib/analyticsStartup";
 
 export const measurementId =
@@ -109,7 +110,8 @@ export function prepareGoogleEvent(
   name: string,
   page = loaded ? undefined : currentPage()
 ) {
-  const title = page && !page.titleReady ? document.title : undefined;
+  const title =
+    page && !page.titleReady ? tryBrowser(() => document.title) : undefined;
   const entry: PendingEvent = {};
   pending.push(entry);
   if (!loaded) loader.event(name);
@@ -156,8 +158,16 @@ export function getGoogleTag(): GoogleTag | undefined {
   } catch {
     // A host tag can throw after accepting a command and still accept events.
   }
-  if (!tag || loaded) return tag;
-  const send = tag;
+  const hostTag = tag;
+  if (!hostTag) return;
+  const send: GoogleTag = (...command) => {
+    try {
+      hostTag(...command);
+    } catch {
+      if (command[0] === "get") command[3](undefined);
+    }
+  };
+  if (loaded || !tryBrowser(() => document)) return send;
   stopPages ??= observeEarlyPages((page) => {
     const deliver = prepareGoogleEvent(send, "page_view", page);
     const view = () => deliver({ page_referrer: page.referrer });
@@ -165,5 +175,5 @@ export function getGoogleTag(): GoogleTag | undefined {
     else view();
   });
   currentPage();
-  return tag;
+  return send;
 }

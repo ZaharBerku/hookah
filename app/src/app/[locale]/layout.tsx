@@ -44,8 +44,8 @@ export default async function RootLayout(
     <html lang={locale} suppressHydrationWarning>
       <AnalyticSetup locale={locale} />
       <body data-age-gate="">
-        <script dangerouslySetInnerHTML={{ __html: INTERACTION_SCRIPT }} />
         <AgeGate locale={locale} />
+        <script dangerouslySetInnerHTML={{ __html: INTERACTION_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: LIST_VIEW_SCRIPT }} />
         <NextTopLoader
           showSpinner={false}

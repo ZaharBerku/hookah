@@ -98,21 +98,29 @@ export type AnalyticsPage = {
 const observers = new Set<(page: AnalyticsPage) => void>();
 let page: AnalyticsPage | undefined;
 
+export function tryBrowser<T>(read: () => T): T | undefined {
+  try {
+    return read();
+  } catch {
+    return undefined;
+  }
+}
+
 export function currentPage(navigation?: Navigation) {
-  const href = window.location.href;
+  const href = window.location.href ?? "";
   if (!page || page.href.split("#")[0] !== href.split("#")[0]) {
-    if (page?.titleReady) page.title = document.title;
+    if (page?.titleReady) page.title = tryBrowser(() => document.title) ?? "";
     const next: AnalyticsPage = {
       href,
-      referrer: page?.href ?? document.referrer,
-      title: document.title,
+      referrer: page?.href ?? tryBrowser(() => document.referrer) ?? "",
+      title: tryBrowser(() => document.title) ?? "",
       at: new Date(),
       navigation
     };
     page = next;
     if (navigation) {
       next.titleReady = Promise.resolve().then(() => {
-        if (page === next) next.title = document.title;
+        if (page === next) next.title = tryBrowser(() => document.title) ?? "";
         next.titleReady = undefined;
       });
     }
@@ -123,23 +131,25 @@ export function currentPage(navigation?: Navigation) {
 
 // Capture even intermediate routes before either SDK has installed its own history listener.
 function watchHistory() {
-  const history = window.history;
+  const history = tryBrowser(() => window.history);
+  if (!history) return;
   const restore = (["pushState", "replaceState"] as const).map((method) => {
-    const original = history[method];
+    const original = tryBrowser(() => history[method]);
+    if (typeof original !== "function") return;
     const wrapped: History[typeof method] = function (this: History, ...args) {
       original.apply(this, args);
       if (observers.size) currentPage(method);
     };
-    Reflect.set(history, method, wrapped);
+    if (!tryBrowser(() => Reflect.set(history, method, wrapped))) return;
     return () => {
       if (history[method] === wrapped) Reflect.set(history, method, original);
     };
   });
   const back = () => currentPage("popstate");
-  window.addEventListener("popstate", back);
+  tryBrowser(() => window.addEventListener("popstate", back));
   return () => {
-    window.removeEventListener("popstate", back);
-    for (const reset of restore) reset();
+    tryBrowser(() => window.removeEventListener("popstate", back));
+    for (const reset of restore) if (reset) tryBrowser(reset);
   };
 }
 
@@ -148,7 +158,7 @@ let stop: (() => void) | undefined;
 export function observeEarlyPages(observe: (page: AnalyticsPage) => void) {
   observe(currentPage());
   observers.add(observe);
-  if (!stop && window.history) stop = watchHistory();
+  stop ??= watchHistory();
   return () => {
     observers.delete(observe);
     if (!observers.size) {

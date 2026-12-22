@@ -26,7 +26,7 @@ const PAGE_CITY_EXTRA_FORMS = {
     odesa: "Одесою Одесо",
     dnipro: "Дніпру Дніпром Дніпре",
     zaporizhzhia: "Запоріжжю Запоріжжям",
-    vinnytsia: "Вінницею",
+    vinnytsia: "Вінницею Віннице",
     zhytomyr: "Житомиру Житомиром Житомире",
     khmelnytskyi: "Хмельницьким",
     poltava: "Полтавою Полтаво",
@@ -131,18 +131,17 @@ const dataForms = (locale, slug) =>
     value.replace(PREPOSITIONS_BEFORE_CITY, "")
   );
 
+const extraForms = (locale, slug) =>
+  (PAGE_CITY_EXTRA_FORMS[locale][slug] ?? "").split(" ").filter(Boolean);
+
 const pageCityForms = (locale, slug) => [
-  ...new Set([
-    ...dataForms(locale, slug),
-    ...PAGE_CITY_EXTRA_FORMS[locale][slug].split(" ")
-  ])
+  ...new Set([...dataForms(locale, slug), ...extraForms(locale, slug)])
 ];
 
 export const typedFormsAlreadyInData = () =>
   LOCALES.flatMap((locale) =>
-    Object.entries(PAGE_CITY_EXTRA_FORMS[locale]).flatMap(([slug, forms]) =>
-      forms
-        .split(" ")
+    Object.keys(PAGE_CITY_EXTRA_FORMS[locale]).flatMap((slug) =>
+      extraForms(locale, slug)
         .filter((form) => dataForms(locale, slug).includes(form))
         .map((form) => `${locale} ${slug} ${form}`)
     )
@@ -169,20 +168,24 @@ const compile = (id, cityForms) => ({
 export const PAGE_CITY_IDS = Object.keys(cityDelivery.uk);
 
 const CITY_ENTRIES = Object.fromEntries(
-  LOCALES.map((locale) => [
-    locale,
-    [
-      ...PAGE_CITY_IDS.map((slug) =>
-        compile(slug, pageCityForms(locale, slug))
-      ),
-      ...OTHER_CITY_FORMS[locale].map((line) =>
-        compile(line.split("/")[0], line.split("/"))
-      )
-    ]
-  ])
+  LOCALES.map((locale) => {
+    const pageForms = new Set(
+      PAGE_CITY_IDS.flatMap((slug) => pageCityForms(locale, slug))
+    );
+    return [
+      locale,
+      [
+        ...PAGE_CITY_IDS.map((slug) =>
+          compile(slug, pageCityForms(locale, slug))
+        ),
+        ...OTHER_CITY_FORMS[locale]
+          .map((line) => line.split("/"))
+          .filter((forms) => !forms.some((form) => pageForms.has(form)))
+          .map((forms) => compile(forms[0], forms))
+      ]
+    ];
+  })
 );
-
-const MIN_CONTENT_WORDS = 3;
 
 const words = (list) => new Set(list.split(" "));
 
@@ -196,7 +199,7 @@ const FUNCTION_WORDS = {
 };
 
 const GENERIC_ANCHOR_WORDS = words(
-  "тут сюди посилання посиланням детальніше докладніше більше далі натисніть перейдіть дивіться читайте здесь сюда ссылка ссылке ссылку ссылкой подробнее детальнее далее нажмите перейдите смотрите"
+  "тут сюди посилання посиланням детальніше докладніше більше далі натисніть перейдіть дивіться читайте больше здесь сюда ссылка ссылке ссылку ссылкой подробнее детальнее далее нажмите перейдите смотрите"
 );
 
 const NUMBER_WORDS = {
@@ -218,9 +221,21 @@ const SENTENCE_BREAK = /(?<=[.!?…]["»”’)]*)\s+(?=[\p{Lu}\d«"“„([{])/
 const LINK_SHAPE = /(?<!!)\[[^\]\n]+\]\([^)\n]*\)/g;
 const TOKEN = /\{\s*[^}\s][^}]*\}|\d[\d.,]*|[\p{L}\p{M}][\p{L}\p{M}'’ʼ-]*/gu;
 const FACT_TOKEN = /^[{\d]/u;
-const ABBREVIATION_END = /(?<![\p{L}\d])(?<!\d\s)[мг]\.$/u;
+const LAST_WORD = /(?<![\p{L}\p{M}])([\p{L}\p{M}]+)\.$/u;
+const ABBREVIATIONS = words(
+  "напр грн шт вул ул обл просп ін др тис тыс руб коп"
+);
 const NUMBERED_END = /№\s*\d+[.!?…]*$/u;
 const RUN_GAP_WORDS = new Set(["також", "также"]);
+
+// One- and two-letter tokens and listed abbreviations never end a sentence,
+// except a unit right after a number («100 г.»).
+function endsWithAbbreviation(before) {
+  const last = before.match(LAST_WORD);
+  if (!last) return false;
+  if (ABBREVIATIONS.has(last[1].toLowerCase())) return true;
+  return last[1].length <= 2 && !/\d\s$/.test(before.slice(0, last.index));
+}
 
 export function sentencesOf(text) {
   const masked = text.replace(LINK_SHAPE, (link) =>
@@ -232,7 +247,7 @@ export function sentencesOf(text) {
     const before = masked.slice(0, match.index);
     if (
       NUMBERED_END.test(before) ||
-      ABBREVIATION_END.test(before.replace(/№\s*\d+/gu, "№"))
+      endsWithAbbreviation(before.replace(/№\s*\d+/gu, "№"))
     )
       continue;
     parts.push(text.slice(start, match.index));
@@ -302,7 +317,7 @@ const withoutAnchors = (text, anchors) =>
 
 const isRunGap = (gap, locale) =>
   gap.length > 0 &&
-  /^[\p{L}\s,;.-]*$/u.test(gap) &&
+  /^[\p{L}\s,;./|–—-]*$/u.test(gap) &&
   wordsOf(gap).every(
     ([word]) =>
       FUNCTION_WORDS[locale].has(word.toLowerCase()) ||
@@ -365,12 +380,12 @@ function analyse(sentence, locale) {
   };
 }
 
-// The only hard failure: two or more cities, no number, number word or
-// placeholder, and fewer than MIN_CONTENT_WORDS words besides the cities.
+// The only hard failure: two or more cities and no statement at all, that is
+// no word besides the cities and no number, number word or placeholder.
 export function bareCityList(sentence, locale) {
   const { count, words, fact } = analyse(sentence, locale);
-  if (count < 2 || fact || words >= MIN_CONTENT_WORDS) return null;
-  return `names ${count} cities with ${words} other word${words === 1 ? "" : "s"} (needs ${MIN_CONTENT_WORDS})`;
+  if (count < 2 || fact || words > 0) return null;
+  return `names ${count} cities and states nothing else`;
 }
 
 const functionWordsAtEnd = (locale) =>
@@ -434,8 +449,9 @@ const ADVISORY_REASONS = {
         closesSentence(sentence, run)
       );
     }),
-  ratio: (sentence) =>
-    !sentence.fact && sentence.words < Math.ceil(sentence.count / 2)
+  ratio: (sentence) => sentence.words < Math.ceil(sentence.count / 2),
+  thin: (sentence) =>
+    !sentence.fact && sentence.words >= 1 && sentence.words <= 2
 };
 
 export function cityListAdvisory(sentence, locale, container = sentence) {

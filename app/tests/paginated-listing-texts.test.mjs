@@ -92,9 +92,12 @@ const answer = ({ variables = {} }) => ({
           return connection(variables.limit === 1 ? TOTAL : 0);
         if (key === "brands")
           return {
-            data: [variables.slug ?? (variables.subtype && "gorilla")]
-              .filter(Boolean)
-              .map(brandRow)
+            data: (variables.slug
+              ? [variables.slug]
+              : variables.subtype
+                ? ["gorilla", "karma"]
+                : []
+            ).map(brandRow)
           };
         return connection(0);
       }
@@ -318,6 +321,43 @@ for (const locale of LOCALES) {
           /Listed on (3|47|48)\b/
         );
       }
+    });
+  }
+
+  for (const [type, subtype, brand, expected] of [
+    [
+      "chasha",
+      "",
+      "karma",
+      locale === "uk"
+        ? "Чаші Karma (Карма) для кальяну"
+        : "Чаши Karma (Карма) для кальяна"
+    ],
+    [
+      "chasha",
+      "hlyniani/",
+      "karma",
+      locale === "uk"
+        ? "Глиняні чаші Karma (Карма) для кальяну"
+        : "Глиняные чаши Karma (Карма) для кальяна"
+    ],
+    [
+      "kalaudi",
+      "",
+      "kaloud",
+      locale === "uk"
+        ? "Калауд Kaloud (калуд) для кальяну"
+        : "Калауд Kaloud (калуд) для кальяна"
+    ]
+  ]) {
+    test(`${locale} accessory/${type}/${subtype}${brand} keeps the written brand heading`, async () => {
+      const tree = await render(
+        `app/[locale]/accessory/[type]/${subtype}[brand]/page.tsx`,
+        locale,
+        { type, brand },
+        {}
+      );
+      assert.equal(list(tree).props.label, expected);
     });
   }
 

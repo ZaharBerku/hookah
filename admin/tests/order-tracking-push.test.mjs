@@ -234,6 +234,17 @@ test("a plain-text successful update allows numbers to be added", async () => {
   assert.deepEqual(await recorded(), [a]);
 });
 
+test("an update refused as missing clears the recorded notifications", async () => {
+  await tracked([a]);
+  await f.db(table).insert({ ttn: a, subscription_id: "42", code: "5", code_at: 1 });
+  const summary = await run(({ path, method }) => {
+    if (path === list) return Response.json({ last_page: 1, items: [{ id: 42, type: "numbers", url }] });
+    if (method === "PUT") return new Response(null, { status: 404 });
+  });
+  assert.equal(summary.failed, 1);
+  assert.deepEqual(await f.db(table).first("code", "code_at"), { code: null, code_at: null });
+});
+
 test("stops after 20 pages without creating a duplicate on an incomplete search", async () => {
   const summary = await run(({ path }) => path !== auth && Response.json({ last_page: 21, items: [] }));
   assert.equal(summary.failed, 1);

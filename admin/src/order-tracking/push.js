@@ -44,7 +44,7 @@ const notifiedCodes = async (strapi, db, numbers) => {
   return new Map(rows.map(({ ttn, code }) => [ttn, code]));
 };
 
-// The order lock orders this write against a sweep that is deciding whether the order is settled.
+// Clearing poll_at under the order lock discards a carrier answer requested before this notification.
 const recordNotification = async (strapi, ttn, { code, at }) => {
   const shipment = await strapi.db.connection(SHIPMENTS).where({ ttn }).first("order_id");
   if (!shipment) return;
@@ -55,7 +55,7 @@ const recordNotification = async (strapi, ttn, { code, at }) => {
     if (row && dated && (at < known || (at === known && code === row.code))) return;
     const clear = dated && at > known && /^\d{1,4}$/.test(code);
     await trx(PUSH).where({ ttn }).update({ code: clear ? code : UNCLEAR, code_at: dated ? at : row?.code_at ?? null });
-    await trx(TRACKING).where({ order_id: shipment.order_id }).update({ settled_at: null });
+    await trx(TRACKING).where({ order_id: shipment.order_id }).update({ settled_at: null, poll_at: null });
   });
 };
 
@@ -135,6 +135,7 @@ const ensureSubscription = async (call, { url, secret }, db) => {
     if (match) {
       const found = subscription(match.id);
       const update = await call(found.path, "PUT", body);
+      if (update.status === 404) await db(PUSH).update({ code: null, code_at: null });
       if (update.status < 200 || update.status >= 300) throw new Error("Push update failed");
       return found;
     }

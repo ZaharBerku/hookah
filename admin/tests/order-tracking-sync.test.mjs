@@ -1028,7 +1028,12 @@ test("evidence of a parcel that sends notifications stays current for two days",
   assert.equal((await progress(order)).problem, "stale");
   await notifying(order, ttn);
   assert.equal((await progress(order)).problem, "verify");
-  await f.db(TRACKING).update({ settled_at: null });
+  const [first] = await f.db(SHIPMENTS).where({ order_id: order.id });
+  await f.db(SHIPMENTS).insert({ ...first, slot: 2, ttn: number() });
+  await f.db(TRACKING).update({ total: 2 });
+  assert.equal((await progress(order)).problem, "stale");
+  await f.db(SHIPMENTS).where({ slot: 2 }).delete();
+  await f.db(TRACKING).update({ total: 1, settled_at: null });
   assert.equal((await progress(order)).problem, "stale");
   await f.db(TRACKING).update({ settled_at: time });
   time += 2 * SWEEP_MS - 2 * POLL_MS;

@@ -321,7 +321,7 @@ test("a notification is confirmed by one regular sweep before the order returns 
   await post(notice(a, 7));
   await scheduler.tick();
   const row = await f.db(PUSH).first();
-  assert.deepEqual([row.code, Number(row.code_at)], ["7", Date.parse("2026-12-20T10:05:00Z")]);
+  assert.deepEqual([row.code, Number(row.code_at)], ["7", Date.parse("2026-12-20T10:05:00Z") * 1000]);
   assert.equal(calls.length, 2);
   time += 900_000;
   await scheduler.tick();
@@ -345,11 +345,13 @@ test("an older or repeated notification keeps the recorded status, and an unclea
   await post(at("7", "2026-12-20T10:05:00.000000Z"));
   await scheduler.tick();
   const row = await f.db(PUSH).first();
-  assert.deepEqual([row.code, Number(row.code_at)], ["7", Date.parse("2026-12-20T10:05:00Z")]);
+  assert.deepEqual([row.code, Number(row.code_at)], ["7", Date.parse("2026-12-20T10:05:00Z") * 1000]);
   time += 900_000;
   await scheduler.tick();
   assert.equal(Number((await f.db(TRACKING).first()).settled_at), time);
-  for (const unclear of [at("9", "2026-12-20T10:05:00.000000Z"), { number: a }]) {
+  await post(at("8", "2026-12-20T10:05:00.000001Z"));
+  assert.equal((await f.db(PUSH).first()).code, "8");
+  for (const unclear of [at("9", "2026-12-20T10:05:00.000001Z"), { number: a }]) {
     await f.db(TRACKING).update({ settled_at: time });
     await f.db(PUSH).update({ code: "7" });
     await post(unclear);
@@ -384,13 +386,39 @@ test("a notification that cannot be saved is refused and still checked", async (
       method: "POST", headers: { "content-type": "application/json", "x-np-key": secret },
       body: JSON.stringify(notice(a, 7)), signal: AbortSignal.timeout(3000),
     });
-    assert.equal(response.status, 500);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: "UNAVAILABLE" });
   } finally {
     strapi.db.connection = connection;
   }
   await scheduler.tick();
   assert.equal(failing, false);
   assert.equal(calls.length, 2);
+  assert.ok(!logs.some((line) => JSON.stringify(line).includes(a)));
+});
+
+test("a carrier answer requested before a notification is discarded", async () => {
+  const order = await tracked();
+  const scheduler = await start();
+  time += 900_000;
+  const gate = Promise.withResolvers(), entered = Promise.withResolvers();
+  respond = async (numbers) => {
+    entered.resolve();
+    await gate.promise;
+    return answer(numbers, 9);
+  };
+  const sweep = scheduler.tick();
+  await entered.promise;
+  respond = (numbers) => answer(numbers, 103);
+  try {
+    await post(notice(a, 103));
+  } finally {
+    gate.resolve();
+  }
+  await sweep;
+  await scheduler.tick();
+  assert.equal(calls.length, 3);
+  assert.equal(await f.statusOf(order), SHIPPED);
 });
 
 test("the 15-minute sweep keeps looking for a notified status that the carrier poll does not show yet", async () => {

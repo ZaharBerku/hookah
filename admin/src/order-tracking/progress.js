@@ -13,7 +13,7 @@ const PROBLEM_PRIORITY = Object.freeze([
   "slots", "verify", "manual", "transition", "unknown", "stale", "retry",
 ]);
 
-const progressOf = ({ total, shipments }, key, now, manual = false) => {
+const progressOf = ({ total, shipments, daily }, key, now, manual = false) => {
   const result = { total, registered: shipments.length, delivered: 0, accepted: 0, problem: null };
   if (!total && !shipments.length) return result;
   const problems = new Set();
@@ -26,7 +26,7 @@ const progressOf = ({ total, shipments }, key, now, manual = false) => {
     const { stage } = carrier;
     if (BLOCKED.has(stage)) {
       problems.add(stage);
-    } else if (!freshEvidence(carrier, key, now, shipment.daily ? SWEEP_MS : POLL_MS)) {
+    } else if (!freshEvidence(carrier, key, now, daily ? SWEEP_MS : POLL_MS)) {
       problems.add("stale");
     } else if (!["accepted", "created", "delivered"].includes(stage)) {
       problems.add(stage === "retry" || stage === "linked" ? stage : "unknown");
@@ -59,13 +59,14 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
     for (const order of orders) {
       const group = grouped.get(order.id) ?? [];
       const total = group[0]?.total ?? 0;
-      const shipments = group.filter((row) => row.slot != null).map((row) => ({
+      const parcels = group.filter((row) => row.slot != null);
+      const daily = group[0]?.settled_at != null && parcels.every((row) => notified.has(row.ttn));
+      const shipments = parcels.map((row) => ({
         slot: row.slot, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
-        daily: row.settled_at != null && notified.has(row.ttn),
       }));
       const manual = group[0]?.status_stamp !== statusStamp(order);
       const key = recipientKey(order);
-      const progress = progressOf({ total, shipments }, key, now, manual);
+      const progress = progressOf({ total, shipments, daily }, key, now, manual);
       if (!manual && group[0]?.failed_for === key) progress.problem = "transition";
       result.set(order.id, progress);
     }

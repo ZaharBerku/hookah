@@ -26,7 +26,7 @@ const latestHint = (history) => {
       hint = hint === null || hint === code ? code : conflicting;
     }
   }
-  return { hint, at: latestTime };
+  return { hint, at: Math.floor(latestTime / 1000) * 1_000_000 + Number(latestFraction) };
 };
 
 const registerOrderTrackingRoutes = (strapi) => {
@@ -55,10 +55,14 @@ const registerOrderTrackingRoutes = (strapi) => {
         const ttn = body?.number;
         if (typeof ttn === "string" && /^[1-9]\d{13}$/.test(ttn)) {
           const { hint = null, at } = latestHint(body.history_tracking);
-          try {
-            await recordNotification(strapi, ttn, { code: typeof hint === "string" ? hint : "", at });
-          } finally {
-            checkTracking(strapi, { ttn, hint });
+          const saved = await recordNotification(strapi, ttn, { code: typeof hint === "string" ? hint : "", at })
+            .then(() => true, () => false);
+          checkTracking(strapi, { ttn, hint });
+          if (!saved) {
+            strapi.log.warn("Tracking notification was not saved");
+            ctx.status = 503;
+            ctx.body = { error: "UNAVAILABLE" };
+            return;
           }
         }
         ctx.status = 200;

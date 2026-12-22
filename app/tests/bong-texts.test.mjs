@@ -92,7 +92,9 @@ const metadataEntries = (bong) =>
   strings(bong, "Bong").filter(([path]) => /\.Metadata\.\w+$/.test(path));
 
 const links = (text) =>
-  [...text.matchAll(/\]\(([^)]+)\)/g)].map(([, href]) => href);
+  [...text.matchAll(/(?<!!)\[[^\]\n]+\]\(([^)\s]+)\)/g)].map(
+    ([, href]) => href
+  );
 
 const isAllowedFaqLink = (m, locale, href, own) => {
   if (!href.startsWith(`/${locale}/`) || href === `/${locale}${own}`)
@@ -125,6 +127,18 @@ const deliveryAnswer = (faq, locale) =>
   faq
     .map(({ subtitle }) => subtitle)
     .find((text) => links(text).includes(`/${locale}/delivery-payment`));
+
+test("a link needs an anchor and a closed bracket pair", () => {
+  assert.deepEqual(links("Умови [доставки](/uk/delivery-payment)."), [
+    "/uk/delivery-payment"
+  ]);
+  for (const broken of [
+    "Умови доставки](/uk/delivery-payment).",
+    "Умови [](/uk/delivery-payment).",
+    "Умови ![доставки](/uk/delivery-payment)."
+  ])
+    assert.deepEqual(links(broken), [], broken);
+});
 
 test("a delivery answer is found by its link, whatever term it states", () => {
   const faq = (locale, term) => [

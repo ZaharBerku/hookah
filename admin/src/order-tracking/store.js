@@ -85,10 +85,13 @@ const recipientKey = (order) =>
 const statusStamp = ({ orderStatus, statusChangedAt }) =>
   JSON.stringify([orderStatus, statusChangedAt == null ? null : new Date(statusChangedAt)]);
 
-const trackStatusChange = async (trx, orderId, previous, next) => {
+const trackStatusChange = async (trx, orderId, previous, next, matchesPost) => {
   const tracking = trx(TRACKING).where({ order_id: orderId }).where("total", ">", 0);
   const row = await tracking.clone().first("status_stamp");
   if (!row) return;
+  if (previous.orderStatus === STATUS.cancelled && ACTIVE.includes(next.orderStatus) && !(await matchesPost())) {
+    await trx(SHIPMENTS).where({ order_id: orderId }).update({ positions: null });
+  }
   const before = ACTIVE.indexOf(previous.orderStatus);
   const forward = before >= 0 && ACTIVE.indexOf(next.orderStatus) > before;
   const follow = forward && row.status_stamp === statusStamp(previous);

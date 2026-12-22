@@ -31,11 +31,11 @@ beforeEach(() => {
   time = Date.now();
 });
 
-const postedOrder = async (existing) => {
+const postedOrder = async (existing, text = "order") => {
   const order = existing ?? await f.insertOrder({ status: PROCESSING, phone_number: "380000000000", name: "Test" });
   const channelMessageId = ++id;
   const thread = ++id;
-  await registerOrderPosts(strapi, order.id, [{ messageId: channelMessageId, text: "order" }]);
+  await registerOrderPosts(strapi, order.id, [{ messageId: channelMessageId, text }]);
   await recordThread(strapi, { channelMessageId, threadMessageId: thread });
   return { ...order, thread };
 };
@@ -86,12 +86,23 @@ test("tracks out of order without shipping or copying numbers to comments, repli
   assert.doesNotMatch(JSON.stringify([comments, replies(), await f.orderRow(order)]), new RegExp(first + "|" + second));
 });
 
-const parcelOrder = async (lines = [{ quantity: 2 }, { quantity: 1 }]) =>
-  postedOrder(await f.insertOrder({ status: PROCESSING, order: lines }));
+const parcelOrder = async (lines = [{ quantity: 2 }, { quantity: 1 }], original = null) => {
+  const items = lines.map((line, i) => ({ name: `Item ${i}`, price: 100, ...line }));
+  const text = items.map((item, i) => [
+    `${i + 1}️⃣ <b>Назва:</b> ${item.name}`,
+    `<b>Кількість:</b> ${item.quantity}`,
+    `<b>Ціна:</b> ${item.price} грн`,
+    "<b>Знижка:</b> 0%",
+  ].join("\n")).join("\n");
+  return postedOrder(await f.insertOrder({
+    status: PROCESSING, order: items, original_items: original && JSON.stringify(original),
+  }), text);
+};
 const parcelPositions = async (order) => (await state(order)).shipments.map((entry) => entry.positions);
 
 test("registration uses the line numbers shown before the first item change", async () => {
-  const order = await parcelOrder();
+  const order = await parcelOrder([{ position: 4, quantity: 2 }, { position: 7, quantity: 1 }]);
+  assert.equal(await send(order, `1/2 ${number()}: 4`), "rejected");
   assert.equal(await send(order, `1/2 ${number()}: 1-2`), "tracking");
   assert.deepEqual(await parcelPositions(order), [[1, 2]]);
   assert.equal(replies().at(-1), trackingReplies.progress(1, 2) + trackingReplies.withPositions([1, 2]));
@@ -110,7 +121,8 @@ test("a malformed position list gets its own guidance only after a valid waybill
 });
 
 test("missing and zero-quantity positions reject the whole list without renumbering remaining lines", async () => {
-  const order = await parcelOrder([{ position: 2, quantity: 0 }, { position: 4, quantity: 1 }]);
+  const order = await parcelOrder([{ position: 2, quantity: 0 }, { position: 4, quantity: 1 }],
+    Array.from({ length: 4 }, () => ({ quantity: 1 })));
   for (const bad of [9, 2, 1]) {
     assert.equal(await send(order, `1/2 ${number()}: 4, ${bad}`), "rejected");
     assert.deepEqual(await parcelPositions(order), []);
@@ -170,7 +182,9 @@ test("changing positions requires confirmation and rechecks the current order li
   assert.equal(replies().at(-1), trackingReplies.progress(1, 1) + trackingReplies.withPositions([2]));
   assert.deepEqual(await parcelPositions(order), [[2]]);
   const pending = await propose(order, ttn + ": 1");
-  await f.orders().where({ id: order.id }).update({ order: JSON.stringify([{ position: 2, quantity: 1 }]) });
+  await f.orders().where({ id: order.id }).update({
+    original_items: JSON.stringify(await f.storedItems(order)), order: JSON.stringify([{ position: 2, quantity: 1 }]),
+  });
   assert.equal(await send(order, pending), "rejected");
   assert.equal(replies().at(-1), trackingReplies.badPositions([1]));
   assert.deepEqual(await parcelPositions(order), [[2]]);
@@ -670,4 +684,12 @@ test("the webhook retries a failed admin check without leaking private input", a
     delete strapi.orderTelegramHandler;
     strapi.config.set("order-telegram", original);
   }
+});
+
+test("a short labelled waybill with a position list never ships an order", async () => {
+  const order = await postedOrder();
+  assert.equal(await send(order, "ТТН 1234: 1-4"), "rejected");
+  assert.equal(replies().at(-1), trackingReplies.invalid);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.ok(!client.calls.some(({ method }) => method === "setMessageReaction"));
 });

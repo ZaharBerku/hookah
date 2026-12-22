@@ -13,6 +13,7 @@ import {
   createOrderFixtures,
 } from "./order-fixtures.mjs";
 import { startStrapi } from "./support/strapi.mjs";
+import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { fakeClient } from "./support/telegram-client.mjs";
 
 const require = createRequire(import.meta.url);
@@ -22,6 +23,8 @@ const { readOrderTelegramConfig } = require("../src/order-telegram/settings.js")
 const { REPLIES } = require("../src/order-telegram/texts.js");
 const { describeMessage, saveComment } = require("../src/order-telegram/comments.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
+const { syncOrderToSheet } = require("../src/order-report/sheet-sync");
+const { SHIPMENTS, recipientKey, readTracking } = require("../src/order-tracking/store");
 const { REVIEW_UID } = require("../src/reviews/content-types.js");
 
 const CHANNEL_ID = -1001000000001;
@@ -1328,7 +1331,7 @@ test("an item command is refused when the order lines no longer match the post",
       .update({ order: JSON.stringify(edit(order.items)) });
     const before = await snapshotOf(order);
     const otherStock = await f.stock(other);
-    for (const text of ["➖ 2", "🚫 2"]) {
+    for (const text of ["➖ 2", "🚫 2", "📦 20450000000001: 1"]) {
       client.calls.length = 0;
       const update = say(order, text);
       assert.equal(await handle(update), "rejected", `${label}: ${text}`);
@@ -1672,3 +1675,33 @@ test("a long product rejection is sent as bounded replies to the same comment", 
     `посилання вказує на кілька товарів (${ambiguous}), дай повне посилання на товар.`);
   await assertUntouched(order, before);
 });
+
+for (const edited of [true, false]) {
+  test(`reopening ${edited ? "clears swapped" : "preserves unchanged"} parcel positions and cash`, async (t) => {
+    const previous = strapi.config.get("order-tracking");
+    t.after(() => strapi.config.set("order-tracking", previous));
+    strapi.config.set("order-tracking", { mode: "live", verified: true, apiKey: "test" });
+    const order = await itemOrder([1, 1]);
+    const ttn = String(20450000000000 + order.id);
+    assert.equal(await handle(say(order, `📦 1/2 ${ttn}: 1`)), "tracking");
+    const recipient = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+    const key = recipientKey(recipient);
+    await f.db(SHIPMENTS).where({ order_id: order.id }).update({ collected_for: key });
+    await f.products().where("od_id", order.items[0].odId).update({ purchase_price: 50 });
+    const fake = createFakeSheet();
+    const cash = async () => {
+      await syncOrderToSheet(strapi, fake.client, order.id);
+      return fake.cell("Доходи", "W2") ?? "";
+    };
+    assert.equal(await cash(), 50);
+    await f.updateOrder(order, { orderStatus: CANCELLED });
+    if (edited) await f.updateOrder(order, { order: [...order.items].reverse() });
+    await f.updateOrder(order, { orderStatus: PROCESSING });
+    await settle();
+    const [shipment] = (await readTracking(f.db, order.id)).shipments;
+    assert.equal(shipment.ttn, ttn);
+    assert.equal(shipment.collectedFor, key);
+    assert.deepEqual(shipment.positions, edited ? null : [1]);
+    assert.equal(await cash(), edited ? "" : 50);
+  });
+}

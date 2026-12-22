@@ -174,6 +174,7 @@ const stageOf = (order, row, now) => {
 const assess = (order, row, now, previous, key = recipientKey(order)) => {
   const mismatch = previous?.stage === "mismatch";
   const conflicts = mismatch ? { ...(previous.conflicts ?? { phone: previous.recipientKey }) } : {};
+  // A trustee phone is never recipient evidence, even in previously stored conflicts.
   delete conflicts.trustee;
   const masked = new Set(previous?.masked);
   const withMasks = (result) => masked.size ? { ...result, masked: [...masked] } : result;

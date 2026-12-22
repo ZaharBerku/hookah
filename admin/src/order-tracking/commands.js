@@ -29,7 +29,7 @@ const resemblesResume = (text) => {
 
 const parsePositions = (list) => {
   const positions = new Set();
-  const items = list.trim().replace(/,$/, "").trimEnd().replace(/\s*[-–]\s*/g, "-");
+  const items = list.trim().replace(/,$/, "").trimEnd().replace(/\s*[-–—−]\s*/g, "-");
   for (const item of items.split(/\s*,\s*|\s+/)) {
     const range = /^([1-9]\d?)(?:-([1-9]\d?))?$/.exec(item);
     if (!range) return null;
@@ -46,8 +46,9 @@ const parseTracking = (rest) => {
   if (text === "resume") return { type: "tracking", kind: "resume" };
   const looksLikeCommand = trackingStart.test(text) || resemblesResume(text) || tokenArgument.test(text) ||
     latinSlotStart.test(text) || (slotArgument.test(text) && !ttnLabel.test(text));
-  if (!looksLikeCommand && (text.match(/\p{N}/gu)?.length ?? 0) < 10) return null;
   const shipment = parcel.exec(text);
+  if (!looksLikeCommand && (text.match(/\p{N}/gu)?.length ?? 0) < 10 &&
+    !(shipment?.[5] && parsePositions(shipment[5]))) return null;
   if (shipment) {
     const [, replace, position, count, input, list] = shipment;
     const ttn = input.replace(ttnLabel, "").replace(/\p{Zs}/gu, "");

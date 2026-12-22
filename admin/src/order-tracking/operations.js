@@ -27,7 +27,7 @@ const validatePositions = (row, columns, shipments, { slot, positions }) => {
     const initial = row[columns.originalItems] == null;
     for (const [index, line] of lines.entries()) {
       if (toInteger(line?.quantity) > 0) {
-        active.add(initial && line.position == null ? index + 1 : toInteger(line.position));
+        active.add(initial ? index + 1 : toInteger(line.position));
       }
     }
   }

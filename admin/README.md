@@ -702,7 +702,9 @@ For `verify`, independently check the recipient of the direct shipment, then use
 
 The recipient can name a trusted person to collect the parcel in the Nova Poshta app. The bot ignores `TrusteeRecipientPhone` and checks `PhoneRecipient` against the order phone to establish identity.
 
-Forward changes between processing, confirmed and shipped keep tracking active, including standalone 👌 and 📦. A backstep, reopening a closed order or a missing or inconsistent status stamp pauses automatic transitions. Later forward commands, slot edits and recipient verification preserve the pause. To resume an open tracked order, send `📦 resume` and then `📦 confirm <code>`. This keeps all numbers and waits for fresh carrier evidence. Repeating a number or a count has no effect.
+Forward changes between processing, confirmed and shipped keep tracking active, including standalone 👌 and 📦. A backstep, reopening a closed order or a missing or inconsistent status stamp pauses automatic transitions. Later forward commands, slot edits and recipient verification preserve the pause. To resume an open tracked order, send `📦 resume` and then `📦 confirm <code>`. This keeps all numbers and waits for fresh carrier evidence. Repeating a number without a position list or repeating a count has no effect.
+
+If the order lines no longer match the published post, the bot rejects new position lists and clears stored lists when a cancelled order reopens. Waybill numbers and recorded receipts stay in place.
 
 One sequential request per order covers at most 99 numbers, with a ten-second timeout and a 2 MiB response limit. Each transition requires a single successful response covering every slot from 1 through N. The poller checks `Number`, the creation time against the order, and `PhoneRecipient` against the order phone. It checks available recipient names, city and branch for conflicts. The request phone, a masked phone and the sender phone cannot establish identity. Dates are interpreted in Kyiv time to the second. Unknown formats and ambiguous times require review.
 
@@ -717,11 +719,12 @@ In `live` mode the report counts each collected parcel independently. Codes 9–
 
 After a transition rolls back, the worker repeats the same checks under the order lock before recording a warning and keeping proven receipts for the report. The active list shows `Не вдалося змінити статус` for that recipient and tracking state. The next successful reconciliation clears the warning. A changed recipient, status or parcel set invalidates it. The warning carries no carrier response or exception text.
 
-`readTrackingProgress(strapi, orderIds, now = Date.now())` in `src/order-tracking/progress.js` returns a map from numeric order IDs to `{ total, registered, accepted, delivered, problem }`. Accepted includes delivered. Untracked orders have zero counts. Deleted orders are omitted. No personal data or waybill numbers are exposed. The first applicable code in the exported `PROBLEM_PRIORITY` wins across all slots and the order itself, or `null` if none applies.
+`readTrackingProgress(strapi, orderIds, now = Date.now())` in `src/order-tracking/progress.js` returns a map from numeric order IDs to `{ total, registered, accepted, delivered, problem }`. Accepted includes delivered. Untracked orders have zero counts. Deleted orders are omitted. No personal data or waybill numbers are exposed. A failed automatic transition overrides all slot problems. Otherwise the first applicable code in the exported `PROBLEM_PRIORITY` wins across all slots and the order itself, or `null` if none applies.
 
-1. `refused`, `return`, `redirected`, `deleted`, `old`, `mismatch`
-2. `linked`, `slots`, `verify`, `manual`
-3. `unknown`, `stale`, `retry`
+1. `transition`
+2. `refused`, `return`, `redirected`, `deleted`, `old`, `mismatch`
+3. `linked`, `slots`, `verify`, `manual`
+4. `unknown`, `stale`, `retry`
 
 ### Storefront settings
 

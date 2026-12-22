@@ -139,6 +139,9 @@ const mountForm = () => {
       runner.render(() => ContactForm({ formik })),
       (node) => {
         if (node.type === "Autocomplete") fields[node.props.name] = node.props;
+        if (node.type === "input" && node.props.type === "radio") {
+          fields[node.props.value] = node.props;
+        }
       }
     );
     return fields;
@@ -373,6 +376,50 @@ test("clearing the city field empties the city, the branch and the estimate", as
   assert.equal(fields.warehouses.currentValue, "");
   assert.equal(form.estimate.cityRef, null);
   assert.equal(form.map.options.city, null);
+});
+
+test("a branch typed by hand does not outlive a change of the city", async () => {
+  const form = mountForm();
+  form.map.options.onSelect(lvivDivision);
+  await form.failLookup();
+  form.view().courier.onChange();
+  form.view().warehouse.onChange();
+  form.view().warehouses.onChange({ target: { value: "Branch 5, Lviv" } });
+  assert.equal(form.view().warehouses.currentValue, "Branch 5, Lviv");
+  form.view().city.onChange({ target: { value: "Київ" } });
+  const fields = form.view();
+  assert.equal(fields.city.currentValue, "Київ");
+  assert.equal(fields.warehouses.currentValue, "");
+});
+
+test("a city list entry without its own wording keeps the confirmed city", async () => {
+  const form = mountForm();
+  form.settlements.push({ Ref: NOVE_KYIV.value, Present: "" });
+  form.map.options.onSelect(noveDivision);
+  await form.answerLookup(noveRecord);
+  assert.equal(
+    form.view().city.currentValue,
+    "село Нове, Києво-Святошинський, Київська"
+  );
+  assert.equal(form.estimate.cityRef, NOVE_KYIV.deliveryCity);
+  assert.equal(form.map.options.city.name, "Нове");
+});
+
+test("of two branches picked in a row only the last one sets the city", async () => {
+  const form = mountForm();
+  form.map.options.onSelect(noveDivision);
+  form.view();
+  form.map.options.onSelect(lvivDivision);
+  form.view();
+  const [first, second] = form.branchLookups;
+  second.resolve({ success: true, data: [lvivRecord] });
+  await flush();
+  first.resolve({ success: true, data: [noveRecord] });
+  await flush();
+  const fields = form.view();
+  assert.equal(fields.city.currentValue, "місто Львів, Львівська");
+  assert.equal(fields.warehouses.currentValue, lvivDivision.name);
+  assert.equal(form.estimate.cityRef, lvivRecord.CityRef);
 });
 
 test("the map is switched off for courier delivery", async () => {

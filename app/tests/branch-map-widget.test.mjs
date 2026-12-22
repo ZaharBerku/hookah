@@ -243,4 +243,5 @@ test("a blocked map script shows the error and a retry loads it again", async ()
   assert.equal(map.scripts.length, 2);
   await map.sdkArrives();
   assert.equal(map.render().status, "ready");
+  map.unmount();
 });

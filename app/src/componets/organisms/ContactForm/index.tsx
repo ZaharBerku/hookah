@@ -127,13 +127,13 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       location: currentLocation
     });
     formik.setFieldValue("city", value);
-    if (selectCityRef || mapBranch) forgetCity();
+    if (selectCityRef || mapBranch || formik.values.warehouses) forgetCity();
   };
 
   const handleClearCity = () => {
     cityLookup.current += 1;
     formik.setFieldValue("city", "");
-    if (selectCityRef || mapBranch) forgetCity();
+    if (selectCityRef || mapBranch || formik.values.warehouses) forgetCity();
   };
 
   const handleSelectCity = (option: OptionsType) => {
@@ -180,7 +180,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       });
       const addresses: Settlement[] | undefined = data?.[0]?.Addresses;
       const listed = addresses?.find((address) => address.Ref === city.value);
-      return listed ? cityOf(listed) : city;
+      return listed?.Present ? { ...city, label: listed.Present } : city;
     } catch {
       return city;
     }

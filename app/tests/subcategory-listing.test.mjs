@@ -562,3 +562,21 @@ test("a bowl brand page loads no materials", async () => {
     );
   }
 });
+
+test("the listing intro paragraph is present only with intro text", () => {
+  const { ProductsPage } = loadListing();
+  const markup = (intro) =>
+    renderToStaticMarkup(
+      renderProductsPage(ProductsPage, {
+        label: "Bowls",
+        category: "accessory",
+        list: null,
+        intro
+      })
+    );
+  assert.match(
+    markup("Available."),
+    /<p [^>]*id="listing-intro"[^>]*>Available\.<\/p>/
+  );
+  assert.doesNotMatch(markup(undefined), /listing-intro|<p[ >]/);
+});

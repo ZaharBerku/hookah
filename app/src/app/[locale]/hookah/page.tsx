@@ -19,6 +19,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingIntro } from "@/lib/listingIntro";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -70,6 +71,11 @@ export default async function Hookah(props: {
     laterPage ? null : getCategoryPriceRange(Category.HOOKAH)
   ]);
 
+  const intro =
+    laterPage || !tFAQ.has("intro")
+      ? undefined
+      : await listingIntro(tFAQ.raw("intro"), async () => priceRange);
+
   const mainEntity = tFAQ
     .raw("faq")
     .map(({ title, subtitle }: { title: string; subtitle: string }) => ({
@@ -105,6 +111,7 @@ export default async function Hookah(props: {
           t("title"),
           breadcrumbs
         )}
+        intro={intro}
         list={data.brands.data}
         category={Category.HOOKAH}
       />

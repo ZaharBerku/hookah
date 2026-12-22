@@ -233,7 +233,10 @@ const ProductsPage: FC<ProductsPageProps> = ({
     <section className="relative flex flex-col gap-4 w-full">
       <Typography className="select-none" tag="h1" text={label} />
       {intro ? (
-        <p className="text-black text-opacity-70 text-sm font-normal">
+        <p
+          id="listing-intro"
+          className="text-black text-opacity-70 text-sm font-normal"
+        >
           {intro}
         </p>
       ) : null}

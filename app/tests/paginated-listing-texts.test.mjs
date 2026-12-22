@@ -627,10 +627,12 @@ test("all populated brand pages have distinct localized H1s and descriptions", a
     "accessory/kolbi/pid-rizbu-ta-klik/2x2-hookah",
     "hookah/sunpipe",
     "accessory/shhipczi/2x2-hookah",
-    "bong/shlify/420-series"
+    "bong/shlify/420-series",
+    "hookah/dschinni",
+    "pod/kartrydzhi/elf-bar"
   ]);
   paths.delete("accessory/inshi-aksesuary-dlia-kalianu/yahya");
-  assert.equal(paths.size, 238);
+  assert.equal(paths.size, 240);
 
   const photo = "https://cdn.test/7.webp";
   const sharedProduct = product({ page: 1 });
@@ -717,10 +719,10 @@ test("all populated brand pages have distinct localized H1s and descriptions", a
       .map((group) => group.join(" = "))
       .join("\n");
   };
-  assert.equal(new Set(headings.map(normalize)).size, 476, conflicts(headings));
+  assert.equal(new Set(headings.map(normalize)).size, 480, conflicts(headings));
   assert.equal(
     new Set(descriptions.map(normalize)).size,
-    476,
+    480,
     conflicts(descriptions)
   );
 });

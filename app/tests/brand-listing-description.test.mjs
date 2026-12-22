@@ -220,8 +220,8 @@ for (const locale of ["uk", "ru"]) {
     assert.match(
       text,
       uk
-        ? /Діаметр шліфа Amsterdam вказано в назві моделі/
-        : /Диаметр шлифа Amsterdam указан в названии модели/
+        ? /Діаметр шліфа вказано в назві моделі Amsterdam/
+        : /Диаметр шлифа указан в названии модели Amsterdam/
     );
     assert.doesNotMatch(text, /тип з’єднання|тип соединения/);
     assert.ok(text.endsWith(age));
@@ -258,19 +258,14 @@ for (const locale of ["uk", "ru"]) {
           assert.match(text, /немає товарів|нет товаров/);
         else if (list?.pagination.total !== 5)
           assert.match(text, /Ціну й наявність|Цена и наличие/);
-        else
-          assert.match(
-            text,
-            category === "pod"
-              ? /підтримуваний опір випарника|поддерживаемое сопротивление испарителя/
-              : /матеріал і висоту|материал и высота/
-          );
-        if (category === "pod" && list?.pagination.total === 5) {
+        else if (category === "bong")
+          assert.match(text, /матеріал і висоту|материал и высота/);
+        else {
           assert.match(
             text,
             uk
-              ? /У картці — ємність акумулятора/
-              : /В карточке — ёмкость батареи/
+              ? /У картці товару — ємність акумулятора, потужність і підтримуваний опір випарника/
+              : /В карточке товара — емкость аккумулятора, мощность и сопротивление испарителя/
           );
           assert.ok(lengthOf(text) <= 160, text);
         }
@@ -282,6 +277,50 @@ for (const locale of ["uk", "ru"]) {
       }
     }
   });
+  const empty = uk
+    ? "У цьому розділі Hookah Store зараз немає товарів. Інші бренди можна переглянути в каталозі."
+    : "В этом разделе Hookah Store сейчас нет товаров. Другие марки представлены в каталоге магазина.";
+  for (const [source, options, expected] of [
+    [
+      "direct",
+      {
+        category: "hookah",
+        heading: uk
+          ? "Шахти та кальяни Karma (Карма)"
+          : "Шахты и кальяны Karma (Карма)",
+        written: messages[locale].Hookah.Brands.karma.Metadata.description
+      },
+      uk
+        ? "Шахти та кальяни Karma (Карма) з анодованого алюмінію й нержавіючої сталі: компактні 0.1 і 1.1, лінійка 3.0 з версією Mini та шахти 3.1–3.3."
+        : "Шахты и кальяны Karma (Карма) из анодированного алюминия и нержавеющей стали: компактные 0.1 и 1.1, линейка 3.0 с версией Mini и шахты 3.1–3.3."
+    ],
+    [
+      "ICU-selected",
+      {
+        type: "shlangi",
+        heading: uk ? "Шланги Storm для кальяну" : "Шланги Storm для кальяна"
+      },
+      uk
+        ? "Шланг Storm із гнучкого пластику має довжину 150 см у зборі. Модель розрахована на одне використання."
+        : "Шланг Storm из гибкого пластика имеет длину 150 см в сборе. Модель рассчитана на одно использование."
+    ]
+  ]) {
+    test(`${locale} replaces ${source} copy only for a confirmed empty listing`, async () => {
+      for (const list of [
+        listing(1),
+        null,
+        undefined,
+        listing("0"),
+        listing(-1)
+      ]) {
+        assert.equal(await describe(list, options), expected);
+      }
+      assert.equal(
+        await describe(listing(0), options),
+        `${options.heading}. ${empty}`
+      );
+    });
+  }
   test(`${locale} preserves written clay copy only on page one and skips fixed prices`, async () => {
     const written =
       messages[locale].Accessory.Types.chasha.Subtypes.hlyniani.Brands.storm

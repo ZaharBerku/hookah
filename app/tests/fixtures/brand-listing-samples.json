@@ -1126,6 +1126,11 @@
       "total": 84,
       "uk": "Шахта кальяну Aroma X-Ray Wood White"
     },
+    "hookah/dschinni": {
+      "ru": "Кальян Dschinni Botan",
+      "total": 1,
+      "uk": "Кальян Dschinni Botan"
+    },
     "hookah/embery": {
       "ru": "Шахта кальяна Embery MONO-H 4.0 Black",
       "total": 10,
@@ -1201,6 +1206,11 @@
       "total": 75,
       "uk": "КАЛЬЯН YAHYA L-1 (Чорний)"
     },
+    "pod/kartrydzhi/elf-bar": {
+      "ru": "Картридж Elf Bar ELFX 0,8 Ом, 3 мл",
+      "total": 1,
+      "uk": "Картридж Elf Bar ELFX 0,8 Ом, 3 мл"
+    },
     "pod/pod-systemy/elf-bar": {
       "ru": "Под-система Elf Bar ELFX белый",
       "total": 5,
@@ -1244,6 +1254,7 @@
     "cocotime": "Cocotime",
     "craft": "Craft",
     "dope-bros": "Dope Bros",
+    "dschinni": "Dschinni",
     "dutch": "Dutch",
     "dutch-cones": "Dutch Cones",
     "elf-bar": "Elf Bar",

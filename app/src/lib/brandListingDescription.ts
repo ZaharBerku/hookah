@@ -69,7 +69,12 @@ export async function brandListingDescription(
   input: DescriptionInput
 ): Promise<string> {
   const { locale, category, heading, page, list } = input;
-  if (page === 1 && (category === "hookah" || category === "accessory")) {
+  const total = list?.pagination?.total;
+  if (
+    total !== 0 &&
+    page === 1 &&
+    (category === "hookah" || category === "accessory")
+  ) {
     const written =
       input.written ??
       (category === "accessory"
@@ -94,7 +99,6 @@ export async function brandListingDescription(
   const age = restricted ? t("age") : "";
   const compose = (...facts: string[]) =>
     [subject, ...facts, age].filter(Boolean).join(" ");
-  const total = list?.pagination?.total;
   if (total === 0) return compose(t("empty"));
   if (
     !list ||

@@ -107,6 +107,10 @@ export function trackSearch(searchTerm: string) {
   if (tag) prepareGoogleEvent(tag, "search")({ search_term: searchTerm });
 }
 
+export function trackBranchMap(action: "open" | "select") {
+  capturePostHog(`branch_map_${action}`, {});
+}
+
 export function trackPromotionClick(bannerId: BannerId): void {
   capturePostHog("select_promotion", {
     banner_id: bannerId,

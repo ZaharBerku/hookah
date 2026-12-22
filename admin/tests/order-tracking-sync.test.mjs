@@ -763,6 +763,17 @@ test("cancellation in flight keeps the stock released and never applies a late r
   assert.equal((await state(order)).shipments[0].carrier, null);
 });
 
+test("a shipment edit resets both claims and allows another sweep in the same window", async () => {
+  const { order, ttn } = await tracked();
+  await poll([row(ttn, 1)]);
+  const replacement = number();
+  await confirm(order, "replace 1/1 " + replacement);
+  const claims = await f.db(TRACKING).where({ order_id: order.id }).first();
+  assert.equal(claims.poll_at, null);
+  assert.equal(claims.sweep_at, null);
+  assert.equal((await poll([row(replacement)])).done, 1);
+});
+
 test("two workers in the same window make one lookup, and an expired worker cannot overwrite newer evidence", async () => {
   const { order, ttn } = await tracked();
   let calls = 0;

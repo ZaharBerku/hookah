@@ -11,6 +11,7 @@ export async function GET(request: NextRequest) {
     const findByString = searchParams.get("findByString") || "";
     const settlementRef = searchParams.get("settlementRef") || "";
     const typeOfWarehouseRef = searchParams.get("typeOfWarehouseRef") || "";
+    const warehouseRef = searchParams.get("warehouseRef") || "";
     const page = searchParams.get("page") || "1";
     const language = searchParams.get("location") || "uk";
     const method = searchParams.get("method") || "searchSettlements";
@@ -32,7 +33,8 @@ export async function GET(request: NextRequest) {
           CityName: cityName,
           Limit: "15",
           Page: page,
-          Language: language
+          Language: language,
+          ...(warehouseRef && { Ref: warehouseRef })
         }
       }
     });

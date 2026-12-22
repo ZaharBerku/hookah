@@ -290,7 +290,7 @@ export const LANDING_SELECTIONS: Record<
         product(294, "shahta-kalyanu-gramm-era-proxima-centauri"),
         product(1417, "aroma-zulu-poly-black-4583349181")
       ],
-      fill: byId(2232, 791)
+      fill: byId(2232, 791, 787, 788, 789, 790)
     },
     uzhhorod: {
       products: [
@@ -323,7 +323,7 @@ export const LANDING_SELECTIONS: Record<
         product(1330, "totem-monolit-optima-chocolate-4583348551"),
         product(1314, "storm-mini-dark-crystal-glass-92c-clear-4583349314")
       ],
-      fill: byId(737, 736)
+      fill: byId(737, 736, 732, 733, 734, 735)
     }
   },
   swipe: {

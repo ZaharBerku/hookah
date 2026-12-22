@@ -338,8 +338,8 @@ test("the delivery block states the recorded term, prices, branch counts and dat
     title: "Доставка по Києву",
     items: [
       messages.uk.CityDelivery.sent,
-      `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн, до 1 дня після відправлення.`,
-      `Кур'єр: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, до 1 дня після відправлення. Обирається при оформленні.`,
+      `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн, зазвичай 1 день після відправлення.`,
+      `Кур'єр: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, зазвичай 1 день після відправлення. Обирається при оформленні.`,
       `Відділень Нової пошти в Києві: ${facts.kyiv.branches}. Поштоматів: ${facts.kyiv.postomats}.`
     ],
     note: `Тариф Нової пошти на ${recorded.recordedAt.split("-").reverse().join(".")}. Посилка 3 кг, оголошена вартість 2000 грн. Відправлення в будній день, оплачує отримувач. [Умови доставки й оплати](/uk/delivery-payment).`
@@ -352,7 +352,7 @@ test("the delivery block states the recorded term, prices, branch counts and dat
   assert.equal(pod.title, "Доставка в Харьков");
   assert.equal(
     pod.items[1],
-    `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн, до 1 дня после отправки.`
+    `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн, обычно 1 день после отправки.`
   );
   assert.equal(pod.items.at(-1), messages.ru.CityDelivery.adults);
   assert.match(pod.note, /Посылка 0,3 кг, объявленная стоимость 700 грн/);
@@ -1035,7 +1035,7 @@ const showAvailable = (section, slug, soldOut) => {
   );
 };
 
-test("new selections refill a missing pick in order, skipping unavailable reserves", () => {
+test("new selections append eligible reserves after the remaining picks", () => {
   for (const landing of SELECTIONS.filter(({ slug }) =>
     Object.hasOwn(NEW_CITY_COUNTS, slug)
   )) {

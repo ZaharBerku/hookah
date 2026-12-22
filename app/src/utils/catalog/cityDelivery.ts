@@ -53,7 +53,7 @@ type CityForms = { name: string; of: string; in: string; into: string };
 type DeliveryTexts = {
   title: string;
   dayForms: [string, string, string];
-  nextDay: string;
+  oneDay: string;
   inDays: string;
   sent: string;
   branch: string;
@@ -96,7 +96,7 @@ const days = (texts: DeliveryTexts, count: number) =>
   `${count > 1 ? "1–" : ""}${count} ${texts.dayForms[pluralIndex(count)]}`;
 
 const term = (texts: DeliveryTexts, count: number) =>
-  count === 1 ? texts.nextDay : fill(texts.inDays, { days: count });
+  count === 1 ? texts.oneDay : fill(texts.inDays, { days: count });
 
 const money = (value: number) => String(Math.round(value));
 

@@ -15,15 +15,22 @@ const product = (id) => ({
   attributes: { name: `Product ${id}`, price: 100, compositeId: id }
 });
 
-const Card = ({ card, heading = "h3" }) =>
-  React.createElement(heading, null, card.attributes.name);
-
 const loadSection = () =>
   createLoader({
     "next-intl": { useTranslations: () => (key) => key },
     "@/componets/atoms": { Button: () => null, Icon: () => null },
+    "@/componets/atoms/Stars": { Stars: () => null, formatRating: String },
+    "@/componets/atoms/Typography": createLoader({})(
+      resolve(src, "componets/atoms/Typography/index.tsx")
+    ),
+    "@/componets/molecules/Price": { Price: () => null },
     "@/hoc": { WrapperActionsProduct: ({ children }) => children },
-    "../Card": { __esModule: true, default: Card }
+    "@/utils/navigation": {
+      Link: ({ children, href }) => React.createElement("a", { href }, children)
+    },
+    "./CardFooter": { CardFooter: () => null },
+    "./CardHeader": { CardHeader: () => null },
+    "./DisabledCape": { DisabledCape: () => null }
   })(resolve(src, "componets/organisms/ProductSection/index.tsx"));
 
 test("a product card names its product with the heading level it is given", () => {

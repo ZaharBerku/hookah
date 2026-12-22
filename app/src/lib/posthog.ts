@@ -45,12 +45,20 @@ function captureLanding(posthog: PostHog) {
   );
 }
 
+function startRecording() {
+  try {
+    client?.startSessionRecording();
+  } catch {
+    // A recorder that fails to start must not drop the events behind it.
+  }
+}
+
 function onFirstInteraction() {
   for (const type of INTERACTIONS) {
     window.removeEventListener(type, onFirstInteraction, LISTENER);
   }
   interacted = true;
-  client?.startSessionRecording();
+  startRecording();
 }
 
 export function watchFirstInteraction() {
@@ -76,7 +84,7 @@ export function loadPostHog() {
         disable_session_recording: true
       });
       client = posthog;
-      if (interacted) posthog.startSessionRecording();
+      if (interacted) startRecording();
       else watchFirstInteraction();
       captureLanding(posthog);
       for (const [event, properties, timestamp] of pending.splice(0)) {

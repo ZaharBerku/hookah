@@ -259,7 +259,10 @@ const renderFilter = ({
     "react-hot-toast": { success() {}, error() {} },
     "@/componets/atoms/Button": { Button: element("button") },
     "@/componets/atoms/Icon": { Icon: () => null },
-    "@/componets/atoms/Typography": { Typography: element("h3") },
+    "@/componets/atoms/Typography": {
+      Typography: ({ tag = "p", variant: _variant, text, ...props }) =>
+        React.createElement(tag, props, props.children ?? text)
+    },
     "@/componets/molecules/CloseButton": { CloseButton: () => null },
     "@/componets/molecules/SliderBar": { SliderBar: () => null },
     "@/hooks": {
@@ -302,6 +305,19 @@ const textOf = (html) =>
   html
     .replace(/<span aria-hidden="true"[^>]*>[^<]*<\/span>/g, "")
     .replace(/<[^>]+>/g, "");
+
+test("the filter panel title is a second-level heading", () => {
+  for (const isDesktop of [true, false]) {
+    const { html } = renderFilter({
+      props: { isDesktopFilter: isDesktop },
+      isDesktop
+    });
+    assert.deepEqual(
+      Array.from(html.matchAll(/<(h[1-6])[\s>]/g), ([, tag]) => tag),
+      ["h2"]
+    );
+  }
+});
 
 test("options render without counts when facets are null", () => {
   const { html, facetRequests } = renderFilter({
@@ -370,8 +386,10 @@ test("previous counts render muted while new ones load", () => {
   const fresh = renderFilter({ props: { isDesktopFilter: true }, facets });
   assert.doesNotMatch(fresh.html, />Beta</);
   assert.equal(countClasses(fresh.html).length, 3);
+  const textOpacity = (classes) =>
+    classes.filter((c) => c.startsWith("text-opacity-"));
   for (const classes of countClasses(fresh.html)) {
-    assert.ok(classes.includes("text-opacity-60"));
+    assert.deepEqual(textOpacity(classes), ["text-opacity-60"]);
     assert.ok(!classes.some((c) => /^opacity-/.test(c)));
   }
 
@@ -382,8 +400,7 @@ test("previous counts render muted while new ones load", () => {
   });
   assert.equal(countClasses(stale.html).length, 4);
   for (const classes of countClasses(stale.html)) {
-    assert.ok(classes.includes("text-opacity-25"));
-    assert.ok(!classes.includes("text-opacity-40"));
+    assert.deepEqual(textOpacity(classes), ["text-opacity-25"]);
     assert.ok(!classes.some((c) => /^opacity-/.test(c)));
   }
 });

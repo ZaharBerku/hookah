@@ -94,13 +94,18 @@ test("transit descriptions corroborate only their own codes and never a receipt"
   for (const [StatusCode, Status] of [
     [4, "Відправлення у місті Київ."], ["41", "Відправлення у місті Київ."],
     [5, "Відправлення прямує до міста Київ."], [6, arrival],
+    [5, "Відправлення прямує до м. Дніпро."],
+    [6, "Відправлення у м. Чернівці. Очікуйте повідомлення про прибуття"],
     [7, "Прибув у відділення"], [8, "Прибув на відділення (завантажено в Поштомат)"],
     [101, "На шляху до одержувача"], [4, "Відправлення у місті Кам’янець-Подільський."],
     [5, "Відправлення прямує до міста Біла Церква."],
   ]) {
     const transit = { StatusCode, Status, RecipientDateTime: "" };
     assert.deepEqual(assessWith(transit), { stage: "accepted", identity: "matched" }, Status);
-    assert.equal(assessWith({ ...transit, StatusCode: StatusCode === 5 ? 4 : 5 }).stage, "unknown");
+    for (const other of [4, 5, 6, 7]) {
+      if (other === StatusCode || (other === 4 && StatusCode === "41")) continue;
+      assert.equal(assessWith({ ...transit, StatusCode: other }).stage, "unknown");
+    }
     assert.equal(assessWith({ Status }).stage, "unknown");
     assert.equal(assessWith({ StatusCode, Status }).stage, "unknown");
     assert.equal(assessWith({ ...transit, Status: Status + " Частково" }).stage, "linked");
@@ -115,6 +120,9 @@ test("incomplete, contradictory and unverified descriptions cannot authorize a t
     [4, "Відправлення у місті Не Прийнято."], [41, "Відправлення у місті Невідомо."],
     [5, "Відправлення прямує до міста Київ, але ще не надано до відправки."],
     [5, "Відправлення не прямує до міста Київ."], [5, "Відправлення прямує до міста 123."],
+    [5, "Відправлення прямує до м. Не Прийнято."], [5, "Відправлення прямує до м. Дніпро"],
+    [6, "Відправлення у м. Чернівці."], [6, "Відправлення у м. Невідомо. Очікуйте повідомлення про прибуття"],
+    [6, "Відправлення у місті Чернівці. Очікуйте повідомлення про прибуття"],
     [6, arrival.replace("21-12", "32-13")], [6, arrival.replace("21-12", "31-02")],
     [6, arrival.replace("-42", "-43")], [6, arrival.split(". ")[0]],
     [7, "Не прибув у відділення"], [8, "Прибув на відділення (не завантажено в Поштомат)"],
@@ -189,6 +197,22 @@ test("compares explicit recipient evidence, never the request phone, sender or m
     { RecipientFullNameEW: "Another Client" }, { TrusteeRecipientPhone: "380500000001" },
     { WarehouseRecipientNumber: 7 }, { WarehouseRecipient: "Відділення №7" },
   ]) assert.equal(assessWith(fields).identity, "mismatch");
+});
+
+test("only an empty basis list clears the link check and other evidence still applies", () => {
+  const direct = { CreatedOnTheBasis: [], Redelivery: 0 };
+  assert.deepEqual(assessWith(direct), { stage: "delivered", identity: "matched" });
+  assert.equal(assessWith({ ...direct, RecipientDateTime: undefined }).stage, "unknown");
+  assert.equal(assessWith({ ...direct, TrusteeRecipientPhone: "380500000001" }).stage, "mismatch");
+  assert.equal(assessWith({ ...direct, PartialReturnGoods: [{}] }).stage, "return");
+  assert.equal(assessWith({ ...direct, ReturnNumber: ttn }).stage, "return");
+  for (const fields of [
+    { Redelivery: 1 }, { CreatedOnTheBasisNumber: [] }, { LastCreatedOnTheBasisDocumentType: "Return" },
+    { OwnerDocumentNumber: [] }, { UndeliveryReasons: [] },
+  ]) assert.equal(assessWith({ ...direct, ...fields }).stage, "linked");
+  for (const CreatedOnTheBasis of [[ttn], [{}], [null], [[]], { length: 0 }, "[]", null, false, 0, ""]) {
+    assert.equal(assessWith({ CreatedOnTheBasis }).stage, "linked");
+  }
 });
 
 test("ambiguous links and failed attempts do not prove a return or a collection", () => {

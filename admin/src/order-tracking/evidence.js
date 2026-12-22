@@ -3,7 +3,7 @@
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
 const {
-  cityPrefix, region, branchNumber, spellingVariant, deliveryLabel, acceptanceLabel, isTransitCity, transitLabels,
+  cityPrefix, region, branchNumber, spellingVariant, deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel,
   returnLabel, refusalLabel, redirectLabel, problemLabel,
 } = require("./uk");
 
@@ -33,8 +33,10 @@ const returned = (row) =>
 const indirect = (row) => [
   row.LightReturnNumber, row.ReturnNumber, row.IsLightReturn, row.IsReturn,
   Array.isArray(row.PartialReturnGoods) ? row.PartialReturnGoods.length : row.PartialReturnGoods,
-].some(filled) || Object.entries(row).some(([field, value]) =>
-  /^(?:OwnerDocument|CreatedOnTheBasis|LastCreatedOnTheBasis|Redelivery|UndeliveryReasons)/.test(field) && filled(value));
+].some(filled) || Object.entries(row).some(([field, value]) => {
+  if (field === "CreatedOnTheBasis") return !Array.isArray(value) || value.length !== 0;
+  return /^(?:OwnerDocument|CreatedOnTheBasis|LastCreatedOnTheBasis|Redelivery|UndeliveryReasons)/.test(field) && filled(value);
+});
 
 const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
 const city = (value) => words(String(value ?? "").split(/[,(]/)[0].trim().replace(cityPrefix, ""));
@@ -134,7 +136,7 @@ const recipientChecks = (order, row) => {
 
 const corroboratesAcceptance = (order, row, code, label) => {
   if (acceptanceLabel.test(label)) return true;
-  const match = transitLabels[code]?.exec(label);
+  const match = matchTransitLabel(code, label);
   if (!match) return false;
   const [, place, number, day, month] = match;
   if (place && !isTransitCity(place)) return false;

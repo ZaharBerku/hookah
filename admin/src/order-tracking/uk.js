@@ -25,6 +25,11 @@ const transitLabels = {
   8: /^прибув на відділення \(завантажено в поштомат\)\.?$/iu,
   101: /^на шляху до одержувача\.?$/iu,
 };
+const shortTransitLabels = {
+  5: /^відправлення прямує до м\. ([а-яіїєґ’'ʼ -]{2,80})\.$/iu,
+  6: /^відправлення у м\. ([а-яіїєґ’'ʼ -]{2,80})\. очікуйте повідомлення про прибуття$/iu,
+};
+const matchTransitLabel = (code, label) => transitLabels[code]?.exec(label) ?? shortTransitLabels[code]?.exec(label);
 const returnLabel = /^повернення(?: відправнику)?\.?$|повернуто|повернено|повернення товару|часткове повернення|відправлення отримано (?:після повернення|відправником)/iu;
 const refusalLabel = /відмов(?:а від отримання|ився|илася|ивсь)/iu;
 const redirectLabel = /переадресовано/iu;
@@ -79,5 +84,5 @@ const replies = {
 
 module.exports = {
   ttnLabel, resumeLayout, replies, novaName, cityPrefix, branchNumber, spellingVariant,
-  region, deliveryLabel, acceptanceLabel, isTransitCity, transitLabels, returnLabel, refusalLabel, redirectLabel, problemLabel,
+  region, deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
 };

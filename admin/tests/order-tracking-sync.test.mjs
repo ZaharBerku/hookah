@@ -171,6 +171,27 @@ test("never combines replies across polls, ships on acceptance and pays once on 
   assert.equal(telegram.calls.length, 2);
 });
 
+test("an empty basis list permits transit but a separate trustee phone blocks collection", async () => {
+  const { order, ttn } = await tracked();
+  const direct = { CreatedOnTheBasis: [], Redelivery: 0 };
+  for (const [code, Status] of [
+    [5, "Відправлення прямує до м. Дніпро."],
+    [6, "Відправлення у м. Чернівці. Очікуйте повідомлення про прибуття"],
+    [7, "Прибув у відділення"],
+  ]) {
+    await poll([row(ttn, code, { ...direct, Status, RecipientDateTime: undefined })]);
+    assert.deepEqual(await progress(order), { total: 1, registered: 1, accepted: 1, delivered: 0, problem: null });
+    assert.equal(await f.statusOf(order), SHIPPED);
+    next();
+  }
+  await poll([row(ttn, 9, { ...direct, TrusteeRecipientPhone: "380500000001" })]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  next();
+  await poll([row(ttn, 9, direct)]);
+  assert.equal((await progress(order)).problem, "mismatch");
+  assert.equal(await f.statusOf(order), SHIPPED);
+});
+
 test("off and dry-run leave the order, evidence, Telegram, stock and report untouched", async () => {
   const product = await f.catalog.coal();
   const order = await makeOrder(product);

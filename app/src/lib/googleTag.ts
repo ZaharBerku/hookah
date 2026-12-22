@@ -1,9 +1,7 @@
 import {
   currentPage,
-  observeEarlyPages,
-  onFirstInteraction,
-  onNextInteraction,
-  type AnalyticsPage
+  createAnalyticsLoader,
+  observeEarlyPages
 } from "@/lib/analyticsStartup";
 
 export const measurementId =
@@ -46,50 +44,97 @@ type TagCommand =
 
 export type GoogleTag = (...command: TagCommand) => void;
 type TagWindow = Window & {
-  dataLayer?: IArguments[];
+  dataLayer?: (IArguments | (() => void))[];
   gtag?: GoogleTag;
   hookahGoogleTagId?: string;
 };
 
-let requested = false;
 let loaded = false;
+let exhausted = false;
 let stopPages: (() => void) | undefined;
+const readyListeners = new Set<(ready: boolean) => void>();
+const loader = createAnalyticsLoader(loadGoogleTag, () => {
+  exhausted = true;
+  notifyReady();
+});
 
-function loadGoogleTag() {
-  if (requested || !isGoogleTagEnabled()) return;
-  requested = true;
-  const retry = () => {
-    requested = false;
-    onNextInteraction(loadGoogleTag);
-  };
+function notifyReady() {
+  readyListeners.forEach((callback) => callback(loaded));
+  readyListeners.clear();
+}
+
+export function onGoogleTagReady(callback: (ready: boolean) => void) {
+  if (loaded || exhausted) callback(loaded);
+  else readyListeners.add(callback);
+  return () => readyListeners.delete(callback);
+}
+
+function handOver() {
+  if (loaded) return;
+  currentPage();
+  loaded = true;
+  stopPages?.();
+  notifyReady();
+}
+
+function loadGoogleTag(failed: () => void) {
+  if (loaded || !isGoogleTagEnabled()) return;
   try {
+    const browser = window as TagWindow;
+    browser.dataLayer ??= [];
+    if (!browser.dataLayer.includes(handOver)) browser.dataLayer.push(handOver);
     const script = document.createElement("script");
     script.async = true;
     script.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
-    script.onload = () => {
-      currentPage();
-      loaded = true;
-      stopPages?.();
-    };
     script.onerror = () => {
       script.remove();
-      retry();
+      failed();
     };
     document.head.appendChild(script);
   } catch {
-    retry();
+    failed();
   }
 }
 
 export function setupGoogleTag() {
-  if (getGoogleTag()) onFirstInteraction(loadGoogleTag);
+  if (getGoogleTag()) loader.mount();
 }
 
-const pageFields = (page: AnalyticsPage) => ({
-  page_location: page.href,
-  page_referrer: page.referrer,
-  page_title: page.title
-});
+type PendingEvent = { send?: () => void };
+const pending: PendingEvent[] = [];
+
+// Reserve the event's place before a title or promotion lookup can delay it.
+export function prepareGoogleEvent(
+  tag: GoogleTag,
+  name: string,
+  page = loaded ? undefined : currentPage()
+) {
+  const title = page && !page.titleReady ? document.title : undefined;
+  const entry: PendingEvent = {};
+  pending.push(entry);
+  if (!loaded) loader.event(name);
+  return (params: Record<string, unknown>) => {
+    entry.send = () => {
+      try {
+        tag("event", name, {
+          ...(page && {
+            page_location: page.href,
+            page_title: title ?? page.title
+          }),
+          ...params,
+          send_to: measurementId
+        });
+      } catch {
+        // A blocked tag must not interrupt navigation or checkout.
+      }
+    };
+    while (pending[0]?.send) {
+      const send = pending[0].send;
+      pending.shift();
+      send();
+    }
+  };
+}
 
 export function getGoogleTag(): GoogleTag | undefined {
   if (!isGoogleTagEnabled()) return;
@@ -114,19 +159,11 @@ export function getGoogleTag(): GoogleTag | undefined {
   if (!tag || loaded) return tag;
   const send = tag;
   stopPages ??= observeEarlyPages((page) => {
-    try {
-      send("event", "page_view", {
-        ...pageFields(page),
-        send_to: measurementId
-      });
-    } catch {
-      // A blocked tag must not interrupt navigation.
-    }
+    const deliver = prepareGoogleEvent(send, "page_view", page);
+    const view = () => deliver({ page_referrer: page.referrer });
+    if (page.titleReady) page.titleReady.then(view);
+    else view();
   });
-  const page = currentPage();
-  return (...args) => {
-    if (args[0] === "event")
-      send("event", args[1], { ...pageFields(page), ...args[2] });
-    else send(...args);
-  };
+  currentPage();
+  return tag;
 }

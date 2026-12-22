@@ -726,6 +726,14 @@ After a transition rolls back, the worker repeats the same checks under the orde
 3. `linked`, `slots`, `verify`, `manual`
 4. `unknown`, `stale`, `retry`
 
+#### Carrier notifications
+
+Set `ORDER_TRACKING_WEBHOOK_SECRET` to a private string of 32–600 ASCII letters and digits. Notifications require verified `live` mode and an HTTPS `ORDER_TELEGRAM_PUBLIC_URL` pointing to Strapi. The bot maintains one Nova Post `numbers` subscription for `POST /api/order-tracking/webhook` and keeps its waybill list in sync with open orders. Nova Post sends the secret in `X-NP-Key`.
+
+A notification triggers the normal `getStatusDocuments` check for all parcels in the order. Only that response can establish delivery or change the order. If the request fails or the reported code differs from the latest notification code, the bot checks the order once more after 60 seconds.
+
+The 15-minute sweep covers missed notifications and numbers the carrier refuses to add. If the carrier already has a number but the bot has no local record of the addition, the bot requests it again on each sweep. Clearing the secret disables notifications and makes the route return HTTP 503. The subscription stays in place.
+
 ### Storefront settings
 
 The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.

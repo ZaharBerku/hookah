@@ -1,31 +1,98 @@
 "use strict";
 
-const { expireProposals, POLL_MS } = require("./store");
-const { syncTracking, trackingConfig } = require("./sync");
-const { syncPush, logPush } = require("./push");
+const { setImmediate } = require("node:timers/promises");
+const { expireProposals, POLL_MS, SHIPMENTS } = require("./store");
+const { syncOrder, syncTracking, trackingConfig } = require("./sync");
+const { pushConfig, syncPush, logPush } = require("./push");
 
 const schedulers = new WeakMap();
+const MAX_PENDING = 1000;
 
-const startTracking = (strapi, { fetchImpl, now = Date.now } = {}) => {
+const checkBatch = async (strapi, options, pending, due, retry) => {
+  const rows = pending.size ? await strapi.db.connection(SHIPMENTS)
+    .whereIn("ttn", [...pending.keys()]).select("order_id", "ttn") : [];
+  const orders = Map.groupBy(rows, (row) => row.order_id);
+  for (const id of due) {
+    if (!orders.has(id)) orders.set(id, []);
+  }
+  const counts = {};
+  for (const [id, notified] of orders) {
+    if (options.signal.aborted) break;
+    const { outcome, codes } = await syncOrder(strapi, id, options);
+    counts[outcome] = (counts[outcome] ?? 0) + 1;
+    if (outcome === "skipped" || !notified.length || options.signal.aborted) continue;
+    const lagging = ({ ttn }) => {
+      const hint = pending.get(ttn);
+      return hint != null && hint !== codes.get(ttn);
+    };
+    if (!codes || notified.some(lagging)) retry(id);
+  }
+  strapi.log.info("Order tracking check " + JSON.stringify(counts));
+};
+
+const startTracking = (strapi, { fetchImpl, now = Date.now, timers = globalThis } = {}) => {
   const existing = schedulers.get(strapi);
   if (existing) return existing;
   const server = strapi.server.httpServer;
   const controller = new AbortController();
-  let current;
+  const options = { fetchImpl, now, signal: controller.signal };
+  const retries = new Map();
+  let pending = new Map();
+  let due = new Set();
+  let tail = Promise.resolve();
+  let sweep;
+  let batch;
   let timer;
+
+  const enqueue = (work, failure) => {
+    tail = tail.then(() => {
+      if (!controller.signal.aborted) return work();
+    }).catch(() => strapi.log.error(failure));
+    return tail;
+  };
   const run = async () => {
     await expireProposals(strapi.db.connection, now()).catch(() => strapi.log.warn("Tracking proposal cleanup failed"));
-    const summary = await syncTracking(strapi, { fetchImpl, now, signal: controller.signal });
+    const summary = await syncTracking(strapi, options);
     if (summary.mode !== "off") strapi.log.info("Order tracking " + JSON.stringify(summary));
-    const push = await syncPush(strapi, { fetchImpl, now, signal: controller.signal });
+    const push = await syncPush(strapi, options);
     logPush(strapi, push);
   };
   const tick = () => {
     if (controller.signal.aborted) return;
-    if (!current) {
-      current = run().catch(() => strapi.log.error("Order tracking sweep failed")).finally(() => { current = null; });
-    }
-    return current;
+    sweep ??= enqueue(run, "Order tracking sweep failed").finally(() => { sweep = null; });
+    return sweep;
+  };
+  const retry = (id) => {
+    if (retries.has(id) || due.has(id)) return;
+    const handle = timers.setTimeout(() => {
+      retries.delete(id);
+      due.add(id);
+      return queueBatch();
+    }, 60_000);
+    handle.unref();
+    retries.set(id, handle);
+  };
+  const queueBatch = () => {
+    batch ??= enqueue(async () => {
+      await setImmediate();
+      batch = null;
+      if (controller.signal.aborted || !pushConfig(strapi).enabled) {
+        pending.clear();
+        due.clear();
+        return;
+      }
+      const notifications = pending;
+      const retryIds = due;
+      pending = new Map();
+      due = new Set();
+      await checkBatch(strapi, options, notifications, retryIds, retry);
+    }, "Order tracking check failed");
+    return batch;
+  };
+  const check = ({ ttn, hint }) => {
+    if (controller.signal.aborted || (pending.size >= MAX_PENDING && !pending.has(ttn))) return;
+    pending.set(ttn, hint);
+    return queueBatch();
   };
   const listen = () => {
     if (trackingConfig(strapi).mode === "off" && strapi.config.get("order-tracking.mode", "off") !== "off") {
@@ -37,11 +104,16 @@ const startTracking = (strapi, { fetchImpl, now = Date.now } = {}) => {
   };
   const scheduler = {
     tick,
+    check,
     async stop() {
       server.off("listening", listen);
       clearInterval(timer);
       controller.abort();
-      await current;
+      pending.clear();
+      due.clear();
+      for (const handle of retries.values()) timers.clearTimeout(handle);
+      retries.clear();
+      await tail;
       schedulers.delete(strapi);
     },
   };
@@ -55,6 +127,7 @@ const bootTrackingWhenListening = (strapi) => {
   if (process.env.NODE_ENV !== "test" && strapi.server?.httpServer) startTracking(strapi);
 };
 
+const checkTracking = (strapi, entry) => schedulers.get(strapi)?.check(entry);
 const stopTracking = (strapi) => schedulers.get(strapi)?.stop();
 
-module.exports = { bootTrackingWhenListening, startTracking, stopTracking };
+module.exports = { bootTrackingWhenListening, checkTracking, startTracking, stopTracking };

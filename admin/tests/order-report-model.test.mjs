@@ -11,6 +11,7 @@ const {
   positionRows,
   changeRows,
   paidDecision,
+  partialCash,
 } = require("../src/order-report/model");
 
 const fixtures = JSON.parse(
@@ -269,6 +270,7 @@ test("positionRows gives one row per base position", async (t) => {
   ];
   const row = (position, quantity, productId) => ({
     key: `doc194:${position}`,
+    position,
     date: JAN_15,
     id: 194,
     name: `Item ${position}`,
@@ -522,4 +524,35 @@ test("marginPercent is the share of the sale price left after the purchase price
     const actual = marginPercent(input);
     assert.equal(actual === null ? null : Math.round(actual * 10_000) / 10_000, expected, JSON.stringify(input));
   }
+});
+
+test("partial payments respect manual edits and freeze outside live mode", () => {
+  assert.deepEqual(paidDecision({ status: "В обробці", cell: "Перевірити", lastWritten: "Перевірити", partial: true, live: true }),
+    { write: true, value: "Частково" });
+  assert.equal(paidDecision({ status: "В обробці", cell: "Так", lastWritten: "Перевірити", partial: true, live: true }).write, false);
+  assert.equal(paidDecision({ status: "Підтверджено", cell: "Частково", lastWritten: "Частково", partial: false, live: false }).write, false);
+  assert.deepEqual(paidDecision({ status: "Підтверджено", cell: "Частково", lastWritten: "Частково", partial: false, live: true }),
+    { write: true, value: "Перевірити" });
+  assert.deepEqual(paidDecision({ status: "Виконано", cell: "Частково", lastWritten: "Частково", partial: false, live: false }),
+    { write: true, value: "Так" });
+});
+
+test("partial cash counts collected quantities and subtracts packing once", () => {
+  const rows = [
+    { position: 1, quantity: 1, price: 120, discount: 0, share: 30 },
+    { position: 2, quantity: 2, price: 355, discount: 10, share: 25.5 },
+    { position: 3, quantity: 1, price: 10065, discount: 0, share: 20 },
+    { position: 4, quantity: 0, price: 500, discount: 0, share: 50 },
+    { position: 5, quantity: 1, price: 100, discount: 0, share: "" },
+  ];
+  assert.equal(partialCash({ rows, collected: [1, 2, 4, 5], packing: 0 }), 198.69);
+  assert.equal(partialCash({ rows, collected: [3], packing: 20 }), 1993);
+  assert.equal(partialCash({ rows, collected: [], packing: 0 }), 0);
+});
+
+test("partial cash ignores invalid shares, keeps losses and rounds only the final amount", () => {
+  const rows = [Infinity, "invalid", 0.4, 0.4].map((share, index) => ({
+    position: index + 1, quantity: 1, price: 1, discount: 0, share,
+  }));
+  assert.equal(partialCash({ rows, collected: [1, 2, 3, 4], packing: 20 }), -19.99);
 });

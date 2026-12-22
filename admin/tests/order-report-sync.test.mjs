@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
-import { CANCELLED, DONE, createOrderFixtures } from "./order-fixtures.mjs";
+import { CANCELLED, DONE, ORDER_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { dialect, startStrapi } from "./support/strapi.mjs";
 
@@ -10,6 +10,7 @@ const { SHEET_LOCK_KEY, ensureLayout, syncOrderToSheet } = require("../src/order
 const { resetLayoutCache, writeRange } = require("../src/order-report/layout.js");
 const { dateSerial } = require("../src/order-report/model.js");
 const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
+const { TRACKING, SHIPMENTS, recipientKey } = require("../src/order-tracking/store");
 const { REASON } = require("../src/order-telegram/texts.js");
 
 const INCOME = "Доходи";
@@ -389,7 +390,7 @@ test("an order with no lines left shows no items, zero totals and is marked unpa
   assert.equal(fake.cell(POSITIONS, "F3"), 0);
 });
 
-test("a sync blocked in a Google call holds one connection and asks the pool for no other", async () => {
+test("a sync blocked in a Google call holds only the advisory lock connection", async () => {
   const pool = strapi.db.connection.client.pool;
   const fake = createFakeSheet();
   const order = await createOrder([1]);
@@ -405,15 +406,17 @@ test("a sync blocked in a Google call holds one connection and asks the pool for
   while (!fake.calls.some(({ method }) => method === "sheetGrids")) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
+  const held = pool.numUsed() - baseline;
+  const pending = pool.numPendingAcquires();
   pool.on("acquireRequest", count);
   try {
-    assert.equal(pool.numUsed(), baseline + 1);
-    assert.equal(pool.numPendingAcquires(), 0);
     release();
     assert.equal((await running).income, "created");
   } finally {
     pool.removeListener("acquireRequest", count);
   }
+  assert.equal(held, dialect === "postgres" ? 1 : 0);
+  assert.equal(pending, 0);
   assert.equal(acquires, 0);
 });
 
@@ -461,7 +464,7 @@ test("the sheets grow by columns and rows before anything lands outside the grid
 
   await sync(fake, order);
 
-  assert.deepEqual(fake.gridSize(INCOME), { rowCount: 203, columnCount: 22 });
+  assert.deepEqual(fake.gridSize(INCOME), { rowCount: 203, columnCount: 23 });
   assert.deepEqual(fake.gridSize(POSITIONS), { rowCount: 204, columnCount: 13 });
   assert.equal(fake.cell(INCOME, "P3"), order.documentId);
   assert.equal(fake.cell(POSITIONS, "M4"), `${order.documentId}:2`);
@@ -529,7 +532,7 @@ test("writes never touch formula or human columns", async () => {
   await sync(sheet, order);
   await f.updateOrder(order, { orderStatus: DONE });
   await sync(sheet, order);
-  const columns = { [INCOME]: /^[ABDEFGHIPSTUV]$/, [POSITIONS]: /^[A-HJM]$/, [CHANGES]: /^[A-K]$/ };
+  const columns = { [INCOME]: /^[ABDEFGHIPSTUVW]$/, [POSITIONS]: /^[A-HJM]$/, [CHANGES]: /^[A-K]$/ };
   for (const call of sheet.writes()) {
     for (const { range } of call.data) {
       const [, sheet, start, end] = /^'(.+)'!([A-Z]+)\d+:([A-Z]+)\d+$/.exec(range);
@@ -853,4 +856,116 @@ test("an added line gets a stable position row and increases the income total on
   ]);
 
   assert.deepEqual(await sync(fake, order), { income: "unchanged", positions: 0, changes: 0 });
+});
+
+test("layout adds W after V and refuses to overwrite another header", async () => {
+  const fake = createFakeSheet({ grids: { [INCOME]: { columnCount: 22 } } });
+  await ensureLayout(fake.client);
+  assert.equal(fake.gridSize(INCOME).columnCount, 23);
+  assert.equal(fake.cell(INCOME, "W1"), "Каса за отримані посилки, грн");
+
+  const occupied = createFakeSheet({ grids: { [INCOME]: { columnCount: 23 } } });
+  occupied.setCell(INCOME, "W1", "Notes");
+  await assert.rejects(ensureLayout(occupied.client), /Доходи!W1/);
+  assert.deepEqual(layoutChanges(occupied), []);
+});
+
+const trackingMode = (mode) => strapi.config.set("order-tracking", { mode, verified: true, apiKey: "local-test-key" });
+
+const collectedOrder = async (t) => {
+  const previous = strapi.config.get("order-tracking");
+  t.after(() => strapi.config.set("order-tracking", previous));
+  trackingMode("live");
+  const order = await createOrder([1, 2, 1]);
+  await setPurchasePrice(order.items[0], 60);
+  await setPurchasePrice(order.items[1], 55);
+  await setPurchasePrice(order.items[2], 80);
+  await f.orders().where({ id: order.id }).update({ department: "Branch 1" });
+  const recipient = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+  await f.db(TRACKING).insert({ order_id: order.id, total: 2, version: 1 });
+  await f.db(SHIPMENTS).insert({
+    order_id: order.id, slot: 1, ttn: String(99000000000000 + order.id),
+    positions: "[1,2]", collected_for: recipientKey(recipient),
+  });
+  return { fake: createFakeSheet(), order };
+};
+
+const payment = (fake) => ["I2", "T2", "W2"].map((cell) => fake.cell(INCOME, cell));
+
+test("partial cash uses new margins, then follows manual shares without changing status", async (t) => {
+  const { fake, order } = await collectedOrder(t);
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "H2"), "В обробці");
+  assert.deepEqual(payment(fake), ["Частково", "Частково", 150]);
+  assert.equal((await sync(fake, order)).income, "unchanged");
+
+  fake.setCell(POSITIONS, "J2", 25.5);
+  await sync(fake, order);
+  assert.deepEqual(payment(fake), ["Частково", "Частково", 135.5]);
+  fake.setCell(POSITIONS, "J2", 0);
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "W2"), 110);
+});
+
+test("a manual payment keeps I and T but still gets partial cash", async (t) => {
+  const { fake, order } = await collectedOrder(t);
+  trackingMode("off");
+  await sync(fake, order);
+  fake.setCell(INCOME, "I2", "Так");
+  trackingMode("live");
+  await sync(fake, order);
+  assert.deepEqual(payment(fake), ["Так", "Перевірити", 150]);
+});
+
+test("removed positions contribute nothing and the last removal clears partial cash", async (t) => {
+  const { fake, order } = await collectedOrder(t);
+  await sync(fake, order);
+  await change(order, "remove", REASON.clientRefused, [{ position: 1, quantity: null }]);
+  await sync(fake, order);
+  assert.deepEqual(payment(fake), ["Частково", "Частково", 110]);
+  await change(order, "remove", REASON.clientRefused, [{ position: 2, quantity: null }]);
+  await sync(fake, order);
+  assert.deepEqual(payment(fake), ["Перевірити", "Перевірити", undefined]);
+});
+
+for (const [name, status, expected] of [["completion", DONE, "Так"], ["cancellation", CANCELLED, "Ні"]]) {
+  test(name + " clears frozen cash and sets the paid value", async (t) => {
+    const { fake, order } = await collectedOrder(t);
+    await sync(fake, order);
+    assert.equal(fake.cell(INCOME, "W2"), 150);
+    trackingMode("off");
+    await f.updateOrder(order, { orderStatus: status });
+    await sync(fake, order);
+    assert.deepEqual(payment(fake), [expected, expected, undefined]);
+  });
+}
+
+test("a recipient change clears partial cash only once live tracking resumes", async (t) => {
+  const { fake, order } = await collectedOrder(t);
+  await sync(fake, order);
+  const writes = fake.writes().length;
+  await f.orders().where({ id: order.id }).update({ department: "Branch 2" });
+  for (const mode of ["dry-run", "off"]) {
+    trackingMode(mode);
+    await sync(fake, order);
+    assert.equal(fake.writes().length, writes);
+    assert.deepEqual(payment(fake), ["Частково", "Частково", 150]);
+  }
+  trackingMode("live");
+  await sync(fake, order);
+  assert.deepEqual(payment(fake), ["Перевірити", "Перевірити", undefined]);
+});
+
+test("only collected Kalyanchik items incur the effective packing fee", async (t) => {
+  const { fake, order } = await collectedOrder(t);
+  await linkProduct(order.items[1], await createSupplier("kalyanchik-opt"));
+  await sync(fake, order);
+  assert.equal(packingOf(fake, order), 20);
+  assert.equal(fake.cell(INCOME, "W2"), 130);
+  fake.setCell(INCOME, "U2", 35);
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "W2"), 115);
+  await f.db(SHIPMENTS).where({ order_id: order.id }).update({ positions: "[1]" });
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "W2"), 40);
 });

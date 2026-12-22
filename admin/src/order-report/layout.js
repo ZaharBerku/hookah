@@ -7,7 +7,7 @@ const SHEET = {
 };
 
 const OWNED_COLUMNS = {
-  [SHEET.income]: new Set(["A", "B", "D", "E", "F", "G", "H", "I", "P", "S", "T", "U", "V"]),
+  [SHEET.income]: new Set(["A", "B", "D", "E", "F", "G", "H", "I", "P", "S", "T", "U", "V", "W"]),
   [SHEET.positions]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "J", "M"]),
   [SHEET.changes]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]),
 };
@@ -18,7 +18,13 @@ const EXPECTED_HEADERS = {
 };
 
 const ADDED_HEADERS = {
-  [SHEET.income]: { S: "Причина скасування", T: "Оплачено від Strapi", U: "Пакування Кальянчика, грн", V: "Пакування від Strapi" },
+  [SHEET.income]: {
+    S: "Причина скасування",
+    T: "Оплачено від Strapi",
+    U: "Пакування Кальянчика, грн",
+    V: "Пакування від Strapi",
+    W: "Каса за отримані посилки, грн",
+  },
   [SHEET.positions]: { M: "Ключ Strapi" },
 };
 
@@ -67,7 +73,7 @@ const writeRange = (sheet, startColumn, row, width) => {
 const cellText = (value) => (value === undefined || value === null ? "" : String(value).trim());
 
 const REQUIRED_COLUMNS = {
-  [SHEET.income]: columnIndex("V") + 1,
+  [SHEET.income]: columnIndex("W") + 1,
   [SHEET.positions]: columnIndex("M") + 1,
   [SHEET.changes]: CHANGE_HEADERS.length,
 };

@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type Context,
   type ReactNode,
   createContext,
   createElement,
@@ -9,27 +10,35 @@ import {
 } from "react";
 
 type MenuState = [boolean, (open: boolean) => void];
+type ProviderProps = { children: ReactNode };
 
-const MenuOpenContext = createContext<{
-  catalog: MenuState;
-  sidebar: MenuState;
-} | null>(null);
+const CatalogOpenContext = createContext<MenuState | null>(null);
+const SidebarOpenContext = createContext<MenuState | null>(null);
 
-export const MenuOpenProvider = ({ children }: { children: ReactNode }) => {
-  const catalog = useState(false);
-  const sidebar = useState(false);
-  return createElement(
-    MenuOpenContext.Provider,
-    { value: { catalog, sidebar } },
+const CatalogOpenProvider = ({ children }: ProviderProps) =>
+  createElement(
+    CatalogOpenContext.Provider,
+    { value: useState(false) },
     children
   );
+
+const SidebarOpenProvider = ({ children }: ProviderProps) =>
+  createElement(
+    SidebarOpenContext.Provider,
+    { value: useState(false) },
+    children
+  );
+
+export const MenuOpenProvider = ({ children }: ProviderProps) =>
+  createElement(CatalogOpenProvider, {
+    children: createElement(SidebarOpenProvider, { children })
+  });
+
+const useMenuOpen = (context: Context<MenuState | null>) => {
+  const menu = useContext(context);
+  if (!menu) throw new Error("Menu controls require MenuOpenProvider");
+  return menu;
 };
 
-const useMenuOpen = () => {
-  const menus = useContext(MenuOpenContext);
-  if (!menus) throw new Error("Menu controls require MenuOpenProvider");
-  return menus;
-};
-
-export const useCatalogOpen = () => useMenuOpen().catalog;
-export const useSidebarOpen = () => useMenuOpen().sidebar;
+export const useCatalogOpen = () => useMenuOpen(CatalogOpenContext);
+export const useSidebarOpen = () => useMenuOpen(SidebarOpenContext);

@@ -34,12 +34,26 @@ test("menu buttons and panels share state only within a locale layout", async (t
     target.first ??= state(target);
     return null;
   };
+  let catalogRenders = 0;
+  let sidebarRenders = 0;
+  const CatalogConsumer = () => {
+    useCatalogOpen();
+    catalogRenders++;
+    return null;
+  };
+  const SidebarConsumer = () => {
+    useSidebarOpen();
+    sidebarRenders++;
+    return null;
+  };
   const mount = (locale, buttons, panels) =>
     act(() =>
       root.render(
         createElement(
           MenuOpenProvider,
           { key: locale },
+          createElement(CatalogConsumer),
+          createElement(SidebarConsumer),
           createElement(Consumer, { target: buttons }),
           createElement(Consumer, { target: panels })
         )
@@ -47,10 +61,14 @@ test("menu buttons and panels share state only within a locale layout", async (t
     );
 
   await mount("uk", buttons, panels);
+  const initialSidebarRenders = sidebarRenders;
   await act(() => buttons.catalog[1](true));
+  assert.equal(sidebarRenders, initialSidebarRenders);
   assert.deepEqual(state(panels), [true, false]);
   await act(() => panels.catalog[1](false));
+  const previousCatalogRenders = catalogRenders;
   await act(() => buttons.sidebar[1](true));
+  assert.equal(catalogRenders, previousCatalogRenders);
   assert.deepEqual(state(panels), [false, true]);
   await act(() => panels.sidebar[1](false));
   assert.deepEqual(state(buttons), [false, false]);

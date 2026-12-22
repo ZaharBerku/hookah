@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { resolve } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
@@ -37,6 +38,9 @@ const openTab = ({
   ssr = false,
   host = "hookahstore.com.ua",
   posthogFailCount = 0,
+  importFails = false,
+  persistenceFails = false,
+  sessionStarted,
   recorderFails = false
 } = {}) => {
   const win = Object.assign(new EventTarget(), {
@@ -45,6 +49,18 @@ const openTab = ({
     clearTimeout,
     requestIdleCallback: (callback) => callback()
   });
+  const scripts = [];
+  const document = {
+    title: "Landing",
+    referrer: "https://search.example/",
+    readyState: "complete",
+    createElement: () => ({ remove() {} }),
+    head: { appendChild: (script) => scripts.push(script) }
+  };
+  const navigate = (_, __, url) => {
+    win.location = new URL(url, win.location);
+  };
+  win.history = { pushState: navigate, replaceState: navigate };
   const change = (key, value) => {
     const oldValue = shared.data.get(key) ?? null;
     if (value === null) shared.data.delete(key);
@@ -73,10 +89,14 @@ const openTab = ({
   });
   shared.tabs.push(win);
   const posthog = { inits: [], captured: [] };
+  const registered = {};
+  const session = {};
+  const historyConfig = [];
+  const imports = [];
   const recordings = { started: 0 };
   const posthogFailures = { count: posthogFailCount };
   const context = createContext({
-    ...(ssr ? {} : { window: win, document: { readyState: "complete" } }),
+    ...(ssr ? {} : { window: win, document }),
     Date,
     URL,
     setTimeout,
@@ -84,7 +104,6 @@ const openTab = ({
     process: { env: { NEXT_PUBLIC_MEASUREMENT_ID: id, ...env } }
   });
   const effects = [];
-  const scripts = [];
   const react = appRequire("react");
   const load = createLoader(
     {
@@ -93,27 +112,51 @@ const openTab = ({
         scripts.push(props);
         return null;
       },
-      "posthog-js": {
-        __esModule: true,
-        default: {
-          init: (key, config) => {
-            posthog.inits.push({ key, config });
-            if (posthogFailures.count > 0) {
-              posthogFailures.count--;
-              throw new Error("chunk failed");
+      get "posthog-js"() {
+        imports.push("posthog-js");
+        if (importFails && imports.length === 1)
+          throw new Error("Chunk failed");
+        return {
+          __esModule: true,
+          default: {
+            init: (key, config) => {
+              posthog.inits.push({ key, config });
+              if (posthogFailures.count > 0) {
+                posthogFailures.count--;
+                throw new Error("chunk failed");
+              }
+            },
+            register_once: (props) => {
+              if (persistenceFails) throw new Error("Storage blocked");
+              for (const key in props)
+                registered[key] ??= structuredClone(props[key]);
+            },
+            register: (props) =>
+              Object.assign(registered, structuredClone(props)),
+            register_for_session: (props) =>
+              Object.assign(session, structuredClone(props)),
+            sessionManager: {
+              checkAndGetSessionAndWindowId: () => ({
+                sessionId: "current",
+                sessionStartTimestamp: sessionStarted ?? Date.now()
+              })
+            },
+            set_config: (config) => historyConfig.push(structuredClone(config)),
+            capture: (event, properties, options) => {
+              if (event === "$pageview") properties.title = document.title;
+              posthog.inits.at(-1).config.before_send?.({ event, properties });
+              posthog.captured.push([
+                event,
+                structuredClone(properties),
+                options?.timestamp
+              ]);
+            },
+            startSessionRecording: () => {
+              recordings.started++;
+              if (recorderFails) throw new Error("recorder failed");
             }
-          },
-          capture: (event, properties, options) =>
-            posthog.captured.push([
-              event,
-              structuredClone(properties),
-              options?.timestamp
-            ]),
-          startSessionRecording: () => {
-            recordings.started++;
-            if (recorderFails) throw new Error("recorder failed");
           }
-        }
+        };
       }
     },
     (source, options) => runInContext(source, context, options)
@@ -126,6 +169,15 @@ const openTab = ({
     win,
     calls,
     scripts,
+    document,
+    registered,
+    sessionProps: session,
+    historyConfig,
+    imports,
+    async interact(type = "pointerdown") {
+      win.dispatchEvent(new Event(type));
+      await setImmediate();
+    },
     session(index, value) {
       const get = calls().filter(([command]) => command === "get")[index];
       assert.deepEqual(get?.slice(0, 3), ["get", id, "session_id"]);
@@ -147,7 +199,6 @@ const openTab = ({
     },
     posthog,
     recordings,
-    posthogApi: () => load(resolve(src, "lib/posthog.ts")),
     async mountPostHog() {
       const { PostHogAnalytics } = load(
         resolve(src, "componets/molecules/PostHogAnalytics/index.tsx")
@@ -161,32 +212,39 @@ const openTab = ({
   };
 };
 
-test("a click before lazy initialization queues one configured page view and a real category selection", () => {
+const landing = {
+  page_location: "https://hookahstore.com.ua/uk",
+  page_referrer: "https://search.example/",
+  page_title: "Landing",
+  send_to: id
+};
+
+test("a click before mount queues the landing view before the selection", () => {
   const tab = openTab();
   tab.trackPromotionClick("home_hookah_gift");
   tab.win.location.pathname = "/uk/tobacco";
   tab.mountTag();
   tab.mountTag();
   assert.deepEqual(
-    tab.calls().map(([cmd]) => cmd),
-    ["js", "config", "event", "get"]
+    tab.calls().map(([cmd, name]) => (cmd === "event" ? name : cmd)),
+    ["js", "config", "page_view", "select_promotion", "get", "page_view"]
   );
   assert.ok(
     Array.from(tab.win.dataLayer).every(
       (entry) => Object.prototype.toString.call(entry) === "[object Arguments]"
     )
   );
-  assert.equal(tab.calls()[1][1], id);
-  assert.equal(tab.calls()[1][2].page_path, "/uk");
-  assert.equal(tab.events("select_promotion").length, 1);
-  assert.ok(tab.scripts.length > 0);
-  assert.ok(
-    tab.scripts.every(
-      ({ src, strategy }) =>
-        src === `https://www.googletagmanager.com/gtag/js?id=${id}` &&
-        strategy === "lazyOnload"
-    )
+  assert.deepEqual(structuredClone(tab.calls()[1]), [
+    "config",
+    id,
+    { send_page_view: false }
+  ]);
+  assert.deepEqual(tab.events("page_view")[0], landing);
+  assert.equal(
+    tab.events("select_promotion")[0].page_location,
+    landing.page_location
   );
+  assert.deepEqual(tab.scripts, []);
 });
 
 test("a direct purchase goes straight to the tag, even if the SDK never loads", () => {
@@ -194,7 +252,7 @@ test("a direct purchase goes straight to the tag, even if the SDK never loads", 
   tab.mountTag();
   tab.trackCommerceEvent("purchase", receipt);
   tab.trackPromotionClick("home_hookah");
-  assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+  assert.deepEqual(tab.events("purchase"), [{ ...receipt, ...landing }]);
   assert.equal(tab.calls().filter(([cmd]) => cmd === "config").length, 1);
 });
 
@@ -207,7 +265,7 @@ test("a host tag throwing during configuration cannot swallow a direct order or 
   };
   tab.trackCommerceEvent("purchase", receipt);
   tab.mountTag();
-  assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+  assert.deepEqual(tab.events("purchase"), [{ ...receipt, ...landing }]);
   assert.equal(
     tab.calls().filter(([command]) => command === "config").length,
     1
@@ -251,7 +309,7 @@ test("commerce snapshots its payload and preceding click before differently orde
   assert.deepEqual(tab.events("purchase"), [
     {
       ...receipt,
-      send_to: id,
+      ...landing,
       banner_id: "home_hookah_gift",
       ...promo,
       items: basket.items.map((item) => ({ ...item, ...promo }))
@@ -275,7 +333,7 @@ test("new pages and existing tabs use the latest origin-wide click only in its G
   reloaded.session(0, 401);
   await setImmediate();
   assert.equal(first.events("purchase")[0].banner_id, "home_ginger_lemonade");
-  assert.deepEqual(reloaded.events("purchase"), [{ ...receipt, send_to: id }]);
+  assert.deepEqual(reloaded.events("purchase"), [{ ...receipt, ...landing }]);
 });
 
 test("a pending click from another tab survives a later click during an earlier checkout", async () => {
@@ -327,7 +385,7 @@ test("an unanswered session lookup falls back once, including when leaving the p
     tab.trackCommerceEvent("purchase", receipt);
     if (leaving) tab.win.dispatchEvent(new Event("pagehide"));
     else t.mock.timers.tick(2000);
-    assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+    assert.deepEqual(tab.events("purchase"), [{ ...receipt, ...landing }]);
     tab.session(0, 113);
     tab.session(1, 113);
     t.mock.timers.tick(2000);
@@ -345,7 +403,7 @@ test("a suspended tab cannot apply session confirmations that arrive after the d
   tab.session(0, 100);
   tab.session(1, 100);
   await setImmediate();
-  assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+  assert.deepEqual(tab.events("purchase"), [{ ...receipt, ...landing }]);
 });
 
 test("missing session IDs cannot match and throwing SDK calls leave commerce usable", async () => {
@@ -355,7 +413,7 @@ test("missing session IDs cannot match and throwing SDK calls leave commerce usa
   tab.session(0, undefined);
   tab.session(1, " ");
   await setImmediate();
-  assert.deepEqual(tab.events("purchase"), [{ ...receipt, send_to: id }]);
+  assert.deepEqual(tab.events("purchase"), [{ ...receipt, ...landing }]);
   const queue = tab.win.gtag;
   tab.win.gtag = function (...args) {
     if (args[0] === "get") throw new Error("SDK unavailable");
@@ -394,6 +452,7 @@ test("SSR, the development gate and a missing measurement ID safely skip trackin
     tab.trackCommerceEvent("purchase", receipt);
     if (!options.ssr) {
       tab.mountTag();
+      tab.win.dispatchEvent(new Event("scroll"));
       assert.deepEqual(tab.scripts, []);
     }
     assert.deepEqual(tab.calls(), []);
@@ -416,7 +475,7 @@ test("part list events share the commerce destination and preserve the SKU and l
       {
         item_list_id: "compatible_parts",
         items: expected,
-        send_to: id
+        ...landing
       }
     ]);
   }
@@ -430,7 +489,7 @@ test("part list events carry a custom list name when one is given", () => {
     {
       item_list_id: "companions_pdp",
       items,
-      send_to: id
+      ...landing
     }
   ]);
 });
@@ -544,6 +603,7 @@ test("previews, localhost and deployment URLs never load the tag or queue events
   ]) {
     const tab = openTab(options);
     tab.mountTag();
+    tab.win.dispatchEvent(new Event("keydown"));
     tab.trackPromotionClick("home_hookah_gift");
     tab.trackSearch("blueberry");
     tab.trackCommerceEvent("purchase", receipt);
@@ -556,6 +616,7 @@ test("previews, localhost and deployment URLs never load the tag or queue events
   });
   live.mountTag();
   live.trackCommerceEvent("purchase", receipt);
+  live.win.dispatchEvent(new Event("scroll"));
   assert.equal(live.scripts.length, 1);
   assert.equal(live.events("purchase").length, 1);
 });
@@ -580,6 +641,7 @@ test("PostHog loads only on the production storefront host with a key", async ()
   ]) {
     const tab = openTab(options);
     await tab.mountPostHog();
+    await tab.interact();
     tab.trackSearch("blueberry");
     assert.deepEqual(
       tab.posthog,
@@ -590,145 +652,306 @@ test("PostHog loads only on the production storefront host with a key", async ()
   const live = openTab({ host: "www.hookahstore.com.ua", env: posthogEnv });
   await live.mountPostHog();
   await live.mountPostHog();
+  await live.interact();
   assert.equal(live.posthog.inits.length, 1);
   assert.equal(live.posthog.inits[0].key, "phc_test");
   assert.equal(live.posthog.inits[0].config.api_host, "/ingest");
 });
 
-test("PostHog skips the surveys bundle and records a session from the first interaction", async () => {
-  const tab = openTab({ env: posthogEnv });
+const signals = ["pointerdown", "keydown", "touchstart", "scroll"];
+test("only the first interaction starts both loaders and the recorder, once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const type of signals) {
+    const tab = openTab({ env: posthogEnv });
+    tab.mountTag();
+    await tab.mountPostHog();
+    tab.win.dispatchEvent(new Event("load"));
+    t.mock.timers.tick(60000);
+    await setImmediate();
+    assert.deepEqual(tab.scripts, []);
+    assert.deepEqual(tab.imports, []);
+    assert.equal(tab.recordings.started, 0);
+    for (const event of signals)
+      assert.equal(getEventListeners(tab.win, event).length, 1);
+    tab.win.dispatchEvent(new Event(type));
+    assert.equal(
+      tab.scripts[0]?.src,
+      `https://www.googletagmanager.com/gtag/js?id=${id}`
+    );
+    for (const event of signals) {
+      assert.equal(getEventListeners(tab.win, event).length, 0);
+      tab.win.dispatchEvent(new Event(event));
+    }
+    tab.mountTag();
+    await tab.mountPostHog();
+    await tab.interact();
+    assert.equal(tab.scripts.length, 1);
+    assert.equal(tab.imports.length, 1);
+    assert.equal(tab.recordings.started, 1);
+    const [{ config }] = tab.posthog.inits;
+    assert.equal(config.disable_surveys, true);
+    assert.equal(config.disable_session_recording, true);
+    assert.equal(config.capture_pageview, false);
+    assert.deepEqual(tab.historyConfig, [
+      { capture_pageview: { path: true, search: true } }
+    ]);
+    assert.deepEqual(tab.events("page_view"), [landing]);
+    assert.deepEqual(
+      tab.posthog.captured.map(([name]) => name),
+      ["$pageview"]
+    );
+  }
+});
+
+test("both queues replay every early page with its own URL and events, then hand off history", async () => {
+  const tab = openTab({
+    env: posthogEnv,
+    blockedStorage: true,
+    recorderFails: true
+  });
+  const campaign = {
+    utm_source: "google",
+    utm_medium: "cpc",
+    utm_id: "123",
+    gclid: "a",
+    gbraid: "b",
+    wbraid: "c",
+    fbclid: "d",
+    ttclid: "e"
+  };
+  const first =
+    "https://hookahstore.com.ua/uk?" + new URLSearchParams(campaign);
+  const second = "https://hookahstore.com.ua/uk/product";
+  const third = second + "?variant=2";
+  tab.win.location = new URL(first);
+  tab.mountTag();
   await tab.mountPostHog();
-  const [{ config }] = tab.posthog.inits;
-  assert.equal(config.disable_surveys, true);
-  assert.equal(config.disable_session_recording, true);
-  assert.equal(tab.recordings.started, 0);
-  tab.win.dispatchEvent(new Event("scroll"));
+  tab.trackPartList("view_item_list", [], "companions_cart", { posthog: true });
   tab.win.dispatchEvent(new Event("pointerdown"));
-  tab.win.dispatchEvent(new Event("keydown"));
-  assert.equal(tab.recordings.started, 1);
-});
-
-test("an interaction before PostHog loads starts the recording as soon as it loads", async () => {
-  const tab = openTab({ env: posthogEnv });
-  const idle = [];
-  tab.win.requestIdleCallback = (callback) => idle.push(callback);
-  await tab.mountPostHog();
-  tab.win.dispatchEvent(new Event("touchstart"));
-  assert.deepEqual(tab.posthog.inits, []);
-  assert.equal(tab.recordings.started, 0);
-  for (const callback of idle.splice(0)) callback();
-  await setImmediate();
-  assert.equal(tab.posthog.inits.length, 1);
-  assert.equal(tab.recordings.started, 1);
-  tab.win.dispatchEvent(new Event("touchstart"));
-  assert.equal(tab.recordings.started, 1);
-});
-
-test("a recorder that fails to start loses no PostHog events", async () => {
-  const early = openTab({ env: posthogEnv, recorderFails: true });
-  const idle = [];
-  early.win.requestIdleCallback = (callback) => idle.push(callback);
-  early.win.location = new URL("https://hookahstore.com.ua/uk?gclid=abc");
-  await early.mountPostHog();
-  early.win.dispatchEvent(new Event("scroll"));
-  early.win.location = new URL("https://hookahstore.com.ua/uk/tobacco");
-  early.trackCommerceEvent("view_item", basket);
-  for (const callback of idle.splice(0)) callback();
-  await setImmediate();
-  early.trackSearch("mint");
-  assert.equal(early.recordings.started, 1);
-  assert.deepEqual(
-    early.posthog.captured.map(([event]) => event),
-    ["$pageview", "view_item", "search"]
-  );
-
-  const late = openTab({ env: posthogEnv, recorderFails: true });
-  await late.mountPostHog();
-  late.win.dispatchEvent(new Event("pointerdown"));
-  late.trackSearch("mint");
-  assert.equal(late.recordings.started, 1);
-  assert.deepEqual(
-    late.posthog.captured.map(([event]) => event),
-    ["search"]
-  );
-});
-
-test("PostHog receives commerce events sent before and after it loads", async () => {
-  const tab = openTab({ env: posthogEnv });
-  tab.trackCommerceEvent("view_item", basket);
-  assert.deepEqual(tab.posthog.captured, []);
-  await tab.mountPostHog();
-  tab.trackCommerceEvent("purchase", receipt);
+  tab.trackPromotionClick("home_unltd");
+  tab.document.title = "Product";
+  tab.win.history.pushState({}, "", second);
+  tab.win.history.replaceState({}, "", second);
   tab.trackSearch("mint");
+  tab.win.history.replaceState({}, "", third);
+  await setImmediate();
+  tab.scripts[0].onload();
+  tab.win.history.pushState({}, "", "/uk/cart");
+  tab.trackSearch("coal");
+  assert.deepEqual(tab.events("page_view"), [
+    { ...landing, page_location: first },
+    {
+      ...landing,
+      page_location: second,
+      page_referrer: first,
+      page_title: "Product"
+    },
+    {
+      ...landing,
+      page_location: third,
+      page_referrer: second,
+      page_title: "Product"
+    }
+  ]);
+  assert.deepEqual(tab.events("search"), [
+    {
+      ...landing,
+      page_location: second,
+      page_referrer: first,
+      page_title: "Product",
+      search_term: "mint"
+    },
+    { send_to: id, search_term: "coal" }
+  ]);
+  const names = ["view_item_list", "select_promotion", "search"];
+  assert.deepEqual(
+    tab
+      .calls()
+      .filter(([cmd]) => cmd === "event")
+      .map(([, name]) => name),
+    [
+      "page_view",
+      names[0],
+      names[1],
+      "page_view",
+      names[2],
+      "page_view",
+      "search"
+    ]
+  );
+  assert.equal(tab.recordings.started, 1);
+  assert.deepEqual(
+    tab.posthog.captured.map(([name, props]) => [name, props.$current_url]),
+    [
+      ["$pageview", first],
+      [names[0], first],
+      [names[1], first],
+      ["$pageview", second],
+      [names[2], second],
+      ["$pageview", third],
+      ["search", undefined]
+    ]
+  );
+  const [, view, at] = tab.posthog.captured[0];
+  assert.ok(at instanceof Date);
+  assert.equal(view.title, "Landing");
+  assert.equal(view.$pathname, "/uk");
+  assert.equal(tab.posthog.captured[3][1].$prev_pageview_pathname, "/uk");
+  assert.equal(view.$referrer, landing.page_referrer);
+  for (const key of Object.keys(campaign))
+    assert.equal(view[key], campaign[key]);
+  const props = { u: first, r: landing.page_referrer };
+  assert.deepEqual(tab.registered.$initial_person_info, props);
+  assert.deepEqual(tab.registered.$client_session_props, {
+    sessionId: "current",
+    props
+  });
+  assert.deepEqual(tab.sessionProps, campaign);
+});
+
+test("load completion checks the final URL even if history cannot be instrumented", async () => {
+  const tab = openTab({ env: posthogEnv });
+  Object.freeze(tab.win.history);
+  tab.mountTag();
+  await tab.mountPostHog();
+  tab.win.dispatchEvent(new Event("pointerdown"));
+  tab.win.history.pushState({}, "", "/uk/product");
+  tab.scripts[0].onload();
+  await setImmediate();
+  assert.deepEqual(
+    tab.events("page_view").map((p) => p.page_location),
+    [landing.page_location, "https://hookahstore.com.ua/uk/product"]
+  );
+  assert.deepEqual(
+    tab.posthog.captured.map(([, p]) => p.$pathname),
+    ["/uk", "/uk/product"]
+  );
+});
+
+test("a previous session entry survives back navigation and blocked attribution storage cannot stop replay", async () => {
+  for (const persistenceFails of [false, true]) {
+    const tab = openTab({
+      env: posthogEnv,
+      sessionStarted: 1,
+      persistenceFails
+    });
+    tab.mountTag();
+    await tab.mountPostHog();
+    tab.win.dispatchEvent(new Event("scroll"));
+    tab.win.history.pushState({}, "", "/uk/product");
+    tab.win.location.pathname = "/uk";
+    tab.win.dispatchEvent(new Event("popstate"));
+    tab.win.history.pushState({}, "", "/uk/cart");
+    tab.trackCommerceEvent("purchase", receipt);
+    await setImmediate();
+    assert.deepEqual(
+      tab.events("page_view").map((p) => new URL(p.page_location).pathname),
+      ["/uk", "/uk/product", "/uk", "/uk/cart"]
+    );
+    assert.deepEqual(
+      tab.posthog.captured.map(([name, p]) => [name, p.$pathname]),
+      [
+        ["$pageview", "/uk"],
+        ["$pageview", "/uk/product"],
+        ["$pageview", "/uk"],
+        ["$pageview", "/uk/cart"],
+        ["purchase", "/uk/cart"]
+      ]
+    );
+    assert.equal(tab.registered.$client_session_props, undefined);
+    assert.equal(tab.recordings.started, 1);
+    assert.equal(tab.historyConfig.length, 1);
+  }
+});
+
+test("a rejected import retries without leaving another interaction listener behind", async () => {
+  const tab = openTab({ env: posthogEnv, importFails: true });
+  await tab.mountPostHog();
+  await tab.interact();
+  assert.equal(tab.posthog.inits.length, 0);
+  tab.trackSearch("mint");
+  await setImmediate();
+  assert.deepEqual(
+    tab.posthog.captured.map(([name]) => name),
+    ["$pageview", "search"]
+  );
+  for (const type of signals)
+    assert.equal(getEventListeners(tab.win, type).length, 0);
+});
+
+test("failed loads keep pending events and retry on another interaction", async () => {
+  const tab = openTab({ env: posthogEnv, posthogFailCount: 1 });
+  tab.mountTag();
+  await tab.mountPostHog();
+  tab.trackCommerceEvent("view_item", basket);
+  await tab.interact();
+  tab.scripts[0].onerror();
+  assert.equal(tab.imports.length, 1);
+  assert.equal(tab.recordings.started, 0);
+  await tab.interact("scroll");
+  assert.equal(tab.scripts.length, 2);
+  assert.equal(tab.imports.length, 2);
+  assert.equal(tab.recordings.started, 1);
+  assert.equal(tab.events("page_view").length, 1);
   assert.deepEqual(
     tab.posthog.captured.map(([event]) => event),
-    ["view_item", "purchase", "search"]
+    ["$pageview", "view_item"]
   );
-  const [, purchase] = tab.posthog.captured[1];
-  assert.equal(purchase.transaction_id, "74");
-  assert.equal(purchase.value, 640);
-  assert.equal(purchase.currency, "UAH");
-  assert.deepEqual(purchase.items, basket.items);
-  assert.deepEqual(tab.posthog.captured[2][1], { search_term: "mint" });
 });
 
-test("queued PostHog events keep the time they happened", async () => {
-  const tab = openTab({ env: posthogEnv });
-  tab.trackCommerceEvent("view_item", basket);
-  const queuedAt = Date.now();
-  await new Promise((done) => setTimeout(done, 20));
-  await tab.mountPostHog();
-  const [[, , timestamp]] = tab.posthog.captured;
-  assert.ok(timestamp instanceof Date);
-  assert.ok(Math.abs(timestamp.getTime() - queuedAt) < 15);
-});
-
-test("a failed PostHog load is retried by the next event", async () => {
+test("a failed PostHog load is retried by the next event without reloading Google", async () => {
   const tab = openTab({ env: posthogEnv, posthogFailCount: 1 });
+  tab.mountTag();
   await tab.mountPostHog();
+  await tab.interact();
   assert.equal(tab.posthog.inits.length, 1);
   tab.trackSearch("grape");
   await setImmediate();
   assert.equal(tab.posthog.inits.length, 2);
   assert.deepEqual(
     tab.posthog.captured.map(([event]) => event),
-    ["search"]
+    ["$pageview", "search"]
   );
+  await tab.interact();
+  assert.equal(tab.scripts.length, 1);
+  assert.equal(tab.imports.length, 2);
 });
 
-test("PostHog records the landing page with its campaign when the route changed before it loaded", async () => {
+test("queued PostHog events keep their timestamps and payloads across a long wait", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: 100 });
   const tab = openTab({ env: posthogEnv });
-  tab.win.location = new URL(
-    "https://hookahstore.com.ua/uk/kalyany?utm_source=google&gclid=abc&q=x"
-  );
-  const { rememberLanding, loadPostHog } = tab.posthogApi();
-  rememberLanding();
-  tab.win.location = new URL("https://hookahstore.com.ua/uk/kalyany/alpha");
-  loadPostHog();
-  await setImmediate();
-  const [[event, properties, timestamp]] = tab.posthog.captured;
-  assert.equal(event, "$pageview");
-  assert.deepEqual(properties, {
-    $current_url:
-      "https://hookahstore.com.ua/uk/kalyany?utm_source=google&gclid=abc&q=x",
-    $pathname: "/uk/kalyany",
-    utm_source: "google",
-    gclid: "abc"
-  });
-  assert.ok(timestamp instanceof Date);
-});
-
-test("PostHog adds no landing page view when the route did not change", async () => {
-  const tab = openTab({ env: posthogEnv });
-  await tab.mountPostHog();
+  tab.trackCommerceEvent("view_item", basket);
   assert.deepEqual(tab.posthog.captured, []);
+  await tab.mountPostHog();
+  t.mock.timers.setTime(10000);
+  for (let i = 0; i < 55; i++) tab.trackSearch(String(i));
+  tab.trackCommerceEvent("purchase", receipt);
+  await tab.interact();
+  tab.trackSearch("mint");
+  const [view, product, ...rest] = tab.posthog.captured;
+  assert.equal(view[0], "$pageview");
+  assert.equal(product[0], "view_item");
+  assert.equal(product[2].getTime(), 100);
+  assert.deepEqual(
+    rest.slice(0, 55).map(([, data]) => data.search_term),
+    Array.from({ length: 55 }, (_, i) => String(i))
+  );
+  const [name, purchase, at] = rest[55];
+  assert.equal(name, "purchase");
+  assert.equal(at.getTime(), 10000);
+  assert.equal(purchase.transaction_id, "74");
+  assert.equal(purchase.value, 640);
+  assert.equal(purchase.currency, "UAH");
+  assert.deepEqual(purchase.items, basket.items);
+  assert.deepEqual(rest[56]?.[1], { search_term: "mint" });
 });
 
 test("PostHog receives banner clicks", async () => {
   const tab = openTab({ env: posthogEnv });
   await tab.mountPostHog();
+  await tab.interact();
   tab.trackPromotionClick("home_unltd");
-  assert.deepEqual(tab.posthog.captured[0].slice(0, 2), [
+  assert.deepEqual(tab.posthog.captured[1].slice(0, 2), [
     "select_promotion",
     {
       banner_id: "home_unltd",
@@ -744,12 +967,13 @@ test("PostHog events do not depend on the Google tag", async () => {
     env: { ...posthogEnv, NEXT_PUBLIC_MEASUREMENT_ID: "" }
   });
   await tab.mountPostHog();
+  await tab.interact();
   tab.trackCommerceEvent("begin_checkout", {
     ...basket,
     checkout_entry: "mini_cart"
   });
   assert.deepEqual(tab.calls(), []);
-  assert.equal(tab.posthog.captured[0][1].checkout_entry, "mini_cart");
+  assert.equal(tab.posthog.captured[1][1].checkout_entry, "mini_cart");
 });
 
 test("view_item keeps brand, category and variant and drops unknown fields", () => {
@@ -769,13 +993,14 @@ test("view_item keeps brand, category and variant and drops unknown fields", () 
     items: [{ ...item, numberOf: 2 }]
   });
   assert.deepEqual(tab.events("view_item"), [
-    { currency: "UAH", value: 8550, items: [item], send_to: id }
+    { currency: "UAH", value: 8550, items: [item], ...landing }
   ]);
 });
 
 test("companion list events also reach PostHog when asked, other part lists stay GA only", async () => {
   const tab = openTab({ env: posthogEnv });
   await tab.mountPostHog();
+  await tab.interact();
   const items = [{ item_id: "20-coal", item_name: "Coal", index: 0 }];
   tab.trackPartList("view_item_list", items, "compatible_parts");
   tab.trackPartList("view_item_list", items, "companions_cart_page", {
@@ -785,7 +1010,7 @@ test("companion list events also reach PostHog when asked, other part lists stay
     posthog: true
   });
   assert.deepEqual(
-    tab.posthog.captured.map((call) => call.slice(0, 2)),
+    tab.posthog.captured.slice(1).map((call) => call.slice(0, 2)),
     [
       ["view_item_list", { item_list_id: "companions_cart_page", items }],
       ["select_item", { item_list_id: "companions_cart", items }]

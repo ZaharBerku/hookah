@@ -1,3 +1,11 @@
+import {
+  currentPage,
+  observeEarlyPages,
+  onFirstInteraction,
+  onNextInteraction,
+  type AnalyticsPage
+} from "@/lib/analyticsStartup";
+
 export const measurementId =
   process.env.NEXT_PUBLIC_NODE_ENV === "dev"
     ? ""
@@ -32,7 +40,7 @@ export const isGoogleTagEnabled = () =>
 
 type TagCommand =
   | ["js", Date]
-  | ["config", string, { page_path: string }]
+  | ["config", string, { send_page_view: false }]
   | ["event", string, Record<string, unknown>]
   | ["get", string, "session_id", (value: unknown) => void];
 
@@ -42,6 +50,46 @@ type TagWindow = Window & {
   gtag?: GoogleTag;
   hookahGoogleTagId?: string;
 };
+
+let requested = false;
+let loaded = false;
+let stopPages: (() => void) | undefined;
+
+function loadGoogleTag() {
+  if (requested || !isGoogleTagEnabled()) return;
+  requested = true;
+  const retry = () => {
+    requested = false;
+    onNextInteraction(loadGoogleTag);
+  };
+  try {
+    const script = document.createElement("script");
+    script.async = true;
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${measurementId}`;
+    script.onload = () => {
+      currentPage();
+      loaded = true;
+      stopPages?.();
+    };
+    script.onerror = () => {
+      script.remove();
+      retry();
+    };
+    document.head.appendChild(script);
+  } catch {
+    retry();
+  }
+}
+
+export function setupGoogleTag() {
+  if (getGoogleTag()) onFirstInteraction(loadGoogleTag);
+}
+
+const pageFields = (page: AnalyticsPage) => ({
+  page_location: page.href,
+  page_referrer: page.referrer,
+  page_title: page.title
+});
 
 export function getGoogleTag(): GoogleTag | undefined {
   if (!isGoogleTagEnabled()) return;
@@ -58,12 +106,27 @@ export function getGoogleTag(): GoogleTag | undefined {
     if (browser.hookahGoogleTagId !== measurementId) {
       browser.hookahGoogleTagId = measurementId;
       tag("js", new Date());
-      tag("config", measurementId, {
-        page_path: browser.location.pathname
-      });
+      tag("config", measurementId, { send_page_view: false });
     }
   } catch {
     // A host tag can throw after accepting a command and still accept events.
   }
-  return tag;
+  if (!tag || loaded) return tag;
+  const send = tag;
+  stopPages ??= observeEarlyPages((page) => {
+    try {
+      send("event", "page_view", {
+        ...pageFields(page),
+        send_to: measurementId
+      });
+    } catch {
+      // A blocked tag must not interrupt navigation.
+    }
+  });
+  const page = currentPage();
+  return (...args) => {
+    if (args[0] === "event")
+      send("event", args[1], { ...pageFields(page), ...args[2] });
+    else send(...args);
+  };
 }

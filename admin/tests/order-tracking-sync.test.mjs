@@ -1014,10 +1014,11 @@ test("stale missing identity and an incomplete delivery never authorize manual v
   assert.equal((await state(order)).shipments[0].confirmedFor, null);
 });
 
-const notifying = async (ttn) => {
+const notifying = async (order, ttn) => {
   strapi.config.set("order-tracking", { ...live, webhookSecret: "s".repeat(32) });
   strapi.config.set("order-telegram", { channelId: "-1001000", publicUrl: "https://shop.example" });
   await f.db(PUSH).insert({ ttn, subscription_id: "sub", notified: true });
+  await f.db(TRACKING).where({ order_id: order.id }).update({ settled_at: time });
 };
 
 test("evidence of a parcel that sends notifications stays current for two days", async () => {
@@ -1025,8 +1026,11 @@ test("evidence of a parcel that sends notifications stays current for two days",
   await poll([row(ttn, 9, { PhoneRecipient: "" })]);
   time += 2 * POLL_MS + 1;
   assert.equal((await progress(order)).problem, "stale");
-  await notifying(ttn);
+  await notifying(order, ttn);
   assert.equal((await progress(order)).problem, "verify");
+  await f.db(TRACKING).update({ settled_at: null });
+  assert.equal((await progress(order)).problem, "stale");
+  await f.db(TRACKING).update({ settled_at: time });
   time += 2 * SWEEP_MS - 2 * POLL_MS;
   assert.equal((await progress(order)).problem, "stale");
 });
@@ -1035,20 +1039,26 @@ test("a recipient confirmation asks the carrier first, so a daily-swept parcel c
   const { order, ttn } = await tracked();
   const missing = row(ttn, 9, { PhoneRecipient: "" });
   await poll([missing]);
-  await notifying(ttn);
+  await notifying(order, ttn);
   time += 3 * 60 * 60_000;
   let requests = 0;
+  let interrupted = true;
   const scheduler = startTracking(strapi, {
     now,
     fetchImpl: async (url) => {
       if (url.startsWith("https://api.novapost.com/")) return new Response(null, { status: 503 });
       requests += 1;
+      if (interrupted) await f.orders().where({ id: order.id }).update({ updated_at: new Date(time) });
       return reply([missing]);
     },
   });
   await scheduler.tick();
   assert.equal(requests, 0);
   const send = await threadFor(order);
+  await f.db(SHIPMENTS).update({ carrier: JSON.stringify({ ...(await state(order)).shipments[0].carrier, checkedAt: time }) });
+  assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
+  interrupted = false;
+  requests = 0;
   assert.equal(await send(`📦 verify 1 ${ttn}`), "pending");
   assert.equal(requests, 1);
   const approval = telegram.calls.at(-1).params.text.match(/confirm [a-f0-9]+/)[0];

@@ -1,7 +1,7 @@
 "use strict";
 
 const { timingSafeEqual } = require("node:crypto");
-const { pushConfig } = require("./push");
+const { pushConfig, recordNotification } = require("./push");
 const { checkTracking } = require("./scheduler");
 
 const conflicting = Symbol("conflicting");
@@ -36,7 +36,7 @@ const registerOrderTrackingRoutes = (strapi) => {
       method: "POST",
       path: "/order-tracking/webhook",
       config: { auth: false },
-      handler: (ctx) => {
+      handler: async (ctx) => {
         ctx.set("Cache-Control", "no-store");
         const config = pushConfig(strapi);
         if (!config.enabled) {
@@ -51,13 +51,15 @@ const registerOrderTrackingRoutes = (strapi) => {
           ctx.body = { error: "UNAUTHORIZED" };
           return;
         }
-        ctx.status = 200;
-        ctx.body = { ok: true };
         const body = ctx.request.body;
         const ttn = body?.number;
         if (typeof ttn === "string" && /^[1-9]\d{13}$/.test(ttn)) {
-          checkTracking(strapi, { ttn, hint: latestHint(body.history_tracking) });
+          const hint = latestHint(body.history_tracking);
+          await recordNotification(strapi, ttn, typeof hint === "string" ? hint : "");
+          checkTracking(strapi, { ttn, hint });
         }
+        ctx.status = 200;
+        ctx.body = { ok: true };
       },
     }],
   });

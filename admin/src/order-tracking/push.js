@@ -36,13 +36,19 @@ const pushConfig = (strapi) => {
   return { enabled: true, apiKey, secret, url };
 };
 
-const notifiedNumbers = async (strapi, db, numbers) => {
-  if (!numbers.length || !pushConfig(strapi).enabled) return new Set();
-  return new Set(await db(PUSH).whereIn("ttn", numbers).where({ removing: false, notified: true }).pluck("ttn"));
+const notifiedCodes = async (strapi, db, numbers) => {
+  if (!numbers.length || !pushConfig(strapi).enabled) return new Map();
+  const rows = await db(PUSH).whereIn("ttn", numbers).where({ removing: false, notified: true }).select("ttn", "code");
+  return new Map(rows.map(({ ttn, code }) => [ttn, code]));
 };
 
-const markNotified = (strapi, numbers) =>
-  strapi.db.connection(PUSH).whereIn("ttn", numbers).where({ notified: false }).update({ notified: true });
+// A notification ends the order's daily sweep and voids a carrier answer that is still on its way.
+const recordNotification = async (strapi, ttn, code) => {
+  const db = strapi.db.connection;
+  await db(PUSH).where({ ttn }).update({ notified: true, code: /^\d{1,4}$/.test(code) ? code : null });
+  await db(TRACKING).whereIn("order_id", db(SHIPMENTS).where({ ttn }).select("order_id"))
+    .update({ settled_at: null, poll_at: null });
+};
 
 const request = async (state, { fetchImpl = fetch, signal }, path, method, jwt, body) => {
   // Shutdown blocks the next request but lets an in-flight confirmation reach the database.
@@ -151,7 +157,7 @@ const saveAdded = async (db, numbers, { status, data }, counters, subscriptionId
   const confirmed = new Set(data.addedNumbers.map((value) => typeof value === "number" ? String(value) : value));
   const added = numbers.filter((ttn) => confirmed.has(ttn));
   if (added.length) {
-    const confirmation = { subscription_id: subscriptionId, removing: false };
+    const confirmation = { subscription_id: subscriptionId, removing: false, notified: false, code: null };
     await db(PUSH).insert(added.map((ttn) => ({ ttn, ...confirmation }))).onConflict("ttn").merge(confirmation);
   }
   counters.added += added.length;
@@ -191,6 +197,7 @@ const synchronize = async (strapi, state, options, counters) => {
       }
       const response = await call(path + "/numbers", method, { numbers });
       if (response.status === 404) {
+        await db(PUSH).where({ subscription_id: id }).update({ notified: false, code: null });
         state.subscription = null;
         counters.failed++;
         return;
@@ -257,5 +264,5 @@ const queuePushSync = (strapi) => {
 };
 
 module.exports = {
-  startPush, stopPush, pushConfig, syncPush, queuePushSync, logPush, notifiedNumbers, markNotified,
+  startPush, stopPush, pushConfig, syncPush, queuePushSync, logPush, notifiedCodes, recordNotification,
 };

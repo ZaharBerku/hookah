@@ -353,10 +353,10 @@ test("counts verified, fresh, contiguous slots and exposes only a fixed problem 
   assert.equal(progress([slot(1), { slot: 2, carrier: { ...slot(2).carrier, stage: ttn } }]).problem, "unknown");
   assert.equal(progress([slot(1), { slot: 2, carrier: { ...slot(2).carrier, recipientKey: "other" } }]).delivered, 1);
   assert.equal(progressOf({ shipments: [slot(1)], total: 1 }, "key", at + 1800001).problem, "stale");
-  const notified = (elapsed) =>
-    progressOf({ shipments: [{ ...slot(1), notified: true }], total: 1 }, "key", at + elapsed).problem;
-  assert.equal(notified(172800000), null);
-  assert.equal(notified(172800001), "stale");
+  const daily = (elapsed) =>
+    progressOf({ shipments: [{ ...slot(1), daily: true }], total: 1 }, "key", at + elapsed).problem;
+  assert.equal(daily(172800000), null);
+  assert.equal(daily(172800001), "stale");
 });
 
 test("problem priority is stable across slots, missing parcels and manual holds", () => {

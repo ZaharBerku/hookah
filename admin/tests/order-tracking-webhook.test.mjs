@@ -295,6 +295,10 @@ for (const [name, prepare] of [
     await subscribe([a, b]);
     await f.db(PUSH).where({ ttn: b }).update({ removing: true });
   }],
+  ["the carrier poll has not caught up with a notified status", async () => {
+    await subscribe([a, b]);
+    await f.db(PUSH).where({ ttn: b }).update({ code: "9" });
+  }],
   ["notifications are switched off", async () => {
     await subscribe([a, b]);
     strapi.config.set("order-tracking", { ...live, webhookSecret: "" });
@@ -310,17 +314,71 @@ for (const [name, prepare] of [
   });
 }
 
-test("a notification check that misses the reported status hands the order back to the next sweep", async () => {
+test("a notification is confirmed by one regular sweep before the order returns to the daily sweep", async () => {
+  await tracked();
+  await subscribe([a], false);
+  const scheduler = await start();
+  await post(notice(a, 7));
+  await scheduler.tick();
+  assert.deepEqual(await f.db(PUSH).first("notified", "code").then(({ notified, code }) => [Boolean(notified), code]), [true, "7"]);
+  assert.equal(calls.length, 2);
+  time += 900_000;
+  await scheduler.tick();
+  assert.equal(calls.length, 3);
+  time += 900_000;
+  await scheduler.tick();
+  assert.equal(calls.length, 3);
+});
+
+test("the 15-minute sweep keeps looking for a notified status that the carrier poll does not show yet", async () => {
   const order = await tracked();
   await subscribe([a]);
   const scheduler = await start();
-  time += 1000;
-  await scheduler.check({ ttn: a, hint: "9" });
-  assert.equal(calls.length, 2);
+  respond = () => { throw new Error("offline"); };
+  await post(notice(a, 9));
+  await scheduler.tick();
+  respond = answer;
+  await advance(60_000);
+  assert.equal(calls.length, 3);
+  time += 900_000;
+  await scheduler.tick();
+  assert.equal(calls.length, 4);
+  time += 900_000;
+  respond = (numbers) => answer(numbers, 9);
+  await scheduler.tick();
+  assert.equal(calls.length, 5);
+  assert.equal(await f.statusOf(order), DONE);
+});
+
+test("a daily sweep whose answer is discarded is repeated at the next 15-minute run", async () => {
+  const order = await tracked();
+  await subscribe([a]);
+  const scheduler = await start();
+  time = Date.parse("2026-12-21T00:00:00Z");
+  respond = async (numbers) => {
+    await f.orders().where({ id: order.id }).update({ updated_at: new Date(time) });
+    return answer(numbers, 9);
+  };
+  await scheduler.tick();
+  assert.equal(await f.statusOf(order), SHIPPED);
   time += 900_000;
   respond = (numbers) => answer(numbers, 9);
   await scheduler.tick();
   assert.equal(calls.length, 3);
+  assert.equal(await f.statusOf(order), DONE);
+});
+
+test("a notification acknowledged just before a restart still gets a sweep within 15 minutes", async () => {
+  const order = await tracked();
+  await subscribe([a]);
+  await start();
+  await stopTracking(strapi);
+  await post(notice(a, 9));
+  assert.equal(calls.length, 1);
+  time += 900_000;
+  respond = (numbers) => answer(numbers, 9);
+  await start();
+  assert.equal(calls.length, 2);
   assert.equal(await f.statusOf(order), DONE);
 });
 
@@ -336,18 +394,6 @@ test("an edited recipient or a missing carrier answer keeps the 15-minute sweep"
   time += 900_000;
   await scheduler.tick();
   assert.equal(calls.length, 3);
-});
-
-test("a notification moves its parcel to the daily sweep", async () => {
-  await tracked();
-  await subscribe([a], false);
-  const scheduler = await start();
-  time += 1000;
-  await scheduler.check({ ttn: a, hint: "7" });
-  assert.equal(Boolean((await f.db(PUSH).first()).notified), true);
-  time += 900_000;
-  await scheduler.tick();
-  assert.equal(calls.length, 2);
 });
 
 test("a newer lagging notification gets a full minute before the only retry", async () => {

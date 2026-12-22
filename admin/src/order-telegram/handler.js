@@ -304,8 +304,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" });
       if (isEdit || comment.outdated) return "note";
       const admin = await isAdmin(described, true);
-      if (admin && command.kind === "verify") await refreshTracking(strapi, orderId);
-      const result = await applyTracking(strapi, orderId, command, { messageId, actor, admin, now });
+      const refreshed = admin && command.kind === "verify" ? await refreshTracking(strapi, orderId) : null;
+      const unchecked = ["failed", "stale"].includes(refreshed?.outcome);
+      const result = await applyTracking(strapi, orderId, command, { messageId, actor, admin, now, unchecked });
       if (result?.text) await reply(messageId, result.text, { privateReply: true });
       return result?.outcome ?? "ignored";
     } catch {

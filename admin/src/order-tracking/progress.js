@@ -3,7 +3,7 @@
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { BLOCKED, verifiedRecipient, provenReceipt } = require("./evidence");
 const { MAX_DOCUMENTS } = require("./nova");
-const { notifiedNumbers } = require("./push");
+const { notifiedCodes } = require("./push");
 const {
   TRACKING, RECIPIENT_FIELDS, POLL_MS, SWEEP_MS, freshEvidence, recipientKey, statusStamp, trackingRows,
 } = require("./store");
@@ -26,7 +26,7 @@ const progressOf = ({ total, shipments }, key, now, manual = false) => {
     const { stage } = carrier;
     if (BLOCKED.has(stage)) {
       problems.add(stage);
-    } else if (!freshEvidence(carrier, key, now, shipment.notified ? SWEEP_MS : POLL_MS)) {
+    } else if (!freshEvidence(carrier, key, now, shipment.daily ? SWEEP_MS : POLL_MS)) {
       problems.add("stale");
     } else if (!["accepted", "created", "delivered"].includes(stage)) {
       problems.add(stage === "retry" || stage === "linked" ? stage : "unknown");
@@ -51,17 +51,17 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
       where: { id: { $in: ids } }, select: ["id", "orderStatus", "statusChangedAt", ...RECIPIENT_FIELDS],
     });
     const rows = await trackingRows(strapi.db.connection).clearSelect()
-      .select(TRACKING + ".order_id", "status_stamp", "failed_for", "total", "slot", "ttn", "carrier", "confirmed_for")
+      .select(TRACKING + ".order_id", "status_stamp", "failed_for", "settled_at", "total", "slot", "ttn", "carrier", "confirmed_for")
       .whereIn(TRACKING + ".order_id", ids).orderBy("slot");
     const numbers = rows.filter((row) => row.slot != null).map((row) => row.ttn);
-    const notified = await notifiedNumbers(strapi, strapi.db.connection, numbers);
+    const notified = await notifiedCodes(strapi, strapi.db.connection, numbers);
     const grouped = Map.groupBy(rows, (row) => row.order_id);
     for (const order of orders) {
       const group = grouped.get(order.id) ?? [];
       const total = group[0]?.total ?? 0;
       const shipments = group.filter((row) => row.slot != null).map((row) => ({
         slot: row.slot, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
-        notified: notified.has(row.ttn),
+        daily: row.settled_at != null && notified.has(row.ttn),
       }));
       const manual = group[0]?.status_stamp !== statusStamp(order);
       const key = recipientKey(order);

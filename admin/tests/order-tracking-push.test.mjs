@@ -346,9 +346,12 @@ for (const rejected of [1, 2]) {
 test("a missing subscription forces a fresh lookup on the next run", async () => {
   await tracked([a]);
   assert.equal((await run()).added, 1);
+  await f.db(table).update({ notified: true, code: "5" });
   await tracked([b]);
   assert.equal((await run(({ path }) => path === numbers && new Response(null, { status: 404 }))).failed, 1);
   assert.deepEqual(await recorded(), [a]);
+  assert.deepEqual(await f.db(table).first("notified", "code").then(({ notified, code }) => [Boolean(notified), code]),
+    [false, null]);
   calls.length = 0;
   const replacement = subscribers + "/43/numbers";
   const summary = await run(({ path }) => {
@@ -473,12 +476,14 @@ test("a reopened order retries a lost removal as an addition until confirmed", a
   assert.equal(missed.missed, 1);
   assert.ok(marked);
   assert.ok((await f.db(table).first()).removing);
+  await f.db(table).update({ notified: true, code: "5" });
   const retry = await run(({ method, body }) => {
     if (method === "POST") for (const ttn of body.numbers) subscribed.add(ttn);
   });
   assert.equal(retry.added, 1);
   assert.ok(subscribed.has(a));
-  assert.ok(!(await f.db(table).first()).removing);
+  const readded = await f.db(table).first();
+  assert.deepEqual([Boolean(readded.removing), Boolean(readded.notified), readded.code], [false, false, null]);
   assert.deepEqual(await run(), empty);
   assert.deepEqual(calls.map(({ method, body }) => [method, body.numbers]), [["POST", [a]], ["POST", [a]]]);
 });

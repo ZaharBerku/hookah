@@ -39,7 +39,7 @@ const validatePositions = (row, columns, shipments, { slot, positions }) => {
   if (conflicts.length) return reject(replies.takenPositions(conflicts));
 };
 
-const validate = async (trx, state, command, recipient, now, order) => {
+const validate = async (trx, state, command, recipient, now, order, unchecked) => {
   const { kind, slot, ttn, total } = command;
   if (kind === "resume") {
     if (!state.total || !state.shipments.length) return reject(replies.absent);
@@ -61,7 +61,8 @@ const validate = async (trx, state, command, recipient, now, order) => {
   }
   if (kind === "verify") {
     if (current?.ttn !== ttn) return reject(replies.absent);
-    if (current.carrier?.identity !== "missing" || !freshEvidence(current.carrier, recipient, now().getTime())) {
+    if (unchecked || current.carrier?.identity !== "missing" ||
+      !freshEvidence(current.carrier, recipient, now().getTime())) {
       return reject(replies.blocked);
     }
     if (current.confirmedFor === recipient) return reject(replies.verified);
@@ -126,7 +127,7 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
   return progress(count, total, command.positions ?? carried);
 };
 
-const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now }) =>
+const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now, unchecked }) =>
   runLockedOrder(strapi, orderId, async ({ trx, row, orders }) => {
     const [event] = await trx(COMMANDS).insert({ order_id: orderId, message_id: messageId })
       .onConflict("message_id").ignore().returning("message_id");
@@ -167,7 +168,7 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
         command = { ...command, kind: "positions" };
       }
     }
-    const check = await validate(trx, state, command, recipient, now, order);
+    const check = await validate(trx, state, command, recipient, now, order, unchecked);
     if (check.outcome) return check;
     if (check.summary && !confirming) {
       const token = randomBytes(6).toString("hex");

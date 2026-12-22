@@ -10,7 +10,7 @@ const React = appRequire("react");
 const { renderToPipeableStream } = appRequire("react-dom/server");
 
 const h = React.createElement;
-// React streams a finished Suspense boundary out of order only above 12800 bytes.
+// React streams a finished Suspense boundary out of order once the bytes already flushed plus the boundary pass a threshold.
 const products = Array.from({ length: 24 }, (_, index) => ({
   id: String(index),
   description: "x".repeat(1000)
@@ -109,3 +109,22 @@ for (const [name, scope] of [
     );
   });
 }
+
+test("a Suspense boundary around the same list is streamed after main", async () => {
+  const html = await streamedHtml(
+    h(
+      "main",
+      null,
+      h(
+        React.Suspense,
+        { fallback: h("div", { id: "skeleton" }) },
+        products.map(({ id, description }) =>
+          h("a", { key: id, href: `/uk/coal/${id}` }, description)
+        )
+      )
+    )
+  );
+
+  assert.ok(html.includes('<div hidden id="S:'));
+  assert.ok(html.indexOf('href="/uk/coal/0"') > html.indexOf("</main>"));
+});

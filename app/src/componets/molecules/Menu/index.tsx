@@ -464,7 +464,7 @@ const Menu: FC<MenuProps> = ({
         navTop: rect.top,
         navRight: rect.right,
         headerBottom:
-          header && !header.contains(navRef.current)
+          header && compact
             ? header.getBoundingClientRect().bottom + HEADER_GAP
             : 0,
         viewportWidth: document.documentElement.clientWidth,
@@ -479,7 +479,7 @@ const Menu: FC<MenuProps> = ({
       window.removeEventListener("resize", measure);
       window.removeEventListener("scroll", measure);
     };
-  }, [active]);
+  }, [active, compact]);
 
   useEffect(() => {
     const handleKeyDown = (event: { key: string; shiftKey: boolean }) => {

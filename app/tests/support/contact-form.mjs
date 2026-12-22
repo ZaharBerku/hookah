@@ -1,0 +1,165 @@
+import { resolve } from "node:path";
+
+import { createHookRunner, deferred, flush } from "./hook-runner.mjs";
+import { createLoader, src } from "./load-tsx.mjs";
+
+export const walk = (node, visit) => {
+  if (Array.isArray(node)) return node.forEach((child) => walk(child, visit));
+  if (!node || typeof node !== "object") return;
+  visit(node);
+  walk(node.props?.children, visit);
+};
+
+export const mountForm = ({ phone = false } = {}) => {
+  const runner = createHookRunner();
+  const branchLookups = [];
+  const settlementBranches = {};
+  const settlements = [];
+  const requests = [];
+  const screen = { phone };
+  const map = { status: "idle", opens: 0 };
+  const estimate = {};
+  const list = {
+    data: [],
+    isLoading: false,
+    isPending: false,
+    queries: [],
+    cancels: 0,
+    fetch: (query) => list.queries.push(query),
+    cancel: () => {
+      list.cancels += 1;
+    }
+  };
+  const formik = {
+    values: { city: "", warehouses: "", deliveryType: "warehouse" },
+    touched: {},
+    errors: {},
+    handleChange: () => {},
+    setFieldValue: (field, value) => {
+      formik.values[field] = value;
+    }
+  };
+  const element = (type, props) => ({ type, props });
+  const { ContactForm } = createLoader({
+    react: runner.react,
+    "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "Fragment" },
+    axios: {
+      __esModule: true,
+      default: {
+        get: async (url, { params }) => {
+          requests.push(params);
+          if (params.warehouseRef) {
+            const lookup = deferred();
+            branchLookups.push({ ref: params.warehouseRef, ...lookup });
+            return { data: await lookup.promise };
+          }
+          if (params.cityName) {
+            return {
+              data: { success: true, data: [{ Addresses: settlements }] }
+            };
+          }
+          return {
+            data: {
+              success: true,
+              data: settlementBranches[params.settlementRef] ?? []
+            }
+          };
+        }
+      }
+    },
+    "next-intl": {
+      useLocale: () => "uk",
+      useTranslations: () => (key) => key
+    },
+    "@/componets/atoms": {
+      Field: "Field",
+      FieldFormat: "FieldFormat",
+      Icon: "Icon",
+      Typography: "Typography"
+    },
+    "@/componets/molecules": { Autocomplete: "Autocomplete" },
+    "@/hooks/index": {
+      useAsyncList: () => list,
+      useMediaQuery: () => screen.phone
+    },
+    "@/lib/storefrontAnalytics": { trackBranchMap: () => {} },
+    "./PickerField": { PickerField: "PickerField" },
+    "./PickerSheet": { PickerSheet: "PickerSheet" },
+    "./useBranchMap": {
+      useBranchMap: (options) => {
+        map.options = options;
+        return {
+          status: map.status,
+          open: () => {
+            map.opens += 1;
+          }
+        };
+      }
+    },
+    "./useDeliveryEstimate": {
+      useDeliveryEstimate: (fetchRange, cityRef, type) => {
+        Object.assign(estimate, { cityRef, type });
+        return null;
+      }
+    }
+  })(resolve(src, "componets/organisms/ContactForm/index.tsx"));
+
+  const view = () => {
+    const fields = { pickers: {}, statuses: [] };
+    walk(
+      runner.render(() => ContactForm({ formik })),
+      (node) => {
+        if (node.type === "Autocomplete") fields[node.props.name] = node.props;
+        if (node.type === "PickerField") {
+          fields.pickers[node.props.label.split(".").at(-1)] = node.props;
+        }
+        if (node.type === "PickerSheet") fields.sheet = node.props;
+        if (node.type === "input" && node.props.type === "radio") {
+          fields[node.props.value] = node.props;
+        }
+        if (node.type === "button" && node.props["aria-haspopup"]) {
+          fields.mapButton = node.props;
+        }
+        if (node.props?.role === "status") {
+          fields.statuses.push(node.props.children);
+        }
+      }
+    );
+    return fields;
+  };
+  const answerLookup = async (record) => {
+    branchLookups.at(-1).resolve({
+      success: true,
+      data: record ? [record] : []
+    });
+    await flush();
+    view();
+  };
+  const failLookup = async () => {
+    branchLookups.at(-1).reject(new Error("offline"));
+    await flush();
+    view();
+  };
+  const chooseCity = async (city) => {
+    list.data = [city];
+    view().city.handleOptionClick(city);
+    await flush();
+    view();
+  };
+  view();
+  return {
+    view,
+    map,
+    screen,
+    estimate,
+    formik,
+    list,
+    requests,
+    branchLookups,
+    settlementBranches,
+    settlements,
+    answerLookup,
+    failLookup,
+    chooseCity
+  };
+};

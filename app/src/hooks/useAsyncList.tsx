@@ -1,7 +1,7 @@
 "use client";
 
 import debounce from "debounce";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 interface AsyncListOptions<T> {
   initialQuery?: any;
@@ -25,56 +25,53 @@ const useAsyncList = <T,>({
   const [isLoading, setIsLoading] = useState(false);
   const [isPending, setIsPending] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const latest = useRef(0);
 
-  const debouncedFetch = useMemo(
-    () =>
-      debounce(async (query: any, id: number) => {
+  const requests = useMemo(
+    () => {
+      const calls = { latest: 0 };
+      const send = debounce(async (query: any, id: number) => {
         setIsLoading(true);
         try {
           const data = await asyncFunction({ ...initialQuery, ...query });
-          if (id !== latest.current) return;
+          if (id !== calls.latest) return;
           setData(data);
           setError(null);
         } catch (err) {
-          if (id === latest.current) setError(err as Error);
+          if (id === calls.latest) setError(err as Error);
         } finally {
-          if (id === latest.current) {
+          if (id === calls.latest) {
             setIsLoading(false);
             setIsPending(false);
           }
         }
-      }, 700),
+      }, 700);
+      return {
+        fetch: (query: any) => {
+          setIsPending(true);
+          send(query, ++calls.latest);
+        },
+        cancel: () => {
+          calls.latest += 1;
+          send.clear();
+          setIsLoading(false);
+          setIsPending(false);
+        },
+        clear: () => send.clear()
+      };
+    },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     []
   );
 
-  useEffect(() => () => debouncedFetch.clear(), [debouncedFetch]);
-
-  // debounce throws when one pending call is reached through different `this` values,
-  // and callers invoke `list.fetch()` on a new object every render.
-  const fetch = useCallback(
-    (query: any) => {
-      setIsPending(true);
-      debouncedFetch(query, ++latest.current);
-    },
-    [debouncedFetch]
-  );
-
-  const cancel = useCallback(() => {
-    latest.current += 1;
-    debouncedFetch.clear();
-    setIsLoading(false);
-    setIsPending(false);
-  }, [debouncedFetch]);
+  useEffect(() => () => requests.clear(), [requests]);
 
   return {
     data,
     isLoading,
     isPending,
     error,
-    fetch,
-    cancel
+    fetch: requests.fetch,
+    cancel: requests.cancel
   };
 };
 export { useAsyncList };

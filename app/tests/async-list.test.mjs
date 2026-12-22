@@ -34,7 +34,6 @@ const createHookRunner = () => {
       });
       return [entry.value, entry.set];
     },
-    useRef: (initial) => slot(() => ({ current: initial })),
     useMemo: memo,
     useCallback: (fn, deps) => memo(() => fn, deps),
     useEffect: (effect, deps) => {

@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { resolve } from "node:path";
 import { test } from "node:test";
 
-import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
-import { createLoader, src } from "./support/load-tsx.mjs";
+import { mountForm } from "./support/contact-form.mjs";
+import { flush } from "./support/hook-runner.mjs";
 
 const LVIV = {
   label: "м. Львів, Львівська обл.",
@@ -54,131 +53,6 @@ const lvivRecord = {
   SettlementTypeDescription: "місто",
   SettlementAreaDescription: "Львівська",
   CityRef: "4ec09d88-e1c2-11e3-8c4a-0050568002cf"
-};
-
-const walk = (node, visit) => {
-  if (Array.isArray(node)) return node.forEach((child) => walk(child, visit));
-  if (!node || typeof node !== "object") return;
-  visit(node);
-  walk(node.props?.children, visit);
-};
-
-const mountForm = () => {
-  const runner = createHookRunner();
-  const branchLookups = [];
-  const settlementBranches = {};
-  const settlements = [];
-  const map = {};
-  const estimate = {};
-  const list = { data: [], isLoading: false, fetch: () => {} };
-  const formik = {
-    values: { city: "", warehouses: "", deliveryType: "warehouse" },
-    touched: {},
-    errors: {},
-    handleChange: () => {},
-    setFieldValue: (field, value) => {
-      formik.values[field] = value;
-    }
-  };
-  const element = (type, props) => ({ type, props });
-  const { ContactForm } = createLoader({
-    react: runner.react,
-    "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "Fragment" },
-    axios: {
-      __esModule: true,
-      default: {
-        get: async (url, { params }) => {
-          if (params.warehouseRef) {
-            const lookup = deferred();
-            branchLookups.push({ ref: params.warehouseRef, ...lookup });
-            return { data: await lookup.promise };
-          }
-          if (params.cityName) {
-            return {
-              data: { success: true, data: [{ Addresses: settlements }] }
-            };
-          }
-          return {
-            data: {
-              success: true,
-              data: settlementBranches[params.settlementRef] ?? []
-            }
-          };
-        }
-      }
-    },
-    "next-intl": {
-      useLocale: () => "uk",
-      useTranslations: () => (key) => key
-    },
-    "@/componets/atoms": {
-      Field: "Field",
-      FieldFormat: "FieldFormat",
-      Typography: "Typography"
-    },
-    "@/componets/molecules": { Autocomplete: "Autocomplete" },
-    "@/hooks/index": { useAsyncList: () => list },
-    "@/lib/storefrontAnalytics": { trackBranchMap: () => {} },
-    "./useBranchMap": {
-      useBranchMap: (options) => {
-        map.options = options;
-        return { status: "idle", open: () => {} };
-      }
-    },
-    "./useDeliveryEstimate": {
-      useDeliveryEstimate: (fetchRange, cityRef, type) => {
-        Object.assign(estimate, { cityRef, type });
-        return null;
-      }
-    }
-  })(resolve(src, "componets/organisms/ContactForm/index.tsx"));
-
-  const view = () => {
-    const fields = {};
-    walk(
-      runner.render(() => ContactForm({ formik })),
-      (node) => {
-        if (node.type === "Autocomplete") fields[node.props.name] = node.props;
-        if (node.type === "input" && node.props.type === "radio") {
-          fields[node.props.value] = node.props;
-        }
-      }
-    );
-    return fields;
-  };
-  const answerLookup = async (record) => {
-    branchLookups.at(-1).resolve({
-      success: true,
-      data: record ? [record] : []
-    });
-    await flush();
-    view();
-  };
-  const failLookup = async () => {
-    branchLookups.at(-1).reject(new Error("offline"));
-    await flush();
-    view();
-  };
-  const chooseCity = async (city) => {
-    list.data = [city];
-    view().city.handleOptionClick(city);
-    await flush();
-    view();
-  };
-  view();
-  return {
-    view,
-    map,
-    estimate,
-    formik,
-    list,
-    branchLookups,
-    settlementBranches,
-    settlements,
-    answerLookup,
-    failLookup,
-    chooseCity
-  };
 };
 
 const labels = (options) => options.map((option) => option.label);

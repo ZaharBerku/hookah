@@ -19,6 +19,8 @@ const messages = Object.fromEntries(
 const stub = new Proxy({}, { get: () => () => null });
 const layout = createLoader({
   "@/componets/molecules/BottomNav": stub,
+  "@/componets/molecules/Catalog": stub,
+  "@/componets/molecules/Sidebar": stub,
   "@/componets/molecules/Modals": stub,
   "@/componets/molecules/SearchSheet": stub,
   "@/componets/organisms/AgeGate": stub,
@@ -26,7 +28,6 @@ const layout = createLoader({
   "@/componets/templates/RootFooter": stub,
   "@/componets/templates/RootHeader": stub,
   "@/componets/templates/RootMain": stub,
-  "@nextui-org/system": stub,
   "@vercel/speed-insights/next": stub,
   "next-intl": stub,
   "next-intl/server": {

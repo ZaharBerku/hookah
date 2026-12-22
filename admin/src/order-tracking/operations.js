@@ -6,6 +6,7 @@ const { ORDER_UID, parseOrderItems, runLockedOrder, toInteger } = require("../ap
 const { queueOrderReport } = require("../order-report/events");
 const { STATUS } = require("../order-telegram/texts");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
+const { queuePushSync } = require("./push");
 const {
   TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
 } = require("./store");
@@ -115,7 +116,7 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
     }
   }
   if (!count) total = 0;
-  const update = { total, version: state.version + 1, poll_at: null, failed_for: null };
+  const update = { total, version: state.version + 1, poll_at: null, sweep_at: null, failed_for: null };
   if (!state.total || kind === "resume") update.status_stamp = statusStamp(order);
   await trx(TRACKING).insert({ order_id: orderId, ...update }).onConflict("order_id").merge(update);
   if (kind === "resume") return { outcome: "tracking", text: replies.resumed };
@@ -177,6 +178,7 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
     const result = await mutate(trx, orderId, state, command, recipient, order);
     if (result.outcome === "tracking") {
       queueActiveRefresh(strapi);
+      queuePushSync(strapi);
       // Commands can clear a receipt, but only a carrier poll can create one.
       if (state.shipments.some(({ collectedFor }) => collectedFor != null) && trackingConfig(strapi).mode === "live") {
         queueOrderReport(strapi, orderId);

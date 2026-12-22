@@ -1,6 +1,6 @@
 "use client";
 
-import { Skeleton } from "@nextui-org/skeleton";
+import { Skeleton } from "@/componets/atoms/Skeleton";
 import { FC } from "react";
 
 const OrderAmountSkeleton: FC = () => {

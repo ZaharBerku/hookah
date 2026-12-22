@@ -29,7 +29,17 @@ module.exports = [
   },
   "strapi::cors",
   "strapi::query",
-  "strapi::body",
+  {
+    name: "strapi::body",
+    config: {
+      onError(error, ctx) {
+        // The strict JSON parser rejects scalars before the webhook can authenticate and ignore them.
+        if (ctx.method !== "POST" || ctx.path !== "/api/order-tracking/webhook" ||
+          !(error instanceof SyntaxError) || error.status !== 400) throw error;
+        ctx.request.body = {};
+      },
+    },
+  },
   "global::catalog-flights",
   "global::catalog-reads",
   "strapi::session",

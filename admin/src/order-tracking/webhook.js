@@ -1,0 +1,66 @@
+"use strict";
+
+const { timingSafeEqual } = require("node:crypto");
+const { pushConfig } = require("./push");
+const { checkTracking } = require("./scheduler");
+
+const conflicting = Symbol("conflicting");
+
+const latestHint = (history) => {
+  if (!Array.isArray(history)) return null;
+  let latestTime = -Infinity;
+  let latestFraction = "";
+  let hint = null;
+  for (const entry of history) {
+    if (typeof entry?.date !== "string") continue;
+    const time = Date.parse(entry.date);
+    if (!Number.isFinite(time) || time < latestTime) continue;
+    // Date.parse truncates the carrier's timestamps to milliseconds.
+    const fraction = (entry.date.match(/\.(\d{1,6})/)?.[1] ?? "").padEnd(6, "0");
+    const code = typeof entry.code === "string" || Number.isInteger(entry.code) ? String(entry.code) : null;
+    if (time > latestTime || fraction > latestFraction) {
+      latestTime = time;
+      latestFraction = fraction;
+      hint = code;
+    } else if (fraction === latestFraction && code !== null) {
+      hint = hint === null || hint === code ? code : conflicting;
+    }
+  }
+  return hint;
+};
+
+const registerOrderTrackingRoutes = (strapi) => {
+  strapi.server.routes({
+    type: "content-api",
+    routes: [{
+      method: "POST",
+      path: "/order-tracking/webhook",
+      config: { auth: false },
+      handler: (ctx) => {
+        ctx.set("Cache-Control", "no-store");
+        const config = pushConfig(strapi);
+        if (!config.enabled) {
+          ctx.status = 503;
+          ctx.body = { error: "NOT_CONFIGURED" };
+          return;
+        }
+        const given = Buffer.from(ctx.get("x-np-key") ?? "");
+        const expected = Buffer.from(config.secret);
+        if (given.length !== expected.length || !timingSafeEqual(given, expected)) {
+          ctx.status = 401;
+          ctx.body = { error: "UNAUTHORIZED" };
+          return;
+        }
+        ctx.status = 200;
+        ctx.body = { ok: true };
+        const body = ctx.request.body;
+        const ttn = body?.number;
+        if (typeof ttn === "string" && /^[1-9]\d{13}$/.test(ttn)) {
+          checkTracking(strapi, { ttn, hint: latestHint(body.history_tracking) });
+        }
+      },
+    }],
+  });
+};
+
+module.exports = { registerOrderTrackingRoutes };

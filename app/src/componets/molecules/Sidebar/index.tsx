@@ -5,10 +5,11 @@ import { SwitchLanguage } from "@/componets/molecules";
 import cx from "clsx";
 import { observer } from "mobx-react";
 import { useLocale, useTranslations } from "next-intl";
-import { FC, ReactNode, useEffect, useId, useRef, useState } from "react";
+import { FC, ReactNode, useEffect, useRef, useState } from "react";
 
 import { useStores } from "@/hooks";
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { useSidebarOpen } from "@/hooks/useMenuOpen";
 import { useSwipeMenu } from "@/hooks/useSwipeMenu";
 import {
   COLLECTION_LINKS,
@@ -35,7 +36,7 @@ import {
 } from "../CatalogSearch";
 import { CategoryIcon } from "../CategoryIcon";
 
-interface SidebarProps {
+interface SidebarPanelProps {
   isCloseBanner?: boolean;
 }
 
@@ -145,17 +146,50 @@ const SubView: FC<ViewProps> = ({
 const displayed = (section: NavListType) =>
   navGroups(section).flatMap((group) => group.items);
 
-const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
+const menuId = "mobile-menu";
+
+const Sidebar = () => {
+  const tA11y = useTranslations("A11y");
+  const [open, setOpen] = useSidebarOpen();
+
+  const handleToggle = () => {
+    if (!open) trackCatalogMenuOpen("header_button");
+    setOpen(!open);
+  };
+
+  useEffect(() => {
+    const handleOpen = (event: Event) => {
+      trackCatalogMenuOpen(menuSourceOf(event));
+      setOpen(true);
+    };
+    window.addEventListener(OPEN_MENU_EVENT, handleOpen);
+    return () => window.removeEventListener(OPEN_MENU_EVENT, handleOpen);
+  }, [setOpen]);
+
+  return (
+    <button
+      type="button"
+      onClick={handleToggle}
+      aria-label={tA11y(open ? "closeMenu" : "openMenu")}
+      aria-expanded={open}
+      aria-controls={menuId}
+      className="w-11 h-11 flex flex-col gap-1 justify-center md:hidden after:rounded-full before:rounded-full after:bg-black before:bg-black items-center after:h-0.5 after:w-6 before:w-6 before:h-0.5"
+    >
+      <span className="w-6 h-0.5 rounded-full bg-black" />
+    </button>
+  );
+};
+
+const SidebarPanel: FC<SidebarPanelProps> = observer(({ isCloseBanner }) => {
   const t = useTranslations();
   const tA11y = useTranslations("A11y");
   const tCatalog = useTranslations("Nav.catalog");
   const locale = useLocale();
   const menu: NavListType[] = t.raw("Nav.menu");
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useSidebarOpen();
   const [path, setPath] = useState<string[]>([]);
   const [query, setQuery] = useState("");
   const { banner } = useStores();
-  const menuId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLElement>(null);
 
@@ -173,11 +207,6 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
 
   const handleClose = () => setOpen(false);
 
-  const handleToggle = () => {
-    if (!open) trackCatalogMenuOpen("header_button");
-    setOpen(!open);
-  };
-
   const handleNavigate = (block: NavBlock, link: string, position: number) => {
     trackCategoryNavClick(block, link, position, locale);
     handleClose();
@@ -190,15 +219,6 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
 
   useDialogFocus(dialogRef, open, handleClose);
   useSwipeMenu(dialogRef, open, setOpen);
-
-  useEffect(() => {
-    const handleOpen = (event: Event) => {
-      trackCatalogMenuOpen(menuSourceOf(event));
-      setOpen(true);
-    };
-    window.addEventListener(OPEN_MENU_EVENT, handleOpen);
-    return () => window.removeEventListener(OPEN_MENU_EVENT, handleOpen);
-  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -217,7 +237,7 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
       setPath([]);
       setQuery("");
     };
-  }, [open]);
+  }, [open, setOpen]);
 
   useEffect(() => {
     if (open) scrollRef.current?.scrollTo(0, 0);
@@ -228,226 +248,204 @@ const Sidebar: FC<SidebarProps> = observer(({ isCloseBanner }) => {
   const allLabel = tCatalog("whole");
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={handleToggle}
-        aria-label={tA11y(open ? "closeMenu" : "openMenu")}
-        aria-expanded={open}
-        aria-controls={menuId}
-        className="w-11 h-11 flex flex-col gap-1 justify-center md:hidden after:rounded-full before:rounded-full after:bg-black before:bg-black items-center after:h-0.5 after:w-6 before:w-6 before:h-0.5"
-      >
-        <span className="w-6 h-0.5 rounded-full bg-black" />
-      </button>
-
-      <div
-        id={menuId}
-        ref={dialogRef}
-        tabIndex={-1}
-        inert={!open}
-        role={open ? "dialog" : undefined}
-        aria-modal={open ? true : undefined}
-        aria-label={open ? tA11y("menu") : undefined}
-        className={cx(
-          "fixed -translate-x-full block md:hidden transition-all duration-500 inset-0 bg-white z-50 outline-none",
-          banner.isCloseBanner || isCloseBanner ? "top-0" : "top-15",
-          {
-            "translate-x-0": open
-          }
-        )}
-      >
-        <div className="max-w-screen-xl m-auto px-4 py-4 relative flex flex-col w-full h-full max-h-full gap-3">
-          <div className="flex shrink-0 items-center min-h-[44px] justify-between gap-2">
-            {section && !searching ? (
-              <button
-                type="button"
-                onClick={() => show(path.slice(0, -1))}
-                className={cx(
-                  "flex min-h-[44px] items-center gap-2 rounded-sm text-base font-medium text-black",
-                  focusRing
-                )}
-              >
-                <Chevron className="rotate-180" />
-                {back ? back.name : tCatalog("back")}
-              </button>
-            ) : (
-              <p className="text-xl font-bold text-black">
-                {tCatalog("title")}
-              </p>
-            )}
+    <div
+      id={menuId}
+      ref={dialogRef}
+      tabIndex={-1}
+      inert={!open}
+      role={open ? "dialog" : undefined}
+      aria-modal={open ? true : undefined}
+      aria-label={open ? tA11y("menu") : undefined}
+      className={cx(
+        "fixed -translate-x-full block md:hidden transition-all duration-500 inset-0 bg-white z-50 outline-none",
+        banner.isCloseBanner || isCloseBanner ? "top-0" : "top-15",
+        {
+          "translate-x-0": open
+        }
+      )}
+    >
+      <div className="max-w-screen-xl m-auto px-4 py-4 relative flex flex-col w-full h-full max-h-full gap-3">
+        <div className="flex shrink-0 items-center min-h-[44px] justify-between gap-2">
+          {section && !searching ? (
             <button
               type="button"
-              onClick={handleClose}
-              aria-label={tA11y("closeMenu")}
+              onClick={() => show(path.slice(0, -1))}
               className={cx(
-                "flex h-11 w-11 items-center justify-center rounded-sm",
+                "flex min-h-[44px] items-center gap-2 rounded-sm text-base font-medium text-black",
                 focusRing
               )}
             >
-              <Icon type="CloseIcon" className="fill-black w-6 h-6" />
+              <Chevron className="rotate-180" />
+              {back ? back.name : tCatalog("back")}
             </button>
+          ) : (
+            <p className="text-xl font-bold text-black">{tCatalog("title")}</p>
+          )}
+          <button
+            type="button"
+            onClick={handleClose}
+            aria-label={tA11y("closeMenu")}
+            className={cx(
+              "flex h-11 w-11 items-center justify-center rounded-sm",
+              focusRing
+            )}
+          >
+            <Icon type="CloseIcon" className="fill-black w-6 h-6" />
+          </button>
+        </div>
+
+        <CatalogSearchField
+          value={query}
+          onChange={setQuery}
+          className="shrink-0"
+        />
+
+        <nav
+          ref={scrollRef}
+          aria-label={tA11y("menu")}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
+        >
+          {searching && (
+            <CatalogSearchResults
+              matches={matches}
+              block="menu_list"
+              onSelect={() => {
+                flushSearch();
+                handleClose();
+              }}
+              linkClassName={cx(
+                "flex min-h-[52px] flex-col justify-center border-b border-black border-opacity-10 text-base font-medium",
+                focusRing
+              )}
+            />
+          )}
+
+          <div
+            className={searching || section ? "hidden" : "flex flex-col gap-4"}
+          >
+            <ul
+              aria-label={tCatalog("quick")}
+              className="grid grid-cols-4 gap-2"
+            >
+              {QUICK_LINKS.map((link, index) => (
+                <li key={link}>
+                  <Link
+                    href={link}
+                    onClick={() =>
+                      handleNavigate("menu_quick", link, index + 1)
+                    }
+                    className={cx(
+                      "flex h-full flex-col items-center gap-1 rounded-xl bg-custom-accent-base px-1 py-2 text-center text-xs font-medium text-black",
+                      focusRing
+                    )}
+                  >
+                    <CategoryIcon
+                      link={link}
+                      size={40}
+                      className="h-10 w-10 object-contain"
+                    />
+                    {findNavItem(menu, link)?.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+
+            <ul>
+              {menu.map((item, index) => (
+                <Row
+                  key={item.link}
+                  item={item}
+                  block="menu_list"
+                  position={index + 1}
+                  icon
+                  onNavigate={handleNavigate}
+                  onOpen={(next) => show([next.link])}
+                  openLabel={openLabel(item)}
+                />
+              ))}
+            </ul>
+
+            <ul aria-label={tCatalog("links")} className="flex flex-wrap gap-2">
+              {COLLECTION_LINKS.map(({ key, link }, index) => (
+                <li key={link}>
+                  <Link
+                    href={link}
+                    onClick={() => handleNavigate("menu_list", link, index + 1)}
+                    className={cx(
+                      "flex h-11 items-center rounded-full border border-secondary px-4 text-sm font-medium text-black",
+                      focusRing
+                    )}
+                  >
+                    {tCatalog(key)}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+
+            <SwitchLanguage variant="segmented" />
           </div>
 
-          <CatalogSearchField
-            value={query}
-            onChange={setQuery}
-            className="shrink-0"
-          />
-
-          <nav
-            ref={scrollRef}
-            aria-label={tA11y("menu")}
-            className="min-h-0 flex-1 overflow-y-auto overscroll-contain pb-4"
-          >
-            {searching && (
-              <CatalogSearchResults
-                matches={matches}
-                block="menu_list"
-                onSelect={() => {
-                  flushSearch();
-                  handleClose();
-                }}
-                linkClassName={cx(
-                  "flex min-h-[52px] flex-col justify-center border-b border-black border-opacity-10 text-base font-medium",
-                  focusRing
-                )}
-              />
-            )}
-
-            <div
-              className={
-                searching || section ? "hidden" : "flex flex-col gap-4"
-              }
-            >
-              <ul
-                aria-label={tCatalog("quick")}
-                className="grid grid-cols-4 gap-2"
-              >
-                {QUICK_LINKS.map((link, index) => (
-                  <li key={link}>
-                    <Link
-                      href={link}
-                      onClick={() =>
-                        handleNavigate("menu_quick", link, index + 1)
-                      }
-                      className={cx(
-                        "flex h-full flex-col items-center gap-1 rounded-xl bg-custom-accent-base px-1 py-2 text-center text-xs font-medium text-black",
-                        focusRing
+          {menu.map(
+            (item) =>
+              item.list && (
+                <SubView
+                  key={item.link}
+                  parent={item}
+                  hidden={searching || section !== item || Boolean(deeper)}
+                  allLabel={allLabel}
+                  onNavigate={handleNavigate}
+                >
+                  {navGroups(item).map((group) => (
+                    <div key={group.key ?? item.link}>
+                      {group.key && (
+                        <p className="pt-3 text-xs font-bold uppercase tracking-wide text-secondary-base">
+                          {tCatalog(`groups.${group.key}`)}
+                        </p>
                       )}
-                    >
-                      <CategoryIcon
-                        link={link}
-                        size={40}
-                        className="h-10 w-10 object-contain"
-                      />
-                      {findNavItem(menu, link)?.name}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
+                      <ul>
+                        {group.items.map((child) => (
+                          <Row
+                            key={child.link}
+                            item={child}
+                            block="menu_sub"
+                            position={displayed(item).indexOf(child) + 1}
+                            onNavigate={handleNavigate}
+                            onOpen={(next) => show([item.link, next.link])}
+                            openLabel={openLabel(child)}
+                          />
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </SubView>
+              )
+          )}
 
+          {deeper && !searching && (
+            <SubView
+              parent={deeper}
+              allLabel={allLabel}
+              onNavigate={handleNavigate}
+            >
               <ul>
-                {menu.map((item, index) => (
+                {(deeper.list ?? []).map((child, index) => (
                   <Row
-                    key={item.link}
-                    item={item}
-                    block="menu_list"
+                    key={child.link}
+                    item={child}
+                    block="menu_sub"
                     position={index + 1}
-                    icon
                     onNavigate={handleNavigate}
-                    onOpen={(next) => show([next.link])}
-                    openLabel={openLabel(item)}
+                    onOpen={(next) => show([...path, next.link])}
+                    openLabel={openLabel(child)}
                   />
                 ))}
               </ul>
-
-              <ul
-                aria-label={tCatalog("links")}
-                className="flex flex-wrap gap-2"
-              >
-                {COLLECTION_LINKS.map(({ key, link }, index) => (
-                  <li key={link}>
-                    <Link
-                      href={link}
-                      onClick={() =>
-                        handleNavigate("menu_list", link, index + 1)
-                      }
-                      className={cx(
-                        "flex h-11 items-center rounded-full border border-secondary px-4 text-sm font-medium text-black",
-                        focusRing
-                      )}
-                    >
-                      {tCatalog(key)}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-
-              <SwitchLanguage variant="segmented" />
-            </div>
-
-            {menu.map(
-              (item) =>
-                item.list && (
-                  <SubView
-                    key={item.link}
-                    parent={item}
-                    hidden={searching || section !== item || Boolean(deeper)}
-                    allLabel={allLabel}
-                    onNavigate={handleNavigate}
-                  >
-                    {navGroups(item).map((group) => (
-                      <div key={group.key ?? item.link}>
-                        {group.key && (
-                          <p className="pt-3 text-xs font-bold uppercase tracking-wide text-secondary-base">
-                            {tCatalog(`groups.${group.key}`)}
-                          </p>
-                        )}
-                        <ul>
-                          {group.items.map((child) => (
-                            <Row
-                              key={child.link}
-                              item={child}
-                              block="menu_sub"
-                              position={displayed(item).indexOf(child) + 1}
-                              onNavigate={handleNavigate}
-                              onOpen={(next) => show([item.link, next.link])}
-                              openLabel={openLabel(child)}
-                            />
-                          ))}
-                        </ul>
-                      </div>
-                    ))}
-                  </SubView>
-                )
-            )}
-
-            {deeper && !searching && (
-              <SubView
-                parent={deeper}
-                allLabel={allLabel}
-                onNavigate={handleNavigate}
-              >
-                <ul>
-                  {(deeper.list ?? []).map((child, index) => (
-                    <Row
-                      key={child.link}
-                      item={child}
-                      block="menu_sub"
-                      position={index + 1}
-                      onNavigate={handleNavigate}
-                      onOpen={(next) => show([...path, next.link])}
-                      openLabel={openLabel(child)}
-                    />
-                  ))}
-                </ul>
-              </SubView>
-            )}
-          </nav>
-        </div>
+            </SubView>
+          )}
+        </nav>
       </div>
-    </>
+    </div>
   );
 });
 
-export { Sidebar };
+export { Sidebar, SidebarPanel };

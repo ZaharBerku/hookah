@@ -26,8 +26,20 @@ test("the first usable product preview becomes a single CDN image", () => {
   ]);
 });
 
-test("a valid trimmed logo takes precedence even without a list", () => {
-  for (const slice of [list, null]) {
+test("a product photo wins over raster and SVG logos", () => {
+  for (const logo of [
+    "https://cdn.test/logo.png",
+    "https://cdn.test/logo.svg"
+  ]) {
+    assert.deepEqual(brandImages(logo, list), [
+      { url: "https://d2l5za98n7intq.cloudfront.net/card.webp" }
+    ]);
+  }
+});
+
+test("only a raster logo can stand in for missing photos", () => {
+  for (const slice of [{ products: [] }, null]) {
+    assert.deepEqual(brandImages("https://cdn.test/logo.SvG?v=1", slice), []);
     assert.deepEqual(brandImages("  https://cdn.test/logo.png  ", slice), [
       { url: "https://cdn.test/logo.png" }
     ]);
@@ -51,10 +63,12 @@ test("invalid logos and previews are skipped, including placeholders and missing
     "https://user:pass@cdn.test/image.jpg",
     "https://hookahstore.com.ua/og-image.png?x=1",
     "https://cdn.test/images/product-placeholder.svg",
+    "https://cdn.test/photo.SVG?format=png",
     "https://cdn.test/undefined",
     "https://cdn.test/uploads/null?x=1"
   ];
   for (const logo of invalid) {
+    assert.deepEqual(brandImages(logo, null), []);
     assert.deepEqual(brandImages(logo, list), [
       { url: "https://d2l5za98n7intq.cloudfront.net/card.webp" }
     ]);

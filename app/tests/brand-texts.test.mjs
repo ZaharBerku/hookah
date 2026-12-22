@@ -463,6 +463,8 @@ test("new hookah brands use localized descriptions without requiring a logo", as
         messages[locale].Hookah.Brands[brand].Metadata.description
       );
       assert.deepEqual(metadata.openGraph.images, []);
+      assert.deepEqual(metadata.twitter.images, []);
+      assert.ok(!Object.hasOwn(metadata.twitter, "card"));
     }
   }
 });
@@ -622,6 +624,8 @@ test("an accessory brand page prefers its own description over the shared templa
       params: { locale, type: "kalaudi", brand: "kaloud" },
       searchParams: {}
     });
+    assert.deepEqual(kaloud.twitter.images, []);
+    assert.ok(!Object.hasOwn(kaloud.twitter, "card"));
     assert.equal(kaloud.title, kalaudi.kaloud.Metadata.title);
     assert.equal(kaloud.description, kalaudi.kaloud.Metadata.description);
     assert.equal(kaloud.openGraph.description, kaloud.description);

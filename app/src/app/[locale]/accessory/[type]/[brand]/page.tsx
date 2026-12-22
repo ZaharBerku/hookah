@@ -225,7 +225,7 @@ export async function generateMetadata(props: {
       canonicalListPage(searchParams)
     ),
     twitter: {
-      card: "summary_large_image" as const,
+      ...(images.length ? { card: "summary_large_image" as const } : {}),
       title,
       description,
       images

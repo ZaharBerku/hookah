@@ -52,7 +52,11 @@ const connection = (total, data = [], page = 1) => ({
 const relation = (attributes) => ({ data: { attributes } });
 const brandRow = (slug) => ({
   id: slug,
-  attributes: { name: `Brand ${slug}`, slug, logo: { data: null } }
+  attributes: {
+    name: `Brand ${slug}`,
+    slug,
+    logo: relation({ url: "https://cdn.test/logo.png" })
+  }
 });
 const product = (variables) => ({
   id: "1",
@@ -266,7 +270,7 @@ for (const locale of LOCALES) {
 
   for (const [name, file, params] of ROUTES) {
     if (name === "hookah brand" || TYPED_HEADINGS[name]) {
-      test(`${locale} ${name} shares the canonical photo when the logo is missing`, async () => {
+      test(`${locale} ${name} prefers the canonical photo over the logo`, async () => {
         const meta = await loadRoute(file).generateMetadata({
           params: { locale, ...params },
           searchParams: {}

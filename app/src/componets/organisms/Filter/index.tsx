@@ -428,7 +428,7 @@ const Filter: FC<FilterProps> = ({
         <div className="border-b border-black border-opacity-10 flex justify-between items-center bg-white px-6 py-5">
           <Typography
             id={titleId}
-            tag="h3"
+            tag="h2"
             variant="h4"
             className="!text-base-lg"
             text={t("title")}

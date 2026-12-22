@@ -56,7 +56,7 @@ interface BrandPageProps {
 const WEIGHT_FILTER = "packWeight.in";
 
 const SWIPE_LOGO =
-  "https://d2l5za98n7intq.cloudfront.net/swipe_1_240x240_bd659be297.webp";
+  "https://d2l5za98n7intq.cloudfront.net/thumbnail_swipe_1_240x240_bd659be297.webp";
 
 const SwipeWeightList: FC = () => {
   const t = useTranslations("Weight");

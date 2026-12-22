@@ -3,6 +3,7 @@
 import { type FC, useEffect, useRef, useState } from "react";
 
 import Card from "../Card";
+import type { CardHeading } from "../Card/CardBody";
 
 const INITIAL_IMAGE_COUNT = 2;
 const AFTER_LOAD_MARGIN = "100% 0px";
@@ -20,12 +21,14 @@ interface ProductListProps {
   data: any;
   prioritizeImages?: boolean;
   followListView?: boolean;
+  cardHeading?: CardHeading;
 }
 
 const ProductList: FC<ProductListProps> = ({
   data,
   prioritizeImages = true,
-  followListView = true
+  followListView = true,
+  cardHeading
 }) => {
   const listRef = useRef<HTMLUListElement>(null);
   const [requestedImages, setRequestedImages] = useState<Set<string> | null>(
@@ -106,6 +109,7 @@ const ProductList: FC<ProductListProps> = ({
             <Card
               inProductList={followListView}
               card={card}
+              heading={cardHeading}
               showImage={isInitial || isRequested || requestedImages === null}
               initiallyLoaded={isInitial}
               imageLoading={imageLoadingMode(

@@ -730,9 +730,11 @@ After a transition rolls back, the worker repeats the same checks under the orde
 
 Set `ORDER_TRACKING_WEBHOOK_SECRET` to a private string of 32–600 ASCII letters and digits. Notifications require verified `live` mode and an HTTPS `ORDER_TELEGRAM_PUBLIC_URL` pointing to Strapi. The bot maintains one Nova Post `numbers` subscription for `POST /api/order-tracking/webhook` and keeps its waybill list in sync with open orders. Nova Post sends the secret in `X-NP-Key`.
 
-A notification triggers the normal `getStatusDocuments` check for every parcel in the order. Only that response can establish delivery or change the order. A failed check, a code mismatch or conflicting latest codes schedule one more check after 60 seconds. A new mismatch or failure restarts that timer. Notification checks never replace the regular 15-minute sweep.
+A notification triggers the normal `getStatusDocuments` check for every parcel in the order. Only that response can establish delivery or change the order. A failed check, a code mismatch or conflicting latest codes schedule one more check after 60 seconds. A new mismatch or failure restarts that timer. Notification checks never replace the sweep.
 
-The sweep covers missed notifications and retries unconfirmed additions, including numbers the carrier refuses or already has. The bot retries unconfirmed removals too. If the order reopens, it requests the number again. On shutdown it finishes the current push request (10-second timeout) and saves the result before stopping.
+Once every parcel of an order has sent at least one notification and its last check ended in a normal status for the current recipient, the sweep checks that order once a day, on the first run after 00:00 UTC, to catch a missed notification. Every other order stays on the 15-minute sweep: a parcel that has not sent a notification yet, a missing or unclear carrier answer, an edited recipient, a notification check that failed or did not see the reported status, and all orders while notifications are off. The active list treats the evidence of a notifying parcel as current for two days instead of 30 minutes, and `📦 verify` asks the carrier before it answers.
+
+Every 15 minutes the bot also retries unconfirmed additions, including numbers the carrier refuses or already has. The bot retries unconfirmed removals too. If the order reopens, it requests the number again. On shutdown it finishes the current push request (10-second timeout) and saves the result before stopping.
 
 Clearing the secret disables notifications and makes the route return HTTP 503. The subscription stays in place. In live mode, a nonempty secret with an invalid format or an unusable public URL triggers a startup warning.
 

@@ -2,13 +2,14 @@
 
 const { setImmediate } = require("node:timers/promises");
 const { expireProposals, POLL_MS, SHIPMENTS } = require("./store");
-const { syncOrder, syncTracking, trackingConfig } = require("./sync");
-const { startPush, stopPush, pushConfig, syncPush, logPush } = require("./push");
+const { releaseSweep, syncOrder, syncTracking, trackingConfig } = require("./sync");
+const { startPush, stopPush, pushConfig, syncPush, logPush, markNotified } = require("./push");
 
 const schedulers = new WeakMap();
 const MAX_PENDING = 1000;
 
 const checkBatch = async (strapi, options, pending, due, retry) => {
+  if (pending.size) await markNotified(strapi, [...pending.keys()]);
   const rows = pending.size ? await strapi.db.connection(SHIPMENTS)
     .whereIn("ttn", [...pending.keys()]).select("order_id", "ttn") : [];
   const orders = Map.groupBy(rows, (row) => row.order_id);
@@ -20,12 +21,15 @@ const checkBatch = async (strapi, options, pending, due, retry) => {
     if (options.signal.aborted) break;
     const { outcome, codes } = await syncOrder(strapi, id, options);
     counts[outcome] = (counts[outcome] ?? 0) + 1;
-    if (outcome === "skipped" || !notified.length || options.signal.aborted) continue;
+    if (outcome === "skipped" || options.signal.aborted) continue;
     const lagging = ({ ttn }) => {
       const hint = pending.get(ttn);
       return hint != null && hint !== codes.get(ttn);
     };
-    if (!codes || notified.some(lagging)) retry(id);
+    const unsettled = !codes || notified.some(lagging);
+    // The next sweep backs up a check that did not see the reported status.
+    if (unsettled || outcome === "failed" || outcome === "stale") await releaseSweep(strapi, id);
+    if (unsettled && notified.length) retry(id);
   }
   strapi.log.info("Order tracking check " + JSON.stringify(counts));
 };
@@ -110,9 +114,11 @@ const startTracking = (strapi, { fetchImpl, now = Date.now, timers = globalThis 
     timer.unref();
     tick();
   };
+  const refresh = (id) => enqueue(() => syncOrder(strapi, id, options), "Order tracking check failed");
   const scheduler = {
     tick,
     check,
+    refresh,
     async stop() {
       server.off("listening", listen);
       clearInterval(timer);
@@ -136,6 +142,7 @@ const bootTrackingWhenListening = (strapi) => {
 };
 
 const checkTracking = (strapi, entry) => schedulers.get(strapi)?.check(entry);
+const refreshTracking = (strapi, orderId) => schedulers.get(strapi)?.refresh(orderId);
 const stopTracking = (strapi) => schedulers.get(strapi)?.stop();
 
-module.exports = { bootTrackingWhenListening, checkTracking, startTracking, stopTracking };
+module.exports = { bootTrackingWhenListening, checkTracking, refreshTracking, startTracking, stopTracking };

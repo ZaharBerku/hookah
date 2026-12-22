@@ -36,6 +36,14 @@ const pushConfig = (strapi) => {
   return { enabled: true, apiKey, secret, url };
 };
 
+const notifiedNumbers = async (strapi, db, numbers) => {
+  if (!numbers.length || !pushConfig(strapi).enabled) return new Set();
+  return new Set(await db(PUSH).whereIn("ttn", numbers).where({ removing: false, notified: true }).pluck("ttn"));
+};
+
+const markNotified = (strapi, numbers) =>
+  strapi.db.connection(PUSH).whereIn("ttn", numbers).where({ notified: false }).update({ notified: true });
+
 const request = async (state, { fetchImpl = fetch, signal }, path, method, jwt, body) => {
   // Shutdown blocks the next request but lets an in-flight confirmation reach the database.
   if (state.stopped) throw new Error("Push stopped");
@@ -248,4 +256,6 @@ const queuePushSync = (strapi) => {
   }
 };
 
-module.exports = { startPush, stopPush, pushConfig, syncPush, queuePushSync, logPush };
+module.exports = {
+  startPush, stopPush, pushConfig, syncPush, queuePushSync, logPush, notifiedNumbers, markNotified,
+};

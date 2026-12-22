@@ -9,8 +9,10 @@ const { STATUS } = require("../order-telegram/texts");
 const { BLOCKED, observe, provenReceipt } = require("./evidence");
 const { getDocuments } = require("./nova");
 const { PROBLEM_PRIORITY, progressOf } = require("./progress");
+const { notifiedNumbers } = require("./push");
 const {
-  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, trackingConfig, readTracking, recipientKey, statusStamp,
+  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, SWEEP_MS, trackingConfig, readTracking, recipientKey,
+  statusStamp,
 } = require("./store");
 const { novaName } = require("./uk");
 
@@ -19,13 +21,33 @@ const orderOf = (strapi, id) => strapi.db.query(ORDER_UID).findOne({
   select: ["id", "documentId", "orderStatus", "statusChangedAt", "createdAt", "updatedAt", ...RECIPIENT_FIELDS],
 });
 
+const SETTLED = new Set(["created", "accepted", "delivered"]);
+
+// An order waits for the daily sweep only while nothing but a carrier notification can move it.
+const sweepInterval = async (strapi, trx, { shipments }, key) => {
+  if (!shipments.length || shipments.some(({ carrier }) => carrier?.recipientKey !== key || !SETTLED.has(carrier.stage))) {
+    return POLL_MS;
+  }
+  const notified = await notifiedNumbers(strapi, trx, shipments.map(({ ttn }) => ttn));
+  return notified.size === shipments.length ? SWEEP_MS : POLL_MS;
+};
+
+const releaseSweep = async (strapi, id) => {
+  const db = strapi.db.connection;
+  const order = await orderOf(strapi, id);
+  if (order && await sweepInterval(strapi, db, await readTracking(db, id), recipientKey(order)) === SWEEP_MS) {
+    await db(TRACKING).where({ order_id: id }).update({ sweep_at: null });
+  }
+};
+
 const claim = (strapi, id, at, { live, onDemand }) => runLockedOrder(strapi, id, async ({ trx }) => {
   const row = await trx(TRACKING).where({ order_id: id }).first();
   if (!row?.total) return null;
-  if (live && !onDemand && row.sweep_at != null && Number(row.sweep_at) >= at - at % POLL_MS) return null;
   const order = await orderOf(strapi, id);
   if (!ACTIVE.includes(order.orderStatus)) return null;
   const state = await readTracking(trx, id);
+  if (live && !onDemand && row.sweep_at != null &&
+    Number(row.sweep_at) >= at - at % await sweepInterval(strapi, trx, state, recipientKey(order))) return null;
   if (live) {
     const claimTimes = onDemand ? { poll_at: at } : { poll_at: at, sweep_at: at };
     await trx(TRACKING).where({ order_id: id }).update(claimTimes);
@@ -196,4 +218,4 @@ const syncTracking = async (strapi, { now = Date.now, fetchImpl, signal } = {}) 
   return summary;
 };
 
-module.exports = { syncOrder, syncTracking, trackingConfig };
+module.exports = { releaseSweep, syncOrder, syncTracking, trackingConfig };

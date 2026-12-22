@@ -257,7 +257,7 @@ export const LANDING_SELECTIONS: Record<
         product(1339, "amotion-valve-am23-4583348425"),
         product(1337, "adalya-l-steel-safir-rana-4583346950")
       ],
-      fill: byId(2227, 2226)
+      fill: byId(2227, 2226, 2225)
     },
     ternopil: {
       products: [
@@ -272,7 +272,7 @@ export const LANDING_SELECTIONS: Record<
         product(2227, "shahta-kalyanu-embery-equal-color-black-silver"),
         product(1422, "hookah-black-flash-bang-blue-4583349465")
       ],
-      fill: byId(2226, 2225)
+      fill: byId(2226, 2225, 2224)
     },
     lutsk: {
       products: [

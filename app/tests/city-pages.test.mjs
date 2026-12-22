@@ -1064,6 +1064,19 @@ test("new selections append eligible reserves after the remaining picks", () => 
   }
 });
 
+test("hookah selections survive selling the last unit of five models together", () => {
+  const soldOut = new Set(
+    catalog.sections.hookah
+      .filter(({ units }) => units === 1)
+      .map(({ odId }) => odId)
+  );
+  const first = showAvailable("hookah", "ivano-frankivsk", soldOut);
+  const second = showAvailable("hookah", "ternopil", soldOut);
+  assert.ok(first.size >= MIN_SELECTION_SIZE);
+  assert.ok(second.size >= MIN_SELECTION_SIZE);
+  assert.ok(setJaccard(first, second) <= PRODUCT_LIMIT);
+});
+
 test("one missing pack is replaced by an eligible reserve", () => {
   const shown = showAvailable("swipe", "zhytomyr", new Set([140]));
   assert.equal(shown.size, 12);

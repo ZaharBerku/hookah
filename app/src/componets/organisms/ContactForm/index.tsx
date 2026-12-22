@@ -10,19 +10,25 @@ import { type ChangeEvent, type FC, useId, useRef, useState } from "react";
 
 import { useAsyncList } from "@/hooks/index";
 import {
+  type City,
   type MapDivision,
-  type Settlement,
   branchCity,
   branchLabel,
-  pickSettlement,
-  sameCity
+  branchRef,
+  cityOf,
+  settlementCity,
+  staysInCity
 } from "@/lib/branchMap";
 import {
   ADDRESS_LIMITS,
   DELIVERY_TYPES,
   type DeliveryType
 } from "@/lib/delivery";
-import { type DeliveryRange, formatRange } from "@/lib/deliveryEstimate";
+import {
+  type DeliveryRange,
+  formatRange,
+  isCalendarDay
+} from "@/lib/deliveryEstimate";
 import { UA_PHONE_FORMAT, normalizeUaPhoneDigits } from "@/lib/phone";
 import { trackBranchMap } from "@/lib/storefrontAnalytics";
 import type { OptionsType } from "@/utils/types";
@@ -35,25 +41,16 @@ interface ContactFormProps {
   formik: FormikValues;
 }
 
-type CityOption = OptionsType & {
-  deliveryCity: string;
-  name: string;
-  area: string;
-};
+type CityOption = City & { fromMap?: boolean };
 
-const toCityOption = (item: Settlement): CityOption => ({
-  label: item.Present,
-  value: item.Ref,
-  deliveryCity: item.DeliveryCity,
-  name: item.MainDescription,
-  area: item.Area
-});
+const isCityOption = (option: OptionsType): option is CityOption =>
+  "deliveryCity" in option;
 
 const fetchDeliveryRange = async (cityRef: string, type: DeliveryType) => {
   const { data } = await axios.get<DeliveryRange>("/api/delivery-date", {
     params: { cityRef, type }
   });
-  if (typeof data?.from !== "string" || typeof data?.to !== "string") {
+  if (!isCalendarDay(data?.from) || !isCalendarDay(data?.to)) {
     throw new Error("Delivery date request failed");
   }
   return data;
@@ -72,6 +69,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const [selectedCity, setSelectedCity] = useState<CityOption | null>(null);
   const selectCityRef = selectedCity?.value ?? null;
   const [mapBranch, setMapBranch] = useState("");
+  const [mapCityText, setMapCityText] = useState("");
   const cityLookup = useRef(0);
   const mapButton = useRef<HTMLButtonElement | null>(null);
   const courierNoteId = useId();
@@ -109,13 +107,13 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     },
     asyncFunction: async (query) => {
       const { data } = await fetchNovaPoshta(query);
-      return data.at(0).Addresses.map(toCityOption);
+      return data.at(0).Addresses.map(cityOf);
     }
   });
 
   const forgetCity = () => {
-    cityLookup.current += 1;
     setMapBranch("");
+    setMapCityText("");
     setSelectedCity(null);
     warehouses.reset();
     formik.setFieldValue("warehouses", "");
@@ -123,15 +121,24 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
 
   const handleChangeCity = async (event: ChangeEvent<HTMLInputElement>) => {
     const value = event.target.value;
+    cityLookup.current += 1;
     list.fetch({
       cityName: value,
       location: currentLocation
     });
     formik.setFieldValue("city", value);
-    if (selectCityRef) forgetCity();
+    if (selectCityRef || mapBranch) forgetCity();
   };
 
-  const handleSelectCity = (option: CityOption) => {
+  const handleClearCity = () => {
+    cityLookup.current += 1;
+    formik.setFieldValue("city", "");
+    if (selectCityRef || mapBranch) forgetCity();
+  };
+
+  const handleSelectCity = (option: OptionsType) => {
+    if (!isCityOption(option)) return;
+    cityLookup.current += 1;
     formik.setFieldValue("city", option.label);
     if (option.value === selectCityRef) return;
     forgetCity();
@@ -158,31 +165,48 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
 
   const isCourier = formik.values.deliveryType === "courier";
 
+  const moveToMapCity = (city: CityOption) => {
+    setMapCityText("");
+    setSelectedCity({ ...city, fromMap: true });
+    warehouses.reset();
+    formik.setFieldValue("city", city.label);
+  };
+
   const adoptMapCity = async (division: MapDivision) => {
-    const city = division.addressParts?.city?.trim();
-    if (!city || (selectedCity && sameCity(selectedCity.name, city))) return;
     const lookup = ++cityLookup.current;
-    setSelectedCity(null);
-    formik.setFieldValue("city", branchCity(division));
+    const before = selectedCity;
+    const stays = before !== null && staysInCity(before, division);
+    if (!stays) {
+      const text = branchCity(division);
+      setSelectedCity(null);
+      warehouses.reset();
+      setMapCityText(text);
+      formik.setFieldValue("city", text);
+    }
+    const ref = branchRef(division);
+    if (!ref) return;
     try {
-      const { data } = await fetchNovaPoshta({
+      const response = await fetchNovaPoshta({
         location: currentLocation,
-        cityName: city
+        method: "getWarehouses",
+        warehouseRef: ref
       });
-      const match = pickSettlement(
-        data?.at(0)?.Addresses,
-        city,
-        division.addressParts?.region
-      );
-      if (!match || lookup !== cityLookup.current) return;
-      setSelectedCity(toCityOption(match));
-      formik.setFieldValue("city", match.Present);
+      const found = settlementCity(response?.data?.[0]);
+      if (!found || lookup !== cityLookup.current) return;
+      if (found.value !== before?.value) moveToMapCity(found);
+      else if (!stays) moveToMapCity(before);
     } catch {
-      // The branch and the city text are already in the form.
+      // The branch and the city text from the map are already in the form.
     }
   };
 
-  const branchMap = useBranchMap(selectedCity?.name ?? null, {
+  const branchMap = useBranchMap({
+    enabled: !isCourier,
+    city: selectedCity && {
+      key: selectedCity.value,
+      name: selectedCity.name,
+      fromMap: Boolean(selectedCity.fromMap)
+    },
     onSelect: (division) => {
       const label = branchLabel(division);
       if (!label) return;
@@ -209,6 +233,16 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     !warehouses.options.some((option) => option.label === mapBranch)
       ? [{ label: mapBranch, value: mapBranch }, ...warehouses.options]
       : warehouses.options;
+
+  const shownCity =
+    selectedCity ??
+    (mapCityText ? { label: mapCityText, value: mapCityText } : null);
+  const cityOptions: OptionsType[] =
+    shownCity &&
+    shownCity.label === formik.values.city &&
+    !list.data.some((option: OptionsType) => option.label === shownCity.label)
+      ? [shownCity, ...list.data]
+      : list.data;
 
   const estimate = useDeliveryEstimate(
     fetchDeliveryRange,
@@ -362,19 +396,20 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           label={t("labels.city")}
           isLoading={list.isLoading}
           full
-          options={list.data}
+          options={cityOptions}
           emptyText={t("nothingFound")}
           isRequred
           currentValue={formik.values.city}
+          setCurrentValue={(value) => {
+            if (!value) handleClearCity();
+          }}
           onChange={handleChangeCity}
           setOpen={(open) => {
             if (open) {
               handleOpenCity();
             }
           }}
-          handleOptionClick={(option: OptionsType) =>
-            handleSelectCity(option as CityOption)
-          }
+          handleOptionClick={handleSelectCity}
         />
         {isCourier ? (
           <>

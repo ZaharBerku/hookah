@@ -2,9 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { BRANCH_MAP_SDK, type MapDivision, sameCity } from "@/lib/branchMap";
+import { BRANCH_MAP_SDK, type MapDivision } from "@/lib/branchMap";
 
 export type BranchMapStatus = "idle" | "loading" | "ready" | "error";
+
+export const BRANCH_MAP_READY_TIMEOUT = 15000;
+
+export interface BranchMapCity {
+  key: string;
+  name: string;
+  fromMap: boolean;
+}
 
 interface BranchMapWidget {
   show: () => void;
@@ -17,7 +25,9 @@ interface BranchMapSdk {
   NovaPostWidget: new (config: Record<string, unknown>) => BranchMapWidget;
 }
 
-interface BranchMapHandlers {
+interface BranchMapOptions {
+  enabled: boolean;
+  city: BranchMapCity | null;
   onSelect: (division: MapDivision) => void;
   onClear: () => void;
   onClose: () => void;
@@ -49,36 +59,81 @@ const loadSdk = () => {
   return sdk;
 };
 
-const useBranchMap = (city: string | null, handlers: BranchMapHandlers) => {
+const useBranchMap = (options: BranchMapOptions) => {
   const [status, setStatus] = useState<BranchMapStatus>("idle");
   const widget = useRef<BranchMapWidget | null>(null);
   const loading = useRef(false);
   const mounted = useRef(true);
-  const latest = useRef({ city, handlers });
-  const pickedCity = useRef("");
+  const ready = useRef(false);
+  const readyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shownCity = useRef<string | null>(null);
+  const latest = useRef(options);
 
   useEffect(() => {
-    latest.current = { city, handlers };
+    latest.current = options;
   });
 
+  const { enabled } = options;
+  const cityKey = options.city?.key ?? null;
+  const cityName = options.city?.name ?? null;
+  const fromMap = options.city?.fromMap ?? false;
+
+  const stopWaiting = useCallback(() => {
+    if (readyTimer.current) clearTimeout(readyTimer.current);
+    readyTimer.current = null;
+  }, []);
+
+  const discard = useCallback(() => {
+    stopWaiting();
+    widget.current?.hide();
+    widget.current?.destroy();
+    widget.current = null;
+    shownCity.current = null;
+  }, [stopWaiting]);
+
+  const fail = useCallback(() => {
+    discard();
+    if (!mounted.current) return;
+    setStatus("error");
+    latest.current.onClose();
+  }, [discard]);
+
+  const present = useCallback(() => {
+    widget.current?.show();
+    setStatus("ready");
+    if (ready.current || readyTimer.current) return;
+    readyTimer.current = setTimeout(fail, BRANCH_MAP_READY_TIMEOUT);
+  }, [fail]);
+
   useEffect(() => {
-    if (!city || sameCity(city, pickedCity.current)) return;
-    widget.current?.updateParams({ city });
-  }, [city]);
+    if (!cityKey || !cityName) return;
+    if (fromMap) {
+      shownCity.current = cityKey;
+      return;
+    }
+    if (!widget.current || shownCity.current === cityKey) return;
+    widget.current.updateParams({ city: cityName });
+    shownCity.current = cityKey;
+  }, [cityKey, cityName, fromMap]);
+
+  useEffect(() => {
+    if (enabled) return;
+    if (ready.current) widget.current?.hide();
+    else discard();
+  }, [enabled, discard]);
 
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      widget.current?.destroy();
-      widget.current = null;
+      discard();
     };
-  }, []);
+  }, [discard]);
 
   const open = useCallback(async () => {
+    if (!latest.current.enabled) return;
     if (widget.current) {
-      setStatus("ready");
-      widget.current.show();
+      present();
       return;
     }
     if (loading.current) return;
@@ -87,6 +142,12 @@ const useBranchMap = (city: string | null, handlers: BranchMapHandlers) => {
     try {
       const { NovaPostWidget } = await loadSdk();
       if (!mounted.current) return;
+      if (!latest.current.enabled) {
+        setStatus("idle");
+        return;
+      }
+      const city = latest.current.city;
+      ready.current = false;
       widget.current = new NovaPostWidget({
         container: document.createElement("div"),
         variant: "widget",
@@ -94,26 +155,33 @@ const useBranchMap = (city: string | null, handlers: BranchMapHandlers) => {
         country: "UA",
         locale: "uk",
         theme: "light",
-        ...(latest.current.city && { city: latest.current.city }),
-        onSelect: (division: MapDivision) => {
-          pickedCity.current = division.addressParts?.city ?? "";
-          latest.current.handlers.onSelect(division);
+        ...(city && { city: city.name }),
+        onReady: () => {
+          ready.current = true;
+          stopWaiting();
         },
-        onClear: () => latest.current.handlers.onClear(),
-        onClose: () => latest.current.handlers.onClose(),
-        onError: () => {
-          widget.current?.hide();
-          setStatus("error");
-        }
+        onSelect: (division: MapDivision) => {
+          if (!latest.current.enabled) return;
+          shownCity.current = null;
+          latest.current.onSelect(division);
+        },
+        onClear: () => {
+          if (latest.current.enabled) latest.current.onClear();
+        },
+        onClose: () => {
+          stopWaiting();
+          latest.current.onClose();
+        },
+        onError: fail
       });
-      widget.current.show();
-      setStatus("ready");
+      shownCity.current = city?.key ?? null;
+      present();
     } catch {
       if (mounted.current) setStatus("error");
     } finally {
       loading.current = false;
     }
-  }, []);
+  }, [fail, present, stopWaiting]);
 
   return { status, open };
 };

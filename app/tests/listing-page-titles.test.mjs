@@ -59,12 +59,27 @@ const brandAnswer = {
         }
       ]
     },
+    products: {
+      data: [
+        {
+          attributes: {
+            name: "Karma 3.0",
+            category: { data: { attributes: { name: "hookah" } } },
+            brand: { data: { attributes: { name: "Karma", slug: "karma" } } }
+          }
+        }
+      ],
+      meta: {
+        pagination: { page: 1, pageSize: 24, pageCount: 100, total: 2400 }
+      }
+    },
+    counted: { meta: { pagination: { total: 0 } } },
     cheapest: { data: [{ attributes: { price: 900, discount: 0 } }] },
     discounted: { data: [] }
   }
 };
 
-const loadRoute = (route) =>
+const loadRoute = (route, answer = brandAnswer) =>
   createLoader({
     "@/componets/molecules/Head": { Head: () => null },
     "@/componets/molecules/Breadcrumb": { Breadcrumb: () => null },
@@ -77,7 +92,7 @@ const loadRoute = (route) =>
       getMessages: async ({ locale }) => messages[locale]
     },
     "@/lib/server": {
-      cachedQuery: async () => brandAnswer,
+      cachedQuery: async () => answer,
       getCachedQuery: async () => ({ data: {} })
     }
   })(resolve(src, `app/[locale]/${route}/page.tsx`));
@@ -95,6 +110,46 @@ const pageDescription = (locale, name, page) =>
   locale === "uk"
     ? `${name}: сторінка ${page} каталогу Hookah Store.`
     : `${name}: страница ${page} каталога Hookah Store.`;
+
+const checkBrandDescription = (meta, suffix, label) => {
+  assert.ok(meta.description.includes(suffix), label);
+  assert.ok(
+    [...meta.description.trim().replace(/\s+/g, " ")].length >= 90,
+    label
+  );
+  assert.equal(meta.twitter.description, meta.description, label);
+  assert.equal(meta.openGraph.description, meta.description, label);
+};
+
+test("a failed brand listing read does not report zero products", async () => {
+  for (const locale of ["uk", "ru"]) {
+    const route = loadRoute("hookah/[brand]", {
+      data: { ...brandAnswer.data, products: undefined }
+    });
+    const meta = await route.generateMetadata({
+      params: { locale, brand: "aroma" },
+      searchParams: {}
+    });
+    assert.match(meta.description, /не вдалося|не удалось/);
+    assert.doesNotMatch(meta.description, /немає товарів|нет товаров/);
+  }
+});
+
+test("a generated description uses the same canonical products on filtered URLs", async () => {
+  for (const locale of ["uk", "ru"]) {
+    const page = loadRoute("hookah/[brand]");
+    const params = { locale, brand: "new-brand" };
+    const first = await page.generateMetadata({ params, searchParams: {} });
+    assert.match(first.description, /2400 пози/);
+    assert.match(first.description, /«Karma 3.0»/);
+    const filtered = await page.generateMetadata({
+      params,
+      searchParams: { page: "3", "brand.slug.in": "karma" }
+    });
+    assert.equal(filtered.description, first.description);
+    assert.equal(filtered.alternates.canonical, first.alternates.canonical);
+  }
+});
 
 const SUFFIX = { uk: "— стор. 3", ru: "— стр. 3" };
 
@@ -123,7 +178,11 @@ for (const [route, params] of [
             ? "Шахти та кальяни Karma (Карма)"
             : "Шахты и кальяны Karma (Карма)";
       assert.equal(third.title, `${name} ${SUFFIX[locale]} | Hookah Store`);
-      assert.equal(third.description, pageDescription(locale, name, 3));
+      if (params.brand) {
+        checkBrandDescription(third, SUFFIX[locale], route);
+        assert.ok(third.description.startsWith(`${name} ${SUFFIX[locale]}.`));
+        assert.match(third.description, /2400 пози/);
+      } else assert.equal(third.description, pageDescription(locale, name, 3));
       assert.equal(third.openGraph.title, third.title);
       assert.equal(third.openGraph.description, third.description);
       assert.notEqual(third.title, first.title);
@@ -266,6 +325,8 @@ test("localized category, type and brand listing metadata uses the paginated for
               label
             );
             assert.ok(result.description.length <= 160, label);
+          } else if (params.brand && category !== "Tobacco") {
+            checkBrandDescription(result, suffix, label);
           } else {
             assert.equal(
               result.description,

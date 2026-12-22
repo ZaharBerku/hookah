@@ -4,10 +4,11 @@ import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { SiblingBrands } from "@/componets/organisms/SiblingBrands";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
-import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingDescription } from "@/lib/brandListingDescription";
 import { brandListingHeading } from "@/lib/brandListingHeading";
+import { brandListingMetadata } from "@/lib/brandListingMetadata";
 import { brandHeadingInContext, getBrandTexts } from "@/lib/brandTexts";
 import {
   isLaterListPage,
@@ -28,7 +29,6 @@ import { buildAlternates } from "@/utils/seo/alternates";
 import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
-import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -152,10 +152,6 @@ export async function generateMetadata(props: {
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data.brands.data?.at(0)?.attributes;
-  const t = await getTranslations({
-    locale,
-    namespace: "Coal.Brands"
-  });
   const typeTitle = await listingTypeTitle(locale, "Coal", params.type);
   const { title: brandTitle } = await getBrandTexts(
     locale,
@@ -163,13 +159,31 @@ export async function generateMetadata(props: {
     brand.name,
     typeTitle
   );
-  const { title, description } = await listPageText(
+  const page = canonicalListPage(searchParams);
+  const { list, robots } = await getListingSnapshot({
     locale,
     searchParams,
-    {
-      title: brandTitle,
-      description: t("description", { name: brand.name })
-    },
+    category: Category.COAL,
+    type: params.type,
+    brandSlug: params.brand
+  });
+  const description = await brandListingDescription({
+    locale,
+    category: "coal",
+    heading: await brandListingHeading({
+      locale,
+      category: "coal",
+      type: params.type,
+      slug: params.brand,
+      name: brand.name
+    }),
+    page,
+    list
+  });
+  const { title } = await listPageText(
+    locale,
+    searchParams,
+    { title: brandTitle, description },
     breadcrumbSegments(params, brand.name),
     {
       heading: await brandHeadingInContext(
@@ -180,37 +194,20 @@ export async function generateMetadata(props: {
       )
     }
   );
-  const { list, robots } = await getListingSnapshot({
-    locale,
-    searchParams,
-    category: Category.COAL,
-    type: params.type,
-    brandSlug: params.brand
-  });
   const images = brandImages(brand.logo?.data?.attributes?.url, list);
   return {
-    title,
-    description,
     robots,
     alternates: buildAlternates(
       locale,
       `coal/${params.type}/${params.brand}`,
-      canonicalListPage(searchParams)
+      page
     ),
-    twitter: {
-      ...(images.length ? { card: "summary_large_image" as const } : {}),
+    ...brandListingMetadata({
       title,
       description,
-      images
-    },
-    openGraph: {
-      title,
-      description,
-      siteName: SITE_NAME,
       images,
-      type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/coal/${params.type}/${params.brand}`,
-      locale: locale === "uk" ? "uk_UA" : "ru_UA"
-    }
+      locale
+    })
   };
 }

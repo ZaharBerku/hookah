@@ -6,7 +6,9 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingDescription } from "@/lib/brandListingDescription";
 import { brandListingHeading } from "@/lib/brandListingHeading";
+import { brandListingMetadata } from "@/lib/brandListingMetadata";
 import { getBrandTexts } from "@/lib/brandTexts";
 import {
   isLaterListPage,
@@ -29,7 +31,6 @@ import { buildAlternates } from "@/utils/seo/alternates";
 import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
-import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -150,10 +151,6 @@ export async function generateMetadata(props: {
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data?.brands?.data?.at(0)?.attributes;
-  const t = await getTranslations({
-    locale,
-    namespace: `Bong.Types.${params.type}.Brands`
-  });
   const {
     title: brandTitle,
     name,
@@ -164,19 +161,7 @@ export async function generateMetadata(props: {
     params.brand,
     brand?.name ?? params.brand
   );
-  const { title, description } = await listPageText(
-    locale,
-    searchParams,
-    {
-      title: brandTitle,
-      description: t("description", {
-        name,
-        slug: params.brand.replace(/-/g, "_")
-      })
-    },
-    breadcrumbSegments(params, brand?.name ?? params.brand),
-    { heading }
-  );
+  const page = canonicalListPage(searchParams);
   const { list, robots } = await getListingSnapshot({
     locale,
     searchParams,
@@ -184,30 +169,40 @@ export async function generateMetadata(props: {
     type: params.type,
     brandSlug: params.brand
   });
+  const description = await brandListingDescription({
+    locale,
+    category: "bong",
+    heading: await brandListingHeading({
+      locale,
+      category: "bong",
+      type: params.type,
+      slug: params.brand,
+      name
+    }),
+    page,
+    list
+  });
+  const { title } = await listPageText(
+    locale,
+    searchParams,
+    { title: brandTitle, description },
+    breadcrumbSegments(params, brand?.name ?? params.brand),
+    { heading }
+  );
   const images = brandImages(brand?.logo?.data?.attributes?.url, list);
   return {
-    title,
-    description,
     robots,
     alternates: buildAlternates(
       locale,
       `bong/${params.type}/${params.brand}`,
-      canonicalListPage(searchParams)
+      page
     ),
-    twitter: {
-      ...(images.length ? { card: "summary_large_image" as const } : {}),
+    ...brandListingMetadata({
       title,
       description,
-      images
-    },
-    openGraph: {
-      title,
-      description,
-      siteName: SITE_NAME,
       images,
-      type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/bong/${params.type}/${params.brand}`,
-      locale: locale === "uk" ? "uk_UA" : "ru_UA"
-    }
+      locale
+    })
   };
 }

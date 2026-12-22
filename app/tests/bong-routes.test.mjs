@@ -429,6 +429,11 @@ for (const locale of LOCALES) {
     );
   });
 
+  const emptyDescription = (heading) =>
+    locale === "uk"
+      ? `${heading}. У цьому розділі Hookah Store зараз немає товарів. Інші бренди можна переглянути в каталозі. Продаж лише особам від 18 років.`
+      : `${heading}. В этом разделе Hookah Store сейчас нет товаров. Другие марки представлены в каталоге магазина. Продажа только лицам от 18 лет.`;
+
   test(`a bong brand page gets fallback texts in ${locale}`, async (t) => {
     withBase(t);
     const params = { type: "bonhy", brand: "storm-hookah" };
@@ -441,7 +446,7 @@ for (const locale of LOCALES) {
     );
     assert.equal(
       metadata.description,
-      Bong.Types.bonhy.Brands.description.replace("{name}", "Storm")
+      emptyDescription(locale === "uk" ? "Бонги бренду Storm" : "Бонги Storm")
     );
     assert.deepEqual(
       metadata.alternates,
@@ -501,10 +506,7 @@ for (const locale of LOCALES) {
 
     const metadata = await route.generateMetadata(request(locale, params));
     assert.equal(metadata.title, `${heading}${BRAND_TITLE_END[locale]}`);
-    assert.equal(
-      metadata.description,
-      Bong.Types.shlify.Brands.description.replace("{name}", unbranded.inline)
-    );
+    assert.equal(metadata.description, emptyDescription(heading));
     assert.doesNotMatch(metadata.description, /Hookah Store[^:]*Hookah Store/);
 
     const tree = await route.default(request(locale, params));

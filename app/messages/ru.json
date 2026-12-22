@@ -8978,6 +8978,19 @@
     "brandBefore": "для"
   },
   "BrandListing": {
+    "count": "В каталоге Hookah Store {total} {unit}.",
+    "one": "позиция",
+    "few": "позиции",
+    "many": "позиций",
+    "example": "В списке есть «{product}».",
+    "single": "В Hookah Store {total} {unit} — «{product}».",
+    "briefSelection": "{total} {unit}, в том числе «{product}».",
+    "delivery": "Отправляем заказы из Киева Новой почтой по всей Украине.",
+    "deliveryShort": "Доставка Новой почтой из Киева.",
+    "card": "Цена и наличие в карточке.",
+    "empty": "В этом разделе Hookah Store сейчас нет товаров. Другие марки представлены в каталоге магазина.",
+    "unknown": "Сейчас не удалось уточнить количество позиций в каталоге Hookah Store и наличие товаров.",
+    "age": "Продажа только лицам от 18 лет.",
     "heatControl": "Калауды {name} для кальяна",
     "heatControlNamed": "{heading} для кальяна",
     "bongs": "Бонги {name}"

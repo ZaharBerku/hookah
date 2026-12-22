@@ -109,7 +109,7 @@ const answer = ({ variables = {} }) => ({
   )
 });
 
-const loadRoute = (file, catalog = messages) =>
+const loadRoute = (file, catalog = messages, query = answer) =>
   createLoader({
     "@/componets/atoms": barrel(),
     "@/componets/molecules": barrel(),
@@ -138,8 +138,8 @@ const loadRoute = (file, catalog = messages) =>
       }
     },
     "@/lib/server": {
-      cachedQuery: async (request) => answer(request),
-      getCachedQuery: async (request) => answer(request)
+      cachedQuery: async (request) => query(request),
+      getCachedQuery: async (request) => query(request)
     }
   })(resolve(src, file));
 
@@ -282,6 +282,7 @@ for (const locale of LOCALES) {
         assert.equal(meta.twitter.card, "summary_large_image");
         assert.equal(meta.twitter.title, meta.title);
         assert.equal(meta.twitter.description, meta.description);
+        assert.equal(meta.openGraph.description, meta.description);
       });
     }
 
@@ -482,12 +483,11 @@ const SEO_ROUTES = {
     heading: { uk: "Бонги бренду Brand storm", ru: "Бонги Brand storm" },
     metadataName: { uk: "Бонги Brand storm", ru: "Бонги Brand storm" },
     texts: (messages) => {
-      const { Metadata, description } = messages.Bong.Types.bonhy.Brands;
+      const { Metadata } = messages.Bong.Types.bonhy.Brands;
       const fill = (text) => text.replace("{name}", "Brand storm");
       return {
         Metadata: {
-          title: fill(Metadata.title),
-          description: fill(description)
+          title: fill(Metadata.title)
         }
       };
     }
@@ -522,7 +522,10 @@ for (const locale of LOCALES) {
         const metadata = await page.generateMetadata(props);
         assert.equal(list(tree).props.label, first.title ?? pageName[locale]);
         assert.equal(metadata.title, first.Metadata.title);
-        assert.equal(metadata.description, first.Metadata.description);
+        if (route === "bong brand") {
+          assert.ok(metadata.description.startsWith(pageName[locale] + "."));
+          assert.match(metadata.description, /80 пози/);
+        } else assert.equal(metadata.description, first.Metadata.description);
       }
       const number = locale === "uk" && route === "bong type" ? "3" : "2";
       for (const current of new Set(["2", number])) {
@@ -542,10 +545,15 @@ for (const locale of LOCALES) {
           metadata.title,
           `${metadataName[locale]} — ${suffix} ${current} | Hookah Store`
         );
-        assert.equal(
-          metadata.description,
-          `${metadataName[locale]}: ${description} ${current} ${catalog} Hookah Store.`
-        );
+        if (route === "bong brand") {
+          assert.ok(metadata.description.startsWith(heading + "."));
+          assert.match(metadata.description, /80 пози/);
+          assert.equal(metadata.twitter.description, metadata.description);
+        } else
+          assert.equal(
+            metadata.description,
+            `${metadataName[locale]}: ${description} ${current} ${catalog} Hookah Store.`
+          );
         for (const text of [heading, metadata.title, metadata.description]) {
           assert.doesNotMatch(text, /купити|купить|грн/iu);
         }
@@ -599,3 +607,112 @@ for (const locale of LOCALES) {
     assert.equal(list(later).props.intro, undefined);
   });
 }
+
+test("all populated brand pages have distinct localized H1s and descriptions", async () => {
+  const { names } = appRequire("./tests/fixtures/brand-listing-samples.json");
+  const paths = new Set([
+    ...appRequire("./tests/fixtures/brand-pages.json"),
+    "accessory/mundshtuki/mr-tip",
+    "accessory/shhipczi/blade",
+    "accessory/chasha/gusto-bowls",
+    "accessory/vydelky-dlia-tiutiunu/2x2-hookah",
+    "accessory/kolbi/pid-rizbu-ta-klik/2x2-hookah",
+    "hookah/sunpipe",
+    "accessory/shhipczi/2x2-hookah",
+    "bong/shlify/420-series"
+  ]);
+  paths.delete("accessory/inshi-aksesuary-dlia-kalianu/yahya");
+  assert.equal(paths.size, 238);
+
+  const photo = "https://cdn.test/7.webp";
+  const sharedProduct = product({ page: 1 });
+  const row = (slug) => ({
+    id: slug,
+    attributes: {
+      slug,
+      name: names[slug],
+      logo:
+        slug === "swipe"
+          ? relation({ url: "https://cdn.test/swipe.png" })
+          : null
+    }
+  });
+  const catalog = ({ variables = {} }) => {
+    const { slug, type, subtype } = variables;
+    const brands = subtype
+      ? [...paths]
+          .filter((path) => path.startsWith(`accessory/${type}/${subtype}/`))
+          .map((path) => row(path.split("/").at(-1)))
+      : slug
+        ? [row(slug)]
+        : [];
+    return {
+      data: {
+        brands: { data: brands },
+        products: connection(TOTAL, [sharedProduct]),
+        counted: connection(variables.limit === 1 ? TOTAL : 0),
+        cheapest: connection(0),
+        discounted: connection(0)
+      }
+    };
+  };
+  const normalize = (text) =>
+    text.normalize("NFC").trim().replace(/\s+/g, " ").toLowerCase();
+  const routes = new Map();
+  const headings = [];
+  const descriptions = [];
+  const urls = [];
+  for (const path of paths) {
+    const parts = path.split("/");
+    const brand = parts.pop();
+    const [category, type, subtype] = parts;
+    const file = [
+      "app/[locale]",
+      category,
+      type && "[type]",
+      subtype,
+      "[brand]/page.tsx"
+    ]
+      .filter(Boolean)
+      .join("/");
+    if (!routes.has(file)) routes.set(file, loadRoute(file, messages, catalog));
+    const route = routes.get(file);
+    assert.ok(names[brand], path);
+    for (const locale of LOCALES) {
+      const url = `/${locale}/${path}`;
+      const props = { params: { locale, type, brand }, searchParams: {} };
+      const tree = await route.default(props);
+      const meta = await route.generateMetadata(props);
+      const { label, initialList } = list(tree).props;
+      assert.equal(initialList.pagination.total, TOTAL, url);
+      assert.ok(label, url);
+      assert.notEqual(normalize(label), normalize(meta.title), url);
+      assert.ok(
+        [...meta.description.trim().replace(/\s+/g, " ")].length >= 90,
+        url
+      );
+      assert.equal(meta.description, meta.openGraph.description, url);
+      if (category !== "tobacco") {
+        assert.equal(meta.description, meta.twitter.description, url);
+        assert.deepEqual(meta.openGraph.images, [{ url: photo }], url);
+        assert.deepEqual(meta.twitter.images, meta.openGraph.images, url);
+      }
+      headings.push(label);
+      descriptions.push(meta.description);
+      urls.push(url);
+    }
+  }
+  const conflicts = (values) => {
+    const groups = Map.groupBy(urls, (_, i) => normalize(values[i]));
+    return [...groups.values()]
+      .filter((group) => group.length > 1)
+      .map((group) => group.join(" = "))
+      .join("\n");
+  };
+  assert.equal(new Set(headings.map(normalize)).size, 476, conflicts(headings));
+  assert.equal(
+    new Set(descriptions.map(normalize)).size,
+    476,
+    conflicts(descriptions)
+  );
+});

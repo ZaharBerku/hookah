@@ -8978,6 +8978,19 @@
     "brandBefore": "для"
   },
   "BrandListing": {
+    "count": "У каталозі Hookah Store — {total} {unit}.",
+    "one": "позиція",
+    "few": "позиції",
+    "many": "позицій",
+    "example": "У списку є «{product}».",
+    "single": "У Hookah Store {total} {unit} — «{product}».",
+    "briefSelection": "{total} {unit}, зокрема «{product}».",
+    "delivery": "Відправляємо замовлення з Києва Новою поштою по всій Україні.",
+    "deliveryShort": "Доставка Новою поштою з Києва.",
+    "card": "Ціна й наявність у картці.",
+    "empty": "У цьому розділі Hookah Store зараз немає товарів. Інші бренди можна переглянути в каталозі.",
+    "unknown": "Зараз не вдалося уточнити кількість позицій у каталозі Hookah Store і наявність товарів.",
+    "age": "Продаж лише особам від 18 років.",
     "heatControl": "Калауди {name} для кальяну",
     "heatControlNamed": "{heading} для кальяну",
     "bongs": "Бонги бренду {name}"

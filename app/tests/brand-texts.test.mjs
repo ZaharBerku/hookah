@@ -74,6 +74,7 @@ const brandQuery = (name, slug) => async () => ({
   data: { brands: { data: [{ attributes: { name, slug, logo: null } }] } }
 });
 
+const sampleList = { products: [], pagination: { total: 9 } };
 const loadHookahBrandPage = (
   name,
   slug,
@@ -93,7 +94,7 @@ const loadHookahBrandPage = (
       listPageText: async (_l, _s, texts) => texts
     },
     "@/lib/listingRobots": {
-      getListingSnapshot: async () => ({ list: null, robots: undefined })
+      getListingSnapshot: async () => ({ list: sampleList, robots: undefined })
     },
     "@/lib/productList": {
       canonicalListPage: () => 1,
@@ -138,7 +139,7 @@ const loadAccessoryBrandPage = (name, slug) =>
       listPageText: async (_l, _s, texts) => texts
     },
     "@/lib/listingRobots": {
-      getListingSnapshot: async () => ({ list: null, robots: undefined })
+      getListingSnapshot: async () => ({ list: sampleList, robots: undefined })
     },
     "@/lib/brandSubtypeHome": { brandSubtypeHome: async () => undefined },
     "@/lib/categoryPrice": { getCategoryPriceRange: async () => null },
@@ -194,9 +195,10 @@ const labelOf = (node) => {
   return undefined;
 };
 
-const hookahDescription = (locale, slug, name) =>
-  messages[locale].Hookah.Brands[slug]?.Metadata?.description ??
-  messages[locale].Hookah.Brands.description.replace("{brand}", name);
+const generatedDescription = (locale, heading) =>
+  locale === "uk"
+    ? `${heading}. У каталозі Hookah Store — 9 позицій. Відправляємо замовлення з Києва Новою поштою по всій Україні.`
+    : `${heading}. В каталоге Hookah Store 9 позиций. Отправляем заказы из Киева Новой почтой по всей Украине.`;
 
 const HOOKAH_BRAND = {
   uk: {
@@ -246,7 +248,7 @@ test("a hookah brand without written texts or an in-stock price gets the plain t
     assert.equal(metadata.openGraph.title, metadata.title);
     assert.equal(
       metadata.description,
-      hookahDescription(locale, "new-brand", "New Brand")
+      generatedDescription(locale, HOOKAH_BRAND[locale].heading("New Brand"))
     );
   }
   assert.deepEqual(priceReads, [
@@ -275,7 +277,10 @@ test("a hookah brand title quotes the lowest in-stock price in whole hryvnias", 
           ? namedTitle(locale, slug, name, quoted)
           : HOOKAH_BRAND[locale].priced(name, quoted, kind)
       );
-      assert.equal(metadata.description, hookahDescription(locale, slug, name));
+      assert.equal(
+        metadata.description,
+        messages[locale].Hookah.Brands[slug].Metadata.description
+      );
       const tree = await page.default({ params, searchParams: {} });
       assert.equal(
         labelOf(tree),
@@ -445,7 +450,10 @@ test("the Aroma brand page keeps its written FAQ under the template title", asyn
     );
     assert.equal(
       metadata.description,
-      hookahDescription(locale, "aroma", "AROMA")
+      generatedDescription(
+        locale,
+        HOOKAH_BRAND[locale].heading("AROMA", kindOf(locale, "aroma"))
+      )
     );
   }
 });
@@ -460,7 +468,9 @@ test("new hookah brands use localized descriptions without requiring a logo", as
       });
       assert.equal(
         metadata.description,
-        messages[locale].Hookah.Brands[brand].Metadata.description
+        brand === "moze" && locale === "ru"
+          ? generatedDescription(locale, "Кальяны и шахты moze")
+          : messages[locale].Hookah.Brands[brand].Metadata.description
       );
       assert.deepEqual(metadata.openGraph.images, []);
       assert.deepEqual(metadata.twitter.images, []);
@@ -472,7 +482,10 @@ test("new hookah brands use localized descriptions without requiring a logo", as
 test("a hookah brand without a logo shares the canonical preview", async () => {
   const url = "https://cdn.test/7.webp";
   const previewImage = { data: { attributes: { url } } };
-  const list = { products: [{ attributes: { previewImage } }] };
+  const list = {
+    ...sampleList,
+    products: [{ attributes: { name: "Moze Breeze Two", previewImage } }]
+  };
   const page = loadHookahBrandPage("Moze", "moze", {
     overrides: {
       "@/lib/listingRobots": {
@@ -486,6 +499,17 @@ test("a hookah brand without a logo shares the canonical preview", async () => {
   });
   assert.deepEqual(meta.openGraph.images, [{ url }]);
   assert.deepEqual(meta.twitter.images, meta.openGraph.images);
+  const ru = await page.generateMetadata({
+    params: { locale: "ru", brand: "moze" },
+    searchParams: {}
+  });
+  assert.equal(
+    ru.description,
+    "Кальяны и шахты Moze. В каталоге Hookah Store 9 позиций. В списке есть «Moze Breeze Two». Отправляем заказы из Киева Новой почтой по всей Украине."
+  );
+  assert.equal(ru.openGraph.description, ru.description);
+  assert.equal(ru.twitter.description, ru.description);
+  assert.deepEqual(ru.twitter.images, [{ url }]);
 });
 
 test("every brand in the sitemap has a title and FAQ in both languages", () => {
@@ -614,7 +638,7 @@ test("hose brands have matching menu links and localized texts", () => {
   }
 });
 
-test("an accessory brand page prefers its own description over the shared template", async () => {
+test("accessory descriptions replace unverified fixed prices and generic copy", async () => {
   for (const locale of ["uk", "ru"]) {
     const kalaudi = messages[locale].Accessory.Types.kalaudi.Brands;
     const kaloud = await loadAccessoryBrandPage(
@@ -627,7 +651,15 @@ test("an accessory brand page prefers its own description over the shared templa
     assert.deepEqual(kaloud.twitter.images, []);
     assert.ok(!Object.hasOwn(kaloud.twitter, "card"));
     assert.equal(kaloud.title, kalaudi.kaloud.Metadata.title);
-    assert.equal(kaloud.description, kalaudi.kaloud.Metadata.description);
+    assert.equal(
+      kaloud.description,
+      generatedDescription(
+        locale,
+        locale === "uk"
+          ? "Калауд Kaloud (калуд) для кальяну"
+          : "Калауд Kaloud (калуд) для кальяна"
+      )
+    );
     assert.equal(kaloud.openGraph.description, kaloud.description);
 
     const yahya = await loadAccessoryBrandPage(
@@ -640,7 +672,12 @@ test("an accessory brand page prefers its own description over the shared templa
     assert.equal(yahya.title, kalaudi.yahya.Metadata.title);
     assert.equal(
       yahya.description,
-      kalaudi.description.replace("{name}", "Yahya")
+      generatedDescription(
+        locale,
+        locale === "uk"
+          ? "Калауди Yahya для кальяну"
+          : "Калауды Yahya для кальяна"
+      )
     );
   }
 });

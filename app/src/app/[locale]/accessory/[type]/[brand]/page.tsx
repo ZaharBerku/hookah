@@ -7,7 +7,9 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingDescription } from "@/lib/brandListingDescription";
 import { brandListingHeading } from "@/lib/brandListingHeading";
+import { brandListingMetadata } from "@/lib/brandListingMetadata";
 import { brandSubtypeHome } from "@/lib/brandSubtypeHome";
 import { brandHeadingInContext, getBrandTexts } from "@/lib/brandTexts";
 import { getCategoryPriceRange } from "@/lib/categoryPrice";
@@ -31,7 +33,6 @@ import { buildAlternates } from "@/utils/seo/alternates";
 import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
-import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -161,10 +162,6 @@ export async function generateMetadata(props: {
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data?.brands?.data?.at(0)?.attributes;
-  const t = await getTranslations({
-    locale,
-    namespace: `Accessory.Types.${params.type}.Brands`
-  });
   const brandName = await brandDisplayName(locale, params.brand, brand?.name);
   const typeTitle = await listingTypeTitle(locale, "Accessory", params.type);
   const {
@@ -179,18 +176,33 @@ export async function generateMetadata(props: {
       : brandName,
     typeTitle
   );
-  const { title, description } = await listPageText(
+  const page = canonicalListPage(searchParams);
+  const { list, robots } = await getListingSnapshot({
     locale,
     searchParams,
-    {
-      title: brandTitle,
-      description:
-        brandDescription ??
-        t("description", {
-          name: brandName,
-          slug: params.brand.replace(/-/g, "_")
-        })
-    },
+    category: Category.ACCESSORY,
+    type: params.type,
+    brandSlug: params.brand
+  });
+  const description = await brandListingDescription({
+    locale,
+    category: "accessory",
+    heading: await brandListingHeading({
+      locale,
+      category: "accessory",
+      type: params.type,
+      slug: params.brand,
+      name: brandName,
+      written: heading
+    }),
+    page,
+    list,
+    written: brandDescription
+  });
+  const { title } = await listPageText(
+    locale,
+    searchParams,
+    { title: brandTitle, description },
     breadcrumbSegments(params, brand?.name ?? params.brand),
     {
       heading:
@@ -207,37 +219,16 @@ export async function generateMetadata(props: {
   const canonicalPath = subtype
     ? `accessory/${params.type}/${subtype}/${params.brand}`
     : `accessory/${params.type}/${params.brand}`;
-  const { list, robots } = await getListingSnapshot({
-    locale,
-    searchParams,
-    category: Category.ACCESSORY,
-    type: params.type,
-    brandSlug: params.brand
-  });
   const images = brandImages(brand?.logo?.data?.attributes?.url, list);
   return {
-    title,
-    description,
     robots,
-    alternates: buildAlternates(
-      locale,
-      canonicalPath,
-      canonicalListPage(searchParams)
-    ),
-    twitter: {
-      ...(images.length ? { card: "summary_large_image" as const } : {}),
+    alternates: buildAlternates(locale, canonicalPath, page),
+    ...brandListingMetadata({
       title,
       description,
-      images
-    },
-    openGraph: {
-      title,
-      description,
-      siteName: SITE_NAME,
       images,
-      type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${canonicalPath}`,
-      locale: locale === "uk" ? "uk_UA" : "ru_UA"
-    }
+      locale
+    })
   };
 }

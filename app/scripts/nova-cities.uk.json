@@ -70,5 +70,35 @@
     "name": "Рівне",
     "area": "Рівненська",
     "settlementType": "місто"
+  },
+  {
+    "slug": "ivano-frankivsk",
+    "name": "Івано-Франківськ",
+    "area": "Івано-Франківська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "ternopil",
+    "name": "Тернопіль",
+    "area": "Тернопільська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "lutsk",
+    "name": "Луцьк",
+    "area": "Волинська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "uzhhorod",
+    "name": "Ужгород",
+    "area": "Закарпатська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "chernivtsi",
+    "name": "Чернівці",
+    "area": "Чернівецька",
+    "settlementType": "місто"
   }
 ]

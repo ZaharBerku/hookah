@@ -40,10 +40,19 @@ export const listPageText = async (
   locale: Locale,
   searchParams: ListSearchParams | undefined,
   { title, description }: ListText,
-  segments: Parameters<typeof getBreadcrumbProps>[1]
+  segments: Parameters<typeof getBreadcrumbProps>[1],
+  laterPage?: ListText
 ): Promise<ListText> => {
   const page = canonicalListPage(searchParams);
   if (page <= 1) return { title, description };
+  if (laterPage) {
+    const t = await paginationTranslations(locale);
+    const suffix = t("pageSuffix", { page });
+    return {
+      title: `${laterPage.title} ${suffix}${BRAND_SUFFIX}`,
+      description: `${laterPage.description} ${suffix}`
+    };
+  }
   const { items } = await getBreadcrumbProps(locale, segments);
   return paginatedListText(locale, items.at(-1)!.name, page);
 };
@@ -52,12 +61,13 @@ export const listPageHeading = async (
   locale: Locale,
   searchParams: ListSearchParams | undefined,
   heading: string,
-  { items }: BreadcrumbProps
+  { items }: BreadcrumbProps,
+  laterHeading?: string
 ): Promise<string> => {
   const page = canonicalListPage(searchParams);
   if (page <= 1) return heading;
   const t = await paginationTranslations(locale);
-  return paginatedHeading(t, items.at(-1)!.name, page);
+  return paginatedHeading(t, laterHeading ?? items.at(-1)!.name, page);
 };
 
 interface PlainListInput {

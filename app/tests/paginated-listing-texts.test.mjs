@@ -244,10 +244,15 @@ for (const locale of LOCALES) {
         -1
       ).name;
 
+      const paginated =
+        name === "tobacco brand"
+          ? messages[locale].Tobacco.Brands[params.brand].paginated
+          : undefined;
+
       assert.ok(list(first).props.label, name);
       assert.equal(
         list(later).props.label,
-        `${nameFromBreadcrumb} ${suffix(3)}`
+        `${paginated?.heading ?? nameFromBreadcrumb} ${suffix(3)}`
       );
       assert.equal(list(later).props.initialList.pagination.page, 3);
       assert.deepEqual(texts(later), [], name);

@@ -23,12 +23,12 @@ const H1 = {
   uk: {
     hookah: "Купити кальян у Києві та Україні",
     tobacco: "Безнікотинові суміші для кальяну (заправки)",
-    swipe: "Суміші для кальяну Swipe (Свайп)"
+    swipe: "Купити суміші Swipe (Свайп)"
   },
   ru: {
     hookah: "Купить кальян в Киеве и Украине",
     tobacco: "Безникотиновые смеси для кальяна (заправки)",
-    swipe: "Смеси для кальяна Swipe (Свайп)"
+    swipe: "Купить смеси Swipe (Свайп)"
   }
 };
 const NOVA_POSHTA = { uk: "Новою поштою", ru: "Новой почтой" };
@@ -126,8 +126,7 @@ for (const locale of LOCALES) {
       assert.ok(description.length >= 120, `${key}: ${description}`);
       assert.ok(description.length <= 160, `${key}: ${description}`);
       assert.ok(description.includes(NOVA_POSHTA[locale]), key);
-      // The mixes headings name what is sold instead of a buying query.
-      assert.equal(buyingWords(heading), key === "hookah" ? 1 : 0, heading);
+      assert.equal(buyingWords(heading), key === "tobacco" ? 0 : 1, heading);
       for (const text of [title, description]) {
         assert.equal(buyingWords(text), 1, `${key}: ${text}`);
       }

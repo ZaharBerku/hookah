@@ -47,6 +47,7 @@ const { registerDeferredAvif } = require("./media/webp-conversion");
 const { useLongCacheControl } = require("./media/replace-key");
 const { routeRefreshMiddleware } = require("./storefront/route-refresh");
 const { registerStorefrontRefreshRoute } = require("./storefront/admin-route");
+const { stopWarm } = require("./storefront/warm");
 const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes");
 const {
   bootOrderTelegramWhenListening,
@@ -197,5 +198,6 @@ module.exports = {
     await stopOrderReportReconcile(strapi);
     stopStorefrontNotifier(strapi);
     stopProductRoutes(strapi);
+    stopWarm(strapi);
   },
 };

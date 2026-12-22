@@ -5,13 +5,19 @@ import { StorefrontPanel } from "./storefront/StorefrontPanel";
 import { OwnStockPanel } from "./supplier-watch/OwnStockPanel";
 import { PriceRulePanel } from "./supplier-watch/PriceRulePanel";
 import { message, translations as storefrontTranslations } from "./storefront/translations";
+import { translations as warmTranslations } from "./storefront/warm-translations";
 import { translations as ownStockTranslations } from "./supplier-watch/translations";
 import { translations as priceRuleTranslations } from "./supplier-watch/price-rule-translations";
 
 const translations = Object.fromEntries(
   Object.entries(storefrontTranslations).map(([locale, messages]) => [
     locale,
-    { ...messages, ...ownStockTranslations[locale], ...priceRuleTranslations[locale] },
+    {
+      ...messages,
+      ...warmTranslations[locale],
+      ...ownStockTranslations[locale],
+      ...priceRuleTranslations[locale],
+    },
   ])
 );
 

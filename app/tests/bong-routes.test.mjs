@@ -451,7 +451,10 @@ for (const locale of LOCALES) {
 
     const tree = await route.default(request(locale, params));
     const { props } = find(tree, BrandPage);
-    assert.equal(props.label, `${BRAND_HEADINGS[locale].bonhy} Storm`);
+    assert.equal(
+      props.label,
+      locale === "uk" ? "Бонги бренду Storm" : "Бонги Storm"
+    );
     assert.equal(props.slugBrand, "storm-hookah");
     assert.equal(props.category, "bong");
     assert.equal(props.type, "bonhy");
@@ -518,11 +521,13 @@ for (const locale of LOCALES) {
     for (const type of Object.keys(BRAND_HEADINGS[locale])) {
       const params = { type, brand: "storm-hookah" };
       const route = loadRoute(BRAND, strapi({ brands: [STORM] }));
-      const heading = `${BRAND_HEADINGS[locale][type]} Storm`;
+      const titleBase = `${BRAND_HEADINGS[locale][type]} Storm`;
+      const heading =
+        locale === "uk" && type === "bonhy" ? "Бонги бренду Storm" : titleBase;
       const { title, openGraph } = await route.generateMetadata(
         request(locale, params)
       );
-      assert.equal(title, `${heading}${BRAND_TITLE_END[locale]}`, type);
+      assert.equal(title, `${titleBase}${BRAND_TITLE_END[locale]}`, type);
       assert.equal(openGraph.title, title, type);
       const tree = await route.default(request(locale, params));
       assert.equal(find(tree, BrandPage).props.label, heading, type);

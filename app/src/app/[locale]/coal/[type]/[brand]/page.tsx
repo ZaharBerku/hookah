@@ -7,6 +7,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingHeading } from "@/lib/brandListingHeading";
 import { brandHeadingInContext, getBrandTexts } from "@/lib/brandTexts";
 import {
   isLaterListPage,
@@ -95,6 +96,14 @@ export default async function Brand(props: {
     breadcrumbSegments(params, brandName)
   );
 
+  const label = await brandListingHeading({
+    locale,
+    category: "coal",
+    type: params.type,
+    slug: params.brand,
+    name: brandName
+  });
+
   return (
     <>
       <Head structuredData={showFaq ? faqSchema : undefined} />
@@ -103,18 +112,7 @@ export default async function Brand(props: {
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(
-          locale,
-          searchParams,
-          brandName,
-          breadcrumbs,
-          await brandHeadingInContext(
-            locale,
-            params.brand,
-            brandName,
-            await listingTypeTitle(locale, "Coal", params.type)
-          )
-        )}
+        label={await listPageHeading(locale, searchParams, label, breadcrumbs)}
         slugBrand={params.brand}
         category={Category.COAL}
         type={params.type}

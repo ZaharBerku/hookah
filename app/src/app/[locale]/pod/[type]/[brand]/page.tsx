@@ -5,6 +5,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingHeading } from "@/lib/brandListingHeading";
 import { getBrandTexts } from "@/lib/brandTexts";
 import {
   isLaterListPage,
@@ -104,18 +105,21 @@ export default async function Brand(props: {
     breadcrumbSegments(params, data.brands.data.at(0).attributes.name)
   );
 
+  const label = await brandListingHeading({
+    locale,
+    category: "pod",
+    type: params.type,
+    slug: params.brand,
+    name: brandTexts.name
+  });
+
   return (
     <>
       <Breadcrumb {...breadcrumbs} />
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(
-          locale,
-          searchParams,
-          brandTexts.heading,
-          breadcrumbs
-        )}
+        label={await listPageHeading(locale, searchParams, label, breadcrumbs)}
         slugBrand={params.brand}
         category={Category.POD}
         type={params.type}

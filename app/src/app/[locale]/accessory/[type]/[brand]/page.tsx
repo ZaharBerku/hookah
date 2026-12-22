@@ -7,6 +7,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingHeading } from "@/lib/brandListingHeading";
 import { brandSubtypeHome } from "@/lib/brandSubtypeHome";
 import { brandHeadingInContext, getBrandTexts } from "@/lib/brandTexts";
 import { getCategoryPriceRange } from "@/lib/categoryPrice";
@@ -103,6 +104,15 @@ export default async function Brand(props: {
     breadcrumbSegments(params, data.brands.data.at(0).attributes.name)
   );
 
+  const label = await brandListingHeading({
+    locale,
+    category: "accessory",
+    type: params.type,
+    slug: params.brand,
+    name: brandName,
+    written: brandTexts.heading
+  });
+
   return (
     <>
       <Breadcrumb {...breadcrumbs} />
@@ -110,19 +120,7 @@ export default async function Brand(props: {
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(
-          locale,
-          searchParams,
-          brandTexts.heading ?? brandName,
-          breadcrumbs,
-          brandTexts.heading ??
-            (await brandHeadingInContext(
-              locale,
-              params.brand,
-              brandName,
-              await listingTypeTitle(locale, "Accessory", params.type)
-            ))
-        )}
+        label={await listPageHeading(locale, searchParams, label, breadcrumbs)}
         intro={intro}
         slugBrand={params.brand}
         category={Category.ACCESSORY}

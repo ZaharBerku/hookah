@@ -8977,6 +8977,11 @@
     "titleIn": "{context} — купить | Hookah Store",
     "brandBefore": "для"
   },
+  "BrandListing": {
+    "heatControl": "Калауды {name} для кальяна",
+    "heatControlNamed": "{heading} для кальяна",
+    "bongs": "Бонги {name}"
+  },
   "ProductSeo": {
     "title": "{name} — купить | Hookah Store",
     "titleWithType": "{name} — купить {type} | Hookah Store",

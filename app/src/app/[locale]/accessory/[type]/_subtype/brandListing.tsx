@@ -5,6 +5,7 @@ import { BrandPage } from "@/componets/pages/BrandPage";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingHeading } from "@/lib/brandListingHeading";
 import { brandHeadingInContext, getBrandTexts } from "@/lib/brandTexts";
 import { getCategoryPriceRange } from "@/lib/categoryPrice";
 import {
@@ -63,7 +64,7 @@ export async function subtypeBrandPage(
   const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
-  const { entry, current, brand, name } = await requireSubtypeBrand(
+  const { current, brand, name } = await requireSubtypeBrand(
     locale,
     type,
     subtype,
@@ -93,6 +94,16 @@ export async function subtypeBrandPage(
     breadcrumbSegments(type, current, brand, name)
   );
 
+  const label = await brandListingHeading({
+    locale,
+    category: "accessory",
+    type,
+    subtype,
+    slug: brand,
+    name,
+    written: brandTexts.heading
+  });
+
   return (
     <>
       <Breadcrumb {...breadcrumbs} />
@@ -100,19 +111,7 @@ export async function subtypeBrandPage(
       <BrandPage
         initialList={initialList}
         loading={false}
-        label={await listPageHeading(
-          locale,
-          searchParams,
-          brandTexts.heading ?? name,
-          breadcrumbs,
-          brandTexts.heading ??
-            (await brandHeadingInContext(
-              locale,
-              brand,
-              name,
-              subtypeTitle(entry)
-            ))
-        )}
+        label={await listPageHeading(locale, searchParams, label, breadcrumbs)}
         intro={intro}
         slugBrand={brand}
         category={Category.ACCESSORY}

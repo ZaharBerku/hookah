@@ -102,7 +102,7 @@ const answer = ({ variables = {} }) => ({
   )
 });
 
-const loadRoute = (file) =>
+const loadRoute = (file, catalog = messages) =>
   createLoader({
     "@/componets/atoms": barrel(),
     "@/componets/molecules": barrel(),
@@ -121,9 +121,9 @@ const loadRoute = (file) =>
     "@/componets/pages/ProductsPage": { ProductsPage },
     "@/componets/pages/BrandPage": { BrandPage },
     "next-intl/server": {
-      getMessages: async ({ locale }) => messages[locale],
+      getMessages: async ({ locale }) => catalog[locale],
       getTranslations: async ({ locale, namespace }) =>
-        createTranslator({ locale, namespace, messages: messages[locale] })
+        createTranslator({ locale, namespace, messages: catalog[locale] })
     },
     "next/navigation": {
       notFound: () => {
@@ -214,8 +214,15 @@ const WITHOUT_FAQ_DATA = [
   "accessory brand"
 ];
 
-// These brands show a bare name on page 1, so later pages add the type.
-const BRAND_IN_TYPE = {
+const TYPED_HEADINGS = {
+  "bong brand": {
+    uk: (brand) => `Бонги бренду ${brand}`,
+    ru: (brand) => `Бонги ${brand}`
+  },
+  "pod brand": {
+    uk: (brand) => `Под-системи ${brand}`,
+    ru: (brand) => `Под-системы ${brand}`
+  },
   "coal brand": {
     uk: (brand) => `Кокосове вугілля ${brand} для кальяну`,
     ru: (brand) => `Кокосовый уголь ${brand} для кальяна`
@@ -269,22 +276,28 @@ for (const locale of LOCALES) {
 
       const firstHeading = list(first).props.label;
       assert.ok(firstHeading, name);
-      const laterName =
-        paginated?.heading ??
-        BRAND_IN_TYPE[name]?.[locale](firstHeading) ??
-        (SELLING.test(firstHeading) ? nameFromBreadcrumb : firstHeading);
-      assert.equal(list(later).props.label, `${laterName} ${suffix(3)}`);
+      if (TYPED_HEADINGS[name]) {
+        const brand = `Brand ${params.brand}`;
+        assert.equal(firstHeading, TYPED_HEADINGS[name][locale](brand));
+        assert.equal(nameFromBreadcrumb, brand);
+        assert.equal(list(later).props.label, `${firstHeading} ${suffix(3)}`);
+      } else {
+        const laterName =
+          paginated?.heading ??
+          (SELLING.test(firstHeading) ? nameFromBreadcrumb : firstHeading);
+        assert.equal(list(later).props.label, `${laterName} ${suffix(3)}`);
+      }
       assert.doesNotMatch(list(later).props.label, SELLING, name);
       if (!paginated) {
         const metadata = await loadRoute(file).generateMetadata({
           params: { locale, ...params },
           searchParams: { page: "3" }
         });
-        assert.equal(
-          metadata.title,
-          `${list(later).props.label} | Hookah Store`,
-          name
-        );
+        const titleBase =
+          name === "bong brand" && locale === "uk"
+            ? `Бонги Brand storm ${suffix(3)}`
+            : list(later).props.label;
+        assert.equal(metadata.title, `${titleBase} | Hookah Store`, name);
       }
       assert.equal(list(later).props.initialList.pagination.page, 3);
       assert.deepEqual(texts(later), [], name);
@@ -305,6 +318,43 @@ for (const locale of LOCALES) {
           /Listed on (3|47|48)\b/
         );
       }
+    });
+  }
+
+  for (const [category, section, type, expected] of [
+    [
+      "bong",
+      "Bong",
+      "bonhy",
+      locale === "uk" ? "Бонги бренду Brand sample" : "Бонги Brand sample"
+    ],
+    [
+      "pod",
+      "Pod",
+      "kartrydzhi",
+      locale === "uk" ? "Картриджі Brand sample" : "Картриджи Brand sample"
+    ]
+  ]) {
+    test(`${locale} ${category} keeps the type in the heading when a brand has only a FAQ`, async () => {
+      const catalog = structuredClone(messages[locale]);
+      catalog[section].Types[type].Brands.sample = {
+        faq: [{ title: "Question", subtitle: "Answer" }]
+      };
+      const page = loadRoute(
+        `app/[locale]/${category}/[type]/[brand]/page.tsx`,
+        { [locale]: catalog }
+      );
+      const params = { locale, type, brand: "sample" };
+      const first = await page.default({ params, searchParams: {} });
+      assert.equal(list(first).props.label, expected);
+      assert.equal(
+        all(first, Breadcrumb)[0].props.items.at(-1).name,
+        "Brand sample"
+      );
+      assert.equal(all(first, SectionFAQ).length, 1);
+      const later = await page.default({ params, searchParams: { page: "3" } });
+      assert.equal(list(later).props.label, `${expected} ${suffix(3)}`);
+      assert.equal(all(later, SectionFAQ).length, 0);
     });
   }
 
@@ -369,12 +419,12 @@ const SEO_ROUTES = {
   "bong brand": {
     path: "bong/bonhy/storm",
     name: { uk: "Brand storm", ru: "Brand storm" },
-    heading: { uk: "Бонги Brand storm", ru: "Бонги Brand storm" },
+    heading: { uk: "Бонги бренду Brand storm", ru: "Бонги Brand storm" },
+    metadataName: { uk: "Бонги Brand storm", ru: "Бонги Brand storm" },
     texts: (messages) => {
-      const { title, Metadata, description } = messages.Bong.Types.bonhy.Brands;
+      const { Metadata, description } = messages.Bong.Types.bonhy.Brands;
       const fill = (text) => text.replace("{name}", "Brand storm");
       return {
-        title: fill(title),
         Metadata: {
           title: fill(Metadata.title),
           description: fill(description)
@@ -391,6 +441,7 @@ for (const locale of LOCALES) {
       path,
       name,
       heading: pageName = name,
+      metadataName = pageName,
       texts: firstPageTexts
     } = SEO_ROUTES[route];
 
@@ -409,7 +460,7 @@ for (const locale of LOCALES) {
         const props = request(searchParams);
         const tree = await page.default(props);
         const metadata = await page.generateMetadata(props);
-        assert.equal(list(tree).props.label, first.title);
+        assert.equal(list(tree).props.label, first.title ?? pageName[locale]);
         assert.equal(metadata.title, first.Metadata.title);
         assert.equal(metadata.description, first.Metadata.description);
       }
@@ -427,10 +478,13 @@ for (const locale of LOCALES) {
 
         assert.equal(breadcrumb.name, label);
         assert.equal(heading, `${pageName[locale]} — ${suffix} ${current}`);
-        assert.equal(metadata.title, `${heading} | Hookah Store`);
+        assert.equal(
+          metadata.title,
+          `${metadataName[locale]} — ${suffix} ${current} | Hookah Store`
+        );
         assert.equal(
           metadata.description,
-          `${pageName[locale]}: ${description} ${current} ${catalog} Hookah Store.`
+          `${metadataName[locale]}: ${description} ${current} ${catalog} Hookah Store.`
         );
         for (const text of [heading, metadata.title, metadata.description]) {
           assert.doesNotMatch(text, /купити|купить|грн/iu);

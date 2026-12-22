@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { CANCELLED, CONFIRMED, DONE, PROCESSING, SHIPPED, createOrderFixtures } from "./order-fixtures.mjs";
-import { startStrapi } from "./support/strapi.mjs";
+import { dialect, startStrapi } from "./support/strapi.mjs";
 import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { fakeClient } from "./support/telegram-client.mjs";
 
@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const { queuedOrderReports } = require("../src/order-report/events");
 const { reconcileOrders } = require("../src/order-report/reconcile");
 const { createUpdateHandler } = require("../src/order-telegram/handler");
+const { loadActiveOrders, buildActivePages } = require("../src/order-telegram/active-pages");
 const { registerOrderPosts, recordThread, postsOf } = require("../src/order-telegram/posts");
 const { parseTracking } = require("../src/order-tracking/commands");
 const { applyTracking } = require("../src/order-tracking/operations");
@@ -192,6 +193,42 @@ test("off and dry-run leave the order, evidence, Telegram, stock and report unto
   assert.deepEqual(await f.stock(product), stock);
   assert.deepEqual(report.calls, []);
   assert.deepEqual(telegram.calls, []);
+});
+
+test("dry-run logs only fixed counters for stages, identity checks and primary problems", async (t) => {
+  strapi.config.set("order-tracking", { ...live, mode: "dry-run" });
+  const data = new Map();
+  const secret = "sensitive-provider-code";
+  for (const fields of [
+    { StatusCode: 106 }, { StatusCode: secret }, { PhoneRecipient: "380500000001" },
+    { PhoneRecipient: "" }, null, {},
+  ]) {
+    const { order, ttn } = await tracked();
+    data.set(ttn, fields && row(ttn, 9, { ...fields, private: order.id }));
+  }
+  const logs = [];
+  for (const method of ["info", "warn", "error"]) t.mock.method(strapi.log, method, (...args) => logs.push(args));
+  const scheduler = startTracking(strapi, { now, fetchImpl: async (_, { body }) => {
+    const [{ DocumentNumber }] = JSON.parse(body).methodProperties.Documents;
+    const parcel = data.get(DocumentNumber);
+    if (!parcel) throw Object.assign(new Error(DocumentNumber + phone), { name: secret, code: secret });
+    return reply([parcel]);
+  } });
+  await scheduler.tick();
+  await stopTracking(strapi);
+  assert.equal(logs.length, 1);
+  const [[line]] = logs;
+  assert.match(line, /^Order tracking /);
+  const summary = JSON.parse(line.slice("Order tracking ".length));
+  const populated = (counts) => Object.fromEntries(Object.entries(counts).filter(([, value]) => value));
+  assert.deepEqual(populated(summary.stages), { linked: 1, unknown: 1, mismatch: 1, delivered: 2, retry: 1 });
+  assert.deepEqual(populated(summary.identities), { unavailable: 3, mismatch: 1, missing: 1, matched: 1 });
+  assert.deepEqual(populated(summary.problems), { linked: 1, unknown: 1, mismatch: 1, verify: 1, retry: 1 });
+  assert.equal(summary.problem, 5);
+  assert.equal(summary.done, 1);
+  assert.doesNotMatch(line, new RegExp([secret, phone, live.apiKey, ...data.keys(), "orderId", "private"].join("|")));
+  assert.equal((await f.db(TRACKING).whereNotNull("poll_at")).length, 0);
+  assert.equal((await f.db(SHIPMENTS).whereNotNull("carrier")).length, 0);
 });
 
 test("preserves a manual paid cell and retries a failed header without replaying completion", async () => {
@@ -632,11 +669,89 @@ test("a failing stock reservation rolls back carrier evidence, the order and que
   assert.equal((await state(order)).shipments[0].carrier, null);
   assert.deepEqual(telegram.calls, []);
   assert.deepEqual(report.calls, []);
+  assert.equal((await progress(order)).problem, "transition");
+  const orders = await loadActiveOrders(strapi, time);
+  const entry = orders.find(({ id }) => id === order.id);
+  assert.match(buildActivePages(-1001000, [entry])[0]([]), /⚠️ Не вдалося змінити статус/);
+  next();
+  assert.equal((await syncTracking(strapi, { now, fetchImpl: async () => reply([row(ttn)]) })).failed, 1);
+  assert.equal((await progress(order)).problem, "transition");
   await f.setStock(product, 1);
   next();
   assert.equal((await poll([row(ttn)])).done, 1);
   assert.equal(await f.isReserved(order), true);
+  assert.equal((await progress(order)).problem, null);
   assert.ok((await f.stock(product)).every((stock) => stock === 0));
+});
+
+test("a rolled-back transition warning cannot follow changed recipients, slots or status", async () => {
+  const product = await f.catalog.coal(1);
+  const order = await makeOrder(product);
+  const ttn = number();
+  await add(order, ttn);
+  await f.orders().where({ id: order.id }).update({ stock_reserved: false });
+  const fail = async (number) => {
+    const result = await syncTracking(strapi, { now, fetchImpl: async () => reply([row(number)]) });
+    assert.equal(result.failed, 1);
+    assert.equal((await progress(order)).problem, "transition");
+    next();
+  };
+  await fail(ttn);
+  await f.orders().where({ id: order.id }).update({ name: "Other" });
+  assert.equal((await progress(order)).problem, null);
+  await fail(ttn);
+  const replacement = number();
+  await confirm(order, "replace 1/1 " + replacement);
+  assert.equal((await progress(order)).problem, null);
+  await fail(replacement);
+  await poll([row(replacement, 1)]);
+  assert.equal((await progress(order)).problem, null);
+  next();
+  await fail(replacement);
+  await f.setStock(product, 1);
+  await f.updateOrder(order, { orderStatus: CONFIRMED });
+  assert.equal((await progress(order)).problem, null);
+});
+
+test("a replacement queued behind a failing transition wins before the retry marker", {
+  skip: dialect !== "postgres" && "requires concurrent row locks",
+}, async () => {
+  const product = await f.catalog.coal(1);
+  const order = await makeOrder(product);
+  const ttn = number();
+  const replacement = number();
+  await add(order, ttn);
+  const approval = await propose(order, "replace 1/1 " + replacement);
+  await f.orders().where({ id: order.id }).update({ stock_reserved: false });
+  const waitForBlocked = async (count) => {
+    const end = Date.now() + 5000;
+    while (Date.now() < end) {
+      const { rows } = await f.db.raw(
+        "select pid from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"
+      );
+      if (rows.length >= count) return;
+      await delay(5);
+    }
+    assert.fail("expected blocked transactions: " + count);
+  };
+  const blocker = await f.db.transaction();
+  let attempt, change;
+  try {
+    await blocker(strapi.db.metadata.get("api::product.product").tableName)
+      .where({ document_id: product.documentId }).forUpdate().select("id");
+    attempt = syncTracking(strapi, { now, fetchImpl: async () => reply([row(ttn)]) });
+    await waitForBlocked(1);
+    change = command(order, approval);
+    await waitForBlocked(2);
+  } finally {
+    await blocker.rollback();
+    await Promise.all([attempt, change]);
+  }
+  assert.equal((await attempt).failed, 1);
+  assert.equal((await change).outcome, "tracking");
+  assert.equal((await state(order)).shipments[0].ttn, replacement);
+  assert.equal((await progress(order)).problem, null);
+  assert.equal((await f.db(TRACKING).where({ order_id: order.id }).first()).failed_for, null);
 });
 
 test("a failed report is recoverable by the existing reconciliation even after the order leaves the active list", async () => {

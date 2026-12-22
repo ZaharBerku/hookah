@@ -167,6 +167,7 @@ const ACTIVE_LIST = {
     slots: "Бракує ТТН",
     verify: "Перевірити одержувача",
     manual: "Пауза · 📦 resume",
+    transition: "Не вдалося змінити статус",
     unknown: "Невідомий статус",
     stale: "Застарілі дані",
     retry: "Повтор запиту",

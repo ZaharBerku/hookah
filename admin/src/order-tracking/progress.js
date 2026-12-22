@@ -7,7 +7,7 @@ const { TRACKING, RECIPIENT_FIELDS, freshEvidence, recipientKey, statusStamp, tr
 
 const PROBLEM_PRIORITY = Object.freeze([
   "refused", "return", "redirected", "deleted", "old", "mismatch", "linked",
-  "slots", "verify", "manual", "unknown", "stale", "retry",
+  "slots", "verify", "manual", "transition", "unknown", "stale", "retry",
 ]);
 
 const progressOf = ({ total, shipments }, key, now, manual = false) => {
@@ -45,7 +45,7 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
       where: { id: { $in: ids } }, select: ["id", "orderStatus", "statusChangedAt", ...RECIPIENT_FIELDS],
     });
     const rows = await trackingRows(strapi.db.connection).clearSelect()
-      .select(TRACKING + ".order_id", "status_stamp", "total", "slot", "carrier", "confirmed_for")
+      .select(TRACKING + ".order_id", "status_stamp", "failed_for", "total", "slot", "carrier", "confirmed_for")
       .whereIn(TRACKING + ".order_id", ids).orderBy("slot");
     const grouped = Map.groupBy(rows, (row) => row.order_id);
     for (const order of orders) {
@@ -55,7 +55,9 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
         slot: row.slot, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
       }));
       const manual = group[0]?.status_stamp !== statusStamp(order);
-      const progress = progressOf({ total, shipments }, recipientKey(order), now, manual);
+      const key = recipientKey(order);
+      const progress = progressOf({ total, shipments }, key, now, manual);
+      if (!manual && group[0]?.failed_for === key) progress.problem = "transition";
       result.set(order.id, progress);
     }
   }

@@ -32,6 +32,11 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
       table.text("pending_header");
     });
   }
+  if (!(await trx.schema.hasColumn(TRACKING, "failed_for"))) {
+    await trx.schema.alterTable(TRACKING, (table) => {
+      table.string("failed_for", 64);
+    });
+  }
   if (!(await trx.schema.hasTable(SHIPMENTS))) {
     await trx.schema.createTable(SHIPMENTS, (table) => {
       orderId(table);
@@ -70,7 +75,7 @@ const trackStatusChange = async (trx, orderId, previous, next) => {
   const before = ACTIVE.indexOf(previous.orderStatus);
   const forward = before >= 0 && ACTIVE.indexOf(next.orderStatus) > before;
   const follow = forward && row.status_stamp === statusStamp(previous);
-  await tracking.update({ status_stamp: follow ? statusStamp(next) : null });
+  await tracking.update({ status_stamp: follow ? statusStamp(next) : null, failed_for: null });
   await trx(COMMANDS).where({ order_id: orderId }).whereNotNull("proposal").update({ token: null, proposal: null });
 };
 

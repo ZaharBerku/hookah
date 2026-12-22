@@ -117,6 +117,13 @@ test("loading replaces the options with a status, and no options show the empty 
   assert.equal(of(nodes, "li").length, 0);
   const [status] = nodes.filter((node) => node.props?.role === "status");
   assert.ok(status.props.children.includes("Loading branches"));
+  assert.equal(status.props["aria-label"], undefined);
+
+  nodes = render("PickerSheet", sheetProps({ isLoading: true }));
+  assert.equal(
+    nodes.find((node) => node.props?.role === "status").props["aria-label"],
+    "loading"
+  );
 
   nodes = render("PickerSheet", sheetProps({ options: [], empty: "Nothing" }));
   assert.equal(of(nodes, "li").length, 0);
@@ -142,11 +149,12 @@ test("the field button is named by its label and value and opens the sheet", () 
   assert.equal(others.length, 0);
   assert.equal(button.props.type, "button");
   assert.equal(button.props["aria-haspopup"], "dialog");
-  assert.equal(
-    button.props["aria-labelledby"],
-    `${label.props.id} ${value.props.id}`
-  );
+  assert.equal(button.props["aria-labelledby"], label.props.id);
   assert.equal(value.props.children, "Kyiv");
+  const inside = [];
+  walk(button.props.children, (node) => inside.push(node.props?.type));
+  assert.ok(inside.includes("ChevronDownIcon"));
+  assert.match(button.props.className, /\bw-full\b/);
   button.props.onClick();
 
   nodes = render("PickerField", {
@@ -157,10 +165,15 @@ test("the field button is named by its label and value and opens the sheet", () 
   [button, ...others] = of(nodes, "button");
   assert.equal(of(nodes, "span")[0].props.children, "Lviv");
   assert.equal(
+    button.props["aria-labelledby"],
+    `${of(nodes, "Label")[0].props.id} ${of(nodes, "span")[0].props.id}`
+  );
+  assert.equal(
     button.props["aria-describedby"],
     of(nodes, "span").at(-1).props.id
   );
   assert.equal(others[0].props["aria-label"], "clear: City");
+  assert.match(others[0].props.className, /\bh-11 w-11\b/);
   others[0].props.onClick();
   assert.deepEqual(calls, ["open", "clear"]);
 });

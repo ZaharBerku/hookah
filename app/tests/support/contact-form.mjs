@@ -17,12 +17,13 @@ export const mountForm = ({ phone = false } = {}) => {
   const settlements = [];
   const requests = [];
   const screen = { phone };
-  const map = { status: "idle", opens: 0 };
+  const map = { status: "idle", opens: 0, cancels: 0 };
   const estimate = {};
   const list = {
     data: [],
     isLoading: false,
     isPending: false,
+    error: null,
     queries: [],
     cancels: 0,
     fetch: (query) => list.queries.push(query),
@@ -92,6 +93,9 @@ export const mountForm = ({ phone = false } = {}) => {
           status: map.status,
           open: () => {
             map.opens += 1;
+          },
+          cancel: () => {
+            map.cancels += 1;
           }
         };
       }
@@ -105,7 +109,7 @@ export const mountForm = ({ phone = false } = {}) => {
   })(resolve(src, "componets/organisms/ContactForm/index.tsx"));
 
   const view = () => {
-    const fields = { pickers: {}, statuses: [] };
+    const fields = { pickers: {}, statuses: [], alerts: [] };
     walk(
       runner.render(() => ContactForm({ formik })),
       (node) => {
@@ -122,6 +126,9 @@ export const mountForm = ({ phone = false } = {}) => {
         }
         if (node.props?.role === "status") {
           fields.statuses.push(node.props.children);
+        }
+        if (node.props?.role === "alert") {
+          fields.alerts.push(node.props.children);
         }
       }
     );

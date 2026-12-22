@@ -95,6 +95,7 @@ const PickerSheet: FC<PickerSheetProps> = ({
           {isLoading ? (
             <p
               role="status"
+              aria-label={loadingText ? undefined : t("loading")}
               className="flex items-center justify-center gap-2 py-8 text-black"
             >
               <Icon

@@ -23,6 +23,20 @@ const LVIV_BRANCHES = [
   { Description: "Відділення №2: вул. Пластова, 7", Ref: "l2" }
 ];
 
+const LVIV_DIVISION = {
+  name: "Відділення №10 (до 10 кг): вул. Левицького, 7",
+  externalId: "2ec09d88-e1c2-11e3-8c4a-0050568002cf",
+  address: "79000, Україна, Львівська область, місто Львів, Левицького, 7",
+  addressParts: { city: "місто Львів", region: "Львівська область" }
+};
+const LVIV_RECORD = {
+  SettlementRef: LVIV.value,
+  SettlementDescription: "Львів",
+  SettlementTypeDescription: "місто",
+  SettlementAreaDescription: "Львівська",
+  CityRef: LVIV.deliveryCity
+};
+
 const labels = (options) => options.map((option) => option.label);
 const buttons = (node) => {
   const found = [];
@@ -267,4 +281,134 @@ test("a phone shows the map's loading and error under the branch field", () => {
   assert.deepEqual(form.view().statuses, ["branchMap.loading"]);
   form.map.status = "ready";
   assert.deepEqual(form.view().statuses, []);
+  assert.deepEqual(form.view().alerts, []);
+  form.map.status = "error";
+  assert.deepEqual(form.view().alerts, ["branchMap.error"]);
+});
+
+test("text typed in a dropdown without a pick is not the phone's chosen value", async () => {
+  const branch = mountForm();
+  branch.settlementBranches[LVIV.value] = LVIV_BRANCHES;
+  await branch.chooseCity(LVIV);
+  branch.view().warehouses.onChange({ target: { value: "Пласт" } });
+  assert.equal(branch.formik.values.warehouses, "Пласт");
+  branch.screen.phone = true;
+  branch.view();
+  const view = branch.view();
+  assert.equal(view.pickers.warehouses.value, "");
+  assert.equal(view.pickers.city.value, LVIV.label);
+
+  const city = mountForm();
+  city.view().city.onChange({ target: { value: "Льв" } });
+  city.screen.phone = true;
+  city.view();
+  assert.equal(city.view().pickers.city.value, "");
+});
+
+test("a branch and a city that were picked stay when the screen becomes a phone", async () => {
+  const listed = mountForm();
+  listed.settlementBranches[LVIV.value] = LVIV_BRANCHES;
+  await listed.chooseCity(LVIV);
+  const [first] = listed.view().warehouses.options;
+  listed.view().warehouses.handleOptionClick(first);
+  listed.screen.phone = true;
+  listed.view();
+  let view = listed.view();
+  assert.equal(view.pickers.city.value, LVIV.label);
+  assert.equal(view.pickers.warehouses.value, first.label);
+
+  const mapped = mountForm();
+  mapped.map.options.onSelect(LVIV_DIVISION);
+  await flush();
+  mapped.screen.phone = true;
+  mapped.view();
+  view = mapped.view();
+  assert.equal(view.pickers.warehouses.value, LVIV_DIVISION.name);
+  assert.equal(view.pickers.city.value, mapped.formik.values.city);
+  assert.notEqual(view.pickers.city.value, "");
+});
+
+test("a chosen branch outlives a search the buyer gave up", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const form = phoneForm();
+  const settle = async () => {
+    for (let turn = 0; turn < 5; turn += 1) await Promise.resolve();
+    return form.view();
+  };
+  form.view().pickers.city.onOpen();
+  form.view().sheet.onSelect(LVIV);
+  let { sheet } = await settle();
+  const [chosen] = sheet.options;
+  sheet.onSelect(chosen);
+
+  form.view().pickers.warehouses.onOpen();
+  form.settlementBranches[LVIV.value] = [LVIV_BRANCHES[1]];
+  form.view().sheet.onSearch("Пласт");
+  t.mock.timers.tick(400);
+  ({ sheet } = await settle());
+  assert.deepEqual(labels(sheet.options), [LVIV_BRANCHES[1].Description]);
+  sheet.onClose();
+
+  form.screen.phone = false;
+  form.view();
+  const { warehouses } = form.view();
+  assert.equal(warehouses.currentValue, chosen.label);
+  assert.ok(labels(warehouses.options).includes(chosen.label));
+});
+
+test("a failed city search shows an error with a retry, not the last results", () => {
+  const form = phoneForm();
+  form.view().pickers.city.onOpen();
+  form.view().sheet.onSearch("Самб");
+  form.list.data = [SAMBIR];
+  form.view().sheet.onSearch("Самбі");
+  form.list.error = new Error("offline");
+  let { sheet } = form.view();
+  assert.deepEqual(sheet.options, []);
+  assert.match(text(sheet.empty), /sheet\.cityError/);
+
+  buttons(sheet.empty)[0].onClick();
+  assert.deepEqual(form.list.queries.at(-1), {
+    cityName: "Самбі",
+    location: "uk"
+  });
+  form.list.isPending = true;
+  assert.equal(form.view().sheet.isLoading, true);
+
+  form.list.isPending = false;
+  form.view().sheet.onSearch("");
+  ({ sheet } = form.view());
+  assert.equal(sheet.options.length, POPULAR.length);
+});
+
+test("a branch sheet opened while the map's city is looked up fills once it is confirmed", async () => {
+  const form = phoneForm();
+  form.map.options.onSelect(LVIV_DIVISION);
+  await flush();
+  form.view().pickers.warehouses.onOpen();
+  assert.deepEqual(form.view().sheet.options, []);
+
+  await form.answerLookup(LVIV_RECORD);
+  await flush();
+  form.view();
+  await flush();
+  const { sheet } = form.view();
+  assert.deepEqual(
+    labels(sheet.options),
+    LVIV_BRANCHES.map((branch) => branch.Description)
+  );
+});
+
+test("opening a picker gives up a map that has not opened yet", async () => {
+  const form = phoneForm();
+  const { sheet } = await form.pickCity(LVIV);
+  buttons(sheet.leading)[0].onClick();
+  form.view();
+  assert.equal(form.map.opens, 1);
+  const before = form.map.cancels;
+  form.view().pickers.warehouses.onOpen();
+  assert.equal(form.map.cancels, before + 1);
+  form.view().sheet.onClose();
+  form.view().pickers.city.onOpen();
+  assert.equal(form.map.cancels, before + 2);
 });

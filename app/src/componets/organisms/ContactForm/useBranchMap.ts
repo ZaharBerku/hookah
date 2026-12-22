@@ -191,7 +191,14 @@ const useBranchMap = (options: BranchMapOptions) => {
     }
   }, [fail, present, stopWaiting]);
 
-  return { status, open };
+  const cancel = useCallback(() => {
+    if (!loading.current) return;
+    attempt.current += 1;
+    loading.current = false;
+    setStatus("idle");
+  }, []);
+
+  return { status, open, cancel };
 };
 
 export { useBranchMap };

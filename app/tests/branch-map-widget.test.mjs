@@ -147,6 +147,25 @@ test("a map still loading when the buyer switches to courier never opens", async
   assert.equal(map.widgets.length, 0);
 });
 
+test("a cancelled map load never opens, and an open map ignores a cancel", async () => {
+  const map = mountMap();
+  map.render().open();
+  assert.equal(map.render().status, "loading");
+  map.render().cancel();
+  assert.equal(map.render().status, "idle");
+  await map.sdkArrives();
+  assert.equal(map.widgets.length, 0);
+  assert.equal(map.render().status, "idle");
+
+  map.render().open();
+  await flush();
+  assert.equal(map.widgets.length, 1);
+  map.render().cancel();
+  assert.equal(map.render().status, "ready");
+  assert.deepEqual(map.widgets[0].calls, ["show"]);
+  map.unmount();
+});
+
 test("a map load the buyer left for courier does not open on its own later", async () => {
   const map = mountMap();
   map.render().open();

@@ -83,6 +83,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const selectCityRef = selectedCity?.value ?? null;
   const [mapBranch, setMapBranch] = useState("");
   const [mapCityText, setMapCityText] = useState("");
+  const [pickedBranch, setPickedBranch] = useState("");
   const cityLookup = useRef(0);
   const mapButton = useRef<HTMLButtonElement | null>(null);
   const cityField = useRef<HTMLButtonElement | null>(null);
@@ -92,6 +93,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   const [search, setSearch] = useState("");
   const afterSheet = useRef<Sheet | "map" | null>(null);
+  const wasPhone = useRef(false);
 
   const fetchNovaPoshta = async (query: any) => {
     const { data } = await axios.get("/api/novaposhta", {
@@ -132,6 +134,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
 
   const forgetCity = () => {
     setMapBranch("");
+    setPickedBranch("");
     setMapCityText("");
     setSelectedCity(null);
     warehouses.reset();
@@ -179,6 +182,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     if (type === formik.values.deliveryType) return;
     setSheet(null);
     setMapBranch("");
+    setPickedBranch("");
     formik.setFieldValue("warehouses", "");
     formik.setFieldValue("deliveryType", type);
   };
@@ -262,9 +266,33 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     void branchMap.open();
   };
   const openBranchMap = branchMap.open;
+  const { status: branchesStatus, load: loadBranches } = warehouses;
 
   if (!isPhone && sheet) setSheet(null);
   const shownSheet = isPhone ? sheet : null;
+
+  useEffect(() => {
+    const becamePhone = isPhone && !wasPhone.current;
+    wasPhone.current = isPhone;
+    if (!becamePhone) return;
+    const { city, warehouses: branch } = formik.values;
+    if (city && city !== selectedCity?.label && city !== mapCityText) {
+      formik.setFieldValue("city", "");
+      formik.setFieldValue("warehouses", "");
+    } else if (
+      branch &&
+      branch !== pickedBranch &&
+      branch !== mapBranch &&
+      !warehouses.options.some((option) => option.label === branch)
+    ) {
+      formik.setFieldValue("warehouses", "");
+    }
+  });
+
+  useEffect(() => {
+    if (shownSheet !== "branch" || !selectCityRef) return;
+    if (branchesStatus === "idle") loadBranches(String(selectCityRef), search);
+  }, [shownSheet, selectCityRef, branchesStatus, loadBranches, search]);
 
   useEffect(() => {
     if (sheet) return;
@@ -277,11 +305,13 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     else if (next === "branch") branchField.current?.focus();
   }, [sheet, openBranchMap]);
 
+  const branch: string = formik.values.warehouses;
+  const keptBranch =
+    branch && (branch === pickedBranch || branch === mapBranch) ? branch : "";
   const branchOptions =
-    mapBranch &&
-    mapBranch === formik.values.warehouses &&
-    !warehouses.options.some((option) => option.label === mapBranch)
-      ? [{ label: mapBranch, value: mapBranch }, ...warehouses.options]
+    keptBranch &&
+    !warehouses.options.some((option) => option.label === keptBranch)
+      ? [{ label: keptBranch, value: keptBranch }, ...warehouses.options]
       : warehouses.options;
 
   const shownCity =
@@ -345,6 +375,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   };
 
   const openSheet = (kind: Sheet) => {
+    branchMap.cancel();
     setSearch("");
     setSheet(kind);
     if (kind === "city") {
@@ -392,12 +423,19 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     }
   };
 
-  const handleSheetBranch = (option: OptionsType) => {
+  const pickBranch = (option: OptionsType) => {
+    setPickedBranch(option.label);
     formik.setFieldValue("warehouses", option.label);
+  };
+
+  const handleSheetBranch = (option: OptionsType) => {
+    pickBranch(option);
     closeSheet("branch");
   };
 
   const citySearch = search.trim();
+  const cityFailed =
+    Boolean(citySearch) && Boolean(list.error) && !list.isPending;
 
   const warehouseEmptyContent = !selectCityRef ? (
     t("warehouseStatus.chooseCity")
@@ -406,7 +444,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       {t("warehouseStatus.error")}
       <button
         type="button"
-        className="underline font-medium text-primary-text"
+        className="min-h-11 underline font-medium text-primary-text"
         onClick={warehouses.retry}
       >
         {t("warehouseStatus.retry")}
@@ -585,9 +623,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
                   }
                 }}
                 onChange={handleChangeWarehouses}
-                handleOptionClick={(option: OptionsType) => {
-                  formik.setFieldValue("warehouses", option.label);
-                }}
+                handleOptionClick={pickBranch}
               />
             )}
             {isPhone ? (
@@ -627,12 +663,32 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           search={search}
           onSearch={handleSheetSearch}
           onClose={() => closeSheet()}
-          options={citySearch ? list.data : POPULAR_CITIES}
+          options={!citySearch ? POPULAR_CITIES : cityFailed ? [] : list.data}
           caption={citySearch ? undefined : t("sheet.regionalCentres")}
           selected={formik.values.city}
           onSelect={handleSheetCity}
           isLoading={Boolean(citySearch) && list.isPending}
-          empty={t("nothingFound")}
+          empty={
+            cityFailed ? (
+              <span className="flex flex-col items-center gap-3">
+                <span role="alert">{t("sheet.cityError")}</span>
+                <button
+                  type="button"
+                  className="min-h-11 font-medium text-primary-text underline"
+                  onClick={() =>
+                    list.fetch({
+                      cityName: citySearch,
+                      location: currentLocation
+                    })
+                  }
+                >
+                  {t("warehouseStatus.retry")}
+                </button>
+              </span>
+            ) : (
+              t("nothingFound")
+            )
+          }
         />
       )}
       {shownSheet === "branch" && (

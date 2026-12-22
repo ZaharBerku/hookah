@@ -413,9 +413,9 @@ test("header logos load eagerly only at the viewport that shows them", () => {
   }
 });
 
-const tailwindConfig = createLoader({
-  "@nextui-org/theme": { nextui: () => ({}) }
-})(join(appRoot, "tailwind.config.ts")).default;
+const tailwindConfig = createLoader({})(
+  join(appRoot, "tailwind.config.ts")
+).default;
 
 test("shared media strings follow the Tailwind md breakpoint", () => {
   const md = tailwindConfig.theme.screens.md;

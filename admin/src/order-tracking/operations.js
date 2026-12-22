@@ -1,7 +1,8 @@
 "use strict";
 
 const { randomBytes } = require("node:crypto");
-const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
+const { isDeepStrictEqual } = require("node:util");
+const { ORDER_UID, parseOrderItems, runLockedOrder, toInteger } = require("../api/order/utils/order-stock");
 const { STATUS } = require("../order-telegram/texts");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const {
@@ -12,6 +13,29 @@ const { replies } = require("./uk");
 const CONFIRM_MS = 10 * 60 * 1000;
 const reject = (text) => ({ outcome: "rejected", text });
 const suffix = (ttn) => ttn.slice(-4);
+const progress = (count, total, positions) => ({
+  outcome: "tracking",
+  text: replies.progress(count, total) + (positions ? replies.withPositions(positions) : ""),
+});
+
+const validatePositions = (row, columns, shipments, { slot, positions }) => {
+  const lines = parseOrderItems(row[columns.order]);
+  const active = new Set();
+  if (Array.isArray(lines)) {
+    // Before the first item change, the order post numbers lines by array index.
+    const initial = row[columns.originalItems] == null;
+    for (const [index, line] of lines.entries()) {
+      if (toInteger(line?.quantity) > 0) {
+        active.add(initial && line.position == null ? index + 1 : toInteger(line.position));
+      }
+    }
+  }
+  const bad = positions.filter((n) => !active.has(n));
+  if (bad.length) return reject(replies.badPositions(bad));
+  const taken = new Set(shipments.flatMap((entry) => entry.slot === slot ? [] : entry.positions ?? []));
+  const conflicts = positions.filter((n) => taken.has(n));
+  if (conflicts.length) return reject(replies.takenPositions(conflicts));
+};
 
 const validate = async (trx, state, command, recipient, now, order) => {
   const { kind, slot, ttn, total } = command;
@@ -42,10 +66,19 @@ const validate = async (trx, state, command, recipient, now, order) => {
     return { summary: replies.verify(slot, suffix(ttn)) };
   }
   if (state.total && state.total !== total) return reject(replies.conflict);
+  if (kind === "positions") {
+    if (current?.ttn !== ttn) return reject(replies.absent);
+    if (!current.positions) return {};
+    if (isDeepStrictEqual(current.positions, command.positions)) {
+      return progress(state.shipments.length, total, current.positions);
+    }
+    return { summary: replies.changePositions(slot, current.positions, command.positions) };
+  }
   if (kind === "replace" && !current) return reject(replies.absent);
   if (await trx(SHIPMENTS).where({ ttn }).first("slot")) return reject(replies.used);
   if (kind === "add") return current ? reject(replies.occupied) : {};
-  return { summary: replies.replace(slot, suffix(current.ttn), suffix(ttn)) };
+  const summary = replies.replace(slot, suffix(current.ttn), suffix(ttn));
+  return { summary: command.positions ? summary + replies.withPositions(command.positions) : summary };
 };
 
 const mutate = async (trx, orderId, state, command, recipient, order) => {
@@ -59,15 +92,18 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
     count -= await shipments().where("slot", ">", total).delete();
   } else if (kind === "verify") {
     await shipments().where({ slot, ttn }).update({ confirmed_for: recipient });
+  } else if (kind === "positions") {
+    await shipments().where({ slot, ttn }).update({ positions: JSON.stringify(command.positions) });
   } else if (kind !== "resume") {
+    const contents = command.positions ? { positions: JSON.stringify(command.positions) } : {};
     // Another order can claim the number after validation. Roll back the replacement too.
     try {
       await trx.transaction(async (savepoint) => {
         if (kind === "replace") {
           await savepoint(SHIPMENTS).where({ order_id: orderId, slot })
-            .update({ ttn, carrier: null, confirmed_for: null });
+            .update({ ttn, carrier: null, confirmed_for: null, ...contents });
         } else {
-          await savepoint(SHIPMENTS).insert({ order_id: orderId, slot, ttn });
+          await savepoint(SHIPMENTS).insert({ order_id: orderId, slot, ttn, ...contents });
           count += 1;
         }
       });
@@ -82,7 +118,8 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
   await trx(TRACKING).insert({ order_id: orderId, ...update }).onConflict("order_id").merge(update);
   if (kind === "resume") return { outcome: "tracking", text: replies.resumed };
   if (!total) return { outcome: "tracking", text: replies.cleared };
-  return { outcome: "tracking", text: kind === "verify" ? replies.confirmed : replies.progress(count, total) };
+  if (kind === "verify") return { outcome: "tracking", text: replies.confirmed };
+  return progress(count, total, command.positions);
 };
 
 const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now }) =>
@@ -116,6 +153,13 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now 
     }
     if (command.kind !== "remove" && !ACTIVE.includes(status)) {
       return reject(status === STATUS.cancelled ? replies.closed : replies.inactive);
+    }
+    if (command.positions) {
+      const problem = validatePositions(row, orders.columns, state.shipments, command);
+      if (problem) return problem;
+      if (state.shipments.some(({ slot, ttn }) => slot === command.slot && ttn === command.ttn)) {
+        command = { ...command, kind: "positions" };
+      }
     }
     const check = await validate(trx, state, command, recipient, now, order);
     if (check.outcome) return check;

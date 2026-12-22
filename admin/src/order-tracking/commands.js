@@ -6,7 +6,7 @@ const trackingStart = /^[^\p{L}\p{N}]*(?:\p{N}|replace|remove|resume|verify|tota
 const slotArgument = /^[^\p{L}\p{N}]*\p{L}+[^\p{L}\p{N}]*\p{N}+(?:\/\p{N}+)?[^\p{L}\p{N}]*$/u;
 const latinSlotStart = /^[^\p{L}\p{N}]*[a-z]+[^\p{L}\p{N}]*\p{N}/iu;
 const tokenArgument = /(?:^|[^\p{L}\p{N}])[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
-const parcel = /^(replace\s+)?(?:([1-9]\d?)\/([1-9]\d?)\s+)?(.+)$/;
+const parcel = /^(replace\s+)?(?:([1-9]\d?)\/([1-9]\d?)\s+)?([^:\r\n]+)(?::(.*))?$/;
 const remove = /^remove\s+([1-9]\d?)$/;
 const verify = /^verify\s+([1-9]\d?)\s+([1-9]\d{13})$/;
 const total = /^total\s+([1-9]\d?)$/;
@@ -27,6 +27,20 @@ const resemblesResume = (text) => {
   return [words[0], words.join("")].some((word) => resumeLayout.test(word) || withinEdits(word, "resume", 2));
 };
 
+const parsePositions = (list) => {
+  const positions = new Set();
+  const items = list.trim().replace(/,$/, "").trimEnd().replace(/\s*[-–]\s*/g, "-");
+  for (const item of items.split(/\s*,\s*|\s+/)) {
+    const range = /^([1-9]\d?)(?:-([1-9]\d?))?$/.exec(item);
+    if (!range) return null;
+    const first = Number(range[1]);
+    const last = Number(range[2] ?? range[1]);
+    if (first > last) return null;
+    for (let n = first; n <= last; n++) positions.add(n);
+  }
+  return [...positions].sort((a, b) => a - b);
+};
+
 const parseTracking = (rest) => {
   const text = rest.trim();
   if (text === "resume") return { type: "tracking", kind: "resume" };
@@ -35,12 +49,15 @@ const parseTracking = (rest) => {
   if (!looksLikeCommand && (text.match(/\p{N}/gu)?.length ?? 0) < 10) return null;
   const shipment = parcel.exec(text);
   if (shipment) {
-    const [, replace, position, count, input] = shipment;
+    const [, replace, position, count, input, list] = shipment;
     const ttn = input.replace(ttnLabel, "").replace(/\p{Zs}/gu, "");
     const slot = Number(position ?? 1);
     const total = Number(count ?? 1);
     if (/^[1-9]\d{13}$/.test(ttn) && slot <= total && (!replace || position)) {
-      return { type: "tracking", kind: replace ? "replace" : "add", slot, total, ttn };
+      const command = { type: "tracking", kind: replace ? "replace" : "add", slot, total, ttn };
+      if (list === undefined) return command;
+      const positions = parsePositions(list);
+      if (positions) return { ...command, positions };
     }
   }
   const removal = remove.exec(text);

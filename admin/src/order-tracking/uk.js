@@ -51,6 +51,16 @@ const spellingVariant = (left, right) => {
   return [...native].map((char) => latin[char] ?? char).join("") === roman;
 };
 
+const positionList = (numbers) => {
+  const ranges = [];
+  for (let i = 0; i < numbers.length; i++) {
+    const first = numbers[i];
+    while (numbers[i + 1] === numbers[i] + 1) i++;
+    ranges.push(first === numbers[i] ? first : `${first}–${numbers[i]}`);
+  }
+  return ranges.join(", ");
+};
+
 const replies = {
   invalid: "Вкажи 14 цифр ТТН після 📦. Для кількох посилок напиши 📦 1/2 номер.",
   denied: "Змінювати ТТН можуть лише адміністратори групи.",
@@ -70,6 +80,11 @@ const replies = {
   verified: "Прив’язку вже підтверджено.",
   stale: "Підтвердження недійсне. Перевір дані та надішли команду ще раз.",
   progress: (count, total) => `📦 Зареєстровано ТТН: ${count}/${total}.`,
+  withPositions: (list) => ` У посилці позиції: ${positionList(list)}.`,
+  badPositions: (list) => `У замовленні немає цих позицій або їхня кількість нульова: ${positionList(list)}.`,
+  takenPositions: (list) => `Ці позиції вже в інших посилках: ${positionList(list)}.`,
+  changePositions: (slot, old, next) =>
+    `Змінити позиції в посилці №${slot} з ${positionList(old)} на ${positionList(next)}?`,
   remove: (slot, suffix) => `Вилучити прив’язку ТТН №${slot} (…${suffix}) до цього замовлення?`,
   cleared: "Прив’язку вилучено. У замовленні більше немає ТТН.",
   replace: (slot, old, next) => `Замінити ТТН №${slot} з …${old} на …${next}?`,
@@ -83,6 +98,6 @@ const replies = {
 };
 
 module.exports = {
-  ttnLabel, resumeLayout, replies, novaName, cityPrefix, branchNumber, spellingVariant,
+  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, branchNumber, spellingVariant,
   region, deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
 };

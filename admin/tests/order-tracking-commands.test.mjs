@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
 const { parseComment } = require("../src/order-telegram/commands");
+const { parseTracking } = require("../src/order-tracking/commands");
 const ttn = "20450000000001";
 
 test("parcel commands use one explicit slot or default to one of one", () => {
@@ -41,4 +42,23 @@ test("malformed tracking input must never mark an order shipped", () => {
     "REMOVE ?", "Confirm 123", "Total -1", "ТТН 1234567890", "ТТН 0000 0000 0000 00",
     "відправлено 2045 0000 0000 01", "note 2045-0000-0000-01", "ТТН 2045 0000 0000 0", "-123",
   ]) assert.deepEqual(parseComment(`📦 ${text}`), { type: "tracking", kind: "invalid" }, text);
+});
+
+test("waybills accept optional position ranges and return unique sorted positions", () => {
+  assert.deepEqual(parseTracking("1/2 20451623812242: 1-4"),
+    { type: "tracking", kind: "add", slot: 1, total: 2, ttn: "20451623812242", positions: [1, 2, 3, 4] });
+  assert.deepEqual(parseTracking("2/3 2045 1600 0000 00: 5,7").positions, [5, 7]);
+  assert.deepEqual(parseTracking("20451600000000: 1–3").positions, [1, 2, 3]);
+  assert.deepEqual(parseTracking("1/2 20451623812242: 1 - 4, 7, 7,").positions, [1, 2, 3, 4, 7]);
+  assert.deepEqual(parseTracking("replace 2/3 20451600000001: 5,7").kind, "replace");
+  assert.equal("positions" in parseTracking("1/2 20451623812242"), false);
+  assert.deepEqual(parseComment(`📦 replace 1/2 ${ttn}: 99 7 2-3,2`).positions, [2, 3, 7, 99]);
+});
+
+test("empty and malformed position lists invalidate the entire tracking command", () => {
+  for (const bad of ["1/2 20451623812242:", "1/2 20451623812242: 4-1", "1/2 20451623812242: 0",
+    "1/2 20451623812242: 100", "1/2 20451623812242: a"]) assert.equal(parseTracking(bad).kind, "invalid");
+  for (const list of [",", "1:2", "1-2-3", "1 2x", "1-100", "-2", "3-"]) {
+    assert.equal(parseComment(`📦 ${ttn}: ${list}`).kind, "invalid");
+  }
 });

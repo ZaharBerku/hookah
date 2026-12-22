@@ -47,6 +47,11 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
       table.string("confirmed_for", 64);
     });
   }
+  if (!(await trx.schema.hasColumn(SHIPMENTS, "positions"))) {
+    await trx.schema.alterTable(SHIPMENTS, (table) => {
+      table.text("positions");
+    });
+  }
   if (!(await trx.schema.hasTable(COMMANDS))) {
     await trx.schema.createTable(COMMANDS, (table) => {
       orderId(table);
@@ -103,7 +108,7 @@ const trackingEvent = (strapi, messageId) =>
 
 const trackingRows = (db) => db(TRACKING)
   .leftJoin(SHIPMENTS, TRACKING + ".order_id", SHIPMENTS + ".order_id")
-  .select(TRACKING + ".order_id", "total", "version", "slot", "ttn", "carrier", "confirmed_for");
+  .select(TRACKING + ".order_id", "total", "version", "slot", "ttn", "carrier", "confirmed_for", "positions");
 
 const readTracking = async (db, orderId) => {
   const rows = await trackingRows(db).where(TRACKING + ".order_id", orderId).orderBy("slot");
@@ -115,6 +120,7 @@ const readTracking = async (db, orderId) => {
       ttn: row.ttn,
       carrier: JSON.parse(row.carrier),
       confirmedFor: row.confirmed_for,
+      positions: JSON.parse(row.positions),
     })),
   };
 };

@@ -10,7 +10,8 @@ const { createUpdateHandler } = require("../src/order-telegram/handler");
 const { registerOrderPosts, recordThread } = require("../src/order-telegram/posts");
 const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types");
 const { loadActiveOrders } = require("../src/order-telegram/active-pages");
-const { COMMANDS, ensureOrderTracking, readTracking, recipientKey, SHIPMENTS } = require("../src/order-tracking/store");
+const { positionList, replies: trackingReplies } = require("../src/order-tracking/uk");
+const { COMMANDS, ensureOrderTracking, readTracking, recipientKey, SHIPMENTS, TRACKING } = require("../src/order-tracking/store");
 
 const config = { channelId: -100101, groupId: -100102 };
 let app, strapi, f, client, handler, members, time;
@@ -83,6 +84,115 @@ test("tracks out of order without shipping or copying numbers to comments, repli
   const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({ where: { order: { id: order.id } } });
   assert.equal(comments.length, 6);
   assert.doesNotMatch(JSON.stringify([comments, replies(), await f.orderRow(order)]), new RegExp(first + "|" + second));
+});
+
+const parcelOrder = async (lines = [{ quantity: 2 }, { quantity: 1 }]) =>
+  postedOrder(await f.insertOrder({ status: PROCESSING, order: lines }));
+const parcelPositions = async (order) => (await state(order)).shipments.map((entry) => entry.positions);
+
+test("registration uses the line numbers shown before the first item change", async () => {
+  const order = await parcelOrder();
+  assert.equal(await send(order, `1/2 ${number()}: 1-2`), "tracking");
+  assert.deepEqual(await parcelPositions(order), [[1, 2]]);
+  assert.equal(replies().at(-1), trackingReplies.progress(1, 2) + trackingReplies.withPositions([1, 2]));
+  assert.equal(positionList([1, 2, 3, 4, 7]), "1–4, 7");
+});
+
+test("missing and zero-quantity positions reject the whole list without renumbering remaining lines", async () => {
+  const order = await parcelOrder([{ position: 2, quantity: 0 }, { position: 4, quantity: 1 }]);
+  for (const bad of [9, 2, 1]) {
+    assert.equal(await send(order, `1/2 ${number()}: 4, ${bad}`), "rejected");
+    assert.deepEqual(await parcelPositions(order), []);
+    assert.equal(replies().at(-1), trackingReplies.badPositions([bad]));
+  }
+  assert.equal(await send(order, `1/2 ${number()}: 4`), "tracking");
+  assert.deepEqual(await parcelPositions(order), [[4]]);
+});
+
+test("another parcel cannot take an assigned position on registration or replacement", async () => {
+  const order = await parcelOrder();
+  assert.equal(await send(order, `1/2 ${number()}: 1`), "tracking");
+  assert.equal(await send(order, `2/2 ${number()}: 1,2`), "rejected");
+  assert.equal(replies().at(-1), trackingReplies.takenPositions([1]));
+  assert.deepEqual(await parcelPositions(order), [[1]]);
+  assert.equal(await send(order, `2/2 ${number()}: 2`), "tracking");
+  assert.equal(await send(order, `replace 2/2 ${number()}: 1`), "rejected");
+  assert.equal(replies().at(-1), trackingReplies.takenPositions([1]));
+  assert.deepEqual(await parcelPositions(order), [[1], [2]]);
+});
+
+test("an existing waybill accepts its first list immediately and identical lists leave polling untouched", async () => {
+  const order = await parcelOrder();
+  const input = `1/2 ${number()}`;
+  assert.equal(await send(order, input), "tracking");
+  assert.equal(replies().at(-1), trackingReplies.progress(1, 2));
+  assert.deepEqual(await parcelPositions(order), [null]);
+  assert.equal(await send(order, input), "rejected");
+  assert.equal(replies().at(-1), trackingReplies.used);
+  await carrier(order, "missing");
+  const before = await state(order);
+  const tracking = () => f.db(TRACKING).where({ order_id: order.id });
+  await tracking().update({ poll_at: 123 });
+  assert.equal(await send(order, input + ": 2,1"), "tracking");
+  const progress = trackingReplies.progress(1, 2) + trackingReplies.withPositions([1, 2]);
+  assert.equal(replies().at(-1), progress);
+  assert.deepEqual(await state(order), {
+    ...before, version: 2, shipments: [{ ...before.shipments[0], positions: [1, 2] }],
+  });
+  assert.equal((await tracking().first()).poll_at, null);
+  await tracking().update({ poll_at: 456 });
+  assert.equal(await send(order, input + ": 1-2"), "tracking");
+  assert.equal(replies().at(-1), progress);
+  assert.deepEqual(await parcelPositions(order), [[1, 2]]);
+  assert.equal((await state(order)).version, 2);
+  assert.equal(Number((await tracking().first()).poll_at), 456);
+});
+
+test("changing positions requires confirmation and rechecks the current order lines", async () => {
+  const order = await parcelOrder();
+  const ttn = number();
+  assert.equal(await send(order, ttn + ": 1"), "tracking");
+  const approval = await propose(order, ttn + ": 2");
+  assert.equal(replies().at(-1), trackingReplies.confirm(trackingReplies.changePositions(1, [1], [2]), approval.split(" ")[1]));
+  assert.deepEqual(await parcelPositions(order), [[1]]);
+  assert.equal(await send(order, approval), "tracking");
+  assert.equal(replies().at(-1), trackingReplies.progress(1, 1) + trackingReplies.withPositions([2]));
+  assert.deepEqual(await parcelPositions(order), [[2]]);
+  const pending = await propose(order, ttn + ": 1");
+  await f.orders().where({ id: order.id }).update({ order: JSON.stringify([{ position: 2, quantity: 1 }]) });
+  assert.equal(await send(order, pending), "rejected");
+  assert.equal(replies().at(-1), trackingReplies.badPositions([1]));
+  assert.deepEqual(await parcelPositions(order), [[2]]);
+});
+
+test("replacement preserves positions unless the confirmed command supplies a new list", async () => {
+  const order = await parcelOrder();
+  assert.equal(await send(order, number() + ": 1"), "tracking");
+  assert.equal(await send(order, await propose(order, `replace 1/1 ${number()}`)), "tracking");
+  assert.equal(replies().at(-1), trackingReplies.progress(1, 1));
+  assert.deepEqual(await parcelPositions(order), [[1]]);
+  const next = number();
+  const approval = await propose(order, `replace 1/1 ${next}: 2`);
+  assert.deepEqual(await parcelPositions(order), [[1]]);
+  assert.equal(await send(order, approval), "tracking");
+  assert.equal(replies().at(-1), trackingReplies.progress(1, 1) + trackingReplies.withPositions([2]));
+  assert.deepEqual(await parcelPositions(order), [[2]]);
+  assert.equal((await state(order)).shipments[0].ttn, next);
+});
+
+test("removing a slot or shrinking the total frees its positions", async () => {
+  const order = await parcelOrder();
+  assert.equal(await send(order, `1/3 ${number()}: 1`), "tracking");
+  assert.equal(await send(order, `2/3 ${number()}: 2`), "tracking");
+  assert.equal(await send(order, await propose(order, "remove 2")), "tracking");
+  assert.equal(replies().at(-1), trackingReplies.progress(1, 3));
+  assert.deepEqual(await parcelPositions(order), [[1]]);
+  assert.equal(await send(order, `3/3 ${number()}: 2`), "tracking");
+  assert.equal(await send(order, await propose(order, "total 2")), "tracking");
+  assert.equal(replies().at(-1), trackingReplies.progress(1, 2));
+  assert.deepEqual(await parcelPositions(order), [[1]]);
+  assert.equal(await send(order, `2/2 ${number()}: 2`), "tracking");
+  assert.deepEqual(await parcelPositions(order), [[1], [2]]);
 });
 
 test("only current admins may register or confirm, and denied events cannot be retried after promotion", async () => {
@@ -463,7 +573,7 @@ test("manual identity verification requires missing evidence for this recipient 
   assert.equal(await send(order, verify), "rejected");
   const next = number();
   assert.equal(await send(order, await propose(order, `replace 1/1 ${next}`)), "tracking");
-  assert.deepEqual((await state(order)).shipments, [{ slot: 1, ttn: next, carrier: null, confirmedFor: null }]);
+  assert.deepEqual((await state(order)).shipments, [{ slot: 1, ttn: next, carrier: null, confirmedFor: null, positions: null }]);
 });
 
 test("two handlers cannot claim the same TTN or apply the same event twice", async () => {

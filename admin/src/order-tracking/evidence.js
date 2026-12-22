@@ -123,8 +123,6 @@ const recipientChecks = (order, row) => {
   const actualRegion = region(row.CityRecipient);
   return {
     phone: comparePhone(phone, row.PhoneRecipient),
-    trustee: !filled(row.TrusteeRecipientPhone) ? "missing" :
-      phone && phoneOf(row.TrusteeRecipientPhone) === phone ? "matched" : "mismatch",
     name: compareName(name, row.RecipientFullName),
     nameEW: compareName(name, row.RecipientFullNameEW),
     city: compareCity(city(order.address), row.CityRecipient),
@@ -175,14 +173,15 @@ const stageOf = (order, row, now) => {
 
 const assess = (order, row, now, previous, key = recipientKey(order)) => {
   const mismatch = previous?.stage === "mismatch";
+  const conflicts = mismatch ? { ...(previous.conflicts ?? { phone: previous.recipientKey }) } : {};
+  delete conflicts.trustee;
   const masked = new Set(previous?.masked);
   const withMasks = (result) => masked.size ? { ...result, masked: [...masked] } : result;
-  if (!row) return mismatch ? previous : withMasks({ stage: "retry" });
+  if (!row) return Object.keys(conflicts).length ? { ...previous, conflicts } : withMasks({ stage: "retry" });
   const stage = stageOf(order, row, now);
   if (BLOCKED.has(stage)) return { stage };
   const direct = ["created", "accepted", "delivered"].includes(stage);
   const checks = recipientChecks(order, row);
-  const conflicts = mismatch ? { ...(previous.conflicts ?? { phone: previous.recipientKey }) } : {};
   for (const [field, result] of Object.entries(checks)) {
     if (result === "mismatch") conflicts[field] = key;
     if (result === "masked") masked.add(field);

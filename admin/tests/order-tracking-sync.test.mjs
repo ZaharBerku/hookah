@@ -171,7 +171,7 @@ test("never combines replies across polls, ships on acceptance and pays once on 
   assert.equal(telegram.calls.length, 2);
 });
 
-test("an empty basis list permits transit but a separate trustee phone blocks collection", async () => {
+test("an empty basis list permits transit and a separate trustee phone does not block collection", async () => {
   const { order, ttn } = await tracked();
   const direct = { CreatedOnTheBasis: [], Redelivery: 0 };
   for (const [code, Status] of [
@@ -185,11 +185,7 @@ test("an empty basis list permits transit but a separate trustee phone blocks co
     next();
   }
   await poll([row(ttn, 9, { ...direct, TrusteeRecipientPhone: "380500000001" })]);
-  assert.equal((await progress(order)).problem, "mismatch");
-  next();
-  await poll([row(ttn, 9, direct)]);
-  assert.equal((await progress(order)).problem, "mismatch");
-  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.equal(await f.statusOf(order), DONE);
 });
 
 test("off and dry-run leave the order, evidence, Telegram, stock and report untouched", async () => {

@@ -16,6 +16,7 @@ type Recorded = {
   cities: Record<
     string,
     {
+      recordedAt?: string;
       days: { branch: number; courier: number };
       prices: Record<string, { branch: number; courier: number }>;
       branches: number;
@@ -37,7 +38,7 @@ export const cityDeliveryOf = (
   if (!parcel || !facts || !price) return;
   const { days, branches, cargoBranches, postomats } = facts;
   return {
-    recordedAt: DATA.recordedAt,
+    recordedAt: facts.recordedAt ?? DATA.recordedAt,
     parcel,
     days,
     price,

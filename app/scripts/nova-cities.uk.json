@@ -1,0 +1,74 @@
+[
+  {
+    "slug": "kyiv",
+    "name": "Київ",
+    "area": "Київська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "kharkiv",
+    "name": "Харків",
+    "area": "Харківська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "lviv",
+    "name": "Львів",
+    "area": "Львівська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "odesa",
+    "name": "Одеса",
+    "area": "Одеська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "dnipro",
+    "name": "Дніпро",
+    "area": "Дніпропетровська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "zaporizhzhia",
+    "name": "Запоріжжя",
+    "area": "Запорізька",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "vinnytsia",
+    "name": "Вінниця",
+    "area": "Вінницька",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "zhytomyr",
+    "name": "Житомир",
+    "area": "Житомирська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "khmelnytskyi",
+    "name": "Хмельницький",
+    "area": "Хмельницька",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "poltava",
+    "name": "Полтава",
+    "area": "Полтавська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "cherkasy",
+    "name": "Черкаси",
+    "area": "Черкаська",
+    "settlementType": "місто"
+  },
+  {
+    "slug": "rivne",
+    "name": "Рівне",
+    "area": "Рівненська",
+    "settlementType": "місто"
+  }
+]

@@ -127,7 +127,8 @@ test("loading replaces the options with a status, and no options show the empty 
 
   nodes = render("PickerSheet", sheetProps({ options: [], empty: "Nothing" }));
   assert.equal(of(nodes, "li").length, 0);
-  assert.ok(nodes.some((node) => node.props?.children === "Nothing"));
+  const [empty] = nodes.filter((node) => node.props?.children === "Nothing");
+  assert.equal(empty.props.role, "status");
 });
 
 test("the field button is named by its label and value and opens the sheet", () => {

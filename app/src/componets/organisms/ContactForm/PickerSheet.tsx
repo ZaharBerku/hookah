@@ -135,7 +135,9 @@ const PickerSheet: FC<PickerSheetProps> = ({
               </ul>
             </>
           ) : (
-            <div className="py-6 text-center text-black">{empty}</div>
+            <div role="status" className="py-6 text-center text-black">
+              {empty}
+            </div>
           )}
         </div>
       </Modal>

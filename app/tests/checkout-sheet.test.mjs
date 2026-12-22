@@ -412,3 +412,44 @@ test("opening a picker gives up a map that has not opened yet", async () => {
   form.view().pickers.city.onOpen();
   assert.equal(form.map.cancels, before + 2);
 });
+
+test("a map city picked again from the list under its listed name survives two turns of the screen", async () => {
+  const form = phoneForm();
+  form.map.options.onSelect(LVIV_DIVISION);
+  await flush();
+  await form.answerLookup(LVIV_RECORD);
+  await flush();
+  form.view();
+  assert.notEqual(form.formik.values.city, LVIV.label);
+
+  form.view().pickers.city.onOpen();
+  form.view().sheet.onSelect(LVIV);
+  await flush();
+  form.view().sheet.onClose();
+  form.screen.phone = false;
+  form.view();
+  form.screen.phone = true;
+  form.view();
+  const { pickers } = form.view();
+  assert.equal(pickers.city.value, LVIV.label);
+  assert.equal(pickers.warehouses.value, LVIV_DIVISION.name);
+  assert.equal(form.estimate.cityRef, LVIV.deliveryCity);
+});
+
+test("a branch picked in one city is not kept for text typed after the map moved the city", async () => {
+  const form = mountForm();
+  form.settlementBranches[LVIV.value] = LVIV_BRANCHES;
+  await form.chooseCity(LVIV);
+  const [first] = form.view().warehouses.options;
+  form.view().warehouses.handleOptionClick(first);
+
+  form.map.options.onSelect(LVIV_DIVISION);
+  await flush();
+  await form.answerLookup({ ...LVIV_RECORD, SettlementRef: SAMBIR.value });
+  await flush();
+  form.view();
+  form.view().warehouses.onChange({ target: { value: first.label } });
+  const { warehouses } = form.view();
+  assert.equal(warehouses.currentValue, first.label);
+  assert.equal(labels(warehouses.options).includes(first.label), false);
+});

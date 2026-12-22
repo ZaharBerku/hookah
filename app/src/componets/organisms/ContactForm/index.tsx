@@ -162,7 +162,10 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     if (!isCityOption(option)) return;
     cityLookup.current += 1;
     formik.setFieldValue("city", option.label);
-    if (option.value === selectCityRef) return;
+    if (option.value === selectCityRef) {
+      setSelectedCity((city) => city && { ...city, label: option.label });
+      return;
+    }
     forgetCity();
     setSelectedCity(option);
     if (formik.values.deliveryType !== "courier") {
@@ -175,6 +178,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   ) => {
     const value = event.target.value;
     if (selectCityRef) warehouses.load(String(selectCityRef), value);
+    setPickedBranch("");
     formik.setFieldValue("warehouses", value);
   };
 
@@ -250,6 +254,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       const label = branchLabel(division);
       if (!label) return;
       trackBranchMap("select");
+      setPickedBranch("");
       setMapBranch(label);
       formik.setFieldValue("warehouses", label);
       void adoptMapCity(division);
@@ -276,7 +281,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     wasPhone.current = isPhone;
     if (!becamePhone) return;
     const { city, warehouses: branch } = formik.values;
-    if (city && city !== selectedCity?.label && city !== mapCityText) {
+    if (city && !selectedCity && city !== mapCityText) {
       formik.setFieldValue("city", "");
       formik.setFieldValue("warehouses", "");
     } else if (
@@ -299,6 +304,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     const next = afterSheet.current;
     afterSheet.current = null;
     if (next === "map") {
+      branchField.current?.focus();
       trackBranchMap("open");
       void openBranchMap();
     } else if (next === "city") cityField.current?.focus();
@@ -671,7 +677,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           empty={
             cityFailed ? (
               <span className="flex flex-col items-center gap-3">
-                <span role="alert">{t("sheet.cityError")}</span>
+                {t("sheet.cityError")}
                 <button
                   type="button"
                   className="min-h-11 font-medium text-primary-text underline"
@@ -701,7 +707,10 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           options={warehouses.options}
           selected={formik.values.warehouses}
           onSelect={handleSheetBranch}
-          isLoading={warehouses.status === "loading"}
+          isLoading={
+            warehouses.status === "loading" ||
+            (Boolean(selectCityRef) && warehouses.status === "idle")
+          }
           loadingText={t("warehouseStatus.loading")}
           empty={
             selectCityRef ? (

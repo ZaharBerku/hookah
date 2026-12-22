@@ -5,7 +5,7 @@ import {
 } from "@/query/article";
 import { type DocumentNode, print } from "graphql";
 
-import { LISTS_PAGE_TAG, markCatalogDegraded } from "@/lib/catalogRead";
+import { FIXED_LIST_PAGE_TAGS, markCatalogDegraded } from "@/lib/catalogRead";
 import { cachedCatalog, fetchCatalogData, getCachedQuery } from "@/lib/server";
 import { withReadDeadline } from "@/lib/withTimeout";
 import { isArticleSlug } from "@/utils/seo/articleRoute";
@@ -178,7 +178,7 @@ export const getArticle = async (
     params: { locale },
     query: GET_ARTICLE_BY_SLUG_QUERY,
     variables: { slug },
-    pageTags: [LISTS_PAGE_TAG]
+    pageTags: FIXED_LIST_PAGE_TAGS
   });
   const article: Article | undefined = data.articles.data[0]?.attributes;
   if (!article) return null;

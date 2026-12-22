@@ -6,7 +6,8 @@ const { loadSupplierWorkList } = require("./work-list");
 const { applyChanges, maxChangeShareOf, minChangeFloorOf, planChanges, safetyBlock, valveExemptProducts, visibleProducts } = require("./apply");
 const { productNames } = require("./links");
 const { clearLinkProblems, pendingLinkProblems } = require("./migrate-links");
-const { refreshStorefrontCoalesced } = require("../storefront/refresh");
+const { priceChangeOfDocuments } = require("../storefront/catalog-state");
+const { notifyStorefront } = require("../storefront/refresh");
 const { sendRunReport } = require("./telegram");
 
 const MODES = new Set(["report", "apply"]);
@@ -17,6 +18,12 @@ const SKIP_MESSAGES = {
 };
 
 const errorMessage = (error) => String(error?.message ?? error);
+
+// A new price or stock moves no product to another listing, so only pages that can show it refresh.
+const refreshChangedProducts = async (strapi, { documentIds, stock, reason }) => {
+  const change = await priceChangeOfDocuments(strapi, documentIds, { stock }).catch(() => ({ all: true }));
+  return change ? notifyStorefront(strapi, { ...change, reason }) : null;
+};
 
 const supplierSummary = (supplier, documentId) => ({
   documentId: supplier?.documentId ?? documentId,
@@ -155,8 +162,12 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
       for (const change of plan.changes) if (change.status === "planned") change.status = "not-applied";
     }
     apply.written = new Set(plan.changes.filter((change) => change.status === "applied").map((change) => change.productDocumentId)).size;
-    const shown = visibleProducts(plan.changes.filter((change) => change.status === "applied")).size;
-    if (shown > 0) refreshResult = await refresh(strapi, { reason: "a supplier watch run" });
+    const applied = plan.changes.filter((change) => change.status === "applied");
+    const shown = visibleProducts(applied);
+    if (shown.size > 0) {
+      const stock = applied.some((change) => change.field === "numberOf");
+      refreshResult = await refresh(strapi, { documentIds: [...shown], stock, reason: "a supplier watch run" });
+    }
   }
 
   const names = await productNames(strapi, [
@@ -241,7 +252,7 @@ const runSupplier = async ({
   if (requestedMode !== null && !MODES.has(requestedMode)) throw new Error(`Unknown supplier watch mode "${requestedMode}"`);
   const documentId = typeof supplierRef === "string" ? supplierRef : supplierRef?.documentId;
   if (!documentId) throw new Error("runSupplier needs a supplier documentId");
-  const refresh = deps.refresh ?? refreshStorefrontCoalesced;
+  const refresh = deps.refresh ?? refreshChangedProducts;
   const startedAt = now();
 
   const supplier = await strapi.documents(SUPPLIER_UID).findOne({ documentId });

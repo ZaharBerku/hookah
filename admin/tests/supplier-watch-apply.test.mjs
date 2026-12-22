@@ -172,7 +172,9 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       ]
     );
     assert.equal(result.apply.written, 2);
-    assert.equal(refreshCalls.length, 1);
+    assert.deepEqual(refreshCalls, [
+      { documentIds: [priced.documentId, stocked.documentId], stock: true, reason: "a supplier watch run" },
+    ]);
     assert.deepEqual(await prices(priced), [1100, 1100, 1100, 1100]);
     assert.deepEqual(await stocks(stocked), [
       [0, 0],
@@ -441,7 +443,7 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
       [5, 5],
       [5, 5],
     ]);
-    assert.equal(refreshCalls.length, 1);
+    assert.deepEqual(refreshCalls, [{ documentIds: [good.documentId], stock: false, reason: "a supplier watch run" }]);
     assert.equal((await supplierRow(supplier)).lastRunStatus, "partial");
   });
 

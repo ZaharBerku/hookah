@@ -1566,7 +1566,20 @@ test("pages are tagged by their product's composite ID and lists; data entries c
     isr: true,
     pageTags: [a.reader.LISTS_PAGE_TAG]
   });
-  assert.deepEqual(listing.store.tags, ["catalog", "catalog:lists"]);
+  assert.deepEqual(listing.store.tags, [
+    "catalog",
+    "catalog:lists",
+    "catalog:lists:stock"
+  ]);
+  const named = await brands(a, {
+    isr: true,
+    pageTags: a.reader.listPageTags({ category: "hookah", brandSlug: "amy" })
+  });
+  assert.deepEqual(named.store.tags, [
+    "catalog",
+    "catalog:lists",
+    "catalog:l:hookah:b:amy"
+  ]);
 });
 
 test("an empty answer is stored only for a key known before or an identity the CMS withdrew", async () => {

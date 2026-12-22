@@ -2,8 +2,8 @@ import type { DocumentNode } from "graphql";
 import { notFound } from "next/navigation";
 
 import {
-  LISTS_PAGE_TAG,
   type StorePolicy,
+  listPageTags,
   markCatalogDegraded
 } from "@/lib/catalogRead";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
@@ -43,6 +43,11 @@ interface InitialProductListInput {
   landing?: LandingFilter | null;
   timeoutMs?: number;
 }
+
+type InitialListRoute = Pick<
+  InitialProductListInput,
+  "defaultFilter" | "landing"
+>;
 
 export const isRenderable = (product: any) =>
   Boolean(
@@ -89,6 +94,14 @@ const listStorePolicy =
       : "known";
   };
 
+const ROUTE_FIELDS = ["category", "type", "brand"];
+
+// A default or landing filter on these fields replaces the route's own, so the route no longer names the list.
+export const ownsRoute = ({ defaultFilter = {}, landing }: InitialListRoute) =>
+  !ROUTE_FIELDS.some(
+    (field) => field in defaultFilter || landing?.field.split(".")[0] === field
+  );
+
 export const getInitialProductList = async ({
   locale,
   searchParams,
@@ -103,6 +116,9 @@ export const getInitialProductList = async ({
   const urlFilters = parseFilterParams(toEntries(searchParams));
   const filters = buildListFilters({ ...route, urlFilters });
   const projection = Object.keys(urlFilters).length > 0;
+  const pageTags = listPageTags(
+    query || projection || !ownsRoute(route) ? {} : route
+  );
   let result: ProductPage;
   try {
     result = await withTimeout(
@@ -113,7 +129,7 @@ export const getInitialProductList = async ({
               query,
               variables,
               projection,
-              pageTags: [LISTS_PAGE_TAG],
+              pageTags,
               storeWhen: listStorePolicy(variables)
             })
           ).data,

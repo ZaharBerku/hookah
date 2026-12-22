@@ -2,8 +2,13 @@ import { waitUntil } from "@vercel/functions";
 
 import {
   LISTS_PAGE_TAG,
+  STOCK_LISTS_PAGE_TAG,
+  UNBOUNDED_LISTS_PAGE_TAG,
   groupPageTag,
-  productPageTag
+  isListKey,
+  listPageTag,
+  productPageTag,
+  stockListPageTag
 } from "@/lib/catalogRead";
 import {
   type CatalogCache,
@@ -31,6 +36,8 @@ export type CatalogChange = {
   all?: boolean;
   products?: CatalogProduct[];
   groups?: string[];
+  lists?: string[];
+  stock?: boolean;
 };
 
 export type PublishRequest = CatalogChange & {
@@ -47,11 +54,19 @@ const ORDER_PUBLICATION_PATH = "/api/storefront/order-publications";
 const PUBLICATION_TIMEOUT_MS = 5000;
 const MAX_PRODUCTS = 200;
 const MAX_GROUPS = 50;
+const MAX_LISTS = 150;
 const GROUP = /^tobacco:[a-z0-9][a-z0-9-]{0,99}$/;
 const ORDER_PUBLISH_TIMEOUT_MS = 8000;
 // Pages whose render was already past its publication check when the first purge arrived are
 // marked stale once more.
 const SECOND_PURGE_MS = 3000;
+
+// Listings a change is limited to; anything else leaves every listing in scope.
+const normalizeLists = (lists: unknown) => {
+  if (!Array.isArray(lists) || !lists.every(isListKey)) return undefined;
+  const keys = Array.from(new Set<string>(lists)).sort();
+  return keys.length <= MAX_LISTS ? keys : undefined;
+};
 
 /** A change the CMS can scope; anything it cannot describe is a full refresh. */
 export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
@@ -96,13 +111,29 @@ export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
         .sort()
         .slice(0, MAX_GROUPS)
     : [];
-  return groups.length ? { products, groups } : { products };
+  const lists = normalizeLists(change.lists);
+  return {
+    products,
+    ...(groups.length && { groups }),
+    ...(lists && { lists }),
+    ...(lists && change.stock === true && { stock: true })
+  };
 };
 
-/** Public page tags affected by a change: the products, pages that list them or derive from their group, or every catalog page. */
+/** Public page tags affected by a change: the products and every page that shows one, listings they can enter or leave, pages derived from their group, or every catalog page. */
 export const pageTagsFor = (change: CatalogChange) => {
   if (change.all || !change.products) return ["catalog"];
-  const tags = new Set<string>([LISTS_PAGE_TAG]);
+  const tags = new Set<string>(
+    change.lists
+      ? [
+          UNBOUNDED_LISTS_PAGE_TAG,
+          ...(change.stock
+            ? [STOCK_LISTS_PAGE_TAG, ...change.lists.map(stockListPageTag)]
+            : []),
+          ...change.lists.map(listPageTag)
+        ]
+      : [LISTS_PAGE_TAG]
+  );
   for (const { compositeId } of change.products) {
     if (compositeId) tags.add(productPageTag(compositeId));
   }

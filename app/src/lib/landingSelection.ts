@@ -5,20 +5,22 @@ import {
 } from "@/query/landingSelection";
 
 import {
-  LISTS_PAGE_TAG,
   markCatalogDegraded,
-  memoizeInRender
+  memoizeInRender,
+  selectionPageTags
 } from "@/lib/catalogRead";
 import {
   type ListSearchParams,
   isRenderable,
-  listingReadBudget
+  listingReadBudget,
+  ownsRoute
 } from "@/lib/productList";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import {
   type CatalogLanding,
+  LANDING_SECTIONS,
   landingPath,
   landingSelectionFilters
 } from "@/utils/catalog/catalogLandings";
@@ -57,13 +59,20 @@ const selectionRead = (locale: "uk" | "ru", filters: SelectionFilters) => {
   };
 };
 
+// Every product of a selection comes out of its section's listing.
+const pageTagsOf = ({ section, filter }: CatalogLanding) =>
+  selectionPageTags(
+    ownsRoute({ landing: filter }) ? LANDING_SECTIONS[section] : {}
+  );
+
 const timedRead = async (
   request: { query: any; variables: Record<string, unknown> },
+  landing: CatalogLanding,
   searchParams: ListSearchParams
 ) =>
   (
     await withTimeout(
-      cachedQuery({ ...request, pageTags: [LISTS_PAGE_TAG] }),
+      cachedQuery({ ...request, pageTags: pageTagsOf(landing) }),
       listingReadBudget(searchParams).timeoutMs,
       SELECTION_TIMEOUT
     )
@@ -76,7 +85,7 @@ const readSelection = async (
   searchParams: ListSearchParams
 ) => {
   const read = (parts: SelectionFilters) =>
-    timedRead(selectionRead(locale, parts), searchParams);
+    timedRead(selectionRead(locale, parts), landing, searchParams);
   let rejection: unknown;
   try {
     return await read(filters);

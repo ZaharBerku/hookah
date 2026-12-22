@@ -165,6 +165,93 @@ test("a change scoped to products touches their pages, their groups' pages and l
   );
 });
 
+test("a change limited to listings touches those and pages showing its products instead of every listing", () => {
+  const { pageTagsFor, normalizeChange } = setUp();
+  const products = [{ odId: 808, compositeId: "808-a" }];
+  const lists = ["hookah", "hookah:b:amy", "hookah:t:shafts"];
+  assert.deepEqual(
+    pageTagsFor({ products, groups: ["tobacco:swipe"], lists }),
+    [
+      "catalog:lists:any",
+      "catalog:l:hookah",
+      "catalog:l:hookah:b:amy",
+      "catalog:l:hookah:t:shafts",
+      "catalog:c:808-a",
+      "catalog:g:tobacco%3Aswipe"
+    ]
+  );
+  assert.deepEqual(
+    pageTagsFor({ products, lists: ["hookah", "hookah:b:amy"], stock: true }),
+    [
+      "catalog:lists:any",
+      "catalog:lists:stock",
+      "catalog:s:hookah",
+      "catalog:s:hookah:b:amy",
+      "catalog:l:hookah",
+      "catalog:l:hookah:b:amy",
+      "catalog:c:808-a"
+    ]
+  );
+  assert.deepEqual(pageTagsFor({ products, lists: [] }), [
+    "catalog:lists:any",
+    "catalog:c:808-a"
+  ]);
+  assert.deepEqual(
+    normalizeChange({
+      products,
+      lists: ["hookah:b:amy", "hookah", "hookah"],
+      stock: true
+    }),
+    { products, lists: ["hookah", "hookah:b:amy"], stock: true }
+  );
+  assert.deepEqual(normalizeChange({ products, lists: [], stock: 1 }), {
+    products,
+    lists: []
+  });
+  for (const unknown of [
+    undefined,
+    "hookah",
+    ["hookah", "Hookah"],
+    ["hookah", 7],
+    ["hookah:x:amy"],
+    [`hookah:b:${"a".repeat(61)}`],
+    Array.from({ length: 151 }, (_, index) => `hookah:b:brand-${index}`)
+  ]) {
+    const change = normalizeChange({ products, lists: unknown, stock: true });
+    assert.deepEqual(change, { products }, JSON.stringify(unknown));
+    assert.deepEqual(pageTagsFor(change), ["catalog:lists", "catalog:c:808-a"]);
+  }
+  assert.deepEqual(normalizeChange({ all: true, lists: ["hookah"] }), {
+    all: true
+  });
+});
+
+test("a limited change delivered by the CMS marks only its listings stale", async () => {
+  const world = setUp({ purge: async () => {} });
+  world.catalog.publish({ all: true });
+  const result = await world.run(() =>
+    world.publishCatalogChange({
+      revision: 2,
+      epoch: "test-epoch",
+      products: [{ odId: 5, compositeId: "5-a" }],
+      lists: ["coal", "coal:b:ember"],
+      stock: true
+    })
+  );
+  assert.deepEqual(result.scope.lists, ["coal", "coal:b:ember"]);
+  assert.deepEqual(world.purged, [
+    [
+      "catalog:lists:any",
+      "catalog:lists:stock",
+      "catalog:s:coal",
+      "catalog:s:coal:b:ember",
+      "catalog:l:coal",
+      "catalog:l:coal:b:ember",
+      "catalog:c:5-a"
+    ]
+  ]);
+});
+
 test("a full refresh records a publication with the CMS, stores the confirmed state, then marks pages stale", async () => {
   const world = setUp({ purge: async () => {} });
   const result = await world.run(() =>
@@ -305,7 +392,23 @@ test("page refreshes match tags from the same preview deployment and stay shared
         products: [{ odId: 12, compositeId: "12-x" }]
       })
     );
-    assert.deepEqual(world.purged.flat().sort(), [...tags].sort());
+    await world.run(() =>
+      world.publishCatalogChange({
+        revision: 1,
+        products: [{ odId: 12, compositeId: "12-x" }],
+        lists: [],
+        stock: true
+      })
+    );
+    const purged = new Set(world.purged.flat());
+    assert.deepEqual(
+      tags.filter((tag) => !purged.has(tag)),
+      []
+    );
+    if (environment === "preview") {
+      for (const tag of purged)
+        assert.ok(tag.startsWith(`${deployment}:`), tag);
+    }
     return tags;
   };
   const first = await check("preview", "dpl_first");
@@ -314,7 +417,12 @@ test("page refreshes match tags from the same preview deployment and stay shared
     first.some((tag) => second.includes(tag)),
     false
   );
-  const production = ["catalog", "catalog:c:12-x", "catalog:lists"];
+  const production = [
+    "catalog",
+    "catalog:c:12-x",
+    "catalog:lists",
+    "catalog:lists:stock"
+  ];
   assert.deepEqual(await check("production", "dpl_first"), production);
   assert.deepEqual(await check("production", "dpl_second"), production);
 });

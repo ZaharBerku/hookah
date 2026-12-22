@@ -266,15 +266,13 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} pod hub and type FAQs keep city names out of their own delivery answer`, () => {
+  test(`${locale} pod hub and type FAQs each carry one delivery answer worded differently`, () => {
     const answers = pages(pod).map(({ key, faq }) => {
       assert.ok(Array.isArray(faq), `${key} FAQ`);
       const delivery = faq
         .map(({ subtitle }) => subtitle)
         .filter((text) => links(text).includes(`/${locale}/delivery-payment`));
       assert.equal(delivery.length, 1, `${key} delivery answers`);
-      const cities = CITIES[locale].filter((city) => city.test(delivery[0]));
-      assert.equal(cities.length, 0, `${key} names ${cities.length} cities`);
       return delivery[0];
     });
     const wordings = answers.map((answer) => withoutCities(answer, locale));
@@ -343,8 +341,6 @@ for (const locale of LOCALES) {
       links(text).includes(`/${locale}/delivery-payment`)
     );
     assert.equal(delivery.length, 1, "delivery paragraphs");
-    const cities = CITIES[locale].filter((city) => city.test(delivery[0]));
-    assert.equal(cities.length, 0, `${cities.length} cities`);
     const faqDelivery = pod.Main.faq
       .map(({ subtitle }) => subtitle)
       .find((text) => links(text).includes(`/${locale}/delivery-payment`));

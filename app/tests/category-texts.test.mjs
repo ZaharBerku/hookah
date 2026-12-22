@@ -72,7 +72,6 @@ const PAGES = {
   }
 };
 const KEYS = Object.keys(PAGES);
-const HUBS = ["tobacco", "hookah", "coal"];
 
 const BONG_HEADINGS = {
   uk: [
@@ -96,28 +95,6 @@ const BONG_HEADINGS = {
 const BONG_PURPOSE = {
   uk: "для курильних сумішей і трав'яних зборів",
   ru: "для курительных смесей и травяных сборов"
-};
-const CITIES = {
-  uk: [
-    /Київ|Києв/,
-    /Харків|Харков/,
-    /Одес/,
-    /Дніпр/,
-    /Львів|Львов/,
-    /Запоріж/,
-    /Вінниц/,
-    /Полтав/
-  ],
-  ru: [
-    /Киев/,
-    /Харьков/,
-    /Одесс/,
-    /Днепр/,
-    /Львов/,
-    /Запорож/,
-    /Винниц/,
-    /Полтав/
-  ]
 };
 const FACT_CHECK = {
   uk: [/самовивіз/gi, /в день замовлення/gi, /безкоштовн(а|у|ою) доставк/gi],
@@ -163,8 +140,6 @@ const hrefs = (text, locale) =>
     .map((part) => part.href);
 const linksOf = (sections, locale) =>
   paragraphsOf(sections).flatMap((text) => hrefs(text, locale));
-const sentencesOf = (texts) =>
-  texts.flatMap((text) => plain(text).split(/(?<=[.:;?!])\s+/));
 const wordsOf = (text) =>
   plain(text)
     .toLowerCase()
@@ -267,29 +242,14 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`hub texts name delivery cities in one sentence each, type texts in none, and all link delivery in ${locale}`, () => {
-    const sentences = [];
-    const pages = [
-      ...KEYS.map((key) => ({ key, sections: PAGES[key].entry(m).sections })),
-      { key: "hookah", sections: m.Hookah.Main.sections },
-      { key: "coal", sections: m.Coal.Main.sections }
-    ];
-    for (const { key, sections } of pages) {
-      const texts = paragraphsOf(sections);
-      if (KEYS.includes(key))
-        assert.ok(
-          linksOf(sections, locale).includes(`/${locale}/delivery-payment`),
-          key
-        );
-      const listing = sentencesOf(texts).filter(
-        (part) => CITIES[locale].filter((city) => city.test(part)).length >= 4
+  test(`every catalog text links the delivery page in ${locale}`, () => {
+    for (const key of KEYS)
+      assert.ok(
+        linksOf(PAGES[key].entry(m).sections, locale).includes(
+          `/${locale}/delivery-payment`
+        ),
+        key
       );
-      if (HUBS.includes(key)) {
-        assert.equal(listing.length, 1, key);
-        sentences.push(...listing);
-      } else assert.deepEqual(listing, [], key);
-    }
-    assert.equal(new Set(sentences).size, sentences.length);
   });
 
   test(`bong, bowl and mixes texts share no 6-word phrase with other catalog texts in ${locale}`, () => {

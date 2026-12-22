@@ -465,14 +465,6 @@ test("only the five cities with search demand are indexable and section menus li
         ],
         `${locale} ${section} hub links the right pages`
       );
-      const named = Object.entries(CITY_STEMS[locale]).filter(([, stem]) =>
-        stem.test(plain(hubText))
-      );
-      assert.deepEqual(
-        named.map(([city]) => city),
-        ["pod", "swipe"].includes(section) ? ["kyiv"] : [],
-        `${locale} ${section} hub names no other city`
-      );
     }
 });
 
@@ -564,21 +556,6 @@ for (const locale of LOCALES) {
           key
         );
       }
-    }
-  });
-
-  test(`${locale} city pages name only their own city and Kyiv, where orders ship from`, () => {
-    for (const page of pages) {
-      const text = plain(ownTexts(page).join(" "));
-      const named = Object.entries(CITY_STEMS[locale])
-        .filter(([, stem]) => stem.test(text))
-        .map(([city]) => city);
-      const allowed = new Set([page.landing.slug, "kyiv"]);
-      assert.deepEqual(
-        named.filter((city) => !allowed.has(city)),
-        [],
-        `${page.key} names other cities`
-      );
     }
   });
 

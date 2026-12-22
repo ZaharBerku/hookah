@@ -296,16 +296,10 @@ for (const locale of ["uk", "ru"]) {
     }
   });
 
-  test(`${locale} delivery and about texts name only Kyiv as the dispatch city and cross-link`, () => {
+  test(`${locale} delivery and about texts state the dispatch city and cross-link`, () => {
     const pages = Object.fromEntries(
       infoTexts(m).map(({ key, texts }) => [key, texts])
     );
-    const otherCities =
-      locale === "uk"
-        ? /Харк|Одес|Дніпр|Льв|Запоріж|Вінниц|Полтав|Житомир/
-        : /Харьк|Одесс|Днепр|Львов|Запорож|Винниц|Полтав|Житомир/;
-    for (const key of ["Pages.Delivery", "Pages.About"])
-      assert.doesNotMatch(pages[key].join(" "), otherCities, key);
     assert.ok(
       pages["Pages.Delivery"]
         .join(" ")

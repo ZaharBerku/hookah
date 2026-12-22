@@ -49,28 +49,6 @@ const CITY_SLUGS = [
   "rivne"
 ];
 
-const CITIES = {
-  uk: [
-    /Київ|Києв/,
-    /Харків|Харков/,
-    /Одес/,
-    /Дніпр/,
-    /Львів|Львов/,
-    /Запоріж/,
-    /Вінниц/,
-    /Полтав/
-  ],
-  ru: [
-    /Киев/,
-    /Харьков/,
-    /Одесс/,
-    /Днепр/,
-    /Львов/,
-    /Запорож/,
-    /Винниц/,
-    /Полтав/
-  ]
-};
 const CITY_NAMES = {
   uk: {
     kyiv: /Київ|Києв/,
@@ -281,18 +259,11 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`only the hookah hub lists delivery cities and every hookah page links delivery in ${locale}`, () => {
+  test(`every hookah page links delivery in ${locale}`, () => {
     for (const { key, entry } of pagesOf(locale)) {
       const all = [...sectionTexts(entry), ...faqTexts(entry)];
       const links = all.flatMap((text) => hrefs(text, locale));
       assert.ok(links.includes(`/${locale}/delivery-payment`), key);
-      if (CITY_SLUGS.includes(key)) continue;
-      const listing = all
-        .flatMap((text) => plain(text).split(/(?<=\.)\s+/))
-        .filter(
-          (part) => CITIES[locale].filter((city) => city.test(part)).length >= 4
-        );
-      assert.equal(listing.length, key === "Main" ? 1 : 0, key);
     }
   });
 

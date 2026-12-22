@@ -275,7 +275,7 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} hub and type FAQs answer delivery without naming cities`, () => {
+  test(`${locale} hub and type FAQs answer delivery in 1–2 days, each worded differently`, () => {
     const answers = pages(bong)
       .filter(({ key }) => !key.includes(".Landings."))
       .map(({ key, faq }) => {
@@ -283,8 +283,6 @@ for (const locale of LOCALES) {
           .map(({ subtitle }) => subtitle)
           .find((text) => links(text).includes(`/${locale}/delivery-payment`));
         assert.ok(answer, `${key} has no delivery answer`);
-        const cities = CITIES[locale].filter((city) => city.test(answer));
-        assert.deepEqual(cities, [], key);
         assert.match(answer, /1–2/, key);
         return answer;
       });

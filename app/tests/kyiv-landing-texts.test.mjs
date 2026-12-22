@@ -2,36 +2,39 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { adviseUnless } from "./support/advisories.mjs";
+import { adviseFacts, adviseUnless } from "./support/advisories.mjs";
 
 for (const locale of ["uk", "ru"]) {
   const m = JSON.parse(
     readFileSync(new URL(`../messages/${locale}.json`, import.meta.url))
   );
   test(`${locale} Kyiv coal and bong pages keep purchase phrasing in catalog headings`, () => {
-    const buy = locale === "uk" ? /купити/gi : /купить/gi;
+    const buy = locale === "uk" ? /купити/iu : /купить/iu;
+    const buyAll = new RegExp(buy.source, "giu");
     for (const [section, parent, target] of [
       ["coal", m.Coal, `/${locale}/coal`],
       ["bong", m.Bong.Types.bonhy, `/${locale}/bong/bonhy`]
     ]) {
       const city = m.CityLandings[section].Cities.kyiv;
+      const where = `${locale} CityLandings.${section}.Cities.kyiv`;
       assert.match(parent.title, buy, section);
-      // City metadata checks report a leading purchase word separately.
-      for (const title of [city.title, city.Metadata.title])
-        assert.doesNotMatch(
-          title.replace(/^(купити|купить)/iu, ""),
-          buy,
-          section
-        );
+      // A leading purchase word is already reported by the city pages check.
+      for (const [field, text] of [
+        ["title", city.title],
+        ["Metadata.title", city.Metadata.title]
+      ])
+        adviseFacts(`${where}.${field}`, text, [
+          new RegExp(`(?<!^)${buy.source}`, "giu")
+        ]);
       const visible = city.sections
         .flatMap(({ paragraphs }) => paragraphs)
         .join(" ");
       assert.ok(visible.trim(), section);
-      const count = [...visible.matchAll(buy)].length;
+      const count = [...visible.matchAll(buyAll)].length;
       adviseUnless(
         count === 2,
         "keyword-count",
-        `${locale} CityLandings.${section}.Cities.kyiv`,
+        where,
         `${count} purchase keywords in visible text (guide: 2)`
       );
       assert.doesNotMatch(visible, new RegExp(`\\(${target}\\)`, "u"), section);

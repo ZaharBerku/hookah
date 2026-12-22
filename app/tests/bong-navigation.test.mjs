@@ -308,9 +308,7 @@ const loadProductsPage = () => {
     "@/utils/helpers": { getLocale: ({ locale }) => locale }
   });
   const childrenOf = (props) =>
-    [ProductsPage(props).props.children.type(props).props.children].flat(
-      Infinity
-    );
+    [ProductsPage(props).props.children].flat(Infinity);
   return { childrenOf, Typography, DynamicLinkListList };
 };
 

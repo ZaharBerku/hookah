@@ -17,7 +17,6 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  Suspense,
   useCallback
 } from "react";
 import toast from "react-hot-toast";
@@ -272,11 +271,4 @@ const ProductsPage: FC<ProductsPageProps> = ({
   );
 };
 
-const SuspendedProductsPage: FC<ProductsPageProps> = (props) => {
-  return (
-    <Suspense fallback={<Cards />}>
-      <ProductsPage {...props} />
-    </Suspense>
-  );
-};
-export { SuspendedProductsPage as ProductsPage };
+export { ProductsPage };

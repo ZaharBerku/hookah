@@ -101,9 +101,6 @@ const withWindow = (t) => {
   t.after(() => delete globalThis.window);
 };
 
-const renderProductsPage = (ProductsPage, props) =>
-  ProductsPage(props).props.children.type(props);
-
 const childrenOf = (tree) => [tree.props.children].flat(Infinity);
 
 const brand = { id: "7", attributes: { name: "YAHYA", slug: "yahya" } };
@@ -122,7 +119,7 @@ test("sub-category scope reaches every list request", async (t) => {
     subtype: "hlyniani"
   });
   assert.equal(initialList.key.includes('"subtype"'), true);
-  const page = renderProductsPage(products.ProductsPage, {
+  const page = products.ProductsPage({
     label: "Bowls",
     category: "accessory",
     type: "chasha",
@@ -210,22 +207,17 @@ test("the bowl type page has no tabs and no material scope for the filter", (t) 
     list: [brand],
     subtypes
   };
-  const typePage = renderToStaticMarkup(
-    renderProductsPage(ProductsPage, props)
-  );
+  const typePage = renderToStaticMarkup(ProductsPage(props));
   assert.deepEqual(hrefs(typePage), ["/accessory/chasha/yahya"]);
   assert.deepEqual(tabs(typePage), []);
   assert.equal(typePage.match(/<menu/g).length, 1);
   assert.equal(
-    wrapperScope(
-      renderProductsPage(ProductsPage, props),
-      WrapperProductWithFilter
-    ).subtypes,
+    wrapperScope(ProductsPage(props), WrapperProductWithFilter).subtypes,
     undefined
   );
 
   const subtypePage = renderToStaticMarkup(
-    renderProductsPage(ProductsPage, {
+    ProductsPage({
       ...props,
       label: "Clay bowls",
       subtype: "hlyniani"
@@ -264,7 +256,7 @@ test("a URL sub-category filter narrows every list request on the bowl page", as
     category: "accessory",
     type: "chasha"
   });
-  const page = renderProductsPage(products.ProductsPage, {
+  const page = products.ProductsPage({
     label: "Bowls",
     category: "accessory",
     type: "chasha",
@@ -295,7 +287,7 @@ test("the page sub-category wins over a URL sub-category filter", async (t) => {
     type: "chasha",
     subtype: "hlyniani"
   });
-  const page = renderProductsPage(products.ProductsPage, {
+  const page = products.ProductsPage({
     label: "Clay bowls",
     category: "accessory",
     type: "chasha",
@@ -324,13 +316,11 @@ test("type pages without sub-categories render as before", (t) => {
     type: "kolbi",
     list: [brand]
   };
-  const before = renderToStaticMarkup(renderProductsPage(ProductsPage, props));
+  const before = renderToStaticMarkup(ProductsPage(props));
   assert.equal(before.match(/<menu/g).length, 1);
   assert.deepEqual(hrefs(before), ["/accessory/kolbi/yahya"]);
   assert.equal(
-    renderToStaticMarkup(
-      renderProductsPage(ProductsPage, { ...props, subtypes: [] })
-    ),
+    renderToStaticMarkup(ProductsPage({ ...props, subtypes: [] })),
     before
   );
 });

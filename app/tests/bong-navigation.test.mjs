@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { renderProductsPage } from "./support/products-page.mjs";
 
 const React = appRequire("react");
 const { createTranslator } = appRequire("next-intl");
@@ -308,7 +309,7 @@ const loadProductsPage = () => {
     "@/utils/helpers": { getLocale: ({ locale }) => locale }
   });
   const childrenOf = (props) =>
-    [ProductsPage(props).props.children].flat(Infinity);
+    [renderProductsPage(ProductsPage, props).props.children].flat(Infinity);
   return { childrenOf, Typography, DynamicLinkListList };
 };
 

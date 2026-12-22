@@ -5,6 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { renderMenu } from "./support/menu-open.mjs";
 
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
@@ -84,12 +85,88 @@ const {
   popularFor
 } = load(resolve(src, "componets/molecules/Menu/index.tsx"));
 stubs["@/componets/molecules"] = { Menu };
-const { Catalog } = load(resolve(src, "componets/molecules/Catalog/index.tsx"));
 
 const hrefs = (html) =>
   [...html.matchAll(/<a [^>]*?href="([^"]+)"/g)].map((m) => m[1]);
 
 const sorted = (links) => [...new Set(links)].sort();
+
+test("the header controls both menus and their links render once after main", async () => {
+  const empty = () => null;
+  const pass = ({ children }) => children;
+  const layoutStubs = {
+    ...stubs,
+    "@/hooks": {
+      ...stubs["@/hooks"],
+      useStores: () => ({ banner: { isCloseBanner: true } })
+    },
+    "@/componets/atoms": {
+      ...stubs["@/componets/atoms"],
+      Header: passThrough("header"),
+      Main: passThrough("main"),
+      Wrapper: pass
+    },
+    "@/componets/molecules": new Proxy(
+      { Menu },
+      { get: (target, key) => target[key] ?? empty }
+    ),
+    "@/componets/organisms": {
+      AgeGate: empty,
+      AnalyticSetup: empty,
+      SnowEffect: empty
+    },
+    "@/componets/templates/RootFooter": { RootFooter: empty },
+    "@vercel/speed-insights/next": { SpeedInsights: empty },
+    "next-intl": { ...stubs["next-intl"], NextIntlClientProvider: pass },
+    "next-intl/server": {
+      getMessages: async () => ({}),
+      unstable_setRequestLocale: empty
+    },
+    "nextjs-toploader": empty,
+    "react-hot-toast": { Toaster: empty },
+    "@/lib/client": { ApolloWrapper: pass },
+    "@/lib/categoryLogos": { categoryLogos: async () => ({}) },
+    "@/lib/clientMessages": { pickClientMessages: () => ({}) },
+    "@/utils/helpers": { getLocale: ({ locale }) => locale }
+  };
+  const loadLayout = createLoader(layoutStubs);
+  const catalog = loadLayout(
+    resolve(src, "componets/molecules/Catalog/index.tsx")
+  );
+  layoutStubs["@/componets/molecules/Catalog"] = catalog;
+  const sidebar = loadLayout(
+    resolve(src, "componets/molecules/Sidebar/index.tsx")
+  );
+  layoutStubs["@/componets/molecules/Sidebar"] = sidebar;
+  const { default: Layout } = loadLayout(
+    resolve(src, "app/[locale]/layout.tsx")
+  );
+  const html = renderToStaticMarkup(
+    await Layout({ params: { locale: "uk" }, children: "Listing" })
+  );
+  const header = html.match(/<header[^>]*>(.*?)<\/header>/s)[1];
+  const controls = [
+    ...header.matchAll(
+      /<button[^>]*aria-expanded="false"[^>]*aria-controls="([^"]+)"/g
+    )
+  ].map(([, id]) => id);
+  assert.match(html, /<div id="desktop-catalog"[^>]* hidden=""/);
+  assert.match(html, /<div id="mobile-menu"[^>]* inert=""/);
+  assert.equal(controls.length, 2);
+  assert.equal(new Set(controls).size, 2);
+  assert.match(html, /<header.*<\/header>.*<main[^>]*>Listing<\/main>/s);
+  for (const id of controls) {
+    assert.equal(html.split(`id="${id}"`).length, 2);
+    assert.ok(html.indexOf(`id="${id}"`) > html.indexOf("</main>"));
+  }
+  assert.deepEqual(
+    hrefs(html.split("</main>")[1]),
+    [catalog.CatalogPanel, sidebar.SidebarPanel].flatMap((Panel) =>
+      hrefs(renderMenu(loadLayout, Panel))
+    )
+  );
+  assert.deepEqual(hrefs(header), []);
+});
 
 test("the menu links every category, type and subtype and the first children of each type", () => {
   const html = renderToStaticMarkup(React.createElement(Menu, {}));
@@ -179,27 +256,76 @@ test("the fourth child hides on short screens and the rest stay out", () => {
 
 test("the catalog is rendered on mobile too, hidden by its CSS class", () => {
   stubs["@/hooks"].useMediaQuery = () => true;
-  const { Catalog: MobileCatalog } = createLoader(stubs)(
+  const loadMobile = createLoader(stubs);
+  const { CatalogPanel: MobileCatalog } = loadMobile(
     resolve(src, "componets/molecules/Catalog/index.tsx")
   );
-  const html = renderToStaticMarkup(React.createElement(MobileCatalog));
-  assert.match(html, /class="[^"]*\bhidden md:block/);
+  const html = renderMenu(loadMobile, MobileCatalog);
+  assert.match(html, /class="[^"]*max-md:hidden/);
   assert.deepEqual(sorted(hrefs(html)), sorted(menuLinks));
   stubs["@/hooks"].useMediaQuery = () => false;
 });
 
-const loadCatalogWith = ({ open, mobile = false, Menu: MenuStub }) =>
+const loadCatalogWith = (
+  { open, mobile = false, Menu: MenuStub },
+  component = "CatalogPanel"
+) =>
   createLoader({
     ...stubs,
     "@/hooks": { useMediaQuery: () => mobile },
-    react: { ...React, useState: () => [open, () => {}] },
+    "@/hooks/useMenuOpen": { useCatalogOpen: () => [open, () => {}] },
     "@/componets/molecules": { Menu: MenuStub }
-  })(resolve(src, "componets/molecules/Catalog/index.tsx")).Catalog;
+  })(resolve(src, "componets/molecules/Catalog/index.tsx"))[component];
 
 test("the backdrop of the open catalog is desktop-only like the catalog", () => {
-  const OpenCatalog = loadCatalogWith({ open: true, Menu: () => null });
+  const OpenCatalog = loadCatalogWith(
+    { open: true, Menu: () => null },
+    "Catalog"
+  );
   const html = renderToStaticMarkup(React.createElement(OpenCatalog));
   assert.match(html, /<div class="fixed inset-0 z-10 hidden md:block">/);
+});
+
+test("choosing a catalog link restores button focus while the backdrop only closes", (t) => {
+  const actions = [];
+  let chooseLink;
+  let clickBackdrop;
+  const menuStubs = {
+    ...stubs,
+    "@/hooks/useMenuOpen": {
+      useCatalogOpen: () => [true, (open) => actions.push(open)]
+    },
+    "@/lib/storefrontAnalytics": { trackCategoryNavClick() {} },
+    "@/utils/navigation": {
+      ...stubs["@/utils/navigation"],
+      Link: ({ href, onClick }) => {
+        if (href === "/new-products") chooseLink = onClick;
+        return null;
+      }
+    }
+  };
+  const load = createLoader(menuStubs);
+  menuStubs["@/componets/molecules"] = load(
+    resolve(src, "componets/molecules/Menu/index.tsx")
+  );
+  const { Catalog, CatalogPanel } = load(
+    resolve(src, "componets/molecules/Catalog/index.tsx")
+  );
+  const Header = () => {
+    const [backdrop] = Catalog().props.children;
+    clickBackdrop = backdrop.props.onClick;
+    return null;
+  };
+  renderToStaticMarkup(React.createElement(Header));
+  renderToStaticMarkup(React.createElement(CatalogPanel));
+  globalThis.document = {
+    getElementById: (id) => ({ focus: () => actions.push(id) })
+  };
+  t.after(() => delete globalThis.document);
+  chooseLink();
+  assert.deepEqual(actions.splice(0), [false, "desktop-catalog-button"]);
+  clickBackdrop();
+  assert.deepEqual(actions, [false]);
 });
 
 test("the catalog tells its menu when it is closed", () => {

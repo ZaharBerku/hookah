@@ -2,6 +2,7 @@
 
 import { Typography } from "@/componets/atoms";
 import { DynamicLinkListList } from "@/componets/molecules";
+import { ListingIntro } from "@/componets/molecules/ListingIntro";
 import { SiblingNav } from "@/componets/molecules/SiblingNav";
 import {
   ProductSection,
@@ -63,10 +64,7 @@ interface ProductsPageProps {
   sibling?: string;
 }
 
-const ProductsPage: FC<ProductsPageProps> = ({
-  label,
-  intro,
-  loading,
+const ProductList: FC<ProductsPageProps> = ({
   list,
   category,
   type,
@@ -224,19 +222,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
     await fetchFilterProduct(values);
   };
 
-  if (loading) {
-    return <Cards />;
-  }
-
   return (
-    <section className="relative flex flex-col gap-4 w-full">
-      <Typography className="select-none" tag="h1" text={label} />
-      {intro ? (
-        <p className="text-black text-opacity-70 text-sm font-normal">
-          {intro}
-        </p>
-      ) : null}
-
+    <>
       {category && sibling ? (
         <SiblingNav category={category} current={sibling} />
       ) : null}
@@ -267,6 +254,22 @@ const ProductsPage: FC<ProductsPageProps> = ({
           />
         )}
       </WrapperProductWithFilter>
+    </>
+  );
+};
+
+const ProductsPage: FC<ProductsPageProps> = (props) => {
+  const { label, intro, loading } = props;
+
+  if (loading) {
+    return <Cards />;
+  }
+
+  return (
+    <section className="relative flex flex-col gap-4 w-full">
+      <Typography className="select-none" tag="h1" text={label} />
+      <ListingIntro intro={intro} />
+      <ProductList {...props} />
     </section>
   );
 };

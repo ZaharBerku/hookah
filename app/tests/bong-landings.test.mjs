@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { renderProductsPage } from "./support/products-page.mjs";
 
 const React = appRequire("react");
 const { ApolloError } = appRequire("@apollo/client/errors");
@@ -455,7 +456,7 @@ test("every list request of a landing page keeps the landing filter", async (t) 
     landing: GLASS,
     initialList
   };
-  const tree = page.ProductsPage(props);
+  const tree = renderProductsPage(page.ProductsPage, props);
   const wrapper = [tree.props.children]
     .flat(Infinity)
     .find((child) => child?.type === page.WrapperProductWithFilter);
@@ -487,7 +488,7 @@ test("the products page hands the server filter flag to the wrapper", (t) => {
       type: "bonhy",
       ...(filterMissing !== undefined && { filterMissing })
     };
-    const tree = page.ProductsPage(props);
+    const tree = renderProductsPage(page.ProductsPage, props);
     const wrapper = [tree.props.children]
       .flat(Infinity)
       .find((child) => child?.type === page.WrapperProductWithFilter);

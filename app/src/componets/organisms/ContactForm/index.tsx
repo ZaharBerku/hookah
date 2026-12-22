@@ -6,9 +6,17 @@ import axios from "axios";
 import clsx from "clsx";
 import type { FormikValues } from "formik";
 import { useLocale, useTranslations } from "next-intl";
-import { type ChangeEvent, type FC, useId, useState } from "react";
+import { type ChangeEvent, type FC, useId, useRef, useState } from "react";
 
 import { useAsyncList } from "@/hooks/index";
+import {
+  type MapDivision,
+  type Settlement,
+  branchCity,
+  branchLabel,
+  pickSettlement,
+  sameCity
+} from "@/lib/branchMap";
 import {
   ADDRESS_LIMITS,
   DELIVERY_TYPES,
@@ -16,8 +24,10 @@ import {
 } from "@/lib/delivery";
 import { type DeliveryRange, formatRange } from "@/lib/deliveryEstimate";
 import { UA_PHONE_FORMAT, normalizeUaPhoneDigits } from "@/lib/phone";
+import { trackBranchMap } from "@/lib/storefrontAnalytics";
 import type { OptionsType } from "@/utils/types";
 
+import { useBranchMap } from "./useBranchMap";
 import { useDeliveryEstimate } from "./useDeliveryEstimate";
 import { type WarehouseQuery, useWarehouses } from "./useWarehouses";
 
@@ -30,6 +40,14 @@ type CityOption = OptionsType & {
   name: string;
   area: string;
 };
+
+const toCityOption = (item: Settlement): CityOption => ({
+  label: item.Present,
+  value: item.Ref,
+  deliveryCity: item.DeliveryCity,
+  name: item.MainDescription,
+  area: item.Area
+});
 
 const fetchDeliveryRange = async (cityRef: string, type: DeliveryType) => {
   const { data } = await axios.get<DeliveryRange>("/api/delivery-date", {
@@ -53,6 +71,9 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   // const localeUser = useGetLocaleUser()
   const [selectedCity, setSelectedCity] = useState<CityOption | null>(null);
   const selectCityRef = selectedCity?.value ?? null;
+  const [mapBranch, setMapBranch] = useState("");
+  const cityLookup = useRef(0);
+  const mapButton = useRef<HTMLButtonElement | null>(null);
   const courierNoteId = useId();
 
   const fetchNovaPoshta = async (query: any) => {
@@ -88,20 +109,13 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     },
     asyncFunction: async (query) => {
       const { data } = await fetchNovaPoshta(query);
-      const options = data.at(0).Addresses.map((item: any) => {
-        return {
-          label: item.Present,
-          value: item.Ref,
-          deliveryCity: item.DeliveryCity,
-          name: item.MainDescription,
-          area: item.Area
-        };
-      });
-      return options;
+      return data.at(0).Addresses.map(toCityOption);
     }
   });
 
   const forgetCity = () => {
+    cityLookup.current += 1;
+    setMapBranch("");
     setSelectedCity(null);
     warehouses.reset();
     formik.setFieldValue("warehouses", "");
@@ -137,11 +151,64 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
 
   const handleDeliveryType = (type: DeliveryType) => {
     if (type === formik.values.deliveryType) return;
+    setMapBranch("");
     formik.setFieldValue("warehouses", "");
     formik.setFieldValue("deliveryType", type);
   };
 
   const isCourier = formik.values.deliveryType === "courier";
+
+  const adoptMapCity = async (division: MapDivision) => {
+    const city = division.addressParts?.city?.trim();
+    if (!city || (selectedCity && sameCity(selectedCity.name, city))) return;
+    const lookup = ++cityLookup.current;
+    setSelectedCity(null);
+    formik.setFieldValue("city", branchCity(division));
+    try {
+      const { data } = await fetchNovaPoshta({
+        location: currentLocation,
+        cityName: city
+      });
+      const match = pickSettlement(
+        data?.at(0)?.Addresses,
+        city,
+        division.addressParts?.region
+      );
+      if (!match || lookup !== cityLookup.current) return;
+      setSelectedCity(toCityOption(match));
+      formik.setFieldValue("city", match.Present);
+    } catch {
+      // The branch and the city text are already in the form.
+    }
+  };
+
+  const branchMap = useBranchMap(selectedCity?.name ?? null, {
+    onSelect: (division) => {
+      const label = branchLabel(division);
+      if (!label) return;
+      trackBranchMap("select");
+      setMapBranch(label);
+      formik.setFieldValue("warehouses", label);
+      void adoptMapCity(division);
+    },
+    onClear: () => {
+      setMapBranch("");
+      formik.setFieldValue("warehouses", "");
+    },
+    onClose: () => mapButton.current?.focus()
+  });
+
+  const handleOpenMap = () => {
+    trackBranchMap("open");
+    void branchMap.open();
+  };
+
+  const branchOptions =
+    mapBranch &&
+    mapBranch === formik.values.warehouses &&
+    !warehouses.options.some((option) => option.label === mapBranch)
+      ? [{ label: mapBranch, value: mapBranch }, ...warehouses.options]
+      : warehouses.options;
 
   const estimate = useDeliveryEstimate(
     fetchDeliveryRange,
@@ -298,6 +365,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           options={list.data}
           emptyText={t("nothingFound")}
           isRequred
+          currentValue={formik.values.city}
           onChange={handleChangeCity}
           setOpen={(open) => {
             if (open) {
@@ -317,35 +385,56 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
             </div>
           </>
         ) : (
-          <Autocomplete
-            helperText={
-              formik?.touched?.warehouses && formik?.errors?.warehouses
-            }
-            name="warehouses"
-            autoComplete="off"
-            placeholder={t("placeholders.warehouses")}
-            label={t("labels.warehouses")}
-            isLoading={warehouses.status === "loading"}
-            loadingText={t("warehouseStatus.loading")}
-            full
-            options={warehouses.options}
-            currentValue={formik.values.warehouses}
-            setCurrentValue={(value) =>
-              formik.setFieldValue("warehouses", value)
-            }
-            emptyText={t("nothingFound")}
-            emptyContent={warehouseEmptyContent}
-            isRequred
-            setOpen={(open) => {
-              if (open) {
-                handleOpenWarehouse();
+          <div className="flex flex-col gap-2">
+            <Autocomplete
+              helperText={
+                formik?.touched?.warehouses && formik?.errors?.warehouses
               }
-            }}
-            onChange={handleChangeWarehouses}
-            handleOptionClick={(option: OptionsType) => {
-              formik.setFieldValue("warehouses", option.label);
-            }}
-          />
+              name="warehouses"
+              autoComplete="off"
+              placeholder={t("placeholders.warehouses")}
+              label={t("labels.warehouses")}
+              isLoading={warehouses.status === "loading"}
+              loadingText={t("warehouseStatus.loading")}
+              full
+              options={branchOptions}
+              currentValue={formik.values.warehouses}
+              setCurrentValue={(value) =>
+                formik.setFieldValue("warehouses", value)
+              }
+              emptyText={t("nothingFound")}
+              emptyContent={warehouseEmptyContent}
+              isRequred
+              setOpen={(open) => {
+                if (open) {
+                  handleOpenWarehouse();
+                }
+              }}
+              onChange={handleChangeWarehouses}
+              handleOptionClick={(option: OptionsType) => {
+                formik.setFieldValue("warehouses", option.label);
+              }}
+            />
+            <button
+              ref={mapButton}
+              type="button"
+              aria-haspopup="dialog"
+              disabled={branchMap.status === "loading"}
+              onClick={handleOpenMap}
+              className="inline-flex min-h-11 items-center self-start text-left font-medium text-primary-text underline disabled:opacity-60"
+            >
+              {t(
+                branchMap.status === "loading"
+                  ? "branchMap.loading"
+                  : "branchMap.open"
+              )}
+            </button>
+            {branchMap.status === "error" && (
+              <p role="alert" className="text-sm text-accent-content">
+                {t("branchMap.error")}
+              </p>
+            )}
+          </div>
         )}
       </div>
       {selectedCity && (

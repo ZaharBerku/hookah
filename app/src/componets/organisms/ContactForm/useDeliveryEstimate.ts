@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 
 import type { DeliveryType } from "@/lib/delivery";
 import type { DeliveryRange } from "@/lib/deliveryEstimate";
@@ -21,14 +21,10 @@ const useDeliveryEstimate = (
     key: string;
     range: DeliveryRange;
   } | null>(null);
-  const fetcher = useRef(fetchRange);
-  fetcher.current = fetchRange;
-
   useEffect(() => {
     if (!cityRef) return;
     let current = true;
-    fetcher
-      .current(cityRef, type)
+    fetchRange(cityRef, type)
       .then((range) => {
         if (current) setLoaded({ key: keyOf(cityRef, type), range });
       })
@@ -36,7 +32,7 @@ const useDeliveryEstimate = (
     return () => {
       current = false;
     };
-  }, [cityRef, type]);
+  }, [fetchRange, cityRef, type]);
 
   return cityRef && loaded?.key === keyOf(cityRef, type) ? loaded.range : null;
 };

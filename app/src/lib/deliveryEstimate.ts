@@ -57,9 +57,7 @@ export const readDeliveryDate = (payload: unknown): string | null => {
   const date = Array.isArray(answer.data)
     ? answer.data[0]?.DeliveryDate?.date
     : undefined;
-  return typeof date === "string"
-    ? (CALENDAR_DAY.exec(date)?.[1] ?? null)
-    : null;
+  return typeof date === "string" ? CALENDAR_DAY.exec(date)?.[1] ?? null : null;
 };
 
 export const toRange = (dates: (string | null)[]): DeliveryRange | null => {

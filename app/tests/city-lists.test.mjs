@@ -325,6 +325,37 @@ const REJECTED = [
   ["ru", "г. Киев, г. Львов, г. Харьков."]
 ];
 
+test("numbered city lists fail even without punctuation or spaces", () => {
+  for (const [locale, text] of [
+    ["uk", "1.Київ 2.Львів"],
+    ["uk", "1 Київ 2 Львів"],
+    ["uk", "№1 Київ, №2 Львів"],
+    ["ru", "№ 1)Киев, № 2)Львов"],
+    ["ru", "1.Киев 2.Львов"]
+  ])
+    assert.ok(bareCityList(text, locale), text);
+  assert.equal(bareCityList("№1 Київ, Львів", "uk"), null);
+});
+
+test("lowercase Sumy forms need a neighboring city", () => {
+  const sentence = "Вартість доставки до Києва залежить від суми замовлення.";
+  assert.equal(cityListAdvisory(sentence, "uk"), null);
+  for (const [locale, forms, city] of [
+    ["uk", ["суми", "сум", "сумам", "сумами", "сумах"], "Київ"],
+    ["ru", ["сумы", "сум", "сумам", "сумами", "сумах"], "Киев"]
+  ])
+    for (const form of forms) {
+      assert.equal(citiesIn(form, locale).count, 0);
+      assert.ok(bareCityList(`${city}, ${form}`, locale));
+    }
+});
+
+test("a route does not hide a separate bare list", () => {
+  assert.ok(bareCityList("Із Києва до Львова, Харків, Полтава, Одеса", "uk"));
+  assert.ok(bareCityList("Во Львов из Киева, Харьков, Полтава", "ru"));
+  assert.ok(bareCityList("Київ, Львів, з Харкова до Полтави", "uk"));
+});
+
 test("routes, comparisons and contrasts are advisory only", () => {
   for (const [locale, text] of [
     ["uk", "З Києва через Дніпро до Запоріжжя."],
@@ -333,6 +364,13 @@ test("routes, comparisons and contrasts are advisory only", () => {
     ["ru", "Вместо Киева — Львов."],
     ["uk", "Між Києвом і Львовом"],
     ["ru", "Между Киевом и Львовом"],
+    ["uk", "До Львова з Києва."],
+    ["uk", "З Києва — до Львова."],
+    ["uk", "З Києва в м. Львів."],
+    ["uk", "На Полтаву — з м. Києва."],
+    ["uk", "Від Львова до Києва. Із Києва до Харкова."],
+    ["ru", "Во Львов из Киева."],
+    ["ru", "От г. Киева — к г. Львову."],
     ["uk", "З Києва до Львова."],
     ["ru", "Из Киева во Львов."],
     ["uk", "У Києві — із, у Львові — без."],

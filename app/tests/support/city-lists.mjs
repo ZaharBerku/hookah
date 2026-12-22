@@ -124,6 +124,8 @@ const AMBIGUOUS_FORMS = new Set([
   "Ровном"
 ]);
 
+const LOWERCASE_SUMY = new Set(["суми", "сумы", "сум", "сумам", "сумами", "сумах"]);
+
 const PREPOSITIONS_BEFORE_CITY = /^(?:в|у|по|на|до|з|із|во|из|с)\s+/u;
 
 const dataForms = (locale, slug) =>
@@ -351,10 +353,11 @@ export function citiesIn(text, locale) {
         to: match.index + match[0].length
       });
   const kept = found.filter((city) => {
-    if (city.id !== "rivne") return true;
-    if (text.trim() === city.form) return true;
-    if (AMBIGUOUS_FORMS.has(city.form) && text.slice(0, city.from).trim())
-      return true;
+    if (city.id === "rivne") {
+      if (text.trim() === city.form) return true;
+      if (AMBIGUOUS_FORMS.has(city.form) && text.slice(0, city.from).trim())
+        return true;
+    } else if (!LOWERCASE_SUMY.has(city.form)) return true;
     return found.some((other) =>
       other.from > city.from
         ? isRunGap(text.slice(city.to, other.from), locale)
@@ -409,11 +412,14 @@ function contentWords(text, locale, spans, anchors, hard = false) {
 function analyse(sentence, locale) {
   const { text: visible, anchors } = flatten(sentence, locale);
   // Preserve offsets into the visible text when masking list syntax.
-  const numbered = /^\s*\d+[.)]\s+[\s\S]*\s\d+[.)]\s+/u.test(visible);
-  const text = visible.replace(
-    /(?<!\p{L})(?:а\s+також|а\s+также|та\s+ін\.|и\s+др\.)(?!\p{L})|(?<!\S)\d+[.)](?=\s+\p{L})/giu,
-    (match) =>
-      !numbered && /^\d/.test(match) ? match : " ".repeat(match.length)
+  const marker = /(?:№\s*)?\d+[.)]?\s*(?=\p{L})/gu;
+  const blank = (match) => " ".repeat(match.length);
+  const unnumbered = visible.match(marker)?.length >= 2
+    ? visible.replace(marker, blank)
+    : visible;
+  const text = unnumbered.replace(
+    /(?<!\p{L})(?:а\s+також|а\s+также|та\s+ін\.|и\s+др\.)(?!\p{L})/giu,
+    blank
   );
   const { count, spans } = citiesIn(text, locale);
   return {
@@ -427,23 +433,30 @@ function analyse(sentence, locale) {
   };
 }
 
+const ROUTE_FROM = /(?<!\p{L})(?:з|із|зі|від|из|с|со|от)\s+(?:[мг]\.\s*)?$/iu;
+const ROUTE_TO = /(?<!\p{L})(?:до|на|в|у|во|к|ко)\s+(?:[мг]\.\s*)?$/iu;
+
+function isRoute(text, [from, to], [next]) {
+  const before = text.slice(0, from);
+  const gap = text.slice(to, next).replace(/^\s*[-–—]?\s*/u, "");
+  return (
+    (ROUTE_FROM.test(before) && gap.search(ROUTE_TO) === 0) ||
+    (ROUTE_TO.test(before) && gap.search(ROUTE_FROM) === 0)
+  );
+}
+
 // The only hard failure, read on a whole message string: two or more cities and
 // no word besides them and no number, number word or placeholder.
 export function bareCityList(message, locale) {
   const { count, hardWords, fact, text, spans } = analyse(message, locale);
   if (count < 2 || fact || hardWords > 0) return null;
   const ordered = [...spans].sort(([a], [b]) => a - b);
-  if (
-    ordered.some(
-      ([from, to], i) =>
-        i + 1 < ordered.length &&
-        /(?<!\p{L})(?:з|із|зі|від|из|с|со|от)\s+$/iu.test(
-          text.slice(0, from)
-        ) &&
-        /^\s+(?:до|в|у|во|к|ко)\s+$/iu.test(text.slice(to, ordered[i + 1][0]))
-    )
-  )
-    return null;
+  let unpaired = 0;
+  for (let i = 0; i < ordered.length; i++) {
+    if (ordered[i + 1] && isRoute(text, ordered[i], ordered[i + 1])) i++;
+    else unpaired++;
+  }
+  if (unpaired < 2) return null;
   return `names ${count} cities and states nothing else`;
 }
 

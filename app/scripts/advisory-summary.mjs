@@ -46,10 +46,18 @@ if (rows.length === 0) {
     byRule.set(row.rule, list);
   }
   const out = ["## SEO advisories", "", `${rows.length} advisories in ${byRule.size} rules.`, ""];
-  for (const rule of [...byRule.keys()].sort()) {
-    out.push(`### ${cell(rule)}`, "", "| Where | Detail |", "| --- | --- |");
-    for (const row of byRule.get(rule)) out.push(`| ${cell(row.where)} | ${cell(row.detail)} |`);
+  const groups = [...byRule].sort(
+    ([a, left], [b, right]) => left.length - right.length || a.localeCompare(b)
+  );
+  for (const [rule, group] of groups) {
+    const folded = group.length > 20;
+    if (folded)
+      out.push("<details>", `<summary>${cell(rule)} (${group.length})</summary>`, "");
+    else out.push(`### ${cell(rule)}`, "");
+    out.push("| Where | Detail |", "| --- | --- |");
+    for (const row of group) out.push(`| ${cell(row.where)} | ${cell(row.detail)} |`);
     out.push("");
+    if (folded) out.push("</details>", "");
   }
   process.stdout.write(`${out.join("\n")}\n`);
 }

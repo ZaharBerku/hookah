@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import {
   DELIVERY_FACT_PATTERNS,
+  advise,
   adviseDetails,
   adviseFacts,
   adviseUnless
@@ -599,6 +600,7 @@ for (const locale of LOCALES) {
 
   test(`${locale} city texts link live pages of the same language`, () => {
     const m = messages[locale];
+    const missingLinks = new Map();
     for (const page of pages) {
       const own = `/${locale}/${landingPath(page.landing)}`;
       const { section, slug } = page.landing;
@@ -609,14 +611,15 @@ for (const locale of LOCALES) {
         ),
         ...faqAnswers({ entry: raw })
       ];
-      for (const block of blocks) {
-        if (/\{\w+\}/.test(block))
-          adviseUnless(
-            hrefs(block, locale).includes(`/${locale}/delivery-payment`),
-            "delivery-link",
-            page.where,
-            block
-          );
+      const missing = blocks.filter(
+        (block) =>
+          /\{(?:days|courierDays|branchPrice|courierPrice|courierExtra)\}/.test(block) &&
+          !hrefs(block, locale).includes(`/${locale}/delivery-payment`)
+      ).length;
+      if (missing) {
+        const cities = missingLinks.get(section) ?? new Map();
+        cities.set(slug, missing);
+        missingLinks.set(section, cities);
       }
       const faqLinks = faqAnswers(page).flatMap((text) => hrefs(text, locale));
       // Hookah landings already report FAQ counts in the listing checks.
@@ -647,6 +650,11 @@ for (const locale of LOCALES) {
         assert.notEqual(href, own, `${page.key} links to itself`);
         assert.ok(isLiveRoute(m, href), `${page.key}: ${href} is not live`);
       }
+    }
+    for (const [section, cities] of missingLinks) {
+      const total = [...cities.values()].reduce((sum, count) => sum + count, 0);
+      const counts = [...cities].map(([slug, count]) => `${slug} (${count})`);
+      advise("delivery-link", `${locale} ${section}`, `${total} blocks: ${counts.join(", ")}`);
     }
   });
 

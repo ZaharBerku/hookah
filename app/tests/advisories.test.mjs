@@ -123,6 +123,25 @@ test("summary groups rows by rule, sorted by rule name", () => {
   }
 });
 
+test("summary puts small groups first and folds only groups over twenty", () => {
+  const dir = mkdtempSync(join(tmpdir(), "advisories-"));
+  const file = join(dir, "out.jsonl");
+  try {
+    withEnv(file, () => {
+      for (let i = 0; i < 21; i++) advise("a", "page", String(i));
+      for (let i = 0; i < 20; i++) advise("b", "page", String(i));
+      advise("c", "page", "one");
+    });
+    const out = summarize(file);
+    assert.ok(out.indexOf("### c") < out.indexOf("### b"));
+    assert.ok(out.indexOf("### b") < out.indexOf("<details>"));
+    assert.equal(out.match(/<details>/g)?.length, 1);
+    assert.match(out, /<summary>a \(21\)<\/summary>[\s\S]*\| page \| 20 \|\s*<\/details>/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("summary for a missing file says there are no advisories", () => {
   assert.equal(summarize(join(tmpdir(), "missing-advisories.jsonl")), "No SEO advisories.\n");
 });

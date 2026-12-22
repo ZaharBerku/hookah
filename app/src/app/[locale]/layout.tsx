@@ -17,6 +17,7 @@ import { ReactNode } from "react";
 import { Toaster } from "react-hot-toast";
 
 import { MenuOpenProvider } from "@/hooks/useMenuOpen";
+import { INTERACTION_SCRIPT } from "@/lib/analyticsStartup";
 import { categoryLogos } from "@/lib/categoryLogos";
 import { CategoryLogosProvider } from "@/lib/categoryLogosContext";
 import { ApolloWrapper } from "@/lib/client";
@@ -44,6 +45,7 @@ export default async function RootLayout(
       <AnalyticSetup locale={locale} />
       <body data-age-gate="">
         <AgeGate locale={locale} />
+        <script dangerouslySetInnerHTML={{ __html: INTERACTION_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: LIST_VIEW_SCRIPT }} />
         <NextTopLoader
           showSpinner={false}

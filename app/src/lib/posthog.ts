@@ -1,101 +1,196 @@
 import type { PostHog } from "posthog-js";
 
+import {
+  type AnalyticsPage,
+  createAnalyticsLoader,
+  currentPage,
+  observeEarlyPages,
+  tryBrowser
+} from "@/lib/analyticsStartup";
 import { isAnalyticsHost } from "@/lib/googleTag";
 
 const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim() || "";
-const MAX_PENDING = 50;
-const CAMPAIGN_PARAM = /^(utm_[a-z_]+|gclid|gbraid|wbraid|fbclid|ttclid)$/;
+const campaignKeys = [
+  "utm_source",
+  "utm_medium",
+  "utm_campaign",
+  "utm_content",
+  "utm_term",
+  "gad_source",
+  "mc_cid",
+  "gclid",
+  "gclsrc",
+  "dclid",
+  "gbraid",
+  "wbraid",
+  "fbclid",
+  "msclkid",
+  "twclid",
+  "li_fat_id",
+  "igshid",
+  "ttclid",
+  "rdt_cid",
+  "epik",
+  "qclid",
+  "sccid",
+  "oppref",
+  "bfcid",
+  "irclid",
+  "_kx"
+];
 
 let client: PostHog | undefined;
-let loading = false;
-let failed = false;
-let landing: { href: string; at: Date } | undefined;
-let pending: [string, Record<string, unknown>, Date][] = [];
-let interacted = false;
-let watching = false;
-
-const INTERACTIONS = ["pointerdown", "keydown", "touchstart", "scroll"];
-const LISTENER = { capture: true, passive: true };
+let exhausted = false;
+let firstVisibility: Promise<void> | undefined;
+let stopPages: (() => void) | undefined;
+const pending: [string, Record<string, unknown>, AnalyticsPage, Date][] = [];
 
 export const isPostHogEnabled = () =>
   process.env.NEXT_PUBLIC_NODE_ENV !== "dev" &&
   Boolean(posthogKey) &&
   isAnalyticsHost();
 
-export function rememberLanding() {
-  if (!landing && isPostHogEnabled()) {
-    landing = { href: window.location.href, at: new Date() };
-  }
+const loader = createAnalyticsLoader(loadPostHog, () => {
+  exhausted = true;
+  stopPages?.();
+  pending.length = 0;
+});
+
+function rememberPages() {
+  let lastPath: string | undefined;
+  stopPages ??= observeEarlyPages((page) => {
+    const path = new URL(page.href).pathname;
+    if (path === lastPath) return;
+    if (!lastPath && tryBrowser(() => document.visibilityState) === "hidden") {
+      firstVisibility = new Promise<void>((resolve) => {
+        const visible = () => {
+          if (tryBrowser(() => document.visibilityState) === "hidden") return;
+          page.at.setTime(Date.now());
+          tryBrowser(() =>
+            document.removeEventListener("visibilitychange", visible)
+          );
+          resolve();
+        };
+        try {
+          document.addEventListener("visibilitychange", visible);
+        } catch {
+          resolve();
+        }
+      });
+    }
+    lastPath = path;
+    const properties = page.navigation
+      ? { navigation_type: page.navigation }
+      : {};
+    pending.push(["$pageview", properties, page, page.at]);
+    loader.event("$pageview");
+  });
 }
 
-function captureLanding(posthog: PostHog) {
-  if (!landing || landing.href === window.location.href) return;
-  const url = new URL(landing.href);
-  const campaign = Array.from(url.searchParams).filter(([key]) =>
-    CAMPAIGN_PARAM.test(key)
+export function setupPostHog() {
+  if (client || exhausted || !isPostHogEnabled()) return;
+  rememberPages();
+  loader.mount();
+}
+
+function campaign(url: URL) {
+  const params = url.searchParams;
+  const values: Record<string, string | null> = {};
+  for (const key of campaignKeys) {
+    const alias =
+      key === "sccid" && (params.get("ScCid") || params.get("SsCid"));
+    values[key] = params.get(key) || alias || null;
+  }
+  return Object.values(values).some(Boolean) ? values : undefined;
+}
+
+function restoreEntry(posthog: PostHog, landing: AnalyticsPage) {
+  // PostHog 1.456 derives initial and session properties from these URL snapshots, even for backdated captures.
+  const props = {
+    u: landing.href.split("#")[0].slice(0, 1000),
+    r: (landing.referrer || "$direct").slice(0, 1000)
+  };
+  posthog.register_once({ $initial_person_info: props });
+  const session = posthog.sessionManager?.checkAndGetSessionAndWindowId(
+    false,
+    landing.at.getTime()
   );
-  posthog.capture(
-    "$pageview",
-    {
-      $current_url: landing.href,
-      $pathname: url.pathname,
-      ...Object.fromEntries(campaign)
-    },
-    { timestamp: landing.at }
-  );
-}
-
-function startRecording() {
-  try {
-    client?.startSessionRecording();
-  } catch {
-    // A recorder that fails to start must not drop the events behind it.
+  if (session && session.sessionStartTimestamp >= landing.at.getTime()) {
+    posthog.register({
+      $client_session_props: { sessionId: session.sessionId, props }
+    });
   }
+  const params = campaign(new URL(landing.href));
+  if (params) posthog.sessionPersistence?.register(params);
 }
 
-function onFirstInteraction() {
-  for (const type of INTERACTIONS) {
-    window.removeEventListener(type, onFirstInteraction, LISTENER);
-  }
-  interacted = true;
-  startRecording();
-}
-
-export function watchFirstInteraction() {
-  if (watching || !isPostHogEnabled()) return;
-  watching = true;
-  for (const type of INTERACTIONS) {
-    window.addEventListener(type, onFirstInteraction, LISTENER);
-  }
-}
-
-export function loadPostHog() {
-  if (loading || client || !isPostHogEnabled()) return;
-  loading = true;
+function loadPostHog(failed: () => void) {
+  if (!isPostHogEnabled()) return;
   import("posthog-js")
-    .then(({ default: posthog }) => {
+    .then(async ({ default: posthog }) => {
+      if (firstVisibility) await firstVisibility;
+      await currentPage().titleReady;
+      const landing = pending[0][2];
+      let replay: AnalyticsPage | undefined;
       posthog.init(posthogKey, {
         api_host: "/ingest",
         ui_host: "https://eu.posthog.com",
         defaults: "2026-08-30",
         person_profiles: "identified_only",
-        // The SDK downloads its surveys bundle even when the project has none.
         disable_surveys: true,
-        disable_session_recording: true
+        disable_session_recording: true,
+        capture_pageview: false,
+        before_send(event) {
+          if (replay && event?.event === "$pageview") {
+            event.properties.title = replay.title;
+            if (replay !== landing)
+              event.properties.$prev_pageview_pathname = new URL(
+                replay.referrer
+              ).pathname;
+          }
+          return event;
+        }
       });
       client = posthog;
-      if (interacted) startRecording();
-      else watchFirstInteraction();
-      captureLanding(posthog);
-      for (const [event, properties, timestamp] of pending.splice(0)) {
-        posthog.capture(event, properties, { timestamp });
+      stopPages?.();
+      try {
+        restoreEntry(posthog, landing);
+      } catch {
+        // Storage can be blocked even when capture is available.
       }
+      try {
+        posthog.startSessionRecording();
+      } catch {
+        // A recorder that fails to start must not drop the events behind it.
+      }
+      for (const [event, properties, page, timestamp] of pending.splice(0)) {
+        const url = new URL(page.href);
+        replay = page;
+        try {
+          posthog.capture(
+            event,
+            {
+              $current_url: page.href.split("#")[0],
+              $pathname: url.pathname,
+              ...campaign(url),
+              ...properties
+            },
+            {
+              timestamp,
+              ...((event === "purchase" || event === "begin_checkout") && {
+                skip_client_rate_limiting: true
+              })
+            }
+          );
+        } catch {
+          // A single rejected event must not prevent subsequent purchases.
+        }
+      }
+      replay = undefined;
+      posthog.set_config({ capture_pageview: "history_change" });
     })
     .catch(() => {
-      failed = !client;
-    })
-    .finally(() => {
-      loading = false;
+      if (!client) failed();
     });
 }
 
@@ -103,19 +198,15 @@ export function capturePostHog(
   event: string,
   properties: Record<string, unknown>
 ) {
-  if (!isPostHogEnabled()) return;
+  if (exhausted || !isPostHogEnabled()) return;
   try {
     if (client) {
       client.capture(event, properties);
       return;
     }
-    if (pending.length < MAX_PENDING) {
-      pending.push([event, properties, new Date()]);
-    }
-    if (failed) {
-      failed = false;
-      loadPostHog();
-    }
+    rememberPages();
+    pending.push([event, properties, currentPage(), new Date()]);
+    loader.event(event);
   } catch {
     // Tracking can be blocked independently of navigation and checkout.
   }

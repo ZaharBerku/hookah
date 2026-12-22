@@ -35,6 +35,7 @@ const indirect = (row) => [
   Array.isArray(row.PartialReturnGoods) ? row.PartialReturnGoods.length : row.PartialReturnGoods,
 ].some(filled) || Object.entries(row).some(([field, value]) => {
   if (field === "CreatedOnTheBasis") return !Array.isArray(value) || value.length !== 0;
+  if (field === "UndeliveryReasons" && Array.isArray(value)) return value.length !== 0;
   return /^(?:OwnerDocument|CreatedOnTheBasis|LastCreatedOnTheBasis|Redelivery|UndeliveryReasons)/.test(field) && filled(value);
 });
 

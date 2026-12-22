@@ -114,6 +114,23 @@ test("transit descriptions corroborate only their own codes and never a receipt"
   }
 });
 
+test("a conflicting trustee phone blocks transit and stays blocked when later responses omit it", () => {
+  for (const [StatusCode, Status] of [
+    [5, "Відправлення прямує до м. Київ."],
+    [6, "Відправлення у м. Київ. Очікуйте повідомлення про прибуття"],
+  ]) {
+    const transit = { ...row, StatusCode, Status, RecipientDateTime: "", CreatedOnTheBasis: [] };
+    assert.deepEqual(assess(order, transit, at), { stage: "accepted", identity: "matched" });
+    const conflict = assess(order, { ...transit, TrusteeRecipientPhone: "380500000001" }, at);
+    assert.equal(conflict.stage, "mismatch");
+    assert.equal(conflict.identity, "mismatch");
+    assert.ok(conflict.conflicts.trustee);
+    const next = assess(order, transit, at, conflict);
+    assert.deepEqual(next, conflict);
+    assert.deepEqual(assess(order, row, at, next), conflict);
+  }
+});
+
 test("incomplete, contradictory and unverified descriptions cannot authorize a transition", () => {
   for (const [StatusCode, Status] of [
     [4, "Відправлення у місті Київ не прийнято."], [41, "Відправлення у місті."],

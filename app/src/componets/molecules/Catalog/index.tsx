@@ -144,7 +144,7 @@ const CatalogPanel = () => {
     >
       <Menu
         closed={!open || isMobile}
-        handleClose={() => setOpen(false)}
+        handleClose={dismiss}
         onEscape={dismiss}
         classes={{ wrapper: "absolute left-4 -top-2" }}
       />

@@ -242,11 +242,18 @@ test("only an empty basis list clears the link check and other evidence still ap
   assert.equal(assessWith({ ...direct, ReturnNumber: ttn }).stage, "return");
   for (const fields of [
     { Redelivery: 1 }, { CreatedOnTheBasisNumber: [] }, { LastCreatedOnTheBasisDocumentType: "Return" },
-    { OwnerDocumentNumber: [] }, { UndeliveryReasons: [] },
+    { OwnerDocumentNumber: [] }, { UndeliveryReasonsDate: [] }, { UndeliveryReasonsSubtypeDescription: [] },
   ]) assert.equal(assessWith({ ...direct, ...fields }).stage, "linked");
   for (const CreatedOnTheBasis of [[ttn], [{}], [null], [[]], { length: 0 }, "[]", null, false, 0, ""]) {
     assert.equal(assessWith({ CreatedOnTheBasis }).stage, "linked");
   }
+});
+
+test("an empty undelivery reasons list allows a proven receipt", () => {
+  assert.deepEqual(assessWith({
+    CreatedOnTheBasis: [], PartialReturnGoods: [], UndeliveryReasons: [],
+    UndeliveryReasonsDate: "", UndeliveryReasonsSubtypeDescription: "", Redelivery: 0,
+  }), { stage: "delivered", identity: "matched" });
 });
 
 test("ambiguous links and failed attempts do not prove a return or a collection", () => {
@@ -257,6 +264,8 @@ test("ambiguous links and failed attempts do not prove a return or a collection"
     { Redelivery: 1 }, { RedeliveryNum: ttn }, { RedeliverySum: "500" }, { OwnerDocumentNumber: ttn },
     { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }, { LastCreatedOnTheBasisNumber: ttn },
     { CreatedOnTheBasis: ttn }, { UndeliveryReasons: "attempt" }, { UndeliveryReasonsSubtypeDescription: "absent" },
+    { UndeliveryReasons: [{}] }, { UndeliveryReasons: ["x"] }, { UndeliveryReasons: [[]] },
+    { UndeliveryReasons: [null] }, { UndeliveryReasons: { length: 0 } }, { UndeliveryReasons: "[]" },
     { Status: "Відправлення отримано. Зворотня доставка коштів" }, { Status: "Не отримано" },
     { Status: "Не отримано відправником" }, { IsReturn: "unknown" }, { LightReturnNumber: "pending" },
   ]) {

@@ -1,5 +1,7 @@
 import { getMessages, getTranslations } from "next-intl/server";
 
+import { isUnbranded } from "@/utils/catalog/unbranded";
+
 export type BrandFaqItem = { title: string; subtitle: string };
 
 export type BrandTexts = {
@@ -76,6 +78,24 @@ export const brandInContext = (
     ? `${phrase} ${brand}`
     : `${phrase.slice(0, at - 1)} ${brand}${phrase.slice(at - 1)}`;
 };
+
+export async function brandHeadingInContext(
+  locale: "uk" | "ru",
+  brand: string,
+  brandName: string,
+  context: string | undefined
+) {
+  if (!context) return undefined;
+  const [t, tUnbranded] = await Promise.all([
+    getTranslations({ locale, namespace: "BrandFallback" }),
+    getTranslations({ locale, namespace: "Unbranded" })
+  ]);
+  return brandInContext(
+    context,
+    isUnbranded(brand) ? tUnbranded("inline") : brandName,
+    t("brandBefore")
+  );
+}
 
 export async function getBrandTexts(
   locale: "uk" | "ru",

@@ -8,7 +8,7 @@ import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
 import { brandSubtypeHome } from "@/lib/brandSubtypeHome";
-import { getBrandTexts } from "@/lib/brandTexts";
+import { brandHeadingInContext, getBrandTexts } from "@/lib/brandTexts";
 import { getCategoryPriceRange } from "@/lib/categoryPrice";
 import {
   isLaterListPage,
@@ -114,7 +114,14 @@ export default async function Brand(props: {
           locale,
           searchParams,
           brandTexts.heading ?? brandName,
-          breadcrumbs
+          breadcrumbs,
+          brandTexts.heading ??
+            (await brandHeadingInContext(
+              locale,
+              params.brand,
+              brandName,
+              await listingTypeTitle(locale, "Accessory", params.type)
+            ))
         )}
         intro={intro}
         slugBrand={params.brand}
@@ -162,6 +169,7 @@ export async function generateMetadata(props: {
     namespace: `Accessory.Types.${params.type}.Brands`
   });
   const brandName = await brandDisplayName(locale, params.brand, brand?.name);
+  const typeTitle = await listingTypeTitle(locale, "Accessory", params.type);
   const {
     title: brandTitle,
     description: brandDescription,
@@ -172,7 +180,7 @@ export async function generateMetadata(props: {
     isUnbranded(params.brand)
       ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
       : brandName,
-    await listingTypeTitle(locale, "Accessory", params.type)
+    typeTitle
   );
   const { title, description } = await listPageText(
     locale,
@@ -187,7 +195,16 @@ export async function generateMetadata(props: {
         })
     },
     breadcrumbSegments(params, brand?.name ?? params.brand),
-    { heading }
+    {
+      heading:
+        heading ??
+        (await brandHeadingInContext(
+          locale,
+          params.brand,
+          brandName,
+          typeTitle
+        ))
+    }
   );
   const subtype = await brandSubtypeHome(locale, params.type, params.brand);
   const canonicalPath = subtype

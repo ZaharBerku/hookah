@@ -214,7 +214,19 @@ const WITHOUT_FAQ_DATA = [
   "accessory brand"
 ];
 
-const SELLING = /купи|купу|покупа|грн/iu;
+// These brands show a bare name on page 1, so later pages add the type.
+const BRAND_IN_TYPE = {
+  "accessory brand": {
+    uk: (brand) => `Чаші ${brand} для кальяну`,
+    ru: (brand) => `Чаши ${brand} для кальяна`
+  },
+  "accessory subtype brand": {
+    uk: (brand) => `Глиняні чаші ${brand} для кальяну`,
+    ru: (brand) => `Глиняные чаши ${brand} для кальяна`
+  }
+};
+
+const SELLING = /купи|купу|покупа/iu;
 
 const elements = (tree) =>
   [tree?.props?.children].flat(Infinity).filter(Boolean);
@@ -255,6 +267,7 @@ for (const locale of LOCALES) {
       assert.ok(firstHeading, name);
       const laterName =
         paginated?.heading ??
+        BRAND_IN_TYPE[name]?.[locale](firstHeading) ??
         (SELLING.test(firstHeading) ? nameFromBreadcrumb : firstHeading);
       assert.equal(list(later).props.label, `${laterName} ${suffix(3)}`);
       assert.doesNotMatch(list(later).props.label, SELLING, name);

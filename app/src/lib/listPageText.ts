@@ -13,9 +13,9 @@ const BRAND_SUFFIX = " | Hookah Store";
 type ListText = { title: string; description: string };
 type LaterPageText = { heading?: string } | ListText;
 
-const SELLING = /купи|купу|покупа|грн/iu;
+const SELLING = /купи|купу|покупа/iu;
 
-// A later page repeats the page 1 heading unless it sells or names a price.
+// A later page repeats the page 1 heading unless it sells.
 const laterPageName = (heading: string | undefined) =>
   heading && !SELLING.test(heading) ? heading : undefined;
 

@@ -216,6 +216,10 @@ const WITHOUT_FAQ_DATA = [
 
 // These brands show a bare name on page 1, so later pages add the type.
 const BRAND_IN_TYPE = {
+  "coal brand": {
+    uk: (brand) => `Кокосове вугілля ${brand} для кальяну`,
+    ru: (brand) => `Кокосовый уголь ${brand} для кальяна`
+  },
   "accessory brand": {
     uk: (brand) => `Чаші ${brand} для кальяну`,
     ru: (brand) => `Чаши ${brand} для кальяна`

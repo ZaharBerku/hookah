@@ -78,7 +78,7 @@ export const listPageHeading = async (
   const t = await paginationTranslations(locale);
   return paginatedHeading(
     t,
-    laterHeading ?? laterPageName(heading) ?? items.at(-1)!.name,
+    laterPageName(laterHeading ?? heading) ?? items.at(-1)!.name,
     page
   );
 };

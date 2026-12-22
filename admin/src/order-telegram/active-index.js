@@ -69,6 +69,14 @@ const missing = (error) => error.status === 400 && /message(?: to edit| to pin)?
 const unchanged = (error) => error.status === 400 && /message is not modified/i.test(error.message);
 const digestOf = (text) => createHash("sha256").update(text).digest("hex");
 
+class PinDenied extends Error {
+  constructor(messageId, status) {
+    super("Pin denied");
+    this.messageId = messageId;
+    this.status = status;
+  }
+}
+
 const publish = async (lease, renderers, call, now, full) => {
   const { pages } = lease;
   const ids = pages.map((page) => page?.id);
@@ -98,13 +106,18 @@ const publish = async (lease, renderers, call, now, full) => {
     await lease.save();
   };
 
+  let deniedPin;
   const pin = async () => {
     const first = pages[0];
-    if (first.pinnedAt != null) return;
+    if (first.pinnedAt != null || first.id === deniedPin?.messageId) return;
     try {
       await call("pinChatMessage", { message_id: first.id, disable_notification: true });
     } catch (error) {
-      if (error.status !== 400 || !/chat_not_modified|message is not modified|already pinned/i.test(error.message)) throw error;
+      if (error.retryAfter || missing(error) || ![400, 403].includes(error.status)) throw error;
+      if (error.status !== 400 || !/chat_not_modified|message is not modified|already pinned/i.test(error.message)) {
+        deniedPin = new PinDenied(first.id, error.status);
+        return;
+      }
     }
     first.pinnedAt = now();
     await lease.save();
@@ -154,6 +167,7 @@ const publish = async (lease, renderers, call, now, full) => {
     if (pages[i]) await update(i, ACTIVE_LIST.retired);
   }
   lease.nextPage = 1;
+  if (deniedPin?.messageId === pages[0].id) throw deniedPin;
   return "ok";
 };
 
@@ -182,7 +196,8 @@ const refreshActiveIndex = async (strapi, { now = Date.now, pause = delay, signa
     const seconds = Number.isSafeInteger(error.retryAfter) && error.retryAfter > 0 ? error.retryAfter : 60;
     retryAt = now() + seconds * 1000;
     const status = Number.isInteger(error.status) ? " HTTP " + error.status : "";
-    strapi.log.warn(`Active order list update failed${status}. Retrying after ${seconds}s.`);
+    const action = error instanceof PinDenied ? "pin" : "update";
+    strapi.log.warn(`Active order list ${action} failed${status}. Retrying after ${seconds}s.`);
     return "failed";
   } finally {
     await lease.release(retryAt);

@@ -12,6 +12,7 @@ const { resetOrderTelegramHandler } = require("../src/order-telegram/webhook");
 const { syncTracking } = require("../src/order-tracking/sync");
 const { refreshActiveIndex } = require("../src/order-telegram/active-index");
 const { startActiveIndex, stopActiveIndex } = require("../src/order-telegram/active-scheduler");
+const { ACTIVE_LIST } = require("../src/order-telegram/texts");
 
 const token = "fake:local-test-bot";
 const group = -1009000000000;
@@ -214,6 +215,81 @@ test("a page deleted between publication and pin is replaced and pinned only onc
   assert.equal(pinCalls().length, 2);
 });
 
+test("a persistent pin denial keeps all three pages current until rights return", async (t) => {
+  const logs = [];
+  t.mock.method(strapi.log, "warn", (message) => logs.push(message));
+  const orders = await batch(60);
+  client.intercept = (method) => {
+    if (method === "pinChatMessage") throw new TelegramError("Not enough rights to manage pinned messages " + token, 400);
+  };
+  for (let round = 0; round < 10; round++) {
+    if (round === 5) orders.push(await insert());
+    assert.equal(await refresh(), "failed");
+    assert.equal(root(), undefined);
+    assert.equal(messages.size, 3);
+    assert.deepEqual([...messages.values()].join("").match(/№\d+/g), orders.map(({ id }) => "№" + id));
+    assert.equal(await refresh(), "busy");
+    time += 61_000;
+  }
+  assert.equal(pinCalls().length, 10);
+  assert.match(logs[0], /pin.*HTTP 400/i);
+  assert.doesNotMatch(logs.join(""), /fake:local/);
+  delete client.intercept;
+  assert.equal(await refresh(), "ok");
+  assert.equal(root(), pinCalls()[0].message_id);
+  pinned.delete(root());
+  time += 16 * 60_000;
+  assert.equal(await refresh(), "ok");
+  assert.equal(root(), undefined);
+  assert.equal(pinCalls().length, 11);
+  assert.equal(sends().length, 3);
+});
+
+test("a forbidden pin allows multi-batch updates, repairs behind the cursor and retirement", async () => {
+  const orders = await batch(500);
+  client.intercept = (method) => {
+    if (method === "pinChatMessage") throw new TelegramError("Forbidden", 403);
+  };
+  assert.equal(await refresh(), "pending");
+  await f.orders().where({ id: orders[25].id }).update({ status: CONFIRMED });
+  assert.equal(await drain(), "failed");
+  assert.equal(messages.size, 20);
+  const all = [...messages.values()].join("\n");
+  assert.equal(new Set(all.match(/№\d+/g)).size, 500);
+  assert.ok(all.includes("№" + orders[25].id + " · без допису · " + CONFIRMED));
+
+  time += 61_000;
+  await f.orders().where("id", ">", orders[25].id).update({ status: DONE });
+  assert.equal(await refresh(), "pending");
+  assert.equal(await drain(), "failed");
+  assert.equal(root(), undefined);
+  const [first, second, ...retired] = messages.values();
+  assert.match(first, /Активні замовлення · 26/);
+  assert.ok(second.includes("№" + orders[25].id));
+  assert.ok(retired.every((text) => text === ACTIVE_LIST.retired));
+  delete client.intercept;
+  time += 61_000;
+  assert.equal(await refresh(), "ok");
+  assert.equal(root(), pinCalls()[0].message_id);
+  assert.equal(sends().length, 20);
+});
+
+test("shutdown after a denied pin stops further edits and releases the lease", async () => {
+  await batch(26);
+  const controller = new AbortController();
+  client.intercept = (method) => {
+    if (method !== "pinChatMessage") return;
+    controller.abort();
+    throw new TelegramError("Forbidden", 403);
+  };
+  assert.equal(await refreshActiveIndex(strapi, { ...clock, signal: controller.signal }), "off");
+  assert.equal(calls.at(-1).method, "pinChatMessage");
+  delete client.intercept;
+  assert.equal(await refresh(), "ok");
+  assert.equal(root(), pinCalls()[0].message_id);
+  assert.equal(edits().length, 2);
+});
+
 test("a permission failure or unknown edit error keeps the saved ID and never leaks request data", async (t) => {
   const logs = [];
   t.mock.method(strapi.log, "warn", (...args) => logs.push(args));
@@ -241,6 +317,7 @@ test("a permission failure or unknown edit error keeps the saved ID and never le
 });
 
 test("honors a Bot API retry_after across workers without creating another summary", async () => {
+  await batch(26);
   const limited = createTelegramClient({
     token, fetchImpl: async () => Response.json({
       ok: false, description: "Too Many Requests", parameters: { retry_after: 125 },
@@ -250,6 +327,8 @@ test("honors a Bot API retry_after across workers without creating another summa
     if (method === "pinChatMessage") return limited.call(method);
   };
   assert.equal(await refresh(), "failed");
+  assert.equal(calls.at(-1).method, "pinChatMessage");
+  assert.equal(edits().length, 1);
   const count = calls.length;
   delete client.intercept;
   time += 124_999;
@@ -258,7 +337,8 @@ test("honors a Bot API retry_after across workers without creating another summa
   time += 1;
   await refresh();
   assert.ok(root());
-  assert.equal(sends().length, 1);
+  assert.equal(sends().length, 2);
+  assert.equal(edits().length, 2);
 });
 
 test("overlapping workers cannot allocate two pins, including during the first send", async () => {

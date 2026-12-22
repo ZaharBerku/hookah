@@ -634,7 +634,7 @@ Comments and header edits of one order are serialized in memory, which assumes a
 
 Set `ORDER_TELEGRAM_ACTIVE_INDEX=true` on the Strapi HTTP server and restart to enable the list. It defaults to off and works independently of carrier polling. Configure all five order bot settings above. The bot needs channel administrator rights to post and edit messages (`can_post_messages` and `can_edit_messages`, including pinning in a channel). Use a private staff channel and its numeric `-100…` ID. The list and the original posts are visible to channel members.
 
-The bot silently pins the first page after publishing it, even for an empty list. It retries until Telegram confirms the pin, then leaves it alone. If staff unpin that message, it stays unpinned across refreshes and restarts. Staff can pin it again manually. Deleting the first page makes the bot publish and pin a replacement. The bot never unpins or deletes messages.
+The bot silently pins the first page after publishing it, even for an empty list. It retries until Telegram confirms the pin, then leaves it alone. If staff unpin that message, it stays unpinned across refreshes and restarts. Staff can pin it again manually. Deleting the first page makes the bot publish and pin a replacement. The list worker never unpins or deletes messages.
 
 Every open order appears, including older rows without a status, post or waybill. Only completed and cancelled orders are excluded. The number links to the first registered part of the order when available. Use the comments under that order for commands. A missing post leaves a plain number. The list shows problems first, then order numbers in ascending order within each priority. The fraction counts verified collections out of expected parcels. Carrier acceptance alone does not establish arrival or collection.
 
@@ -645,6 +645,14 @@ The HTTP process refreshes at startup, coalesces committed changes for 1.5 secon
 The index spaces requests at least four seconds apart per channel, including across batches and restarts. This budgets 15 requests per minute for the index. Other bot activity shares the channel limit. After about 12 requests the worker finishes the current page and schedules another batch with fresh order data. A 400 or 403 denial of pinning delays the next pin attempt for that message by one minute, even across restarts. Page edits and cleanup continue. A replacement first page gets its own pin attempt. Telegram's `retry_after` stops the entire batch immediately and takes priority over the default one-minute delay. After a permission failure, restore the bot's channel rights and allow the next retry.
 
 Preserve the private `order_telegram_active_index` table across restarts. It stores the channel, page IDs, pin confirmation, content digests, check times, progress, worker lease and request deadlines. Setting the flag to `false` stops updates after restart and leaves the last messages in place.
+
+### Pinned order posts
+
+Set `ORDER_TELEGRAM_PIN_ORDERS=true` on the Strapi HTTP server and restart. This defaults to off and works independently of the active list and carrier polling. Configure the five order bot settings above, including the numeric `-100…` channel ID. Give the bot channel administrator rights to post and edit messages (`can_post_messages` and `can_edit_messages`, including pinning).
+
+At startup and after publication, the bot silently pins only the first part of each order in `В обробці`, `Підтверджено` or `Відправлено`. It skips old orders without a status. It unpins its own order posts when the status changes to `Виконано` or `Скасовано` and pins them again if reopened. Telegram may show a “pinned a message” service line. The bot leaves that line in place.
+
+Preserve the private `order_telegram_pins` table across restarts. It records the message ID, last applied state and retry deadlines per order. Each successful action runs once per transition, so manual changes stay in place until the next transition between open and closed. The bot checks for missed updates every minute, skips deleted posts and waits a minute after a permission denial. Telegram’s `retry_after` pauses all order post pin and unpin requests until the deadline. Disabling the flag leaves existing pins in place.
 
 ### Commands in the order comments
 

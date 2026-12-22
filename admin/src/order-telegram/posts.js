@@ -4,6 +4,7 @@ const { randomBytes } = require("node:crypto");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { ORDER_POST_UID } = require("./content-types");
 const { queueActiveRefresh } = require("./active-scheduler");
+const { queueOrderPin } = require("./pins");
 const { FORWARDED_CONTINUATION } = require("./texts");
 
 const CONTINUATION_CLAIM_MS = 2 * 60 * 1000;
@@ -173,7 +174,10 @@ const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}
     }
     return registered;
   });
-  if (count) queueActiveRefresh(strapi);
+  if (count) {
+    queueActiveRefresh(strapi);
+    queueOrderPin(strapi, orderId);
+  }
   return count;
 };
 

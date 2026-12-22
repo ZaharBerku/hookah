@@ -7,6 +7,7 @@ const {
 } = require("../../utils/order-stock");
 const { queueHeaderRefresh } = require("../../../../order-telegram/header");
 const { queueActiveRefresh } = require("../../../../order-telegram/active-scheduler");
+const { queueOrderPin } = require("../../../../order-telegram/pins");
 const { queueOrderReport } = require("../../../../order-report/events");
 const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
 const { trackStatusChange } = require("../../../../order-tracking/store");
@@ -74,6 +75,7 @@ module.exports = {
     queueHeaderRefresh(strapi, event.result.id);
     queueOrderReport(strapi, event.result.id);
     queueActiveRefresh(strapi);
+    queueOrderPin(strapi, event.result.id);
   },
   afterDelete() {
     queueActiveRefresh(strapi);

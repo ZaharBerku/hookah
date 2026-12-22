@@ -8993,13 +8993,13 @@
     "sectionCount": "В разделе {total} {unit}.",
     "details": {
       "bonhy": "В названии бонга {name} указаны материал и высота.",
-      "shlify": "В названии каждой модели {name} указан диаметр шлифа.",
-      "pod-systemy": "В каждой карточке указаны ёмкость аккумулятора, мощность и сопротивление картриджа."
+      "shlify": "Диаметр шлифа {name} указан в названии модели.",
+      "pod-systemy": "В карточке — ёмкость батареи, мощность и поддерживаемое сопротивление испарителя."
     },
     "subtypeSingle": "В разделе одна позиция: «{product}».",
     "subtypeSelection": "В разделе {total} {unit}, среди них «{product}».",
     "deliveryCompact": "Доставка Новой почтой.",
-    "compactSelection": "{heading} — {total} {unit}, среди них «{product}».",
+    "compactSelection": "{heading}: {total} {unit}, среди них «{product}».",
     "deliveryCountry": "Доставка по Украине."
   },
   "ProductSeo": {

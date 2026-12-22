@@ -217,7 +217,12 @@ for (const locale of ["uk", "ru"]) {
       name: "Amsterdam",
       heading: uk ? "Шліфи та чаші Amsterdam" : "Шлифы и чаши Amsterdam"
     });
-    assert.match(text, uk ? /діаметр шліфа/ : /диаметр шлифа/);
+    assert.match(
+      text,
+      uk
+        ? /Діаметр шліфа Amsterdam вказано в назві моделі/
+        : /Диаметр шлифа Amsterdam указан в названии модели/
+    );
     assert.doesNotMatch(text, /тип з’єднання|тип соединения/);
     assert.ok(text.endsWith(age));
   });
@@ -257,13 +262,15 @@ for (const locale of ["uk", "ru"]) {
           assert.match(
             text,
             category === "pod"
-              ? /опір картриджа|сопротивление картриджа/
+              ? /підтримуваний опір випарника|поддерживаемое сопротивление испарителя/
               : /матеріал і висоту|материал и высота/
           );
         if (category === "pod" && list?.pagination.total === 5) {
           assert.match(
             text,
-            uk ? /У картці кожної моделі/ : /В каждой карточке/
+            uk
+              ? /У картці — ємність акумулятора/
+              : /В карточке — ёмкость батареи/
           );
           assert.ok(lengthOf(text) <= 160, text);
         }

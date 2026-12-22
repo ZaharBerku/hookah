@@ -181,14 +181,37 @@ test("a change limited to listings touches those and pages showing its products 
     ]
   );
   assert.deepEqual(
-    pageTagsFor({ products, lists: ["hookah", "hookah:b:amy"], stock: true }),
+    pageTagsFor({
+      products,
+      lists: ["coal", "hookah", "hookah:b:amy"],
+      stockLists: ["hookah", "hookah:b:amy"]
+    }),
     [
       "catalog:lists:any",
       "catalog:lists:stock",
+      "catalog:lists:promo",
       "catalog:s:hookah",
       "catalog:s:hookah:b:amy",
+      "catalog:l:coal",
       "catalog:l:hookah",
       "catalog:l:hookah:b:amy",
+      "catalog:c:808-a"
+    ]
+  );
+  assert.deepEqual(
+    pageTagsFor({
+      products,
+      lists: ["hookah", "pod", "pod:t:pod-systemy"],
+      stockLists: ["pod", "pod:t:pod-systemy"]
+    }),
+    [
+      "catalog:lists:any",
+      "catalog:lists:stock",
+      "catalog:s:pod",
+      "catalog:s:pod:t:pod-systemy",
+      "catalog:l:hookah",
+      "catalog:l:pod",
+      "catalog:l:pod:t:pod-systemy",
       "catalog:c:808-a"
     ]
   );
@@ -200,11 +223,11 @@ test("a change limited to listings touches those and pages showing its products 
     normalizeChange({
       products,
       lists: ["hookah:b:amy", "hookah", "hookah"],
-      stock: true
+      stockLists: ["hookah", "hookah"]
     }),
-    { products, lists: ["hookah", "hookah:b:amy"], stock: true }
+    { products, lists: ["hookah", "hookah:b:amy"], stockLists: ["hookah"] }
   );
-  assert.deepEqual(normalizeChange({ products, lists: [], stock: 1 }), {
+  assert.deepEqual(normalizeChange({ products, lists: [], stockLists: [] }), {
     products,
     lists: []
   });
@@ -217,11 +240,31 @@ test("a change limited to listings touches those and pages showing its products 
     [`hookah:b:${"a".repeat(61)}`],
     Array.from({ length: 151 }, (_, index) => `hookah:b:brand-${index}`)
   ]) {
-    const change = normalizeChange({ products, lists: unknown, stock: true });
+    const change = normalizeChange({
+      products,
+      lists: unknown,
+      stockLists: ["hookah"]
+    });
     assert.deepEqual(change, { products }, JSON.stringify(unknown));
     assert.deepEqual(pageTagsFor(change), ["catalog:lists", "catalog:c:808-a"]);
   }
+  for (const unknown of [null, "hookah", true, ["Hookah"], [7]]) {
+    assert.deepEqual(
+      normalizeChange({ products, lists: ["hookah"], stockLists: unknown }),
+      { products },
+      JSON.stringify(unknown)
+    );
+  }
   assert.deepEqual(normalizeChange({ all: true, lists: ["hookah"] }), {
+    all: true
+  });
+  const groups = (count) =>
+    Array.from({ length: count }, (_, index) => `tobacco:brand-${index}`);
+  assert.equal(
+    normalizeChange({ products, groups: groups(50) }).all,
+    undefined
+  );
+  assert.deepEqual(normalizeChange({ products, groups: groups(51) }), {
     all: true
   });
 });
@@ -234,19 +277,21 @@ test("a limited change delivered by the CMS marks only its listings stale", asyn
       revision: 2,
       epoch: "test-epoch",
       products: [{ odId: 5, compositeId: "5-a" }],
-      lists: ["coal", "coal:b:ember"],
-      stock: true
+      lists: ["coal", "coal:b:ember", "hookah"],
+      stockLists: ["coal"]
     })
   );
-  assert.deepEqual(result.scope.lists, ["coal", "coal:b:ember"]);
+  assert.deepEqual(result.scope.lists, ["coal", "coal:b:ember", "hookah"]);
+  assert.deepEqual(result.scope.stockLists, ["coal"]);
   assert.deepEqual(world.purged, [
     [
       "catalog:lists:any",
       "catalog:lists:stock",
+      "catalog:lists:promo",
       "catalog:s:coal",
-      "catalog:s:coal:b:ember",
       "catalog:l:coal",
       "catalog:l:coal:b:ember",
+      "catalog:l:hookah",
       "catalog:c:5-a"
     ]
   ]);
@@ -396,8 +441,8 @@ test("page refreshes match tags from the same preview deployment and stay shared
       world.publishCatalogChange({
         revision: 1,
         products: [{ odId: 12, compositeId: "12-x" }],
-        lists: [],
-        stock: true
+        lists: ["hookah"],
+        stockLists: ["hookah"]
       })
     );
     const purged = new Set(world.purged.flat());

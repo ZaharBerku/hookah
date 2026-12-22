@@ -20,8 +20,8 @@ const SKIP_MESSAGES = {
 const errorMessage = (error) => String(error?.message ?? error);
 
 // A new price or stock moves no product to another listing, so only pages that can show it refresh.
-const refreshChangedProducts = async (strapi, { documentIds, stock, reason }) => {
-  const change = await priceChangeOfDocuments(strapi, documentIds, { stock }).catch(() => ({ all: true }));
+const refreshChangedProducts = async (strapi, { documentIds, stockDocumentIds, reason }) => {
+  const change = await priceChangeOfDocuments(strapi, documentIds, { stockDocumentIds }).catch(() => ({ all: true }));
   return change ? notifyStorefront(strapi, { ...change, reason }) : null;
 };
 
@@ -165,8 +165,10 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
     const applied = plan.changes.filter((change) => change.status === "applied");
     const shown = visibleProducts(applied);
     if (shown.size > 0) {
-      const stock = applied.some((change) => change.field === "numberOf");
-      refreshResult = await refresh(strapi, { documentIds: [...shown], stock, reason: "a supplier watch run" });
+      const stockDocumentIds = [
+        ...new Set(applied.filter((change) => change.field === "numberOf").map((change) => change.productDocumentId)),
+      ].filter((documentId) => shown.has(documentId));
+      refreshResult = await refresh(strapi, { documentIds: [...shown], stockDocumentIds, reason: "a supplier watch run" });
     }
   }
 

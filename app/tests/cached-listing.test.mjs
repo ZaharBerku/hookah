@@ -593,7 +593,7 @@ test("listing fallbacks are stored for a minute instead of until the next public
   }
 });
 
-test("a listing's product and price reads mark the page for product publications", async () => {
+test("a listing's product and price reads mark the page for publications of its own listing", async () => {
   const calls = [];
   const load = createLoader({
     "@/lib/server": {
@@ -620,5 +620,7 @@ test("a listing's product and price reads mark the page for product publications
   await getInitialProductList({ locale: "uk", category: "coal" });
   await getCategoryMinPrice("coal");
   assert.equal(calls.length, 2);
-  for (const call of calls) assert.deepEqual(call.pageTags, [LISTS_PAGE_TAG]);
+  for (const call of calls) {
+    assert.deepEqual(call.pageTags, [LISTS_PAGE_TAG, "catalog:l:coal"]);
+  }
 });

@@ -5,8 +5,11 @@ import {
 } from "@/query/landingSelection";
 
 import {
+  addPageTags,
+  listPageTags,
   markCatalogDegraded,
   memoizeInRender,
+  productPageTag,
   selectionPageTags
 } from "@/lib/catalogRead";
 import {
@@ -29,6 +32,7 @@ import {
   type SelectionFilters,
   orderSelection
 } from "@/utils/catalog/landingSelections";
+import { sortFields } from "@/utils/catalog/sort";
 import { getLocale } from "@/utils/helpers";
 
 const SELECTION_TIMEOUT = "Strapi landing selection timed out";
@@ -59,11 +63,14 @@ const selectionRead = (locale: "uk" | "ru", filters: SelectionFilters) => {
   };
 };
 
-// Every product of a selection comes out of its section's listing.
-const pageTagsOf = ({ section, filter }: CatalogLanding) =>
-  selectionPageTags(
-    ownsRoute({ landing: filter }) ? LANDING_SECTIONS[section] : {}
+// Every product of a selection comes out of its section's listing; a fill-up ordered by price follows every price there.
+const pageTagsOf = ({ section, filter, selection }: CatalogLanding) => {
+  const route = ownsRoute({ landing: filter }) ? LANDING_SECTIONS[section] : {};
+  const byPrice = sortFields(selection?.fillSort ?? "popular").some((field) =>
+    field.startsWith("price:")
   );
+  return byPrice ? listPageTags(route) : selectionPageTags(route);
+};
 
 const timedRead = async (
   request: { query: any; variables: Record<string, unknown> },
@@ -117,13 +124,18 @@ const listedSelection = async (
   searchParams: ListSearchParams
 ): Promise<SelectionResult> => {
   const data = await readSelection(locale, landing, filters, searchParams);
-  return {
-    products: orderSelection(
-      filters.ids,
-      data?.picked?.data?.filter(isRenderable),
-      data?.fill?.data?.filter(isRenderable)
-    )
-  };
+  const products = orderSelection<any>(
+    filters.ids,
+    data?.picked?.data?.filter(isRenderable),
+    data?.fill?.data?.filter(isRenderable)
+  );
+  addPageTags(
+    products
+      .map(({ attributes }) => attributes.compositeId)
+      .filter(Boolean)
+      .map(productPageTag)
+  );
+  return { products };
 };
 
 const loadSelection = async (

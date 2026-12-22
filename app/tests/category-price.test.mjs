@@ -97,7 +97,13 @@ test("a brand price reads the same in-stock hookahs narrowed to the brand", asyn
     discount: { gte: 1 }
   });
   assert.equal("brand" in category.filters, false);
-  assert.deepEqual(calls[0].pageTags, calls[1].pageTags);
+  assert.deepEqual(
+    calls.map(({ pageTags }) => pageTags),
+    [
+      ["catalog:lists", "catalog:l:hookah:b:yahya"],
+      ["catalog:lists", "catalog:l:hookah"]
+    ]
+  );
   assert.equal(calls[0].query, calls[1].query);
 });
 

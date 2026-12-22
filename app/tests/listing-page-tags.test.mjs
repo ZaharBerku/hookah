@@ -34,7 +34,7 @@ const listOf = (rows) => ({
   }
 });
 
-const setUp = (rows = []) => {
+const setUp = (rows = [], fill = []) => {
   const incrementalCache = createIncrementalCache();
   globalThis.fetch = withCatalogState(createCatalogState(), async () =>
     Response.json({
@@ -42,7 +42,7 @@ const setUp = (rows = []) => {
         products: listOf(rows),
         counted: listOf(rows),
         picked: listOf(rows),
-        fill: listOf([])
+        fill: listOf(fill)
       }
     })
   );
@@ -71,6 +71,10 @@ const setUp = (rows = []) => {
     ...load(join(src, "lib/categoryPrice.ts")),
     ...load(join(src, "lib/landingSelection.ts")),
     ...load(join(src, "utils/catalog/catalogLandings.ts")),
+    ...load(join(src, "utils/catalog/landingSelections.ts")),
+    ...load(join(src, "utils/catalog/filters.ts")),
+    ...load(join(src, "utils/catalog/categories.ts")),
+    ...load(join(src, "query/schema.ts")),
     tagsOf
   };
 };
@@ -175,16 +179,14 @@ test("a product list tags its page with its own listing unless a filter replaces
     assert.deepEqual(await list(route), UNNAMED, JSON.stringify(route));
   }
   assert.deepEqual(
-    await list({ category: "hookah" }, { color: "black" }),
-    named("hookah")
+    await list({ category: "hookah" }, { "brand.slug.eq": "amy" }),
+    UNNAMED
   );
 });
 
 test("a list across categories tags its page with each product it shows", async () => {
-  const { getInitialProductList, catalogRead, tagsOf } = setUp([
-    card("12-black"),
-    card("15-red")
-  ]);
+  const { getInitialProductList, catalogRead, tagsOf, PROMO_LIST_FILTER } =
+    setUp([card("12-black"), card("15-red")]);
   const shown = ["catalog:c:12-black", "catalog:c:15-red"];
   assert.deepEqual(
     await tagsOf(() =>
@@ -206,6 +208,20 @@ test("a list across categories tags its page with each product it shows", async 
     ),
     named("hookah")
   );
+  const promo = (searchParams, defaultFilter = PROMO_LIST_FILTER) =>
+    tagsOf(() =>
+      getInitialProductList({ locale: "uk", searchParams, defaultFilter })
+    );
+  const inPromo = [...shown, "catalog:lists", "catalog:lists:promo"];
+  assert.deepEqual(await promo({}), inPromo);
+  assert.deepEqual(
+    await promo({}, { discount: { gt: 1 }, ...PROMO_LIST_FILTER }),
+    inPromo
+  );
+  assert.deepEqual(await promo({ "brand.slug.eq": "amy" }), [
+    ...shown,
+    ...UNNAMED
+  ]);
 
   let reads = 0;
   const read = (pageTags, value) =>
@@ -240,7 +256,7 @@ test("a list across categories tags its page with each product it shows", async 
   assert.deepEqual(selectionPageTags({ type: "bonhy" }), ["catalog:lists"]);
   assert.deepEqual(
     await read(selectionPageTags({ category: "bong", type: "bonhy" }), picked),
-    [...shown, "catalog:lists", "catalog:s:bong:t:bonhy"]
+    ["catalog:lists", "catalog:s:bong:t:bonhy"]
   );
   const crowd = Array.from({ length: 65 }, (_, index) => card(`${index}-x`));
   assert.deepEqual(
@@ -269,21 +285,43 @@ test("a category price is read for the listing it describes", async () => {
   );
 });
 
-test("a city selection is refreshed with its products and with stock moves inside its own section", async () => {
-  const shown = { odId: 916, compositeId: "916-violet" };
-  const { getLandingSelection, catalogLandingOf, tagsOf } = setUp([
-    { id: "1", attributes: shown }
-  ]);
-  const selection = (section, slug) =>
-    tagsOf(() => getLandingSelection("uk", catalogLandingOf(section, slug)));
-  assert.deepEqual(await selection("hookah", "kyiv"), [
-    "catalog:c:916-violet",
-    "catalog:lists",
-    "catalog:s:hookah"
-  ]);
-  assert.deepEqual(await selection("swipe", "kyiv"), [
-    "catalog:c:916-violet",
-    "catalog:lists",
-    "catalog:s:tobacco:b:swipe"
-  ]);
+test("a city selection is refreshed with the products it shows and with stock moves inside its own section", async () => {
+  const row = (odId) => ({
+    id: String(odId),
+    attributes: { ...card(`${odId}-x`).attributes, odId }
+  });
+  const tagsOfSelection = (world, section) =>
+    world.tagsOf(() =>
+      world.getLandingSelection("uk", world.catalogLandingOf(section, "kyiv"))
+    );
+  const { LANDING_SELECTIONS } = setUp();
+  const picks = LANDING_SELECTIONS.hookah.kyiv.products.map(({ id }) => id);
+  const own = ["catalog:lists", "catalog:s:hookah"];
+
+  assert.deepEqual(
+    await tagsOfSelection(setUp(picks.map(row), [row(7001)]), "hookah"),
+    [...picks.map((id) => `catalog:c:${id}-x`).sort(), ...own]
+  );
+  assert.deepEqual(
+    await tagsOfSelection(setUp([row(picks[0])], [row(7001)]), "hookah"),
+    ["catalog:c:7001-x", `catalog:c:${picks[0]}-x`, ...own]
+  );
+  assert.deepEqual(
+    await tagsOfSelection(setUp([row(picks[0])], [row(7001)]), "swipe"),
+    ["catalog:c:7001-x", "catalog:lists", "catalog:s:tobacco:b:swipe"]
+  );
+});
+
+test("the home lists leave out exactly the categories their page tag stands for", () => {
+  const { GET_ALL_PRODUCTS_QUERY, NO_PROMO_CATEGORIES, PROMO_LIST_FILTER } =
+    setUp();
+  const lists =
+    GET_ALL_PRODUCTS_QUERY.loc.source.body.match(/notIn: \[[^\]]*\]/g);
+  assert.equal(lists.length, 3);
+  for (const list of lists) {
+    assert.equal(list, `notIn: ${JSON.stringify([...NO_PROMO_CATEGORIES])}`);
+  }
+  assert.deepEqual(PROMO_LIST_FILTER.category, {
+    name: { notIn: [...NO_PROMO_CATEGORIES] }
+  });
 });

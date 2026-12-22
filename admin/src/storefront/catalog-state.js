@@ -61,9 +61,7 @@ const scopeKeys = (products) => {
 
 const normalizeGroups = (groups) =>
   Array.isArray(groups)
-    ? [...new Set(groups.filter((group) => typeof group === "string" && GROUP.test(group)))]
-        .sort()
-        .slice(0, MAX_GROUPS)
+    ? [...new Set(groups.filter((group) => typeof group === "string" && GROUP.test(group)))].sort()
     : [];
 
 /** Listings a change of price or stock is limited to; `undefined` leaves every listing in scope. */
@@ -89,12 +87,14 @@ const normalizeChange = (change = {}) => {
   }
   if (products.length === 0 || products.length > MAX_PRODUCTS) return { all: true };
   const groups = normalizeGroups(change.groups);
-  const lists = normalizeLists(change.lists);
+  if (groups.length > MAX_GROUPS) return { all: true };
+  const stockLists = change.stockLists === undefined ? [] : normalizeLists(change.stockLists);
+  const lists = stockLists && normalizeLists(change.lists);
   return {
     products,
     ...(groups.length && { groups }),
     ...(lists && { lists }),
-    ...(lists && change.stock === true && { stock: true }),
+    ...(lists && stockLists.length && { stockLists }),
   };
 };
 
@@ -105,7 +105,11 @@ const mergeChanges = (a, b) => {
   return normalizeChange({
     products: [...a.products, ...b.products],
     groups: [...(a.groups ?? []), ...(b.groups ?? [])],
-    ...(a.lists && b.lists && { lists: [...a.lists, ...b.lists], stock: a.stock === true || b.stock === true }),
+    ...(a.lists &&
+      b.lists && {
+        lists: [...a.lists, ...b.lists],
+        stockLists: [...(a.stockLists ?? []), ...(b.stockLists ?? [])],
+      }),
   });
 };
 
@@ -239,11 +243,11 @@ const brandSlugsOfTobacco = (strapi, db, products) => {
 };
 
 /**
- * Published rows of the given documents as a change of price, or of stock too, limited to the
- * listings that can show them; `null` when none is published. Listings stay unlimited when a row
- * cannot be placed.
+ * Published rows of the given documents as a change of price, limited to the listings that can show
+ * them, with the listings of those whose stock moved; `null` when none is published. Listings stay
+ * unlimited when a row cannot be placed.
  */
-const priceChangeOfDocuments = async (strapi, documentIds, { stock = false } = {}) => {
+const priceChangeOfDocuments = async (strapi, documentIds, { stockDocumentIds = [] } = {}) => {
   if (documentIds.length > MAX_PRODUCTS) return { all: true };
   const product = strapi.db.metadata.get(PRODUCT_UID);
   const column = (meta, name) => meta.attributes[name].columnName;
@@ -257,6 +261,7 @@ const priceChangeOfDocuments = async (strapi, documentIds, { stock = false } = {
     return `${alias}.${column(meta, attribute)}`;
   };
   const columns = {
+    document_id: `p.${column(product, "documentId")}`,
     od_id: `p.${column(product, "odId")}`,
     composite_id: `p.${column(product, "compositeId")}`,
     category: related("category", "c", "name"),
@@ -272,15 +277,21 @@ const priceChangeOfDocuments = async (strapi, documentIds, { stock = false } = {
     ...(row.od_id != null && { odId: Number(row.od_id) }),
     ...(row.composite_id && { compositeId: row.composite_id }),
   }));
-  const keys = new Set();
-  for (const { composite_id: compositeId, category, type, brand } of rows) {
+  const restocked = new Set(stockDocumentIds);
+  const lists = new Set();
+  const stockLists = new Set();
+  for (const { document_id: documentId, composite_id: compositeId, category, type, brand } of rows) {
     const known = [type, brand].every((value) => value == null || LIST_PART.test(value));
     if (!compositeId || !LIST_PART.test(category ?? "") || !known) return normalizeChange({ products });
-    keys.add(category);
-    if (type != null) keys.add(`${category}:t:${type}`);
-    if (brand != null) keys.add(`${category}:b:${brand}`);
+    const keys = [category];
+    if (type != null) keys.push(`${category}:t:${type}`);
+    if (brand != null) keys.push(`${category}:b:${brand}`);
+    for (const key of keys) {
+      lists.add(key);
+      if (restocked.has(documentId)) stockLists.add(key);
+    }
   }
-  return normalizeChange({ products, lists: [...keys], stock });
+  return normalizeChange({ products, lists: [...lists], stockLists: [...stockLists] });
 };
 
 // Pages of a tobacco brand show weights derived from all its products. On PostgreSQL the brands are

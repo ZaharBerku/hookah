@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 
 import {
   type StorePolicy,
+  PROMO_LIST_PAGE_TAGS,
   listPageTags,
   markCatalogDegraded
 } from "@/lib/catalogRead";
@@ -10,6 +11,7 @@ import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import {
+  PROMO_LIST_FILTER,
   type InitialProductList,
   type LandingFilter,
   type ListFilters,
@@ -102,6 +104,20 @@ export const ownsRoute = ({ defaultFilter = {}, landing }: InitialListRoute) =>
     (field) => field in defaultFilter || landing?.field.split(".")[0] === field
   );
 
+// Top, new and discounted products: in stock, across every category but the excluded ones.
+const isPromoList = ({
+  category,
+  type,
+  brandSlug,
+  landing,
+  defaultFilter
+}: Omit<InitialProductListInput, "locale" | "searchParams">) =>
+  !category &&
+  !type &&
+  !brandSlug &&
+  !landing &&
+  defaultFilter?.category === PROMO_LIST_FILTER.category;
+
 export const getInitialProductList = async ({
   locale,
   searchParams,
@@ -116,9 +132,10 @@ export const getInitialProductList = async ({
   const urlFilters = parseFilterParams(toEntries(searchParams));
   const filters = buildListFilters({ ...route, urlFilters });
   const projection = Object.keys(urlFilters).length > 0;
-  const pageTags = listPageTags(
-    query || projection || !ownsRoute(route) ? {} : route
-  );
+  const pageTags =
+    !projection && isPromoList(route)
+      ? PROMO_LIST_PAGE_TAGS
+      : listPageTags(query || projection || !ownsRoute(route) ? {} : route);
   let result: ProductPage;
   try {
     result = await withTimeout(

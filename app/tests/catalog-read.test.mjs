@@ -1103,6 +1103,30 @@ test("a product page whose sections kept their previous answers is marked stale 
   assert.deepEqual(world.purged, [["catalog:c:443-cola"]]);
 });
 
+test("a listing shown from its previous answer is marked stale alone once the new answer is stored", async () => {
+  console.error = () => {};
+  const world = createWorld();
+  const a = world.worker();
+  const pageTags = [a.reader.LISTS_PAGE_TAG, "catalog:l:hookah"];
+  const listing = () => brands(a, { isr: true, pageTags });
+  await listing();
+  await world.settled();
+  await world.publish({ all: true }, a);
+  world.strapi.answer = () => ({ name: "v2" });
+  world.hold();
+  const { value, store } = await listing();
+  world.release();
+  await world.settled();
+  assert.deepEqual(value.data.brands, [{ name: "v1" }]);
+  assert.equal(store.revalidate, 60);
+  assert.equal(world.purged.length, 1, JSON.stringify(world.purged));
+  const [[own, ...others]] = world.purged;
+  assert.match(own, /^catalog:r:/);
+  assert.deepEqual(others, []);
+  assert.ok(store.tags.includes(own));
+  assert.deepEqual((await listing()).value.data.brands, [{ name: "v2" }]);
+});
+
 test("an answer stored after a page was marked stale marks it stale again", async () => {
   const world = createWorld();
   const a = world.worker();

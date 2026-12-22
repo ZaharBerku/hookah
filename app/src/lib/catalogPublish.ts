@@ -2,6 +2,7 @@ import { waitUntil } from "@vercel/functions";
 
 import {
   LISTS_PAGE_TAG,
+  PROMO_LISTS_PAGE_TAG,
   STOCK_LISTS_PAGE_TAG,
   UNBOUNDED_LISTS_PAGE_TAG,
   groupPageTag,
@@ -26,6 +27,7 @@ import {
   purgePageTags
 } from "@/lib/pagePurge";
 import { invalidateSitemap } from "@/lib/sitemapSnapshot";
+import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import { parseOdId } from "@/utils/seo/productRoute";
 
 export { PublishError, publishErrorCode };
@@ -37,7 +39,7 @@ export type CatalogChange = {
   products?: CatalogProduct[];
   groups?: string[];
   lists?: string[];
-  stock?: boolean;
+  stockLists?: string[];
 };
 
 export type PublishRequest = CatalogChange & {
@@ -107,33 +109,36 @@ export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
               typeof group === "string" && GROUP.test(group)
           )
         )
-      )
-        .sort()
-        .slice(0, MAX_GROUPS)
+      ).sort()
     : [];
-  const lists = normalizeLists(change.lists);
+  if (groups.length > MAX_GROUPS) return { all: true };
+  const stockLists =
+    change.stockLists === undefined ? [] : normalizeLists(change.stockLists);
+  const lists = stockLists && normalizeLists(change.lists);
   return {
     products,
     ...(groups.length && { groups }),
     ...(lists && { lists }),
-    ...(lists && change.stock === true && { stock: true })
+    ...(lists && stockLists?.length && { stockLists })
   };
 };
+
+const inPromoLists = (key: string) =>
+  !(NO_PROMO_CATEGORIES as readonly string[]).includes(key.split(":")[0]);
 
 /** Public page tags affected by a change: the products and every page that shows one, listings they can enter or leave, pages derived from their group, or every catalog page. */
 export const pageTagsFor = (change: CatalogChange) => {
   if (change.all || !change.products) return ["catalog"];
-  const tags = new Set<string>(
-    change.lists
-      ? [
-          UNBOUNDED_LISTS_PAGE_TAG,
-          ...(change.stock
-            ? [STOCK_LISTS_PAGE_TAG, ...change.lists.map(stockListPageTag)]
-            : []),
-          ...change.lists.map(listPageTag)
-        ]
-      : [LISTS_PAGE_TAG]
-  );
+  const tags = new Set<string>([LISTS_PAGE_TAG]);
+  if (change.lists) {
+    const stock = change.stockLists ?? [];
+    tags.clear();
+    tags.add(UNBOUNDED_LISTS_PAGE_TAG);
+    if (stock.length) tags.add(STOCK_LISTS_PAGE_TAG);
+    if (stock.some(inPromoLists)) tags.add(PROMO_LISTS_PAGE_TAG);
+    for (const key of stock) tags.add(stockListPageTag(key));
+    for (const key of change.lists) tags.add(listPageTag(key));
+  }
   for (const { compositeId } of change.products) {
     if (compositeId) tags.add(productPageTag(compositeId));
   }

@@ -94,10 +94,14 @@ test("a change keeps exact composite IDs, numbers and tobacco groups; anything e
 test("a change keeps the listings it is limited to only while every one of them is known", () => {
   const products = [{ odId: 1, compositeId: "1-a" }];
   assert.deepEqual(
-    normalizeChange({ products, lists: ["hookah:b:amy", "hookah", "hookah:t:shafts", "hookah"], stock: true }),
-    { products, lists: ["hookah", "hookah:b:amy", "hookah:t:shafts"], stock: true }
+    normalizeChange({
+      products,
+      lists: ["hookah:b:amy", "hookah", "hookah:t:shafts", "hookah"],
+      stockLists: ["hookah:b:amy", "hookah", "hookah"],
+    }),
+    { products, lists: ["hookah", "hookah:b:amy", "hookah:t:shafts"], stockLists: ["hookah", "hookah:b:amy"] }
   );
-  assert.deepEqual(normalizeChange({ products, lists: [], stock: 1 }), { products, lists: [] });
+  assert.deepEqual(normalizeChange({ products, lists: [], stockLists: [] }), { products, lists: [] });
   for (const lists of [
     undefined,
     "hookah",
@@ -108,23 +112,33 @@ test("a change keeps the listings it is limited to only while every one of them 
     [`hookah:b:${"a".repeat(61)}`],
     Array.from({ length: MAX_LISTS + 1 }, (_, index) => `hookah:b:brand-${index}`),
   ]) {
-    assert.deepEqual(normalizeChange({ products, lists, stock: true }), { products }, JSON.stringify(lists));
+    assert.deepEqual(normalizeChange({ products, lists, stockLists: ["hookah"] }), { products }, JSON.stringify(lists));
+  }
+  for (const stockLists of [null, "hookah", true, ["Hookah"], [7]]) {
+    assert.deepEqual(normalizeChange({ products, lists: ["hookah"], stockLists }), { products }, JSON.stringify(stockLists));
   }
   assert.deepEqual(normalizeChange({ all: true, lists: ["hookah"] }), { all: true });
   assert.deepEqual(
     mergeChanges(
       { products: [{ odId: 1 }], lists: ["coal", "coal:b:x"] },
-      { products: [{ odId: 2 }], lists: ["hookah", "coal"], stock: true }
+      { products: [{ odId: 2 }], lists: ["hookah", "coal"], stockLists: ["hookah"] }
     ),
-    { products: [{ odId: 1 }, { odId: 2 }], lists: ["coal", "coal:b:x", "hookah"], stock: true }
+    { products: [{ odId: 1 }, { odId: 2 }], lists: ["coal", "coal:b:x", "hookah"], stockLists: ["hookah"] }
+  );
+  assert.deepEqual(
+    mergeChanges(
+      { products: [{ odId: 1 }], lists: ["coal"], stockLists: ["coal"] },
+      { products: [{ odId: 2 }], lists: ["hookah"], stockLists: ["hookah"] }
+    ),
+    { products: [{ odId: 1 }, { odId: 2 }], lists: ["coal", "hookah"], stockLists: ["coal", "hookah"] }
   );
   assert.deepEqual(
     mergeChanges({ products: [{ odId: 1 }], lists: ["coal"] }, { products: [{ odId: 2 }], lists: [] }),
     { products: [{ odId: 1 }, { odId: 2 }], lists: ["coal"] }
   );
   for (const [a, b] of [
-    [{ products: [{ odId: 1 }], lists: ["coal"], stock: true }, { products: [{ odId: 2 }] }],
-    [{ products: [{ odId: 1 }] }, { products: [{ odId: 2 }], lists: ["coal"], stock: true }],
+    [{ products: [{ odId: 1 }], lists: ["coal"], stockLists: ["coal"] }, { products: [{ odId: 2 }] }],
+    [{ products: [{ odId: 1 }] }, { products: [{ odId: 2 }], lists: ["coal"], stockLists: ["coal"] }],
   ]) {
     assert.deepEqual(mergeChanges(a, b), { products: [{ odId: 1 }, { odId: 2 }] });
   }
@@ -132,6 +146,17 @@ test("a change keeps the listings it is limited to only while every one of them 
   assert.deepEqual(
     mergeChanges({ products: [{ odId: 1 }], lists: many("a") }, { products: [{ odId: 2 }], lists: many("b") }),
     { products: [{ odId: 1 }, { odId: 2 }] }
+  );
+});
+
+test("a change naming more tobacco groups than it can carry refreshes everything", () => {
+  const products = [{ odId: 1, compositeId: "1-a" }];
+  const groups = (count) => Array.from({ length: count }, (_, index) => `tobacco:brand-${index}`);
+  assert.deepEqual(normalizeChange({ products, groups: groups(50) }).groups.length, 50);
+  assert.deepEqual(normalizeChange({ products, groups: groups(51) }), { all: true });
+  assert.deepEqual(
+    mergeChanges({ products, groups: groups(50) }, { products: [{ odId: 2 }], groups: ["tobacco:other"] }),
+    { all: true }
   );
 });
 
@@ -289,9 +314,12 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
     const change = await priceChangeOfDocuments(strapi, [placed.documentId, plain.documentId, draft.documentId]);
     assert.deepEqual([...change.products].sort(byNumber), [identity(placed), identity(plain)].sort(byNumber));
     assert.deepEqual(change.lists, ["coal", `coal:b:ember-${suffix}`, `coal:t:cubes-${suffix}`]);
-    assert.equal(change.stock, undefined);
-    const restocked = await priceChangeOfDocuments(strapi, [placed.documentId], { stock: true });
-    assert.equal(restocked.stock, true);
+    assert.equal(change.stockLists, undefined);
+    const restocked = await priceChangeOfDocuments(strapi, [placed.documentId, plain.documentId, draft.documentId], {
+      stockDocumentIds: [plain.documentId, draft.documentId],
+    });
+    assert.deepEqual(restocked.lists, change.lists);
+    assert.deepEqual(restocked.stockLists, ["coal"]);
 
     assert.equal(await priceChangeOfDocuments(strapi, [draft.documentId]), null);
     const unlimited = await priceChangeOfDocuments(strapi, [placed.documentId, unplaced.documentId]);
@@ -307,7 +335,7 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
 
     const { scope } = await publishCatalog(strapi, restocked);
     assert.deepEqual(scope.lists, restocked.lists);
-    assert.equal(scope.stock, true);
+    assert.deepEqual(scope.stockLists, ["coal"]);
   });
 
   test("tobacco of a brand whose slug cannot name a group refreshes everything", async () => {

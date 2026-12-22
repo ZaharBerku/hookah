@@ -150,6 +150,8 @@ test("the header controls both menus and their links render once after main", as
       /<button[^>]*aria-expanded="false"[^>]*aria-controls="([^"]+)"/g
     )
   ].map(([, id]) => id);
+  assert.match(html, /<div id="desktop-catalog"[^>]* hidden=""/);
+  assert.match(html, /<div id="mobile-menu"[^>]* inert=""/);
   assert.equal(controls.length, 2);
   assert.equal(new Set(controls).size, 2);
   assert.match(html, /<header.*<\/header>.*<main[^>]*>Listing<\/main>/s);
@@ -282,6 +284,48 @@ test("the backdrop of the open catalog is desktop-only like the catalog", () => 
   );
   const html = renderToStaticMarkup(React.createElement(OpenCatalog));
   assert.match(html, /<div class="fixed inset-0 z-10 hidden md:block">/);
+});
+
+test("choosing a catalog link restores button focus while the backdrop only closes", (t) => {
+  const actions = [];
+  let chooseLink;
+  let clickBackdrop;
+  const menuStubs = {
+    ...stubs,
+    "@/hooks/useMenuOpen": {
+      useCatalogOpen: () => [true, (open) => actions.push(open)]
+    },
+    "@/lib/storefrontAnalytics": { trackCategoryNavClick() {} },
+    "@/utils/navigation": {
+      ...stubs["@/utils/navigation"],
+      Link: ({ href, onClick }) => {
+        if (href === "/new-products") chooseLink = onClick;
+        return null;
+      }
+    }
+  };
+  const load = createLoader(menuStubs);
+  menuStubs["@/componets/molecules"] = load(
+    resolve(src, "componets/molecules/Menu/index.tsx")
+  );
+  const { Catalog, CatalogPanel } = load(
+    resolve(src, "componets/molecules/Catalog/index.tsx")
+  );
+  const Header = () => {
+    const [backdrop] = Catalog().props.children;
+    clickBackdrop = backdrop.props.onClick;
+    return null;
+  };
+  renderToStaticMarkup(React.createElement(Header));
+  renderToStaticMarkup(React.createElement(CatalogPanel));
+  globalThis.document = {
+    getElementById: (id) => ({ focus: () => actions.push(id) })
+  };
+  t.after(() => delete globalThis.document);
+  chooseLink();
+  assert.deepEqual(actions.splice(0), [false, "desktop-catalog-button"]);
+  clickBackdrop();
+  assert.deepEqual(actions, [false]);
 });
 
 test("the catalog tells its menu when it is closed", () => {

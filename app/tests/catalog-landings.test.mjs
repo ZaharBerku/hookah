@@ -416,12 +416,65 @@ const breadcrumbJsonLd = (props) => {
   return JSON.parse(json);
 };
 
-test("city selection HTML lists card URLs in display order and omits an empty list", (t) => {
+test("city selection HTML lists every card URL in display order and omits an empty list", async (t) => {
   withBase(t);
-  const { LandingSelection } = createLoader({
-    "@/componets/organisms/ProductSection": { ProductSection: () => null },
-    "@/utils/navigation/link": "a"
-  })(resolve(src, "componets/organisms/LandingSelection/index.tsx"));
+  const stubs = pageStubs(realMessages, strapi({ total: 10 }), []);
+  delete stubs["@/componets/molecules/Head"];
+  delete stubs["@/componets/organisms/LandingSelection"];
+  const load = createLoader({
+    ...stubs,
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/componets/atoms": {},
+    "@/componets/atoms/Typography": createLoader({})(
+      resolve(src, "componets/atoms/Typography/index.tsx")
+    ),
+    "@/componets/atoms/TextLinks": { TextLinks: () => null },
+    "@/componets/atoms/Button/index.constants": { colorClasses: {} },
+    "@/hoc": { WrapperActionsProduct: ({ children }) => children },
+    "@/utils/navigation/link": "a",
+    "@/utils/navigation": {
+      locales: LOCALES,
+      Link: ({ href, children }) =>
+        createElement("a", { href: "/uk" + href }, children)
+    },
+    "./CardHeader": { CardHeader: () => null },
+    "./CardBody": { CardBody: () => null },
+    "./CardFooter": { CardFooter: () => null },
+    "./DisabledCape": { DisabledCape: () => null }
+  });
+  const { LandingSelection } = load(
+    resolve(src, "componets/organisms/LandingSelection/index.tsx")
+  );
+  const checkCards = (html, count) => {
+    const lists = [
+      ...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)
+    ]
+      .map(([, json]) => JSON.parse(json))
+      .filter((data) => data["@type"] === "ItemList");
+    const selection = html.match(
+      /<section data-landing-selection=""[^>]*>(.*?)<\/section>/s
+    )?.[1];
+    assert.ok(selection);
+    const grid =
+      selection.match(/<ul\b[^>]*data-product-list[^>]*>(.*?)<\/ul>/s)?.[1] ??
+      "";
+    const urls = Array.from(
+      grid.matchAll(
+        /<li\b[^>]*data-composite-id[^>]*><article\b[^>]*><a\b[^>]*href="([^"]+)"/g
+      ),
+      ([, href]) => new URL(href, BASE).href
+    );
+    assert.equal(urls.length, count);
+    assert.equal(lists.length, count ? 1 : 0);
+    if (count) {
+      assert.equal(lists[0].numberOfItems, count);
+      assert.deepEqual(
+        lists[0].itemListElement.map(({ url }) => url),
+        urls
+      );
+    }
+    return lists;
+  };
   const render = (products) => {
     const html = renderToStaticMarkup(
       createElement(LandingSelection, {
@@ -436,11 +489,7 @@ test("city selection HTML lists card URLs in display order and omits an empty li
       html,
       /<a\b[^>]*href="\/uk\/tobacco\/swipe"[^>]*>All Swipe<\/a>/
     );
-    return [
-      ...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/g)
-    ]
-      .map(([, json]) => JSON.parse(json))
-      .filter((data) => data["@type"] === "ItemList");
+    return checkCards(html, products.length);
   };
   const lists = render([card(2), card(1)]);
   assert.equal(lists.length, 1);
@@ -457,6 +506,10 @@ test("city selection HTML lists card URLs in display order and omits an empty li
     }
   ]);
   assert.deepEqual(render([]), []);
+  const { catalogLandingRoute } = load(resolve(src, "lib/catalogLanding.tsx"));
+  const route = catalogLandingRoute("swipe", "ternopil");
+  const page = await route.Page(request("uk"));
+  checkCards(renderToStaticMarkup(page), 10);
 });
 
 test("five new cities have complete routes, selections and sitemap pairs", (t) => {

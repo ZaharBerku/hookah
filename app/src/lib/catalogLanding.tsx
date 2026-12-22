@@ -164,7 +164,7 @@ async function listingContent(
       structuredData={
         !(NO_PROMO_CATEGORIES as readonly string[]).includes(category)
           ? productItemListJsonLd(locale, initialList)
-          : landing.city && initialList && !isLaterListPage(searchParams)
+          : landing.city && initialList?.pagination.page === 1
             ? cityItemListJsonLd(locale, initialList.products)
             : undefined
       }

@@ -117,11 +117,11 @@ test("each pod landing has one folder wired to the shared module, with a cached 
 const NOT_FOUND = new Error("NEXT_NOT_FOUND");
 const stub = () => null;
 
-const connection = (total, data = []) => ({
+const connection = (total, data = [], page = 1) => ({
   data,
   meta: {
     pagination: {
-      page: 1,
+      page,
       pageSize: 24,
       pageCount: Math.ceil(total / 24),
       total
@@ -171,7 +171,9 @@ const strapi =
         products: connection(total, listed),
         counted: connection(0)
       }),
-      GetProductsQuery: () => ({ products: connection(total, listed) }),
+      GetProductsQuery: () => ({
+        products: connection(total, listed, request.variables.page)
+      }),
       GetFilterQuery: () => ({
         filters: { data: [{ attributes: { filter: [] } }] },
         brands: { data: [] }
@@ -266,14 +268,15 @@ for (const locale of LOCALES) {
         }
       ];
     };
-    const itemList = async (section, slug, category, page = "1") => {
+    const itemList = async (section, slug, category, searchParams = {}) => {
+      const { page = "1" } = searchParams;
       const tree = await loadLanding(
         page === "1" ? 1 : 25,
         false,
         listed(category)
       )
         .catalogLandingRoute(section, slug)
-        .Page(request(locale, { page }));
+        .Page(request(locale, searchParams));
       const html = renderToStaticMarkup(tree);
       const scripts = [
         ...html.matchAll(
@@ -283,7 +286,8 @@ for (const locale of LOCALES) {
       if (slug === "rivne") {
         assert.equal(
           scripts.some((data) => data["@type"] === "FAQPage"),
-          page === "1"
+          page === "1" ||
+            Boolean(searchParams.sort || searchParams["brand.slug.in"])
         );
       }
       const lists = scripts.filter((data) => data["@type"] === "ItemList");
@@ -296,7 +300,13 @@ for (const locale of LOCALES) {
       (await itemList("hookah", "kalyany-do-1500-hrn", "hookah"))?.["@type"],
       "ItemList"
     );
-    assert.equal(await itemList("pod", "rivne", "pod", "2"), undefined);
+    for (const params of [
+      { page: "2" },
+      { page: "2", sort: "cheap" },
+      { page: "2", "brand.slug.in": "vaporesso" }
+    ]) {
+      assert.equal(await itemList("pod", "rivne", "pod", params), undefined);
+    }
     assert.deepEqual(await itemList("pod", "rivne", "pod"), {
       "@context": "https://schema.org",
       "@type": "ItemList",

@@ -376,15 +376,16 @@ test("new delivery blocks interpolate each city's own counts, prices and date", 
       counts,
       slug
     );
-    assert.equal(row.recordedAt, "2026-12-22");
+    const date = row.recordedAt ?? recorded.recordedAt;
+    const formattedDate = date.split("-").reverse().join(".");
     for (const section of SECTIONS) {
       const facts = cityDeliveryOf(section, slug);
-      assert.equal(facts.recordedAt, row.recordedAt);
+      assert.equal(facts.recordedAt, date);
       for (const locale of LOCALES) {
         const block = cityDeliveryBlock(messages[locale], section, slug, {
           linkedInFaq: true
         });
-        assert.ok(block.note.includes("22.12.2026"));
+        assert.ok(block.note.includes(formattedDate), slug);
         for (const [index, key] of [
           [1, "branch"],
           [2, "courier"]

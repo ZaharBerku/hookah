@@ -173,10 +173,11 @@ const partialCash = ({ rows, collected, packing }) => {
   let cash = 0;
   for (const { position, quantity, price, discount, share } of rows) {
     if (!positions.has(position) || !Number.isFinite(share)) continue;
-    const line = quantity * discountedUnitPrice(price, discount);
-    cash += line * share / 100;
+    const sheetUnitPrice = Math.floor((Number(price) || 0) * (100 - (Number(discount) || 0)) / 100);
+    cash += quantity * sheetUnitPrice * share / 100;
   }
-  return Math.round((cash - packing) * 100) / 100;
+  const net = cash - packing;
+  return Math.sign(net) * Math.round(Math.abs(net) * 100 + 1e-6) / 100;
 };
 
 const desiredPaid = (status, partial) => {
@@ -186,7 +187,7 @@ const desiredPaid = (status, partial) => {
 };
 
 const paidDecision = ({ status, cell, lastWritten, partial, live }) => {
-  if (!live && !partial && ACTIVE.includes(status) && lastWritten === PAID.partial) return { write: false };
+  if (!live && !partial && ACTIVE.includes(status) && lastWritten === PAID.partial) return { write: false, frozen: true };
   const value = desiredPaid(status, partial);
   const current = textOf(cell).trim();
   const owned = current === "" || current === textOf(lastWritten).trim();

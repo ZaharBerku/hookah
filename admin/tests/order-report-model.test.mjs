@@ -530,7 +530,8 @@ test("partial payments respect manual edits and freeze outside live mode", () =>
   assert.deepEqual(paidDecision({ status: "В обробці", cell: "Перевірити", lastWritten: "Перевірити", partial: true, live: true }),
     { write: true, value: "Частково" });
   assert.equal(paidDecision({ status: "В обробці", cell: "Так", lastWritten: "Перевірити", partial: true, live: true }).write, false);
-  assert.equal(paidDecision({ status: "Підтверджено", cell: "Частково", lastWritten: "Частково", partial: false, live: false }).write, false);
+  assert.deepEqual(paidDecision({ status: "Підтверджено", cell: "Частково", lastWritten: "Частково", partial: false, live: false }),
+    { write: false, frozen: true });
   assert.deepEqual(paidDecision({ status: "Підтверджено", cell: "Частково", lastWritten: "Частково", partial: false, live: true }),
     { write: true, value: "Перевірити" });
   assert.deepEqual(paidDecision({ status: "Виконано", cell: "Частково", lastWritten: "Частково", partial: false, live: false }),
@@ -563,3 +564,20 @@ test("partial cash ignores invalid shares, keeps losses and rounds only the fina
   }));
   assert.equal(partialCash({ rows, collected: [1, 2, 3, 4], packing: 20 }), -19.99);
 });
+
+for (const [price, discount, quantity, share, packing, expected] of [
+  [170, 30, 1, 100, 0, 119],
+  [450, 54, 1, 100, 0, 207],
+  [315, 0, 1, 25.3, 0, 79.70],
+  [315, 0, 1, 25.3, 20, 59.70],
+  [449.99, 0, 2, 50, 0, 449],
+  [449.99, "", 2, 50, 0, 449],
+  [25, 0, 1, 25.5, 20, -13.63],
+  ["invalid", 10, 1, 100, 0, 0],
+  [100, "invalid", 1, 100, 0, 100],
+]) {
+  test(`partial cash matches the sheet for ${quantity} × ${price}, ${discount}% off, ${share}% share, packing ${packing}`, () => {
+    const rows = [{ position: 1, quantity, price, discount, share }];
+    assert.equal(partialCash({ rows, collected: [1], packing }), expected);
+  });
+}

@@ -299,8 +299,7 @@ const syncLocked = async (strapi, client, {
     return writes;
   });
 
-  const frozen = paid.value === undefined;
-  if (!frozen) {
+  if (!paid.frozen) {
     const fee = Number(packing.write ? packing.value : income.packing);
     const cash = partial ? partialCash({
       rows: cashRows, collected, packing: chargePacking && Number.isFinite(fee) ? fee : 0,

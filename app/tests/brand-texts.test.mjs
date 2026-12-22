@@ -92,9 +92,11 @@ const loadHookahBrandPage = (
       listPageHeading: async (_l, _s, heading) => heading,
       listPageText: async (_l, _s, texts) => texts
     },
-    "@/lib/listingRobots": { getListingRobots: async () => undefined },
+    "@/lib/listingRobots": {
+      getListingSnapshot: async () => ({ list: null, robots: undefined })
+    },
     "@/lib/productList": {
-      canonicalListPage: () => undefined,
+      canonicalListPage: () => 1,
       getInitialProductList: async () => ({ products: [] })
     },
     "@/lib/server": server ?? {
@@ -135,12 +137,14 @@ const loadAccessoryBrandPage = (name, slug) =>
       listPageHeading: async (_l, _s, heading) => heading,
       listPageText: async (_l, _s, texts) => texts
     },
-    "@/lib/listingRobots": { getListingRobots: async () => undefined },
+    "@/lib/listingRobots": {
+      getListingSnapshot: async () => ({ list: null, robots: undefined })
+    },
     "@/lib/brandSubtypeHome": { brandSubtypeHome: async () => undefined },
     "@/lib/categoryPrice": { getCategoryPriceRange: async () => null },
     "@/lib/listingIntro": { listingIntro: async () => undefined },
     "@/lib/productList": {
-      canonicalListPage: () => undefined,
+      canonicalListPage: () => 1,
       getInitialProductList: async () => ({ products: [] })
     },
     "@/lib/requireListingType": {
@@ -403,7 +407,12 @@ test("the hookah page for the store's own brand is named unbranded and kept out 
   const priceReads = [];
   const page = loadHookahBrandPage("Hookah Store", "hookah-store", {
     price: 500,
-    priceReads
+    priceReads,
+    overrides: {
+      "@/lib/listingRobots": {
+        getListingSnapshot: async () => assert.fail("Unexpected unbranded read")
+      }
+    }
   });
   for (const locale of ["uk", "ru"]) {
     const params = { locale, brand: "hookah-store" };
@@ -456,6 +465,25 @@ test("new hookah brands use localized descriptions without requiring a logo", as
       assert.deepEqual(metadata.openGraph.images, []);
     }
   }
+});
+
+test("a hookah brand without a logo shares the canonical preview", async () => {
+  const url = "https://cdn.test/7.webp";
+  const previewImage = { data: { attributes: { url } } };
+  const list = { products: [{ attributes: { previewImage } }] };
+  const page = loadHookahBrandPage("Moze", "moze", {
+    overrides: {
+      "@/lib/listingRobots": {
+        getListingSnapshot: async () => ({ list, robots: undefined })
+      }
+    }
+  });
+  const meta = await page.generateMetadata({
+    params: { locale: "uk", brand: "moze" },
+    searchParams: {}
+  });
+  assert.deepEqual(meta.openGraph.images, [{ url }]);
+  assert.deepEqual(meta.twitter.images, meta.openGraph.images);
 });
 
 test("every brand in the sitemap has a title and FAQ in both languages", () => {

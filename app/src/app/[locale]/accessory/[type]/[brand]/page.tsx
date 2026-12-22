@@ -17,7 +17,7 @@ import {
   listPageText
 } from "@/lib/listPageText";
 import { listingIntro } from "@/lib/listingIntro";
-import { getListingRobots } from "@/lib/listingRobots";
+import { getListingSnapshot } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -26,9 +26,9 @@ import {
 import { listingTypeTitle, requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
 import { isUnbranded } from "@/utils/catalog/unbranded";
-import { checkImageFormat, getLocale } from "@/utils/helpers";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
@@ -161,7 +161,6 @@ export async function generateMetadata(props: {
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data?.brands?.data?.at(0)?.attributes;
-  const image = replaceS3WithCDN(brand?.logo?.data?.attributes?.url);
   const t = await getTranslations({
     locale,
     namespace: `Accessory.Types.${params.type}.Brands`
@@ -208,34 +207,34 @@ export async function generateMetadata(props: {
   const canonicalPath = subtype
     ? `accessory/${params.type}/${subtype}/${params.brand}`
     : `accessory/${params.type}/${params.brand}`;
+  const { list, robots } = await getListingSnapshot({
+    locale,
+    searchParams,
+    category: Category.ACCESSORY,
+    type: params.type,
+    brandSlug: params.brand
+  });
+  const images = brandImages(brand?.logo?.data?.attributes?.url, list);
   return {
     title,
     description,
-    robots: await getListingRobots({
-      locale,
-      searchParams,
-      category: Category.ACCESSORY,
-      type: params.type,
-      brandSlug: params.brand
-    }),
+    robots,
     alternates: buildAlternates(
       locale,
       canonicalPath,
       canonicalListPage(searchParams)
     ),
+    twitter: {
+      card: "summary_large_image" as const,
+      title,
+      description,
+      images
+    },
     openGraph: {
       title,
       description,
       siteName: SITE_NAME,
-      images: [
-        {
-          url: image,
-          type: checkImageFormat(image),
-          width: 200,
-          height: 200,
-          secureUrl: image
-        }
-      ],
+      images,
       type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${canonicalPath}`,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"

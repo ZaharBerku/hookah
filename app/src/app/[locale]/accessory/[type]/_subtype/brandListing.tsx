@@ -14,14 +14,14 @@ import {
   listPageText
 } from "@/lib/listPageText";
 import { listingIntro } from "@/lib/listingIntro";
-import { getListingRobots } from "@/lib/listingRobots";
+import { getListingSnapshot } from "@/lib/listingRobots";
 import { canonicalListPage, getInitialProductList } from "@/lib/productList";
 import { loadSubtypeBrands } from "@/lib/subtypes";
 import { hasTypeBrandDescription } from "@/utils/catalog/listingType";
 import { isUnbranded } from "@/utils/catalog/unbranded";
-import { checkImageFormat, getLocale } from "@/utils/helpers";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
@@ -140,9 +140,6 @@ export async function subtypeBrandMetadata(
     subtype,
     params.brand
   );
-  const image = replaceS3WithCDN(
-    brandRow.attributes.logo?.data?.attributes?.url
-  );
   const t = await getTranslations({
     locale,
     namespace: hasTypeBrandDescription(entry)
@@ -177,35 +174,38 @@ export async function subtypeBrandMetadata(
         (await brandHeadingInContext(locale, brand, name, subtypeTitle(entry)))
     }
   );
+  const { list, robots } = await getListingSnapshot({
+    locale,
+    searchParams,
+    category: Category.ACCESSORY,
+    type,
+    subtype,
+    brandSlug: brand
+  });
+  const images = brandImages(
+    brandRow.attributes.logo?.data?.attributes?.url,
+    list
+  );
   return {
     title,
     description,
-    robots: await getListingRobots({
-      locale,
-      searchParams,
-      category: Category.ACCESSORY,
-      type,
-      subtype,
-      brandSlug: brand
-    }),
+    robots,
     alternates: buildAlternates(
       locale,
       `accessory/${type}/${subtype}/${brand}`,
       canonicalListPage(searchParams)
     ),
+    twitter: {
+      card: "summary_large_image" as const,
+      title,
+      description,
+      images
+    },
     openGraph: {
       title,
       description,
       siteName: SITE_NAME,
-      images: [
-        {
-          url: image,
-          type: checkImageFormat(image),
-          width: 200,
-          height: 200,
-          secureUrl: image
-        }
-      ],
+      images,
       type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/accessory/${type}/${subtype}/${brand}`,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"

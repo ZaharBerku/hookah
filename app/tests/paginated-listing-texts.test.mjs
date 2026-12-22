@@ -265,6 +265,22 @@ for (const locale of LOCALES) {
     messages[locale].Pagination.pageSuffix.replace("{page}", page);
 
   for (const [name, file, params] of ROUTES) {
+    if (name === "hookah brand" || TYPED_HEADINGS[name]) {
+      test(`${locale} ${name} shares the canonical photo when the logo is missing`, async () => {
+        const meta = await loadRoute(file).generateMetadata({
+          params: { locale, ...params },
+          searchParams: {}
+        });
+        assert.deepEqual(meta.openGraph.images, [
+          { url: "https://cdn.test/7.webp" }
+        ]);
+        assert.deepEqual(meta.twitter.images, meta.openGraph.images);
+        assert.equal(meta.twitter.card, "summary_large_image");
+        assert.equal(meta.twitter.title, meta.title);
+        assert.equal(meta.twitter.description, meta.description);
+      });
+    }
+
     test(`${locale} ${name}: a later page keeps the list and drops the category texts`, async () => {
       const first = await render(file, locale, params, {});
       const later = await render(file, locale, params, { page: "3" });

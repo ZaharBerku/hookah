@@ -18,7 +18,7 @@ import {
   listPageText
 } from "@/lib/listPageText";
 import { listingIntro } from "@/lib/listingIntro";
-import { getListingRobots } from "@/lib/listingRobots";
+import { getListingSnapshot } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -28,8 +28,8 @@ import { cachedQuery } from "@/lib/server";
 import { isUnbranded } from "@/utils/catalog/unbranded";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME } from "@/utils/seo/openGraph";
@@ -251,7 +251,6 @@ export async function generateMetadata(props: {
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data.brands.data?.at(0)?.attributes;
-  const image = replaceS3WithCDN(brand.logo?.data?.attributes?.url);
   const t = await getTranslations({
     locale,
     namespace: "Hookah.Brands"
@@ -282,37 +281,35 @@ export async function generateMetadata(props: {
       )
     }
   );
+  const { list, robots } = isUnbranded(params.brand)
+    ? { list: null, robots: { index: false, follow: true } }
+    : await getListingSnapshot({
+        locale,
+        searchParams,
+        category: Category.HOOKAH,
+        brandSlug: params.brand
+      });
+  const images = brandImages(brand.logo?.data?.attributes?.url, list);
   return {
     title,
     description,
-    robots: isUnbranded(params.brand)
-      ? { index: false, follow: true }
-      : await getListingRobots({
-          locale,
-          searchParams,
-          category: Category.HOOKAH,
-          brandSlug: params.brand
-        }),
+    robots,
     alternates: buildAlternates(
       locale,
       `hookah/${params.brand}`,
       canonicalListPage(searchParams)
     ),
+    twitter: {
+      card: "summary_large_image" as const,
+      title,
+      description,
+      images
+    },
     openGraph: {
       title,
       description,
       siteName: SITE_NAME,
-      images: image
-        ? [
-            {
-              url: image,
-              type: "image/png",
-              width: 200,
-              height: 200,
-              secureUrl: image
-            }
-          ]
-        : [],
+      images,
       type: "website",
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/hookah/${params.brand}`,
       locale: locale === "uk" ? "uk_UA" : "ru_UA"

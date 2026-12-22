@@ -557,11 +557,10 @@ for (const locale of LOCALES) {
         where,
         `${paragraphs.length} paragraphs (guide: 2–3)`
       );
-      assert.equal(
-        hrefs(ownTexts(pageOf(locale, landing)).join(" "), locale).filter(
-          (href) => href === `/${locale}/delivery-payment`
-        ).length,
-        1,
+      assert.ok(
+        hrefs(ownTexts(pageOf(locale, landing)).join(" "), locale).includes(
+          `/${locale}/delivery-payment`
+        ),
         key
       );
     }

@@ -43,7 +43,7 @@ export const landingCityMenu = (
   };
 };
 
-// The city menu of a section's own listing, when the section has indexable city pages.
+// The city menu of a section's own listing, for cities with texts in this locale.
 export async function listingCityMenu(
   locale: "uk" | "ru",
   listing: Parameters<typeof landingSectionOf>[0]

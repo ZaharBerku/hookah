@@ -578,13 +578,13 @@ for (const locale of LOCALES) {
     );
     assert.equal(
       metadata.title,
-      `${Hookah.Landings[slug].name} ${pageSuffix} | Hookah Store`
+      `${Hookah.Landings[slug].title} ${pageSuffix} | Hookah Store`
     );
     assert.deepEqual(metadata.alternates, alternates(locale, slug, "?page=3"));
     const tree = await route.default(request(locale, { page: "3" }));
     assert.equal(
       find(tree, ProductsPage).props.label,
-      `${Hookah.Landings[slug].name} ${pageSuffix}`
+      `${Hookah.Landings[slug].title} ${pageSuffix}`
     );
   });
 

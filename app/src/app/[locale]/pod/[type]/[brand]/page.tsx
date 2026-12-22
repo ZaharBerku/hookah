@@ -154,7 +154,11 @@ export async function generateMetadata(props: {
     locale,
     namespace: `Pod.Types.${params.type}.Brands`
   });
-  const { title: brandTitle, name } = await podBrandTexts(
+  const {
+    title: brandTitle,
+    name,
+    heading
+  } = await podBrandTexts(
     locale,
     params.type,
     params.brand,
@@ -170,7 +174,8 @@ export async function generateMetadata(props: {
         slug: params.brand.replace(/-/g, "_")
       })
     },
-    breadcrumbSegments(params, brand?.name ?? params.brand)
+    breadcrumbSegments(params, brand?.name ?? params.brand),
+    { heading }
   );
   return {
     title,

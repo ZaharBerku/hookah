@@ -147,7 +147,8 @@ export async function landingListingMetadata(
     locale,
     searchParams,
     entry.Metadata,
-    breadcrumbSegments(type, slug, entry.name)
+    breadcrumbSegments(type, slug, entry.name),
+    { heading: entry.title }
   );
   return {
     title,

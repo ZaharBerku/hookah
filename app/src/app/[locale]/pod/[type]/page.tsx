@@ -156,7 +156,15 @@ export async function generateMetadata(props: {
       title: t("title"),
       description: t("description")
     },
-    breadcrumbSegments(params)
+    breadcrumbSegments(params),
+    {
+      heading: (
+        await getTranslations({
+          locale,
+          namespace: `Pod.Types.${params.type}`
+        })
+      )("title")
+    }
   );
   return {
     title,

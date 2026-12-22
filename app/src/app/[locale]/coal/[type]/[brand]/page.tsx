@@ -7,7 +7,7 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getBrandTexts } from "@/lib/brandTexts";
+import { brandHeadingInContext, getBrandTexts } from "@/lib/brandTexts";
 import {
   isLaterListPage,
   listPageHeading,
@@ -106,8 +106,14 @@ export default async function Brand(props: {
         label={await listPageHeading(
           locale,
           searchParams,
-          data.brands?.data.at(0)?.attributes?.name,
-          breadcrumbs
+          brandName,
+          breadcrumbs,
+          await brandHeadingInContext(
+            locale,
+            params.brand,
+            brandName,
+            await listingTypeTitle(locale, "Coal", params.type)
+          )
         )}
         slugBrand={params.brand}
         category={Category.COAL}
@@ -153,11 +159,12 @@ export async function generateMetadata(props: {
     locale,
     namespace: "Coal.Brands"
   });
+  const typeTitle = await listingTypeTitle(locale, "Coal", params.type);
   const { title: brandTitle } = await getBrandTexts(
     locale,
     `Coal.Brands.${params.brand}`,
     brand.name,
-    await listingTypeTitle(locale, "Coal", params.type)
+    typeTitle
   );
   const { title, description } = await listPageText(
     locale,
@@ -166,7 +173,15 @@ export async function generateMetadata(props: {
       title: brandTitle,
       description: t("description", { name: brand.name })
     },
-    breadcrumbSegments(params, brand.name)
+    breadcrumbSegments(params, brand.name),
+    {
+      heading: await brandHeadingInContext(
+        locale,
+        params.brand,
+        brand.name,
+        typeTitle
+      )
+    }
   );
   return {
     title,

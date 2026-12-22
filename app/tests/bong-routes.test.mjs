@@ -539,7 +539,9 @@ for (const locale of LOCALES) {
     const params = { type: "hryndery", brand: "storm-hookah" };
     const route = loadRoute(BRAND, strapi({ brands: [STORM], total: 30 }));
     const suffix = messages[locale].Pagination.pageSuffix.replace("{page}", 2);
-    const heading = STORM.attributes.name;
+    const first = await route.default(request(locale, params, {}));
+    const heading = find(first, BrandPage).props.label;
+    assert.doesNotMatch(heading, /купи|купу|грн/iu);
     const second = request(locale, params, { page: "2" });
     const tree = await route.default(second);
     assert.equal(find(tree, BrandPage).props.label, `${heading} ${suffix}`);

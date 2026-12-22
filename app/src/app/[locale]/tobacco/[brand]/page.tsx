@@ -123,7 +123,8 @@ export default async function Brand(props: {
           locale,
           searchParams,
           brandTexts.heading ?? brandName,
-          breadcrumbs
+          breadcrumbs,
+          brandTexts.paginated?.heading
         )}
         intro={intro}
         slugBrand={params.brand}
@@ -173,21 +174,29 @@ export async function generateMetadata(props: {
     locale,
     namespace: "Tobacco.Brands"
   });
-  const { title: brandTitle, description: brandDescription } =
-    await getBrandTexts(
-      locale,
-      `Tobacco.Brands.${params.brand}`,
-      brand.name,
-      (await getTranslations({ locale, namespace: "Breadcrumb" }))("tobacco")
-    );
+  const {
+    title: brandTitle,
+    description: brandDescription,
+    heading,
+    paginated
+  } = await getBrandTexts(
+    locale,
+    `Tobacco.Brands.${params.brand}`,
+    brand.name,
+    (await getTranslations({ locale, namespace: "Breadcrumb" }))("tobacco")
+  );
+  const firstPage = {
+    title: brandTitle,
+    description: brandDescription ?? t("description", { name: brand.name })
+  };
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    {
-      title: brandTitle,
-      description: brandDescription ?? t("description", { name: brand.name })
-    },
-    breadcrumbSegments(params, brand.name)
+    firstPage,
+    breadcrumbSegments(params, brand.name),
+    paginated
+      ? { title: paginated.title, description: firstPage.description }
+      : { heading }
   );
   return {
     title,

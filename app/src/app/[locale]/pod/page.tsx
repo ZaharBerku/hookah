@@ -105,7 +105,10 @@ export async function generateMetadata(props: {
     locale,
     searchParams,
     await categoryMetadataText(Category.POD, t, { type: "pod-systemy" }),
-    breadcrumbSegments
+    breadcrumbSegments,
+    {
+      heading: (await getTranslations({ locale, namespace: "Pod" }))("title")
+    }
   );
   return {
     title,

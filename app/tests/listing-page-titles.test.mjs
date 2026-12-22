@@ -119,7 +119,9 @@ for (const [route, params] of [
           ? locale === "uk"
             ? "Кальяни"
             : "Кальяны"
-          : "Karma";
+          : locale === "uk"
+            ? "Шахти та кальяни Karma (Карма)"
+            : "Шахты и кальяны Karma (Карма)";
       assert.equal(third.title, `${name} ${SUFFIX[locale]} | Hookah Store`);
       assert.equal(third.description, pageDescription(locale, name, 3));
       assert.equal(third.openGraph.title, third.title);
@@ -252,11 +254,25 @@ test("localized category, type and brand listing metadata uses the paginated for
           const name = result.title.slice(0, -ending.length);
           assert.ok(name && name !== "undefined", label);
           assert.doesNotMatch(name, /купити|купить/iu, label);
-          assert.equal(
-            result.description,
-            pageDescription(locale, name, page),
-            label
-          );
+          const paginated =
+            params.brand && !params.type
+              ? section.Brands[params.brand]?.paginated
+              : undefined;
+          if (paginated) {
+            assert.equal(name, paginated.title, label);
+            assert.equal(
+              result.description,
+              `${section.Brands[params.brand].Metadata.description} ${suffix}`,
+              label
+            );
+            assert.ok(result.description.length <= 160, label);
+          } else {
+            assert.equal(
+              result.description,
+              pageDescription(locale, name, page),
+              label
+            );
+          }
           assert.equal(result.openGraph.title, result.title);
           assert.equal(result.openGraph.description, result.description);
         }

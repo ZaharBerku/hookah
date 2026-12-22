@@ -5,7 +5,7 @@ import { BrandPage } from "@/componets/pages/BrandPage";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { getBrandTexts } from "@/lib/brandTexts";
+import { brandHeadingInContext, getBrandTexts } from "@/lib/brandTexts";
 import { getCategoryPriceRange } from "@/lib/categoryPrice";
 import {
   isLaterListPage,
@@ -52,6 +52,9 @@ const breadcrumbSegments = (
   name: string
 ) => [{ slug: "accessory" }, { slug: type }, current, { slug: brand, name }];
 
+const subtypeTitle = ({ title }: { title?: unknown }) =>
+  typeof title === "string" ? title : undefined;
+
 export async function subtypeBrandPage(
   subtype: string,
   props: SubtypePageProps
@@ -60,7 +63,7 @@ export async function subtypeBrandPage(
   const searchParams = await props.searchParams;
   const locale = getLocale(params);
   const { type } = params;
-  const { current, brand, name } = await requireSubtypeBrand(
+  const { entry, current, brand, name } = await requireSubtypeBrand(
     locale,
     type,
     subtype,
@@ -101,7 +104,14 @@ export async function subtypeBrandPage(
           locale,
           searchParams,
           brandTexts.heading ?? name,
-          breadcrumbs
+          breadcrumbs,
+          brandTexts.heading ??
+            (await brandHeadingInContext(
+              locale,
+              brand,
+              name,
+              subtypeTitle(entry)
+            ))
         )}
         intro={intro}
         slugBrand={brand}
@@ -140,15 +150,18 @@ export async function subtypeBrandMetadata(
       ? `Accessory.Types.${type}.Subtypes.${subtype}.Brands`
       : `Accessory.Types.${type}.Brands`
   });
-  const { title: brandTitle, description: brandDescription } =
-    await getBrandTexts(
-      locale,
-      `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`,
-      isUnbranded(brand)
-        ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
-        : name,
-      typeof entry.title === "string" ? entry.title : undefined
-    );
+  const {
+    title: brandTitle,
+    description: brandDescription,
+    heading
+  } = await getBrandTexts(
+    locale,
+    `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`,
+    isUnbranded(brand)
+      ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
+      : name,
+    subtypeTitle(entry)
+  );
   const { title, description } = await listPageText(
     locale,
     searchParams,
@@ -158,7 +171,12 @@ export async function subtypeBrandMetadata(
         brandDescription ??
         t("description", { name, slug: brand.replace(/-/g, "_") })
     },
-    breadcrumbSegments(type, current, brand, name)
+    breadcrumbSegments(type, current, brand, name),
+    {
+      heading:
+        heading ??
+        (await brandHeadingInContext(locale, brand, name, subtypeTitle(entry)))
+    }
   );
   return {
     title,

@@ -220,7 +220,10 @@ export async function generateMetadata(props: {
     locale,
     searchParams,
     await categoryMetadataText(Category.COAL, t),
-    breadcrumbSegments
+    breadcrumbSegments,
+    {
+      heading: (await getTranslations({ locale, namespace: "Coal" }))("title")
+    }
   );
   return {
     title,

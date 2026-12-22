@@ -154,7 +154,8 @@ export async function subtypeListingMetadata(
       title: t("Metadata.title"),
       description: t("Metadata.description")
     },
-    breadcrumbSegments(type, current)
+    breadcrumbSegments(type, current),
+    { heading: t.has("title") ? t("title") : undefined }
   );
   return {
     title,

@@ -331,7 +331,8 @@ export async function catalogLandingMetadata(
         locale,
         searchParams,
         entry.Metadata,
-        breadcrumbSegments
+        breadcrumbSegments,
+        { heading: entry.title }
       );
   const path = landingPath(landing);
   // A city page indexes its first page only; later pages repeat the section listing.

@@ -272,7 +272,15 @@ export async function generateMetadata(props: {
       ...(await hookahBrandTitle(locale, params.brand, titleBrand)),
       description: brandDescription ?? t("description", { brand: brandName })
     },
-    breadcrumbSegments(params, brandName)
+    breadcrumbSegments(params, brandName),
+    {
+      heading: await hookahBrandHeading(
+        locale,
+        params.brand,
+        brandName,
+        await hookahBrandEntry(locale, params.brand)
+      )
+    }
   );
   return {
     title,

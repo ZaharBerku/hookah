@@ -493,7 +493,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
       </div>
       {selectedCity && (
         <p
-          className="min-h-5 text-sm text-black text-opacity-60"
+          className="min-h-10 text-sm text-black text-opacity-60 sm:min-h-5"
           aria-live="polite"
         >
           {estimate &&

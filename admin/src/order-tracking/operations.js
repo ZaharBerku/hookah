@@ -116,7 +116,7 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
     }
   }
   if (!count) total = 0;
-  const update = { total, version: state.version + 1, poll_at: null, failed_for: null };
+  const update = { total, version: state.version + 1, poll_at: null, sweep_at: null, failed_for: null };
   if (!state.total || kind === "resume") update.status_stamp = statusStamp(order);
   await trx(TRACKING).insert({ order_id: orderId, ...update }).onConflict("order_id").merge(update);
   if (kind === "resume") return { outcome: "tracking", text: replies.resumed };

@@ -75,16 +75,18 @@ const tracked = async (numbers = [a], status = SHIPPED) => {
   await f.db(SHIPMENTS).insert(numbers.map((ttn, i) => ({ order_id: order.id, slot: i + 1, ttn })));
   return order;
 };
-const post = async (body, key = secret, status = 200) => {
+const postRaw = async (body, key, status) => {
   const response = await fetch(app.url + "/api/order-tracking/webhook", {
     method: "POST", headers: { "content-type": "application/json", ...(key && { "x-np-key": key }) },
-    body: JSON.stringify(body), signal: AbortSignal.timeout(3000),
+    body, signal: AbortSignal.timeout(3000),
   });
   assert.equal(response.status, status);
   assert.equal(response.headers.get("cache-control"), "no-store");
   assert.deepEqual(await response.json(), status === 200 ? { ok: true } :
     { error: status === 503 ? "NOT_CONFIGURED" : "UNAUTHORIZED" });
 };
+
+const post = (body, key = secret, status = 200) => postRaw(JSON.stringify(body), key, status);
 
 before(async () => {
   app = await startStrapi({ name: "tracking_webhook", listen: true });
@@ -157,6 +159,17 @@ test("unknown and closed shipments, test numbers and invalid payloads get the sa
   assert.equal(timers.size, 0);
 });
 
+test("truncated JSON is authenticated and ignored without a carrier check", async () => {
+  await tracked();
+  const scheduler = await start();
+  calls.length = 0;
+  await postRaw('{"number":', secret, 200);
+  await postRaw('{"number":', null, 401);
+  await scheduler.tick();
+  assert.deepEqual(calls, []);
+  assert.ok(!logs.some(([line]) => line.startsWith("Order tracking check ")));
+});
+
 test("scalar JSON still requires authorization and other routes retain strict JSON parsing", async () => {
   await post(null, null, 401);
   const response = await fetch(app.url + "/api/order-telegram/webhook", {
@@ -197,7 +210,7 @@ test("a notification received during a sweep runs after it without overlapping r
   assert.equal(peak, 1);
 });
 
-test("a sweep requested during a check waits for it and still polls other orders", async () => {
+test("a sweep requested during a check waits for it and polls both orders", async () => {
   const scheduler = await start();
   await tracked([a]);
   await tracked([b]);
@@ -212,9 +225,85 @@ test("a sweep requested during a check waits for it and still polls other orders
   const sweep = scheduler.tick();
   gate.resolve();
   await Promise.all([check, sweep]);
-  assert.deepEqual(calls, [["getStatusDocuments", [a]], ["getStatusDocuments", [b]]]);
+  assert.deepEqual(calls, [["getStatusDocuments", [a]], ["getStatusDocuments", [a]], ["getStatusDocuments", [b]]]);
   assert.equal(peak, 1);
 });
+
+for (const result of ["old code", "network failure"]) {
+  test("a same-window sweep completes an order after a notification check with " + result, async () => {
+    const scheduler = await start();
+    const order = await tracked();
+    if (result === "network failure") respond = () => { throw new Error("offline"); };
+    await scheduler.check({ ttn: a, hint: "9" });
+    assert.equal(await f.statusOf(order), SHIPPED);
+    time += 1000;
+    respond = (numbers) => answer(numbers, 9);
+    await scheduler.tick();
+    assert.equal(calls.length, 2);
+    assert.equal(await f.statusOf(order), DONE);
+  });
+}
+
+test("a notification between two sweep ticks preserves the first sweep claim", async () => {
+  await tracked();
+  const first = time;
+  const scheduler = await start();
+  time += 1000;
+  await scheduler.check({ ttn: a, hint: "7" });
+  await scheduler.tick();
+  assert.equal(calls.length, 2);
+  const row = await f.db(TRACKING).first();
+  assert.equal(Number(row.sweep_at), first);
+  assert.equal(Number(row.poll_at), time);
+});
+
+test("a check just before the window boundary leaves the next sweep eligible", async () => {
+  const scheduler = await start();
+  await tracked();
+  time += 899_999;
+  await scheduler.check({ ttn: a, hint: null });
+  time += 1;
+  await scheduler.tick();
+  assert.equal(calls.length, 2);
+  assert.equal(Number((await f.db(TRACKING).first()).sweep_at), time);
+});
+
+test("a newer lagging notification gets a full minute before the only retry", async () => {
+  const scheduler = await start();
+  await tracked();
+  await scheduler.check({ ttn: a, hint: "9" });
+  await advance(55_000);
+  await scheduler.check({ ttn: a, hint: "9" });
+  assert.equal(timers.size, 1);
+  await advance(5000);
+  assert.equal(calls.length, 2);
+  await advance(54_999);
+  assert.equal(calls.length, 2);
+  await advance(1);
+  assert.equal(calls.length, 3);
+  await advance(60_000);
+  assert.equal(calls.length, 3);
+  assert.equal(timers.size, 0);
+});
+
+for (const [first, second, retries] of [[7, 9, 1], [9, 7, 1], [7, "7", 0]]) {
+  test("tied latest codes " + first + " and " + second + (retries ? " cause one retry" : " need no retry"), async () => {
+    await tracked();
+    const scheduler = await start();
+    calls.length = 0;
+    const date = "2026-12-20T10:05:00.000002Z";
+    await post({ number: a, history_tracking: [
+      { date: "2026-12-20T10:05:00.000001Z", code: 9 },
+      { date, code: first }, { date, code: second },
+    ] });
+    await scheduler.tick();
+    assert.equal(timers.size, retries);
+    await advance(60_000);
+    await advance(60_000);
+    assert.equal(calls.length, 1 + retries);
+    assert.equal(timers.size, 0);
+  });
+}
 
 test("only the newest dated code triggers one second look when tracking lags", async () => {
   const order = await tracked();

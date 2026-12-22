@@ -9,6 +9,23 @@ const MAX_BYTES = 2 * 1024 * 1024;
 const TOKEN_MS = 45 * 60_000;
 const states = new WeakMap();
 
+const pushState = (strapi) => {
+  let state = states.get(strapi);
+  if (!state) states.set(strapi, (state = { queued: new Set() }));
+  return state;
+};
+
+const startPush = (strapi) => {
+  if (states.get(strapi)?.stopped) states.delete(strapi);
+};
+
+const stopPush = (strapi) => {
+  const state = pushState(strapi);
+  state.stopped = true;
+  state.pending = null;
+  return Promise.all([state.current, ...state.queued]);
+};
+
 const pushConfig = (strapi) => {
   const { mode, apiKey } = trackingConfig(strapi);
   const secret = String(strapi.config.get("order-tracking", {}).webhookSecret ?? "").trim();
@@ -19,7 +36,9 @@ const pushConfig = (strapi) => {
   return { enabled: true, apiKey, secret, url };
 };
 
-const request = async ({ fetchImpl = fetch, signal }, path, method, jwt, body) => {
+const request = async (state, { fetchImpl = fetch, signal }, path, method, jwt, body) => {
+  // Shutdown blocks the next request but lets an in-flight confirmation reach the database.
+  if (state.stopped) throw new Error("Push stopped");
   const timeout = AbortSignal.timeout(10_000);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   combined.throwIfAborted();
@@ -56,25 +75,25 @@ const client = (state, { apiKey }, options) => async (path, method = "GET", body
   const { now = Date.now } = options;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (!state.jwt || now() >= state.expires) {
-      const auth = await request(options, "/clients/authorization?apiKey=" + encodeURIComponent(apiKey), "GET");
+      const auth = await request(state, options, "/clients/authorization?apiKey=" + encodeURIComponent(apiKey), "GET");
       if (auth.status !== 200 || typeof auth.data?.jwt !== "string" || !auth.data.jwt.trim()) {
         throw new Error("Push authorization failed");
       }
       state.jwt = auth.data.jwt;
       state.expires = now() + TOKEN_MS;
     }
-    const response = await request(options, path, method, state.jwt, body);
+    const response = await request(state, options, path, method, state.jwt, body);
     if (response.status !== 401) return response;
     state.jwt = null;
   }
   throw new Error("Push authorization rejected");
 };
 
-const subscriberPath = (id) => {
+const subscription = (id) => {
   if (!(Number.isSafeInteger(id) || (typeof id === "string" && id.trim() && !/^\.{1,2}$/.test(id)))) {
     throw new Error("Invalid push subscriber");
   }
-  return SUBSCRIBERS + "/" + encodeURIComponent(id);
+  return { id: String(id), path: SUBSCRIBERS + "/" + encodeURIComponent(id) };
 };
 
 const ensureSubscription = async (call, { url, secret }, db) => {
@@ -85,13 +104,16 @@ const ensureSubscription = async (call, { url, secret }, db) => {
   for (let page = 1; page <= 20; page++) {
     const { status, data } = await call(SUBSCRIBERS + "?page=" + page);
     if (status !== 200 || !Array.isArray(data?.items)) throw new Error("Push lookup failed");
-    const match = data.items.find((item) => item?.type === "numbers" &&
-      typeof item.url === "string" && item.url.replace(/\/+$/, "") === url);
+    if (data.items.some((item) => typeof item?.type !== "string" ||
+      (item.type === "numbers" && typeof item.url !== "string"))) {
+      throw new Error("Invalid push subscription list");
+    }
+    const match = data.items.find((item) => item.type === "numbers" && item.url.replace(/\/+$/, "") === url);
     if (match) {
-      const path = subscriberPath(match.id);
-      const update = await call(path, "PUT", body);
+      const found = subscription(match.id);
+      const update = await call(found.path, "PUT", body);
       if (update.status < 200 || update.status >= 300) throw new Error("Push update failed");
-      return path;
+      return found;
     }
     if (!Number.isInteger(data.last_page) || data.last_page < 0) throw new Error("Invalid push page");
     if (page >= data.last_page) {
@@ -99,7 +121,7 @@ const ensureSubscription = async (call, { url, secret }, db) => {
       await db(PUSH).delete();
       const created = await call(SUBSCRIBERS, "POST", body);
       if (created.status !== 201) throw new Error("Push creation failed");
-      return subscriberPath(created.data?.id);
+      return subscription(created.data?.id);
     }
   }
   throw new Error("Push lookup incomplete");
@@ -114,49 +136,59 @@ const desiredNumbers = async (strapi) => {
     .where(TRACKING + ".total", ">", 0).orderBy(SHIPMENTS + ".ttn").pluck(SHIPMENTS + ".ttn");
 };
 
-const saveAdded = async (db, numbers, { status, data }, counters) => {
+const saveAdded = async (db, numbers, { status, data }, counters, subscriptionId) => {
   if (![200, 400].includes(status) || !Array.isArray(data?.addedNumbers) || !Array.isArray(data.missedNumbers)) {
     throw new Error("Push addition failed");
   }
   const confirmed = new Set(data.addedNumbers.map((value) => typeof value === "number" ? String(value) : value));
   const added = numbers.filter((ttn) => confirmed.has(ttn));
   if (added.length) {
-    await db(PUSH).insert(added.map((ttn) => ({ ttn }))).onConflict("ttn").ignore();
+    const confirmation = { subscription_id: subscriptionId, removing: false };
+    await db(PUSH).insert(added.map((ttn) => ({ ttn, ...confirmation }))).onConflict("ttn").merge(confirmation);
   }
   counters.added += added.length;
   counters.missed += numbers.length - added.length;
 };
 
-const saveRemoved = async (db, numbers, { status, data }, counters) => {
+const saveRemoved = async (db, numbers, { status, data }, counters, subscriptionId) => {
   if (status !== 200 || !["success", "partial_success"].includes(data?.status)) {
     throw new Error("Push removal failed");
   }
-  await db(PUSH).whereIn("ttn", numbers).delete();
+  await db(PUSH).where({ subscription_id: subscriptionId }).whereIn("ttn", numbers).delete();
   counters.removed += numbers.length;
 };
 
 const synchronize = async (strapi, state, options, counters) => {
   const config = pushConfig(strapi);
-  if (!config.enabled || options.signal?.aborted) return;
+  if (state.stopped || !config.enabled || options.signal?.aborted) return;
   const call = client(state, config, options);
   const db = strapi.db.connection;
-  state.path ??= await ensureSubscription(call, config, db);
+  if (!state.subscription) {
+    const found = await ensureSubscription(call, config, db);
+    await db(PUSH).whereNot("subscription_id", found.id).delete();
+    state.subscription = found;
+  }
+  const { id, path } = state.subscription;
   const desired = new Set(await desiredNumbers(strapi));
-  const recorded = new Set(await db(PUSH).orderBy("ttn").pluck("ttn"));
-  const add = [...desired].filter((ttn) => !recorded.has(ttn));
-  const remove = [...recorded].filter((ttn) => !desired.has(ttn));
+  const recorded = await db(PUSH).where({ subscription_id: id }).orderBy("ttn").select("ttn", "removing");
+  const confirmed = new Set(recorded.filter((row) => !row.removing).map((row) => row.ttn));
+  const add = [...desired].filter((ttn) => !confirmed.has(ttn));
+  const remove = recorded.map((row) => row.ttn).filter((ttn) => !desired.has(ttn));
   for (const [method, changes, save] of [["POST", add, saveAdded], ["DELETE", remove, saveRemoved]]) {
     for (let i = 0; i < changes.length; i += 100) {
-      if (options.signal?.aborted) return;
+      if (state.stopped || options.signal?.aborted) return;
       const numbers = changes.slice(i, i + 100);
-      const response = await call(state.path + "/numbers", method, { numbers });
+      if (method === "DELETE") {
+        await db(PUSH).where({ subscription_id: id }).whereIn("ttn", numbers).update({ removing: true });
+      }
+      const response = await call(path + "/numbers", method, { numbers });
       if (response.status === 404) {
-        state.path = null;
+        state.subscription = null;
         counters.failed++;
         return;
       }
       try {
-        await save(db, numbers, response, counters);
+        await save(db, numbers, response, counters, id);
       } catch {
         counters.failed++;
       }
@@ -165,10 +197,9 @@ const synchronize = async (strapi, state, options, counters) => {
 };
 
 const syncPush = (strapi, options = {}) => {
-  let state = states.get(strapi);
-  if (!state) states.set(strapi, (state = {}));
+  const state = pushState(strapi);
   if (state.current) {
-    state.pending = options;
+    if (!state.stopped) state.pending = options;
     return state.current;
   }
   state.current = (async () => {
@@ -199,11 +230,16 @@ const queuePushSync = (strapi) => {
   try {
     const runner = strapi.orderTrackingPushRunner;
     if ((!runner && process.env.NODE_ENV === "test") || !pushConfig(strapi).enabled) return;
+    const state = pushState(strapi);
+    if (state.stopped) return;
     const run = () => {
-      Promise.resolve()
-        .then(() => (runner ?? syncPush)(strapi))
+      if (state.stopped) return;
+      const job = Promise.resolve()
+        .then(() => state.stopped ? undefined : (runner ?? syncPush)(strapi))
         .then((counters) => logPush(strapi, counters))
-        .catch(failed);
+        .catch(failed)
+        .finally(() => state.queued.delete(job));
+      state.queued.add(job);
     };
     if (!strapi.db.inTransaction()) return run();
     strapi.db.transaction(({ onCommit }) => onCommit(run)).catch(failed);
@@ -212,4 +248,4 @@ const queuePushSync = (strapi) => {
   }
 };
 
-module.exports = { pushConfig, syncPush, queuePushSync, logPush };
+module.exports = { startPush, stopPush, pushConfig, syncPush, queuePushSync, logPush };

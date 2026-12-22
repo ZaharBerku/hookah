@@ -3,7 +3,7 @@
 const { setImmediate } = require("node:timers/promises");
 const { expireProposals, POLL_MS, SHIPMENTS } = require("./store");
 const { syncOrder, syncTracking, trackingConfig } = require("./sync");
-const { pushConfig, syncPush, logPush } = require("./push");
+const { startPush, stopPush, pushConfig, syncPush, logPush } = require("./push");
 
 const schedulers = new WeakMap();
 const MAX_PENDING = 1000;
@@ -33,6 +33,7 @@ const checkBatch = async (strapi, options, pending, due, retry) => {
 const startTracking = (strapi, { fetchImpl, now = Date.now, timers = globalThis } = {}) => {
   const existing = schedulers.get(strapi);
   if (existing) return existing;
+  startPush(strapi);
   const server = strapi.server.httpServer;
   const controller = new AbortController();
   const options = { fetchImpl, now, signal: controller.signal };
@@ -54,7 +55,8 @@ const startTracking = (strapi, { fetchImpl, now = Date.now, timers = globalThis 
     await expireProposals(strapi.db.connection, now()).catch(() => strapi.log.warn("Tracking proposal cleanup failed"));
     const summary = await syncTracking(strapi, options);
     if (summary.mode !== "off") strapi.log.info("Order tracking " + JSON.stringify(summary));
-    const push = await syncPush(strapi, options);
+    if (controller.signal.aborted) return;
+    const push = await syncPush(strapi, { fetchImpl, now });
     logPush(strapi, push);
   };
   const tick = () => {
@@ -63,7 +65,8 @@ const startTracking = (strapi, { fetchImpl, now = Date.now, timers = globalThis 
     return sweep;
   };
   const retry = (id) => {
-    if (retries.has(id) || due.has(id)) return;
+    if (retries.has(id)) timers.clearTimeout(retries.get(id));
+    due.delete(id);
     const handle = timers.setTimeout(() => {
       retries.delete(id);
       due.add(id);
@@ -95,8 +98,13 @@ const startTracking = (strapi, { fetchImpl, now = Date.now, timers = globalThis 
     return queueBatch();
   };
   const listen = () => {
-    if (trackingConfig(strapi).mode === "off" && strapi.config.get("order-tracking.mode", "off") !== "off") {
+    const { mode } = trackingConfig(strapi);
+    if (mode === "off" && strapi.config.get("order-tracking.mode", "off") !== "off") {
       strapi.log.warn("Order tracking disabled. Check the mode, private key and verification setting.");
+    }
+    if (mode === "live" && String(strapi.config.get("order-tracking", {}).webhookSecret ?? "").trim() &&
+      !pushConfig(strapi).enabled) {
+      strapi.log.warn("Order tracking notifications disabled. Check the webhook secret and HTTPS public URL.");
     }
     timer = setInterval(tick, POLL_MS);
     timer.unref();
@@ -113,7 +121,7 @@ const startTracking = (strapi, { fetchImpl, now = Date.now, timers = globalThis 
       due.clear();
       for (const handle of retries.values()) timers.clearTimeout(handle);
       retries.clear();
-      await tail;
+      await Promise.all([tail, stopPush(strapi)]);
       schedulers.delete(strapi);
     },
   };

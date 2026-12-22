@@ -730,9 +730,11 @@ After a transition rolls back, the worker repeats the same checks under the orde
 
 Set `ORDER_TRACKING_WEBHOOK_SECRET` to a private string of 32–600 ASCII letters and digits. Notifications require verified `live` mode and an HTTPS `ORDER_TELEGRAM_PUBLIC_URL` pointing to Strapi. The bot maintains one Nova Post `numbers` subscription for `POST /api/order-tracking/webhook` and keeps its waybill list in sync with open orders. Nova Post sends the secret in `X-NP-Key`.
 
-A notification triggers the normal `getStatusDocuments` check for all parcels in the order. Only that response can establish delivery or change the order. If the request fails or the reported code differs from the latest notification code, the bot checks the order once more after 60 seconds.
+A notification triggers the normal `getStatusDocuments` check for every parcel in the order. Only that response can establish delivery or change the order. A failed check, a code mismatch or conflicting latest codes schedule one more check after 60 seconds. A new mismatch or failure restarts that timer. Notification checks never replace the regular 15-minute sweep.
 
-The 15-minute sweep covers missed notifications and numbers the carrier refuses to add. If the carrier already has a number but the bot has no local record of the addition, the bot requests it again on each sweep. Clearing the secret disables notifications and makes the route return HTTP 503. The subscription stays in place.
+The sweep covers missed notifications and retries unconfirmed additions, including numbers the carrier refuses or already has. The bot retries unconfirmed removals too. If the order reopens, it requests the number again. On shutdown it finishes the current push request (10-second timeout) and saves the result before stopping.
+
+Clearing the secret disables notifications and makes the route return HTTP 503. The subscription stays in place. In live mode, a nonempty secret with an invalid format or an unusable public URL triggers a startup warning.
 
 ### Storefront settings
 

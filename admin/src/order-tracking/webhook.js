@@ -4,20 +4,29 @@ const { timingSafeEqual } = require("node:crypto");
 const { pushConfig } = require("./push");
 const { checkTracking } = require("./scheduler");
 
+const conflicting = Symbol("conflicting");
+
 const latestHint = (history) => {
   if (!Array.isArray(history)) return null;
-  let latest;
   let latestTime = -Infinity;
+  let latestFraction = "";
+  let hint = null;
   for (const entry of history) {
     if (typeof entry?.date !== "string") continue;
     const time = Date.parse(entry.date);
-    if (time > latestTime || (time === latestTime && entry.date > latest.date)) {
+    if (!Number.isFinite(time) || time < latestTime) continue;
+    // Date.parse truncates the carrier's timestamps to milliseconds.
+    const fraction = (entry.date.match(/\.(\d{1,6})/)?.[1] ?? "").padEnd(6, "0");
+    const code = typeof entry.code === "string" || Number.isInteger(entry.code) ? String(entry.code) : null;
+    if (time > latestTime || fraction > latestFraction) {
       latestTime = time;
-      latest = entry;
+      latestFraction = fraction;
+      hint = code;
+    } else if (fraction === latestFraction && code !== null) {
+      hint = hint === null || hint === code ? code : conflicting;
     }
   }
-  const code = latest?.code;
-  return typeof code === "string" || Number.isInteger(code) ? String(code) : null;
+  return hint;
 };
 
 const registerOrderTrackingRoutes = (strapi) => {

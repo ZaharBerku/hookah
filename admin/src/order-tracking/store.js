@@ -40,6 +40,11 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
       table.text("pending_header");
     });
   }
+  if (!(await trx.schema.hasColumn(TRACKING, "sweep_at"))) {
+    await trx.schema.alterTable(TRACKING, (table) => {
+      table.bigInteger("sweep_at");
+    });
+  }
   if (!(await trx.schema.hasColumn(TRACKING, "failed_for"))) {
     await trx.schema.alterTable(TRACKING, (table) => {
       table.string("failed_for", 64);
@@ -68,6 +73,8 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
   if (!(await trx.schema.hasTable(PUSH))) {
     await trx.schema.createTable(PUSH, (table) => {
       table.string("ttn", 14).primary();
+      table.text("subscription_id").notNullable();
+      table.boolean("removing").notNullable().defaultTo(false);
     });
   }
   if (!(await trx.schema.hasTable(COMMANDS))) {

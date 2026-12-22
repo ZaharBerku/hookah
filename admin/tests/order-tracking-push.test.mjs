@@ -243,7 +243,7 @@ test("stops after 20 pages without creating a duplicate on an incomplete search"
 
 test("failed authorization, lookup or update preserves confirmations and retries the full update", async () => {
   await tracked([a, b]);
-  await f.db(table).insert({ ttn: a });
+  await f.db(table).insert({ ttn: a, subscription_id: "42" });
   const found = () => Response.json({ last_page: 1, items: [{ id: 42, type: "numbers", url }] });
   for (const respond of [
     () => Response.json({ jwt: "" }),
@@ -262,7 +262,7 @@ test("failed authorization, lookup or update preserves confirmations and retries
 
 test("clears old confirmations before creation and resends all open numbers after a missing id", async () => {
   await tracked([a, b]);
-  await f.db(table).insert({ ttn: a });
+  await f.db(table).insert({ ttn: a, subscription_id: "42" });
   let atCreation;
   const result = await run(async ({ path }) => {
     if (path !== subscribers) return;
@@ -416,4 +416,145 @@ test("a sweep with no push changes emits no push log", async () => {
   assert.deepEqual(calls.map(({ path }) => path), [auth, list, subscribers]);
   assert.equal(logs.length, 1);
   assert.match(logs[0][0], /^Order tracking \{/);
+});
+
+test("a restart with a different subscription resends every open number and forgets closed ones", async () => {
+  const closed = await tracked([c]);
+  await tracked([a, b]);
+  assert.equal((await run()).added, 3);
+  await f.orders().where({ id: closed.id }).update({ status: DONE });
+  strapi = { ...strapi };
+  calls.length = 0;
+  const replacement = subscribers + "/43/numbers";
+  const result = await run(({ path }) => {
+    if (path === list) return Response.json({ last_page: 1, items: [{ id: "43", type: "numbers", url }] });
+    if (path === replacement) return Response.json({ addedNumbers: [a, b], missedNumbers: [] });
+  });
+  assert.deepEqual(calls.map(({ method, path }) => [method, path]), [
+    ["GET", auth], ["GET", list], ["PUT", subscribers + "/43"], ["POST", replacement],
+  ]);
+  assert.deepEqual(calls.at(-1).body, { numbers: [a, b] });
+  assert.deepEqual(result, { ...empty, added: 2 });
+  assert.deepEqual(await f.db(table).orderBy("ttn").select("ttn", "subscription_id"),
+    [{ ttn: a, subscription_id: "43" }, { ttn: b, subscription_id: "43" }]);
+});
+
+for (const item of [{ type: "numbers", address: url }, { kind: "numbers", url }]) {
+  test("a subscription list missing " + (item.type ? "url" : "type") + " preserves confirmations", async () => {
+    await tracked([a]);
+    await run();
+    strapi = { ...strapi };
+    const before = await f.db(table).select();
+    calls.length = 0;
+    const result = await run(({ path }) => path === list && Response.json({ last_page: 1, items: [item] }));
+    assert.deepEqual(result, { ...empty, failed: 1 });
+    assert.deepEqual(calls.map(({ path }) => path), [auth, list]);
+    assert.deepEqual(await f.db(table).select(), before);
+  });
+}
+
+test("a reopened order retries a lost removal as an addition until confirmed", async () => {
+  const order = await tracked([a]);
+  await run();
+  await f.orders().where({ id: order.id }).update({ status: DONE });
+  const subscribed = new Set([a]);
+  let marked;
+  const failure = await run(async ({ method, body }) => {
+    if (method !== "DELETE") return;
+    marked = (await f.db(table).first()).removing;
+    for (const ttn of body.numbers) subscribed.delete(ttn);
+    throw new Error("connection lost");
+  });
+  assert.equal(failure.failed, 1);
+  assert.equal(subscribed.size, 0);
+  await f.orders().where({ id: order.id }).update({ status: PROCESSING });
+  calls.length = 0;
+  const missed = await run(() => Response.json({ addedNumbers: [], missedNumbers: [a] }));
+  assert.equal(missed.missed, 1);
+  assert.ok(marked);
+  assert.ok((await f.db(table).first()).removing);
+  const retry = await run(({ method, body }) => {
+    if (method === "POST") for (const ttn of body.numbers) subscribed.add(ttn);
+  });
+  assert.equal(retry.added, 1);
+  assert.ok(subscribed.has(a));
+  assert.ok(!(await f.db(table).first()).removing);
+  assert.deepEqual(await run(), empty);
+  assert.deepEqual(calls.map(({ method, body }) => [method, body.numbers]), [["POST", [a]], ["POST", [a]]]);
+});
+
+test("a failed removal is retried while the order remains closed", async () => {
+  const order = await tracked([a]);
+  await run();
+  await f.orders().where({ id: order.id }).update({ status: DONE });
+  calls.length = 0;
+  assert.equal((await run(() => new Response(null, { status: 503 }))).failed, 1);
+  assert.ok((await f.db(table).first()).removing);
+  assert.equal((await run()).removed, 1);
+  assert.deepEqual(calls.map(({ method }) => method), ["DELETE", "DELETE"]);
+  assert.deepEqual(await recorded(), []);
+});
+
+for (const source of ["queued", "sweep"]) {
+  test("shutdown drains the " + source + " addition without starting another batch", async () => {
+    const entered = Promise.withResolvers(), release = Promise.withResolvers();
+    const fetchImpl = carrier(async ({ path }) => {
+      if (path === numbers) {
+        entered.resolve();
+        await release.promise;
+      }
+    });
+    const scheduler = startTracking(strapi, { now, fetchImpl });
+    await scheduler.tick();
+    const ttns = Array.from({ length: 101 }, (_, i) => String(20600000000000 + i));
+    await tracked(ttns.slice(0, 70));
+    await tracked(ttns.slice(70));
+    strapi.orderTrackingPushRunner = () => syncPush(strapi, { now, fetchImpl });
+    if (source === "queued") queuePushSync(strapi);
+    else scheduler.tick();
+    await entered.promise;
+    queuePushSync(strapi);
+    let stopped = false;
+    const stopping = scheduler.stop().then(() => { stopped = true; });
+    await new Promise(setImmediate);
+    const early = stopped;
+    release.resolve();
+    await stopping;
+    const atStop = await recorded();
+    assert.equal(early, false);
+    assert.deepEqual(atStop, ttns.slice(0, 100));
+    assert.equal(calls.filter(({ path }) => path === numbers).length, 1);
+  });
+}
+
+test("a push queued after stop makes no request", async () => {
+  const scheduler = startTracking(strapi, { now, fetchImpl: carrier() });
+  await scheduler.tick();
+  await scheduler.stop();
+  calls.length = 0;
+  await tracked([a]);
+  let invoked = false;
+  strapi.orderTrackingPushRunner = () => { invoked = true; return run(); };
+  queuePushSync(strapi);
+  await new Promise(setImmediate);
+  assert.equal(invoked, false);
+  assert.deepEqual(calls, []);
+});
+
+test("startup warns only for configured but unusable live notifications", async () => {
+  const warnings = [];
+  strapi.log.warn = (...args) => warnings.push(args);
+  for (const [webhookSecret, publicUrl, count] of [
+    [secret + "=", "https://shop.example", 1], [secret, "http://shop.example", 1],
+    ["", "https://shop.example", 0], [secret, "https://shop.example", 0],
+  ]) {
+    warnings.length = 0;
+    strapi.config.set("order-tracking", { ...live, webhookSecret });
+    strapi.config.set("order-telegram", { publicUrl });
+    const scheduler = startTracking(strapi, { now, fetchImpl: carrier() });
+    await scheduler.tick();
+    await scheduler.stop();
+    assert.equal(warnings.length, count);
+    if (count) assert.deepEqual(warnings, [["Order tracking notifications disabled. Check the webhook secret and HTTPS public URL."]]);
+  }
 });

@@ -22,11 +22,14 @@ const orderOf = (strapi, id) => strapi.db.query(ORDER_UID).findOne({
 const claim = (strapi, id, at, { live, onDemand }) => runLockedOrder(strapi, id, async ({ trx }) => {
   const row = await trx(TRACKING).where({ order_id: id }).first();
   if (!row?.total) return null;
-  if (live && !onDemand && row.poll_at != null && Number(row.poll_at) >= at - at % POLL_MS) return null;
+  if (live && !onDemand && row.sweep_at != null && Number(row.sweep_at) >= at - at % POLL_MS) return null;
   const order = await orderOf(strapi, id);
   if (!ACTIVE.includes(order.orderStatus)) return null;
   const state = await readTracking(trx, id);
-  if (live) await trx(TRACKING).where({ order_id: id }).update({ poll_at: at });
+  if (live) {
+    const claimTimes = onDemand ? { poll_at: at } : { poll_at: at, sweep_at: at };
+    await trx(TRACKING).where({ order_id: id }).update(claimTimes);
+  }
   return { order, state, at, stamp: row.status_stamp };
 });
 

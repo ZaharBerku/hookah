@@ -517,7 +517,7 @@ test("five new cities have complete routes, selections and sitemap pairs", (t) =
   const all = registry.CATALOG_LANDINGS;
   const cities = all.filter((x) => x.city);
   assert.equal(cities.length, 85);
-  assert.equal(all.length, 103);
+  assert.equal(all.length, 104);
   assert.equal(cities.filter((x) => x.selection).length, 64);
   assert.deepEqual(CITY_SLUGS.slice(-5), fresh);
   const totals = Object.fromEntries(
@@ -530,8 +530,8 @@ test("five new cities have complete routes, selections and sitemap pairs", (t) =
     { uk: new Map(), ru: new Map() },
     { uk: totals, ru: totals }
   );
-  assert.equal(new Set(entries.map((e) => e.url)).size, 206);
-  assert.equal(entries.length, 206);
+  assert.equal(new Set(entries.map((e) => e.url)).size, 208);
+  assert.equal(entries.length, 208);
   for (const landing of cities) {
     const { section, slug } = landing;
     const path = registry.landingPath(landing);
@@ -602,7 +602,7 @@ test("landing totals have distinct aliases and complete filters across both grou
   } = createLoader({})(resolve(src, "query/landingTotals.ts"));
   const aliases = [];
   for (const [group, count, query] of [
-    ["base", 80, LANDING_TOTALS_QUERY],
+    ["base", 81, LANDING_TOTALS_QUERY],
     ["pod", 23, POD_LANDING_TOTALS_QUERY]
   ]) {
     const indexes = landingIndexes(group);

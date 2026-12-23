@@ -90,6 +90,10 @@ export const LANDING_SECTIONS = {
     selections: LANDING_SELECTIONS.hookah,
     cities: CITY_SLUGS,
     extra: [
+      {
+        slug: "shakhty",
+        filter: { field: "name", operator: "containsi", value: "шахта" }
+      },
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
       { slug: "kalyany-do-3000-hrn", filter: priceFilter(3000) },
       {

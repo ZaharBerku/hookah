@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { adviseDetails, adviseUnless } from "./support/advisories.mjs";
+import { AGE_LINE } from "./support/age-line.mjs";
 import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
@@ -47,7 +48,7 @@ const CITY_FORM_KEYS = [
 const SHARED_FORM_KEYS = ["name", "to", "of", "in"];
 
 const FORBIDDEN =
-  /купите|купіть|купи(?![а-яёіїєґ])|замовляй|купуй|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|розпродаж|распродаж|кешбек|кэшбэк|подарун|подарок|популярн|безкоштовн|бесплатн/i;
+  /купите|купіть|купи(?![а-яёіїєґ])|замовляй|купуй|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|розпродаж|распродаж|кешбек|кэшбэк|подарун|подарок|популярн|безкоштовн|бесплатн|недорог|закажи|заказывай|замов(?![а-яёіїєґ])|замовте|придбай|покупай/i;
 const CITY_NAMES = {
   uk: {
     kyiv: /Київ|Києв/,
@@ -271,7 +272,7 @@ for (const locale of LOCALES) {
     ]);
     for (const [key, texts] of pages)
       assert.ok(
-        texts.some(([, value]) => /(?<!\d)18(?!\d)/.test(value)),
+        texts.some(([, value]) => AGE_LINE.test(value)),
         `${key} has no 18`
       );
   });

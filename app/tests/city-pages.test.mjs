@@ -10,6 +10,7 @@ import {
   adviseFacts,
   adviseUnless
 } from "./support/advisories.mjs";
+import { AGE_LINE } from "./support/age-line.mjs";
 import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
@@ -144,7 +145,7 @@ const ASK_MANAGER = {
 };
 // Pod pages may name buying but never urge it or promise a bargain.
 const POD_FORBIDDEN =
-  /купите|купіть|купи(?![а-яёіїєґ])|замовляй|купуй|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн/i;
+  /купите|купіть|купи(?![а-яёіїєґ])|замовляй|купуй|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн|недорог|закажи|заказывай|замов(?![а-яёіїєґ])|замовте|придбай|покупай/i;
 const SIMILARITY_LIMIT = 0.3;
 
 const plain = (text) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
@@ -702,7 +703,7 @@ for (const locale of LOCALES) {
       }
       if (LANDING_SECTIONS[page.landing.section].adultsOnly)
         assert.ok(
-          ownTexts(page).some((text) => /(?<!\d)18(?!\d)/.test(text)),
+          ownTexts(page).some((text) => AGE_LINE.test(text)),
           `${page.key} states the age limit`
         );
     }

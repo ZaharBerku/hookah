@@ -31,19 +31,41 @@ const strapiFetch = (
   });
 };
 
+const MAX_BUSY_RETRIES = 2;
+const MIN_RETRY_CALL_MS = 300;
+
+const busyWaitMs = (retryAfter: string) =>
+  /^\d+(\.\d+)?$/.test(retryAfter)
+    ? Math.min(Math.max(Number(retryAfter) * 1000, 200), 1000)
+    : 500;
+
+// `retryUntil` (epoch ms) lets a 503 with Retry-After be sent again. A mutation sent this way
+// must be safe to repeat; createOrder is, because its idempotency key is unique in Strapi.
 export const strapiGraphql = async <T = any>(
   query: DocumentNode,
   variables: Record<string, unknown>,
-  timeoutMs = 3000
+  timeoutMs = 3000,
+  retryUntil?: number
 ): Promise<StrapiGraphqlResponse<T>> => {
-  const response = await strapiFetch(
-    "/graphql",
-    {
-      method: "POST",
-      body: JSON.stringify({ query: print(query), variables })
-    },
-    timeoutMs
-  );
+  const init = {
+    method: "POST",
+    body: JSON.stringify({ query: print(query), variables })
+  };
+  let response = await strapiFetch("/graphql", init, timeoutMs);
+  if (retryUntil === undefined) return response.json();
+  for (let retry = 0; retry < MAX_BUSY_RETRIES; retry += 1) {
+    const retryAfter = response.headers.get("retry-after");
+    if (response.status !== 503 || retryAfter === null) break;
+    const waitMs = busyWaitMs(retryAfter);
+    if (Date.now() + waitMs + MIN_RETRY_CALL_MS > retryUntil) break;
+    response.body?.cancel().catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+    response = await strapiFetch(
+      "/graphql",
+      init,
+      Math.min(timeoutMs, Math.max(retryUntil - Date.now(), 1))
+    );
+  }
   return response.json();
 };
 

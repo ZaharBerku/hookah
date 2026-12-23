@@ -73,7 +73,8 @@ export async function POST(request: NextRequest) {
           : Math.min(
               STRAPI_CALL_TIMEOUT_MS,
               Math.max(strapiDeadline - Date.now(), 1)
-            )
+            ),
+        strapiDeadline
       );
     },
     notify: sendTelegramMessages,

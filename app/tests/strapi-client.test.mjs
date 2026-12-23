@@ -4,9 +4,10 @@ import { afterEach, test } from "node:test";
 
 import { load, src } from "./helpers/load-ts.mjs";
 
-const { claimOrderNotification, markOrderNotified } = load(
+const { claimOrderNotification, markOrderNotified, strapiGraphql } = load(
   resolve(src, "lib/strapi.ts")
 );
+const { GET_ORDER_BY_KEY_QUERY } = load(resolve(src, "query/order.ts"));
 
 const originalFetch = globalThis.fetch;
 const originalEnv = {
@@ -153,4 +154,154 @@ test("a claim for an order that no longer exists is refused without an error", a
     claimed: false,
     notified: false
   });
+});
+
+const START = 1_000_000;
+const FOUND = { data: { orders: { data: [] } } };
+const BUSY = { errors: [{ message: "busy" }] };
+
+const answer = (status, body, retryAfter) => () =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: retryAfter === undefined ? {} : { "Retry-After": retryAfter }
+  });
+
+const stubCms = (t, answers) => {
+  const cms = { now: START, bodies: [], timeouts: [], waits: [] };
+  t.mock.method(Date, "now", () => cms.now);
+  t.mock.method(globalThis, "setTimeout", (run, ms) => {
+    cms.waits.push(ms);
+    cms.now += ms;
+    queueMicrotask(run);
+  });
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    cms.timeouts.push(ms);
+    return new AbortController().signal;
+  });
+  globalThis.fetch = async (_url, init) => {
+    cms.bodies.push(init.body);
+    return answers[Math.min(cms.bodies.length, answers.length) - 1]();
+  };
+  return cms;
+};
+
+const lookup = (timeoutMs, retryUntil) =>
+  strapiGraphql(
+    GET_ORDER_BY_KEY_QUERY,
+    { key: "key-1" },
+    timeoutMs,
+    retryUntil
+  );
+
+test("a request turned away before it started is sent again within the deadline", async (t) => {
+  let released = false;
+  const refusal = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(JSON.stringify(BUSY)));
+          controller.close();
+        },
+        cancel() {
+          released = true;
+        }
+      }),
+      { status: 503, headers: { "Retry-After": "1" } }
+    );
+  const cms = stubCms(t, [refusal, answer(200, FOUND)]);
+  assert.deepEqual(await lookup(3000, START + 5500), FOUND);
+  assert.equal(cms.bodies.length, 2);
+  assert.equal(cms.bodies[0], cms.bodies[1]);
+  assert.deepEqual(cms.waits, [1000]);
+  assert.equal(released, true);
+});
+
+test("a request turned away three times is given up after two retries", async (t) => {
+  const cms = stubCms(t, [answer(503, BUSY, "1")]);
+  assert.deepEqual(await lookup(3000, START + 60_000), BUSY);
+  assert.equal(cms.bodies.length, 3);
+  assert.deepEqual(cms.waits, [1000, 1000]);
+});
+
+test("the wait follows Retry-After between 200 ms and one second", async (t) => {
+  const waits = {
+    0: 200,
+    0.1: 200,
+    0.4: 400,
+    1: 1000,
+    30: 1000,
+    abc: 500,
+    "-5": 500,
+    "": 500,
+    "1, 1": 500,
+    "Wed, 23 Dec 2026 10:00:00 GMT": 500
+  };
+  for (const [header, wait] of Object.entries(waits)) {
+    await t.test(`Retry-After: ${header}`, async (t) => {
+      const cms = stubCms(t, [answer(503, BUSY, header), answer(200, FOUND)]);
+      assert.deepEqual(await lookup(3000, START + 5500), FOUND);
+      assert.deepEqual(cms.waits, [wait]);
+    });
+  }
+});
+
+test("a retry is made only when the wait and 300 ms for the call fit before the deadline", async (t) => {
+  await t.test("exactly enough", async (t) => {
+    const cms = stubCms(t, [answer(503, BUSY, "1"), answer(200, FOUND)]);
+    assert.deepEqual(await lookup(3000, START + 1300), FOUND);
+    assert.deepEqual(cms.timeouts, [3000, 300]);
+  });
+  await t.test("one millisecond short", async (t) => {
+    const cms = stubCms(t, [answer(503, BUSY, "1"), answer(200, FOUND)]);
+    assert.deepEqual(await lookup(3000, START + 1299), BUSY);
+    assert.equal(cms.bodies.length, 1);
+    assert.deepEqual(cms.waits, []);
+  });
+});
+
+test("a retried call never runs past the deadline or its own timeout", async (t) => {
+  const cms = stubCms(t, [answer(503, BUSY, "1")]);
+  await lookup(1500, START + 3200);
+  assert.deepEqual(cms.timeouts, [1500, 1500, 1200]);
+});
+
+test("only a 503 with Retry-After is sent again", async (t) => {
+  const cases = {
+    "503 without Retry-After": answer(503, BUSY),
+    "502 with Retry-After": answer(502, BUSY, "1"),
+    "500 with Retry-After": answer(500, BUSY, "1"),
+    "429 with Retry-After": answer(429, BUSY, "1"),
+    "200 with GraphQL errors": answer(200, BUSY, "1")
+  };
+  for (const [name, respond] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const cms = stubCms(t, [respond, answer(200, FOUND)]);
+      assert.deepEqual(await lookup(3000, START + 5500), BUSY);
+      assert.equal(cms.bodies.length, 1);
+    });
+  }
+  const failures = {
+    timeout: new DOMException("timed out", "TimeoutError"),
+    "network error": new TypeError("fetch failed")
+  };
+  for (const [name, failure] of Object.entries(failures)) {
+    await t.test(name, async (t) => {
+      const fail = () => {
+        throw failure;
+      };
+      const cms = stubCms(t, [fail, answer(200, FOUND)]);
+      await assert.rejects(
+        lookup(3000, START + 5500),
+        (error) => error === failure
+      );
+      assert.equal(cms.bodies.length, 1);
+    });
+  }
+});
+
+test("a caller that gives no deadline gets a refusal back after one call", async (t) => {
+  const cms = stubCms(t, [answer(503, BUSY, "1"), answer(200, FOUND)]);
+  assert.deepEqual(await lookup(3000), BUSY);
+  assert.equal(cms.bodies.length, 1);
+  assert.deepEqual(cms.waits, []);
 });

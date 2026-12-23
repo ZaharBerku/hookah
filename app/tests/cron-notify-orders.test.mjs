@@ -276,3 +276,23 @@ test("vercel.json in the app root schedules the route once a day", () => {
     "the scheduled path has a route handler"
   );
 });
+
+test("a sweep the CMS turns away as busy fails after one request", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const strapi = mocks.get("@/lib/strapi");
+  const original = strapi.strapiGraphql;
+  strapi.strapiGraphql = load(resolve(src, "lib/strapi.ts")).strapiGraphql;
+  t.after(() => {
+    strapi.strapiGraphql = original;
+  });
+  const sent = t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      { errors: [{ message: "busy" }] },
+      { status: 503, headers: { "Retry-After": "1" } }
+    )
+  );
+  const response = await call(`Bearer ${SECRET}`);
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: "UPSTREAM_ERROR" });
+  assert.equal(sent.mock.callCount(), 1);
+});

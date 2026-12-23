@@ -240,63 +240,161 @@ const listingModules = () => {
   return [...seen];
 };
 
-const NAME = "(?:[\"'`]([^\"'`]+)[\"'`]|([A-Z][A-Z0-9_]*))";
-const RECEIVER =
-  "(?:\\b(?:searchParams|params|query|search)|URLSearchParams\\([^()]*(?:\\([^()]*\\))?[^()]*\\))";
+const AWAITED = "\\(\\s*await\\s+(?:props\\.)?searchParams\\s*\\)";
+const SEARCH_PARAMS = `(?:\\bsearchParams|\\buseSearchParams\\(\\)|${AWAITED})`;
+const RECEIVER = `(?:${SEARCH_PARAMS}|\\b(?:params|query|search)|URLSearchParams\\([^()]*(?:\\([^()]*\\))?[^()]*\\))`;
+const EXPRESSION = "\\s*(?<expression>[^)\\]]+?)\\s*[)\\]]";
 const READS = [
-  "\\bsearchParams\\??\\.([A-Za-z_$][\\w$]*)(?![\\w$]|\\s*\\()",
-  `\\bsearchParams(?:\\?\\.)?\\[\\s*${NAME}\\s*\\]`,
-  `${RECEIVER}\\??\\.(?:get|getAll|has)\\(\\s*${NAME}`,
-  `${NAME}\\s+in\\s+searchParams\\b`
+  `${SEARCH_PARAMS}\\s*\\??\\.(?<property>[A-Za-z_$][\\w$]*)(?![\\w$]|\\s*\\()`,
+  `${SEARCH_PARAMS}\\s*(?:\\?\\.)?\\[${EXPRESSION}`,
+  `${RECEIVER}\\s*\\??\\.(?:get|getAll|has)\\(${EXPRESSION}`,
+  `(?<expression>["'\`][^"'\`\\n]+["'\`]|\\b[A-Za-z_$][\\w$]*)\\s+in\\s+${SEARCH_PARAMS}(?![\\w$])`
 ];
-const DESTRUCTURED =
-  /(?:const|let)\s*\{([^}]*)\}\s*=\s*(?:await\s+)?(?:props\.)?searchParams\b/g;
+const DESTRUCTURED = new RegExp(
+  `(?:const|let)\\s*\\{([^}]*)\\}\\s*(?::[^=]*)?=\\s*(?:(?:await\\s+)?(?:props\\.)?searchParams\\b|${AWAITED})`,
+  "g"
+);
+const LITERAL = /^(?:"([^"]*)"|'([^']*)'|`([^`$]*)`)$/;
 const CONSTANTS = { PAGE_PARAM, SORT_PARAM };
-// Their `params.get` reads another address than the listing's.
-const OTHER_QUERIES = new Set([
-  // the carrier API route
-  "lib/carrierLookup.ts",
-  // click ids the analytics read in the browser
-  "lib/posthog.ts"
+// Reads that no listing address reaches, or that the scan cannot name.
+const ALLOWED_READS = new Map([
+  ["lib/posthog.ts ScCid", "ad click id, read by analytics in the browser"],
+  ["lib/posthog.ts SsCid", "ad click id, read by analytics in the browser"],
+  ["lib/posthog.ts key", "campaign names, read by analytics in the browser"],
+  ["lib/carrierLookup.ts method", "query of the carrier API route"],
+  ["lib/carrierLookup.ts location", "query of the carrier API route"],
+  ["lib/carrierLookup.ts cityName", "query of the carrier API route"],
+  ["lib/carrierLookup.ts findByString", "query of the carrier API route"],
+  ["lib/carrierLookup.ts settlementRef", "query of the carrier API route"],
+  ["lib/carrierLookup.ts typeOfWarehouseRef", "query of the carrier API route"],
+  ["lib/carrierLookup.ts warehouseRef", "query of the carrier API route"],
+  ["utils/catalog/filters.ts key", "hasListingQuery walking the known names"]
 ]);
 
-const parameterReads = (file) => {
-  const source = readFileSync(file, "utf8");
-  const names = READS.flatMap((pattern) =>
+const resolveName = (expression) => {
+  const literal = LITERAL.exec(expression);
+  if (literal) return literal.slice(1).find((part) => part !== undefined);
+  return Object.hasOwn(CONSTANTS, expression)
+    ? CONSTANTS[expression]
+    : undefined;
+};
+
+// `name` is undefined when the source does not say which parameter is read.
+const parameterReads = (source) => {
+  const at = (match) => source.slice(0, match.index).split("\n").length;
+  const read = (expression, line) => {
+    const name = resolveName(expression);
+    return { name, read: name ?? expression, line };
+  };
+  const reads = READS.flatMap((pattern) =>
     [...source.matchAll(new RegExp(pattern, "g"))].map((match) => {
-      const [literal, constant] = match.slice(1);
-      if (!constant) return literal;
-      assert.ok(
-        constant in CONSTANTS,
-        `${relative(src, file)} reads a parameter named by ${constant}`
-      );
-      return CONSTANTS[constant];
+      const { property, expression } = match.groups;
+      return property
+        ? { name: property, read: property, line: at(match) }
+        : read(expression, at(match));
     })
   );
-  for (const [, body] of source.matchAll(DESTRUCTURED)) {
-    names.push(
-      ...body
-        .split(",")
-        .map((part) => part.split(/[:=]/)[0].trim())
-        .filter(Boolean)
+  for (const match of source.matchAll(DESTRUCTURED)) {
+    for (const part of match[1].split(",")) {
+      const key = part.split(/[:=]/)[0].trim();
+      if (!key) continue;
+      const computed = /^\[\s*(.*?)\s*\]$/.exec(key);
+      reads.push(
+        computed || LITERAL.test(key)
+          ? read(computed?.[1] ?? key, at(match))
+          : { name: key, read: key, line: at(match) }
+      );
+    }
+  }
+  return reads;
+};
+
+const checkReads = (path, source) => {
+  const names = [];
+  const allowed = [];
+  for (const { name, read, line } of parameterReads(source)) {
+    if (ALLOWED_READS.has(`${path} ${read}`)) {
+      allowed.push(`${path} ${read}`);
+      continue;
+    }
+    assert.ok(
+      name !== undefined,
+      `${path}:${line} reads a parameter named by ${read}`
+    );
+    assert.ok(
+      hasListingQuery(new URLSearchParams([[name, "1"]])),
+      `${path}:${line} reads ?${name}, which the middleware drops`
+    );
+    names.push(name);
+  }
+  return { names, allowed };
+};
+
+test("the scanner sees every way a listing can read a parameter", () => {
+  for (const [source, expected] of [
+    ['useSearchParams().getAll("view")', "view"],
+    ['useSearchParams().get("view")', "view"],
+    ['useSearchParams()?.has("view")', "view"],
+    ['useSearchParams()\n  .getAll("view")', "view"],
+    ["useSearchParams().getAll(SORT_PARAM)", SORT_PARAM],
+    ["(await props.searchParams).view", "view"],
+    ['(await props.searchParams)["view"]', "view"],
+    ['(await searchParams)?.get("view")', "view"],
+    ['"view" in (await props.searchParams)', "view"],
+    ["const { view }: ListSearchParams = await props.searchParams", "view"],
+    ["const { view } = (await props.searchParams)", "view"],
+    ['searchParams.getAll("view")', "view"],
+    ['searchParams.has("view")', "view"],
+    ["params.has(PAGE_PARAM)", PAGE_PARAM],
+    ["searchParams?.[PAGE_PARAM]", PAGE_PARAM],
+    ["const { [SORT_PARAM]: sort } = searchParams", SORT_PARAM]
+  ]) {
+    assert.deepEqual(
+      parameterReads(source).map(({ name }) => name),
+      [expected],
+      source
     );
   }
-  return names;
-};
+  for (const source of [
+    "searchParams.entries()",
+    "useSearchParams().toString()",
+    "requestDeadlines.get(searchParams)",
+    "cleanSearchParams.get(incoming)"
+  ]) {
+    assert.deepEqual(parameterReads(source), [], source);
+  }
+  for (const source of [
+    "\nsearchParams.get(key)",
+    "\nsearchParams[key]",
+    "\nuseSearchParams().has(names[0])",
+    "\n(await props.searchParams).getAll(`${prefix}.in`)",
+    '\nparams.get("vi" + suffix)',
+    "\nkey in searchParams",
+    "\nconst { [key]: value } = searchParams"
+  ]) {
+    assert.throws(
+      () => checkReads("sample.tsx", source),
+      /sample\.tsx:2 reads a parameter named by/,
+      source
+    );
+  }
+  assert.throws(
+    () => checkReads("sample.tsx", '\nuseSearchParams().get("view")'),
+    /sample\.tsx:2 reads \?view, which the middleware drops/
+  );
+});
 
 test("every parameter named anywhere in a listing is one the middleware knows", () => {
   const files = listingModules();
   assert.ok(files.length > 100, String(files.length));
   const found = new Set();
+  const allowed = new Set();
   for (const file of files) {
-    if (OTHER_QUERIES.has(relative(src, file))) continue;
-    for (const name of parameterReads(file)) {
-      found.add(name);
-      assert.ok(
-        hasListingQuery(new URLSearchParams([[name, "1"]])),
-        `${relative(src, file)} reads ?${name}, which the middleware drops`
-      );
-    }
+    const reads = checkReads(relative(src, file), readFileSync(file, "utf8"));
+    reads.names.forEach((name) => found.add(name));
+    reads.allowed.forEach((entry) => allowed.add(entry));
   }
   assert.ok(found.has(PAGE_PARAM) && found.has(SORT_PARAM), [...found].join());
+  // An entry nothing needs any more would hide the next read of that name.
+  assert.deepEqual([...allowed].sort(), [...ALLOWED_READS.keys()].sort());
 });

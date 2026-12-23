@@ -9,7 +9,8 @@ import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const { MAX_GRAPHQL_ALIASES, MAX_GRAPHQL_FIELDS, MAX_GRAPHQL_TOKENS } = require("../src/storefront/graphql-limits.js");
 const { MAX_BASE64_BYTES } = require("../src/media/mcp-upload-tool.js");
-const jwt = createRequire(require.resolve("@strapi/admin/package.json"))("jsonwebtoken");
+const strapiRequire = createRequire(require.resolve("@strapi/strapi/package.json"));
+const jwt = createRequire(strapiRequire.resolve("@strapi/admin/package.json"))("jsonwebtoken");
 
 const PATHS = ["/graphql", "/graphql?storefront=catalog", "/graphql?storefront=checkout"];
 const repeat = (count, field) => Array.from({ length: count }, (_, index) => field(index)).join(" ");

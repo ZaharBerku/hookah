@@ -266,6 +266,10 @@ const createGate = (t, { env = {}, valid = [], users = [], publicRole = false, s
 };
 
 const INVALID = "Missing or invalid credentials";
+const NOT_STARTED = "x-request-not-started";
+const answer = (status) => (ctx) => {
+  ctx.status = status;
+};
 
 const assertRefused = (ctx, status, error) => {
   assert.equal(ctx.status, status);
@@ -277,6 +281,7 @@ const assertRefused = (ctx, status, error) => {
   } else assert.deepEqual(ctx.body, { error });
   assert.equal(ctx.sent["cache-control"], "no-store");
   assert.equal(ctx.sent["retry-after"], status === 503 ? "1" : undefined);
+  assert.equal(ctx.sent[NOT_STARTED], status === 503 ? "1" : undefined);
 };
 
 describe("the gate in front of the CMS", { timeout: 10_000 }, () => {
@@ -408,7 +413,7 @@ describe("the gate in front of the CMS", { timeout: 10_000 }, () => {
 
     const waiting = Array.from({ length: 48 }, () => gate.send("/graphql", { token: "shop", run }));
     assertRefused(await gate.send("/graphql", { token: "shop", run }).done, 503, "BUSY");
-    t.mock.timers.tick(4999);
+    t.mock.timers.tick(1499);
     await flush();
     assert.ok(waiting.every(({ ctx }) => ctx.status === 404));
     t.mock.timers.tick(1);
@@ -545,44 +550,139 @@ describe("the gate in front of the CMS", { timeout: 10_000 }, () => {
     await Promise.all(flood.map(({ done }) => done));
   });
 
-  test("log mode lets everything through at once and sums up what it would have refused", async (t) => {
+  test("log mode lets everything through at once and sums up what it saw to refuse", async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
-    const env = { REQUEST_GATE_MODE: "log", REQUEST_GATE_MAX_ACTIVE: "1", REQUEST_GATE_MAX_WAITING: "1" };
+    const env = { REQUEST_GATE_MODE: "log", REQUEST_GATE_MAX_ACTIVE: "1", REQUEST_GATE_MAX_WAITING: "0" };
     const gate = createGate(t, { env, valid: ["shop-token"] });
+    gate.registry.accept("revoked-token");
     const hold = Promise.withResolvers();
-    const run = () => hold.promise;
+    const after = (status) => async (ctx) => {
+      await hold.promise;
+      ctx.status = status;
+    };
+    const large = { "content-length": "300000" };
+    const carrier = { "x-np-key": "carrier-key" };
     const requests = [
-      gate.send("/api/products", { run }),
-      gate.send("/api/products", { run }),
-      gate.send("/graphql", { headers: { "content-length": "300000" }, run }),
-      gate.send("/graphql", { token: "random-token", run }),
-      gate.send("/graphql", { token: "shop-token", run }),
-      gate.send("/graphql", { token: "shop-token", run }),
-      gate.send("/graphql", { token: "shop-token", run }),
+      [200, gate.send("/api/products", { run: after(200) })],
+      [401, gate.send("/api/products", { run: after(401) })],
+      [200, gate.send("/graphql", { headers: large, run: after(200) })],
+      [401, gate.send("/graphql", { token: "random-token", headers: large, run: after(401) })],
+      [401, gate.send("/graphql", { token: "random-token", run: after(401) })],
+      [401, gate.send("/graphql", { token: "revoked-token", run: after(401) })],
+      [401, gate.send("/api/order-tracking/webhook", { headers: carrier, token: "other-token", run: after(401) })],
+      [200, gate.send("/graphql", { token: "shop-token", run: after(200) })],
+      [200, gate.send("/graphql", { token: "shop-token", run: after(200) })],
+      [503, gate.send("/graphql", { token: "shop-token", run: after(503) })],
     ];
-    assert.ok(requests.every(({ passed }) => passed === 1));
-    await flush();
+    assert.ok(requests.every(([, { passed }]) => passed === 1));
     hold.resolve();
-    for (const { done } of requests) assert.equal((await done).status, 200);
-    for (const request of requests) gate.leave(request);
-    await flush();
+    for (const [status, { done }] of requests) assert.equal((await done).status, status);
+    assert.deepEqual(gate.checks, []);
+    assert.equal(gate.registry.isKnown("shop-token"), true);
+    assert.equal(gate.registry.isKnown("revoked-token"), false);
     assert.deepEqual(gate.logs, []);
     t.mock.timers.tick(60_000);
     assert.equal(gate.logs.length, 1);
-    assert.match(gate.logs[0], /would have refused 5 requests/);
-    assert.match(gate.logs[0], /no credentials \/api\/products 2/);
-    assert.match(gate.logs[0], /body too large \/graphql 1/);
-    assert.match(gate.logs[0], /invalid credentials \/graphql 1/);
-    assert.match(gate.logs[0], /queue full \/graphql 1/);
-    assert.doesNotMatch(gate.logs[0], /token/);
+    assert.match(
+      gate.logs[0],
+      /would have refused 5 requests: no credentials \/api\/products 2, body too large \/graphql 2, invalid credentials \/graphql 1$/
+    );
     t.mock.timers.tick(600_000);
     assert.equal(gate.logs.length, 1);
 
-    const later = gate.send("/graphql", { token: "shop-token" });
-    assert.equal((await later.done).status, 200);
-    await flush();
+    assert.equal((await gate.send("/graphql", { token: "shop-token" }).done).status, 200);
     t.mock.timers.tick(60_000);
     assert.equal(gate.logs.length, 1);
+  });
+
+  test("log mode survives a failure of its own bookkeeping, before and after the answer", async (t) => {
+    let now = 0;
+    t.mock.method(Date, "now", () => now);
+    const gate = createGate(t, { env: { REQUEST_GATE_MODE: "log" }, valid: ["shop"] });
+    const fail = () => {
+      throw new Error("lookup of random-token failed");
+    };
+    for (const method of ["isKnown", "accept"]) {
+      const broken = t.mock.method(gate.registry, method, fail);
+      const request = gate.send("/graphql", { token: "shop" });
+      assert.equal((await request.done).status, 200);
+      assert.equal(request.passed, 1);
+      assert.equal(broken.mock.callCount(), 1);
+      broken.mock.restore();
+      now += 61_000;
+    }
+    assert.equal(gate.logs.length, 2);
+    assert.doesNotMatch(gate.logs.join(), /random-token/);
+  });
+
+  test("a refusal for lack of room says that the request did not start", async (t) => {
+    const hold = Promise.withResolvers();
+    const env = { REQUEST_GATE_MAX_ACTIVE: "0" };
+    const gate = createGate(t, { env, valid: ["shop"], authenticate: () => hold.promise });
+    gate.registry.accept("shop");
+    const flood = Array.from({ length: 9 }, (_, index) => gate.send("/graphql", { token: `random-${index}` }));
+    for (const path of ["/graphql", "/api/products"]) {
+      for (const token of ["shop", "late"]) {
+        const request = gate.send(path, { token });
+        assert.equal((await request.done).status, 503);
+        assert.deepEqual([request.ctx.sent[NOT_STARTED], request.ctx.sent["retry-after"]], ["1", "1"]);
+        assert.equal(request.passed, 0);
+      }
+    }
+    hold.resolve();
+    for (const { done } of flood) assert.equal((await done).sent[NOT_STARTED], undefined);
+  });
+
+  test("an answer to a request that started is never marked as not started", async (t) => {
+    const gate = createGate(t, { env: { REQUEST_GATE_MAX_ACTIVE: "1" }, valid: ["shop", "new"] });
+    gate.registry.accept("shop");
+    const hold = Promise.withResolvers();
+    const active = gate.send("/graphql", { token: "shop", run: () => hold.promise });
+    const failed = gate.send("/graphql", { token: "shop", run: answer(503) });
+    const thrown = gate.send("/graphql", { token: "shop", run: () => { throw new Error("The handler failed"); } });
+    await flush();
+    assert.deepEqual([failed.passed, thrown.passed], [0, 0]);
+    hold.resolve();
+    await active.done;
+    assert.equal((await failed.done).status, 503);
+    await assert.rejects(thrown.done, /The handler failed/);
+    const unknown = gate.send("/api/orders", { token: "new", run: answer(503) });
+    const webhook = gate.send("/api/order-tracking/webhook", { headers: { "x-np-key": "key" }, run: answer(503) });
+    for (const { done } of [unknown, webhook]) assert.equal((await done).status, 503);
+    for (const request of [active, failed, thrown, unknown, webhook]) {
+      assert.equal(request.passed, 1);
+      assert.equal(NOT_STARTED in request.ctx.sent, false);
+    }
+  });
+
+  test("a gate that refuses nothing marks nothing", async (t) => {
+    for (const mode of ["log", "off"]) {
+      const gate = createGate(t, { env: { REQUEST_GATE_MODE: mode, REQUEST_GATE_MAX_ACTIVE: "0" }, valid: ["shop"] });
+      gate.registry.accept("shop");
+      for (const options of [{}, { token: "random" }, { token: "shop" }]) {
+        const { ctx, done, passed } = gate.send("/graphql", { ...options, run: answer(503) });
+        await done;
+        assert.deepEqual([ctx.status, passed, ctx.sent], [503, 1, {}]);
+      }
+    }
+  });
+
+  test("a known caller waits no longer than the storefront does", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const gate = createGate(t, { valid: ["shop"] });
+    gate.registry.accept("shop");
+    const hold = Promise.withResolvers();
+    const running = Array.from({ length: 6 }, () => gate.send("/graphql", { token: "shop", run: () => hold.promise }));
+    const waiting = gate.send("/graphql", { token: "shop" });
+    t.mock.timers.tick(1499);
+    await flush();
+    assert.equal(waiting.ctx.status, 404);
+    t.mock.timers.tick(1);
+    await flush();
+    assertRefused(waiting.ctx, 503, "BUSY");
+    assert.equal(waiting.passed, 0);
+    hold.resolve();
+    await Promise.all(running.map(({ done }) => done));
   });
 
   test("switched off, the gate checks nothing", async (t) => {
@@ -631,6 +731,7 @@ describe("the gate in front of the CMS", { timeout: 10_000 }, () => {
         assert.equal(ctx.status, status);
         assert.deepEqual(ctx.body.errors.map(({ extensions }) => extensions), [{ code }]);
         assert.equal(ctx.sent["retry-after"], status === 503 ? "1" : undefined);
+        assert.equal(ctx.sent[NOT_STARTED], status === 503 ? "1" : undefined);
       }
       assertRefused(await gate.send("/api/products", options).done, status, error);
     }
@@ -743,10 +844,10 @@ describe("the gate in front of the CMS", { timeout: 10_000 }, () => {
   });
 
   test("the mode is logged at start-up, with a warning when its value is not recognised", async (t) => {
-    for (const [value, mode] of [[undefined, "enforce"], ["enforce", "enforce"], [" LOG ", "log"], ["off", "off"]]) {
+    const uncounted = 'log, "queue full" and "queue of unknown credentials full" are not counted';
+    for (const [value, mode] of [[undefined, "enforce"], ["enforce", "enforce"], [" LOG ", uncounted], ["off", "off"]]) {
       const gate = createGate(t, { env: value === undefined ? {} : { REQUEST_GATE_MODE: value } });
-      assert.equal(gate.infos.length, 1);
-      assert.match(gate.infos[0], new RegExp(`\\b${mode}$`));
+      assert.deepEqual(gate.infos, [`Request gate mode: ${mode}`]);
       assert.deepEqual(gate.logs, []);
     }
     const gate = createGate(t, { env: { REQUEST_GATE_MODE: "logg-abcdefghijklmnopqrstuvwxyz" } });
@@ -832,6 +933,39 @@ describe("credential checks shared by the gate and the storefront lanes", { time
     });
   }
 
+  test("in log mode random tokens outside the lanes take no place from a lane's own check", async (t) => {
+    const hold = Promise.withResolvers();
+    const gate = createGate(t, { env: { REQUEST_GATE_MODE: "log" }, lanes: true, valid: ["shop"] });
+    const flood = Array.from({ length: 20 }, (_, index) =>
+      gate.send("/graphql", { token: `random-${index}`, run: () => hold.promise })
+    );
+    await flush();
+    assert.ok(flood.every(({ passed }) => passed === 1));
+    assert.deepEqual(gate.checks, []);
+    for (const lane of Object.keys(lanes)) {
+      gate.registry.reject("shop");
+      gate.checks.length = 0;
+      assert.equal((await sendTo(gate, lane, { token: "shop" }).done).status, 200, lane);
+      // The lane's check, then the authentication of a read inside its queue.
+      assert.deepEqual(gate.checks, lane === "state" ? ["shop"] : ["shop", "shop"], lane);
+    }
+    hold.resolve();
+    await Promise.all(flood.map(({ done }) => done));
+  });
+
+  test("a lane that has no room does not mark its answer", async (t) => {
+    const gate = createGate(t, { lanes: true, valid: ["shop"] });
+    gate.registry.accept("shop");
+    const hold = Promise.withResolvers();
+    const reads = Array.from({ length: 5 }, () => sendTo(gate, "checkout", { token: "shop", run: () => hold.promise }));
+    const { ctx, done } = sendTo(gate, "checkout", { token: "shop" });
+    await done;
+    assert.deepEqual([ctx.status, ctx.body, ctx.sent["retry-after"]], [503, LANE_BUSY, "1"]);
+    assert.equal(NOT_STARTED in ctx.sent, false);
+    hold.resolve();
+    await Promise.all(reads.map((read) => read.done));
+  });
+
   test("with the gate off, a user's token gets the lane's own refusal and stays unknown", async (t) => {
     const gate = createGate(t, { env: { REQUEST_GATE_MODE: "off" }, lanes: true, users: ["user-jwt"] });
     for (const lane of Object.keys(lanes)) {
@@ -860,9 +994,6 @@ describe("credential checks shared by the gate and the storefront lanes", { time
   test("with the gate off, a publication read forgets a token Strapi no longer accepts", async (t) => {
     const gate = createGate(t, { env: { REQUEST_GATE_MODE: "off" }, lanes: true });
     gate.registry.accept("shop");
-    const answer = (status) => (ctx) => {
-      ctx.status = status;
-    };
     await sendTo(gate, "state", { token: "shop", run: answer(403) }).done;
     assert.equal(gate.registry.isKnown("shop"), true);
     await sendTo(gate, "state", { token: "shop", run: answer(401) }).done;

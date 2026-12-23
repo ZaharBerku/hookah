@@ -22,7 +22,11 @@ const UNKNOWN_BUSY = { ...BUSY, reason: "queue of unknown credentials full" };
 const refuse = (ctx, graphql, refusal) => {
   const { status, error, message } = refusal;
   ctx.set("Cache-Control", "no-store");
-  if (status === 503) ctx.set("Retry-After", "1");
+  if (status === 503) {
+    ctx.set("Retry-After", "1");
+    // The storefront sends an order again on this header, so only an answer given before next() may carry it.
+    ctx.set("X-Request-Not-Started", "1");
+  }
   if (refusal === INVALID && !graphql) {
     // The answer Strapi itself gives to a token it does not accept.
     ctx.unauthorized(message);
@@ -39,7 +43,8 @@ const readMode = (log) => {
   if (!recognised) {
     log.warn(`REQUEST_GATE_MODE ${JSON.stringify(value.slice(0, 20))} is not recognised, the request gate will enforce`);
   }
-  log.info(`Request gate mode: ${mode}`);
+  const uncounted = mode === "log" ? `, "${BUSY.reason}" and "${UNKNOWN_BUSY.reason}" are not counted` : "";
+  log.info(`Request gate mode: ${mode}${uncounted}`);
   return mode;
 };
 
@@ -53,7 +58,7 @@ module.exports = (_config, { strapi }) => {
   const knownCallers = createReadQueue({
     maxActive: queueLimit("REQUEST_GATE_MAX_ACTIVE", 6),
     maxWaiting: queueLimit("REQUEST_GATE_MAX_WAITING", 48),
-    waitMs: queueLimit("REQUEST_GATE_WAIT_MS", 5000, MAX_WAIT_MS),
+    waitMs: queueLimit("REQUEST_GATE_WAIT_MS", 1500, MAX_WAIT_MS),
   });
   const refusals = createRefusalCounter();
   const outcome = mode === "log" ? "would have refused" : "refused";
@@ -77,10 +82,24 @@ module.exports = (_config, { strapi }) => {
     strapi.log.error(`The request gate failed and let a request through: ${error?.code ?? error?.name}`);
   };
 
-  const admit = async (ctx, { lane, webhook, bearer, declaredLength, sizeLimit }) => {
+  const attempt = (step) => {
+    try {
+      step();
+    } catch (error) {
+      reportFailure(error);
+    }
+  };
+
+  const refusalOnSight = ({ webhook, bearer, declaredLength, sizeLimit }) => {
     if (declaredLength > sizeLimit) return TOO_LARGE;
+    return webhook || bearer ? null : NO_CREDENTIALS;
+  };
+
+  const admit = async (ctx, request) => {
+    const { lane, webhook, bearer } = request;
+    const refused = refusalOnSight(request);
+    if (refused) return refused;
     if (webhook) return PASS;
-    if (!bearer) return NO_CREDENTIALS;
     const { busy, refusal } = registry.isKnown(bearer) ? {} : await checkCredential(ctx, bearer);
     if (busy) return UNKNOWN_BUSY;
     if (refusal) return INVALID;
@@ -94,39 +113,25 @@ module.exports = (_config, { strapi }) => {
     else if (ctx.status < 500 && isApiToken(ctx.state.auth)) registry.accept(bearer);
   };
 
-  return async (ctx, next) => {
-    let request;
-    try {
-      request = classify(ctx);
-    } catch (error) {
-      reportFailure(error);
-      return next();
-    }
-    if (!request.gated) return next();
+  const observe = async (ctx, next, request) => {
+    let unknown = false;
+    attempt(() => {
+      const refusal = refusalOnSight(request);
+      if (refusal) countRefusal(refusal.reason, ctx.path);
+      else unknown = !request.webhook && !registry.isKnown(request.bearer);
+    });
+    await next();
+    attempt(() => {
+      if (unknown && ctx.status === 401) countRefusal(INVALID.reason, ctx.path);
+      learn(ctx, request);
+    });
+  };
 
-    const admission = admit(ctx, request).catch((error) => {
+  const enforce = async (ctx, next, request) => {
+    const verdict = await admit(ctx, request).catch((error) => {
       reportFailure(error);
       return PASS;
     });
-
-    if (mode === "log") {
-      let finished = false;
-      admission.then((verdict) => {
-        // A finished request leaves the queue it was only counted in.
-        const left = verdict.status === 503 && (finished || ctx.res.destroyed);
-        if (verdict.reason && !left) countRefusal(verdict.reason, ctx.path);
-      });
-      try {
-        await next();
-        learn(ctx, request);
-      } finally {
-        finished = true;
-        admission.then((verdict) => verdict.release?.());
-      }
-      return;
-    }
-
-    const verdict = await admission;
     if (verdict.reason) {
       if (!ctx.res.destroyed) countRefusal(verdict.reason, ctx.path);
       refuse(ctx, request.graphql, verdict);
@@ -135,9 +140,21 @@ module.exports = (_config, { strapi }) => {
     try {
       if (ctx.res.destroyed) return;
       await next();
-      learn(ctx, request);
+      attempt(() => learn(ctx, request));
     } finally {
       verdict.release?.();
     }
+  };
+
+  const handle = mode === "log" ? observe : enforce;
+  return (ctx, next) => {
+    let request;
+    try {
+      request = classify(ctx);
+    } catch (error) {
+      reportFailure(error);
+      return next();
+    }
+    return request.gated ? handle(ctx, next, request) : next();
   };
 };

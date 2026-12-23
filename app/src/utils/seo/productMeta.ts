@@ -28,6 +28,10 @@ export interface ProductSeoTexts {
   details: string;
   danglingWords: string;
   referringWords: string;
+  demonstrativeWords: string;
+  differencePhrases: string;
+  additiveWords: string;
+  productWords: string;
   connectiveWords: string;
   types: TypePhrases;
 }
@@ -265,7 +269,12 @@ const productDetails = (
   const { full, short } = nameForms(product, name);
   const lead = withoutLeadingName(summary.replace(/…$/, ""), short);
   const list = sentences(lead.text);
-  if (summary.endsWith("…") && list.length) list[list.length - 1] += "…";
+  if (summary.endsWith("…") && list.length) {
+    const last = list[list.length - 1];
+    list[list.length - 1] = /[.!?]$/.test(last)
+      ? `${last}…`
+      : `${wordCut(`${last} `, last.length + 1, dangling) || last}…`;
+  }
   let passedOver = lead.dropped;
   const [first] = list;
   if (
@@ -282,16 +291,54 @@ const productDetails = (
 };
 
 const REFERENCE_WINDOW = 5;
+const OPENING_NOUN_REACH = 3;
 
-const opensWithReference = (
-  sentence: string,
-  referring: Set<string>,
-  connective: Set<string>
-) => {
-  const opening = words(sentence).slice(0, REFERENCE_WINDOW);
-  return (
-    connective.has(opening[0]) || opening.some((word) => referring.has(word))
+interface PointingWords {
+  referring: Set<string>;
+  demonstrative: Set<string>;
+  difference: string[];
+  additive: Set<string>;
+  product: string[];
+  connective: Set<string>;
+}
+
+// A demonstrative right after a dash is the copula of a definition
+// ("X — this is Y") and points at nothing.
+const sentenceWords = (sentence: string) =>
+  Array.from(sentence.matchAll(/([—–-]\s*)?([\p{L}\p{N}'’]+)/gu)).map(
+    ([, dash, word]) => ({ word: word.toLowerCase(), copula: !!dash })
   );
+
+// A strict opening shares nothing with the sentence before it. A relaxed one
+// may also say "also" after its first word, and may use a demonstrative that
+// is followed by the product's own noun (up to three words on when it is the
+// first word), because the offer has just named the product.
+const pointsBack = (
+  sentence: string,
+  name: string,
+  pointing: PointingWords,
+  relaxed: boolean
+) => {
+  const all = sentenceWords(sentence);
+  const opening = all.slice(0, REFERENCE_WINDOW);
+  if (opening.length && pointing.connective.has(opening[0].word)) return true;
+  const phrase = ` ${opening.map(({ word }) => word).join(" ")} `;
+  if (pointing.difference.some((entry) => phrase.includes(` ${entry} `)))
+    return true;
+  const namesProduct = (index: number) =>
+    all
+      .slice(index + 1, index + 1 + (index === 0 ? OPENING_NOUN_REACH : 1))
+      .some(
+        (next) =>
+          pointing.product.some((stem) => next.word.startsWith(stem)) ||
+          repeatsName(name, next.word)
+      );
+  return opening.some(({ word, copula }, index) => {
+    if (pointing.referring.has(word)) return true;
+    if (pointing.additive.has(word)) return !relaxed || index === 0;
+    if (!pointing.demonstrative.has(word) || copula) return false;
+    return !relaxed || !namesProduct(index);
+  });
 };
 
 const isDangling = (
@@ -393,23 +440,32 @@ export const buildProductDescription = (
   if (offer.length > offerRoom) return `${truncate(offer, offerRoom)}${notice}`;
   const dangling = new Set(texts.danglingWords.split(" "));
   const { list: own, passedOver } = productDetails(product, name, dangling);
-  const referring = new Set(texts.referringWords.split(" "));
-  const connective = new Set(texts.connectiveWords.split(" "));
-  const standsAlone = (start: number) =>
+  const list = (words: string) => new Set(words.split(" "));
+  const pointing = {
+    referring: list(texts.referringWords),
+    demonstrative: list(texts.demonstrativeWords),
+    difference: texts.differencePhrases.split(","),
+    additive: list(texts.additiveWords),
+    product: texts.productWords.split(" "),
+    connective: list(texts.connectiveWords)
+  };
+  const standsAlone = (start: number, relaxed: boolean) =>
     (start === 0 && !passedOver) ||
-    !opensWithReference(own[start], referring, connective);
+    !pointsBack(own[start], product.name, pointing, relaxed);
   const describe = (lead: string) => {
     const room = PRODUCT_DESCRIPTION_LIMIT - lead.length - 1;
-    const fitted = own
-      .map((_, start) =>
-        standsAlone(start)
-          ? fitDetails(own.slice(start).join(" "), room, dangling)
-          : ""
-      )
-      .find(
-        (text) =>
-          text && freshWords(text, product.name, dangling) >= MIN_FRESH_WORDS
-      );
+    const fit = (relaxed: boolean) =>
+      own
+        .map((_, start) =>
+          standsAlone(start, relaxed)
+            ? fitDetails(own.slice(start).join(" "), room, dangling)
+            : ""
+        )
+        .find(
+          (text) =>
+            text && freshWords(text, product.name, dangling) >= MIN_FRESH_WORDS
+        );
+    const fitted = fit(false) ?? fit(true);
     const details = fitted ?? fitDetails(texts.details, room, dangling);
     return {
       own: Boolean(fitted),

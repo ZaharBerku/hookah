@@ -561,7 +561,7 @@ const liveCase = ({
   expected
 }) => ({
   texts,
-  adult: group === "tobacco",
+  adult: group === "tobacco" || group === "bong",
   passedOver,
   expected,
   product: {
@@ -718,7 +718,7 @@ const liveCases = [
     ],
     passedOver: "Це стигла полуниця",
     expected:
-      "Безтютюнова суміш SWIPE Strawberry (Полуниця) 50 гр — 120 грн. Доставка Новою поштою по Україні. 18+. Продаж лише особам від 18 років."
+      "Безтютюнова суміш SWIPE Strawberry (Полуниця) 50 гр — 120 грн. Доставка Новою поштою по Україні. 18+. Полуничний смак Strawberry той самий у пачці 100 г…"
   }),
   liveCase({
     texts: uk,
@@ -738,6 +738,411 @@ const liveCases = [
       "Безтютюнова суміш SWIPE Pink Lemonade (Рожевий лимонад) 250 г — 350 грн. Доставка Новою поштою по Україні. 18+. У смаку лимонаду поєднуються малина й лимон."
   })
 ];
+
+const pronounsCases = [
+  liveCase({
+    texts: uk,
+    group: "accessory",
+    name: "Колба для кальяну Gorilla Craft Black and Green",
+    brandName: "Gorilla",
+    price: 690,
+    numberOf: 10,
+    paragraphs: [
+      "Колба для кальяну Gorilla Craft Black and Green належить до моделі Craft українського бренду Gorilla. Форма у неї краплеподібна, дно масивне, а колір поєднує чорний і зелений.",
+      "Внутрішня висота колби 23,5 см, загальна 26 см. Шийка має внутрішній діаметр 4,5 см і зовнішній 6,9 см, шахта тримається в ній на ущільнювачі. Якщо ущільнювач вашої шахти розрахований на інший отвір, підходящий є в розділі ущільнювачів."
+    ],
+    passedOver: "Форма у неї",
+    expected:
+      "Колба для кальяну Gorilla Craft Black and Green — 690 грн. Доставка Новою поштою по Україні. Внутрішня висота колби 23,5 см, загальна 26 см."
+  }),
+  liveCase({
+    texts: uk,
+    group: "hookah",
+    name: "Шахта кальяну Hornet B Червоний",
+    brandName: "Hornet",
+    price: 1699,
+    numberOf: 10,
+    paragraphs: [
+      "Шахта кальяну Hornet B Червоний прикрашена червоним полум’ям, яке проходить уздовж усього корпусу. Під неї підходить колба Yahya Craft Mini; шланг Soft Touch і дифузор уже є в наборі.",
+      "Колбу й чашу до Hornet B підбирають окремо.",
+      "Замовити шахту кальяну Hornet B у кольорі «Червоний» можна в інтернет-магазині Hookah Store з доставкою по всій Україні. Інші кольори Hornet B можна обрати на цій сторінці."
+    ],
+    passedOver: "Під неї",
+    expected:
+      "Шахта кальяну Hornet B Червоний — 1699 грн. Доставка Новою поштою по Україні. Колбу й чашу до Hornet B підбирають окремо. Замовити шахту кальяну Hornet B…"
+  }),
+  liveCase({
+    texts: ru,
+    group: "hookah",
+    name: "Шахта кальяна Hornet B Красный",
+    brandName: "Hornet",
+    price: 1699,
+    numberOf: 10,
+    paragraphs: [
+      "Шахта кальяна Hornet B Красный украшена красным пламенем, которое проходит вдоль всего корпуса. К ней подходит колба Yahya Craft Mini; шланг Soft Touch и диффузор уже есть в наборе.",
+      "Колбу и чашу к Hornet B подбирают отдельно.",
+      "Заказать шахту кальяна Hornet B в цвете «Красный» можно в интернет-магазине Hookah Store с доставкой по всей Украине. Другие цвета Hornet B можно выбрать на этой странице."
+    ],
+    passedOver: "К ней",
+    expected:
+      "Шахта кальяна Hornet B Красный — 1699 грн. Доставка Новой почтой по Украине. Колбу и чашу к Hornet B подбирают отдельно. Заказать шахту кальяна Hornet B…"
+  }),
+  liveCase({
+    texts: ru,
+    group: "hookah",
+    name: "Кальян HOOKAH BMW X5 Black",
+    brandName: "HOOKAH",
+    price: 3100,
+    numberOf: 1,
+    paragraphs: [
+      "У кальяна HOOKAH BMW X5 Black тёмная рельефная колба с широким дном и узким горлом. Над ней прямая чёрная шахта. Высота кальяна 60 см.",
+      "Сердечник шахты и трубка, которая опускается в воду, сделаны из нержавеющей стали. В месте соединения с колбой стоит уплотнитель.",
+      "Купить кальян BMW X5 Black можно вместе с чашей и щипцами для угля. В коробке также есть силиконовый шланг с мундштуком. Сравнить расцветки можно на фото синего BMW X5 и красного."
+    ],
+    passedOver: "Над ней",
+    expected:
+      "Кальян HOOKAH BMW X5 Black — 3100 грн. Доставка Новой почтой по Украине. Высота кальяна 60 см. Сердечник шахты и трубка, которая опускается в воду, сделаны…"
+  }),
+  liveCase({
+    texts: ru,
+    group: "hookah",
+    name: "Шахта кальяна Replica Misha Small Black",
+    brandName: "Replica",
+    price: 1780,
+    numberOf: 1,
+    paragraphs: [
+      "У Replica Misha Small Black прямая чёрная шахта из нержавеющей стали. Сверху на ней расположена широкая плоская тарелка с подвеской в виде медвежонка.",
+      "В наборе есть шланг, мундштук с чёрной вставкой и уплотнители для колбы и чаши. Чаша и колба в перечне комплектации не указаны. Перед тем как купить шахту кальяна Misha Small, уточните у менеджера, входит ли в набор колба.",
+      "Сравнить чёрную шахту с синей можно на фото Misha Small Blue."
+    ],
+    passedOver: "Сверху на ней",
+    expected:
+      "Шахта кальяна Replica Misha Small Black — 1780 грн. Доставка Новой почтой по Украине. В наборе есть шланг, мундштук с чёрной вставкой и уплотнители для колбы…"
+  }),
+  liveCase({
+    texts: uk,
+    group: "bong",
+    name: "Трубка скляна MISTIQ 10 см, колір в асортименті",
+    brandName: "MISTIQ",
+    price: 280,
+    numberOf: 10,
+    paragraphs: [
+      "Трубка скляна MISTIQ 10 см, колір в асортименті — гладка скляна трубка MISTIQ для курильних сумішей. Колір у неї в асортименті, тому відтінок вашої трубки може відрізнятися від фото. Довжина 10 см.",
+      "Ця трубка гладка, без фігурних деталей, тому її легко мити. Тієї ж довжини MISTIQ 10 см у формі оленя і MISTIQ 10 см у формі слона зроблені у вигляді тварин.",
+      "Для трав'яних сумішей підходить не лише трубка. Хтось віддає перевагу готовим конусам, наприклад Dutch Cones Blue King Size, а інші варіанти зібрані в розділі папір і конуси. Скляну трубку на відміну від паперу використовують багато разів, її достатньо мити спиртом із сіллю. Інші моделі шукайте серед скляних трубок."
+    ],
+    passedOver: "Колір у неї",
+    expected:
+      "Трубка скляна MISTIQ 10 см, колір в асортименті — 280 грн. Доставка Новою поштою по Україні. 18+. Довжина 10 см. Ця трубка гладка, без фігурних деталей, тому…"
+  }),
+  liveCase({
+    texts: uk,
+    group: "accessory",
+    name: "Регулятор жару (калауд) Yahya Ignis",
+    brandName: "YAHYA",
+    price: 130,
+    numberOf: 6,
+    paragraphs: [
+      "Регулятор жару Yahya Ignis — це ефективний та зручний аксесуар для кальяну, що забезпечує контроль температури вугілля під час куріння. Завдяки йому можна уникнути перегріву чаші та забезпечити рівномірне розподілення тепла. Це дозволяє зберегти смак тютюну і отримати більш приємне куріння без ризику спалити суміш.",
+      "Виготовлений з високоякісного алюмінію, Yahya Ignis має високу термостійкість, що робить його надійним при частому використанні. Алюміній відомий своєю легкістю, тому пристрій не додає зайвої ваги до кальяну, що є додатковою перевагою для користувачів, які шукають практичність. Конструкція цього регулятора розроблена таким чином, що дозволяє користувачеві зручно регулювати кількість тепла, яке передається до чаші."
+    ],
+    passedOver: "Завдяки йому",
+    expected:
+      "Регулятор жару (калауд) Yahya Ignis — 130 грн. Доставка Новою поштою по Україні. Характеристики й фото — на сторінці товару."
+  }),
+  liveCase({
+    texts: ru,
+    group: "accessory",
+    name: "Регулятор жара (калауд) Yahya Ignis",
+    brandName: "YAHYA",
+    price: 130,
+    numberOf: 6,
+    paragraphs: [
+      "Регулятор жара Yahya Ignis — это эффективный и удобный аксессуар для кальяна, который обеспечивает контроль температуры угля во время курения. Благодаря ему можно избежать перегрева чаши и обеспечить равномерное распределение тепла. Это позволяет сохранить вкус табака и получить более приятное курение без риска сжечь смесь.",
+      "Изготовленный из высококачественного алюминия, Yahya Ignis обладает высокой термостойкостью, что делает его надежным при частом использовании. Алюминий известен своей легкостью, поэтому устройство не добавляет лишнего веса к кальяну, что является дополнительным преимуществом для пользователей, ищущих практичность. Конструкция этого регулятора разработана таким образом, что позволяет пользователю удобно регулировать количество тепла, передаваемого к чаше."
+    ],
+    passedOver: "Благодаря ему",
+    expected:
+      "Регулятор жара (калауд) Yahya Ignis — 130 грн. Доставка Новой почтой по Украине. Характеристики и фото — на странице товара."
+  }),
+  liveCase({
+    texts: ru,
+    group: "bong",
+    name: "Бонг стеклянный Micro 10 см, Ø 28 мм, шлиф 14,5 мм",
+    brandName: "Micro",
+    price: 297,
+    numberOf: 10,
+    paragraphs: [
+      "Бонг стеклянный Micro 10 см, Ø 28 мм, шлиф 14,5 мм — миниатюрный стеклянный бонг высотой 10 см с колбой 28 мм и шлифом 14,5 мм. При таком размере у него стандартный шлиф, поэтому к нему подходят обычные сменные чаши. Перколятора, шипов и кикера нет.",
+      "У многих карманных бонгов чаша фиксированная, и если она треснет, приходится менять весь бонг. Здесь чашу на 14,5 мм просто вынимают и заменяют. Например, чаша с малым отверстием задерживает мелкую смесь, а запасная чаша позволяет мыть одну, пока пользуетесь другой."
+    ],
+    passedOver: "При таком размере",
+    expected:
+      "Бонг стеклянный Micro 10 см, Ø 28 мм, шлиф 14,5 мм — 297 грн. Доставка Новой почтой по Украине. 18+. Перколятора, шипов и кикера нет. У многих карманных бонгов…"
+  })
+];
+
+const ownNounCases = [
+  liveCase({
+    texts: uk,
+    group: "accessory",
+    name: "Ущільнювач під шланг YAHYA Black",
+    brandName: "YAHYA",
+    price: 39,
+    numberOf: 0,
+    paragraphs: [
+      "Ущільнювач під шланг YAHYA Black закриває з'єднання шланга з шахтою. Це чорний силіконовий ущільнювач із зовнішнім діаметром 1,5 см, внутрішнім 1 см і висотою 2 см.",
+      "Замовити ущільнювач під шланг YAHYA Black можна в інтернет-магазині Hookah Store з доставкою по всій Україні."
+    ],
+    passedOver: undefined,
+    expected:
+      "Ущільнювач під шланг YAHYA Black: ціна 39 грн, зараз немає в наявності. Це чорний силіконовий ущільнювач із зовнішнім діаметром 1,5 см, внутрішнім 1 см…"
+  }),
+  liveCase({
+    texts: ru,
+    group: "accessory",
+    name: "Чёрная корзина для угля Hornet Big",
+    brandName: "Hornet",
+    price: 649,
+    numberOf: 10,
+    paragraphs: [
+      "Диаметр Hornet Big — 17,5 см, высота — 55 см. Это самая большая корзина среди моделей Big, Classic и Small."
+    ],
+    passedOver: undefined,
+    expected:
+      "Чёрная корзина для угля Hornet Big — 649 грн. Доставка Новой почтой по Украине. Это самая большая корзина среди моделей Big, Classic и Small."
+  }),
+  liveCase({
+    texts: ru,
+    group: "accessory",
+    name: "Уплотнитель под подсветку YAHYA LED",
+    brandName: "YAHYA",
+    price: 45,
+    numberOf: 10,
+    paragraphs: [
+      "Уплотнитель под подсветку YAHYA LED предназначен для LED-подсветки колбы кальяна. Это силиконовый уплотнитель американской марки YAHYA, практичный в использовании и уходе.",
+      "Заказать уплотнитель под подсветку YAHYA LED можно в интернет-магазине Hookah Store с доставкой по всей Украине."
+    ],
+    passedOver: undefined,
+    expected:
+      "Уплотнитель под подсветку YAHYA LED — 45 грн. Доставка Новой почтой по Украине. Это силиконовый уплотнитель американской марки YAHYA, практичный…"
+  }),
+  liveCase({
+    texts: uk,
+    group: "hookah",
+    name: "Кальян HOOKAH Magnum Green",
+    brandName: "HOOKAH",
+    price: 1740,
+    numberOf: 1,
+    paragraphs: [
+      "У кальяні HOOKAH Magnum Green алюмінієву шахту доповнюють колба та шланг із пружиною біля конектора. До цієї моделі вже підібрано чашу, мундштук та ущільнювачі. Щипці для вугілля також є в коробці."
+    ],
+    passedOver: undefined,
+    expected:
+      "Кальян HOOKAH Magnum Green — 1740 грн. Доставка Новою поштою по Україні. До цієї моделі вже підібрано чашу, мундштук та ущільнювачі. Щипці для вугілля також…"
+  })
+];
+
+const laterCases = [
+  liveCase({
+    texts: uk,
+    group: "accessory",
+    name: "Колба для кальяну Gorilla Bell Black and Red",
+    brandName: "Gorilla",
+    price: 670,
+    numberOf: 10,
+    paragraphs: [
+      "Колба для кальяну Gorilla Bell Black and Red виготовлена в Україні і поєднує чорний та червоний. Її внутрішня висота 28 см, шийка 4,5 см всередині і 6,9 см зовні.",
+      "Шахту в цій колбі тримає ущільнювач. Якщо ваш розрахований на ширшу або вужчу шийку, підберіть ущільнювач для кальяну під отвір 4,5 см.",
+      "Червоний на чорному поєднується з чорною шахтою і червоними аксесуарами, наприклад шлангом чи мундштуком. Нейтральніший варіант цієї моделі є в Gorilla Bell Black and White, а синій замість червоного має Bell Black and Blue."
+    ],
+    passedOver: "Якщо ваш",
+    expected:
+      "Колба для кальяну Gorilla Bell Black and Red — 670 грн. Доставка Новою поштою по Україні. Червоний на чорному поєднується з чорною шахтою і червоними…"
+  }),
+  liveCase({
+    texts: ru,
+    group: "accessory",
+    name: "Колба для кальяна Gorilla Bell Black and Red",
+    brandName: "Gorilla",
+    price: 670,
+    numberOf: 10,
+    paragraphs: [
+      "Колба для кальяна Gorilla Bell Black and Red произведена в Украине и сочетает черный и красный. Ее внутренняя высота 28 см, горлышко 4,5 см внутри и 6,9 см снаружи.",
+      "Шахту в этой колбе держит уплотнитель. Если ваш рассчитан на более широкое или узкое горлышко, подберите уплотнитель для кальяна под отверстие 4,5 см.",
+      "Красный на черном сочетается с черной шахтой и красными аксессуарами, например шлангом или мундштуком. Более нейтральный вариант этой модели есть в Gorilla Bell Black and White, а синий вместо красного имеет Bell Black and Blue."
+    ],
+    passedOver: "Если ваш",
+    expected:
+      "Колба для кальяна Gorilla Bell Black and Red — 670 грн. Доставка Новой почтой по Украине. Красный на черном сочетается с черной шахтой и красными аксессуарами…"
+  }),
+  liveCase({
+    texts: uk,
+    group: "accessory",
+    name: "Чаша для кальяну Gusto Bowls Turkish v2.0 Black",
+    brandName: "Gusto Bowls",
+    price: 340,
+    numberOf: 10,
+    paragraphs: [
+      "Чаша для кальяну Gusto Bowls Turkish v2.0 Black зроблена з глини в Україні, висота 8,5 см, колір чорний. За типом це класична чаша.",
+      "Перша Gusto Bowls Turkish нижча, 7 см, і належить до турок. Версія 2.0 вища на півтора сантиметра. Чорна чаша не контрастує з темною шахтою і менше показує нагар. Для темного кальяну це спокійний варіант без яскравих акцентів.",
+      "Чашу накривають фольгою або калаудом, варіанти пристроїв є серед калаудів для кальяну. Свої чаші Gusto Bowls, за словами бренду, формує на гончарному крузі. Колір і висота 8,5 см стосуються саме версії 2.0 Black."
+    ],
+    passedOver: "Перша Gusto",
+    expected:
+      "Чаша для кальяну Gusto Bowls Turkish v2.0 Black — 340 грн. Доставка Новою поштою по Україні. Чорна чаша не контрастує з темною шахтою і менше показує нагар."
+  }),
+  liveCase({
+    texts: ru,
+    group: "accessory",
+    name: "Чаша для кальяна Gusto Bowls Turkish v2.0 Black",
+    brandName: "Gusto Bowls",
+    price: 340,
+    numberOf: 10,
+    paragraphs: [
+      "Чаша для кальяна Gusto Bowls Turkish v2.0 Black сделана из глины в Украине, высота 8,5 см, цвет черный. По типу это классическая чаша.",
+      "Первая Gusto Bowls Turkish ниже, 7 см, и относится к туркам. Версия 2.0 выше на полтора сантиметра. Черная чаша не контрастирует с темной шахтой и меньше показывает нагар. Для темного кальяна это спокойный вариант без ярких акцентов.",
+      "Чашу накрывают фольгой или калаудом, варианты устройств есть среди калаудов для кальяна. Свои чаши Gusto Bowls, по словам бренда, формирует на гончарном круге. Цвет и высота 8,5 см относятся именно к версии 2.0 Black."
+    ],
+    passedOver: "Первая Gusto",
+    expected:
+      "Чаша для кальяна Gusto Bowls Turkish v2.0 Black — 340 грн. Доставка Новой почтой по Украине. Черная чаша не контрастирует с темной шахтой и меньше показывает…"
+  }),
+  liveCase({
+    texts: uk,
+    group: "hookah",
+    name: "Шахта кальяну Karma 1.2 White",
+    brandName: "Karma",
+    price: 6040,
+    numberOf: 6,
+    paragraphs: [
+      "Разом із білою шахтою Karma 1.2 White ви отримаєте чашу та два ущільнювачі. Один потрібен для чаші, другий для колби кальяну.",
+      "Між чорною тарілкою й основою видно біле дерево з округлими виступами. Для порівняння кольору є коричнева модель 1.2.",
+      "Висота цієї моделі становить 61 см. Купити білу шахту 1.2 варто, якщо модель заввишки 72 см для вас зависока. Це Karma 1.1 White, у якої довша рельєфна частина та більше виступів."
+    ],
+    passedOver: "Один потрібен",
+    expected:
+      "Шахта кальяну Karma 1.2 White — 6040 грн. Доставка Новою поштою по Україні. Між чорною тарілкою й основою видно біле дерево з округлими виступами."
+  }),
+  liveCase({
+    texts: uk,
+    group: "hookah",
+    name: "Шахта кальяну Moze Sphere Blurry Neptune",
+    brandName: "Moze",
+    price: 11820,
+    numberOf: 1,
+    paragraphs: [
+      "Шахту Moze Sphere Blurry Neptune можна впізнати за сферичною вставкою з епоксидної смоли з характерним для цієї версії малюнком. У конструкції також використано дерево, сталь і поліацеталь. Це комплект шахти з дифузором і мундштуком, колбу до нього підбирають окремо."
+    ],
+    passedOver: undefined,
+    expected:
+      "Шахта кальяну Moze Sphere Blurry Neptune — 11820 грн. Доставка Новою поштою по Україні. У конструкції також використано дерево, сталь і поліацеталь."
+  }),
+  liveCase({
+    texts: uk,
+    group: "bong",
+    name: "Перехідник для бонга Grace Glass Socket Male, шліф 14,5/14,5 мм",
+    brandName: "Grace Glass",
+    price: 469,
+    numberOf: 10,
+    paragraphs: [
+      "Перехідник для бонга Grace Glass Socket Male, шліф 14,5/14,5 мм — скляний перехідник Grace Glass з двома зовнішніми шліфами по 14,5 мм. Він з'єднує дві деталі, у яких гніздо «мама», наприклад бонг і аксесуар із таким самим внутрішнім шліфом.",
+      "«Тато» — це зовнішній конус, який входить у гніздо, «мама» — саме гніздо. Перехідник «тато – тато» потрібен, коли обидві деталі мають гнізда і напряму їх не з'єднати. Діаметр має збігатися з обох боків, тому цей перехідник працює лише з гніздами 14,5 мм. Для великих гнізд Grace Glass робить Socket Male 10 см на 18,8/18,8 мм."
+    ],
+    passedOver: undefined,
+    expected:
+      "Перехідник для бонга Grace Glass Socket Male, шліф 14,5/14,5 мм — 469 грн. Доставка Новою поштою по Україні. 18+. «Тато» — це зовнішній конус, який входить…"
+  }),
+  liveCase({
+    texts: uk,
+    group: "accessory",
+    name: "Колба для кальяну Yahya R200",
+    brandName: "YAHYA",
+    price: 705,
+    numberOf: 0,
+    paragraphs: [
+      "Колба Yahya R200 — це якісний елемент для кальяну, створений для справжніх цінителів диму та естетики. Вона виготовлена зі скла, що забезпечує довговічність та відмінну фільтрацію диму. Завдяки цьому матеріалу колба стійка до впливу високих температур і є надійною навіть при частому використанні. Скляні колби мають ще одну велику перевагу — вони легко очищаються після кожного використання, що полегшує догляд за кальяном та зберігає його привабливий вигляд на тривалий час."
+    ],
+    passedOver: "Завдяки цьому матеріалу",
+    expected:
+      "Колба для кальяну Yahya R200: ціна 705 грн, зараз немає в наявності. Доставка Новою поштою по Україні після надходження."
+  }),
+  liveCase({
+    texts: ru,
+    group: "bong",
+    name: "Трубка металлическая Champ High Metal Pipe 11 см",
+    brandName: "Champ High",
+    price: 275,
+    numberOf: 10,
+    paragraphs: [
+      "Трубка металлическая Champ High Metal Pipe 11 см — металлическая трубка Champ High для травяных смесей, на 2,5 см длиннее металлической MISTIQ 8,5 см. Ей не страшны падения, а длина 11 см дает дыму немного времени остыть.",
+      "Стеклянная трубка той же длины, например желтая MISTIQ 11 см, дает более чистый вкус и показывает, когда ее пора мыть. Металлическая выдержит падение на плитку и поездку в рюкзаке, но сильнее нагревается у чаши, поэтому ее держат ближе к мундштуку. Оба варианта чистят изопропиловым спиртом."
+    ],
+    passedOver: "Стеклянная трубка той же",
+    expected:
+      "Трубка металлическая Champ High Metal Pipe 11 см — 275 грн. Доставка Новой почтой по Украине. 18+. Металлическая выдержит падение на плитку и поездку…"
+  })
+];
+
+const describeCase = ({ texts, adult, product }) =>
+  buildProductDescription(texts, product, { adult });
+
+const checkCases = (cases) => {
+  for (const { passedOver, expected, ...rest } of cases) {
+    const description = describeCase(rest);
+    assert.equal(description, expected);
+    if (passedOver) assert.ok(!description.includes(passedOver), description);
+    assert.ok(description.length <= PRODUCT_DESCRIPTION_LIMIT, description);
+  }
+};
+
+test("a pronoun in any case, also after a preposition, points back", () => {
+  checkCases(pronounsCases);
+});
+
+test("a sentence that names the product itself opens the details when nothing else stands alone", () => {
+  checkCases(ownNounCases);
+  for (const { texts, product } of ownNounCases)
+    assert.ok(!describeCase({ texts, product }).endsWith(texts.details));
+});
+
+test("a sentence that is only half of a comparison or a list does not open the details", () => {
+  checkCases(laterCases);
+});
+
+test("a demonstrative counts as the product's own only when the product's noun follows it", () => {
+  const name = "Колба для кальяну Craft Black";
+  const details = (markdown, texts = uk) =>
+    buildProductDescription(
+      texts,
+      product({
+        name: texts === uk ? name : "Колба для кальяна Craft Black",
+        descriptionMarkdown: markdown
+      })
+    );
+  assert.equal(
+    details(
+      "Колба для кальяну Craft Black має висоту 28 см. Ця колба підходить до будь-якої шахти з ущільнювачем."
+    ),
+    `${name} — 600 грн. Доставка Новою поштою по Україні. Ця колба підходить до будь-якої шахти з ущільнювачем.`
+  );
+  assert.ok(
+    details(
+      "Колба для кальяну Craft Black має висоту 28 см. Завдяки цьому матеріалу колба стійка до перегріву і температур."
+    ).endsWith(uk.details)
+  );
+  assert.ok(
+    details(
+      "Колба для кальяну Craft Black має висоту 28 см. Це на 7 см менше, ніж у синьої моделі Craft Blue."
+    ).endsWith(uk.details)
+  );
+  assert.ok(
+    details(
+      "Колба для кальяна Craft Black имеет высоту 28 см. Эта колба подходит к любой шахте с уплотнителем.",
+      ru
+    ).includes("Эта колба подходит")
+  );
+});
 
 test("a description never opens with a sentence that points back at a passed-over one", () => {
   for (const { texts, adult, product, passedOver, expected } of liveCases) {
@@ -801,12 +1206,12 @@ test("when every later sentence points back the generic details line follows", (
     [
       uk,
       "Колба для кальяну Craft Black",
-      "Колба для кальяну Craft Black має висоту 28 см. Вона зроблена з товстого скла. Також є широке дно для стійкості. Ця модель підходить для будь-якої шахти."
+      "Колба для кальяну Craft Black має висоту 28 см. Вона зроблена з товстого скла. Також є широке дно для стійкості. Вона підходить для будь-якої шахти."
     ],
     [
       ru,
       "Колба для кальяна Craft Black",
-      "Колба для кальяна Craft Black имеет высоту 28 см. Она сделана из толстого стекла. Также есть широкое дно для устойчивости. Эта модель подходит для любой шахты."
+      "Колба для кальяна Craft Black имеет высоту 28 см. Она сделана из толстого стекла. Также есть широкое дно для устойчивости. Она подходит для любой шахты."
     ]
   ]) {
     const description = buildProductDescription(
@@ -814,7 +1219,7 @@ test("when every later sentence points back the generic details line follows", (
       product({ name, descriptionMarkdown: markdown })
     );
     assert.ok(description.endsWith(` ${texts.details}`), description);
-    assert.doesNotMatch(description, /Вона|Она|Також|Также|Ця |Эта /);
+    assert.doesNotMatch(description, /Вона|Она|Також|Также/);
   }
 });
 
@@ -853,18 +1258,64 @@ test("the age notice and the out-of-stock wording stay when details give way", (
 });
 
 test("the words that point back are listed in both locales", () => {
+  const keys = [
+    "referringWords",
+    "demonstrativeWords",
+    "additiveWords",
+    "productWords",
+    "connectiveWords"
+  ];
   for (const texts of [uk, ru]) {
-    for (const key of ["referringWords", "connectiveWords"]) {
+    for (const key of keys) {
       const list = texts[key].split(" ");
-      assert.ok(list.length > 10, key);
+      assert.ok(list.length >= 2, key);
       assert.equal(new Set(list).size, list.length, key);
       for (const word of list) assert.equal(word, word.toLowerCase(), word);
     }
+    const referring = new Set(texts.referringWords.split(" "));
+    for (const word of texts.demonstrativeWords.split(" "))
+      assert.ok(!referring.has(word), word);
+    const phrases = texts.differencePhrases.split(",");
+    assert.equal(new Set(phrases).size, phrases.length);
+    for (const phrase of phrases) assert.match(phrase, /^\S+ \S+$/u);
   }
-  for (const word of ["це", "він", "ця", "також"])
-    assert.ok(uk.referringWords.split(" ").includes(word), word);
-  for (const word of ["это", "он", "эта", "также"])
-    assert.ok(ru.referringWords.split(" ").includes(word), word);
+  const listed = (texts, key) => new Set(texts[key].split(" "));
+  for (const word of [
+    "він",
+    "його",
+    "йому",
+    "нього",
+    "її",
+    "неї",
+    "їй",
+    "їх",
+    "них",
+    "ваш",
+    "перша",
+    "тієї"
+  ])
+    assert.ok(listed(uk, "referringWords").has(word), word);
+  for (const word of [
+    "он",
+    "его",
+    "ему",
+    "него",
+    "ее",
+    "ей",
+    "ней",
+    "их",
+    "них",
+    "ваш",
+    "первая",
+    "той"
+  ])
+    assert.ok(listed(ru, "referringWords").has(word), word);
+  for (const word of ["це", "цей", "цій"])
+    assert.ok(listed(uk, "demonstrativeWords").has(word), word);
+  for (const word of ["это", "этот", "этой"])
+    assert.ok(listed(ru, "demonstrativeWords").has(word), word);
+  assert.ok(listed(uk, "additiveWords").has("також"));
+  assert.ok(listed(ru, "additiveWords").has("также"));
 });
 
 test("a cut summary keeps its ellipsis when its last sentence is used whole", () => {

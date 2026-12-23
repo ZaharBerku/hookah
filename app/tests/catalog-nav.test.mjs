@@ -80,6 +80,16 @@ for (const locale of LOCALES) {
       .flatMap((section) => [section, ...(section.list ?? [])])
       .find((item) => item.link === link).name;
 
+  test(`${locale}: catalog search finds personal mouthpieces by name`, () => {
+    const { searchNav } = loadFor(locale)(resolve(src, "lib/catalogNav.ts"));
+    const query =
+      locale === "uk" ? "персональні мундштуки" : "персональные мундштуки";
+    assert.deepEqual(
+      searchNav(menu, query).map(({ item }) => item.link),
+      ["/accessory/personalni-mundshtuki"]
+    );
+  });
+
   test(`${locale}: the home tiles link seven sections with plain anchors`, () => {
     const CategoryTiles = molecule(loadFor(locale), "CategoryTiles");
     const html = renderToStaticMarkup(React.createElement(CategoryTiles));

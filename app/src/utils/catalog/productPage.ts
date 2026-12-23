@@ -23,7 +23,6 @@ const CATEGORY_PAGE_SIZES: ReadonlyMap<string, number> = new Map();
 export const listPageSize = (category?: string | null) =>
   CATEGORY_PAGE_SIZES.get(category ?? "") ?? PAGE_SIZE;
 
-// These listings keep asking for their filter in the browser.
 const BROWSER_FILTER_CATEGORIES: ReadonlySet<string> = new Set();
 
 export const serverReadsFilter = (category?: string | null) =>

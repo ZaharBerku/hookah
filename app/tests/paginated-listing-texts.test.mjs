@@ -214,10 +214,10 @@ const ROUTES = [
 ];
 
 // The stub brands of these routes have no written texts in the messages.
-const WITHOUT_WRITTEN_TEXTS = ["bong brand", "pod brand"];
+const WITHOUT_WRITTEN_TEXTS = ["bong brand"];
 const WITHOUT_FAQ_DATA = [
   ...WITHOUT_WRITTEN_TEXTS,
-  "accessory hub",
+  "pod brand",
   "accessory subtype brand",
   "accessory brand"
 ];
@@ -643,6 +643,85 @@ for (const locale of LOCALES) {
     );
     assert.equal(list(first).props.intro, unpriced.join(" "));
     assert.equal(list(later).props.intro, undefined);
+  });
+}
+
+for (const [namespace, type] of [
+  ["Coal", "kokosove"],
+  ["Bong", "hryndery"],
+  ["Accessory"],
+  ["Hookah"]
+]) {
+  const category = namespace.toLowerCase();
+  const path = type ? `${category}/[type]` : category;
+  test(`${path} shows its optional priced intro on page 1 only`, async () => {
+    const copy = { uk: structuredClone(messages.uk) };
+    const section = copy.uk[namespace];
+    const entry = type ? section.Types[type] : section.Main;
+    delete entry.intro;
+    if (type) delete entry.faqTitle;
+    const query = (request) => {
+      const filters = request.variables?.filters;
+      if (
+        filters?.category?.name?.eq === category &&
+        filters.type?.slugType?.eq === type &&
+        filters.price?.gt === 0
+      )
+        return {
+          data: {
+            cheapest: connection(1, [{ attributes: { price: 105 } }]),
+            priciest: connection(1, [{ attributes: { price: 920 } }])
+          }
+        };
+      return answer(request);
+    };
+    const page = loadRoute(
+      `app/[locale]/${path}/page.tsx`,
+      copy,
+      query
+    ).default;
+    const view = (searchParams = {}) =>
+      page({ params: { locale: "uk", type }, searchParams });
+    const without = await view();
+    assert.equal(list(without).props.intro, undefined);
+    assert.equal(all(without, SectionFAQ)[0].props.title, undefined);
+    assert.equal(list(without).props.label, type ? entry.title : section.title);
+    entry.intro = ["Available.", "From {min} to {max}."];
+    if (type) entry.faqTitle = "Questions";
+    const first = await view();
+    assert.equal(list(first).props.intro, "Available. From 105 to 920.");
+    if (type) assert.equal(all(first, SectionFAQ)[0].props.title, "Questions");
+    const later = await view({ page: "3" });
+    assert.equal(list(later).props.intro, undefined);
+    assert.deepEqual(all(later, SectionFAQ), []);
+  });
+}
+
+for (const locale of LOCALES) {
+  test(`${locale} accessory hub FAQ script matches its visible questions`, async () => {
+    const first = await render(
+      "app/[locale]/accessory/page.tsx",
+      locale,
+      {},
+      {}
+    );
+    const { Head: RealHead } = createLoader({})(
+      resolve(src, "componets/molecules/Head/index.tsx")
+    );
+    const { renderToStaticMarkup } = appRequire("react-dom/server");
+    const html = all(first, Head)
+      .map(({ props }) => renderToStaticMarkup(RealHead(props)))
+      .join("");
+    const faqs = [
+      ...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)
+    ]
+      .map(([, json]) => JSON.parse(json))
+      .filter((schema) => schema["@type"] === "FAQPage");
+    assert.equal(faqs.length, 1);
+    assert.deepEqual(
+      faqs[0].mainEntity.map(({ name }) => name),
+      messages[locale].Accessory.Main.faq.map(({ title }) => title)
+    );
   });
 }
 

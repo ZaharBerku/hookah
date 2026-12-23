@@ -227,7 +227,7 @@ const BrandPage: FC<BrandPageProps> = ({
   return (
     <section className="relative flex flex-col gap-4 w-full">
       <Typography tag="h1" text={label} />
-      <ListingIntro intro={intro} />
+      <ListingIntro intro={intro} locale={locale === "ru" ? "ru" : "uk"} />
       {category && sibling ? (
         <SiblingNav category={category} current={sibling} />
       ) : null}

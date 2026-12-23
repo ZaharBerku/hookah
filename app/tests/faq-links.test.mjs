@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { adviseDetails, adviseUnless } from "./support/advisories.mjs";
+import { AGE_LINE } from "./support/age-line.mjs";
 import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import {
   COAL_BRAND_TYPES,
@@ -67,8 +68,10 @@ const listingPages = (m) => {
       );
   }
   add("Pod.Main", m.Pod?.Main, "/pod");
-  for (const [type, node] of Object.entries(m.Pod?.Types ?? {}))
+  for (const [type, node] of Object.entries(m.Pod?.Types ?? {})) {
     add(`Pod.Types.${type}`, node, `/pod/${type}`);
+    brands(`Pod.Types.${type}.Brands`, node.Brands, `/pod/${type}`);
+  }
   return pages;
 };
 
@@ -168,7 +171,7 @@ for (const locale of ["uk", "ru"]) {
 }
 
 for (const locale of ["uk", "ru"]) {
-  test(`${locale} pod hub and type FAQs are checked as listing pages`, () => {
+  test(`${locale} pod hub, type and brand FAQs are checked as listing pages`, () => {
     const m = messages[locale];
     const keys = listingPages(m)
       .map(({ key }) => key)
@@ -176,7 +179,10 @@ for (const locale of ["uk", "ru"]) {
     assert.deepEqual(keys.sort(), [
       "Pod.Main",
       "Pod.Types.kartrydzhi",
-      "Pod.Types.pod-systemy"
+      "Pod.Types.pod-systemy",
+      "Pod.Types.pod-systemy.Brands.elf-bar",
+      "Pod.Types.pod-systemy.Brands.lost-vape",
+      "Pod.Types.pod-systemy.Brands.vaporesso"
     ]);
     const hrefs = faqLinks(m.Pod.Main, locale)
       .filter((part) => typeof part !== "string")
@@ -331,23 +337,31 @@ for (const locale of ["uk", "ru"]) {
   });
 }
 
+const LEGAL_BANNED =
+  /купи|купу|покупа|найкращ|лучш|дешев|вигідн|выгодн|знижк|скидк|акці|акци|промо|здоров|шкод|вред|безпечн|безопасн/i;
+const POD_LEGAL_BANNED = new RegExp(
+  LEGAL_BANNED.source.replace(
+    "купи|",
+    "купите|купіть|купи(?![а-яёіїєґ])|замовляй|недорог|закажи|заказывай|замов(?![а-яёіїєґ])|замовте|придбай|"
+  ),
+  "i"
+);
+
 const GUIDES = [
   { key: "Bong.Main", own: "/bong", h1: (m) => m.Bong.title },
   {
     own: "/pod/pod-systemy",
     key: "Pod.Types.pod-systemy",
     h1: (m) => m.Pod.Types["pod-systemy"].title,
-    legal: true
+    legal: POD_LEGAL_BANNED
   },
   {
     own: "/tobacco/swipe",
     key: "Tobacco.Brands.swipe",
     h1: (m) => m.Tobacco.Brands.swipe.heading,
-    legal: true
+    legal: LEGAL_BANNED
   }
 ];
-const LEGAL_BANNED =
-  /купи|купу|покупа|найкращ|лучш|дешев|вигідн|выгодн|знижк|скидк|акці|акци|промо|здоров|шкод|вред|безпечн|безопасн/i;
 const guideWords = (texts) =>
   texts
     .join(" ")
@@ -398,11 +412,11 @@ for (const locale of ["uk", "ru"]) {
       }
       for (const text of [...titles, ...texts]) {
         assert.doesNotMatch(text, /\d+\s*(грн|₴)/, `${own}: ${text}`);
-        if (legal) assert.doesNotMatch(text, LEGAL_BANNED, `${own}: ${text}`);
+        if (legal) assert.doesNotMatch(text, legal, `${own}: ${text}`);
       }
       if (legal)
         assert.ok(
-          texts.some((text) => /(?<!\d)18(?!\d)/.test(text)),
+          texts.some((text) => AGE_LINE.test(text)),
           `${own} age limit`
         );
     }

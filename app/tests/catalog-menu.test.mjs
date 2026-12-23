@@ -220,7 +220,7 @@ test("every type with children ends with a link to the whole type", () => {
     for (const type of category.list ?? []) {
       if (!type.list) continue;
       const all = new RegExp(
-        `<a href="${type.link}"[^>]*>Усі товари<span class="sr-only">: ${type.name}</span>`
+        `<a href="${RegExp.escape(type.link)}"[^>]*>Усі товари<span class="sr-only">: ${RegExp.escape(type.name)}</span>`
       );
       assert.match(html, all, type.link);
     }

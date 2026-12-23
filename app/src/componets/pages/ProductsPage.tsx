@@ -267,6 +267,7 @@ const ProductList: FC<ProductsPageProps> = ({
 
 const ProductsPage: FC<ProductsPageProps> = (props) => {
   const { label, intro, loading } = props;
+  const locale = useLocale();
 
   if (loading) {
     return <Cards />;
@@ -275,7 +276,7 @@ const ProductsPage: FC<ProductsPageProps> = (props) => {
   return (
     <section className="relative flex flex-col gap-4 w-full">
       <Typography className="select-none" tag="h1" text={label} />
-      <ListingIntro intro={intro} />
+      <ListingIntro intro={intro} locale={locale === "ru" ? "ru" : "uk"} />
       <ProductList {...props} />
     </section>
   );

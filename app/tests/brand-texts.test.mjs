@@ -9,6 +9,7 @@ import ts from "typescript";
 
 import { checkAccessoryFaq } from "./support/accessory-faq.mjs";
 import { adviseFacts } from "./support/advisories.mjs";
+import { createLoader } from "./support/load-tsx.mjs";
 
 const src = fileURLToPath(new URL("../src/", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -78,6 +79,10 @@ const load = (file, mocks = {}) => {
   })(localRequire, loaded, loaded.exports);
   return loaded.exports;
 };
+
+const { listingTypeTitle } = createLoader({ "next-intl/server": intl })(
+  resolve(src, "lib/requireListingType.ts")
+);
 
 const SectionFAQ = () => null;
 const BrandPage = () => null;
@@ -164,8 +169,7 @@ const loadAccessoryBrandPage = (name, slug) =>
     },
     "@/lib/requireListingType": {
       requireListingType: async () => {},
-      listingTypeTitle: async (locale, category, type) =>
-        messages[locale][category].Types[type]?.title
+      listingTypeTitle
     },
     "@/lib/server": { cachedQuery: brandQuery(name, slug) },
     "@/utils/helpers": {
@@ -281,6 +285,12 @@ for (const locale of ["uk", "ru"]) {
         "another",
         "Another",
         uk ? "Мундштуки Another для кальяну" : "Мундштуки Another для кальяна"
+      ],
+      [
+        "mundshtuki",
+        "mr-tip",
+        "Mr. Tip",
+        uk ? "Мундштуки Mr. Tip для кальяну" : "Мундштуки Mr. Tip для кальяна"
       ]
     ]) {
       const meta = await loadAccessoryBrandPage(name, brand).generateMetadata({
@@ -289,6 +299,39 @@ for (const locale of ["uk", "ru"]) {
       });
       assert.equal(meta.description, generatedDescription(locale, heading));
     }
+  });
+  test(`${locale} names what an unwritten brand page sells in its title`, async () => {
+    const meta = await loadAccessoryBrandPage(
+      "Mr. Tip",
+      "mr-tip"
+    ).generateMetadata({
+      params: { locale, type: "mundshtuki", brand: "mr-tip" },
+      searchParams: {}
+    });
+    assert.equal(
+      meta.title,
+      uk
+        ? "Мундштуки Mr. Tip для кальяну — купити | Hookah Store"
+        : "Мундштуки Mr. Tip для кальяна — купить | Hookah Store"
+    );
+  });
+  test(`${locale} opens a generated lighter description with the brand phrase`, async () => {
+    const meta = await loadAccessoryBrandPage(
+      "Storm Hookah",
+      "storm"
+    ).generateMetadata({
+      params: { locale, type: "rozpaliuvachi-dlia-vuhillia", brand: "storm" },
+      searchParams: {}
+    });
+    assert.equal(
+      meta.description,
+      generatedDescription(
+        locale,
+        uk
+          ? "Розпалювачі Storm Hookah для вугілля"
+          : "Разжигатели Storm Hookah для угля"
+      )
+    );
   });
 }
 

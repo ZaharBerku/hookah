@@ -88,6 +88,9 @@ const loadListing = ({ urlFilters = {}, overrides = {} } = {}) => {
     stubs["@/componets/atoms"],
     load(resolve(src, "componets/atoms/Typography/index.tsx"))
   );
+  stubs["@/componets/atoms/TextLinks"] = load(
+    resolve(src, "componets/atoms/TextLinks/index.tsx")
+  );
   stubs["@/componets/molecules"] = {};
   Object.assign(
     stubs["@/componets/molecules"],
@@ -665,6 +668,42 @@ test("a bowl brand page loads no materials", async () => {
       requests.filter(({ name }) => name.includes("Subtypes")),
       [],
       type
+    );
+  }
+});
+
+test("the listing intro paragraph is present only with intro text", () => {
+  const { ProductsPage } = loadListing();
+  const markup = (intro) =>
+    renderToStaticMarkup(
+      renderProductsPage(ProductsPage, {
+        label: "Bowls",
+        category: "accessory",
+        list: null,
+        intro
+      })
+    );
+  assert.match(
+    markup("Available."),
+    /<p [^>]*id="listing-intro"[^>]*>Available\.<\/p>/
+  );
+  assert.doesNotMatch(markup(undefined), /listing-intro|<p[ >]/);
+});
+
+test("listing and brand intros render localized links and preserve plain text", () => {
+  const { ProductsPage, BrandPage } = loadListing();
+  const props = { label: "Bowls", category: "accessory", list: null };
+  for (const render of [
+    (intro) => renderProductsPage(ProductsPage, { ...props, intro }),
+    (intro) => BrandPage({ ...props, slugBrand: "example", intro })
+  ]) {
+    assert.match(
+      renderToStaticMarkup(render("Available.")),
+      />Available\.<\/p>/
+    );
+    assert.match(
+      renderToStaticMarkup(render("See [a](/path).")),
+      /See <a [^>]*href="\/uk\/path"[^>]*>a<\/a>\.<\/p>/
     );
   }
 });

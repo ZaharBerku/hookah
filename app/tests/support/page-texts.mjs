@@ -36,6 +36,7 @@ const { brandListingDescription } = lib("lib/brandListingDescription.ts");
 const { brandListingHeading } = lib("lib/brandListingHeading.ts");
 const { getBrandTexts } = lib("lib/brandTexts.ts");
 const { listingCityMenu } = lib("lib/landingCityLinks.ts");
+const { listingTypeTitle } = lib("lib/requireListingType.ts");
 const listingCityTexts = async (locale, listing) =>
   (await listingCityMenu(locale, listing))?.sections;
 const {
@@ -92,6 +93,9 @@ const sectionTexts = (sections = []) =>
     ...items
   ]);
 
+const introTexts = (intro = []) =>
+  sectionTexts(fillSectionPrices([{ paragraphs: intro }], PRICE_RANGE));
+
 const faqTexts = (faq = []) =>
   faq.flatMap(({ title, subtitle }) => [title, subtitle]);
 
@@ -147,6 +151,7 @@ async function pagesOf(locale) {
         all[namespace].title,
         ...meta.descriptions.slice(0, 1),
         ...meta.titles.slice(0, 1),
+        ...introTexts(all[namespace].Main.intro),
         ...sectionTexts(sections),
         ...faqTexts(all[namespace].Main.faq)
       ]
@@ -176,6 +181,7 @@ async function pagesOf(locale) {
       titles,
       descriptions,
       texts: [
+        ...introTexts(entry.intro),
         ...written({
           ...entry,
           Metadata: { title: titles[0], description: descriptions[0] },
@@ -239,7 +245,7 @@ async function pagesOf(locale) {
   });
 
   for (const [type, entry] of typesOf(all.Coal.Types)) {
-    typePage(`coal/${type}`, entry);
+    typePage(`coal/${type}`, entry, { namespace: `Coal.Types.${type}` });
   }
   for (const [type, entry] of typesOf(all.Accessory.Types)) {
     typePage(`accessory/${type}`, entry, {
@@ -423,12 +429,7 @@ async function pagesOf(locale) {
       context: all.Breadcrumb.tobacco,
       fallbackDescription: t("Tobacco.Brands")("description", { name }),
       extra: [
-        ...sectionTexts(
-          fillSectionPrices(
-            [{ paragraphs: all.Tobacco.Brands[slug]?.intro ?? [] }],
-            PRICE_RANGE
-          )
-        ),
+        ...introTexts(all.Tobacco.Brands[slug]?.intro),
         ...sectionTexts(all.Tobacco.Brands[slug]?.sections),
         ...sectionTexts(citySections)
       ]
@@ -440,7 +441,7 @@ async function pagesOf(locale) {
   )) {
     const [, type, slug] = path.split("/");
     await brand(path, `Coal.Brands.${slug}`, nameOf(slug), {
-      context: all.Coal.Types[type].title
+      context: await listingTypeTitle(locale, "Coal", type)
     });
   }
 
@@ -451,7 +452,7 @@ async function pagesOf(locale) {
         `accessory/${type}/${slug}`,
         `Accessory.Types.${type}.Brands.${slug}`,
         nameOf(slug, "inline"),
-        { context: entry.title }
+        { context: await listingTypeTitle(locale, "Accessory", type) }
       );
     }
     for (const subtype of subtypeSlugs(type)) {

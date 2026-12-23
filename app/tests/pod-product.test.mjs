@@ -300,3 +300,67 @@ for (const locale of ["uk", "ru"]) {
     );
   });
 }
+
+for (const locale of ["uk", "ru"]) {
+  test(`the returns trust point states the real rule only on non-returnable accessory cards in ${locale}`, () => {
+    const messages = messagesOf(locale);
+    const { ProductOverview } = createLoader({
+      "next-intl": {
+        useTranslations: (namespace) =>
+          createTranslator({ locale, messages, namespace })
+      },
+      "@/componets/atoms": {
+        Typography: () => null,
+        Icon: () => null
+      },
+      "@/componets/molecules/Colors": { Colors: () => null },
+      "@/componets/molecules/Price": { Price: () => null },
+      "@/componets/molecules/ProductAvailability": {
+        ProductAvailability: () => null
+      },
+      "@/componets/molecules/Weights": { Weights: () => null },
+      "@/componets/organisms/ProductActions": { ProductActions: () => null },
+      "@/componets/organisms/RangesTaste": { RangesTaste: () => null },
+      "@/componets/atoms/Icon": { Icon: () => null },
+      "@/utils/navigation": {
+        Link: ({ href, children }) =>
+          React.createElement("a", { href }, children)
+      }
+    })(resolve(src, "componets/organisms/ProductOverview/index.tsx"));
+
+    const card = (category, type) =>
+      renderToStaticMarkup(
+        React.createElement(ProductOverview, {
+          id: "1",
+          data: {
+            name: "Product",
+            numberOf: 5,
+            compositeId: "7-product",
+            category: relation({ name: category }),
+            type: relation({ slugType: type }),
+            brand: relation({ slug: "brand" })
+          }
+        })
+      );
+    const { returns, returnsDefectOnly } = messages.Delivery.trust;
+    assert.equal(typeof returnsDefectOnly, "string");
+    assert.notEqual(returnsDefectOnly, returns);
+
+    const label = (text) => `href="/returns">${text}</a>`;
+    const mouthpiece = card("accessory", "personalni-mundshtuki");
+    assert.ok(mouthpiece.includes(label(returnsDefectOnly)));
+    assert.ok(!mouthpiece.includes(returns));
+
+    for (const html of [
+      card("accessory", "chasha"),
+      card("pod", "pod-systemy")
+    ]) {
+      assert.ok(html.includes(label(returns)));
+      assert.ok(!html.includes(returnsDefectOnly));
+    }
+    assert.ok(
+      card("pod", "personalni-mundshtuki").includes(label(returns)),
+      "only the accessory category switches the label"
+    );
+  });
+}

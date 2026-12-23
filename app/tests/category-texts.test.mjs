@@ -500,8 +500,12 @@ for (const locale of LOCALES) {
         "kokosove",
         messages[locale].Coal.Types.kokosove.sections
       ],
-      ["bong/[type]", "sitky", undefined],
-      ["accessory/[type]", "ushhilnyuvachi", undefined]
+      ["bong/[type]", "sitky", messages[locale].Bong.Types.sitky.sections],
+      [
+        "accessory/[type]",
+        "ushhilnyuvachi",
+        messages[locale].Accessory.Types.ushhilnyuvachi.sections
+      ]
     ]) {
       const tree = await loadTypePage(path).default({
         params: { locale, type },
@@ -519,7 +523,10 @@ for (const locale of LOCALES) {
         fillSectionPrices(own, { min: 160, max: 6820 }),
         type
       );
-      const text = sections.flatMap(({ paragraphs }) => paragraphs).join(" ");
+      const { intro } = findAll(tree, ProductsPage)[0].props;
+      const text = [intro, ...sections.flatMap(({ paragraphs }) => paragraphs)]
+        .filter(Boolean)
+        .join(" ");
       assert.doesNotMatch(text, /\{\w+\}/, type);
       assert.match(text, /(?<!\d)160(?!\d)/, type);
       const kinds = [tree.props.children]

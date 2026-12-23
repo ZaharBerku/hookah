@@ -12,7 +12,10 @@ import { getTranslations } from "next-intl/server";
 import { redirect } from "next/navigation";
 
 import { bongPriceRows } from "@/lib/bongPriceTable";
-import { categoryMetadataText } from "@/lib/categoryPrice";
+import {
+  categoryMetadataText,
+  getCategoryPriceRange
+} from "@/lib/categoryPrice";
 import { listingCityMenu } from "@/lib/landingCityLinks";
 import {
   isLaterListPage,
@@ -20,6 +23,7 @@ import {
   listPageText
 } from "@/lib/listPageText";
 import { listingFilter } from "@/lib/listingFilter";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -96,6 +100,11 @@ export default async function BongType(props: {
   ]);
   const brands = data.brands.data;
   const laterPage = isLaterListPage(searchParams);
+  const intro = laterPage
+    ? undefined
+    : await listingIntro(entry.intro, () =>
+        getCategoryPriceRange(Category.BONG, undefined, params.type)
+      );
   const [ownSections, cityMenu, priceRows] = await Promise.all([
     listingTypeSections(entry, Category.BONG, params.type),
     listingCityMenu(locale, {
@@ -132,6 +141,7 @@ export default async function BongType(props: {
           t("title"),
           breadcrumbs
         )}
+        intro={intro}
         list={brands.length ? brands : null}
         category={Category.BONG}
         type={params.type}

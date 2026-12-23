@@ -493,7 +493,7 @@ for (const locale of LOCALES) {
         "kokosove",
         messages[locale].Coal.Types.kokosove.sections
       ],
-      ["bong/[type]", "sitky", undefined],
+      ["bong/[type]", "sitky", messages[locale].Bong.Types.sitky.sections],
       [
         "accessory/[type]",
         "ushhilnyuvachi",

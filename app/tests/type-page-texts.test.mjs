@@ -5,11 +5,7 @@ import { LOCALES, messages } from "./support/page-texts.mjs";
 import { words } from "./support/text-similarity.mjs";
 
 // Types still waiting for their texts in both languages.
-export const PENDING = new Set([
-  "Bong.Types.shlify",
-  "Bong.Types.sitky",
-  "Bong.Types.papir-ta-konusy"
-]);
+export const PENDING = new Set([]);
 
 const EXCEPTIONS = {
   "Bong.Types.bonhy": {

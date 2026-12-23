@@ -38,6 +38,8 @@ export const findProductRoute = async (
     fresh: fresh && !storedOnly,
     storedOnly,
     idleCheck: false,
+    // The middleware asks before every product page and does not wait long.
+    lastAnswerFirst: true,
     load: async (loadSignal) => {
       const route = await readProductRoute(locale, compositeId, loadSignal);
       return {

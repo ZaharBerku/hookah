@@ -15,7 +15,10 @@ export const SEE_ALSO_LINKS = [
   "bong",
   "bongs",
   "bongJoints",
-  "grinders"
+  "grinders",
+  "pod",
+  "podSystems",
+  "cartridges"
 ] as const;
 
 export type SeeAlsoLink = (typeof SEE_ALSO_LINKS)[number];
@@ -34,10 +37,74 @@ const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   "yak-vybraty-kolbu": ["hookah", "flasks"],
   "yak-vybraty-bonh": ["bongs", "bongJoints", "bong"],
   "rozmir-shlifa-bonha": ["bongJoints", "bongs", "bong"],
-  "yak-vybraty-hrynder": ["grinders", "bong"]
+  "yak-vybraty-hrynder": ["grinders", "bong"],
+  "yak-chystyty-bonh": ["bongs", "bongJoints", "bong"],
+  "perkolyator-u-bonhu": ["bongs", "bongJoints", "bong"],
+  "yaku-pod-systemu-kupyty": ["podSystems", "cartridges", "pod"],
+  "vaporesso-eco-nano-2-chy-pro": ["podSystems", "pod"],
+  "elf-bar-elfx-kartrydzhi": ["cartridges", "podSystems", "pod"]
 };
 
 export const SEE_ALSO_ARTICLES = Object.keys(BY_SLUG);
+
+export type ArticleTopic =
+  | "hookah"
+  | "accessory"
+  | "coal"
+  | "tobacco"
+  | "bong"
+  | "pod";
+
+export const ARTICLE_TOPICS: Record<string, ArticleTopic> = {
+  "budova-kalianu": "hookah",
+  "yak-zibraty-kalian": "hookah",
+  "yak-pochystyty-kalian": "hookah",
+  "yak-vybraty-kalian": "hookah",
+  "shcho-take-kalaud": "accessory",
+  "personalnyi-mundshtuk": "accessory",
+  "yak-vybraty-kolbu": "accessory",
+  "yaku-chashu-vybraty": "accessory",
+  "yak-rozpalyty-vuhillia": "coal",
+  "yake-vuhillia-vybraty": "coal",
+  "zapravka-dlia-kalianu": "tobacco",
+  "yak-vybraty-bonh": "bong",
+  "rozmir-shlifa-bonha": "bong",
+  "yak-vybraty-hrynder": "bong",
+  "yak-chystyty-bonh": "bong",
+  "perkolyator-u-bonhu": "bong",
+  "yaku-pod-systemu-kupyty": "pod",
+  "vaporesso-eco-nano-2-chy-pro": "pod",
+  "elf-bar-elfx-kartrydzhi": "pod"
+};
+
+export const NEAREST_TOPICS: Record<ArticleTopic, ArticleTopic[]> = {
+  hookah: ["accessory", "tobacco", "coal"],
+  accessory: ["hookah", "coal", "tobacco"],
+  coal: ["accessory", "hookah", "tobacco"],
+  tobacco: ["hookah", "accessory", "coal"],
+  bong: [],
+  pod: []
+};
+
+// Borrowed from only when no other article shares the topic.
+export const LAST_RESORT_TOPICS: Record<ArticleTopic, ArticleTopic[]> = {
+  hookah: [],
+  accessory: [],
+  coal: [],
+  tobacco: [],
+  bong: ["accessory", "hookah", "coal", "tobacco", "pod"],
+  pod: ["accessory", "hookah", "coal", "tobacco", "bong"]
+};
+
+export const articleTopic = (
+  slug: string,
+  category: ArticleCategory
+): ArticleTopic | undefined =>
+  Object.hasOwn(ARTICLE_TOPICS, slug)
+    ? ARTICLE_TOPICS[slug]
+    : category === "general"
+      ? undefined
+      : category;
 
 const BY_CATEGORY: Record<ArticleCategory, SeeAlsoLink[]> = {
   hookah: ["hookah", "bowls"],

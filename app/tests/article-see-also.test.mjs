@@ -41,8 +41,64 @@ const HOOKAH_ARTICLES = [
 const BONG_ARTICLES = [
   "yak-vybraty-bonh",
   "rozmir-shlifa-bonha",
-  "yak-vybraty-hrynder"
+  "yak-vybraty-hrynder",
+  "yak-chystyty-bonh",
+  "perkolyator-u-bonhu"
 ];
+const POD_ARTICLES = [
+  "yaku-pod-systemu-kupyty",
+  "vaporesso-eco-nano-2-chy-pro",
+  "elf-bar-elfx-kartrydzhi"
+];
+const ALL_ARTICLES = [...HOOKAH_ARTICLES, ...BONG_ARTICLES, ...POD_ARTICLES];
+const POD_COPY_BAN =
+  /(?<![\p{L}\p{N}])(?:(?:купи|купіть|купите|(?:хіт|хит)(?:и|ы|ів|ов|а|у|ом)?)(?![\p{L}\p{N}])|купуй|замовляй|знижк|скидк|акці(?!з)|акци(?!з)|найкращ|лучш|наилучш|вигідн|выгодн|шкод|шкідл|нешкідл|безшкідл|вред|безвредн|здоров|дешев|недорог|бонус|безпечн|безопасн)/iu;
+
+test("the pod copy ban catches urging and promo words, not infinitives", () => {
+  for (const banned of [
+    "Купуй зараз",
+    "купіть під",
+    "Купите устройство",
+    "купи сьогодні",
+    "замовляйте",
+    "знижка 10%",
+    "скидки",
+    "акція",
+    "акции",
+    "хіт продажів",
+    "хиты",
+    "хітом сезону",
+    "найкращий",
+    "лучший",
+    "наилучший",
+    "вигідно",
+    "выгодно",
+    "дешево",
+    "недорого",
+    "менш шкідливий",
+    "безвредный",
+    "вред",
+    "шкода",
+    "здоров’я",
+    "бонус",
+    "безпечний",
+    "безопасный"
+  ]) {
+    assert.match(banned, POD_COPY_BAN, banned);
+  }
+  for (const allowed of [
+    "купити под-систему",
+    "Купить под-систему",
+    "пошкоджений картридж",
+    "повреждённый картридж",
+    "хитрость",
+    "акциз",
+    "покупка"
+  ]) {
+    assert.doesNotMatch(allowed, POD_COPY_BAN, allowed);
+  }
+});
+
 const TOPIC_LINKS = {
   "personalnyi-mundshtuk": "accessory/personalni-mundshtuki",
   "shcho-take-kalaud": "accessory/kalaudi",
@@ -53,7 +109,12 @@ const TOPIC_LINKS = {
   "zapravka-dlia-kalianu": "tobacco",
   "yak-vybraty-hrynder": "bong/hryndery",
   "yak-vybraty-bonh": "bong/bonhy",
-  "rozmir-shlifa-bonha": "bong/shlify"
+  "rozmir-shlifa-bonha": "bong/shlify",
+  "yak-chystyty-bonh": "bong/bonhy",
+  "perkolyator-u-bonhu": "bong/bonhy",
+  "yaku-pod-systemu-kupyty": "pod/pod-systemy",
+  "vaporesso-eco-nano-2-chy-pro": "pod/pod-systemy",
+  "elf-bar-elfx-kartrydzhi": "pod/kartrydzhi"
 };
 
 const load = createLoader({
@@ -152,10 +213,7 @@ test("every see-also link has copy with one live same-locale link in both locale
 });
 
 test("the slug map covers exactly the published articles with 2-5 links each", () => {
-  assert.deepEqual(
-    [...SEE_ALSO_ARTICLES].sort(),
-    [...HOOKAH_ARTICLES, ...BONG_ARTICLES].sort()
-  );
+  assert.deepEqual([...SEE_ALSO_ARTICLES].sort(), [...ALL_ARTICLES].sort());
   for (const slug of SEE_ALSO_ARTICLES) {
     const links = articleSeeAlso(slug, "general");
     assert.ok(links.length >= 2 && links.length <= 5, slug);
@@ -165,7 +223,7 @@ test("the slug map covers exactly the published articles with 2-5 links each", (
 
 test("every known article is a live blog route in both locales", () => {
   for (const locale of locales) {
-    for (const slug of [...HOOKAH_ARTICLES, ...BONG_ARTICLES]) {
+    for (const slug of ALL_ARTICLES) {
       assert.ok(
         isLiveRoute(messages[locale], `/${locale}/blog/${slug}`),
         `${locale}/${slug}`
@@ -176,7 +234,7 @@ test("every known article is a live blog route in both locales", () => {
 
 test("every known article renders a see-also block of live links of its own locale", async () => {
   for (const locale of locales) {
-    for (const slug of [...HOOKAH_ARTICLES, ...BONG_ARTICLES]) {
+    for (const slug of ALL_ARTICLES) {
       const { html, links } = await seeAlso(locale, slug);
       assert.match(html, /<h2[^>]*>/);
       assert.ok(links.length >= 2, `${locale}/${slug}`);
@@ -219,6 +277,23 @@ test("bong and grinder articles link the bong section and not hookahs", async ()
         links.every(({ href }) => !href.startsWith(`/${locale}/hookah`)),
         `${locale}/${slug}`
       );
+    }
+  }
+});
+
+test("pod articles link pod sections only, with neutral copy", async () => {
+  for (const locale of locales) {
+    for (const slug of POD_ARTICLES) {
+      const { html, links } = await seeAlso(locale, slug);
+      assert.ok(
+        links.some(({ href }) => href === `/${locale}/pod`),
+        slug
+      );
+      assert.ok(
+        links.every(({ href }) => href.startsWith(`/${locale}/pod`)),
+        `${locale}/${slug}`
+      );
+      assert.doesNotMatch(html, POD_COPY_BAN, `${locale}/${slug}`);
     }
   }
 });

@@ -38,18 +38,10 @@ test("the route list covers every listing hub, type, brand and landing", () => {
   for (const path of TOBACCO) assert.ok(routes.includes(path), path);
 });
 
-for (const path of routes.filter((path) => !TOBACCO.includes(path))) {
+for (const path of routes) {
   test(`${path} renders the ItemList after the product list`, () => {
     const { head, open, close } = positions(path);
     assert.ok(open > 0 && close > open, "no product list element");
     assert.ok(head > close, "ItemList comes before the product list");
-  });
-}
-
-for (const path of TOBACCO) {
-  test(`${path} keeps the ItemList before the products while the tobacco pages stay frozen`, () => {
-    const { head, open } = positions(path);
-    assert.ok(open > 0 && head > 0);
-    assert.ok(head < open);
   });
 }

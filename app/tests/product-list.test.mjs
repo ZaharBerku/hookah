@@ -9,7 +9,7 @@ const { buildListFilters, listKey } = createLoader({})(
   resolve(src, "utils/catalog/filters.ts")
 );
 
-const PAGINATION = { page: 1, pageCount: 3, pageSize: 24, total: 60 };
+const PAGINATION = { page: 1, pageCount: 2, pageSize: 48, total: 60 };
 const relation = (attributes) => ({ data: { attributes } });
 const product = (id, overrides = {}) => ({
   id,
@@ -63,7 +63,7 @@ test("a snapshot reads the canonical slice once and keeps the route filters", as
       locale: "uk",
       filters: buildListFilters(route),
       page,
-      pageSize: 24
+      pageSize: 48
     });
   }
 });
@@ -159,7 +159,7 @@ test("the first page is fetched with route and URL filters and keyed by them", a
     locale: "uk",
     filters,
     page: 1,
-    pageSize: 24
+    pageSize: 48
   });
   assert.equal(calls[0].projection, true);
 });

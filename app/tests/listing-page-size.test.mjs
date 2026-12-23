@@ -21,7 +21,7 @@ const { PAGE_SIZE, listPageSize } = createLoader({
   "@/query/schema": schemaStub
 })(resolve(src, "utils/catalog/productPage.ts"));
 
-test("every listing shows 48 cards a page, the tobacco section 24", () => {
+test("every listing shows 48 cards a page", () => {
   assert.equal(PAGE_SIZE, 48);
   for (const category of [
     "hookah",
@@ -29,12 +29,12 @@ test("every listing shows 48 cards a page, the tobacco section 24", () => {
     "accessory",
     "bong",
     "pod",
+    "tobacco",
     undefined,
     null
   ]) {
     assert.equal(listPageSize(category), 48, String(category));
   }
-  assert.equal(listPageSize("tobacco"), 24);
 });
 
 const matches = (item, filter) => {
@@ -264,28 +264,40 @@ test("bongs lead with the cheapest card and fill the rest of a page of 48", asyn
   assert.equal(second.list.products.length, 48);
 });
 
-test("a tobacco listing keeps pages of 24 on the plain and the sorted path", async () => {
-  const items = catalogOf(100);
+test("a tobacco listing asks 48 cards on the plain, sorted and weight paths", async () => {
+  const items = catalogOf(162);
   const plain = await serverList(items, {
     category: "tobacco",
     brandSlug: "swipe",
     searchParams: { page: "3" }
   });
-  assert.deepEqual(shapeOf(plain.calls), [[PLAIN, 3, 24]]);
-  assert.equal(plain.list.products.length, 24);
-  assert.equal(plain.list.pagination.pageCount, 5);
+  assert.deepEqual(shapeOf(plain.calls), [[PLAIN, 3, 48]]);
+  assert.equal(plain.list.products.length, 48);
+  assert.equal(plain.list.pagination.pageCount, 4);
 
   const sorted = await serverList(items, {
     category: "tobacco",
     searchParams: { sort: "cheap", page: "2" }
   });
-  assert.deepEqual(shapeOf(sorted.calls), [[RANGE, 24, 24]]);
+  assert.deepEqual(shapeOf(sorted.calls), [[RANGE, 48, 48]]);
   assert.deepEqual(sorted.list.pagination, {
     page: 2,
-    pageSize: 24,
-    pageCount: 5,
-    total: 100
+    pageSize: 48,
+    pageCount: 4,
+    total: 162
   });
+
+  const weighed = await serverList(items, {
+    category: "tobacco",
+    brandSlug: "swipe",
+    searchParams: { "packWeight.in": "100", sort: "cheap", page: "2" }
+  });
+  assert.deepEqual(shapeOf(weighed.calls), [[RANGE, 48, 48]]);
+  assert.match(
+    JSON.stringify(weighed.calls[0].variables.filters),
+    /"packWeight":\{"in":\[100\]\}/
+  );
+  assert.equal(weighed.list.pagination.pageSize, 48);
 });
 
 test("a page past the last page of 48 redirects to the last page", async () => {
@@ -407,7 +419,7 @@ for (const [name, category, brand] of [
   ["BrandPage", "coal", "yahya"],
   ["BrandPage", "tobacco", "swipe"]
 ]) {
-  const size = category === "tobacco" ? 24 : 48;
+  const size = 48;
   for (const sort of [undefined, "cheap"]) {
     test(`${name} of ${category} asks the next ${size} cards on show more${sort ? ", sorted" : ""}`, async () => {
       const search = sort ? `?sort=${sort}` : "";
@@ -451,7 +463,7 @@ for (const [name, category, brand] of [
   }
 }
 
-test("a list stored in the session before pages of 48 is ignored", () => {
+test("a list stored in the session by an earlier release is ignored", () => {
   const { getProductListCache, saveProductListCache } = createLoader({})(
     resolve(src, "utils/helpers/productListCache.ts")
   );
@@ -469,15 +481,17 @@ test("a list stored in the session before pages of 48 is ignored", () => {
     }
   });
   try {
-    const key = "/uk/coal";
-    store.set(
-      "productListCache::v3::" + key,
-      JSON.stringify({
-        timestamp: Date.now(),
-        products: [{}, {}, {}],
-        pagination: { page: 3, pageSize: 24 }
-      })
-    );
+    const key = "/uk/tobacco/swipe";
+    for (const version of ["v3", "v4"]) {
+      store.set(
+        `productListCache::${version}::${key}`,
+        JSON.stringify({
+          timestamp: Date.now(),
+          products: [{}, {}, {}],
+          pagination: { page: 3, pageSize: 24 }
+        })
+      );
+    }
     assert.equal(getProductListCache(key), null);
     const fresh = { products: [{}], pagination: { page: 1, pageSize: 48 } };
     saveProductListCache(key, fresh);

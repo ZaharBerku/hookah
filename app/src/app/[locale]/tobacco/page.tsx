@@ -150,7 +150,6 @@ export default async function TobaccoPage(props: {
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={false}
@@ -166,6 +165,7 @@ export default async function TobaccoPage(props: {
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}
       {laterPage ? null : (
         <SectionFAQ nameTranslations="Tobacco.Main" faq={faq} params={params} />

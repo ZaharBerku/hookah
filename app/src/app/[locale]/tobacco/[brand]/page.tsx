@@ -124,7 +124,6 @@ export default async function Brand(props: {
     <>
       <Head structuredData={showFaq ? faqSchema : undefined} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -142,6 +141,7 @@ export default async function Brand(props: {
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <SiblingBrands
         locale={locale}
         category={Category.TOBACCO}

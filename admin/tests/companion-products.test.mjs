@@ -449,6 +449,41 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     await expectRefresh(0, () => companions.unpublish({}));
   });
 
+  test("a blacklisted product is never offered, not even as the pick itself", async () => {
+    const source = await createProduct("Шахта Blacklist", "hookah");
+    const cheap = await createProduct("Hose Cheap", "accessory", 2, { price: 43, purchasePrice: 19 });
+    const silicone = await createProduct("Hose Silicone", "accessory", 2, { purchasePrice: 70 });
+    const soldOut = await createProduct("Hose Sold", "accessory", 0, { purchasePrice: 90 });
+    const rules = [{ kind: "hookah-shaft", products: picks([cheap.documentId]) }];
+    const save = (excluded) =>
+      companions.update({ status: "published", data: { rules, excluded: picks(excluded.map((p) => p.documentId)) } });
+    try {
+      await save([]);
+      assert.deepEqual(await names(source), ["Hose Cheap"]);
+      await expectRefresh(1, () => save([cheap]));
+      assert.deepEqual(await names(source), ["Hose Silicone"]);
+      await save([cheap, silicone]);
+      assert.deepEqual(await names(source), []);
+      await companions.update({ data: { excluded: [] } });
+      assert.deepEqual(await names(source), [], "a draft does not change the storefront");
+
+      const path = "/content-manager/single-types/" + COMPANIONS;
+      const saved = await admin("PUT", path, { rules, excluded: picks([silicone.documentId, soldOut.documentId]) });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      const opened = (await admin("GET", path)).body.data;
+      assert.deepEqual(
+        opened.excluded.map((pick) => pick.targetDocumentId),
+        [silicone.documentId, soldOut.documentId]
+      );
+      const { contentType } = (await admin("GET", "/content-manager/content-types/" + COMPANIONS + "/configuration")).body.data;
+      assert.match(contentType.metadatas.excluded.edit.label, /Чорний список/);
+      assert.ok(contentType.layouts.edit.flat().some((field) => field.name === "excluded"));
+    } finally {
+      await save([]);
+      for (const { documentId } of [cheap, silicone, soldOut]) await products().delete({ documentId, locale: "*" });
+    }
+  });
+
   test("each pick is replaced by the most profitable product of its kind in stock", async () => {
     const source = await createProduct("Кальян Margin", "hookah");
     const thin = await createProduct("Coal Thin", "coal", 2, { price: 90, purchasePrice: 71 });

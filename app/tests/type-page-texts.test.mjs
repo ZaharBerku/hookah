@@ -6,11 +6,6 @@ import { words } from "./support/text-similarity.mjs";
 
 // Types still waiting for their texts in both languages.
 export const PENDING = new Set([
-  "Accessory.Types.kalaudi",
-  "Accessory.Types.kolbi",
-  "Accessory.Types.mundshtuki",
-  "Accessory.Types.shlangi",
-  "Coal.Types.kokosove",
   "Bong.Types.hryndery",
   "Bong.Types.trubky",
   "Bong.Types.shlify",
@@ -25,10 +20,6 @@ const EXCEPTIONS = {
       "the pinned H1 has a buying word and the guide opens with the intro",
     buyingHeading: true,
     introInGuide: true
-  },
-  "Accessory.Types.chasha": {
-    reason: "the existing bowl descriptions have no buying word",
-    noBuyingWordInDescriptions: true
   }
 };
 
@@ -36,7 +27,7 @@ const carrier = { uk: "Новою поштою", ru: "Новой почтой" }
 const buyingWords = (text) => text.match(/купи|купу|покупа/giu)?.length ?? 0;
 const nonEmpty = (text) => typeof text === "string" && text.trim().length > 0;
 
-function checkMetadata(meta, locale, exception) {
+function checkMetadata(meta, locale) {
   const keys = [
     "title",
     "description",
@@ -67,17 +58,13 @@ function checkMetadata(meta, locale, exception) {
     } else {
       assert.ok(length <= 65, `Metadata.${key} length ${length} exceeds 65`);
     }
-    assert.equal(
-      buyingWords(text),
-      description && exception?.noBuyingWordInDescriptions ? 0 : 1,
-      `Metadata.${key} buying word count`
-    );
+    assert.equal(buyingWords(text), 1, `Metadata.${key} buying word count`);
   }
 }
 
 function checkPage(entry, locale, exception) {
   const { title, Metadata, intro, sections, faq, faqTitle } = entry;
-  checkMetadata(Metadata, locale, exception);
+  checkMetadata(Metadata, locale);
   assert.ok(nonEmpty(title), "missing H1");
   assert.equal(
     buyingWords(title),

@@ -256,7 +256,7 @@ const DESTRUCTURED = new RegExp(
 );
 const LITERAL = /^(?:"([^"]*)"|'([^']*)'|`([^`$]*)`)$/;
 const CONSTANTS = { PAGE_PARAM, SORT_PARAM };
-// Reads that no listing address reaches, or that the scan cannot name.
+// Reads that never change a listing's server HTML, or that the scan cannot name.
 const ALLOWED_READS = new Map([
   ["lib/posthog.ts ScCid", "ad click id, read by analytics in the browser"],
   ["lib/posthog.ts SsCid", "ad click id, read by analytics in the browser"],

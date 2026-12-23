@@ -56,7 +56,7 @@ test("the CDN keeps the sitemap while browsers ask again", async () => {
   );
   assert.equal(
     response.headers.get("CDN-Cache-Control"),
-    "public, s-maxage=300, stale-while-revalidate=86400"
+    "public, s-maxage=300, stale-while-revalidate=600"
   );
   assert.equal(await response.text(), renderSitemapXml(ENTRIES));
 });

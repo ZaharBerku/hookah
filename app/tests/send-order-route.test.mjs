@@ -10,11 +10,13 @@ import { load, mocks, src } from "./helpers/load-ts.mjs";
 const require = createRequire(import.meta.url);
 const { NextRequest } = require("next/server");
 
+const strapiClient = load(resolve(src, "lib/strapi.ts"));
 let graphqlCalls = 0;
 const markCalls = [];
 const claimCalls = [];
 const telegramBatches = [];
 mocks.set("@/lib/strapi", {
+  MIN_MUTATION_MS: strapiClient.MIN_MUTATION_MS,
   strapiGraphql: async () => {
     graphqlCalls += 1;
     return { errors: [{ message: "offline" }] };
@@ -491,7 +493,6 @@ test("paused orders get 503 before Strapi, Telegram or the rate limiter run", as
   assert.ok(ipLookups > 0);
 });
 
-const strapiClient = load(resolve(src, "lib/strapi.ts"));
 const refuse = () =>
   new Response(JSON.stringify({ errors: [{ message: "busy" }] }), {
     status: 503,
@@ -505,7 +506,7 @@ const refuseUnstarted = () => {
 
 // Keeps orders the way the CMS does: one per idempotency key, a repeat is an error.
 const stubCms = (t, { ip, intercept = () => undefined, callMs = 0 }) => {
-  const cms = { elapsed: 0, calls: [], orders: [] };
+  const cms = { elapsed: 0, calls: [], timeouts: [], orders: [] };
   const startedAt = Date.now();
   const strapi = mocks.get("@/lib/strapi");
   const original = { graphql: strapi.strapiGraphql, clientIp };
@@ -518,7 +519,13 @@ const stubCms = (t, { ip, intercept = () => undefined, callMs = 0 }) => {
   claimCalls.length = 0;
   telegramBatches.length = 0;
   t.mock.method(console, "error", () => {});
+  t.mock.method(console, "warn", () => {});
   t.mock.method(Date, "now", () => startedAt + cms.elapsed);
+  let timeoutMs;
+  t.mock.method(AbortSignal, "timeout", (ms) => {
+    timeoutMs = ms;
+    return new AbortController().signal;
+  });
   t.mock.method(globalThis, "setTimeout", (run, ms) => {
     cms.elapsed += ms;
     queueMicrotask(run);
@@ -534,9 +541,16 @@ const stubCms = (t, { ip, intercept = () => undefined, callMs = 0 }) => {
     const { query, variables } = JSON.parse(init.body);
     const kind = query.match(/(?:query|mutation) (\w+)/)[1];
     cms.calls.push({ kind, variables });
-    cms.elapsed += callMs;
+    cms.timeouts.push({ kind, ms: timeoutMs });
     const attempt = cms.calls.filter((call) => call.kind === kind).length;
+    const takes =
+      typeof callMs === "function" ? callMs({ kind, attempt }) : callMs;
+    cms.elapsed += Math.min(takes, timeoutMs);
     const intercepted = intercept({ kind, attempt, variables, store });
+    if (takes > timeoutMs) {
+      if (kind === "CreateOrder" && !intercepted) store(variables.data);
+      throw new DOMException("timed out", "TimeoutError");
+    }
     if (intercepted) return intercepted;
     if (kind === "CreateOrder") return Response.json(store(variables.data));
     if (kind === "GetOrderByKey") {
@@ -562,6 +576,10 @@ const stubCms = (t, { ip, intercept = () => undefined, callMs = 0 }) => {
     return Response.json(strapiResponse(query, variables));
   });
   cms.count = (kind) => cms.calls.filter((call) => call.kind === kind).length;
+  cms.createTimeouts = () =>
+    cms.timeouts
+      .filter(({ kind }) => kind === "CreateOrder")
+      .map(({ ms }) => ms);
   return cms;
 };
 
@@ -679,13 +697,13 @@ test("retries of every call together stay inside the Strapi budget", async (t) =
     ip: "21.0.0.14",
     callMs: 200,
     intercept: ({ kind, attempt }) =>
-      kind === "CreateOrder" || attempt < 3 ? refuseUnstarted() : undefined
+      kind === "CreateOrder" || attempt < 2 ? refuseUnstarted() : undefined
   });
   const response = await post(validOrder(814));
   assert.equal(response.status, 502);
-  assert.equal(cms.count("GetOrderByKey"), 4);
-  assert.equal(cms.count("GetOrderProducts"), 3);
-  assert.equal(cms.count("CreateOrder"), 1);
+  assert.equal(cms.count("GetOrderByKey"), 3);
+  assert.equal(cms.count("GetOrderProducts"), 2);
+  assert.equal(cms.count("CreateOrder"), 2);
   assert.ok(cms.elapsed <= 5500 + 1500, `answered after ${cms.elapsed} ms`);
 });
 
@@ -755,4 +773,106 @@ test("a create refused with an HTML page is looked up, not reported as a crash",
   assert.deepEqual(await response.json(), { error: "UPSTREAM_ERROR" });
   assert.equal(cms.count("CreateOrder"), 1);
   assert.equal(cms.count("GetOrderByKey"), 2);
+});
+
+const LOOKUPS = ["GetOrderByKey", "GetOrderProducts"];
+
+test("lookups that were both turned away twice never leave a create short of time", async (t) => {
+  const cms = stubCms(t, {
+    ip: "21.0.2.1",
+    callMs: ({ kind }) => (kind === "CreateOrder" ? 2000 : 60),
+    intercept: ({ kind, attempt }) =>
+      LOOKUPS.includes(kind) && attempt < 3 ? refuse() : undefined
+  });
+  const response = await post(validOrder(850));
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: "UPSTREAM_ERROR" });
+  assert.deepEqual(
+    cms.calls.map(({ kind }) => kind),
+    [
+      "GetOrderByKey",
+      "GetOrderByKey",
+      "GetOrderByKey",
+      "GetOrderProducts",
+      "GetOrderProducts"
+    ]
+  );
+  assert.equal(cms.orders.length, 0);
+});
+
+test("a slow lookup after a retried one never leaves a create short of time", async (t) => {
+  const cms = stubCms(t, {
+    ip: "21.0.2.2",
+    callMs: ({ kind }) => (kind === "GetOrderByKey" ? 60 : 2000),
+    intercept: ({ kind, attempt }) =>
+      kind === "GetOrderByKey" && attempt < 3 ? refuse() : undefined
+  });
+  const response = await post(validOrder(851));
+  assert.equal(response.status, 502);
+  assert.equal(cms.count("GetOrderProducts"), 1);
+  assert.equal(cms.count("CreateOrder"), 0);
+  assert.equal(cms.orders.length, 0);
+});
+
+test("lookups turned away once each early on still end in an order", async (t) => {
+  const cms = stubCms(t, {
+    ip: "21.0.2.3",
+    callMs: ({ kind }) => (kind === "CreateOrder" ? 2000 : 60),
+    intercept: ({ kind, attempt }) =>
+      LOOKUPS.includes(kind) && attempt === 1 ? refuse() : undefined
+  });
+  const response = await post(validOrder(852));
+  assert.equal(response.status, 200);
+  assert.deepEqual(cms.createTimeouts(), [3000]);
+  assert.equal(cms.orders.length, 1);
+  assert.equal(telegramBatches.length, 1);
+});
+
+// 1350 + 1350 + 1000 ms of waiting + 300 ms for the retry leaves 1500 of the 5500 ms.
+for (const [keyMs, status, createTimeouts] of [
+  [1350, 200, [1500]],
+  [1351, 502, []]
+]) {
+  test(`a product lookup refused after ${keyMs + 1350} ms gives ${status}`, async (t) => {
+    const cms = stubCms(t, {
+      ip: `21.0.2.${keyMs - 1300}`,
+      callMs: ({ kind, attempt }) => {
+        if (kind === "GetOrderByKey") return keyMs;
+        if (kind === "CreateOrder") return 1500;
+        return attempt === 1 ? 1350 : 300;
+      },
+      intercept: ({ kind, attempt }) =>
+        kind === "GetOrderProducts" && attempt === 1 ? refuse() : undefined
+    });
+    const response = await post(validOrder(keyMs));
+    assert.equal(response.status, status);
+    assert.deepEqual(cms.createTimeouts(), createTimeouts);
+    assert.equal(cms.orders.length, createTimeouts.length);
+  });
+}
+
+test("slow lookups that were never turned away still lead to a create", async (t) => {
+  const cms = stubCms(t, {
+    ip: "21.0.2.4",
+    callMs: ({ kind }) => (kind === "CreateOrder" ? 100 : 2400)
+  });
+  const response = await post(validOrder(853));
+  assert.equal(response.status, 200);
+  assert.deepEqual(cms.createTimeouts(), [700]);
+  assert.equal(cms.orders.length, 1);
+});
+
+test("the lookup after a create may be sent again until the end of the budget", async (t) => {
+  const cms = stubCms(t, {
+    ip: "21.0.2.5",
+    callMs: ({ kind }) => (kind === "CreateOrder" ? 3500 : 60),
+    intercept: ({ kind, attempt }) =>
+      kind === "GetOrderByKey" && attempt === 2 ? refuse() : undefined
+  });
+  const response = await post(validOrder(854));
+  assert.equal(response.status, 200);
+  assert.equal(cms.count("CreateOrder"), 1);
+  assert.equal(cms.count("GetOrderByKey"), 3);
+  assert.equal(cms.orders.length, 1);
+  assert.equal(telegramBatches.length, 1);
 });

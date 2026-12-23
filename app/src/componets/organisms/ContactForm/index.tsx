@@ -79,7 +79,6 @@ const ADDRESS_AUTOCOMPLETE = {
 const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const currentLocation = useLocale();
   const t = useTranslations("ContactForm");
-  // const localeUser = useGetLocaleUser()
   const [selectedCity, setSelectedCity] = useState<CityOption | null>(null);
   const selectCityRef = selectedCity?.value ?? null;
   const [mapBranch, setMapBranch] = useState("");

@@ -83,7 +83,7 @@ test("a found answer may be kept by the shared cache", async () => {
   assert.equal(response.status, 200);
   assert.deepEqual(response.body, FOUND);
   assert.deepEqual(response.headers, {
-    "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=86400"
+    "Cache-Control": "public, s-maxage=3600, stale-while-revalidate=3600"
   });
 });
 
@@ -94,6 +94,8 @@ test("a lookup the form never makes is refused before the carrier is asked", asy
     "method=getWarehouseTypes",
     `findByString=${"a".repeat(101)}`,
     "page=51",
+    "cityName=Lviv&location=1",
+    "cityName=Lviv&location=",
     "cityName=Lviv&x=1",
     "cityName=Lviv&cityName=Lviv",
     "CityName=Lviv"

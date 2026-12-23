@@ -60,8 +60,7 @@ export async function GET(request: Request) {
       headers: {
         "Content-Type": "application/xml",
         "Cache-Control": "public, max-age=0, must-revalidate",
-        "CDN-Cache-Control":
-          "public, s-maxage=300, stale-while-revalidate=86400"
+        "CDN-Cache-Control": "public, s-maxage=300, stale-while-revalidate=600"
       }
     });
   } catch {

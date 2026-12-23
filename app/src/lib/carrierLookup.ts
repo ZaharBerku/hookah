@@ -5,7 +5,7 @@ export const CARRIER_METHODS: readonly string[] = [
 export const LOOKUP_TEXT_LIMIT = 100;
 
 export const LOOKUP_CACHE =
-  "public, s-maxage=3600, stale-while-revalidate=86400";
+  "public, s-maxage=3600, stale-while-revalidate=3600";
 
 const DEFAULT_METHOD = "searchSettlements";
 const PAGE = /^[1-9]\d?$/;
@@ -23,6 +23,9 @@ const LOOKUP_PARAMS = new Set([
 
 type Language = "uk" | "ru";
 
+const isLanguage = (value: string): value is Language =>
+  value === "uk" || value === "ru";
+
 export type CarrierLookup = {
   method: string;
   language: Language;
@@ -39,6 +42,7 @@ export const parseCarrierLookup = (
 ): { ok: true; request: CarrierLookup } | { ok: false } => {
   const names = Array.from(params.keys());
   const method = params.get("method") ?? DEFAULT_METHOD;
+  const language = params.get("location") ?? "uk";
   const page = params.get("page") ?? "1";
   const texts = {
     cityName: params.get("cityName") ?? "",
@@ -52,6 +56,7 @@ export const parseCarrierLookup = (
     names.some((name) => !LOOKUP_PARAMS.has(name)) ||
     new Set(names).size !== names.length ||
     !CARRIER_METHODS.includes(method) ||
+    !isLanguage(language) ||
     !PAGE.test(page) ||
     Number(page) > LAST_PAGE ||
     Object.values(texts).some((text) => text.length > LOOKUP_TEXT_LIMIT)
@@ -62,7 +67,7 @@ export const parseCarrierLookup = (
     ok: true,
     request: {
       method,
-      language: params.get("location") === "ru" ? "ru" : "uk",
+      language,
       ...texts,
       page: Number(page)
     }
@@ -87,21 +92,3 @@ export const carrierBody = (
     ...(request.warehouseRef && { Ref: request.warehouseRef })
   }
 });
-
-const decoded = (value: string) => {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return value;
-  }
-};
-
-export const locationFromHeaders = (headers: Headers) => {
-  const city = headers.get("x-vercel-ip-city");
-  if (!city) return null;
-  return {
-    city: decoded(city),
-    region: headers.get("x-vercel-ip-country-region") ?? "",
-    country: headers.get("x-vercel-ip-country") ?? ""
-  };
-};

@@ -9,7 +9,6 @@ const {
   LOOKUP_CACHE,
   LOOKUP_TEXT_LIMIT,
   carrierBody,
-  locationFromHeaders,
   parseCarrierLookup
 } = createLoader({})(resolve(src, "lib/carrierLookup.ts"));
 
@@ -118,17 +117,17 @@ test("the page is a whole number from 1 to 50", () => {
   }
 });
 
-test("the language is uk or ru", () => {
-  for (const [location, language] of [
-    ["uk", "uk"],
-    ["ru", "ru"],
-    ["en", "uk"],
-    ["", "uk"],
-    ["__proto__", "uk"]
-  ]) {
-    assert.equal(parse({ location }).request.language, language);
+test("the language is uk or ru, and uk when none is named", () => {
+  for (const location of ["uk", "ru"]) {
+    assert.equal(parse({ location }).request.language, location);
   }
   assert.equal(parse({}).request.language, "uk");
+});
+
+test("any other location is refused", () => {
+  for (const location of ["en", "", "1", "UK", "uk ", "__proto__"]) {
+    assert.deepEqual(parse({ location }), { ok: false }, `"${location}"`);
+  }
 });
 
 test("the carrier is asked exactly as before", () => {
@@ -176,32 +175,6 @@ test("the carrier is asked exactly as before", () => {
 test("a found lookup is kept by the shared cache for an hour", () => {
   assert.equal(
     LOOKUP_CACHE,
-    "public, s-maxage=3600, stale-while-revalidate=86400"
-  );
-});
-
-test("the location comes from the platform's geo headers", () => {
-  assert.deepEqual(
-    locationFromHeaders(
-      new Headers({
-        "x-vercel-ip-city": "%D0%9A%D0%B8%D1%97%D0%B2",
-        "x-vercel-ip-country-region": "30",
-        "x-vercel-ip-country": "UA"
-      })
-    ),
-    { city: "Київ", region: "30", country: "UA" }
-  );
-  assert.deepEqual(
-    locationFromHeaders(new Headers({ "x-vercel-ip-city": "%E0%A4%A" })),
-    { city: "%E0%A4%A", region: "", country: "" }
-  );
-  assert.equal(locationFromHeaders(new Headers()), null);
-  assert.equal(
-    locationFromHeaders(new Headers({ "x-vercel-ip-country": "UA" })),
-    null
-  );
-  assert.equal(
-    locationFromHeaders(new Headers({ "x-vercel-ip-city": "" })),
-    null
+    "public, s-maxage=3600, stale-while-revalidate=3600"
   );
 });

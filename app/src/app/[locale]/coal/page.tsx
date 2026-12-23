@@ -168,7 +168,6 @@ export default async function Coal(props: {
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -184,6 +183,7 @@ export default async function Coal(props: {
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandLinks title={t("brandLinks")} groups={brandGroups} />
       <SectionArticles locale={locale} category={Category.COAL} />
       {laterPage ? null : (

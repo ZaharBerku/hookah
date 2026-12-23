@@ -102,7 +102,6 @@ export async function landingListingPage(
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={false}
@@ -120,6 +119,7 @@ export async function landingListingPage(
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {isLaterListPage(searchParams) ? null : (
         <SectionFAQ
           nameTranslations={`Bong.Types.${type}.Landings.${slug}`}

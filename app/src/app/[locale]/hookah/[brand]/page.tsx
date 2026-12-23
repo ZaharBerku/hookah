@@ -208,13 +208,6 @@ export default async function Brand(props: {
     <>
       <Head structuredData={showFaq ? faqSchema : undefined} />
       <Breadcrumb {...breadcrumbs} />
-      <Head
-        structuredData={
-          isUnbranded(params.brand)
-            ? undefined
-            : productItemListJsonLd(locale, initialList)
-        }
-      />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -231,6 +224,13 @@ export default async function Brand(props: {
         defaultPageFilter="hookah:*"
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
+      />
+      <Head
+        structuredData={
+          isUnbranded(params.brand)
+            ? undefined
+            : productItemListJsonLd(locale, initialList)
+        }
       />
       <SiblingBrands
         locale={locale}

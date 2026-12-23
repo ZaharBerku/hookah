@@ -106,7 +106,6 @@ export async function subtypeListingPage(
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={false}
@@ -124,6 +123,7 @@ export async function subtypeListingPage(
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {!laterPage && Array.isArray(entry.sections) && (
         <SectionText
           sections={entry.sections as TextSection[]}

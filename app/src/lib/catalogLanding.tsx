@@ -171,18 +171,25 @@ async function listingContent(
       initialFilter={filter.initialFilter}
     />
   );
+  const promoted = !(NO_PROMO_CATEGORIES as readonly string[]).includes(
+    category
+  );
   return [
     <Head
       key="item-list"
       structuredData={
-        !(NO_PROMO_CATEGORIES as readonly string[]).includes(category)
-          ? productItemListJsonLd(locale, initialList)
-          : landing.city && initialList?.pagination.page === 1
-            ? cityItemListJsonLd(locale, initialList.products)
-            : undefined
+        !promoted && landing.city && initialList?.pagination.page === 1
+          ? cityItemListJsonLd(locale, initialList.products)
+          : undefined
       }
     />,
-    content
+    content,
+    <Head
+      key="product-item-list"
+      structuredData={
+        promoted ? productItemListJsonLd(locale, initialList) : undefined
+      }
+    />
   ];
 }
 

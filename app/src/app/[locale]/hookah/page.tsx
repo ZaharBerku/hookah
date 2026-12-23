@@ -104,7 +104,6 @@ export default async function Hookah(props: {
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -119,6 +118,7 @@ export default async function Hookah(props: {
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       {laterPage ? null : (
         <SectionText

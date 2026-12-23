@@ -123,7 +123,6 @@ export default async function BongType(props: {
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -141,6 +140,7 @@ export default async function BongType(props: {
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {articleSlugs.length ? (
         <SectionArticles locale={locale} slugs={articleSlugs} />
       ) : null}

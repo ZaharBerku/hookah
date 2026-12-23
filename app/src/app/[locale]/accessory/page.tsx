@@ -70,9 +70,6 @@ export default async function Accessory(props: {
   return (
     <>
       <Breadcrumb {...breadcrumbs} />
-      <Head
-        structuredData={productItemListJsonLd(getLocale(params), initialList)}
-      />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -86,6 +83,9 @@ export default async function Accessory(props: {
         category={Category.ACCESSORY}
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
+      />
+      <Head
+        structuredData={productItemListJsonLd(getLocale(params), initialList)}
       />
       <SectionArticles
         locale={getLocale(params)}

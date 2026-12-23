@@ -118,7 +118,6 @@ export async function subtypeBrandPage(
   return (
     <>
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
         loading={false}
@@ -132,6 +131,7 @@ export async function subtypeBrandPage(
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {brandTexts.hasFaq && !isLaterListPage(searchParams) && (
         <SectionFAQ nameTranslations={namespace} params={params} />
       )}

@@ -110,6 +110,70 @@ for (const [name, scope] of [
   });
 }
 
+const loadSeo = createLoader({});
+const { Head } = loadSeo(resolve(src, "componets/molecules/Head/index.tsx"));
+const { productItemListJsonLd } = loadSeo(
+  resolve(src, "utils/seo/itemListJsonLd.ts")
+);
+const listed = products.map((product) => ({
+  ...product,
+  attributes: {
+    name: `Coal ${product.id}`,
+    compositeId: `${product.id}-coal`,
+    price: 500,
+    numberOf: 1,
+    category: { data: { attributes: { name: "coal" } } },
+    type: { data: { attributes: { slugType: "kokosove" } } },
+    brand: { data: { attributes: { slug: "yahya" } } },
+    previewImage: { data: { attributes: { url: "https://cdn.test/1.webp" } } }
+  }
+}));
+
+for (const [name, scope] of [
+  ["ProductsPage", {}],
+  ["BrandPage", { brandSlug: "yahya" }]
+]) {
+  test(`the ItemList placed after ${name} streams after its last card inside main`, async () => {
+    const Page = load(resolve(src, `componets/pages/${name}.tsx`))[name];
+    const filters = buildListFilters({
+      category: "coal",
+      ...scope,
+      urlFilters: {}
+    });
+    const initialList = {
+      key: listKey("uk", filters, "recommended"),
+      products: listed,
+      pagination: { page: 1, pageSize: 48, pageCount: 1, total: 24 }
+    };
+    const html = await streamedHtml(
+      h(
+        "main",
+        null,
+        h(Page, {
+          label: "Coal",
+          intro: "Coal for hookahs",
+          category: "coal",
+          list: null,
+          slugBrand: scope.brandSlug,
+          loading: false,
+          initialList
+        }),
+        h(Head, { structuredData: productItemListJsonLd("uk", initialList) })
+      )
+    );
+
+    const main = html.slice(html.indexOf("<main"), html.indexOf("</main>"));
+    const script = main.indexOf('<script type="application/ld+json">');
+    const [, json] = main
+      .slice(script)
+      .match(/<script type="application\/ld\+json">(.*?)<\/script>/);
+    assert.equal(JSON.parse(json).numberOfItems, 24);
+    assert.ok(main.indexOf("Coal for hookahs") > 0);
+    assert.ok(script > main.indexOf('href="/uk/coal/23"'));
+    assert.ok(main.indexOf('href="/uk/coal/23"') > main.indexOf("<h1"));
+  });
+}
+
 test("a Suspense boundary around the same list is streamed after main", async () => {
   const html = await streamedHtml(
     h(

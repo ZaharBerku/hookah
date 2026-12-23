@@ -74,7 +74,6 @@ export default async function Bong(props: {
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -89,6 +88,7 @@ export default async function Bong(props: {
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {laterPage ? null : (
         <SectionText
           sections={t.raw("Main.sections") as TextSection[]}

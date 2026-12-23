@@ -121,7 +121,6 @@ export default async function CoalType(props: {
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={brands?.loading ?? false}
@@ -140,6 +139,7 @@ export default async function CoalType(props: {
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}
       {laterPage ? null : (
         <SectionFAQ

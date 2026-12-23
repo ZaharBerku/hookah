@@ -261,15 +261,21 @@ export const pickRelated = (
       .slice(0, limit);
   }
   const topic = ARTICLE_TOPICS[current.slug];
-  const ofTopic = (wanted: ArticleTopic) =>
-    others
+  const ofTopic = (rows: ArticleCard[], wanted: ArticleTopic) =>
+    rows
       .filter(({ slug, category }) => articleTopic(slug, category) === wanted)
       .sort(newestFirst);
-  const own = ofTopic(topic);
-  if (own.length >= 2) return own.slice(0, limit);
+  const own = ofTopic(others, topic);
+  if (own.length >= 2) {
+    const ring = ofTopic(articles, topic);
+    const at = ring.findIndex(({ slug }) => slug === current.slug);
+    const next = at < 0 ? own : [...ring.slice(at + 1), ...ring.slice(0, at)];
+    return next.slice(0, limit).sort(newestFirst);
+  }
   const fill = [
     ...NEAREST_TOPICS[topic],
     ...(own.length ? [] : LAST_RESORT_TOPICS[topic])
   ];
-  return [...own, ...fill.flatMap(ofTopic)].slice(0, limit);
+  const borrowed = fill.flatMap((wanted) => ofTopic(others, wanted));
+  return [...own, ...borrowed].slice(0, limit);
 };

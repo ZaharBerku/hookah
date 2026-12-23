@@ -40,6 +40,9 @@ const load = createLoader({
 });
 const { ArticlePage } = load(resolve(src, "componets/pages/ArticlePage.tsx"));
 const { articleFaqJsonLd } = load(resolve(src, "utils/seo/articleJsonLd.ts"));
+const { ARTICLE_FAQ_MARKUP_LIMIT, parseArticleFaqAnswer } = load(
+  resolve(src, "utils/articleFaqText.ts")
+);
 
 const article = (faq) => ({
   slug: "yake-vuhillia-vybraty",
@@ -90,9 +93,16 @@ const faqBlock = async (answer, locale = "uk") => {
   return html.slice(start, html.indexOf("</div>", start));
 };
 
-const answerText = (answer) =>
-  articleFaqJsonLd([{ question: "Question?", answer }]).mainEntity[0]
+const answerText = (answer, locale = "uk") =>
+  articleFaqJsonLd([{ question: "Question?", answer }], locale).mainEntity[0]
     .acceptedAnswer.text;
+
+const inlineText = (part) =>
+  part.kind === "strong" ? part.parts.map(inlineText).join("") : part.text;
+const pageText = (answer, locale) =>
+  parseArticleFaqAnswer(answer, locale)
+    .map((paragraph) => paragraph.map(inlineText).join(""))
+    .join("\n\n");
 
 test("an answer without markup renders exactly as plain text", async () => {
   const answer =
@@ -187,6 +197,84 @@ test("bold around, inside and next to a link renders as bold with no asterisks",
     );
     assert.equal(answerText(answer), text, answer);
   }
+});
+
+test("the ru page and its FAQPage read the same text around bold links", async () => {
+  const cases = [
+    [
+      "**[уголь](/ru/coal)**",
+      `<strong>${LINK("/ru/coal", "уголь")}</strong>`,
+      "уголь"
+    ],
+    [
+      "**купите [уголь](/ru/coal) сейчас**",
+      `<strong>купите ${LINK("/ru/coal", "уголь")} сейчас</strong>`,
+      "купите уголь сейчас"
+    ],
+    [
+      "Выберите **кокосовый** [уголь](/ru/coal)**!**",
+      `Выберите <strong>кокосовый</strong> ${LINK("/ru/coal", "уголь")}<strong>!</strong>`,
+      "Выберите кокосовый уголь!"
+    ],
+    [
+      "Адаптер **[14*18 мм](/ru/bong/shlify)** подойдёт",
+      `Адаптер <strong>${LINK("/ru/bong/shlify", "14*18 мм")}</strong> подойдёт`,
+      "Адаптер 14*18 мм подойдёт"
+    ]
+  ];
+  for (const [answer, inner, text] of cases) {
+    const html = await faqBlock(answer, "ru");
+    assert.equal(
+      html.slice(html.indexOf("<p ")),
+      `<p class="text-sm text-black text-opacity-70">${inner}</p>`,
+      answer
+    );
+    assert.equal(answerText(answer, "ru"), text, answer);
+  }
+  for (const answer of [
+    ...cases.map(([answer]) => answer),
+    "**a [x ](/ru/coal)**",
+    "**[ x ](/ru/coal)**",
+    "**[a*b](/ru/coal)**",
+    "[**a](/ru/x)b**",
+    "**[ x ](/uk/coal)**"
+  ]) {
+    assert.equal(answerText(answer, "ru"), pageText(answer, "ru"), answer);
+  }
+});
+
+test("an answer over the markup limit stays plain text on the page and in FAQPage", async () => {
+  const answer = `**Bold** [coal](/uk/coal) ${"a".repeat(ARTICLE_FAQ_MARKUP_LIMIT)}`;
+  for (const locale of locales) {
+    const html = await faqBlock(answer, locale);
+    assert.doesNotMatch(html, /<a |<strong>/, locale);
+    assert.equal(
+      html.slice(html.indexOf("<p ")),
+      `<p class="text-sm text-black text-opacity-70">${answer}</p>`,
+      locale
+    );
+    assert.equal(answerText(answer, locale), answer, locale);
+  }
+  assert.equal(answerText(`${answer}\n\nSecond.`), `${answer}\n\nSecond.`);
+});
+
+test("malformed markup at the markup limit renders quickly", () => {
+  const fit = (unit) =>
+    unit.repeat(Math.ceil(ARTICLE_FAQ_MARKUP_LIMIT / unit.length));
+  const worst = [
+    fit("[a](").slice(0, ARTICLE_FAQ_MARKUP_LIMIT),
+    fit("[").slice(0, ARTICLE_FAQ_MARKUP_LIMIT),
+    `[a](/uk/${"a".repeat(ARTICLE_FAQ_MARKUP_LIMIT - 9)})`
+  ];
+  const started = performance.now();
+  for (const answer of worst) {
+    assert.equal(answer.length, ARTICLE_FAQ_MARKUP_LIMIT);
+    for (const locale of locales) {
+      parseArticleFaqAnswer(answer, locale);
+      answerText(answer, locale);
+    }
+  }
+  assert.ok(performance.now() - started < 2000);
 });
 
 test("a link with dot segments stays text", async () => {

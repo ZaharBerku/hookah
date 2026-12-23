@@ -188,9 +188,9 @@ test("FAQPage maps the question-answer pairs and omits an empty FAQ", () => {
   const { articleFaqJsonLd } = setup().load(
     join(src, "utils/seo/articleJsonLd.ts")
   );
-  assert.equal(articleFaqJsonLd([]), null);
+  assert.equal(articleFaqJsonLd([], "uk"), null);
   assert.deepEqual(
-    articleFaqJsonLd([{ question: "Why?", answer: "Because." }]),
+    articleFaqJsonLd([{ question: "Why?", answer: "Because." }], "uk"),
     {
       "@context": "https://schema.org",
       "@type": "FAQPage",
@@ -285,15 +285,22 @@ test("related articles follow the topic of each of the 19 articles", () => {
     assert.ok(slugs.length <= 3, current.slug);
     assert.ok(!slugs.includes(current.slug), current.slug);
     assert.equal(new Set(slugs).size, slugs.length, current.slug);
+    const ownShown = slugs.filter((slug) => topicOf[slug] === topic);
     assert.deepEqual(
-      slugs.filter((slug) => topicOf[slug] === topic),
+      slugs.slice(0, ownShown.length),
+      ownShown,
+      `${current.slug} does not lead with its own topic`
+    );
+    assert.deepEqual(
+      ownShown,
       own
         .map(bySlug)
         .sort((a, b) => b.publishedOn.localeCompare(a.publishedOn))
-        .slice(0, 3)
-        .map(({ slug }) => slug),
-      `${current.slug} does not lead with its own topic, newest first`
+        .map(({ slug }) => slug)
+        .filter((slug) => own.length <= 3 || ownShown.includes(slug)),
+      `${current.slug} does not show its own topic newest first`
     );
+    assert.equal(ownShown.length, Math.min(own.length, 3), current.slug);
     if (own.length >= 2) {
       assert.ok(
         slugs.every((slug) => topicOf[slug] === topic),
@@ -310,6 +317,82 @@ test("related articles follow the topic of each of the 19 articles", () => {
       }
     }
   }
+});
+
+const PUBLISHED_ON = {
+  "budova-kalianu": "2026-12-02",
+  "yak-zibraty-kalian": "2026-12-02",
+  "yak-pochystyty-kalian": "2026-12-02",
+  "yak-vybraty-kalian": "2026-12-02",
+  "shcho-take-kalaud": "2026-12-02",
+  "personalnyi-mundshtuk": "2026-12-02",
+  "yak-vybraty-kolbu": "2026-12-08",
+  "yaku-chashu-vybraty": "2026-12-02",
+  "yak-rozpalyty-vuhillia": "2026-12-02",
+  "yake-vuhillia-vybraty": "2026-12-02",
+  "zapravka-dlia-kalianu": "2026-12-08",
+  "yak-vybraty-bonh": "2026-12-08",
+  "rozmir-shlifa-bonha": "2026-12-08",
+  "yak-vybraty-hrynder": "2026-12-08",
+  "yak-chystyty-bonh": "2026-12-14",
+  "perkolyator-u-bonhu": "2026-12-14",
+  "yaku-pod-systemu-kupyty": "2026-12-11",
+  "vaporesso-eco-nano-2-chy-pro": "2026-12-11",
+  "elf-bar-elfx-kartrydzhi": "2026-12-11"
+};
+
+for (const [name, rows] of [
+  ["fixture", allArticles],
+  [
+    "published",
+    allArticles.map((row) => ({
+      ...row,
+      publishedOn: PUBLISHED_ON[row.slug]
+    }))
+  ]
+]) {
+  test(`every article of a topic with two or more members is shown by another one (${name} dates)`, () => {
+    const { pickRelated } = setup();
+    const inbound = new Map(rows.map(({ slug }) => [slug, 0]));
+    for (const current of rows) {
+      for (const { slug } of pickRelated(rows, current)) {
+        inbound.set(slug, inbound.get(slug) + 1);
+      }
+    }
+    for (const [slug, count] of inbound) {
+      if (TOPICS[topicOf[slug]].length >= 2) {
+        assert.ok(count > 0, `${slug} is shown by no other article`);
+      }
+    }
+  });
+}
+
+test("related lists of a bong and a hookah article on published dates", () => {
+  const { pickRelated } = setup();
+  const rows = allArticles.map((row) => ({
+    ...row,
+    publishedOn: PUBLISHED_ON[row.slug]
+  }));
+  const related = (slug) =>
+    pickRelated(
+      rows,
+      rows.find((row) => row.slug === slug)
+    ).map((row) => row.slug);
+  assert.deepEqual(related("yak-chystyty-bonh"), [
+    "rozmir-shlifa-bonha",
+    "yak-vybraty-bonh",
+    "yak-vybraty-hrynder"
+  ]);
+  assert.deepEqual(related("yak-vybraty-hrynder"), [
+    "perkolyator-u-bonhu",
+    "yak-chystyty-bonh",
+    "rozmir-shlifa-bonha"
+  ]);
+  assert.deepEqual(related("yak-vybraty-kalian"), [
+    "budova-kalianu",
+    "yak-pochystyty-kalian",
+    "yak-zibraty-kalian"
+  ]);
 });
 
 test("a thin hookah-side topic fills from its nearest topic first", () => {

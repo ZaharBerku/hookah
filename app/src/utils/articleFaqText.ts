@@ -11,6 +11,8 @@ export type ArticleFaqPart =
 const BOLD = /\*\*(?=\S)([^*\n]*?\S)\*\*/g;
 const DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?:[/?#]|$)/i;
 const LINK_MARK = "\uFFFC";
+// Link scanning is quadratic on malformed input, so longer answers stay plain.
+export const ARTICLE_FAQ_MARKUP_LIMIT = 5000;
 
 const isLocalePath = (href: string, locale: "uk" | "ru") =>
   new RegExp(`^/${locale}(?:[/?#]|$)`).test(href) && !DOT_SEGMENT.test(href);
@@ -81,15 +83,24 @@ const parseParagraph = (
 const partText = (part: ArticleFaqPart): string =>
   part.kind === "strong" ? part.parts.map(partText).join("") : part.text;
 
+const plainParagraphs = (answer: string): ArticleFaqPart[][] =>
+  answer.split(/\n{2,}/).map((text) => [{ kind: "text", text }]);
+
 export const parseArticleFaqAnswer = (
   answer: string,
   locale: "uk" | "ru"
 ): ArticleFaqPart[][] =>
-  parseFaqText(answer, locale)
-    .map((paragraph) => parseParagraph(paragraph, locale))
-    .filter((paragraph) => paragraph.map(partText).join("").trim());
+  (answer.length > ARTICLE_FAQ_MARKUP_LIMIT
+    ? plainParagraphs(answer)
+    : parseFaqText(answer, locale).map((paragraph) =>
+        parseParagraph(paragraph, locale)
+      )
+  ).filter((paragraph) => paragraph.map(partText).join("").trim());
 
-export const articleFaqPlainText = (answer: string): string =>
-  parseArticleFaqAnswer(answer, "uk")
+export const articleFaqPlainText = (
+  answer: string,
+  locale: "uk" | "ru"
+): string =>
+  parseArticleFaqAnswer(answer, locale)
     .map((paragraph) => paragraph.map(partText).join(""))
     .join("\n\n");

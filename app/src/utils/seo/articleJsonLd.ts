@@ -46,7 +46,7 @@ export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
   };
 };
 
-export const articleFaqJsonLd = (faq: ArticleFaq[]) =>
+export const articleFaqJsonLd = (faq: ArticleFaq[], locale: ArticleLocale) =>
   faq.length
     ? {
         "@context": "https://schema.org",
@@ -56,7 +56,7 @@ export const articleFaqJsonLd = (faq: ArticleFaq[]) =>
           name: question,
           acceptedAnswer: {
             "@type": "Answer",
-            text: articleFaqPlainText(answer)
+            text: articleFaqPlainText(answer, locale)
           }
         }))
       }

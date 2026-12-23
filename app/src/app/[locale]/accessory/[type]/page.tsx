@@ -16,7 +16,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterPage } from "@/lib/listingFilter";
+import { listingFilterOrShared } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -63,7 +63,7 @@ export default async function CoalType(props: {
   const subtypes = subtypesCoverType(params.type)
     ? await subtypeChips(locale, params.type)
     : [];
-  const [brands, initialList, filterPage, sections] = await Promise.all([
+  const [brands, initialList, filter, sections] = await Promise.all([
     subtypes.length
       ? null
       : getCachedQuery({
@@ -81,8 +81,9 @@ export default async function CoalType(props: {
       type: params.type,
       path: `accessory/${params.type}`
     }),
-    listingFilterPage({
+    listingFilterOrShared({
       locale,
+      category: Category.ACCESSORY,
       page: `/accessory/${params.type}`,
       fallback: "/accessory/*",
       type: params.type,
@@ -135,7 +136,9 @@ export default async function CoalType(props: {
         category={Category.ACCESSORY}
         type={params.type}
         sibling={params.type}
-        defaultPageFilter={encodeFilterPage(filterPage)}
+        defaultPageFilter={encodeFilterPage(filter.page)}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}
       {laterPage ? null : (

@@ -31,6 +31,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
 import type { FacetRequest } from "@/lib/filterFacets";
 import {
+  type InitialFilter,
   brandFiltersForPage,
   withUnbrandedLabel
 } from "@/utils/catalog/filterBrands";
@@ -61,6 +62,7 @@ interface FilterProps {
   fetchFilterProduct: any;
   scope?: FilterScope;
   defaultPageFilter?: string;
+  initialFilter?: InitialFilter | null;
   onClose?: () => void;
   onMissingChange?: (missing: boolean) => void;
   className?: string;
@@ -264,6 +266,7 @@ const Filter: FC<FilterProps> = ({
   fetchFilterProduct,
   scope = NO_SCOPE,
   defaultPageFilter,
+  initialFilter,
   className,
   onClose,
   onMissingChange,
@@ -290,9 +293,11 @@ const Filter: FC<FilterProps> = ({
       page,
       brandFilters: brandFiltersForPage(page, scope.type, scope.subtype)
     },
-    errorPolicy: "all"
+    errorPolicy: "all",
+    skip: Boolean(initialFilter)
   });
-  const storedFilter = data?.filters?.data?.at(0)?.attributes?.filter;
+  const storedFilter =
+    initialFilter?.filter ?? data?.filters?.data?.at(0)?.attributes?.filter;
   const drawerOpen = Boolean(isDrawer && open && storedFilter);
   const isDesktop = useMediaQuery("(min-width: 768px)");
   const countsActive = isDesktopFilter
@@ -386,7 +391,8 @@ const Filter: FC<FilterProps> = ({
   const groups = withUnbrandedLabel(
     pageFilterGroups(
       storedFilter,
-      data?.brands?.data?.map(({ attributes }: any) => attributes),
+      initialFilter?.brands ??
+        data?.brands?.data?.map(({ attributes }: any) => attributes),
       scope,
       t("brand")
     ),

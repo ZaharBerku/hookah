@@ -97,8 +97,10 @@ const setUp = () => {
       },
       callback
     );
+  const { listingFilter } = load(join(src, "lib/listingFilter.ts"));
   return {
-    ...load(join(src, "lib/listingFilter.ts")),
+    listingFilterMissing: async (read) =>
+      (await listingFilter({ category: "bong", ...read })).filterMissing,
     ...load(join(src, "lib/productList.ts")),
     answers,
     calls,

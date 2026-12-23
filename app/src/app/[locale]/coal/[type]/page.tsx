@@ -13,6 +13,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -52,7 +53,7 @@ export default async function CoalType(props: {
     namespace: `Coal.Types.${params.type}`
   });
 
-  const [{ data, loading }, initialList, sections] = await Promise.all([
+  const [{ data, loading }, initialList, sections, filter] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
@@ -68,7 +69,14 @@ export default async function CoalType(props: {
       type: params.type,
       path: `coal/${params.type}`
     }),
-    listingTypeSections(entry, Category.COAL, params.type)
+    listingTypeSections(entry, Category.COAL, params.type),
+    listingFilter({
+      locale,
+      category: Category.COAL,
+      page: "/coal/*",
+      type: params.type,
+      searchParams
+    })
   ]);
 
   const mainEntity = t
@@ -113,6 +121,8 @@ export default async function CoalType(props: {
         type={params.type}
         sibling={params.type}
         defaultPageFilter="coal:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}
       {laterPage ? null : (

@@ -100,6 +100,7 @@ const renderHome = (locale) =>
   }).default({ params: { locale } });
 
 const listStubs = {
+  "@/lib/listingFilter": { listingFilter: async () => ({}) },
   "@/lib/listPageText": {
     isLaterListPage: () => false,
     listPageHeading: async (_l, _s, heading) => heading,
@@ -171,7 +172,9 @@ const renderAccessoryType = (locale, { list = null, cached = false } = {}) =>
   loadPage(listingPath("accessory/[type]/page.tsx", cached), locale, {
     ...withList(list),
     ...cachedStubs,
-    "@/lib/listingFilter": { listingFilterPage: async () => "/accessory/*" },
+    "@/lib/listingFilter": {
+      listingFilterOrShared: async () => ({ page: "/accessory/*" })
+    },
     "@/lib/listingRobots": { getListingRobots: async () => ({}) },
     "@/lib/requireListingType": { requireListingType: async () => ({}) },
     "@/lib/subtypes": { subtypeChips: async () => [] },

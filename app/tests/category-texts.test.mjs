@@ -309,7 +309,11 @@ for (const locale of LOCALES) {
         const flat = plain(text);
         for (const pattern of BANNED[locale])
           assert.doesNotMatch(flat, pattern, `${key}: ${text}`);
-        adviseFacts(`${locale} ${pagePath[key]}`, flat, DELIVERY_FACT_PATTERNS[locale]);
+        adviseFacts(
+          `${locale} ${pagePath[key]}`,
+          flat,
+          DELIVERY_FACT_PATTERNS[locale]
+        );
       }
     }
     const bong = plain(sectionText(m.Bong.Types.bonhy.sections).join(" "));
@@ -438,8 +442,15 @@ const loadTypePage = (path) =>
         createTranslator({ locale, namespace, messages: messages[locale] })
     },
     "@/lib/listingFilter": {
-      listingFilterMissing: async () => false,
-      listingFilterPage: async ({ page }) => page
+      listingFilter: async () => ({
+        filterMissing: false,
+        initialFilter: null
+      }),
+      listingFilterOrShared: async ({ page }) => ({
+        page,
+        filterMissing: false,
+        initialFilter: null
+      })
     },
     "@/lib/landingCityLinks": { listingCityMenu: async () => undefined },
     "@/lib/subtypes": { subtypeChips: async () => [] },

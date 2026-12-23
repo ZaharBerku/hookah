@@ -25,6 +25,7 @@ import { useGetAllSearchParams, useProductListCache } from "@/hooks";
 import { useListPage } from "@/hooks/useListPage";
 import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
+import type { InitialFilter } from "@/utils/catalog/filterBrands";
 import {
   type InitialProductList,
   buildListFilters,
@@ -52,6 +53,7 @@ interface BrandPageProps {
   subtype?: string;
   initialList?: InitialProductList | null;
   filterMissing?: boolean;
+  initialFilter?: InitialFilter | null;
   sibling?: string;
 }
 
@@ -82,6 +84,7 @@ const BrandPage: FC<BrandPageProps> = ({
   defaultPageFilter,
   initialList,
   filterMissing,
+  initialFilter,
   sibling
 }) => {
   const initialVariables = useGetAllSearchParams();
@@ -235,6 +238,7 @@ const BrandPage: FC<BrandPageProps> = ({
         defaultPageFilter={defaultPageFilter}
         scope={filterScope}
         filterMissing={filterMissing}
+        initialFilter={initialFilter}
       >
         {isLoadingProducts || !products ? (
           <Cards />

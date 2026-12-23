@@ -11,7 +11,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -75,7 +75,7 @@ export async function landingListingPage(
   const { type } = params;
   const { landing, entry } = await requireLanding(locale, type, slug);
   const page = `/bong/${type}`;
-  const [initialList, filterMissing] = await Promise.all([
+  const [initialList, filter] = await Promise.all([
     getInitialProductList({
       locale,
       searchParams,
@@ -84,7 +84,7 @@ export async function landingListingPage(
       landing: landing.filter,
       path: `bong/${type}/${slug}`
     }),
-    listingFilterMissing({ locale, page, type, searchParams })
+    listingFilter({ locale, category: Category.BONG, page, type, searchParams })
   ]);
 
   const breadcrumbs = await getBreadcrumbProps(
@@ -117,7 +117,8 @@ export async function landingListingPage(
         type={type}
         landing={landing.filter}
         defaultPageFilter={encodeFilterPage(page)}
-        filterMissing={filterMissing}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       {isLaterListPage(searchParams) ? null : (
         <SectionFAQ

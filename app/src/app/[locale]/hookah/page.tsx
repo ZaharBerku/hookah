@@ -19,6 +19,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -54,22 +55,29 @@ export default async function Hookah(props: {
 
   const laterPage = isLaterListPage(searchParams);
 
-  const [{ data, loading }, initialList, priceRange] = await Promise.all([
-    getCachedQuery({
-      params,
-      query: GET_ALL_BRANDS_QUERY,
-      variables: {
-        category: Category.HOOKAH
-      }
-    }),
-    getInitialProductList({
-      locale: params.locale,
-      searchParams,
-      category: Category.HOOKAH,
-      path: "hookah"
-    }),
-    laterPage ? null : getCategoryPriceRange(Category.HOOKAH)
-  ]);
+  const [{ data, loading }, initialList, priceRange, filter] =
+    await Promise.all([
+      getCachedQuery({
+        params,
+        query: GET_ALL_BRANDS_QUERY,
+        variables: {
+          category: Category.HOOKAH
+        }
+      }),
+      getInitialProductList({
+        locale: params.locale,
+        searchParams,
+        category: Category.HOOKAH,
+        path: "hookah"
+      }),
+      laterPage ? null : getCategoryPriceRange(Category.HOOKAH),
+      listingFilter({
+        locale,
+        category: Category.HOOKAH,
+        page: "/hookah",
+        searchParams
+      })
+    ]);
 
   const mainEntity = tFAQ
     .raw("faq")
@@ -108,6 +116,8 @@ export default async function Hookah(props: {
         )}
         list={data.brands.data}
         category={Category.HOOKAH}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       {laterPage ? null : (

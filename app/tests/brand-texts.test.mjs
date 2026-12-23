@@ -108,6 +108,7 @@ const loadHookahBrandPage = (
     "@/lib/listingRobots": {
       getListingSnapshot: async () => ({ list: sampleList, robots: undefined })
     },
+    "@/lib/listingFilter": { listingFilter: async () => ({}) },
     "@/lib/productList": {
       canonicalListPage: () => 1,
       getInitialProductList: async () => ({ products: [] })
@@ -156,6 +157,7 @@ const loadAccessoryBrandPage = (name, slug) =>
     "@/lib/brandSubtypeHome": { brandSubtypeHome: async () => undefined },
     "@/lib/categoryPrice": { getCategoryPriceRange: async () => null },
     "@/lib/listingIntro": { listingIntro: async () => undefined },
+    "@/lib/listingFilter": { listingFilter: async () => ({}) },
     "@/lib/productList": {
       canonicalListPage: () => 1,
       getInitialProductList: async () => ({ products: [] })

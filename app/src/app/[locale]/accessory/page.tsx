@@ -16,6 +16,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -45,13 +46,19 @@ export default async function Accessory(props: {
     namespace: "Accessory"
   });
 
-  const [{ data, loading }, initialList] = await Promise.all([
+  const [{ data, loading }, initialList, filter] = await Promise.all([
     getPopulatedCategoryTypes(getLocale(params), Category.ACCESSORY),
     getInitialProductList({
       locale: params.locale,
       searchParams,
       category: Category.ACCESSORY,
       path: "accessory"
+    }),
+    listingFilter({
+      locale: getLocale(params),
+      category: Category.ACCESSORY,
+      page: "/accessory",
+      searchParams
     })
   ]);
 
@@ -77,6 +84,8 @@ export default async function Accessory(props: {
         )}
         list={data.types.data}
         category={Category.ACCESSORY}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       <SectionArticles
         locale={getLocale(params)}

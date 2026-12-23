@@ -18,6 +18,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingSnapshot } from "@/lib/listingRobots";
 import {
@@ -65,7 +66,7 @@ export default async function Brand(props: {
   const params = await props.params;
   const locale = getLocale(params);
   await requireListingType(locale, "Accessory", params.type);
-  const [{ loading, data }, initialList] = await Promise.all([
+  const [{ loading, data }, initialList, filter] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -80,6 +81,13 @@ export default async function Brand(props: {
       type: params.type,
       brandSlug: params.brand,
       path: `accessory/${params.type}/${params.brand}`
+    }),
+    listingFilter({
+      locale,
+      category: Category.ACCESSORY,
+      page: "/accessory/*",
+      type: params.type,
+      searchParams
     })
   ]);
 
@@ -128,6 +136,8 @@ export default async function Brand(props: {
         category={Category.ACCESSORY}
         type={params.type}
         defaultPageFilter="accessory:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       <SiblingBrands
         locale={locale}

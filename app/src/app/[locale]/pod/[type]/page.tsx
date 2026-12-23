@@ -14,7 +14,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -54,7 +54,7 @@ export default async function PodType(props: {
   });
 
   const page = `/pod/${params.type}`;
-  const [{ data, loading }, initialList, filterMissing] = await Promise.all([
+  const [{ data, loading }, initialList, filter] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
@@ -70,7 +70,13 @@ export default async function PodType(props: {
       type: params.type,
       path: `pod/${params.type}`
     }),
-    listingFilterMissing({ locale, page, type: params.type, searchParams })
+    listingFilter({
+      locale,
+      category: Category.POD,
+      page,
+      type: params.type,
+      searchParams
+    })
   ]);
   const brands = data.brands.data;
   const cityMenu = await listingCityMenu(locale, {
@@ -110,7 +116,8 @@ export default async function PodType(props: {
         type={params.type}
         sibling={params.type}
         defaultPageFilter={encodeFilterPage(page)}
-        filterMissing={filterMissing}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       {laterPage ? null : (
         <SectionText sections={sections} locale={locale}>

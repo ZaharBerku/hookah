@@ -20,7 +20,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -122,16 +122,14 @@ async function listingContent(
   const { category, type, brandSlug } = section;
   const filterPage = filterPageOf(section);
   const listing = { category, type, brandSlug, landing: landing.filter };
-  const [initialList, filterMissing] = await Promise.all([
+  const [initialList, filter] = await Promise.all([
     getInitialProductList({
       locale,
       searchParams,
       ...listing,
       path: landingPath(landing)
     }),
-    brandSlug
-      ? undefined
-      : listingFilterMissing({ locale, page: filterPage, type, searchParams })
+    listingFilter({ locale, category, page: filterPage, type, searchParams })
   ]);
   const label = await listPageHeading(
     locale,
@@ -148,6 +146,8 @@ async function listingContent(
       slugBrand={brandSlug}
       category={category}
       defaultPageFilter={encodeFilterPage(filterPage)}
+      filterMissing={filter.filterMissing}
+      initialFilter={filter.initialFilter}
     />
   ) : (
     <ProductsPage
@@ -160,7 +160,8 @@ async function listingContent(
       type={type}
       landing={landing.filter ?? undefined}
       defaultPageFilter={encodeFilterPage(filterPage)}
-      filterMissing={filterMissing}
+      filterMissing={filter.filterMissing}
+      initialFilter={filter.initialFilter}
     />
   );
   return [

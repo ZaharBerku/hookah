@@ -4,6 +4,7 @@ import { SortSelect } from "@/componets/molecules/SortControl";
 import { Filter, StickyFilterBar } from "@/componets/organisms";
 import { FC, PropsWithChildren } from "react";
 
+import type { InitialFilter } from "@/utils/catalog/filterBrands";
 import type { FilterScope } from "@/utils/catalog/filterFacets";
 
 interface WrapperProductWithFilterProps extends PropsWithChildren {
@@ -12,6 +13,7 @@ interface WrapperProductWithFilterProps extends PropsWithChildren {
   sortable?: boolean;
   scope?: FilterScope;
   filterMissing?: boolean;
+  initialFilter?: InitialFilter | null;
 }
 
 const WrapperProductWithFilter: FC<WrapperProductWithFilterProps> = ({
@@ -20,7 +22,8 @@ const WrapperProductWithFilter: FC<WrapperProductWithFilterProps> = ({
   fetchFilterProduct,
   sortable,
   scope,
-  filterMissing
+  filterMissing,
+  initialFilter
 }) => {
   return (
     <div className="flex flex-col md:flex-row relative">
@@ -29,6 +32,7 @@ const WrapperProductWithFilter: FC<WrapperProductWithFilterProps> = ({
           fetchFilterProduct={fetchFilterProduct}
           defaultPageFilter={defaultPageFilter}
           scope={scope}
+          initialFilter={initialFilter}
           isDesktopFilter
         />
       )}
@@ -38,6 +42,7 @@ const WrapperProductWithFilter: FC<WrapperProductWithFilterProps> = ({
         scope={scope}
         sortable={sortable}
         filterMissing={filterMissing}
+        initialFilter={initialFilter}
       />
       <div className="block md:hidden w-full max-w-74"></div>
       {sortable ? (

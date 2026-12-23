@@ -16,7 +16,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -45,7 +45,7 @@ export default async function Bong(props: {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Bong" });
 
-  const [{ data, loading }, initialList, filterMissing] = await Promise.all([
+  const [{ data, loading }, initialList, filter] = await Promise.all([
     getPopulatedCategoryTypes(locale, Category.BONG),
     getInitialProductList({
       locale: params.locale,
@@ -53,7 +53,12 @@ export default async function Bong(props: {
       category: Category.BONG,
       path: "bong"
     }),
-    listingFilterMissing({ locale, page: "/bong", searchParams })
+    listingFilter({
+      locale,
+      category: Category.BONG,
+      page: "/bong",
+      searchParams
+    })
   ]);
 
   const types = bongHubTypes(data.types.data);
@@ -81,7 +86,8 @@ export default async function Bong(props: {
         )}
         list={types.length ? types : null}
         category={Category.BONG}
-        filterMissing={filterMissing}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       {laterPage ? null : (
         <SectionText

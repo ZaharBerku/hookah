@@ -22,7 +22,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -74,7 +74,7 @@ export default async function BongType(props: {
   const page = `/bong/${params.type}`;
   const landingRedirect = filterLandingRedirect(locale, page, searchParams);
   if (landingRedirect) redirect(landingRedirect);
-  const [{ data, loading }, initialList, filterMissing] = await Promise.all([
+  const [{ data, loading }, initialList, filter] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
@@ -87,9 +87,16 @@ export default async function BongType(props: {
       locale: params.locale,
       searchParams,
       category: Category.BONG,
-      type: params.type
+      type: params.type,
+      path: `bong/${params.type}`
     }),
-    listingFilterMissing({ locale, page, type: params.type, searchParams })
+    listingFilter({
+      locale,
+      category: Category.BONG,
+      page,
+      type: params.type,
+      searchParams
+    })
   ]);
   const brands = data.brands.data;
   const laterPage = isLaterListPage(searchParams);
@@ -125,7 +132,6 @@ export default async function BongType(props: {
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -141,8 +147,10 @@ export default async function BongType(props: {
         type={params.type}
         sibling={params.type}
         defaultPageFilter={encodeFilterPage(page)}
-        filterMissing={filterMissing}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {articleSlugs.length ? (
         <SectionArticles locale={locale} slugs={articleSlugs} />
       ) : null}

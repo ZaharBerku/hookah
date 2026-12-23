@@ -286,8 +286,9 @@ describe("GraphQL allowlist for likes", () => {
       true
     );
     assert.equal(
-      findAllowedGraphqlOperation(print(GET_TOP_PRODUCTS_QUERY), {})
-        .rateLimited,
+      findAllowedGraphqlOperation(print(GET_TOP_PRODUCTS_QUERY), {
+        pageSize: 48
+      }).rateLimited,
       undefined
     );
   });
@@ -330,7 +331,7 @@ describe("GraphQL proxy", () => {
     clientIp = "10.0.0.1";
     const response = await post({
       query: print(GET_TOP_PRODUCTS_QUERY),
-      variables: {}
+      variables: { pageSize: 48 }
     });
     assert.equal(response.status, 200);
   });

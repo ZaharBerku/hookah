@@ -27,6 +27,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import {
   type ListSearchParams,
@@ -106,13 +107,14 @@ export default async function Coal(props: {
 
   const laterPage = isLaterListPage(searchParams);
 
-  const [{ data, loading }, initialList, popularList, cityMenu] =
+  const [{ data, loading }, initialList, popularList, cityMenu, filter] =
     await Promise.all([
       getPopulatedCategoryTypes(locale, Category.COAL),
       getInitialProductList({
         locale: params.locale,
         searchParams,
-        category: Category.COAL
+        category: Category.COAL,
+        path: "coal"
       }),
       laterPage
         ? null
@@ -124,7 +126,13 @@ export default async function Coal(props: {
           }),
       laterPage
         ? undefined
-        : listingCityMenu(locale, { category: Category.COAL })
+        : listingCityMenu(locale, { category: Category.COAL }),
+      listingFilter({
+        locale,
+        category: Category.COAL,
+        page: "/coal",
+        searchParams
+      })
     ]);
   const priceRows = priceTableRows(locale, popularList?.products);
   const intro = laterPage
@@ -160,7 +168,6 @@ export default async function Coal(props: {
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -173,7 +180,10 @@ export default async function Coal(props: {
         intro={intro}
         list={data.types.data}
         category={Category.COAL}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandLinks title={t("brandLinks")} groups={brandGroups} />
       <SectionArticles locale={locale} category={Category.COAL} />
       {laterPage ? null : (

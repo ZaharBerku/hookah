@@ -7,6 +7,8 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getMessages, getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingDescription } from "@/lib/brandListingDescription";
+import { brandListingMetadata } from "@/lib/brandListingMetadata";
 import { getBrandTexts } from "@/lib/brandTexts";
 import {
   getCategoryMinPrice,
@@ -17,8 +19,9 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
-import { getListingRobots } from "@/lib/listingRobots";
+import { getListingSnapshot } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -28,11 +31,10 @@ import { cachedQuery } from "@/lib/server";
 import { isUnbranded } from "@/utils/catalog/unbranded";
 import { faqPlainText } from "@/utils/faqText";
 import { getLocale } from "@/utils/helpers";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
-import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -131,7 +133,7 @@ export default async function Brand(props: {
   const searchParams = await props.searchParams;
   const params = await props.params;
   const locale = getLocale(params);
-  const [{ loading, data }, initialList] = await Promise.all([
+  const [{ loading, data }, initialList, filter] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -142,7 +144,15 @@ export default async function Brand(props: {
       locale: params.locale,
       searchParams,
       category: Category.HOOKAH,
-      brandSlug: params.brand
+      brandSlug: params.brand,
+      path: `hookah/${params.brand}`
+    }),
+    listingFilter({
+      locale,
+      category: Category.HOOKAH,
+      page: "/hookah/*",
+      brandSlug: params.brand,
+      searchParams
     })
   ]);
 
@@ -198,13 +208,6 @@ export default async function Brand(props: {
     <>
       <Head structuredData={showFaq ? faqSchema : undefined} />
       <Breadcrumb {...breadcrumbs} />
-      <Head
-        structuredData={
-          isUnbranded(params.brand)
-            ? undefined
-            : productItemListJsonLd(locale, initialList)
-        }
-      />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -219,6 +222,15 @@ export default async function Brand(props: {
         category={Category.HOOKAH}
         sibling={params.brand}
         defaultPageFilter="hookah:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
+      />
+      <Head
+        structuredData={
+          isUnbranded(params.brand)
+            ? undefined
+            : productItemListJsonLd(locale, initialList)
+        }
       />
       <SiblingBrands
         locale={locale}
@@ -251,11 +263,6 @@ export async function generateMetadata(props: {
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data.brands.data?.at(0)?.attributes;
-  const image = replaceS3WithCDN(brand.logo?.data?.attributes?.url);
-  const t = await getTranslations({
-    locale,
-    namespace: "Hookah.Brands"
-  });
   const brandName = await brandDisplayName(locale, params.brand, brand.name);
   const { description: brandDescription } = await getBrandTexts(
     locale,
@@ -265,57 +272,47 @@ export async function generateMetadata(props: {
   const titleBrand = isUnbranded(params.brand)
     ? (await getTranslations({ locale, namespace: "Unbranded" }))("inline")
     : brandName;
-  const { title, description } = await listPageText(
+  const baseTitle = await hookahBrandTitle(locale, params.brand, titleBrand);
+  const heading = await hookahBrandHeading(
+    locale,
+    params.brand,
+    brandName,
+    await hookahBrandEntry(locale, params.brand)
+  );
+  const page = canonicalListPage(searchParams);
+  const { list, robots } = isUnbranded(params.brand)
+    ? { list: null, robots: { index: false, follow: true } }
+    : await getListingSnapshot({
+        locale,
+        searchParams,
+        category: Category.HOOKAH,
+        brandSlug: params.brand
+      });
+  const description = await brandListingDescription({
+    locale,
+    category: "hookah",
+    heading,
+    page,
+    list,
+    written: brandDescription
+  });
+  const { title } = await listPageText(
     locale,
     searchParams,
-    {
-      ...(await hookahBrandTitle(locale, params.brand, titleBrand)),
-      description: brandDescription ?? t("description", { brand: brandName })
-    },
+    { ...baseTitle, description },
     breadcrumbSegments(params, brandName),
-    {
-      heading: await hookahBrandHeading(
-        locale,
-        params.brand,
-        brandName,
-        await hookahBrandEntry(locale, params.brand)
-      )
-    }
+    { heading }
   );
+  const images = brandImages(brand.logo?.data?.attributes?.url, list);
   return {
-    title,
-    description,
-    robots: isUnbranded(params.brand)
-      ? { index: false, follow: true }
-      : await getListingRobots({
-          locale,
-          searchParams,
-          category: Category.HOOKAH,
-          brandSlug: params.brand
-        }),
-    alternates: buildAlternates(
-      locale,
-      `hookah/${params.brand}`,
-      canonicalListPage(searchParams)
-    ),
-    openGraph: {
+    robots,
+    alternates: buildAlternates(locale, `hookah/${params.brand}`, page),
+    ...brandListingMetadata({
       title,
       description,
-      siteName: SITE_NAME,
-      images: image
-        ? [
-            {
-              url: image,
-              type: "image/png",
-              width: 200,
-              height: 200,
-              secureUrl: image
-            }
-          ]
-        : [],
-      type: "website",
+      images,
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/hookah/${params.brand}`,
-      locale: locale === "uk" ? "uk_UA" : "ru_UA"
-    }
+      locale
+    })
   };
 }

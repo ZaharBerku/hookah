@@ -1,15 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { KEPT_RU_TYPE_TITLES } from "./support/kept-type-titles.mjs";
 import { LOCALES, messages } from "./support/page-texts.mjs";
 import { words } from "./support/text-similarity.mjs";
-
-// Types still waiting for their texts in both languages.
-export const PENDING = new Set([
-  "Bong.Types.shlify",
-  "Bong.Types.sitky",
-  "Bong.Types.papir-ta-konusy"
-]);
 
 const EXCEPTIONS = {
   "Bong.Types.bonhy": {
@@ -24,11 +18,13 @@ const carrier = { uk: "Новою поштою", ru: "Новой почтой" }
 const buyingWords = (text) => text.match(/купи|купу|покупа/giu)?.length ?? 0;
 const nonEmpty = (text) => typeof text === "string" && text.trim().length > 0;
 
-function checkMetadata(meta, locale) {
+function checkMetadata(meta, locale, keptTitle = false) {
   const keys = [
     "title",
     "description",
-    "titleWithPrice",
+    ...(keptTitle && meta?.titleWithPrice === undefined
+      ? []
+      : ["titleWithPrice"]),
     "descriptionWithPrice"
   ];
   for (const key of keys) {
@@ -55,13 +51,14 @@ function checkMetadata(meta, locale) {
     } else {
       assert.ok(length <= 65, `Metadata.${key} length ${length} exceeds 65`);
     }
-    assert.equal(buyingWords(text), 1, `Metadata.${key} buying word count`);
+    if (description || !keptTitle)
+      assert.equal(buyingWords(text), 1, `Metadata.${key} buying word count`);
   }
 }
 
-function checkPage(entry, locale, exception) {
+function checkPage(entry, locale, exception, keptTitle) {
   const { title, Metadata, intro, sections, faq, faqTitle } = entry;
-  checkMetadata(Metadata, locale);
+  checkMetadata(Metadata, locale, keptTitle);
   assert.ok(nonEmpty(title), "missing H1");
   assert.equal(
     buyingWords(title),
@@ -124,31 +121,28 @@ const pages = Object.fromEntries(
   LOCALES.map((locale) => [locale, types(locale)])
 );
 
-test("every pending type exists in both locales and still needs text changes", () => {
-  for (const key of PENDING) {
-    for (const locale of LOCALES)
-      assert.ok(nonEmpty(pages[locale][key]?.title), `${locale} ${key}`);
-    assert.throws(
-      () => {
-        for (const locale of LOCALES)
-          checkPage(pages[locale][key], locale, EXCEPTIONS[key]);
-      },
-      assert.AssertionError,
-      `Remove ${key} from PENDING: both locales meet the contract`
-    );
-  }
-});
-
 for (const key of new Set(
   LOCALES.flatMap((locale) => Object.keys(pages[locale]))
 )) {
-  if (PENDING.has(key)) continue;
   const exception = EXCEPTIONS[key];
   for (const locale of LOCALES) {
-    test(`${locale} ${key} meets the type page contract${exception ? ` (${exception.reason})` : ""}`, () => {
-      checkPage(pages[locale][key], locale, exception);
+    const keptTitle = locale === "ru" && KEPT_RU_TYPE_TITLES.has(key);
+    test(`${locale} ${key} meets the type page contract${exception ? ` (${exception.reason})` : ""}${keptTitle ? " (title kept from production)" : ""}`, () => {
+      checkPage(pages[locale][key], locale, exception, keptTitle);
     });
   }
+  const kept = KEPT_RU_TYPE_TITLES.get(key);
+  if (kept)
+    test(`ru ${key} keeps its production title and H1`, () => {
+      const entry = pages.ru[key];
+      assert.equal(entry.Metadata.title, kept.title, "Metadata.title");
+      assert.equal(
+        entry.Metadata.titleWithPrice,
+        kept.titleWithPrice,
+        "Metadata.titleWithPrice"
+      );
+      assert.equal(entry.title, kept.h1, "H1");
+    });
   test(`${key} has matching section and FAQ counts`, () => {
     for (const field of ["sections", "faq"])
       assert.equal(
@@ -158,3 +152,8 @@ for (const key of new Set(
       );
   });
 }
+
+test("every kept ru title belongs to a type page", () => {
+  for (const key of KEPT_RU_TYPE_TITLES.keys())
+    assert.ok(pages.ru[key], `${key} is not a type page`);
+});

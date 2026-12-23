@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 import { useSearchParams } from "next/navigation";
 import { FC, useState, useEffect, useRef } from "react";
 
+import type { InitialFilter } from "@/utils/catalog/filterBrands";
 import type { FilterScope } from "@/utils/catalog/filterFacets";
 import { appliedFilterCount } from "@/utils/catalog/filters";
 
@@ -19,6 +20,7 @@ interface StickyFilterBarProps {
   sortable?: boolean;
   scope?: FilterScope;
   filterMissing?: boolean;
+  initialFilter?: InitialFilter | null;
 }
 
 const StickyFilterBar: FC<StickyFilterBarProps> = ({
@@ -26,7 +28,8 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
   defaultPageFilter,
   sortable,
   scope,
-  filterMissing: knownMissing
+  filterMissing: knownMissing,
+  initialFilter
 }) => {
   const t = useTranslations("Filter");
   const [open, setOpen] = useState(false);
@@ -115,6 +118,7 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           <Filter
             fetchFilterProduct={fetchFilterProduct}
             defaultPageFilter={defaultPageFilter}
+            initialFilter={initialFilter}
             scope={scope}
             className={clsx(
               "!fixed !inset-x-0 !bottom-0 !top-auto z-[1000] !h-[90dvh] rounded-b-none transition-transform duration-300 motion-reduce:transition-none",

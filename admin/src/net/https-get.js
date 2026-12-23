@@ -4,6 +4,7 @@ const https = require("node:https");
 const zlib = require("node:zlib");
 const { pipeline } = require("node:stream");
 const { publicLookup } = require("./public-url");
+const { relayFor, requestViaRelay } = require("./relay");
 
 const DECODERS = {
   gzip: () => zlib.createGunzip(),
@@ -28,7 +29,7 @@ const decodedBody = (response) => {
 
 // Does not follow redirects; `body` is null unless 2xx. `maxBytes` caps the declared length and the bytes
 // read (after decoding when `decompress` is set). A request `body` is sent with the given `method`.
-const httpsGet = async (
+const directGet = async (
   url,
   {
     headers = {},
@@ -64,6 +65,12 @@ const httpsGet = async (
   } finally {
     response.destroy();
   }
+};
+
+// Hosts listed for the relay are requested through it, with the same result shape; `env` overrides process.env.
+const httpsGet = async (url, options) => {
+  const relay = relayFor(url, options.env);
+  return relay ? requestViaRelay(directGet, relay, url, options) : directGet(url, options);
 };
 
 module.exports = { httpsGet };

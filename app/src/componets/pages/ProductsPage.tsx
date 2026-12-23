@@ -1,8 +1,8 @@
 "use client";
 
 import { Typography } from "@/componets/atoms";
-import { TextLinks } from "@/componets/atoms/TextLinks";
 import { DynamicLinkListList } from "@/componets/molecules";
+import { ListingIntro } from "@/componets/molecules/ListingIntro";
 import { SiblingNav } from "@/componets/molecules/SiblingNav";
 import {
   ProductSection,
@@ -18,7 +18,6 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
-  Suspense,
   useCallback
 } from "react";
 import toast from "react-hot-toast";
@@ -27,6 +26,7 @@ import { useGetAllSearchParams, useProductListCache } from "@/hooks";
 import { useListPage } from "@/hooks/useListPage";
 import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
+import type { InitialFilter } from "@/utils/catalog/filterBrands";
 import {
   type InitialProductList,
   type LandingFilter,
@@ -36,6 +36,7 @@ import {
 import {
   fetchProductPage,
   leadsCheapest,
+  listPageSize,
   listSplit,
   mixesBrands
 } from "@/utils/catalog/productPage";
@@ -62,13 +63,11 @@ interface ProductsPageProps {
   landing?: LandingFilter;
   initialList?: InitialProductList | null;
   filterMissing?: boolean;
+  initialFilter?: InitialFilter | null;
   sibling?: string;
 }
 
-const ProductsPage: FC<ProductsPageProps> = ({
-  label,
-  intro: introText,
-  loading,
+const ProductList: FC<ProductsPageProps> = ({
   list,
   category,
   type,
@@ -79,13 +78,11 @@ const ProductsPage: FC<ProductsPageProps> = ({
   defaultPageFilter,
   initialList,
   filterMissing,
+  initialFilter,
   sibling
 }) => {
   const initialVariables = useGetAllSearchParams();
   const locale = useLocale();
-  const intro = introText ? (
-    <TextLinks text={introText} locale={locale === "ru" ? "ru" : "uk"} />
-  ) : null;
   const filterScope = { category, type, subtype, defaultFilter, landing };
   const searchParams = useSearchParams();
   const sortable = quary === GET_PRODUCTS_QUERY;
@@ -153,6 +150,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
       mixBrands: sortable && mixesBrands(category, sort, filters),
       leadCheapest: leadsCheapest(category, sort),
       locale: currentLocale,
+      pageSize: listPageSize(category),
       filters,
       page: (paginationMeta?.page ?? 0) + 1
     });
@@ -189,6 +187,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
           mixBrands: sortable && mixesBrands(category, sort, filters),
           leadCheapest: leadsCheapest(category, sort),
           locale: currentLocale,
+          pageSize: listPageSize(category),
           filters,
           page
         });
@@ -229,22 +228,8 @@ const ProductsPage: FC<ProductsPageProps> = ({
     await fetchFilterProduct(values);
   };
 
-  if (loading) {
-    return <Cards />;
-  }
-
   return (
-    <section className="relative flex flex-col gap-4 w-full">
-      <Typography className="select-none" tag="h1" text={label} />
-      {intro ? (
-        <p
-          id="listing-intro"
-          className="text-black text-opacity-70 text-sm font-normal"
-        >
-          {intro}
-        </p>
-      ) : null}
-
+    <>
       {category && sibling ? (
         <SiblingNav category={category} current={sibling} />
       ) : null}
@@ -262,6 +247,7 @@ const ProductsPage: FC<ProductsPageProps> = ({
         defaultPageFilter={defaultPageFilter}
         scope={filterScope}
         filterMissing={filterMissing}
+        initialFilter={initialFilter}
       >
         {isLoadingProducts || !products ? (
           <Cards />
@@ -275,15 +261,25 @@ const ProductsPage: FC<ProductsPageProps> = ({
           />
         )}
       </WrapperProductWithFilter>
+    </>
+  );
+};
+
+const ProductsPage: FC<ProductsPageProps> = (props) => {
+  const { label, intro, loading } = props;
+  const locale = useLocale();
+
+  if (loading) {
+    return <Cards />;
+  }
+
+  return (
+    <section className="relative flex flex-col gap-4 w-full">
+      <Typography className="select-none" tag="h1" text={label} />
+      <ListingIntro intro={intro} locale={locale === "ru" ? "ru" : "uk"} />
+      <ProductList {...props} />
     </section>
   );
 };
 
-const SuspendedProductsPage: FC<ProductsPageProps> = (props) => {
-  return (
-    <Suspense fallback={<Cards />}>
-      <ProductsPage {...props} />
-    </Suspense>
-  );
-};
-export { SuspendedProductsPage as ProductsPage };
+export { ProductsPage };

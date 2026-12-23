@@ -17,6 +17,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -49,7 +50,7 @@ export default async function Brand(props: {
   const searchParams = await props.searchParams;
   const params = await props.params;
   const locale = getLocale(params);
-  const [{ loading, data }, initialList] = await Promise.all([
+  const [{ loading, data }, initialList, filter] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -60,7 +61,15 @@ export default async function Brand(props: {
       locale: params.locale,
       searchParams,
       category: Category.TOBACCO,
-      brandSlug: params.brand
+      brandSlug: params.brand,
+      path: `tobacco/${params.brand}`
+    }),
+    listingFilter({
+      locale,
+      category: Category.TOBACCO,
+      page: "/tobacco/*",
+      brandSlug: params.brand,
+      searchParams
     })
   ]);
 
@@ -130,6 +139,8 @@ export default async function Brand(props: {
         slugBrand={params.brand}
         category={Category.TOBACCO}
         defaultPageFilter="tobacco:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       <SiblingBrands
         locale={locale}

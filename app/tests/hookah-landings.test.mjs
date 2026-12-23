@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { redirectOf } from "./support/next-store.mjs";
 
 const { createTranslator } = appRequire("next-intl");
 const { print } = appRequire("graphql");
@@ -281,8 +282,10 @@ test("landing titles and descriptions are unique across pages", () => {
 
 // Routes
 
-const NOT_FOUND = new Error("NEXT_NOT_FOUND");
-const isNotFound = (error) => error === NOT_FOUND;
+// Carries the digest of what `notFound()` throws.
+const NOT_FOUND = Object.assign(new Error("NEXT_NOT_FOUND"), {
+  digest: "NEXT_HTTP_ERROR_FALLBACK;404"
+});
 
 const Head = () => null;
 const Breadcrumb = () => null;
@@ -297,8 +300,8 @@ const connection = (total) => ({
   meta: {
     pagination: {
       page: 1,
-      pageSize: 24,
-      pageCount: Math.ceil(total / 24),
+      pageSize: 48,
+      pageCount: Math.ceil(total / 48),
       total
     }
   }
@@ -383,7 +386,8 @@ const loadRoute = (slug, answer = strapi(), calls = []) =>
     "next/navigation": {
       notFound: () => {
         throw NOT_FOUND;
-      }
+      },
+      permanentRedirect: appRequire("next/navigation").permanentRedirect
     },
     "@/lib/server": {
       cachedQuery: async (request) => {
@@ -549,7 +553,7 @@ for (const locale of LOCALES) {
   test(`a later hookah landing page numbers its title and canonical in ${locale}`, async (t) => {
     withBase(t);
     const slug = "kalyany-do-3000-hrn";
-    const route = loadRoute(slug, strapi({ total: 60 }));
+    const route = loadRoute(slug, strapi({ total: 120 }));
     const metadata = await route.generateMetadata(
       request(locale, { page: "3" })
     );
@@ -583,7 +587,8 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`a hookah landing page past the last one is not found in ${locale}`, async () => {
+  test(`a hookah landing page past the last one redirects to the clean landing in ${locale}`, async () => {
+    const path = `/${locale}/hookah/nerzhaviyucha-stal`;
     for (const [total, page] of [
       [30, "5"],
       [0, "2"]
@@ -591,12 +596,12 @@ for (const locale of LOCALES) {
       const route = loadRoute("nerzhaviyucha-stal", strapi({ total }));
       await assert.rejects(
         route.default(request(locale, { page })),
-        isNotFound
+        (error) => {
+          assert.deepEqual(redirectOf(error), { url: path, status: 308 });
+          return true;
+        }
       );
-      await assert.rejects(
-        route.generateMetadata(request(locale, { page })),
-        isNotFound
-      );
+      await route.generateMetadata(request(locale, { page }));
     }
   });
 

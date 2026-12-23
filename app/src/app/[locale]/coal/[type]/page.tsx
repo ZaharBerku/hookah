@@ -16,6 +16,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -56,7 +57,7 @@ export default async function CoalType(props: {
     namespace: `Coal.Types.${params.type}`
   });
 
-  const [{ data, loading }, initialList, sections] = await Promise.all([
+  const [{ data, loading }, initialList, sections, filter] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
@@ -69,9 +70,17 @@ export default async function CoalType(props: {
       locale: params.locale,
       searchParams,
       category: Category.COAL,
-      type: params.type
+      type: params.type,
+      path: `coal/${params.type}`
     }),
-    listingTypeSections(entry, Category.COAL, params.type)
+    listingTypeSections(entry, Category.COAL, params.type),
+    listingFilter({
+      locale,
+      category: Category.COAL,
+      page: "/coal/*",
+      type: params.type,
+      searchParams
+    })
   ]);
 
   const mainEntity = t
@@ -106,7 +115,6 @@ export default async function CoalType(props: {
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -122,7 +130,10 @@ export default async function CoalType(props: {
         type={params.type}
         sibling={params.type}
         defaultPageFilter="coal:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}
       {laterPage ? null : (
         <SectionFAQ

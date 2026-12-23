@@ -233,6 +233,11 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 - Set `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` for Storm or `KALYANCHIK_DEALER_LOGIN` (email) and
   `KALYANCHIK_DEALER_PASSWORD` for Kalyanchik wholesale. Let one full run for the supplier store the dealer
   costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
+- A supplier site that blocks the server's network is requested through the relay in `supplier-relay/`, a Vercel
+  function pinned to `iad1`. On the server set `SUPPLIER_RELAY_URL` (the function address), `SUPPLIER_RELAY_SECRET` and
+  `SUPPLIER_RELAY_HOSTS` (comma-separated domains, subdomains included). On the relay project set `RELAY_SECRET` to the
+  same value and `RELAY_HOSTS`. Hosts outside the list are requested directly, and without these variables nothing
+  goes through the relay.
 - The Telegram report shows every margin raise and purchase price update in the main change list.
   In the MCP run result, purchase price changes come after the other changes. Costs and margins require
   read access to purchase prices.
@@ -597,6 +602,20 @@ To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `base
 `https://kalyanchik.ua/`, `adapter: kalyanchik-retail`, `enabled: true` and `mode: report`; then one
 `supplier-watch` per product with the product's `/uk/` URL. Then follow "First run" above.
 
+## Storefront pages after a catalog change
+
+Every catalog change is published under a revision and delivered to the storefront at `STOREFRONT_REVALIDATE_URL`. The storefront deletes the pages the change names: the changed products' pages and their listings, or every catalog page when the change cannot be limited. A deleted page is rendered again on its next request, so nobody is served a copy older than the change. The storefront deletes the same pages once more a few seconds later, and Strapi sends one settle pass after 90 seconds, for pages a render stored while the change was being published. Code lives in `src/storefront/`.
+
+After each delivery and settle pass the storefront accepted, Strapi requests the affected pages itself (`rebuild.js`), so they are rendered before a visitor has to wait:
+
+- it starts 6 seconds after the last delivery, two requests at a time, with the same pauses as the manual warm-up;
+- it requests the changed products' pages, the home pages and every listing of the sections those products belong to, read from the storefront sitemap (kept for 6 hours, read again when a changed product is not in it). A page that was not deleted answers from the cache and is not rendered;
+- at most 2000 addresses per run; changes that arrive during a run are merged into the next one;
+- it runs only when `STOREFRONT_SITE_URL` and `STOREFRONT_REVALIDATE_URL` name the same site;
+- a change that refreshes the whole catalog is not rebuilt this way: those pages are rendered as visitors open them, or by the manual warm-up on the Strapi home page.
+
+The log line `Storefront pages after a catalog change: … requested, … rebuilt, … failed` reports each run; `rebuilt` counts the pages the storefront had to render.
+
 ## Reviews
 
 Buyers review products on the storefront; Strapi stores the reviews and keeps the product rating. Code lives in `src/reviews/`.
@@ -725,6 +744,20 @@ After a transition rolls back, the worker repeats the same checks under the orde
 2. `refused`, `return`, `redirected`, `deleted`, `old`, `mismatch`
 3. `linked`, `slots`, `verify`, `manual`
 4. `unknown`, `stale`, `retry`
+
+#### Carrier notifications
+
+Set `ORDER_TRACKING_WEBHOOK_SECRET` to a private string of 32–600 ASCII letters and digits. Notifications require verified `live` mode and an HTTPS `ORDER_TELEGRAM_PUBLIC_URL` pointing to Strapi. The bot maintains one Nova Post `numbers` subscription for `POST /api/order-tracking/webhook` and keeps its waybill list in sync with open orders. Nova Post sends the secret in `X-NP-Key`.
+
+A notification triggers the normal `getStatusDocuments` check for every parcel in the order. Only that response can establish delivery or change the order. A failed check, a code mismatch or conflicting latest codes schedule one more check after 60 seconds. A new mismatch or failure restarts that timer. Notification checks never replace the sweep.
+
+An order moves to a daily sweep, on the first run after 00:00 UTC, once every parcel has sent a notification with one clear latest status code and a regular sweep has then seen the same codes, with a normal status for the current recipient. Each notification, each carrier check and a lost subscription put the order back on the 15-minute sweep until a regular sweep confirms it again, so a failed, stale or interrupted check is repeated within 15 minutes. The same holds for a parcel that has not sent a notification yet, a missing or unclear carrier answer, an edited recipient, and all orders while notifications are off. The daily sweep exists to catch a notification the carrier never sent.
+
+The route records a notification under the order lock before it answers. A carrier answer requested before that moment is discarded, and the check that follows the notification asks again. If the notification cannot be saved, the route returns HTTP 503 so the carrier can repeat it, and the check still runs. A notification older than the recorded one, or a repeat of it, leaves the recorded status as it is. The active list treats the evidence of an order on the daily sweep as current for two days instead of 30 minutes. In live mode `📦 verify` asks the carrier before it answers and refuses unless that check finished.
+
+Every 15 minutes the bot also retries unconfirmed additions, including numbers the carrier refuses or already has. The bot retries unconfirmed removals too. If the order reopens, it requests the number again. On shutdown it finishes the current push request (10-second timeout) and saves the result before stopping.
+
+Clearing the secret disables notifications and makes the route return HTTP 503. The subscription stays in place. In live mode, a nonempty secret with an invalid format or an unusable public URL triggers a startup warning.
 
 ### Storefront settings
 

@@ -37,6 +37,7 @@ const { ensureOrderTracking } = require("./order-tracking/store");
 const { ensureActiveIndex } = require("./order-telegram/active-index");
 const { startOrderPins, stopOrderPins } = require("./order-telegram/pins");
 const { startActiveIndex, stopActiveIndex } = require("./order-telegram/active-scheduler");
+const { registerOrderTrackingRoutes } = require("./order-tracking/webhook");
 const { bootTrackingWhenListening, stopTracking } = require("./order-tracking/scheduler");
 const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
 const { REVIEW_UID } = require("./reviews/content-types");
@@ -185,6 +186,7 @@ module.exports = {
     registerStorefrontOrderRoutes(strapi);
     registerReviewRoutes(strapi);
     registerOrderTelegramRoutes(strapi);
+    registerOrderTrackingRoutes(strapi);
     await ensureOrderTracking(strapi);
     await ensureActiveIndex(strapi);
     await ensureCatalogState(strapi);

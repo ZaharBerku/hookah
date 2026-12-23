@@ -438,8 +438,15 @@ const loadTypePage = (path) =>
         createTranslator({ locale, namespace, messages: messages[locale] })
     },
     "@/lib/listingFilter": {
-      listingFilterMissing: async () => false,
-      listingFilterPage: async ({ page }) => page
+      listingFilter: async () => ({
+        filterMissing: false,
+        initialFilter: null
+      }),
+      listingFilterOrShared: async ({ page }) => ({
+        page,
+        filterMissing: false,
+        initialFilter: null
+      })
     },
     "@/lib/landingCityLinks": { listingCityMenu: async () => undefined },
     "@/lib/subtypes": { subtypeChips: async () => [] },
@@ -493,7 +500,7 @@ for (const locale of LOCALES) {
         "kokosove",
         messages[locale].Coal.Types.kokosove.sections
       ],
-      ["bong/[type]", "sitky", undefined],
+      ["bong/[type]", "sitky", messages[locale].Bong.Types.sitky.sections],
       [
         "accessory/[type]",
         "ushhilnyuvachi",

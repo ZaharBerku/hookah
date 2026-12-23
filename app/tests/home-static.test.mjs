@@ -228,7 +228,9 @@ test("each listing route gives the server query and the component the same filte
   let checked = 0;
   for (const page of localePages) {
     const source = readFileSync(join(src, page), "utf8");
-    const call = source.match(/getInitialProductList\(\{[^}]*\}\)/)?.[0];
+    const call = source.match(
+      /getInitialProductList\(\{[\s\S]*?\n\s*\}\)/
+    )?.[0];
     const element = source.match(/<(BrandPage|ProductsPage)\b[\s\S]*?\/>/)?.[0];
     if (!call && !element) continue;
     checked += 1;
@@ -413,9 +415,9 @@ test("header logos load eagerly only at the viewport that shows them", () => {
   }
 });
 
-const tailwindConfig = createLoader({
-  "@nextui-org/theme": { nextui: () => ({}) }
-})(join(appRoot, "tailwind.config.ts")).default;
+const tailwindConfig = createLoader({})(
+  join(appRoot, "tailwind.config.ts")
+).default;
 
 test("shared media strings follow the Tailwind md breakpoint", () => {
   const md = tailwindConfig.theme.screens.md;

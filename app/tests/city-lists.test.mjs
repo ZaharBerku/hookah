@@ -37,7 +37,9 @@ const HUB_TEXTS = [
   /^Hookah\.Main\.sections\./,
   /^Coal\.Main\.sections\./,
   /^Tobacco\.Main\.sections\./,
-  /^Accessory\.Main\.faq\./
+  /^Accessory\.Main\.faq\./,
+  /^Bong\.Main\.faq\./,
+  /^Pod\.Main\.sections\./
 ];
 
 const strings = (node, path = [], found = []) => {
@@ -102,6 +104,9 @@ test("every case form of a page city starts like its name and belongs to that ci
 });
 
 const CASE_FORMS = [
+  ["uk", "до Тернополя", ["ternopil"]],
+  ["uk", "з Івано-Франківськом", ["ivano-frankivsk"]],
+  ["ru", "в Ивано-Франковске", ["ivano-frankivsk"]],
   ["uk", "Рівним", ["rivne"]],
   ["uk", "Рівне", ["rivne"]],
   ["ru", "Ровным", ["rivne"]],
@@ -827,9 +832,17 @@ for (const locale of LOCALES) {
     const seen = new Map();
     for (const hub of HUB_TEXTS) {
       const found = hubDeliverySentences(texts, hub, locale);
+      const lists = texts
+        .filter(([key]) => hub.test(key))
+        .flatMap(([, text]) => sentencesOf(text))
+        .filter((sentence) => {
+          const { ids } = citiesIn(visibleText(sentence), locale);
+          return CITY_SLUGS.every((slug) => ids.has(slug));
+        });
+      assert.equal(lists.length, 1, `${hub} full city lists`);
       assert.ok(
-        found.some((sentence) => deliveryLinkIn(sentence, locale)),
-        `${hub} has no delivery sentence with a link`
+        deliveryLinkIn(lists[0], locale),
+        `${hub} city list needs a delivery link`
       );
       for (const sentence of found) {
         const wording = visibleText(sentence);

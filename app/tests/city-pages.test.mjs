@@ -10,6 +10,7 @@ import {
   adviseFacts,
   adviseUnless
 } from "./support/advisories.mjs";
+import { AGE_LINE } from "./support/age-line.mjs";
 import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
@@ -50,6 +51,13 @@ const {
 } = load(resolve(src, "utils/catalog/cityDelivery.ts"));
 const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 
+const NEW_CITY_COUNTS = {
+  "ivano-frankivsk": [37, 4, 214],
+  ternopil: [27, 7, 445],
+  lutsk: [27, 2, 297],
+  uzhhorod: [22, 6, 120],
+  chernivtsi: [33, 6, 327]
+};
 const CITY_PAGES = CATALOG_LANDINGS.filter(({ city }) => city);
 const SECTIONS = [...new Set(CITY_PAGES.map(({ section }) => section))];
 const TEXT_SECTIONS = SECTIONS;
@@ -73,8 +81,12 @@ const CITY_STEMS = {
     poltava: /Полтав/,
     cherkasy: /Черкас/,
     rivne: /Рівн/,
-    other:
-      /Чернігів|Чернігов|Луцьк|Суми|Сумах|Тернопіл|Ужгород|Миколаїв|Франківськ|Херсон|Кропивницьк|Чернівц/
+    "ivano-frankivsk": /Івано-Франківськ/,
+    ternopil: /Терноп[іо]л/,
+    lutsk: /Луцьк/,
+    uzhhorod: /Ужгород/,
+    chernivtsi: /Чернівц/,
+    other: /Чернігів|Чернігов|Суми|Сумах|Миколаїв|Херсон|Кропивницьк/
   },
   ru: {
     kyiv: /Киев/,
@@ -89,8 +101,12 @@ const CITY_STEMS = {
     poltava: /Полтав/,
     cherkasy: /Черкасс/,
     rivne: /Ровно/,
-    other:
-      /Чернигов|Луцк|Сумы|Сумах|Тернопол|Ужгород|Николаев|Франковск|Херсон|Кропивницк|Черновц/
+    "ivano-frankivsk": /Ивано-Франковск/,
+    ternopil: /Тернопол/,
+    lutsk: /Луцк/,
+    uzhhorod: /Ужгород/,
+    chernivtsi: /Черновц/,
+    other: /Чернигов|Сумы|Сумах|Николаев|Херсон|Кропивницк/
   }
 };
 const FACT_CHECK = {
@@ -127,9 +143,9 @@ const ASK_MANAGER = {
   uk: /уточн|спит|питайте|з'ясуйте|скажіть|попросіть|повідомте|домовтеся/i,
   ru: /уточн|спрос|спраш|выясните|скажите|попросите|сообщите|договоритесь/i
 };
-// Pods are sold without any selling language, as on the rest of the pod section.
+// Pod pages may name buying but never urge it or promise a bargain.
 const POD_FORBIDDEN =
-  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн/i;
+  /купите|купіть|купи(?![а-яёіїєґ])|замовляй|купуй|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн|недорог|закажи|заказывай|замов(?![а-яёіїєґ])|замовте|придбай|покупай/i;
 const SIMILARITY_LIMIT = 0.3;
 
 const plain = (text) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
@@ -247,7 +263,8 @@ const shinglesOf = (texts, locale, size = 5) => {
     .map(plain)
     .join(" \n ")
     .replace(/[’ʼ`]/g, "'")
-    .match(/[\p{L}\p{N}']+/gu)
+    .replace(/(?:Івано-Франківськ|Ивано-Франковск)\p{L}*/giu, "@city")
+    .match(/@city|[\p{L}\p{N}']+/gu)
     .map((word) => {
       if (/\d/.test(word)) return "#";
       return Object.values(CITY_STEMS[locale]).some((stem) =>
@@ -267,6 +284,18 @@ const jaccard = (first, second) => {
   return shared / (first.size + second.size - shared);
 };
 
+test("a hyphenated city and its inflections occupy one shingle token", () => {
+  for (const [locale, city, variants] of [
+    ["uk", "Рівне", ["Івано-Франківськ", "Івано-Франківськом"]],
+    ["ru", "Ровно", ["Ивано-Франковск", "Ивано-Франковске"]]
+  ]) {
+    const shingles = (name) =>
+      shinglesOf([`one two ${name} three four five`], locale);
+    for (const variant of variants)
+      assert.equal(jaccard(shingles(city), shingles(variant)), 1);
+  }
+});
+
 test("the recorded Nova Poshta data covers every city page with sane values", () => {
   assert.match(recorded.recordedAt, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(new Date(recorded.recordedAt) <= new Date(), "recorded in future");
@@ -277,6 +306,14 @@ test("the recorded Nova Poshta data covers every city page with sane values", ()
   }
   assert.deepEqual(Object.keys(recorded.cities).sort(), [...CITY_SLUGS].sort());
   for (const [city, facts] of Object.entries(recorded.cities)) {
+    const date = facts.recordedAt ?? recorded.recordedAt;
+    assert.match(date, /^\d{4}-\d{2}-\d{2}$/, city);
+    assert.ok(new Date(date) <= new Date(), city);
+    assert.deepEqual(
+      Object.keys(facts.prices).sort(),
+      [...SECTIONS].sort(),
+      city
+    );
     assert.match(facts.ref, /^[0-9a-f-]{36}$/, city);
     for (const days of Object.values(facts.days))
       assert.ok(Number.isInteger(days) && days >= 0 && days <= 5, city);
@@ -302,8 +339,8 @@ test("the delivery block states the recorded term, prices, branch counts and dat
     title: "Доставка по Києву",
     items: [
       messages.uk.CityDelivery.sent,
-      `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн, наступного дня після відправлення.`,
-      `Кур'єр: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, наступного дня після відправлення. Обирається при оформленні.`,
+      `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн, зазвичай 1 день після відправлення.`,
+      `Кур'єр: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, зазвичай 1 день після відправлення. Обирається при оформленні.`,
       `Відділень Нової пошти в Києві: ${facts.kyiv.branches}. Поштоматів: ${facts.kyiv.postomats}.`
     ],
     note: `Тариф Нової пошти на ${recorded.recordedAt.split("-").reverse().join(".")}. Посилка 3 кг, оголошена вартість 2000 грн. Відправлення в будній день, оплачує отримувач. [Умови доставки й оплати](/uk/delivery-payment).`
@@ -316,7 +353,7 @@ test("the delivery block states the recorded term, prices, branch counts and dat
   assert.equal(pod.title, "Доставка в Харьков");
   assert.equal(
     pod.items[1],
-    `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн, на следующий день после отправки.`
+    `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн, обычно 1 день после отправки.`
   );
   assert.equal(pod.items.at(-1), messages.ru.CityDelivery.adults);
   assert.match(pod.note, /Посылка 0,3 кг, объявленная стоимость 700 грн/);
@@ -325,11 +362,85 @@ test("the delivery block states the recorded term, prices, branch counts and dat
   const dnipro = cityDeliveryBlock(messages.uk, "swipe", "dnipro");
   assert.equal(
     dnipro.items[2],
-    `Кур'єр: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, через 2 дні після відправлення. Обирається при оформленні.`
+    `Кур'єр: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, до 2 днів після відправлення. Обирається при оформленні.`
   );
   assert.ok(!dnipro.items.includes(messages.uk.CityDelivery.adults));
   assert.equal(cityDeliveryBlock(messages.uk, "hookah", "london"), undefined);
   assert.equal(cityDeliveryBlock({}, "hookah", "kyiv"), undefined);
+});
+
+test("new delivery blocks interpolate each city's own counts, prices and date", () => {
+  for (const [slug, counts] of Object.entries(NEW_CITY_COUNTS)) {
+    const row = recorded.cities[slug];
+    assert.deepEqual(
+      [row.branches, row.cargoBranches, row.postomats],
+      counts,
+      slug
+    );
+    const date = row.recordedAt ?? recorded.recordedAt;
+    const formattedDate = date.split("-").reverse().join(".");
+    for (const section of SECTIONS) {
+      const facts = cityDeliveryOf(section, slug);
+      assert.equal(facts.recordedAt, date);
+      for (const locale of LOCALES) {
+        const block = cityDeliveryBlock(messages[locale], section, slug, {
+          linkedInFaq: true
+        });
+        assert.ok(block.note.includes(formattedDate), slug);
+        for (const [index, key] of [
+          [1, "branch"],
+          [2, "courier"]
+        ]) {
+          assert.ok(
+            block.items[index].includes(
+              ` ${Math.round(row.prices[section][key])} грн`
+            )
+          );
+        }
+        assert.ok(block.items[3].includes(`: ${counts[0]}.`));
+        assert.ok(block.items[3].includes(`: ${counts[2]}.`));
+      }
+    }
+  }
+});
+
+test("transit placeholders never repeat one or promise an exact day for a range", () => {
+  for (const locale of LOCALES) {
+    const messagesForLocale = messages[locale];
+    const range = locale === "uk" ? "1–2 дні" : "1–2 дня";
+    const limit = locale === "uk" ? "до 2 днів" : "до 2 дней";
+    for (const [city, expected] of [
+      ["kyiv", ["1 день", "1 день"]],
+      ["dnipro", ["1 день", range]],
+      ["zaporizhzhia", [range, range]]
+    ]) {
+      assert.deepEqual(
+        withDeliveryFacts(
+          messagesForLocale,
+          ["{days}", "{courierDays}"],
+          "hookah",
+          city
+        ),
+        expected
+      );
+    }
+    for (const landing of pagesWithTexts(locale)) {
+      const { block, entry, key } = pageOf(locale, landing);
+      const { days } = recorded.cities[landing.slug];
+      for (const [index, count] of [
+        [1, days.branch],
+        [2, days.courier]
+      ]) {
+        if (count === 2) assert.ok(block.items[index].includes(limit), key);
+        assert.doesNotMatch(block.items[index], /через 2 дн/u, key);
+      }
+      assert.doesNotMatch(
+        JSON.stringify([entry, block]),
+        /1–1(?=–|\s+д)/u,
+        key
+      );
+    }
+  }
 });
 
 test("counts after a number agree with it, except after a preposition that takes the genitive", () => {
@@ -592,7 +703,7 @@ for (const locale of LOCALES) {
       }
       if (LANDING_SECTIONS[page.landing.section].adultsOnly)
         assert.ok(
-          ownTexts(page).some((text) => /(?<!\d)18(?!\d)/.test(text)),
+          ownTexts(page).some((text) => AGE_LINE.test(text)),
           `${page.key} states the age limit`
         );
     }
@@ -613,8 +724,9 @@ for (const locale of LOCALES) {
       ];
       const missing = blocks.filter(
         (block) =>
-          /\{(?:days|courierDays|branchPrice|courierPrice|courierExtra)\}/.test(block) &&
-          !hrefs(block, locale).includes(`/${locale}/delivery-payment`)
+          /\{(?:days|courierDays|branchPrice|courierPrice|courierExtra)\}/.test(
+            block
+          ) && !hrefs(block, locale).includes(`/${locale}/delivery-payment`)
       ).length;
       if (missing) {
         const cities = missingLinks.get(section) ?? new Map();
@@ -654,7 +766,11 @@ for (const locale of LOCALES) {
     for (const [section, cities] of missingLinks) {
       const total = [...cities.values()].reduce((sum, count) => sum + count, 0);
       const counts = [...cities].map(([slug, count]) => `${slug} (${count})`);
-      advise("delivery-link", `${locale} ${section}`, `${total} blocks: ${counts.join(", ")}`);
+      advise(
+        "delivery-link",
+        `${locale} ${section}`,
+        `${total} blocks: ${counts.join(", ")}`
+      );
     }
   });
 
@@ -768,13 +884,14 @@ const comparedListings = (section) => {
 };
 const SELECTIONS = CITY_PAGES.filter(({ selection }) => selection);
 
-test("hookah and Swipe always have selections, other sections only in main cities", () => {
+test("hookah and Swipe always have selections, other sections in main and new cities", () => {
   const mismatches = CITY_PAGES.filter(
     ({ section, slug, selection }) =>
       Boolean(selection) !==
       (section === "hookah" ||
         section === "swipe" ||
-        MAIN_CITIES.includes(slug))
+        MAIN_CITIES.includes(slug) ||
+        Object.hasOwn(NEW_CITY_COUNTS, slug))
   );
   assert.deepEqual(mismatches.map(landingPath), []);
 });
@@ -849,6 +966,31 @@ const reachable = (section, selection) => {
   );
 };
 
+const hasStockCount = (text) => {
+  const withoutPackSizes = text
+    .replace(
+      /на (?:кілограм|килограмм) (?:припадає|приходится) \d+\s*шт\p{L}*/giu,
+      ""
+    )
+    .replace(
+      /по \d+\s*шт\p{L}* при (?:масі|массе) \d+(?:[.,]\d+)?\s*к?г(?!\p{L})/giu,
+      ""
+    );
+  return /\d+\s*(шт|моделей|моделі|пач)/iu.test(withoutPackSizes);
+};
+
+test("piece counts per weight describe packaging, not inventory", () => {
+  for (const size of [
+    "На кілограм припадає 72 штуки",
+    "По 64 штуки при массе 1 кг"
+  ]) {
+    assert.equal(hasStockCount(size), false);
+    assert.equal(hasStockCount(`${size}. Залишилось 3 шт.`), true);
+  }
+  for (const stock of ["В наличии 72 штуки", "Є 5 пачок по 1 кг", "12 моделей"])
+    assert.equal(hasStockCount(stock), true);
+});
+
 for (const locale of LOCALES)
   test(`${locale} selection texts name reachable products without promising stock counts`, () => {
     for (const landing of SELECTIONS) {
@@ -859,7 +1001,7 @@ for (const locale of LOCALES)
         landing.slug
       );
       assert.equal(typeof selectionText, "string", key);
-      assert.doesNotMatch(selectionText, /\d+\s*(шт|моделей|моделі|пач)/u, key);
+      assert.equal(hasStockCount(selectionText), false, key);
       const slugs = reachable(landing.section, landing.selection).map(
         ({ href }) => `-${href}-`
       );
@@ -894,6 +1036,48 @@ const showAvailable = (section, slug, soldOut) => {
     )
   );
 };
+
+test("new selections append eligible reserves after the remaining picks", () => {
+  for (const landing of SELECTIONS.filter(({ slug }) =>
+    Object.hasOwn(NEW_CITY_COUNTS, slug)
+  )) {
+    const { ids, fill, picked } = selectionFilters(landing.selection, {});
+    const reserves = fill.and.find((condition) => condition.odId?.in).odId.in;
+    const key = landingPath(landing);
+    assert.ok(reserves.length >= 2, key);
+    assert.ok(
+      fill.and.some((condition) => condition.numberOf?.gte === FILL_MIN_UNITS),
+      key
+    );
+    assert.ok(
+      picked.and.some((condition) => condition.numberOf?.gt === 0),
+      key
+    );
+    const cards = (list) => list.map((odId) => ({ attributes: { odId } }));
+    for (const eligible of [reserves, reserves.slice(1)]) {
+      const shown = orderSelection(
+        ids,
+        cards(ids.slice(1).reverse()),
+        cards(eligible)
+      ).map(({ attributes }) => attributes.odId);
+      assert.deepEqual(shown, [...ids.slice(1), eligible[0]], key);
+      assert.equal(new Set(shown).size, ids.length, key);
+    }
+  }
+});
+
+test("hookah selections survive selling the last unit of five models together", () => {
+  const soldOut = new Set(
+    catalog.sections.hookah
+      .filter(({ units }) => units === 1)
+      .map(({ odId }) => odId)
+  );
+  const first = showAvailable("hookah", "ivano-frankivsk", soldOut);
+  const second = showAvailable("hookah", "ternopil", soldOut);
+  assert.ok(first.size >= MIN_SELECTION_SIZE);
+  assert.ok(second.size >= MIN_SELECTION_SIZE);
+  assert.ok(setJaccard(first, second) <= PRODUCT_LIMIT);
+});
 
 test("one missing pack is replaced by an eligible reserve", () => {
   const shown = showAvailable("swipe", "zhytomyr", new Set([140]));

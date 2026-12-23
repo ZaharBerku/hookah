@@ -9,6 +9,7 @@ import ts from "typescript";
 
 import { checkAccessoryFaq } from "./support/accessory-faq.mjs";
 import { adviseFacts } from "./support/advisories.mjs";
+import { createLoader } from "./support/load-tsx.mjs";
 
 const src = fileURLToPath(new URL("../src/", import.meta.url));
 const require = createRequire(import.meta.url);
@@ -37,6 +38,15 @@ const lookup = (tree, path) =>
 const intl = {
   getMessages: async ({ locale }) => messages[locale],
   getTranslations: async ({ locale, namespace }) => {
+    if (
+      namespace.startsWith("Accessory.Types.") &&
+      namespace.endsWith(".Brands")
+    )
+      return require("next-intl").createTranslator({
+        locale,
+        namespace,
+        messages: messages[locale]
+      });
     const t = (key, values = {}) => {
       const message = lookup(messages[locale], `${namespace}.${key}`);
       if (typeof message !== "string") return `${namespace}.${key}`;
@@ -70,6 +80,10 @@ const load = (file, mocks = {}) => {
   return loaded.exports;
 };
 
+const { listingTypeTitle } = createLoader({ "next-intl/server": intl })(
+  resolve(src, "lib/requireListingType.ts")
+);
+
 const SectionFAQ = () => null;
 const BrandPage = () => null;
 const brandQuery = (name, slug) => async () => ({
@@ -77,6 +91,7 @@ const brandQuery = (name, slug) => async () => ({
   data: { brands: { data: [{ attributes: { name, slug, logo: null } }] } }
 });
 
+const sampleList = { products: [], pagination: { total: 9 } };
 const loadHookahBrandPage = (
   name,
   slug,
@@ -95,9 +110,12 @@ const loadHookahBrandPage = (
       listPageHeading: async (_l, _s, heading) => heading,
       listPageText: async (_l, _s, texts) => texts
     },
-    "@/lib/listingRobots": { getListingRobots: async () => undefined },
+    "@/lib/listingRobots": {
+      getListingSnapshot: async () => ({ list: sampleList, robots: undefined })
+    },
+    "@/lib/listingFilter": { listingFilter: async () => ({}) },
     "@/lib/productList": {
-      canonicalListPage: () => undefined,
+      canonicalListPage: () => 1,
       getInitialProductList: async () => ({ products: [] })
     },
     "@/lib/server": server ?? {
@@ -138,18 +156,20 @@ const loadAccessoryBrandPage = (name, slug) =>
       listPageHeading: async (_l, _s, heading) => heading,
       listPageText: async (_l, _s, texts) => texts
     },
-    "@/lib/listingRobots": { getListingRobots: async () => undefined },
+    "@/lib/listingRobots": {
+      getListingSnapshot: async () => ({ list: sampleList, robots: undefined })
+    },
     "@/lib/brandSubtypeHome": { brandSubtypeHome: async () => undefined },
     "@/lib/categoryPrice": { getCategoryPriceRange: async () => null },
     "@/lib/listingIntro": { listingIntro: async () => undefined },
+    "@/lib/listingFilter": { listingFilter: async () => ({}) },
     "@/lib/productList": {
-      canonicalListPage: () => undefined,
+      canonicalListPage: () => 1,
       getInitialProductList: async () => ({ products: [] })
     },
     "@/lib/requireListingType": {
       requireListingType: async () => {},
-      listingTypeTitle: async (locale, category, type) =>
-        messages[locale][category].Types[type]?.title
+      listingTypeTitle
     },
     "@/lib/server": { cachedQuery: brandQuery(name, slug) },
     "@/utils/helpers": {
@@ -193,9 +213,127 @@ const labelOf = (node) => {
   return undefined;
 };
 
-const hookahDescription = (locale, slug, name) =>
-  messages[locale].Hookah.Brands[slug]?.Metadata?.description ??
-  messages[locale].Hookah.Brands.description.replace("{brand}", name);
+const generatedDescription = (locale, heading) =>
+  locale === "uk"
+    ? `${heading}. У цьому розділі Hookah Store 9 позицій. Відправляємо з Києва Новою поштою по всій Україні.`
+    : `${heading}. В этом разделе Hookah Store 9 позиций. Отправляем заказы из Киева Новой почтой по всей Украине.`;
+
+for (const locale of ["uk", "ru"]) {
+  const uk = locale === "uk";
+  for (const [type, expected] of [
+    [
+      "koshyky-dlia-vuhillia",
+      uk
+        ? "Кошики Hornet для вугілля. Діаметр Silver — 13 см, Small — 14 см, Classic — 15,5 см, Big — 17,5 см. Є також велика матова модель із нержавіючої сталі."
+        : "Корзины Hornet для угля. Диаметр Silver — 13 см, Small — 14 см, Classic — 15,5 см, Big — 17,5 см. Есть также большая матовая модель из нержавеющей стали."
+    ],
+    [
+      "rozpaliuvachi-dlia-vuhillia",
+      uk
+        ? "Плитки Hornet на 450 і 600 Вт, змінний ТЕН для Boko 3.0 Lite та акумуляторний пилосос для попелу й розкурювання кальяну."
+        : "Плитки Hornet на 450 и 600 Вт, сменный ТЭН для Boko 3.0 Lite и аккумуляторный пылесос для пепла и раскуривания кальяна."
+    ],
+    [
+      "sumky-dlia-kalianu",
+      uk
+        ? "Сумки Hornet Small і Big із внутрішніми перегородками та рюкзак Eco-leather із плечовими лямками. Габарити вказано для кожної моделі."
+        : "Сумки Hornet Small и Big с внутренними перегородками и рюкзак Eco-leather с плечевыми лямками. Габариты указаны для каждой модели."
+    ]
+  ]) {
+    test(`${locale} preserves the Hornet select branch for ${type}`, async () => {
+      const meta = await loadAccessoryBrandPage(
+        "Hornet",
+        "hornet"
+      ).generateMetadata({
+        params: { locale, type, brand: "hornet" },
+        searchParams: {}
+      });
+      assert.equal(meta.description, expected);
+      assert.equal(meta.openGraph.description, expected);
+      assert.equal(meta.twitter.description, expected);
+    });
+  }
+  test(`${locale} maps hyphens to underscores for ICU slug selectors`, async () => {
+    const meta = await loadAccessoryBrandPage(
+      "Schmand Weg",
+      "schmand-weg"
+    ).generateMetadata({
+      params: {
+        locale,
+        type: "shchitky-ta-ochyshchuvachi",
+        brand: "schmand-weg"
+      },
+      searchParams: {}
+    });
+    assert.equal(
+      meta.description,
+      uk
+        ? "Порошковий очищувач Schmand Weg для скляних виробів. Продається в банці з кришкою, артикул постачальника 89184."
+        : "Порошковый очиститель Schmand Weg для стеклянных изделий. Продаётся в банке с крышкой, артикул поставщика 89184."
+    );
+  });
+  test(`${locale} replaces a short select branch and ignores generic fallback copy`, async () => {
+    for (const [type, brand, name, heading] of [
+      [
+        "shchitky-ta-ochyshchuvachi",
+        "aroma",
+        "AROMA",
+        uk ? "Щітки та очищувачі AROMA" : "Щётки и очистители AROMA"
+      ],
+      [
+        "mundshtuki",
+        "another",
+        "Another",
+        uk ? "Мундштуки Another для кальяну" : "Мундштуки Another для кальяна"
+      ],
+      [
+        "mundshtuki",
+        "mr-tip",
+        "Mr. Tip",
+        uk ? "Мундштуки Mr. Tip для кальяну" : "Мундштуки Mr. Tip для кальяна"
+      ]
+    ]) {
+      const meta = await loadAccessoryBrandPage(name, brand).generateMetadata({
+        params: { locale, type, brand },
+        searchParams: {}
+      });
+      assert.equal(meta.description, generatedDescription(locale, heading));
+    }
+  });
+  test(`${locale} names what an unwritten brand page sells in its title`, async () => {
+    const meta = await loadAccessoryBrandPage(
+      "Mr. Tip",
+      "mr-tip"
+    ).generateMetadata({
+      params: { locale, type: "mundshtuki", brand: "mr-tip" },
+      searchParams: {}
+    });
+    assert.equal(
+      meta.title,
+      uk
+        ? "Мундштуки Mr. Tip для кальяну — купити | Hookah Store"
+        : "Мундштуки Mr. Tip для кальяна — купить | Hookah Store"
+    );
+  });
+  test(`${locale} opens a generated lighter description with the brand phrase`, async () => {
+    const meta = await loadAccessoryBrandPage(
+      "Storm Hookah",
+      "storm"
+    ).generateMetadata({
+      params: { locale, type: "rozpaliuvachi-dlia-vuhillia", brand: "storm" },
+      searchParams: {}
+    });
+    assert.equal(
+      meta.description,
+      generatedDescription(
+        locale,
+        uk
+          ? "Розпалювачі Storm Hookah для вугілля"
+          : "Разжигатели Storm Hookah для угля"
+      )
+    );
+  });
+}
 
 const HOOKAH_BRAND = {
   uk: {
@@ -245,7 +383,7 @@ test("a hookah brand without written texts or an in-stock price gets the plain t
     assert.equal(metadata.openGraph.title, metadata.title);
     assert.equal(
       metadata.description,
-      hookahDescription(locale, "new-brand", "New Brand")
+      generatedDescription(locale, HOOKAH_BRAND[locale].heading("New Brand"))
     );
   }
   assert.deepEqual(priceReads, [
@@ -274,7 +412,10 @@ test("a hookah brand title quotes the lowest in-stock price in whole hryvnias", 
           ? namedTitle(locale, slug, name, quoted)
           : HOOKAH_BRAND[locale].priced(name, quoted, kind)
       );
-      assert.equal(metadata.description, hookahDescription(locale, slug, name));
+      assert.equal(
+        metadata.description,
+        messages[locale].Hookah.Brands[slug].Metadata.description
+      );
       const tree = await page.default({ params, searchParams: {} });
       assert.equal(
         labelOf(tree),
@@ -406,7 +547,12 @@ test("the hookah page for the store's own brand is named unbranded and kept out 
   const priceReads = [];
   const page = loadHookahBrandPage("Hookah Store", "hookah-store", {
     price: 500,
-    priceReads
+    priceReads,
+    overrides: {
+      "@/lib/listingRobots": {
+        getListingSnapshot: async () => assert.fail("Unexpected unbranded read")
+      }
+    }
   });
   for (const locale of ["uk", "ru"]) {
     const params = { locale, brand: "hookah-store" };
@@ -420,6 +566,12 @@ test("the hookah page for the store's own brand is named unbranded and kept out 
       HOOKAH_BRAND[locale].title(messages[locale].Unbranded.inline)
     );
     assert.deepEqual(metadata.robots, { index: false, follow: true });
+    assert.equal(
+      metadata.description,
+      locale === "uk"
+        ? "Без бренду. Ціну й наявність вказано в картці кожного товару. Доставка Новою поштою з Києва."
+        : "Без бренда. Цена и наличие указаны в карточке каждого товара. Доставка Новой почтой из Киева."
+    );
   }
   assert.deepEqual(priceReads, []);
 });
@@ -439,7 +591,10 @@ test("the Aroma brand page keeps its written FAQ under the template title", asyn
     );
     assert.equal(
       metadata.description,
-      hookahDescription(locale, "aroma", "AROMA")
+      generatedDescription(
+        locale,
+        HOOKAH_BRAND[locale].heading("AROMA", kindOf(locale, "aroma"))
+      )
     );
   }
 });
@@ -454,11 +609,48 @@ test("new hookah brands use localized descriptions without requiring a logo", as
       });
       assert.equal(
         metadata.description,
-        messages[locale].Hookah.Brands[brand].Metadata.description
+        brand === "moze" && locale === "ru"
+          ? generatedDescription(locale, "Кальяны и шахты moze")
+          : messages[locale].Hookah.Brands[brand].Metadata.description
       );
       assert.deepEqual(metadata.openGraph.images, []);
+      assert.deepEqual(metadata.twitter.images, []);
+      assert.ok(!Object.hasOwn(metadata.twitter, "card"));
     }
   }
+});
+
+test("a hookah brand without a logo shares the canonical preview", async () => {
+  const url = "https://cdn.test/7.webp";
+  const previewImage = { data: { attributes: { url } } };
+  const list = {
+    ...sampleList,
+    products: [{ attributes: { name: "Moze Breeze Two", previewImage } }]
+  };
+  const page = loadHookahBrandPage("Moze", "moze", {
+    overrides: {
+      "@/lib/listingRobots": {
+        getListingSnapshot: async () => ({ list, robots: undefined })
+      }
+    }
+  });
+  const meta = await page.generateMetadata({
+    params: { locale: "uk", brand: "moze" },
+    searchParams: {}
+  });
+  assert.deepEqual(meta.openGraph.images, [{ url }]);
+  assert.deepEqual(meta.twitter.images, meta.openGraph.images);
+  const ru = await page.generateMetadata({
+    params: { locale: "ru", brand: "moze" },
+    searchParams: {}
+  });
+  assert.equal(
+    ru.description,
+    "Кальяны и шахты Moze. В этом разделе Hookah Store 9 позиций, в том числе «Moze Breeze Two». Отправляем заказы из Киева Новой почтой по всей Украине."
+  );
+  assert.equal(ru.openGraph.description, ru.description);
+  assert.equal(ru.twitter.description, ru.description);
+  assert.deepEqual(ru.twitter.images, [{ url }]);
 });
 
 test("every brand in the sitemap has a title and FAQ in both languages", () => {
@@ -587,7 +779,7 @@ test("hose brands have matching menu links and localized texts", () => {
   }
 });
 
-test("an accessory brand page prefers its own description over the shared template", async () => {
+test("accessory descriptions replace unverified fixed prices and generic copy", async () => {
   for (const locale of ["uk", "ru"]) {
     const kalaudi = messages[locale].Accessory.Types.kalaudi.Brands;
     const kaloud = await loadAccessoryBrandPage(
@@ -597,8 +789,18 @@ test("an accessory brand page prefers its own description over the shared templa
       params: { locale, type: "kalaudi", brand: "kaloud" },
       searchParams: {}
     });
+    assert.deepEqual(kaloud.twitter.images, []);
+    assert.ok(!Object.hasOwn(kaloud.twitter, "card"));
     assert.equal(kaloud.title, kalaudi.kaloud.Metadata.title);
-    assert.equal(kaloud.description, kalaudi.kaloud.Metadata.description);
+    assert.equal(
+      kaloud.description,
+      generatedDescription(
+        locale,
+        locale === "uk"
+          ? "Калауд Kaloud (калуд) для кальяну"
+          : "Калауд Kaloud (калуд) для кальяна"
+      )
+    );
     assert.equal(kaloud.openGraph.description, kaloud.description);
 
     const yahya = await loadAccessoryBrandPage(
@@ -611,7 +813,12 @@ test("an accessory brand page prefers its own description over the shared templa
     assert.equal(yahya.title, kalaudi.yahya.Metadata.title);
     assert.equal(
       yahya.description,
-      kalaudi.description.replace("{name}", "Yahya")
+      generatedDescription(
+        locale,
+        locale === "uk"
+          ? "Калауди Yahya для кальяну"
+          : "Калауды Yahya для кальяна"
+      )
     );
   }
 });

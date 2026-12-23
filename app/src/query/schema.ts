@@ -11,11 +11,12 @@ export const GET_TOP_PRODUCTS_QUERY = gql`
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
     $page: Int
+    $pageSize: Int!
   ) {
     products: products_connection(
       locale: $locale
       sort: ["likes:desc", "createdAt:desc"]
-      pagination: { pageSize: 24, page: $page }
+      pagination: { pageSize: $pageSize, page: $page }
       filters: $filters
     ) {
       data {
@@ -39,11 +40,12 @@ export const GET_NEW_PRODUCTS_QUERY = gql`
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
     $page: Int
+    $pageSize: Int!
   ) {
     products: products_connection(
       locale: $locale
       sort: "createdAt:desc"
-      pagination: { pageSize: 24, page: $page }
+      pagination: { pageSize: $pageSize, page: $page }
       filters: $filters
     ) {
       data {
@@ -67,12 +69,13 @@ export const GET_DISCOUNT_PRODUCTS_QUERY = gql`
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
     $page: Int
+    $pageSize: Int!
   ) {
     products: products_connection(
       locale: $locale
       filters: $filters
       sort: ["discount:desc", "createdAt:desc"]
-      pagination: { pageSize: 24, page: $page }
+      pagination: { pageSize: $pageSize, page: $page }
     ) {
       data {
         ...ProductCard
@@ -264,12 +267,13 @@ export const GET_PRODUCTS_QUERY = gql`
     $locale: I18NLocaleCode!
     $filters: ProductFiltersInput
     $page: Int
+    $pageSize: Int!
     $sort: [String] = ["numberOf:desc", "createdAt:desc"]
   ) {
     products: products_connection(
       locale: $locale
       filters: $filters
-      pagination: { pageSize: 24, page: $page }
+      pagination: { pageSize: $pageSize, page: $page }
       sort: $sort
     ) {
       data {

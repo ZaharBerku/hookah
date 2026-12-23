@@ -37,7 +37,7 @@ export default async function BlogArticle(props: PageProps) {
   return (
     <>
       <JsonLd data={articleJsonLd(locale, article)} />
-      <JsonLd data={articleFaqJsonLd(article.faq)} />
+      <JsonLd data={articleFaqJsonLd(article.faq, locale)} />
       <ArticlePage
         locale={locale}
         article={article}

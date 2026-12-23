@@ -5,6 +5,9 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingDescription } from "@/lib/brandListingDescription";
+import { brandListingHeading } from "@/lib/brandListingHeading";
+import { brandListingMetadata } from "@/lib/brandListingMetadata";
 import { getBrandTexts } from "@/lib/brandTexts";
 import {
   isLaterListPage,
@@ -12,7 +15,7 @@ import {
   listPageText
 } from "@/lib/listPageText";
 import { listingFilterMissing } from "@/lib/listingFilter";
-import { getListingRobots } from "@/lib/listingRobots";
+import { getListingSnapshot } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -22,11 +25,10 @@ import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
 import { isUnbranded } from "@/utils/catalog/unbranded";
-import { checkImageFormat, getLocale } from "@/utils/helpers";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
-import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -104,18 +106,21 @@ export default async function Brand(props: {
     breadcrumbSegments(params, data.brands.data.at(0).attributes.name)
   );
 
+  const label = await brandListingHeading({
+    locale,
+    category: "pod",
+    type: params.type,
+    slug: params.brand,
+    name: brandTexts.name
+  });
+
   return (
     <>
       <Breadcrumb {...breadcrumbs} />
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(
-          locale,
-          searchParams,
-          brandTexts.heading,
-          breadcrumbs
-        )}
+        label={await listPageHeading(locale, searchParams, label, breadcrumbs)}
         slugBrand={params.brand}
         category={Category.POD}
         type={params.type}
@@ -149,11 +154,6 @@ export async function generateMetadata(props: {
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data?.brands?.data?.at(0)?.attributes;
-  const image = replaceS3WithCDN(brand?.logo?.data?.attributes?.url);
-  const t = await getTranslations({
-    locale,
-    namespace: `Pod.Types.${params.type}.Brands`
-  });
   const {
     title: brandTitle,
     name,
@@ -164,50 +164,50 @@ export async function generateMetadata(props: {
     params.brand,
     brand?.name ?? params.brand
   );
-  const { title, description } = await listPageText(
+  const page = canonicalListPage(searchParams);
+  const { list, robots } = await getListingSnapshot({
     locale,
     searchParams,
-    {
-      title: brandTitle,
-      description: t("description", {
-        name,
-        slug: params.brand.replace(/-/g, "_")
-      })
-    },
+    category: Category.POD,
+    type: params.type,
+    brandSlug: params.brand
+  });
+  const description = await brandListingDescription({
+    name,
+    type: params.type,
+    locale,
+    category: "pod",
+    heading: await brandListingHeading({
+      locale,
+      category: "pod",
+      type: params.type,
+      slug: params.brand,
+      name
+    }),
+    page,
+    list
+  });
+  const { title } = await listPageText(
+    locale,
+    searchParams,
+    { title: brandTitle, description },
     breadcrumbSegments(params, brand?.name ?? params.brand),
     { heading }
   );
+  const images = brandImages(brand?.logo?.data?.attributes?.url, list);
   return {
-    title,
-    description,
-    robots: await getListingRobots({
-      locale,
-      searchParams,
-      category: Category.POD,
-      type: params.type,
-      brandSlug: params.brand
-    }),
+    robots,
     alternates: buildAlternates(
       locale,
       `pod/${params.type}/${params.brand}`,
-      canonicalListPage(searchParams)
+      page
     ),
-    openGraph: {
+    ...brandListingMetadata({
       title,
       description,
-      siteName: SITE_NAME,
-      images: [
-        {
-          url: image,
-          type: checkImageFormat(image),
-          width: 200,
-          height: 200,
-          secureUrl: image
-        }
-      ],
-      type: "website",
+      images,
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/pod/${params.type}/${params.brand}`,
-      locale: locale === "uk" ? "uk_UA" : "ru_UA"
-    }
+      locale
+    })
   };
 }

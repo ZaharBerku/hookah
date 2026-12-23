@@ -68,7 +68,6 @@ const renderDocument = async (locale, page) => {
     "@/componets/molecules": layer(),
     "@/componets/organisms": layer(),
     "@/componets/templates": layer({ RootMain: Pass }),
-    "@nextui-org/system": { NextUIProvider: Pass },
     "@vercel/speed-insights/next": { SpeedInsights: Null },
     "next-intl": { NextIntlClientProvider: Pass },
     "next-intl/server": intl(locale),

@@ -2,6 +2,7 @@ import { colorClasses } from "@/componets/atoms/Button/index.constants";
 import { TextLinks } from "@/componets/atoms/TextLinks";
 import { Typography } from "@/componets/atoms/Typography";
 import { Head } from "@/componets/molecules/Head";
+import { ListingIntro } from "@/componets/molecules/ListingIntro";
 import { ProductSection } from "@/componets/organisms/ProductSection";
 import clsx from "clsx";
 import { FC } from "react";
@@ -33,14 +34,18 @@ const LandingSelection: FC<LandingSelectionProps> = ({
     className="relative flex flex-col gap-4 w-full"
   >
     <Typography className="select-none" tag="h1" text={label} />
-    {intro.map((paragraph) => (
-      <p
-        className="max-w-4xl text-black text-opacity-70 text-sm leading-relaxed"
-        key={paragraph}
-      >
-        <TextLinks text={paragraph} locale={locale} />
-      </p>
-    ))}
+    {intro.map((paragraph, index) => {
+      const className =
+        "max-w-4xl text-black text-opacity-70 text-sm leading-relaxed";
+      const content = <TextLinks text={paragraph} locale={locale} />;
+      return index === 0 ? (
+        <ListingIntro key={paragraph} intro={content} className={className} />
+      ) : (
+        <p key={paragraph} className={className}>
+          {content}
+        </p>
+      );
+    })}
     {heading ? (
       <Typography
         tag="h2"

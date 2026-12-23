@@ -1,12 +1,13 @@
 import { BottomNav } from "@/componets/molecules/BottomNav";
+import { CatalogPanel } from "@/componets/molecules/Catalog";
 import { Modals } from "@/componets/molecules/Modals";
 import { SearchSheet } from "@/componets/molecules/SearchSheet";
+import { SidebarPanel } from "@/componets/molecules/Sidebar";
 import { AgeGate } from "@/componets/organisms/AgeGate";
 import { AnalyticSetup } from "@/componets/organisms/AnalyticSetup";
 import { RootFooter } from "@/componets/templates/RootFooter";
 import { RootHeader } from "@/componets/templates/RootHeader";
 import { RootMain } from "@/componets/templates/RootMain";
-import { NextUIProvider } from "@nextui-org/system";
 import { SpeedInsights } from "@vercel/speed-insights/next";
 import { NextIntlClientProvider } from "next-intl";
 import { getMessages } from "next-intl/server";
@@ -15,6 +16,8 @@ import NextTopLoader from "nextjs-toploader";
 import { ReactNode } from "react";
 import { Toaster } from "react-hot-toast";
 
+import { MenuOpenProvider } from "@/hooks/useMenuOpen";
+import { INTERACTION_SCRIPT } from "@/lib/analyticsStartup";
 import { categoryLogos } from "@/lib/categoryLogos";
 import { CategoryLogosProvider } from "@/lib/categoryLogosContext";
 import { ApolloWrapper } from "@/lib/client";
@@ -42,6 +45,7 @@ export default async function RootLayout(
       <AnalyticSetup locale={locale} />
       <body data-age-gate="">
         <AgeGate locale={locale} />
+        <script dangerouslySetInnerHTML={{ __html: INTERACTION_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: LIST_VIEW_SCRIPT }} />
         <NextTopLoader
           showSpinner={false}
@@ -50,17 +54,21 @@ export default async function RootLayout(
         />
         <NextIntlClientProvider messages={pickClientMessages(messages)}>
           <ApolloWrapper>
-            <NextUIProvider className="w-full flex flex-col relative min-h-[100dvh]">
+            <div className="w-full flex flex-col relative min-h-[100dvh]">
               <CategoryLogosProvider logos={logos}>
-                <RootHeader isCloseBanner={isCloseBanner} />
-                <RootMain>{children}</RootMain>
+                <MenuOpenProvider>
+                  <RootHeader isCloseBanner={isCloseBanner} />
+                  <RootMain>{children}</RootMain>
+                  <CatalogPanel />
+                  <SidebarPanel isCloseBanner={isCloseBanner} />
+                </MenuOpenProvider>
               </CategoryLogosProvider>
               <RootFooter params={params} />
               <BottomNav />
               <SearchSheet />
               <Modals />
               <Toaster />
-            </NextUIProvider>
+            </div>
           </ApolloWrapper>
         </NextIntlClientProvider>
         <SpeedInsights />

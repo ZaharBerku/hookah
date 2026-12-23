@@ -1,6 +1,7 @@
 module.exports = [
   "strapi::logger",
   "strapi::errors",
+  "global::request-gate",
   {
     name: "strapi::security",
     config: {

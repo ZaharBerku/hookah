@@ -256,7 +256,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     const source = await createProduct("Кальян Private", "hookah");
     const a = await createProduct("Private A");
     await publishRules([["hookah-full", [a]]]);
-    assert.ok((await query(source, "uk", "")).errors);
+    assert.deepEqual(await query(source, "uk", ""), { error: "UNAUTHORIZED" });
     const viaAdmin = await query(source, "uk", null, admin);
     assert.ok(viaAdmin.status >= 400 || viaAdmin.body.errors, JSON.stringify(viaAdmin.body));
     assert.deepEqual(await names(source), ["Private A"]);

@@ -1002,7 +1002,8 @@ describe("storefront refresh in a running Strapi", () => {
       );
 
       for (const path of ["/api/storefront/refresh", "/api/storefront-refresh"]) {
-        assert.ok([404, 405].includes((await post(path)).status), path);
+        const { status } = await post(path, { authorization: `Bearer ${accessKey}` });
+        assert.ok([404, 405].includes(status), path);
       }
       assert.equal(stub.requests.length, 0);
     });

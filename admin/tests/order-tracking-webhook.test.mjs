@@ -177,7 +177,9 @@ test("truncated JSON is authenticated and ignored without a carrier check", asyn
 test("scalar JSON still requires authorization and other routes retain strict JSON parsing", async () => {
   await post(null, null, 401);
   const response = await fetch(app.url + "/api/order-telegram/webhook", {
-    method: "POST", headers: { "content-type": "application/json" }, body: "null",
+    method: "POST",
+    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "key" },
+    body: "null",
   });
   assert.equal(response.status, 400);
 });

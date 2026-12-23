@@ -1374,7 +1374,7 @@ describe("compatible parts on PostgreSQL", { skip: SKIP_REASON }, () => {
         category: "hookah", brandSlug: brand.slug, typeSlug: null, price: 199.5, discount: 10,
       }]);
     }
-    assert.ok((await query("uk", fields, "")).errors);
+    assert.deepEqual(await query("uk", fields, ""), { error: "UNAUTHORIZED" });
     const privateFields = ["verificationNote", "targetDocumentId", "compatibilitySetRef", "items"];
     const invalid = await query("uk", privateFields.join(" "));
     for (const field of privateFields) {

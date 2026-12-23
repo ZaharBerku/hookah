@@ -943,7 +943,7 @@ describe("notification routes by numeric order id", () => {
     const anonymous = await request(
       `/api/orders/${order.id}/claim-notification`
     );
-    assert.equal(anonymous.status, 403);
+    assert.equal(anonymous.status, 401);
     assert.equal((await f.orderRow(order)).notify_claimed_at, null);
   });
 

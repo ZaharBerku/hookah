@@ -346,7 +346,7 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
 
   test("rejects tokenless and admin callers", async () => {
     const variables = { locale: "uk", filters: accessoryA, groups };
-    assert.ok((await graphql(FACETS, variables, "")).errors);
+    assert.deepEqual(await graphql(FACETS, variables, ""), { error: "UNAUTHORIZED" });
     const viaAdmin = await admin("POST", "/graphql", { query: FACETS, variables });
     assert.equal(viaAdmin.status, 401, JSON.stringify(viaAdmin.body));
     assert.equal(viaAdmin.body.error?.name, "UnauthorizedError");

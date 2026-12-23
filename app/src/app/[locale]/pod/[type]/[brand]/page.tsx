@@ -55,7 +55,7 @@ const podBrandTexts = async (
     return {
       ...texts,
       name,
-      heading: name,
+      heading: t("title", { name }),
       title: texts.writtenTitle ? texts.title : t("Metadata.title", { name })
     };
   return {

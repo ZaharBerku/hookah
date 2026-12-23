@@ -156,3 +156,56 @@ test("an answer with blank lines keeps one paragraph per block", async () => {
     "First coal.\n\nSecond."
   );
 });
+
+const LINK = (href, text) =>
+  `<a class="text-primary-text underline hover:text-primary-hover" href="${href}">${text}</a>`;
+
+test("bold around, inside and next to a link renders as bold with no asterisks", async () => {
+  const cases = [
+    [
+      "**[вугілля](/uk/coal)**",
+      `<strong>${LINK("/uk/coal", "вугілля")}</strong>`,
+      "вугілля"
+    ],
+    [
+      "**купіть [вугілля](/uk/coal) зараз**",
+      `<strong>купіть ${LINK("/uk/coal", "вугілля")} зараз</strong>`,
+      "купіть вугілля зараз"
+    ],
+    [
+      "Оберіть **кокосове** [вугілля](/uk/coal)**!**",
+      `Оберіть <strong>кокосове</strong> ${LINK("/uk/coal", "вугілля")}<strong>!</strong>`,
+      "Оберіть кокосове вугілля!"
+    ]
+  ];
+  for (const [answer, inner, text] of cases) {
+    const html = await faqBlock(answer);
+    assert.equal(
+      html.slice(html.indexOf("<p ")),
+      `<p class="text-sm text-black text-opacity-70">${inner}</p>`,
+      answer
+    );
+    assert.equal(answerText(answer), text, answer);
+  }
+});
+
+test("a link with dot segments stays text", async () => {
+  for (const answer of [
+    "Read [this](/uk/../ru/coal).",
+    "Read [this](/uk/%2e%2e/ru/coal).",
+    "Read [this](/uk/./coal).",
+    "Read [this](/uk/..)."
+  ]) {
+    const html = await faqBlock(answer);
+    assert.doesNotMatch(html, /<a /, answer);
+    assert.match(html, /Read this\./, answer);
+  }
+});
+
+test("blank lines around an answer add no empty paragraph", async () => {
+  for (const answer of ["One.\n\n", "\n\nOne.", "One.\n\n  \n\n"]) {
+    const html = await faqBlock(answer);
+    assert.equal((html.match(/<p /g) || []).length, 1, JSON.stringify(answer));
+    assert.equal(answerText(answer), "One.", JSON.stringify(answer));
+  }
+});

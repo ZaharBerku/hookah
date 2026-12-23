@@ -741,3 +741,42 @@ test("the last article page must account for every reported row", async () => {
   await assert.rejects(listArticleSitemap("ru"), /incomplete article list/);
   assert.equal(cache.size, 0);
 });
+
+test("a pod or bong article with no topic neighbour borrows hookah-side articles only, the other of the two last", () => {
+  const { pickRelated } = setup();
+  const withoutPods = (keep) =>
+    allArticles.filter(
+      ({ slug }) => topicOf[slug] !== "pod" || keep.includes(slug)
+    );
+  const lonePod = withoutPods(["yaku-pod-systemu-kupyty"]);
+  const lone = pickRelated(lonePod, bySlug("yaku-pod-systemu-kupyty"));
+  assert.equal(lone.length, 3);
+  assert.ok(
+    lone.every(({ slug }) => HOOKAH_SIDE.has(topicOf[slug])),
+    lone.map(({ slug }) => slug).join()
+  );
+
+  const onlyBongsAndPod = allArticles.filter(
+    ({ slug }) => topicOf[slug] === "bong" || slug === "yaku-pod-systemu-kupyty"
+  );
+  assert.deepEqual(
+    pickRelated(onlyBongsAndPod, bySlug("yaku-pod-systemu-kupyty")).map(
+      ({ slug }) => topicOf[slug]
+    ),
+    ["bong", "bong", "bong"]
+  );
+});
+
+test("two pod articles show each other and borrow nothing", () => {
+  const { pickRelated } = setup();
+  const keep = ["yaku-pod-systemu-kupyty", "elf-bar-elfx-kartrydzhi"];
+  const rows = allArticles.filter(
+    ({ slug }) => topicOf[slug] !== "pod" || keep.includes(slug)
+  );
+  assert.deepEqual(
+    pickRelated(rows, bySlug("yaku-pod-systemu-kupyty")).map(
+      ({ slug }) => slug
+    ),
+    ["elf-bar-elfx-kartrydzhi"]
+  );
+});

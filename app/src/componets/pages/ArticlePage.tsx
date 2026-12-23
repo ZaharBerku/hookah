@@ -6,7 +6,10 @@ import { ProductList } from "@/componets/organisms/ProductList";
 import { getTranslations } from "next-intl/server";
 
 import { articleBrandHomes } from "@/lib/articleBrandHomes";
-import { parseArticleFaqAnswer } from "@/utils/articleFaqText";
+import {
+  type ArticleFaqInline,
+  parseArticleFaqAnswer
+} from "@/utils/articleFaqText";
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
@@ -28,6 +31,19 @@ interface ArticlePageProps {
 }
 
 const COVER_SIZES = IMAGE_SIZES.articleCover;
+
+const renderFaqInline = (part: ArticleFaqInline, index: number) =>
+  part.kind === "link" ? (
+    <Link
+      key={index}
+      href={part.href}
+      className="text-primary-text underline hover:text-primary-hover"
+    >
+      {part.text}
+    </Link>
+  ) : (
+    part.text
+  );
 
 export async function ArticlePage({
   locale,
@@ -161,18 +177,12 @@ export async function ArticlePage({
                       className="text-sm text-black text-opacity-70"
                     >
                       {paragraph.map((part, partIndex) =>
-                        part.kind === "link" ? (
-                          <Link
-                            key={partIndex}
-                            href={part.href}
-                            className="text-primary-text underline hover:text-primary-hover"
-                          >
-                            {part.text}
-                          </Link>
-                        ) : part.kind === "strong" ? (
-                          <strong key={partIndex}>{part.text}</strong>
+                        part.kind === "strong" ? (
+                          <strong key={partIndex}>
+                            {part.parts.map(renderFaqInline)}
+                          </strong>
                         ) : (
-                          part.text
+                          renderFaqInline(part, partIndex)
                         )
                       )}
                     </p>

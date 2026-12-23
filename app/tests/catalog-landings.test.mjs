@@ -1023,9 +1023,13 @@ test("clean Swipe city URLs are served from their static copy, and a selection m
             `https://store.example${path}`
           );
         }
-        const tracked = `https://store.example${path}?utm_source=x`;
-        const dynamic = await middleware(new NextRequest(tracked));
-        assert.equal(dynamic.headers.get("x-middleware-rewrite"), tracked);
+        const tracked = await middleware(
+          new NextRequest(`https://store.example${path}?utm_source=x`)
+        );
+        assert.equal(
+          tracked.headers.get("x-middleware-rewrite"),
+          `https://store.example/${locale}/cached-listing/tobacco/swipe/${city}`
+        );
         const direct = await middleware(
           new NextRequest(
             `https://store.example/${locale}/cached-listing/tobacco/swipe/${city}`

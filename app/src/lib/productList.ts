@@ -15,6 +15,7 @@ import {
   type InitialProductList,
   type LandingFilter,
   type ListFilters,
+  PAGE_PARAM,
   buildListFilters,
   listKey,
   parseFilterParams,
@@ -73,7 +74,7 @@ const requestDeadlines = new WeakMap<ListSearchParams, number>();
 
 export const listingReadBudget = (searchParams: ListSearchParams = {}) => {
   const clientFallback = Object.keys(searchParams).some(
-    (key) => key !== "page"
+    (key) => key !== PAGE_PARAM
   );
   const now = Date.now();
   const deadline =
@@ -130,7 +131,7 @@ export const getInitialProductList = async ({
   ...route
 }: InitialProductListInput): Promise<InitialProductList | null> => {
   const budget = listingReadBudget(searchParams);
-  const page = parseListPage(searchParams?.page);
+  const page = parseListPage(searchParams?.[PAGE_PARAM]);
   const sort = query ? DEFAULT_SORT : parseSort(searchParams?.[SORT_PARAM]);
   const currentLocale = getLocale({ locale });
   const urlFilters = parseFilterParams(toEntries(searchParams));
@@ -215,4 +216,4 @@ export const canonicalListPage = (searchParams: ListSearchParams = {}) =>
   Object.keys(parseFilterParams(toEntries(searchParams))).length ||
   parseSort(searchParams[SORT_PARAM]) !== DEFAULT_SORT
     ? 1
-    : parseListPage(searchParams.page);
+    : parseListPage(searchParams[PAGE_PARAM]);

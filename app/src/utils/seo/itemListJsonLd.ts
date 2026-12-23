@@ -73,3 +73,27 @@ export const productItemListJsonLd = (
     }))
   };
 };
+
+type CityCard = { attributes?: Parameters<typeof getProductPath>[0] };
+
+export const cityItemListJsonLd = (
+  locale: string,
+  products: readonly unknown[]
+) => {
+  const urls: string[] = [];
+  for (const product of products) {
+    const path = getProductPath((product as CityCard | null)?.attributes);
+    if (path) urls.push(buildAlternates(locale, path).canonical);
+  }
+  if (!urls.length) return undefined;
+  return {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    numberOfItems: urls.length,
+    itemListElement: urls.map((url, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      url
+    }))
+  };
+};

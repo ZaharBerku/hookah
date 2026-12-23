@@ -383,3 +383,8 @@ html:not([data-adult]) body[data-age-gate] {
 .markdown.article [align="right"] {
   text-align: right;
 }
+
+[data-nova-post-widget-popup] {
+  max-height: 100%;
+  max-height: min(100%, 100dvh);
+}

@@ -24,7 +24,12 @@ export const CITY_SLUGS = [
   "khmelnytskyi",
   "poltava",
   "cherkasy",
-  "rivne"
+  "rivne",
+  "ivano-frankivsk",
+  "ternopil",
+  "lutsk",
+  "uzhhorod",
+  "chernivtsi"
 ] as const;
 
 export type CitySlug = (typeof CITY_SLUGS)[number];
@@ -38,7 +43,7 @@ export const MAIN_CITIES = [
 ] as const satisfies readonly CitySlug[];
 
 // Bump with every edit of city texts or delivery data: no city sitemap entry is older.
-export const CITY_PAGES_EDITED_AT = new Date("2026-12-22T20:11:57.165Z");
+export const CITY_PAGES_EDITED_AT = new Date("2026-12-22T22:54:00.586Z");
 
 export interface LandingSection {
   path: string;

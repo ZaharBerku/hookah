@@ -5,8 +5,9 @@ const { ERROR_CODES, ORDER_UID, runLockedOrder } = require("../api/order/utils/o
 const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
 const { queueOrderReport } = require("../order-report/events");
 const { applyTracking } = require("../order-tracking/operations");
+const { refreshTracking } = require("../order-tracking/scheduler");
 const { replies: trackingReplies } = require("../order-tracking/uk");
-const { trackingEvent } = require("../order-tracking/store");
+const { trackingConfig, trackingEvent } = require("../order-tracking/store");
 const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
@@ -303,7 +304,10 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" });
       if (isEdit || comment.outdated) return "note";
       const admin = await isAdmin(described, true);
-      const result = await applyTracking(strapi, orderId, command, { messageId, actor, admin, now });
+      const refreshed = admin && command.kind === "verify" ? await refreshTracking(strapi, orderId) : null;
+      const unchecked = command.kind === "verify" && trackingConfig(strapi).mode === "live" &&
+        !["waiting", "problem", "shipped", "done"].includes(refreshed?.outcome);
+      const result = await applyTracking(strapi, orderId, command, { messageId, actor, admin, now, unchecked });
       if (result?.text) await reply(messageId, result.text, { privateReply: true });
       return result?.outcome ?? "ignored";
     } catch {

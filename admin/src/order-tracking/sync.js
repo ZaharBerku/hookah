@@ -8,9 +8,11 @@ const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { STATUS } = require("../order-telegram/texts");
 const { BLOCKED, observe, provenReceipt } = require("./evidence");
 const { getDocuments } = require("./nova");
-const { PROBLEM_PRIORITY, progressOf } = require("./progress");
+const { PROBLEM_PRIORITY, progressOf, settledEvidence } = require("./progress");
+const { notifiedCodes } = require("./push");
 const {
-  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, trackingConfig, readTracking, recipientKey, statusStamp,
+  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, SWEEP_MS, trackingConfig, readTracking, recipientKey,
+  statusStamp,
 } = require("./store");
 const { novaName } = require("./uk");
 
@@ -19,13 +21,30 @@ const orderOf = (strapi, id) => strapi.db.query(ORDER_UID).findOne({
   select: ["id", "documentId", "orderStatus", "statusChangedAt", "createdAt", "updatedAt", ...RECIPIENT_FIELDS],
 });
 
-const claim = (strapi, id, at, live) => runLockedOrder(strapi, id, async ({ trx }) => {
+// An order waits for the daily sweep only while nothing but a carrier notification can move it.
+const sweepInterval = async (strapi, trx, row, { shipments }, key) => {
+  if (row.settled_at == null || !settledEvidence(shipments, key)) return POLL_MS;
+  const codes = await notifiedCodes(strapi, trx, shipments.map(({ ttn }) => ttn));
+  return codes.size === shipments.length ? SWEEP_MS : POLL_MS;
+};
+
+const confirmsNotifications = async (strapi, trx, shipments, rows) => {
+  const codes = await notifiedCodes(strapi, trx, shipments.map(({ ttn }) => ttn));
+  return codes.size === shipments.length && shipments.every(({ ttn }) => codes.get(ttn) === String(rows?.get(ttn)?.StatusCode));
+};
+
+const claim = (strapi, id, at, { live, onDemand }) => runLockedOrder(strapi, id, async ({ trx }) => {
   const row = await trx(TRACKING).where({ order_id: id }).first();
-  if (!row?.total || (live && row.poll_at != null && Number(row.poll_at) >= at - at % POLL_MS)) return null;
+  if (!row?.total) return null;
   const order = await orderOf(strapi, id);
   if (!ACTIVE.includes(order.orderStatus)) return null;
   const state = await readTracking(trx, id);
-  if (live) await trx(TRACKING).where({ order_id: id }).update({ poll_at: at });
+  if (live && !onDemand && row.sweep_at != null &&
+    Number(row.sweep_at) >= at - at % await sweepInterval(strapi, trx, row, state, recipientKey(order))) return null;
+  if (live) {
+    const claimTimes = onDemand ? { poll_at: at, settled_at: null } : { poll_at: at, sweep_at: at, settled_at: null };
+    await trx(TRACKING).where({ order_id: id }).update(claimTimes);
+  }
   return { order, state, at, stamp: row.status_stamp };
 });
 
@@ -109,6 +128,11 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     } else if (current.failed_for != null) {
       await tracking.update({ failed_for: null });
     }
+    // Only a regular sweep that saw every notified status in a normal state returns the order to the daily sweep.
+    if (!options.onDemand && settledEvidence(shipments, key) &&
+      await confirmsNotifications(strapi, trx, shipments, rows)) {
+      await trx(TRACKING).where({ order_id: id }).update({ settled_at: checkedAt });
+    }
     if (collectionChanged) queueOrderReport(strapi, id);
     queueActiveRefresh(strapi);
     return outcome;
@@ -139,6 +163,35 @@ const repairHeaders = async (strapi, signal) => {
   }
 };
 
+const pollOrder = async (strapi, id, options, summary) => {
+  const { apiKey, now, fetchImpl, signal } = options;
+  let rows = null;
+  try {
+    const snapshot = await claim(strapi, id, now(), options);
+    if (!snapshot || signal?.aborted) return { outcome: "skipped", rows };
+    rows = await getDocuments({
+      apiKey, shipments: snapshot.state.shipments, phoneNumber: snapshot.order.phoneNumber, signal, fetchImpl,
+    });
+    if (signal?.aborted) return { outcome: "skipped", rows };
+    const outcome = await reconcile(strapi, snapshot, rows, options, summary);
+    return { outcome: outcome ?? "stale", rows };
+  } catch {
+    return { outcome: "failed", rows };
+  }
+};
+
+const syncOrder = async (strapi, id, { now = Date.now, fetchImpl, signal } = {}) => {
+  const { mode, apiKey } = trackingConfig(strapi);
+  if (mode !== "live" || signal?.aborted) return { outcome: "skipped", codes: null };
+  const { outcome, rows } = await pollOrder(strapi, id, { now, fetchImpl, signal, apiKey, live: true, onDemand: true });
+  if (!rows) return { outcome, codes: null };
+  const codes = new Map();
+  for (const [ttn, { StatusCode: code }] of rows) {
+    if (typeof code === "string" || Number.isInteger(code)) codes.set(ttn, String(code));
+  }
+  return { outcome, codes };
+};
+
 const syncTracking = async (strapi, { now = Date.now, fetchImpl, signal } = {}) => {
   const { mode, apiKey } = trackingConfig(strapi);
   const summary = { mode, done: 0, shipped: 0, waiting: 0, problem: 0, stale: 0, failed: 0 };
@@ -157,20 +210,10 @@ const syncTracking = async (strapi, { now = Date.now, fetchImpl, signal } = {}) 
     .where("total", ">", 0).orderBy("order_id").pluck("order_id");
   for (const id of candidates) {
     if (signal?.aborted) break;
-    try {
-      const snapshot = await claim(strapi, id, now(), live);
-      if (!snapshot || signal?.aborted) continue;
-      const rows = await getDocuments({
-        apiKey, shipments: snapshot.state.shipments, phoneNumber: snapshot.order.phoneNumber, signal, fetchImpl,
-      });
-      if (signal?.aborted) break;
-      const outcome = await reconcile(strapi, snapshot, rows, { now, live, signal }, summary);
-      summary[outcome ?? "stale"] += 1;
-    } catch {
-      summary.failed += 1;
-    }
+    const { outcome } = await pollOrder(strapi, id, { now, live, signal, apiKey, fetchImpl }, summary);
+    if (outcome !== "skipped") summary[outcome] += 1;
   }
   return summary;
 };
 
-module.exports = { syncTracking, trackingConfig };
+module.exports = { syncOrder, syncTracking, trackingConfig };

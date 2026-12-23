@@ -3,7 +3,10 @@ import {
   getInitialProductList,
   listingReadBudget
 } from "@/lib/productList";
-import { searchParamFilters } from "@/utils/catalog/filters";
+import {
+  type InitialProductList,
+  searchParamFilters
+} from "@/utils/catalog/filters";
 import { Category } from "@/utils/types/enum";
 
 type Listing = Pick<
@@ -19,18 +22,31 @@ type Listing = Pick<
 
 const NOINDEX = { index: false, follow: true };
 
-export async function getListingRobots({ searchParams, ...listing }: Listing) {
+export async function getListingSnapshot({
+  searchParams,
+  ...listing
+}: Listing): Promise<{
+  list: InitialProductList | null;
+  robots: typeof NOINDEX | undefined;
+}> {
   if (
     listing.category === Category.BONG &&
     Object.keys(searchParamFilters(searchParams)).length
   )
-    return { ...NOINDEX };
+    return { list: null, robots: { ...NOINDEX } };
   const { timeoutMs } = listingReadBudget(searchParams);
-  if (timeoutMs === 0) return undefined;
+  if (timeoutMs === 0) return { list: null, robots: undefined };
   const list = await getInitialProductList({
     ...listing,
     searchParams: { page: String(canonicalListPage(searchParams)) },
     timeoutMs
   });
-  return list?.pagination?.total === 0 ? { ...NOINDEX } : undefined;
+  return {
+    list,
+    robots: list?.pagination?.total === 0 ? { ...NOINDEX } : undefined
+  };
+}
+
+export async function getListingRobots(input: Listing) {
+  return (await getListingSnapshot(input)).robots;
 }

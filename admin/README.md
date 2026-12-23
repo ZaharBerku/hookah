@@ -233,6 +233,11 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 - Set `STORM_DEALER_EMAIL` and `STORM_DEALER_PASSWORD` for Storm or `KALYANCHIK_DEALER_LOGIN` (email) and
   `KALYANCHIK_DEALER_PASSWORD` for Kalyanchik wholesale. Let one full run for the supplier store the dealer
   costs, check a few `costPrice` and `purchasePrice` values, then set `minMarginPercent`.
+- A supplier site that blocks the server's network is requested through the relay in `supplier-relay/`, a Vercel
+  function pinned to `iad1`. On the server set `SUPPLIER_RELAY_URL` (the function address), `SUPPLIER_RELAY_SECRET` and
+  `SUPPLIER_RELAY_HOSTS` (comma-separated domains, subdomains included). On the relay project set `RELAY_SECRET` to the
+  same value and `RELAY_HOSTS`. Hosts outside the list are requested directly, and without these variables nothing
+  goes through the relay.
 - The Telegram report shows every margin raise and purchase price update in the main change list.
   In the MCP run result, purchase price changes come after the other changes. Costs and margins require
   read access to purchase prices.

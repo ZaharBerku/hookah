@@ -159,8 +159,7 @@ test("a product's reviews are read once per publication of that product", async 
   const updated = { ...REVIEWS, total: 3, average: 4.3 };
   answer(() => ({ productReviews: updated }));
   publish({ products: [{ odId: 101, compositeId: "amy-1" }] });
-  // A dynamic request gets the last answer while the new one loads.
-  await read();
+  assert.deepEqual(await read(), updated);
   await settle();
   assert.deepEqual(await read(), updated);
   assert.equal(calls.length, 2);

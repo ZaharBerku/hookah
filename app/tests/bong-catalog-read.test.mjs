@@ -191,13 +191,11 @@ test("a catalog refresh replaces the landing list and filter record answers", as
     version += 1;
     answerVersion();
     publish(change);
-    // A dynamic request gets the last answer while the new one loads.
-    await read();
+    assert.deepEqual(await read(), expected(version), label);
     await settle();
     assert.deepEqual(await read(), expected(version), label);
-    // Filter record, cheapest-bong lead and the rest of the page reload; the rest
-    // is read once more because the new lead changes its filter.
-    assert.equal(calls.length, total + 4, label);
+    // Filter record, cheapest-bong lead and the rest of the page reload.
+    assert.equal(calls.length, total + 3, label);
   }
 });
 

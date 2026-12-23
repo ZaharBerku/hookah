@@ -159,6 +159,7 @@ const createPageRebuilder = ({
     request(scope) {
       if (stopped || !scope || scope.all) return;
       const merged = mergeChanges(pending, scope);
+      if (merged.all) log("Too many products changed at once to rebuild their storefront pages");
       pending = merged.all ? null : merged;
       if (pending && !running) schedule();
     },
@@ -175,8 +176,6 @@ const createPageRebuilder = ({
 
 const warmPaths = (strapi, origin) => async (paths, signal) => {
   const controller = new AbortController();
-  const abort = () => controller.abort();
-  signal.addEventListener("abort", abort, { once: true });
   const run = {
     state: signal.aborted ? "stopped" : "running",
     controller,
@@ -188,11 +187,17 @@ const warmPaths = (strapi, origin) => async (paths, signal) => {
     failedSample: [],
     missingSample: [],
   };
+  const abort = () => {
+    run.state = "stopped";
+    controller.abort();
+  };
+  signal.addEventListener("abort", abort, { once: true });
   try {
     await runWarm({ origin, paths, run, load: request });
   } finally {
     signal.removeEventListener("abort", abort);
   }
+  if (signal.aborted) return;
   strapi.log.info(
     `Storefront pages after a catalog change: ${run.requested} of ${paths.length} requested, ` +
       `${run.cache.MISS ?? 0} rebuilt, ${run.failed} failed`,
@@ -221,6 +226,7 @@ const rebuilderFor = (strapi) => {
       strapi.log.warn(message);
     } catch {}
   };
+  if (!origin) warn("Changed storefront pages are not rebuilt: refreshes go to another site than the storefront");
   rebuilder = createPageRebuilder({
     resolve: origin
       ? createPathResolver({
@@ -259,5 +265,6 @@ module.exports = {
   readChanged,
   rebuildOrigin,
   rebuildStorefrontPages,
+  warmPaths,
   stopPageRebuilder,
 };

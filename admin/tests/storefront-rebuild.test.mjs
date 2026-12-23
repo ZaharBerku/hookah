@@ -21,6 +21,7 @@ const {
   pathsOf,
   readChanged,
   rebuildOrigin,
+  warmPaths,
 } = require("../src/storefront/rebuild.js");
 
 const ORIGIN = "https://shop.example";
@@ -202,6 +203,32 @@ describe("createPathResolver", () => {
   });
 });
 
+describe("warmPaths", () => {
+  test("a stop ends the run at once and requests no further page", async () => {
+    const requested = [];
+    const site = createServer((request) => requested.push(request.url));
+    await new Promise((done) => site.listen(0, "127.0.0.1", done));
+    const logs = [];
+    const controller = new AbortController();
+    try {
+      const running = warmPaths(
+        { log: { info: (message) => logs.push(message) } },
+        `http://127.0.0.1:${site.address().port}`,
+      )(["/a", "/b", "/c", "/d", "/e"], controller.signal);
+      await sleep(100);
+      const stoppedAt = Date.now();
+      controller.abort();
+      await running;
+      assert.ok(Date.now() - stoppedAt < 500, `${Date.now() - stoppedAt} ms`);
+      assert.deepEqual(requested, ["/a", "/b"]);
+      assert.deepEqual(logs, []);
+    } finally {
+      site.closeAllConnections();
+      await new Promise((done) => site.close(done));
+    }
+  });
+});
+
 describe("createPageRebuilder", () => {
   const product = (odId) => ({ odId, compositeId: `${odId}-item` });
 
@@ -299,10 +326,12 @@ describe("createPageRebuilder", () => {
     const h = harness();
     h.rebuilder.request({ all: true });
     assert.deepEqual(h.pending(), []);
+    assert.deepEqual(h.logs, []);
     const many = Array.from({ length: 150 }, (_, index) => product(index + 1));
     h.rebuilder.request({ products: many });
     h.rebuilder.request({ products: many.map(({ odId }) => product(odId + 1000)) });
     assert.deepEqual(h.pending().length, 1);
+    assert.match(h.logs.at(-1), /Too many products changed at once/);
     await h.fire();
     assert.deepEqual(h.warmed, []);
   });

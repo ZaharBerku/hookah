@@ -449,7 +449,7 @@ test("a request whose new answer stays late gets the previous one and marks no p
   const started = performance.now();
   const reads = await Promise.all(Array.from({ length: 20 }, () => brands(a)));
   const waited = performance.now() - started;
-  assert.ok(waited >= 2400 && waited < 4000, `waited ${waited}`);
+  assert.ok(waited >= 1900 && waited < 3500, `waited ${waited}`);
   for (const { value } of reads)
     assert.deepEqual(value.data.brands, [{ name: "v1" }]);
   assert.equal(world.strapi.calls.length, 2);
@@ -458,6 +458,26 @@ test("a request whose new answer stays late gets the previous one and marks no p
   assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v2" }]);
   assert.equal(world.strapi.calls.length, 2);
   assert.deepEqual(world.purged, []);
+});
+
+test("a reader that leaves while the new answer loads does not stop it for the next one", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  await brands(a);
+  await world.settled();
+  world.strapi.answer = () => ({ name: "v2" });
+  await world.publish({ products: [{ odId: 5 }] }, a);
+  world.hold();
+  const controller = new AbortController();
+  const reading = brands(a, { signal: controller.signal });
+  await sleep(50);
+  controller.abort(new Error("caller left"));
+  await assert.rejects(reading, /caller left/);
+  assert.equal(world.strapi.calls[1].signal.aborted, false);
+  world.release();
+  await world.settled();
+  assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v2" }]);
+  assert.equal(world.strapi.calls.length, 2);
 });
 
 test("a cached page render waits for the new answer, then keeps the previous one for at most a minute", async () => {
@@ -471,7 +491,7 @@ test("a cached page render waits for the new answer, then keeps the previous one
   const started = performance.now();
   const degraded = await brands(a, { isr: true });
   const waited = performance.now() - started;
-  assert.ok(waited >= 2400 && waited < 4000, `waited ${waited}`);
+  assert.ok(waited >= 1900 && waited < 3500, `waited ${waited}`);
   assert.deepEqual(degraded.value.data.brands, [{ name: "v1" }]);
   assert.equal(degraded.store.revalidate, 60);
   world.release();
@@ -956,6 +976,27 @@ test("a redirect's first lookup on a worker idle for a few seconds answers at on
   await world.settled();
 });
 
+test("a redirect's lookup after a publication of its product answers at once with the last path", async () => {
+  const world = createWorld();
+  const path = ["hookah", "karma", "1-moved"];
+  world.strapi.raw = movedRoute(path);
+  const a = world.worker();
+  const lookup = async () =>
+    (await a.request(() => a.route.findProductRoute("uk", "1-previous"))).value;
+  assert.deepEqual(await lookup(), { path, current: true });
+  await world.settled();
+  await world.publish({ products: [{ odId: 1, compositeId: "1-moved" }] }, a);
+  world.hold();
+  const started = performance.now();
+  const answer = await lookup();
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 250, `${elapsed} ms`);
+  assert.deepEqual(answer.path, path);
+  world.release();
+  await world.settled();
+  assert.deepEqual(await lookup(), { path, current: true });
+});
+
 test("on an idle worker the fresh check of a withdrawn product's old address finds no path", async () => {
   const world = createWorld();
   let route = ["hookah", "karma", "1-moved"];
@@ -1096,7 +1137,7 @@ test("a product page render waits once for its new answers, then keeps the previ
   const elapsed = performance.now() - started;
   world.release();
   await world.settled();
-  assert.ok(elapsed >= 2400 && elapsed < 3200, `${elapsed} ms`);
+  assert.ok(elapsed >= 1900 && elapsed < 2700, `${elapsed} ms`);
   assert.deepEqual(value, { product: { name: "Cola" }, sections: [[], []] });
   assert.equal(store.revalidate, 60);
 });
@@ -1680,7 +1721,7 @@ test("a scoped publication refreshes only the products it names, by exact compos
   assert.equal(world.strapi.calls.length, calls + 1);
 });
 
-test("a render that straddles a publication of its data fails instead of being stored", async () => {
+test("a page whose render straddles a publication of its data is kept a minute at most and deleted once stored", async () => {
   const world = createWorld();
   const a = world.worker();
   const render = (change) =>
@@ -1706,7 +1747,15 @@ test("a render that straddles a publication of its data fails instead of being s
   assert.equal(unchanged.store.revalidate, undefined);
   world.strapi.answer = () => ({ name: "Cola, new price" });
   const straddled = await render({ products: [cola] });
-  assert.equal(straddled.error?.name, "CatalogRenderStaleError");
+  assert.equal(straddled.error, undefined);
+  assert.equal(straddled.store.revalidate, 60);
+  assert.deepEqual(world.purged, []);
+  await world.settled();
+  assert.equal(world.purged.length, 1, JSON.stringify(world.purged));
+  const [[tag, ...others]] = world.purged;
+  assert.match(tag, /^catalog:r:/);
+  assert.deepEqual(others, []);
+  assert.ok(straddled.store.tags.includes(tag));
 });
 
 test("a page that also reads a list is stored when a publication during its render leaves its data as it was", async () => {
@@ -1738,7 +1787,8 @@ test("a page that also reads a list is stored when a publication during its rend
   const full = await render({ all: true });
   assert.equal(full.error, undefined);
   const changed = await render({ all: true }, () => ({ name: "v2" }));
-  assert.equal(changed.error?.name, "CatalogRenderStaleError");
+  assert.equal(changed.error, undefined);
+  assert.equal(changed.store.revalidate, 60);
 });
 
 test("a build never fails on a publication during a prerender; the page is replaced within a minute", async () => {
@@ -1762,7 +1812,7 @@ test("a build never fails on a publication during a prerender; the page is repla
   assert.equal(build.store.revalidate, 60);
 });
 
-test("a missing product is stored as such for minutes unless the CMS withdrew it, and never across a publication", async () => {
+test("a missing product is stored as such for minutes unless the CMS withdrew it, and a minute at most across a publication", async () => {
   const world = createWorld();
   const a = world.worker();
   const notFound = (id, during) =>
@@ -1808,7 +1858,8 @@ test("a missing product is stored as such for minutes unless the CMS withdrew it
     world.strapi.answer = () => ({ name: "New" });
     await a.reader.catalogNotFound("uk:446-new");
   });
-  assert.equal(appeared.error?.name, "CatalogRenderStaleError");
+  assert.ok(isNotFound(appeared.error));
+  assert.equal(appeared.store.revalidate, 60);
 });
 
 test("workers refreshing one answer each send one request per publication with the same identity", async () => {

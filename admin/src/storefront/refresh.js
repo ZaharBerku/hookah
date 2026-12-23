@@ -230,7 +230,7 @@ const createStorefrontNotifier = ({
     if (!pending) return { result: { ok: true, status: null }, more };
     const result = await deliver(deliveryBody(pending), why);
     if (!result.ok) return { result };
-    rebuild(pending.scope);
+    if (!stopped) rebuild(pending.scope);
     scheduleSettle(pending);
     try {
       await acknowledge(pending);

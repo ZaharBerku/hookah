@@ -825,6 +825,18 @@ describe("createStorefrontNotifier", () => {
     assert.equal(h.rebuilt.length, 1);
   });
 
+  test("a delivery that ends after the stop rebuilds nothing", async () => {
+    const h = harness();
+    h.hold();
+    const notified = h.notifier.notify({ products: [product(1)] });
+    await sleep(5);
+    assert.equal(h.delivered.length, 1);
+    h.notifier.stop();
+    h.release();
+    await notified;
+    assert.deepEqual(h.rebuilt, []);
+  });
+
   test("stopping clears timers and answers waiting callers", async () => {
     const h = harness({ deliverWith: () => ({ ok: false, status: null, error: ERRORS.timeout }) });
     await h.notifier.notify({ all: true });

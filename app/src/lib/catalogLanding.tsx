@@ -123,7 +123,12 @@ async function listingContent(
   const filterPage = filterPageOf(section);
   const listing = { category, type, brandSlug, landing: landing.filter };
   const [initialList, filterMissing] = await Promise.all([
-    getInitialProductList({ locale, searchParams, ...listing }),
+    getInitialProductList({
+      locale,
+      searchParams,
+      ...listing,
+      path: landingPath(landing)
+    }),
     brandSlug
       ? undefined
       : listingFilterMissing({ locale, page: filterPage, type, searchParams })

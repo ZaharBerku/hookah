@@ -83,7 +83,8 @@ export default async function BongType(props: {
       locale: params.locale,
       searchParams,
       category: Category.BONG,
-      type: params.type
+      type: params.type,
+      path: `bong/${params.type}`
     }),
     listingFilterMissing({ locale, page, type: params.type, searchParams })
   ]);

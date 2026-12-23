@@ -15,6 +15,17 @@ const fallback = appRequire(
   "next/dist/client/components/http-access-fallback/http-access-fallback"
 );
 
+const redirect = appRequire("next/dist/client/components/redirect");
+
+/** The target and status of what `redirect()` or `permanentRedirect()` throws, otherwise null. */
+export const redirectOf = (error) =>
+  redirect.getURLFromRedirectError(error) === null
+    ? null
+    : {
+        url: redirect.getURLFromRedirectError(error),
+        status: redirect.getRedirectStatusCodeFromError(error)
+      };
+
 /** What `notFound()` throws. */
 export const isNotFound = (error) =>
   fallback.isHTTPAccessFallbackError(error) &&

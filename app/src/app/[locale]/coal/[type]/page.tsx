@@ -65,7 +65,8 @@ export default async function CoalType(props: {
       locale: params.locale,
       searchParams,
       category: Category.COAL,
-      type: params.type
+      type: params.type,
+      path: `coal/${params.type}`
     }),
     listingTypeSections(entry, Category.COAL, params.type)
   ]);

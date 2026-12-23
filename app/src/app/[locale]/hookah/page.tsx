@@ -65,7 +65,8 @@ export default async function Hookah(props: {
     getInitialProductList({
       locale: params.locale,
       searchParams,
-      category: Category.HOOKAH
+      category: Category.HOOKAH,
+      path: "hookah"
     }),
     laterPage ? null : getCategoryPriceRange(Category.HOOKAH)
   ]);

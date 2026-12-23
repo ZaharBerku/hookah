@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
-import { isNotFound } from "./support/next-store.mjs";
+import { redirectOf } from "./support/next-store.mjs";
 
 const PLAIN = "PLAIN_QUERY";
 const RANGE = "RANGE_QUERY";
@@ -288,13 +288,20 @@ test("a tobacco listing keeps pages of 24 on the plain and the sorted path", asy
   });
 });
 
-test("a page past the last page of 48 is not found", async () => {
+test("a page past the last page of 48 redirects to the last page", async () => {
   await assert.rejects(
     serverList(catalogOf(96), {
       category: "coal",
-      searchParams: { page: "3" }
+      searchParams: { page: "3" },
+      path: "coal"
     }),
-    isNotFound
+    (error) => {
+      assert.deepEqual(redirectOf(error), {
+        url: "/uk/coal?page=2",
+        status: 308
+      });
+      return true;
+    }
   );
 });
 

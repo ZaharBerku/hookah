@@ -49,7 +49,8 @@ export default async function Pod(props: {
     getInitialProductList({
       locale: params.locale,
       searchParams,
-      category: Category.POD
+      category: Category.POD,
+      path: "pod"
     }),
     listingFilterMissing({ locale, page: "/pod", searchParams })
   ]);

@@ -78,7 +78,8 @@ export default async function Brand(props: {
       searchParams,
       category: Category.ACCESSORY,
       type: params.type,
-      brandSlug: params.brand
+      brandSlug: params.brand,
+      path: `accessory/${params.type}/${params.brand}`
     })
   ]);
 

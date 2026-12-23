@@ -234,6 +234,9 @@ const loadRejectingList = (error) => {
     "next/navigation": {
       notFound: () => {
         throw new Error("not found");
+      },
+      permanentRedirect: (url) => {
+        throw Object.assign(new Error("permanent redirect"), { url });
       }
     },
     "@/utils/helpers": { getLocale: ({ locale }) => locale }
@@ -293,12 +296,16 @@ test("a rejected landing is logged with its filter and the refusal", async (t) =
   }
 });
 
-test("a later page of a rejected landing is not found", async (t) => {
+test("a later page of a rejected landing redirects to the clean landing", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
   const { getInitialProductList } = loadRejectingList(graphqlRejection());
   await assert.rejects(
-    getInitialProductList({ ...LANDING_ROUTE, searchParams: { page: "2" } }),
-    /^Error: not found$/
+    getInitialProductList({
+      ...LANDING_ROUTE,
+      searchParams: { page: "2" },
+      path: "bong/bonhy/sklyani"
+    }),
+    { message: "permanent redirect", url: "/uk/bong/bonhy/sklyani" }
   );
   assert.equal(warn.mock.callCount(), 1);
 });

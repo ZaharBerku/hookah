@@ -81,7 +81,8 @@ export async function landingListingPage(
       searchParams,
       category: Category.BONG,
       type,
-      landing: landing.filter
+      landing: landing.filter,
+      path: `bong/${type}/${slug}`
     }),
     listingFilterMissing({ locale, page, type, searchParams })
   ]);

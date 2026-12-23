@@ -9,7 +9,7 @@ import {
   stateResponse
 } from "./support/catalog-state.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
-import { isNotFound, runInRender } from "./support/next-store.mjs";
+import { isNotFound, redirectOf, runInRender } from "./support/next-store.mjs";
 
 globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
 const { IncrementalCache } = appRequire(
@@ -1266,18 +1266,23 @@ test("a brand with only shafts or sold-out products is stored; an empty list or 
   });
   assert.equal(empty.entries().length, 0);
 
-  for (const [totals, page] of [
-    [{ headTotal: 2, tailTotal: 2 }, "9"],
-    [{ headTotal: 96, tailTotal: 2 }, "4"]
+  for (const [totals, page, last] of [
+    [{ headTotal: 2, tailTotal: 2 }, "9", "/uk/hookah/karma"],
+    [{ headTotal: 96, tailTotal: 2 }, "4", "/uk/hookah/karma?page=3"]
   ]) {
     const short = splitListWorld(totals);
     const a = short.worker();
     const past = await a.attempt(
-      () => a.list.getInitialProductList({ ...brand, searchParams: { page } }),
+      () =>
+        a.list.getInitialProductList({
+          ...brand,
+          searchParams: { page },
+          path: "hookah/karma"
+        }),
       { isr: false }
     );
     await short.settled();
-    assert.ok(isNotFound(past.error), String(past.error));
+    assert.deepEqual(redirectOf(past.error), { url: last, status: 308 }, page);
     assert.equal(short.entries().length, 0, page);
     assert.equal(short.strapi.calls.length, 1, page);
   }

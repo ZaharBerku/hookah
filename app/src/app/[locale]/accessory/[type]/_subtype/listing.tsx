@@ -78,7 +78,8 @@ export async function subtypeListingPage(
       searchParams,
       category: Category.ACCESSORY,
       type,
-      subtype
+      subtype,
+      path: `accessory/${type}/${subtype}`
     })
   ]);
   const laterPage = isLaterListPage(searchParams);

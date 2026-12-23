@@ -78,7 +78,8 @@ export async function subtypeBrandPage(
       category: Category.ACCESSORY,
       type,
       subtype,
-      brandSlug: brand
+      brandSlug: brand,
+      path: `accessory/${type}/${subtype}/${brand}`
     }),
     getBrandTexts(locale, namespace, name)
   ]);

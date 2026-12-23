@@ -95,7 +95,7 @@ test("filtered bongs skip the snapshot read and keep noindex", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("snapshots preserve empty lists and propagate out-of-range 404s", async () => {
+test("snapshots preserve empty lists and leave a page past the end to the page", async () => {
   const pagination = { ...PAGINATION, pageCount: 0, total: 0 };
   const { getListingSnapshot } = setUp(async () => ({
     data: { products: { data: [], meta: { pagination } } }
@@ -105,9 +105,9 @@ test("snapshots preserve empty lists and propagate out-of-range 404s", async () 
   assert.deepEqual(snapshot.list.products, []);
   assert.deepEqual(snapshot.list.pagination, pagination);
   assert.deepEqual(snapshot.robots, { index: false, follow: true });
-  await assert.rejects(
-    getListingSnapshot({ ...route, searchParams: { page: "2" } }),
-    { digest: "NEXT_HTTP_ERROR_FALLBACK;404" }
+  assert.deepEqual(
+    await getListingSnapshot({ ...route, searchParams: { page: "2" } }),
+    { list: null, robots: undefined }
   );
 });
 

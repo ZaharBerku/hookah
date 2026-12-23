@@ -1,5 +1,5 @@
 import type { DocumentNode } from "graphql";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 
 import {
   type StorePolicy,
@@ -20,6 +20,7 @@ import {
   parseFilterParams,
   parseListPage
 } from "@/utils/catalog/filters";
+import { lastPageHref } from "@/utils/catalog/pageHref";
 import {
   type ProductPage,
   fetchProductPage,
@@ -44,6 +45,8 @@ interface InitialProductListInput {
   defaultFilter?: ListFilters;
   landing?: LandingFilter | null;
   timeoutMs?: number;
+  // The listing's own path without the locale; a page past its end then moves to the last page.
+  path?: string;
 }
 
 type InitialListRoute = Pick<
@@ -123,6 +126,7 @@ export const getInitialProductList = async ({
   searchParams,
   query,
   timeoutMs,
+  path,
   ...route
 }: InitialProductListInput): Promise<InitialProductList | null> => {
   const budget = listingReadBudget(searchParams);
@@ -186,7 +190,13 @@ export const getInitialProductList = async ({
       pagination: { page, pageSize, pageCount: 0, total: 0 }
     };
   }
-  if (page > 1 && page > result.pagination.pageCount) notFound();
+  const { pageCount } = result.pagination;
+  if (page > 1 && page > pageCount) {
+    if (!path) notFound();
+    permanentRedirect(
+      lastPageHref(currentLocale, path, searchParams, pageCount)
+    );
+  }
   if (!result.products.length) markCatalogDegraded();
   if (!result.products.every(isRenderable)) {
     markCatalogDegraded();

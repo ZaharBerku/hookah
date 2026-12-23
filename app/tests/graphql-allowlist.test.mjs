@@ -121,6 +121,36 @@ test("the proxy accepts the page size of every listing", () => {
   }
 });
 
+test("a tobacco tab opened while the section showed 24 cards keeps working", () => {
+  for (const name of LISTING_DOCUMENTS) {
+    assert.equal(
+      isAllowedGraphqlRequest(print(schema[name]), {
+        locale: "uk",
+        page: 3,
+        pageSize: 24
+      }),
+      true,
+      name
+    );
+  }
+  assert.equal(
+    isAllowedGraphqlRequest(print(schema.GET_PRODUCTS_RANGE_QUERY), {
+      locale: "uk",
+      start: 24,
+      limit: 24
+    }),
+    true
+  );
+  assert.equal(
+    isAllowedGraphqlRequest(print(GET_FILTER_QUERY), {
+      locale: "uk",
+      page: "/tobacco/*",
+      brandFilters: { products: { category: { name: { eq: "tobacco" } } } }
+    }),
+    true
+  );
+});
+
 // A previous document carries its page size in the text or, once regenerated, as a variable.
 const sizeOf = (query) =>
   /\$pageSize: Int!/.test(query) ? { pageSize: 48 } : {};

@@ -133,11 +133,8 @@ test("a state read with an unknown token is authenticated before it takes a plac
     const token = ctx.get("authorization").split(" ")[1];
     calls.push(token);
     await hold.promise;
-    if (token !== "new") {
-      ctx.status = 401;
-      return undefined;
-    }
-    ctx.state.auth = { credentials: { id: 1 } };
+    if (token !== "new") return ctx.unauthorized();
+    ctx.state.auth = { strategy: { name: "content-api-token" }, credentials: { id: 1 } };
     return next();
   });
   const middleware = catalogFlights({}, { strapi });
@@ -154,6 +151,9 @@ test("a state read with an unknown token is authenticated before it takes a plac
       get: bearer(token),
       res,
       set() {},
+      unauthorized() {
+        this.status = 401;
+      },
     };
     return middleware(ctx, async () => {
       passed++;
@@ -166,7 +166,7 @@ test("a state read with an unknown token is authenticated before it takes a plac
   const known = [send("shop"), send("shop")];
   await new Promise(setImmediate);
   assert.equal(passed, 2);
-  assert.equal(calls.length, 41);
+  assert.deepEqual(calls, ["random"]);
 
   hold.resolve();
   for (const done of invalid) assert.equal((await done).status, 401);
@@ -174,7 +174,7 @@ test("a state read with an unknown token is authenticated before it takes a plac
   run.resolve();
   await Promise.all([unknown, ...known]);
   assert.equal(passed, 3);
-  assert.equal(calls.length, 41);
+  assert.deepEqual(calls, ["random", "new"]);
   assert.equal(getRegistry(strapi).isKnown("new"), true);
   assert.equal(getRegistry(strapi).isKnown("random"), false);
 });

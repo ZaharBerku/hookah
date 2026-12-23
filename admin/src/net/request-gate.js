@@ -1,6 +1,8 @@
 "use strict";
 
 const { createHash, timingSafeEqual } = require("node:crypto");
+const { EventEmitter } = require("node:events");
+const { createReadQueue } = require("../storefront/read-queue");
 
 const BODY_LIMIT = 256 * 1024;
 const UPLOAD_LIMIT = 15 * 1024 * 1024;
@@ -15,15 +17,10 @@ const WEBHOOK_HEADERS = new Map([
 
 const digest = (value) => createHash("sha256").update(value).digest();
 
-/** Credentials Strapi has accepted, kept as digests; seeded secrets are always known. */
-function createCredentialRegistry({
-  now = Date.now,
-  maxEntries = 64,
-  freshMs = 300_000,
-  staleMs = 1_800_000,
-  seed = [],
-} = {}) {
-  const keepMs = Math.max(freshMs, staleMs);
+const KEEP_MS = 24 * 60 * 60_000;
+
+/** API tokens Strapi has accepted, kept as digests; seeded secrets are always known. */
+function createCredentialRegistry({ now = Date.now, maxEntries = 64, keepMs = KEEP_MS, seed = [] } = {}) {
   const seeded = seed.filter(Boolean).map(digest);
   // Ordered from the least to the most recently accepted.
   const accepted = new Map();
@@ -70,6 +67,87 @@ function getRegistry(strapi) {
   return registry;
 }
 
+/** Only an API token makes its bearer a known caller; anyone can hold a user token. */
+const isApiToken = (auth) => auth?.strategy?.name === "content-api-token";
+
+const INVALID_CREDENTIALS = "Missing or invalid credentials";
+const ACCEPTED = { accepted: true };
+const BUSY = { busy: true };
+
+/**
+ * Checks callers the registry does not know, one at a time for the whole application. Requests
+ * with one bearer share its check. Resolves to `{ accepted }`, `{ busy }` or `{ refusal }`.
+ */
+function createCredentialCheck({ registry, authenticate }) {
+  const queue = createReadQueue({ maxActive: 1, maxWaiting: 8, waitMs: 1000 });
+  const checks = new Map();
+
+  const run = async (ctx, bearer, callers) => {
+    if (!(await queue.acquire(callers))) return BUSY;
+    try {
+      if (registry.isKnown(bearer)) return ACCEPTED;
+      const verdict = await authenticate(ctx, bearer);
+      if (verdict.accepted) registry.accept(bearer);
+      return verdict;
+    } finally {
+      queue.release();
+    }
+  };
+
+  return async (ctx, bearer) => {
+    if (ctx.res.destroyed) return BUSY;
+    const key = bearer ? digest(bearer).toString("base64url") : "";
+    let check = checks.get(key);
+    const forget = () => {
+      if (checks.get(key) === check) checks.delete(key);
+    };
+    if (!check) {
+      check = { callers: new EventEmitter(), count: 0 };
+      checks.set(key, check);
+      check.verdict = run(ctx, bearer, check.callers).finally(forget);
+    }
+    const leave = () => {
+      check.count--;
+      // The queue listens only while the check waits for its place; a started check runs to its end.
+      if (check.count === 0 && check.callers.emit("close")) forget();
+    };
+    check.count++;
+    ctx.res.once("close", leave);
+    try {
+      return await check.verdict;
+    } finally {
+      ctx.res.off("close", leave);
+    }
+  };
+}
+
+const credentialChecks = new WeakMap();
+
+function getCredentialCheck(strapi) {
+  let check = credentialChecks.get(strapi);
+  if (!check) {
+    // Runs on a stand-in context, so a refusal here writes no answer of its own.
+    const authenticate = async (ctx, bearer) => {
+      let refusal = [INVALID_CREDENTIALS];
+      const probe = Object.create(ctx, {
+        state: { value: { route: { info: { type: "content-api" } } } },
+        unauthorized: {
+          value: (...reason) => {
+            refusal = reason;
+          },
+        },
+      });
+      await strapi.auth.authenticate(probe, () => true);
+      const { auth } = probe.state;
+      // Without a bearer Strapi answers for the public role.
+      return (bearer ? isApiToken(auth) : auth) ? ACCEPTED : { refusal };
+    };
+    check = createCredentialCheck({ registry: getRegistry(strapi), authenticate });
+    credentialChecks.set(strapi, check);
+  }
+  return check;
+}
+
 /** The token Strapi would read from an Authorization header, or null. */
 function readBearer(authorization) {
   const parts = String(authorization ?? "").split(/\s+/);
@@ -92,6 +170,7 @@ function classify({ method, path, query, headers }) {
   const webhookHeader = method === "POST" ? WEBHOOK_HEADERS.get(route) : undefined;
   return {
     gated,
+    graphql: route === GRAPHQL_PATH,
     lane: gated ? readLane(method, path, query) : null,
     webhook: Boolean(webhookHeader && headers[webhookHeader]),
     bearer: readBearer(headers.authorization),
@@ -127,4 +206,13 @@ function createRefusalCounter() {
   };
 }
 
-module.exports = { classify, createCredentialRegistry, createRefusalCounter, getRegistry, readBearer };
+module.exports = {
+  INVALID_CREDENTIALS,
+  classify,
+  createCredentialRegistry,
+  createRefusalCounter,
+  getCredentialCheck,
+  getRegistry,
+  isApiToken,
+  readBearer,
+};

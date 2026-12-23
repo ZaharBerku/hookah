@@ -96,6 +96,9 @@ const catalogRequest = (middleware, next, path = "/graphql", { lane = "catalog",
     set(name, value) {
       this.headers[name.toLowerCase()] = value;
     },
+    unauthorized() {
+      this.status = 401;
+    },
   };
   return { res, ctx, done: Promise.resolve(middleware(ctx, next)).then(() => ctx) };
 };
@@ -187,10 +190,7 @@ const accepts = (valid, hold) => {
     const token = ctx.get("authorization").split(" ")[1];
     calls.push(token);
     if (token !== "shop") await hold?.promise;
-    if (!valid.includes(token)) {
-      ctx.status = 401;
-      return undefined;
-    }
+    if (!valid.includes(token)) return ctx.unauthorized();
     ctx.state.auth = { strategy: { name: "content-api-token" }, credentials: { lastUsedAt: new Date() } };
     return next();
   };
@@ -225,7 +225,7 @@ test("a checkout read with an unknown token is authenticated before it takes a p
   run.resolve();
   await Promise.all([known.done, unknown.done]);
   assert.equal(passed, 2);
-  assert.equal(calls.filter((token) => token === "new").length, 1);
+  assert.deepEqual(calls.filter((token) => token !== "shop"), ["random", "new", "new"]);
 });
 
 test("an invalid token gets its refusal even while the catalog queue is full", { timeout: 5000 }, async () => {

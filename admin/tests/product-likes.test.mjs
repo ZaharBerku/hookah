@@ -98,7 +98,7 @@ describe("likes delta on Strapi 5", { skip: SKIP_REASON }, () => {
     const forbidden = await graphql({ odId: coal.odId, delta: 1 }, tokens.readOnly);
     assert.match(JSON.stringify(forbidden.body.errors), /Forbidden/i);
     const anonymous = await graphql({ odId: coal.odId, delta: 1 }, null);
-    assert.deepEqual(anonymous, { status: 401, body: { error: "UNAUTHORIZED" } });
+    assert.deepEqual([anonymous.status, anonymous.body.errors?.[0].extensions.code], [401, "UNAUTHORIZED"]);
     assert.deepEqual(await snapshot(coal), before);
   });
 

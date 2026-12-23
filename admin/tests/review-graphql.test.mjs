@@ -102,7 +102,7 @@ describe("product reviews over GraphQL on Strapi 5", { skip: SKIP_REASON }, () =
         product,
       })));
     }
-    assert.deepEqual(await request(query, { locale: "uk" }, null), { error: "UNAUTHORIZED" });
+    assert.equal((await request(query, { locale: "uk" }, null)).errors?.[0].extensions.code, "UNAUTHORIZED");
     const privateFields = await request(`{ cityReviews(section: "coal", city: "kharkiv", locale: "uk") {
       lastName phone order { address }
     } }`, {}, readOnlyToken);
@@ -259,7 +259,7 @@ describe("product reviews over GraphQL on Strapi 5", { skip: SKIP_REASON }, () =
 
   test("a request without a token is refused", async () => {
     const coal = await f.catalog.coal();
-    assert.deepEqual(await request(QUERY, { odId: coal.odId }, null), { error: "UNAUTHORIZED" });
+    assert.equal((await request(QUERY, { odId: coal.odId }, null)).errors?.[0].extensions.code, "UNAUTHORIZED");
   });
 
   test("a read-only catalog token can read reviews", async () => {

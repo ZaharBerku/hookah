@@ -1,13 +1,14 @@
 "use strict";
 
-const { getRegistry, readBearer } = require("../net/request-gate");
+const { getCredentialCheck, getRegistry, isApiToken, readBearer } = require("../net/request-gate");
 const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 const { trackCatalogFields } = require("../storefront/catalog-execution");
 
-async function renewTokenForRead(strapi, { strategy, credentials }) {
+async function renewTokenForRead(strapi, auth) {
+  const { credentials } = auth;
   const cutoff = new Date(Date.now() - 50 * 60_000);
   // GraphQL authenticates again inside the read-only transaction.
-  if (strategy.name === "content-api-token" && Date.parse(credentials.lastUsedAt) <= cutoff.getTime()) {
+  if (isApiToken(auth) && Date.parse(credentials.lastUsedAt) <= cutoff.getTime()) {
     await strapi.db.query("admin::api-token").updateMany({
       where: { id: credentials.id, lastUsedAt: { $lte: cutoff } },
       data: { lastUsedAt: new Date() },
@@ -18,6 +19,7 @@ async function renewTokenForRead(strapi, { strategy, credentials }) {
 
 module.exports = (_config, { strapi }) => {
   const registry = getRegistry(strapi);
+  const checkCredential = getCredentialCheck(strapi);
   const poolMax = strapi.config.get("database.connection.pool.max", 10);
   const reserved = poolMax > 2 ? 2 : 1;
   const catalogQueue = createReadQueue({
@@ -46,7 +48,7 @@ module.exports = (_config, { strapi }) => {
       strapi.auth.authenticate(ctx, () => renewTokenForRead(strapi, ctx.state.auth))
     );
     if (authenticated !== true) registry.reject(bearer);
-    else if (ctx.state.auth?.credentials) registry.accept(bearer);
+    else if (isApiToken(ctx.state.auth)) registry.accept(bearer);
     return authenticated === true;
   };
 
@@ -56,9 +58,9 @@ module.exports = (_config, { strapi }) => {
     if (ctx.method !== "POST") return ctx.throw(405);
     const queue = lane === "checkout" ? checkoutQueue : catalogQueue;
     const bearer = readBearer(ctx.get("authorization"));
-    const known = registry.isKnown(bearer);
-    if (!known && !(await authenticate(ctx, bearer))) return;
-    if (!(await queue.acquire(ctx.res))) {
+    const { busy, refusal } = registry.isKnown(bearer) ? {} : await checkCredential(ctx, bearer);
+    if (refusal) return ctx.unauthorized(...refusal);
+    if (busy || !(await queue.acquire(ctx.res))) {
       ctx.set("Cache-Control", "no-store");
       ctx.set("Retry-After", "1");
       ctx.status = 503;
@@ -68,7 +70,7 @@ module.exports = (_config, { strapi }) => {
 
     try {
       if (ctx.res.destroyed) return;
-      if (known && !(await authenticate(ctx, bearer))) return;
+      if (!(await authenticate(ctx, bearer))) return;
       if (ctx.res.destroyed) return;
       await transaction(true, async () => {
         if (ctx.res.destroyed) return;

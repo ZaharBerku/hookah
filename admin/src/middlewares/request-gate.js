@@ -1,41 +1,62 @@
 "use strict";
 
-const { classify, createRefusalCounter, getRegistry } = require("../net/request-gate");
+const {
+  INVALID_CREDENTIALS,
+  classify,
+  createRefusalCounter,
+  getCredentialCheck,
+  getRegistry,
+  isApiToken,
+} = require("../net/request-gate");
 const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 
 const LOG_EVERY_MS = 60_000;
+const MODES = ["enforce", "log", "off"];
 const PASS = {};
-const TOO_LARGE = { reason: "body too large", status: 413, error: "PAYLOAD_TOO_LARGE" };
-const NO_CREDENTIALS = { reason: "no credentials", status: 401, error: "UNAUTHORIZED" };
-const INVALID_CREDENTIALS = { reason: "invalid credentials", status: 401 };
-const UNKNOWN_BUSY = { reason: "queue of unknown credentials full", status: 503, error: "BUSY" };
-const BUSY = { reason: "queue full", status: 503, error: "BUSY" };
+const TOO_LARGE = { reason: "body too large", status: 413, error: "PAYLOAD_TOO_LARGE", message: "Request body too large" };
+const NO_CREDENTIALS = { reason: "no credentials", status: 401, error: "UNAUTHORIZED", message: INVALID_CREDENTIALS };
+const INVALID = { ...NO_CREDENTIALS, reason: "invalid credentials" };
+const BUSY = { reason: "queue full", status: 503, error: "BUSY", message: "Service temporarily unavailable" };
+const UNKNOWN_BUSY = { ...BUSY, reason: "queue of unknown credentials full" };
 
-const refuse = (ctx, { status, error }) => {
+const refuse = (ctx, graphql, refusal) => {
+  const { status, error, message } = refusal;
   ctx.set("Cache-Control", "no-store");
-  if (!error) {
+  if (status === 503) ctx.set("Retry-After", "1");
+  if (refusal === INVALID && !graphql) {
     // The answer Strapi itself gives to a token it does not accept.
-    ctx.unauthorized("Missing or invalid credentials");
+    ctx.unauthorized(message);
     return;
   }
-  if (status === 503) ctx.set("Retry-After", "1");
   ctx.status = status;
-  ctx.body = { error };
+  ctx.body = graphql ? { errors: [{ message, extensions: { code: error } }] } : { error };
+};
+
+const readMode = (log) => {
+  const value = process.env.REQUEST_GATE_MODE?.trim() || "enforce";
+  const recognised = MODES.includes(value.toLowerCase());
+  const mode = recognised ? value.toLowerCase() : "enforce";
+  if (!recognised) {
+    log.warn(`REQUEST_GATE_MODE ${JSON.stringify(value.slice(0, 20))} is not recognised, the request gate will enforce`);
+  }
+  log.info(`Request gate mode: ${mode}`);
+  return mode;
 };
 
 // Decides on a request to GraphQL or the content API before its body is read.
 module.exports = (_config, { strapi }) => {
-  const mode = process.env.REQUEST_GATE_MODE?.trim().toLowerCase();
+  const mode = readMode(strapi.log);
   if (mode === "off") return (_ctx, next) => next();
 
   const registry = getRegistry(strapi);
-  const unknownCallers = createReadQueue({ maxActive: 1, maxWaiting: 8, waitMs: 1000 });
+  const checkCredential = getCredentialCheck(strapi);
   const knownCallers = createReadQueue({
     maxActive: queueLimit("REQUEST_GATE_MAX_ACTIVE", 6),
     maxWaiting: queueLimit("REQUEST_GATE_MAX_WAITING", 48),
     waitMs: queueLimit("REQUEST_GATE_WAIT_MS", 5000, MAX_WAIT_MS),
   });
   const refusals = createRefusalCounter();
+  const outcome = mode === "log" ? "would have refused" : "refused";
   let summary = null;
   let failureLoggedAt = -Infinity;
 
@@ -44,7 +65,7 @@ module.exports = (_config, { strapi }) => {
     if (summary) return;
     summary = setTimeout(() => {
       summary = null;
-      strapi.log.warn(`In the last minute the request gate would have refused ${refusals.take()}`);
+      strapi.log.warn(`In the last minute the request gate ${outcome} ${refusals.take()}`);
     }, LOG_EVERY_MS);
     summary.unref();
   };
@@ -56,39 +77,21 @@ module.exports = (_config, { strapi }) => {
     strapi.log.error(`The request gate failed and let a request through: ${error?.code ?? error?.name}`);
   };
 
-  // The token is checked on a stand-in context, so a refusal here writes no answer of its own.
-  const authenticates = async (ctx) => {
-    const probe = Object.create(ctx, {
-      state: { value: { route: { info: { type: "content-api" } } } },
-      unauthorized: { value: () => false },
-    });
-    await strapi.auth.authenticate(probe, () => true);
-    return Boolean(probe.state.auth?.credentials);
-  };
-
   const admit = async (ctx, { lane, webhook, bearer, declaredLength, sizeLimit }) => {
     if (declaredLength > sizeLimit) return TOO_LARGE;
     if (webhook) return PASS;
     if (!bearer) return NO_CREDENTIALS;
-    if (!registry.isKnown(bearer)) {
-      if (!(await unknownCallers.acquire(ctx.res))) return UNKNOWN_BUSY;
-      try {
-        if (!registry.isKnown(bearer)) {
-          if (!(await authenticates(ctx))) return INVALID_CREDENTIALS;
-          registry.accept(bearer);
-        }
-      } finally {
-        unknownCallers.release();
-      }
-    }
+    const { busy, refusal } = registry.isKnown(bearer) ? {} : await checkCredential(ctx, bearer);
+    if (busy) return UNKNOWN_BUSY;
+    if (refusal) return INVALID;
     if (lane !== "plain") return PASS;
     return (await knownCallers.acquire(ctx.res)) ? { release: knownCallers.release } : BUSY;
   };
 
   const learn = (ctx, { webhook, bearer }) => {
     if (webhook || !bearer) return;
-    if (ctx.status === 401 || ctx.status === 403) registry.reject(bearer);
-    else if (ctx.status < 500 && ctx.state.auth?.credentials) registry.accept(bearer);
+    if (ctx.status === 401) registry.reject(bearer);
+    else if (ctx.status < 500 && isApiToken(ctx.state.auth)) registry.accept(bearer);
   };
 
   return async (ctx, next) => {
@@ -125,7 +128,8 @@ module.exports = (_config, { strapi }) => {
 
     const verdict = await admission;
     if (verdict.reason) {
-      refuse(ctx, verdict);
+      if (!ctx.res.destroyed) countRefusal(verdict.reason, ctx.path);
+      refuse(ctx, request.graphql, verdict);
       return;
     }
     try {

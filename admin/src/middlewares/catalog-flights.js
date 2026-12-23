@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { getRegistry, readBearer } = require("../net/request-gate");
+const { getCredentialCheck, getRegistry, readBearer } = require("../net/request-gate");
 const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 
 const REVISION_HEADER = "x-catalog-revision";
@@ -30,6 +30,7 @@ const captureResponse = (ctx) =>
 // reach the database once. Publication state reads have a small queue of their own.
 module.exports = (_config, { strapi }) => {
   const registry = getRegistry(strapi);
+  const checkCredential = getCredentialCheck(strapi);
   const flights = new Map();
   const stateReads = createReadQueue({
     maxActive: 2,
@@ -37,18 +38,12 @@ module.exports = (_config, { strapi }) => {
     waitMs: queueLimit("STOREFRONT_STATE_QUEUE_WAIT_MS", 2000, MAX_WAIT_MS),
   });
 
-  const authenticate = async (ctx, bearer) => {
-    ctx.state.route = { info: { type: "content-api" } };
-    if ((await strapi.auth.authenticate(ctx, () => true)) !== true) return false;
-    if (ctx.state.auth?.credentials) registry.accept(bearer);
-    return true;
-  };
-
   return async (ctx, next) => {
     if (ctx.path === STATE_PATH && ctx.method === "GET") {
       const bearer = readBearer(header(ctx, "authorization"));
-      if (!registry.isKnown(bearer) && !(await authenticate(ctx, bearer))) return;
-      if (!(await stateReads.acquire(ctx.res))) {
+      const { busy, refusal } = registry.isKnown(bearer) ? {} : await checkCredential(ctx, bearer);
+      if (refusal) return ctx.unauthorized(...refusal);
+      if (busy || !(await stateReads.acquire(ctx.res))) {
         ctx.set("Cache-Control", "no-store");
         ctx.set("Retry-After", "1");
         ctx.status = 503;
@@ -56,7 +51,9 @@ module.exports = (_config, { strapi }) => {
         return;
       }
       try {
-        return await next();
+        const result = await next();
+        if (ctx.status === 401) registry.reject(bearer);
+        return result;
       } finally {
         stateReads.release();
       }

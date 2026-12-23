@@ -18,9 +18,7 @@ import { DEFAULT_SORT, type SortOption, sortFields, sortOrder } from "./sort";
 
 export const PAGE_SIZE = 48;
 
-const CATEGORY_PAGE_SIZES: ReadonlyMap<string, number> = new Map([
-  [Category.TOBACCO, 24]
-]);
+const CATEGORY_PAGE_SIZES: ReadonlyMap<string, number> = new Map();
 
 export const listPageSize = (category?: string | null) =>
   CATEGORY_PAGE_SIZES.get(category ?? "") ?? PAGE_SIZE;

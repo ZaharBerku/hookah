@@ -164,7 +164,10 @@ test("catalogue tabs opened before pack weights can still paginate", () => {
     true
   );
   assert.equal(
-    isAllowedGraphqlRequest(query, { sort: ["unknown:asc"] }),
+    isAllowedGraphqlRequest(query, {
+      sort: ["unknown:asc"],
+      ...sizeOf(query)
+    }),
     false
   );
 });

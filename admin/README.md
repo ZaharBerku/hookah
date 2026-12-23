@@ -602,6 +602,20 @@ To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `base
 `https://kalyanchik.ua/`, `adapter: kalyanchik-retail`, `enabled: true` and `mode: report`; then one
 `supplier-watch` per product with the product's `/uk/` URL. Then follow "First run" above.
 
+## Storefront pages after a catalog change
+
+Every catalog change is published under a revision and delivered to the storefront at `STOREFRONT_REVALIDATE_URL`. The storefront deletes the pages the change names: the changed products' pages and their listings, or every catalog page when the change cannot be limited. A deleted page is rendered again on its next request, so nobody is served a copy older than the change. The storefront deletes the same pages once more a few seconds later, and Strapi sends one settle pass after 90 seconds, for pages a render stored while the change was being published. Code lives in `src/storefront/`.
+
+After each delivery and settle pass the storefront accepted, Strapi requests the affected pages itself (`rebuild.js`), so they are rendered before a visitor has to wait:
+
+- it starts 6 seconds after the last delivery, two requests at a time, with the same pauses as the manual warm-up;
+- it requests the changed products' pages, the home pages and every listing of the sections those products belong to, read from the storefront sitemap (kept for 6 hours, read again when a changed product is not in it). A page that was not deleted answers from the cache and is not rendered;
+- at most 2000 addresses per run; changes that arrive during a run are merged into the next one;
+- it runs only when `STOREFRONT_SITE_URL` and `STOREFRONT_REVALIDATE_URL` name the same site;
+- a change that refreshes the whole catalog is not rebuilt this way: those pages are rendered as visitors open them, or by the manual warm-up on the Strapi home page.
+
+The log line `Storefront pages after a catalog change: … requested, … rebuilt, … failed` reports each run; `rebuilt` counts the pages the storefront had to render.
+
 ## Reviews
 
 Buyers review products on the storefront; Strapi stores the reviews and keeps the product rating. Code lives in `src/reviews/`.

@@ -279,9 +279,11 @@ describe("createStorefrontNotifier", () => {
     const delivered = [];
     const timers = [];
     const logs = [];
+    const rebuilt = [];
     let gate = null;
     let onDeliver = () => {};
     const notifier = createStorefrontNotifier({
+      rebuild: (scope) => rebuilt.push(scope),
       publish: async (change) => {
         if (publishWith) await publishWith(change);
         const result = store.record(change);
@@ -319,6 +321,7 @@ describe("createStorefrontNotifier", () => {
       published,
       delivered,
       logs,
+      rebuilt,
       timers,
       duringDelivery(callback) {
         onDeliver = callback;
@@ -794,6 +797,44 @@ describe("createStorefrontNotifier", () => {
     });
     assert.deepEqual(h.pending(), [POLL]);
     assert.equal(h.published.length, 2);
+  });
+
+  test("each delivery and settle pass the storefront accepted hands its scope to the page rebuild", async () => {
+    const h = harness();
+    await h.notifier.notify({ products: [product(1)] });
+    assert.deepEqual(h.rebuilt, [{ products: [product(1)] }]);
+    await h.notifier.notify({ all: true });
+    assert.deepEqual(h.rebuilt.at(-1), { all: true });
+    await h.fire(50);
+    assert.equal(h.rebuilt.length, 3);
+    assert.deepEqual(h.rebuilt.at(-1), { all: true });
+  });
+
+  test("a delivery or settle pass the storefront refused rebuilds nothing", async () => {
+    let refuse = true;
+    const h = harness({
+      deliverWith: (body) =>
+        refuse || body.settle ? { ok: false, status: 502, error: ERRORS.badStatus } : OK,
+    });
+    await h.notifier.notify({ products: [product(1)] });
+    assert.deepEqual(h.rebuilt, []);
+    refuse = false;
+    await h.fire(10);
+    assert.deepEqual(h.rebuilt, [{ products: [product(1)] }]);
+    await h.fire(50);
+    assert.equal(h.rebuilt.length, 1);
+  });
+
+  test("a delivery that ends after the stop rebuilds nothing", async () => {
+    const h = harness();
+    h.hold();
+    const notified = h.notifier.notify({ products: [product(1)] });
+    await sleep(5);
+    assert.equal(h.delivered.length, 1);
+    h.notifier.stop();
+    h.release();
+    await notified;
+    assert.deepEqual(h.rebuilt, []);
   });
 
   test("stopping clears timers and answers waiting callers", async () => {

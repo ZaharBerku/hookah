@@ -334,7 +334,10 @@ for (const locale of ["uk", "ru"]) {
 const LEGAL_BANNED =
   /купи|купу|покупа|найкращ|лучш|дешев|вигідн|выгодн|знижк|скидк|акці|акци|промо|здоров|шкод|вред|безпечн|безопасн/i;
 const POD_LEGAL_BANNED = new RegExp(
-  LEGAL_BANNED.source.replace("купи|", ""),
+  LEGAL_BANNED.source.replace(
+    "купи|",
+    "купите|купіть|купи(?![а-яёіїєґ])|замовляй|"
+  ),
   "i"
 );
 

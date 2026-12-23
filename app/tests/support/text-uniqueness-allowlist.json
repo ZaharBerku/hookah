@@ -26,8 +26,8 @@
       "/accessory/kolbi/pid-ushchilnyuvach/gorilla | /accessory/kolbi/pid-ushchilnyuvach/steamulation": 0.333
     },
     "sentences": {
-      "/hookah/gramm | /hookah/yahya": ["30006146", "88eb520a"],
       "/accessory/shhipczi/gramm | /accessory/shhipczi/yahya": ["d2cd9a5e"],
+      "/hookah/gramm | /hookah/yahya": ["88eb520a"],
       "/pod/kartrydzhi/0-6-om | /pod/kartrydzhi/0-8-om": ["f2378199"],
       "/pod/kartrydzhi/0-8-om | /pod/kartrydzhi/dlia-elfx": ["0ed410f4"]
     },

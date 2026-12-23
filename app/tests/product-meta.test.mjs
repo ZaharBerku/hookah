@@ -548,3 +548,338 @@ test("the first words of the name are cut off before a separator", () => {
     description
   );
 });
+
+const liveCase = ({
+  texts,
+  group,
+  name,
+  brandName,
+  price,
+  numberOf,
+  paragraphs,
+  passedOver,
+  expected
+}) => ({
+  texts,
+  adult: group === "tobacco",
+  passedOver,
+  expected,
+  product: {
+    name,
+    brand: brand(brandName),
+    price,
+    numberOf,
+    descriptionMarkdown: paragraphs.join("\n\n")
+  }
+});
+
+const liveCases = [
+  liveCase({
+    texts: ru,
+    group: "hookah",
+    name: "Кальян Yahya Stick",
+    brandName: "YAHYA",
+    price: 1269,
+    numberOf: 7,
+    paragraphs: [
+      "Высота кальяна Yahya Stick составляет 43 см. Это на 7 см меньше, чем у синего Yahya Minimal. У обеих моделей шахта крепится к колбе через уплотнитель.",
+      "Диаметр внутренней трубки у Stick составляет 13 мм, у Minimal он на миллиметр больше.",
+      "На фото видны гладкая серебристая шахта, прозрачная колба с рельефом в виде ромбов и серый шланг. В Stick анодированный алюминий сочетается с нержавеющей сталью.",
+      "В базовой версии можно купить кальян Yahya Stick со щипцами и диффузором. Чаша, мундштук и шланг Soft Touch тоже входят в набор."
+    ],
+    passedOver: "Это на 7 см меньше",
+    expected:
+      "Кальян Yahya Stick — 1269 грн. Доставка Новой почтой по Украине. Диаметр внутренней трубки у Stick составляет 13 мм, у Minimal он на миллиметр больше."
+  }),
+  liveCase({
+    texts: ru,
+    group: "hookah",
+    name: "Кальян Yahya Elegance SS 01 Black",
+    brandName: "YAHYA",
+    price: 4569,
+    numberOf: 3,
+    paragraphs: [
+      "Высота кальяна Yahya Elegance SS 01 Black составляет 70 см. Он на 27 см выше модели Stick. У Elegance шахта крепится к колбе на клик. Для сравнения, у Yahya Stick соединение на уплотнителе.",
+      "На фото у кальяна чёрный шланг и серебристая шахта. На стекле колбы видны тёмные дымчатые полосы и радужные блики. Диаметр внутренней трубки составляет 18 мм. В этой модели Yahya использует нержавеющую сталь. Можно купить кальян Elegance SS 01 Black с чашей и диффузором в комплекте."
+    ],
+    passedOver: "Он на 27 см выше",
+    expected:
+      "Кальян Yahya Elegance SS 01 Black — 4569 грн. Доставка Новой почтой по Украине. У Elegance шахта крепится к колбе на клик. Для сравнения, у Yahya Stick…"
+  }),
+  liveCase({
+    texts: ru,
+    group: "hookah",
+    name: "Кальян Totem Monolit Ultra Premium Set",
+    brandName: "Totem",
+    price: 8145,
+    numberOf: 10,
+    paragraphs: [
+      "В набор Totem Monolit Ultra Premium Set входят чаша, калауд и щипцы. Это кальян высотой 60 см с серебристой шахтой и прозрачной колбой.",
+      "Шахта из нержавеющей стали расширяется у горлышка колбы. На стыке стоит уплотнитель. Диаметр внутренней трубки составляет 14 мм.",
+      "Диффузор, шланг Soft Touch и мундштук есть и в Premium Set, и в наборе с отдельной шахтой Monolit Ultra. Premium Set подойдёт тем, кто хочет купить кальян сразу с колбой."
+    ],
+    passedOver: "Это кальян высотой",
+    expected:
+      "Кальян Totem Monolit Ultra Premium Set — 8145 грн. Доставка Новой почтой по Украине. Шахта из нержавеющей стали расширяется у горлышка колбы."
+  }),
+  liveCase({
+    texts: ru,
+    group: "accessory",
+    name: "Мундштук персональный Lavart Minor Black",
+    brandName: "Lavart",
+    price: 480,
+    numberOf: 10,
+    paragraphs: [
+      "На персональном мундштуке Lavart Minor Black чёрные полосы заметны по блеску. Они пересекаются на тёмном фоне над кольцевым выступом.",
+      "У Minor Green такой рисунок выделяется за счёт ярко-зелёного цвета. Чёрный мундштук делают из глазурованной глины в Украине.",
+      "Если хотите купить мундштук Minor Black с доставкой на дом, вместо отделения выберите курьера Новой почты."
+    ],
+    passedOver: "Они пересекаются",
+    expected:
+      "Мундштук персональный Lavart Minor Black — 480 грн. Доставка Новой почтой по Украине. Чёрный мундштук делают из глазурованной глины в Украине."
+  }),
+  liveCase({
+    texts: ru,
+    group: "tobacco",
+    name: "Безтабачная смесь SWIPE GRAPE JUICE (Виноградный сок) 50 гр.",
+    brandName: "Swipe",
+    price: 120,
+    numberOf: 10,
+    paragraphs: [
+      "Вкус Swipe Grape Juice (50 г) напоминает виноградный сок. В другом вкусе, Grape Limeade, виноград сочетается с лаймом. У Grape Juice сладость составляет 8 баллов, пряность нулевая.",
+      "Это бестабачная смесь для кальяна. В основе фруктовая клетчатка, никотина нет.",
+      "Помимо 50 г, Grape Juice фасуют по 100 г и по 250 г.",
+      "Продажа только лицам от 18 лет."
+    ],
+    passedOver: "Это бестабачная смесь",
+    expected:
+      "Безтабачная смесь SWIPE GRAPE JUICE (Виноградный сок) 50 гр — 120 грн. Доставка Новой почтой по Украине. 18+. В основе фруктовая клетчатка, никотина нет."
+  }),
+  liveCase({
+    texts: uk,
+    group: "hookah",
+    name: "Шахта кальяну GRAMM Solo Black",
+    brandName: "GRAMM",
+    price: 2200,
+    numberOf: 8,
+    paragraphs: [
+      "У шахти Gramm Solo Black верхня частина чорна до самої основи з написом SOLO. Нижче видно сріблясту трубку, а шланг і мундштук чорні.",
+      "Для цієї моделі використали нержавіючу сталь і поліацеталь. Можна купити шахту Solo Black для кальяну разом зі шлангом і мундштуком, а колбу й чашу підібрати окремо. У коробці також є блюдце, дифузор та ущільнювачі.",
+      "У Solo Green мундштук зелений, у Solo Silver сріблястий. Шланг в обох чорний, як і в Black."
+    ],
+    passedOver: "Нижче видно",
+    expected:
+      "Шахта кальяну GRAMM Solo Black — 2200 грн. Доставка Новою поштою по Україні. Можна купити шахту Solo Black для кальяну разом зі шлангом і мундштуком, а колбу…"
+  }),
+  liveCase({
+    texts: uk,
+    group: "hookah",
+    name: "Шахта кальяну Karma 0.1 Black",
+    brandName: "Karma",
+    price: 6040,
+    numberOf: 6,
+    paragraphs: [
+      "Шахта для кальяну Karma 0.1 Black сідає на колбу через ущільнювач. Він входить до набору разом із чорною шахтою та чашею.",
+      "Чорна березова вставка має плавне розширення внизу. Під основою видно сріблясту трубку з нержавіючої сталі. Шланг до шахти добирають окремо, а конектор для нього вже в комплекті. У червоної 0.1 темна тарілка виразніше виділяється на тлі дерева.",
+      "Можна купити чорну шахту 0.1 Black, якщо потрібна коротша з моделей 0.0 і 0.1. Її висота 53 см, а Karma 0.0 Black має 72 см."
+    ],
+    passedOver: "Він входить",
+    expected:
+      "Шахта кальяну Karma 0.1 Black — 6040 грн. Доставка Новою поштою по Україні. Чорна березова вставка має плавне розширення внизу. Під основою видно сріблясту…"
+  }),
+  liveCase({
+    texts: uk,
+    group: "hookah",
+    name: "Шахта кальяну Karma 1.2 Brown",
+    brandName: "Karma",
+    price: 6040,
+    numberOf: 7,
+    paragraphs: [
+      "Під тарілкою коричневої шахти Karma 1.2 Brown видно округле потовщення. Нижче на дерев’яній вставці чергуються широкі краї й звуження.",
+      "Дерево в цій серії вкрите захисним лаком. У конструкції є також анодований алюміній, а для внутрішньої трубки виробник використовує нержавіючу сталь.",
+      "Висота моделі становить 61 см. Шахту для кальяну 1.2 Brown можна купити під свою колбу. У білої й чорної версій та сама висота. Шланг треба вибрати окремо, конектор для нього вже є в коробці з чашею і тарілкою."
+    ],
+    passedOver: "Нижче на дерев’яній",
+    expected:
+      "Шахта кальяну Karma 1.2 Brown — 6040 грн. Доставка Новою поштою по Україні. Висота моделі становить 61 см. Шахту для кальяну 1.2 Brown можна купити під свою…"
+  }),
+  liveCase({
+    texts: uk,
+    group: "tobacco",
+    name: "Безтютюнова суміш SWIPE Strawberry (Полуниця) 50 гр.",
+    brandName: "Swipe",
+    price: 120,
+    numberOf: 10,
+    paragraphs: [
+      "У смаку Swipe Strawberry (50 г) немає кислинки. Це стигла полуниця із солодкістю 8 балів. Свіжість та пряність теж мають по 0 балів.",
+      "Полуничний смак Strawberry той самий у пачці 100 г і в пачці 250 г.",
+      "Ця безтютюнова суміш для кальяну виготовлена на фруктовій клітковині й не містить нікотину.",
+      "Продаж лише особам від 18 років."
+    ],
+    passedOver: "Це стигла полуниця",
+    expected:
+      "Безтютюнова суміш SWIPE Strawberry (Полуниця) 50 гр — 120 грн. Доставка Новою поштою по Україні. 18+. Продаж лише особам від 18 років."
+  }),
+  liveCase({
+    texts: uk,
+    group: "tobacco",
+    name: "Безтютюнова суміш SWIPE Pink Lemonade (Рожевий лимонад) 250 г",
+    brandName: "Swipe",
+    price: 350,
+    numberOf: 9,
+    paragraphs: [
+      "Кислість у Swipe Pink Lemonade (250 г) сягає 6 балів. Це безтютюнова суміш для кальяну на основі фруктової клітковини, без нікотину.",
+      "У смаку лимонаду поєднуються малина й лимон. Пряності тут немає, а солодкість і свіжість отримали по 2 бали.",
+      "Окремо виробник фасує Pink Lemonade по 50 г та по 100 г.",
+      "Продаж лише особам від 18 років."
+    ],
+    passedOver: "Це безтютюнова суміш",
+    expected:
+      "Безтютюнова суміш SWIPE Pink Lemonade (Рожевий лимонад) 250 г — 350 грн. Доставка Новою поштою по Україні. 18+. У смаку лимонаду поєднуються малина й лимон."
+  })
+];
+
+test("a description never opens with a sentence that points back at a passed-over one", () => {
+  for (const { texts, adult, product, passedOver, expected } of liveCases) {
+    const description = buildProductDescription(texts, product, { adult });
+    assert.equal(description, expected);
+    assert.ok(!description.includes(passedOver), description);
+    assert.ok(description.length <= PRODUCT_DESCRIPTION_LIMIT, description);
+  }
+});
+
+test("a first sentence that fits keeps its description whatever follows it", () => {
+  const name = "Колба для кальяну Craft Black";
+  const fits = buildProductDescription(
+    uk,
+    product({
+      descriptionMarkdown:
+        "Колба з товстого скла, висота 28 см. Вона має широке дно і шийку під ущільнювач."
+    })
+  );
+  assert.equal(
+    fits,
+    `${name} — 600 грн. Доставка Новою поштою по Україні. Колба з товстого скла, висота 28 см. Вона має широке дно і шийку під ущільнювач.`
+  );
+  const cut = buildProductDescription(
+    uk,
+    product({
+      descriptionMarkdown:
+        "Колба з товстого прозорого боросилікатного скла для кальяну з широким дном і шийкою під ущільнювач. Вона легко миється."
+    })
+  );
+  assert.equal(
+    cut,
+    `${name} — 600 грн. Доставка Новою поштою по Україні. Колба з товстого прозорого боросилікатного скла для кальяну з широким дном і шийкою…`
+  );
+  const pointing = buildProductDescription(
+    uk,
+    product({
+      descriptionMarkdown:
+        "Це колба з товстого скла і широким дном. Вона легко миється."
+    })
+  );
+  assert.equal(
+    pointing,
+    `${name} — 600 грн. Доставка Новою поштою по Україні. Це колба з товстого скла і широким дном. Вона легко миється.`
+  );
+  const later = buildProductDescription(
+    uk,
+    product({
+      descriptionMarkdown:
+        "Колба для кальяну Craft Black має висоту 28 см. Шийка під ущільнювач і товсте скло. Вона легко миється."
+    })
+  );
+  assert.equal(
+    later,
+    `${name} — 600 грн. Доставка Новою поштою по Україні. Шийка під ущільнювач і товсте скло. Вона легко миється.`
+  );
+});
+
+test("when every later sentence points back the generic details line follows", () => {
+  for (const [texts, name, markdown] of [
+    [
+      uk,
+      "Колба для кальяну Craft Black",
+      "Колба для кальяну Craft Black має висоту 28 см. Вона зроблена з товстого скла. Також є широке дно для стійкості. Ця модель підходить для будь-якої шахти."
+    ],
+    [
+      ru,
+      "Колба для кальяна Craft Black",
+      "Колба для кальяна Craft Black имеет высоту 28 см. Она сделана из толстого стекла. Также есть широкое дно для устойчивости. Эта модель подходит для любой шахты."
+    ]
+  ]) {
+    const description = buildProductDescription(
+      texts,
+      product({ name, descriptionMarkdown: markdown })
+    );
+    assert.ok(description.endsWith(` ${texts.details}`), description);
+    assert.doesNotMatch(description, /Вона|Она|Також|Также|Ця |Эта /);
+  }
+});
+
+test("the age notice and the out-of-stock wording stay when details give way", () => {
+  const dependent =
+    "Колба для кальяну Craft Black має висоту 28 см. Вона зроблена з товстого скла. Також є широке дно для стійкості.";
+  const adult = buildProductDescription(
+    uk,
+    product({ descriptionMarkdown: dependent }),
+    { adult: true }
+  );
+  assert.equal(
+    adult,
+    `Колба для кальяну Craft Black — 600 грн. Доставка Новою поштою по Україні. 18+. ${uk.details}`
+  );
+  const soldOut = buildProductDescription(
+    uk,
+    product({ numberOf: 0, descriptionMarkdown: dependent })
+  );
+  assert.equal(
+    soldOut,
+    `Колба для кальяну Craft Black: ціна 600 грн, зараз немає в наявності. ${uk.restockDelivery}`
+  );
+  const ownDetails = buildProductDescription(
+    uk,
+    product({
+      numberOf: 0,
+      descriptionMarkdown:
+        "Колба для кальяну Craft Black має висоту 28 см. Шийка під ущільнювач і товсте скло."
+    })
+  );
+  assert.equal(
+    ownDetails,
+    "Колба для кальяну Craft Black: ціна 600 грн, зараз немає в наявності. Шийка під ущільнювач і товсте скло."
+  );
+});
+
+test("the words that point back are listed in both locales", () => {
+  for (const texts of [uk, ru]) {
+    for (const key of ["referringWords", "connectiveWords"]) {
+      const list = texts[key].split(" ");
+      assert.ok(list.length > 10, key);
+      assert.equal(new Set(list).size, list.length, key);
+      for (const word of list) assert.equal(word, word.toLowerCase(), word);
+    }
+  }
+  for (const word of ["це", "він", "ця", "також"])
+    assert.ok(uk.referringWords.split(" ").includes(word), word);
+  for (const word of ["это", "он", "эта", "также"])
+    assert.ok(ru.referringWords.split(" ").includes(word), word);
+});
+
+test("a cut summary keeps its ellipsis when its last sentence is used whole", () => {
+  const description = buildProductDescription(ru, {
+    name: "Чаша для кальяна Embery JS-Funnel Bowl glased 23 white-magic",
+    brand: brand("Embery"),
+    price: 465,
+    numberOf: 0,
+    descriptionMarkdown: [
+      "Чаша для кальяна Embery JS Funnel Bowl Glased 23 White Magic — это стильный и функциональный аксессуар, который сделает курение кальяна еще более приятным и удобным. Изготовленная из высококачественной глины, эта чаша обеспечивает равномерный прогрев табака, что позволяет получить насыщенный и стабильный вкус в процессе курения.",
+      "Особенность модели — форма фанела, которая способствует равномерному прогреву, сохраняя вкусовые качества табака. Благодаря такой конструкции не только улучшается дымность, но и снижается вероятность перегрева табака, что позволяет продлить сеанс курения без потери вкуса. Подходит для различных типов табаков, что делает чашу универсальной для разных предпочтений пользователей."
+    ].join("\n\n")
+  });
+  assert.equal(
+    description,
+    "Чаша для кальяна Embery JS-Funnel Bowl glased 23 white-magic: цена 465 грн, сейчас нет в наличии. Особенность модели — форма фанела, которая способствует…"
+  );
+});

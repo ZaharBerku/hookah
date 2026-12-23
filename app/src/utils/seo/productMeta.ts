@@ -27,6 +27,8 @@ export interface ProductSeoTexts {
   adult: string;
   details: string;
   danglingWords: string;
+  referringWords: string;
+  connectiveWords: string;
   types: TypePhrases;
 }
 
@@ -213,17 +215,18 @@ const withoutLeadingName = (summary: string, forms: string[]) => {
   if (form) {
     const rest = restAfter(form);
     return SEPARATED.test(rest)
-      ? afterSeparator(rest)
-      : sentences(summary).slice(1).join(" ");
+      ? { text: afterSeparator(rest), dropped: false }
+      : { text: sentences(summary).slice(1).join(" "), dropped: true };
   }
   const tokens = forms[0]?.split(" ") ?? [];
   for (let size = tokens.length - 1; size >= 3; size--) {
     const prefix = tokens.slice(0, size).join(" ");
     if (!LATIN.test(prefix) || !startsWith(prefix)) continue;
     const rest = restAfter(prefix);
-    if (SEPARATED.test(rest)) return afterSeparator(rest);
+    if (SEPARATED.test(rest))
+      return { text: afterSeparator(rest), dropped: false };
   }
-  return summary;
+  return { text: summary, dropped: false };
 };
 
 const sentences = (text: string) => {
@@ -258,19 +261,37 @@ const productDetails = (
       SUMMARY_LIMIT,
       SUMMARY_LIMIT
     ) || plainTextSummary(product.descriptions, SUMMARY_LIMIT, SUMMARY_LIMIT);
-  if (!summary) return [];
+  if (!summary) return { list: [], passedOver: false };
   const { full, short } = nameForms(product, name);
-  const list = sentences(withoutLeadingName(summary.replace(/…$/, ""), short));
+  const lead = withoutLeadingName(summary.replace(/…$/, ""), short);
+  const list = sentences(lead.text);
+  if (summary.endsWith("…") && list.length) list[list.length - 1] += "…";
+  let passedOver = lead.dropped;
   const [first] = list;
   if (
     first &&
     (mentions(first, full) ||
       (mentions(first, short) &&
         freshWords(first, product.name, dangling) < MIN_FRESH_WORDS))
-  )
+  ) {
     list.shift();
+    passedOver = true;
+  }
   const repeat = list.findIndex((sentence) => mentions(sentence, full));
-  return repeat < 0 ? list : list.slice(0, repeat);
+  return { list: repeat < 0 ? list : list.slice(0, repeat), passedOver };
+};
+
+const REFERENCE_WINDOW = 5;
+
+const opensWithReference = (
+  sentence: string,
+  referring: Set<string>,
+  connective: Set<string>
+) => {
+  const opening = words(sentence).slice(0, REFERENCE_WINDOW);
+  return (
+    connective.has(opening[0]) || opening.some((word) => referring.has(word))
+  );
 };
 
 const isDangling = (
@@ -371,11 +392,20 @@ export const buildProductDescription = (
   const offerRoom = PRODUCT_DESCRIPTION_LIMIT - notice.length;
   if (offer.length > offerRoom) return `${truncate(offer, offerRoom)}${notice}`;
   const dangling = new Set(texts.danglingWords.split(" "));
-  const own = productDetails(product, name, dangling);
+  const { list: own, passedOver } = productDetails(product, name, dangling);
+  const referring = new Set(texts.referringWords.split(" "));
+  const connective = new Set(texts.connectiveWords.split(" "));
+  const standsAlone = (start: number) =>
+    (start === 0 && !passedOver) ||
+    !opensWithReference(own[start], referring, connective);
   const describe = (lead: string) => {
     const room = PRODUCT_DESCRIPTION_LIMIT - lead.length - 1;
     const fitted = own
-      .map((_, start) => fitDetails(own.slice(start).join(" "), room, dangling))
+      .map((_, start) =>
+        standsAlone(start)
+          ? fitDetails(own.slice(start).join(" "), room, dangling)
+          : ""
+      )
       .find(
         (text) =>
           text && freshWords(text, product.name, dangling) >= MIN_FRESH_WORDS

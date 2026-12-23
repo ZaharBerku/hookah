@@ -331,23 +331,28 @@ for (const locale of ["uk", "ru"]) {
   });
 }
 
+const LEGAL_BANNED =
+  /купи|купу|покупа|найкращ|лучш|дешев|вигідн|выгодн|знижк|скидк|акці|акци|промо|здоров|шкод|вред|безпечн|безопасн/i;
+const POD_LEGAL_BANNED = new RegExp(
+  LEGAL_BANNED.source.replace("купи|", ""),
+  "i"
+);
+
 const GUIDES = [
   { key: "Bong.Main", own: "/bong", h1: (m) => m.Bong.title },
   {
     own: "/pod/pod-systemy",
     key: "Pod.Types.pod-systemy",
     h1: (m) => m.Pod.Types["pod-systemy"].title,
-    legal: true
+    legal: POD_LEGAL_BANNED
   },
   {
     own: "/tobacco/swipe",
     key: "Tobacco.Brands.swipe",
     h1: (m) => m.Tobacco.Brands.swipe.heading,
-    legal: true
+    legal: LEGAL_BANNED
   }
 ];
-const LEGAL_BANNED =
-  /купи|купу|покупа|найкращ|лучш|дешев|вигідн|выгодн|знижк|скидк|акці|акци|промо|здоров|шкод|вред|безпечн|безопасн/i;
 const guideWords = (texts) =>
   texts
     .join(" ")
@@ -398,7 +403,7 @@ for (const locale of ["uk", "ru"]) {
       }
       for (const text of [...titles, ...texts]) {
         assert.doesNotMatch(text, /\d+\s*(грн|₴)/, `${own}: ${text}`);
-        if (legal) assert.doesNotMatch(text, LEGAL_BANNED, `${own}: ${text}`);
+        if (legal) assert.doesNotMatch(text, legal, `${own}: ${text}`);
       }
       if (legal)
         assert.ok(

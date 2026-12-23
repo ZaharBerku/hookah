@@ -1,3 +1,4 @@
+import { articleFaqPlainText } from "@/utils/articleFaqText";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import type {
   Article,
@@ -53,7 +54,10 @@ export const articleFaqJsonLd = (faq: ArticleFaq[]) =>
         mainEntity: faq.map(({ question, answer }) => ({
           "@type": "Question",
           name: question,
-          acceptedAnswer: { "@type": "Answer", text: answer }
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: articleFaqPlainText(answer)
+          }
         }))
       }
     : null;

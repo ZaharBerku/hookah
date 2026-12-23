@@ -6,6 +6,7 @@ import { ProductList } from "@/componets/organisms/ProductList";
 import { getTranslations } from "next-intl/server";
 
 import { articleBrandHomes } from "@/lib/articleBrandHomes";
+import { parseArticleFaqAnswer } from "@/utils/articleFaqText";
 import { cmsImageSources } from "@/utils/helpers/cmsImage";
 import { formatArticleDate } from "@/utils/helpers/formatArticleDate";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
@@ -153,7 +154,30 @@ export async function ArticlePage({
             {article.faq.map(({ question, answer }) => (
               <div key={question} className="space-y-2">
                 <h3 className="text-base font-bold text-black">{question}</h3>
-                <p className="text-sm text-black text-opacity-70">{answer}</p>
+                {parseArticleFaqAnswer(answer, locale).map(
+                  (paragraph, index) => (
+                    <p
+                      key={index}
+                      className="text-sm text-black text-opacity-70"
+                    >
+                      {paragraph.map((part, partIndex) =>
+                        part.kind === "link" ? (
+                          <Link
+                            key={partIndex}
+                            href={part.href}
+                            className="text-primary-text underline hover:text-primary-hover"
+                          >
+                            {part.text}
+                          </Link>
+                        ) : part.kind === "strong" ? (
+                          <strong key={partIndex}>{part.text}</strong>
+                        ) : (
+                          part.text
+                        )
+                      )}
+                    </p>
+                  )
+                )}
               </div>
             ))}
           </div>

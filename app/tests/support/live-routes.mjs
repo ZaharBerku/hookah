@@ -21,11 +21,15 @@ const sitemapBrands = new Set(
 
 const BLOG_SLUGS = new Set([
   "budova-kalianu",
+  "elf-bar-elfx-kartrydzhi",
+  "perkolyator-u-bonhu",
   "personalnyi-mundshtuk",
   "rozmir-shlifa-bonha",
   "shcho-take-kalaud",
   "yak-pochystyty-kalian",
   "yak-rozpalyty-vuhillia",
+  "vaporesso-eco-nano-2-chy-pro",
+  "yak-chystyty-bonh",
   "yak-vybraty-bonh",
   "yak-vybraty-hrynder",
   "yak-vybraty-kalian",
@@ -33,6 +37,7 @@ const BLOG_SLUGS = new Set([
   "yak-zibraty-kalian",
   "yake-vuhillia-vybraty",
   "yaku-chashu-vybraty",
+  "yaku-pod-systemu-kupyty",
   "zapravka-dlia-kalianu"
 ]);
 const STATIC_PAGES = new Set([

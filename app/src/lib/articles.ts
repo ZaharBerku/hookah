@@ -14,6 +14,13 @@ import {
 import { cachedCatalog, fetchCatalogData, getCachedQuery } from "@/lib/server";
 import { withReadDeadline } from "@/lib/withTimeout";
 import { isArticleSlug } from "@/utils/seo/articleRoute";
+import {
+  ARTICLE_TOPICS,
+  type ArticleTopic,
+  LAST_RESORT_TOPICS,
+  NEAREST_TOPICS,
+  articleTopic
+} from "@/utils/seo/articleSeeAlso";
 import type {
   Article,
   ArticleCard,
@@ -238,19 +245,31 @@ export const findArticleRedirect = async (
   return null;
 };
 
+const newestFirst = (a: ArticleCard, b: ArticleCard) =>
+  b.publishedOn.localeCompare(a.publishedOn) || a.slug.localeCompare(b.slug);
+
 export const pickRelated = (
   articles: ArticleCard[],
   current: Pick<ArticleCard, "slug" | "category">,
   limit = 3
-): ArticleCard[] =>
-  articles
-    .filter(
-      ({ slug, category }) =>
-        slug !== current.slug && category === current.category
-    )
-    .sort(
-      (a, b) =>
-        b.publishedOn.localeCompare(a.publishedOn) ||
-        a.slug.localeCompare(b.slug)
-    )
-    .slice(0, limit);
+): ArticleCard[] => {
+  const others = articles.filter(({ slug }) => slug !== current.slug);
+  if (!Object.hasOwn(ARTICLE_TOPICS, current.slug)) {
+    return others
+      .filter(({ category }) => category === current.category)
+      .sort(newestFirst)
+      .slice(0, limit);
+  }
+  const topic = ARTICLE_TOPICS[current.slug];
+  const ofTopic = (wanted: ArticleTopic) =>
+    others
+      .filter(({ slug, category }) => articleTopic(slug, category) === wanted)
+      .sort(newestFirst);
+  const own = ofTopic(topic);
+  if (own.length >= 2) return own.slice(0, limit);
+  const fill = [
+    ...NEAREST_TOPICS[topic],
+    ...(own.length ? [] : LAST_RESORT_TOPICS[topic])
+  ];
+  return [...own, ...fill.flatMap(ofTopic)].slice(0, limit);
+};

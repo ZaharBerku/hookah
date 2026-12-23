@@ -224,6 +224,122 @@ test("related articles are in the same category, exclude current, and sort newes
   assert.deepEqual(rows, original);
 });
 
+const TOPICS = {
+  hookah: [
+    "budova-kalianu",
+    "yak-zibraty-kalian",
+    "yak-pochystyty-kalian",
+    "yak-vybraty-kalian"
+  ],
+  accessory: [
+    "shcho-take-kalaud",
+    "personalnyi-mundshtuk",
+    "yak-vybraty-kolbu",
+    "yaku-chashu-vybraty"
+  ],
+  coal: ["yak-rozpalyty-vuhillia", "yake-vuhillia-vybraty"],
+  tobacco: ["zapravka-dlia-kalianu"],
+  bong: [
+    "yak-vybraty-bonh",
+    "rozmir-shlifa-bonha",
+    "yak-vybraty-hrynder",
+    "yak-chystyty-bonh",
+    "perkolyator-u-bonhu"
+  ],
+  pod: [
+    "yaku-pod-systemu-kupyty",
+    "vaporesso-eco-nano-2-chy-pro",
+    "elf-bar-elfx-kartrydzhi"
+  ]
+};
+const CMS_CATEGORY = {
+  "rozmir-shlifa-bonha": "accessory",
+  "yak-vybraty-hrynder": "accessory"
+};
+const topicOf = Object.fromEntries(
+  Object.entries(TOPICS).flatMap(([topic, slugs]) =>
+    slugs.map((slug) => [slug, topic])
+  )
+);
+const HOOKAH_SIDE = new Set(["hookah", "accessory", "coal", "tobacco"]);
+const allArticles = Object.keys(topicOf).map((slug, index) =>
+  card(slug, {
+    category:
+      CMS_CATEGORY[slug] ??
+      (HOOKAH_SIDE.has(topicOf[slug]) ? topicOf[slug] : "general"),
+    publishedOn: `2026-${String(1 + (index % 12)).padStart(2, "0")}-${String(
+      10 + index
+    ).padStart(2, "0")}`
+  })
+);
+const bySlug = (slug) => allArticles.find((row) => row.slug === slug);
+
+test("related articles follow the topic of each of the 19 articles", () => {
+  const { pickRelated } = setup();
+  assert.equal(allArticles.length, 19);
+  for (const current of allArticles) {
+    const topic = topicOf[current.slug];
+    const slugs = pickRelated(allArticles, current).map(({ slug }) => slug);
+    const own = TOPICS[topic].filter((slug) => slug !== current.slug);
+    assert.ok(slugs.length > 0, `${current.slug} has no related articles`);
+    assert.ok(slugs.length <= 3, current.slug);
+    assert.ok(!slugs.includes(current.slug), current.slug);
+    assert.equal(new Set(slugs).size, slugs.length, current.slug);
+    assert.deepEqual(
+      slugs.filter((slug) => topicOf[slug] === topic),
+      own
+        .map(bySlug)
+        .sort((a, b) => b.publishedOn.localeCompare(a.publishedOn))
+        .slice(0, 3)
+        .map(({ slug }) => slug),
+      `${current.slug} does not lead with its own topic, newest first`
+    );
+    if (own.length >= 2) {
+      assert.ok(
+        slugs.every((slug) => topicOf[slug] === topic),
+        `${current.slug} mixes topics: ${slugs}`
+      );
+    } else {
+      assert.equal(slugs.length, 3, `${current.slug} is not filled`);
+    }
+    for (const slug of slugs) {
+      if (HOOKAH_SIDE.has(topic)) {
+        assert.ok(HOOKAH_SIDE.has(topicOf[slug]), `${current.slug}: ${slug}`);
+      } else {
+        assert.equal(topicOf[slug], topic, `${current.slug}: ${slug}`);
+      }
+    }
+  }
+});
+
+test("a thin hookah-side topic fills from its nearest topic first", () => {
+  const { pickRelated } = setup();
+  const topics = (slug) =>
+    pickRelated(allArticles, bySlug(slug)).map((row) => topicOf[row.slug]);
+  assert.deepEqual(topics("yak-rozpalyty-vuhillia"), [
+    "coal",
+    "accessory",
+    "accessory"
+  ]);
+  assert.deepEqual(topics("zapravka-dlia-kalianu"), [
+    "hookah",
+    "hookah",
+    "hookah"
+  ]);
+});
+
+test("an article missing from the topic map keeps the category rule", () => {
+  const { pickRelated } = setup();
+  const current = card("new-article", { category: "coal" });
+  assert.deepEqual(
+    pickRelated([...allArticles, current], current).map(({ slug }) => slug),
+    allArticles
+      .filter(({ category }) => category === "coal")
+      .sort((a, b) => b.publishedOn.localeCompare(a.publishedOn))
+      .map(({ slug }) => slug)
+  );
+});
+
 test("only products with an explicitly allowed non-tobacco category reach the article", async () => {
   const products = [
     product("tobacco", "tobacco"),

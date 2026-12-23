@@ -10,6 +10,10 @@ const DECODERS = {
   br: promisify(zlib.brotliDecompress),
 };
 const ENVELOPE_OVERHEAD_BYTES = 64 * 1024;
+const REFUSED = "RELAY_REFUSED";
+
+// Marks a failure that another attempt cannot fix.
+const refused = (message) => Object.assign(new Error(message), { code: REFUSED });
 
 const hostList = (value) =>
   String(value ?? "")
@@ -27,6 +31,7 @@ const relayFor = (url, env = process.env) => {
   const secret = String(env.SUPPLIER_RELAY_SECRET ?? "").trim();
   if (!endpoint || !secret) return null;
   if (!hostMatches(hostList(env.SUPPLIER_RELAY_HOSTS), url.hostname)) return null;
+  if (!URL.canParse(endpoint)) throw refused("SUPPLIER_RELAY_URL is not a valid URL");
   return { endpoint: new URL(endpoint), secret };
 };
 
@@ -64,12 +69,20 @@ const requestViaRelay = async (
     body: payload,
     ...(send ? { send } : {}),
   });
-  if (response.status !== 200) throw new Error(`relay answered HTTP ${response.status}`);
+  if (response.status !== 200) {
+    const message = `relay answered HTTP ${response.status}`;
+    const final = response.status >= 400 && response.status < 500 && response.status !== 429;
+    throw final ? refused(message) : new Error(message);
+  }
   let envelope;
   try {
     envelope = JSON.parse(response.body.toString("utf8"));
   } catch {
     throw new Error("relay answered with invalid JSON");
+  }
+  if (typeof envelope?.error === "string") {
+    const message = `relay: ${envelope.error}`;
+    throw envelope.retryable === false ? refused(message) : new Error(message);
   }
   const status = Number(envelope?.status);
   if (!Number.isInteger(status)) throw new Error("relay answer has no status");
@@ -84,4 +97,4 @@ const requestViaRelay = async (
   };
 };
 
-module.exports = { relayFor, requestViaRelay };
+module.exports = { REFUSED, relayFor, requestViaRelay };

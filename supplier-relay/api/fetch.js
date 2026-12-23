@@ -19,6 +19,13 @@ class Refusal extends Error {
   }
 }
 
+class UpstreamFailure extends Error {
+  constructor(message, retryable) {
+    super(message);
+    this.retryable = retryable;
+  }
+}
+
 const digest = (value) => crypto.createHash("sha256").update(String(value)).digest();
 
 const authorized = (req, secret) => {
@@ -34,7 +41,13 @@ const allowedHosts = (env) =>
     .filter(Boolean);
 
 const readInput = async (req) => {
-  if (req.body && typeof req.body === "object" && !Buffer.isBuffer(req.body)) return req.body;
+  let parsed;
+  try {
+    parsed = req.body;
+  } catch {
+    throw new Refusal(400, "request is not valid JSON");
+  }
+  if (parsed && typeof parsed === "object" && !Buffer.isBuffer(parsed)) return parsed;
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -92,13 +105,14 @@ const fetchUpstream = (request, { url, method, headers, body }) =>
       let size = 0;
       response.on("data", (chunk) => {
         size += chunk.length;
-        if (size > MAX_RESPONSE_BYTES) response.destroy(new Refusal(502, "upstream response is too large"));
-        else chunks.push(chunk);
+        if (size > MAX_RESPONSE_BYTES) {
+          response.destroy(new UpstreamFailure(`upstream response is larger than ${MAX_RESPONSE_BYTES} bytes`, false));
+        } else chunks.push(chunk);
       });
       response.on("error", reject);
       response.on("end", () => resolve({ status, headers: kept, body: Buffer.concat(chunks).toString("base64") }));
     });
-    upstream.setTimeout(UPSTREAM_TIMEOUT_MS, () => upstream.destroy(new Refusal(504, "upstream timed out")));
+    upstream.setTimeout(UPSTREAM_TIMEOUT_MS, () => upstream.destroy(new UpstreamFailure("upstream timed out", true)));
     upstream.on("error", reject);
     upstream.end(body ?? undefined);
   });
@@ -111,6 +125,7 @@ const answer = (res, status, payload) => {
 };
 
 // Fetches one page of an allowed host and returns it as JSON: upstream status, a few headers and the raw body in base64.
+// A request that never produced an upstream answer is reported as `{ error, retryable }` with HTTP 200.
 const createHandler = ({ request = https.request, env = process.env } = {}) =>
   async (req, res) => {
     try {
@@ -120,7 +135,8 @@ const createHandler = ({ request = https.request, env = process.env } = {}) =>
       answer(res, 200, await fetchUpstream(request, target));
     } catch (error) {
       if (error instanceof Refusal) answer(res, error.status, { error: error.message });
-      else answer(res, 502, { error: `upstream request failed: ${error?.code ?? "unknown"}` });
+      else if (error instanceof UpstreamFailure) answer(res, 200, { error: error.message, retryable: error.retryable });
+      else answer(res, 200, { error: `upstream request failed: ${error?.code ?? "unknown"}`, retryable: true });
     }
   };
 

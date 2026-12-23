@@ -27,6 +27,8 @@ describe("supplier relay", () => {
   const relayedUrls = [];
   let upstream;
   let relay;
+  let handler;
+  let relayHits = 0;
   let upstreamBase;
   let env;
 
@@ -38,14 +40,17 @@ describe("supplier relay", () => {
       else res.writeHead(404).end();
     });
     upstreamBase = await listen(upstream);
-    const handler = createHandler({
+    handler = createHandler({
       env: { RELAY_SECRET: SECRET, RELAY_HOSTS: "shop.example" },
       request: (url, options, callback) => {
         relayedUrls.push(url.href);
         return http.request(new URL(url.pathname + url.search, upstreamBase), options, callback);
       },
     });
-    relay = http.createServer(handler);
+    relay = http.createServer((req, res) => {
+      relayHits += 1;
+      return handler(req, res);
+    });
     env = {
       SUPPLIER_RELAY_URL: `${await listen(relay)}/api/fetch`,
       SUPPLIER_RELAY_SECRET: SECRET,
@@ -62,7 +67,33 @@ describe("supplier relay", () => {
     routes.clear();
     upstreamRequests.length = 0;
     relayedUrls.length = 0;
+    relayHits = 0;
   });
+
+  const relayedClient = (values = env) =>
+    createHttpClient({
+      cookies: true,
+      delayMs: 0,
+      minRetryDelayMs: 0,
+      sleep: async () => {},
+      request: (url, init) => httpsGet(url, { ...init, env: values, send: http.request }),
+    });
+
+  const callHandler = async (req) => {
+    const result = { headers: {} };
+    const base = { method: "POST", headers: { authorization: `Bearer ${SECRET}` } };
+    await handler(
+      Object.defineProperties(base, Object.getOwnPropertyDescriptors(req)),
+      {
+        setHeader: (name, value) => (result.headers[name] = value),
+        end: (text) => (result.json = JSON.parse(text)),
+        set statusCode(value) {
+          result.status = value;
+        },
+      }
+    );
+    return result;
+  };
 
   const get = (url, options = {}) =>
     httpsGet(new URL(url), {
@@ -181,16 +212,72 @@ describe("supplier relay", () => {
     routes.set("/account", (req, res) =>
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" }).end(`cookie:${req.headers.cookie ?? "none"}`)
     );
-    const { fetchText } = createHttpClient({
-      cookies: true,
-      delayMs: 0,
-      sleep: async () => {},
-      request: (url, init) => httpsGet(url, { ...init, env, send: http.request }),
-    });
+    const { fetchText } = relayedClient();
     const result = await fetchText("https://opt.shop.example/login", { form: { email: "dealer@shop.example", password: "p" } });
     assert.equal(result.url, "https://opt.shop.example/account");
     assert.equal(result.text, "cookie:sid=dealer");
     assert.deepEqual(upstreamRequests.map(({ method, url }) => `${method} ${url}`), ["POST /login", "GET /account"]);
+  });
+
+  test("does not retry what the relay refuses", async () => {
+    routes.set("/list", (req, res) => res.writeHead(200).end("ok"));
+    const { fetchText } = relayedClient({ ...env, SUPPLIER_RELAY_SECRET: "wrong" });
+    await assert.rejects(fetchText("https://shop.example/list"), (error) => {
+      assert.equal(error.code, "RELAY_REFUSED");
+      assert.equal(error.retryable, false);
+      assert.equal(error.status, null);
+      assert.match(error.message, /relay answered HTTP 401/);
+      return true;
+    });
+    assert.equal(relayHits, 1);
+    assert.equal(upstreamRequests.length, 0);
+  });
+
+  test("retries when the supplier drops the connection behind the relay", async () => {
+    let dropped = false;
+    routes.set("/flaky", (req, res) => {
+      if (dropped) return res.writeHead(200, { "content-type": "text/html" }).end("<p>whole</p>");
+      dropped = true;
+      return req.socket.destroy();
+    });
+    const result = await relayedClient().fetchText("https://shop.example/flaky");
+    assert.equal(result.text, "<p>whole</p>");
+    assert.equal(relayHits, 2);
+  });
+
+  test("reports a response the relay cannot carry without retrying", async () => {
+    routes.set("/huge", (req, res) => res.writeHead(200).end(Buffer.alloc(3 * 1024 * 1024 + 1, "a")));
+    await assert.rejects(relayedClient().fetchText("https://shop.example/huge", { maxBytes: 10 * 1024 * 1024 }), (error) => {
+      assert.equal(error.code, "RELAY_REFUSED");
+      assert.match(error.message, /relay: upstream response is larger than 3145728 bytes/);
+      return true;
+    });
+    assert.equal(relayHits, 1);
+  });
+
+  test("fails before any request when the relay address is unusable", async () => {
+    routes.set("/list", (req, res) => res.writeHead(200).end("ok"));
+    await assert.rejects(get("https://shop.example/list", { env: { ...env, SUPPLIER_RELAY_URL: "not a url" } }), {
+      code: "RELAY_REFUSED",
+    });
+    await assert.rejects(get("https://shop.example/list", { send: undefined }), { code: "ERR_INVALID_PROTOCOL" });
+    assert.equal(relayHits, 0);
+    assert.equal(upstreamRequests.length, 0);
+  });
+
+  test("accepts a body the platform has already parsed", async () => {
+    routes.set("/list", (req, res) => res.writeHead(200, { "content-type": "text/html" }).end("parsed"));
+    const ok = await callHandler({ body: { url: "https://shop.example/list" } });
+    assert.equal(ok.status, 200);
+    assert.equal(Buffer.from(ok.json.body, "base64").toString("utf8"), "parsed");
+    assert.equal(ok.headers["cache-control"], "no-store");
+
+    const broken = await callHandler({
+      get body() {
+        throw new Error("Invalid JSON");
+      },
+    });
+    assert.deepEqual([broken.status, broken.json], [400, { error: "request is not valid JSON" }]);
   });
 
   test("refuses anything but an authorized post of a plain https address", async () => {

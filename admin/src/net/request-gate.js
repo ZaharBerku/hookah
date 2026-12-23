@@ -207,8 +207,11 @@ function createRefusalCounter() {
 }
 
 module.exports = {
+  BODY_LIMIT,
   INVALID_CREDENTIALS,
+  UPLOAD_LIMIT,
   classify,
+  createCredentialCheck,
   createCredentialRegistry,
   createRefusalCounter,
   getCredentialCheck,

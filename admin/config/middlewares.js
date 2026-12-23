@@ -1,3 +1,5 @@
+const { parseFailure, refuseExtraFiles } = require("../src/net/body-limits");
+
 module.exports = [
   "strapi::logger",
   "strapi::errors",
@@ -33,10 +35,19 @@ module.exports = [
   {
     name: "strapi::body",
     config: {
+      jsonLimit: "256kb",
+      formLimit: "256kb",
+      textLimit: "256kb",
+      formidable: {
+        maxFileSize: 15 * 1024 * 1024,
+        maxFiles: 10,
+        maxFieldsSize: 256 * 1024,
+        onFileBegin: refuseExtraFiles,
+      },
       onError(error, ctx) {
         // The strict JSON parser rejects scalars before the webhook can authenticate and ignore them.
         if (ctx.method !== "POST" || ctx.path !== "/api/order-tracking/webhook" ||
-          !(error instanceof SyntaxError) || error.status !== 400) throw error;
+          !(error instanceof SyntaxError) || error.status !== 400) throw parseFailure(error);
         ctx.request.body = {};
       },
     },

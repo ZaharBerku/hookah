@@ -1,7 +1,16 @@
 const path = require('path');
 
+const readStatementTimeout = (env) => {
+  const timeout = Number(env('DATABASE_STATEMENT_TIMEOUT_MS', 60000));
+  if (!Number.isInteger(timeout) || timeout < 1) {
+    throw new Error('DATABASE_STATEMENT_TIMEOUT_MS must be a whole number of milliseconds above zero');
+  }
+  return timeout;
+};
+
 module.exports = ({ env }) => {
   const client = env('DATABASE_CLIENT');
+  const statementTimeout = readStatementTimeout(env);
 
   const connections = {
     mysql: {
@@ -68,7 +77,12 @@ module.exports = ({ env }) => {
         },
         schema: env('DATABASE_SCHEMA', 'public'),
       },
-      pool: { min: env.int('DATABASE_POOL_MIN', 0), max: env.int('DATABASE_POOL_MAX', 10) },
+      pool: {
+        min: env.int('DATABASE_POOL_MIN', 0),
+        max: env.int('DATABASE_POOL_MAX', 10),
+        afterCreate: (connection, done) =>
+          connection.query(`SET statement_timeout = ${statementTimeout}`, (error) => done(error, connection)),
+      },
     },
     sqlite: {
       connection: {
@@ -86,7 +100,7 @@ module.exports = ({ env }) => {
     connection: {
       client,
       ...connections[client],
-      acquireConnectionTimeout: env.int('DATABASE_CONNECTION_TIMEOUT', 60000),
+      acquireConnectionTimeout: env.int('DATABASE_CONNECTION_TIMEOUT', 10000),
     },
   };
 };

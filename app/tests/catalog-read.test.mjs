@@ -1217,18 +1217,18 @@ const visitList = async (world, worker, input) => {
 
 test("a split list page past its in-stock part is stored and served while the source fails", async () => {
   console.error = () => {};
-  const world = splitListWorld({ headTotal: 24, tailTotal: 48 });
+  const world = splitListWorld({ headTotal: 48, tailTotal: 96 });
   const third = {
     locale: "uk",
     category: "hookah",
     searchParams: { page: "3" }
   };
   assert.deepEqual(await visitList(world, world.worker(), third), {
-    products: 24,
+    products: 48,
     sourceReads: 2
   });
   assert.deepEqual(await visitList(world, world.worker(), third), {
-    products: 24,
+    products: 48,
     sourceReads: 0
   });
   world.strapi.raw = null;
@@ -1236,7 +1236,7 @@ test("a split list page past its in-stock part is stored and served while the so
   await world.publish({ products: [cola] });
   assert.deepEqual(
     (await visitList(world, world.worker(), third)).products,
-    24
+    48
   );
 });
 
@@ -1268,7 +1268,7 @@ test("a brand with only shafts or sold-out products is stored; an empty list or 
 
   for (const [totals, page] of [
     [{ headTotal: 2, tailTotal: 2 }, "9"],
-    [{ headTotal: 48, tailTotal: 2 }, "4"]
+    [{ headTotal: 96, tailTotal: 2 }, "4"]
   ]) {
     const short = splitListWorld(totals);
     const a = short.worker();

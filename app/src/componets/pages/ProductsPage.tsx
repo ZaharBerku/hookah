@@ -35,6 +35,7 @@ import {
 import {
   fetchProductPage,
   leadsCheapest,
+  listPageSize,
   listSplit,
   mixesBrands
 } from "@/utils/catalog/productPage";
@@ -146,6 +147,7 @@ const ProductList: FC<ProductsPageProps> = ({
       mixBrands: sortable && mixesBrands(category, sort, filters),
       leadCheapest: leadsCheapest(category, sort),
       locale: currentLocale,
+      pageSize: listPageSize(category),
       filters,
       page: (paginationMeta?.page ?? 0) + 1
     });
@@ -182,6 +184,7 @@ const ProductList: FC<ProductsPageProps> = ({
           mixBrands: sortable && mixesBrands(category, sort, filters),
           leadCheapest: leadsCheapest(category, sort),
           locale: currentLocale,
+          pageSize: listPageSize(category),
           filters,
           page
         });

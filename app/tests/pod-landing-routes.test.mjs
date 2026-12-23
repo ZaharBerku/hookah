@@ -122,8 +122,8 @@ const connection = (total, data = [], page = 1) => ({
   meta: {
     pagination: {
       page,
-      pageSize: 24,
-      pageCount: Math.ceil(total / 24),
+      pageSize: 48,
+      pageCount: Math.ceil(total / 48),
       total
     }
   }
@@ -271,7 +271,7 @@ for (const locale of LOCALES) {
     const itemList = async (section, slug, category, searchParams = {}) => {
       const { page = "1" } = searchParams;
       const tree = await loadLanding(
-        page === "1" ? 1 : 25,
+        page === "1" ? 1 : 49,
         false,
         listed(category)
       )

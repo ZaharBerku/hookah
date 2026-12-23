@@ -33,6 +33,7 @@ import {
 import {
   fetchProductPage,
   leadsCheapest,
+  listPageSize,
   listSplit
 } from "@/utils/catalog/productPage";
 import { SORT_PARAM, currentSort, parseSort } from "@/utils/catalog/sort";
@@ -136,6 +137,7 @@ const BrandPage: FC<BrandPageProps> = ({
       leadCheapest: leadsCheapest(category, sort),
       sort,
       locale: currentLocale,
+      pageSize: listPageSize(category),
       filters: buildListFilters({
         category,
         type,
@@ -168,6 +170,7 @@ const BrandPage: FC<BrandPageProps> = ({
           leadCheapest: leadsCheapest(category, sort),
           sort,
           locale: currentLocale,
+          pageSize: listPageSize(category),
           filters: buildListFilters({
             category,
             type,

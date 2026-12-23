@@ -70,7 +70,7 @@ const brandAnswer = {
         }
       ],
       meta: {
-        pagination: { page: 1, pageSize: 24, pageCount: 100, total: 2400 }
+        pagination: { page: 1, pageSize: 48, pageCount: 100, total: 4800 }
       }
     },
     counted: { meta: { pagination: { total: 0 } } },
@@ -147,7 +147,7 @@ test("a generated description uses the same canonical products on filtered URLs"
     const page = loadRoute("hookah/[brand]");
     const params = { locale, brand: "new-brand" };
     const first = await page.generateMetadata({ params, searchParams: {} });
-    assert.match(first.description, /2400 пози/);
+    assert.match(first.description, /4800 пози/);
     assert.match(first.description, /«Karma 3.0»/);
     const filtered = await page.generateMetadata({
       params,
@@ -188,7 +188,7 @@ for (const [route, params] of [
       if (params.brand) {
         checkBrandDescription(third, SUFFIX[locale], route);
         assert.ok(third.description.startsWith(`${name} ${SUFFIX[locale]}.`));
-        assert.match(third.description, /2400 пози/);
+        assert.match(third.description, /4800 пози/);
       } else assert.equal(third.description, pageDescription(locale, name, 3));
       assert.equal(third.openGraph.title, third.title);
       assert.equal(third.openGraph.description, third.description);

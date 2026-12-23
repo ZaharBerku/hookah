@@ -248,7 +248,7 @@ test(
         },
         body: JSON.stringify({
           query: print(GET_TOP_PRODUCTS_QUERY),
-          variables: { locale: "uk" },
+          variables: { locale: "uk", pageSize: 48 },
           operationName: "GetOrderProducts"
         }),
         signal: downstream.signal

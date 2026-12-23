@@ -16,7 +16,14 @@ import {
 } from "./filters";
 import { DEFAULT_SORT, type SortOption, sortFields, sortOrder } from "./sort";
 
-export const PAGE_SIZE = 24;
+export const PAGE_SIZE = 48;
+
+const CATEGORY_PAGE_SIZES: ReadonlyMap<string, number> = new Map([
+  [Category.TOBACCO, 24]
+]);
+
+export const listPageSize = (category?: string | null) =>
+  CATEGORY_PAGE_SIZES.get(category ?? "") ?? PAGE_SIZE;
 
 export type RunQuery = (
   query: DocumentNode,
@@ -146,6 +153,7 @@ const fetchSortedHead = async (
   head: ListFilters,
   tail: ListFilters,
   start: number,
+  pageSize: number,
   sortVariables: Record<string, unknown>
 ): Promise<HeadSlice> => {
   const { products, counted } = await run(GET_PRODUCTS_RANGE_QUERY, {
@@ -153,7 +161,7 @@ const fetchSortedHead = async (
     filters: head,
     countFilters: tail,
     start,
-    limit: PAGE_SIZE,
+    limit: pageSize,
     ...sortVariables
   });
   return {
@@ -172,11 +180,12 @@ const fetchMixedHead = async (
   head: ListFilters,
   tail: ListFilters,
   start: number,
+  pageSize: number,
   fetchTail: FetchTail
 ): Promise<HeadSlice & { tailProducts: unknown[] }> => {
   const { order, tailTotal } = await fetchHeadOrder(run, locale, head, tail);
   const ids = order
-    .slice(start, start + PAGE_SIZE)
+    .slice(start, start + pageSize)
     .map(({ compositeId }) => compositeId);
   const slice = { headCount: ids.length, headTotal: order.length, tailTotal };
   const readCards = async () => {
@@ -209,6 +218,7 @@ interface ProductPageInput {
   run: RunQuery;
   locale: string;
   filters: ListFilters;
+  pageSize: number;
   page?: number;
   query?: DocumentNode;
   split?: ListSplit;
@@ -226,7 +236,8 @@ const fetchCheapestLed = async (
   run: RunQuery,
   locale: string,
   filters: ListFilters,
-  page: number
+  page: number,
+  pageSize: number
 ): Promise<ProductPage | null> => {
   const { products: cheapest, counted } = await run(GET_PRODUCTS_RANGE_QUERY, {
     locale,
@@ -245,15 +256,15 @@ const fetchCheapestLed = async (
     locale,
     filters: rest,
     countFilters: rest,
-    start: page === 1 ? 0 : (page - 1) * PAGE_SIZE - 1,
-    limit: page === 1 ? PAGE_SIZE - 1 : PAGE_SIZE
+    start: page === 1 ? 0 : (page - 1) * pageSize - 1,
+    limit: page === 1 ? pageSize - 1 : pageSize
   });
   return {
     products: page === 1 ? [lead, ...products.data] : products.data,
     pagination: {
       page,
-      pageSize: PAGE_SIZE,
-      pageCount: Math.ceil(total / PAGE_SIZE),
+      pageSize,
+      pageCount: Math.ceil(total / pageSize),
       total
     }
   };
@@ -263,6 +274,7 @@ export const fetchProductPage = async ({
   run,
   locale,
   filters,
+  pageSize,
   page = 1,
   query = GET_PRODUCTS_QUERY,
   split,
@@ -273,7 +285,7 @@ export const fetchProductPage = async ({
   const order = sortOrder(sort);
   const sortVariables = order ? { sort: order } : {};
   if (!split && leadCheapest && !order && query === GET_PRODUCTS_QUERY) {
-    const led = await fetchCheapestLed(run, locale, filters, page);
+    const led = await fetchCheapestLed(run, locale, filters, page, pageSize);
     if (led) return led;
   }
   if (!split) {
@@ -281,16 +293,17 @@ export const fetchProductPage = async ({
       locale,
       filters,
       page,
+      pageSize,
       ...sortVariables
     });
     return { products: products.data, pagination: products.meta.pagination };
   }
 
   const { head, tail } = splitFilters(filters, split);
-  const start = (page - 1) * PAGE_SIZE;
+  const start = (page - 1) * pageSize;
   const fetchTail: FetchTail = async ({ headCount, headTotal, tailTotal }) => {
     if (
-      headCount >= PAGE_SIZE ||
+      headCount >= pageSize ||
       tailTotal <= 0 ||
       start >= headTotal + tailTotal
     ) {
@@ -301,24 +314,33 @@ export const fetchProductPage = async ({
       filters: tail,
       countFilters: head,
       start: Math.max(0, start - headTotal),
-      limit: PAGE_SIZE - headCount,
+      limit: pageSize - headCount,
       ...sortVariables
     });
     return second.products.data;
   };
   const { headProducts, tailProducts, headTotal, tailTotal } = mixBrands
-    ? await fetchMixedHead(run, locale, head, tail, start, fetchTail)
-    : await fetchSortedHead(run, locale, head, tail, start, sortVariables).then(
-        async (slice) => ({ ...slice, tailProducts: await fetchTail(slice) })
-      );
+    ? await fetchMixedHead(run, locale, head, tail, start, pageSize, fetchTail)
+    : await fetchSortedHead(
+        run,
+        locale,
+        head,
+        tail,
+        start,
+        pageSize,
+        sortVariables
+      ).then(async (slice) => ({
+        ...slice,
+        tailProducts: await fetchTail(slice)
+      }));
 
   const total = headTotal + tailTotal;
   return {
     products: [...headProducts, ...tailProducts],
     pagination: {
       page,
-      pageSize: PAGE_SIZE,
-      pageCount: Math.ceil(total / PAGE_SIZE),
+      pageSize,
+      pageCount: Math.ceil(total / pageSize),
       total
     }
   };

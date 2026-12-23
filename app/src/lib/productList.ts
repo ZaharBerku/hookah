@@ -21,10 +21,10 @@ import {
   parseListPage
 } from "@/utils/catalog/filters";
 import {
-  PAGE_SIZE,
   type ProductPage,
   fetchProductPage,
   leadsCheapest,
+  listPageSize,
   listSplit,
   mixesBrands
 } from "@/utils/catalog/productPage";
@@ -132,6 +132,7 @@ export const getInitialProductList = async ({
   const urlFilters = parseFilterParams(toEntries(searchParams));
   const filters = buildListFilters({ ...route, urlFilters });
   const projection = Object.keys(urlFilters).length > 0;
+  const pageSize = listPageSize(route.category);
   const pageTags =
     !projection && isPromoList(route)
       ? PROMO_LIST_PAGE_TAGS
@@ -153,6 +154,7 @@ export const getInitialProductList = async ({
         locale: currentLocale,
         filters,
         page,
+        pageSize,
         query,
         split: listSplit(route.category, sort),
         sort,
@@ -181,7 +183,7 @@ export const getInitialProductList = async ({
     markCatalogDegraded();
     result = {
       products: [],
-      pagination: { page, pageSize: PAGE_SIZE, pageCount: 0, total: 0 }
+      pagination: { page, pageSize, pageCount: 0, total: 0 }
     };
   }
   if (page > 1 && page > result.pagination.pageCount) notFound();

@@ -297,8 +297,8 @@ const connection = (total) => ({
   meta: {
     pagination: {
       page: 1,
-      pageSize: 24,
-      pageCount: Math.ceil(total / 24),
+      pageSize: 48,
+      pageCount: Math.ceil(total / 48),
       total
     }
   }
@@ -549,7 +549,7 @@ for (const locale of LOCALES) {
   test(`a later hookah landing page numbers its title and canonical in ${locale}`, async (t) => {
     withBase(t);
     const slug = "kalyany-do-3000-hrn";
-    const route = loadRoute(slug, strapi({ total: 60 }));
+    const route = loadRoute(slug, strapi({ total: 120 }));
     const metadata = await route.generateMetadata(
       request(locale, { page: "3" })
     );

@@ -1,0 +1,482 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { isNotFound } from "./support/next-store.mjs";
+
+const PLAIN = "PLAIN_QUERY";
+const RANGE = "RANGE_QUERY";
+const ORDER = "ORDER_QUERY";
+const TOP = "TOP_QUERY";
+const schemaStub = {
+  GET_PRODUCTS_QUERY: PLAIN,
+  GET_PRODUCTS_RANGE_QUERY: RANGE,
+  GET_PRODUCTS_ORDER_QUERY: ORDER,
+  GET_TOP_PRODUCTS_QUERY: TOP,
+  PRODUCTS_ORDER_LIMIT: 250
+};
+
+const { PAGE_SIZE, listPageSize } = createLoader({
+  "@/query/schema": schemaStub
+})(resolve(src, "utils/catalog/productPage.ts"));
+
+test("every listing shows 48 cards a page, the tobacco section 24", () => {
+  assert.equal(PAGE_SIZE, 48);
+  for (const category of [
+    "hookah",
+    "coal",
+    "accessory",
+    "bong",
+    "pod",
+    undefined,
+    null
+  ]) {
+    assert.equal(listPageSize(category), 48, String(category));
+  }
+  assert.equal(listPageSize("tobacco"), 24);
+});
+
+const matches = (item, filter) => {
+  if (!filter) return true;
+  if (filter.and) return filter.and.every((part) => matches(item, part));
+  if (filter.or) return filter.or.some((part) => matches(item, part));
+  if (filter.not) return !matches(item, filter.not);
+  if (filter.name?.startsWith)
+    return item.name.startsWith(filter.name.startsWith);
+  if (filter.compositeId?.in)
+    return filter.compositeId.in.includes(item.compositeId);
+  if (filter.compositeId?.eq) return item.compositeId === filter.compositeId.eq;
+  if (filter.numberOf?.lte !== undefined)
+    return item.stock !== null && item.stock <= filter.numberOf.lte;
+  if (filter.numberOf?.gt !== undefined)
+    return item.stock !== null && item.stock > filter.numberOf.gt;
+  if (filter.numberOf?.null) return item.stock === null;
+  return true;
+};
+
+const card = (category) => (item) => ({
+  id: item.compositeId,
+  attributes: {
+    name: item.name,
+    compositeId: item.compositeId,
+    price: item.price,
+    category: { data: { attributes: { name: category } } },
+    brand: { data: { attributes: { name: item.brand, slug: item.brand } } }
+  }
+});
+
+const catalogOf = (count, brands = ["a", "b", "c"]) =>
+  Array.from({ length: count }, (_, i) => ({
+    compositeId: `${i}-item`,
+    name: `Item ${i}`,
+    brand: brands[i % brands.length],
+    price: 1000 - i,
+    stock: 10
+  }));
+
+// Strapi answers a plain document with its own pagination, built from the page size it was asked for.
+const fakeStrapi = (items, category) => {
+  const calls = [];
+  const toCard = card(category);
+  const ordered = (variables) => {
+    const list = items.filter((item) => matches(item, variables.filters));
+    return variables.sort?.[0] === "price:asc"
+      ? [...list].sort((a, b) => a.price - b.price)
+      : list;
+  };
+  const run = async (query, variables) => {
+    calls.push({ query, variables });
+    const list = ordered(variables);
+    if (query === RANGE || query === ORDER) {
+      return {
+        products: {
+          data: list
+            .slice(variables.start, variables.start + variables.limit)
+            .map(toCard),
+          meta: { pagination: { total: list.length } }
+        },
+        counted: {
+          meta: {
+            pagination: {
+              total: items.filter((item) =>
+                matches(item, variables.countFilters)
+              ).length
+            }
+          }
+        }
+      };
+    }
+    const { page = 1, pageSize } = variables;
+    return {
+      products: {
+        data: list.slice((page - 1) * pageSize, page * pageSize).map(toCard),
+        meta: {
+          pagination: {
+            page,
+            pageSize,
+            pageCount: Math.ceil(list.length / pageSize),
+            total: list.length
+          }
+        }
+      }
+    };
+  };
+  return { calls, run };
+};
+
+const serverList = async (items, input) => {
+  const strapi = fakeStrapi(items, input.category ?? "coal");
+  const { getInitialProductList } = createLoader({
+    "@/query/schema": schemaStub,
+    "@/lib/server": {
+      cachedQuery: async ({ query, variables }) => ({
+        data: await strapi.run(query, variables)
+      })
+    }
+  })(resolve(src, "lib/productList.ts"));
+  const list = await getInitialProductList({ locale: "uk", ...input });
+  return { list, calls: strapi.calls };
+};
+
+const shapeOf = (calls) =>
+  calls.map(({ query, variables }) =>
+    query === PLAIN || query === TOP
+      ? [query, variables.page, variables.pageSize]
+      : [query, variables.start, variables.limit]
+  );
+
+test("a plain listing asks Strapi for 48 cards and counts pages of 48", async () => {
+  const { list, calls } = await serverList(catalogOf(100), {
+    category: "coal",
+    searchParams: { page: "2" }
+  });
+  assert.deepEqual(shapeOf(calls), [[PLAIN, 2, 48]]);
+  assert.equal(list.products.length, 48);
+  assert.deepEqual(list.pagination, {
+    page: 2,
+    pageSize: 48,
+    pageCount: 3,
+    total: 100
+  });
+});
+
+test("top, new and discounted products pass 48 to their own document", async () => {
+  const { list, calls } = await serverList(catalogOf(60), {
+    query: TOP,
+    defaultFilter: { category: { name: { notIn: ["pod"] } } }
+  });
+  assert.deepEqual(shapeOf(calls), [[TOP, 1, 48]]);
+  assert.equal(list.pagination.pageCount, 2);
+});
+
+test("a sorted listing reads its head and tail in pages of 48", async () => {
+  const items = catalogOf(100).map((item, i) => ({
+    ...item,
+    stock: i < 70 ? 10 : 0
+  }));
+  const second = await serverList(items, {
+    category: "coal",
+    searchParams: { sort: "cheap", page: "2" }
+  });
+  assert.deepEqual(shapeOf(second.calls), [
+    [RANGE, 48, 48],
+    [RANGE, 0, 26]
+  ]);
+  assert.equal(second.list.products.length, 48);
+  assert.deepEqual(second.list.pagination, {
+    page: 2,
+    pageSize: 48,
+    pageCount: 3,
+    total: 100
+  });
+});
+
+test("the hookah brand mix fills a page of 48 from the order list", async () => {
+  const items = catalogOf(130, ["hornet", "totem", "storm", "yahya"]);
+  const { list, calls } = await serverList(items, { category: "hookah" });
+  const [order, cards] = calls;
+  assert.equal(order.query, ORDER);
+  assert.equal(cards.query, RANGE);
+  assert.equal(cards.variables.limit, 48);
+  assert.equal(cards.variables.filters.and[1].compositeId.in.length, 48);
+  assert.equal(list.products.length, 48);
+  assert.deepEqual(list.pagination, {
+    page: 1,
+    pageSize: 48,
+    pageCount: 3,
+    total: 130
+  });
+});
+
+test("the hookah split path continues its tail after 48 cards", async () => {
+  const items = [
+    ...catalogOf(60),
+    ...Array.from({ length: 40 }, (_, i) => ({
+      compositeId: `${i}-shaft`,
+      name: `Шахта ${i}`,
+      brand: "karma",
+      price: 100,
+      stock: 10
+    }))
+  ];
+  const { list, calls } = await serverList(items, {
+    category: "hookah",
+    brandSlug: "karma",
+    searchParams: { page: "2" }
+  });
+  assert.deepEqual(shapeOf(calls), [
+    [RANGE, 48, 48],
+    [RANGE, 0, 36]
+  ]);
+  assert.equal(list.products.length, 48);
+  assert.deepEqual(list.pagination, {
+    page: 2,
+    pageSize: 48,
+    pageCount: 3,
+    total: 100
+  });
+});
+
+test("bongs lead with the cheapest card and fill the rest of a page of 48", async () => {
+  const items = catalogOf(100);
+  const first = await serverList(items, { category: "bong" });
+  assert.deepEqual(shapeOf(first.calls), [
+    [RANGE, 0, 1],
+    [RANGE, 0, 47]
+  ]);
+  assert.equal(first.list.products.length, 48);
+  assert.equal(first.list.products[0].attributes.compositeId, "99-item");
+  assert.deepEqual(first.list.pagination, {
+    page: 1,
+    pageSize: 48,
+    pageCount: 3,
+    total: 100
+  });
+  const second = await serverList(items, {
+    category: "bong",
+    searchParams: { page: "2" }
+  });
+  assert.deepEqual(shapeOf(second.calls), [
+    [RANGE, 0, 1],
+    [RANGE, 47, 48]
+  ]);
+  assert.equal(second.list.products.length, 48);
+});
+
+test("a tobacco listing keeps pages of 24 on the plain and the sorted path", async () => {
+  const items = catalogOf(100);
+  const plain = await serverList(items, {
+    category: "tobacco",
+    brandSlug: "swipe",
+    searchParams: { page: "3" }
+  });
+  assert.deepEqual(shapeOf(plain.calls), [[PLAIN, 3, 24]]);
+  assert.equal(plain.list.products.length, 24);
+  assert.equal(plain.list.pagination.pageCount, 5);
+
+  const sorted = await serverList(items, {
+    category: "tobacco",
+    searchParams: { sort: "cheap", page: "2" }
+  });
+  assert.deepEqual(shapeOf(sorted.calls), [[RANGE, 24, 24]]);
+  assert.deepEqual(sorted.list.pagination, {
+    page: 2,
+    pageSize: 24,
+    pageCount: 5,
+    total: 100
+  });
+});
+
+test("a page past the last page of 48 is not found", async () => {
+  await assert.rejects(
+    serverList(catalogOf(96), {
+      category: "coal",
+      searchParams: { page: "3" }
+    }),
+    isNotFound
+  );
+});
+
+const loadPage = (name, sort, calls) => {
+  const search = new URLSearchParams(sort ? { sort } : {});
+  const ProductSection = () => null;
+  const WrapperProductWithFilter = () => null;
+  const load = createLoader({
+    react: {
+      ...appRequire("react"),
+      useState: (initial) => [
+        typeof initial === "function" ? initial() : initial,
+        () => {}
+      ],
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useRef: (current) => ({ current }),
+      useCallback: (fn) => fn
+    },
+    "@/componets/atoms": { Typography: () => null },
+    "@/componets/molecules": {
+      BrandSkeleton: () => null,
+      DynamicLinkListList: () => null,
+      ListingIntro: () => null,
+      SiblingNav: () => null
+    },
+    "@/componets/organisms": {
+      Cards: () => null,
+      ProductSection,
+      WrapperProductWithFilter
+    },
+    "react-hot-toast": { error: () => {} },
+    "next-intl": { useLocale: () => "uk" },
+    "next/navigation": { useSearchParams: () => search },
+    "@/hooks": {
+      useGetAllSearchParams: () => ({}),
+      useProductListCache: () => ({
+        updateCache: () => {},
+        invalidateCache: () => {},
+        getCacheKey: () => ""
+      })
+    },
+    "@/hooks/useListPage": { useListPage: () => 1 },
+    "@/hooks/usePageHref": { usePageHref: () => () => "" },
+    "@/hooks/useRunQuery": {
+      useRunQuery: () => async (_query, variables) => {
+        calls.push(variables);
+        return {
+          products: {
+            data: [],
+            meta: {
+              pagination: {
+                page: variables.page,
+                pageSize: variables.pageSize,
+                pageCount: 4,
+                total: 100
+              }
+            }
+          },
+          counted: { meta: { pagination: { total: 0 } } }
+        };
+      }
+    },
+    "@/utils/helpers": { getLocale: ({ locale }) => locale }
+  });
+  const { listKey, buildListFilters } = load(
+    resolve(src, "utils/catalog/filters.ts")
+  );
+  const pages = {
+    ProductsPage: () =>
+      load(resolve(src, "componets/pages/ProductsPage.tsx")).ProductsPage,
+    BrandPage: () =>
+      load(resolve(src, "componets/pages/BrandPage.tsx")).BrandPage
+  };
+  return {
+    Page: pages[name](),
+    WrapperProductWithFilter,
+    keyOf: (scope) =>
+      listKey("uk", buildListFilters(scope), sort ?? "recommended")
+  };
+};
+
+const findWrapper = (tree, Wrapper) => {
+  const queue = [tree];
+  while (queue.length) {
+    const node = queue.shift();
+    if (!node || typeof node !== "object") continue;
+    if (Array.isArray(node)) {
+      queue.push(...node);
+      continue;
+    }
+    if (node.type === Wrapper) return node;
+    if (typeof node.type === "function" && node.type.name === "ProductList")
+      queue.push(node.type(node.props));
+    queue.push(node.props?.children);
+  }
+  return null;
+};
+
+for (const [name, category, brand] of [
+  ["ProductsPage", "coal", undefined],
+  ["ProductsPage", "tobacco", undefined],
+  ["BrandPage", "coal", "yahya"],
+  ["BrandPage", "tobacco", "swipe"]
+]) {
+  const size = category === "tobacco" ? 24 : 48;
+  for (const sort of [undefined, "cheap"]) {
+    test(`${name} of ${category} asks the next ${size} cards on show more${sort ? ", sorted" : ""}`, async () => {
+      const search = sort ? `?sort=${sort}` : "";
+      globalThis.window = { location: { search }, scrollY: 0 };
+      try {
+        const calls = [];
+        const { Page, WrapperProductWithFilter, keyOf } = loadPage(
+          name,
+          sort,
+          calls
+        );
+        const scope = { category, brandSlug: brand, urlFilters: {} };
+        const tree = Page({
+          label: "List",
+          category,
+          slugBrand: brand,
+          list: null,
+          loading: false,
+          initialList: {
+            key: keyOf(scope),
+            products: [],
+            pagination: { page: 1, pageSize: size, pageCount: 4, total: 100 }
+          }
+        });
+        const wrapper = findWrapper(tree, WrapperProductWithFilter);
+        assert.ok(wrapper, "the list wrapper renders");
+        await wrapper.props.children.props.fetchPaginationProduct();
+        await wrapper.props.fetchFilterProduct({});
+        const [more, reload] = calls;
+        if (sort) {
+          assert.deepEqual([more.start, more.limit], [size, size]);
+          assert.deepEqual([reload.start, reload.limit], [0, size]);
+        } else {
+          assert.deepEqual([more.page, more.pageSize], [2, size]);
+          assert.deepEqual([reload.page, reload.pageSize], [1, size]);
+        }
+      } finally {
+        delete globalThis.window;
+      }
+    });
+  }
+}
+
+test("a list stored in the session before pages of 48 is ignored", () => {
+  const { getProductListCache, saveProductListCache } = createLoader({})(
+    resolve(src, "utils/helpers/productListCache.ts")
+  );
+  const store = new Map();
+  const original = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "sessionStorage"
+  );
+  Object.defineProperty(globalThis, "sessionStorage", {
+    configurable: true,
+    value: {
+      getItem: (key) => store.get(key),
+      setItem: (key, value) => store.set(key, value),
+      removeItem: (key) => store.delete(key)
+    }
+  });
+  try {
+    const key = "/uk/coal";
+    store.set(
+      "productListCache::v3::" + key,
+      JSON.stringify({
+        timestamp: Date.now(),
+        products: [{}, {}, {}],
+        pagination: { page: 3, pageSize: 24 }
+      })
+    );
+    assert.equal(getProductListCache(key), null);
+    const fresh = { products: [{}], pagination: { page: 1, pageSize: 48 } };
+    saveProductListCache(key, fresh);
+    assert.deepEqual(getProductListCache(key), fresh);
+  } finally {
+    if (original) Object.defineProperty(globalThis, "sessionStorage", original);
+    else delete globalThis.sessionStorage;
+  }
+});

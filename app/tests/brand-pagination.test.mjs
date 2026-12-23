@@ -54,9 +54,9 @@ for (const sort of ["recommended", "cheap"]) {
               meta: {
                 pagination: {
                   page: variables.page,
-                  pageSize: 24,
+                  pageSize: 48,
                   pageCount: 2,
-                  total: 48
+                  total: 96
                 }
               }
             },
@@ -85,7 +85,7 @@ for (const sort of ["recommended", "cheap"]) {
       initialList: {
         key: listKey("uk", filters, sort),
         products: [],
-        pagination: { page: 1, pageSize: 24, pageCount: 2, total: 48 }
+        pagination: { page: 1, pageSize: 48, pageCount: 2, total: 96 }
       }
     };
     const tree = BrandPage(props);
@@ -103,8 +103,9 @@ for (const sort of ["recommended", "cheap"]) {
     const [pagination, reload] = calls;
     assert.equal(
       pagination.page ?? pagination.start,
-      sort === "recommended" ? 2 : 24
+      sort === "recommended" ? 2 : 48
     );
+    assert.equal(pagination.pageSize ?? pagination.limit, 48);
     assert.equal(reload.page ?? reload.start, sort === "recommended" ? 1 : 0);
     assert.deepEqual(pagination.filters, reload.filters);
     assert.deepEqual(pagination.sort, reload.sort);

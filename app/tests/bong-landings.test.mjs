@@ -265,7 +265,7 @@ test("a landing the old schema cannot filter renders an empty list", async (t) =
     assert.deepEqual(list, {
       key: listKey("uk", buildListFilters(LANDING_ROUTE)),
       products: [],
-      pagination: { page: 1, pageSize: 24, pageCount: 0, total: 0 }
+      pagination: { page: 1, pageSize: 48, pageCount: 0, total: 0 }
     });
     assert.equal(warn.mock.callCount(), 1);
   }

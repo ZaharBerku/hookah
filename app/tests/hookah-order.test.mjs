@@ -31,12 +31,12 @@ const matches = (name, filter) => {
 
 // Strapi's default order puts high-stock shafts first.
 const catalog = [
-  ...Array.from({ length: 30 }, (_, i) => `Шахта кальяну Karma ${i}`),
+  ...Array.from({ length: 60 }, (_, i) => `Шахта кальяну Karma ${i}`),
   ...Array.from(
     { length: 5 },
     (_, i) => `Кальян Yahya ${i} (шахта у комплекті)`
   ),
-  ...Array.from({ length: 40 }, (_, i) => `Кальян Yahya ${i + 5}`)
+  ...Array.from({ length: 88 }, (_, i) => `Кальян Yahya ${i + 5}`)
 ];
 
 const relation = (attributes) => ({ data: { attributes } });
@@ -78,6 +78,7 @@ const page = async (names, number, filters = {}) => {
     locale: "uk",
     filters,
     page: number,
+    pageSize: PAGE_SIZE,
     split: listSplit("hookah")
   });
   return { ...result, calls: strapi.calls };
@@ -89,9 +90,9 @@ test("hookahs come before shafts on the first page", async () => {
   assert.equal(products.filter(({ name }) => /^шахта/i.test(name)).length, 0);
   assert.deepEqual(pagination, {
     page: 1,
-    pageSize: 24,
+    pageSize: 48,
     pageCount: 4,
-    total: 75
+    total: 153
   });
   assert.equal(calls.length, 1);
 });
@@ -105,15 +106,15 @@ test("every product appears once across pages, hookahs first", async () => {
   assert.equal(seen.length, catalog.length);
   assert.equal(new Set(seen).size, catalog.length);
   const firstShaft = seen.findIndex((name) => name.startsWith("Шахта"));
-  assert.equal(firstShaft, 45);
+  assert.equal(firstShaft, 93);
   assert.ok(seen.slice(firstShaft).every((name) => name.startsWith("Шахта")));
 });
 
 test("the page that crosses the boundary fills up with the first shafts", async () => {
   const { products, calls } = await page(catalog, 2);
   const names = products.map(({ name }) => name);
-  assert.equal(names.filter((name) => !name.startsWith("Шахта")).length, 21);
-  assert.deepEqual(names.slice(21), [
+  assert.equal(names.filter((name) => !name.startsWith("Шахта")).length, 45);
+  assert.deepEqual(names.slice(45), [
     "Шахта кальяну Karma 0",
     "Шахта кальяну Karma 1",
     "Шахта кальяну Karma 2"
@@ -121,7 +122,7 @@ test("the page that crosses the boundary fills up with the first shafts", async 
   assert.deepEqual(
     calls.map(({ variables: { start, limit } }) => [start, limit]),
     [
-      [24, 24],
+      [48, 48],
       [0, 3]
     ]
   );
@@ -131,14 +132,14 @@ test("a page deep in the shafts starts at the right offset", async () => {
   const { products, calls } = await page(catalog, 4);
   assert.deepEqual(
     products.map(({ name }) => name),
-    Array.from({ length: 3 }, (_, i) => `Шахта кальяну Karma ${i + 27}`)
+    Array.from({ length: 9 }, (_, i) => `Шахта кальяну Karma ${i + 51}`)
   );
   assert.deepEqual(calls[1].variables, {
     locale: "uk",
     filters: calls[0].variables.countFilters,
     countFilters: calls[0].variables.filters,
-    start: 27,
-    limit: 24
+    start: 51,
+    limit: 48
   });
 });
 
@@ -182,6 +183,7 @@ test("URL filters apply to both parts", async () => {
     run: strapi.run,
     locale: "ru",
     filters,
+    pageSize: PAGE_SIZE,
     split: listSplit("hookah")
   });
   const { variables } = strapi.calls[0];
@@ -195,7 +197,7 @@ test("only the hookah category is split", async () => {
   }
   const calls = [];
   const meta = {
-    pagination: { page: 2, pageCount: 3, pageSize: 24, total: 60 }
+    pagination: { page: 2, pageCount: 3, pageSize: 48, total: 120 }
   };
   const result = await fetchProductPage({
     run: async (query, variables) => {
@@ -204,10 +206,14 @@ test("only the hookah category is split", async () => {
     },
     locale: "uk",
     filters: { a: 1 },
-    page: 2
+    page: 2,
+    pageSize: 48
   });
   assert.deepEqual(calls, [
-    { query: DEFAULT, variables: { locale: "uk", filters: { a: 1 }, page: 2 } }
+    {
+      query: DEFAULT,
+      variables: { locale: "uk", filters: { a: 1 }, page: 2, pageSize: 48 }
+    }
   ]);
   assert.deepEqual(result, {
     products: [{ id: 1 }],
@@ -222,7 +228,7 @@ test("an empty listing has no pages", async () => {
   assert.equal(calls.length, 1);
 });
 
-test("the public GraphQL route accepts the range query only with small pages", () => {
+test("the public GraphQL route accepts the range query only with pages of at most 48", () => {
   const load = createLoader({});
   const { isAllowedGraphqlRequest } = load(
     resolve(src, "lib/graphqlAllowlist.ts")
@@ -233,15 +239,16 @@ test("the public GraphQL route accepts the range query only with small pages", (
     locale: "uk",
     filters: {},
     countFilters: {},
-    start: 24,
-    limit: 24,
+    start: 48,
+    limit: 48,
     ...overrides
   });
   assert.equal(isAllowedGraphqlRequest(query, variables({})), true);
+  assert.equal(isAllowedGraphqlRequest(query, variables({ limit: 24 })), true);
   for (const overrides of [
-    { limit: 25 },
+    { limit: 49 },
     { limit: 0 },
-    { limit: "24" },
+    { limit: "48" },
     { start: -1 },
     { start: 1.5 },
     { extra: 1 }
@@ -265,7 +272,7 @@ test("the server-rendered hookah listing uses the split order", async () => {
     category: "hookah",
     brandSlug: "karma"
   });
-  assert.equal(list.products.length, 24);
+  assert.equal(list.products.length, 48);
   assert.ok(list.products.every(({ name }) => name.startsWith("Кальян")));
   assert.equal(list.pagination.total, catalog.length);
   assert.equal(strapi.calls[0].query, RANGE);

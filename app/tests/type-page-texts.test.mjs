@@ -131,6 +131,18 @@ for (const key of new Set(
       checkPage(pages[locale][key], locale, exception, keptTitle);
     });
   }
+  const kept = KEPT_RU_TYPE_TITLES.get(key);
+  if (kept)
+    test(`ru ${key} keeps its production title and H1`, () => {
+      const entry = pages.ru[key];
+      assert.equal(entry.Metadata.title, kept.title, "Metadata.title");
+      assert.equal(
+        entry.Metadata.titleWithPrice,
+        kept.titleWithPrice,
+        "Metadata.titleWithPrice"
+      );
+      assert.equal(entry.title, kept.h1, "H1");
+    });
   test(`${key} has matching section and FAQ counts`, () => {
     for (const field of ["sections", "faq"])
       assert.equal(
@@ -140,3 +152,8 @@ for (const key of new Set(
       );
   });
 }
+
+test("every kept ru title belongs to a type page", () => {
+  for (const key of KEPT_RU_TYPE_TITLES.keys())
+    assert.ok(pages.ru[key], `${key} is not a type page`);
+});

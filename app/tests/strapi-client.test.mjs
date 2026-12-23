@@ -1,3 +1,4 @@
+import { parse } from "graphql";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { afterEach, test } from "node:test";
@@ -166,6 +167,17 @@ const answer = (status, body, retryAfter) => () =>
     headers: retryAfter === undefined ? {} : { "Retry-After": retryAfter }
   });
 
+const notStarted =
+  (marker = "1", retryAfter = "1") =>
+  () =>
+    new Response(JSON.stringify(BUSY), {
+      status: 503,
+      headers: {
+        ...(retryAfter !== null && { "Retry-After": retryAfter }),
+        ...(marker !== null && { "X-Request-Not-Started": marker })
+      }
+    });
+
 const stubCms = (t, answers) => {
   const cms = { now: START, bodies: [], timeouts: [], waits: [] };
   t.mock.method(Date, "now", () => cms.now);
@@ -228,6 +240,7 @@ test("the wait follows Retry-After between 200 ms and one second", async (t) => 
     0: 200,
     0.1: 200,
     0.4: 400,
+    0.5: 500,
     1: 1000,
     30: 1000,
     abc: 500,
@@ -304,4 +317,127 @@ test("a caller that gives no deadline gets a refusal back after one call", async
   assert.deepEqual(await lookup(3000), BUSY);
   assert.equal(cms.bodies.length, 1);
   assert.deepEqual(cms.waits, []);
+});
+
+const SAVE = parse(
+  "mutation SaveBasket($key: String!) { saveBasket(key: $key) }"
+);
+const SAVED = { data: { saveBasket: true } };
+
+const send = (document, timeoutMs, retryUntil) =>
+  strapiGraphql(document, { key: "key-1" }, timeoutMs, retryUntil);
+
+test("a mutation is sent again when the CMS says it never started", async (t) => {
+  for (const marker of ["1", " 1 "]) {
+    await t.test(`marker "${marker}"`, async (t) => {
+      const cms = stubCms(t, [notStarted(marker), answer(200, SAVED)]);
+      assert.deepEqual(await send(SAVE, 3000, START + 5500), SAVED);
+      assert.equal(cms.bodies.length, 2);
+      assert.equal(cms.bodies[0], cms.bodies[1]);
+      assert.deepEqual(cms.waits, [1000]);
+    });
+  }
+});
+
+test("a mutation refused without the not-started marker comes back after one request", async (t) => {
+  for (const marker of [null, "", "0", "true", "1, 1"]) {
+    await t.test(`marker ${JSON.stringify(marker)}`, async (t) => {
+      const cms = stubCms(t, [notStarted(marker), answer(200, SAVED)]);
+      assert.deepEqual(await send(SAVE, 3000, START + 5500), BUSY);
+      assert.equal(cms.bodies.length, 1);
+      assert.deepEqual(cms.waits, []);
+    });
+  }
+});
+
+test("every refusal of a mutation needs its own marker", async (t) => {
+  const cms = stubCms(t, [notStarted(), notStarted(null), answer(200, SAVED)]);
+  assert.deepEqual(await send(SAVE, 3000, START + 60_000), BUSY);
+  assert.equal(cms.bodies.length, 2);
+});
+
+test("the marker alone does not make a mutation repeatable", async (t) => {
+  const cases = {
+    "503 without Retry-After": notStarted("1", null),
+    "500 with both headers": () =>
+      new Response(JSON.stringify(BUSY), {
+        status: 500,
+        headers: { "Retry-After": "1", "X-Request-Not-Started": "1" }
+      })
+  };
+  for (const [name, respond] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const cms = stubCms(t, [respond, answer(200, SAVED)]);
+      assert.deepEqual(await send(SAVE, 3000, START + 5500), BUSY);
+      assert.equal(cms.bodies.length, 1);
+    });
+  }
+});
+
+test("a mutation is given up after two retries", async (t) => {
+  const cms = stubCms(t, [notStarted()]);
+  assert.deepEqual(await send(SAVE, 3000, START + 60_000), BUSY);
+  assert.equal(cms.bodies.length, 3);
+});
+
+test("a mutation is sent again only when the wait and 1500 ms for the call fit before the deadline", async (t) => {
+  await t.test("exactly enough", async (t) => {
+    const cms = stubCms(t, [notStarted(), answer(200, SAVED)]);
+    assert.deepEqual(await send(SAVE, 3000, START + 2500), SAVED);
+    assert.deepEqual(cms.timeouts, [3000, 1500]);
+  });
+  await t.test("one millisecond short", async (t) => {
+    const cms = stubCms(t, [notStarted(), answer(200, SAVED)]);
+    assert.deepEqual(await send(SAVE, 3000, START + 2499), BUSY);
+    assert.equal(cms.bodies.length, 1);
+    assert.deepEqual(cms.waits, []);
+  });
+});
+
+test("the operation type decides the rule, not the operation name", async (t) => {
+  const cases = {
+    "a query named like a create": [parse("query CreateOrder { orders }"), 2],
+    "an unnamed query": [parse("{ orders }"), 2],
+    "an unnamed mutation": [parse("mutation { saveBasket }"), 1],
+    "a query next to a mutation": [
+      parse("query Read { orders } mutation Write { saveBasket }"),
+      1
+    ],
+    "two queries": [
+      parse("query ReadOne { orders } query ReadTwo { products }"),
+      1
+    ],
+    "no operation": [parse("fragment Parts on Order { id }"), 1]
+  };
+  for (const [name, [document, requests]] of Object.entries(cases)) {
+    await t.test(name, async (t) => {
+      const cms = stubCms(t, [answer(503, BUSY, "1"), answer(200, SAVED)]);
+      await send(document, 3000, START + 5500);
+      assert.equal(cms.bodies.length, requests);
+    });
+  }
+});
+
+test("a mutation without a deadline comes back after one request even when marked", async (t) => {
+  const cms = stubCms(t, [notStarted(), answer(200, SAVED)]);
+  assert.deepEqual(await send(SAVE, 3000), BUSY);
+  assert.equal(cms.bodies.length, 1);
+});
+
+const htmlRefusal = () =>
+  new Response("<html><body>Service Unavailable</body></html>", {
+    status: 503,
+    headers: { "Content-Type": "text/html", "Retry-After": "1" }
+  });
+
+test("a refusal with an HTML body is sent again like any other", async (t) => {
+  const cms = stubCms(t, [htmlRefusal, answer(200, FOUND)]);
+  assert.deepEqual(await lookup(3000, START + 5500), FOUND);
+  assert.equal(cms.bodies.length, 2);
+});
+
+test("an HTML body on the last attempt is reported as an error", async (t) => {
+  const cms = stubCms(t, [htmlRefusal]);
+  await assert.rejects(lookup(3000, START + 60_000), SyntaxError);
+  assert.equal(cms.bodies.length, 3);
 });

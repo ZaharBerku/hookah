@@ -497,13 +497,24 @@ const refuse = () =>
     status: 503,
     headers: { "Retry-After": "1" }
   });
+const refuseUnstarted = () => {
+  const response = refuse();
+  response.headers.set("X-Request-Not-Started", "1");
+  return response;
+};
 
 // Keeps orders the way the CMS does: one per idempotency key, a repeat is an error.
 const stubCms = (t, { ip, intercept = () => undefined, callMs = 0 }) => {
   const cms = { elapsed: 0, calls: [], orders: [] };
   const startedAt = Date.now();
+  const strapi = mocks.get("@/lib/strapi");
+  const original = { graphql: strapi.strapiGraphql, clientIp };
+  t.after(() => {
+    strapi.strapiGraphql = original.graphql;
+    clientIp = original.clientIp;
+  });
   clientIp = ip;
-  mocks.get("@/lib/strapi").strapiGraphql = strapiClient.strapiGraphql;
+  strapi.strapiGraphql = strapiClient.strapiGraphql;
   claimCalls.length = 0;
   telegramBatches.length = 0;
   t.mock.method(console, "error", () => {});
@@ -574,7 +585,7 @@ test("a create turned away once is sent again with the same key and makes one or
   const cms = stubCms(t, {
     ip: "21.0.0.10",
     intercept: ({ kind, attempt }) =>
-      kind === "CreateOrder" && attempt === 1 ? refuse() : undefined
+      kind === "CreateOrder" && attempt === 1 ? refuseUnstarted() : undefined
   });
   const response = await post(validOrder(810));
   assert.equal(response.status, 200);
@@ -598,7 +609,7 @@ test("a create that ran behind a 503 is replayed, not repeated", async (t) => {
   const response = await post(validOrder(811));
   assert.equal(response.status, 200);
   assert.equal((await response.json()).ok, true);
-  assert.equal(cms.count("CreateOrder"), 2);
+  assert.equal(cms.count("CreateOrder"), 1);
   assert.equal(cms.count("GetOrderByKey"), 2);
   assert.equal(cms.orders.length, 1);
   assert.deepEqual(
@@ -643,7 +654,8 @@ test("a product lookup turned away three times answers as an upstream error", as
 test("a create turned away three times ends in the lookup of the created order", async (t) => {
   const cms = stubCms(t, {
     ip: "21.0.0.13",
-    intercept: ({ kind }) => (kind === "CreateOrder" ? refuse() : undefined)
+    intercept: ({ kind }) =>
+      kind === "CreateOrder" ? refuseUnstarted() : undefined
   });
   const response = await post(validOrder(813));
   assert.equal(response.status, 502);
@@ -667,7 +679,7 @@ test("retries of every call together stay inside the Strapi budget", async (t) =
     ip: "21.0.0.14",
     callMs: 200,
     intercept: ({ kind, attempt }) =>
-      kind === "CreateOrder" || attempt < 3 ? refuse() : undefined
+      kind === "CreateOrder" || attempt < 3 ? refuseUnstarted() : undefined
   });
   const response = await post(validOrder(814));
   assert.equal(response.status, 502);
@@ -681,11 +693,66 @@ test("an order that needed retries counts once towards the limits", async (t) =>
   stubCms(t, {
     ip: "21.0.0.15",
     intercept: ({ kind, attempt }) =>
-      kind === "CreateOrder" && attempt % 2 === 1 ? refuse() : undefined
+      kind === "CreateOrder" && attempt % 2 === 1
+        ? refuseUnstarted()
+        : undefined
   });
   const statuses = [];
   for (let index = 820; index < 826; index += 1) {
     statuses.push((await post(validOrder(index))).status);
   }
   assert.deepEqual(statuses, [200, 200, 200, 200, 200, 429]);
+});
+
+test("a create refused without the not-started marker is sent once and looked up", async (t) => {
+  const cms = stubCms(t, {
+    ip: "21.0.0.17",
+    intercept: ({ kind }) => (kind === "CreateOrder" ? refuse() : undefined)
+  });
+  const response = await post(validOrder(830));
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: "UPSTREAM_ERROR" });
+  assert.deepEqual(
+    cms.calls.map(({ kind }) => kind),
+    ["GetOrderByKey", "GetOrderProducts", "CreateOrder", "GetOrderByKey"]
+  );
+  assert.equal(cms.orders.length, 0);
+  assert.equal(telegramBatches.length, 0);
+});
+
+// Three calls come before the wait, so 1000 ms each leaves exactly 1000 + 1500 ms of the budget.
+for (const [callMs, creates, status] of [
+  [1000, 2, 200],
+  [1001, 1, 502]
+]) {
+  test(`a refused create with calls of ${callMs} ms is sent ${creates} time(s)`, async (t) => {
+    const cms = stubCms(t, {
+      ip: `21.0.1.${creates}`,
+      callMs,
+      intercept: ({ kind, attempt }) =>
+        kind === "CreateOrder" && attempt === 1 ? refuseUnstarted() : undefined
+    });
+    const response = await post(validOrder(840 + creates));
+    assert.equal(response.status, status);
+    assert.equal(cms.count("CreateOrder"), creates);
+    assert.equal(cms.orders.length, creates - 1);
+  });
+}
+
+test("a create refused with an HTML page is looked up, not reported as a crash", async (t) => {
+  const cms = stubCms(t, {
+    ip: "21.0.0.18",
+    intercept: ({ kind }) =>
+      kind === "CreateOrder"
+        ? new Response("<html></html>", {
+            status: 503,
+            headers: { "Content-Type": "text/html", "Retry-After": "1" }
+          })
+        : undefined
+  });
+  const response = await post(validOrder(831));
+  assert.equal(response.status, 502);
+  assert.deepEqual(await response.json(), { error: "UPSTREAM_ERROR" });
+  assert.equal(cms.count("CreateOrder"), 1);
+  assert.equal(cms.count("GetOrderByKey"), 2);
 });

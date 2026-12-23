@@ -1,5 +1,5 @@
 import type { DocumentNode } from "graphql";
-import { print } from "graphql";
+import { getOperationAST, print } from "graphql";
 
 import type { SentPost } from "@/lib/telegram";
 
@@ -32,15 +32,16 @@ const strapiFetch = (
 };
 
 const MAX_BUSY_RETRIES = 2;
-const MIN_RETRY_CALL_MS = 300;
+const MIN_QUERY_RETRY_MS = 300;
+const MIN_MUTATION_RETRY_MS = 1500;
 
 const busyWaitMs = (retryAfter: string) =>
   /^\d+(\.\d+)?$/.test(retryAfter)
     ? Math.min(Math.max(Number(retryAfter) * 1000, 200), 1000)
     : 500;
 
-// `retryUntil` (epoch ms) lets a 503 with Retry-After be sent again. A mutation sent this way
-// must be safe to repeat; createOrder is, because its idempotency key is unique in Strapi.
+// `retryUntil` (epoch ms) lets a 503 with Retry-After be sent again. A mutation is sent again
+// only when the CMS also says that it never started.
 export const strapiGraphql = async <T = any>(
   query: DocumentNode,
   variables: Record<string, unknown>,
@@ -53,11 +54,18 @@ export const strapiGraphql = async <T = any>(
   };
   let response = await strapiFetch("/graphql", init, timeoutMs);
   if (retryUntil === undefined) return response.json();
+  // Null for a document without exactly one operation, which then follows the mutation rule.
+  const operation = getOperationAST(query)?.operation ?? "mutation";
+  const isMutation = operation === "mutation";
+  const minCallMs = isMutation ? MIN_MUTATION_RETRY_MS : MIN_QUERY_RETRY_MS;
   for (let retry = 0; retry < MAX_BUSY_RETRIES; retry += 1) {
     const retryAfter = response.headers.get("retry-after");
     if (response.status !== 503 || retryAfter === null) break;
+    if (isMutation && response.headers.get("x-request-not-started") !== "1") {
+      break;
+    }
     const waitMs = busyWaitMs(retryAfter);
-    if (Date.now() + waitMs + MIN_RETRY_CALL_MS > retryUntil) break;
+    if (Date.now() + waitMs + minCallMs > retryUntil) break;
     response.body?.cancel().catch(() => {});
     await new Promise((resolve) => setTimeout(resolve, waitMs));
     response = await strapiFetch(

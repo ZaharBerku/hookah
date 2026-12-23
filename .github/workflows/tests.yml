@@ -37,6 +37,13 @@ jobs:
         run: npx tsc --noEmit -p .
       - name: Tests
         run: npm test
+        env:
+          SEO_ADVISORIES_FILE: ${{ runner.temp }}/seo-advisories.jsonl
+      - name: SEO advisories
+        if: always()
+        env:
+          SEO_ADVISORIES_FILE: ${{ runner.temp }}/seo-advisories.jsonl
+        run: node scripts/advisory-summary.mjs "$SEO_ADVISORIES_FILE" >> "$GITHUB_STEP_SUMMARY"
 
   admin:
     runs-on: ubuntu-latest

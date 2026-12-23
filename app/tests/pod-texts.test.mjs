@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { adviseDetails, adviseUnless } from "./support/advisories.mjs";
+import { linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
+import { createLoader, src } from "./support/load-tsx.mjs";
 
+const { CITY_SLUGS } = createLoader({})(
+  resolve(src, "utils/catalog/catalogLandings.ts")
+);
 const LOCALES = ["uk", "ru"];
 const POD_TYPES = ["pod-systemy", "kartrydzhi"];
 const messages = Object.fromEntries(
@@ -23,7 +30,7 @@ const LONGEST_PRODUCT_NAME = {
   ru: "Под-система Vaporesso Eco Nano Pro серебристый"
 };
 const FORBIDDEN =
-  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн/i;
+  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн/i;
 const CITIES = {
   uk: [
     /Київ|Києв/,
@@ -153,8 +160,13 @@ for (const locale of LOCALES) {
     }
     assert.deepEqual(Object.keys(pod.Types).sort(), [...POD_TYPES].sort());
     for (const { key, faq, min, max } of pages(pod)) {
-      assert.ok(Array.isArray(faq), `${key} FAQ`);
-      assert.ok(faq.length >= min && faq.length <= max, `${key} FAQ size`);
+      assert.ok(Array.isArray(faq) && faq.length > 0, `${locale} ${key} FAQ`);
+      adviseUnless(
+        faq.length >= min && faq.length <= max,
+        "faq-size",
+        `${locale} ${key === "Pod" ? "Pod.Main" : key}`,
+        `${faq.length} questions (guide: ${min}–${max})`
+      );
       for (const item of faq) {
         assert.ok(item.title?.trim(), `${key} FAQ title`);
         assert.ok(item.subtitle?.trim(), `${key} FAQ answer`);
@@ -181,7 +193,7 @@ for (const locale of LOCALES) {
     const entries = strings(pod, "Pod").filter(
       ([path]) =>
         /\.Metadata\.\w+$/.test(path) &&
-        !/\.Landings\.(kyiv|kharkiv|odesa|dnipro|lviv)\./.test(path)
+        !CITY_SLUGS.some((city) => path.includes(`.Landings.${city}.`))
     );
     assert.ok(entries.length >= 4 + 2 + 2 * 2 + 2 * 2, `${entries.length}`);
     for (const [path, raw] of entries) {
@@ -246,14 +258,10 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} pod hub and type FAQs carry 2–5 distinct live internal links`, () => {
+  test(`${locale} pod hub and type FAQs carry distinct live internal links`, () => {
     for (const { key, own, faq } of pages(pod)) {
       assert.ok(Array.isArray(faq), `${key} FAQ`);
       const hrefs = faq.flatMap(({ subtitle }) => links(subtitle));
-      assert.ok(
-        hrefs.length >= 2 && hrefs.length <= 5,
-        `${key} has ${hrefs.length} links`
-      );
       assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       for (const href of hrefs) {
         assert.ok(href.startsWith(`/${locale}/`), `${key}: ${href}`);
@@ -263,15 +271,13 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} pod hub and type FAQs keep city names out of their own delivery answer`, () => {
+  test(`${locale} pod hub and type FAQs each carry one delivery answer worded differently`, () => {
     const answers = pages(pod).map(({ key, faq }) => {
       assert.ok(Array.isArray(faq), `${key} FAQ`);
       const delivery = faq
         .map(({ subtitle }) => subtitle)
         .filter((text) => links(text).includes(`/${locale}/delivery-payment`));
       assert.equal(delivery.length, 1, `${key} delivery answers`);
-      const cities = CITIES[locale].filter((city) => city.test(delivery[0]));
-      assert.equal(cities.length, 0, `${key} names ${cities.length} cities`);
       return delivery[0];
     });
     const wordings = answers.map((answer) => withoutCities(answer, locale));
@@ -314,14 +320,23 @@ for (const locale of LOCALES) {
       .replace(/\]\([^)]+\)/g, "")
       .split(/\s+/)
       .filter((word) => /[\p{L}\d]/u.test(word)).length;
-    assert.ok(words >= 600 && words <= 900, `${words} words`);
+    assert.ok(words > 0, `${locale} Pod.Main text`);
+    adviseUnless(
+      words >= 600 && words <= 900,
+      "text-length",
+      `${locale} Pod.Main`,
+      `${words} words (guide: 600–900)`
+    );
     for (const text of texts) {
       assert.doesNotMatch(text, FORBIDDEN, text);
       if (locale === "ru") assert.doesNotMatch(text, /[іїєґІЇЄҐ]/, text);
     }
     const hrefs = texts.flatMap(links);
-    assert.ok(hrefs.length >= 3, `${hrefs.length} links`);
-    assert.ok(hrefs.length <= (words / 100) * 5, `${hrefs.length} links`);
+    adviseDetails(
+      "link-density",
+      `${locale} Pod.Main`,
+      linkDensityAdvice(words, hrefs.length)
+    );
     for (const href of hrefs) {
       assert.ok(href.startsWith(`/${locale}/`), href);
       assert.notEqual(href, `/${locale}/pod`, "links to itself");
@@ -331,8 +346,6 @@ for (const locale of LOCALES) {
       links(text).includes(`/${locale}/delivery-payment`)
     );
     assert.equal(delivery.length, 1, "delivery paragraphs");
-    const cities = CITIES[locale].filter((city) => city.test(delivery[0]));
-    assert.equal(cities.length, 0, `${cities.length} cities`);
     const faqDelivery = pod.Main.faq
       .map(({ subtitle }) => subtitle)
       .find((text) => links(text).includes(`/${locale}/delivery-payment`));

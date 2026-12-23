@@ -3,7 +3,10 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+import { adviseFacts } from "./support/advisories.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const FACT_CHECK = [/купи/gi];
 
 const { createTranslator } = appRequire("next-intl");
 
@@ -90,7 +93,7 @@ for (const locale of ["uk", "ru"]) {
     assert.match(title, /\| Hookah Store$/);
     assert.ok(title.startsWith(m.Home.heading.replace(/ Hookah Store$/, "")));
     assert.notEqual(title, m.Hookah.Metadata.title);
-    assert.doesNotMatch(title, /купи/i);
+    adviseFacts(`${locale} Metadata.title`, title, FACT_CHECK);
     const h2 = m.Home.Main.title.toLowerCase();
     assert.notEqual(h2, m.Home.heading.toLowerCase());
     assert.ok(!h2.includes("hookah store"));

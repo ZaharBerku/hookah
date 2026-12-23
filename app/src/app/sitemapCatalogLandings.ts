@@ -19,7 +19,7 @@ import ukMessages from "../../messages/uk.json";
 
 const MESSAGES = { uk: ukMessages, ru: ruMessages };
 
-// A city page lists its whole section, and its own texts and delivery data date from the last edit.
+// City texts and delivery data may be newer than the listed products.
 const cityLastmod = (listed: Date | undefined) =>
   listed && listed > CITY_PAGES_EDITED_AT ? listed : CITY_PAGES_EDITED_AT;
 
@@ -28,7 +28,6 @@ export default function sitemapCatalogLandings(
   totals: Record<SitemapLocale, LandingTotals>
 ): MetadataRoute.Sitemap {
   return CATALOG_LANDINGS.flatMap((landing) => {
-    if (!landing.indexable) return [];
     const path = landingPath(landing);
     return (["uk", "ru"] as const)
       .filter(

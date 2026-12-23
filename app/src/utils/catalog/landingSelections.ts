@@ -31,7 +31,7 @@ const product = (id: number, name: string) => ({ id, name });
 const brands = (...slugs: string[]): SelectionCondition[] => [
   { field: "brand.slug", operator: "in", value: slugs }
 ];
-const packs = (...ids: number[]): SelectionCondition[] => [
+const byId = (...ids: number[]): SelectionCondition[] => [
   { field: "odId", operator: "in", value: ids }
 ];
 
@@ -124,6 +124,125 @@ export const LANDING_SELECTIONS: Record<
         product(652, "shahta-kalyanu-karma-3-0-mini-black")
       ],
       fill: brands("aroma", "gipsy", "hornet", "karma", "tiaga", "yahya")
+    },
+    zaporizhzhia: {
+      products: [
+        product(940, "kalyan-hornet-tube-chornij"),
+        product(915, "kalyan-hornet-capsule-chornij"),
+        product(935, "kalyan-hornet-trophy-chornij"),
+        product(938, "kalyan-hornet-tube-bilij"),
+        product(913, "kalyan-hornet-capsule-bilij"),
+        product(936, "kalyan-hornet-trophy-sribnij"),
+        product(939, "kalyan-hornet-tube-chervonij"),
+        product(914, "kalyan-hornet-capsule-chervonij"),
+        product(937, "kalyan-hornet-trophy-zolotij"),
+        product(941, "kalyan-hornet-tube-sinij"),
+        product(917, "kalyan-hornet-capsule-sinij"),
+        product(916, "kalyan-hornet-capsule-fioletovij")
+      ],
+      fill: byId(919, 920, 918, 934)
+    },
+    vinnytsia: {
+      products: [
+        product(587, "shahta-kalyanu-gramm-solo-black"),
+        product(288, "shahta-kalyanu-gramm-era-alien"),
+        product(589, "shahta-kalyanu-gramm-solo-blue"),
+        product(289, "shahta-kalyanu-gramm-era-andromeda"),
+        product(590, "shahta-kalyanu-gramm-solo-green"),
+        product(290, "shahta-kalyanu-gramm-era-dead-space"),
+        product(588, "shahta-kalyanu-gramm-solo-red"),
+        product(291, "shahta-kalyanu-gramm-era-voyager"),
+        product(586, "shahta-kalyanu-gramm-solo-silver"),
+        product(292, "shahta-kalyanu-gramm-era-stellar-wind"),
+        product(191, "kal-ya-n-gramm-solo-chornij"),
+        product(293, "shahta-kalyanu-gramm-era-big-bang")
+      ],
+      fill: byId(190, 294, 295, 287)
+    },
+    zhytomyr: {
+      products: [
+        product(922, "kalyan-hornet-flash-fioletovij"),
+        product(926, "kalyan-hornet-m490-bilij"),
+        product(928, "kalyan-hornet-max-chervonij"),
+        product(918, "kalyan-hornet-eco-01"),
+        product(923, "kalyan-hornet-flash-sinij"),
+        product(927, "kalyan-hornet-m490-chornij"),
+        product(929, "kalyan-hornet-max-chornij"),
+        product(924, "kalyan-hornet-flash-zhovtij"),
+        product(930, "kalyan-hornet-max-fioletovij"),
+        product(931, "kalyan-hornet-max-zelenij"),
+        product(234, "kalyan-yahya-stick"),
+        product(2230, "kalyan-yahya-stick-full-version")
+      ],
+      fill: byId(919, 920, 935, 936, 937)
+    },
+    khmelnytskyi: {
+      products: [
+        product(752, "shahta-kalyanu-aroma-charlie-mini-chornij"),
+        product(750, "shahta-kalyanu-aroma-charlie-chornij"),
+        product(751, "shahta-kalyanu-aroma-charlie-mini-bilij"),
+        product(749, "shahta-kalyanu-aroma-charlie-bilij"),
+        product(784, "shahta-kalyanu-aroma-yankee-mini-chornij"),
+        product(782, "shahta-kalyanu-aroma-yankee-chornij"),
+        product(785, "shahta-kalyanu-aroma-yankee-mini-bilij"),
+        product(783, "shahta-kalyanu-aroma-yankee-bilij"),
+        product(741, "shahta-kalyanu-aroma-x-ray-mini-chornij"),
+        product(781, "shahta-kalyanu-aroma-x-ray-chornij"),
+        product(742, "shahta-kalyanu-aroma-x-ray-mini-bilij"),
+        product(780, "shahta-kalyanu-aroma-x-ray-bilij")
+      ],
+      fill: byId(800, 802, 803, 804)
+    },
+    poltava: {
+      products: [
+        product(808, "shahta-kalyanu-tiaga-iris-chornij"),
+        product(587, "shahta-kalyanu-gramm-solo-black"),
+        product(811, "shahta-kalyanu-tiaga-iris-sinij"),
+        product(589, "shahta-kalyanu-gramm-solo-blue"),
+        product(814, "shahta-kalyanu-tiaga-iris-zelenij"),
+        product(590, "shahta-kalyanu-gramm-solo-green"),
+        product(809, "shahta-kalyanu-tiaga-iris-bordovij"),
+        product(588, "shahta-kalyanu-gramm-solo-red"),
+        product(810, "shahta-kalyanu-tiaga-iris-sirij"),
+        product(586, "shahta-kalyanu-gramm-solo-silver"),
+        product(813, "shahta-kalyanu-tiaga-iris-buzkovij"),
+        product(812, "shahta-kalyanu-tiaga-iris-rozhevij")
+      ],
+      fill: byId(817, 818, 816, 815)
+    },
+    cherkasy: {
+      products: [
+        product(644, "shahta-kalyanu-karma-1-1-black"),
+        product(647, "shahta-kalyanu-karma-1-2-black"),
+        product(648, "shahta-kalyanu-karma-3-0-black"),
+        product(656, "shahta-kalyanu-karma-3-1-black"),
+        product(660, "shahta-kalyanu-karma-3-2-black"),
+        product(663, "shahta-kalyanu-karma-3-3-black"),
+        product(643, "shahta-kalyanu-karma-1-1-brown"),
+        product(646, "shahta-kalyanu-karma-1-2-brown"),
+        product(649, "shahta-kalyanu-karma-3-0-brown"),
+        product(655, "shahta-kalyanu-karma-3-1-brown"),
+        product(662, "shahta-kalyanu-karma-3-2-yellow"),
+        product(667, "shahta-kalyanu-karma-3-3-brown")
+      ],
+      fill: byId(642, 645, 654, 657, 664, 665, 666)
+    },
+    rivne: {
+      products: [
+        product(892, "kalyan-totem-monolit-micra-space-black"),
+        product(222, "kalyan-yahya-skull-sinij"),
+        product(739, "shahta-kalyanu-aroma-mini-chornij"),
+        product(891, "kalyan-totem-monolit-micra-silver-shine"),
+        product(934, "kalyan-hornet-tower-mini"),
+        product(740, "shahta-kalyanu-aroma-mini-bilij"),
+        product(887, "kalyan-totem-monolit-micra-orange-acid"),
+        product(225, "kalyan-yahya-skull-chervonij"),
+        product(882, "kalyan-totem-monolit-micra-green-acid"),
+        product(752, "shahta-kalyanu-aroma-charlie-mini-chornij"),
+        product(881, "kalyan-totem-monolit-micra-emerald-green"),
+        product(751, "shahta-kalyanu-aroma-charlie-mini-bilij")
+      ],
+      fill: byId(879, 244, 245, 204)
     }
   },
   swipe: {
@@ -159,7 +278,7 @@ export const LANDING_SELECTIONS: Record<
           "beztyutyunova-sumish-swipe-melon-watermelon-dinya-kavun-50-gr"
         )
       ],
-      fill: packs(
+      fill: byId(
         1415,
         1401,
         1398,
@@ -222,7 +341,7 @@ export const LANDING_SELECTIONS: Record<
         ),
         product(139, "beztyutyunova-sumish-swipe-berry-splash-yagodi-50-gr")
       ],
-      fill: packs(
+      fill: byId(
         2293,
         2290,
         2285,
@@ -281,7 +400,7 @@ export const LANDING_SELECTIONS: Record<
           "beztyutyunova-sumish-swipe-orangecello-oranzhchello-50-gr"
         )
       ],
-      fill: packs(
+      fill: byId(
         2298,
         2296,
         1410,
@@ -344,7 +463,7 @@ export const LANDING_SELECTIONS: Record<
         product(155, "beztyutyutnova-sumish-swipe-cola-kola-50-gr"),
         product(138, "beztyutyunova-sumish-swipe-strawberry-poluniczya-50-gr")
       ],
-      fill: packs(
+      fill: byId(
         2282,
         1411,
         1399,
@@ -409,7 +528,7 @@ export const LANDING_SELECTIONS: Record<
           "beztyutyunova-sumish-swipe-grape-limeade-vinogradnij-limonad-50-gr"
         )
       ],
-      fill: packs(
+      fill: byId(
         2287,
         1415,
         1409,
@@ -437,6 +556,218 @@ export const LANDING_SELECTIONS: Record<
         135,
         132
       )
+    },
+    zaporizhzhia: {
+      products: [
+        product(
+          2301,
+          "beztyutyunova-sumish-swipe-ginger-lemonade-imbirnij-limonad-50-gr"
+        ),
+        product(
+          2303,
+          "beznikotinova-sumish-swipe-ginger-lemonade-imbirnij-limonad-100-gr"
+        ),
+        product(2305, "beztyutyunova-sumish-swipe-ginger-lemonade-250-g"),
+        product(
+          163,
+          "beztyutyunova-sumish-swipe-pink-lemonade-rozhevij-limonad-50-gr"
+        ),
+        product(
+          706,
+          "beznikotinova-sumish-swipe-pink-lemonade-pink-lemonejd-100-gr"
+        ),
+        product(1397, "beztyutyunova-sumish-swipe-pink-lemonade-250-g"),
+        product(
+          130,
+          "beztyutyunova-sumish-swipe-grape-limeade-vinogradnij-limonad-50-gr"
+        ),
+        product(
+          686,
+          "beznikotinova-sumish-swipe-grape-limeade-grejp-lajmejd-100-gr"
+        ),
+        product(1361, "beztyutyunova-sumish-swipe-grape-limeade-250-g"),
+        product(157, "beztyutyunova-sumish-swipe-lime-crush-lajm-50-gr"),
+        product(691, "beznikotinova-sumish-swipe-lime-crush-lajm-krash-100-gr"),
+        product(1377, "beztyutyunova-sumish-swipe-lime-crush-250-g")
+      ],
+      fill: byId(142, 688, 1379, 135, 701, 1389)
+    },
+    vinnytsia: {
+      products: [
+        product(
+          2287,
+          "beztyutyunova-sumish-swipe-zhushenka-zgushhene-moloko-50-gr"
+        ),
+        product(
+          674,
+          "beznikotinova-sumish-swipe-apple-tart-yabluko-tart-100-gr"
+        ),
+        product(1411, "beztyutyunova-sumish-swipe-apple-tart-250-g"),
+        product(
+          2283,
+          "beztyutyunova-sumish-swipe-pumpkin-pie-garbuzovij-pirig-50-gr"
+        ),
+        product(
+          722,
+          "beznikotinova-sumish-swipe-pumpkin-pie-garbuz-pirig-100-gr"
+        ),
+        product(1364, "beztyutyunova-sumish-swipe-pumpkin-pie-250-g"),
+        product(159, "beztyutyunova-sumish-swipe-tira-mi-su-tiramisu-50-gr"),
+        product(714, "beznikotinova-sumish-swipe-tiramisu-tiramisu-100-gr"),
+        product(1399, "beztyutyunova-sumish-swipe-tiramisu-250-g"),
+        product(
+          127,
+          "beztyutyunova-sumish-swipe-banana-jelly-bananove-zhele-50-gr"
+        ),
+        product(
+          676,
+          "beznikotinova-sumish-swipe-banana-jelly-banana-dzhelli-100-gr"
+        ),
+        product(1356, "beztyutyunova-sumish-swipe-banana-jelly-250-g")
+      ],
+      fill: byId(716, 1369, 133, 698, 1395)
+    },
+    zhytomyr: {
+      products: [
+        product(140, "beztyutyunova-sumish-swipe-blueberry-chorniczya-50-gr"),
+        product(668, "beznikotinova-sumish-swipe-blueberry-chorniczya-100-gr"),
+        product(1406, "beztyutyunova-sumish-swipe-blueberry-250-g"),
+        product(137, "beztyutyunova-sumish-swipe-raspberry-malina-50-gr"),
+        product(720, "beznikotinova-sumish-swipe-raspberry-malina-100-gr"),
+        product(1381, "beztyutyunova-sumish-swipe-raspberry-250-g"),
+        product(141, "beztyutyunova-sumish-swipe-currant-smorodina-50-gr"),
+        product(682, "beznikotinova-sumish-swipe-currant-smorodina-100-gr"),
+        product(1398, "beztyutyunova-sumish-swipe-currant-250-g"),
+        product(138, "beztyutyunova-sumish-swipe-strawberry-poluniczya-50-gr"),
+        product(711, "beznikotinova-sumish-swipe-strawberry-poluniczya-100-gr"),
+        product(1393, "beztyutyunova-sumish-swipe-strawberry-250-g")
+      ],
+      fill: byId(160, 712, 1415, 1414, 2300, 678, 1416)
+    },
+    khmelnytskyi: {
+      products: [
+        product(
+          2288,
+          "beztyutyunova-sumish-swipe-green-apple-zelene-yabluko-50-gr"
+        ),
+        product(
+          687,
+          "beznikotinova-sumish-swipe-green-apple-zelene-yabluko-100-gr"
+        ),
+        product(1368, "beztyutyunova-sumish-swipe-green-apple-250-g"),
+        product(
+          2298,
+          "beztyutyunova-sumish-swipe-apple-punch-yabluchnij-punsh-50-gr"
+        ),
+        product(671, "beznikotinova-sumish-swipe-apple-punch-epl-panch-100-gr"),
+        product(1410, "beztyutyunova-sumish-swipe-apple-punch-250-g"),
+        product(2285, "beztyutyunova-sumish-swipe-pear-grusha-50-gr"),
+        product(721, "beznikotinova-sumish-swipe-pear-grusha-100-gr"),
+        product(1363, "beztyutyunova-sumish-swipe-pear-250-g"),
+        product(150, "beztyutyunova-sumish-swipe-peach-persik-50-gr"),
+        product(705, "beznikotinova-sumish-swipe-peach-persik-100-gr"),
+        product(1390, "beztyutyunova-sumish-swipe-peach-250-g")
+      ],
+      fill: byId(151, 703, 1392, 674, 1411)
+    },
+    poltava: {
+      products: [
+        product(144, "beztyutyunova-sumish-swipe-mango-mango-50-gr"),
+        product(694, "beznikotinova-sumish-swipe-mango-mango-100-gr"),
+        product(1384, "beztyutyunova-sumish-swipe-mango-250-g"),
+        product(
+          153,
+          "beztyutyunova-sumish-swipe-pineapple-mango-ananas-mango-50-gr"
+        ),
+        product(
+          718,
+          "beznikotinova-sumish-swipe-pineapple-mango-ananas-mango-100-gr"
+        ),
+        product(1358, "beztyutyunova-sumish-swipe-pineapple-mango-250-g"),
+        product(
+          161,
+          "beztyutyunova-sumish-swipe-mango-orange-mint-mango-apelsin-m-yata-50-gr"
+        ),
+        product(
+          693,
+          "beznikotinova-sumish-swipe-mango-orange-mint-mango-apelsin-m-yata-100-gr"
+        ),
+        product(1382, "beztyutyunova-sumish-swipe-mango-orange-mint-250-g"),
+        product(152, "beztyutyunova-sumish-swipe-pineapple-ananas-50-gr"),
+        product(708, "beznikotinova-sumish-swipe-pineapple-ananas-100-gr"),
+        product(1355, "beztyutyunova-sumish-swipe-pineapple-250-g")
+      ],
+      fill: byId(149, 704, 1385, 2293, 702, 1383)
+    },
+    cherkasy: {
+      products: [
+        product(
+          2295,
+          "beztyutyunova-sumish-swipe-strawberry-milkshake-polunichnij-milkshejk-50-gr"
+        ),
+        product(
+          715,
+          "beznikotinova-sumish-swipe-strawberry-milkshake-poluniczya-milkshejk-100-gr"
+        ),
+        product(1394, "beztyutyunova-sumish-swipe-strawberry-milkshake-250-g"),
+        product(
+          2290,
+          "beztyutyunova-sumish-swipe-coconut-shake-kokosovij-shejk-50-gr"
+        ),
+        product(
+          680,
+          "beznikotinova-sumish-swipe-coconut-shake-kokos-shejk-100-gr"
+        ),
+        product(1374, "beztyutyunova-sumish-swipe-coconut-shake-250-g"),
+        product(138, "beztyutyunova-sumish-swipe-strawberry-poluniczya-50-gr"),
+        product(711, "beznikotinova-sumish-swipe-strawberry-poluniczya-100-gr"),
+        product(1393, "beztyutyunova-sumish-swipe-strawberry-250-g"),
+        product(
+          335,
+          "beztyutyunova-sumish-swipe-pina-colada-pina-kolada-50-gr"
+        ),
+        product(
+          707,
+          "beznikotinova-sumish-swipe-pina-colada-pina-kolada-100-gr"
+        ),
+        product(1373, "beztyutyunova-sumish-swipe-pina-colada-250-g")
+      ],
+      fill: byId(2287, 716, 1369, 2300, 678, 1416)
+    },
+    rivne: {
+      products: [
+        product(146, "beztyutyunova-sumish-swipe-melon-dinya-50-gr"),
+        product(697, "beznikotinova-sumish-swipe-melon-dinya-100-gr"),
+        product(1366, "beztyutyunova-sumish-swipe-melon-250-g"),
+        product(
+          148,
+          "beztyutyunova-sumish-swipe-melon-watermelon-dinya-kavun-50-gr"
+        ),
+        product(
+          699,
+          "beznikotinova-sumish-swipe-melon-watermelon-dinya-kavun-100-gr"
+        ),
+        product(1371, "beztyutyunova-sumish-swipe-melon-watermelon-250-g"),
+        product(
+          147,
+          "beztyutyunova-sumish-swipe-melon-blueberry-dinya-chorniczya-50-gr"
+        ),
+        product(
+          696,
+          "beznikotinova-sumish-swipe-melon-blueberry-dinya-chorniczya-100-gr"
+        ),
+        product(1409, "beztyutyunova-sumish-swipe-melon-blueberry-250-g"),
+        product(
+          154,
+          "beztyutyunova-sumish-swipe-watermelon-currant-kavun-smorodina-50-gr"
+        ),
+        product(
+          713,
+          "beznikotinova-sumish-swipe-watermelon-currant-kavun-smorodina-100-gr"
+        ),
+        product(1372, "beztyutyunova-sumish-swipe-watermelon-currant-250-g")
+      ],
+      fill: byId(140, 668, 1406, 141, 682, 1398)
     }
   },
   pod: {

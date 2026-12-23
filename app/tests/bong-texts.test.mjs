@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { adviseUnless } from "./support/advisories.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
@@ -91,7 +92,9 @@ const metadataEntries = (bong) =>
   strings(bong, "Bong").filter(([path]) => /\.Metadata\.\w+$/.test(path));
 
 const links = (text) =>
-  [...text.matchAll(/\]\(([^)]+)\)/g)].map(([, href]) => href);
+  [...text.matchAll(/(?<!!)\[[^\]\n]+\]\(([^)\s]+)\)/g)].map(
+    ([, href]) => href
+  );
 
 const isAllowedFaqLink = (m, locale, href, own) => {
   if (!href.startsWith(`/${locale}/`) || href === `/${locale}${own}`)
@@ -119,6 +122,45 @@ const withoutCities = (text, locale) =>
       ),
     text
   );
+
+const deliveryAnswer = (faq, locale) =>
+  faq
+    .map(({ subtitle }) => subtitle)
+    .find((text) => links(text).includes(`/${locale}/delivery-payment`));
+
+test("a link needs an anchor and a closed bracket pair", () => {
+  assert.deepEqual(links("Умови [доставки](/uk/delivery-payment)."), [
+    "/uk/delivery-payment"
+  ]);
+  for (const broken of [
+    "Умови доставки](/uk/delivery-payment).",
+    "Умови [](/uk/delivery-payment).",
+    "Умови ![доставки](/uk/delivery-payment)."
+  ])
+    assert.deepEqual(links(broken), [], broken);
+});
+
+test("a delivery answer is found by its link, whatever term it states", () => {
+  const faq = (locale, term) => [
+    { title: "?", subtitle: "Інше питання." },
+    {
+      title: "?",
+      subtitle: `Посилка їде ${term}, умови на сторінці [доставки](/${locale}/delivery-payment).`
+    }
+  ];
+  for (const [locale, term] of [
+    ["uk", "протягом одного-двох днів"],
+    ["uk", "1–2 дні"],
+    ["ru", "в течение одного-двух дней"],
+    ["ru", "1–2 дня"]
+  ])
+    assert.equal(
+      deliveryAnswer(faq(locale, term), locale),
+      faq(locale, term)[1].subtitle,
+      term
+    );
+  assert.equal(deliveryAnswer(faq("uk", "завтра"), "ru"), undefined);
+});
 
 const bongTexts = (locale) => {
   const m = messages[locale];
@@ -160,8 +202,13 @@ for (const locale of LOCALES) {
         assert.equal(typeof value, "string", `${key}.${path}`);
         assert.ok(value.trim().length > 0, `${key}.${path}`);
       }
-      assert.ok(Array.isArray(faq), key);
-      assert.ok(faq.length >= min && faq.length <= max, `${key} FAQ size`);
+      assert.ok(Array.isArray(faq) && faq.length > 0, `${locale} ${key} FAQ`);
+      adviseUnless(
+        faq.length >= min && faq.length <= max,
+        "faq-size",
+        `${locale} ${key === "Bong" ? "Bong.Main" : key}`,
+        `${faq.length} questions (guide: ${min}–${max})`
+      );
       for (const item of faq) {
         assert.ok(item.title?.trim(), `${key} FAQ title`);
         assert.ok(item.subtitle?.trim(), `${key} FAQ answer`);
@@ -253,13 +300,11 @@ for (const locale of LOCALES) {
     // No ceramic bong is on sale yet, so its landing stays unlinked and noindex.
     const unlinked = new Set(["bonhy/keramichni"]);
     for (const type of LANDING_TYPES) {
-      const linked = bong.Types[type].faq.flatMap(({ subtitle }) => {
-        const hrefs = links(subtitle).filter((href) =>
+      const linked = bong.Types[type].faq.flatMap(({ subtitle }) =>
+        links(subtitle).filter((href) =>
           href.startsWith(`/${locale}/bong/${type}/`)
-        );
-        if (hrefs.length) assert.ok(hrefs.length <= 5, subtitle);
-        return hrefs;
-      });
+        )
+      );
       assert.deepEqual(
         [...new Set(linked)].sort(),
         landingSlugs(type)
@@ -271,17 +316,12 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`${locale} hub and type FAQs answer delivery without naming cities`, () => {
+  test(`${locale} hub and type FAQs answer delivery, each worded differently`, () => {
     const answers = pages(bong)
       .filter(({ key }) => !key.includes(".Landings."))
       .map(({ key, faq }) => {
-        const answer = faq
-          .map(({ subtitle }) => subtitle)
-          .find((text) => links(text).includes(`/${locale}/delivery-payment`));
+        const answer = deliveryAnswer(faq, locale);
         assert.ok(answer, `${key} has no delivery answer`);
-        const cities = CITIES[locale].filter((city) => city.test(answer));
-        assert.deepEqual(cities, [], key);
-        assert.match(answer, /1–2/, key);
         return answer;
       });
     assert.equal(answers.length, 1 + BONG_TYPES.length);

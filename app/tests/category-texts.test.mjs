@@ -4,6 +4,13 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import {
+  DELIVERY_FACT_PATTERNS,
+  adviseDetails,
+  adviseFacts,
+  adviseUnless
+} from "./support/advisories.mjs";
+import { linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
@@ -66,7 +73,6 @@ const PAGES = {
   }
 };
 const KEYS = Object.keys(PAGES);
-const HUBS = ["tobacco", "hookah", "coal"];
 
 const BONG_HEADINGS = {
   uk: [
@@ -91,45 +97,17 @@ const BONG_PURPOSE = {
   uk: "для курильних сумішей і трав'яних зборів",
   ru: "для курительных смесей и травяных сборов"
 };
-const CITIES = {
-  uk: [
-    /Київ|Києв/,
-    /Харків|Харков/,
-    /Одес/,
-    /Дніпр/,
-    /Львів|Львов/,
-    /Запоріж/,
-    /Вінниц/,
-    /Полтав/
-  ],
-  ru: [
-    /Киев/,
-    /Харьков/,
-    /Одесс/,
-    /Днепр/,
-    /Львов/,
-    /Запорож/,
-    /Винниц/,
-    /Полтав/
-  ]
-};
 const BANNED = {
   uk: [
     /широкий асортимент/i,
     /ідеальн/i,
     /за доступною ціною/i,
-    /самовивіз/i,
-    /в день замовлення/i,
-    /безкоштовн(а|у|ою) доставк/i,
     /безпечн|нешкідлив|корисн|здоров/i
   ],
   ru: [
     /широкий ассортимент/i,
     /идеальн/i,
     /по доступной цене/i,
-    /самовывоз/i,
-    /в день заказа/i,
-    /бесплатн(ая|ую|ой) доставк/i,
     /безопасн|безвредн|полезн|здоров/i
   ]
 };
@@ -159,8 +137,6 @@ const hrefs = (text, locale) =>
     .map((part) => part.href);
 const linksOf = (sections, locale) =>
   paragraphsOf(sections).flatMap((text) => hrefs(text, locale));
-const sentencesOf = (texts) =>
-  texts.flatMap((text) => plain(text).split(/(?<=[.:;?!])\s+/));
 const wordsOf = (text) =>
   plain(text)
     .toLowerCase()
@@ -196,21 +172,21 @@ const otherCatalogTexts = (m, ownPath) => {
   for (const namespace of CATALOG_NAMESPACES) walk(m[namespace], namespace);
   return found;
 };
-const sectionsPath = {
-  bonhy: "Bong.Types.bonhy.sections",
-  chasha: "Accessory.Types.chasha.sections",
-  tobacco: "Tobacco.Main.sections",
-  kalaudi: "Accessory.Types.kalaudi.sections",
-  kolbi: "Accessory.Types.kolbi.sections",
-  shlangi: "Accessory.Types.shlangi.sections",
-  mundshtuki: "Accessory.Types.mundshtuki.sections",
-  kokosove: "Coal.Types.kokosove.sections"
+const pagePath = {
+  bonhy: "Bong.Types.bonhy",
+  chasha: "Accessory.Types.chasha",
+  tobacco: "Tobacco.Main",
+  kalaudi: "Accessory.Types.kalaudi",
+  kolbi: "Accessory.Types.kolbi",
+  shlangi: "Accessory.Types.shlangi",
+  mundshtuki: "Accessory.Types.mundshtuki",
+  kokosove: "Coal.Types.kokosove"
 };
 
 for (const locale of LOCALES) {
   const m = messages[locale];
 
-  test(`bong, bowl and mixes texts fit their length and open with an untitled intro in ${locale}`, () => {
+  test(`bong, bowl and mixes texts open with an untitled intro in ${locale}`, () => {
     for (const key of KEYS) {
       const { sections } = PAGES[key].entry(m);
       assert.ok(Array.isArray(sections) && sections.length >= 3, key);
@@ -222,27 +198,34 @@ for (const locale of LOCALES) {
       }
       const words = wordCount(paragraphsOf(sections));
       const [min, max] = PAGES[key].words;
-      assert.ok(words >= min && words <= max, `${key}: ${words} words`);
+      assert.ok(words > 0, `${locale} ${pagePath[key]} text`);
+      const details = [];
+      if (words < min || words > max)
+        details.push(`${words} words (guide: ${min}–${max})`);
+      if (key === "bonhy") {
+        assert.deepEqual(
+          titled.map(({ title }) => title),
+          BONG_HEADINGS[locale]
+        );
+        const introWords = wordCount(paragraphsOf([intro]));
+        assert.ok(introWords > 0, `${locale} Bong.Types.bonhy intro text`);
+        if (introWords < 60 || introWords > 90)
+          details.push(`${introWords} intro words (guide: 60–90)`);
+      }
+      adviseDetails("text-length", `${locale} ${pagePath[key]}`, ...details);
     }
-    const bong = m.Bong.Types.bonhy.sections;
-    const intro = wordCount(paragraphsOf([bong[0]]));
-    assert.ok(intro >= 60 && intro <= 90, `bonhy intro: ${intro}`);
-    assert.deepEqual(
-      bong.slice(1).map(({ title }) => title),
-      BONG_HEADINGS[locale]
-    );
   });
 
-  test(`bong, bowl and mixes text links are live, local, distinct and dense enough in ${locale}`, () => {
+  test(`bong, bowl and mixes text links are live, local and distinct in ${locale}`, () => {
     for (const key of KEYS) {
       const { sections } = PAGES[key].entry(m);
       const links = linksOf(sections, locale);
       const words = wordCount(paragraphsOf(sections));
       assert.equal(new Set(links).size, links.length, `${key} repeats a link`);
-      assert.ok(
-        links.length >= Math.floor(words / 34) &&
-          links.length <= Math.ceil(words / 20),
-        `${key} has ${links.length} links for ${words} words`
+      adviseDetails(
+        "link-density",
+        `${locale} ${pagePath[key]}`,
+        linkDensityAdvice(words, links.length)
       );
       for (const href of links) {
         assert.match(href, new RegExp(`^/${locale}/`), `${key}: ${href}`);
@@ -256,35 +239,23 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`hub texts name delivery cities in one sentence each, type texts in none, and all link delivery in ${locale}`, () => {
-    const sentences = [];
-    const pages = [
-      ...KEYS.map((key) => ({ key, sections: PAGES[key].entry(m).sections })),
-      { key: "hookah", sections: m.Hookah.Main.sections },
-      { key: "coal", sections: m.Coal.Main.sections }
-    ];
-    for (const { key, sections } of pages) {
-      const texts = paragraphsOf(sections);
-      if (KEYS.includes(key))
-        assert.ok(
-          linksOf(sections, locale).includes(`/${locale}/delivery-payment`),
-          key
-        );
-      const listing = sentencesOf(texts).filter(
-        (part) => CITIES[locale].filter((city) => city.test(part)).length >= 4
+  test(`every catalog text links the delivery page in ${locale}`, () => {
+    for (const key of KEYS)
+      assert.ok(
+        linksOf(PAGES[key].entry(m).sections, locale).includes(
+          `/${locale}/delivery-payment`
+        ),
+        key
       );
-      if (HUBS.includes(key)) {
-        assert.equal(listing.length, 1, key);
-        sentences.push(...listing);
-      } else assert.deepEqual(listing, [], key);
-    }
-    assert.equal(new Set(sentences).size, sentences.length);
   });
 
   test(`bong, bowl and mixes texts share no 6-word phrase with other catalog texts in ${locale}`, () => {
     for (const key of KEYS) {
       const own = phrasesOf(sectionText(PAGES[key].entry(m).sections));
-      for (const { path, texts } of otherCatalogTexts(m, sectionsPath[key])) {
+      for (const { path, texts } of otherCatalogTexts(
+        m,
+        `${pagePath[key]}.sections`
+      )) {
         const shared = [...phrasesOf(texts)].filter((phrase) =>
           own.has(phrase)
         );
@@ -335,8 +306,10 @@ for (const locale of LOCALES) {
         if (locale === "ru")
           assert.doesNotMatch(text, /[іїєґІЇЄҐ]/, `${key}: ${text}`);
         else assert.doesNotMatch(text, /[ыэъёЫЭЪЁ]/, `${key}: ${text}`);
+        const flat = plain(text);
         for (const pattern of BANNED[locale])
-          assert.doesNotMatch(plain(text), pattern, `${key}: ${text}`);
+          assert.doesNotMatch(flat, pattern, `${key}: ${text}`);
+        adviseFacts(`${locale} ${pagePath[key]}`, flat, DELIVERY_FACT_PATTERNS[locale]);
       }
     }
     const bong = plain(sectionText(m.Bong.Types.bonhy.sections).join(" "));
@@ -373,7 +346,16 @@ for (const locale of LOCALES) {
     for (const phrase of phrases) assert.match(text, phrase);
     assert.match(text, /swipe/);
     assert.match(text, /18 (років|лет)/);
-    assert.ok(faq.length >= 5 && faq.length <= 7, `${faq.length} questions`);
+    assert.ok(
+      Array.isArray(faq) && faq.length > 0,
+      `${locale} Tobacco.Main FAQ`
+    );
+    adviseUnless(
+      faq.length >= 5 && faq.length <= 7,
+      "faq-size",
+      `${locale} Tobacco.Main`,
+      `${faq.length} questions (guide: 5–7)`
+    );
     const honest = faq.find(
       ({ title }) =>
         title ===

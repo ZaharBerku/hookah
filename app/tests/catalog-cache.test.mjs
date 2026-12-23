@@ -599,7 +599,15 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
   const catalogPages = localePages.filter((page) =>
     /^app\/\[locale\]\/(tobacco|hookah|coal|accessory|bong|pod)\//.test(page)
   );
-  assert.equal(catalogPages.length, 100);
+  const { CATALOG_LANDINGS, landingPath } = createLoader({})(
+    join(src, "utils/catalog/catalogLandings.ts")
+  );
+  const registered = CATALOG_LANDINGS.map(
+    (landing) => `app/[locale]/${landingPath(landing)}/page.tsx`
+  );
+  for (const page of registered) assert.ok(catalogPages.includes(page), page);
+  const otherPages = catalogPages.filter((page) => !registered.includes(page));
+  assert.equal(otherPages.length, 43);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",

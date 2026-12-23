@@ -28,7 +28,7 @@ const {
   CATALOG_LANDINGS: REGISTRY,
   catalogLandingOf,
   getCatalogLandingMessages,
-  LANDING_SECTIONS,
+  CITY_SLUGS,
   landingCities
 } = loadSource("utils/catalog/catalogLandings.ts");
 const HOOKAH_LANDINGS = REGISTRY.filter(({ section }) => section === "hookah");
@@ -36,20 +36,6 @@ const hookahLandingOf = (slug) => catalogLandingOf("hookah", slug);
 const getHookahLandingMessages = (m, slug) =>
   getCatalogLandingMessages(m, "hookah", slug);
 const SLUGS = HOOKAH_LANDINGS.map(({ slug }) => slug);
-const CITY_SLUGS = [
-  "kyiv",
-  "kharkiv",
-  "lviv",
-  "odesa",
-  "dnipro",
-  "zaporizhzhia",
-  "vinnytsia",
-  "zhytomyr",
-  "khmelnytskyi",
-  "poltava",
-  "cherkasy",
-  "rivne"
-];
 const HOOKAH_DIR = resolve(src, "app/[locale]/hookah");
 
 const UP_TO_1500 = { field: "price", operator: "lte", value: 1500 };
@@ -357,11 +343,14 @@ const strapi =
       GetLandingPicks: selection,
       GetLandingFill: selection,
       GetLandingSelection: selection,
-      GetProductsRange: () => ({
-        products: connection(total),
+      GetProductsOrder: () => ({
+        products: {
+          ...connection(total),
+          data: Array.from({ length: total }, (_, index) => card(index + 1))
+        },
         counted: connection(0)
       }),
-      GetProductsOrder: () => ({
+      GetProductsRange: () => ({
         products: connection(total),
         counted: connection(0)
       }),
@@ -546,27 +535,15 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`a hookah landing with products is indexable unless it is a city without search demand in ${locale}`, async (t) => {
+  test(`a hookah landing with products is indexable in ${locale}`, async (t) => {
     withBase(t);
-    for (const { slug, indexable } of HOOKAH_LANDINGS) {
+    for (const { slug } of HOOKAH_LANDINGS) {
       const metadata = await loadRoute(
         slug,
         strapi({ total: 5 })
       ).generateMetadata(request(locale));
-      assert.deepEqual(
-        metadata.robots,
-        indexable ? undefined : { index: false, follow: true },
-        slug
-      );
+      assert.equal(metadata.robots, undefined, slug);
     }
-    assert.deepEqual(
-      HOOKAH_LANDINGS.filter(({ indexable }) => !indexable).map(
-        ({ slug }) => slug
-      ),
-      CITY_SLUGS.filter(
-        (slug) => !["kyiv", "kharkiv", "lviv", "odesa", "dnipro"].includes(slug)
-      )
-    );
   });
 
   test(`a later hookah landing page numbers its title and canonical in ${locale}`, async (t) => {
@@ -676,19 +653,13 @@ for (const locale of LOCALES) {
       .filter((href) => !href.endsWith("/delivery-payment"));
     assert.deepEqual(
       [...cityLinks].sort(),
-      LANDING_SECTIONS.hookah.indexable
-        .map((slug) => `/${locale}/hookah/${slug}`)
-        .sort()
+      CITY_SLUGS.map((slug) => `/${locale}/hookah/${slug}`).sort()
     );
     const text = [
       ...sections.flatMap(({ paragraphs }) => paragraphs),
       ...Hookah.Main.faq.map(({ subtitle }) => subtitle)
     ].join(" ");
-    for (const slug of SLUGS.filter(
-      (slug) =>
-        !CITY_SLUGS.includes(slug) ||
-        LANDING_SECTIONS.hookah.indexable.includes(slug)
-    ))
+    for (const slug of SLUGS)
       assert.ok(text.includes(`](/${locale}/hookah/${slug})`), slug);
   });
 }
@@ -925,7 +896,8 @@ test("hookah landings are listed only in locales where they have products", asyn
     "/ru/hookah/kyiv",
     "/uk/hookah/kalyany-do-1500-hrn",
     "/uk/hookah/kyiv",
-    "/uk/hookah/odesa"
+    "/uk/hookah/odesa",
+    "/uk/hookah/rivne"
   ]);
   const kyiv = entries.find(({ url }) => url === `${BASE}/uk/hookah/kyiv`);
   assert.equal(kyiv.priority, 0.5);

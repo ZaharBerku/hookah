@@ -29,7 +29,7 @@ const registry = createLoader({})(
 
 const TYPE_SLUGS = ["do-500-hrn", "z-ekranom", "z-knopkoiu"];
 const CARTRIDGE_SLUGS = ["dlia-elfx", "0-6-om", "0-8-om"];
-const CITIES = ["kyiv", "kharkiv", "odesa", "dnipro", "lviv"];
+const CITIES = registry.CITY_SLUGS;
 
 const appDir = join(src, "app");
 const walk = (dir) =>
@@ -283,7 +283,7 @@ for (const locale of LOCALES) {
     );
   });
 
-  test(`the five pod city pages are indexable when their selection has products, in ${locale}`, async (t) => {
+  test(`pod city pages are indexable with texts and products in ${locale}`, async (t) => {
     withBase(t);
     for (const city of CITIES) {
       const empty = loadLanding(0).catalogLandingRoute("pod", city);
@@ -294,13 +294,15 @@ for (const locale of LOCALES) {
       );
       const route = loadLanding(5, true).catalogLandingRoute("pod", city);
       const metadata = await route.generateMetadata(request(locale));
-      assert.deepEqual(
-        metadata.robots,
-        ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"].includes(city)
-          ? undefined
-          : { index: false, follow: true },
-        city
-      );
+      if (!registry.getCatalogLandingMessages(messages[locale], "pod", city)) {
+        assert.equal(metadata.robots.index, false, city);
+        await assert.rejects(
+          route.Page(request(locale)),
+          (error) => error === NOT_FOUND
+        );
+        continue;
+      }
+      assert.equal(metadata.robots, undefined, city);
       assert.equal(
         metadata.alternates.canonical,
         `${BASE}/${locale}/pod/pod-systemy/${city}`

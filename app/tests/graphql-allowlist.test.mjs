@@ -92,7 +92,40 @@ test("the proxy accepts a listing page of 24 or 48 cards and no other size", () 
   }
 });
 
-test("a listing document from before the page-size variable still paginates", () => {
+test("the proxy accepts the page size of every listing", () => {
+  const { listPageSize } = load(resolve(src, "utils/catalog/productPage.ts"));
+  const { Category } = load(resolve(src, "utils/types/enum.ts"));
+  const range = print(schema.GET_PRODUCTS_RANGE_QUERY);
+  for (const category of [...Object.values(Category), null]) {
+    const pageSize = listPageSize(category);
+    for (const name of LISTING_DOCUMENTS) {
+      assert.equal(
+        isAllowedGraphqlRequest(print(schema[name]), {
+          locale: "uk",
+          page: 2,
+          pageSize
+        }),
+        true,
+        `${name} ${category}`
+      );
+    }
+    assert.equal(
+      isAllowedGraphqlRequest(range, {
+        locale: "uk",
+        start: pageSize,
+        limit: pageSize
+      }),
+      true,
+      `range ${category}`
+    );
+  }
+});
+
+// A previous document carries its page size in the text or, once regenerated, as a variable.
+const sizeOf = (query) =>
+  /\$pageSize: Int!/.test(query) ? { pageSize: 48 } : {};
+
+test("a listing document of the previous deployment still paginates", () => {
   for (const name of [
     "GetProductsQuery",
     "GetTopProducts",
@@ -100,9 +133,12 @@ test("a listing document from before the page-size variable still paginates", ()
     "GetDiscountProducts"
   ]) {
     const query = previousDocuments[name];
-    assert.match(query, /pageSize: 24, page: \$page/, name);
     assert.equal(
-      isAllowedGraphqlRequest(query, { locale: "uk", page: 2 }),
+      isAllowedGraphqlRequest(query, {
+        locale: "uk",
+        page: 2,
+        ...sizeOf(query)
+      }),
       true,
       name
     );
@@ -118,19 +154,15 @@ test("the proxy rejects the Strapi 4 spelling of an allowed document", () => {
 });
 
 test("catalogue tabs opened before pack weights can still paginate", () => {
-  const { PRODUCT_ATTRIBUTES_FRAGMENT } = load(
-    resolve(src, "query/fragments.ts")
+  const query = previousDocuments.GetProductsQuery.replace(
+    /\nfragment ProductCard[\s\S]*?\n}\n/,
+    "\n"
+  ).replace("...ProductCard", "...ProductAttributes");
+  assert.doesNotMatch(query, /ProductCard/);
+  assert.equal(
+    isAllowedGraphqlRequest(query, { locale: "uk", page: 2, ...sizeOf(query) }),
+    true
   );
-  const query =
-    print(PRODUCT_ATTRIBUTES_FRAGMENT) +
-    `
-    query GetProductsQuery($locale: I18NLocaleCode!, $filters: ProductFiltersInput, $page: Int, $sort: [String] = ["numberOf:desc", "createdAt:desc"]) {
-      products: products_connection(locale: $locale, filters: $filters, pagination: {pageSize: 24, page: $page}, sort: $sort) {
-        data { ...ProductAttributes }
-        meta { pagination { pageCount total page pageSize } }
-      }
-    }`;
-  assert.equal(isAllowedGraphqlRequest(query, { locale: "uk", page: 2 }), true);
   assert.equal(
     isAllowedGraphqlRequest(query, { sort: ["unknown:asc"] }),
     false

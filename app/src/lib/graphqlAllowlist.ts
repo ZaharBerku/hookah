@@ -38,9 +38,10 @@ const isPlainObject = (value: unknown): value is Variables =>
 const hasOnlyKeys = (value: unknown, keys: string[]) =>
   isPlainObject(value) && Object.keys(value).every((key) => keys.includes(key));
 
-const MAX_RANGE_LIMIT = 48;
+// Tabs of an earlier release keep sending the size they knew.
+const LIST_PAGE_SIZES: readonly number[] = [24, 48];
+const MAX_RANGE_LIMIT = Math.max(...LIST_PAGE_SIZES);
 const MAX_SEARCH_LIMIT = 24;
-const LIST_PAGE_SIZES: readonly unknown[] = [24, 48];
 
 const isIntegerBetween = (value: unknown, min: number, max: number) =>
   Number.isInteger(value) &&
@@ -195,7 +196,7 @@ const checkPageSize = (
   return {
     ...operation,
     validate: (variables) =>
-      LIST_PAGE_SIZES.includes(variables.pageSize) &&
+      LIST_PAGE_SIZES.includes(variables.pageSize as number) &&
       (validate?.(variables) ?? true)
   };
 };

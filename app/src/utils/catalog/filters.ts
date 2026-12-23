@@ -1,4 +1,5 @@
 import { NO_PROMO_CATEGORIES } from "./categories";
+import { SORT_PARAM } from "./sort";
 
 export type ListFilters = Record<string, unknown>;
 
@@ -182,6 +183,19 @@ export const parseFilterParams = (
   }
   return result;
 };
+
+export const PAGE_PARAM = "page";
+
+// A new parameter a listing reads belongs here, or the middleware drops it.
+export const LISTING_QUERY_KEYS: readonly string[] = [
+  PAGE_PARAM,
+  SORT_PARAM,
+  ...FILTER_FIELDS
+];
+
+export const hasListingQuery = (search: URLSearchParams) =>
+  LISTING_QUERY_KEYS.some((key) => search.has(key)) ||
+  Object.keys(parseFilterParams(search)).length > 0;
 
 const COUNTED_LIST_OPERATORS = new Set(["in", "notIn"]);
 

@@ -1,0 +1,94 @@
+export const CARRIER_METHODS: readonly string[] = [
+  "searchSettlements",
+  "getWarehouses"
+];
+export const LOOKUP_TEXT_LIMIT = 100;
+
+export const LOOKUP_CACHE =
+  "public, s-maxage=3600, stale-while-revalidate=3600";
+
+const DEFAULT_METHOD = "searchSettlements";
+const PAGE = /^[1-9]\d?$/;
+const LAST_PAGE = 50;
+const LOOKUP_PARAMS = new Set([
+  "method",
+  "location",
+  "page",
+  "cityName",
+  "findByString",
+  "settlementRef",
+  "typeOfWarehouseRef",
+  "warehouseRef"
+]);
+
+type Language = "uk" | "ru";
+
+const isLanguage = (value: string): value is Language =>
+  value === "uk" || value === "ru";
+
+export type CarrierLookup = {
+  method: string;
+  language: Language;
+  cityName: string;
+  findByString: string;
+  settlementRef: string;
+  typeOfWarehouseRef: string;
+  warehouseRef: string;
+  page: number;
+};
+
+export const parseCarrierLookup = (
+  params: URLSearchParams
+): { ok: true; request: CarrierLookup } | { ok: false } => {
+  const names = Array.from(params.keys());
+  const method = params.get("method") ?? DEFAULT_METHOD;
+  const language = params.get("location") ?? "uk";
+  const page = params.get("page") ?? "1";
+  const texts = {
+    cityName: params.get("cityName") ?? "",
+    findByString: params.get("findByString") ?? "",
+    settlementRef: params.get("settlementRef") ?? "",
+    typeOfWarehouseRef: params.get("typeOfWarehouseRef") ?? "",
+    warehouseRef: params.get("warehouseRef") ?? ""
+  };
+  if (
+    // The CDN keys by the full query: an ignored or repeated name would be one more carrier call.
+    names.some((name) => !LOOKUP_PARAMS.has(name)) ||
+    new Set(names).size !== names.length ||
+    !CARRIER_METHODS.includes(method) ||
+    !isLanguage(language) ||
+    !PAGE.test(page) ||
+    Number(page) > LAST_PAGE ||
+    Object.values(texts).some((text) => text.length > LOOKUP_TEXT_LIMIT)
+  ) {
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    request: {
+      method,
+      language,
+      ...texts,
+      page: Number(page)
+    }
+  };
+};
+
+export const carrierBody = (
+  request: CarrierLookup,
+  apiKey: string | undefined
+) => ({
+  apiKey,
+  modelName: "Address",
+  calledMethod: request.method,
+  methodProperties: {
+    FindByString: request.findByString,
+    SettlementRef: request.settlementRef,
+    TypeOfWarehouseRef: request.typeOfWarehouseRef,
+    CityName: request.cityName,
+    Limit: "15",
+    Page: String(request.page),
+    Language: request.language,
+    ...(request.warehouseRef && { Ref: request.warehouseRef })
+  }
+});

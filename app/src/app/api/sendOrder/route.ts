@@ -8,6 +8,7 @@ import { placeOrder } from "@/lib/placeOrder";
 import { createRateLimiter } from "@/lib/rateLimit";
 import { readLimitedBody } from "@/lib/readLimitedBody";
 import {
+  MIN_MUTATION_MS,
   claimOrderNotification,
   markOrderNotified,
   strapiGraphql
@@ -55,6 +56,8 @@ export async function POST(request: NextRequest) {
 
   const startedAt = Date.now();
   const strapiDeadline = startedAt + STRAPI_BUDGET_MS;
+  const lookupRetryDeadline = strapiDeadline - MIN_MUTATION_MS;
+  let retried = false;
   // A replay of an order accepted by an earlier request moved no stock, so it refreshes nothing.
   let createAttempted = false;
   const clientIp = await getClientIp();
@@ -64,16 +67,30 @@ export async function POST(request: NextRequest) {
     headers
   } = await placeOrder(body, {
     graphql: (query, variables, options) => {
-      if (query === CREATE_ORDER_MUTATION) createAttempted = true;
+      if (options?.recovery) {
+        return strapiGraphql(
+          query,
+          variables,
+          STRAPI_RECOVERY_TIMEOUT_MS,
+          strapiDeadline
+        );
+      }
+      const isCreate = query === CREATE_ORDER_MUTATION;
+      if (isCreate) createAttempted = true;
+      // Once a retry has spent time, a later lookup must end early enough for the create too.
+      const callDeadline =
+        retried && !isCreate ? lookupRetryDeadline : strapiDeadline;
       return strapiGraphql(
         query,
         variables,
-        options?.recovery
-          ? STRAPI_RECOVERY_TIMEOUT_MS
-          : Math.min(
-              STRAPI_CALL_TIMEOUT_MS,
-              Math.max(strapiDeadline - Date.now(), 1)
-            )
+        Math.min(
+          STRAPI_CALL_TIMEOUT_MS,
+          Math.max(callDeadline - Date.now(), 1)
+        ),
+        isCreate ? strapiDeadline : lookupRetryDeadline,
+        () => {
+          retried = true;
+        }
       );
     },
     notify: sendTelegramMessages,

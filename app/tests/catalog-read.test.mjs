@@ -1751,10 +1751,10 @@ test("a page whose render straddles a publication of its data is kept a minute a
   assert.equal(straddled.store.revalidate, 60);
   assert.deepEqual(world.purged, []);
   await world.settled();
-  assert.equal(world.purged.length, 1, JSON.stringify(world.purged));
-  const [[tag, ...others]] = world.purged;
+  const [[tag]] = world.purged;
   assert.match(tag, /^catalog:r:/);
-  assert.deepEqual(others, []);
+  // Deleted again later, for a page stored after the first deletion.
+  assert.deepEqual(world.purged, [[tag], [tag]]);
   assert.ok(straddled.store.tags.includes(tag));
 });
 

@@ -106,6 +106,8 @@ const MAX_UNSTORED = 1000;
 const MAX_TAG_LENGTH = 256;
 const HEAL_DELAY_MS = 2000;
 const HEAL_RETRY_MS = 5000;
+// Longer than a render takes after its check, so a page stored past the first deletion goes too.
+const HEAL_AGAIN_MS = 10_000;
 /** How long after a publication its previous answer may still be served while the new one fails to load. */
 export const STALE_LIMIT_MS = 60 * 60 * 1000;
 
@@ -1129,6 +1131,7 @@ export const confirmCatalogRender = async () => {
     .map(({ tag }) => tag);
   addPageTags(tags);
   healAfter(async () => true, tags);
+  healAfter(async () => true, tags, HEAL_AGAIN_MS);
 };
 
 // Only an identity the CMS withdrew keeps its 404 until a publication; any other missing product is

@@ -70,6 +70,7 @@ export default async function Brand(props: {
       category: Category.COAL,
       page: "/coal/*",
       type: params.type,
+      brandSlug: params.brand,
       searchParams
     })
   ]);

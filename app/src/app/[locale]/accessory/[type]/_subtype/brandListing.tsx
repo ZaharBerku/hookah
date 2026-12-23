@@ -89,6 +89,7 @@ export async function subtypeBrandPage(
       page: "/accessory/*",
       type,
       subtype,
+      brandSlug: brand,
       searchParams
     })
   ]);

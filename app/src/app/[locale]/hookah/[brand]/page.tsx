@@ -151,6 +151,7 @@ export default async function Brand(props: {
       locale,
       category: Category.HOOKAH,
       page: "/hookah/*",
+      brandSlug: params.brand,
       searchParams
     })
   ]);

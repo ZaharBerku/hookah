@@ -77,7 +77,7 @@ const setUp = () => {
   globalThis.fetch = withCatalogState(catalog, async (url, init) => {
     const body = JSON.parse(init.body);
     calls.push(body.operationName);
-    const next = answers[body.operationName](body.variables);
+    const next = await answers[body.operationName](body.variables);
     if (next instanceof Error) throw next;
     const { status = 200, body: payload = { data: next } } =
       next?.status !== undefined ? next : {};
@@ -99,6 +99,7 @@ const setUp = () => {
     );
   const { listingFilter } = load(join(src, "lib/listingFilter.ts"));
   return {
+    listingFilter: (read) => listingFilter({ category: "bong", ...read }),
     listingFilterMissing: async (read) =>
       (await listingFilter({ category: "bong", ...read })).filterMissing,
     ...load(join(src, "lib/productList.ts")),
@@ -142,6 +143,41 @@ test("a missing filter record is kept in the data cache", async () => {
   await settle();
   assert.deepEqual(storedOperations(incrementalCache), ["GetFilterQuery"]);
   await read();
+  assert.deepEqual(calls, ["GetFilterQuery"]);
+});
+
+test("a filter answer that arrives after the cap is kept for the next render", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const { listingFilter, CLIENT_LIST_TIMEOUT_MS, answers, calls, render } =
+    setUp();
+  const PRICE = [{ generalName: "price" }];
+  let answer;
+  answers.GetFilterQuery = () =>
+    new Promise((done) => {
+      answer = () => done(filterAnswer(PRICE));
+    });
+  const flush = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  };
+  const read = () =>
+    render(() =>
+      listingFilter({ locale: "uk", page: "/bong/bonhy", type: "bonhy" })
+    );
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  let first;
+  read().then((value) => (first = value));
+  await flush();
+  assert.deepEqual(calls, ["GetFilterQuery"]);
+  t.mock.timers.tick(CLIENT_LIST_TIMEOUT_MS);
+  await flush();
+  assert.deepEqual(first, { filterMissing: false, initialFilter: null });
+  answer();
+  await flush();
+  t.mock.timers.reset();
+  assert.deepEqual(await read(), {
+    filterMissing: false,
+    initialFilter: { filter: PRICE, brands: [] }
+  });
   assert.deepEqual(calls, ["GetFilterQuery"]);
 });
 

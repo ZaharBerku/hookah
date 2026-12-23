@@ -68,6 +68,7 @@ export default async function Brand(props: {
       locale,
       category: Category.TOBACCO,
       page: "/tobacco/*",
+      brandSlug: params.brand,
       searchParams
     })
   ]);

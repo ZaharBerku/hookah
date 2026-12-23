@@ -12,11 +12,19 @@ const { brandFiltersForPage } = createLoader({})(
   resolve(src, "utils/catalog/filterBrands.ts")
 );
 
+const productList = createLoader({
+  "@/lib/server": { cachedQuery: async () => ({}) }
+})(resolve(src, "lib/productList.ts"));
+const { CLIENT_LIST_TIMEOUT_MS } = productList;
+
 const loadRead = (answer, { timeoutMs = 1_000 } = {}) => {
   const requests = [];
   const { listingFilter, listingFilterOrShared } = createLoader({
     "@/query/filter": { GET_FILTER_QUERY },
-    "@/lib/productList": { listingReadBudget: () => ({ timeoutMs }) },
+    "@/lib/productList": {
+      CLIENT_LIST_TIMEOUT_MS,
+      listingReadBudget: () => ({ timeoutMs })
+    },
     "@/lib/server": {
       cachedQuery: async (request) => {
         requests.push(request);
@@ -123,6 +131,116 @@ test("a failed or slow filter read leaves the filter to the browser", async (t) 
     { filterMissing: false, initialFilter: null }
   );
   assert.equal(error.mock.callCount(), 2);
+});
+
+const watch = (promise) => {
+  const state = { settled: false };
+  promise.then((value) => Object.assign(state, { settled: true, value }));
+  return state;
+};
+
+const flush = () => new Promise((done) => setImmediate(done));
+
+const never = () => new Promise(() => {});
+
+const answerAfter = (ms, value) =>
+  new Promise((done) => setTimeout(() => done(value), ms));
+
+test("a filter read that never settles holds the page no longer than the cap", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  for (const [budget, cap] of [
+    [40_000, CLIENT_LIST_TIMEOUT_MS],
+    [1_000, 1_000]
+  ]) {
+    const { listingFilter } = loadRead(never, { timeoutMs: budget });
+    const read = watch(
+      listingFilter({ locale: "uk", category: "hookah", page: "/hookah" })
+    );
+    t.mock.timers.tick(cap - 1);
+    await flush();
+    assert.equal(read.settled, false, `budget ${budget}`);
+    t.mock.timers.tick(1);
+    await flush();
+    assert.deepEqual(
+      read.value,
+      { filterMissing: false, initialFilter: null },
+      `budget ${budget}`
+    );
+  }
+});
+
+test("a filter read that answers inside the cap is used", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const { listingFilter } = loadRead(
+    () => answerAfter(CLIENT_LIST_TIMEOUT_MS - 1, record(PRICE)),
+    { timeoutMs: 40_000 }
+  );
+  const read = watch(
+    listingFilter({ locale: "uk", category: "coal", page: "/coal" })
+  );
+  t.mock.timers.tick(CLIENT_LIST_TIMEOUT_MS - 1);
+  await flush();
+  assert.deepEqual(read.value, {
+    filterMissing: false,
+    initialFilter: { filter: PRICE, brands: BRANDS }
+  });
+});
+
+test("the own and the shared accessory reads share one cap", async (t) => {
+  t.mock.method(console, "error", () => {});
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const ownTakes = 2_000;
+  const { listingFilterOrShared, requests } = loadRead(
+    ({ variables }) =>
+      variables.page === "/accessory/*"
+        ? never()
+        : answerAfter(ownTakes, record(null)),
+    { timeoutMs: 40_000 }
+  );
+  const read = watch(
+    listingFilterOrShared({
+      locale: "uk",
+      category: "accessory",
+      page: "/accessory/kolbi",
+      fallback: "/accessory/*",
+      type: "kolbi"
+    })
+  );
+  t.mock.timers.tick(ownTakes);
+  await flush();
+  assert.equal(requests.length, 2);
+  t.mock.timers.tick(CLIENT_LIST_TIMEOUT_MS - ownTakes - 1);
+  await flush();
+  assert.equal(read.settled, false);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.deepEqual(read.value, {
+    page: "/accessory/*",
+    filterMissing: false,
+    initialFilter: null
+  });
+});
+
+test("a brand page gets the filter groups without the brand list", async () => {
+  const { listingFilter, requests } = loadRead(async () => record(PRICE));
+  assert.deepEqual(
+    await listingFilter({
+      locale: "uk",
+      category: "hookah",
+      page: "/hookah/*",
+      brandSlug: "yahya"
+    }),
+    { filterMissing: false, initialFilter: { filter: PRICE, brands: [] } }
+  );
+  assert.equal(
+    JSON.stringify(requests[0].variables),
+    JSON.stringify({
+      locale: "uk",
+      page: "/hookah/*",
+      brandFilters: brandFiltersForPage("/hookah/*")
+    })
+  );
 });
 
 test("a tobacco listing reads no filter on the server", async () => {
@@ -329,10 +447,6 @@ const { decodeFilterPage } = createLoader({})(
   resolve(src, "utils/catalog/filterPageKey.ts")
 );
 
-const productList = createLoader({
-  "@/lib/server": { cachedQuery: async () => ({}) }
-})(resolve(src, "lib/productList.ts"));
-
 const renderRoute = async (route, params, filterFor = () => PRICE) => {
   const { readFileSync } = await import("node:fs");
   const { createTranslator } = appRequire("next-intl");
@@ -416,6 +530,7 @@ const FILTERED_ROUTES = [
   ["accessory/[type]/hlyniani/[brand]", { type: "chasha", brand: "yahya" }],
   ["pod", {}, "/pod"],
   ["pod/[type]", { type: "pod-systemy" }],
+  ["pod/[type]/[brand]", { type: "pod-systemy", brand: "yahya" }],
   ["bong", {}, "/bong"],
   ["bong/[type]", { type: "bonhy" }],
   ["bong/[type]/[brand]", { type: "bonhy", brand: "yahya" }],
@@ -434,7 +549,7 @@ test("every filtered listing reads its filter on the server with the browser's v
     assert.equal(page.props.filterMissing, false, route);
     assert.deepEqual(
       page.props.initialFilter,
-      { filter: PRICE, brands: BRANDS },
+      { filter: PRICE, brands: params.brand ? [] : BRANDS },
       route
     );
   }

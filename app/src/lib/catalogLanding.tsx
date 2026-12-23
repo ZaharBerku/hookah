@@ -129,7 +129,14 @@ async function listingContent(
       ...listing,
       path: landingPath(landing)
     }),
-    listingFilter({ locale, category, page: filterPage, type, searchParams })
+    listingFilter({
+      locale,
+      category,
+      page: filterPage,
+      type,
+      brandSlug,
+      searchParams
+    })
   ]);
   const label = await listPageHeading(
     locale,

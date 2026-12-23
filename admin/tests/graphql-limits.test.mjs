@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 import { storefrontDocuments } from "./support/storefront-documents.mjs";
 
 const require = createRequire(import.meta.url);
+const depthLimit = createRequire(require.resolve("@strapi/plugin-graphql/package.json"))("graphql-depth-limit");
 const { Lexer, Source, TokenKind, buildSchema, parse, validate } = require("graphql");
 const {
   MAX_GRAPHQL_ALIASES,
@@ -12,6 +13,8 @@ const {
   MAX_GRAPHQL_TOKENS,
   graphqlCost,
   graphqlCostRule,
+  graphqlGuard,
+  graphqlRefusals,
 } = require("../src/storefront/graphql-limits.js");
 
 const schema = buildSchema("type Query { a: Int, q: Query }");
@@ -68,6 +71,59 @@ describe("the cost of a GraphQL document", () => {
     assert.deepEqual(graphqlCost(parse("{ ...F } fragment F on Query { a ...F }")), { aliases: 0, fields: 1 });
     const pair = "fragment F on Query { a ...G } fragment G on Query { a ...F }";
     assert.deepEqual(graphqlCost(parse(`{ ...F } ${pair}`)), { aliases: 0, fields: 2 });
+  });
+});
+
+describe("the documents refused before validation", () => {
+  const refusals = (text, limits) => graphqlRefusals(parse(text), limits);
+  const nest = (levels, leaf = "a") => "q { ".repeat(levels) + leaf + " }".repeat(levels);
+
+  test("depth is counted through fragments and exactly as the plugin's own rule counts it", () => {
+    const documents = [
+      ["{ a }", 0],
+      [`{ ${nest(3)} }`, 3],
+      [`{ ${nest(2)} ${nest(3)} } query B { ${nest(4)} }`, 4],
+      [`{ ${nest(2, "... on Query { ...F }")} } fragment F on Query { ${nest(2)} ...G } fragment G on Query { ${nest(3)} }`, 5],
+      [`{ __schema { types { fields { name } } } }`, 0],
+      [`{ q { __schema { types { name } } } }`, 1],
+    ];
+    for (const [text, depth] of documents) {
+      const byPlugin = (maxDepth) => validate(schema, parse(text), [depthLimit(maxDepth)]).length > 0;
+      assert.deepEqual(refusals(text, { maxDepth: depth }), [], text);
+      assert.equal(byPlugin(depth), false, text);
+      if (depth === 0) continue;
+      assert.deepEqual(refusals(text, { maxDepth: depth - 1 }), [`The document nests deeper than ${depth - 1} levels`], text);
+      assert.equal(byPlugin(depth - 1), true, text);
+    }
+  });
+
+  test("a fragment that repeats a name, is missing or reaches itself is named", () => {
+    assert.deepEqual(refusals("{ ...F } fragment F on Query { a } fragment F on Query { a }"), ['There can be only one fragment named "F"']);
+    assert.deepEqual(refusals("{ ...F ...F }"), ['Unknown fragment "F"']);
+    assert.deepEqual(refusals("{ a } fragment F on Query { ...G } fragment G on Query { ...F }"), ['Cannot spread fragment "F" within itself']);
+  });
+
+  test("a fragment that no operation spreads counts once", () => {
+    const unused = `fragment F on Query { ${aliases(3)} }`;
+    assert.deepEqual(refusals(`{ a } ${unused}`, { maxAliases: 3, maxFields: 4 }), []);
+    assert.deepEqual(refusals(`{ a } ${unused}`, { maxAliases: 2, maxFields: 3 }), [
+      "The document has more than 2 aliases",
+      "The document has more than 3 fields",
+    ]);
+  });
+
+  test("Apollo validates an empty document in place of a refused one and reports the reasons", async () => {
+    const { validationDidStart } = await graphqlGuard.requestDidStart();
+    const accepted = parse("{ a }");
+    const request = { document: accepted };
+    await validationDidStart(request);
+    assert.equal(request.document, accepted);
+
+    request.document = parse("{ ...F } fragment F on Query { a ...F }");
+    await validationDidStart(request);
+    assert.deepEqual(request.document.definitions, []);
+    const errors = validate(schema, request.document, [depthLimit(15), graphqlCostRule()]);
+    assert.deepEqual(errors.map(({ message }) => message), ['Cannot spread fragment "F" within itself']);
   });
 });
 

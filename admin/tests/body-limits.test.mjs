@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 
 const require = createRequire(import.meta.url);
 const middlewaresConfig = require("../config/middlewares.js");
@@ -20,6 +21,13 @@ const { withCallerLimits } = require("../src/net/body-limits.js");
 const KIB = 1024;
 const MIB = KIB * KIB;
 const JSON_TYPE = "application/json";
+
+const until = async (condition) => {
+  for (let waited = 0; !condition(); waited += 5) {
+    assert.ok(waited < 3000, "waited too long");
+    await delay(5);
+  }
+};
 const BOUNDARY = "limits";
 
 const jsonOf = (bytes) => `{"a":"${"x".repeat(bytes - 8)}"}`;
@@ -69,6 +77,23 @@ const send = (url, path, body, { type = JSON_TYPE, declared = false, headers = {
     write();
   });
 
+/** Announces a body, sends none of it and waits for the answer. */
+const announce = (url, path, { length, type = JSON_TYPE, headers = {} }) =>
+  new Promise((resolve, reject) => {
+    const request = httpRequest(`${url}${path}`, {
+      method: "POST",
+      headers: { "content-type": type, "content-length": length, ...headers },
+    });
+    request.on("error", reject);
+    request.on("response", async (response) => {
+      let text = "";
+      for await (const chunk of response) text += chunk;
+      request.destroy();
+      resolve({ status: response.statusCode, headers: response.headers, body: text });
+    });
+    request.flushHeaders();
+  });
+
 const sendForm = (url, path, body, options) =>
   send(url, path, body, { type: `multipart/form-data; boundary=${BOUNDARY}`, ...options });
 
@@ -105,12 +130,16 @@ describe("the real parser behind the limits", () => {
   let uploads;
   let reached;
   let checks;
+  let held;
+  let handling = 0;
   const logged = [];
 
   const accepts = (token) => ({
     authenticateAdminToken: async (given) => {
       checks++;
-      return { authenticated: given === token };
+      await held;
+      if (given === "unlucky") throw new Error("the database is away");
+      return { authenticated: given === token || given.startsWith("leaving-") };
     },
   });
 
@@ -136,6 +165,13 @@ describe("the real parser behind the limits", () => {
       this.status = 413;
       this.body = message;
     };
+    app.context.notFound = function notFound() {
+      this.status = 404;
+    };
+    app.use(async (_ctx, next) => {
+      handling++;
+      await next().finally(() => handling--);
+    });
     app.use(strapiErrors());
     const { config } = bodyEntries[0];
     const withUploads = { ...config, formidable: { ...config.formidable, uploadDir: uploads } };
@@ -174,6 +210,7 @@ describe("the real parser behind the limits", () => {
       assert.equal((await send(url, "/admin/login", large, { type })).status, 413, type);
       assert.equal((await send(url, "/admin/login", large.slice(0, -1), { type })).status, 200, type);
     }
+    assert.deepEqual(logged, [], "a refused form writes no log line");
   });
 
   test("a chunked form from an unknown caller stops at 256 KiB and leaves no file", async () => {
@@ -194,6 +231,74 @@ describe("the real parser behind the limits", () => {
     assert.equal((await sendForm(url, "/upload", form(filePart("png"), fieldPart("kept")))).status, 200);
     assert.deepEqual(reached, { body: { note: "kept" }, files: [], onDisk: true });
     assert.deepEqual(readdirSync(uploads), []);
+    assert.deepEqual(logged, [], "a refused form writes no log line");
+  });
+
+  test("a large body with an expired session gets the 401 that makes the admin panel refresh it", async () => {
+    const expired = bearer("expired");
+    const unauthorized = {
+      data: null,
+      error: { status: 401, name: "UnauthorizedError", message: "Missing or invalid credentials", details: {} },
+    };
+    const multipart = `multipart/form-data; boundary=${BOUNDARY}`;
+    reached = null;
+    for (const [path, type] of [["/upload", multipart], ["/content-manager/x", JSON_TYPE]]) {
+      const unread = await announce(url, path, { length: 256 * KIB + 1, type, ...expired });
+      assert.deepEqual([unread.status, JSON.parse(unread.body)], [401, unauthorized], path);
+      assert.equal((await announce(url, path, { length: 256 * KIB + 1, type })).status, 413, `${path} without a bearer`);
+    }
+    const upload = form(filePart(Buffer.alloc(4 * MIB)));
+    for (const chunked of [
+      await sendForm(url, "/upload", upload, expired),
+      await send(url, "/content-manager/x", jsonOf(8 * MIB), expired),
+    ]) {
+      assert.deepEqual([chunked.status, JSON.parse(chunked.body)], [401, unauthorized]);
+    }
+    assert.equal(reached, null);
+    assert.equal((await send(url, "/content-manager/x", jsonOf(256 * KIB), expired)).status, 200);
+    assert.deepEqual(logged, []);
+  });
+
+  test("a client that leaves during the credential check is dropped without a log line", async () => {
+    for (const type of [JSON_TYPE, `multipart/form-data; boundary=${BOUNDARY}`]) {
+      const check = Promise.withResolvers();
+      held = check.promise;
+      checks = 0;
+      reached = null;
+      const request = httpRequest(`${url}/mcp`, {
+        method: "POST",
+        headers: { "content-type": type, "content-length": MIB, authorization: `Bearer leaving-${type.length}` },
+      });
+      request.on("error", () => {});
+      request.write("{");
+      await until(() => checks === 1);
+      request.destroy();
+      await delay(50);
+      assert.equal(handling, 1);
+      check.resolve();
+      await until(() => handling === 0);
+      assert.equal(reached, null);
+      assert.deepEqual(logged, []);
+    }
+    held = null;
+  });
+
+  test("a check that is busy or fails asks for a retry and reads no body", async () => {
+    const check = Promise.withResolvers();
+    held = check.promise;
+    checks = 0;
+    const length = 700 * KIB;
+    const first = announce(url, "/mcp", { length, ...bearer("first") });
+    await until(() => checks === 1);
+    const busy = await announce(url, "/mcp", { length, ...bearer("second") });
+    assert.deepEqual([busy.status, busy.body], [503, JSON.stringify({ error: "BUSY" })]);
+    assert.equal(busy.headers["retry-after"], "1");
+    assert.equal(busy.headers["cache-control"], "no-store");
+    check.resolve();
+    held = null;
+    assert.equal((await first).status, 401);
+    const failed = await announce(url, "/mcp", { length, ...bearer("unlucky") });
+    assert.deepEqual([failed.status, failed.headers["retry-after"]], [503, "1"]);
   });
 
   test("a form that no parser reads does not bring the process down", async () => {
@@ -232,7 +337,7 @@ describe("the real parser behind the limits", () => {
     assert.deepEqual(reached.files, [MIB]);
     assert.equal((await sendForm(url, "/api/upload", upload, bearer("other"))).status, 413);
     assert.equal((await sendForm(url, "/api/products", upload, token)).status, 413);
-    assert.equal((await sendForm(url, "/upload", upload, token)).status, 413);
+    assert.equal((await sendForm(url, "/upload", upload, token)).status, 401);
     assert.equal((await send(url, "/api/upload", jsonOf(MIB), token)).status, 413);
   });
 
@@ -248,8 +353,9 @@ describe("the real parser behind the limits", () => {
       assert.equal((await send(url, "/MCP/", image, { ...token, declared })).status, 200);
     }
     assert.equal(checks, 1);
-    assert.equal((await send(url, "/mcp", image, { ...bearer("other"), declared: true })).status, 413);
-    assert.equal((await send(url, "/mcp", image, { ...bearer("session"), declared: true })).status, 413);
-    assert.equal((await send(url, "/content-manager/x", image, token)).status, 413);
+    assert.equal((await send(url, "/mcp", image, { ...bearer("other"), declared: true })).status, 401);
+    assert.equal((await send(url, "/mcp", image, { ...bearer("session"), declared: true })).status, 401);
+    assert.equal((await send(url, "/content-manager/x", image, token)).status, 401);
+    assert.equal((await send(url, "/mcp", image, { declared: true })).status, 413);
   });
 });

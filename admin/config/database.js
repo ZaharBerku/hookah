@@ -1,9 +1,12 @@
 const path = require('path');
 
+const isSet = (env, name) => String(env(name) ?? '').trim() !== '';
+
 const readStatementTimeout = (env) => {
-  const timeout = Number(env('DATABASE_STATEMENT_TIMEOUT_MS', 60000));
+  const name = 'DATABASE_STATEMENT_TIMEOUT_MS';
+  const timeout = isSet(env, name) ? Number(env(name)) : 60000;
   if (!Number.isInteger(timeout) || timeout < 1) {
-    throw new Error('DATABASE_STATEMENT_TIMEOUT_MS must be a whole number of milliseconds above zero');
+    throw new Error(`${name} must be a whole number of milliseconds above zero`);
   }
   return timeout;
 };
@@ -100,7 +103,9 @@ module.exports = ({ env }) => {
     connection: {
       client,
       ...connections[client],
-      acquireConnectionTimeout: env.int('DATABASE_CONNECTION_TIMEOUT', 10000),
+      acquireConnectionTimeout: isSet(env, 'DATABASE_CONNECTION_TIMEOUT')
+        ? env.int('DATABASE_CONNECTION_TIMEOUT')
+        : 10000,
     },
   };
 };

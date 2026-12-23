@@ -15,7 +15,7 @@ const middlewaresConfig = require("../config/middlewares.js");
 const fakeEnv = (values) => {
   const env = (key, fallback) => values[key] ?? fallback;
   env.bool = (key, fallback) => (key in values ? values[key] === "true" : fallback);
-  env.int = (key, fallback) => (key in values ? Number(values[key]) : fallback);
+  env.int = (key, fallback) => (key in values ? parseInt(values[key], 10) : fallback);
   env.array = (key, fallback) => (key in values ? values[key].split(",") : fallback);
   return env;
 };
@@ -78,8 +78,8 @@ describe("the GraphQL limits in config/plugins.js", () => {
   const { bodyParserConfig, parseOptions, validationRules } = pluginsConfig({ env: fakeEnv({ JWT_SECRET: "x" }) })
     .graphql.config.apolloServer;
 
-  test("a document has at most 3000 tokens and passes the cost rule", () => {
-    assert.deepEqual(parseOptions, { maxTokens: 3000 });
+  test("a document has at most 4400 tokens and passes the cost rule", () => {
+    assert.deepEqual(parseOptions, { maxTokens: 4400 });
     assert.equal(validationRules.length, 1);
   });
 
@@ -106,6 +106,9 @@ describe("config/database.js and config/middlewares.js", () => {
     const timeout = (values) => databaseConfig({ env: fakeEnv(values) }).connection.acquireConnectionTimeout;
     assert.equal(timeout({ DATABASE_CLIENT: "postgres" }), 10_000);
     assert.equal(timeout({ DATABASE_CLIENT: "postgres", DATABASE_CONNECTION_TIMEOUT: "2500" }), 2500);
+    for (const empty of ["", "  "]) {
+      assert.equal(timeout({ DATABASE_CLIENT: "postgres", DATABASE_CONNECTION_TIMEOUT: empty }), 10_000);
+    }
   });
 
   describe("the statement timeout of a Postgres connection", () => {
@@ -130,6 +133,9 @@ describe("config/database.js and config/middlewares.js", () => {
       assert.deepEqual(statements, ["SET statement_timeout = 60000"]);
       assert.deepEqual(answer, [null, connection]);
       assert.deepEqual(open({ DATABASE_STATEMENT_TIMEOUT_MS: "1500" }).statements, ["SET statement_timeout = 1500"]);
+      for (const empty of ["", "  "]) {
+        assert.deepEqual(open({ DATABASE_STATEMENT_TIMEOUT_MS: empty }).statements, ["SET statement_timeout = 60000"]);
+      }
     });
 
     test("that cannot be set fails the connection", () => {
@@ -139,7 +145,7 @@ describe("config/database.js and config/middlewares.js", () => {
     });
 
     test("that is not a number of milliseconds stops the start", () => {
-      for (const value of ["soon", "", "0", "-1", "1.5", "60s", "0; DROP TABLE orders"]) {
+      for (const value of ["soon", "0", "-1", "1.5", "60s", "0; DROP TABLE orders"]) {
         assert.throws(() => open({ DATABASE_STATEMENT_TIMEOUT_MS: value }), /DATABASE_STATEMENT_TIMEOUT_MS/, value);
       }
     });

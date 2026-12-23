@@ -5,8 +5,6 @@ const MAX_COMPANIONS = 6;
 const FIXED_KINDS = new Set(["hookah-full", "hookah-shaft", "tobacco", "coal"]);
 const ACCESSORY = "accessory:";
 const SHAFT_NAME_PREFIX = "шахта";
-const HOSE = ACCESSORY + "shlangi";
-const DISPOSABLE_NAME = /одноразов/i;
 const text = require("./translations.uk.json");
 
 const LIST_TITLE = text.listTitle;
@@ -22,11 +20,6 @@ function productKind(product) {
   if (category === "tobacco" || category === "coal") return category;
   if (category === "accessory" && product.type?.slugType) return ACCESSORY + product.type.slugType;
   return null;
-}
-
-// Expects the Ukrainian name, like productKind.
-function isDisposableHose(product) {
-  return productKind(product) === HOSE && DISPOSABLE_NAME.test(product.name);
 }
 
 function kindTypeSlug(kind) {
@@ -77,7 +70,6 @@ module.exports = {
   MAX_COMPANIONS,
   LIST_TITLE,
   productKind,
-  isDisposableHose,
   kindTypeSlug,
   kindLabel,
   kindOptions,

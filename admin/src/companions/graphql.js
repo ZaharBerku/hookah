@@ -3,7 +3,7 @@
 const { errors } = require("@strapi/utils");
 const { PRODUCT } = require("../compatibility/rules");
 const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require("../compatibility/canonical-route");
-const { COMPANIONS, MAX_COMPANIONS, productKind, isDisposableHose, kindTypeSlug } = require("./kind");
+const { COMPANIONS, MAX_COMPANIONS, productKind, kindTypeSlug } = require("./kind");
 const { thumbnailUrl } = require("../media/thumbnail-url");
 
 const routeCategories = new Set(["accessory", "hookah", "coal", "tobacco", "bong"]);
@@ -29,7 +29,6 @@ function kindFilters(kind) {
 }
 
 // Most profitable in-stock products of a kind that are published in the locale, best first.
-// Disposable hoses are left out: their margin share would always win the hose slot.
 async function bestOfKind(strapi, kind, locale) {
   const filters = kindFilters(kind);
   if (!filters) return [];
@@ -50,7 +49,7 @@ async function bestOfKind(strapi, kind, locale) {
   ]);
   const inLocale = localized && new Set(localized.map((row) => row.documentId));
   return rows
-    .filter((row) => productKind(row) === kind && !isDisposableHose(row) && marginShare(row) != null)
+    .filter((row) => productKind(row) === kind && marginShare(row) != null)
     .filter((row) => !inLocale || inLocale.has(row.documentId))
     .sort((a, b) => marginShare(b) - marginShare(a))
     .map((row) => row.documentId);
@@ -69,7 +68,7 @@ function readKindSamples(strapi, ids, status) {
 }
 
 // Each pick names a kind; its slot offers the best products of that kind, then the pick itself.
-async function slotsOf(strapi, picks, source, locale) {
+async function slotsOf(strapi, picks, source, locale, excluded) {
   const published = await readKindSamples(strapi, picks, "published");
   const known = new Set(published.map((row) => row.documentId));
   const drafts = await readKindSamples(strapi, picks.filter((id) => !known.has(id)), "draft");
@@ -82,7 +81,7 @@ async function slotsOf(strapi, picks, source, locale) {
   );
   return picks.map((pick, index) => ({
     pick,
-    candidates: (best.get(kinds[index]) ?? []).filter((id) => id !== source.documentId),
+    candidates: (best.get(kinds[index]) ?? []).filter((id) => id !== source.documentId && !excluded.has(id)),
   }));
 }
 
@@ -105,13 +104,18 @@ async function sourceKind(strapi, compositeId, locale) {
   return uk ? { source, kind: productKind({ ...source, name: uk.name }) } : null;
 }
 
-async function companionIds(strapi, kind) {
+const targetIds = (list) => [...new Set((list ?? []).map((pick) => pick.targetDocumentId).filter(Boolean))];
+
+async function companionList(strapi, kind) {
   const list = await strapi.documents(COMPANIONS).findFirst({
     status: "published",
-    populate: { rules: { populate: { products: { fields: ["targetDocumentId"] } } } },
+    populate: {
+      rules: { populate: { products: { fields: ["targetDocumentId"] } } },
+      excluded: { fields: ["targetDocumentId"] },
+    },
   });
   const rule = list?.rules?.find((entry) => entry.kind === kind);
-  return [...new Set((rule?.products ?? []).map((pick) => pick.targetDocumentId).filter(Boolean))];
+  return { picks: targetIds(rule?.products), excluded: new Set(targetIds(list?.excluded)) };
 }
 
 async function companionProducts(strapi, { compositeId, locale, includeSoldOut = false }) {
@@ -119,9 +123,9 @@ async function companionProducts(strapi, { compositeId, locale, includeSoldOut =
   const found = await sourceKind(strapi, compositeId, locale);
   if (!found?.kind) return [];
   const { source, kind } = found;
-  const picks = await companionIds(strapi, kind);
+  const { picks, excluded } = await companionList(strapi, kind);
   if (!picks.length) return [];
-  const slots = await slotsOf(strapi, picks, source, locale);
+  const slots = await slotsOf(strapi, picks, source, locale, excluded);
 
   const loaded = new Map();
   const load = async (wanted) => {
@@ -175,7 +179,7 @@ async function companionProducts(strapi, { compositeId, locale, includeSoldOut =
   await load(picks);
   const result = [];
   for (const { pick, candidates } of slots.slice(0, MAX_COMPANIONS)) {
-    const sample = pick === source.documentId ? null : loaded.get(pick);
+    const sample = pick === source.documentId || excluded.has(pick) ? null : loaded.get(pick);
     const offered = await offer(sample ? [...candidates, pick] : candidates);
     // A sold-out pick takes no place among the ones shown.
     if (includeSoldOut && sample && !(sample.target.numberOf > 0)) result.push(row(sample, false));

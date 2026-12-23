@@ -6,12 +6,9 @@ import { words } from "./support/text-similarity.mjs";
 
 // Types still waiting for their texts in both languages.
 export const PENDING = new Set([
-  "Bong.Types.hryndery",
-  "Bong.Types.trubky",
   "Bong.Types.shlify",
   "Bong.Types.sitky",
-  "Bong.Types.papir-ta-konusy",
-  "Bong.Types.vaporaizery"
+  "Bong.Types.papir-ta-konusy"
 ]);
 
 const EXCEPTIONS = {

@@ -739,6 +739,82 @@ const liveCases = [
   })
 ];
 
+const leaningCases = [
+  liveCase({
+    texts: uk,
+    group: "bong",
+    name: "Гриндер металевий Champ High Big Shot Ø 63 мм, 4 частини",
+    brandName: "Champ High",
+    price: 1000,
+    numberOf: 5,
+    paragraphs: [
+      "Гриндер металевий Champ High Big Shot Ø 63 мм, 4 частини — великий металевий подрібнювач для курильних сумішей, у якому ширина камери поєднана з повною чотирисекційною схемою. Він важчий за кишенькові моделі, зате стоїть на столі стійко і перемелює велику порцію за один підхід.",
+      "З таким самим діаметром його зручно порівняти з кількома моделями. Dope Bros Lightning теж металевий і чотирисекційний. Champ High Leaf Dollar зроблено з легшого алюмінію, а Champ High Drum має легкий пластиковий корпус."
+    ],
+    passedOver: "Dope Bros",
+    expected: `Гриндер металевий Champ High Big Shot Ø 63 мм, 4 частини — 1000 грн. Доставка Новою поштою по Україні. 18+. ${uk.details}`
+  }),
+  liveCase({
+    texts: ru,
+    group: "bong",
+    name: "Гриндер металлический Champ High Big Shot Ø 63 мм, 4 части",
+    brandName: "Champ High",
+    price: 990,
+    numberOf: 5,
+    paragraphs: [
+      "Гриндер металлический Champ High Big Shot Ø 63 мм, 4 части — большой металлический измельчитель для курительных смесей, в котором широкая камера сочетается с полной четырехсекционной схемой. Он тяжелее карманных моделей, зато устойчиво стоит на столе и перемалывает большую порцию за один подход.",
+      "С таким же диаметром его удобно сравнить с несколькими моделями. Dope Bros Lightning тоже металлический и четырехсекционный. Champ High Leaf Dollar сделан из более легкого алюминия, а у Champ High Drum легкий пластиковый корпус."
+    ],
+    passedOver: "Dope Bros",
+    expected: `Гриндер металлический Champ High Big Shot Ø 63 мм, 4 части — 990 грн. Доставка Новой почтой по Украине. 18+. ${ru.details}`
+  }),
+  liveCase({
+    texts: uk,
+    group: "accessory",
+    name: "Чаша для кальяну Tiaga Drops Фіолетовий",
+    brandName: "Tiaga",
+    price: 360,
+    numberOf: 5,
+    paragraphs: [
+      "Чаша для кальяну Tiaga Drops Фіолетовий має ніжну рожево-бузкову глазур, по якій розкидано дрібні чорні бризки і крапки. Той самий малюнок видно на внутрішніх стінках, а нижня частина ніжки лишається матовою темною глиною з написом TIAGA.",
+      "Це найвища чаша Tiaga у нашому каталозі: 10,5 см при діаметрі 6 см. Вузький витягнутий корпус ставиться на шахту як звичайна класична чаша, а в дні по колу розміщено отвори."
+    ],
+    passedOver: "Той самий малюнок",
+    expected:
+      "Чаша для кальяну Tiaga Drops Фіолетовий — 360 грн. Доставка Новою поштою по Україні. Вузький витягнутий корпус ставиться на шахту як звичайна класична чаша…"
+  }),
+  liveCase({
+    texts: ru,
+    group: "accessory",
+    name: "Чаша для кальяна Tiaga Drops Фиолетовый",
+    brandName: "Tiaga",
+    price: 360,
+    numberOf: 5,
+    paragraphs: [
+      "Чаша для кальяна Tiaga Drops Фиолетовый имеет нежную розово-сиреневую глазурь, по которой разбросаны мелкие черные брызги и точки. Тот же рисунок виден на внутренних стенках, а нижняя часть ножки остается матовой темной глиной с надписью TIAGA.",
+      "Это самая высокая чаша Tiaga в нашем каталоге: 10,5 см при диаметре 6 см. Узкий вытянутый корпус ставится на шахту как обычная классическая чаша, а в дне по кругу расположены отверстия."
+    ],
+    passedOver: "Тот же рисунок",
+    expected:
+      "Чаша для кальяна Tiaga Drops Фиолетовый — 360 грн. Доставка Новой почтой по Украине. Узкий вытянутый корпус ставится на шахту как обычная классическая чаша…"
+  }),
+  liveCase({
+    texts: ru,
+    group: "hookah",
+    name: "Шахта кальяна GRAMM Solo Red",
+    brandName: "GRAMM",
+    price: 1200,
+    numberOf: 5,
+    paragraphs: [
+      "У Gramm Solo Red красный мундштук с чёрным наконечником. Тот же красный цвет повторяется на шахте кальяна между блюдцем и основанием.",
+      "У Blue мундштук синий, у Green зелёный. Шланг у всех трёх чёрный."
+    ],
+    passedOver: "Тот же красный",
+    expected:
+      "Шахта кальяна GRAMM Solo Red — 1200 грн. Доставка Новой почтой по Украине. У Blue мундштук синий, у Green зелёный. Шланг у всех трёх чёрный."
+  })
+];
+
 const pronounsCases = [
   liveCase({
     texts: uk,
@@ -1096,6 +1172,10 @@ const checkCases = (cases) => {
   }
 };
 
+test("a sentence that leans on a passed-over one by «too» or «the same» does not open the details", () => {
+  checkCases(leaningCases);
+});
+
 test("a pronoun in any case, also after a preposition, points back", () => {
   checkCases(pronounsCases);
 });
@@ -1268,7 +1348,7 @@ test("the words that point back are listed in both locales", () => {
   for (const texts of [uk, ru]) {
     for (const key of keys) {
       const list = texts[key].split(" ");
-      assert.ok(list.length >= 2, key);
+      assert.ok(list.length >= (key === "additiveWords" ? 1 : 2), key);
       assert.equal(new Set(list).size, list.length, key);
       for (const word of list) assert.equal(word, word.toLowerCase(), word);
     }
@@ -1316,6 +1396,45 @@ test("the words that point back are listed in both locales", () => {
     assert.ok(listed(ru, "demonstrativeWords").has(word), word);
   assert.ok(listed(uk, "additiveWords").has("також"));
   assert.ok(listed(ru, "additiveWords").has("также"));
+  assert.ok(listed(uk, "referringWords").has("теж"));
+  assert.ok(listed(ru, "referringWords").has("тоже"));
+  assert.ok(listed(uk, "connectiveWords").has("той"));
+  assert.ok(listed(ru, "connectiveWords").has("тот"));
+});
+
+test("a comparison or a product noun in another case is recognised, a plain adjective is not", () => {
+  const details = (markdown, texts = uk) =>
+    buildProductDescription(
+      texts,
+      product({
+        name:
+          texts === uk
+            ? "Колба для кальяну Craft Black"
+            : "Колба для кальяна Craft Black",
+        descriptionMarkdown: markdown
+      })
+    );
+  assert.ok(
+    details(
+      "Колба для кальяну Craft Black має висоту 28 см. Коротші на 3 см колби не підходять до цієї шахти."
+    ).endsWith(uk.details)
+  );
+  assert.ok(
+    details(
+      "Колба для кальяну Craft Black має висоту 28 см. Цього виробу вистачає на кілька років щоденного курління."
+    ).includes("Цього виробу вистачає")
+  );
+  assert.ok(
+    details(
+      "Колба для кальяна Craft Black имеет высоту 28 см. Уплотнитель уже на горлышке и сидит плотно.",
+      ru
+    ).includes("Уплотнитель уже на горлышке")
+  );
+  assert.ok(
+    details(
+      "Колба для кальяну Craft Black має висоту 28 см. Один ущільнювач з'єднує шахту з колбою, другий тримає чашу. Шийка колби широка й товста."
+    ).endsWith("Шийка колби широка й товста.")
+  );
 });
 
 test("a cut summary keeps its ellipsis when its last sentence is used whole", () => {

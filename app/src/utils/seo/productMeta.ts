@@ -309,10 +309,8 @@ const sentenceWords = (sentence: string) =>
     ([, dash, word]) => ({ word: word.toLowerCase(), copula: !!dash })
   );
 
-// A strict opening shares nothing with the sentence before it. A relaxed one
-// may also say "also" after its first word, and may use a demonstrative that
-// is followed by the product's own noun (up to three words on when it is the
-// first word), because the offer has just named the product.
+// A relaxed opening may also say "also" after its first word and use a
+// demonstrative followed by the product's own noun.
 const pointsBack = (
   sentence: string,
   name: string,

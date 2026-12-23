@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { KEPT_RU_TYPE_TITLES } from "./support/kept-type-titles.mjs";
 import { LOCALES, messages } from "./support/page-texts.mjs";
 import { words } from "./support/text-similarity.mjs";
 
@@ -20,11 +21,13 @@ const carrier = { uk: "Новою поштою", ru: "Новой почтой" }
 const buyingWords = (text) => text.match(/купи|купу|покупа/giu)?.length ?? 0;
 const nonEmpty = (text) => typeof text === "string" && text.trim().length > 0;
 
-function checkMetadata(meta, locale) {
+function checkMetadata(meta, locale, keptTitle = false) {
   const keys = [
     "title",
     "description",
-    "titleWithPrice",
+    ...(keptTitle && meta?.titleWithPrice === undefined
+      ? []
+      : ["titleWithPrice"]),
     "descriptionWithPrice"
   ];
   for (const key of keys) {
@@ -51,13 +54,14 @@ function checkMetadata(meta, locale) {
     } else {
       assert.ok(length <= 65, `Metadata.${key} length ${length} exceeds 65`);
     }
-    assert.equal(buyingWords(text), 1, `Metadata.${key} buying word count`);
+    if (description || !keptTitle)
+      assert.equal(buyingWords(text), 1, `Metadata.${key} buying word count`);
   }
 }
 
-function checkPage(entry, locale, exception) {
+function checkPage(entry, locale, exception, keptTitle) {
   const { title, Metadata, intro, sections, faq, faqTitle } = entry;
-  checkMetadata(Metadata, locale);
+  checkMetadata(Metadata, locale, keptTitle);
   assert.ok(nonEmpty(title), "missing H1");
   assert.equal(
     buyingWords(title),
@@ -141,8 +145,9 @@ for (const key of new Set(
   if (PENDING.has(key)) continue;
   const exception = EXCEPTIONS[key];
   for (const locale of LOCALES) {
-    test(`${locale} ${key} meets the type page contract${exception ? ` (${exception.reason})` : ""}`, () => {
-      checkPage(pages[locale][key], locale, exception);
+    const keptTitle = locale === "ru" && KEPT_RU_TYPE_TITLES.has(key);
+    test(`${locale} ${key} meets the type page contract${exception ? ` (${exception.reason})` : ""}${keptTitle ? " (title kept from production)" : ""}`, () => {
+      checkPage(pages[locale][key], locale, exception, keptTitle);
     });
   }
   test(`${key} has matching section and FAQ counts`, () => {

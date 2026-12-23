@@ -36,6 +36,7 @@ const { brandListingDescription } = lib("lib/brandListingDescription.ts");
 const { brandListingHeading } = lib("lib/brandListingHeading.ts");
 const { getBrandTexts } = lib("lib/brandTexts.ts");
 const { listingCityMenu } = lib("lib/landingCityLinks.ts");
+const { listingTypeTitle } = lib("lib/requireListingType.ts");
 const listingCityTexts = async (locale, listing) =>
   (await listingCityMenu(locale, listing))?.sections;
 const {
@@ -440,7 +441,7 @@ async function pagesOf(locale) {
   )) {
     const [, type, slug] = path.split("/");
     await brand(path, `Coal.Brands.${slug}`, nameOf(slug), {
-      context: all.Coal.Types[type].title
+      context: await listingTypeTitle(locale, "Coal", type)
     });
   }
 
@@ -451,7 +452,7 @@ async function pagesOf(locale) {
         `accessory/${type}/${slug}`,
         `Accessory.Types.${type}.Brands.${slug}`,
         nameOf(slug, "inline"),
-        { context: entry.title }
+        { context: await listingTypeTitle(locale, "Accessory", type) }
       );
     }
     for (const subtype of subtypeSlugs(type)) {

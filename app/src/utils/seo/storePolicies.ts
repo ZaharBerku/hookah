@@ -12,9 +12,7 @@ const days = (minValue: number, maxValue: number) => ({
   unitCode: "DAY"
 });
 
-export const NON_RETURNABLE_ACCESSORY_TYPES = new Set([
-  "personalni-mundshtuki"
-]);
+const NON_RETURNABLE_ACCESSORY_TYPES = new Set(["personalni-mundshtuki"]);
 
 export const isNonReturnableAccessory = (
   product?: Parameters<typeof getProductPath>[0]

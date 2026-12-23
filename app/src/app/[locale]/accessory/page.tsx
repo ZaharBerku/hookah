@@ -9,13 +9,17 @@ import {
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { getTranslations } from "next-intl/server";
 
-import { categoryMetadataText } from "@/lib/categoryPrice";
+import {
+  categoryMetadataText,
+  getCategoryPriceRange
+} from "@/lib/categoryPrice";
 import { getPopulatedCategoryTypes } from "@/lib/categoryTypes";
 import {
   isLaterListPage,
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingIntro } from "@/lib/listingIntro";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -25,6 +29,7 @@ import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
@@ -54,6 +59,14 @@ export default async function Accessory(props: {
     })
   ]);
 
+  const laterPage = isLaterListPage(searchParams);
+  const intro =
+    laterPage || !t.has("Main.intro")
+      ? undefined
+      : await listingIntro(t.raw("Main.intro"), () =>
+          getCategoryPriceRange(Category.ACCESSORY)
+        );
+
   const breadcrumbs = await getBreadcrumbProps(
     getLocale(params),
     breadcrumbSegments
@@ -61,6 +74,11 @@ export default async function Accessory(props: {
 
   return (
     <>
+      <Head
+        structuredData={
+          laterPage ? undefined : faqPageJsonLd(t.raw("Main.faq")) ?? undefined
+        }
+      />
       <Breadcrumb {...breadcrumbs} />
       <Head
         structuredData={productItemListJsonLd(getLocale(params), initialList)}
@@ -74,6 +92,7 @@ export default async function Accessory(props: {
           t("title"),
           breadcrumbs
         )}
+        intro={intro}
         list={data.types.data}
         category={Category.ACCESSORY}
       />
@@ -81,13 +100,13 @@ export default async function Accessory(props: {
         locale={getLocale(params)}
         category={Category.ACCESSORY}
       />
-      {isLaterListPage(searchParams) ? null : (
+      {laterPage ? null : (
         <SectionText
           sections={t.raw("Main.sections") as TextSection[]}
           locale={getLocale(params)}
         />
       )}
-      {isLaterListPage(searchParams) ? null : (
+      {laterPage ? null : (
         <SectionFAQ nameTranslations={"Accessory.Main"} params={params} />
       )}
     </>

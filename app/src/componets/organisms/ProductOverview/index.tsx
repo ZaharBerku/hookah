@@ -15,6 +15,7 @@ import { hasReviewForm } from "@/utils/catalog/reviews";
 import type { WeightOption } from "@/utils/catalog/tobaccoWeight";
 import { isInStock } from "@/utils/helpers";
 import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
+import { isNonReturnableAccessory } from "@/utils/seo/storePolicies";
 
 interface ProductOverviewProps {
   data: any;
@@ -75,6 +76,7 @@ const ProductOverview: FC<ProductOverviewProps> = ({
       {note}
       <DeliveryInfo
         adultsOnly={data.category?.data?.attributes?.name === "pod"}
+        returnsOnlyDefective={isNonReturnableAccessory(data)}
       />
       <ProductActions
         data={data}

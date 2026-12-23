@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { mock, test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { renderMenu } from "./support/menu-open.mjs";
 
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
@@ -57,8 +58,8 @@ const loadFor = (locale, captured = [], clicks = []) =>
     }
   });
 
-const molecule = (load, name) =>
-  load(resolve(src, `componets/molecules/${name}/index.tsx`))[name];
+const molecule = (load, name, component = name) =>
+  load(resolve(src, `componets/molecules/${name}/index.tsx`))[component];
 
 const anchors = (html) =>
   [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(
@@ -136,8 +137,9 @@ for (const locale of LOCALES) {
   });
 
   test(`${locale}: the mobile menu renders its sections and subsections as anchors while closed`, () => {
-    const Sidebar = molecule(loadFor(locale), "Sidebar");
-    const html = renderToStaticMarkup(React.createElement(Sidebar, {}));
+    const load = loadFor(locale);
+    const SidebarPanel = molecule(load, "Sidebar", "SidebarPanel");
+    const html = renderMenu(load, SidebarPanel);
     assert.match(html, /<div id="[^"]+" tabindex="-1" inert=""/);
     const links = anchors(html);
     const hrefs = links.map(({ href }) => href);
@@ -316,8 +318,13 @@ test("clicks report the position a link has on screen, also inside accessory gro
     for (const name of ["Sidebar", "Menu"]) {
       const captured = [];
       const clicks = [];
-      const Component = molecule(loadFor("uk", captured, clicks), name);
-      const html = renderToStaticMarkup(React.createElement(Component, {}));
+      const load = loadFor("uk", captured, clicks);
+      const Component = molecule(
+        load,
+        name,
+        name === "Sidebar" ? "SidebarPanel" : "Menu"
+      );
+      const html = renderMenu(load, Component);
       const shown = [
         ...new Set(
           anchors(html)
@@ -427,9 +434,10 @@ test("a search picked before the delay is reported once", () => {
   mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const captured = [];
-    const { scheduleSearchReport } = loadFor("uk", captured)(
-      resolve(src, "componets/molecules/CatalogSearch/index.tsx")
-    );
+    const { scheduleSearchReport } = loadFor(
+      "uk",
+      captured
+    )(resolve(src, "componets/molecules/CatalogSearch/index.tsx"));
     const searches = () =>
       captured.filter(([event]) => event === "catalog_menu_search");
     const picked = scheduleSearchReport(4, 3);
@@ -440,7 +448,7 @@ test("a search picked before the delay is reported once", () => {
     picked.flush();
     mock.timers.tick(10);
     assert.equal(searches().length, 1);
-    assert.equal(JSON.stringify(searches()).includes("query\""), false);
+    assert.equal(JSON.stringify(searches()).includes('query"'), false);
 
     scheduleSearchReport(2, 0).cancel();
     mock.timers.tick(1000);

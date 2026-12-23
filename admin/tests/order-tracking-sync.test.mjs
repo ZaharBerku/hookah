@@ -18,7 +18,9 @@ const { parseTracking } = require("../src/order-tracking/commands");
 const { applyTracking } = require("../src/order-tracking/operations");
 const { readTrackingProgress } = require("../src/order-tracking/progress");
 const { startTracking, stopTracking } = require("../src/order-tracking/scheduler");
-const { TRACKING, SHIPMENTS, COMMANDS, POLL_MS, readTracking, recipientKey, expireProposals } = require("../src/order-tracking/store");
+const {
+  TRACKING, SHIPMENTS, PUSH, COMMANDS, POLL_MS, SWEEP_MS, readTracking, recipientKey, expireProposals,
+} = require("../src/order-tracking/store");
 const { syncTracking } = require("../src/order-tracking/sync");
 
 const phone = "380500000000";
@@ -45,6 +47,7 @@ before(async () => {
   f = createOrderFixtures(strapi);
 });
 beforeEach(async () => {
+  await f.db(PUSH).delete();
   await f.db(TRACKING).delete();
   await f.db(SHIPMENTS).delete();
   time = Date.parse("2026-12-20T12:00:00Z");
@@ -763,6 +766,17 @@ test("cancellation in flight keeps the stock released and never applies a late r
   assert.equal((await state(order)).shipments[0].carrier, null);
 });
 
+test("a shipment edit resets both claims and allows another sweep in the same window", async () => {
+  const { order, ttn } = await tracked();
+  await poll([row(ttn, 1)]);
+  const replacement = number();
+  await confirm(order, "replace 1/1 " + replacement);
+  const claims = await f.db(TRACKING).where({ order_id: order.id }).first();
+  assert.equal(claims.poll_at, null);
+  assert.equal(claims.sweep_at, null);
+  assert.equal((await poll([row(replacement)])).done, 1);
+});
+
 test("two workers in the same window make one lookup, and an expired worker cannot overwrite newer evidence", async () => {
   const { order, ttn } = await tracked();
   let calls = 0;
@@ -998,6 +1012,65 @@ test("stale missing identity and an incomplete delivery never authorize manual v
   assert.equal((await command(order, approval)).outcome, "rejected");
   assert.equal((await command(order, verify)).outcome, "rejected");
   assert.equal((await state(order)).shipments[0].confirmedFor, null);
+});
+
+const notifying = async (order, ttn) => {
+  strapi.config.set("order-tracking", { ...live, webhookSecret: "s".repeat(32) });
+  strapi.config.set("order-telegram", { channelId: "-1001000", publicUrl: "https://shop.example" });
+  await f.db(PUSH).insert({ ttn, subscription_id: "sub", code: "9" });
+  await f.db(TRACKING).where({ order_id: order.id }).update({ settled_at: time });
+};
+
+test("evidence of a parcel that sends notifications stays current for two days", async () => {
+  const { order, ttn } = await tracked();
+  await poll([row(ttn, 9, { PhoneRecipient: "" })]);
+  time += 2 * POLL_MS + 1;
+  assert.equal((await progress(order)).problem, "stale");
+  await notifying(order, ttn);
+  assert.equal((await progress(order)).problem, "verify");
+  const [first] = await f.db(SHIPMENTS).where({ order_id: order.id });
+  await f.db(SHIPMENTS).insert({ ...first, slot: 2, ttn: number() });
+  await f.db(TRACKING).update({ total: 2 });
+  assert.equal((await progress(order)).problem, "stale");
+  await f.db(SHIPMENTS).where({ slot: 2 }).delete();
+  await f.db(TRACKING).update({ total: 1, settled_at: null });
+  assert.equal((await progress(order)).problem, "stale");
+  await f.db(TRACKING).update({ settled_at: time });
+  time += 2 * SWEEP_MS - 2 * POLL_MS;
+  assert.equal((await progress(order)).problem, "stale");
+});
+
+test("a recipient confirmation asks the carrier first, so a daily-swept parcel can still be verified", async () => {
+  const { order, ttn } = await tracked();
+  const missing = row(ttn, 9, { PhoneRecipient: "" });
+  await poll([missing]);
+  await notifying(order, ttn);
+  time += 3 * 60 * 60_000;
+  let requests = 0;
+  let interrupted = false;
+  const scheduler = startTracking(strapi, {
+    now,
+    fetchImpl: async (url) => {
+      if (url.startsWith("https://api.novapost.com/")) return new Response(null, { status: 503 });
+      requests += 1;
+      if (interrupted) await f.orders().where({ id: order.id }).update({ updated_at: new Date(time) });
+      return reply([missing]);
+    },
+  });
+  await scheduler.tick();
+  assert.equal(requests, 0);
+  const send = await threadFor(order);
+  assert.equal(await send(`📦 verify 1 ${ttn}`), "pending");
+  assert.equal(requests, 1);
+  const approval = telegram.calls.at(-1).params.text.match(/confirm [a-f0-9]+/)[0];
+  interrupted = true;
+  assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
+  assert.equal(requests, 2);
+  await stopTracking(strapi);
+  assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
+  assert.equal(await send("📦 " + approval), "tracking");
+  assert.equal(requests, 2);
+  assert.equal((await state(order)).shipments[0].confirmedFor, recipientKey(await recipient(order)));
 });
 
 test("a malformed slot set cannot produce a payment even with the right number of receipts", async () => {

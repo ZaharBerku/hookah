@@ -6,9 +6,11 @@ const { STATUS } = require("../order-telegram/texts");
 
 const TRACKING = "order_tracking";
 const SHIPMENTS = "order_tracking_shipments";
+const PUSH = "order_tracking_push";
 const COMMANDS = "order_tracking_commands";
 const INSTALL_LOCK = 815_200_404;
 const POLL_MS = 15 * 60_000;
+const SWEEP_MS = 24 * 60 * 60_000;
 const ACTIVE = [STATUS.processing, STATUS.confirmed, STATUS.shipped];
 
 const trackingConfig = (strapi) => {
@@ -39,6 +41,16 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
       table.text("pending_header");
     });
   }
+  if (!(await trx.schema.hasColumn(TRACKING, "sweep_at"))) {
+    await trx.schema.alterTable(TRACKING, (table) => {
+      table.bigInteger("sweep_at");
+    });
+  }
+  if (!(await trx.schema.hasColumn(TRACKING, "settled_at"))) {
+    await trx.schema.alterTable(TRACKING, (table) => {
+      table.bigInteger("settled_at");
+    });
+  }
   if (!(await trx.schema.hasColumn(TRACKING, "failed_for"))) {
     await trx.schema.alterTable(TRACKING, (table) => {
       table.string("failed_for", 64);
@@ -63,6 +75,19 @@ const ensureOrderTracking = (strapi) => strapi.db.connection.transaction(async (
     await trx.schema.alterTable(SHIPMENTS, (table) => {
       table.string("collected_for", 64);
     });
+  }
+  if (!(await trx.schema.hasTable(PUSH))) {
+    await trx.schema.createTable(PUSH, (table) => {
+      table.string("ttn", 14).primary();
+      table.text("subscription_id").notNullable();
+      table.boolean("removing").notNullable().defaultTo(false);
+    });
+  }
+  for (const [column, add] of [
+    ["code", (table) => table.string("code", 4)],
+    ["code_at", (table) => table.bigInteger("code_at")],
+  ]) {
+    if (!(await trx.schema.hasColumn(PUSH, column))) await trx.schema.alterTable(PUSH, add);
   }
   if (!(await trx.schema.hasTable(COMMANDS))) {
     await trx.schema.createTable(COMMANDS, (table) => {
@@ -100,9 +125,9 @@ const trackStatusChange = async (trx, orderId, previous, next, matchesPost) => {
   await trx(COMMANDS).where({ order_id: orderId }).whereNotNull("proposal").update({ token: null, proposal: null });
 };
 
-const freshEvidence = (carrier, key, now) =>
+const freshEvidence = (carrier, key, now, interval = POLL_MS) =>
   carrier?.recipientKey === key && Number.isFinite(carrier.checkedAt) &&
-  carrier.checkedAt <= now && now - carrier.checkedAt <= 2 * POLL_MS;
+  carrier.checkedAt <= now && now - carrier.checkedAt <= 2 * interval;
 
 const expireProposals = async (db, now) => {
   let last = 0;
@@ -143,6 +168,6 @@ const readTracking = async (db, orderId) => {
 };
 
 module.exports = {
-  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, trackingConfig, ensureOrderTracking,
+  TRACKING, SHIPMENTS, PUSH, COMMANDS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, SWEEP_MS, trackingConfig, ensureOrderTracking,
   recipientKey, statusStamp, trackStatusChange, freshEvidence, expireProposals, trackingEvent, trackingRows, readTracking,
 };

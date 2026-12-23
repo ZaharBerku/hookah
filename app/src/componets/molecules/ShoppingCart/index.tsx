@@ -2,7 +2,7 @@
 
 import { Button, Icon } from "@/componets/atoms";
 // import { Cart } from "@/componets/molecules";
-import { Skeleton } from "@nextui-org/skeleton";
+import { Skeleton } from "@/componets/atoms/Skeleton";
 import cx from "clsx";
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";

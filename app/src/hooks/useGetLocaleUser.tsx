@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 
 export const useGetLocaleUser = () => {
   const [location, setLocation] = useState<null | {
-    ip: string;
     city: string;
     region: string;
     country: string;

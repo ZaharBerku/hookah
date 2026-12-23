@@ -1,44 +1,17 @@
 import { NextResponse } from "next/server";
 
-import { getClientIp } from "@/utils/helpers/getClientIp";
+import { locationFromHeaders } from "@/lib/carrierLookup";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
-  try {
-    const ip = await getClientIp();
+const PRIVATE = { "Cache-Control": "private, no-store" };
 
-    const res = await fetch(`https://ipapi.co/${ip}/json/`);
-
-    if (!res.ok) {
-      console.error("IP API fetch failed:", res.status);
-      return NextResponse.json(
-        { error: "Could not get the location" },
-        { status: 500 }
+export async function GET(request: Request) {
+  const location = locationFromHeaders(request.headers);
+  return location
+    ? NextResponse.json(location, { headers: PRIVATE })
+    : NextResponse.json(
+        { error: "Location unknown" },
+        { status: 404, headers: PRIVATE }
       );
-    }
-
-    const data = await res.json();
-
-    if (!data || !data.city) {
-      console.warn("No data on the city:", data);
-      return NextResponse.json(
-        { error: "Location data is incomplete" },
-        { status: 502 }
-      );
-    }
-
-    return NextResponse.json({
-      ip,
-      city: data.city,
-      region: data.region,
-      country: data.country_name
-    });
-  } catch (error) {
-    console.error("Error when receiving a location:", error);
-    return NextResponse.json(
-      { error: "Internal server error" },
-      { status: 500 }
-    );
-  }
 }

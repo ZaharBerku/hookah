@@ -26,6 +26,7 @@ import {
   cityOf,
   settlementCity
 } from "@/lib/branchMap";
+import { LOOKUP_TEXT_LIMIT } from "@/lib/carrierLookup";
 import {
   ADDRESS_LIMITS,
   DELIVERY_TYPES,
@@ -95,9 +96,14 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const afterSheet = useRef<Sheet | "map" | null>(null);
   const wasPhone = useRef(false);
 
-  const fetchNovaPoshta = async (query: any) => {
+  const fetchNovaPoshta = async (query: Record<string, string | undefined>) => {
     const { data } = await axios.get("/api/novaposhta", {
-      params: query
+      params: Object.fromEntries(
+        Object.entries(query).map(([name, value]) => [
+          name,
+          value?.slice(0, LOOKUP_TEXT_LIMIT)
+        ])
+      )
     });
 
     return data;

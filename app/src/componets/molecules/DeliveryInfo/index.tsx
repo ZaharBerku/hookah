@@ -2,9 +2,15 @@ import { Icon } from "@/componets/atoms/Icon";
 import { TrustPoints } from "@/componets/molecules/TrustPoints";
 import { useTranslations } from "next-intl";
 
-type DeliveryInfoProps = { adultsOnly?: boolean };
+type DeliveryInfoProps = {
+  adultsOnly?: boolean;
+  returnsOnlyDefective?: boolean;
+};
 
-const DeliveryInfo = ({ adultsOnly }: DeliveryInfoProps) => {
+const DeliveryInfo = ({
+  adultsOnly,
+  returnsOnlyDefective
+}: DeliveryInfoProps) => {
   const t = useTranslations("Delivery");
   return (
     <div className="flex flex-col w-full gap-2 mt-6 select-none">
@@ -20,7 +26,10 @@ const DeliveryInfo = ({ adultsOnly }: DeliveryInfoProps) => {
         </li>
         {adultsOnly && <li className="flex gap-2">{t("adultsOnly")}</li>}
       </ul>
-      <TrustPoints className="mt-4" />
+      <TrustPoints
+        className="mt-4"
+        returnsOnlyDefective={returnsOnlyDefective}
+      />
     </div>
   );
 };

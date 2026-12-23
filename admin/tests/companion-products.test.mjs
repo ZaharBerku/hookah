@@ -6,7 +6,7 @@ import { loadNativeFormTransforms } from "./support/admin-form.mjs";
 import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const { productKind } = require("../src/companions/kind.js");
+const { productKind, isDisposableHose } = require("../src/companions/kind.js");
 const { marginShare } = require("../src/companions/graphql.js");
 const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
 
@@ -27,6 +27,14 @@ test("productKind classifies every kind", () => {
   assert.equal(productKind({ category: { name: "accessory" }, name: "Flask" }), null);
   assert.equal(productKind({ category: { name: "accessory" }, name: "Flask", type: null }), null);
   assert.equal(productKind({ name: "No category" }), null);
+});
+
+test("isDisposableHose matches only disposable hoses", () => {
+  const accessory = (name, slugType) => ({ category: { name: "accessory" }, type: { slugType }, name });
+  assert.equal(isDisposableHose(accessory("Одноразовий шланг для кальяну Storm, 150 см", "shlangi")), true);
+  assert.equal(isDisposableHose(accessory("Шланг для кальяну одноразовий 140 см", "shlangi")), true);
+  assert.equal(isDisposableHose(accessory("Шланг для кальяну Storm Soft Touch V3 11/16 Black", "shlangi")), false);
+  assert.equal(isDisposableHose(accessory("Одноразові мундштуки Storm", "mundshtuki")), false);
 });
 
 test("marginShare is the share of the discounted price left after the purchase price", () => {
@@ -447,6 +455,22 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     await expectRefresh(1, () => companions.update({ status: "published", data: { rules } }));
     await expectRefresh(1, () => companions.unpublish({}));
     await expectRefresh(0, () => companions.unpublish({}));
+  });
+
+  test("a disposable hose never takes the hose slot", async () => {
+    const documents = strapi.documents("api::type.type");
+    const data = { name: "shlangi", slug: "shlangi", slugType: "shlangi" };
+    const { documentId: type } = await documents.create({ locale: "uk", status: "published", data });
+    const source = await createProduct("Шахта Hose", "hookah");
+    const pick = await createProduct("Шланг Pick", "accessory", 0, { type, purchasePrice: 90 });
+    const disposable = await createProduct("Одноразовий шланг", "accessory", 2, { type, price: 43, purchasePrice: 19 });
+    const silicone = await createProduct("Шланг Silicone", "accessory", 2, { type, purchasePrice: 70 });
+    try {
+      await publishRules([["hookah-shaft", [pick]]]);
+      assert.deepEqual(await names(source), ["Шланг Silicone"]);
+    } finally {
+      for (const { documentId } of [pick, disposable, silicone]) await products().delete({ documentId, locale: "*" });
+    }
   });
 
   test("each pick is replaced by the most profitable product of its kind in stock", async () => {

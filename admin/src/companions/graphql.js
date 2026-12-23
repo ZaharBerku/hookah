@@ -3,7 +3,7 @@
 const { errors } = require("@strapi/utils");
 const { PRODUCT } = require("../compatibility/rules");
 const { canonicalRouteProblem, readCanonicalRoutes, routePopulate } = require("../compatibility/canonical-route");
-const { COMPANIONS, MAX_COMPANIONS, productKind, kindTypeSlug } = require("./kind");
+const { COMPANIONS, MAX_COMPANIONS, productKind, isDisposableHose, kindTypeSlug } = require("./kind");
 const { thumbnailUrl } = require("../media/thumbnail-url");
 
 const routeCategories = new Set(["accessory", "hookah", "coal", "tobacco", "bong"]);
@@ -29,6 +29,7 @@ function kindFilters(kind) {
 }
 
 // Most profitable in-stock products of a kind that are published in the locale, best first.
+// Disposable hoses are left out: their margin share would always win the hose slot.
 async function bestOfKind(strapi, kind, locale) {
   const filters = kindFilters(kind);
   if (!filters) return [];
@@ -49,7 +50,7 @@ async function bestOfKind(strapi, kind, locale) {
   ]);
   const inLocale = localized && new Set(localized.map((row) => row.documentId));
   return rows
-    .filter((row) => productKind(row) === kind && marginShare(row) != null)
+    .filter((row) => productKind(row) === kind && !isDisposableHose(row) && marginShare(row) != null)
     .filter((row) => !inLocale || inLocale.has(row.documentId))
     .sort((a, b) => marginShare(b) - marginShare(a))
     .map((row) => row.documentId);

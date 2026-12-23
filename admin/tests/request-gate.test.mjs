@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
+import { EventEmitter, once } from "node:events";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { after, before, describe, test } from "node:test";
@@ -595,6 +595,26 @@ describe("the gate in front of the CMS", { timeout: 10_000 }, () => {
     assert.equal(gate.logs.length, 1);
   });
 
+  test("log mode counts a caller Strapi let in without an API token", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const gate = createGate(t, { env: { REQUEST_GATE_MODE: "log" }, valid: ["shop"], users: ["user-jwt"] });
+    const send = (path, options) => gate.send(path, options).done;
+    for (let index = 0; index < 3; index++) await send("/api/orders", { token: "user-jwt" });
+    await send("/graphql", { token: "user-jwt", run: answer(503) });
+    await send("/graphql", { token: "user-jwt", run: answer(401) });
+    await send("/graphql", { token: "shop" });
+    await send("/api/storefront/reviews", { token: "refresh-secret" });
+    await send("/api/order-tracking/webhook", { headers: { "x-np-key": "key" }, token: "user-jwt" });
+    await send("/api/nowhere", { token: "random", run: answer(404) });
+    assert.deepEqual(gate.checks, []);
+    assert.equal(gate.registry.isKnown("user-jwt"), false);
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(gate.logs, [
+      "In the last minute the request gate would have refused 5 requests: " +
+        "not an API token /api/orders 3, not an API token /graphql 1, invalid credentials /graphql 1",
+    ]);
+  });
+
   test("log mode survives a failure of its own bookkeeping, before and after the answer", async (t) => {
     let now = 0;
     t.mock.method(Date, "now", () => now);
@@ -844,7 +864,7 @@ describe("the gate in front of the CMS", { timeout: 10_000 }, () => {
   });
 
   test("the mode is logged at start-up, with a warning when its value is not recognised", async (t) => {
-    const uncounted = 'log, "queue full" and "queue of unknown credentials full" are not counted';
+    const uncounted = "log, full queues and unknown tokens on requests Strapi did not authenticate are not counted";
     for (const [value, mode] of [[undefined, "enforce"], ["enforce", "enforce"], [" LOG ", uncounted], ["off", "off"]]) {
       const gate = createGate(t, { env: value === undefined ? {} : { REQUEST_GATE_MODE: value } });
       assert.deepEqual(gate.infos, [`Request gate mode: ${mode}`]);
@@ -1042,6 +1062,30 @@ describe("the gate in a running CMS", { skip: SKIP_REASON }, () => {
     status === 401 &&
     (body?.errors?.[0].extensions.code ?? body?.error?.name ?? body?.error) === error &&
     headers.get("cache-control") === "no-store";
+  const createToken = (name) =>
+    app.strapi.service("admin::api-token-content-api").create({
+      name,
+      type: "custom",
+      lifespan: null,
+      permissions: ["api::brand.brand.find", "api::product.product.find"],
+    });
+  const createContext = (bearer) => {
+    const headers = bearer ? { authorization: `Bearer ${bearer}` } : {};
+    return {
+      path: "/graphql",
+      method: "POST",
+      query: { storefront: "checkout" },
+      request: { header: headers },
+      get: (name) => headers[name] ?? "",
+      res: Object.assign(new EventEmitter(), { destroyed: false }),
+      state: { route: { info: { type: "content-api" } } },
+      set() {},
+      unauthorized(message) {
+        this.status = 401;
+        this.body = { error: message };
+      },
+    };
+  };
 
   before(async () => {
     app = await startStrapi({
@@ -1053,14 +1097,11 @@ describe("the gate in a running CMS", { skip: SKIP_REASON }, () => {
         ORDER_TRACKING_WEBHOOK_SECRET: "",
         ORDER_TELEGRAM_WEBHOOK_SECRET: "",
         REQUEST_GATE_MODE: "",
+        REQUEST_GATE_MAX_ACTIVE: "1",
+        REQUEST_GATE_MAX_WAITING: "0",
       },
     });
-    const created = await app.strapi.service("admin::api-token-content-api").create({
-      name: "Gate shop",
-      type: "custom",
-      lifespan: null,
-      permissions: ["api::brand.brand.find", "api::product.product.find"],
-    });
+    const created = await createToken("Gate shop");
     token = created.accessKey;
     tokenId = created.id;
   });
@@ -1117,30 +1158,80 @@ describe("the gate in a running CMS", { skip: SKIP_REASON }, () => {
       role: role.id,
     });
     const jwt = await strapi.plugin("users-permissions").service("jwt").issue({ id: user.id });
-    const headers = { authorization: `Bearer ${jwt}` };
-    const createContext = () => ({
-      path: "/graphql",
-      method: "POST",
-      query: { storefront: "checkout" },
-      request: { header: headers },
-      get: (name) => headers[name] ?? "",
-      res: Object.assign(new EventEmitter(), { destroyed: false }),
-      state: { route: { info: { type: "content-api" } } },
-      set() {},
-      unauthorized(message) {
-        this.status = 401;
-        this.body = { error: message };
-      },
-    });
-    const direct = createContext();
+    const direct = createContext(jwt);
     await strapi.auth.authenticate(direct, () => {});
     assert.equal(direct.state.auth.strategy.name, "users-permissions");
 
     assert.ok(refused(await call("/graphql", { bearer: jwt }), "UNAUTHORIZED"));
-    const ctx = createContext();
+    const ctx = createContext(jwt);
     await catalogReads({}, { strapi })(ctx, () => assert.fail("The lane let a user in"));
     assert.deepEqual([ctx.status, ctx.body], [401, { error: INVALID }]);
     assert.equal(getRegistry(strapi).isKnown(jwt), false);
+  });
+
+  test("a bearer Strapi does not accept never gets the rights of the public role", async () => {
+    const { strapi } = app;
+    const role = await strapi.db.query("plugin::users-permissions.role").findOne({ where: { type: "public" } });
+    const permissions = strapi.db.query("plugin::users-permissions.permission");
+    const { id } = await permissions.create({ data: { action: "api::brand.brand.find", role: role.id } });
+    try {
+      const anonymous = createContext();
+      await strapi.auth.authenticate(anonymous, () => {});
+      assert.equal(anonymous.state.auth.strategy.name, "users-permissions");
+      const nobody = await strapi.plugin("users-permissions").service("jwt").issue({ purpose: "none" });
+      for (const bearer of ["random", nobody]) {
+        const ctx = createContext(bearer);
+        await strapi.auth.authenticate(ctx, () => assert.fail("The bearer was let in"));
+        assert.deepEqual([ctx.status, ctx.state.auth], [401, undefined]);
+      }
+    } finally {
+      await permissions.delete({ where: { id } });
+    }
+  });
+
+  test("a refusal for lack of room reaches the caller marked, an answer to a started request does not", async () => {
+    const { accessKey: bearer } = await createToken("Busy shop");
+    const reads = [
+      ["/graphql", "POST", { data: { __typename: "Query" } }],
+      ["/api/brands", "GET"],
+    ];
+    const assertAdmitted = async () => {
+      for (const [path, method, body] of reads) {
+        const admitted = await call(path, { method, bearer });
+        assert.equal(admitted.status, 200, path);
+        if (body) assert.deepEqual(admitted.body, body);
+        assert.equal(admitted.headers.has(NOT_STARTED), false, path);
+      }
+    };
+    await assertAdmitted();
+
+    const query = JSON.stringify({ query: "{ __typename }" });
+    const arrived = once(app.strapi.server.httpServer, "request");
+    const socket = connect(new URL(app.url).port, "127.0.0.1");
+    try {
+      // Holds the only place: the gate has let it in and its body is still on the way.
+      socket.write(
+        `POST /graphql HTTP/1.1\r\nHost: cms\r\nAuthorization: Bearer ${bearer}\r\nContent-Type: application/json\r\n` +
+          `Content-Length: ${query.length}\r\nConnection: close\r\n\r\n${query.slice(0, 1)}`
+      );
+      await arrived;
+      for (const [path, method] of reads) {
+        const { status, headers, body } = await call(path, { method, bearer });
+        assert.equal(status, 503, path);
+        assert.deepEqual([headers.get(NOT_STARTED), headers.get("retry-after")], ["1", "1"], path);
+        assert.equal(headers.get("cache-control"), "no-store", path);
+        const message = "Service temporarily unavailable";
+        const expected = path === "/graphql" ? { errors: [{ message, extensions: { code: "BUSY" } }] } : { error: "BUSY" };
+        assert.deepEqual(body, expected, path);
+      }
+      socket.write(query.slice(1));
+      const held = (await socket.setEncoding("utf8").toArray()).join("");
+      assert.match(held, /^HTTP\/1\.1 200 /);
+      assert.doesNotMatch(held, /x-request-not-started/i);
+    } finally {
+      socket.destroy();
+    }
+    await assertAdmitted();
   });
 
   test("the storefront secret, webhooks, health check and admin panel keep their own answers", async () => {

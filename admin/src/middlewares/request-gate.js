@@ -43,7 +43,7 @@ const readMode = (log) => {
   if (!recognised) {
     log.warn(`REQUEST_GATE_MODE ${JSON.stringify(value.slice(0, 20))} is not recognised, the request gate will enforce`);
   }
-  const uncounted = mode === "log" ? `, "${BUSY.reason}" and "${UNKNOWN_BUSY.reason}" are not counted` : "";
+  const uncounted = mode === "log" ? ", full queues and unknown tokens on requests Strapi did not authenticate are not counted" : "";
   log.info(`Request gate mode: ${mode}${uncounted}`);
   return mode;
 };
@@ -123,6 +123,7 @@ module.exports = (_config, { strapi }) => {
     await next();
     attempt(() => {
       if (unknown && ctx.status === 401) countRefusal(INVALID.reason, ctx.path);
+      else if (unknown && ctx.state.auth && !isApiToken(ctx.state.auth)) countRefusal("not an API token", ctx.path);
       learn(ctx, request);
     });
   };

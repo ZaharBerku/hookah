@@ -26,10 +26,10 @@ const reportMissingOrderKeyIndex = async (strapi) => {
       .timeout(CHECK_TIMEOUT_MS);
     if (rows.length > 0) return;
     strapi.log.error(
-      `Order key index missing: ${tableName}.${columnName} has no unique index in the database, so repeated order submissions can create duplicate orders`
+      `Order key index missing: ${tableName}.${columnName} has no full unique index in the database, so repeated order submissions can create duplicate orders`
     );
   } catch (error) {
-    strapi.log.warn(`Order key index not checked: ${error.message}`);
+    strapi.log.warn(`Order key index not checked: ${error?.code ?? error?.name}`);
   }
 };
 

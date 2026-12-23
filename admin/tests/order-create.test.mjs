@@ -581,7 +581,7 @@ test("a missing unique index on the order key is reported at boot, a present one
   const missing = [
     [
       "error",
-      "Order key index missing: orders.idempotency_key has no unique index in the database, so repeated order submissions can create duplicate orders",
+      "Order key index missing: orders.idempotency_key has no full unique index in the database, so repeated order submissions can create duplicate orders",
     ],
   ];
   const db = strapi.db.connection;
@@ -629,14 +629,13 @@ test("a failed check of the order key index only warns, and other databases skip
       },
     },
   });
-  assert.deepEqual(await checkAfterSync(broken("postgres")), [["warn", "Order key index not checked: no connection"]]);
+  assert.deepEqual(await checkAfterSync(broken("postgres")), [["warn", "Order key index not checked: Error"]]);
   const rejected = {
     ...broken("postgres"),
     connection: { raw: () => strapi.db.connection.raw("select no_such_column from orders") },
   };
-  const [[level, message], ...others] = await checkAfterSync(rejected);
-  assert.deepEqual([level, others], ["warn", []]);
-  assert.match(message, /^Order key index not checked: .*no_such_column/);
+  const code = SKIP_REASON ? "SQLITE_ERROR" : "42703";
+  assert.deepEqual(await checkAfterSync(rejected), [["warn", `Order key index not checked: ${code}`]]);
   assert.deepEqual(await checkAfterSync(broken("sqlite")), []);
 });
 

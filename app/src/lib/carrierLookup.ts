@@ -6,16 +6,24 @@ export const LOOKUP_TEXT_LIMIT = 100;
 
 export const LOOKUP_CACHE =
   "public, s-maxage=3600, stale-while-revalidate=86400";
-export const TYPES_CACHE =
-  "public, s-maxage=86400, stale-while-revalidate=604800";
 
 const DEFAULT_METHOD = "searchSettlements";
 const PAGE = /^[1-9]\d?$/;
 const LAST_PAGE = 50;
+const LOOKUP_PARAMS = new Set([
+  "method",
+  "location",
+  "page",
+  "cityName",
+  "findByString",
+  "settlementRef",
+  "typeOfWarehouseRef",
+  "warehouseRef"
+]);
 
 type Language = "uk" | "ru";
 
-type AddressLookup = {
+export type CarrierLookup = {
   method: string;
   language: Language;
   cityName: string;
@@ -26,16 +34,10 @@ type AddressLookup = {
   page: number;
 };
 
-type TypesLookup = { method: "getWarehouseTypes"; language: Language };
-
-export type CarrierLookup = AddressLookup | TypesLookup;
-
-const languageOf = (params: URLSearchParams): Language =>
-  params.get("location") === "ru" ? "ru" : "uk";
-
 export const parseCarrierLookup = (
   params: URLSearchParams
-): { ok: true; request: AddressLookup } | { ok: false } => {
+): { ok: true; request: CarrierLookup } | { ok: false } => {
+  const names = Array.from(params.keys());
   const method = params.get("method") ?? DEFAULT_METHOD;
   const page = params.get("page") ?? "1";
   const texts = {
@@ -46,6 +48,9 @@ export const parseCarrierLookup = (
     warehouseRef: params.get("warehouseRef") ?? ""
   };
   if (
+    // The CDN keys by the full query: an ignored or repeated name would be one more carrier call.
+    names.some((name) => !LOOKUP_PARAMS.has(name)) ||
+    new Set(names).size !== names.length ||
     !CARRIER_METHODS.includes(method) ||
     !PAGE.test(page) ||
     Number(page) > LAST_PAGE ||
@@ -57,17 +62,12 @@ export const parseCarrierLookup = (
     ok: true,
     request: {
       method,
-      language: languageOf(params),
+      language: params.get("location") === "ru" ? "ru" : "uk",
       ...texts,
       page: Number(page)
     }
   };
 };
-
-export const parseWarehouseTypes = (params: URLSearchParams): TypesLookup => ({
-  method: "getWarehouseTypes",
-  language: languageOf(params)
-});
 
 export const carrierBody = (
   request: CarrierLookup,
@@ -76,19 +76,16 @@ export const carrierBody = (
   apiKey,
   modelName: "Address",
   calledMethod: request.method,
-  methodProperties:
-    "page" in request
-      ? {
-          FindByString: request.findByString,
-          SettlementRef: request.settlementRef,
-          TypeOfWarehouseRef: request.typeOfWarehouseRef,
-          CityName: request.cityName,
-          Limit: "15",
-          Page: String(request.page),
-          Language: request.language,
-          ...(request.warehouseRef && { Ref: request.warehouseRef })
-        }
-      : { Language: request.language }
+  methodProperties: {
+    FindByString: request.findByString,
+    SettlementRef: request.settlementRef,
+    TypeOfWarehouseRef: request.typeOfWarehouseRef,
+    CityName: request.cityName,
+    Limit: "15",
+    Page: String(request.page),
+    Language: request.language,
+    ...(request.warehouseRef && { Ref: request.warehouseRef })
+  }
 });
 
 const decoded = (value: string) => {

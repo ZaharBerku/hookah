@@ -8,11 +8,9 @@ const {
   CARRIER_METHODS,
   LOOKUP_CACHE,
   LOOKUP_TEXT_LIMIT,
-  TYPES_CACHE,
   carrierBody,
   locationFromHeaders,
-  parseCarrierLookup,
-  parseWarehouseTypes
+  parseCarrierLookup
 } = createLoader({})(resolve(src, "lib/carrierLookup.ts"));
 
 const REF = "8d5a980d-391c-11dd-90d9-001a92567626";
@@ -63,6 +61,40 @@ test("a method the client never sends is refused", () => {
   }
 });
 
+test("a parameter the route does not read is refused", () => {
+  for (const query of [
+    "x=1",
+    "cityName=Lviv&utm_source=a",
+    "apiKey=other",
+    "__proto__=1",
+    "constructor=1",
+    "=1",
+    "CityName=Lviv",
+    "Method=getWarehouses",
+    "Page=2",
+    "LOCATION=ru"
+  ]) {
+    assert.deepEqual(parse(query), { ok: false }, query);
+  }
+});
+
+test("a parameter may appear only once", () => {
+  for (const name of [
+    "method=getWarehouses",
+    "page=1",
+    "location=uk",
+    "cityName=Lviv",
+    "findByString=1",
+    "settlementRef=a",
+    "typeOfWarehouseRef=b",
+    "warehouseRef=c"
+  ]) {
+    assert.equal(parse(name).ok, true, name);
+    assert.deepEqual(parse(`${name}&${name}`), { ok: false }, name);
+  }
+  assert.deepEqual(parse("cityName=Lviv&cityName="), { ok: false });
+});
+
 test("each text input is capped", () => {
   assert.equal(LOOKUP_TEXT_LIMIT, 100);
   for (const name of [
@@ -95,12 +127,8 @@ test("the language is uk or ru", () => {
     ["__proto__", "uk"]
   ]) {
     assert.equal(parse({ location }).request.language, language);
-    assert.equal(
-      parseWarehouseTypes(new URLSearchParams({ location })).language,
-      language
-    );
   }
-  assert.equal(parseWarehouseTypes(new URLSearchParams()).language, "uk");
+  assert.equal(parse({}).request.language, "uk");
 });
 
 test("the carrier is asked exactly as before", () => {
@@ -143,28 +171,12 @@ test("the carrier is asked exactly as before", () => {
       }
     }
   );
-  assert.deepEqual(
-    carrierBody(
-      parseWarehouseTypes(new URLSearchParams({ location: "ru" })),
-      "key"
-    ),
-    {
-      apiKey: "key",
-      modelName: "Address",
-      calledMethod: "getWarehouseTypes",
-      methodProperties: { Language: "ru" }
-    }
-  );
 });
 
-test("lookups are kept by the shared cache for an hour, types for a day", () => {
+test("a found lookup is kept by the shared cache for an hour", () => {
   assert.equal(
     LOOKUP_CACHE,
     "public, s-maxage=3600, stale-while-revalidate=86400"
-  );
-  assert.equal(
-    TYPES_CACHE,
-    "public, s-maxage=86400, stale-while-revalidate=604800"
   );
 });
 

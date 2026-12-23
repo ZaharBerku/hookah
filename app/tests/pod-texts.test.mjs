@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { adviseDetails, adviseUnless } from "./support/advisories.mjs";
+import { AGE_LINE } from "./support/age-line.mjs";
 import { linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
@@ -30,7 +31,7 @@ const LONGEST_PRODUCT_NAME = {
   ru: "Под-система Vaporesso Eco Nano Pro серебристый"
 };
 const FORBIDDEN =
-  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн/i;
+  /купите|купіть|купи(?![а-яёіїєґ])|замовляй|купуй|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|недорог|закажи|заказывай|замов(?![а-яёіїєґ])|замовте|придбай|покупай/i;
 const CITIES = {
   uk: [
     /Київ|Києв/,
@@ -289,10 +290,24 @@ for (const locale of LOCALES) {
       ["Pod", "Pod.Types.pod-systemy"].includes(key)
     )) {
       assert.ok(
-        texts.some(([, value]) => /(?<!\d)18(?!\d)/.test(value)),
+        texts.some(([, value]) => AGE_LINE.test(value)),
         `${key} has no 18`
       );
     }
+  });
+
+  test(`${locale} pod brand FAQs state the age limit`, () => {
+    const faqs = POD_TYPES.flatMap((type) =>
+      Object.entries(pod.Types[type].Brands)
+        .filter(([, node]) => Array.isArray(node?.faq))
+        .map(([slug, node]) => [`Pod.Types.${type}.Brands.${slug}`, node.faq])
+    );
+    assert.ok(faqs.length >= 3, `${faqs.length} brand FAQs`);
+    for (const [key, faq] of faqs)
+      assert.ok(
+        faq.some(({ subtitle }) => AGE_LINE.test(subtitle)),
+        `${key} has no age line`
+      );
   });
 
   test(`${locale} pod hub and type pages use at least two names for a pod`, () => {
@@ -354,7 +369,7 @@ for (const locale of LOCALES) {
       withoutCities(faqDelivery, locale)
     );
     assert.ok(
-      texts.some((text) => /(?<!\d)18(?!\d)/.test(text)),
+      texts.some((text) => AGE_LINE.test(text)),
       "age limit"
     );
   });

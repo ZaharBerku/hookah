@@ -213,9 +213,10 @@ const ROUTES = [
 ];
 
 // The stub brands of these routes have no written texts in the messages.
-const WITHOUT_WRITTEN_TEXTS = ["bong brand", "pod brand"];
+const WITHOUT_WRITTEN_TEXTS = ["bong brand"];
 const WITHOUT_FAQ_DATA = [
   ...WITHOUT_WRITTEN_TEXTS,
+  "pod brand",
   "accessory subtype brand",
   "accessory brand"
 ];

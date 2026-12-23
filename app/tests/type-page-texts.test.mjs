@@ -5,9 +5,6 @@ import { KEPT_RU_TYPE_TITLES } from "./support/kept-type-titles.mjs";
 import { LOCALES, messages } from "./support/page-texts.mjs";
 import { words } from "./support/text-similarity.mjs";
 
-// Types still waiting for their texts in both languages.
-export const PENDING = new Set([]);
-
 const EXCEPTIONS = {
   "Bong.Types.bonhy": {
     reason:
@@ -124,25 +121,9 @@ const pages = Object.fromEntries(
   LOCALES.map((locale) => [locale, types(locale)])
 );
 
-test("every pending type exists in both locales and still needs text changes", () => {
-  for (const key of PENDING) {
-    for (const locale of LOCALES)
-      assert.ok(nonEmpty(pages[locale][key]?.title), `${locale} ${key}`);
-    assert.throws(
-      () => {
-        for (const locale of LOCALES)
-          checkPage(pages[locale][key], locale, EXCEPTIONS[key]);
-      },
-      assert.AssertionError,
-      `Remove ${key} from PENDING: both locales meet the contract`
-    );
-  }
-});
-
 for (const key of new Set(
   LOCALES.flatMap((locale) => Object.keys(pages[locale]))
 )) {
-  if (PENDING.has(key)) continue;
   const exception = EXCEPTIONS[key];
   for (const locale of LOCALES) {
     const keptTitle = locale === "ru" && KEPT_RU_TYPE_TITLES.has(key);

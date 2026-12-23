@@ -27,7 +27,6 @@ mocks.set("@/lib/catalogPublish", {
     if (refreshFailure) throw refreshFailure;
     refreshes += 1;
     return {
-      mode: "invalidate",
       revision: 41 + refreshes,
       scope: request.products ? { products: request.products } : { all: true }
     };
@@ -119,7 +118,6 @@ test("the right token with no body refreshes the whole catalog and reports when 
   assert.deepEqual(await response.json(), {
     ok: true,
     revalidatedAt: new Date(clock).toISOString(),
-    mode: "invalidate",
     revision: 42,
     scope: { all: true }
   });

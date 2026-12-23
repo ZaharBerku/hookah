@@ -104,8 +104,40 @@ const cases = [
   [
     "accessory/shhipczi/hookah-store",
     "Hookah Store",
-    "Щипці без бренду для кальяну",
-    "Щипцы без бренда для кальяна"
+    "Щипці без бренду для кальянів",
+    "Щипцы без бренда для кальянов"
+  ],
+  ...[
+    ["boko", "BOKO"],
+    ["embery", "Embery"],
+    ["hornet", "Hornet"],
+    ["storm", "Storm Hookah"],
+    ["torch", "Torch"],
+    ["vida", "Vida"],
+    ["yahya", "YAHYA"]
+  ].map(([slug, name]) => [
+    `accessory/rozpaliuvachi-dlia-vuhillia/${slug}`,
+    name,
+    `Розпалювачі ${name} для вугілля`,
+    `Разжигатели ${name} для угля`
+  ]),
+  [
+    "accessory/mundshtuki/mr-tip",
+    "Mr. Tip",
+    "Мундштуки Mr. Tip для кальяну",
+    "Мундштуки Mr. Tip для кальяна"
+  ],
+  [
+    "accessory/koshyky-dlia-vuhillia/mya",
+    "MYA",
+    "Кошики MYA для вугілля",
+    "Корзины MYA для угля"
+  ],
+  [
+    "accessory/shchitky-ta-ochyshchuvachi/hornet",
+    "Hornet",
+    "Щітки та очищувачі Hornet",
+    "Щётки и очистители Hornet"
   ],
   ["bong/bonhy/boost", "BOOST", "Бонги бренду BOOST", "Бонги BOOST"],
   [
@@ -148,6 +180,19 @@ test("typed headings keep the brand spelling and distinguish all subtypes and lo
     }
   }
   assert.equal(new Set(labels).size, labels.length);
+});
+
+test("a type's brand phrase is written in both locales or in neither", () => {
+  for (const category of ["Accessory", "Coal"]) {
+    for (const [type, entry] of Object.entries(messages.uk[category].Types)) {
+      const ru = messages.ru[category].Types[type];
+      assert.equal(
+        typeof entry?.brandListingTitle,
+        typeof ru?.brandListingTitle,
+        `${category}.${type}`
+      );
+    }
+  }
 });
 
 test("an absent CMS name falls back to the slug", async () => {

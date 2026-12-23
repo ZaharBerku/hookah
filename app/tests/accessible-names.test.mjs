@@ -152,6 +152,9 @@ for (const locale of LOCALES) {
     const found = assertAllNamed(html);
     const instagram = found.find(({ href }) => href?.includes("instagram"));
     assert.equal(instagram.name, a11y.instagram);
+    const email = found.find(({ href }) => href?.startsWith("mailto:"));
+    assert.equal(email.href, "mailto:hookahstore.com.ua@gmail.com");
+    assert.equal(email.name, "hookahstore.com.ua@gmail.com");
     for (const { name, link } of messages[locale].Nav.footerInfo.links) {
       const control = found.find(
         (control) => control.href === link && control.name === name

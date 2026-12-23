@@ -273,13 +273,10 @@ const WITHOUT_ITEM_LIST = [
   "new products",
   "discount products"
 ];
-const FROZEN_TOBACCO = ["tobacco hub", "tobacco brand"];
-
 for (const [name, file, params] of ROUTES.filter(
   ([name]) => !WITHOUT_ITEM_LIST.includes(name)
 )) {
-  const frozen = FROZEN_TOBACCO.includes(name);
-  test(`${name}: ${frozen ? "the frozen tobacco listing keeps the ItemList before the products" : "the ItemList follows the product list"}`, async () => {
+  test(`${name}: the ItemList follows the product list`, async () => {
     const order = elements(await render(file, "uk", params, {}));
     const itemList = order.findIndex(
       (element) =>
@@ -290,7 +287,7 @@ for (const [name, file, params] of ROUTES.filter(
       (element) => element.type === ProductsPage || element.type === BrandPage
     );
     assert.ok(itemList >= 0 && products >= 0, name);
-    assert.equal(itemList > products, !frozen, name);
+    assert.ok(itemList > products, name);
   });
 }
 

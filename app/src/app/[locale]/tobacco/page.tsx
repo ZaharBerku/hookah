@@ -18,6 +18,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import {
   type ListSearchParams,
@@ -94,7 +95,7 @@ export default async function TobaccoPage(props: {
     namespace: "Tobacco"
   });
 
-  const [{ data }, initialList] = await Promise.all([
+  const [{ data }, initialList, filter] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_ALL_BRANDS_QUERY,
@@ -105,7 +106,14 @@ export default async function TobaccoPage(props: {
     getInitialProductList({
       locale: params.locale,
       searchParams,
-      category: Category.TOBACCO
+      category: Category.TOBACCO,
+      path: "tobacco"
+    }),
+    listingFilter({
+      locale,
+      category: Category.TOBACCO,
+      page: "/tobacco",
+      searchParams
     })
   ]);
 
@@ -155,6 +163,8 @@ export default async function TobaccoPage(props: {
         intro={intro}
         list={data.brands.data}
         category={Category.TOBACCO}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}
       {laterPage ? null : (

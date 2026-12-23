@@ -1,3 +1,4 @@
+import { isNotFound } from "@/lib/nextStore";
 import {
   canonicalListPage,
   getInitialProductList,
@@ -36,11 +37,18 @@ export async function getListingSnapshot({
     return { list: null, robots: { ...NOINDEX } };
   const { timeoutMs } = listingReadBudget(searchParams);
   if (timeoutMs === 0) return { list: null, robots: undefined };
-  const list = await getInitialProductList({
-    ...listing,
-    searchParams: { page: String(canonicalListPage(searchParams)) },
-    timeoutMs
-  });
+  let list: InitialProductList | null;
+  try {
+    list = await getInitialProductList({
+      ...listing,
+      searchParams: { page: String(canonicalListPage(searchParams)) },
+      timeoutMs
+    });
+  } catch (error) {
+    // A page past the end is answered by the page itself, which knows where to send it.
+    if (isNotFound(error)) return { list: null, robots: undefined };
+    throw error;
+  }
   return {
     list,
     robots: list?.pagination?.total === 0 ? { ...NOINDEX } : undefined

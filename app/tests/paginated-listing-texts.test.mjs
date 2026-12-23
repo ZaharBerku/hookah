@@ -37,14 +37,14 @@ const barrel = () =>
     { get: (_, name) => (name === "__esModule" ? undefined : Null) }
   );
 
-const TOTAL = 80;
-const connection = (total, data = [], page = 1) => ({
+const TOTAL = 99;
+const connection = (total, data = [], page = 1, pageSize = 48) => ({
   data,
   meta: {
     pagination: {
       page,
-      pageSize: 24,
-      pageCount: Math.ceil(total / 24),
+      pageSize,
+      pageCount: Math.ceil(total / pageSize),
       total
     }
   }
@@ -90,7 +90,8 @@ const answer = ({ variables = {} }) => ({
           return connection(
             TOTAL,
             [product(variables)],
-            variables.page ?? Math.floor((variables.start ?? 0) / 24) + 1
+            variables.page ?? Math.floor((variables.start ?? 0) / 48) + 1,
+            variables.pageSize
           );
         if (key === "counted")
           return connection(variables.limit === 1 ? TOTAL : 0);
@@ -264,6 +265,35 @@ const texts = (tree) => [
 const render = (file, locale, params, searchParams) =>
   loadRoute(file).default({ params: { locale, ...params }, searchParams });
 
+const WITHOUT_ITEM_LIST = [
+  "pod hub",
+  "pod type",
+  "pod brand",
+  "top products",
+  "new products",
+  "discount products"
+];
+const FROZEN_TOBACCO = ["tobacco hub", "tobacco brand"];
+
+for (const [name, file, params] of ROUTES.filter(
+  ([name]) => !WITHOUT_ITEM_LIST.includes(name)
+)) {
+  const frozen = FROZEN_TOBACCO.includes(name);
+  test(`${name}: ${frozen ? "the frozen tobacco listing keeps the ItemList before the products" : "the ItemList follows the product list"}`, async () => {
+    const order = elements(await render(file, "uk", params, {}));
+    const itemList = order.findIndex(
+      (element) =>
+        element.type === Head &&
+        element.props.structuredData?.["@type"] === "ItemList"
+    );
+    const products = order.findIndex(
+      (element) => element.type === ProductsPage || element.type === BrandPage
+    );
+    assert.ok(itemList >= 0 && products >= 0, name);
+    assert.equal(itemList > products, !frozen, name);
+  });
+}
+
 for (const locale of LOCALES) {
   const suffix = (page) =>
     messages[locale].Pagination.pageSuffix.replace("{page}", page);
@@ -339,7 +369,7 @@ for (const locale of LOCALES) {
       if (itemList) {
         assert.match(
           JSON.stringify(itemList.props.structuredData),
-          /Listed on (3|47|48)\b/
+          /Listed on (3|95|96)\b/
         );
       }
     });
@@ -526,8 +556,8 @@ for (const locale of LOCALES) {
           assert.equal(
             metadata.description,
             locale === "uk"
-              ? "Бонги бренду Brand storm. У розділі 80 позицій. У назві бонга Brand storm вказано матеріал і висоту. Доставка Новою поштою. Продаж лише особам від 18 років."
-              : "Бонги Brand storm. В разделе 80 позиций. В названии бонга Brand storm указаны материал и высота. Доставка Новой почтой. Продажа только лицам от 18 лет."
+              ? "Бонги бренду Brand storm. У розділі 99 позицій. У назві бонга Brand storm вказано матеріал і висоту. Доставка Новою поштою. Продаж лише особам від 18 років."
+              : "Бонги Brand storm. В разделе 99 позиций. В названии бонга Brand storm указаны материал и высота. Доставка Новой почтой. Продажа только лицам от 18 лет."
           );
         } else assert.equal(metadata.description, first.Metadata.description);
       }
@@ -553,8 +583,8 @@ for (const locale of LOCALES) {
           assert.equal(
             metadata.description,
             locale === "uk"
-              ? "Бонги бренду Brand storm — стор. 2. У розділі 80 позицій. У назві бонга Brand storm вказано матеріал і висоту. Продаж лише особам від 18 років."
-              : "Бонги Brand storm — стр. 2. В разделе 80 позиций. В названии бонга Brand storm указаны материал и высота. Доставка Новой почтой. Продажа только лицам от 18 лет."
+              ? "Бонги бренду Brand storm — стор. 2. У розділі 99 позицій. У назві бонга Brand storm вказано матеріал і висоту. Продаж лише особам від 18 років."
+              : "Бонги Brand storm — стр. 2. В разделе 99 позиций. В названии бонга Brand storm указаны материал и высота. Доставка Новой почтой. Продажа только лицам от 18 лет."
           );
           assert.equal(metadata.twitter.description, metadata.description);
         } else

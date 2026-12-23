@@ -22,13 +22,13 @@ This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-opti
 
 ## GraphQL documents from the previous deployment
 
-The browser's GraphQL requests go through `/api/graphql`, which accepts only the documents listed in `src/lib/graphqlAllowlist.ts`. A tab opened before a deploy keeps sending the old documents until it reloads, so the proxy also accepts the documents stored in `src/lib/previousGraphqlDocuments.json`: the browser documents of the deployment that is live now (`main`).
+The browser's GraphQL requests go through `/api/graphql`, which accepts only the documents listed in `src/lib/graphqlAllowlist.ts`. A tab opened before a deploy keeps sending the old documents until it reloads, so the proxy also accepts the documents stored in `src/lib/previousGraphqlDocuments.json`: the browser documents of the deployment that is live now.
 
-Regenerate the file whenever your branch changes a GraphQL document the browser sends (any `@/query/*` document imported by `graphqlAllowlist.ts`, or a fragment it uses), and commit the result:
+Regenerate the file whenever your branch changes a GraphQL document the browser sends (any `@/query/*` document imported by `graphqlAllowlist.ts`, or a fragment it uses), and commit the result. Merges to `main` stay staged until someone promotes them, so `main` can be ahead of the live site: generate the file from the commit of the promoted production deployment (shown on the deployment in Vercel), not from `main`:
 
 ```bash
 git fetch origin main
-node tests/support/allowlisted-documents.mjs origin/main
+node tests/support/allowlisted-documents.mjs <commit of the live deployment>
 ```
 
 `tests/graphql-allowlist.test.mjs` fails when a document on `origin/main` would be rejected. It skips locally when `origin/main` is not fetched, and fails instead when `CI` is set.

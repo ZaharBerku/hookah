@@ -20,7 +20,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -122,11 +122,21 @@ async function listingContent(
   const { category, type, brandSlug } = section;
   const filterPage = filterPageOf(section);
   const listing = { category, type, brandSlug, landing: landing.filter };
-  const [initialList, filterMissing] = await Promise.all([
-    getInitialProductList({ locale, searchParams, ...listing }),
-    brandSlug
-      ? undefined
-      : listingFilterMissing({ locale, page: filterPage, type, searchParams })
+  const [initialList, filter] = await Promise.all([
+    getInitialProductList({
+      locale,
+      searchParams,
+      ...listing,
+      path: landingPath(landing)
+    }),
+    listingFilter({
+      locale,
+      category,
+      page: filterPage,
+      type,
+      brandSlug,
+      searchParams
+    })
   ]);
   const label = await listPageHeading(
     locale,
@@ -143,6 +153,8 @@ async function listingContent(
       slugBrand={brandSlug}
       category={category}
       defaultPageFilter={encodeFilterPage(filterPage)}
+      filterMissing={filter.filterMissing}
+      initialFilter={filter.initialFilter}
     />
   ) : (
     <ProductsPage
@@ -155,21 +167,29 @@ async function listingContent(
       type={type}
       landing={landing.filter ?? undefined}
       defaultPageFilter={encodeFilterPage(filterPage)}
-      filterMissing={filterMissing}
+      filterMissing={filter.filterMissing}
+      initialFilter={filter.initialFilter}
     />
+  );
+  const promoted = !(NO_PROMO_CATEGORIES as readonly string[]).includes(
+    category
   );
   return [
     <Head
       key="item-list"
       structuredData={
-        !(NO_PROMO_CATEGORIES as readonly string[]).includes(category)
-          ? productItemListJsonLd(locale, initialList)
-          : landing.city && initialList?.pagination.page === 1
-            ? cityItemListJsonLd(locale, initialList.products)
-            : undefined
+        !promoted && landing.city && initialList?.pagination.page === 1
+          ? cityItemListJsonLd(locale, initialList.products)
+          : undefined
       }
     />,
-    content
+    content,
+    <Head
+      key="product-item-list"
+      structuredData={
+        promoted ? productItemListJsonLd(locale, initialList) : undefined
+      }
+    />
   ];
 }
 

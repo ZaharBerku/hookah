@@ -19,6 +19,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import {
   type ListSearchParams,
@@ -50,12 +51,19 @@ export default async function Accessory(props: {
     namespace: "Accessory"
   });
 
-  const [{ data, loading }, initialList] = await Promise.all([
+  const [{ data, loading }, initialList, filter] = await Promise.all([
     getPopulatedCategoryTypes(getLocale(params), Category.ACCESSORY),
     getInitialProductList({
       locale: params.locale,
       searchParams,
-      category: Category.ACCESSORY
+      category: Category.ACCESSORY,
+      path: "accessory"
+    }),
+    listingFilter({
+      locale: getLocale(params),
+      category: Category.ACCESSORY,
+      page: "/accessory",
+      searchParams
     })
   ]);
 
@@ -80,9 +88,6 @@ export default async function Accessory(props: {
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      <Head
-        structuredData={productItemListJsonLd(getLocale(params), initialList)}
-      />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -95,6 +100,11 @@ export default async function Accessory(props: {
         intro={intro}
         list={data.types.data}
         category={Category.ACCESSORY}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
+      />
+      <Head
+        structuredData={productItemListJsonLd(getLocale(params), initialList)}
       />
       <SectionArticles
         locale={getLocale(params)}

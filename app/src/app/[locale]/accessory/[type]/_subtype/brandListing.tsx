@@ -15,6 +15,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingSnapshot } from "@/lib/listingRobots";
 import { canonicalListPage, getInitialProductList } from "@/lib/productList";
@@ -71,16 +72,26 @@ export async function subtypeBrandPage(
     params.brand
   );
   const namespace = `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${brand}`;
-  const [initialList, brandTexts] = await Promise.all([
+  const [initialList, brandTexts, filter] = await Promise.all([
     getInitialProductList({
       locale,
       searchParams,
       category: Category.ACCESSORY,
       type,
       subtype,
-      brandSlug: brand
+      brandSlug: brand,
+      path: `accessory/${type}/${subtype}/${brand}`
     }),
-    getBrandTexts(locale, namespace, name)
+    getBrandTexts(locale, namespace, name),
+    listingFilter({
+      locale,
+      category: Category.ACCESSORY,
+      page: "/accessory/*",
+      type,
+      subtype,
+      brandSlug: brand,
+      searchParams
+    })
   ]);
 
   const intro = isLaterListPage(searchParams)
@@ -107,7 +118,6 @@ export async function subtypeBrandPage(
   return (
     <>
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
         loading={false}
@@ -118,7 +128,10 @@ export async function subtypeBrandPage(
         type={type}
         subtype={subtype}
         defaultPageFilter="accessory:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {brandTexts.hasFaq && !isLaterListPage(searchParams) && (
         <SectionFAQ nameTranslations={namespace} params={params} />
       )}

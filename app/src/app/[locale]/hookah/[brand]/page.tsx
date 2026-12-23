@@ -19,6 +19,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingSnapshot } from "@/lib/listingRobots";
 import {
@@ -132,7 +133,7 @@ export default async function Brand(props: {
   const searchParams = await props.searchParams;
   const params = await props.params;
   const locale = getLocale(params);
-  const [{ loading, data }, initialList] = await Promise.all([
+  const [{ loading, data }, initialList, filter] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -143,7 +144,15 @@ export default async function Brand(props: {
       locale: params.locale,
       searchParams,
       category: Category.HOOKAH,
-      brandSlug: params.brand
+      brandSlug: params.brand,
+      path: `hookah/${params.brand}`
+    }),
+    listingFilter({
+      locale,
+      category: Category.HOOKAH,
+      page: "/hookah/*",
+      brandSlug: params.brand,
+      searchParams
     })
   ]);
 
@@ -199,13 +208,6 @@ export default async function Brand(props: {
     <>
       <Head structuredData={showFaq ? faqSchema : undefined} />
       <Breadcrumb {...breadcrumbs} />
-      <Head
-        structuredData={
-          isUnbranded(params.brand)
-            ? undefined
-            : productItemListJsonLd(locale, initialList)
-        }
-      />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -220,6 +222,15 @@ export default async function Brand(props: {
         category={Category.HOOKAH}
         sibling={params.brand}
         defaultPageFilter="hookah:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
+      />
+      <Head
+        structuredData={
+          isUnbranded(params.brand)
+            ? undefined
+            : productItemListJsonLd(locale, initialList)
+        }
       />
       <SiblingBrands
         locale={locale}

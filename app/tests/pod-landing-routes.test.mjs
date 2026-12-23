@@ -4,6 +4,7 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { redirectOf } from "./support/next-store.mjs";
 
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 const { createTranslator } = appRequire("next-intl");
@@ -114,7 +115,10 @@ test("each pod landing has one folder wired to the shared module, with a cached 
   }
 });
 
-const NOT_FOUND = new Error("NEXT_NOT_FOUND");
+// Carries the digest of what `notFound()` throws.
+const NOT_FOUND = Object.assign(new Error("NEXT_NOT_FOUND"), {
+  digest: "NEXT_HTTP_ERROR_FALLBACK;404"
+});
 const stub = () => null;
 
 const connection = (total, data = [], page = 1) => ({
@@ -122,8 +126,8 @@ const connection = (total, data = [], page = 1) => ({
   meta: {
     pagination: {
       page,
-      pageSize: 24,
-      pageCount: Math.ceil(total / 24),
+      pageSize: 48,
+      pageCount: Math.ceil(total / 48),
       total
     }
   }
@@ -202,7 +206,8 @@ const loadLanding = (total, picks, listed) => {
     "next/navigation": {
       notFound: () => {
         throw NOT_FOUND;
-      }
+      },
+      permanentRedirect: appRequire("next/navigation").permanentRedirect
     },
     "@/lib/server": {
       cachedQuery: async (request) => answer(request),
@@ -238,7 +243,13 @@ for (const locale of LOCALES) {
     });
     await assert.rejects(
       empty.Page(request(locale, { page: "2" })),
-      (error) => error === NOT_FOUND
+      (error) => {
+        assert.deepEqual(redirectOf(error), {
+          url: `/${locale}/pod/pod-systemy/z-ekranom`,
+          status: 308
+        });
+        return true;
+      }
     );
     const filled = loadLanding(1).catalogLandingRoute("pod", "do-500-hrn");
     const metadata = await filled.generateMetadata(request(locale));
@@ -271,7 +282,7 @@ for (const locale of LOCALES) {
     const itemList = async (section, slug, category, searchParams = {}) => {
       const { page = "1" } = searchParams;
       const tree = await loadLanding(
-        page === "1" ? 1 : 25,
+        page === "1" ? 1 : 49,
         false,
         listed(category)
       )

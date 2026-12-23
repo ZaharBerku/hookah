@@ -32,7 +32,8 @@ export default async function TopProducts(props: {
     searchParams,
     query: GET_TOP_PRODUCTS_QUERY,
     timeoutMs: CLIENT_LIST_TIMEOUT_MS,
-    defaultFilter: PROMO_LIST_FILTER
+    defaultFilter: PROMO_LIST_FILTER,
+    path: "top-products"
   });
 
   const breadcrumbs = await getBreadcrumbProps(params.locale, [

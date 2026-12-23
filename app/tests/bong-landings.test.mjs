@@ -234,6 +234,9 @@ const loadRejectingList = (error) => {
     "next/navigation": {
       notFound: () => {
         throw new Error("not found");
+      },
+      permanentRedirect: (url) => {
+        throw Object.assign(new Error("permanent redirect"), { url });
       }
     },
     "@/utils/helpers": { getLocale: ({ locale }) => locale }
@@ -265,7 +268,7 @@ test("a landing the old schema cannot filter renders an empty list", async (t) =
     assert.deepEqual(list, {
       key: listKey("uk", buildListFilters(LANDING_ROUTE)),
       products: [],
-      pagination: { page: 1, pageSize: 24, pageCount: 0, total: 0 }
+      pagination: { page: 1, pageSize: 48, pageCount: 0, total: 0 }
     });
     assert.equal(warn.mock.callCount(), 1);
   }
@@ -293,12 +296,16 @@ test("a rejected landing is logged with its filter and the refusal", async (t) =
   }
 });
 
-test("a later page of a rejected landing is not found", async (t) => {
+test("a later page of a rejected landing redirects to the clean landing", async (t) => {
   const warn = t.mock.method(console, "warn", () => {});
   const { getInitialProductList } = loadRejectingList(graphqlRejection());
   await assert.rejects(
-    getInitialProductList({ ...LANDING_ROUTE, searchParams: { page: "2" } }),
-    /^Error: not found$/
+    getInitialProductList({
+      ...LANDING_ROUTE,
+      searchParams: { page: "2" },
+      path: "bong/bonhy/sklyani"
+    }),
+    { message: "permanent redirect", url: "/uk/bong/bonhy/sklyani" }
   );
   assert.equal(warn.mock.callCount(), 1);
 });

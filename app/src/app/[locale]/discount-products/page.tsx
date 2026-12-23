@@ -31,6 +31,7 @@ export default async function DiscountProducts(props: {
     locale: params.locale,
     searchParams,
     query: GET_DISCOUNT_PRODUCTS_QUERY,
+    path: "discount-products",
     defaultFilter
   });
 

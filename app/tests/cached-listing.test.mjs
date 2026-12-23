@@ -527,11 +527,16 @@ test("listing fallbacks are stored for a minute instead of until the next public
   t.mock.method(console, "error", () => {});
   const load = createLoader(failingServer);
   const { getCategoryMinPrice } = load(join(src, "lib/categoryPrice.ts"));
-  const { listingFilterMissing } = load(join(src, "lib/listingFilter.ts"));
+  const { listingFilter } = load(join(src, "lib/listingFilter.ts"));
   const { getInitialProductList } = load(join(src, "lib/productList.ts"));
   for (const [render, expected] of [
     [() => getCategoryMinPrice("hookah"), null],
-    [() => listingFilterMissing({ locale: "uk", page: "/bong" }), false],
+    [
+      async () =>
+        (await listingFilter({ locale: "uk", category: "bong", page: "/bong" }))
+          .filterMissing,
+      false
+    ],
     [
       () =>
         getInitialProductList({

@@ -62,7 +62,8 @@ test("a snapshot reads the canonical slice once and keeps the route filters", as
     assert.deepEqual(calls[0].variables, {
       locale: "uk",
       filters: buildListFilters(route),
-      page
+      page,
+      pageSize: 24
     });
   }
 });
@@ -94,7 +95,7 @@ test("filtered bongs skip the snapshot read and keep noindex", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("snapshots preserve empty lists and propagate out-of-range 404s", async () => {
+test("snapshots preserve empty lists and leave a page past the end to the page", async () => {
   const pagination = { ...PAGINATION, pageCount: 0, total: 0 };
   const { getListingSnapshot } = setUp(async () => ({
     data: { products: { data: [], meta: { pagination } } }
@@ -104,9 +105,9 @@ test("snapshots preserve empty lists and propagate out-of-range 404s", async () 
   assert.deepEqual(snapshot.list.products, []);
   assert.deepEqual(snapshot.list.pagination, pagination);
   assert.deepEqual(snapshot.robots, { index: false, follow: true });
-  await assert.rejects(
-    getListingSnapshot({ ...route, searchParams: { page: "2" } }),
-    { digest: "NEXT_HTTP_ERROR_FALLBACK;404" }
+  assert.deepEqual(
+    await getListingSnapshot({ ...route, searchParams: { page: "2" } }),
+    { list: null, robots: undefined }
   );
 });
 
@@ -154,7 +155,12 @@ test("the first page is fetched with route and URL filters and keyed by them", a
   });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].query, "DEFAULT_QUERY");
-  assert.deepEqual(calls[0].variables, { locale: "uk", filters, page: 1 });
+  assert.deepEqual(calls[0].variables, {
+    locale: "uk",
+    filters,
+    page: 1,
+    pageSize: 24
+  });
   assert.equal(calls[0].projection, true);
 });
 

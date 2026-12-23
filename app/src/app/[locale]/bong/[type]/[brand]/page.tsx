@@ -15,7 +15,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingSnapshot } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -71,7 +71,7 @@ export default async function Brand(props: {
   const locale = getLocale(params);
   await requireListingType(locale, "Bong", params.type);
   const page = `/bong/${params.type}`;
-  const [{ loading, data }, initialList, filterMissing] = await Promise.all([
+  const [{ loading, data }, initialList, filter] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -84,9 +84,17 @@ export default async function Brand(props: {
       searchParams,
       category: Category.BONG,
       type: params.type,
-      brandSlug: params.brand
+      brandSlug: params.brand,
+      path: `bong/${params.type}/${params.brand}`
     }),
-    listingFilterMissing({ locale, page, type: params.type, searchParams })
+    listingFilter({
+      locale,
+      category: Category.BONG,
+      page,
+      type: params.type,
+      brandSlug: params.brand,
+      searchParams
+    })
   ]);
 
   if (!data.brands?.data?.length) notFound();
@@ -113,7 +121,6 @@ export default async function Brand(props: {
   return (
     <>
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -122,8 +129,10 @@ export default async function Brand(props: {
         category={Category.BONG}
         type={params.type}
         defaultPageFilter={encodeFilterPage(page)}
-        filterMissing={filterMissing}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {brandTexts.hasFaq && !isLaterListPage(searchParams) && (
         <SectionFAQ
           nameTranslations={`Bong.Types.${params.type}.Brands.${params.brand}`}

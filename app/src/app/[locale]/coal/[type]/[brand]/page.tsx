@@ -15,6 +15,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingSnapshot } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -48,7 +49,7 @@ export default async function Brand(props: {
   const locale = getLocale(params);
   await requireListingType(locale, "Coal", params.type);
 
-  const [{ loading, data }, initialList] = await Promise.all([
+  const [{ loading, data }, initialList, filter] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -61,7 +62,16 @@ export default async function Brand(props: {
       searchParams,
       category: Category.COAL,
       type: params.type,
-      brandSlug: params.brand
+      brandSlug: params.brand,
+      path: `coal/${params.type}/${params.brand}`
+    }),
+    listingFilter({
+      locale,
+      category: Category.COAL,
+      page: "/coal/*",
+      type: params.type,
+      brandSlug: params.brand,
+      searchParams
     })
   ]);
 
@@ -108,7 +118,6 @@ export default async function Brand(props: {
     <>
       <Head structuredData={showFaq ? faqSchema : undefined} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -117,7 +126,10 @@ export default async function Brand(props: {
         category={Category.COAL}
         type={params.type}
         defaultPageFilter="coal:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <SiblingBrands
         locale={locale}
         category={Category.COAL}

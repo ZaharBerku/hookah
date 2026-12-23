@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
-import { isNotFound } from "./support/next-store.mjs";
+import { redirectOf } from "./support/next-store.mjs";
 
 const BASE = "https://hookahstore.com.ua";
 const withBase = (t) => {
@@ -122,15 +122,22 @@ test("the server renders the requested page of a listing", async () => {
   assert.equal(list.pagination.page, 3);
 });
 
-test("a page past the last one is not found", async () => {
+test("a page past the last one redirects to the last page", async () => {
   const { getInitialProductList } = productList(listAnswer);
   await assert.rejects(
     getInitialProductList({
       locale: "uk",
       category: "tobacco",
-      searchParams: { page: "4" }
+      searchParams: { page: "4" },
+      path: "tobacco"
     }),
-    isNotFound
+    (error) => {
+      assert.deepEqual(redirectOf(error), {
+        url: "/uk/tobacco?page=3",
+        status: 308
+      });
+      return true;
+    }
   );
   const empty = productList(() => ({
     products: {

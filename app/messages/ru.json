@@ -10093,12 +10093,13 @@
     "Contacts": {
       "title": "Контакты",
       "metaTitle": "Контакты и график работы | Hookah Store",
-      "metaDescription": "Как связаться с Hookah Store: номер телефона, страница в Instagram и рабочие дни менеджера интернет-магазина.",
+      "metaDescription": "Как связаться с Hookah Store: номер телефона, электронная почта, страница в Instagram и рабочие дни менеджера интернет-магазина.",
       "sections": [
         {
           "title": "Как с нами связаться",
           "paragraphs": [
             "Телефон: <phone>+38 (063) 616-5809</phone>",
+            "Электронная почта: <email>hookahstore.com.ua@gmail.com</email>",
             "Instagram: <instagram>@hookahstore.ua</instagram>"
           ]
         },

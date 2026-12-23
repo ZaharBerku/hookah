@@ -1,4 +1,4 @@
-import { SITE_NAME } from "./openGraph";
+import { SITE_NAME, STORE_EMAIL } from "./openGraph";
 import {
   merchantReturnPolicyJsonLd,
   shippingServiceJsonLd
@@ -30,11 +30,13 @@ const organizationJsonLd = (description: string, locale: string) => ({
   url: `${SITE_URL}/uk`,
   logo: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
   telephone: PHONE,
+  email: STORE_EMAIL,
   areaServed: "UA",
   sameAs: ["https://www.instagram.com/hookahstore.ua/"],
   contactPoint: {
     "@type": "ContactPoint",
     telephone: PHONE,
+    email: STORE_EMAIL,
     contactType: "customer service",
     areaServed: "UA"
   },

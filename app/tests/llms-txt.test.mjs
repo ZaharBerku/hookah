@@ -104,6 +104,7 @@ test("llms.txt states the store facts before the link sections without an addres
     "персональні мундштуки",
     "не пізніше ніж через 30 днів",
     "+38 (063) 616-5809",
+    "hookahstore.com.ua@gmail.com",
     "з понеділка по п'ятницю",
     "https://www.instagram.com/hookahstore.ua/"
   ])

@@ -10090,12 +10090,13 @@
     "Contacts": {
       "title": "Контакти",
       "metaTitle": "Контакти та графік роботи | Hookah Store",
-      "metaDescription": "Телефон Hookah Store, Instagram та робочі дні менеджера. Магазин працює онлайн і відправляє замовлення по Україні.",
+      "metaDescription": "Телефон, електронна пошта та Instagram Hookah Store, робочі дні менеджера. Магазин працює онлайн і відправляє замовлення по Україні.",
       "sections": [
         {
           "title": "Як зв'язатися з нами",
           "paragraphs": [
             "Телефон: <phone>+38 (063) 616-5809</phone>",
+            "Електронна пошта: <email>hookahstore.com.ua@gmail.com</email>",
             "Instagram: <instagram>@hookahstore.ua</instagram>"
           ]
         },

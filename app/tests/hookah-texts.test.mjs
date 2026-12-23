@@ -46,7 +46,12 @@ const CITY_SLUGS = [
   "khmelnytskyi",
   "poltava",
   "cherkasy",
-  "rivne"
+  "rivne",
+  "ivano-frankivsk",
+  "ternopil",
+  "lutsk",
+  "uzhhorod",
+  "chernivtsi"
 ];
 
 const CITY_NAMES = {
@@ -62,7 +67,12 @@ const CITY_NAMES = {
     khmelnytskyi: /Хмельниц/,
     poltava: /Полтав/,
     cherkasy: /Черкас/,
-    rivne: /Рівн/
+    rivne: /Рівн/,
+    "ivano-frankivsk": /Івано-Франківськ/,
+    ternopil: /Терноп[іо]л/,
+    lutsk: /Луцьк/,
+    uzhhorod: /Ужгород/,
+    chernivtsi: /Чернівц/
   },
   ru: {
     kyiv: /Киев/,
@@ -76,7 +86,12 @@ const CITY_NAMES = {
     khmelnytskyi: /Хмельниц/,
     poltava: /Полтав/,
     cherkasy: /Черкасс/,
-    rivne: /Ровн|Ривн/
+    rivne: /Ровн|Ривн/,
+    "ivano-frankivsk": /Ивано-Франковск/,
+    ternopil: /Тернопол/,
+    lutsk: /Луцк/,
+    uzhhorod: /Ужгород/,
+    chernivtsi: /Черновц/
   }
 };
 const FACT_CHECK = {

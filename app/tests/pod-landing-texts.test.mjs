@@ -374,7 +374,11 @@ test("pod landing and city routes are live only with their texts", () => {
     );
     assert.equal(isLiveRoute(withoutCities, href), false, landing.slug);
   }
-  assert.equal(isLiveRoute(messages.uk, "/uk/pod/pod-systemy/lutsk"), false);
+  assert.equal(isLiveRoute(messages.uk, "/uk/pod/pod-systemy/lutsk"), true);
+  assert.equal(
+    isLiveRoute(messages.uk, "/uk/pod/pod-systemy/unknown-city"),
+    false
+  );
   assert.equal(isLiveRoute(messages.uk, "/uk/pod/kartrydzhi/kyiv"), false);
 });
 

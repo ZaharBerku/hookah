@@ -141,7 +141,7 @@ const createWorld = () => {
     get: () => ({
       waitUntil: (promise) => background.push(promise),
       purge: {
-        invalidateByTag: async (tags) => {
+        dangerouslyDeleteByTag: async (tags) => {
           purged.push(tags);
         }
       }
@@ -420,29 +420,47 @@ test("a read is stored once per key and served to every worker from the data cac
   assert.deepEqual(stored.entry.publication, [1, msOf(state)]);
 });
 
-test("after a publication a request gets the previous answer at once while one load refreshes it", async () => {
+test("after a publication the first requests already get the new answer from one shared load", async () => {
   const world = createWorld();
   const a = world.worker();
   await brands(a);
   await world.settled();
   world.strapi.answer = () => ({ name: "v2" });
   const published = await world.publish({ products: [{ odId: 5 }] }, a);
-  world.hold();
-  const started = performance.now();
   const reads = await Promise.all(Array.from({ length: 20 }, () => brands(a)));
-  assert.ok(performance.now() - started < 500);
   for (const { value } of reads)
-    assert.deepEqual(value.data.brands, [{ name: "v1" }]);
+    assert.deepEqual(value.data.brands, [{ name: "v2" }]);
   assert.equal(world.strapi.calls.length, 2);
   assert.equal(world.strapi.calls[1].revision, `2:${msOf(published)}`);
-  world.release();
   await world.settled();
   assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v2" }]);
   assert.equal(world.strapi.calls.length, 2);
   assert.equal(world.entries().length, 1);
 });
 
-test("a cached page render waits briefly for the new answer, then keeps the previous one for at most a minute", async () => {
+test("a request whose new answer stays late gets the previous one and marks no page", async () => {
+  const world = createWorld();
+  const a = world.worker();
+  await brands(a);
+  await world.settled();
+  world.strapi.answer = () => ({ name: "v2" });
+  await world.publish({ products: [{ odId: 5 }] }, a);
+  world.hold();
+  const started = performance.now();
+  const reads = await Promise.all(Array.from({ length: 20 }, () => brands(a)));
+  const waited = performance.now() - started;
+  assert.ok(waited >= 2400 && waited < 4000, `waited ${waited}`);
+  for (const { value } of reads)
+    assert.deepEqual(value.data.brands, [{ name: "v1" }]);
+  assert.equal(world.strapi.calls.length, 2);
+  world.release();
+  await world.settled();
+  assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v2" }]);
+  assert.equal(world.strapi.calls.length, 2);
+  assert.deepEqual(world.purged, []);
+});
+
+test("a cached page render waits for the new answer, then keeps the previous one for at most a minute", async () => {
   const world = createWorld();
   const a = world.worker();
   await brands(a);
@@ -453,7 +471,7 @@ test("a cached page render waits briefly for the new answer, then keeps the prev
   const started = performance.now();
   const degraded = await brands(a, { isr: true });
   const waited = performance.now() - started;
-  assert.ok(waited >= 1100 && waited < 3000, `waited ${waited}`);
+  assert.ok(waited >= 2400 && waited < 4000, `waited ${waited}`);
   assert.deepEqual(degraded.value.data.brands, [{ name: "v1" }]);
   assert.equal(degraded.store.revalidate, 60);
   world.release();
@@ -465,7 +483,7 @@ test("a cached page render waits briefly for the new answer, then keeps the prev
   assert.deepEqual(world.purged, []);
 });
 
-test("a page stored with the previous answer is marked stale again once the new answer is stored", async () => {
+test("a page stored with the previous answer is deleted once the new answer is stored", async () => {
   const world = createWorld();
   const a = world.worker();
   world.strapi.answer = () => ({ name: "Cola" });
@@ -487,7 +505,7 @@ test("a page stored with the previous answer is marked stale again once the new 
   assert.equal(healed.store.revalidate, undefined);
 });
 
-test("a page stored after a failed load retries it once and is marked stale when it succeeds", async () => {
+test("a page stored after a failed load retries it once and is deleted when it succeeds", async () => {
   console.error = () => {};
   const world = createWorld();
   const a = world.worker();
@@ -548,9 +566,8 @@ test("a failed refresh keeps the previous answer and a worker retries it at most
   const now = originalNow();
   Date.now = () => now + 31_000;
   world.strapi.answer = () => ({ name: "v2" });
-  assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v1" }]);
-  await world.settled();
   assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v2" }]);
+  assert.equal(world.strapi.calls.length, 3);
 });
 
 test("the last successful answer outlives several publications without a read in between", async () => {
@@ -1030,7 +1047,7 @@ test("a product page keeps its last compatible parts and companions, even empty 
   world.release();
   await world.settled();
   assert.deepEqual(value, [[], []]);
-  assert.ok(elapsed < 2500, `${elapsed} ms`);
+  assert.ok(elapsed < 3500, `${elapsed} ms`);
 });
 
 const productPageWorld = () => {
@@ -1079,12 +1096,12 @@ test("a product page render waits once for its new answers, then keeps the previ
   const elapsed = performance.now() - started;
   world.release();
   await world.settled();
-  assert.ok(elapsed >= 1100 && elapsed < 1800, `${elapsed} ms`);
+  assert.ok(elapsed >= 2400 && elapsed < 3200, `${elapsed} ms`);
   assert.deepEqual(value, { product: { name: "Cola" }, sections: [[], []] });
   assert.equal(store.revalidate, 60);
 });
 
-test("a product page whose sections kept their previous answers is marked stale again once they are stored", async () => {
+test("a product page whose sections kept their previous answers is deleted once they are stored", async () => {
   console.error = () => {};
   const { world, render } = productPageWorld();
   const a = world.worker();
@@ -1103,7 +1120,7 @@ test("a product page whose sections kept their previous answers is marked stale 
   assert.deepEqual(world.purged, [["catalog:c:443-cola"]]);
 });
 
-test("a listing shown from its previous answer is marked stale alone once the new answer is stored", async () => {
+test("a listing shown from its previous answer is deleted alone once the new answer is stored", async () => {
   console.error = () => {};
   const world = createWorld();
   const a = world.worker();
@@ -1896,7 +1913,7 @@ test("an answer beyond the part limit is returned, not stored, and its reload wa
   await world.publish({ all: true }, a);
   const name = "x".repeat(17 * 1024 * 1024);
   world.strapi.answer = () => ({ name });
-  assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v1" }]);
+  assert.deepEqual((await brands(a)).value.data.brands, [{ name }]);
   await world.settled();
   for (let read = 0; read < 3; read++) {
     assert.deepEqual((await brands(a)).value.data.brands, [{ name: "v1" }]);

@@ -1,9 +1,7 @@
-import { invalidateByTag } from "@vercel/functions";
+import { dangerouslyDeleteByTag } from "@vercel/functions";
 
 import { previewDeployment } from "@/lib/catalogState";
 import { incrementalCacheOf } from "@/lib/nextStore";
-
-export type PurgeMode = "invalidate" | "delete";
 
 export const deploymentPageTag = (tag: string) =>
   previewDeployment ? `${previewDeployment}:${tag}` : tag;
@@ -26,8 +24,8 @@ const PURGE_CHUNK = 16;
 const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
 
 const hostedPurge = () =>
-  typeof (global as any)[REQUEST_CONTEXT]?.get?.()?.purge?.invalidateByTag ===
-  "function";
+  typeof (global as any)[REQUEST_CONTEXT]?.get?.()?.purge
+    ?.dangerouslyDeleteByTag === "function";
 
 // Tags passed to `revalidateTag` are deleted only when the request ends, which renders and work
 // after the response never reach, so pages are deleted through the data cache directly.
@@ -37,19 +35,19 @@ const deleteTags = async (tags: string[]) => {
   await cache.revalidateTag(tags);
 };
 
-// On Vercel pages are served while they are rebuilt; without the platform API a Vercel deployment
-// fails instead of deleting warm pages, and a self-hosted server deletes them through Next.
-export const purgePageTags = async (pageTags: string[]): Promise<PurgeMode> => {
+// Pages are deleted, never left to be served stale: the next request renders the current catalog.
+// Without the platform API a Vercel deployment fails, since Next alone cannot reach its pages.
+export const purgePageTags = async (pageTags: string[]) => {
   const tags = pageTags.map(deploymentPageTag);
   if (hostedPurge()) {
     try {
       for (let index = 0; index < tags.length; index += PURGE_CHUNK) {
-        await invalidateByTag(tags.slice(index, index + PURGE_CHUNK));
+        await dangerouslyDeleteByTag(tags.slice(index, index + PURGE_CHUNK));
       }
     } catch {
-      throw new PublishError("PURGE_FAILED", "Page invalidation failed");
+      throw new PublishError("PURGE_FAILED", "Page deletion failed");
     }
-    return "invalidate";
+    return;
   }
   if (process.env.VERCEL) {
     throw new PublishError(
@@ -58,5 +56,4 @@ export const purgePageTags = async (pageTags: string[]): Promise<PurgeMode> => {
     );
   }
   await deleteTags(tags);
-  return "delete";
 };

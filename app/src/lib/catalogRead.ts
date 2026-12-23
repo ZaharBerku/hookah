@@ -83,7 +83,8 @@ type RenderRead = {
 
 const KEY_VERSION = "catalog-v4";
 const LEGACY_VERSION = "catalog-v2";
-const ISR_WAIT_MS = 1200;
+// Below the deadlines callers put around a read, so a late source still leaves them the last answer.
+const FRESH_WAIT_MS = 2500;
 const RECHECK_MS = 2000;
 const DEGRADED_REVALIDATE_S = 60;
 const UNCONFIRMED_MISSING_REVALIDATE_S = 300;
@@ -808,9 +809,9 @@ const settleWithin = async (load: Load, ms: number, signal?: AbortSignal) => {
   }
 };
 
-// A render waits for new answers once: later reads share the first one's deadline.
+// A request waits for new answers once: later reads share the first one's deadline.
 const renderWait = (store: RenderStore) => {
-  const deadline = renderWaits.get(store) ?? performance.now() + ISR_WAIT_MS;
+  const deadline = renderWaits.get(store) ?? performance.now() + FRESH_WAIT_MS;
   renderWaits.set(store, deadline);
   return Math.max(0, deadline - performance.now());
 };
@@ -828,7 +829,7 @@ const markHealed = (tags: string[]) => {
   for (const tag of tags) healed.set(tag, now);
 };
 
-// A page stored with a previous answer is marked stale again once the new one is in the data cache;
+// A page stored with a previous answer is deleted once the new one is in the data cache;
 // a failed load is retried once for this.
 // A list shown from an older answer is refreshed through a tag of that read alone.
 const healTagsOf = (tags: string[] = [], key: string) =>
@@ -847,7 +848,7 @@ const healAfter = (
         if (!ok) return;
         const storedAt = performance.now();
         await pause(HEAL_DELAY_MS);
-        // A page marked stale after the answer was stored is rebuilt with it anyway.
+        // A page deleted after the answer was stored is rebuilt with it anyway.
         const due = tags.filter((tag) => (healed.get(tag) ?? -1) < storedAt);
         if (!due.length) return;
         markHealed(due);
@@ -948,8 +949,8 @@ export async function catalogReadResult<T>(
 export const catalogRead = async <T>(options: CatalogReadOptions<T>) =>
   (await catalogReadResult(options)).value;
 
-// After a publication a dynamic request gets the last answer while the new one loads in the
-// background, a page render waits briefly for the new one, and a first-ever read waits for the source.
+// After a publication a request waits for the new answer and gets the last one only when the source
+// fails or stays late; a first-ever read waits for the source.
 async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const { signal } = options;
   signal?.throwIfAborted();
@@ -1052,16 +1053,13 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   };
   const healTags = healTagsOf(options.pageTags, ownKey);
   const previousAnswer = (entry = fallback!) => answer(entry.value as T, false);
-  if (fallback && !isr) {
-    if (!recentlyFailed(hashed)) detach(startLoad(hashed, options, context));
-    return previousAnswer();
-  }
+  if (fallback && !isr && recentlyFailed(hashed)) return previousAnswer();
   const load = startLoad(hashed, options, context);
   try {
     if (!fallback) return answer((await join(load, signal)).value as T, true);
     const settled = await settleWithin(
       load,
-      recheck || !store ? ISR_WAIT_MS : renderWait(store),
+      recheck || !store ? FRESH_WAIT_MS : renderWait(store),
       signal
     );
     if (settled) return answer(settled.value as T, true);
@@ -1081,9 +1079,11 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     }
     return previousAnswer(standIn);
   }
-  degrade(store, DEGRADED_REVALIDATE_S);
-  addPageTags(healTags);
-  healAfter(() => load.stored, healTags);
+  if (isr) {
+    degrade(store, DEGRADED_REVALIDATE_S);
+    addPageTags(healTags);
+    healAfter(() => load.stored, healTags);
+  }
   return previousAnswer();
 }
 

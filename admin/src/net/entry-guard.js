@@ -98,4 +98,4 @@ function failOpen(check, reportFault) {
   };
 }
 
-module.exports = { entryPrefix, failOpen, kindOf, normalise, readEntryMode };
+module.exports = { PASS_PATH, PASS_SCRIPT_PATH, entryPrefix, failOpen, kindOf, normalise, readEntryMode };

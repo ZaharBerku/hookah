@@ -180,8 +180,9 @@ export async function startStrapi({ name = "app", listen = false, seedLocalesBef
   return { strapi, dialect: serverUrl ? "postgres" : "sqlite", url, stop };
 }
 
-/** Creates a super admin and returns a fetch helper for the admin API. */
-export async function adminClient(strapi, url, { role } = {}) {
+/** Creates a super admin and returns a fetch helper for the admin API; `pass` is the admin pass to send, if it is on. */
+export async function adminClient(strapi, url, { role, pass } = {}) {
+  const passHeaders = pass ? { "x-admin-pass": pass } : {};
   const email = `admin-${Date.now()}-${randomBytes(4).toString("hex")}@example.com`;
   const password = "Test-password-1";
   const roleId = role ?? (await strapi.service("admin::role").getSuperAdmin()).id;
@@ -195,7 +196,7 @@ export async function adminClient(strapi, url, { role } = {}) {
   });
   const login = await fetch(`${url}/admin/login`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...passHeaders },
     body: JSON.stringify({ email, password }),
   });
   const { data } = await login.json();
@@ -207,6 +208,7 @@ export async function adminClient(strapi, url, { role } = {}) {
       headers: {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
+        ...passHeaders,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });

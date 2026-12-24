@@ -1,6 +1,6 @@
 "use strict";
 
-const { timingSafeEqual } = require("node:crypto");
+const { secretMatches } = require("../net/webhook-secrets");
 const { scrub } = require("../supplier-watch/telegram");
 const { createUpdateHandler } = require("./handler");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
@@ -26,12 +26,6 @@ const handlerOf = (strapi) => {
 
 const resetOrderTelegramHandler = (strapi) => {
   handlers.delete(strapi);
-};
-
-const secretMatches = (received, expected) => {
-  const given = Buffer.from(String(received ?? ""));
-  const wanted = Buffer.from(expected);
-  return given.length === wanted.length && timingSafeEqual(given, wanted);
 };
 
 const errorText = (error, token) => scrub(error?.message ?? error, token);

@@ -6,6 +6,7 @@ const { createPassChecks } = require("../net/admin-pass-checks");
 const { createMcpChecks } = require("../net/mcp-checks");
 const { getMcpTokens } = require("../net/mcp-tokens");
 const { LOG_EVERY_MS, createFailureLog, createRefusalCounter } = require("../net/request-gate");
+const { createWebhookChecks } = require("../net/webhook-checks");
 
 const readMode = (log, passOn) => {
   const value = process.env.ENTRY_GUARD_MODE?.trim();
@@ -57,6 +58,7 @@ module.exports = (_config, { strapi }) => {
   const checks = {
     ...(pass.on && createPassChecks({ pass, count })),
     ...(mcpOn && createMcpChecks({ tokens: getMcpTokens(strapi), count, reportFailedCheck })),
+    ...createWebhookChecks({ strapi, count }),
   };
   const handler = mode === "log" ? "observe" : "enforce";
 

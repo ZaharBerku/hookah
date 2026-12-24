@@ -19,11 +19,16 @@ const fse = createRequire(strapiRequire.resolve("@strapi/admin/package.json"))("
 const { entryPrefix, failOpen, kindOf, normalise, readEntryMode } = require("../src/net/entry-guard.js");
 const { PASS_COOKIE, PASS_HEADER, PASS_LIFETIME_MS, createAdminPass, passPage, passScript } = require("../src/net/admin-pass.js");
 const { createFailureLog, createRefusalCounter } = require("../src/net/request-gate.js");
+const { secretMatches, webhookVerdict } = require("../src/net/webhook-secrets.js");
+const { registerOrderTelegramRoutes } = require("../src/order-telegram/webhook.js");
+const { registerOrderTrackingRoutes } = require("../src/order-tracking/webhook.js");
 const middlewaresConfig = require("../config/middlewares.js");
 
 const DAY = 86_400_000;
 const SECRET = "s".repeat(40);
 const OTHER_SECRET = "t".repeat(40);
+const TELEGRAM_WEBHOOK = "/api/order-telegram/webhook";
+const TELEGRAM_HEADER = "x-telegram-bot-api-secret-token";
 const MALFORMED = [
   "//", "//admin/login", "/%", "/admin/%", "/%00", "/a\\b", "/%5cx", "/..//x", "/a/../b", "/a/%2e%2e/b",
 ];
@@ -549,6 +554,148 @@ describe("the admin pass in the entry guard", () => {
   });
 });
 
+describe("the webhook secret in the entry guard", () => {
+  const TRACKING_WEBHOOK = "/api/order-tracking/webhook";
+  const TRACKING_HEADER = "x-np-key";
+  const TRACKING_SECRET = "testSecret123456".repeat(2);
+  const TELEGRAM_CONFIG = {
+    "order-telegram.botToken": "123456:test-token",
+    "order-telegram.webhookSecret": " tg-secret ",
+    "order-telegram.channelId": "-1001000000001",
+    "order-telegram.groupId": "-1001000000002",
+    "order-telegram.publicUrl": "https://admin.example.test",
+  };
+  const TRACKING = { mode: "live", verified: true, apiKey: "test-key", webhookSecret: TRACKING_SECRET };
+  const CONFIG = { ...TELEGRAM_CONFIG, "order-tracking": TRACKING };
+  const REQUESTS = [
+    [TELEGRAM_WEBHOOK, TELEGRAM_HEADER, "tg-secret"],
+    [TRACKING_WEBHOOK, TRACKING_HEADER, TRACKING_SECRET],
+  ];
+  const verdictOf = (config, route, headers) =>
+    webhookVerdict({ config: { get: (key, fallback) => config[key] ?? fallback } }, route, headers);
+  const createWebhookGuard = (t, mode, config = CONFIG) => createGuard(t, { ENTRY_GUARD_MODE: mode }, { config });
+
+  test("a secret matches only itself, byte for byte", () => {
+    assert.equal(secretMatches("tg-secret", "tg-secret"), true);
+    for (const received of ["tg-secret-longer", "tg", "", "tg-secreT", " tg-secret", undefined, null, 7, ["tg-secret"], ["a", "b"]]) {
+      assert.equal(secretMatches(received, "tg-secret"), false, JSON.stringify(received));
+    }
+  });
+
+  test("Telegram's header is compared as it came with the trimmed setting", () => {
+    const verdict = (value, config = CONFIG) => verdictOf(config, TELEGRAM_WEBHOOK, { [TELEGRAM_HEADER]: value });
+    assert.equal(verdict("tg-secret"), "match");
+    for (const value of ["tg-secret ", " tg-secret ", "x", "", "tg-secret, tg-secret", ["tg-secret", "tg-secret"], undefined]) {
+      assert.equal(verdict(value), "mismatch", JSON.stringify(value));
+    }
+    assert.equal(verdictOf(CONFIG, TELEGRAM_WEBHOOK, {}), "mismatch");
+    assert.equal(verdictOf(CONFIG, TELEGRAM_WEBHOOK, { [TRACKING_HEADER]: "tg-secret" }), "mismatch");
+    for (const key of Object.keys(TELEGRAM_CONFIG)) {
+      for (const missing of ["", " "]) assert.equal(verdict("tg-secret", { ...CONFIG, [key]: missing }), "unconfigured", key);
+    }
+  });
+
+  test("Nova Post's header is compared while its notifications are on", () => {
+    const verdict = (value, tracking, publicUrl = "https://admin.example.test") =>
+      verdictOf(
+        { "order-tracking": { ...TRACKING, ...tracking }, "order-telegram.publicUrl": publicUrl },
+        TRACKING_WEBHOOK,
+        { [TRACKING_HEADER]: value }
+      );
+    assert.equal(verdict(TRACKING_SECRET), "match");
+    assert.equal(verdict(TRACKING_SECRET, { webhookSecret: ` ${TRACKING_SECRET}\n` }), "match");
+    for (const value of [`${TRACKING_SECRET} `, "x".repeat(32), "x", undefined]) assert.equal(verdict(value), "mismatch", value);
+    const short = TRACKING_SECRET.slice(1);
+    for (const tracking of [{ mode: "dry-run" }, { mode: "off" }, { verified: false }, { apiKey: "" }]) {
+      assert.equal(verdict(TRACKING_SECRET, tracking), "unconfigured", JSON.stringify(tracking));
+    }
+    assert.equal(verdict(short, { webhookSecret: short }), "unconfigured");
+    for (const publicUrl of ["", "http://admin.example.test", "https://"]) {
+      assert.equal(verdict(TRACKING_SECRET, {}, publicUrl), "unconfigured", publicUrl);
+    }
+  });
+
+  test("enforce answers a wrong or missing secret itself, before the body is read", async (t) => {
+    const guard = createWebhookGuard(t, "enforce");
+    for (const [route, header] of REQUESTS) {
+      for (const [path, headers] of [[route, { [header]: "x" }], [route, {}], [`${route.toUpperCase()}/`, { [header]: "x" }]]) {
+        const { ctx, passed } = await guard.send(path, "POST", { headers });
+        const answer = [passed, ctx.status, ctx.body, ctx.sent];
+        assert.deepEqual(answer, [0, 401, { error: "UNAUTHORIZED" }, { "cache-control": "no-store" }], path);
+      }
+    }
+    assert.deepEqual(guard.errors, []);
+  });
+
+  for (const mode of ["enforce", "log"]) {
+    test(`"${mode}" passes on a right secret, and any secret while none is configured`, async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      for (const [config, wrong] of [[CONFIG, false], [{}, true]]) {
+        const guard = createWebhookGuard(t, mode, config);
+        for (const [route, header, secret] of REQUESTS) {
+          for (const headers of [{ [header]: secret }, ...(wrong ? [{ [header]: "x" }, {}] : [])]) {
+            const { ctx, passed } = await guard.send(route, "POST", { headers });
+            assert.deepEqual([passed, ctx.status, ctx.body, ctx.sent], [1, 200, undefined, {}], route);
+          }
+          assert.equal((await guard.send(route, "GET", { headers: { [header]: "x" } })).passed, 1);
+        }
+        t.mock.timers.tick(60_000);
+        assert.deepEqual([guard.warnings, guard.errors], [[], []]);
+      }
+    });
+  }
+
+  for (const [mode, outcome, passes] of [["log", "would have refused", 1], ["enforce", "refused", 0]]) {
+    test(`"${mode}" sums up wrong secrets by webhook`, async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const guard = createWebhookGuard(t, mode);
+      for (const [route, headers] of [
+        [TELEGRAM_WEBHOOK, { [TELEGRAM_HEADER]: "x" }], [TRACKING_WEBHOOK, { [TRACKING_HEADER]: "x" }], [TRACKING_WEBHOOK, {}],
+      ]) {
+        assert.equal((await guard.send(route, "POST", { headers })).passed, passes);
+      }
+      t.mock.timers.tick(60_000);
+      assert.deepEqual(guard.warnings, [
+        `In the last minute the entry guard ${outcome} 3 requests: ` +
+          "wrong webhook secret /api/order-telegram/webhook 1, wrong webhook secret /api/order-tracking/webhook 2",
+      ]);
+    });
+  }
+
+  test("behind the guard each handler gives a wrong or missing secret the same answer", async () => {
+    const registered = [];
+    const strapi = {
+      config: { get: (key, fallback) => CONFIG[key] ?? fallback },
+      server: { routes: ({ routes }) => registered.push(...routes) },
+      orderTelegramHandler: { handle: async () => {} },
+    };
+    registerOrderTelegramRoutes(strapi);
+    registerOrderTrackingRoutes(strapi);
+    for (const [route, header, secret] of REQUESTS) {
+      const { handler } = registered.find(({ path }) => `/api${path}` === route);
+      const answerTo = async (value) => {
+        const ctx = { get: (name) => (name === header ? value : ""), request: { body: {} }, set() {} };
+        await handler(ctx);
+        return ctx.body;
+      };
+      for (const value of ["x", "", `${secret} `, `${secret.slice(1)}x`]) {
+        assert.deepEqual(await answerTo(value), { error: "UNAUTHORIZED" }, `${route} ${value}`);
+      }
+      assert.deepEqual(await answerTo(secret), { ok: true }, route);
+    }
+  });
+
+  test("settings that cannot be read leave the decision to the handler", async (t) => {
+    const broken = { get "order-telegram.botToken"() { throw new TypeError("cannot read tg-secret"); } };
+    for (const mode of ["enforce", "log"]) {
+      const guard = createWebhookGuard(t, mode, broken);
+      const { ctx, passed } = await guard.send(TELEGRAM_WEBHOOK, "POST", { headers: { [TELEGRAM_HEADER]: "x" } });
+      assert.deepEqual([passed, ctx.status, ctx.sent], [1, 200, {}]);
+      assert.deepEqual(guard.errors, ["The entry guard failed on a request it let through: TypeError"]);
+    }
+  });
+});
+
 describe("the script of the pass page", () => {
   /** Runs the script on a page at `address`; `status` is what the exchange answers, null for a lost connection. */
   const open = async (address, { status = 204 } = {}) => {
@@ -708,13 +855,14 @@ describe("the entry guard in a running CMS", { skip: SKIP_REASON }, () => {
     return queries;
   };
 
-  /** Sends the request target as it is, which fetch would rewrite. */
-  const get = async (target) => {
-    const socket = connect(new URL(app.url).port, "127.0.0.1");
-    socket.write(`GET ${target} HTTP/1.1\r\nHost: cms\r\nConnection: close\r\n\r\n`);
+  /** Sends a request's head as it is, which fetch would rewrite, and never the body the head may declare. */
+  const sendHead = async (requestLine, ...headers) => {
+    const socket = connect({ port: new URL(app.url).port, host: "127.0.0.1", signal: AbortSignal.timeout(5000) });
+    socket.write([`${requestLine} HTTP/1.1`, "Host: cms", "Connection: close", ...headers, "", ""].join("\r\n"));
     const [head, body] = (await socket.setEncoding("utf8").toArray()).join("").split("\r\n\r\n");
     return { status: Number(head.split(" ")[1]), head, body };
   };
+  const get = (target) => sendHead(`GET ${target}`);
 
   before(async () => {
     app = await startStrapi({
@@ -828,6 +976,40 @@ describe("the entry guard in a running CMS", { skip: SKIP_REASON }, () => {
     const reloaded = await send("/admin", { headers: { cookie, ...HTML } });
     assert.deepEqual([reloaded.status, reloaded.body, reloaded.headers.get("location")], [403, passPage(), null]);
     assert.deepEqual([...fetched.headers.getSetCookie(), ...reloaded.headers.getSetCookie()], []);
+  });
+
+  test("a webhook with a wrong secret is refused before its body arrives, one with the right secret is handled", async (t) => {
+    const { config } = app.strapi;
+    const previous = config.get("order-telegram");
+    const handled = [];
+    t.after(() => {
+      config.set("order-telegram", previous);
+      delete app.strapi.orderTelegramHandler;
+    });
+    // Set after start-up: a CMS that starts with these settings registers its webhook with Telegram.
+    config.set("order-telegram", {
+      botToken: "123456:test-token",
+      webhookSecret: " tg-secret ",
+      channelId: "-1001000000001",
+      groupId: "-1001000000002",
+      publicUrl: "https://admin.example.test",
+    });
+    app.strapi.orderTelegramHandler = { handle: async (update) => void handled.push(update) };
+
+    const refused = await sendHead(
+      `POST ${TELEGRAM_WEBHOOK}`, `${TELEGRAM_HEADER}: x`, "Content-Type: application/json", `Content-Length: ${200 * 1024}`
+    );
+    assert.deepEqual([refused.status, refused.body], [401, '{"error":"UNAUTHORIZED"}']);
+    assert.match(refused.head, /^cache-control: no-store$/im);
+    assert.deepEqual(handled, []);
+
+    const update = { update_id: 1 };
+    const accepted = await send(TELEGRAM_WEBHOOK, {
+      method: "POST",
+      headers: { "content-type": "application/json", [TELEGRAM_HEADER]: "tg-secret" },
+      body: JSON.stringify(update),
+    });
+    assert.deepEqual([accepted.status, accepted.body, handled], [200, { ok: true }, [update]]);
   });
 
   test("public paths, the storefront's and the content API answer without the pass", async () => {

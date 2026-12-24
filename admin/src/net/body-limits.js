@@ -61,11 +61,15 @@ const createCallerCheck = (strapi) => {
   const contentTokens = { registry: getRegistry(strapi), check: getCredentialCheck(strapi) };
   const mcpTokens = getMcpTokens(strapi);
   const checkToken = ({ registry, check }, ctx, bearer) => (registry.isKnown(bearer) ? ACCEPTED : check(ctx, bearer));
+  const checkMcpToken = async (ctx, bearer) => {
+    const verdict = await checkToken(mcpTokens, ctx, bearer);
+    return verdict.accepted ? { ...verdict, forget: () => mcpTokens.registry.reject(bearer) } : verdict;
+  };
 
   return async (ctx, { gated, bearer, sizeLimit }, multipart) => {
     if (!bearer) return UNKNOWN;
     if (gated) return multipart && sizeLimit === UPLOAD_LIMIT ? checkToken(contentTokens, ctx, bearer) : UNKNOWN;
-    if (ctx.path?.toLowerCase().replace(/\/$/, "") === MCP_PATH) return checkToken(mcpTokens, ctx, bearer);
+    if (ctx.path?.toLowerCase().replace(/\/$/, "") === MCP_PATH) return checkMcpToken(ctx, bearer);
     return strapi.sessionManager("admin").validateAccessToken(bearer).isValid ? ACCEPTED : UNKNOWN;
   };
 };
@@ -107,12 +111,16 @@ const withCallerLimits = (parser) => (config, context) => {
     const { gated, bearer, declaredLength } = request;
     const large = declaredLength === null || declaredLength > BODY_LIMIT;
     if (!multipart && (!large || gated)) return unknown(ctx, next);
-    const { accepted, busy } = await checkCaller(ctx, request, multipart).catch((error) => {
+    const { accepted, busy, forget } = await checkCaller(ctx, request, multipart).catch((error) => {
       reportFailure(error);
       return BUSY;
     });
     if (ctx.req.destroyed) return;
-    if (accepted) return trusted(ctx, next);
+    if (accepted) {
+      await trusted(ctx, next);
+      if (ctx.status === 401) forget?.();
+      return;
+    }
     if (busy) return askToRetry(ctx);
     const rejected = bearer && !gated;
     if (declaredLength > BODY_LIMIT) {

@@ -1,6 +1,7 @@
 "use strict";
 
 const { UnauthorizedError } = require("@strapi/utils").errors;
+const { PASS_HEADER } = require("./admin-pass");
 const { readBearer } = require("./request-gate");
 
 /** What Strapi's MCP server answers without a valid token. */
@@ -21,11 +22,15 @@ const send = (ctx, { status, message, headers = {} }) => {
   ctx.body = JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null });
 };
 
+// Only a POST is answered by the MCP server itself; a CORS preflight succeeds with any bearer.
+const isServed = ({ method, status }) => method === "POST" && status < 400;
+
 /**
- * The entry guard's check of `/mcp`, `{ enforce, observe }`; `tokens` is what `getMcpTokens` returns,
- * `count(reason, route)` records a refusal and `reportFailedCheck(error)` a token that could not be checked.
+ * The entry guard's check of `/mcp`, `{ enforce, observe }`; `tokens` is what `getMcpTokens` returns and
+ * `pass` the admin pass, whose header spares a bearer the shared check. `count(reason, route)` records
+ * a refusal and `reportFailedCheck(error)` a token that could not be checked.
  */
-function createMcpChecks({ tokens: { registry, check }, count, reportFailedCheck }) {
+function createMcpChecks({ tokens: { registry, check }, pass, count, reportFailedCheck }) {
   const checkUnknown = async (ctx, bearer) => {
     if (!bearer) return NO_TOKEN;
     try {
@@ -40,7 +45,8 @@ function createMcpChecks({ tokens: { registry, check }, count, reportFailedCheck
 
   const enforce = async (ctx, next, { route }) => {
     const bearer = readBearer(ctx.headers.authorization);
-    const refusal = registry.isKnown(bearer) ? null : await checkUnknown(ctx, bearer);
+    const admitted = bearer && (registry.isKnown(bearer) || pass.matchesSecret(ctx.headers[PASS_HEADER]));
+    const refusal = admitted ? null : await checkUnknown(ctx, bearer);
     if (ctx.res.destroyed) return;
     if (refusal) {
       count(refusal.reason, route);
@@ -49,6 +55,7 @@ function createMcpChecks({ tokens: { registry, check }, count, reportFailedCheck
     }
     await next();
     if (ctx.status === 401) registry.reject(bearer);
+    else if (isServed(ctx)) registry.accept(bearer);
   };
 
   const observe = async (ctx, next, { route }) => {
@@ -66,8 +73,7 @@ function createMcpChecks({ tokens: { registry, check }, count, reportFailedCheck
       throw error;
     }
     if (ctx.status === 401) learnRefused();
-    // Only a POST is answered by the MCP server itself; a CORS preflight succeeds with any bearer.
-    else if (ctx.method === "POST" && ctx.status < 400) registry.accept(bearer);
+    else if (isServed(ctx)) registry.accept(bearer);
   };
 
   return { mcp: { enforce, observe } };

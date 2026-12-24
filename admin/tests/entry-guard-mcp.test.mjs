@@ -10,8 +10,11 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { UnauthorizedError } = require("@strapi/utils").errors;
+const { PASS_COOKIE, PASS_HEADER, createAdminPass } = require("../src/net/admin-pass.js");
 const { getMcpTokens } = require("../src/net/mcp-tokens.js");
 
+const HOUR = 3_600_000;
+const SECRET = "s".repeat(40);
 const TOKEN = "real-token";
 const JSON_TYPE = "application/json";
 const rpcError = (message) => ({ jsonrpc: "2.0", error: { code: -32000, message }, id: null });
@@ -25,7 +28,7 @@ const answering = (status) => ({
 });
 
 /** The guard in front of `/mcp` with a token service that knows TOKEN, can be held open and can fail. */
-const createMcpGuard = (t, mode = "enforce", { enabled = true } = {}) => {
+const createMcpGuard = (t, mode = "enforce", { enabled = true, secret = "" } = {}) => {
   const lookups = { count: 0, active: 0, most: 0, held: null, error: null };
   const authenticateAdminToken = async (token) => {
     lookups.count++;
@@ -39,11 +42,28 @@ const createMcpGuard = (t, mode = "enforce", { enabled = true } = {}) => {
     }
   };
   const service = (uid) => (uid === "admin::api-token-admin" ? { authenticateAdminToken } : assert.fail(`${uid} was asked for`));
-  const guard = createGuard(t, { ENTRY_GUARD_MODE: mode }, { config: { "server.mcp.enabled": enabled }, service });
+  const env = { ENTRY_GUARD_MODE: mode, ADMIN_PASS_SECRET: secret };
+  const guard = createGuard(t, env, { config: { "server.mcp.enabled": enabled }, service });
   const ask = (options, method = "POST") => guard.send("/mcp", method, options);
   const start = (options) => guard.start("/mcp", "POST", options);
   const isKnown = (token) => getMcpTokens(guard.strapi).registry.isKnown(token);
   return { ...guard, lookups, ask, start, isKnown };
+};
+
+/** Sends made-up bearers whose lookups wait until `end` is called. */
+const flood = async (guard, size) => {
+  const lookup = Promise.withResolvers();
+  guard.lookups.held = lookup.promise;
+  const answers = [];
+  const callers = Array.from({ length: size }, (_, index) =>
+    guard.ask(bearer(`made-up-${index}`)).then((answer) => answers.push(answer))
+  );
+  await settled();
+  const end = async () => {
+    lookup.resolve();
+    await Promise.all(callers);
+  };
+  return { answers, end };
 };
 
 const assertUnauthorized = ({ passed, ctx }, label) => {
@@ -66,7 +86,7 @@ describe("the MCP token in the entry guard", () => {
 
   test("enforce refuses a request without a bearer before its body is read", async (t) => {
     const guard = createMcpGuard(t);
-    for (const method of ["POST", "GET", "DELETE"]) {
+    for (const method of ["POST", "GET", "DELETE", "OPTIONS", "HEAD"]) {
       for (const authorization of [undefined, "Basic x", "Bearer", "Bearer a b"]) {
         assertUnauthorized(await guard.ask({ headers: { authorization } }, method), `${method} ${authorization}`);
       }
@@ -95,21 +115,6 @@ describe("the MCP token in the entry guard", () => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const known = createMcpGuard(t);
     assertPassed(await known.ask(bearer(TOKEN)));
-
-    const flood = async (guard, size) => {
-      const lookup = Promise.withResolvers();
-      guard.lookups.held = lookup.promise;
-      const answers = [];
-      const callers = Array.from({ length: size }, (_, index) =>
-        guard.ask(bearer(`made-up-${index}`)).then((answer) => answers.push(answer))
-      );
-      await settled();
-      const end = async () => {
-        lookup.resolve();
-        await Promise.all(callers);
-      };
-      return { answers, end };
-    };
 
     const before = known.lookups.count;
     const full = await flood(known, 100);
@@ -146,6 +151,65 @@ describe("the MCP token in the entry guard", () => {
     assertUnavailable(await impatient, "a new token that waited a second");
     await slow.end();
     assert.deepEqual(known.errors.concat(restarted.errors, inQueue.errors, tooLong.errors), []);
+  });
+
+  test("a bearer sent with the pass in its header reaches the handler during a flood without a lookup", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const withPass = (token, secret = SECRET) => ({
+      headers: { ...(token && { authorization: `Bearer ${token}` }), [PASS_HEADER]: secret },
+    });
+    const guard = createMcpGuard(t, "enforce", { secret: SECRET });
+    const full = await flood(guard, 100);
+    for (const method of ["GET", "OPTIONS"]) {
+      assertPassed(await guard.ask(withPass(TOKEN), method), method);
+      assert.equal(guard.isKnown(TOKEN), false, `${method} says nothing about the token`);
+    }
+    const refused = await guard.ask({ ...withPass("made-up"), ...answering(401) });
+    assert.deepEqual([refused.passed, refused.ctx.status, guard.isKnown("made-up")], [1, 401, false]);
+
+    const cookie = `${PASS_COOKIE}=${createAdminPass({ secret: SECRET }).issue()}`;
+    const { authorization } = bearer(TOKEN).headers;
+    for (const headers of [
+      { authorization }, { authorization, cookie }, { authorization, [PASS_HEADER]: `${SECRET}x` }, { authorization, [PASS_HEADER]: "" },
+    ]) {
+      assertUnavailable(await guard.ask({ headers }), Object.keys(headers).join());
+    }
+    assertUnauthorized(await guard.ask(withPass(null)), "the pass without a bearer");
+    const passOff = createMcpGuard(t);
+    const alsoFull = await flood(passOff, 100);
+    for (const secret of [SECRET, ""]) assertUnavailable(await passOff.ask(withPass(TOKEN, secret)), "the pass is off");
+    await alsoFull.end();
+
+    assert.equal(guard.lookups.count, 1, "the flood's own lookup");
+    assertPassed(await guard.ask(withPass(TOKEN)));
+    assertPassed(await guard.ask(bearer(TOKEN)), "the token is known once a POST was answered");
+    assert.equal(guard.lookups.count, 1);
+    await full.end();
+
+    const inQueue = createMcpGuard(t, "enforce", { secret: SECRET });
+    const partial = await flood(inQueue, 5);
+    let answered = false;
+    const waiting = inQueue.ask(withPass(TOKEN, `${SECRET}x`)).finally(() => (answered = true));
+    await settled();
+    assert.equal(answered, false);
+    await partial.end();
+    assertPassed(await waiting, "a wrong pass waits like none");
+    assert.equal(inQueue.lookups.count, 6);
+    assert.deepEqual(guard.errors.concat(passOff.errors, inQueue.errors), []);
+  });
+
+  test("a token in use stays known, and only an answered POST counts as use", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: Date.UTC(2027, 0, 1) });
+    for (const [method, status, known] of [
+      ["POST", 200, true], ["POST", 202, true], ["POST", 500, false], ["GET", 200, false], ["OPTIONS", 204, false],
+    ]) {
+      const guard = createMcpGuard(t);
+      assertPassed(await guard.ask(bearer(TOKEN)));
+      t.mock.timers.tick(23 * HOUR);
+      assert.equal((await guard.ask({ ...bearer(TOKEN), ...answering(status) }, method)).passed, 1);
+      t.mock.timers.tick(2 * HOUR);
+      assert.deepEqual([guard.isKnown(TOKEN), guard.lookups.count], [known, 1], `${method} ${status}`);
+    }
   });
 
   test("a failed lookup asks every caller of it to retry and is logged once a minute without details", async (t) => {
@@ -214,7 +278,7 @@ describe("the MCP token in the entry guard", () => {
     assert.equal(guard.isKnown(TOKEN), true);
     await ask(TOKEN, 401);
     assert.equal(guard.isKnown(TOKEN), false);
-    for (const [status, method] of [[405, "GET"], [500, "POST"], [204, "OPTIONS"]]) {
+    for (const [status, method] of [[405, "GET"], [200, "GET"], [500, "POST"], [204, "OPTIONS"]]) {
       await ask("stranger", status, method);
       assert.equal(guard.isKnown("stranger"), false, method);
     }
@@ -261,16 +325,18 @@ describe("the MCP token in a running CMS", { skip: SKIP_REASON }, () => {
   let registration;
   let token;
 
-  const boot = (name, mode) =>
+  const boot = (name, mode, secret = "") =>
     startStrapi({
       name,
       listen: true,
-      env: { MCP_ENABLED: "true", STOREFRONT_REVALIDATE_URL: "", ENTRY_GUARD_MODE: mode, REQUEST_GATE_MODE: "" },
+      env: {
+        MCP_ENABLED: "true", STOREFRONT_REVALIDATE_URL: "", ENTRY_GUARD_MODE: mode, REQUEST_GATE_MODE: "", ADMIN_PASS_SECRET: secret,
+      },
     });
-  const list = async (key, method = "POST") => {
+  const list = async (key, method = "POST", extra = {}) => {
     const response = await fetch(`${app.url}/mcp`, {
       method,
-      headers: { ...CLIENT, ...(key && { authorization: `Bearer ${key}` }) },
+      headers: { ...CLIENT, ...(key && { authorization: `Bearer ${key}` }), ...extra },
       body: method === "POST" ? LIST : undefined,
     });
     const text = await response.text();
@@ -316,7 +382,7 @@ describe("the MCP token in a running CMS", { skip: SKIP_REASON }, () => {
       await app.stop();
       app = null;
     }
-    app = await boot("entry_guard_mcp", "enforce");
+    app = await boot("entry_guard_mcp", "enforce", SECRET);
     const { id: role } = await app.strapi.service("admin::role").getSuperAdmin();
     const owner = await app.strapi.service("admin::user").create({
       email: `owner-${randomUUID()}@example.com`,
@@ -370,6 +436,35 @@ describe("the MCP token in a running CMS", { skip: SKIP_REASON }, () => {
       assert.deepEqual(await register(request), registration, label);
     }
     assert.equal(errors.mock.callCount(), 0);
+  });
+
+  test("during a flood of made-up bearers a new token is answered when the pass comes with it", async (t) => {
+    const { registry } = getMcpTokens(app.strapi);
+    const service = app.strapi.service("admin::api-token-admin");
+    const authenticate = service.authenticateAdminToken.bind(service);
+    const lookup = Promise.withResolvers();
+    const checked = [];
+    t.mock.method(service, "authenticateAdminToken", async (key) => {
+      checked.push(key);
+      if (key !== token.accessKey) await lookup.promise;
+      return authenticate(key);
+    });
+    const callers = Array.from({ length: 40 }, (_, index) => list(`made-up-${index}`));
+    try {
+      const refused = await Promise.race(callers);
+      assert.equal(refused.status, 503);
+      assert.equal((await list(token.accessKey)).status, 503);
+      assert.equal(registry.isKnown(token.accessKey), false);
+      const answered = await list(token.accessKey, "POST", { [PASS_HEADER]: SECRET });
+      assert.equal(answered.status, 200, answered.text);
+      assert.match(answered.text, /media_upload_image/);
+      assert.equal(checked.filter((key) => key === token.accessKey).length, 1, "the MCP server's own lookup");
+      assert.equal((await list(token.accessKey)).status, 200, "known without the pass from now on");
+    } finally {
+      lookup.resolve();
+      await Promise.all(callers);
+      registry.reject(token.accessKey);
+    }
   });
 
   test("a real token is answered and looked up by the guard once", async (t) => {

@@ -58,7 +58,7 @@ module.exports = (_config, { strapi }) => {
   /** By kind: `{ enforce(ctx, next, request), observe(ctx, next, request) }`; a kind without a check passes. */
   const checks = {
     ...(pass.on && createPassChecks({ pass, count })),
-    ...(mcpOn && createMcpChecks({ tokens: getMcpTokens(strapi), count, reportFailedCheck })),
+    ...(mcpOn && createMcpChecks({ tokens: getMcpTokens(strapi), pass, count, reportFailedCheck })),
     ...createWebhookChecks({ strapi, count }),
     ...createPublicChecks({ count }),
   };

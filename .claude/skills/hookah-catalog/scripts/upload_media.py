@@ -12,6 +12,8 @@ import argparse
 import json
 import mimetypes
 import os
+import re
+import sys
 import urllib.parse
 import urllib.request
 import uuid
@@ -25,7 +27,17 @@ parser.add_argument("--strapi", default="https://cms.hookahstore.com.ua")
 parser.add_argument("--pass-file")
 args = parser.parse_args()
 base = args.strapi.rstrip("/")
-admin_pass = open(args.pass_file).read().strip() if args.pass_file else None
+
+
+def read_pass(path):
+    with open(path, errors="replace") as file:
+        value = file.read().strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", value):
+        sys.exit(f"{path} does not hold an admin pass: expected 32 to 128 characters of A-Z a-z 0-9 _ -")
+    return value
+
+
+admin_pass = read_pass(args.pass_file) if args.pass_file else None
 
 
 def request(method, path, token=None, body=None, headers=None):

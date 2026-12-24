@@ -6,16 +6,14 @@ const {
   INVALID_CREDENTIALS,
   UPLOAD_LIMIT,
   classify,
-  createCredentialCheck,
-  createCredentialRegistry,
   createFailureLog,
   getCredentialCheck,
   getRegistry,
 } = require("./request-gate");
+const { getMcpTokens } = require("./mcp-tokens");
 
 const TRUSTED_JSON_LIMIT = "1mb";
 const MCP_PATH = "/mcp";
-const MCP_TOKEN_KEEP_MS = 10 * 60_000;
 
 const ACCEPTED = { accepted: true };
 const UNKNOWN = {};
@@ -61,23 +59,17 @@ const limitForm = (req) => {
 
 const createCallerCheck = (strapi) => {
   const contentTokens = { registry: getRegistry(strapi), check: getCredentialCheck(strapi) };
-  const mcpRegistry = createCredentialRegistry({ keepMs: MCP_TOKEN_KEEP_MS });
-  const mcpTokens = {
-    registry: mcpRegistry,
-    check: createCredentialCheck({
-      registry: mcpRegistry,
-      authenticate: async (_ctx, bearer) => {
-        const { authenticated } = await strapi.service("admin::api-token-admin").authenticateAdminToken(bearer);
-        return { accepted: authenticated === true };
-      },
-    }),
-  };
+  const mcpTokens = getMcpTokens(strapi);
   const checkToken = ({ registry, check }, ctx, bearer) => (registry.isKnown(bearer) ? ACCEPTED : check(ctx, bearer));
+  const checkMcpToken = async (ctx, bearer) => {
+    const verdict = await checkToken(mcpTokens, ctx, bearer);
+    return verdict.accepted ? { ...verdict, forget: () => mcpTokens.registry.reject(bearer) } : verdict;
+  };
 
   return async (ctx, { gated, bearer, sizeLimit }, multipart) => {
     if (!bearer) return UNKNOWN;
     if (gated) return multipart && sizeLimit === UPLOAD_LIMIT ? checkToken(contentTokens, ctx, bearer) : UNKNOWN;
-    if (ctx.path?.toLowerCase().replace(/\/$/, "") === MCP_PATH) return checkToken(mcpTokens, ctx, bearer);
+    if (ctx.path?.toLowerCase().replace(/\/$/, "") === MCP_PATH) return checkMcpToken(ctx, bearer);
     return strapi.sessionManager("admin").validateAccessToken(bearer).isValid ? ACCEPTED : UNKNOWN;
   };
 };
@@ -119,12 +111,16 @@ const withCallerLimits = (parser) => (config, context) => {
     const { gated, bearer, declaredLength } = request;
     const large = declaredLength === null || declaredLength > BODY_LIMIT;
     if (!multipart && (!large || gated)) return unknown(ctx, next);
-    const { accepted, busy } = await checkCaller(ctx, request, multipart).catch((error) => {
+    const { accepted, busy, forget } = await checkCaller(ctx, request, multipart).catch((error) => {
       reportFailure(error);
       return BUSY;
     });
     if (ctx.req.destroyed) return;
-    if (accepted) return trusted(ctx, next);
+    if (accepted) {
+      await trusted(ctx, next);
+      if (ctx.status === 401) forget?.();
+      return;
+    }
     if (busy) return askToRetry(ctx);
     const rejected = bearer && !gated;
     if (declaredLength > BODY_LIMIT) {

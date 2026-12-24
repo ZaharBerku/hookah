@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { withEnv } from "./support/entry-guard.mjs";
+
 const require = createRequire(import.meta.url);
 const middlewaresConfig = require("../config/middlewares.js");
 const Koa = require("koa");
@@ -17,6 +19,8 @@ const { errors: strapiErrors } = require(join(strapiRequire.resolve("@strapi/cor
 const { MAX_BASE64_BYTES } = require("../src/media/mcp-upload-tool.js");
 const { getRegistry } = require("../src/net/request-gate.js");
 const { withCallerLimits } = require("../src/net/body-limits.js");
+const { getMcpTokens } = require("../src/net/mcp-tokens.js");
+const entryGuard = require("../src/middlewares/entry-guard.js");
 
 const KIB = 1024;
 const MIB = KIB * KIB;
@@ -361,5 +365,88 @@ describe("the real parser behind the limits", () => {
     assert.equal((await send(url, "/mcp", image, { ...bearer("session"), declared: true })).status, 401);
     assert.equal((await send(url, "/content-manager/x", image, token)).status, 401);
     assert.equal((await send(url, "/mcp", image, { declared: true })).status, 413);
+  });
+
+  /** The guard in front of the real parser; `handle(ctx)` answers what the parser lets through. */
+  const serveGuarded = async (t, mode, { isAccepted, handle }) => {
+    withEnv(t, { ENTRY_GUARD_MODE: mode });
+    const lookups = [];
+    const warnings = [];
+    const errors = [];
+    const strapi = {
+      ...global.strapi,
+      config: { get: (key, fallback) => (key === "server.mcp.enabled" ? true : fallback) },
+      log: { info() {}, warn: (message) => warnings.push(message), error: (message) => errors.push(message) },
+      service: () => ({
+        authenticateAdminToken: async (given) => {
+          lookups.push(given);
+          return { authenticated: isAccepted(given) };
+        },
+      }),
+    };
+    const app = new Koa();
+    app.use(strapiErrors());
+    app.use(entryGuard({}, { strapi }));
+    app.use(withCallerLimits(strapiBody)(bodyEntries[0].config, { strapi }));
+    app.use(handle);
+    const guarded = createServer(app.callback());
+    await new Promise((done) => guarded.listen(0, "127.0.0.1", done));
+    t.after(() => {
+      guarded.closeAllConnections();
+      guarded.close();
+    });
+    const ask = (token, bytes) =>
+      send(`http://127.0.0.1:${guarded.address().port}`, "/mcp", jsonOf(bytes), { ...bearer(token), declared: true });
+    return { strapi, lookups, warnings, errors, ask };
+  };
+  const answerSize = (ctx) => {
+    ctx.body = String(ctx.request.body.a.length);
+  };
+
+  test("a token the entry guard has accepted is not looked up again for a large body", async (t) => {
+    const { lookups, errors, ask } = await serveGuarded(t, "enforce", {
+      isAccepted: (token) => token === "mcp-token",
+      handle: answerSize,
+    });
+    for (const bytes of [KIB, 600 * KIB]) {
+      const { status, body } = await ask("mcp-token", bytes);
+      assert.deepEqual([status, body], [200, String(bytes - 8)]);
+      assert.equal(lookups.length, 1);
+    }
+    assert.deepEqual(errors, []);
+  });
+
+  test("a revoked token loses its larger body once the MCP server has refused it, with the entry guard off", async (t) => {
+    let revoked = false;
+    const { strapi, lookups, errors, ask } = await serveGuarded(t, "off", {
+      isAccepted: () => !revoked,
+      handle: (ctx) => {
+        if (revoked) ctx.status = 401;
+        else answerSize(ctx);
+      },
+    });
+    const { registry } = getMcpTokens(strapi);
+    const large = 600 * KIB;
+    assert.equal((await ask("mcp-token", large)).status, 200);
+    assert.deepEqual([registry.isKnown("mcp-token"), lookups.length], [true, 1]);
+    revoked = true;
+    assert.equal((await ask("mcp-token", large)).status, 401);
+    assert.deepEqual([registry.isKnown("mcp-token"), lookups.length], [false, 1]);
+    assert.equal((await ask("mcp-token", large)).status, 401);
+    assert.deepEqual([registry.isKnown("mcp-token"), lookups.length], [false, 2]);
+    assert.deepEqual(errors, []);
+  });
+
+  test("the entry guard on log counts an unknown token whose large body the parser refuses", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { lookups, warnings, errors, ask } = await serveGuarded(t, "log", {
+      isAccepted: () => false,
+      handle: () => assert.fail("The refused request went on"),
+    });
+    const { status, body } = await ask("made-up", 600 * KIB);
+    assert.deepEqual([status, JSON.parse(body).error.name, lookups.length], [401, "UnauthorizedError", 1]);
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(warnings, ["In the last minute the entry guard would have refused 1 requests: unknown mcp token /mcp 1"]);
+    assert.deepEqual(errors, []);
   });
 });

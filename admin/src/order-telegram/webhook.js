@@ -1,12 +1,13 @@
 "use strict";
 
-const { timingSafeEqual } = require("node:crypto");
+const { WEBHOOK_HEADERS } = require("../net/request-gate");
+const { secretMatches } = require("../net/webhook-secrets");
 const { scrub } = require("../supplier-watch/telegram");
 const { createUpdateHandler } = require("./handler");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 
-const SECRET_HEADER = "x-telegram-bot-api-secret-token";
 const WEBHOOK_PATH = "/api/order-telegram/webhook";
+const SECRET_HEADER = WEBHOOK_HEADERS.get(WEBHOOK_PATH);
 const ALLOWED_UPDATES = ["message", "edited_message"];
 
 const handlers = new WeakMap();
@@ -26,12 +27,6 @@ const handlerOf = (strapi) => {
 
 const resetOrderTelegramHandler = (strapi) => {
   handlers.delete(strapi);
-};
-
-const secretMatches = (received, expected) => {
-  const given = Buffer.from(String(received ?? ""));
-  const wanted = Buffer.from(expected);
-  return given.length === wanted.length && timingSafeEqual(given, wanted);
 };
 
 const errorText = (error, token) => scrub(error?.message ?? error, token);

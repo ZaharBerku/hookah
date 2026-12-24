@@ -12,6 +12,7 @@ const GRAPHQL_PATH = "/graphql";
 const API_PREFIX = "/api/";
 const UPLOAD_PATH = "/api/upload";
 const STATE_PATH = "/api/storefront/catalog-state";
+/** The one list of webhooks: by route, the header that carries the secret. */
 const WEBHOOK_HEADERS = new Map([
   ["/api/order-tracking/webhook", "x-np-key"],
   ["/api/order-telegram/webhook", "x-telegram-bot-api-secret-token"],
@@ -220,11 +221,11 @@ const pathPrefix = (path) => {
 };
 
 /** Counts refused requests by reason and path prefix; `take` returns their summary and starts over. */
-function createRefusalCounter() {
+function createRefusalCounter({ prefix = pathPrefix } = {}) {
   let counts = new Map();
   return {
     add(reason, path) {
-      let key = `${reason} ${pathPrefix(path)}`;
+      let key = `${reason} ${prefix(path)}`;
       if (!counts.has(key) && counts.size >= MAX_COUNTED_PATHS) key = `${reason} other paths`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     },
@@ -244,6 +245,7 @@ module.exports = {
   LOG_EVERY_MS,
   PARSER_LIMIT,
   UPLOAD_LIMIT,
+  WEBHOOK_HEADERS,
   classify,
   createCredentialCheck,
   createCredentialRegistry,

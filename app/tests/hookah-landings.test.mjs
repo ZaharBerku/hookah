@@ -579,9 +579,15 @@ for (const locale of LOCALES) {
     withBase(t);
     const slug = "kalyany-dlia-domu";
     const texts = Hookah.Landings[slug];
-    const tree = await loadRoute(slug, strapi({ total: 5 })).default(
-      request(locale)
-    );
+    const route = loadRoute(slug, strapi({ total: 5 }));
+    const metadata = await route.generateMetadata(request(locale));
+    assert.equal(metadata.title, texts.Metadata.title);
+    assert.equal(metadata.description, texts.Metadata.description);
+    assert.deepEqual(metadata.alternates, alternates(locale, slug));
+    assert.equal(metadata.robots, undefined);
+    assert.equal(metadata.openGraph.url, `${BASE}/${locale}/hookah/${slug}`);
+
+    const tree = await route.default(request(locale));
     assert.equal(find(tree, ProductsPage), undefined);
     const { props } = find(tree, LandingSelection);
     assert.equal(props.label, texts.title);
@@ -608,13 +614,32 @@ for (const locale of LOCALES) {
       .map(({ type }) => type);
     assert.ok(order.indexOf(LandingSelection) < order.indexOf(SectionText));
     assert.ok(order.indexOf(SectionText) < order.indexOf(SectionFAQ));
+
+    assert.equal(
+      find(tree, SectionFAQ).props.nameTranslations,
+      `Hookah.Landings.${slug}`
+    );
+    const { structuredData } = find(tree, Head).props;
+    assert.equal(structuredData["@type"], "FAQPage");
+    assert.equal(structuredData.mainEntity.length, texts.faq.length);
+    assert.deepEqual(
+      breadcrumbJsonLd(find(tree, Breadcrumb).props).itemListElement.map(
+        ({ name }) => name
+      ),
+      [names.home, names.hookah, texts.name]
+    );
   });
 
-  test(`the home landing leaves the index when nothing is in stock in ${locale}`, async (t) => {
+  test(`the home landing leaves the index when its own products sell out in ${locale}`, async (t) => {
     withBase(t);
+    const stocked = strapi({ total: 5 });
+    const soldOut = (query) =>
+      operationOf(query) === "GetLandingSelection"
+        ? { data: { picked: { data: [] }, fill: { data: [] } } }
+        : stocked(query);
     const metadata = await loadRoute(
       "kalyany-dlia-domu",
-      strapi({ total: 0 })
+      soldOut
     ).generateMetadata(request(locale));
     assert.deepEqual(metadata.robots, { index: false, follow: true });
   });

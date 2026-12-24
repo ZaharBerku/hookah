@@ -1,9 +1,11 @@
 """Upload a directory of images to the Strapi Media Library folder.
 
-Usage: python3 -I upload_media.py <email-file> <password-file> <image-dir> <folder-name> [--strapi URL]
+Usage: python3 -I upload_media.py <email-file> <password-file> <image-dir> <folder-name>
+       [--strapi URL] [--pass-file PATH]
 
-Email and password are read from files (request them with a secret card,
-delivery "file"); they are never printed. Already uploaded names are skipped,
+Email, password and the optional admin pass are read from files (request them
+with a secret card, delivery "file"); they are never printed. The admin pass
+is sent as X-Admin-Pass on every request. Already uploaded names are skipped,
 so the script can be re-run. Prints "name -> media id" for every file.
 """
 import argparse
@@ -19,13 +21,17 @@ parser.add_argument("email_file")
 parser.add_argument("password_file")
 parser.add_argument("image_dir")
 parser.add_argument("folder_name")
-parser.add_argument("--strapi", default="https://hookah-v5.onrender.com")
+parser.add_argument("--strapi", default="https://cms.hookahstore.com.ua")
+parser.add_argument("--pass-file")
 args = parser.parse_args()
 base = args.strapi.rstrip("/")
+admin_pass = open(args.pass_file).read().strip() if args.pass_file else None
 
 
 def request(method, path, token=None, body=None, headers=None):
     headers = dict(headers or {})
+    if admin_pass:
+        headers["X-Admin-Pass"] = admin_pass
     if token:
         headers["Authorization"] = f"Bearer {token}"
     if isinstance(body, dict):

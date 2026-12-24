@@ -83,6 +83,8 @@ Brand pages read texts through `app/src/lib/brandTexts.ts`; without texts they f
    user drags the folder into Admin → Media Library (a folder named after the brand), or ask for the admin
    login through a secret card (delivery `file`) and run
    `python3 -I scripts/upload_media.py <email-file> <password-file> <dir> <Folder>`.
+   Once the CMS runs with the admin pass enforced, also pass `--pass-file <file>` with the pass, requested
+   through a secret card like the e-mail and password files; the script sends it as `X-Admin-Pass` on every request.
 6. **Check, create, publish**:
    ```
    python3 -I .claude/skills/hookah-catalog/scripts/import_products.py spec.json --check

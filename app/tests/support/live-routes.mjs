@@ -40,7 +40,8 @@ const BLOG_SLUGS = new Set([
   "yake-vuhillia-vybraty",
   "yaku-chashu-vybraty",
   "yaku-pod-systemu-kupyty",
-  "zapravka-dlia-kalianu"
+  "zapravka-dlia-kalianu",
+  "kalian-bez-nikotynu"
 ]);
 const STATIC_PAGES = new Set([
   "",

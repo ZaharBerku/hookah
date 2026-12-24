@@ -238,7 +238,7 @@ const TOPICS = {
     "yaku-chashu-vybraty"
   ],
   coal: ["yak-rozpalyty-vuhillia", "yake-vuhillia-vybraty"],
-  tobacco: ["zapravka-dlia-kalianu"],
+  tobacco: ["zapravka-dlia-kalianu", "kalian-bez-nikotynu"],
   bong: [
     "yak-vybraty-bonh",
     "rozmir-shlifa-bonha",
@@ -276,9 +276,9 @@ const allArticles = Object.keys(topicOf).map((slug, index) =>
 );
 const bySlug = (slug) => allArticles.find((row) => row.slug === slug);
 
-test("related articles follow the topic of each of the 21 articles", () => {
+test("related articles follow the topic of each of the 22 articles", () => {
   const { pickRelated } = setup();
-  assert.equal(allArticles.length, 21);
+  assert.equal(allArticles.length, 22);
   for (const current of allArticles) {
     const topic = topicOf[current.slug];
     const slugs = pickRelated(allArticles, current).map(({ slug }) => slug);
@@ -333,6 +333,7 @@ const PUBLISHED_ON = {
   "yak-rozpalyty-vuhillia": "2026-12-02",
   "yake-vuhillia-vybraty": "2026-12-02",
   "zapravka-dlia-kalianu": "2026-12-08",
+  "kalian-bez-nikotynu": "2026-12-25",
   "yak-vybraty-bonh": "2026-12-08",
   "rozmir-shlifa-bonha": "2026-12-08",
   "yak-vybraty-hrynder": "2026-12-08",
@@ -409,7 +410,7 @@ test("a thin hookah-side topic fills from its nearest topic first", () => {
     "accessory"
   ]);
   assert.deepEqual(topics("zapravka-dlia-kalianu"), [
-    "hookah",
+    "tobacco",
     "hookah",
     "hookah"
   ]);

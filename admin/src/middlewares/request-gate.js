@@ -2,7 +2,9 @@
 
 const {
   INVALID_CREDENTIALS,
+  LOG_EVERY_MS,
   classify,
+  createFailureLog,
   createRefusalCounter,
   getCredentialCheck,
   getRegistry,
@@ -10,7 +12,6 @@ const {
 } = require("../net/request-gate");
 const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 
-const LOG_EVERY_MS = 60_000;
 const MODES = ["enforce", "log", "off"];
 const PASS = {};
 const TOO_LARGE = { reason: "body too large", status: 413, error: "PAYLOAD_TOO_LARGE", message: "Request body too large" };
@@ -18,6 +19,8 @@ const NO_CREDENTIALS = { reason: "no credentials", status: 401, error: "UNAUTHOR
 const INVALID = { ...NO_CREDENTIALS, reason: "invalid credentials" };
 const BUSY = { reason: "queue full", status: 503, error: "BUSY", message: "Service temporarily unavailable" };
 const UNKNOWN_BUSY = { ...BUSY, reason: "queue of unknown credentials full" };
+const CHECK_FAILED = { ...BUSY, reason: "credential check failed" };
+const DEFAULT_MAX_ACTIVE = 6;
 
 const refuse = (ctx, graphql, refusal) => {
   const { status, error, message } = refusal;
@@ -48,6 +51,16 @@ const readMode = (log) => {
   return mode;
 };
 
+const readMaxActive = (log) => {
+  const name = "REQUEST_GATE_MAX_ACTIVE";
+  const raw = process.env[name]?.trim();
+  if (raw && Number(raw) < 1) {
+    log.warn(`${name} must be at least 1, the request gate will use ${DEFAULT_MAX_ACTIVE}`);
+    return DEFAULT_MAX_ACTIVE;
+  }
+  return queueLimit(name, DEFAULT_MAX_ACTIVE);
+};
+
 // Decides on a request to GraphQL or the content API before its body is read.
 module.exports = (_config, { strapi }) => {
   const mode = readMode(strapi.log);
@@ -56,14 +69,18 @@ module.exports = (_config, { strapi }) => {
   const registry = getRegistry(strapi);
   const checkCredential = getCredentialCheck(strapi);
   const knownCallers = createReadQueue({
-    maxActive: queueLimit("REQUEST_GATE_MAX_ACTIVE", 6),
+    maxActive: readMaxActive(strapi.log),
     maxWaiting: queueLimit("REQUEST_GATE_MAX_WAITING", 48),
-    waitMs: queueLimit("REQUEST_GATE_WAIT_MS", 1500, MAX_WAIT_MS),
+    waitMs: queueLimit("REQUEST_GATE_WAIT_MS", 1000, MAX_WAIT_MS),
   });
   const refusals = createRefusalCounter();
   const outcome = mode === "log" ? "would have refused" : "refused";
   let summary = null;
-  let failureLoggedAt = -Infinity;
+  const reportFault = createFailureLog(strapi, "The request gate failed on a request it let through");
+  const reportFailedCheck = createFailureLog(
+    strapi,
+    "The request gate refused requests whose credential it could not check"
+  );
 
   const countRefusal = (reason, path) => {
     refusals.add(reason, path);
@@ -75,18 +92,11 @@ module.exports = (_config, { strapi }) => {
     summary.unref();
   };
 
-  // The message may quote a query with a credential in it, so only the kind of error is logged.
-  const reportFailure = (error) => {
-    if (Date.now() - failureLoggedAt < LOG_EVERY_MS) return;
-    failureLoggedAt = Date.now();
-    strapi.log.error(`The request gate failed and let a request through: ${error?.code ?? error?.name}`);
-  };
-
   const attempt = (step) => {
     try {
       step();
     } catch (error) {
-      reportFailure(error);
+      reportFault(error);
     }
   };
 
@@ -95,14 +105,24 @@ module.exports = (_config, { strapi }) => {
     return webhook || bearer ? null : NO_CREDENTIALS;
   };
 
+  const checkUnknown = async (ctx, bearer) => {
+    try {
+      const { busy, refusal } = await checkCredential(ctx, bearer);
+      if (busy) return UNKNOWN_BUSY;
+      return refusal ? INVALID : null;
+    } catch (error) {
+      reportFailedCheck(error);
+      return CHECK_FAILED;
+    }
+  };
+
   const admit = async (ctx, request) => {
     const { lane, webhook, bearer } = request;
     const refused = refusalOnSight(request);
     if (refused) return refused;
     if (webhook) return PASS;
-    const { busy, refusal } = registry.isKnown(bearer) ? {} : await checkCredential(ctx, bearer);
-    if (busy) return UNKNOWN_BUSY;
-    if (refusal) return INVALID;
+    const rejected = registry.isKnown(bearer) ? null : await checkUnknown(ctx, bearer);
+    if (rejected) return rejected;
     if (lane !== "plain") return PASS;
     return (await knownCallers.acquire(ctx.res)) ? { release: knownCallers.release } : BUSY;
   };
@@ -130,7 +150,7 @@ module.exports = (_config, { strapi }) => {
 
   const enforce = async (ctx, next, request) => {
     const verdict = await admit(ctx, request).catch((error) => {
-      reportFailure(error);
+      if (!ctx.res.destroyed) reportFault(error);
       return PASS;
     });
     if (verdict.reason) {
@@ -153,7 +173,7 @@ module.exports = (_config, { strapi }) => {
     try {
       request = classify(ctx);
     } catch (error) {
-      reportFailure(error);
+      reportFault(error);
       return next();
     }
     return request.gated ? handle(ctx, next, request) : next();

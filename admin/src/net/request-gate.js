@@ -5,6 +5,8 @@ const { EventEmitter } = require("node:events");
 const { createReadQueue } = require("../storefront/read-queue");
 
 const BODY_LIMIT = 256 * 1024;
+/** BODY_LIMIT as the body parsers take it. */
+const PARSER_LIMIT = `${BODY_LIMIT / 1024}kb`;
 const UPLOAD_LIMIT = 15 * 1024 * 1024;
 const GRAPHQL_PATH = "/graphql";
 const API_PREFIX = "/api/";
@@ -70,13 +72,27 @@ function getRegistry(strapi) {
 /** Only an API token makes its bearer a known caller; anyone can hold a user token. */
 const isApiToken = (auth) => auth?.strategy?.name === "content-api-token";
 
+const LOG_EVERY_MS = 60_000;
+
+/** Logs `message` and the kind of an error at most once a minute; the error's text may quote a credential. */
+function createFailureLog(strapi, message) {
+  let loggedAt = -Infinity;
+  return (error) => {
+    if (Date.now() - loggedAt < LOG_EVERY_MS) return;
+    loggedAt = Date.now();
+    strapi.log.error(`${message}: ${error?.code ?? error?.name}`);
+  };
+}
+
 const INVALID_CREDENTIALS = "Missing or invalid credentials";
+const MAX_CALLERS_PER_CHECK = 64;
 const ACCEPTED = { accepted: true };
 const BUSY = { busy: true };
 
 /**
  * Checks callers the registry does not know, one at a time for the whole application. Requests
- * with one bearer share its check. Resolves to `{ accepted }`, `{ busy }` or `{ refusal }`.
+ * with one bearer share its check, up to MAX_CALLERS_PER_CHECK of them. Resolves to `{ accepted }`,
+ * `{ busy }` or `{ refusal }`; rejects for every caller when the check itself fails.
  */
 function createCredentialCheck({ registry, authenticate }) {
   const queue = createReadQueue({ maxActive: 1, maxWaiting: 8, waitMs: 1000 });
@@ -96,8 +112,9 @@ function createCredentialCheck({ registry, authenticate }) {
 
   return async (ctx, bearer) => {
     if (ctx.res.destroyed) return BUSY;
-    const key = bearer ? digest(bearer).toString("base64url") : "";
+    const key = digest(bearer).toString("base64url");
     let check = checks.get(key);
+    if (check?.count >= MAX_CALLERS_PER_CHECK) return BUSY;
     const forget = () => {
       if (checks.get(key) === check) checks.delete(key);
     };
@@ -106,7 +123,9 @@ function createCredentialCheck({ registry, authenticate }) {
       checks.set(key, check);
       check.verdict = run(ctx, bearer, check.callers).finally(forget);
     }
+    const left = Promise.withResolvers();
     const leave = () => {
+      left.resolve(BUSY);
       check.count--;
       // The queue listens only while the check waits for its place; a started check runs to its end.
       if (check.count === 0 && check.callers.emit("close")) forget();
@@ -114,7 +133,7 @@ function createCredentialCheck({ registry, authenticate }) {
     check.count++;
     ctx.res.once("close", leave);
     try {
-      return await check.verdict;
+      return await Promise.race([check.verdict, left.promise]);
     } finally {
       ctx.res.off("close", leave);
     }
@@ -127,7 +146,7 @@ function getCredentialCheck(strapi) {
   let check = credentialChecks.get(strapi);
   if (!check) {
     // Runs on a stand-in context, so a refusal here writes no answer of its own.
-    const authenticate = async (ctx, bearer) => {
+    const authenticate = async (ctx) => {
       let refusal = [INVALID_CREDENTIALS];
       const probe = Object.create(ctx, {
         state: { value: { route: { info: { type: "content-api" } } } },
@@ -138,14 +157,25 @@ function getCredentialCheck(strapi) {
         },
       });
       await strapi.auth.authenticate(probe, () => true);
-      const { auth } = probe.state;
-      // Without a bearer Strapi answers for the public role.
-      return (bearer ? isApiToken(auth) : auth) ? ACCEPTED : { refusal };
+      return isApiToken(probe.state.auth) ? ACCEPTED : { refusal };
     };
     check = createCredentialCheck({ registry: getRegistry(strapi), authenticate });
     credentialChecks.set(strapi, check);
   }
   return check;
+}
+
+/** The credential check for a storefront lane: no bearer is a refusal and a failed check is a busy one. */
+function createLaneCheck(strapi) {
+  const checkCredential = getCredentialCheck(strapi);
+  const reportFailure = createFailureLog(strapi, "A storefront lane could not check a credential");
+  return async (ctx, bearer) => {
+    if (!bearer) return { refusal: [INVALID_CREDENTIALS] };
+    return checkCredential(ctx, bearer).catch((error) => {
+      reportFailure(error);
+      return BUSY;
+    });
+  };
 }
 
 /** The token Strapi would read from an Authorization header, or null. */
@@ -163,7 +193,9 @@ function readLane(method, path, query) {
   return path === STATE_PATH && method === "GET" ? "state" : "plain";
 }
 
-function classify({ method, path, query, headers }) {
+function classify({ method, path: target, query, headers }) {
+  // Null for a request target without a path, such as `x://y`.
+  const path = target ?? "";
   // The router ignores letter case and a trailing slash; the storefront lanes match exactly.
   const route = path.toLowerCase().replace(/(?!^)\/$/, "");
   const gated = route === GRAPHQL_PATH || path.toLowerCase().startsWith(API_PREFIX);
@@ -209,10 +241,14 @@ function createRefusalCounter() {
 module.exports = {
   BODY_LIMIT,
   INVALID_CREDENTIALS,
+  LOG_EVERY_MS,
+  PARSER_LIMIT,
   UPLOAD_LIMIT,
   classify,
   createCredentialCheck,
   createCredentialRegistry,
+  createFailureLog,
+  createLaneCheck,
   createRefusalCounter,
   getCredentialCheck,
   getRegistry,

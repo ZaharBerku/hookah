@@ -8,6 +8,7 @@ const {
   classify,
   createCredentialCheck,
   createCredentialRegistry,
+  createFailureLog,
   getCredentialCheck,
   getRegistry,
 } = require("./request-gate");
@@ -76,7 +77,7 @@ const createCallerCheck = (strapi) => {
   return async (ctx, { gated, bearer, sizeLimit }, multipart) => {
     if (!bearer) return UNKNOWN;
     if (gated) return multipart && sizeLimit === UPLOAD_LIMIT ? checkToken(contentTokens, ctx, bearer) : UNKNOWN;
-    if (ctx.path.toLowerCase().replace(/\/$/, "") === MCP_PATH) return checkToken(mcpTokens, ctx, bearer);
+    if (ctx.path?.toLowerCase().replace(/\/$/, "") === MCP_PATH) return checkToken(mcpTokens, ctx, bearer);
     return strapi.sessionManager("admin").validateAccessToken(bearer).isValid ? ACCEPTED : UNKNOWN;
   };
 };
@@ -96,6 +97,7 @@ const withCallerLimits = (parser) => (config, context) => {
   const trusted = parser({ ...config, jsonLimit: TRUSTED_JSON_LIMIT }, context);
   const unknown = parser({ ...config, formidable: { ...config.formidable, filter: () => false } }, context);
   const checkCaller = createCallerCheck(context.strapi);
+  const reportFailure = createFailureLog(context.strapi, "The body parser could not check a credential");
 
   const parseForRejected = async (ctx, next) => {
     let parsed = false;
@@ -117,7 +119,10 @@ const withCallerLimits = (parser) => (config, context) => {
     const { gated, bearer, declaredLength } = request;
     const large = declaredLength === null || declaredLength > BODY_LIMIT;
     if (!multipart && (!large || gated)) return unknown(ctx, next);
-    const { accepted, busy } = await checkCaller(ctx, request, multipart).catch(() => BUSY);
+    const { accepted, busy } = await checkCaller(ctx, request, multipart).catch((error) => {
+      reportFailure(error);
+      return BUSY;
+    });
     if (ctx.req.destroyed) return;
     if (accepted) return trusted(ctx, next);
     if (busy) return askToRetry(ctx);

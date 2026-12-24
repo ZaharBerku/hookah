@@ -2,11 +2,14 @@ const path = require('path');
 
 const isSet = (env, name) => String(env(name) ?? '').trim() !== '';
 
+// Postgres keeps this setting in a signed 32-bit integer.
+const MAX_STATEMENT_TIMEOUT_MS = 2147483647;
+
 const readStatementTimeout = (env) => {
   const name = 'DATABASE_STATEMENT_TIMEOUT_MS';
   const timeout = isSet(env, name) ? Number(env(name)) : 60000;
-  if (!Number.isInteger(timeout) || timeout < 1) {
-    throw new Error(`${name} must be a whole number of milliseconds above zero`);
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > MAX_STATEMENT_TIMEOUT_MS) {
+    throw new Error(`${name} must be a whole number of milliseconds from 1 to ${MAX_STATEMENT_TIMEOUT_MS}`);
   }
   return timeout;
 };

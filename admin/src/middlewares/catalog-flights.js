@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { getCredentialCheck, getRegistry, readBearer } = require("../net/request-gate");
+const { createLaneCheck, getRegistry, readBearer } = require("../net/request-gate");
 const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 
 const REVISION_HEADER = "x-catalog-revision";
@@ -30,7 +30,7 @@ const captureResponse = (ctx) =>
 // reach the database once. Publication state reads have a small queue of their own.
 module.exports = (_config, { strapi }) => {
   const registry = getRegistry(strapi);
-  const checkCredential = getCredentialCheck(strapi);
+  const checkUnknown = createLaneCheck(strapi);
   const flights = new Map();
   const stateReads = createReadQueue({
     maxActive: 2,
@@ -41,8 +41,11 @@ module.exports = (_config, { strapi }) => {
   return async (ctx, next) => {
     if (ctx.path === STATE_PATH && ctx.method === "GET") {
       const bearer = readBearer(header(ctx, "authorization"));
-      const { busy, refusal } = registry.isKnown(bearer) ? {} : await checkCredential(ctx, bearer);
-      if (refusal) return ctx.unauthorized(...refusal);
+      const { busy, refusal } = registry.isKnown(bearer) ? {} : await checkUnknown(ctx, bearer);
+      if (refusal) {
+        ctx.set("Cache-Control", "no-store");
+        return ctx.unauthorized(...refusal);
+      }
       if (busy || !(await stateReads.acquire(ctx.res))) {
         ctx.set("Cache-Control", "no-store");
         ctx.set("Retry-After", "1");

@@ -138,7 +138,7 @@ describe("the real parser behind the limits", () => {
     authenticateAdminToken: async (given) => {
       checks++;
       await held;
-      if (given === "unlucky") throw new Error("the database is away");
+      if (given.startsWith("unlucky")) throw Object.assign(new Error(`no connection for ${given}`), { code: "53300" });
       return { authenticated: given === token || given.startsWith("leaving-") };
     },
   });
@@ -273,10 +273,9 @@ describe("the real parser behind the limits", () => {
       request.write("{");
       await until(() => checks === 1);
       request.destroy();
-      await delay(50);
-      assert.equal(handling, 1);
-      check.resolve();
       await until(() => handling === 0);
+      check.resolve();
+      await delay(50);
       assert.equal(reached, null);
       assert.deepEqual(logged, []);
     }
@@ -297,8 +296,13 @@ describe("the real parser behind the limits", () => {
     check.resolve();
     held = null;
     assert.equal((await first).status, 401);
-    const failed = await announce(url, "/mcp", { length, ...bearer("unlucky") });
-    assert.deepEqual([failed.status, failed.headers["retry-after"]], [503, "1"]);
+    assert.deepEqual(logged, []);
+    for (const token of ["unlucky", "unlucky-again"]) {
+      const failed = await announce(url, "/mcp", { length, ...bearer(token) });
+      assert.deepEqual([failed.status, failed.body, failed.headers["retry-after"]], [503, busy.body, "1"]);
+      assert.equal("x-request-not-started" in failed.headers, false);
+    }
+    assert.deepEqual(logged.splice(0), ["The body parser could not check a credential: 53300"]);
   });
 
   test("a form that no parser reads does not bring the process down", async () => {

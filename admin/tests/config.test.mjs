@@ -138,6 +138,11 @@ describe("config/database.js and config/middlewares.js", () => {
       }
     });
 
+    test("can be as long as Postgres allows", () => {
+      const longest = open({ DATABASE_STATEMENT_TIMEOUT_MS: "2147483647" });
+      assert.deepEqual(longest.statements, ["SET statement_timeout = 2147483647"]);
+    });
+
     test("that cannot be set fails the connection", () => {
       const failure = new Error("connection lost");
       const { answer, connection } = open({}, failure);
@@ -145,7 +150,7 @@ describe("config/database.js and config/middlewares.js", () => {
     });
 
     test("that is not a number of milliseconds stops the start", () => {
-      for (const value of ["soon", "0", "-1", "1.5", "60s", "0; DROP TABLE orders"]) {
+      for (const value of ["soon", "0", "-1", "1.5", "60s", "0; DROP TABLE orders", "2147483648"]) {
         assert.throws(() => open({ DATABASE_STATEMENT_TIMEOUT_MS: value }), /DATABASE_STATEMENT_TIMEOUT_MS/, value);
       }
     });

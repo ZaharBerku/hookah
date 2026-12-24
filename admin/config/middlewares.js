@@ -1,4 +1,5 @@
 const { parseFailure, refuseExtraFiles } = require("../src/net/body-limits");
+const { BODY_LIMIT, PARSER_LIMIT, UPLOAD_LIMIT } = require("../src/net/request-gate");
 
 module.exports = [
   "strapi::logger",
@@ -35,13 +36,13 @@ module.exports = [
   {
     name: "strapi::body",
     config: {
-      jsonLimit: "256kb",
-      formLimit: "256kb",
-      textLimit: "256kb",
+      jsonLimit: PARSER_LIMIT,
+      formLimit: PARSER_LIMIT,
+      textLimit: PARSER_LIMIT,
       formidable: {
-        maxFileSize: 15 * 1024 * 1024,
+        maxFileSize: UPLOAD_LIMIT,
         maxFiles: 10,
-        maxFieldsSize: 256 * 1024,
+        maxFieldsSize: BODY_LIMIT,
         onFileBegin: refuseExtraFiles,
       },
       onError(error, ctx) {

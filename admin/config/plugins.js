@@ -6,6 +6,7 @@ const {
   graphqlGuard,
 } = require("../src/storefront/graphql-limits");
 const { parseFailure } = require("../src/net/body-limits");
+const { PARSER_LIMIT } = require("../src/net/request-gate");
 const { BREAKPOINTS } = require("../src/media/image-sizes");
 const { MAX_INPUT_PIXELS } = require("../src/media/image-limits");
 
@@ -64,7 +65,7 @@ module.exports = ({ env }) => {
           validationRules: [graphqlCostRule()],
           // Apollo reads /graphql with a parser of its own, not with strapi::body.
           bodyParserConfig: {
-            jsonLimit: "256kb",
+            jsonLimit: PARSER_LIMIT,
             onerror(error) {
               throw parseFailure(error);
             },

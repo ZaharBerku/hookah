@@ -12,6 +12,7 @@ const GRAPHQL_PATH = "/graphql";
 const API_PREFIX = "/api/";
 const UPLOAD_PATH = "/api/upload";
 const STATE_PATH = "/api/storefront/catalog-state";
+/** The one list of webhooks: by route, the header that carries the secret. */
 const WEBHOOK_HEADERS = new Map([
   ["/api/order-tracking/webhook", "x-np-key"],
   ["/api/order-telegram/webhook", "x-telegram-bot-api-secret-token"],
@@ -244,6 +245,7 @@ module.exports = {
   LOG_EVERY_MS,
   PARSER_LIMIT,
   UPLOAD_LIMIT,
+  WEBHOOK_HEADERS,
   classify,
   createCredentialCheck,
   createCredentialRegistry,

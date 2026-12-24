@@ -18,7 +18,7 @@ const strapiRequire = createRequire(require.resolve("@strapi/strapi/package.json
 const fse = createRequire(strapiRequire.resolve("@strapi/admin/package.json"))("fs-extra");
 const { entryPrefix, failOpen, kindOf, normalise, readEntryMode } = require("../src/net/entry-guard.js");
 const { PASS_COOKIE, PASS_HEADER, PASS_LIFETIME_MS, createAdminPass, passPage, passScript } = require("../src/net/admin-pass.js");
-const { createFailureLog, createRefusalCounter } = require("../src/net/request-gate.js");
+const { WEBHOOK_HEADERS, createFailureLog, createRefusalCounter } = require("../src/net/request-gate.js");
 const { secretMatches, webhookVerdict } = require("../src/net/webhook-secrets.js");
 const { registerOrderTelegramRoutes } = require("../src/order-telegram/webhook.js");
 const { registerOrderTrackingRoutes } = require("../src/order-tracking/webhook.js");
@@ -644,6 +644,7 @@ describe("the webhook secret in the entry guard", () => {
     for (const received of ["tg-secret-longer", "tg", "", "tg-secreT", " tg-secret", undefined, null, 7, ["tg-secret"], ["a", "b"]]) {
       assert.equal(secretMatches(received, "tg-secret"), false, JSON.stringify(received));
     }
+    for (const received of ["", "x", undefined]) assert.equal(secretMatches(received, ""), false, JSON.stringify(received));
   });
 
   test("Telegram's header is compared as it came with the trimmed setting", () => {
@@ -726,26 +727,48 @@ describe("the webhook secret in the entry guard", () => {
     });
   }
 
-  test("behind the guard each handler gives a wrong or missing secret the same answer", async () => {
+  /** The handler of a webhook on `config`, asked with one header; `verdictOf` reads the same two. */
+  const answerOf = async (config, route, headers) => {
     const registered = [];
     const strapi = {
-      config: { get: (key, fallback) => CONFIG[key] ?? fallback },
+      config: { get: (key, fallback) => config[key] ?? fallback },
       server: { routes: ({ routes }) => registered.push(...routes) },
       orderTelegramHandler: { handle: async () => {} },
     };
     registerOrderTelegramRoutes(strapi);
     registerOrderTrackingRoutes(strapi);
+    const { handler } = registered.find(({ path }) => `/api${path}` === route);
+    const ctx = {
+      status: 200,
+      sent: {},
+      request: { body: {} },
+      get: (name) => headers[name] ?? "",
+      set(name, value) {
+        this.sent[name.toLowerCase()] = value;
+      },
+    };
+    await handler(ctx);
+    return { status: ctx.status, body: ctx.body, sent: ctx.sent };
+  };
+
+  test("the guard and each handler judge a request by the same header, settings and comparison", async () => {
+    const answers = {
+      match: { status: 200, body: { ok: true } },
+      mismatch: { status: 401, body: { error: "UNAUTHORIZED" } },
+      unconfigured: { status: 503, body: { error: "NOT_CONFIGURED" } },
+    };
+    assert.deepEqual(REQUESTS.map(([route, header]) => [route, header]).sort(), [...WEBHOOK_HEADERS].sort());
     for (const [route, header, secret] of REQUESTS) {
-      const { handler } = registered.find(({ path }) => `/api${path}` === route);
-      const answerTo = async (value) => {
-        const ctx = { get: (name) => (name === header ? value : ""), request: { body: {} }, set() {} };
-        await handler(ctx);
-        return ctx.body;
-      };
-      for (const value of ["x", "", `${secret} `, `${secret.slice(1)}x`]) {
-        assert.deepEqual(await answerTo(value), { error: "UNAUTHORIZED" }, `${route} ${value}`);
+      const wrong = ["x", "", `${secret} `, `${secret.slice(1)}x`].map((value) => ({ [header]: value }));
+      for (const [config, headers, verdict] of [
+        [CONFIG, { [header]: secret }, "match"],
+        ...[...wrong, {}, { "x-another-key": secret }].map((given) => [CONFIG, given, "mismatch"]),
+        ...[{ [header]: secret }, { [header]: "" }, {}].map((given) => [{}, given, "unconfigured"]),
+      ]) {
+        const label = `${route} ${JSON.stringify(headers)}`;
+        assert.equal(verdictOf(config, route, headers), verdict, label);
+        assert.deepEqual(await answerOf(config, route, headers), { ...answers[verdict], sent: { "cache-control": "no-store" } }, label);
       }
-      assert.deepEqual(await answerTo(secret), { ok: true }, route);
     }
   });
 

@@ -1,10 +1,11 @@
 "use strict";
 
+const { WEBHOOK_HEADERS } = require("./request-gate");
+
 const MODES = ["enforce", "log", "off"];
 const MCP_PATH = "/mcp";
 const PASS_PATH = "/admin-pass";
 const PASS_SCRIPT_PATH = "/admin-pass.js";
-const WEBHOOK_PATHS = new Set(["/api/order-tracking/webhook", "/api/order-telegram/webhook"]);
 const REGISTER_PATH = "/register";
 const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 /** Open to anyone for READ_METHODS, as is everything under /uploads/. */
@@ -67,7 +68,7 @@ const passKind = (method, route) => {
 
 /** What a request asks for; anything not named here belongs to the admin panel. */
 function kindOf(method, route, { passOn, mcpOn }) {
-  if (method === "POST" && WEBHOOK_PATHS.has(route)) return "webhook";
+  if (method === "POST" && WEBHOOK_HEADERS.has(route)) return "webhook";
   if (route === "/graphql" || route.startsWith("/api/")) return "gated";
   if (mcpOn && route === MCP_PATH) return "mcp";
   if (mcpOn && method === "POST" && route === REGISTER_PATH) return "oauth-register";
@@ -79,7 +80,7 @@ function kindOf(method, route, { passOn, mcpOn }) {
 /** The name a refusal is counted under, from a set no caller can extend; a request without a route is "other". */
 function entryPrefix(route) {
   if (route === null) return "other";
-  if (WEBHOOK_PATHS.has(route)) return route;
+  if (WEBHOOK_HEADERS.has(route)) return route;
   const root = `/${route.split("/")[1]}`;
   return COUNTED_ROOTS.has(root) ? root : "other";
 }

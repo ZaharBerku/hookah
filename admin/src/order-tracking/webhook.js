@@ -1,9 +1,11 @@
 "use strict";
 
+const { WEBHOOK_HEADERS } = require("../net/request-gate");
 const { secretMatches } = require("../net/webhook-secrets");
 const { pushConfig, recordNotification } = require("./push");
 const { checkTracking } = require("./scheduler");
 
+const SECRET_HEADER = WEBHOOK_HEADERS.get("/api/order-tracking/webhook");
 const conflicting = Symbol("conflicting");
 
 const latestHint = (history) => {
@@ -44,7 +46,7 @@ const registerOrderTrackingRoutes = (strapi) => {
           ctx.body = { error: "NOT_CONFIGURED" };
           return;
         }
-        if (!secretMatches(ctx.get("x-np-key"), config.secret)) {
+        if (!secretMatches(ctx.get(SECRET_HEADER), config.secret)) {
           ctx.status = 401;
           ctx.body = { error: "UNAUTHORIZED" };
           return;

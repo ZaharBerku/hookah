@@ -12,6 +12,11 @@ export const BONG_TYPES = [
 
 export type BongType = (typeof BONG_TYPES)[number];
 
+const GRAVITY_BONG_WORD = "водник";
+
+export const isGravityBong = (name: unknown): boolean =>
+  typeof name === "string" && name.toLowerCase().includes(GRAVITY_BONG_WORD);
+
 type LandingField = "material" | "height" | "percolator";
 
 export interface Landing {
@@ -43,7 +48,7 @@ export const LANDINGS: readonly Landing[] = [
   {
     slug: "vodnyky",
     type: "bonhy",
-    filter: { field: "name", operator: "containsi", value: "водник" }
+    filter: { field: "name", operator: "containsi", value: GRAVITY_BONG_WORD }
   },
   pipeLanding("sklyani", "material", "glass"),
   pipeLanding("derevyani", "material", "wood")

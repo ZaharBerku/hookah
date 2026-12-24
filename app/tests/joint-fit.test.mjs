@@ -45,6 +45,20 @@ test("a part lists bongs and a bong lists parts of the same joint", () => {
   });
 });
 
+test("a gravity bong has no joint section, whatever the case of its name", () => {
+  for (const name of ["Водник скляний MISTIQ 35 см", "водник стеклянный"]) {
+    assert.equal(jointSourceOf({ ...source({ type: "bonhy" }), name }), null);
+  }
+  assert.deepEqual(
+    jointSourceOf({ ...source({ type: "bonhy" }), name: "Бонг скляний" }),
+    { joint: "j18", role: "bong" }
+  );
+  assert.deepEqual(
+    jointSourceOf({ ...source(), name: "Чаша для водника, шліф 18,8 мм" }),
+    { joint: "j18", role: "part" }
+  );
+});
+
 test("no joint section without a known joint or outside bongs and parts", () => {
   for (const attributes of [
     source({ joint: "other" }),

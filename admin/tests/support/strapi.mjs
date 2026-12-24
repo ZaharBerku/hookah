@@ -115,6 +115,11 @@ export async function startStrapi({ name = "app", listen = false, seedLocalesBef
     created = createSqliteDatabase(database);
   }
 
+  const previousPassSecret = process.env.ADMIN_PASS_SECRET;
+  const restorePassSecret = () => {
+    if (previousPassSecret === undefined) delete process.env.ADMIN_PASS_SECRET;
+    else process.env.ADMIN_PASS_SECRET = previousPassSecret;
+  };
   for (const key of DATABASE_KEYS) process.env[key] = "";
   Object.assign(process.env, {
     ENV_PATH: "/dev/null",
@@ -133,6 +138,7 @@ export async function startStrapi({ name = "app", listen = false, seedLocalesBef
     STRAPI_PLUGIN_I18N_INIT_LOCALE_CODE: LOCALES[0],
     MCP_ENABLED: "false",
     BROWSER: "false",
+    ADMIN_PASS_SECRET: "",
     ...appEnv,
     ...created.env,
   });
@@ -164,12 +170,14 @@ export async function startStrapi({ name = "app", listen = false, seedLocalesBef
       url = `http://127.0.0.1:${strapi.server.httpServer.address().port}`;
     }
   } catch (error) {
+    restorePassSecret();
     await strapi.destroy().catch(() => {});
     await created.drop();
     throw error;
   }
 
   const stop = async () => {
+    restorePassSecret();
     try {
       await strapi.destroy();
     } finally {

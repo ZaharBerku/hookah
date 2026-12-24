@@ -14,7 +14,7 @@ import { runInNewContext } from "node:vm";
 import { APP_DIR, SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const Cookies = require("cookies");
+const Cookies = createRequire(require.resolve("koa/package.json"))("cookies");
 const sharp = require("sharp");
 const strapiRequire = createRequire(require.resolve("@strapi/strapi/package.json"));
 const fse = createRequire(strapiRequire.resolve("@strapi/admin/package.json"))("fs-extra");
@@ -264,6 +264,18 @@ describe("a check that fails", () => {
     }
   });
 
+  test("an error of the check after the request was answered reaches the caller and runs nothing again", async () => {
+    const error = new Error("the check failed late");
+    const { errors, run } = guarded(async (_ctx, next) => {
+      await next();
+      throw error;
+    });
+    let passed = 0;
+    await assert.rejects(run({}, async () => passed++, {}), (caught) => caught === error);
+    assert.equal(passed, 1);
+    assert.deepEqual(errors, []);
+  });
+
   test("the context and the request reach the check, and its refusal passes nothing on", async () => {
     const ctx = {};
     const request = {};
@@ -326,7 +338,7 @@ describe("the entry guard in front of the request gate", () => {
     for (const path of ["//", null, "/admin"]) assert.equal((await guard.send(path)).passed, 1);
     t.mock.timers.tick(60_000);
     assert.deepEqual([guard.warnings, guard.errors], [[], []]);
-    assert.deepEqual(guard.infos, ["Entry guard mode: off, admin pass off"]);
+    assert.deepEqual(guard.infos, ["Entry guard mode: off"]);
   });
 
   test("the mode is logged at start-up, with a warning when its value is not recognised", (t) => {
@@ -413,21 +425,23 @@ describe("the admin pass in the entry guard", () => {
     }
   });
 
-  test("a navigation with a cookie older than 30 days gets a fresh one", async (t) => {
-    const guard = createPassGuard(t);
-    const open = (days, accept, method = "GET") =>
-      guard.send("/admin", method, { headers: { accept, cookie: cookieOf(days) } });
-    const renewed = await open(31, PAGE_ACCEPT);
-    assert.deepEqual([renewed.passed, renewed.cookies.length], [1, 1]);
-    const [value] = renewed.cookies[0].split(";");
-    assert.deepEqual(createAdminPass({ secret: SECRET }).read(value), { valid: true, renew: false });
-    for (const [days, accept, method] of [[29, PAGE_ACCEPT], [31, "application/json"], [31, undefined], [31, PAGE_ACCEPT, "POST"]]) {
-      const { passed, cookies } = await open(days, accept, method);
-      assert.deepEqual([passed, cookies], [1, []], `${days} ${accept} ${method}`);
-    }
-    const expired = await open(181, PAGE_ACCEPT);
-    assert.deepEqual([expired.passed, expired.ctx.status, expired.cookies], [0, 403, []]);
-  });
+  for (const [mode, expiredAnswer] of [["log", [1, 200, []]], ["enforce", [0, 403, []]]]) {
+    test(`"${mode}" gives a navigation with a cookie older than 30 days a fresh one`, async (t) => {
+      const guard = createPassGuard(t, mode);
+      const open = (days, accept, method = "GET") =>
+        guard.send("/admin", method, { headers: { accept, cookie: cookieOf(days) } });
+      const renewed = await open(31, PAGE_ACCEPT);
+      assert.deepEqual([renewed.passed, renewed.cookies.length], [1, 1]);
+      const [value] = renewed.cookies[0].split(";");
+      assert.deepEqual(createAdminPass({ secret: SECRET }).read(value), { valid: true, renew: false });
+      for (const [days, accept, method] of [[29, PAGE_ACCEPT], [31, "application/json"], [31, undefined], [31, PAGE_ACCEPT, "POST"]]) {
+        const { passed, cookies } = await open(days, accept, method);
+        assert.deepEqual([passed, cookies], [1, []], `${days} ${accept} ${method}`);
+      }
+      const expired = await open(181, PAGE_ACCEPT);
+      assert.deepEqual([expired.passed, expired.ctx.status, expired.cookies], expiredAnswer);
+    });
+  }
 
   for (const mode of ["log", "enforce"]) {
     test(`"${mode}" exchanges the secret for a cookie`, async (t) => {
@@ -510,11 +524,11 @@ describe("the admin pass in the entry guard", () => {
     });
   }
 
-  test("log answers nothing on an admin path and sets no cookie", async (t) => {
+  test("log answers nothing on an admin path and gives a cookie only to renew one", async (t) => {
     const guard = createPassGuard(t, "log");
-    for (const headers of [{ accept: PAGE_ACCEPT }, { accept: PAGE_ACCEPT, cookie: cookieOf(31, OTHER_SECRET) }]) {
-      const { ctx, passed, cookies } = await guard.send("/admin", "GET", { headers });
-      assert.deepEqual([passed, ctx.status, ctx.body, ctx.sent, cookies], [1, 200, undefined, {}, []]);
+    for (const [cookie, given] of [[undefined, 0], [cookieOf(31), 1], [cookieOf(31, OTHER_SECRET), 0]]) {
+      const { ctx, passed, cookies } = await guard.send("/admin", "GET", { headers: { accept: PAGE_ACCEPT, cookie } });
+      assert.deepEqual([passed, ctx.status, ctx.body, ctx.sent, cookies.length], [1, 200, undefined, {}, given]);
     }
   });
 
@@ -539,8 +553,9 @@ describe("the admin pass in the entry guard", () => {
     const on = createPassGuard(t, "log", { NODE_ENV: "production" });
     assert.deepEqual([on.infos, on.warnings], [["Entry guard mode: log, admin pass on"], []]);
     const off = createPassGuard(t, "off", { ADMIN_PASS_SECRET: "", NODE_ENV: "production" });
-    assert.deepEqual([off.infos, off.warnings], [["Entry guard mode: off, admin pass off"], []]);
+    assert.deepEqual([off.infos, off.warnings], [["Entry guard mode: off"], []]);
     const switchedOff = createPassGuard(t, "off");
+    assert.deepEqual([switchedOff.infos, switchedOff.warnings], [["Entry guard mode: off"], []]);
     for (const [method, path] of [["POST", "/admin/login"], ["GET", "/admin-pass"]]) {
       assert.equal((await switchedOff.send(path, method)).passed, 1, path);
     }
@@ -604,16 +619,25 @@ describe("the script of the pass page", () => {
     const { pathname, search, hash } = new URL(address, "https://cms.example");
     const page = { requests: [], opened: [], printed: [], field: { value: "" }, failure: { hidden: true } };
     let submit;
+    let changeHash;
     const form = {
       addEventListener(name, listener) {
         assert.equal(name, "submit");
         submit = listener;
       },
     };
+    const window = {
+      addEventListener(name, listener) {
+        assert.equal(name, "hashchange");
+        changeHash = listener;
+      },
+    };
+    const location = { pathname, search, hash, replace: (target) => page.opened.push(target) };
     const elements = { form, "#code": page.field, "#failure": page.failure };
     const print = (...parts) => page.printed.push(...parts);
     runInNewContext(passScript(), {
-      location: { pathname, search, hash, replace: (target) => page.opened.push(target) },
+      window,
+      location,
       document: { querySelector: (selector) => elements[selector] ?? assert.fail(`The page has no ${selector}`) },
       console: { log: print, info: print, warn: print, error: print, debug: print },
       fetch: async (...request) => {
@@ -623,6 +647,11 @@ describe("the script of the pass page", () => {
       },
     });
     await settled();
+    page.follow = async (fragment) => {
+      location.hash = fragment;
+      changeHash();
+      await settled();
+    };
     page.paste = async (text) => {
       let prevented = false;
       page.field.value = text;
@@ -672,6 +701,28 @@ describe("the script of the pass page", () => {
     assert.deepEqual([page.requests, page.opened, page.failure.hidden], [[], [], true]);
     await page.paste(SECRET);
     assert.deepEqual(page.opened, ["/admin/content-manager/x?y=1"]);
+  });
+
+  test("a link entered in the tab that already shows the page is exchanged at once", async () => {
+    for (const [address, target] of [["/admin-pass", "/admin"], ["/admin/content-manager/x?y=1", "/admin/content-manager/x?y=1"]]) {
+      const page = await open(address);
+      await page.follow(`#%73${SECRET.slice(1)}`);
+      assert.deepEqual([sent(page), page.opened, page.failure.hidden], [[{ [PASS_HEADER]: SECRET }], [target], true], address);
+    }
+  });
+
+  test("a fragment that cannot be a code is neither sent nor commented on", async () => {
+    const page = await open("/admin/content-manager/x#section-2", { status: 403 });
+    for (const fragment of ["#section-3", "", "#", `#${"x".repeat(31)}`, `#${"x".repeat(129)}`, `#${SECRET}!`, "#%"]) await page.follow(fragment);
+    assert.deepEqual([page.requests, page.opened, page.failure.hidden], [[], [], true]);
+    await page.follow(`#${SECRET}`);
+    assert.deepEqual([sent(page), page.opened, page.failure.hidden], [[{ [PASS_HEADER]: SECRET }], [], false]);
+  });
+
+  test("a short code typed into the field is sent and shows the failure line", async () => {
+    const page = await open("/admin-pass", { status: 403 });
+    await page.paste("section-2");
+    assert.deepEqual([sent(page), page.opened, page.failure.hidden], [[{ [PASS_HEADER]: "section-2" }], [], false]);
   });
 
   test("a code that does not fit, or an exchange that fails, shows the failure line and opens nothing", async () => {

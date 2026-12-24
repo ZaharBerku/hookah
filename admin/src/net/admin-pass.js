@@ -87,7 +87,7 @@ button { margin-top: .75rem; cursor: pointer; }
 `;
 
 /** Sent to the browser as text, so it can use nothing from this module but its arguments. */
-const runPassPage = (passPath, passHeader) => {
+const runPassPage = (passPath, passHeader, codeFormat) => {
   const field = document.querySelector("#code");
   const failure = document.querySelector("#failure");
 
@@ -119,11 +119,15 @@ const runPassPage = (passPath, passHeader) => {
     event.preventDefault();
     exchange(extract(field.value));
   });
-  const linked = extract(location.hash);
-  if (linked) exchange(linked);
+  const exchangeLinked = () => {
+    const code = extract(location.hash);
+    if (codeFormat.test(code)) exchange(code);
+  };
+  window.addEventListener("hashchange", exchangeLinked);
+  exchangeLinked();
 };
 
-const SCRIPT = `(${runPassPage})(${JSON.stringify(PASS_PATH)}, ${JSON.stringify(PASS_HEADER)});\n`;
+const SCRIPT = `(${runPassPage})(${JSON.stringify(PASS_PATH)}, ${JSON.stringify(PASS_HEADER)}, ${SECRET_FORMAT});\n`;
 
 const passPage = () => PAGE;
 const passScript = () => SCRIPT;

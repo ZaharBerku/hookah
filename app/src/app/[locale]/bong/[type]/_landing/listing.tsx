@@ -1,6 +1,7 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getMessages } from "next-intl/server";
@@ -22,7 +23,10 @@ import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
 import { landingOf } from "@/utils/catalog/bong";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
-import { getLandingMessages } from "@/utils/catalog/listingType";
+import {
+  getLandingMessages,
+  typeTextSections
+} from "@/utils/catalog/listingType";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -46,6 +50,7 @@ type LandingTexts = {
   name: string;
   title: string;
   Metadata: { title: string; description: string };
+  sections?: unknown;
   faq: unknown;
 };
 
@@ -120,6 +125,9 @@ export async function landingListingPage(
         initialFilter={filter.initialFilter}
       />
       <Head structuredData={productItemListJsonLd(locale, initialList)} />
+      {isLaterListPage(searchParams) ? null : (
+        <SectionText sections={typeTextSections(entry)} locale={locale} />
+      )}
       {isLaterListPage(searchParams) ? null : (
         <SectionFAQ
           nameTranslations={`Bong.Types.${type}.Landings.${slug}`}

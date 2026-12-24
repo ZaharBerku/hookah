@@ -43,7 +43,9 @@ const BONG_ARTICLES = [
   "rozmir-shlifa-bonha",
   "yak-vybraty-hrynder",
   "yak-chystyty-bonh",
-  "perkolyator-u-bonhu"
+  "perkolyator-u-bonhu",
+  "shcho-take-vodnyk",
+  "yak-vybraty-trubku"
 ];
 const POD_ARTICLES = [
   "yaku-pod-systemu-kupyty",
@@ -112,6 +114,8 @@ const TOPIC_LINKS = {
   "rozmir-shlifa-bonha": "bong/shlify",
   "yak-chystyty-bonh": "bong/bonhy",
   "perkolyator-u-bonhu": "bong/bonhy",
+  "shcho-take-vodnyk": "bong/bonhy",
+  "yak-vybraty-trubku": "bong/trubky",
   "yaku-pod-systemu-kupyty": "pod/pod-systemy",
   "vaporesso-eco-nano-2-chy-pro": "pod/pod-systemy",
   "elf-bar-elfx-kartrydzhi": "pod/kartrydzhi"

@@ -607,7 +607,7 @@ test("home, catalog, brand and product pages read Strapi through the data cache"
   );
   for (const page of registered) assert.ok(catalogPages.includes(page), page);
   const otherPages = catalogPages.filter((page) => !registered.includes(page));
-  assert.equal(otherPages.length, 43);
+  assert.equal(otherPages.length, 44);
   const subtypeModules = [
     "app/[locale]/accessory/[type]/_subtype/listing.tsx",
     "app/[locale]/accessory/[type]/_subtype/brandListing.tsx",

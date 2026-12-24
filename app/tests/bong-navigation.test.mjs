@@ -37,7 +37,7 @@ const totalsAnswer = (totals = {}) =>
   Object.fromEntries(
     [
       ...Array.from({ length: 7 }, (_, index) => `t${index}`),
-      ...Array.from({ length: 10 }, (_, index) => `l${index}`)
+      ...Array.from({ length: 11 }, (_, index) => `l${index}`)
     ].map((alias) => [alias, totalOf(totals[alias] ?? 0)])
   );
 
@@ -59,10 +59,10 @@ test("one query counts every type and every landing", () => {
   const query = print(BONG_TOTALS_QUERY);
   assert.equal(BONG_TOTALS_QUERY.definitions.length, 1);
   assert.match(query, /^query BongTotals\(\$locale: I18NLocaleCode!/);
-  assert.equal(query.match(/products_connection\(/g).length, 17);
+  assert.equal(query.match(/products_connection\(/g).length, 18);
   const aliases = [
     ...Array.from({ length: 7 }, (_, index) => `t${index}`),
-    ...Array.from({ length: 10 }, (_, index) => `l${index}`)
+    ...Array.from({ length: 11 }, (_, index) => `l${index}`)
   ];
   for (const alias of aliases) {
     assert.match(query, new RegExp(`\\$${alias}: ProductFiltersInput`));
@@ -80,7 +80,7 @@ test("the totals variables carry the listing filters", () => {
   const { buildListFilters } = loadSource("utils/catalog/filters.ts");
   const variables = bongTotalsVariables("uk");
   assert.equal(variables.locale, "uk");
-  assert.equal(Object.keys(variables).length, 18);
+  assert.equal(Object.keys(variables).length, 19);
   assert.deepEqual(
     variables.t1,
     buildListFilters({ category: "bong", type: "hryndery" })
@@ -115,7 +115,7 @@ test("totals are read in one query", async () => {
   assert.equal(totals.landings["bonhy/sklyani"], 0);
   assert.equal(totals.landings["trubky/sklyani"], 0);
   assert.equal(Object.keys(totals.types).length, 7);
-  assert.equal(Object.keys(totals.landings).length, 10);
+  assert.equal(Object.keys(totals.landings).length, 11);
 });
 
 test("a rejected totals query counts nothing and says so once", async (t) => {
@@ -129,7 +129,7 @@ test("a rejected totals query counts nothing and says so once", async (t) => {
       ...Object.values(EMPTY_BONG_TOTALS.types),
       ...Object.values(EMPTY_BONG_TOTALS.landings)
     ],
-    Array(17).fill(0)
+    Array(18).fill(0)
   );
   assert.equal(warn.mock.callCount(), 1);
   assert.match(

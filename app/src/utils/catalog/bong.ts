@@ -40,6 +40,11 @@ export const LANDINGS: readonly Landing[] = [
   bongLanding("21-35-sm", "height", "from21to35"),
   bongLanding("vid-36-sm", "height", "from36"),
   bongLanding("z-perkolyatorom", "percolator", true),
+  {
+    slug: "vodnyky",
+    type: "bonhy",
+    filter: { field: "name", operator: "containsi", value: "водник" }
+  },
   pipeLanding("sklyani", "material", "glass"),
   pipeLanding("derevyani", "material", "wood")
 ];
@@ -55,7 +60,8 @@ export const landingOf = (type: string, slug: string): Landing | undefined =>
 
 // Blog articles shown on a type page once they are published; unpublished slugs are skipped.
 const TYPE_ARTICLES: Partial<Record<BongType, readonly string[]>> = {
-  bonhy: ["yak-vybraty-bonh", "yak-chystyty-bonh", "perkolyator-u-bonhu"]
+  bonhy: ["yak-vybraty-bonh", "yak-chystyty-bonh", "perkolyator-u-bonhu"],
+  trubky: ["yak-vybraty-trubku"]
 };
 
 export const typeArticleSlugs = (type: string): readonly string[] =>

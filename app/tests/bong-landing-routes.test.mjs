@@ -35,6 +35,7 @@ const isNotFound = (error) => error === NOT_FOUND;
 const Head = () => null;
 const Breadcrumb = () => null;
 const SectionFAQ = () => null;
+const SectionText = () => null;
 const ProductsPage = () => null;
 
 const connection = (total) => ({
@@ -104,6 +105,7 @@ const loadModule = (file, answer = strapi(), calls = []) => {
     "@/componets/molecules/Head": { Head },
     "@/componets/molecules/Breadcrumb": { Breadcrumb },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/organisms/SectionText": { SectionText },
     "@/componets/pages/ProductsPage": { ProductsPage },
     "next-intl/server": {
       getMessages: async ({ locale }) => messages[locale],
@@ -286,11 +288,44 @@ for (const locale of LOCALES) {
       for (const filters of lists) {
         assert.deepEqual(filters.category, { name: { eq: "bong" } });
         assert.deepEqual(filters.type, { slugType: { eq: type } });
-        assert.deepEqual(filters.currentProduct.bong, {
-          [filter.field.split(".").at(-1)]: { [filter.operator]: filter.value }
-        });
+        assert.deepEqual(
+          filter.field.split(".").reduce((node, key) => node?.[key], filters),
+          { [filter.operator]: filter.value }
+        );
+        if (filter.field.startsWith("currentProduct.bong."))
+          assert.equal(Object.keys(filters.currentProduct.bong).length, 1);
       }
     }
+  });
+
+  test(`a landing shows its own text between the list and the FAQ in ${locale}`, async (t) => {
+    withBase(t);
+    const children = async (slug, searchParams) =>
+      [
+        (await loadRoute(slug).default(request(locale, searchParams))).props
+          .children
+      ]
+        .flat(Infinity)
+        .filter(Boolean);
+    const types = (list) => list.map(({ type }) => type);
+    const withText = await children("vodnyky");
+    const text = withText.find(({ type }) => type === SectionText);
+    assert.deepEqual(text.props, {
+      sections: Bong.Types.bonhy.Landings.vodnyky.sections,
+      locale
+    });
+    assert.ok(
+      types(withText).indexOf(ProductsPage) <
+        types(withText).indexOf(SectionText)
+    );
+    assert.ok(
+      types(withText).indexOf(SectionText) < types(withText).indexOf(SectionFAQ)
+    );
+    const plain = await children("sklyani");
+    assert.equal(
+      plain.find(({ type }) => type === SectionText).props.sections,
+      undefined
+    );
   });
 
   test(`a pipe landing is found only under pipes and breadcrumbs through them in ${locale}`, async (t) => {

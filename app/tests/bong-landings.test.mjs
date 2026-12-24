@@ -65,12 +65,13 @@ test("the landing registry lists the bong and pipe landings", () => {
       ["bonhy/21-35-sm", "currentProduct.bong.height", "eq", "from21to35"],
       ["bonhy/vid-36-sm", "currentProduct.bong.height", "eq", "from36"],
       ["bonhy/z-perkolyatorom", "currentProduct.bong.percolator", "eq", true],
+      ["bonhy/vodnyky", "name", "containsi", "водник"],
       ["trubky/sklyani", "currentProduct.bong.material", "eq", "glass"],
       ["trubky/derevyani", "currentProduct.bong.material", "eq", "wood"]
     ]
   );
   const { landingKey } = loadSource("utils/catalog/bong.ts");
-  assert.equal(new Set(LANDINGS.map(landingKey)).size, 10);
+  assert.equal(new Set(LANDINGS.map(landingKey)).size, 11);
 });
 
 test("landings are found only under their own type", () => {

@@ -36,7 +36,8 @@ const HOOKAH_ARTICLES = [
   "yak-zibraty-kalian",
   "yake-vuhillia-vybraty",
   "yaku-chashu-vybraty",
-  "zapravka-dlia-kalianu"
+  "zapravka-dlia-kalianu",
+  "kalian-bez-nikotynu"
 ];
 const BONG_ARTICLES = [
   "yak-vybraty-bonh",
@@ -109,6 +110,7 @@ const TOPIC_LINKS = {
   "yake-vuhillia-vybraty": "coal",
   "yaku-chashu-vybraty": "accessory/chasha",
   "zapravka-dlia-kalianu": "tobacco",
+  "kalian-bez-nikotynu": "tobacco",
   "yak-vybraty-hrynder": "bong/hryndery",
   "yak-vybraty-bonh": "bong/bonhy",
   "rozmir-shlifa-bonha": "bong/shlify",

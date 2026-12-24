@@ -204,6 +204,12 @@ export const selectJointItems = (
   return items;
 };
 
+// A part page lists bongs with a stem; a gravity bong takes a bowl only.
+export const listableJointRows = (rows: any[], role: JointRole): any[] =>
+  role === "part"
+    ? rows.filter((row) => !isGravityBong(row?.attributes?.name))
+    : rows;
+
 export async function loadJointItems(
   compositeId: string,
   source: JointSource,
@@ -226,7 +232,7 @@ export async function loadJointItems(
       4000,
       "Joint fit timed out"
     );
-    const rows: any[] = data?.products?.data ?? [];
+    const rows = listableJointRows(data?.products?.data ?? [], source.role);
     // A listed product that sells out or comes back replaces this page too.
     addPageTags(
       rows

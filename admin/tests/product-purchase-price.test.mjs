@@ -11,7 +11,12 @@ describe("purchase price stays inside the admin", { skip: SKIP_REASON }, () => {
   const clients = { public: null };
 
   before(async () => {
-    app = await startStrapi({ name: "product_purchase_price", listen: true, seedLocalesBeforeBootstrap: true });
+    app = await startStrapi({
+      name: "product_purchase_price",
+      listen: true,
+      seedLocalesBeforeBootstrap: true,
+      env: { REQUEST_GATE_MODE: "off" },
+    });
     const { strapi } = app;
     product = await createOrderFixtures(strapi).createProduct({ name: "Secret cost", ruName: "Секрет", price: 350 });
     await strapi.documents(PRODUCT).update({

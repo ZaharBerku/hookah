@@ -6,6 +6,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 const require = createRequire(import.meta.url);
 const { facetFilter, withoutPath } = require("../src/facets/paths.js");
 const { mapLimit, createCountLimiter, countLimiter, productFacets } = require("../src/facets/graphql.js");
+const { getRegistry } = require("../src/net/request-gate.js");
 
 const PRODUCT = "api::product.product";
 
@@ -346,10 +347,10 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
 
   test("rejects tokenless and admin callers", async () => {
     const variables = { locale: "uk", filters: accessoryA, groups };
-    assert.ok((await graphql(FACETS, variables, "")).errors);
+    assert.equal((await graphql(FACETS, variables, "")).errors?.[0].extensions.code, "UNAUTHORIZED");
     const viaAdmin = await admin("POST", "/graphql", { query: FACETS, variables });
     assert.equal(viaAdmin.status, 401, JSON.stringify(viaAdmin.body));
-    assert.equal(viaAdmin.body.error?.name, "UnauthorizedError");
+    assert.equal(viaAdmin.body.errors?.[0].extensions.code, "UNAUTHORIZED");
     const authenticated = await strapi.db.query("plugin::users-permissions.role").findOne({ where: { type: "authenticated" } });
     await strapi.db.query("plugin::users-permissions.permission").create({
       data: { action: "api::product.product.find", role: authenticated.id },
@@ -358,6 +359,9 @@ describe("product facets on PostgreSQL", { skip: SKIP_REASON }, () => {
       data: { username: "facet-shopper", email: "facet-shopper@example.com", provider: "local", confirmed: true, role: authenticated.id },
     });
     const jwt = await strapi.plugin("users-permissions").service("jwt").issue({ id: user.id });
+    assert.equal((await graphql(FACETS, variables, jwt)).errors?.[0].extensions.code, "UNAUTHORIZED");
+    // Past the gate the resolver still refuses a user on its own.
+    getRegistry(strapi).accept(jwt);
     assert.match(JSON.stringify(await graphql(FACETS, variables, jwt)), /Forbidden/);
   });
 

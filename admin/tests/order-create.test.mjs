@@ -21,6 +21,7 @@ const {
 const {
   assertStatusColumnKept,
 } = require("../src/api/order/utils/status-column.js");
+const orderApi = require("../src/api/order/index.js");
 
 let app;
 let strapi;
@@ -556,6 +557,86 @@ test("the order status is stored in the status column and a schema that would mo
   } finally {
     attributes.orderStatus.columnName = "status";
   }
+});
+
+/** Runs what the order API does after schema sync, against `db`, and returns what it logged. */
+const checkAfterSync = async (db = strapi.db) => {
+  const logged = [];
+  const log = (level) => (message) => logged.push([level, message]);
+  const handlers = [];
+  orderApi.register({
+    strapi: {
+      db,
+      documents: { use() {} },
+      hook: (name) => ({ register: (handler) => name === "strapi::content-types.afterSync" && handlers.push(handler) }),
+      log: { error: log("error"), warn: log("warn"), info: log("info") },
+    },
+  });
+  assert.equal(handlers.length, 1);
+  await handlers[0]();
+  return logged;
+};
+
+test("a missing unique index on the order key is reported at boot, a present one is not", { skip: SKIP_REASON }, async () => {
+  const missing = [
+    [
+      "error",
+      "Order key index missing: orders.idempotency_key has no full unique index in the database, so repeated order submissions can create duplicate orders",
+    ],
+  ];
+  const db = strapi.db.connection;
+  assert.deepEqual(await checkAfterSync(), []);
+  await db.raw("alter table orders drop constraint orders_idempotency_key_uq");
+  try {
+    assert.deepEqual(await checkAfterSync(), missing);
+    for (const definition of [
+      "index order_key_probe on orders (idempotency_key)",
+      "unique index order_key_probe on orders (idempotency_key, id)",
+      "unique index order_key_probe on orders (id, idempotency_key)",
+      "unique index order_key_probe on orders (lower(idempotency_key))",
+      "unique index order_key_probe on orders (idempotency_key) where id > 0",
+    ]) {
+      await db.raw(`create ${definition}`);
+      assert.deepEqual(await checkAfterSync(), missing, definition);
+      await db.raw("drop index order_key_probe");
+    }
+    await db.raw("create schema order_key_probe");
+    await db.raw("create table order_key_probe.orders (idempotency_key text unique)");
+    assert.deepEqual(await checkAfterSync(), missing);
+
+    await db.raw("create unique index order_key_probe on orders (idempotency_key)");
+    assert.deepEqual(await checkAfterSync(), []);
+    await db.raw("drop index order_key_probe");
+    await db.raw("alter table orders add constraint order_key_probe unique (idempotency_key)");
+    assert.deepEqual(await checkAfterSync(), []);
+  } finally {
+    await db.raw("drop schema if exists order_key_probe cascade");
+    await db.raw("alter table orders drop constraint if exists order_key_probe");
+    await db.raw("drop index if exists order_key_probe");
+    await db.raw("alter table orders add constraint orders_idempotency_key_uq unique (idempotency_key)");
+  }
+  assert.deepEqual(await checkAfterSync(), []);
+});
+
+test("a failed check of the order key index only warns, and other databases skip it", async () => {
+  const broken = (client) => ({
+    metadata: strapi.db.metadata,
+    dialect: { client },
+    getSchemaName: () => "public",
+    connection: {
+      raw: () => {
+        throw new Error("no connection");
+      },
+    },
+  });
+  assert.deepEqual(await checkAfterSync(broken("postgres")), [["warn", "Order key index not checked: Error"]]);
+  const rejected = {
+    ...broken("postgres"),
+    connection: { raw: () => strapi.db.connection.raw("select no_such_column from orders") },
+  };
+  const code = SKIP_REASON ? "SQLITE_ERROR" : "42703";
+  assert.deepEqual(await checkAfterSync(rejected), [["warn", `Order key index not checked: ${code}`]]);
+  assert.deepEqual(await checkAfterSync(broken("sqlite")), []);
 });
 
 test("an order created as cancelled does not reserve stock until it is restored", async () => {

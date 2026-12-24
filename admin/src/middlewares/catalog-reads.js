@@ -1,12 +1,14 @@
 "use strict";
 
+const { createLaneCheck, getRegistry, isApiToken, readBearer } = require("../net/request-gate");
 const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 const { trackCatalogFields } = require("../storefront/catalog-execution");
 
-async function renewTokenForRead(strapi, { strategy, credentials }) {
+async function renewTokenForRead(strapi, auth) {
+  const { credentials } = auth;
   const cutoff = new Date(Date.now() - 50 * 60_000);
   // GraphQL authenticates again inside the read-only transaction.
-  if (strategy.name === "content-api-token" && Date.parse(credentials.lastUsedAt) <= cutoff.getTime()) {
+  if (isApiToken(auth) && Date.parse(credentials.lastUsedAt) <= cutoff.getTime()) {
     await strapi.db.query("admin::api-token").updateMany({
       where: { id: credentials.id, lastUsedAt: { $lte: cutoff } },
       data: { lastUsedAt: new Date() },
@@ -16,6 +18,8 @@ async function renewTokenForRead(strapi, { strategy, credentials }) {
 }
 
 module.exports = (_config, { strapi }) => {
+  const registry = getRegistry(strapi);
+  const checkUnknown = createLaneCheck(strapi);
   const poolMax = strapi.config.get("database.connection.pool.max", 10);
   const reserved = poolMax > 2 ? 2 : 1;
   const catalogQueue = createReadQueue({
@@ -37,12 +41,29 @@ module.exports = (_config, { strapi }) => {
       return run();
     });
 
+  // Token authentication can write lastUsedAt. Finish it before holding a read transaction.
+  const authenticate = async (ctx, bearer) => {
+    ctx.state.route = { info: { type: "content-api" } };
+    const authenticated = await transaction(false, () =>
+      strapi.auth.authenticate(ctx, () => renewTokenForRead(strapi, ctx.state.auth))
+    );
+    if (authenticated !== true) registry.reject(bearer);
+    else if (isApiToken(ctx.state.auth)) registry.accept(bearer);
+    return authenticated === true;
+  };
+
   return async (ctx, next) => {
     const lane = ctx.query.storefront;
     if (ctx.path !== "/graphql" || (lane !== "catalog" && lane !== "checkout")) return next();
     if (ctx.method !== "POST") return ctx.throw(405);
     const queue = lane === "checkout" ? checkoutQueue : catalogQueue;
-    if (!(await queue.acquire(ctx.res))) {
+    const bearer = readBearer(ctx.get("authorization"));
+    const { busy, refusal } = registry.isKnown(bearer) ? {} : await checkUnknown(ctx, bearer);
+    if (refusal) {
+      ctx.set("Cache-Control", "no-store");
+      return ctx.unauthorized(...refusal);
+    }
+    if (busy || !(await queue.acquire(ctx.res))) {
       ctx.set("Cache-Control", "no-store");
       ctx.set("Retry-After", "1");
       ctx.status = 503;
@@ -52,12 +73,8 @@ module.exports = (_config, { strapi }) => {
 
     try {
       if (ctx.res.destroyed) return;
-      // Token authentication can write lastUsedAt. Finish it before holding a read transaction.
-      ctx.state.route = { info: { type: "content-api" } };
-      const authenticated = await transaction(false, () =>
-        strapi.auth.authenticate(ctx, () => renewTokenForRead(strapi, ctx.state.auth))
-      );
-      if (authenticated !== true || ctx.res.destroyed) return;
+      if (!(await authenticate(ctx, bearer))) return;
+      if (ctx.res.destroyed) return;
       await transaction(true, async () => {
         if (ctx.res.destroyed) return;
         const fields = trackCatalogFields(ctx.res);

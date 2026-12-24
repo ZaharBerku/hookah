@@ -48,6 +48,7 @@ const { resolveChangeLikes } = require("./api/product/utils/likes");
 const { fillMissingStockBase } = require("./api/product/utils/stock");
 const { syncPackWeights, weightDocumentMiddleware } = require("./api/product/utils/pack-weight");
 const { keepUnpublishedOrders } = require("./api/order/utils/unpublished-orders");
+const { withCallerLimits } = require("./net/body-limits");
 const { registerMediaRefresh } = require("./storefront/media-refresh");
 const { registerDeferredAvif } = require("./media/webp-conversion");
 const { useLongCacheControl } = require("./media/replace-key");
@@ -99,6 +100,7 @@ const ratingChecks = new WeakMap();
 
 module.exports = {
   register({ strapi }) {
+    strapi.get("middlewares").extend("strapi::body", withCallerLimits);
     strapi.customFields.register({ name: "document-picker", type: "string" });
     strapi.customFields.register({ name: "companion-kind", type: "string" });
     strapi.documents.use(routeRefreshMiddleware(strapi));

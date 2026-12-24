@@ -8,6 +8,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 const require = createRequire(import.meta.url);
 const { productKind } = require("../src/companions/kind.js");
 const { marginShare } = require("../src/companions/graphql.js");
+const { getRegistry } = require("../src/net/request-gate.js");
 const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
 
 const PRODUCT = "api::product.product";
@@ -256,7 +257,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     const source = await createProduct("Кальян Private", "hookah");
     const a = await createProduct("Private A");
     await publishRules([["hookah-full", [a]]]);
-    assert.ok((await query(source, "uk", "")).errors);
+    assert.equal((await query(source, "uk", "")).errors?.[0].extensions.code, "UNAUTHORIZED");
     const viaAdmin = await query(source, "uk", null, admin);
     assert.ok(viaAdmin.status >= 400 || viaAdmin.body.errors, JSON.stringify(viaAdmin.body));
     assert.deepEqual(await names(source), ["Private A"]);
@@ -275,6 +276,9 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
       data: { username: "shopper", email: "shopper@example.com", provider: "local", confirmed: true, role: authenticated.id },
     });
     const jwt = await strapi.plugin("users-permissions").service("jwt").issue({ id: user.id });
+    assert.equal((await query(source, "uk", jwt)).errors?.[0].extensions.code, "UNAUTHORIZED");
+    // Past the gate the resolver still refuses a user on its own.
+    getRegistry(strapi).accept(jwt);
     assert.match(JSON.stringify(await query(source, "uk", jwt)), /Forbidden/);
   });
 

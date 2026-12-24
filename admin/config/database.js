@@ -1,7 +1,22 @@
 const path = require('path');
 
+const isSet = (env, name) => String(env(name) ?? '').trim() !== '';
+
+// Postgres keeps this setting in a signed 32-bit integer.
+const MAX_STATEMENT_TIMEOUT_MS = 2147483647;
+
+const readStatementTimeout = (env) => {
+  const name = 'DATABASE_STATEMENT_TIMEOUT_MS';
+  const timeout = isSet(env, name) ? Number(env(name)) : 60000;
+  if (!Number.isInteger(timeout) || timeout < 1 || timeout > MAX_STATEMENT_TIMEOUT_MS) {
+    throw new Error(`${name} must be a whole number of milliseconds from 1 to ${MAX_STATEMENT_TIMEOUT_MS}`);
+  }
+  return timeout;
+};
+
 module.exports = ({ env }) => {
   const client = env('DATABASE_CLIENT');
+  const statementTimeout = readStatementTimeout(env);
 
   const connections = {
     mysql: {
@@ -68,7 +83,12 @@ module.exports = ({ env }) => {
         },
         schema: env('DATABASE_SCHEMA', 'public'),
       },
-      pool: { min: env.int('DATABASE_POOL_MIN', 0), max: env.int('DATABASE_POOL_MAX', 10) },
+      pool: {
+        min: env.int('DATABASE_POOL_MIN', 0),
+        max: env.int('DATABASE_POOL_MAX', 10),
+        afterCreate: (connection, done) =>
+          connection.query(`SET statement_timeout = ${statementTimeout}`, (error) => done(error, connection)),
+      },
     },
     sqlite: {
       connection: {
@@ -86,7 +106,9 @@ module.exports = ({ env }) => {
     connection: {
       client,
       ...connections[client],
-      acquireConnectionTimeout: env.int('DATABASE_CONNECTION_TIMEOUT', 60000),
+      acquireConnectionTimeout: isSet(env, 'DATABASE_CONNECTION_TIMEOUT')
+        ? env.int('DATABASE_CONNECTION_TIMEOUT')
+        : 10000,
     },
   };
 };

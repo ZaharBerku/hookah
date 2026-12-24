@@ -15,7 +15,7 @@ const middlewaresConfig = require("../config/middlewares.js");
 const fakeEnv = (values) => {
   const env = (key, fallback) => values[key] ?? fallback;
   env.bool = (key, fallback) => (key in values ? values[key] === "true" : fallback);
-  env.int = (key, fallback) => (key in values ? Number(values[key]) : fallback);
+  env.int = (key, fallback) => (key in values ? parseInt(values[key], 10) : fallback);
   env.array = (key, fallback) => (key in values ? values[key].split(",") : fallback);
   return env;
 };
@@ -74,12 +74,93 @@ describe("config/plugins.js", () => {
   });
 });
 
+describe("the GraphQL limits in config/plugins.js", () => {
+  const { bodyParserConfig, parseOptions, validationRules } = pluginsConfig({ env: fakeEnv({ JWT_SECRET: "x" }) })
+    .graphql.config.apolloServer;
+
+  test("a document has at most 4400 tokens and passes the cost rule", () => {
+    assert.deepEqual(parseOptions, { maxTokens: 4400 });
+    assert.equal(validationRules.length, 1);
+  });
+
+  test("a body is at most 256 KB of JSON and a larger one is answered as too large", () => {
+    assert.equal(bodyParserConfig.jsonLimit, "256kb");
+    assert.throws(
+      () => bodyParserConfig.onerror(Object.assign(new Error("too large"), { status: 413 })),
+      { name: "PayloadTooLargeError" },
+    );
+    const malformed = Object.assign(new Error("invalid JSON"), { status: 400 });
+    assert.throws(() => bodyParserConfig.onerror(malformed), malformed);
+  });
+});
+
 describe("config/database.js and config/middlewares.js", () => {
   test("keeps no idle Postgres connection unless asked to", () => {
     const config = databaseConfig({ env: fakeEnv({ DATABASE_CLIENT: "postgres" }) });
     assert.equal(config.connection.pool.min, 0);
     const pinned = databaseConfig({ env: fakeEnv({ DATABASE_CLIENT: "postgres", DATABASE_POOL_MIN: "2" }) });
     assert.equal(pinned.connection.pool.min, 2);
+  });
+
+  test("a request waits 10 seconds for a connection unless told otherwise", () => {
+    const timeout = (values) => databaseConfig({ env: fakeEnv(values) }).connection.acquireConnectionTimeout;
+    assert.equal(timeout({ DATABASE_CLIENT: "postgres" }), 10_000);
+    assert.equal(timeout({ DATABASE_CLIENT: "postgres", DATABASE_CONNECTION_TIMEOUT: "2500" }), 2500);
+    for (const empty of ["", "  "]) {
+      assert.equal(timeout({ DATABASE_CLIENT: "postgres", DATABASE_CONNECTION_TIMEOUT: empty }), 10_000);
+    }
+  });
+
+  describe("the statement timeout of a Postgres connection", () => {
+    const open = (values, failure = null) => {
+      const { pool } = databaseConfig({ env: fakeEnv({ DATABASE_CLIENT: "postgres", ...values }) }).connection;
+      const statements = [];
+      const connection = {
+        query: (sql, done) => {
+          statements.push(sql);
+          done(failure);
+        },
+      };
+      let answer;
+      pool.afterCreate(connection, (...args) => {
+        answer = args;
+      });
+      return { statements, answer, connection };
+    };
+
+    test("is a minute unless told otherwise", () => {
+      const { statements, answer, connection } = open({});
+      assert.deepEqual(statements, ["SET statement_timeout = 60000"]);
+      assert.deepEqual(answer, [null, connection]);
+      assert.deepEqual(open({ DATABASE_STATEMENT_TIMEOUT_MS: "1500" }).statements, ["SET statement_timeout = 1500"]);
+      for (const empty of ["", "  "]) {
+        assert.deepEqual(open({ DATABASE_STATEMENT_TIMEOUT_MS: empty }).statements, ["SET statement_timeout = 60000"]);
+      }
+    });
+
+    test("can be as long as Postgres allows", () => {
+      const longest = open({ DATABASE_STATEMENT_TIMEOUT_MS: "2147483647" });
+      assert.deepEqual(longest.statements, ["SET statement_timeout = 2147483647"]);
+    });
+
+    test("that cannot be set fails the connection", () => {
+      const failure = new Error("connection lost");
+      const { answer, connection } = open({}, failure);
+      assert.deepEqual(answer, [failure, connection]);
+    });
+
+    test("that is not a number of milliseconds stops the start", () => {
+      for (const value of ["soon", "0", "-1", "1.5", "60s", "0; DROP TABLE orders", "2147483648"]) {
+        assert.throws(() => open({ DATABASE_STATEMENT_TIMEOUT_MS: value }), /DATABASE_STATEMENT_TIMEOUT_MS/, value);
+      }
+    });
+
+    test("belongs to Postgres only", () => {
+      const poolOf = (client) => databaseConfig({ env: fakeEnv({ DATABASE_CLIENT: client }) }).connection.pool;
+      assert.equal(poolOf("sqlite"), undefined);
+      assert.deepEqual(poolOf("mysql"), { min: 2, max: 10 });
+      assert.deepEqual(poolOf("mysql2"), { min: 2, max: 10 });
+    });
   });
 
   test("does not send X-Powered-By", () => {

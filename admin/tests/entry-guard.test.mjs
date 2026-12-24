@@ -108,13 +108,22 @@ describe("the admin pass", () => {
   const NOT_VALID = { valid: false, renew: false };
 
   test("a secret outside its format switches the pass off", () => {
-    for (const secret of [undefined, "", "short", "x".repeat(31), "x".repeat(129), "has space ".repeat(4), "ключ".repeat(10), `${SECRET}\n`]) {
+    for (const secret of [undefined, "", "short", "x".repeat(31), "x".repeat(129), "has space ".repeat(4), "ключ".repeat(10), `${SECRET}\n${SECRET}`]) {
       const pass = createAdminPass({ secret });
       assert.equal(pass.on, false);
       assert.equal(pass.matchesSecret(secret), false);
       assert.deepEqual(pass.read(`${PASS_COOKIE}=${createAdminPass({ secret: SECRET }).issue()}`), NOT_VALID);
     }
     for (const secret of [SECRET, "x".repeat(32), "aZ09_-".repeat(20), "x".repeat(128)]) assert.equal(createAdminPass({ secret }).on, true);
+  });
+
+  test("whitespace around the secret is not part of it", () => {
+    const cookie = `${PASS_COOKIE}=${createAdminPass({ secret: SECRET }).issue()}`;
+    for (const secret of [`${SECRET}\n`, ` ${SECRET}\r\n`]) {
+      const pass = createAdminPass({ secret });
+      assert.deepEqual([pass.on, pass.matchesSecret(SECRET), pass.matchesSecret(secret)], [true, true, false]);
+      assert.deepEqual(pass.read(cookie), { valid: true, renew: false });
+    }
   });
 
   test("a cookie is good for 180 days and asks to be renewed after 30", () => {
@@ -156,6 +165,14 @@ describe("the admin pass", () => {
     assert.deepEqual(pass.read(undefined), NOT_VALID);
     assert.deepEqual(pass.read(`not_admin_pass=${own}`), NOT_VALID);
     assert.deepEqual(pass.read(`admin_pass=junk; admin_pass=${own}`), { valid: true, renew: false });
+  });
+
+  test("only the first eight pass cookies of a request are looked at", () => {
+    const pass = createAdminPass({ secret: SECRET });
+    const own = `admin_pass=${pass.issue()}`;
+    const forged = `admin_pass=${createAdminPass({ secret: OTHER_SECRET }).issue()}; a=b; `;
+    assert.deepEqual(pass.read(forged.repeat(7) + own), { valid: true, renew: false });
+    for (const count of [8, 220]) assert.deepEqual(pass.read(forged.repeat(count) + own), NOT_VALID);
   });
 
   test("the header is the secret itself", () => {
@@ -538,6 +555,8 @@ describe("the admin pass in the entry guard", () => {
   test("the start-up line says the pass is on, and a guard switched off warns of nothing", async (t) => {
     const on = createPassGuard(t, "log", { NODE_ENV: "production" });
     assert.deepEqual([on.infos, on.warnings], [["Entry guard mode: log, admin pass on"], []]);
+    const pasted = createPassGuard(t, "enforce", { ADMIN_PASS_SECRET: `${SECRET}\n`, NODE_ENV: "production" });
+    assert.deepEqual([pasted.infos, pasted.warnings], [["Entry guard mode: enforce, admin pass on"], []]);
     const off = createPassGuard(t, "off", { ADMIN_PASS_SECRET: "", NODE_ENV: "production" });
     assert.deepEqual([off.infos, off.warnings], [["Entry guard mode: off"], []]);
     const switchedOff = createPassGuard(t, "off");
@@ -592,7 +611,7 @@ describe("the admin pass in the entry guard", () => {
       t.mock.timers.tick(60_000);
       seen.push(guard.infos, guard.warnings, guard.errors);
     }
-    const unfit = createPassGuard(t, "enforce", { ADMIN_PASS_SECRET: `${SECRET} `, NODE_ENV: "production" });
+    const unfit = createPassGuard(t, "enforce", { ADMIN_PASS_SECRET: `${SECRET}!`, NODE_ENV: "production" });
     assert.equal(unfit.warnings.length, 1);
     seen.push(unfit.infos, unfit.warnings);
     assert.equal(JSON.stringify(seen).includes(SECRET), false);
@@ -745,7 +764,7 @@ describe("the script of the pass page", () => {
   /** Runs the script on a page at `address`; `status` is what the exchange answers, null for a lost connection. */
   const open = async (address, { status = 204 } = {}) => {
     const { pathname, search, hash } = new URL(address, "https://cms.example");
-    const page = { requests: [], opened: [], printed: [], field: { value: "" }, failure: { hidden: true } };
+    const page = { requests: [], sentFrom: [], opened: [], printed: [], field: { value: "" }, failure: { hidden: true } };
     let submit;
     let changeHash;
     const form = {
@@ -761,15 +780,25 @@ describe("the script of the pass page", () => {
       },
     };
     const location = { pathname, search, hash, replace: (target) => page.opened.push(target) };
+    const history = {
+      replaceState(state, title, target) {
+        const next = new URL(target, "https://cms.example");
+        assert.deepEqual([state, title, next.pathname, next.search], [null, "", pathname, search]);
+        location.hash = next.hash;
+      },
+    };
+    page.address = () => location.pathname + location.search + location.hash;
     const elements = { form, "#code": page.field, "#failure": page.failure };
     const print = (...parts) => page.printed.push(...parts);
     runInNewContext(passScript(), {
       window,
       location,
+      history,
       document: { querySelector: (selector) => elements[selector] ?? assert.fail(`The page has no ${selector}`) },
       console: { log: print, info: print, warn: print, error: print, debug: print },
       fetch: async (...request) => {
         page.requests.push(request);
+        page.sentFrom.push(page.address());
         if (status === null) throw new TypeError("Failed to fetch");
         return { status };
       },
@@ -845,6 +874,19 @@ describe("the script of the pass page", () => {
     assert.deepEqual([page.requests, page.opened, page.failure.hidden], [[], [], true]);
     await page.follow(`#${SECRET}`);
     assert.deepEqual([sent(page), page.opened, page.failure.hidden], [[{ [PASS_HEADER]: SECRET }], [], false]);
+  });
+
+  test("a code in the address is gone from it before the exchange, whatever the exchange answers", async () => {
+    for (const address of ["/admin-pass", "/admin/content-manager/x?y=1"]) {
+      for (const status of [204, 403, null]) {
+        const page = await open(`${address}#${SECRET}`, { status });
+        assert.deepEqual([page.sentFrom, page.address()], [[address], address], String(status));
+        await page.follow(`#${SECRET}`);
+        assert.deepEqual([page.sentFrom, page.address()], [[address, address], address], String(status));
+      }
+      const other = await open(`${address}#section-2`);
+      assert.equal(other.address(), `${address}#section-2`);
+    }
   });
 
   test("a short code typed into the field is sent and shows the failure line", async () => {
@@ -925,13 +967,19 @@ describe("the entry guard in a running CMS", { skip: SKIP_REASON }, () => {
 
   test("malformed targets get an empty answer and no error line", async (t) => {
     const errors = t.mock.method(app.strapi.log, "error", () => {});
-    for (const [target, status] of [["//", 404], ["/%00", 404], ["x://y", 400]]) {
+    for (const [target, status] of [["//", 404], ["/%00", 404], ["x://y", 400], ["http://x//admin", 404]]) {
       const answer = await get(target);
       assert.deepEqual([answer.status, answer.body], [status, ""], target);
       assert.match(answer.head, /^cache-control: no-store$/im, target);
     }
     assert.equal(errors.mock.callCount(), 0);
     assert.equal((await get("/_health")).status, 204);
+  });
+
+  test("a target that names a host is judged by its path", async () => {
+    const { status, body } = await sendHead("POST http://x/admin/login");
+    assert.deepEqual([status, JSON.parse(body)], [403, NO_PASS]);
+    assert.equal((await get("http://x/_health")).status, 204);
   });
 
   test("a login without the pass is refused before its body arrives and runs no query", async () => {

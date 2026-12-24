@@ -11,6 +11,7 @@ const PASS_RENEW_AFTER_MS = 30 * DAY_MS;
 const MAX_CLOCK_DRIFT_MS = 60_000;
 const SECRET_FORMAT = /^[A-Za-z0-9_-]{32,128}$/;
 const COOKIE_FORMAT = /^v1\.(\d{1,12})\.([A-Za-z0-9_-]{43})$/;
+const MAX_COOKIES_READ = 8;
 const NOT_VALID = { valid: false, renew: false };
 
 const digest = (value) => createHash("sha256").update(value).digest();
@@ -20,11 +21,13 @@ const cookieValues = (header) =>
     .split(";")
     .map((pair) => pair.trim())
     .filter((pair) => pair.startsWith(`${PASS_COOKIE}=`))
+    .slice(0, MAX_COOKIES_READ)
     .map((pair) => pair.slice(PASS_COOKIE.length + 1));
 
 /** The shared secret of the admin panel: sent as it is in a header, or proved once and kept as a signed cookie. */
-function createAdminPass({ secret, now = Date.now }) {
-  const on = SECRET_FORMAT.test(secret ?? "");
+function createAdminPass({ secret: setting, now = Date.now }) {
+  const secret = setting?.trim() ?? "";
+  const on = SECRET_FORMAT.test(secret);
   const secretDigest = on ? digest(secret) : null;
   const sign = (issuedAt) => createHmac("sha256", secret).update(`admin-pass.v1.${issuedAt}`).digest("base64url");
 
@@ -121,7 +124,9 @@ const runPassPage = (passPath, passHeader, codeFormat) => {
   });
   const exchangeLinked = () => {
     const code = extract(location.hash);
-    if (codeFormat.test(code)) exchange(code);
+    if (!codeFormat.test(code)) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    exchange(code);
   };
   window.addEventListener("hashchange", exchangeLinked);
   exchangeLinked();

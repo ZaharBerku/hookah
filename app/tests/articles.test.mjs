@@ -244,7 +244,9 @@ const TOPICS = {
     "rozmir-shlifa-bonha",
     "yak-vybraty-hrynder",
     "yak-chystyty-bonh",
-    "perkolyator-u-bonhu"
+    "perkolyator-u-bonhu",
+    "shcho-take-vodnyk",
+    "yak-vybraty-trubku"
   ],
   pod: [
     "yaku-pod-systemu-kupyty",
@@ -274,9 +276,9 @@ const allArticles = Object.keys(topicOf).map((slug, index) =>
 );
 const bySlug = (slug) => allArticles.find((row) => row.slug === slug);
 
-test("related articles follow the topic of each of the 19 articles", () => {
+test("related articles follow the topic of each of the 21 articles", () => {
   const { pickRelated } = setup();
-  assert.equal(allArticles.length, 19);
+  assert.equal(allArticles.length, 21);
   for (const current of allArticles) {
     const topic = topicOf[current.slug];
     const slugs = pickRelated(allArticles, current).map(({ slug }) => slug);
@@ -336,6 +338,8 @@ const PUBLISHED_ON = {
   "yak-vybraty-hrynder": "2026-12-08",
   "yak-chystyty-bonh": "2026-12-14",
   "perkolyator-u-bonhu": "2026-12-14",
+  "shcho-take-vodnyk": "2026-12-24",
+  "yak-vybraty-trubku": "2026-12-24",
   "yaku-pod-systemu-kupyty": "2026-12-11",
   "vaporesso-eco-nano-2-chy-pro": "2026-12-11",
   "elf-bar-elfx-kartrydzhi": "2026-12-11"
@@ -384,9 +388,9 @@ test("related lists of a bong and a hookah article on published dates", () => {
     "yak-vybraty-hrynder"
   ]);
   assert.deepEqual(related("yak-vybraty-hrynder"), [
-    "perkolyator-u-bonhu",
-    "yak-chystyty-bonh",
-    "rozmir-shlifa-bonha"
+    "shcho-take-vodnyk",
+    "yak-vybraty-trubku",
+    "perkolyator-u-bonhu"
   ]);
   assert.deepEqual(related("yak-vybraty-kalian"), [
     "budova-kalianu",

@@ -40,6 +40,7 @@ export const CACHED_LISTING_ROUTES: readonly string[] = [
   "bong/[type]/sklyani",
   "bong/[type]/sylikonovi",
   "bong/[type]/vid-36-sm",
+  "bong/[type]/vodnyky",
   "bong/[type]/z-perkolyatorom",
   "pod",
   "pod/[type]",

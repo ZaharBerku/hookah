@@ -4,6 +4,7 @@ import { addPageTags, productPageTag } from "@/lib/catalogRead";
 import { markDegradedRender } from "@/lib/degradedRender";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
+import { isGravityBong } from "@/utils/catalog/bong";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import { getProductPath } from "@/utils/seo/productPath";
 import { isProductPath, productUrl } from "@/utils/seo/productRoute";
@@ -41,6 +42,8 @@ export const jointSourceOf = (attributes: any): JointSource | null => {
     attributes?.currentProduct?.bong?.data?.attributes?.jointSize ?? null;
   if (!isJoint(joint)) return null;
   const type = attributes?.type?.data?.attributes?.slugType;
+  // The bowl sits on the bottle neck of a gravity bong: stems and precoolers do not fit it.
+  if (type === BONG_TYPE && isGravityBong(attributes?.name)) return null;
   if (type === BONG_TYPE) return { joint, role: "bong" };
   if (type === PART_TYPE) return { joint, role: "part" };
   return null;
@@ -54,6 +57,7 @@ const sourceQuery = gql`
     ) {
       data {
         attributes {
+          name
           category {
             data {
               attributes {

@@ -16,6 +16,7 @@ export const SEE_ALSO_LINKS = [
   "bongs",
   "bongJoints",
   "grinders",
+  "pipes",
   "pod",
   "podSystems",
   "cartridges"
@@ -40,6 +41,8 @@ const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   "yak-vybraty-hrynder": ["grinders", "bong"],
   "yak-chystyty-bonh": ["bongs", "bongJoints", "bong"],
   "perkolyator-u-bonhu": ["bongs", "bongJoints", "bong"],
+  "shcho-take-vodnyk": ["bongs", "bongJoints", "bong"],
+  "yak-vybraty-trubku": ["pipes", "grinders", "bong"],
   "yaku-pod-systemu-kupyty": ["podSystems", "cartridges", "pod"],
   "vaporesso-eco-nano-2-chy-pro": ["podSystems", "pod"],
   "elf-bar-elfx-kartrydzhi": ["cartridges", "podSystems", "pod"]
@@ -72,6 +75,8 @@ export const ARTICLE_TOPICS: Record<string, ArticleTopic> = {
   "yak-vybraty-hrynder": "bong",
   "yak-chystyty-bonh": "bong",
   "perkolyator-u-bonhu": "bong",
+  "shcho-take-vodnyk": "bong",
+  "yak-vybraty-trubku": "bong",
   "yaku-pod-systemu-kupyty": "pod",
   "vaporesso-eco-nano-2-chy-pro": "pod",
   "elf-bar-elfx-kartrydzhi": "pod"

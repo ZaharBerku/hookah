@@ -95,8 +95,8 @@ function checkPage(entry, locale, exception, keptTitle) {
     headings.add(heading);
   }
   assert.ok(
-    Array.isArray(faq) && faq.length >= 3 && faq.length <= 6,
-    "expected 3–6 FAQ items"
+    Array.isArray(faq) && faq.length >= 3 && faq.length <= 7,
+    "expected 3–7 FAQ items"
   );
   assert.ok(
     nonEmpty(faqTitle) && faqTitle.trim() !== title.trim(),

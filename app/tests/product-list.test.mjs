@@ -240,6 +240,7 @@ test(
         "sylikonovi",
         "keramichni",
         "z-perkolyatorom",
+        "vodnyky",
         "do-20-sm",
         "21-35-sm",
         "vid-36-sm",

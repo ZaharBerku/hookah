@@ -304,6 +304,12 @@ async function pagesOf(locale) {
           }))
         )
       );
+    } else if (landing.selection) {
+      cityTexts.push(
+        entry.selectionHeading,
+        entry.selectionText,
+        entry.selectionAll
+      );
     }
     const { title: pricesTitle, ...prices } = entry.prices ?? {};
     const priceTexts = Object.values(prices)

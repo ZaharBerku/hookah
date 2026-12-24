@@ -193,7 +193,9 @@ const everyText = (entry) => [
   entry.title ?? "",
   ...(entry.Metadata ? [entry.Metadata.title, entry.Metadata.description] : []),
   ...allSections(entry).flatMap(({ title }) => (title ? [title] : [])),
-  ...(entry.selectionText ? [entry.selectionText] : []),
+  ...[entry.selectionHeading, entry.selectionText, entry.selectionAll].filter(
+    Boolean
+  ),
   ...cityTexts(entry),
   ...(entry.faqTitle ? [entry.faqTitle] : []),
   ...entry.faq.flatMap(({ title, subtitle }) => [title, subtitle])
@@ -282,11 +284,9 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`the city landings are the registry landings without a filter in ${locale}`, () => {
+  test(`the city landings are the registry landings marked as cities in ${locale}`, () => {
     assert.deepEqual(
-      HOOKAH_LANDINGS.filter(({ filter }) => filter === null).map(
-        ({ slug }) => slug
-      ),
+      HOOKAH_LANDINGS.filter(({ city }) => city).map(({ slug }) => slug),
       CITY_SLUGS
     );
     assert.deepEqual(Object.keys(CITY_NAMES[locale]), CITY_SLUGS);

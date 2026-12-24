@@ -517,7 +517,7 @@ test("five new cities have complete routes, selections and sitemap pairs", (t) =
   const all = registry.CATALOG_LANDINGS;
   const cities = all.filter((x) => x.city);
   assert.equal(cities.length, 85);
-  assert.equal(all.length, 104);
+  assert.equal(all.length, 105);
   assert.equal(cities.filter((x) => x.selection).length, 64);
   assert.deepEqual(CITY_SLUGS.slice(-5), fresh);
   const totals = Object.fromEntries(
@@ -530,8 +530,8 @@ test("five new cities have complete routes, selections and sitemap pairs", (t) =
     { uk: new Map(), ru: new Map() },
     { uk: totals, ru: totals }
   );
-  assert.equal(new Set(entries.map((e) => e.url)).size, 208);
-  assert.equal(entries.length, 208);
+  assert.equal(new Set(entries.map((e) => e.url)).size, 210);
+  assert.equal(entries.length, 210);
   for (const landing of cities) {
     const { section, slug } = landing;
     const path = registry.landingPath(landing);
@@ -602,7 +602,7 @@ test("landing totals have distinct aliases and complete filters across both grou
   } = createLoader({})(resolve(src, "query/landingTotals.ts"));
   const aliases = [];
   for (const [group, count, query] of [
-    ["base", 81, LANDING_TOTALS_QUERY],
+    ["base", 82, LANDING_TOTALS_QUERY],
     ["pod", 23, POD_LANDING_TOTALS_QUERY]
   ]) {
     const indexes = landingIndexes(group);
@@ -1040,6 +1040,32 @@ test("clean Swipe city URLs are served from their static copy, and a selection m
       const product = `https://store.example/${locale}/tobacco/swipe/126-beztyutyunova-sumish`;
       const response = await middleware(new NextRequest(product));
       assert.equal(response.headers.get("x-middleware-rewrite"), product);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("the home landing moves list parameters to its clean URL", async () => {
+  const { AsyncLocalStorage } = await import("node:async_hooks");
+  globalThis.AsyncLocalStorage ??= AsyncLocalStorage;
+  const { NextRequest } = appRequire("next/server");
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({ path: null });
+  try {
+    const middleware = createLoader({})(join(src, "middleware.ts")).default;
+    for (const locale of LOCALES) {
+      const url = `https://store.example/${locale}/hookah/kalyany-dlia-domu`;
+      const clean = await middleware(new NextRequest(url));
+      assert.equal(
+        clean.headers.get("x-middleware-rewrite"),
+        `https://store.example/${locale}/cached-listing/hookah/kalyany-dlia-domu`
+      );
+      for (const query of ["?page=2", "?sort=cheap"]) {
+        const listed = await middleware(new NextRequest(url + query));
+        assert.equal(listed.status, 308, query);
+        assert.equal(listed.headers.get("location"), url, query);
+      }
     }
   } finally {
     globalThis.fetch = originalFetch;

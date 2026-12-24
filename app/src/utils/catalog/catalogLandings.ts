@@ -5,6 +5,7 @@ import {
   buildListFilters
 } from "./filters";
 import {
+  HOOKAH_HOME_SELECTION,
   LANDING_SELECTIONS,
   type LandingSelection,
   selectionCountFilters,
@@ -64,7 +65,11 @@ export interface LandingSection {
   // A city listed here shows its own selection instead of the section listing.
   selections?: Partial<Record<CitySlug, LandingSelection>>;
   cities: readonly CitySlug[];
-  extra?: readonly { slug: string; filter: LandingFilter }[];
+  extra?: readonly {
+    slug: string;
+    filter: LandingFilter | null;
+    selection?: LandingSelection;
+  }[];
 }
 
 const priceFilter = (max: number): LandingFilter => ({
@@ -93,6 +98,11 @@ export const LANDING_SECTIONS = {
       {
         slug: "shakhty",
         filter: { field: "name", operator: "containsi", value: "шахта" }
+      },
+      {
+        slug: "kalyany-dlia-domu",
+        filter: null,
+        selection: HOOKAH_HOME_SELECTION
       },
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
       { slug: "kalyany-do-3000-hrn", filter: priceFilter(3000) },
@@ -187,12 +197,12 @@ const sectionLandings = (section: LandingSectionKey): CatalogLanding[] => {
   const { cities, extra, selections }: LandingSection =
     LANDING_SECTIONS[section];
   return [
-    ...(extra ?? []).map(({ slug, filter }) => ({
+    ...(extra ?? []).map(({ slug, filter, selection }) => ({
       section,
       slug,
       city: false,
       filter,
-      selection: null
+      selection: selection ?? null
     })),
     ...cities.map((slug) => ({
       section,

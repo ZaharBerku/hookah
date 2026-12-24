@@ -295,9 +295,10 @@ const assertRefused = (ctx, status, error) => {
 };
 
 describe("the gate in front of the CMS", { timeout: 10_000 }, () => {
-  test("it stands right after the error handler", () => {
+  test("it stands after the error handler and right before the security headers", () => {
     const names = middlewaresConfig.map((entry) => entry.name ?? entry);
-    assert.equal(names.indexOf("global::request-gate"), names.indexOf("strapi::errors") + 1);
+    assert.ok(names.indexOf("global::request-gate") > names.indexOf("strapi::errors"));
+    assert.equal(names.indexOf("global::request-gate"), names.indexOf("strapi::security") - 1);
   });
 
   test("a request without credentials is refused before anything else runs", async (t) => {

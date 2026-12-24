@@ -220,11 +220,11 @@ const pathPrefix = (path) => {
 };
 
 /** Counts refused requests by reason and path prefix; `take` returns their summary and starts over. */
-function createRefusalCounter() {
+function createRefusalCounter({ prefix = pathPrefix } = {}) {
   let counts = new Map();
   return {
     add(reason, path) {
-      let key = `${reason} ${pathPrefix(path)}`;
+      let key = `${reason} ${prefix(path)}`;
       if (!counts.has(key) && counts.size >= MAX_COUNTED_PATHS) key = `${reason} other paths`;
       counts.set(key, (counts.get(key) ?? 0) + 1);
     },

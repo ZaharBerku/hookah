@@ -4,6 +4,7 @@ const { BODY_LIMIT, PARSER_LIMIT, UPLOAD_LIMIT } = require("../src/net/request-g
 module.exports = [
   "strapi::logger",
   "strapi::errors",
+  "global::entry-guard",
   "global::request-gate",
   {
     name: "strapi::security",

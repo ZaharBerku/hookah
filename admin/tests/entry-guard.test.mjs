@@ -6,8 +6,8 @@ import { after, before, describe, test } from "node:test";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const { entryPrefix, kindOf, normalise, readEntryMode } = require("../src/net/entry-guard.js");
-const { createRefusalCounter } = require("../src/net/request-gate.js");
+const { entryPrefix, failOpen, kindOf, normalise, readEntryMode } = require("../src/net/entry-guard.js");
+const { createFailureLog, createRefusalCounter } = require("../src/net/request-gate.js");
 const entryGuard = require("../src/middlewares/entry-guard.js");
 const middlewaresConfig = require("../config/middlewares.js");
 
@@ -39,7 +39,8 @@ test("every request has one kind", () => {
     ["HEAD", "/uploads/a.png", "public"], ["GET", "/uploads", "admin"], ["POST", "/upload", "admin"],
     ["GET", "/.well-known/openid-configuration", "public"], ["GET", "/.well-known/oauth-authorization-server", "public"],
     ["POST", "/register", "public"], ["GET", "/register", "admin"],
-    ["GET", "/content-manager/preview/script", "public"], ["GET", "/content-manager/init", "admin"],
+    ["GET", "/content-manager/preview/script", "public"], ["HEAD", "/content-manager/preview/script", "public"],
+    ["POST", "/content-manager/preview/script", "admin"], ["HEAD", "/register", "admin"], ["GET", "/content-manager/init", "admin"],
     ["GET", "/admin-pass", "pass-page"], ["HEAD", "/admin-pass", "pass-page"], ["GET", "/admin-pass.js", "pass-script"],
     ["POST", "/admin-pass", "pass-exchange"], ["PUT", "/admin-pass", "admin"],
     ["GET", "/admin", "admin"], ["POST", "/admin/login", "admin"], ["GET", "/apiary", "admin"], ["GET", "/nothing", "admin"],
@@ -60,6 +61,7 @@ test("refusals are grouped by a fixed set of prefixes", () => {
   assert.equal(entryPrefix("/uploads/x"), "other");
   assert.equal(entryPrefix("/admin-pass"), "other");
   assert.equal(entryPrefix("/api/brands"), "other");
+  assert.equal(entryPrefix(null), "other");
 });
 
 test("the counter groups by the prefix function it is given", () => {
@@ -76,11 +78,15 @@ test("the mode defaults to enforce", () => {
   assert.deepEqual(readEntryMode("of"), { mode: "enforce", recognised: false });
 });
 
+const restored = new WeakSet();
+
 const withEnv = (t, values) => {
   const keys = ["ENTRY_GUARD_MODE", "REQUEST_GATE_MODE"];
   const previous = keys.map((key) => process.env[key]);
   for (const key of keys) delete process.env[key];
   Object.assign(process.env, values);
+  if (restored.has(t)) return;
+  restored.add(t);
   t.after(() =>
     keys.forEach((key, index) => {
       if (previous[index] === undefined) delete process.env[key];
@@ -124,6 +130,62 @@ const createGuard = (t, env = {}) => {
   };
   return { infos, warnings, errors, run, send };
 };
+
+test("the environment is as it was after a test that builds two guards", async (t) => {
+  withEnv(t, { ENTRY_GUARD_MODE: "log" });
+  await t.test("two guards", (inner) => {
+    createGuard(inner, { ENTRY_GUARD_MODE: "off" });
+    createGuard(inner, { ENTRY_GUARD_MODE: "enforce" });
+  });
+  assert.equal(process.env.ENTRY_GUARD_MODE, "log");
+});
+
+describe("a check that fails", () => {
+  const guarded = (check) => {
+    const errors = [];
+    const log = { error: (message) => errors.push(message) };
+    return { errors, run: failOpen(check, createFailureLog({ log }, "The guard failed")) };
+  };
+
+  test("before it passes the request on, it lets the request through once and names only the error", async () => {
+    const coded = Object.assign(new Error("lookup of a-secret failed"), { code: "53300" });
+    for (const [error, name] of [[coded, "53300"], [new TypeError("cannot read a-secret"), "TypeError"]]) {
+      const thrown = () => {
+        throw error;
+      };
+      for (const check of [thrown, async () => thrown()]) {
+        const { errors, run } = guarded(check);
+        let passed = 0;
+        assert.equal(await run({}, async () => `answer ${++passed}`, {}), "answer 1");
+        assert.equal(passed, 1);
+        assert.deepEqual(errors, [`The guard failed: ${name}`]);
+      }
+    }
+  });
+
+  test("an error from behind the check reaches the caller unchanged and the request runs once", async () => {
+    const error = new Error("the handler failed");
+    for (const fail of [() => Promise.reject(error), () => { throw error; }]) {
+      const { errors, run } = guarded(async (_ctx, next) => next());
+      let passed = 0;
+      const next = () => {
+        passed++;
+        return fail();
+      };
+      await assert.rejects(run({}, next, {}), (caught) => caught === error);
+      assert.equal(passed, 1);
+      assert.deepEqual(errors, []);
+    }
+  });
+
+  test("the context and the request reach the check, and its refusal passes nothing on", async () => {
+    const ctx = {};
+    const request = {};
+    const { errors, run } = guarded((...given) => assert.deepEqual([given[0] === ctx, given[2] === request], [true, true]));
+    await run(ctx, () => assert.fail("The refused request went on"), request);
+    assert.deepEqual(errors, []);
+  });
+});
 
 describe("the entry guard in front of the request gate", () => {
   test("it stands between the error handler and the request gate", () => {

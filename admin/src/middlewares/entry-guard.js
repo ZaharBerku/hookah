@@ -1,6 +1,6 @@
 "use strict";
 
-const { entryPrefix, kindOf, normalise, readEntryMode } = require("../net/entry-guard");
+const { entryPrefix, failOpen, kindOf, normalise, readEntryMode } = require("../net/entry-guard");
 const { LOG_EVERY_MS, createFailureLog, createRefusalCounter } = require("../net/request-gate");
 
 const readMode = (log, passOn) => {
@@ -48,7 +48,7 @@ module.exports = (_config, { strapi }) => {
   const read = (ctx) => {
     const { route, malformed } = normalise(ctx.path);
     if (malformed) {
-      count("malformed path", "");
+      count("malformed path", null);
       return { malformed };
     }
     return { route, kind: kindOf(ctx.method, route, { passOn, mcpOn }) };
@@ -64,6 +64,6 @@ module.exports = (_config, { strapi }) => {
     }
     if (request.malformed) return mode === "log" ? next() : answerMalformed(ctx, request.malformed);
     const check = checks[request.kind];
-    return check ? check[handler](ctx, next, request) : next();
+    return check ? failOpen(check[handler], reportFault)(ctx, next, request) : next();
   };
 };

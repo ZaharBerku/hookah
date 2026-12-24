@@ -13,7 +13,11 @@ const PUBLIC_PATHS = new Set([
   "/.well-known/oauth-authorization-server",
   "/.well-known/openid-configuration",
 ]);
-const PUBLIC_REQUESTS = new Set(["POST /register", "GET /content-manager/preview/script"]);
+const PUBLIC_REQUESTS = new Set([
+  "POST /register",
+  "GET /content-manager/preview/script",
+  "HEAD /content-manager/preview/script",
+]);
 const COUNTED_ROOTS = new Set([
   "/admin",
   "/content-manager",
@@ -68,11 +72,30 @@ function kindOf(method, route, { passOn, mcpOn }) {
   return (passOn && passKind(method, route)) || "admin";
 }
 
-/** The name a refusal is counted under, from a set no caller can extend. */
+/** The name a refusal is counted under, from a set no caller can extend; a request without a route is "other". */
 function entryPrefix(route) {
+  if (route === null) return "other";
   if (WEBHOOK_PATHS.has(route)) return route;
   const root = `/${route.split("/")[1]}`;
   return COUNTED_ROOTS.has(root) ? root : "other";
 }
 
-module.exports = { entryPrefix, kindOf, normalise, readEntryMode };
+/** Runs a check so that its own failure lets the request through, while an error from behind it goes on up. */
+function failOpen(check, reportFault) {
+  return async (ctx, next, request) => {
+    let passedOn = false;
+    const passOn = () => {
+      passedOn = true;
+      return next();
+    };
+    try {
+      return await check(ctx, passOn, request);
+    } catch (error) {
+      if (passedOn) throw error;
+      reportFault(error);
+      return next();
+    }
+  };
+}
+
+module.exports = { entryPrefix, failOpen, kindOf, normalise, readEntryMode };

@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { EventEmitter } from "node:events";
 import { rmSync, writeFileSync } from "node:fs";
-import { ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
 import { join } from "node:path";
@@ -11,17 +9,16 @@ import { after, before, describe, test } from "node:test";
 import { setImmediate as settled } from "node:timers/promises";
 import { runInNewContext } from "node:vm";
 
+import { createGuard, withEnv } from "./support/entry-guard.mjs";
 import { APP_DIR, SKIP_REASON, adminClient, createTestImage, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const Cookies = createRequire(require.resolve("koa/package.json"))("cookies");
 const sharp = require("sharp");
 const strapiRequire = createRequire(require.resolve("@strapi/strapi/package.json"));
 const fse = createRequire(strapiRequire.resolve("@strapi/admin/package.json"))("fs-extra");
 const { entryPrefix, failOpen, kindOf, normalise, readEntryMode } = require("../src/net/entry-guard.js");
 const { PASS_COOKIE, PASS_HEADER, PASS_LIFETIME_MS, createAdminPass, passPage, passScript } = require("../src/net/admin-pass.js");
 const { createFailureLog, createRefusalCounter } = require("../src/net/request-gate.js");
-const entryGuard = require("../src/middlewares/entry-guard.js");
 const middlewaresConfig = require("../config/middlewares.js");
 
 const DAY = 86_400_000;
@@ -155,67 +152,6 @@ describe("the admin pass", () => {
     for (const value of [undefined, "", `${SECRET}x`, SECRET.slice(1), ["a", "b"], [SECRET]]) assert.equal(pass.matchesSecret(value), false);
   });
 });
-
-const restored = new WeakSet();
-
-const withEnv = (t, values) => {
-  const keys = ["ENTRY_GUARD_MODE", "REQUEST_GATE_MODE", "ADMIN_PASS_SECRET", "NODE_ENV"];
-  const previous = keys.map((key) => process.env[key]);
-  for (const key of keys) delete process.env[key];
-  Object.assign(process.env, values);
-  if (restored.has(t)) return;
-  restored.add(t);
-  t.after(() =>
-    keys.forEach((key, index) => {
-      if (previous[index] === undefined) delete process.env[key];
-      else process.env[key] = previous[index];
-    })
-  );
-};
-
-const createGuard = (t, env = {}) => {
-  withEnv(t, env);
-  const infos = [];
-  const warnings = [];
-  const errors = [];
-  const strapi = {
-    config: { get: (_key, fallback) => fallback },
-    log: {
-      info: (message) => infos.push(message),
-      warn: (message) => warnings.push(message),
-      error: (message) => errors.push(message),
-    },
-  };
-  const middleware = entryGuard({}, { strapi });
-  const run = async (ctx) => {
-    let passed = 0;
-    await middleware(ctx, async () => {
-      passed++;
-    });
-    return passed;
-  };
-  const send = async (path, method = "GET", { headers = {}, secure = false } = {}) => {
-    const response = new ServerResponse({ method });
-    const listeners = [];
-    const ctx = {
-      path,
-      method,
-      headers,
-      secure,
-      req: new EventEmitter().on("newListener", (name) => listeners.push(name)),
-      cookies: new Cookies({ headers }, response, { secure }),
-      status: 200,
-      sent: {},
-      set(name, value) {
-        this.sent[name.toLowerCase()] = value;
-      },
-    };
-    const passed = await run(ctx);
-    assert.deepEqual(listeners, [], "the guard listened to the request's body");
-    return { ctx, passed, cookies: response.getHeader("set-cookie") ?? [] };
-  };
-  return { infos, warnings, errors, middleware, run, send };
-};
 
 test("the environment is as it was after a test that builds two guards", async (t) => {
   withEnv(t, { ENTRY_GUARD_MODE: "log" });

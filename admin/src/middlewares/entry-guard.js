@@ -3,6 +3,8 @@
 const { entryPrefix, failOpen, kindOf, normalise, readEntryMode } = require("../net/entry-guard");
 const { createAdminPass } = require("../net/admin-pass");
 const { createPassChecks } = require("../net/admin-pass-checks");
+const { createMcpChecks } = require("../net/mcp-checks");
+const { getMcpTokens } = require("../net/mcp-tokens");
 const { LOG_EVERY_MS, createFailureLog, createRefusalCounter } = require("../net/request-gate");
 
 const readMode = (log, passOn) => {
@@ -39,6 +41,7 @@ module.exports = (_config, { strapi }) => {
   const outcome = mode === "log" ? "would have refused" : "refused";
   let summary = null;
   const reportFault = createFailureLog(strapi, "The entry guard failed on a request it let through");
+  const reportFailedCheck = createFailureLog(strapi, "The entry guard refused MCP requests whose token it could not check");
 
   const count = (reason, route) => {
     refusals.add(reason, route);
@@ -51,7 +54,10 @@ module.exports = (_config, { strapi }) => {
   };
 
   /** By kind: `{ enforce(ctx, next, request), observe(ctx, next, request) }`; a kind without a check passes. */
-  const checks = pass.on ? createPassChecks({ pass, count }) : {};
+  const checks = {
+    ...(pass.on && createPassChecks({ pass, count })),
+    ...(mcpOn && createMcpChecks({ tokens: getMcpTokens(strapi), count, reportFailedCheck })),
+  };
   const handler = mode === "log" ? "observe" : "enforce";
 
   const read = (ctx) => {

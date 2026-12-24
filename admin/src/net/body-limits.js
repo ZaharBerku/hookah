@@ -6,16 +6,14 @@ const {
   INVALID_CREDENTIALS,
   UPLOAD_LIMIT,
   classify,
-  createCredentialCheck,
-  createCredentialRegistry,
   createFailureLog,
   getCredentialCheck,
   getRegistry,
 } = require("./request-gate");
+const { getMcpTokens } = require("./mcp-tokens");
 
 const TRUSTED_JSON_LIMIT = "1mb";
 const MCP_PATH = "/mcp";
-const MCP_TOKEN_KEEP_MS = 10 * 60_000;
 
 const ACCEPTED = { accepted: true };
 const UNKNOWN = {};
@@ -61,17 +59,7 @@ const limitForm = (req) => {
 
 const createCallerCheck = (strapi) => {
   const contentTokens = { registry: getRegistry(strapi), check: getCredentialCheck(strapi) };
-  const mcpRegistry = createCredentialRegistry({ keepMs: MCP_TOKEN_KEEP_MS });
-  const mcpTokens = {
-    registry: mcpRegistry,
-    check: createCredentialCheck({
-      registry: mcpRegistry,
-      authenticate: async (_ctx, bearer) => {
-        const { authenticated } = await strapi.service("admin::api-token-admin").authenticateAdminToken(bearer);
-        return { accepted: authenticated === true };
-      },
-    }),
-  };
+  const mcpTokens = getMcpTokens(strapi);
   const checkToken = ({ registry, check }, ctx, bearer) => (registry.isKnown(bearer) ? ACCEPTED : check(ctx, bearer));
 
   return async (ctx, { gated, bearer, sizeLimit }, multipart) => {

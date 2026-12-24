@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 
+import { withEnv } from "./support/entry-guard.mjs";
+
 const require = createRequire(import.meta.url);
 const middlewaresConfig = require("../config/middlewares.js");
 const Koa = require("koa");
@@ -17,6 +19,7 @@ const { errors: strapiErrors } = require(join(strapiRequire.resolve("@strapi/cor
 const { MAX_BASE64_BYTES } = require("../src/media/mcp-upload-tool.js");
 const { getRegistry } = require("../src/net/request-gate.js");
 const { withCallerLimits } = require("../src/net/body-limits.js");
+const entryGuard = require("../src/middlewares/entry-guard.js");
 
 const KIB = 1024;
 const MIB = KIB * KIB;
@@ -361,5 +364,41 @@ describe("the real parser behind the limits", () => {
     assert.equal((await send(url, "/mcp", image, { ...bearer("session"), declared: true })).status, 401);
     assert.equal((await send(url, "/content-manager/x", image, token)).status, 401);
     assert.equal((await send(url, "/mcp", image, { declared: true })).status, 413);
+  });
+
+  test("a token the entry guard has accepted is not looked up again for a large body", async (t) => {
+    withEnv(t, { ENTRY_GUARD_MODE: "enforce" });
+    let lookups = 0;
+    const errors = [];
+    const strapi = {
+      ...global.strapi,
+      config: { get: (key, fallback) => (key === "server.mcp.enabled" ? true : fallback) },
+      log: { info() {}, warn() {}, error: (message) => errors.push(message) },
+      service: () => ({
+        authenticateAdminToken: async (given) => {
+          lookups++;
+          return { authenticated: given === "mcp-token" };
+        },
+      }),
+    };
+    const app = new Koa();
+    app.use(entryGuard({}, { strapi }));
+    app.use(withCallerLimits(strapiBody)(bodyEntries[0].config, { strapi }));
+    app.use((ctx) => {
+      ctx.body = String(ctx.request.body.a.length);
+    });
+    const guarded = createServer(app.callback());
+    await new Promise((done) => guarded.listen(0, "127.0.0.1", done));
+    t.after(() => {
+      guarded.closeAllConnections();
+      guarded.close();
+    });
+    const address = `http://127.0.0.1:${guarded.address().port}`;
+    for (const bytes of [KIB, 600 * KIB]) {
+      const { status, body } = await send(address, "/mcp", jsonOf(bytes), { ...bearer("mcp-token"), declared: true });
+      assert.deepEqual([status, body], [200, String(bytes - 8)]);
+      assert.equal(lookups, 1);
+    }
+    assert.deepEqual(errors, []);
   });
 });

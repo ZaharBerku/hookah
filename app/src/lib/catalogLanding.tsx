@@ -71,7 +71,9 @@ type LandingTexts = {
   Metadata: { title: string; description: string };
   sections?: TextSection[];
   delivery?: TextSection[];
+  selectionHeading?: string;
   selectionText?: string;
+  selectionAll?: string;
   faq: { title: string; subtitle: string }[];
   faqTitle?: string;
 };
@@ -199,12 +201,18 @@ async function selectionContent(
   searchParams: ListSearchParams
 ) {
   const products = await getLandingSelection(locale, landing, searchParams);
-  const texts = citySelectionTexts(messages, landing.section, landing.slug);
+  const texts = landing.city
+    ? citySelectionTexts(messages, landing.section, landing.slug)
+    : { heading: entry.selectionHeading, all: entry.selectionAll };
   return (
     <LandingSelection
       label={entry.title}
       heading={texts?.heading}
-      intro={entry.sections?.flatMap(({ paragraphs }) => paragraphs)}
+      intro={
+        landing.city
+          ? entry.sections?.flatMap(({ paragraphs }) => paragraphs)
+          : undefined
+      }
       locale={locale}
       text={entry.selectionText}
       products={products}
@@ -311,7 +319,7 @@ export async function catalogLandingPage(
       <Breadcrumb {...breadcrumbs} />
       {listing}
       {laterPage || !landing.city ? null : cityDelivery(locale, found)}
-      {laterPage || landing.selection ? null : (
+      {laterPage || (landing.city && landing.selection) ? null : (
         <SectionText sections={entry.sections ?? []} locale={locale} />
       )}
       {reviews}

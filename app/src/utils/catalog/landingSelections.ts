@@ -1562,6 +1562,36 @@ export const LANDING_SELECTIONS: Record<
   }
 };
 
+export const HOOKAH_HOME_SELECTION: LandingSelection = {
+  products: [
+    product(227, "kalyan-yahya-snake"),
+    product(918, "kalyan-hornet-eco-01"),
+    product(1443, "hookah-magnum-blue-4583349155"),
+    product(234, "kalyan-yahya-stick"),
+    product(935, "kalyan-hornet-trophy-chornij"),
+    product(1354, "storm-hookah-rocket-clear-4583349389"),
+    product(2230, "kalyan-yahya-stick-full-version"),
+    product(934, "kalyan-hornet-tower-mini"),
+    product(191, "kal-ya-n-gramm-solo-chornij"),
+    product(204, "kal-ya-n-yahya-kernel-mini-chornij"),
+    product(932, "kalyan-hornet-nozzle-black"),
+    product(1433, "hookah-futr-black-4583349459"),
+    product(248, "kalyan-yahya-minimal-sinij"),
+    product(922, "kalyan-hornet-flash-fioletovij"),
+    product(1422, "hookah-black-flash-bang-blue-4583349465"),
+    product(220, "kalyan-yahya-s200-chornij"),
+    product(929, "kalyan-hornet-max-chornij"),
+    product(1447, "hookah-revolt-flame-blue-4583349496"),
+    product(2232, "kalyan-yahya-elegance-560-chornij"),
+    product(926, "kalyan-hornet-m490-bilij"),
+    product(1425, "hookah-bmw-x5-black-4583349476"),
+    product(1437, "hookah-honeycomb-blue-4583349524"),
+    product(1453, "hookah-sphere-black-blue-4583349473"),
+    product(1449, "hookah-sleek-black-4583349487")
+  ],
+  fill: byId(921, 925, 919, 936, 930, 927, 923, 190, 244, 245, 213)
+};
+
 const condition = ({ field, operator, value }: SelectionCondition) =>
   field
     .split(".")

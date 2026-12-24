@@ -40,6 +40,7 @@ const SLUGS = HOOKAH_LANDINGS.map(({ slug }) => slug);
 const HOOKAH_DIR = resolve(src, "app/[locale]/hookah");
 
 const UP_TO_1500 = { field: "price", operator: "lte", value: 1500 };
+const SHAFTS = { field: "name", operator: "containsi", value: "шахта" };
 const STAINLESS = {
   field: "currentProduct.hookah.material",
   operator: "containsi",
@@ -56,6 +57,8 @@ test("the registry lists the price, material, height, connection and city hookah
   assert.deepEqual(
     HOOKAH_LANDINGS.map(({ slug, filter }) => [slug, filter]),
     [
+      ["shakhty", SHAFTS],
+      ["kalyany-dlia-domu", null],
       ["kalyany-do-1500-hrn", UP_TO_1500],
       ["kalyany-do-3000-hrn", { field: "price", operator: "lte", value: 3000 }],
       ["nerzhaviyucha-stal", STAINLESS],
@@ -76,6 +79,37 @@ test("the registry lists the price, material, height, connection and city hookah
   assert.deepEqual(hookahLandingOf("kyiv").filter, null);
   for (const slug of ["unknown", "toString", "__proto__", "sklyani"]) {
     assert.equal(hookahLandingOf(slug), undefined, slug);
+  }
+});
+
+test("the home selection lists known products within its own rule", () => {
+  const { FILL_MIN_UNITS } = loadSource("utils/catalog/landingSelections.ts");
+  const catalog = JSON.parse(
+    readFileSync(
+      new URL("./fixtures/city-selection-catalog.json", import.meta.url)
+    )
+  );
+  const known = new Map(
+    catalog.sections.hookah.map((item) => [item.odId, item])
+  );
+  const { city, filter, selection } = hookahLandingOf("kalyany-dlia-domu");
+  assert.equal(city, false);
+  assert.equal(filter, null);
+  const picks = selection.products.map(({ id }) => id);
+  const spares = selection.fill.flatMap(({ value }) => value);
+  assert.equal(picks.length, 24);
+  assert.equal(
+    new Set([...picks, ...spares]).size,
+    picks.length + spares.length
+  );
+  for (const { id, name } of selection.products) {
+    assert.ok(known.get(id)?.units >= 1, `${id}`);
+    assert.ok(known.get(id).price <= 4500, `${id}`);
+    assert.equal(known.get(id).href, `${id}-${name}`);
+  }
+  for (const id of spares) {
+    assert.ok(known.get(id)?.units >= FILL_MIN_UNITS, `${id}`);
+    assert.ok(known.get(id).price <= 4500, `${id}`);
   }
 });
 
@@ -469,7 +503,7 @@ for (const locale of LOCALES) {
   test(`every hookah filter landing lists its own filter under its own texts in ${locale}`, async (t) => {
     withBase(t);
     for (const { slug, filter } of HOOKAH_LANDINGS.filter(
-      ({ city }) => !city
+      ({ city, selection }) => !city && !selection
     )) {
       const texts = Hookah.Landings[slug];
       const calls = [];
@@ -526,6 +560,8 @@ for (const locale of LOCALES) {
         assert.deepEqual(filters.category, { name: { eq: "hookah" } });
         if (filter?.field === "price") {
           assert.deepEqual(filters.price, { lte: filter.value });
+        } else if (filter?.field === "name") {
+          assert.deepEqual(filters.name, { containsi: filter.value });
         } else if (filter) {
           const attribute = filter.field.split(".").at(-1);
           assert.deepEqual(filters.currentProduct.hookah, {
@@ -537,6 +573,75 @@ for (const locale of LOCALES) {
         }
       }
     }
+  });
+
+  test(`the home landing shows its selection above its own texts in ${locale}`, async (t) => {
+    withBase(t);
+    const slug = "kalyany-dlia-domu";
+    const texts = Hookah.Landings[slug];
+    const route = loadRoute(slug, strapi({ total: 5 }));
+    const metadata = await route.generateMetadata(request(locale));
+    assert.equal(metadata.title, texts.Metadata.title);
+    assert.equal(metadata.description, texts.Metadata.description);
+    assert.deepEqual(metadata.alternates, alternates(locale, slug));
+    assert.equal(metadata.robots, undefined);
+    assert.equal(metadata.openGraph.url, `${BASE}/${locale}/hookah/${slug}`);
+
+    const tree = await route.default(request(locale));
+    assert.equal(find(tree, ProductsPage), undefined);
+    const { props } = find(tree, LandingSelection);
+    assert.equal(props.label, texts.title);
+    assert.ok(texts.selectionHeading && texts.selectionText);
+    assert.equal(props.heading, texts.selectionHeading);
+    assert.equal(props.text, texts.selectionText);
+    assert.equal(props.intro, undefined);
+    assert.ok(texts.selectionAll);
+    assert.deepEqual(props.all, {
+      href: `/${locale}/hookah`,
+      label: texts.selectionAll
+    });
+    assert.deepEqual(
+      props.products.map(({ attributes }) => attributes.odId),
+      hookahLandingOf(slug).selection.products.map(({ id }) => id)
+    );
+    assert.deepEqual(find(tree, SectionText).props, {
+      sections: texts.sections,
+      locale
+    });
+    const order = [tree.props.children]
+      .flat(Infinity)
+      .filter(Boolean)
+      .map(({ type }) => type);
+    assert.ok(order.indexOf(LandingSelection) < order.indexOf(SectionText));
+    assert.ok(order.indexOf(SectionText) < order.indexOf(SectionFAQ));
+
+    assert.equal(
+      find(tree, SectionFAQ).props.nameTranslations,
+      `Hookah.Landings.${slug}`
+    );
+    const { structuredData } = find(tree, Head).props;
+    assert.equal(structuredData["@type"], "FAQPage");
+    assert.equal(structuredData.mainEntity.length, texts.faq.length);
+    assert.deepEqual(
+      breadcrumbJsonLd(find(tree, Breadcrumb).props).itemListElement.map(
+        ({ name }) => name
+      ),
+      [names.home, names.hookah, texts.name]
+    );
+  });
+
+  test(`the home landing leaves the index when its own products sell out in ${locale}`, async (t) => {
+    withBase(t);
+    const stocked = strapi({ total: 5 });
+    const soldOut = (query) =>
+      operationOf(query) === "GetLandingSelection"
+        ? { data: { picked: { data: [] }, fill: { data: [] } } }
+        : stocked(query);
+    const metadata = await loadRoute(
+      "kalyany-dlia-domu",
+      soldOut
+    ).generateMetadata(request(locale));
+    assert.deepEqual(metadata.robots, { index: false, follow: true });
   });
 
   test(`a hookah landing with products is indexable in ${locale}`, async (t) => {
@@ -552,21 +657,25 @@ for (const locale of LOCALES) {
 
   test(`a later hookah landing page numbers its title and canonical in ${locale}`, async (t) => {
     withBase(t);
-    const slug = "kalyany-do-3000-hrn";
-    const route = loadRoute(slug, strapi({ total: 120 }));
-    const metadata = await route.generateMetadata(
-      request(locale, { page: "3" })
-    );
-    assert.equal(
-      metadata.title,
-      `${Hookah.Landings[slug].title} ${pageSuffix} | Hookah Store`
-    );
-    assert.deepEqual(metadata.alternates, alternates(locale, slug, "?page=3"));
-    const tree = await route.default(request(locale, { page: "3" }));
-    assert.equal(
-      find(tree, ProductsPage).props.label,
-      `${Hookah.Landings[slug].title} ${pageSuffix}`
-    );
+    for (const slug of ["kalyany-do-3000-hrn", "shakhty"]) {
+      const route = loadRoute(slug, strapi({ total: 120 }));
+      const metadata = await route.generateMetadata(
+        request(locale, { page: "3" })
+      );
+      assert.equal(
+        metadata.title,
+        `${Hookah.Landings[slug].title} ${pageSuffix} | Hookah Store`
+      );
+      assert.deepEqual(
+        metadata.alternates,
+        alternates(locale, slug, "?page=3")
+      );
+      const tree = await route.default(request(locale, { page: "3" }));
+      assert.equal(
+        find(tree, ProductsPage).props.label,
+        `${Hookah.Landings[slug].title} ${pageSuffix}`
+      );
+    }
   });
 
   test(`a filtered hookah landing URL keeps the landing filter and canonical in ${locale}`, async (t) => {
@@ -584,6 +693,20 @@ for (const locale of LOCALES) {
     assert.ok(lists.length >= 2);
     for (const filters of lists) {
       assert.deepEqual(filters.price, { lte: 1500 });
+    }
+  });
+
+  test(`a shaft list keeps to shafts under URL filters in ${locale}`, async (t) => {
+    withBase(t);
+    const calls = [];
+    const route = loadRoute("shakhty", strapi({ total: 5 }), calls);
+    const query = { "brand.slug.in": "karma", "name.containsi": "hornet" };
+    await route.default(request(locale, query));
+    const lists = listFilters(calls);
+    assert.ok(lists.length >= 1);
+    for (const filters of lists) {
+      assert.deepEqual(filters.name, { containsi: "шахта" });
+      assert.deepEqual(filters.brand, { slug: { in: ["karma"] } });
     }
   });
 

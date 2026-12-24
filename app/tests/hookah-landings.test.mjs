@@ -59,6 +59,7 @@ test("the registry lists the price, material, height, connection and city hookah
     [
       ["shakhty", SHAFTS],
       ["kalyany-dlia-domu", null],
+      ["kalyany-do-1000-hrn", { field: "price", operator: "lte", value: 1000 }],
       ["kalyany-do-1500-hrn", UP_TO_1500],
       ["kalyany-do-3000-hrn", { field: "price", operator: "lte", value: 3000 }],
       ["nerzhaviyucha-stal", STAINLESS],

@@ -251,8 +251,14 @@ describe("the MCP token in the entry guard", () => {
 describe("the MCP token in a running CMS", { skip: SKIP_REASON }, () => {
   const LIST = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
   const CLIENT = { "content-type": JSON_TYPE, accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" };
+  const PUBLIC_PATHS = [
+    "/", "/_health", "/favicon.ico", "/robots.txt", "/uploads/none.png",
+    "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration",
+  ];
   let app;
   let missingToken;
+  let publicAnswers;
+  let registration;
   let token;
 
   const boot = (name, mode) =>
@@ -271,6 +277,22 @@ describe("the MCP token in a running CMS", { skip: SKIP_REASON }, () => {
     const { headers } = response;
     return { status: response.status, type: headers.get("content-type"), challenge: headers.get("www-authenticate"), text };
   };
+  const open = async (path, method, { headers, body } = {}) => {
+    const response = await fetch(app.url + path, { method, headers, body, redirect: "manual" });
+    const [type, allow, location] = ["content-type", "allow", "location"].map((name) => response.headers.get(name));
+    return { status: response.status, type, allow, location, text: await response.text() };
+  };
+  const readPublicPaths = async () => {
+    const answers = {};
+    for (const path of PUBLIC_PATHS) {
+      for (const method of ["GET", "HEAD", "OPTIONS"]) answers[`${method} ${path}`] = await open(path, method);
+    }
+    return answers;
+  };
+  const register = async (request = { headers: { "content-type": JSON_TYPE }, body: '{"client_name":"x"}' }) => {
+    const { status, type, text } = await open("/register", "POST", request);
+    return { status, type, text };
+  };
   /** The SQL that runs while `ask` waits for its answer. */
   const queriesOf = async (ask) => {
     const queries = [];
@@ -288,6 +310,8 @@ describe("the MCP token in a running CMS", { skip: SKIP_REASON }, () => {
     app = await boot("entry_guard_mcp_off", "off");
     try {
       missingToken = await list();
+      publicAnswers = await readPublicPaths();
+      registration = await register();
     } finally {
       await app.stop();
       app = null;
@@ -320,6 +344,32 @@ describe("the MCP token in a running CMS", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await list(), missingToken);
     assert.deepEqual(await list(null, "GET"), missingToken);
     assert.deepEqual(await list("made-up"), missingToken);
+  });
+
+  test("public paths are read as without the guard, and a client that registers gets the same answer", async () => {
+    assert.deepEqual(await readPublicPaths(), publicAnswers);
+    assert.deepEqual(
+      [registration.status, JSON.parse(registration.text)],
+      [404, { error: "not_found", error_description: "OAuth is not supported" }]
+    );
+    assert.deepEqual(await register(), registration);
+  });
+
+  test("a body no parser can read is refused on every public path without an error line", async (t) => {
+    const errors = t.mock.method(app.strapi.log, "error", () => {});
+    for (const request of [
+      { headers: { "content-type": JSON_TYPE }, body: "{bad" },
+      { headers: { "content-type": JSON_TYPE, "content-encoding": "foo" }, body: "{}" },
+      { headers: { "content-type": "multipart/form-data" }, body: "x" },
+    ]) {
+      const label = JSON.stringify(request.headers);
+      for (const path of PUBLIC_PATHS) {
+        const { status, allow, text } = await open(path, "POST", request);
+        assert.deepEqual([status, allow, text], [405, "GET, HEAD, OPTIONS", ""], `${path} ${label}`);
+      }
+      assert.deepEqual(await register(request), registration, label);
+    }
+    assert.equal(errors.mock.callCount(), 0);
   });
 
   test("a real token is answered and looked up by the guard once", async (t) => {

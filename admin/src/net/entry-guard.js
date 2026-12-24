@@ -5,6 +5,9 @@ const MCP_PATH = "/mcp";
 const PASS_PATH = "/admin-pass";
 const PASS_SCRIPT_PATH = "/admin-pass.js";
 const WEBHOOK_PATHS = new Set(["/api/order-tracking/webhook", "/api/order-telegram/webhook"]);
+const REGISTER_PATH = "/register";
+const READ_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+/** Open to anyone for READ_METHODS, as is everything under /uploads/. */
 const PUBLIC_PATHS = new Set([
   "/",
   "/_health",
@@ -14,7 +17,6 @@ const PUBLIC_PATHS = new Set([
   "/.well-known/openid-configuration",
 ]);
 const PUBLIC_REQUESTS = new Set([
-  "POST /register",
   "GET /content-manager/preview/script",
   "HEAD /content-manager/preview/script",
 ]);
@@ -68,7 +70,9 @@ function kindOf(method, route, { passOn, mcpOn }) {
   if (method === "POST" && WEBHOOK_PATHS.has(route)) return "webhook";
   if (route === "/graphql" || route.startsWith("/api/")) return "gated";
   if (mcpOn && route === MCP_PATH) return "mcp";
-  if (PUBLIC_PATHS.has(route) || route.startsWith("/uploads/") || PUBLIC_REQUESTS.has(`${method} ${route}`)) return "public";
+  if (mcpOn && method === "POST" && route === REGISTER_PATH) return "oauth-register";
+  if (PUBLIC_PATHS.has(route) || route.startsWith("/uploads/")) return READ_METHODS.has(method) ? "public" : "method-not-allowed";
+  if (PUBLIC_REQUESTS.has(`${method} ${route}`)) return "public";
   return (passOn && passKind(method, route)) || "admin";
 }
 
@@ -98,4 +102,4 @@ function failOpen(check, reportFault) {
   };
 }
 
-module.exports = { PASS_PATH, PASS_SCRIPT_PATH, entryPrefix, failOpen, kindOf, normalise, readEntryMode };
+module.exports = { PASS_PATH, PASS_SCRIPT_PATH, READ_METHODS, entryPrefix, failOpen, kindOf, normalise, readEntryMode };

@@ -27,6 +27,7 @@ const middlewaresConfig = require("../config/middlewares.js");
 const DAY = 86_400_000;
 const SECRET = "s".repeat(40);
 const OTHER_SECRET = "t".repeat(40);
+const JSON_TYPE = "application/json";
 const TELEGRAM_WEBHOOK = "/api/order-telegram/webhook";
 const TELEGRAM_HEADER = "x-telegram-bot-api-secret-token";
 const MALFORMED = [
@@ -54,7 +55,12 @@ const KINDS = [
   ["GET", "/_health", "public"], ["GET", "/", "public"], ["GET", "/favicon.ico", "public"], ["GET", "/robots.txt", "public"],
   ["HEAD", "/uploads/a.png", "public"], ["GET", "/uploads", "admin"], ["POST", "/upload", "admin"],
   ["GET", "/.well-known/openid-configuration", "public"], ["GET", "/.well-known/oauth-authorization-server", "public"],
-  ["POST", "/register", "public"], ["GET", "/register", "admin"],
+  ["OPTIONS", "/_health", "public"], ["POST", "/_health", "method-not-allowed"], ["PUT", "/", "method-not-allowed"],
+  ["PATCH", "/favicon.ico", "method-not-allowed"], ["DELETE", "/robots.txt", "method-not-allowed"],
+  ["POST", "/uploads/a.png", "method-not-allowed"], ["PROPFIND", "/uploads/a.png", "method-not-allowed"],
+  ["POST", "/.well-known/openid-configuration", "method-not-allowed"],
+  ["POST", "/.well-known/oauth-authorization-server", "method-not-allowed"],
+  ["POST", "/register", "oauth-register"], ["GET", "/register", "admin"], ["PUT", "/register", "admin"],
   ["GET", "/content-manager/preview/script", "public"], ["HEAD", "/content-manager/preview/script", "public"],
   ["POST", "/content-manager/preview/script", "admin"], ["HEAD", "/register", "admin"], ["GET", "/content-manager/init", "admin"],
   ["GET", "/admin-pass", "pass-page"], ["HEAD", "/admin-pass", "pass-page"], ["GET", "/admin-pass.js", "pass-script"],
@@ -68,7 +74,8 @@ test("every request has one kind", () => {
   for (const [method, route] of [["GET", "/admin-pass"], ["GET", "/admin-pass.js"], ["POST", "/admin-pass"]]) {
     assert.equal(kindOf(method, route, { passOn: false, mcpOn: true }), "admin", `${method} ${route}`);
   }
-  assert.equal(kindOf("POST", "/mcp", { passOn: true, mcpOn: false }), "admin");
+  for (const route of ["/mcp", "/register"]) assert.equal(kindOf("POST", route, { passOn: true, mcpOn: false }), "admin", route);
+  assert.equal(kindOf("POST", "/_health", { passOn: false, mcpOn: false }), "method-not-allowed");
 });
 
 test("refusals are grouped by a fixed set of prefixes", () => {
@@ -251,6 +258,43 @@ describe("the entry guard in front of the request gate", () => {
   });
 
   for (const [mode, outcome, passes] of [["log", "would have refused", 1], ["enforce", "refused", 0]]) {
+    test(`"${mode}" opens public paths for reading only, with the admin pass on or off`, async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const paths = [
+        "/", "/_health", "/FAVICON.ICO/", "/robots.txt", "/uploads/a.png",
+        "/.well-known/oauth-authorization-server", "/.well-known/openid-configuration",
+      ];
+      for (const secret of ["", SECRET]) {
+        const guard = createGuard(t, { ENTRY_GUARD_MODE: mode, ADMIN_PASS_SECRET: secret });
+        const untouched = [1, 200, undefined, {}];
+        const refused = [0, 405, "", { allow: "GET, HEAD, OPTIONS", "cache-control": "no-store" }];
+        for (const path of paths) {
+          for (const method of ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"]) {
+            const { ctx, passed } = await guard.send(path, method, { headers: { [PASS_HEADER]: secret } });
+            const expected = passes || ["GET", "HEAD", "OPTIONS"].includes(method) ? untouched : refused;
+            assert.deepEqual([passed, ctx.status, ctx.body, ctx.sent], expected, `${method} ${path}`);
+          }
+        }
+        t.mock.timers.tick(60_000);
+        assert.deepEqual(guard.warnings, [`In the last minute the entry guard ${outcome} 28 requests: method not allowed other 28`]);
+        assert.deepEqual(guard.errors, []);
+      }
+    });
+
+    test(`"${mode}" ${passes ? "passes on" : "answers"} an OAuth registration and never counts it`, async (t) => {
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      for (const secret of ["", SECRET]) {
+        const guard = createGuard(
+          t, { ENTRY_GUARD_MODE: mode, ADMIN_PASS_SECRET: secret }, { config: { "server.mcp.enabled": true } }
+        );
+        const { ctx, passed } = await guard.send("/register", "POST");
+        const answer = [0, 404, { error: "not_found", error_description: "OAuth is not supported" }, { "content-type": JSON_TYPE }];
+        assert.deepEqual([passed, ctx.status, ctx.body, ctx.sent], passes ? [1, 200, undefined, {}] : answer);
+        t.mock.timers.tick(60_000);
+        assert.deepEqual([guard.warnings, guard.errors], [[], []]);
+      }
+    });
+
     for (const gateMode of ["off", "log", "enforce"]) {
       test(`"${mode}" sums up malformed paths once a minute with the request gate on "${gateMode}"`, async (t) => {
         t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -277,6 +321,7 @@ describe("the entry guard in front of the request gate", () => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const guard = createGuard(t, { ENTRY_GUARD_MODE: "off" });
     for (const path of ["//", null, "/admin"]) assert.equal((await guard.send(path)).passed, 1);
+    for (const path of ["/_health", "/register"]) assert.equal((await guard.send(path, "POST")).passed, 1);
     t.mock.timers.tick(60_000);
     assert.deepEqual([guard.warnings, guard.errors], [[], []]);
     assert.deepEqual(guard.infos, ["Entry guard mode: off"]);
@@ -431,10 +476,10 @@ describe("the admin pass in the entry guard", () => {
     ]) assert.ok(page.includes(text), text);
   });
 
-  test("public and gated paths need no pass, whatever the method", async (t) => {
+  test("public and gated paths need no pass", async (t) => {
     const guard = createPassGuard(t);
     const open = KINDS.filter(([, , kind]) => kind === "public" || kind === "gated");
-    const bound = ["/register", "/content-manager/preview/script", "/api/order-telegram/webhook"];
+    const bound = ["/content-manager/preview/script", "/api/order-telegram/webhook"];
     for (const [ownMethod, path] of open) {
       const methods = bound.includes(path) ? [ownMethod] : [ownMethod, "HEAD", "OPTIONS"];
       for (const method of methods) {
@@ -1021,9 +1066,9 @@ describe("the entry guard in a running CMS", { skip: SKIP_REASON }, () => {
       for (const [method, path] of [
         ["GET", "/_health"], ["HEAD", "/_health"], ["OPTIONS", "/_health"],
         ["GET", image.url], ["HEAD", image.url], ["OPTIONS", image.url],
-        ["GET", "/robots.txt"], ["GET", "/"], ["GET", "/content-manager/preview/script"],
+        ["GET", "/robots.txt"], ["GET", "/favicon.ico"], ["GET", "/"], ["GET", "/content-manager/preview/script"],
         ["POST", "/graphql"], ["OPTIONS", "/graphql"], ["GET", "/api/brands"], ["POST", "/register"],
-        ["GET", "/.well-known/openid-configuration"],
+        ["GET", "/.well-known/openid-configuration"], ["GET", "/.well-known/oauth-authorization-server"],
       ]) {
         const { status, headers } = await send(path, { method, headers: HTML });
         answers[`${method} ${path.replace(image.url, "/uploads/x.png")}`] = status === 302 ? headers.get("location") : status;
@@ -1031,9 +1076,9 @@ describe("the entry guard in a running CMS", { skip: SKIP_REASON }, () => {
       assert.deepEqual(answers, {
         "GET /_health": 204, "HEAD /_health": 204, "OPTIONS /_health": 204,
         "GET /uploads/x.png": 200, "HEAD /uploads/x.png": 200, "OPTIONS /uploads/x.png": 200,
-        "GET /robots.txt": 200, "GET /": "/admin", "GET /content-manager/preview/script": 200,
-        "POST /graphql": 401, "OPTIONS /graphql": 401, "GET /api/brands": 401, "POST /register": 405,
-        "GET /.well-known/openid-configuration": 404,
+        "GET /robots.txt": 200, "GET /favicon.ico": 200, "GET /": "/admin", "GET /content-manager/preview/script": 200,
+        "POST /graphql": 401, "OPTIONS /graphql": 401, "GET /api/brands": 401, "POST /register": 403,
+        "GET /.well-known/openid-configuration": 404, "GET /.well-known/oauth-authorization-server": 404,
       });
     } finally {
       rmSync(file, { force: true });

@@ -5,6 +5,7 @@ const { createAdminPass } = require("../net/admin-pass");
 const { createPassChecks } = require("../net/admin-pass-checks");
 const { createMcpChecks } = require("../net/mcp-checks");
 const { getMcpTokens } = require("../net/mcp-tokens");
+const { createPublicChecks } = require("../net/public-checks");
 const { LOG_EVERY_MS, createFailureLog, createRefusalCounter } = require("../net/request-gate");
 const { createWebhookChecks } = require("../net/webhook-checks");
 
@@ -59,6 +60,7 @@ module.exports = (_config, { strapi }) => {
     ...(pass.on && createPassChecks({ pass, count })),
     ...(mcpOn && createMcpChecks({ tokens: getMcpTokens(strapi), count, reportFailedCheck })),
     ...createWebhookChecks({ strapi, count }),
+    ...createPublicChecks({ count }),
   };
   const handler = mode === "log" ? "observe" : "enforce";
 

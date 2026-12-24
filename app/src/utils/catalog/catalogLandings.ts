@@ -104,6 +104,7 @@ export const LANDING_SECTIONS = {
         filter: null,
         selection: HOOKAH_HOME_SELECTION
       },
+      { slug: "kalyany-do-1000-hrn", filter: priceFilter(1000) },
       { slug: "kalyany-do-1500-hrn", filter: priceFilter(1500) },
       { slug: "kalyany-do-3000-hrn", filter: priceFilter(3000) },
       {

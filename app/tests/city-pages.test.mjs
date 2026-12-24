@@ -877,7 +877,7 @@ const comparedListings = (section) => {
     ids(products.filter(({ price }) => price <= max))
   ]);
   return [
-    ["parent first page", ids(products.slice(0, 24))],
+    ["parent first page", ids(products.slice(0, 48))],
     ...brands,
     ...prices
   ];

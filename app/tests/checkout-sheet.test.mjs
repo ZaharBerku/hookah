@@ -215,6 +215,17 @@ test("typing in the branch sheet searches the city's branches and leaves the for
   assert.equal(form.requests.length, before + 2);
 });
 
+test("a long search is cut to what the lookup route accepts", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  const form = phoneForm();
+  form.view().pickers.city.onOpen();
+  form.view().sheet.onSelect(LVIV);
+  form.view().sheet.onSearch("ї".repeat(140));
+  t.mock.timers.tick(400);
+  await Promise.resolve();
+  assert.equal(form.requests.at(-1).findByString, "ї".repeat(100));
+});
+
 test("the map row closes the sheet before the map is opened", async () => {
   const form = phoneForm();
   const { sheet } = await form.pickCity(LVIV);

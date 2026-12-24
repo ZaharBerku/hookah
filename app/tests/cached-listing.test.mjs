@@ -332,7 +332,6 @@ test("middleware keeps per-request rendering for queries, products and other pag
     "/uk/hookah?page=2",
     "/uk/hookah?sort=cheap",
     "/uk/hookah?brand.slug=amy",
-    "/uk/hookah?utm_source=google",
     "/uk/tobacco/darkside?page=3",
     "/uk/hookah/amy/123-amy-deluxe",
     "/uk/coal/kokosove/crown/600-coco",

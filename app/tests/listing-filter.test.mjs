@@ -243,18 +243,29 @@ test("a brand page gets the filter groups without the brand list", async () => {
   );
 });
 
-test("a tobacco listing reads no filter on the server", async () => {
+test("a tobacco listing reads its filter on the server", async () => {
   const { listingFilter, requests } = loadRead(async () => record(PRICE));
-  for (const page of ["/tobacco", "/tobacco/*"]) {
-    const read = await listingFilter({
+  assert.deepEqual(
+    await listingFilter({
       locale: "uk",
       category: "tobacco",
-      page
-    });
-    assert.equal(read.initialFilter ?? null, null);
-    assert.equal(read.filterMissing, undefined);
-  }
-  assert.equal(requests.length, 0);
+      page: "/tobacco"
+    }),
+    { filterMissing: false, initialFilter: { filter: PRICE, brands: BRANDS } }
+  );
+  assert.deepEqual(
+    await listingFilter({
+      locale: "uk",
+      category: "tobacco",
+      page: "/tobacco/*",
+      brandSlug: "swipe"
+    }),
+    { filterMissing: false, initialFilter: { filter: PRICE, brands: [] } }
+  );
+  assert.deepEqual(
+    requests.map(({ variables }) => variables.page),
+    ["/tobacco", "/tobacco/*"]
+  );
 });
 
 test("a type with its own filter record uses it instead of the shared one", async () => {
@@ -534,7 +545,9 @@ const FILTERED_ROUTES = [
   ["bong", {}, "/bong"],
   ["bong/[type]", { type: "bonhy" }],
   ["bong/[type]/[brand]", { type: "bonhy", brand: "yahya" }],
-  ["bong/[type]/sklyani", { type: "bonhy" }]
+  ["bong/[type]/sklyani", { type: "bonhy" }],
+  ["tobacco", {}, "/tobacco"],
+  ["tobacco/[brand]", { brand: "swipe" }]
 ];
 
 test("every filtered listing reads its filter on the server with the browser's variables", async () => {
@@ -563,19 +576,6 @@ test("a listing without a filter record renders without the filter column", asyn
     const { page } = await renderRoute(route, params, () => null);
     assert.equal(page.props.filterMissing, true, route);
     assert.equal(page.props.initialFilter, null, route);
-  }
-});
-
-test("tobacco listings leave the filter to the browser", async () => {
-  for (const [route, params] of [
-    ["tobacco", {}],
-    ["tobacco/[brand]", { brand: "swipe" }]
-  ]) {
-    const { page, filterReads } = await renderRoute(route, params);
-    assert.ok(page, route);
-    assert.deepEqual(filterReads, [], route);
-    assert.equal(page.props.initialFilter ?? null, null, route);
-    assert.equal(page.props.filterMissing, undefined, route);
   }
 });
 

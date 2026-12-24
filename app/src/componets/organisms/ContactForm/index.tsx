@@ -26,6 +26,7 @@ import {
   cityOf,
   settlementCity
 } from "@/lib/branchMap";
+import { LOOKUP_TEXT_LIMIT } from "@/lib/carrierLookup";
 import {
   ADDRESS_LIMITS,
   DELIVERY_TYPES,
@@ -78,7 +79,6 @@ const ADDRESS_AUTOCOMPLETE = {
 const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const currentLocation = useLocale();
   const t = useTranslations("ContactForm");
-  // const localeUser = useGetLocaleUser()
   const [selectedCity, setSelectedCity] = useState<CityOption | null>(null);
   const selectCityRef = selectedCity?.value ?? null;
   const [mapBranch, setMapBranch] = useState("");
@@ -95,9 +95,14 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const afterSheet = useRef<Sheet | "map" | null>(null);
   const wasPhone = useRef(false);
 
-  const fetchNovaPoshta = async (query: any) => {
+  const fetchNovaPoshta = async (query: Record<string, string | undefined>) => {
     const { data } = await axios.get("/api/novaposhta", {
-      params: query
+      params: Object.fromEntries(
+        Object.entries(query).map(([name, value]) => [
+          name,
+          value?.slice(0, LOOKUP_TEXT_LIMIT)
+        ])
+      )
     });
 
     return data;

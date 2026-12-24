@@ -175,17 +175,23 @@ test("the last page, a page in range and the first page render", async () => {
   }
 });
 
-test("the tobacco section counts its last page in pages of 24", async () => {
-  const { error } = await listAt(100, {
-    locale: "uk",
-    category: "tobacco",
-    path: "tobacco/swipe",
-    searchParams: { page: "9" }
-  });
-  assert.deepEqual(redirectOf(error), {
-    url: "/uk/tobacco/swipe?page=5",
-    status: 308
-  });
+test("the tobacco section counts its last page in pages of 48", async () => {
+  for (const page of ["5", "7", "99"]) {
+    const { error } = await listAt(162, {
+      locale: "uk",
+      category: "tobacco",
+      path: "tobacco/swipe",
+      searchParams: { page }
+    });
+    assert.deepEqual(
+      redirectOf(error),
+      {
+        url: "/uk/tobacco/swipe?page=4",
+        status: 308
+      },
+      page
+    );
+  }
 });
 
 test("a read that does not name its listing keeps a page past the end not found", async () => {

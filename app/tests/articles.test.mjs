@@ -229,7 +229,9 @@ const TOPICS = {
     "budova-kalianu",
     "yak-zibraty-kalian",
     "yak-pochystyty-kalian",
-    "yak-vybraty-kalian"
+    "yak-vybraty-kalian",
+    "yak-kuryty-kalian",
+    "chomu-kalian-ne-tiahne"
   ],
   accessory: [
     "shcho-take-kalaud",
@@ -276,9 +278,9 @@ const allArticles = Object.keys(topicOf).map((slug, index) =>
 );
 const bySlug = (slug) => allArticles.find((row) => row.slug === slug);
 
-test("related articles follow the topic of each of the 22 articles", () => {
+test("related articles follow the topic of each of the 24 articles", () => {
   const { pickRelated } = setup();
-  assert.equal(allArticles.length, 22);
+  assert.equal(allArticles.length, 24);
   for (const current of allArticles) {
     const topic = topicOf[current.slug];
     const slugs = pickRelated(allArticles, current).map(({ slug }) => slug);
@@ -334,6 +336,8 @@ const PUBLISHED_ON = {
   "yake-vuhillia-vybraty": "2026-12-02",
   "zapravka-dlia-kalianu": "2026-12-08",
   "kalian-bez-nikotynu": "2026-12-25",
+  "yak-kuryty-kalian": "2026-12-25",
+  "chomu-kalian-ne-tiahne": "2026-12-25",
   "yak-vybraty-bonh": "2026-12-08",
   "rozmir-shlifa-bonha": "2026-12-08",
   "yak-vybraty-hrynder": "2026-12-08",
@@ -394,8 +398,8 @@ test("related lists of a bong and a hookah article on published dates", () => {
     "perkolyator-u-bonhu"
   ]);
   assert.deepEqual(related("yak-vybraty-kalian"), [
-    "budova-kalianu",
-    "yak-pochystyty-kalian",
+    "chomu-kalian-ne-tiahne",
+    "yak-kuryty-kalian",
     "yak-zibraty-kalian"
   ]);
 });

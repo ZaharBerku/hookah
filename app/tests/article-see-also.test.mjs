@@ -37,7 +37,9 @@ const HOOKAH_ARTICLES = [
   "yake-vuhillia-vybraty",
   "yaku-chashu-vybraty",
   "zapravka-dlia-kalianu",
-  "kalian-bez-nikotynu"
+  "kalian-bez-nikotynu",
+  "yak-kuryty-kalian",
+  "chomu-kalian-ne-tiahne"
 ];
 const BONG_ARTICLES = [
   "yak-vybraty-bonh",

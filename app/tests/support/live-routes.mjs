@@ -41,7 +41,9 @@ const BLOG_SLUGS = new Set([
   "yaku-chashu-vybraty",
   "yaku-pod-systemu-kupyty",
   "zapravka-dlia-kalianu",
-  "kalian-bez-nikotynu"
+  "kalian-bez-nikotynu",
+  "yak-kuryty-kalian",
+  "chomu-kalian-ne-tiahne"
 ]);
 const STATIC_PAGES = new Set([
   "",

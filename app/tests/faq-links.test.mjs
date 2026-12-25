@@ -179,6 +179,7 @@ for (const locale of ["uk", "ru"]) {
     assert.deepEqual(keys.sort(), [
       "Pod.Main",
       "Pod.Types.kartrydzhi",
+      "Pod.Types.kartrydzhi.Brands.elf-bar",
       "Pod.Types.pod-systemy",
       "Pod.Types.pod-systemy.Brands.elf-bar",
       "Pod.Types.pod-systemy.Brands.lost-vape",

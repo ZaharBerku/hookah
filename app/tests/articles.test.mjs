@@ -253,7 +253,8 @@ const TOPICS = {
   pod: [
     "yaku-pod-systemu-kupyty",
     "vaporesso-eco-nano-2-chy-pro",
-    "elf-bar-elfx-kartrydzhi"
+    "elf-bar-elfx-kartrydzhi",
+    "yak-zapravyty-podik"
   ]
 };
 const CMS_CATEGORY = {
@@ -278,9 +279,9 @@ const allArticles = Object.keys(topicOf).map((slug, index) =>
 );
 const bySlug = (slug) => allArticles.find((row) => row.slug === slug);
 
-test("related articles follow the topic of each of the 24 articles", () => {
+test("related articles follow the topic of each of the 25 articles", () => {
   const { pickRelated } = setup();
-  assert.equal(allArticles.length, 24);
+  assert.equal(allArticles.length, 25);
   for (const current of allArticles) {
     const topic = topicOf[current.slug];
     const slugs = pickRelated(allArticles, current).map(({ slug }) => slug);
@@ -347,7 +348,8 @@ const PUBLISHED_ON = {
   "yak-vybraty-trubku": "2026-12-24",
   "yaku-pod-systemu-kupyty": "2026-12-11",
   "vaporesso-eco-nano-2-chy-pro": "2026-12-11",
-  "elf-bar-elfx-kartrydzhi": "2026-12-11"
+  "elf-bar-elfx-kartrydzhi": "2026-12-11",
+  "yak-zapravyty-podik": "2026-12-25"
 };
 
 for (const [name, rows] of [

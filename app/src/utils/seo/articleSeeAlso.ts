@@ -48,7 +48,8 @@ const BY_SLUG: Record<string, SeeAlsoLink[]> = {
   "yak-vybraty-trubku": ["pipes", "grinders", "bong"],
   "yaku-pod-systemu-kupyty": ["podSystems", "cartridges", "pod"],
   "vaporesso-eco-nano-2-chy-pro": ["podSystems", "pod"],
-  "elf-bar-elfx-kartrydzhi": ["cartridges", "podSystems", "pod"]
+  "elf-bar-elfx-kartrydzhi": ["cartridges", "podSystems", "pod"],
+  "yak-zapravyty-podik": ["cartridges", "podSystems", "pod"]
 };
 
 export const SEE_ALSO_ARTICLES = Object.keys(BY_SLUG);
@@ -85,7 +86,8 @@ export const ARTICLE_TOPICS: Record<string, ArticleTopic> = {
   "yak-vybraty-trubku": "bong",
   "yaku-pod-systemu-kupyty": "pod",
   "vaporesso-eco-nano-2-chy-pro": "pod",
-  "elf-bar-elfx-kartrydzhi": "pod"
+  "elf-bar-elfx-kartrydzhi": "pod",
+  "yak-zapravyty-podik": "pod"
 };
 
 export const NEAREST_TOPICS: Record<ArticleTopic, ArticleTopic[]> = {

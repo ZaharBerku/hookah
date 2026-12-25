@@ -43,7 +43,8 @@ const BLOG_SLUGS = new Set([
   "zapravka-dlia-kalianu",
   "kalian-bez-nikotynu",
   "yak-kuryty-kalian",
-  "chomu-kalian-ne-tiahne"
+  "chomu-kalian-ne-tiahne",
+  "yak-zapravyty-podik"
 ]);
 const STATIC_PAGES = new Set([
   "",

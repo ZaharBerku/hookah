@@ -63,6 +63,22 @@ Brand pages without written texts are listed in `tests/fixtures/brand-pages.json
 
 To check new texts for copies elsewhere on the web (paid, run by hand), see `node scripts/copyscape-check.mjs --help`. Start with `--dry-run`.
 
+## HEAD requests
+
+HEAD requests to product and listing pages must not reach Strapi or render the page. The middleware answers them itself:
+
+- **Product URLs.** `productRedirect` calls `/api/product-path/...?stored=1`. This lookup only reads route state that earlier GET requests already saved. It never asks the CMS (see `storedOnly` in `src/lib/catalogRead.ts` and `offline` in `src/lib/catalogState.ts`). If an answer is saved, HEAD gets the same 308 or 307 with the same `Location`, or the same 404, as GET. If nothing is saved, `headRequest` in `src/lib/headRequest.ts` returns an empty 200.
+- **Listing URLs.** `headRequest` returns an empty 200.
+- **Removed brands.** These still get the 410 from `removedCatalog`, which runs first.
+
+The empty 200 sends `Cache-Control: public, max-age=0, must-revalidate`, so the CDN does not cache it. Vercel also keys its cache on the request method, so a HEAD response is never served for a GET. GET requests work as before, and so does `scripts/warm-cache.mjs`, which sends GET.
+
+**Why this exists.** On 21 December 2026 a client walked the sitemap and sent HEAD to every product page in both locales. Each HEAD looked up the route in the CMS and rendered the page in full. Strapi runs as a single instance, and it returned about 15,000 503s in 17 minutes.
+
+**Known gap.** If nothing is saved for a URL yet, HEAD returns 200 even when GET would redirect or return 404. This is accepted because search engines index with GET. Do not let HEAD call Strapi to close this gap.
+
+If you add a middleware step or a page that reads the CMS, make sure HEAD requests to catalog URLs never reach it. These tests cover the behaviour: `tests/product-redirect.test.mjs`, `tests/cached-listing.test.mjs` and `tests/catalog-cache.test.mjs`.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:

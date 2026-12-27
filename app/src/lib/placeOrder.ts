@@ -418,6 +418,7 @@ export const placeOrder = async (
   const { notifyOrder, sweep, state } = createOrderNotifier(deps);
   let acceptedItems: AcceptedProduct[] = [];
   let acceptedOrderId = "";
+  let createRefused = false;
 
   const sweepAfterOrder = async () => {
     if (!state.delivered || state.markFailed || !deps.canSweep?.()) return;
@@ -613,7 +614,10 @@ export const placeOrder = async (
         return orderLimited(details.retryAfterSeconds);
       }
       created = response.data?.createOrder?.data;
-      if (response.errors?.length || !created) return replayCreatedOrder();
+      if (response.errors?.length || !created) {
+        createRefused = Boolean(response.errors?.length);
+        return replayCreatedOrder();
+      }
     } catch {
       return replayCreatedOrder();
     }
@@ -646,7 +650,10 @@ export const placeOrder = async (
         console.error("Order accepted hook failed", error);
       }
     }
-    if (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT") {
+    if (
+      createRefused ||
+      (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT")
+    ) {
       slot?.release();
     }
     const sweeping = sweepAfterOrder().catch((error) =>

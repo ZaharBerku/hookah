@@ -1113,7 +1113,7 @@ test("rejected attempts give their rate limit slot back", async () => {
   assert.deepEqual(state, { acquired: 3, released: 3 });
 });
 
-test("a duplicate-key race resolved to the winning order counts like a replay", async () => {
+test("a duplicate-key race resolved to the winning order gives its slot back, a lost create answer keeps it", async () => {
   const { state, rateLimit } = limiter();
   let lookups = 0;
   lookupResponse = () => {
@@ -1125,7 +1125,15 @@ test("a duplicate-key race resolved to the winning order counts like a replay", 
   createResponse = { errors: [{ message: "This attribute must be unique" }] };
   const result = await placeOrder(request(), deps({ rateLimit }));
   assert.equal(result.status, 200);
-  assert.deepEqual(state, { acquired: 1, released: 0 });
+  assert.deepEqual(state, { acquired: 1, released: 1 });
+
+  lookups = 0;
+  createResponse = () => {
+    throw new Error("aborted");
+  };
+  const recovered = await placeOrder(request(), deps({ rateLimit }));
+  assert.equal(recovered.status, 200);
+  assert.deepEqual(state, { acquired: 2, released: 1 });
 });
 
 test("a blocked address gets a retry hint and nothing is created", async () => {

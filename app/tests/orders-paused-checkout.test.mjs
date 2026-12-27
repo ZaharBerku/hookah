@@ -168,6 +168,30 @@ test("a paused answer keeps the key, the cart and the form for a later retry", a
   assert.equal(helpers.readPendingOrderKey(), null);
 });
 
+test("an order above the phone limit names the time and keeps the key, the cart and the form", async () => {
+  render({});
+  answers.push({
+    status: 429,
+    body: { error: "ORDER_LIMIT", retryAfterSeconds: 1500 }
+  });
+  await formik.onSubmit(values);
+  assert.deepEqual(
+    toasts.map(({ message }) => message),
+    ["CheckOut.orderLimit"]
+  );
+  assert.ok(toasts[0].options.duration >= 10_000);
+  assert.equal(cart.cleared, 0);
+  assert.deepEqual(modal.opened, []);
+  assert.equal(formik.resets, 0);
+  const key = requests[0].body.idempotencyKey;
+  assert.equal(helpers.readPendingOrderKey(), key);
+
+  answers.push({ status: 200, body: {} });
+  await formik.onSubmit(values);
+  assert.equal(requests[1].body.idempotencyKey, key);
+  assert.equal(cart.cleared, 1);
+});
+
 test("the paused message exists in every locale", () => {
   for (const locale of ["uk", "ru"]) {
     const text = messages[locale].CheckOut.ordersPaused;

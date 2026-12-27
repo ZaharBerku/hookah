@@ -441,6 +441,45 @@ test("a reservation that gave up on busy stock asks to retry and keeps the key",
   );
 });
 
+test("an order above the phone limit answers 429 with the wait, sends nothing and frees the address slot", async () => {
+  const { shouldKeepIdempotencyKey } = load(
+    resolve(src, "utils/helpers/shouldKeepIdempotencyKey.ts")
+  );
+  const limitedFor = (retryAfterSeconds) => ({
+    errors: [
+      {
+        message: "Too many orders for this phone number",
+        extensions: {
+          error: { details: { code: "ORDER_LIMIT", retryAfterSeconds } }
+        }
+      }
+    ]
+  });
+  const { state, rateLimit } = limiter();
+  createResponse = limitedFor(1500);
+  const result = await placeOrder(request(), deps({ rateLimit }));
+  assert.deepEqual(result, {
+    status: 429,
+    body: { error: "ORDER_LIMIT", retryAfterSeconds: 1500 },
+    headers: { "Retry-After": "1500" }
+  });
+  assert.deepEqual(state, { acquired: 1, released: 1 });
+  assert.equal(
+    calls.filter(({ text }) => text.includes("GetOrderByKey")).length,
+    1
+  );
+  assert.deepEqual(messages, []);
+  assert.equal(
+    shouldKeepIdempotencyKey(result.status, result.body.error),
+    true
+  );
+  createResponse = limitedFor(undefined);
+  assert.equal(
+    (await placeOrder(request(), deps())).body.retryAfterSeconds,
+    3600
+  );
+});
+
 test("a rejected promocode maps to a clear error and sends nothing", async () => {
   createResponse = {
     errors: [

@@ -253,10 +253,12 @@ const graphql = async (query, variables, token = storefrontToken) => {
 const errorDetails = (response) =>
   response.errors?.[0]?.extensions?.error?.details;
 
+let phoneSequence = 1000000;
+
 const storefrontOrder = (items, extra = {}) => ({
   name: "Taras",
   lastName: "Shevchenko",
-  phoneNumber: "+380501234567",
+  phoneNumber: `+38050${phoneSequence++}`,
   address: "Kyiv",
   department: "Branch 1",
   order: items,

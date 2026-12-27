@@ -172,6 +172,14 @@ const rateLimited = (limit: RateLimitResult): PlaceOrderResult => ({
   headers: { "Retry-After": String(limit.retryAfterSeconds) }
 });
 
+const orderLimited = (retryAfter: unknown): PlaceOrderResult => {
+  const retryAfterSeconds = Math.max(1, Math.ceil(Number(retryAfter)) || 3600);
+  return {
+    ...fail(429, "ORDER_LIMIT", { retryAfterSeconds }),
+    headers: { "Retry-After": String(retryAfterSeconds) }
+  };
+};
+
 const acceptedProducts = (order: unknown): AcceptedProduct[] => {
   try {
     const parsed = typeof order === "string" ? JSON.parse(order) : order;
@@ -600,6 +608,9 @@ export const placeOrder = async (
       }
       if (details?.code === "STOCK_BUSY") {
         return fail(503, "STOCK_BUSY");
+      }
+      if (details?.code === "ORDER_LIMIT") {
+        return orderLimited(details.retryAfterSeconds);
       }
       created = response.data?.createOrder?.data;
       if (response.errors?.length || !created) return replayCreatedOrder();

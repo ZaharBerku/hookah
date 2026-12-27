@@ -35,6 +35,7 @@ const ERROR_CODES = {
   outOfStock: "OUT_OF_STOCK",
   promocodeInvalid: "PROMOCODE_INVALID",
   stockBusy: "STOCK_BUSY",
+  orderLimit: "ORDER_LIMIT",
 };
 
 const LOCK_WAIT = { budgetMs: 20 * 1000, publicationMs: 300, intentMs: 1000 };
@@ -891,6 +892,8 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange) => {
 
 module.exports = {
   ORDER_UID,
+  BUSY_ERROR_CODES,
+  createLockWaitLimit,
   NO_PROMO_CATEGORIES,
   LOCK_WAIT,
   RESERVATION_MAX_AGE_MS,

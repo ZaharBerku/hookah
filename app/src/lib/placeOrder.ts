@@ -626,10 +626,13 @@ export const placeOrder = async (
 
   const attempt = deps.attemptLimit?.();
   if (attempt && !attempt.allowed) return rateLimited(attempt);
-  const slot = deps.rateLimit?.();
-  if (slot && !slot.allowed) return rateLimited(slot);
+  let slot: RateLimitResult | undefined;
   try {
     const existing = await findExistingOrder();
+    if (existing === null) {
+      slot = deps.rateLimit?.();
+      if (slot && !slot.allowed) return rateLimited(slot);
+    }
     const result =
       existing === LOOKUP_FAILED
         ? fail(502, "UPSTREAM_ERROR")

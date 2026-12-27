@@ -972,28 +972,17 @@ test("invalid requests never touch the rate limit", async () => {
   assert.equal(state.acquired, 0);
 });
 
-test("replays take a rate limit slot before the lookup and keep it when they succeed", async () => {
-  const { state, rateLimit } = limiter();
-  lookupResponse = () => {
-    assert.equal(state.acquired, 1);
-    return {
-      data: { orders: { data: [storedOrder().data.createOrder.data] } }
-    };
-  };
-  const result = await placeOrder(request(), deps({ rateLimit }));
-  assert.equal(result.status, 200);
-  assert.deepEqual(state, { acquired: 1, released: 0 });
-});
-
-test("orders that are still reserving give their slot back and conflicts keep it", async () => {
+test("replays and conflicts of a saved order take no rate limit slot", async () => {
   const { state, rateLimit } = limiter();
   lookupResponse = {
     data: { orders: { data: [storedOrder().data.createOrder.data] } }
   };
-  await placeOrder(
+  assert.equal((await placeOrder(request(), deps({ rateLimit }))).status, 200);
+  const conflict = await placeOrder(
     request({ items: [{ compositeId: "20-coal", quantity: 1 }] }),
     deps({ rateLimit })
   );
+  assert.equal(conflict.body.error, "IDEMPOTENCY_CONFLICT");
   lookupResponse = {
     data: {
       orders: {
@@ -1002,7 +991,7 @@ test("orders that are still reserving give their slot back and conflicts keep it
     }
   };
   await placeOrder(request(), deps({ rateLimit }));
-  assert.deepEqual(state, { acquired: 2, released: 1 });
+  assert.equal(state.acquired, 0);
 });
 
 test("a replay of a completed order asks for a new order instead of confirming the old one", async () => {
@@ -1085,15 +1074,20 @@ test("a replay of a cancelled order is rejected without notifying or creating", 
   assert.ok(!calls.some((call) => call.text.includes("createOrder")));
 });
 
-test("a blocked address cannot replay an order either", async () => {
+test("a blocked address still gets the answer for its saved order", async () => {
   const { rateLimit } = limiter(false);
   lookupResponse = {
     data: { orders: { data: [storedOrder().data.createOrder.data] } }
   };
-  const result = await placeOrder(request(), deps({ rateLimit }));
-  assert.equal(result.status, 429);
-  assert.deepEqual(calls, []);
-  assert.deepEqual(messages, []);
+  const replay = await placeOrder(request(), deps({ rateLimit }));
+  assert.equal(replay.status, 200);
+  assert.deepEqual(replay.body, accepted(true));
+  const conflict = await placeOrder(
+    request({ items: [{ compositeId: "20-coal", quantity: 1 }] }),
+    deps({ rateLimit })
+  );
+  assert.equal(conflict.body.error, "IDEMPOTENCY_CONFLICT");
+  assert.equal(created().length, 0);
 });
 
 test("rejected attempts give their rate limit slot back", async () => {
@@ -1134,7 +1128,7 @@ test("a duplicate-key race resolved to the winning order counts like a replay", 
   assert.deepEqual(state, { acquired: 1, released: 0 });
 });
 
-test("a blocked address gets a retry hint and nothing is looked up or created", async () => {
+test("a blocked address gets a retry hint and nothing is created", async () => {
   const { rateLimit } = limiter(false);
   const result = await placeOrder(request(), deps({ rateLimit }));
   assert.deepEqual(result, {

@@ -200,6 +200,25 @@ describe("orders over GraphQL", { skip: SKIP_REASON }, () => {
     assert.equal(await strapi.db.query(ORDER_UID).count({ where: { idempotencyKey: repeated } }), 1);
   });
 
+  test("an order that waited for the lock is dated by the moment it was counted", { skip: dialect !== "postgres" }, async () => {
+    const number = nextNumber();
+    const holder = await strapi.db.connection.transaction();
+    let pending;
+    let releasedAt;
+    try {
+      await holder.raw("select pg_advisory_xact_lock(815200518, hashtext(?))", [number]);
+      pending = submit(`+380${number}`);
+      await new Promise((done) => setTimeout(done, 1000));
+    } finally {
+      releasedAt = Date.now();
+      await holder.rollback();
+    }
+    const { id, message } = await pending;
+    assert.ok(id, message);
+    const { createdAt } = await strapi.db.query(ORDER_UID).findOne({ where: { id } });
+    assert.ok(new Date(createdAt).getTime() >= releasedAt);
+  });
+
   test("an order stuck behind another one of the same phone asks to retry instead of hanging", { skip: dialect !== "postgres" }, async () => {
     const number = nextNumber();
     const holder = await strapi.db.connection.transaction();

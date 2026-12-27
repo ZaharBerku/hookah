@@ -103,7 +103,11 @@ const enforceOrderLimit = async (strapi, data) => {
   const longest = Math.max(...limits.map(({ windowMs }) => windowMs));
   const times = await findOrderTimes(strapi, phone, now - longest);
   const waitMs = waitForSlot(times, limits, now);
-  if (waitMs <= 0) return;
+  if (waitMs <= 0) {
+    // Strapi stamped the order before the wait for the lock, which could put it outside the counted window.
+    data.createdAt = new Date(now);
+    return;
+  }
   strapi.log.warn("An order was refused: its phone number is above the order limit");
   throw new errors.ApplicationError("Too many orders for this phone number", {
     code: ERROR_CODES.orderLimit,

@@ -172,6 +172,14 @@ const rateLimited = (limit: RateLimitResult): PlaceOrderResult => ({
   headers: { "Retry-After": String(limit.retryAfterSeconds) }
 });
 
+const orderLimited = (retryAfter: unknown): PlaceOrderResult => {
+  const retryAfterSeconds = Math.max(1, Math.ceil(Number(retryAfter)) || 3600);
+  return {
+    ...fail(429, "ORDER_LIMIT", { retryAfterSeconds }),
+    headers: { "Retry-After": String(retryAfterSeconds) }
+  };
+};
+
 const acceptedProducts = (order: unknown): AcceptedProduct[] => {
   try {
     const parsed = typeof order === "string" ? JSON.parse(order) : order;
@@ -410,6 +418,7 @@ export const placeOrder = async (
   const { notifyOrder, sweep, state } = createOrderNotifier(deps);
   let acceptedItems: AcceptedProduct[] = [];
   let acceptedOrderId = "";
+  let createRefused = false;
 
   const sweepAfterOrder = async () => {
     if (!state.delivered || state.markFailed || !deps.canSweep?.()) return;
@@ -601,8 +610,14 @@ export const placeOrder = async (
       if (details?.code === "STOCK_BUSY") {
         return fail(503, "STOCK_BUSY");
       }
+      if (details?.code === "ORDER_LIMIT") {
+        return orderLimited(details.retryAfterSeconds);
+      }
       created = response.data?.createOrder?.data;
-      if (response.errors?.length || !created) return replayCreatedOrder();
+      if (response.errors?.length || !created) {
+        createRefused = Boolean(response.errors?.length);
+        return replayCreatedOrder();
+      }
     } catch {
       return replayCreatedOrder();
     }
@@ -615,10 +630,13 @@ export const placeOrder = async (
 
   const attempt = deps.attemptLimit?.();
   if (attempt && !attempt.allowed) return rateLimited(attempt);
-  const slot = deps.rateLimit?.();
-  if (slot && !slot.allowed) return rateLimited(slot);
+  let slot: RateLimitResult | undefined;
   try {
     const existing = await findExistingOrder();
+    if (existing === null) {
+      slot = deps.rateLimit?.();
+      if (slot && !slot.allowed) return rateLimited(slot);
+    }
     const result =
       existing === LOOKUP_FAILED
         ? fail(502, "UPSTREAM_ERROR")
@@ -632,7 +650,10 @@ export const placeOrder = async (
         console.error("Order accepted hook failed", error);
       }
     }
-    if (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT") {
+    if (
+      createRefused ||
+      (result.status !== 200 && result.body.error !== "IDEMPOTENCY_CONFLICT")
+    ) {
       slot?.release();
     }
     const sweeping = sweepAfterOrder().catch((error) =>

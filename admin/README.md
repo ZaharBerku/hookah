@@ -627,6 +627,15 @@ Buyers review products on the storefront; Strapi stores the reviews and keeps th
 
 Hiding and showing a review from Telegram are described in «Commands in the Telegram group». Never grant the MCP token permissions on Review: the review tools it would get return the buyer's phone.
 
+## Order limits
+
+One phone number may place 5 storefront orders an hour and 10 in 24 hours. `ORDER_LIMIT_PER_HOUR` and `ORDER_LIMIT_PER_DAY` change the numbers after a restart; `0` turns that limit off. Code lives in `src/api/order/utils/order-limit.js`.
+
+- Numbers are compared by their last nine digits, so `+380 67…`, `067…` and `67…` are one number.
+- Only saved storefront orders count (those with an idempotency key), including cancelled ones. A refused order, a sold-out cart or a repeat of a saved order does not use up the limit.
+- Orders created in the admin panel, through MCP or by an import without an idempotency key are never refused and do not count.
+- A refusal creates no order and moves no stock. It answers with the error code `ORDER_LIMIT` and `retryAfterSeconds`; the storefront turns it into a 429 and tells the buyer when to try again. The log line does not contain the phone.
+
 ## Order notifications in Telegram
 
 New orders are posted to a Telegram channel; staff change an order's status by commenting on its post in the linked discussion group (`В обробці`, `Підтверджено`, `Відправлено`, `Виконано`, `Скасовано`). Telegram delivers the comments to `POST /api/order-telegram/webhook`, which Strapi registers on every start. Code lives in `src/order-telegram/`.

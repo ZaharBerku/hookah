@@ -302,7 +302,7 @@ test("accepted orders are claimed and marked notified with a short Strapi allowa
   assert.equal(sweepLookups, 1);
 });
 
-test("replays count towards the limit exactly like new orders", async () => {
+test("replays answer past the limit of new orders until the attempts run out", async () => {
   clientIp = "12.12.12.12";
   const requests = [];
   mocks.get("@/lib/strapi").strapiGraphql = async (
@@ -313,6 +313,13 @@ test("replays count towards the limit exactly like new orders", async () => {
     requests.push({ text: print(query), timeout });
     return strapiResponse(print(query), variables);
   };
+  orderOutcome = accepted;
+  lookupOrders = [];
+  const created = [];
+  for (let index = 0; index < 6; index += 1) {
+    created.push((await post(validOrder(500 + index))).status);
+  }
+  assert.deepEqual(created, [200, 200, 200, 200, 200, 429]);
   lookupOrders = [
     {
       ...accepted().data.createOrder.data,
@@ -339,10 +346,10 @@ test("replays count towards the limit exactly like new orders", async () => {
   telegramBatches.length = 0;
   catalogPublications.length = 0;
   const statuses = [];
-  for (let index = 0; index < 5; index += 1) {
+  for (let index = 0; index < 24; index += 1) {
     statuses.push((await post(validOrder(500))).status);
   }
-  assert.deepEqual(statuses, [200, 200, 200, 200, 200]);
+  assert.deepEqual(statuses, Array(24).fill(200));
   assert.deepEqual(catalogPublications, [], "a replay moved no stock");
   const lookupsBefore = requests.length;
   const blocked = await post(validOrder(500));

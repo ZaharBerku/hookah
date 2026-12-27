@@ -1,6 +1,7 @@
 "use client";
 
 import { Typography } from "@/componets/atoms";
+import { OrderLimitNotice } from "@/componets/molecules/OrderLimitNotice";
 import { ContactForm, OrderAmountSkeleton } from "@/componets/organisms";
 import { deleteCookie, getCookie } from "cookies-next";
 import { useFormik } from "formik";
@@ -23,6 +24,7 @@ import {
   initialCheckoutValues,
   toOrderContact
 } from "@/lib/checkoutForm";
+import { formatRetryTime } from "@/lib/retryTime";
 import type { CheckoutEntry } from "@/lib/storefrontAnalytics";
 import {
   clearPendingOrderKey,
@@ -61,6 +63,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   const checkoutEntry = useRef<CheckoutEntry | null>(null);
   const [hasPendingOrder, setHasPendingOrder] = useState(false);
   const [paused, setPaused] = useState(ordersPaused);
+  const [limitedUntil, setLimitedUntil] = useState<string | null>(null);
 
   const handleSubmit = async (values: CheckoutFormValues) => {
     if (isSubmitting.current) return;
@@ -95,6 +98,11 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       });
       const result = (await response.json().catch(() => null)) ?? {};
       setPaused(result.error === "ORDERS_PAUSED");
+      const retryTime =
+        result.error === "ORDER_LIMIT"
+          ? formatRetryTime(result.retryAfterSeconds, locale)
+          : null;
+      setLimitedUntil(retryTime);
       if (!shouldKeepIdempotencyKey(response.status, result.error)) {
         idempotencyKey.current = null;
         clearPendingOrderKey();
@@ -132,6 +140,10 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
               : "CheckOut.invalidContact"
           )
         );
+      } else if (retryTime) {
+        toast.error(t("CheckOut.orderLimit", { time: retryTime }), {
+          duration: ALREADY_ACCEPTED_TOAST_MS
+        });
       } else if (result.error === "RATE_LIMITED") {
         toast.error(t("CheckOut.rateLimited"));
       } else if (result.error === "ORDER_CANCELLED") {
@@ -229,7 +241,9 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           pendingText={t("Button.Order.pending")}
           isSubmitting={formik.isSubmitting}
           hasPendingOrder={hasPendingOrder}
-        />
+        >
+          {limitedUntil && <OrderLimitNotice time={limitedUntil} />}
+        </OrderAmount>
       </form>
     </section>
   );

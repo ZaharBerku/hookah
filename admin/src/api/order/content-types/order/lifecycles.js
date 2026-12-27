@@ -5,6 +5,7 @@ const {
   reserveStockForOrder,
   syncOrderUpdate,
 } = require("../../utils/order-stock");
+const { enforceOrderLimit } = require("../../utils/order-limit");
 const { queueHeaderRefresh } = require("../../../../order-telegram/header");
 const { queueActiveRefresh } = require("../../../../order-telegram/active-scheduler");
 const { queueOrderPin } = require("../../../../order-telegram/pins");
@@ -46,6 +47,7 @@ module.exports = {
       delete data.cancelReason;
     }
     await prepareOrderData(strapi, data);
+    await enforceOrderLimit(strapi, data);
   },
   async afterCreate(event) {
     const { result } = event;

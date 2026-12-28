@@ -3,6 +3,7 @@
 const { DomUtils, parseDOM } = require("htmlparser2");
 const { ParseError, attribute, hasClass, openingTags, stripNonContent, textOf } = require("../html");
 const { fieldValue, productImages, sectionBetween, variantOptions } = require("./kalyanchik-page");
+const { readVariantTable } = require("./kalyanchik-variants");
 
 const NAME = "kalyanchik-opt";
 const HOST = "opt.kalyanchik.ua";
@@ -307,7 +308,7 @@ const singlePrice = (priceText) => {
   return value > 0 && value <= MAX_PRICE ? value : null;
 };
 
-const dealerCardPrice = (root) => {
+const dealerCardAmounts = (root) => {
   const invalid = { price: null, rrp: null, rrpInvalid: true };
   const options = DomUtils.findAll((node) => nodeHasClass(node, CARD_OPTIONS_CLASS), root.children ?? []);
   for (const node of options) DomUtils.removeElement(node);
@@ -345,6 +346,11 @@ const dealerCardPrice = (root) => {
   return { price, rrp };
 };
 
+const dealerCardPrice = (root) => {
+  const variants = readVariantTable(root);
+  return { ...dealerCardAmounts(root), variants };
+};
+
 const cardPrice = (card, { dealer = false } = {}) => {
   // Rewriting </p> closes the guest price span but would cut off the nested dealer price.
   const markup = dealer ? card : card.replace(
@@ -352,7 +358,7 @@ const cardPrice = (card, { dealer = false } = {}) => {
     (match, tag, value) => hasClass(tag, CARD_PRICE_CLASS) ? `${tag}${value}</span>` : match
   );
   const [root] = parseDOM(markup);
-  if (!root) return { price: null, ...(dealer ? { rrp: null } : {}) };
+  if (!root) return { price: null, ...(dealer ? { rrp: null, variants: readVariantTable(null) } : {}) };
   if (dealer) return dealerCardPrice(root);
   const blocks = priceBlocks([root]);
   const price = blocks.length === 1 ? singlePrice(priceTextOf(blocks[0])) : null;
@@ -367,7 +373,7 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
   const costs = [];
   let incomplete = Boolean(paginationError);
   for (const card of cards) {
-    const { price, rrp, rrpInvalid } = cardPrice(card, { dealer: true });
+    const { price, rrp, rrpInvalid, variants } = cardPrice(card, { dealer: true });
     const product = readProductLink(card, current);
     const guestCard = openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS));
     const cost = guestCard ? null : price;
@@ -378,6 +384,7 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
       price: cost,
       rrp,
       listingUrl,
+      ...(guestCard ? {} : { variants }),
       ...(rrpInvalid ? { rrpInvalid } : {}),
     });
   }

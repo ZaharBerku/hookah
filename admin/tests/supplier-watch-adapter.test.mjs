@@ -6,7 +6,10 @@ import { describe, test } from "node:test";
 const require = createRequire(import.meta.url);
 const { ADAPTER_NAMES, getAdapter } = require("../src/supplier-watch/adapters/index.js");
 const adapter = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
+const { readVariantTable, resolveVariants } = require("../src/supplier-watch/adapters/kalyanchik-variants.js");
 const { createHttpClient } = require("../src/supplier-watch/http.js");
+const { collectRetail, groupDealerCards, verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
+const { parseDOM } = require("htmlparser2");
 
 const fixture = (name) => readFileSync(new URL(`./fixtures/supplier-watch/${name}`, import.meta.url), "utf8");
 const SITE = "https://opt.kalyanchik.ua";
@@ -193,7 +196,291 @@ describe("kalyanchik-opt dealer prices", () => {
       assert.deepEqual(listing.costs.map(({ price, rrp }) => [price, rrp]), [[15, 39], [130, 199], [171, 299]]);
       assert.equal(listing.incomplete, false);
     });
+
+    test(`dealer variants stay on their own card in ${name}`, () => {
+      const { costs } = adapter.readDealerListing(fixture(name), liveListingUrl, liveListingUrl);
+
+      assert.deepEqual(costs.map(({ price, rrp }) => [price, rrp]), [[15, 39], [130, 199], [171, 299]]);
+      assert.equal(String(costs[1].externalId), "10253");
+      assert.deepEqual(costs.map((c) => c.variants.rows.map((r) => r.colorSku)), [[], ["817"], []]);
+      assert.deepEqual(costs[1].variants, {
+        status: "read",
+        rows: [{ optionId: null, name: "Синий", colorSku: "817" }],
+        pricing: "card",
+        choice: true,
+      });
+      for (const index of [0, 2]) {
+        assert.deepEqual(costs[index].variants, { status: "absent", rows: [], pricing: "card", choice: false });
+      }
+    });
   }
+
+  const variantTable = (headers, rows) => {
+    const cells = (tag, values) => `<tr>${values.map((value) => `<${tag}>${value}</${tag}>`).join("")}</tr>`;
+    return `<table>${cells("th", headers)}${rows.map((row) => cells("td", row)).join("")}</table>`;
+  };
+  const optionRadio = (group, id, name, checked = "") => `
+    <div class="radio-inline"><label>
+      <input onchange="updatePrice('category', '4966');" type="radio" name="option[${group}]" value="${id}" ${checked}/>
+      <span title="${name}"><img src="/image/${id}.webp" width="27" height="27" alt="${name}" class="img-thumbnail" /></span>
+    </label></div>`;
+  const optionsBlock = (markup) => `
+    <div class="options-category" id="product4966"><div class="form-group required"><div id="input-option2300" class="opt-row">
+      ${markup}
+    </div></div><input type="hidden" name="quantity" value="1" /><input type="hidden" name="product_id" value="4966" /></div>`;
+  const sliderTable = (radios) => `
+    <div class="slider_box_table"><table border="0" cellspacing="0" cellpadding="0" style="width: 100%;"><tr>
+      <td style="width: 20px;"><a href="javascript:;"><img src="/image/l12_2.webp" alt="LEFT"/></a></td>
+      <td style="width: auto;"><div class="slider_box_color"><div class="slider_box_width"><div class="slider_sizes">${radios}</div></div></div></td>
+      <td style="width: 20px;"><a href="javascript:;"><img src="/image/r12_2.webp" alt="RIGHT"/></a></td>
+    </tr></table></div>`;
+  const dealerCard = (options, { path = "/10253_shlang_hornet_silikon/", marker = "opt-cat", buy = "btn-opt" } = {}) => `
+    <div class="productions-slider__card">
+      <div class="prod-opt--padding">
+        <a href="${path}"><img alt="Hose"></a>
+        <div class="prod-name--wrap"><span class="prod-name">Hose</span></div>
+        <div class="prod-price--margin ${marker}">
+          <span class="prod-price__opt">РРЦ: 199 грн <p></p>
+            <span class="opt-price--close">ВАША ЦІНА: 130 грн</span>
+            ${options}
+            <a class="btn--wrap btn btn-buy ${buy}">Купить</a>
+          </span>
+        </div>
+      </div>
+    </div>`;
+  const readTable = (options, card = {}) => readVariantTable(parseDOM(dealerCard(options, card).trim())[0]);
+  const skuTable = (headers, rows, card) => readTable(`<div class="options-category">${variantTable(headers, rows)}</div>`, card);
+  const dealerPage = (cards) => `
+    <a href="/index.php?route=account/logout">Logout</a>
+    <main class="catalog-block__right"><div id="catalog-list">${cards.join("")}</div></main>`;
+  const blue = { name: "Синий", id: "8081" };
+  const red = { name: "Красный", id: "8082" };
+  const statuses = ({ colors }) => colors.map((color) => [color.colorSku, color.skuStatus]);
+
+  test("dealer variants resolve conflicts", () => {
+    const options = [blue, red];
+    const russian = skuTable(["Цвет", "Артикул"], [["Синий", "00817-B"], ["Красный", ""]]);
+    const ukrainian = skuTable([" Артикул: ", "КОЛІР"], [["&nbsp;", " красный "], ["\n &#8203;00817-B&nbsp;&#8203; ", "СИНИЙ"]]);
+    assert.deepEqual(russian.rows, [
+      { optionId: null, name: "Синий", colorSku: "00817-B" },
+      { optionId: null, name: "Красный", colorSku: null },
+    ]);
+    assert.deepEqual(ukrainian.rows.map(({ name, colorSku }) => [name, colorSku]), [["красный", null], ["СИНИЙ", "00817-B"]]);
+    assert.deepEqual([russian.status, ukrainian.status], ["read", "read"]);
+
+    const { colors, pricing, choice } = resolveVariants([russian, ukrainian, russian], options);
+    assert.deepEqual(colors.map(c => [c.colorSku, c.skuStatus]), [["00817-B", "verified"], [null, "missing"]]);
+    assert.deepEqual(colors.map(({ optionId, name }) => [optionId, name]), [["8081", "Синий"], ["8082", "Красный"]]);
+    assert.deepEqual([pricing, choice], ["card", true]);
+    assert.deepEqual(options, [{ name: "Синий", id: "8081" }, { name: "Красный", id: "8082" }]);
+
+    const filled = skuTable(["Цвет", "Артикул"], [["Красный", "900"]]);
+    assert.deepEqual(statuses(resolveVariants([russian, filled], options)), [["00817-B", "verified"], ["900", "verified"]]);
+    assert.deepEqual(statuses(resolveVariants([russian], ["Синий", "Красный", "Зелёный"])), [
+      ["00817-B", "verified"], [null, "missing"], [null, "missing"],
+    ]);
+    const extra = resolveVariants([skuTable(["Цвет", "Артикул"], [["Белый", "0A-1 b"]])], [blue]);
+    assert.deepEqual(extra.colors, [
+      { optionId: "8081", name: "Синий", colorSku: null, skuStatus: "missing" },
+      { optionId: null, name: "Белый", colorSku: "0A-1 b", skuStatus: "verified" },
+    ]);
+
+    for (const second of ["817", "00817-b", "00817- B"]) {
+      const twoSkus = skuTable(["Цвет", "Артикул"], [["Синий", "00817-B"], ["Красный", "900"], ["синий", second]]);
+      const [conflict, other] = resolveVariants([twoSkus], options).colors;
+      assert.deepEqual([conflict.colorSku, conflict.skuStatus], [null, "review"], second);
+      assert.deepEqual([other.colorSku, other.skuStatus], ["900", "verified"], second);
+    }
+    const acrossCards = resolveVariants([russian, skuTable(["Цвет", "Артикул"], [["Синий", "817"]])], options);
+    assert.deepEqual(statuses(acrossCards), [[null, "review"], [null, "missing"]]);
+    const splitCell = skuTable(["Цвет", "Артикул"], [["Синий", "817<br>818"], ["Красный", "900"]]);
+    assert.deepEqual(statuses(resolveVariants([splitCell], options)), [[null, "review"], ["900", "verified"]]);
+
+    const radio = (id) => `<input type="radio" name="option[2300]" value="${id}">`;
+    const byId = skuTable(["Вид", "Артикул"], [[`${radio("8082")} Красный`, "900"], [`${radio("8081")} Синий`, "00817-B"]]);
+    assert.deepEqual(byId.rows[0], { optionId: "8082", name: "Красный", colorSku: "900" });
+    assert.deepEqual(statuses(resolveVariants([byId], options)), [["00817-B", "verified"], ["900", "verified"]]);
+    assert.deepEqual(statuses(resolveVariants([byId], [{ name: "Синий", id: null }, red])), [["00817-B", "verified"], ["900", "verified"]]);
+
+    const swapped = skuTable(["Цвет", "Артикул"], [[`${radio("8082")} Синий`, "999"]]);
+    assert.deepEqual(statuses(resolveVariants([swapped], options)), [[null, "review"], [null, "review"]]);
+    const foreignId = skuTable(["Цвет", "Артикул"], [[`${radio("7000")} Синий`, "999"], ["Красный", "900"]]);
+    assert.deepEqual(statuses(resolveVariants([foreignId], options)), [[null, "review"], ["900", "verified"]]);
+    const sameName = [blue, { name: "синий ", id: "8090" }];
+    assert.deepEqual(statuses(resolveVariants([russian], sameName)), [[null, "review"], [null, "review"], [null, "missing"]]);
+    assert.deepEqual(statuses(resolveVariants([byId], sameName)), [["00817-B", "verified"], [null, "missing"], ["900", "verified"]]);
+
+    const listing = adapter.readDealerListing(dealerPage([
+      dealerCard(`<div class="options-category">${variantTable(["Цвет", "Артикул"], [["Синий", "817"]])}</div>`),
+      dealerCard(`<div class="options-category">${variantTable(["Цвет", "Артикул"], [[`${radio("8082")} Синий`, "999"]])}</div>`, {
+        path: "/10254_shlang_hornet_soft_touch/",
+      }),
+    ]), liveListingUrl, liveListingUrl);
+    assert.deepEqual(listing.costs.map(({ price, rrp }) => [price, rrp]), [[130, 199], [130, 199]]);
+    const cards = groupDealerCards(collectRetail([], adapter.externalIdFromUrl), listing.costs);
+    const [own, contradicted] = ["10253", "10254"].map((id) => resolveVariants(cards.get(id).map((card) => card.variants), options));
+    assert.deepEqual(statuses(own), [["817", "verified"], [null, "missing"]]);
+    assert.deepEqual(statuses(contradicted), [[null, "review"], [null, "review"]]);
+
+    const plain = resolveVariants([skuTable(["Цвет", "Артикул", "Материал"], [["Синий", "817", "силикон"]])], options);
+    const surcharge = resolveVariants([skuTable(["Колір", "Артикул", "Доплата"], [["Синий", "817", "+50 грн"], ["Красный", "900", "0"]])], options);
+    const unclear = resolveVariants([skuTable(["Цвет", "Артикул", ""], [["Синий", "817", "150"], ["Красный", "900", ""]])], options);
+    assert.deepEqual([plain.pricing, surcharge.pricing, unclear.pricing], ["card", "variant", "ambiguous"]);
+    for (const resolved of [plain, surcharge, unclear]) assert.equal(resolved.colors[0].colorSku, "817");
+
+    const pricingOf = (headers, rows) => skuTable(headers, rows).pricing;
+    assert.equal(pricingOf(["Цвет", "Цена"], [["Синий", "130 грн"], ["Красный", "150 грн"]]), "variant");
+    assert.equal(pricingOf(["Цвет", "Ціна"], [["Синий", "130 грн"], ["Красный", ""]]), "ambiguous");
+    assert.equal(pricingOf(["Цвет", "Артикул"], [["Синий (+50 грн)", "817"]]), "variant");
+    assert.equal(pricingOf(["Цвет", "Артикул"], [["Синий 150 ₴", "817"]]), "ambiguous");
+    assert.equal(pricingOf(["Цвет", "Артикул"], [["RAL 9005", "150"]]), "card");
+    assert.equal(resolveVariants([skuTable(["Цвет"], [["Синий"]])], options).pricing, "card");
+    assert.equal(resolveVariants([
+      skuTable(["Цвет", "Артикул"], [["Синий", "817"]]),
+      skuTable(["Цвет", "Доплата"], [["Синий", "+50 грн"]]),
+    ], options).pricing, "variant");
+    assert.deepEqual(resolveVariants([], options), {
+      pricing: "ambiguous",
+      colors: [
+        { optionId: "8081", name: "Синий", colorSku: null, skuStatus: "review" },
+        { optionId: "8082", name: "Красный", colorSku: null, skuStatus: "review" },
+      ],
+      choice: true,
+    });
+  });
+
+  test("dealer variants distinguish layout tables", () => {
+    const layouts = [
+      optionsBlock(optionRadio(2300, 5128, "White", 'checked="checked"') + optionRadio(2300, 5129, "Yellow")),
+      optionsBlock(sliderTable(optionRadio(2300, 5126, "Dark blue", 'checked="checked"'))),
+    ];
+    for (const layout of layouts) {
+      for (const marker of ["opt-cat", ""]) {
+        const table = readTable(layout, { marker });
+        assert.equal(table.status, "absent");
+        assert.deepEqual(table.rows, []);
+        assert.deepEqual([table.pricing, table.choice], ["card", true]);
+      }
+      const resolved = resolveVariants([readTable(layout)], [{ name: "Dark blue", id: "5126" }]);
+      assert.deepEqual(resolved, {
+        pricing: "card",
+        colors: [{ optionId: "5126", name: "Dark blue", colorSku: null, skuStatus: "review" }],
+        choice: true,
+      });
+    }
+
+    const empty = '<div class="options-category"><input type="hidden" name="quantity" value="1" /></div>';
+    assert.deepEqual(readTable(empty, { marker: "" }), { status: "absent", rows: [], pricing: "card", choice: false });
+    assert.deepEqual(readTable(empty), { status: "absent", rows: [], pricing: "card", choice: true });
+    assert.deepEqual(resolveVariants([readTable(empty)], []), { pricing: "card", colors: [], choice: true });
+    assert.deepEqual(resolveVariants([readTable(empty, { marker: "" })], []), { pricing: "card", colors: [], choice: false });
+    assert.deepEqual(readTable("", { marker: "" }), { status: "absent", rows: [], pricing: "card", choice: false });
+
+    const layoutTable = '<div class="options-category"><table><tr><td>Синий</td><td>817</td></tr></table></div>';
+    assert.deepEqual(readTable(layoutTable, { marker: "" }), { status: "absent", rows: [], pricing: "card", choice: false });
+    assert.equal(readTable(optionsBlock(sliderTable(`${optionRadio(2300, 5126, "Dark blue")} +50 грн`))).pricing, "variant");
+    assert.equal(readTable(optionsBlock(`${optionRadio(2300, 5126, "Dark blue")} 150 грн`)).pricing, "ambiguous");
+    assert.equal(readTable(optionsBlock('<select name="option[2300]"><option value="5126">Dark blue (+10%)</option></select>')).pricing, "variant");
+
+    const withoutSku = skuTable(["Колір", "Матеріал"], [["Синий", "силикон"], ["Красный", "силикон"]], { marker: "" });
+    assert.deepEqual(withoutSku, {
+      status: "read",
+      rows: [{ optionId: null, name: "Синий", colorSku: null }, { optionId: null, name: "Красный", colorSku: null }],
+      pricing: "card",
+      choice: true,
+    });
+    assert.deepEqual(statuses(resolveVariants([withoutSku], [blue, red])), [[null, "missing"], [null, "missing"]]);
+    const swatch = '<span title="Dark blue"><img src="/image/5126.webp" alt="Dark blue" /></span>';
+    assert.deepEqual(skuTable(["Вид", "Артикул"], [[swatch, "DB-01"]]).rows, [{ optionId: null, name: "Dark blue", colorSku: "DB-01" }]);
+    assert.equal(resolveVariants([{ status: "read", rows: [], pricing: "per-colour", choice: true }], [blue]).pricing, "ambiguous");
+    const numericId = skuTable(["Цвет", "Артикул"], [['<input type="radio" name="option[2300]" value="8081"> Синий', ""]]);
+    assert.deepEqual(numericId.rows, [{ optionId: "8081", name: "Синий", colorSku: null }]);
+    assert.deepEqual(statuses(resolveVariants([numericId], [blue])), [[null, "missing"]]);
+
+    for (const [headers, rows] of [
+      [["Цвет", "Артикул", "Артикул"], [["Синий", "817", "818"]]],
+      [["Цвет", "Колір", "Артикул"], [["Синий", "Синій", "817"]]],
+      [["Цвет", "Артикул"], [["Синий"]]],
+      [["Цвет", "Артикул"], [["", "817"]]],
+      [["Артикул"], [["817"]]],
+      [["Цвет", "Артикул"], [['<input type="radio" value="1"><input type="radio" value="2"> Синий', "817"]]],
+    ]) {
+      const broken = skuTable(headers, rows);
+      assert.deepEqual([broken.status, broken.rows], ["unreadable", []], JSON.stringify(headers));
+      assert.deepEqual(statuses(resolveVariants([broken], [blue])), [[null, "review"]]);
+      assert.deepEqual(statuses(resolveVariants([broken, skuTable(["Цвет", "Артикул"], [["Синий", "817"]])], [blue])), [[null, "review"]]);
+    }
+    const twoTables = `<div class="options-category">${variantTable(["Цвет", "Артикул"], [["Синий", "817"]]).repeat(2)}</div>`;
+    assert.equal(readTable(twoTables).status, "unreadable");
+    const brokenNode = { type: "tag", name: "div", attribs: {}, get children() { throw new Error("broken node"); } };
+    assert.deepEqual(readVariantTable(brokenNode), { status: "unreadable", rows: [], pricing: "ambiguous", choice: true });
+  });
+
+  test("dealer variants keep card prices and legacy cost checks", () => {
+    const live = fixture("kalyanchik-dealer-listing-live.html");
+    const liveTable = live.slice(live.indexOf("<table>"), live.indexOf("</table>") + "</table>".length);
+    const read = (markup) => adapter.readDealerListing(live.replace(liveTable, markup), liveListingUrl, liveListingUrl);
+    for (const [markup, status, pricing] of [
+      [sliderTable(optionRadio(2300, 5126, "Dark blue")), "absent", "card"],
+      [optionRadio(2300, 5128, "White"), "absent", "card"],
+      [variantTable(["Цвет", "Артикул", "Артикул"], [["Синий", "817", "818"]]), "unreadable", "card"],
+      [variantTable(["Цвет", "Артикул", "Цена"], [["Синий", "817", "140 грн"]]), "read", "variant"],
+      [variantTable(["Цвет", "Артикул"], [["Синий", "817"]]) + "140 грн", "read", "ambiguous"],
+    ]) {
+      const listing = read(markup);
+      assert.deepEqual(listing.costs.map(({ price, rrp }) => [price, rrp]), [[15, 39], [130, 199], [171, 299]], markup);
+      assert.equal(listing.incomplete, false, markup);
+      assert.deepEqual([listing.costs[1].variants.status, listing.costs[1].variants.pricing], [status, pricing], markup);
+      assert.deepEqual(listing.costs.map((cost) => Object.keys(cost)), Array(3).fill(["externalId", "url", "price", "rrp", "listingUrl", "variants"]));
+    }
+
+    const guestView = adapter.readDealerListing(live.replace("btn-buy btn-opt", "btn-buy btn-opt modal-login").replace(
+      '<div class="options-category"></div>',
+      `<div class="options-category">${variantTable(["Цвет", "Артикул"], [["Синий", "111"]])}</div>`
+    ), liveListingUrl, liveListingUrl);
+    assert.deepEqual(guestView.costs.map((cost) => Object.hasOwn(cost, "variants")), [false, true, true]);
+
+    const hose = `${SITE}/10253_shlang_hornet_silikon/`;
+    const alias = `${SITE}/kalyan-hornet-flash/`;
+    const moved = `${SITE}/10400_old_card/`;
+    const shared = `${SITE}/shared-card/`;
+    const page = (externalId, url, price) => ({ externalId, url, price, inStock: true, name: `Item ${externalId}` });
+    const retailCard = (url, price) => ({ url, externalId: adapter.externalIdFromUrl(url), price, inStock: true, name: "Card" });
+    const evidence = collectRetail([
+      { card: retailCard(hose, 199), page: page("10253", hose, 199) },
+      { card: retailCard(alias, 2100), page: page("10300", alias, 2100) },
+      { card: retailCard(moved, 500), page: page("10401", `${SITE}/10401_new_card/`, 500) },
+      { card: retailCard(shared, 700), page: page("10500", `${SITE}/10500_first/`, 700) },
+      { card: retailCard(shared, 700), page: page("10501", `${SITE}/10501_second/`, 700) },
+    ], adapter.externalIdFromUrl);
+    const table = (sku) => skuTable(["Цвет", "Артикул"], [["Синий", sku]]);
+    const dealerCost = (url, price, rrp, listing, variants) => ({
+      externalId: adapter.externalIdFromUrl(url), url, price, rrp, listingUrl: `${SITE}/${listing}/`, ...(variants ? { variants } : {}),
+    });
+    const costs = [
+      dealerCost(hose, 130, 199, "hoses", table("817")),
+      dealerCost(hose, null, null, "sale", table("817")),
+      dealerCost(hose, null, 199, "guest"),
+      dealerCost(alias, 1200, 2100, "hookahs", table("FL-1")),
+      dealerCost(moved, 300, 500, "moved", table("OLD")),
+      dealerCost(shared, 400, 700, "shared", table("AMB")),
+    ];
+
+    const groups = groupDealerCards(evidence, costs);
+    assert.deepEqual([...groups].map(([id, cards]) => [id, cards.map(({ listingUrl }) => listingUrl)]), [
+      ["10253", [`${SITE}/hoses/`, `${SITE}/sale/`]],
+      ["10300", [`${SITE}/hookahs/`]],
+    ]);
+    assert.deepEqual(statuses(resolveVariants(groups.get("10253").map((card) => card.variants), [blue])), [["817", "verified"]]);
+    assert.deepEqual(statuses(resolveVariants(groups.get("10300").map((card) => card.variants), [blue])), [["FL-1", "verified"]]);
+
+    const incomplete = new Set();
+    const result = verifyCosts(evidence, costs, incomplete, () => "run");
+    assert.deepEqual([...result.verified], [["10253", 130], ["10300", 1200]]);
+    assert.deepEqual([...result.rejectedRetailCosts], []);
+    assert.equal(result.dealerRrpRejected, false);
+    assert.deepEqual([...incomplete].sort(), [`${SITE}/moved/`, `${SITE}/shared/`]);
+  });
 
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';

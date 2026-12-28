@@ -3,18 +3,18 @@
 const {
   createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID,
 } = require("node:crypto");
-const { ORDER_UID, getTable, parseOrderItems, tableOf } = require("../api/order/utils/order-stock");
+const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
 const { statusVersion } = require("../api/order/utils/order-commands");
 const { ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { parseComment } = require("./commands");
+const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
+const { exhaustedAttempts, nextAttempt, retryAt } = require("./incoming-retries");
 const { readOrderTelegramConfig } = require("./settings");
 
 const RETENTION_MS = 24 * 60 * 60_000;
 const LEASE_MS = 60_000;
-const MAX_ATTEMPTS = 8;
 const BATCH = 20;
 const CLAIM_LOCK = 815_200_407;
-const PAYMENT_KINDS = ["payment", "partial-refund"];
 
 const hash = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 const scopeOf = ({ botToken, channelId, groupId }) =>
@@ -64,52 +64,13 @@ class UnlinkedPost extends LostClaim {}
 
 const ingressError = () => new Error("Could not store or recover an incoming order comment");
 
-const kindOf = (command) => {
-  if (command?.type === "items" && command.kind === "add" && command.lines.length) return "addition";
-  if (command?.type === "payment" && command.action === "refund" && command.amount !== null) return "partial-refund";
-  return command?.type ?? "note";
-};
-
-const selectNext = (rows, target, now, { positionCount, parcelPositions }) => {
-  const active = rows.filter((row) => row.owner && row.ready_at > now);
-  const direct = rows.find((row) => row.id === target);
-  const originals = new Set(rows.filter((row) => !row.is_edit).map((row) => row.message_id));
-  if (active.length) {
-    // Live statuses may supersede each other during authorization, but an original and its edit must serialize.
-    if (!direct || direct.deferred || active.some((row) => row.deferred)) return;
-    if (active.includes(direct)) return direct;
-    if (direct.kind !== "status" || (direct.is_edit && originals.has(direct.message_id))) return;
-    if (active.some((row) => row.kind !== "status" || (!direct.is_edit && row.message_id === direct.message_id))) return;
-    return direct;
-  }
-  const pendingPositions = new Set();
-  let pendingPayment = false;
-  let pendingAddition = false;
-  for (const row of rows) {
-    const ready = row.ready_at <= now || row === direct;
-    if (row.is_edit) {
-      if (ready && !originals.has(row.message_id)) return row;
-      continue;
-    }
-    const referenced = row.positions ?? parcelPositions?.get(row.id);
-    const positions = typeof referenced === "string" ? JSON.parse(referenced) : referenced ?? [];
-    const blocked = (pendingPayment && row.kind === "partial-refund") ||
-      (pendingAddition && row.kind === "addition") ||
-      positions.some((position) => pendingPositions.has(position) || (pendingAddition && position > positionCount));
-    if (ready && !blocked) return row;
-    if (PAYMENT_KINDS.includes(row.kind)) pendingPayment = true;
-    if (row.kind === "addition") pendingAddition = true;
-    if (row.kind === "items") {
-      for (const position of positions) pendingPositions.add(position);
-    }
-  }
-};
-
 const createIncoming = (strapi, config, processComment) => {
   const db = strapi.db.connection;
   const jobs = incoming(strapi);
   const orders = getTable(strapi, ORDER_UID, ["orderStatus", "statusChangedAt", "statusCommentId", "cancelReason"]);
-  const items = getTable(strapi, ORDER_UID, ["order", "originalItems"]);
+  const dependencyFields = getTable(strapi, ORDER_UID, [
+    "orderStatus", "statusCommentId", "paid", "refund", "order", "originalItems",
+  ]);
   const posts = getTable(strapi, ORDER_POST_UID, ["channelMessageId", "threadMessageId"]);
   const link = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
   const postKey = link.joinColumn.name;
@@ -167,31 +128,40 @@ const createIncoming = (strapi, config, processComment) => {
     return { orderId, id: row?.id };
   });
 
-  const positionDependencies = async (trx, orderId, rows) => {
-    const firstAdd = rows.findIndex((row) => !row.is_edit && row.kind === "addition");
-    if (firstAdd < 0) return {};
-    const later = rows.slice(firstAdd + 1).filter((row) => !row.is_edit);
-    const parcelIds = later.filter((row) => row.kind === "tracking").map((row) => row.id);
-    const parcelPositions = new Map();
-    if (parcelIds.length) {
-      const events = await jobs(trx).whereIn("id", parcelIds).select("id", "event_key", "payload");
+  const dependenciesOf = async (trx, orderId, rows, now) => {
+    if (rows.length < 2 || (!rows[0].is_edit && rows[0].ready_at <= now)) return {};
+    const commands = new Map();
+    const needed = rows.filter((row) => row.kind === "status" ||
+      (!row.is_edit && (row.kind === "tracking" || PAYMENT_KINDS.includes(row.kind))));
+    if (needed.length) {
+      const ids = needed.map((row) => row.id);
+      const events = await jobs(trx).whereIn("id", ids).select("id", "event_key", "payload");
       for (const event of events) {
         try {
-          const positions = open(event).tracking?.positions;
-          if (positions) parcelPositions.set(event.id, positions);
+          commands.set(event.id, commandFacts(open(event)));
         } catch {
           // The normal attempt handles unreadable payloads without blocking other work.
         }
       }
     }
-    if (!parcelPositions.size && !later.some((row) => row.positions)) return {};
-    const order = await tableOf(trx, items).where({ id: orderId }).first(items.columns);
-    // Removed lines keep their numbers. Additions append to the original list.
-    const positionCount = parseOrderItems(order?.originalItems ?? order?.order)?.length ?? 0;
-    return { positionCount, parcelPositions };
+    const needsPositions = rows.some((row) => row.kind === "items") && rows.some((row) => row.kind === "tracking");
+    if (!needsPositions && !rows.some((row) => row.kind === "addition" || row.kind === "status")) return { commands };
+    const order = await tableOf(trx, dependencyFields).where({ id: orderId }).first(dependencyFields.columns);
+    return { order, commands, ...orderPositions(order) };
   };
 
-  const claim = (orderId, target, followUp) => db.transaction(async (trx) => {
+  const dueOrders = () => {
+    const now = Date.now();
+    const due = jobs().where({ scope }).whereNotNull("payload")
+      .where("ready_at", "<=", now).where("expires_at", ">", now)
+      .select("post_id", "updated_at", { bound_order: "order_id" }).as("due");
+    return links(db).join(due, postKey, "due.post_id")
+      .where((q) => q.whereNull("due.bound_order").orWhereColumn("due.bound_order", orderKey))
+      .groupBy(orderKey).select(orderKey).min({ last_visit: "due.updated_at" })
+      .orderBy(["last_visit", orderKey]).limit(BATCH);
+  };
+
+  const claim = (orderId, { target, followUp, visit }) => db.transaction(async (trx) => {
     if (strapi.db.dialect.client === "postgres") {
       await trx.raw("select pg_advisory_xact_lock(?, ?)", [CLAIM_LOCK, orderId]);
     }
@@ -201,8 +171,12 @@ const createIncoming = (strapi, config, processComment) => {
       .where((q) => q.whereNull("order_id").orWhere("order_id", orderId));
     const rows = await pending().where("expires_at", ">", now).forUpdate()
       .orderBy(["event_at", "update_id", "message_id", "id"])
-      .select("id", "kind", "positions", "owner", "message_id", "is_edit", "deferred", "ready_at");
-    const dependencies = await positionDependencies(trx, orderId, rows);
+      .select("id", "kind", "positions", "owner", "message_id", "is_edit", "deferred", "ready_at", "denied");
+    if (visit && rows.length > 1) {
+      // Move visited orders behind unvisited work even when every due row is blocked.
+      await pending().where("ready_at", "<=", now).where("expires_at", ">", now).update({ updated_at: new Date(now) });
+    }
+    const dependencies = await dependenciesOf(trx, orderId, rows, now);
     const next = selectNext(rows, target, now, dependencies);
     if (target && next?.id !== target) {
       await pending().where({ id: target }).whereNull("owner").update({ deferred: true });
@@ -210,17 +184,21 @@ const createIncoming = (strapi, config, processComment) => {
     if (!next || (followUp && !next.deferred)) return;
     const row = await jobs(trx).where({ id: next.id }).first();
     if (!row) return;
-    if (row.attempts >= MAX_ATTEMPTS) {
+    if (exhaustedAttempts(row)) {
       await jobs(trx).where({ id: row.id }).update(retired());
       return { exhausted: true };
     }
+    const budget = nextAttempt(row, now, { open, seal });
+    if (!budget) return;
+    const scheduledAt = !row.owner && row.ready_at > now ? row.ready_at : null;
     const changes = {
+      ...budget,
       owner: randomUUID(), ready_at: now + LEASE_MS, order_id: orderId,
-      attempts: row.attempts + 1, deferred: row.deferred || row.id !== target || row.attempts > 0,
+      deferred: row.deferred || row.id !== target || row.attempts > 0,
     };
     if (!row.order_id) changes.expected = await version(trx, orderId, row.created_at);
     await jobs(trx).where({ id: row.id }).update(changes);
-    return { ...row, ...changes };
+    return { ...row, ...changes, scheduledAt, editedBeforeClaim: editedBeforeClaim(row, rows) };
   });
 
   const attempt = async (row) => {
@@ -254,7 +232,8 @@ const createIncoming = (strapi, config, processComment) => {
     };
     const context = {
       check, commit, refresh: row.deferred, denied: row.denied,
-      editedOnRetry: async (trx) => row.attempts > 1 && Boolean(await jobs(trx)
+      editedBeforeClaim: row.editedBeforeClaim,
+      editedOnRetry: async (trx) => row.deferred && Boolean(await jobs(trx)
         .where({ scope, post_id: row.post_id, message_id: row.message_id, is_edit: true }).first("id")),
       async deny() {
         if (!(await owned().where("ready_at", ">", Date.now()).update({ denied: true }))) throw new LostClaim();
@@ -269,17 +248,19 @@ const createIncoming = (strapi, config, processComment) => {
   };
 
   const retry = async (row) => {
-    const last = row.attempts >= MAX_ATTEMPTS || row.expires_at <= Date.now();
-    const backoff = 5000 * 2 ** (row.attempts - 1);
+    const now = Date.now();
+    const last = exhaustedAttempts(row) || row.expires_at <= now;
     const count = await jobs().where({ id: row.id, owner: row.owner })
-      .update(last ? retired() : { owner: null, deferred: true, ready_at: Date.now() + backoff });
+      .update(last ? retired() : { owner: null, deferred: true, ready_at: retryAt(row, now) });
     if (last) exhausted(strapi, count);
   };
 
   const drain = async (orderId, target, signal) => {
     let outcome;
     for (let n = 0; n < BATCH && !signal?.aborted; n++) {
-      const row = await claim(orderId, outcome ? null : target, Boolean(outcome)).catch(() => { throw ingressError(); });
+      const row = await claim(orderId, {
+        target: outcome ? null : target, followUp: Boolean(outcome), visit: !target && n === 0,
+      }).catch(() => { throw ingressError(); });
       if (!row) break;
       if (row.exhausted) {
         exhausted(strapi, 1);
@@ -313,9 +294,7 @@ const createIncoming = (strapi, config, processComment) => {
     },
     async recover(orderId, signal) {
       if (orderId) return drain(orderId, null, signal);
-      const due = jobs().where({ scope }).whereNotNull("payload")
-        .where("ready_at", "<=", Date.now()).where("expires_at", ">", Date.now()).select("post_id");
-      const linked = await links(db).whereIn(postKey, due).distinct(orderKey).orderBy(orderKey).limit(BATCH);
+      const linked = await dueOrders();
       for (const row of linked) {
         if (signal?.aborted) break;
         await drain(row[orderKey], null, signal);

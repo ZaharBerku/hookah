@@ -98,6 +98,7 @@ test("a send gets at most the time that is left after reserving its record", asy
 test("a call whose answer was lost is repeated by the same owner", async () => {
   const claimNotification = loseAnswers(cms.claim, 1);
   const recordPart = loseAnswers(cms.record, 0);
+  const before = Date.now();
   assert.deepEqual(await deliver({ claimNotification, recordPart }), {
     outcome: "sent"
   });
@@ -105,7 +106,8 @@ test("a call whose answer was lost is repeated by the same owner", async () => {
     ([, { owner }]) => owner
   );
   assert.equal(new Set(owners).size, 1);
-  assert.match(owners[0], /^[A-Za-z0-9_-]{16,64}$/);
+  const [, startedAt] = /^(\d{13})-[0-9a-f-]{36}$/.exec(owners[0]) ?? [];
+  assert.ok(startedAt >= before && startedAt <= Date.now(), owners[0]);
   assert.equal(claimNotification.calls.length, 2);
   assert.deepEqual(sent, ["private part 1", "private part 2"]);
 });

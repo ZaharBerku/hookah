@@ -381,6 +381,28 @@ test("old copies that can be split in several ways are not confirmed, the ones a
   await assert.rejects(registerOrderPosts(strapi, other.id, [single[0], pair[1]]), { name: "PostConflictError" });
 });
 
+test("old posts without marks are never taken for one copy, the ones that stand alone are confirmed", async () => {
+  const alone = await newOrder();
+  const singles = [copyOf(alone, 1, { marked: false }), copyOf(alone, 1, { marked: false })];
+  for (const copy of singles) await registerOrderPosts(strapi, alone.id, copy);
+  await forgetDelivery(...singles);
+  for (const copy of singles) assert.equal(await registerOrderPosts(strapi, alone.id, copy), 1);
+
+  for (const [first, second] of [[9201, 9202], [9204, 9203]]) {
+    const order = await newOrder();
+    const [one, two] = [{ messageId: first, text: textOf() }, { messageId: second, text: "continued" }];
+    await registerOrderPosts(strapi, order.id, [one]);
+    await registerOrderPosts(strapi, order.id, [two], { firstPart: 2 });
+    await assert.rejects(registerOrderPosts(strapi, order.id, [one, two]), { name: "PostConflictError" });
+    await forgetDelivery([one, two]);
+    const stored = await postsOf(strapi, order.id);
+    for (const [posts, firstPart] of [[[one, two], 1], [[one], 1], [[two], 2]]) {
+      await assert.rejects(registerOrderPosts(strapi, order.id, posts, { firstPart }), { name: "PostConflictError" });
+    }
+    assert.deepEqual(await postsOf(strapi, order.id), stored);
+  }
+});
+
 test("postsOf returns the earliest post of each part in part order", async () => {
   const order = await newOrder();
   const one = messageId();

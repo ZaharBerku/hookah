@@ -141,7 +141,8 @@ export const deliverOrder = async (
   const hasTime = () => deps.timeLeft() >= deliveryTimeMs(deps.callMs);
   if (!hasTime()) return { outcome: "skipped", reason: "TIME" };
 
-  const owner = randomUUID();
+  // The CMS tells by the time that a delayed call belongs to a sender that has given up.
+  const owner = `${Date.now()}-${randomUUID()}`;
   let parts: RenderedOrderPost[] | undefined;
   let unusable = false;
   try {

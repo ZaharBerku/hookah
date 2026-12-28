@@ -9,6 +9,7 @@ const { STATUS } = require("./texts");
 const DELIVERY_VERSION = 1;
 const NOTIFY_CLAIM_TTL_MS = 2 * 60 * 1000;
 const MAX_REMEMBERED = 10;
+const TIMED_OWNER = /^(\d{13})-/;
 const ORDER_LINE = /^\s*№ (\d+)(?: \((\d+)\/(\d+)\))?\s*$/mu;
 
 // A part that stays `sending` may be in the channel. Only its sender, its forward or an operator can say so.
@@ -57,16 +58,41 @@ const leaseFrom = (now) => new Date(now.getTime() + NOTIFY_CLAIM_TTL_MS).toISOSt
 
 const remember = (list, value) => [...(list ?? []).filter((known) => known !== value), value].slice(-MAX_REMEMBERED);
 
-/** A delivery that has not started is rendered anew, but a dismissed attempt can still turn up in the channel. */
-const keepDelivery = (delivery) =>
-  isStarted(delivery) || delivery?.parts.some((part) => part.dismissed) ? delivery : null;
+/**
+ * A delivery that has not started is rendered anew, so its parts go. A dismissed attempt can still turn up in the
+ * channel, and a call of a released sender can still arrive, so these stay until the order is posted.
+ */
+const keepDelivery = (delivery) => {
+  if (isStarted(delivery) || delivery?.parts.some((part) => part.dismissed)) return delivery;
+  return delivery?.released ? { ...delivery, parts: [] } : null;
+};
 
 const takeBack = (part) => Object.assign(part, { state: "waiting", owner: null });
 
+/** When a sender started, by the time in its ID. Null when there is none or it is too far ahead to be trusted. */
+const startOf = (owner, now) => {
+  const startedAt = Number(TIMED_OWNER.exec(owner)?.[1]);
+  return startedAt <= now.getTime() + NOTIFY_CLAIM_TTL_MS ? startedAt : null;
+};
+
 /** Ends the turn of `owner` for good. A call of it that the network has delayed gets no part any more. */
-const release = (delivery, owner) => {
-  delivery.released = remember(delivery.released, owner);
+const release = (delivery, owner, now) => {
+  const known = (delivery.released ?? []).filter((other) => other !== owner);
+  // Forgetting a sender ends the turn of all that started no later. Without its time all such senders wait for a while.
+  if (known.length === MAX_REMEMBERED) {
+    const startedAt = startOf(known.shift(), now);
+    if (startedAt === null) delivery.refusedUntil = leaseFrom(now);
+    else delivery.releasedThrough = Math.max(startedAt, delivery.releasedThrough ?? 0);
+  }
+  delivery.released = [...known, owner];
   if (delivery.owner === owner) Object.assign(delivery, { owner: null, leaseUntil: null });
+};
+
+const isReleased = (delivery, owner, now) => {
+  if (!delivery || delivery.owner === owner) return false;
+  if (delivery.released?.includes(owner)) return true;
+  const startedAt = startOf(owner, now);
+  return startedAt === null ? timeOf(delivery.refusedUntil) > now.getTime() : startedAt <= delivery.releasedThrough;
 };
 
 const isComplete = (delivery) => delivery.parts.every((part) => part.state === "sent");
@@ -141,7 +167,7 @@ const finishDelivery = async (strapi, orderId, deliveryId) => {
 };
 
 /** Applies an operator's decision to the attempt it names. Repeating a decision never touches a later attempt. */
-const decide = async (context, delivery, { part, attempt, messageId }) => {
+const decide = async (context, delivery, { part, attempt, messageId }, now) => {
   const target = delivery?.parts[part - 1];
   const applied = messageId === null
     ? target?.dismissed?.includes(attempt)
@@ -151,7 +177,7 @@ const decide = async (context, delivery, { part, attempt, messageId }) => {
     throw new DeliveryConflictError(`This attempt to send part ${part} is not waiting for a decision`);
   }
   if (messageId === null) {
-    release(delivery, target.owner);
+    release(delivery, target.owner, now);
     takeBack(target).dismissed = remember(target.dismissed, attempt);
   } else await receive(context, delivery, part - 1, messageId);
 };
@@ -179,7 +205,7 @@ const claimDelivery = async (strapi, orderId, { owner, parts = null, repost = fa
     const answer = (delivery) => ({ notified, posted, delivery });
     let { delivery } = order;
 
-    if (delivery?.released?.includes(owner)) return answer({ state: "paused" });
+    if (isReleased(delivery, owner, now)) return answer({ state: "paused" });
     if (isLeased(order, now)) {
       const asked = delivery?.parts.findIndex((part) => part.state === "sending" && part.owner === owner) ?? -1;
       return answer(asked >= 0 ? instructionOf(delivery, asked) : { state: "busy" });
@@ -187,7 +213,7 @@ const claimDelivery = async (strapi, orderId, { owner, parts = null, repost = fa
     if (resolve) {
       const posts = delivery ? 0 : await registeredWith(context, orderId, resolve);
       if (posts) return answer(doneWith(posts));
-      await decide(context, delivery, resolve);
+      await decide(context, delivery, resolve, now);
     }
     const wanted = repost ? !posted : !notified;
     const open = order.status === STATUS.processing;
@@ -206,9 +232,9 @@ const claimDelivery = async (strapi, orderId, { owner, parts = null, repost = fa
     }
     if (!started) {
       delivery = {
+        ...delivery,
         version: DELIVERY_VERSION,
         id: newId(),
-        ...(delivery?.released && { released: delivery.released }),
         parts: parts.map(({ text, snapshot }, index) => {
           const dismissed = delivery?.parts[index]?.dismissed;
           return { text, ...(snapshot && { snapshot }), state: "waiting", ...(dismissed && { dismissed }) };
@@ -252,8 +278,8 @@ const recordPart = async (strapi, orderId, { id, owner, part, outcome, messageId
       const cancelled = delivery ?? { version: DELIVERY_VERSION, id: newId(), leaseUntil, parts: [] };
       const target = cancelled.parts.find((candidate) => candidate.state === "sending" && candidate.owner === owner);
       if (target) takeBack(target);
-      release(cancelled, owner);
-      await save({ notifyDelivery: cancelled });
+      release(cancelled, owner, now);
+      await save({ notifyDelivery: keepDelivery(cancelled) });
       return { state: "paused" };
     }
 
@@ -282,7 +308,7 @@ const recordPart = async (strapi, orderId, { id, owner, part, outcome, messageId
       // The sender wants no more, so a next part it was given earlier has not been sent.
       const given = delivery.parts[part];
       if (target.state === "sent" && given?.state === "sending" && given.owner === owner) takeBack(given);
-      release(delivery, owner);
+      release(delivery, owner, now);
       if (target.state === "sending") next = uncertainStep(delivery, part - 1);
       else next = { state: delivery.owner === null ? "paused" : "busy" };
     }

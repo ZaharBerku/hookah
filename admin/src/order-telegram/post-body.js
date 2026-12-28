@@ -13,6 +13,9 @@ const ITEM_BLOCK = new RegExp(
   "gm",
 );
 
+const ITEM_LABELS = ["Назва", "Кількість", "Ціна", "Знижка"].map((label) => `<b>${label}:</b>`);
+const DECIMAL = /^\d+(?:\.\d+)?$/;
+
 const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+) грн/g;
 const DISCOUNTED_AMOUNT_LINE =
   /💵 <b>Загальна сума зі знижкою:<\/b> (\d+) грн/g;
@@ -259,19 +262,25 @@ const postMatchesItems = (baseTexts, items) => {
   );
 };
 
+const readTextLine = ([, , emoji, name, , quantity, price, discount], index) => {
+  const line = { name, quantity: Number(quantity), price: Number(price), discount: Number(discount) };
+  const valid = emoji === keycap(index + 1) && name.trim() !== "" &&
+    Number.isSafeInteger(line.quantity) && line.quantity > 0 &&
+    DECIMAL.test(price) && line.price <= Number.MAX_SAFE_INTEGER &&
+    DECIMAL.test(discount) && line.discount <= 100;
+  return valid ? line : null;
+};
+
 /** The lines and totals a copy without display data shows, null when they do not make up a whole order. */
 const readTextDisplay = (baseTexts) => {
   const text = baseTexts.join("\n");
-  const blocks = [...text.matchAll(ITEM_BLOCK)];
+  const lines = [...text.matchAll(ITEM_BLOCK)].map(readTextLine);
   const [amounts, discounted] = [AMOUNT_LINE, DISCOUNTED_AMOUNT_LINE].map((pattern) => [...text.matchAll(pattern)]);
-  const whole = blocks.length > 0 && blocks.every(([, , emoji], index) => emoji === keycap(index + 1)) &&
+  // A line the pattern does not match can be free of charge, then the totals do not show that it is missing.
+  const whole = lines.length > 0 && !lines.includes(null) &&
+    ITEM_LABELS.every((label) => text.split(label).length === lines.length + 1) &&
     amounts.length === 1 && discounted.length === 1;
-  return whole ? {
-    lines: blocks.map(([, , , name, , quantity, price, discount]) => ({
-      name, quantity: Number(quantity), price: Number(price), discount: Number(discount),
-    })),
-    totals: [Number(amounts[0][1]), Number(discounted[0][1])],
-  } : null;
+  return whole ? { lines, totals: [Number(amounts[0][1]), Number(discounted[0][1])] } : null;
 };
 
 module.exports = { patchPostTexts, postMatchesItems, readTextDisplay };

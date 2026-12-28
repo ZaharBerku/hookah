@@ -18,6 +18,7 @@ const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
 const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
 const { PostBodyError, refreshOrderHeader } = require("../src/order-telegram/header.js");
+const { TelegramError } = require("../src/supplier-watch/telegram");
 const {
   changeOrderItems,
   loadOrderView,
@@ -750,6 +751,7 @@ test("texts that do not line up keep the bodies, refresh the header and fail", a
   const [row] = await storedPosts(order);
   assert.equal(row.text, headerOnly);
   assert.equal(row.baseText, null);
+  assert.equal(await jobs(order).first(), undefined);
 });
 
 test("an unchanged two-post order edits only the header of the first post", async () => {
@@ -1002,6 +1004,12 @@ test("a stale continuation needs confirmation of non-delivery before another sen
   assert.equal((await addItem(order, product)).outcome, "changed");
   await stampStatus(order, SHIPPED);
   await assert.rejects(refreshOrderHeader(strapi, order.id), /already has a delivery claim/);
+  const headerOnly = replaceHeader(first, SHIPPED_HEADER);
+  assert.deepEqual(edits().map(({ params }) => params), [editOf(firstId, headerOnly)]);
+  const [updated, totals, blocked] = await storedPosts(order);
+  assert.deepEqual([updated.header, updated.text, updated.baseText], [SHIPPED_HEADER, headerOnly, null]);
+  assert.equal(totals.text, totalsPart);
+  assert.equal(blocked.channelMessageId, null);
   await assert.rejects(refreshOrderHeader(strapi, order.id, {
     retryMissing: { id: claim.id, claimedAt: claim.updatedAt },
   }), /already has a delivery claim/);
@@ -1084,6 +1092,100 @@ const due = async (order) => {
   assert.equal(await jobs(order).update({ ready_at: 0 }), 1);
 };
 const replaceWorker = () => Object.create(strapi);
+
+test("a lost continuation updates the known header and keeps the late edit correction", async (t) => {
+  const order = await itemOrder([1]);
+  const base = singlePost(order.items, ["x".repeat(4060 - singlePost(order.items).length)]);
+  const [id] = await postTexts(order, [base]);
+  const log = captureErrorLogs(strapi);
+  t.after(log.restore);
+  await stampStatus(order, SHIPPED);
+  client.failWith(new TelegramError("edit timed out"));
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /edit timed out/);
+  client.failWith(null);
+  await addItem(order, order.items[0]);
+  await stampStatus(order, DONE);
+  const timeout = new TelegramError("send timed out");
+  client.failAfterSending(timeout);
+  await assert.rejects(refreshOrderHeader(strapi, order.id),
+    (error) => error instanceof PostBodyError && error.cause === timeout);
+  const [post, claim] = await storedPosts(order);
+  assert.ok(post.header.includes(DONE));
+  assert.equal(post.text, replaceHeader(base, post.header));
+  assert.equal(post.baseText, null);
+  assert.equal(claim.channelMessageId, null);
+  assert.deepEqual(edits().at(-1).params, editOf(id, post.text));
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /already has a delivery claim/);
+  assert.equal(edits().length, 2);
+  const correction = await jobs(order).first();
+  assert.ok(correction.ready_at > Date.now());
+  t.mock.timers.enable({ apis: ["Date"], now: Number(correction.ready_at) + 1 });
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.deepEqual(edits().slice(1).map(({ params }) => params), [editOf(id, post.text), editOf(id, post.text)]);
+  assert.equal(client.calls.filter(({ method }) => method === "sendMessage").length, 1);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a failed fallback edit retries the header with the last published body without resending", async (t) => {
+  const order = await itemOrder([1]);
+  const base = singlePost(order.items, ["x".repeat(3930 - singlePost(order.items).length)]);
+  const [id] = await postTexts(order, [base]);
+  await addItem(order, order.items[0]);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const previous = await storedPost(order);
+  assert.notEqual(previous.text, base);
+  await addItem(order, order.items[0], 2);
+  await stampStatus(order, SHIPPED);
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  const failed = new Error("edit failed");
+  client.failAfterSending(new TelegramError("ambiguous delivery", 502));
+  client.failFor(id, failed);
+  await assert.rejects(refreshOrderHeader(strapi, order.id), (error) => error === failed);
+  const [unchanged, claim] = await storedPosts(order);
+  assert.equal(unchanged.text, previous.text);
+  assert.equal(claim.channelMessageId, null);
+  const next = replaceWorker();
+  next.orderTelegramClient = fakeClient();
+  await due(order);
+  await worker().recoverOrderRefreshes(next, order.id);
+  const expected = replaceHeader(previous.text, SHIPPED_HEADER);
+  assert.deepEqual(next.orderTelegramClient.calls, [{ method: "editMessageText", params: editOf(id, expected) }]);
+  const [stored, pending] = await storedPosts(order);
+  assert.equal(stored.text, expected);
+  assert.equal(stored.baseText, base);
+  assert.equal(pending.id, claim.id);
+  assert.equal(pending.channelMessageId, null);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a rate-limited continuation releases its claim and respects retry_after across workers", async (t) => {
+  const order = await itemOrder([1]);
+  const base = singlePost(order.items, ["x".repeat(4060 - singlePost(order.items).length)]);
+  await postTexts(order, [base]);
+  await addItem(order, order.items[0]);
+  await jobs(order).update({ attempts: 7 });
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const limited = new TelegramError("rate limited", 429, 901);
+  client.failWith(limited);
+  await assert.rejects(refreshOrderHeader(strapi, order.id),
+    (error) => error instanceof PostBodyError && error.cause === limited);
+  assert.equal((await storedPosts(order)).length, 1);
+  assert.equal(Number((await jobs(order).first()).ready_at), now + 901_000);
+  client.failWith(null);
+  t.mock.timers.tick(900_000);
+  assert.equal(await refreshOrderHeader(replaceWorker(), order.id), "pending");
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.equal(client.calls.length, 1);
+  t.mock.timers.tick(1000);
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  const [post, continuation] = await storedPosts(order);
+  assert.match(post.text, /200 грн/);
+  assert.ok(continuation.channelMessageId);
+  assert.equal(client.calls.filter(({ method }) => method === "sendMessage").length, 2);
+  assert.equal(await jobs(order).first(), undefined);
+});
 
 test("a failed manual refresh survives restart with carrier polling disabled", async (t) => {
   const order = await postedOrder();
@@ -1273,7 +1375,6 @@ test("manual work recorded before a post exists survives late binding and rollba
 });
 
 test("a timed-out edit accepted after a newer edit gets one delayed correction", async (t) => {
-  const { TelegramError } = require("../src/supplier-watch/telegram");
   const order = await postedOrder();
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
@@ -1309,7 +1410,29 @@ test("a timed-out edit accepted after a newer edit gets one delayed correction",
   assert.equal(await jobs(order).first(), undefined);
 });
 
-test("a refresh never exposes private work and drops expired or exhausted retries", async (t) => {
+test("a permanent rejection on one part still allows a late correction on another", async (t) => {
+  const order = await itemOrder();
+  const [first, second] = await postTexts(order, splitPosts(order.items));
+  await removeLines(order, REASON.supplierOut, [{ position: 3, quantity: null }]);
+  client.failWith(new TelegramError("Telegram request timed out"));
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /timed out/);
+  assert.equal(edits()[0].params.message_id, second);
+  client.failWith(null);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const correction = await jobs(order).first();
+  const [, corrected] = await storedPosts(order);
+  await stampStatus(order, SHIPPED);
+  const refused = new TelegramError("message to edit not found", 400);
+  client.failFor(first, refused);
+  client.calls.length = 0;
+  t.mock.timers.enable({ apis: ["Date"], now: Number(correction.ready_at) + 1 });
+  await assert.rejects(refreshOrderHeader(strapi, order.id), (error) => error === refused);
+  assert.deepEqual(edits().map(({ params }) => params.message_id), [first, second]);
+  assert.equal(edits()[1].params.text, corrected.text);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a refresh never exposes private work and drops permanent failures and expired retries", async (t) => {
   const uid = "api::order-refresh.order-refresh";
   for (const attr of Object.values(require("../src/api/order-refresh/content-types/order-refresh/schema.json").attributes)) {
     assert.equal(attr.private, true);
@@ -1319,19 +1442,44 @@ test("a refresh never exposes private work and drops expired or exhausted retrie
   const order = await postedOrder();
   const log = captureErrorLogs(strapi);
   t.after(log.restore);
-  client.failWith(new Error("private data 380000000000"));
+  client.failWith(new TelegramError("private data 380000000000", 403));
   await f.updateOrder(order, { orderStatus: SHIPPED });
   await settle();
-  await jobs(order).update({ attempts: 7, ready_at: 0 });
-  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
   assert.equal(await jobs(order).first(), undefined);
-  assert.match(JSON.stringify(log.logged), /exhausted/i);
+  assert.match(JSON.stringify(log.logged), /HTTP 403/);
   assert.doesNotMatch(JSON.stringify(log.logged), /380000000000/);
+  client.failWith(new Error("connection lost"));
   await f.updateOrder(order, { orderStatus: DONE });
   await settle();
-  await jobs(order).update({ expires_at: 0 });
+  assert.equal(await jobs(order).update({ expires_at: 0 }), 1);
   delete strapi.orderTelegramClient;
   strapi.config.set("order-telegram", {});
   await worker().recoverOrderRefreshes(replaceWorker());
   assert.equal(await jobs(order).first(), undefined);
+});
+
+test("transient edits keep a finite backoff and never extend the original expiry", async (t) => {
+  const order = await postedOrder();
+  const log = captureErrorLogs(strapi);
+  t.after(log.restore);
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  client.failWith(new TelegramError("unavailable", 503));
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await settle();
+  const expires = now + 24 * 60 * 60_000;
+  assert.equal(Number((await jobs(order).first()).ready_at), now + 5000);
+  await jobs(order).update({ attempts: 1024, ready_at: 0 });
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  const retry = await jobs(order).first();
+  assert.ok(retry);
+  assert.equal(Number(retry.expires_at), expires);
+  assert.ok(retry.ready_at > now && retry.ready_at <= now + 15 * 60_000);
+  t.mock.timers.tick(Number(retry.ready_at) - now);
+  client.failWith(new TelegramError("rate limited", 429, Number.MAX_SAFE_INTEGER));
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  const paused = await jobs(order).first();
+  assert.equal(Number(paused.ready_at), expires);
+  assert.equal(Number(paused.expires_at), expires);
+  assert.equal(edits().length, 3);
 });

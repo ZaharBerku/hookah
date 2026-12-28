@@ -1138,6 +1138,42 @@ test("old pending headers and a new tracking failure recover while carrier polli
   }
 });
 
+test("new and adopted tracking repairs survive an outage past eight attempts", async (t) => {
+  const { recoverOrderRefreshes } = require("../src/order-telegram/refresh-worker");
+  const { order, ttn } = await tracked();
+  const { order: legacy } = await tracked();
+  const ids = [order.id, legacy.id];
+  const pending = () => f.db("order_refreshes").whereIn("order_id", ids);
+  await f.orders().where({ id: legacy.id }).update({ status: DONE });
+  const started = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now: started });
+  t.mock.method(strapi.log, "error", () => {});
+  telegram.fail("editMessageText", new Error("connection reset"));
+  assert.equal((await poll([row(ttn)])).done, 1);
+  strapi.config.set("order-tracking", { mode: "off" });
+  await f.db(TRACKING).where({ order_id: legacy.id }).update({ pending_header: "before-upgrade" });
+  for (let i = 0; i < 9; i++) {
+    await recoverOrderRefreshes(strapi);
+    t.mock.timers.tick(15 * 60_000);
+  }
+  const rows = await pending();
+  assert.equal(rows.length, 2);
+  for (const job of rows) {
+    assert.ok(job.attempts >= 9);
+    assert.equal(Number(job.expires_at), started + 24 * 60 * 60_000);
+  }
+  telegram.fail("editMessageText", null);
+  telegram.calls.length = 0;
+  await recoverOrderRefreshes(strapi);
+  for (const id of ids) {
+    const [post] = await postsOf(strapi, id);
+    assert.ok(post.header.includes(DONE));
+    const edits = telegram.calls.filter(({ method, params }) => method === "editMessageText" && params.message_id === post.channelMessageId);
+    assert.deepEqual(edits.map(({ params }) => params.text), [post.text]);
+  }
+  assert.deepEqual(await pending(), []);
+});
+
 test("a rejected tracking commit does not announce a delivery", { skip: dialect !== "postgres" }, async () => {
   const { order, ttn } = await tracked();
   await f.db.raw(`create function reject_tracking() returns trigger language plpgsql as

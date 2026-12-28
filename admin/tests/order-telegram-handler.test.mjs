@@ -26,7 +26,8 @@ const { PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
 const { describeMessage, saveComment } = require("../src/order-telegram/comments.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
 const { syncOrderToSheet } = require("../src/order-report/sheet-sync");
-const { SHIPMENTS, recipientKey, readTracking } = require("../src/order-tracking/store");
+const { COMMANDS, SHIPMENTS, recipientKey, readTracking } = require("../src/order-tracking/store");
+const { replies: trackingReplies } = require("../src/order-tracking/uk");
 const { REVIEW_UID } = require("../src/reviews/content-types.js");
 
 const CHANNEL_ID = -1001000000001;
@@ -2316,6 +2317,72 @@ test("a shipment and its command receipt commit together without leaking the num
   const comment = await commentRow(parcel.message.message_id);
   assert.doesNotMatch(JSON.stringify([comment, logs.logged, replies()]), new RegExp(number));
 });
+
+for (const [outcome, failures] of [["tracking", 1], ["tracking", 2], ["pending", 2]]) {
+  const failedReads = failures === 1 ? "one failed tracking read" : "two failed tracking reads";
+  test(`a committed ${outcome} response is sent once after ${failedReads}`, async (t) => {
+    const order = await postedOrder();
+    const number = String(20450000000000 + order.id);
+    const parcel = say(order, `📦 ${number}`);
+    if (outcome === "pending") {
+      assert.equal(await handle(parcel), "tracking");
+      client.calls.length = 0;
+    }
+    const update = outcome === "pending" ? say(order, "📦 remove 1") : parcel;
+    const messageId = update.message.message_id;
+    const warnings = [];
+    t.mock.method(strapi.log, "warn", (...args) => warnings.push(args));
+    let reads = 0;
+    const interrupt = (row, query) => {
+      if (!query.sql.includes(COMMANDS) || query.method !== "first" || Number(row?.message_id) !== messageId) return;
+      if (++reads <= failures) throw new Error(`Lost receipt for ${number}`);
+    };
+    f.db.on("query-response", interrupt);
+    try {
+      assert.equal(await handle(update), outcome);
+    } finally {
+      f.db.off("query-response", interrupt);
+    }
+    assert.equal(reads, 2);
+    assert.equal(await handle(update, makeHandler()), "duplicate");
+    const receipt = await f.db(COMMANDS).where({ message_id: messageId }).first();
+    const state = await readTracking(f.db, order.id);
+    assert.equal(state.version, 1);
+    assert.deepEqual(state.shipments.map(({ ttn }) => ttn), [number]);
+    assert.doesNotMatch(JSON.stringify([warnings, replies()]), new RegExp(number));
+    if (outcome === "pending") {
+      assert.match(receipt.token, /^[a-f0-9]{12}$/);
+      assertReply(messageId, trackingReplies.confirm(trackingReplies.remove(1, number.slice(-4)), receipt.token));
+      assert.ok(!JSON.stringify(warnings).includes(receipt.token));
+      assert.equal(await handle(say(order, `📦 confirm ${receipt.token}`)), "tracking");
+      assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+    } else {
+      assertReply(messageId, trackingReplies.progress(1, 1));
+    }
+  });
+}
+
+for (const failure of ["missing receipt", "failed commit"]) {
+  test(`a tracking command gives no success on a ${failure}`, { skip: !process.env.STRAPI_TEST_PG_URL }, async () => {
+    const order = await postedOrder();
+    const parcel = say(order, `📦 ${20450000000000 + order.id}`);
+    const reject = failure === "failed commit";
+    const action = reject ? "raise exception 'rejected at commit'"
+      : "delete from order_tracking_commands where message_id = NEW.message_id";
+    await f.db.raw(`create function invalidate_tracking_receipt() returns trigger language plpgsql as
+      $$ begin ${action}; return null; end $$`);
+    await f.db.raw(`create constraint trigger invalidate_tracking_receipt after insert on order_tracking_commands
+      deferrable initially deferred for each row execute function invalidate_tracking_receipt()`);
+    try {
+      await assert.rejects(handler.handle(parcel), { message: "Could not process a tracking command", retryable: true });
+      assert.deepEqual(replies(), []);
+      assert.equal((await readTracking(f.db, order.id)).version, reject ? 0 : 1);
+    } finally {
+      await f.db.raw("drop trigger invalidate_tracking_receipt on order_tracking_commands");
+      await f.db.raw("drop function invalidate_tracking_receipt()");
+    }
+  });
+}
 
 test("a delayed edit cannot cancel a shipment, but a fresh correction still can", async () => {
   const order = await itemOrder([1]);

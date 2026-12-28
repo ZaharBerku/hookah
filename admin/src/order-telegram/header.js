@@ -15,8 +15,8 @@ const { formatHeader, replaceHeader } = require("./status");
 const { EMOJI_BY_STATUS, TEXT_MAX, continuationTitle } = require("./texts");
 
 class PostBodyError extends Error {
-  constructor(message) {
-    super(message);
+  constructor(message, options) {
+    super(message, options);
     this.name = "PostBodyError";
   }
 }
@@ -37,6 +37,12 @@ const serializePerOrder = (strapi, orderId, work) => {
 };
 
 const isNotModified = (error) => /message is not modified/i.test(String(error?.message ?? ""));
+
+const isRejection = (error) => error instanceof TelegramError && error.status >= 400 && error.status < 500;
+
+const isPermanent = (error) => isRejection(error) && ![408, 425, 429].includes(error.status);
+
+const deliveryError = (error) => error instanceof PostBodyError ? error.cause : error;
 
 const withHeader = (post, text, header) => (post.part === 1 ? replaceHeader(text, header) : text);
 
@@ -84,7 +90,7 @@ const sendContinuation = async (strapi, client, job, part, text, retryMissing) =
       link_preview_options: { is_disabled: true },
     });
   } catch (error) {
-    if (error instanceof TelegramError && error.status >= 400 && error.status < 500) {
+    if (isRejection(error)) {
       await releaseContinuation(strapi, orderId, part, claimedAt);
     }
     throw error;
@@ -116,9 +122,7 @@ const readProjection = async (strapi, orderId, trx) => {
     payment: order,
   });
   const plan = await planTexts(strapi, posted, header, order, trx);
-  const targets = plan.targets ?? posts.map((post) => withHeader(post, post.text ?? "", header));
-
-  return { posts, header, plan, targets };
+  return { posts, header, plan };
 };
 
 const refreshNow = async (strapi, client, job, { retryMissing, signal }) => {
@@ -128,21 +132,30 @@ const refreshNow = async (strapi, client, job, { retryMissing, signal }) => {
     job.recheck = {};
     return projection;
   }
-  const { posts, header, plan, targets } = projection;
+  const { posts, header, plan } = projection;
   for (const id of Object.keys(job.recheck)) {
     if (!posts.some((post) => post.id === Number(id))) delete job.recheck[id];
   }
   let updated = false;
-  for (const [offset, text] of targets.slice(posts.length).entries()) {
+  let bodyFailure = plan.failure && new PostBodyError(`Order ${orderId} post bodies were not refreshed: ${plan.failure}`);
+  const targets = plan.targets ?? [];
+  for (let index = posts.length; index < targets.length; index++) {
     if (signal?.aborted) throw new Superseded();
     await prepareRequest(strapi, job);
-    await sendContinuation(strapi, client, job, partAt(posts, posts.length + offset), text, retryMissing);
+    try {
+      await sendContinuation(strapi, client, job, partAt(posts, index), targets[index], retryMissing);
+    } catch (error) {
+      bodyFailure = error instanceof PostBodyError ? error : new PostBodyError(error.message, { cause: error });
+      break;
+    }
     updated = true;
   }
+  let editFailure;
   for (const [index, post] of posts.entries()) {
-    const text = targets[index];
+    const text = bodyFailure ? withHeader(post, post.text ?? "", header) : targets[index];
     const uncertain = job.pending.has(post.id) || job.recheck[post.id] <= Date.now();
-    if (text === (post.text ?? "") && !uncertain) continue;
+    if (!uncertain && (editFailure || text === (post.text ?? ""))) continue;
+    if (bodyFailure?.cause?.retryAfter) throw bodyFailure.cause;
     if (signal?.aborted) throw new Superseded();
     await prepareRequest(strapi, job, post.id);
     try {
@@ -155,27 +168,36 @@ const refreshNow = async (strapi, client, job, { retryMissing, signal }) => {
       });
     } catch (error) {
       if (!isNotModified(error)) {
-        job.uncertain = error instanceof TelegramError && !(error.status >= 400 && error.status < 500);
+        if (isPermanent(error)) {
+          // A rejected part must not strand another part's late correction.
+          editFailure ??= error;
+          continue;
+        }
+        job.uncertain = error instanceof TelegramError && !isRejection(error);
         throw error;
       }
     }
     const data = { text };
     if (post.part === 1) data.header = header;
-    if (plan.targets && post.baseText === null && plan.patched[index] !== plan.bases[index]) {
+    if (!bodyFailure && post.baseText === null && plan.patched[index] !== plan.bases[index]) {
       data.baseText = plan.bases[index];
     }
     await saveEdit(strapi, job, post, data);
     updated = true;
   }
-  if (plan.failure) throw new PostBodyError(`Order ${orderId} post bodies were not refreshed: ${plan.failure}`);
+  if (editFailure) throw editFailure;
+  if (bodyFailure) throw bodyFailure;
   return updated ? "updated" : "unchanged";
 };
 
 const refreshFailure = (strapi, orderId, error) => {
-  if (error instanceof PostBodyError) return strapi.log.error(error.message);
-  const reason = /message to edit not found/i.test(error?.message) ? "message to edit not found"
-    : error instanceof TelegramError && Number.isInteger(error.status) ? `HTTP ${error.status}` : "delivery deferred";
-  strapi.log.error(`Order ${orderId} header was not refreshed in Telegram: ${reason}`);
+  const body = error instanceof PostBodyError;
+  if (body && !error.cause) return strapi.log.error(error.message);
+  const cause = deliveryError(error);
+  const reason = /message to edit not found/i.test(cause?.message) ? "message to edit not found"
+    : cause instanceof TelegramError && Number.isInteger(cause.status) ? `HTTP ${cause.status}` : "delivery deferred";
+  const subject = body ? "post bodies were" : "header was";
+  strapi.log.error(`Order ${orderId} ${subject} not refreshed in Telegram: ${reason}`);
 };
 
 const drain = async (strapi, orderId, options) => {
@@ -192,7 +214,8 @@ const drain = async (strapi, orderId, options) => {
     } catch (error) {
       failure = error;
     }
-    if (await finishRefresh(strapi, job, outcome, failure)) continue;
+    const cause = deliveryError(failure);
+    if (await finishRefresh(strapi, job, outcome, isPermanent(cause) ? null : cause)) continue;
     if (failure) throw failure;
     return outcome === "gone" ? "no-post" : outcome;
   }

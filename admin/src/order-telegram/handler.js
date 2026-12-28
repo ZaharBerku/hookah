@@ -176,6 +176,12 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     if (await refreshPosts(orderId)) await reply(messageId, REPLIES.postFailed);
   };
 
+  // The inbox has verified the outer COMMIT. A failed follow-up read cannot undo the saved decision.
+  const checkReceipt = (orderId, read) => read().catch(read).catch(() => {
+    strapi.log.warn(`Order ${orderId} command receipt could not be reread after commit`);
+    return "committed";
+  });
+
   const handleCommand = async (orderId, comment, described, command, isEdit, shippingNote, context) => {
     const { messageId, authorName, authorId } = described;
     const payment = command.type === "payment";
@@ -203,12 +209,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       if (await context.notify()) await reply(messageId, failure);
       throw new Error("Could not process the order command");
     }
-    // The inbox has verified the outer COMMIT. A failed follow-up read cannot undo the saved decision.
-    const readReceipt = () => verifyCommand(strapi, comment, result);
-    const verified = await readReceipt().catch(readReceipt).catch(() => {
-      strapi.log.warn(`Order ${orderId} command receipt could not be reread after commit`);
-      return "committed";
-    });
+    const verified = await checkReceipt(orderId, () => verifyCommand(strapi, comment, result));
     if (verified === "superseded") {
       if (payment || items) {
         queueOrderReport(strapi, orderId);
@@ -277,9 +278,12 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
         messageId, comment, actor, admin, now, unchecked,
         matchesPost: (current) => linesMatchPost(strapi, current), mismatch: REPLIES.itemsEdited,
       }));
-      if (result && !(await trackingEvent(strapi, messageId))) throw new Error("Missing tracking result");
-      if (result?.text) await reply(messageId, result.text, { privateReply: true });
-      return result?.outcome ?? "ignored";
+      if (!result) return "ignored";
+      const verified = await checkReceipt(orderId, async () =>
+        await trackingEvent(strapi, messageId) ? "confirmed" : "missing");
+      if (verified === "missing") throw new Error("Missing tracking result");
+      if (result.text) await reply(messageId, result.text, { privateReply: true });
+      return result.outcome ?? "ignored";
     } catch (error) {
       if (error instanceof LostClaim) throw error;
       // Database errors can include the query and its bound tracking number.

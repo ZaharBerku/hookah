@@ -8,7 +8,7 @@ const { readOrderTelegramConfig } = require("./settings");
 const workers = new WeakMap();
 const RETENTION_MS = 24 * 60 * 60_000;
 const LEASE_MS = 60_000;
-const MAX_ATTEMPTS = 8;
+const MAX_BACKOFF_EXPONENT = 6;
 const BATCH = 20;
 
 const jobs = (strapi, db = strapi.db.connection) => tableOf(db, getTable(strapi, ORDER_REFRESH_UID, []));
@@ -108,7 +108,7 @@ const repairLateEdit = async (strapi, trx, job) => {
   });
 };
 
-const finishRefresh = (strapi, job, result, error) => strapi.db.connection.transaction(async (trx) => {
+const finishRefresh = (strapi, job, result, retry) => strapi.db.connection.transaction(async (trx) => {
   const current = jobs(strapi, trx).where({ order_id: job.orderId, owner: job.owner });
   const row = await current.clone().forUpdate().first();
   if (!row) {
@@ -117,20 +117,28 @@ const finishRefresh = (strapi, job, result, error) => strapi.db.connection.trans
     return Boolean(job.editing || job.continued);
   }
   if (job.uncertain) await current.clone().update({ recheck: recheckAfterTimeout(row, job) });
-  if (row.revision !== job.revision || error instanceof Superseded) {
-    await current.update(released);
+  const now = Date.now();
+  const expiry = Number(row.expires_at);
+  const delay = retry?.retryAfter;
+  // Direct refreshes and new revisions can bypass ready_at, but cannot bypass Telegram's pause.
+  const pauseUntil = Number.isSafeInteger(delay) && delay > 0
+    ? Math.min(expiry, now + Math.min(delay, RETENTION_MS / 1000) * 1000) : 0;
+  if (row.revision !== job.revision || retry instanceof Superseded) {
+    await current.update({ owner: null, lease_until: pauseUntil });
     return true;
   }
   if (result === "no-post") {
-    await current.update({ ...released, attempts: 0, ready_at: Date.now() + 300_000 });
-  } else if (!error && Object.keys(job.recheck).length) {
-    await current.update({ ...released, attempts: 0, ready_at: Math.min(...Object.values(job.recheck)) });
-  } else if (error && job.attempts < MAX_ATTEMPTS) {
-    const wait = Math.max(5000 * 2 ** (job.attempts - 1), (error.retryAfter ?? 0) * 1000);
-    await current.update({ ...released, ready_at: Date.now() + wait });
+    await current.update({ ...released, attempts: 0, ready_at: now + 300_000 });
+  } else if (retry) {
+    const backoff = 5000 * 2 ** Math.min(job.attempts - 1, MAX_BACKOFF_EXPONENT);
+    const ready = Math.min(expiry, Math.max(now + backoff, pauseUntil));
+    await current.update({ owner: null, lease_until: pauseUntil, ready_at: ready });
+  } else if (Object.keys(job.recheck).length) {
+    await current.update({
+      ...released, attempts: 0, ready_at: Math.min(...Object.values(job.recheck)), recheck: JSON.stringify(job.recheck),
+    });
   } else {
     await current.delete();
-    if (error) strapi.log.error(`Order ${job.orderId} post refresh exhausted its retries`);
   }
   return false;
 });

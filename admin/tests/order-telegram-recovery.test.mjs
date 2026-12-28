@@ -32,7 +32,7 @@ test("the HTTP listener starts both order workers once and drains persisted work
       calls.push({ method, params, locked: strapi.db.inTransaction() });
       if (offline && method === "getChatMember" && params.user_id === 1) throw new TelegramError("offline", 503);
       if (offline && method === "editMessageText") throw new TelegramError("rate limited", 429, 30);
-      return method === "getChatMember" ? { status: "administrator" } : true;
+      return method === "getChatMember" ? { status: "administrator", user: { id: params.user_id } } : true;
     },
   };
   strapi.config.set("order-telegram", config);

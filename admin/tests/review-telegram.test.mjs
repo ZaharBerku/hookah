@@ -72,7 +72,7 @@ const createBot = (statuses = { [ADMIN.id]: "administrator", [MEMBER.id]: "membe
     }
     if (method === "getMe") return ok({ id: 99, is_bot: true, username: "HookahWatchBot" });
     if (method === "getUpdates") return ok(batches.shift() ?? []);
-    if (method === "getChatMember") return ok({ status: statuses[call.body.user_id] ?? "left" });
+    if (method === "getChatMember") return ok({ status: statuses[call.body.user_id] ?? "left", user: { id: call.body.user_id } });
     if (method === "sendMessage") {
       call.result = { message_id: (lastMessageId += 1) };
       return ok(call.result);

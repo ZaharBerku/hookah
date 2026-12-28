@@ -17,6 +17,7 @@ const {
 const { findItemsByUrl } = require("../src/supplier-watch/item-commands.js");
 const { bootSupplierWatch, stopSupplierWatchScheduler } = require("../src/supplier-watch/scheduler.js");
 const { createTelegramClient } = require("../src/supplier-watch/telegram.js");
+const { setSenderExpiry } = require("../src/telegram/admin-check.js");
 const { createCommandStore } = require("../src/telegram/command-store.js");
 const { acquireDealerSampleLock, cancelDealerSampleWaits } = require("../src/supplier-watch/crawl.js");
 const { runAndReport } = require("../src/supplier-watch/run.js");
@@ -47,7 +48,7 @@ const createBot = ({ username = "HookahWatchBot", statuses = { [ADMIN]: "adminis
   const respond = (method, body) => {
     if (method === "getMe") return ok({ id: 99, is_bot: true, username });
     if (method === "getUpdates") return ok(batches.shift() ?? []);
-    if (method === "getChatMember") return ok({ status: statuses[body.user_id] ?? "left" });
+    if (method === "getChatMember") return ok({ status: statuses[body.user_id] ?? "left", user: { id: body.user_id } });
     if (method === "sendMessage") return ok({ message_id: calls.length });
     return ok(true);
   };
@@ -203,6 +204,16 @@ describe("supplier watch command parsing", () => {
 });
 
 describe("supplier watch Telegram commands", () => {
+  test("renewing a sender window still lets the next write remove all expired senders", () => {
+    const deadlines = new Map();
+    setSenderExpiry(deadlines, "renewed", 0, 100);
+    setSenderExpiry(deadlines, "inactive", 1, 100);
+    setSenderExpiry(deadlines, "also inactive", 2, 100);
+    setSenderExpiry(deadlines, "renewed", 3, 100);
+    setSenderExpiry(deadlines, "new", 102, 100);
+    assert.deepEqual(deadlines, new Map([["renewed", 103], ["new", 202]]));
+  });
+
   test("persists the update offset and resumes from it after a restart", async () => {
     const { strapi, bot, poller } = setup();
     bot.queue(update({ text: "hello" }), update({ text: "/help" }));
@@ -1380,6 +1391,48 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     assert.ok((await commandRows())[0].finishedAt);
   });
 
+  for (const status of ["administrator", "member"]) {
+    test(`the ${status} role without a user leaves the topic change pending and does not block a new command`, async (t) => {
+      const topic = watchTopicWrites();
+      t.after(topic.stop);
+      const logs = [];
+      for (const level of ["warn", "error"]) t.mock.method(strapi.log, level, (...args) => logs.push(args));
+      const command = numbered(653, { text: "/reviews", thread: 47, messageId: 47 });
+      command.message.from.first_name = "private-actor";
+      const bot = createBotWith(command, numbered(654, { text: "/help", messageId: 48 }));
+      const { poller } = startPoller(bot);
+      bot.fail((method, body, respond) => {
+        if (method !== "getChatMember") return respond(method, body);
+        bot.fail(null);
+        return { ok: true, status: 200, json: async () => ({ ok: true, result: { status } }) };
+      });
+      await poller.poll();
+      const [waiting, help] = await commandRows();
+      assert.equal(waiting.finishedAt, null);
+      assert.equal(waiting.attempts, 1);
+      assert.ok(help.finishedAt);
+      assert.deepEqual(topic.saved, []);
+      assert.deepEqual(bot.sent().map(({ reply_parameters }) => reply_parameters.message_id), [48]);
+      assert.match(texts(bot)[0], /\/check/);
+      assert.equal(bot.of("getChatMember").length, 2);
+      assert.match(JSON.stringify(logs), /membership could not be verified/);
+      assert.doesNotMatch(JSON.stringify(logs), /private-actor|secret-bot-token|\/reviews/);
+      poller.stop();
+
+      const next = createBot();
+      const { poller: restarted } = startPoller(next);
+      await restarted.poll();
+      assert.equal(next.of("getUpdates")[0].body.offset, 655);
+      assert.equal((await settingsRow()).reviewsThreadId, 47);
+      next.queue(command);
+      await restarted.poll();
+      assert.deepEqual(topic.saved, [47]);
+      assert.equal(next.of("getChatMember").length, 1);
+      assert.deepEqual(next.sent().map(({ reply_parameters }) => reply_parameters.message_id), [47]);
+      assert.ok((await commandRows())[0].finishedAt);
+    });
+  }
+
   test("a retry clears a cached denial independently of the refusal throttle", async () => {
     const statuses = { [ADMIN]: "member" };
     const bot = createBot({ statuses });
@@ -1447,6 +1500,37 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     assert.deepEqual(next.of("getChatMember"), []);
     assert.deepEqual(next.sent(), []);
     assert.ok((await commandRows())[0].finishedAt);
+  });
+
+  test("a failed refusal uses one attempt per sender and chat until exactly five minutes have passed", async () => {
+    const bot = createBot({ statuses: { [ADMIN]: "member", [MEMBER]: "member" } });
+    const { poller } = startPoller(bot);
+    const refused = (id, from = MEMBER, chat = CHAT) => numbered(id, { text: "/reviews", thread: id, messageId: id, from, chat });
+    const attempts = () => bot.sent().map(({ reply_parameters }) => reply_parameters.message_id);
+    bot.fail((method, body, respond) => method === "sendMessage"
+      ? { ok: false, status: 502, json: async () => ({ ok: false }) }
+      : respond(method, body));
+    bot.queue(refused(682));
+    await poller.poll();
+    assert.deepEqual(attempts(), [682]);
+    assert.ok((await commandRows())[0].finishedAt);
+
+    bot.fail(null);
+    pass(299_999);
+    bot.queue(refused(683), refused(684, ADMIN));
+    await poller.poll();
+    assert.deepEqual(attempts(), [682, 684]);
+    await saveSettings({ telegramChatId: "-100888" });
+    bot.queue(refused(685, MEMBER, -100888));
+    await poller.poll();
+    assert.deepEqual(attempts(), [682, 684, 685]);
+    await saveSettings({ telegramChatId: String(CHAT) });
+    pass(1);
+    bot.queue(refused(686), refused(687), refused(688, ADMIN));
+    await poller.poll();
+    assert.deepEqual(attempts(), [682, 684, 685, 686]);
+    assert.equal((await settingsRow()).reviewsThreadId, null);
+    assert.ok((await commandRows()).every((row) => row.finishedAt));
   });
 
   test("a command that waited since an earlier poll does not use rights checked back then", async () => {

@@ -12,6 +12,7 @@ const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
 const { pruneIncoming } = require("../src/order-telegram/incoming.js");
 const { registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { PAYMENT_HEADER, PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
+const { recipientKey } = require("../src/order-tracking/store.js");
 const { replies: trackingReplies } = require("../src/order-tracking/uk.js");
 const {
   bootOrderTelegram,
@@ -2650,8 +2651,8 @@ for (const [name, action, prior, status, answer, active] of [
   ["a customer removing both lines", "resume request", "➖ 1, 2", CANCELLED, "closed", false],
   ["a supplier removing both lines", "resume request", "🚫 1, 2", CANCELLED, "closed", false],
 ]) {
-  test(`parcel approval for ${action} respects ${name} with or without a retry`, async (t) => {
-    for (const delayed of [false, true]) {
+  for (const delayed of [false, true]) {
+    test(`parcel approval for ${action} respects ${name} ${delayed ? "after a retry" : "without a retry"}`, async (t) => {
       const split = prior === null;
       const { order, say, add, first, second, tracking, registered, propose } =
         await trackedDiscussion({ paused: ["resume", "resume request"].includes(action), split });
@@ -2683,8 +2684,8 @@ for (const [name, action, prior, status, answer, active] of [
       assert.equal(await pending().where({ order_id: order.id }).first("id"), undefined);
       const diagnostics = JSON.stringify([logs?.logged, queued, await readComment(decision)]);
       for (const secret of [first, second, token].filter(Boolean)) assert.ok(!diagnostics.includes(secret));
-    }
-  });
+    });
+  }
 }
 
 for (const [name, text, remaining] of [
@@ -2752,7 +2753,6 @@ for (const [action, prior, outcome] of [
     const { order, say, first, second, tracking, shipments } =
       await trackedDiscussion({ split, positioned: action === "positions" });
     if (action === "verify") {
-      const { recipientKey } = require("../src/order-tracking/store");
       const row = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
       const carrier = { identity: "missing", recipientKey: recipientKey(row), checkedAt: Date.now() };
       await shipments().update({ carrier: JSON.stringify(carrier) });
@@ -2900,3 +2900,76 @@ test("parcel verification without evidence waits for completion", async (t) => {
   await resumeCommand(order, done);
   assert.deepEqual(answersTo(verify), [trackingReplies.closed]);
 });
+
+for (const delayed of [false, true]) {
+  const timing = delayed ? "delayed" : "immediate";
+  const replayParcelAdd = async (t, order, before, add) => {
+    if (delayed) await interruptCommand(t, before);
+    else await delivered(before);
+    await delivered(add);
+    await delivered(add);
+    const early = answersTo(add).length;
+    if (delayed) await resumeCommand(order, before);
+    assert.equal(await pending().where({ order_id: order.id }).first("id"), undefined);
+    assert.equal(answersTo(add).length, 1);
+    resetOrderTelegramHandler(strapi);
+    await delivered(before);
+    await delivered(add);
+    assert.equal(answersTo(add).length, 1);
+    return early;
+  };
+
+  for (const [name, prior, status, stock, positions] of [
+    ["cancellation", () => "❌", CANCELLED, 6, null],
+    ["last-line removal", () => "➖ 1, 2", CANCELLED, 6, null],
+    ["completion", () => "✅", DONE, 4, null],
+    ["assignment with replace", (number) => `📦 replace 1/1 ${number}: 1`, PROCESSING, 4, [1]],
+    ["assignment with add", (number) => `📦 ${number}: 1`, PROCESSING, 4, [1]],
+  ]) {
+    test(`parcel add in an occupied slot respects ${timing} ${name}`, async (t) => {
+      const { order, say, first, tracking, shipments, registered } = await trackedDiscussion();
+      const items = await f.storedItems(order);
+      const before = say(prior(first));
+      before.message.from.id = 502;
+      const assign = say(`📦 ${first}: 2`);
+      const early = await replayParcelAdd(t, order, before, assign);
+
+      assert.deepEqual(await registered(), ["first"]);
+      assert.deepEqual({
+        status: await f.statusOf(order),
+        stock: await Promise.all(items.map(({ compositeId }) => f.stock(compositeId))),
+        positions: JSON.parse((await shipments().first()).positions),
+        version: (await tracking()).version,
+      }, { status, stock: [Array(4).fill(stock), Array(4).fill(stock)], positions, version: positions ? 2 : 1 });
+      assert.equal(early, delayed ? 0 : 1);
+      const { token } = await trackingReceipt(assign);
+      if (positions) {
+        assert.ok(!(await trackingReceipt(before)).token);
+        const summary = trackingReplies.changePositions(1, [1], [2]);
+        assert.ok(token && answersTo(assign)[0] === trackingReplies.confirm(summary, token));
+      } else {
+        assert.ok(!token && answersTo(assign)[0] === trackingReplies.closed);
+      }
+    });
+  }
+
+  for (const [action, assigned] of [["remove", false], ["remove", true], ["replace", true]]) {
+    const command = assigned ? "with positions" : "without positions";
+    test(`parcel add ${command} after ${timing} ${action} confirmation in the same slot`, async (t) => {
+      const { order, say, second, tracking, shipments, registered, propose } = await trackedDiscussion();
+      const { token } = await propose(action === "remove" ? "remove 1" : `replace 1/1 ${second}`);
+      const confirm = say(`📦 confirm ${token}`);
+      const add = say(`📦 ${second}${assigned ? ": 2" : ""}`);
+      add.message.from.id = 502;
+      const early = await replayParcelAdd(t, order, confirm, add);
+
+      assert.deepEqual(await registered(), ["second"]);
+      assert.deepEqual(JSON.parse((await shipments().first()).positions), assigned ? [2] : null);
+      assert.equal((await tracking()).version, 3);
+      assert.equal(early, delayed ? 0 : 1);
+      assert.equal(answersTo(confirm).length, 1);
+      const progress = trackingReplies.progress(1, 1);
+      assert.ok(answersTo(add)[0] === progress + (assigned ? trackingReplies.withPositions([2]) : ""));
+    });
+  }
+}

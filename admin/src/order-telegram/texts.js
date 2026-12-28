@@ -2,6 +2,7 @@
 
 const { STATUS, REASON, REFUND } = require("../api/order/utils/order-domain");
 const { ACTION_LABELS, ADMIN_PANEL, PAYMENT_SET, REASON_HEADER } = require("../api/order/utils/order-uk");
+const { ANONYMOUS_ADMIN } = require("../telegram/texts");
 
 const TEXT_MAX = 4096;
 
@@ -159,7 +160,6 @@ const splitReply = (text) => {
   return messages;
 };
 
-const ANONYMOUS_ADMIN = "анонімний адмін";
 const ACTIVE_LIST = {
   title: (total) => `📋 <b>Активні замовлення · ${total}</b>`,
   pageTitle: (page) => `📋 <b>Активні замовлення</b> · сторінка ${page}`,

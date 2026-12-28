@@ -1,9 +1,9 @@
 "use strict";
 
 const { randomBytes, randomUUID } = require("node:crypto");
+const { senderOf } = require("../telegram/sender");
 const { ORDER_COMMENT_UID } = require("./content-types");
 const { formatTime } = require("./status");
-const { ANONYMOUS_ADMIN } = require("./texts");
 
 const MEDIA_KINDS = [
   "photo",
@@ -29,12 +29,11 @@ const linkOf = (message, groupId) => {
 };
 
 const describeMessage = (message, groupId, channelId = null) => {
-  const senderChat = message.sender_chat?.id;
-  const anonymous = senderChat != null && (senderChat === groupId || senderChat === channelId);
+  const { id: authorId, name: authorName, anonymous } = senderOf(message, [groupId, channelId]);
   return {
     messageId: message.message_id,
-    authorId: anonymous ? null : (message.from?.id ?? null),
-    authorName: anonymous ? ANONYMOUS_ADMIN : (message.from?.first_name ?? null),
+    authorId,
+    authorName,
     anonymous,
     text: message.text ?? message.caption ?? "",
     media: MEDIA_KINDS.find((kind) => message[kind] != null) ?? null,

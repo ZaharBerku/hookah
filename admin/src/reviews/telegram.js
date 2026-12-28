@@ -1,10 +1,10 @@
 "use strict";
 
-const { describeMessage } = require("../order-telegram/comments");
 const { findProductRoute } = require("../storefront/product-routes");
 const { botTokenOf, timeoutMsOf } = require("../supplier-watch/bot-config");
 const { SUPPLIER_WATCH_SETTINGS_UID } = require("../supplier-watch/content-types");
 const { createTelegramClient, isTransient, scrub } = require("../telegram/client");
+const { senderOf } = require("../telegram/sender");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
 
@@ -162,20 +162,24 @@ const setReviewHidden = async (strapi, review, hidden, { by, at }, { apply = run
 
 const MAX_EDITS = 5;
 const NOT_MODIFIED = /message is not modified/;
+const SHOWN_FIELDS = ["groupChatId", "groupMessageId", "messageText", "visibilityNote"];
 
 /**
  * Makes the review message show the state the review has once the edit is through, so an edit that was slow or was
- * overtaken by another process is corrected. Rejects when Telegram may accept the edit later.
+ * overtaken by another process is corrected. A message outside the configured chat is left alone. Rejects when
+ * Telegram may accept the edit later.
  */
 const showReviewState = async (strapi, { client, review, token }) => {
   let shown = null;
   for (let edits = 0; edits < MAX_EDITS; edits += 1) {
-    const current = await strapi.db.query(REVIEW_UID).findOne({ where: { id: review.id }, select: ["messageText", "visibilityNote"] });
-    if (!current?.messageText || !current.visibilityNote || current.visibilityNote === shown) return;
+    const current = await strapi.db.query(REVIEW_UID).findOne({ where: { id: review.id }, select: SHOWN_FIELDS });
+    if (!current?.groupMessageId || !current.messageText || !current.visibilityNote || current.visibilityNote === shown) return;
+    const { chatId } = await readReviewTarget(strapi);
+    if (!chatId || current.groupChatId !== chatId) return;
     try {
       await client.call("editMessageText", {
-        chat_id: review.groupChatId,
-        message_id: Number(review.groupMessageId),
+        chat_id: chatId,
+        message_id: Number(current.groupMessageId),
         text: `${current.messageText}\n\n${current.visibilityNote}`,
         link_preview_options: NO_PREVIEW,
       });
@@ -187,6 +191,30 @@ const showReviewState = async (strapi, { client, review, token }) => {
       }
     }
     shown = current.visibilityNote;
+  }
+};
+
+const EDIT_ATTEMPTS = 3;
+const EDIT_RETRY_MS = 1000;
+const MAX_EDIT_WAIT_MS = 30 * 1000;
+
+/** Shows a decision made outside the chat in the message the review already has. Never rejects. */
+const updateReviewMessage = async (strapi, review, { fetchImpl = globalThis.fetch } = {}) => {
+  const token = botTokenOf(strapi);
+  if (!token) return;
+  const client = createTelegramClient({ token, fetchImpl, timeoutMs: timeoutMsOf(strapi) });
+  for (let attempt = 1; attempt <= EDIT_ATTEMPTS; attempt += 1) {
+    try {
+      await showReviewState(strapi, { client, review, token });
+      return;
+    } catch (error) {
+      const waitMs = Math.max(attempt * EDIT_RETRY_MS, (error?.retryAfter ?? 0) * 1000);
+      if (attempt === EDIT_ATTEMPTS || waitMs > MAX_EDIT_WAIT_MS) {
+        strapi.log.warn(`Review ${review.id} message may show an older decision: ${scrub(error?.message ?? error, token)}`);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, waitMs));
+    }
   }
 };
 
@@ -212,7 +240,7 @@ const handleReviewCommand = async (
       await refuse(message, NOT_ADMIN);
       return true;
     }
-    const change = { by: describeMessage(message, message.chat.id).authorName, at: now() };
+    const change = { by: senderOf(message, [message.chat.id]).name, at: now() };
     try {
       outcome = await setReviewHidden(strapi, review, hidden, change, { apply });
     } catch (error) {
@@ -243,5 +271,6 @@ module.exports = {
   reviewMessageText,
   sendReviewMessage,
   setReviewHidden,
+  updateReviewMessage,
   visibilityLine,
 };

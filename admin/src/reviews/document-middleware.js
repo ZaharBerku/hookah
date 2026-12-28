@@ -2,12 +2,19 @@
 
 const { errors } = require("@strapi/utils");
 const { ADMIN_PANEL } = require("../api/order/utils/order-uk");
+const { afterCommit } = require("../telegram/transaction");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
-const { visibilityLine } = require("./telegram");
+const { updateReviewMessage, visibilityLine } = require("./telegram");
+
+const REVIEW_FIELDS = ["id", "productOdId", "hidden"];
 
 const findReview = (strapi, documentId) =>
-  strapi.db.query(REVIEW_UID).findOne({ where: { documentId }, select: ["id", "productOdId", "hidden"] });
+  strapi.db.query(REVIEW_UID).findOne({ where: { documentId }, select: REVIEW_FIELDS });
+
+// The lock keeps a decision made in the group from coming between this read and the save.
+const lockReview = (strapi, documentId) =>
+  strapi.db.queryBuilder(REVIEW_UID).select(REVIEW_FIELDS).where({ documentId }).first().forUpdate().execute();
 
 const carriesVisibility = (data) => typeof data?.hidden === "boolean";
 
@@ -30,12 +37,14 @@ const refreshAfterCommit = (strapi, onCommit, review, reason) => {
 };
 
 const onUpdate = (strapi) => async (context, next) =>
-  strapi.db.transaction(async ({ onCommit }) => {
-    const current = await findReview(strapi, context.params.documentId);
+  strapi.db.transaction(async ({ trx, onCommit }) => {
+    const current = await lockReview(strapi, context.params.documentId);
     const touched = carriesVisibility(context.params.data);
-    context.params.data = visibilityData(context.params.data, current);
+    const data = visibilityData(context.params.data, current);
+    context.params.data = data;
     const result = await next();
     if (touched) refreshAfterCommit(strapi, onCommit, current, "a review changed in the admin panel");
+    if (data.visibilityNote) afterCommit({ trx, onCommit }, () => updateReviewMessage(strapi, current));
     return result;
   });
 

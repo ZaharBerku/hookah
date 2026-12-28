@@ -21,4 +21,14 @@ const runTransaction = async (strapi, change, { isSaved = async () => false } = 
   return value;
 };
 
-module.exports = { runTransaction };
+/**
+ * Runs `work` once the outermost COMMIT is confirmed. A commit hook alone is not enough: Strapi runs it after a
+ * refused COMMIT too.
+ */
+const afterCommit = ({ trx, onCommit }, work) => {
+  let outermost = trx;
+  while (outermost.parentTransaction) outermost = outermost.parentTransaction;
+  onCommit(() => outermost.executionPromise.then(() => work(), () => {}));
+};
+
+module.exports = { afterCommit, runTransaction };

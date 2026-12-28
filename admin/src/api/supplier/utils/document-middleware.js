@@ -16,6 +16,7 @@ const RUN_FIELDS = [
   "lastScheduledRunAt",
   "lastScheduledRunStatus",
 ];
+const SHOWN_RUN = ["lastRunAt", "lastRunStatus"];
 
 /** A supplier with items cannot be deleted, so no item is left without its supplier. */
 const supplierDeleteGuardMiddleware = (strapi) => async (context, next) => {
@@ -50,20 +51,36 @@ const supplierApplyModeGuardMiddleware = (strapi) => async (context, next) => {
   return next();
 };
 
+// Read from the request, because the update no longer has the fields the editor's role may not change.
+const sentForm = (strapi, documentId) => {
+  const ctx = strapi.requestContext?.get?.();
+  const { model, id } = ctx?.params ?? {};
+  return model === SUPPLIER_UID && id === documentId ? ctx.request.body : null;
+};
+
+// Locks the row, so a run cannot end before the transaction does.
+const isLastRun = async (strapi, documentId, { lastRunAt, lastRunStatus }) => {
+  const row = await strapi.db.queryBuilder(SUPPLIER_UID).select(SHOWN_RUN).where({ documentId }).first().forUpdate().execute();
+  return toTime(row?.lastRunAt) === toTime(lastRunAt) && (row?.lastRunStatus ?? null) === (lastRunStatus ?? null);
+};
+
 /**
- * An empty `lastScheduledRunAt` makes the supplier due again. The form sends a field that was empty when it loaded the
- * same way, so with the run fields around it the value counts only while they still match the last run.
+ * An empty `lastScheduledRunAt` makes the supplier due again, but a form also sends one that was empty when it loaded.
+ * So it counts while the last run sent with it is still the last one, and never in a form that shows no last run.
  */
-const clearsSchedule = async (strapi, { documentId, data }) => {
-  if (data.lastScheduledRunAt !== null) return false;
-  if (!["lastRunAt", "lastRunStatus"].some((field) => Object.hasOwn(data, field))) return true;
-  const row = await strapi.db.query(SUPPLIER_UID).findOne({
-    select: ["lastRunAt", "lastRunStatus", "lastScheduledRunAt"],
-    where: { documentId },
-  });
-  return row?.lastScheduledRunAt != null &&
-    toTime(row.lastRunAt) === toTime(data.lastRunAt) &&
-    (row.lastRunStatus ?? null) === (data.lastRunStatus ?? null);
+const saveEmptySchedule = (strapi, params, data, next) => {
+  const form = sentForm(strapi, params.documentId);
+  const namesOnlyChanges = !form || Object.keys(form).length === 1;
+  const sent = form ?? params.data;
+  const shown = SHOWN_RUN.filter((field) => Object.hasOwn(sent, field));
+  if (shown.length === SHOWN_RUN.length) {
+    return strapi.db.transaction(async () => {
+      if (await isLastRun(strapi, params.documentId, sent)) data.lastScheduledRunAt = null;
+      return next();
+    });
+  }
+  if (shown.length === 0 && namesOnlyChanges) data.lastScheduledRunAt = null;
+  return next();
 };
 
 /**
@@ -78,10 +95,9 @@ const supplierRunFieldsMiddleware = (strapi) => async (context, next) => {
     context.params = { ...params, data: { ...params.data, ...empty } };
   } else if (params?.data && ["create", "update"].includes(action)) {
     const data = { ...params.data };
-    const cleared = action === "update" && (await clearsSchedule(strapi, params));
     for (const field of action === "update" ? RUN_FIELDS : LOCK_FIELDS) delete data[field];
-    if (cleared) data.lastScheduledRunAt = null;
     context.params = { ...params, data };
+    if (action === "update" && params.data.lastScheduledRunAt === null) return saveEmptySchedule(strapi, params, data, next);
   }
   return next();
 };

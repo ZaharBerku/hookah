@@ -66,16 +66,33 @@ describe("saving a supplier in the Content Manager", { skip: SKIP_REASON }, () =
     return Object.fromEntries(RUN_FIELDS.map((field) => [field, row[field]]));
   };
 
+  /** An editor whose role may change the `editable` fields and sees the `readable` ones, or all of them. */
+  const editorOf = async (editable, readable) => {
+    sequence += 1;
+    const roles = strapi.service("admin::role");
+    const role = await roles.create({ name: `Supplier editor ${sequence}`, description: "" });
+    await roles.assignPermissions(
+      role.id,
+      [["read", readable], ["update", editable]].map(([action, fields]) => ({
+        action: `plugin::content-manager.explorer.${action}`,
+        subject: SUPPLIER_UID,
+        properties: fields ? { fields } : {},
+        conditions: [],
+      }))
+    );
+    return adminClient(strapi, app.url, { role: role.id });
+  };
+
   /** What the edit view sends for the document it shows now, with the edits made to it. */
-  const openForm = async ({ documentId }) => {
-    const { status, body } = await admin("GET", `${PATH}/${documentId}`);
+  const openForm = async ({ documentId }, client = admin) => {
+    const { status, body } = await client("GET", `${PATH}/${documentId}`);
     assert.equal(status, 200);
     const schema = strapi.contentType(SUPPLIER_UID);
     const initialValues = transformDocument(schema)(body.data);
     return (edits) => handleInvisibleAttributes({ ...initialValues, ...edits }, { schema, initialValues, components: {} }).data;
   };
-  const save = async ({ documentId }, body) => {
-    const response = await admin("PUT", `${PATH}/${documentId}`, body);
+  const save = async ({ documentId }, body, client = admin) => {
+    const response = await client("PUT", `${PATH}/${documentId}`, body);
     assert.equal(response.status, 200, JSON.stringify(response.body));
     return response.body.data;
   };
@@ -88,7 +105,7 @@ describe("saving a supplier in the Content Manager", { skip: SKIP_REASON }, () =
       run = withSupplierLock({ strapi, supplier, full: true, scheduled: true }, async (held) => {
         resolve(held);
         await new Promise((done) => (end = done));
-        await held.update({ lastRunSummary: summary });
+        if (summary) await held.update({ lastRunSummary: summary });
         return { status: "partial" };
       });
       run.then(({ refusal }) => refusal && reject(new Error(refusal)), reject);
@@ -100,6 +117,20 @@ describe("saving a supplier in the Content Manager", { skip: SKIP_REASON }, () =
         assert.equal((await run).locked, true);
       },
     };
+  };
+
+  const lockWaiters = async () => {
+    const { rows } = await strapi.db.connection.raw(
+      "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()"
+    );
+    return rows[0].waiting;
+  };
+  const until = async (reached) => {
+    const deadline = Date.now() + 5000;
+    while (!(await reached())) {
+      assert.ok(Date.now() < deadline, "the expected state was not reached");
+      await new Promise((done) => setTimeout(done, 5));
+    }
   };
 
   const compete = async (supplier) => {
@@ -211,6 +242,139 @@ describe("saving a supplier in the Content Manager", { skip: SKIP_REASON }, () =
 
     await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { lastScheduledRunAt: null } });
     assert.deepEqual(await runFieldsOf(supplier), { ...before, lastScheduledRunAt: null }, "a partial update names only what it clears");
+  });
+
+  test("a form that does not show the whole last run leaves the schedule alone", async () => {
+    for (const shown of [[], ["lastRunAt"], ["lastRunStatus"]]) {
+      const fields = ["name", ...shown, "lastScheduledRunAt"];
+      const editor = await editorOf(fields, fields);
+      const supplier = await create({ lastRunAt: yesterday().lastRunAt, lastRunStatus: "partial" });
+      const old = await openForm(supplier, editor);
+      assert.deepEqual(RUN_FIELDS.filter((field) => Object.hasOwn(old(), field)), [...shown, "lastScheduledRunAt"]);
+      const run = await startRun(supplier);
+      const during = await openForm(supplier, editor);
+      await run.finish();
+      const before = await runFieldsOf(supplier);
+
+      for (const [name, form] of Object.entries({ old, during })) {
+        assert.equal(form().lastScheduledRunAt, null);
+        await save(supplier, form({ name }), editor);
+        assert.equal((await rowOf(supplier)).name, name);
+        assert.deepEqual(await runFieldsOf(supplier), before, `${name} form that shows ${shown.join() || "no run field"}`);
+      }
+    }
+  });
+
+  test("a form whose editor may not change the last run clears the schedule only while it shows that run", async () => {
+    for (const editable of [["name", "lastScheduledRunAt"], ["lastScheduledRunAt"]]) {
+      const editor = await editorOf(editable);
+      const supplier = await create();
+      const old = await openForm(supplier, editor);
+      const run = await startRun(supplier);
+      const during = await openForm(supplier, editor);
+      await run.finish();
+      const before = await runFieldsOf(supplier);
+      for (const form of [old, during]) {
+        await save(supplier, form({ name: "Renamed" }), editor);
+        assert.deepEqual(await runFieldsOf(supplier), before, `may change ${editable}`);
+      }
+
+      await save(supplier, (await openForm(supplier, editor))({ lastScheduledRunAt: null }), editor);
+      assert.deepEqual(await runFieldsOf(supplier), { ...before, lastScheduledRunAt: null });
+    }
+  });
+
+  test("a run that ends after a form was checked and before it is written keeps its date", async () => {
+    const supplier = await create(yesterday());
+    const run = await startRun(supplier);
+    const form = await openForm(supplier);
+    let ending;
+    const unregister = strapi.documents.use(async ({ uid, action }, next) => {
+      if (uid === SUPPLIER_UID && action === "update") {
+        let ended = false;
+        ending = run.finish().then(() => (ended = true));
+        await until(async () => ended || (await lockWaiters()) > 0);
+      }
+      return next();
+    });
+    try {
+      await save(supplier, form({ name: "Renamed", lastScheduledRunAt: null }));
+    } finally {
+      unregister();
+    }
+    await ending;
+
+    const row = await rowOf(supplier);
+    assert.deepEqual([row.name, row.lastRunStatus, row.lastScheduledRunStatus], ["Renamed", "partial", "partial"]);
+    assert.equal(row.lastScheduledRunAt, row.lastRunAt);
+  });
+
+  test("a form saved while the end of a run is being written keeps the date of that run", async () => {
+    const supplier = await create(yesterday());
+    // Without a summary the run ends in one write, and that write is first in the queue for the row.
+    const run = await startRun(supplier, null);
+    const form = await openForm(supplier);
+    const holder = await strapi.db.connection.transaction();
+    let ending;
+    let saving;
+    try {
+      await holder("suppliers").where({ id: supplier.id }).forUpdate().select("id");
+      ending = run.finish();
+      await until(async () => (await lockWaiters()) === 1);
+      saving = save(supplier, form({ name: "Renamed", lastScheduledRunAt: null }));
+      await until(async () => (await lockWaiters()) === 2);
+    } finally {
+      await holder.commit();
+    }
+    await Promise.all([ending, saving]);
+
+    const row = await rowOf(supplier);
+    assert.deepEqual([row.name, row.lastRunStatus, row.lastScheduledRunStatus], ["Renamed", "partial", "partial"]);
+    assert.equal(row.lastScheduledRunAt, row.lastRunAt);
+  });
+
+  test("an update that is not a form clears the schedule by naming it", async () => {
+    const supplier = await create(yesterday());
+    const { documentId, lastScheduledRunAt } = supplier;
+    const before = await runFieldsOf(supplier);
+    const editor = await editorOf(["lastScheduledRunAt"], ["name", "lastScheduledRunAt"]);
+    const updates = {
+      "a request of the owner": () => save(supplier, { lastScheduledRunAt: null }),
+      "a request of an editor": () => save(supplier, { lastScheduledRunAt: null }, editor),
+      "a script": () => strapi.documents(SUPPLIER_UID).update({ documentId, data: { enabled: false, lastScheduledRunAt: null } }),
+    };
+    for (const [name, update] of Object.entries(updates)) {
+      await strapi.db.query(SUPPLIER_UID).update({ where: { documentId }, data: { lastScheduledRunAt } });
+      await update();
+      assert.deepEqual(await runFieldsOf(supplier), { ...before, lastScheduledRunAt: null }, name);
+    }
+  });
+
+  test("an update that names a part of the last run leaves the schedule alone", async () => {
+    const supplier = await create({ ...yesterday(), lastRunStatus: null });
+    const { documentId, lastRunAt } = supplier;
+    const before = await runFieldsOf(supplier);
+
+    await strapi.documents(SUPPLIER_UID).update({ documentId, data: { lastRunAt, lastScheduledRunAt: null } });
+
+    assert.deepEqual(await runFieldsOf(supplier), before);
+  });
+
+  test("a save that clears the schedule belongs to the transaction around it", async () => {
+    const supplier = await create(yesterday());
+    const { documentId, lastRunAt, lastRunStatus } = supplier;
+    const clear = () =>
+      strapi.documents(SUPPLIER_UID).update({ documentId, data: { name: "Renamed", lastRunAt, lastRunStatus, lastScheduledRunAt: null } });
+    const undone = strapi.db.transaction(async () => {
+      assert.equal((await clear()).lastScheduledRunAt, null);
+      throw new Error("undone");
+    });
+    await assert.rejects(undone, /undone/);
+    assert.deepEqual(await rowOf(supplier), supplier);
+
+    await strapi.db.transaction(clear);
+    const row = await rowOf(supplier);
+    assert.deepEqual([row.name, row.lastRunStatus, row.lastScheduledRunAt], ["Renamed", "ok", null]);
   });
 
   test("a copy made during a run has no run of its own", async () => {

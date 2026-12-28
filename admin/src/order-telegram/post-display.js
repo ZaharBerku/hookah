@@ -1,0 +1,113 @@
+"use strict";
+
+const { TEXT_MAX } = require("./texts");
+
+const MAX_LINES = 20;
+const MAX_SNAPSHOT_POSTS = MAX_LINES + 2;
+const MAX_QUANTITY = 20;
+const MAX_COMPOSITE_ID_LENGTH = 200;
+const TOTAL_VALUE = / (\d+) \D+$/;
+
+const keycap = (number) =>
+  String(number)
+    .split("")
+    .map((digit) => `${digit}️⃣`)
+    .join("");
+
+const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
+
+const escapeName = (name) =>
+  String(name ?? "").replace(/[&<>]/g, (char) => HTML_ESCAPES[char]);
+
+const record = (value, size) => value !== null && typeof value === "object" &&
+  !Array.isArray(value) && Object.keys(value).length === size;
+const positive = (value) => Number.isSafeInteger(value) && value > 0;
+const productId = (value) => value === null || (positive(value) && value <= 2147483647);
+const validLine = (line, position) =>
+  record(line, 9) && line.position === position && positive(line.titleLine) &&
+  productId(line.id) && productId(line.odId) &&
+  (line.compositeId === null || (typeof line.compositeId === "string" &&
+    line.compositeId.length <= MAX_COMPOSITE_ID_LENGTH && line.compositeId.trim() !== "")) &&
+  (line.compositeId !== null || line.odId !== null || line.id !== null) &&
+  typeof line.name === "string" && line.name.length <= TEXT_MAX && line.name.trim() !== "" &&
+  positive(line.quantity) && line.quantity <= MAX_QUANTITY &&
+  Number.isFinite(line.price) && line.price >= 0 && line.price <= Number.MAX_SAFE_INTEGER &&
+  Number.isFinite(line.discount) && line.discount >= 0 && line.discount <= 100;
+
+const hasValue = (row, value) => row?.replace(/[^0-9]+$/, "").endsWith(" " + value);
+
+const checkLayout = (rows, line) => {
+  const { titleLine, name, position, quantity, price, discount } = line;
+  const quantityLine = titleLine + name.split("\n").length;
+  const title = rows.slice(titleLine, quantityLine).join("\n");
+  if (!title.trimStart().startsWith(keycap(position) + " ") || !title.endsWith("</b> " + escapeName(name)) ||
+      !rows[quantityLine]?.endsWith(" " + quantity) || !hasValue(rows[quantityLine + 1], price) ||
+      !hasValue(rows[quantityLine + 2], discount)) return null;
+  return { ...line, quantityLine };
+};
+
+// Only a batch without metadata can use the old HTML parser. Null means invalid.
+const readPostDisplay = (posts, firstPart = 1) => {
+  if (posts.some((post) => post.snapshotConflict)) return null;
+  if (!posts.some((post) => Object.hasOwn(post, "snapshot"))) return undefined;
+  if (firstPart !== 1) return null;
+  const parts = [];
+  const lines = [];
+  let messageId = 0;
+  for (const [index, post] of posts.entries()) {
+    const id = post.messageId ?? post.channelMessageId;
+    if (!positive(id) || id <= messageId || (post.part !== undefined && post.part !== index + 1)) return null;
+    messageId = id;
+    if (post.channelMessageId && post.baseText === "" && !Object.hasOwn(post, "snapshot")) continue;
+    const { snapshot } = post;
+    const text = post.channelMessageId ? post.baseText ?? post.text : post.text;
+    if (index !== parts.length || !record(snapshot, 5) || snapshot.version !== 1 ||
+        snapshot.part !== index + 1 || !positive(snapshot.total) || snapshot.total > MAX_SNAPSHOT_POSTS ||
+        snapshot.total !== posts[0].snapshot?.total || !Array.isArray(snapshot.lines) ||
+        snapshot.lines.length + lines.length > MAX_LINES || typeof text !== "string" ||
+        text.length < 1 || text.length > TEXT_MAX) return null;
+    const rows = text.split("\n");
+    const items = [];
+    for (const line of snapshot.lines) {
+      if (!validLine(line, lines.length + 1)) return null;
+      const item = checkLayout(rows, line);
+      if (!item || (items.length && item.titleLine !== items.at(-1).quantityLine + 4)) return null;
+      items.push(item);
+      lines.push(item);
+    }
+    const { summary } = snapshot;
+    if (snapshot.part === snapshot.total) {
+      if (!record(summary, 2) || !positive(summary.startLine) || summary.totalsLine !== rows.length - 3 ||
+          summary.totalsLine < summary.startLine + 2 ||
+          (items.length && summary.startLine !== items.at(-1).quantityLine + 5)) return null;
+    } else if (summary !== null || (items.length ? items.at(-1).quantityLine + 4 !== rows.length : index !== 0)) {
+      return null;
+    }
+    parts.push({ rows, items, summary });
+  }
+  if (!lines.length || parts.length !== posts[0].snapshot?.total) return null;
+  const { rows, summary } = parts.at(-1);
+  const totals = [0, 1].map((offset) => Number(rows[summary.totalsLine + offset].match(TOTAL_VALUE)?.[1]));
+  return totals.every(Number.isSafeInteger) ? { parts, lines, totals } : null;
+};
+
+const numeric = (value) => typeof value === "number" ||
+  (typeof value === "string" && value.trim() !== "") ? Number(value) : NaN;
+const idOf = (value) => value == null ? null : numeric(value);
+
+const sameItem = (line, item) => item != null &&
+  (line.compositeId || null) === (item.compositeId || null) &&
+  idOf(line.id) === idOf(item.id) && idOf(line.odId) === idOf(item.odId) &&
+  line.name === item.name && numeric(line.price) === numeric(item.price) &&
+  numeric(line.discount ?? 0) === numeric(item.discount ?? 0);
+
+const matchesDisplay = (display, items) => {
+  if (!display || !Array.isArray(items) || items.length < display.lines.length) return false;
+  return items.every((item, i) => {
+    const line = display.lines[i];
+    if (!line) return item?.added === true && item.position === i + 1;
+    return item?.added !== true && sameItem(line, item) && line.quantity === numeric(item.quantity);
+  });
+};
+
+module.exports = { MAX_SNAPSHOT_POSTS, TOTAL_VALUE, keycap, escapeName, readPostDisplay, matchesDisplay, sameItem };

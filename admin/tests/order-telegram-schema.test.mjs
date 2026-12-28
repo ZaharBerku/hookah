@@ -43,6 +43,8 @@ test("an order post links to its order and holds one channel message", () => {
     "header",
     "order",
     "part",
+    "snapshot",
+    "snapshotVersion",
     "text",
     "threadMessageId",
   ]);
@@ -59,6 +61,13 @@ test("an order post links to its order and holds one channel message", () => {
   assert.equal(attributes.text.type, "text");
   assert.equal(attributes.header.type, "string");
   assert.equal(attributes.baseText.type, "text");
+  assert.equal(attributes.snapshot.type, "json");
+  assert.equal(attributes.snapshotVersion.type, "integer");
+  for (const field of [attributes.snapshot, attributes.snapshotVersion]) {
+    assert.equal(field.private, true);
+    assert.equal(field.configurable, false);
+    assert.equal(field.pluginOptions["content-manager"].visible, false);
+  }
 });
 
 test("an order comment links to its order and holds one discussion message", () => {

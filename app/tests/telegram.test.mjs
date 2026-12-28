@@ -202,3 +202,25 @@ test("telegramConfigured needs both variables", () => {
   delete process.env.ORDER_TELEGRAM_BOT_TOKEN;
   assert.equal(telegram.telegramConfigured(), false);
 });
+
+test("display snapshots reach registration alongside the sent part but never go to Telegram", async () => {
+  const { buildStoredOrderPosts } = load(resolve(src, "lib/placeOrder.ts"));
+  const parts = buildStoredOrderPosts({
+    name: "Buyer", phoneNumber: "+380000000000", address: "City",
+    order: JSON.stringify(Array.from({ length: 20 }, (_, i) => ({
+      compositeId: `private-id-${i}`, odId: String(i + 1), id: 1000 + i,
+      name: "A & <B>", price: "120", quantity: "1"
+    })))
+  }, "15");
+  assert.ok(parts.length > 1);
+  const sent = await telegram.sendTelegramMessages(parts);
+  assert.deepEqual(sent, parts.map((part, i) => ({ messageId: 100 + i, ...part })));
+  assert.equal(sent[0].snapshot.lines[0].odId, 1);
+  assert.equal(sent[0].snapshot.lines[0].discount, 0);
+  assert.equal(sent[0].snapshot.lines[0].price, 120);
+  assert.equal(sent[0].snapshot.lines[0].quantity, 1);
+  assert.equal(sent[0].snapshot.lines[0].name, "A & <B>");
+  assert.deepEqual(calls.map(({ body }) => body.text), parts.map(({ text }) => text));
+  assert.doesNotMatch(JSON.stringify(calls.map(({ body }) => body)), /snapshot|private-id/);
+  assert.match(calls[0].body.text, /A &amp; &lt;B&gt;/);
+});

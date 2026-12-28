@@ -1,6 +1,8 @@
+import type { RenderedOrderPost } from "@/lib/orderMessage";
+
 export const NOTIFY_TIMEOUT_MS = 8000;
 
-export type SentPost = { messageId: number; text: string };
+export type SentPost = RenderedOrderPost & { messageId: number };
 
 const TIMEOUT_MESSAGE = "Telegram request timed out";
 
@@ -16,7 +18,7 @@ const describeError = (error: unknown) =>
 const sendPart = async (
   token: string,
   channelId: string,
-  text: string,
+  post: RenderedOrderPost,
   signal: AbortSignal
 ): Promise<SentPost> => {
   signal.throwIfAborted();
@@ -28,7 +30,7 @@ const sendPart = async (
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         chat_id: channelId,
-        text,
+        text: post.text,
         parse_mode: "HTML",
         link_preview_options: { is_disabled: true }
       }),
@@ -46,11 +48,11 @@ const sendPart = async (
       `Telegram sendMessage failed (${response.status}): ${detail}`
     );
   }
-  return { messageId, text };
+  return { ...post, messageId };
 };
 
 export const sendTelegramMessages = async (
-  messages: string[],
+  messages: (string | RenderedOrderPost)[],
   timeoutMs = NOTIFY_TIMEOUT_MS
 ): Promise<SentPost[]> => {
   const token = process.env.ORDER_TELEGRAM_BOT_TOKEN;
@@ -73,7 +75,8 @@ export const sendTelegramMessages = async (
   const posts: SentPost[] = [];
   try {
     for (const message of messages) {
-      posts.push(await sendPart(token, channelId, message, controller.signal));
+      const post = typeof message === "string" ? { text: message } : message;
+      posts.push(await sendPart(token, channelId, post, controller.signal));
     }
     return posts;
   } catch (error) {

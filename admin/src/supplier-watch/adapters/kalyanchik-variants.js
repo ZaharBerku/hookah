@@ -20,6 +20,7 @@ const AMOUNT = new RegExp(`^${SIGN}?\\s*${NUMBER}$`, "u");
 const PLUS_NUMBER = /(?:^|[\s([])\+\s*\d/u;
 const WORD = /\p{L}+/gu;
 const INLINE = /^(?:a|abbr|acronym|b|bdi|bdo|big|cite|code|data|dfn|em|font|i|kbd|mark|nobr|samp|small|span|strong|time|tt|u|var|wbr)$/;
+const UNRENDERED_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!\s*important\s*)?(?:;|$)/i;
 
 const headerKey = (text) => optionKey(text.replace(INVISIBLE, "")).replace(/\s*[:.]$/, "");
 
@@ -84,13 +85,20 @@ const moneyLevel = (text) => {
 
 const hintsOf = (node) => [node.attribs?.title, node.attribs?.alt].filter(Boolean);
 
-const textRuns = (node, runs, skip) => {
+const unrendered = (node) =>
+  node.type === "tag" &&
+  (node.name === "template" ||
+    node.attribs?.hidden !== undefined ||
+    (node.name === "input" && (node.attribs?.type ?? "").trim().toLowerCase() === "hidden") ||
+    UNRENDERED_STYLE.test(node.attribs?.style ?? ""));
+
+const textRuns = (node, runs, skip, omit) => {
   if (node.type === "text") runs[runs.length - 1] += node.data;
   if (node.type !== "tag") return runs;
   const skipped = Boolean(skip?.has(node));
   const inline = !skipped && INLINE.test(node.name);
   if (!inline) runs.push("");
-  if (!skipped) for (const child of node.children ?? []) textRuns(child, runs, skip);
+  if (!skipped) for (const child of node.children ?? []) if (!omit?.(child)) textRuns(child, runs, skip, omit);
   if (!inline) runs.push("");
   return runs;
 };
@@ -153,7 +161,7 @@ const cellNames = (cell) => {
 };
 
 const skuValues = (cell) =>
-  textRuns(cell, [""])
+  textRuns(cell, [""], null, unrendered)
     .map((text) => text.replace(SKU_EDGES, ""))
     .filter(Boolean);
 

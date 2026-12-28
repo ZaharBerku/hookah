@@ -726,6 +726,65 @@ describe("kalyanchik-opt dealer prices", () => {
     assert.deepEqual(statuses(resolveVariants([joined], [blue, red])), [[null, "review"], ["900", "verified"]]);
   });
 
+  test("dealer variants ignore non-rendered fragments inside SKUs", () => {
+    const live = fixture("kalyanchik-dealer-listing-live.html");
+    const liveTable = live.slice(live.indexOf("<table>"), live.indexOf("</table>") + "</table>".length);
+    const hoseCard = (markup) => {
+      const { costs } = adapter.readDealerListing(live.replace(liveTable, markup), liveListingUrl, liveListingUrl);
+      assert.deepEqual(costs.map(({ price, rrp }) => [price, rrp]), [[15, 39], [130, 199], [171, 299]], markup);
+      assert.equal(String(costs[1].externalId), "10253");
+      return costs[1].variants;
+    };
+    const resolved = (sku, color = "Синий") => {
+      const variants = hoseCard(variantTable(["Цвет", "Артикул"], [[color, sku]]));
+      assert.deepEqual([variants.status, variants.pricing], ["read", "card"], sku);
+      return statuses(resolveVariants([variants], [blue]));
+    };
+
+    for (const [sku, expected] of [
+      ["1212", ["1212", "verified"]],
+      ['12<input type="hidden" name="id" value="7">12', ["1212", "verified"]],
+      ['12<input type="HIDDEN" value="7">34', ["1234", "verified"]],
+      ['12<input type=" hidden " value="7"/>34', ["1234", "verified"]],
+      ["12<span hidden>old</span>34", ["1234", "verified"]],
+      ['12<span hidden="hidden"><b>old</b></span>34', ["1234", "verified"]],
+      ["12<div hidden>old</div>34", ["1234", "verified"]],
+      ["12<b hidden>old</b><i>3</i>4", ["1234", "verified"]],
+      ['12<span style="display: none">old</span>34', ["1234", "verified"]],
+      ['12<span style="color: red; DISPLAY:NONE !important;">old</span>34', ["1234", "verified"]],
+      ['12<span style="visibility: hidden">old</span>34', ["1234", "verified"]],
+      ["12<template>old</template>34", ["1234", "verified"]],
+      ['<input type="hidden" value="999">00817-B<span hidden>818</span>', ["00817-B", "verified"]],
+      ['<p>00</p><input type="hidden" value="1"><p>00</p>', ["00", "verified"]],
+      ['<span hidden>817</span><input type="hidden" value="818">', [null, "missing"]],
+      ['12<input type="text" value="7">34', [null, "review"]],
+      ["12<div>old</div>34", [null, "review"]],
+      ['12<span style="display: inline">5</span>34', ["12534", "verified"]],
+      ['12<span data-hidden="true" class="hidden">5</span>34', ["12534", "verified"]],
+      ['817<div hidden>x</div><div>818</div>', [null, "review"]],
+    ]) {
+      assert.deepEqual(resolved(sku), [expected], sku);
+    }
+
+    const switched = hoseCard(variantTable(["Цвет", "Артикул"], [
+      ['<input type="radio" name="option[2300]" value="8081" hidden> Синий', '8<input type="hidden" name="option_id" value="999">17'],
+      ['<input type="radio" name="option[2300]" value="8082" style="display:none"> Красный', '<input type="hidden" value="7">'],
+    ]));
+    assert.deepEqual(switched.rows, [
+      { optionId: "8081", name: "Синий", colorSku: "817" },
+      { optionId: "8082", name: "Красный", colorSku: null },
+    ]);
+    assert.deepEqual(statuses(resolveVariants([switched], [blue, red])), [["817", "verified"], [null, "missing"]]);
+
+    const collapsed = hoseCard(`
+      <div hidden style="display:none"><table hidden style="display:none">
+        <tr hidden><th hidden>Цвет</th><th hidden>Артикул</th></tr>
+        <tr hidden style="display:none"><td hidden>Синий</td><td hidden style="display:none">8<span hidden>0</span>17</td></tr>
+      </table></div>`);
+    assert.deepEqual(collapsed.rows, [{ optionId: null, name: "Синий", colorSku: "817" }]);
+    assert.deepEqual(statuses(resolveVariants([collapsed], [blue])), [["817", "verified"]]);
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

@@ -1,7 +1,7 @@
 "use strict";
 
+const { rankLinks } = require("../api/supplier-link/utils/ranking");
 const { PRODUCT_UID, SUPPLIER_LINK_UID } = require("./content-types");
-const { rankLinks } = require("./diff");
 const { cleanOption } = require("./links");
 
 const hasLegacyFields = (strapi) => {

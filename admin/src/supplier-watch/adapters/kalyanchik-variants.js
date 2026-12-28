@@ -19,7 +19,7 @@ const SIGNED_PERCENT = new RegExp(`${SIGN}\\s*${NUMBER}\\s*%`, "gu");
 const AMOUNT = new RegExp(`^${SIGN}?\\s*${NUMBER}$`, "u");
 const PLUS_NUMBER = /(?:^|[\s([])\+\s*\d/u;
 const WORD = /\p{L}+/gu;
-const LINE_BREAK = /^(?:br|hr|p|div|li|ul|ol|dl|dt|dd|table|tr|td|th|h[1-6]|pre|blockquote)$/;
+const INLINE = /^(?:a|abbr|acronym|b|bdi|bdo|big|cite|code|data|dfn|em|font|i|kbd|mark|nobr|samp|small|span|strong|time|tt|u|var|wbr)$/;
 
 const headerKey = (text) => optionKey(text.replace(INVISIBLE, "")).replace(/\s*[:.]$/, "");
 
@@ -82,11 +82,33 @@ const moneyLevel = (text) => {
   return worst(levels);
 };
 
-const scanText = (node, skip) => {
+const hintsOf = (node) => [node.attribs?.title, node.attribs?.alt].filter(Boolean);
+
+const textRuns = (node, runs, skip) => {
+  if (node.type === "text") runs[runs.length - 1] += node.data;
+  if (node.type !== "tag") return runs;
+  const skipped = Boolean(skip?.has(node));
+  const inline = !skipped && INLINE.test(node.name);
+  if (!inline) runs.push("");
+  if (!skipped) for (const child of node.children ?? []) textRuns(child, runs, skip);
+  if (!inline) runs.push("");
+  return runs;
+};
+
+const hintTexts = (node, skip) =>
+  skip?.has(node) ? [] : [...hintsOf(node), ...(node.children ?? []).flatMap((child) => hintTexts(child, skip))];
+
+const flatText = (node, skip) => {
   if (skip?.has(node)) return "";
   if (node.type === "text") return node.data;
-  const labels = [node.attribs?.title, node.attribs?.alt].filter(Boolean);
-  return [...labels, ...(node.children ?? []).map((child) => scanText(child, skip))].join(" ");
+  return [...hintsOf(node), ...(node.children ?? []).map((child) => flatText(child, skip))].join(" ");
+};
+
+const signalLevel = (nodes, skip) => {
+  const visible = nodes.reduce((runs, node) => textRuns(node, runs, skip), [""]).join(" ");
+  const hints = nodes.flatMap((node) => hintTexts(node, skip));
+  const level = worst([visible, ...hints].map((text) => moneyLevel(clean(text))));
+  return level === "card" ? moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" "))) : level;
 };
 
 const cellLevel = (kind, cell) => {
@@ -94,12 +116,12 @@ const cellLevel = (kind, cell) => {
   if (kind === "price" || kind === "surcharge") return "variant";
   const text = cleanText(cell);
   if (kind === "money") return text ? "ambiguous" : "card";
-  const level = moneyLevel(clean(scanText(cell)));
+  const level = signalLevel([cell]);
   return kind === null && level === "card" && AMOUNT.test(text) ? "ambiguous" : level;
 };
 
 const tablePricing = ({ header, kinds, rows }) => {
-  const levels = header.map((cell) => moneyLevel(clean(scanText(cell))));
+  const levels = header.map((cell) => signalLevel([cell]));
   for (const cells of rows) {
     const aligned = cells.length === kinds.length && !cells.some(spans);
     cells.forEach((cell, index) => levels.push(cellLevel(aligned ? kinds[index] : null, cell)));
@@ -122,31 +144,16 @@ const rowOptionId = (cells) => {
 };
 
 const cellNames = (cell) => {
-  const text = cleanText(cell);
-  if (text) return [text];
   const names = new Map();
-  for (const node of DomUtils.findAll((child) => Boolean(child.attribs), cell.children ?? [])) {
-    for (const value of [node.attribs.title, node.attribs.alt]) {
-      const name = clean(value ?? "");
-      if (name && !names.has(optionKey(name))) names.set(optionKey(name), name);
-    }
+  for (const value of [DomUtils.textContent(cell), ...hintTexts(cell)]) {
+    const name = clean(value);
+    if (name && !names.has(optionKey(name))) names.set(optionKey(name), name);
   }
   return [...names.values()];
 };
 
-const textLines = (node, lines) => {
-  if (node.type === "text") lines[lines.length - 1] += node.data;
-  if (node.type !== "tag") return lines;
-  const breaks = LINE_BREAK.test(node.name);
-  if (breaks) lines.push("");
-  for (const child of node.children ?? []) textLines(child, lines);
-  if (breaks) lines.push("");
-  return lines;
-};
-
 const skuValues = (cell) =>
-  (cell.children ?? [])
-    .reduce((lines, child) => textLines(child, lines), [""])
+  textRuns(cell, [""])
     .map((text) => text.replace(SKU_EDGES, ""))
     .filter(Boolean);
 
@@ -181,11 +188,10 @@ const readTable = (root) => {
   const found = labelled.filter(({ exact }) => exact.some(Boolean));
   const rows = found.length === 1 ? tableRows(found[0]) : null;
   const status = found.length === 0 ? "absent" : rows ? "read" : "unreadable";
-  const loose = clean(blocks.map((block) => scanText(block, tables)).join(" "));
   return {
     status,
     rows: rows ?? [],
-    pricing: worst([moneyLevel(loose), ...labelled.map(tablePricing)]),
+    pricing: worst([signalLevel(blocks, tables), ...labelled.map(tablePricing)]),
     choice:
       labelled.some((table) => table.rows.length > 0) ||
       DomUtils.existsOne(isSwitch, blocks) ||

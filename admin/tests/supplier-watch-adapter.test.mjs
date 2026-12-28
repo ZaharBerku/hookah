@@ -601,6 +601,131 @@ describe("kalyanchik-opt dealer prices", () => {
     assert.deepEqual(statuses(resolveVariants([separated], [blue, red])), [[null, "review"], ["900", "verified"]]);
   });
 
+  test("dealer variants compare visible color names with swatch labels", () => {
+    const swatch = (title, alt = title) => `<span title="${title}"><img src="/image/swatch.webp" alt="${alt}"></span>`;
+    const options = [{ name: "Blue", id: "7" }, { name: "Red", id: "8" }, { name: "Green", id: "9" }];
+    const review = [[null, "review"], [null, "review"], ["G", "verified"]];
+
+    const withIds = skuTable(["Вид", "Артикул"], [
+      [`${optionSwitch("7")}${swatch("Red")} Blue`, "007"],
+      [`${optionSwitch("9")}${swatch("GREEN", " green ")} Green`, "G"],
+    ]);
+    assert.deepEqual(withIds.rows, [
+      { optionId: "7", name: "", colorSku: "007", ambiguousNames: ["Blue", "Red"] },
+      { optionId: "9", name: "Green", colorSku: "G" },
+    ]);
+    assert.deepEqual(statuses(resolveVariants([withIds], options)), review);
+    assert.deepEqual(statuses(resolveVariants([withIds], options.map(({ name }) => name))), review);
+    assert.deepEqual(statuses(resolveVariants([withIds], [options[0], options[2]])), [[null, "review"], ["G", "verified"]]);
+    assert.deepEqual(statuses(resolveVariants([withIds], [options[1], options[2]])), [[null, "review"], ["G", "verified"]]);
+
+    const ownRow = skuTable(["Вид", "Артикул"], [[`${swatch("Red")} Blue`, "A"], ["Red", "B"], ["Green", "G"]]);
+    assert.deepEqual(statuses(resolveVariants([ownRow], options)), review);
+    assert.deepEqual(statuses(resolveVariants([skuTable(["Вид", "Артикул"], [["Red", "B"], ["Green", "G"], [`${swatch("Red")} Blue`, "A"]])], options)), review);
+
+    for (const cell of [
+      '<span title="Red">Blue</span>',
+      'Blue <img src="/image/swatch.webp" alt="Red">',
+      '<img src="/image/swatch.webp" alt="Red"><b>Blue</b>',
+      `${swatch("Blue", "Red")} Blue`,
+      `${swatch("Blue")} Red`,
+    ]) {
+      const table = skuTable(["Вид", "Артикул"], [[cell, "A"], ["Green", "G"]]);
+      assert.equal(table.status, "read", cell);
+      assert.deepEqual(statuses(resolveVariants([table], options)), review, cell);
+    }
+    const ownTitle = readTable(
+      '<div class="options-category"><table><tr><th>Вид</th><th>Артикул</th></tr><tr><td title="Red">Blue</td><td>A</td></tr><tr><td>Green</td><td>G</td></tr></table></div>'
+    );
+    assert.deepEqual(statuses(resolveVariants([ownTitle], options)), review);
+
+    const agreeing = skuTable(["Вид", "Артикул"], [
+      [`${optionSwitch("7")}${swatch("BLUE", " blue ")} Blue`, "007"],
+      [`${swatch("Red")}<b>RED</b>`, "R"],
+      [swatch("Green"), "G"],
+    ]);
+    assert.deepEqual(agreeing.rows, [
+      { optionId: "7", name: "Blue", colorSku: "007" },
+      { optionId: null, name: "RED", colorSku: "R" },
+      { optionId: null, name: "Green", colorSku: "G" },
+    ]);
+    assert.deepEqual(statuses(resolveVariants([agreeing], options)), [["007", "verified"], ["R", "verified"], ["G", "verified"]]);
+  });
+
+  test("dealer variants read visible amounts apart from attribute hints", () => {
+    const hryvnia = '<abbr title="Українська гривня">грн</abbr>';
+    const info = '<img src="/image/info.webp" alt="довідка">';
+    const note = (markup) => skuTable(["Цвет", "Артикул", "Примітка"], [["Синий", "817", markup], ["Красный", "900", ""]]);
+    const loose = (markup) => readTable(`<div class="options-category">${optionRadio(2300, 5126, "Blue")} ${markup}</div>`);
+
+    for (const [markup, pricing] of [
+      [`150 ${hryvnia}`, "ambiguous"],
+      [`+50 ${hryvnia}`, "variant"],
+      [`150 ${info} грн`, "ambiguous"],
+      [`<span title="ціна за штуку">150</span> ${hryvnia}`, "ambiguous"],
+      ["1<b>50</b> гр<i>н</i>", "ambiguous"],
+      ['<b>+</b><span>50</span>&nbsp;<abbr title="гривень">₴</abbr>', "variant"],
+      [`<span title="${"+50 грн"}">Blue</span>`, "variant"],
+      [`+<span title="50 грн">${info}</span>`, "ambiguous"],
+      ['Blue<img src="/image/plus.webp" title="150 грн" alt="+50 грн">', "ambiguous"],
+      ["<div>Blue</div><div>+50</div>", "ambiguous"],
+      ["<span>Blue</span><span>+50</span>", "ambiguous"],
+      ["<p>Ціна</p><p>150</p>", "ambiguous"],
+      [hryvnia, "card"],
+      [`силикон ${info}`, "card"],
+      ["RAL <b>9005</b>", "card"],
+      ['<span title="Blue 150">X-5</span>', "card"],
+    ]) {
+      const table = note(markup);
+      assert.deepEqual([table.status, table.pricing], ["read", pricing], markup);
+      assert.deepEqual(statuses(resolveVariants([table], [blue, red])), [["817", "verified"], ["900", "verified"]], markup);
+      assert.deepEqual([loose(markup).status, loose(markup).pricing], ["absent", pricing], markup);
+    }
+    assert.equal(loose('150 <img src="/image/uah.svg" alt="грн">').pricing, "ambiguous");
+
+    const plain = variantTable(["Цвет", "Артикул"], [["Синий", "150"]]);
+    const beside = (markup) => readTable(`<div class="options-category">${plain}${markup}</div>`);
+    assert.deepEqual([beside(` 150 ${hryvnia}`).status, beside(` 150 ${hryvnia}`).pricing], ["read", "ambiguous"]);
+    assert.equal(beside(` +50 ${hryvnia}`).pricing, "variant");
+    assert.equal(beside(hryvnia).pricing, "card");
+    assert.equal(beside(`<b>грн</b> ${info}`).pricing, "card");
+  });
+
+  test("dealer variants split SKUs at block boundaries", () => {
+    const skusOf = (markup) => skuTable(["Цвет", "Артикул"], [["Синий", markup]]).rows.map((row) => row.colorSku);
+    const blocks = [
+      "section", "article", "aside", "header", "footer", "nav", "main", "address", "figure", "figcaption", "details",
+      "summary", "fieldset", "form", "center", "dd", "label", "button", "x-sku",
+    ];
+    for (const tag of blocks) {
+      assert.deepEqual(skusOf(`<${tag}>817</${tag}><${tag}>818</${tag}>`), ["817", "818"], tag);
+      assert.deepEqual(skusOf(`00<${tag}>817</${tag}>-B`), ["00", "817", "-B"], tag);
+      assert.deepEqual(skusOf(`<${tag}>00</${tag}><${tag}>00</${tag}>`), ["00"], tag);
+      assert.deepEqual(skusOf(`<${tag}><b>00</b>817-<i>B</i></${tag}>`), ["00817-B"], tag);
+    }
+    for (const [markup, expected] of [
+      ['817<img src="/image/new.webp" alt="new">818', ["817", "818"]],
+      ['<select><option value="1">817</option><option value="2">818</option></select>', ["817", "818"]],
+      ["<del>817</del><ins>818</ins>", ["817", "818"]],
+      ["817<sup>1</sup>", ["817", "1"]],
+      ["<section><b>00</b>817</section><section>00<b>817</b></section>", ["00817"]],
+      ["<section> </section><section></section>", [null]],
+    ]) {
+      assert.deepEqual(skusOf(markup), expected, markup);
+    }
+    for (const tag of ["b", "strong", "i", "em", "u", "span", "small", "big", "font", "mark", "code", "kbd", "samp", "var", "tt", "abbr", "cite", "dfn", "bdi", "nobr", "a"]) {
+      assert.deepEqual(skusOf(`00<${tag}>817</${tag}>-B`), ["00817-B"], tag);
+      assert.deepEqual(skusOf(`<${tag}>00</${tag}><${tag}>00</${tag}>`), ["0000"], tag);
+    }
+    assert.deepEqual(skusOf("00817<wbr>-B"), ["00817-B"]);
+
+    const joined = skuTable(["Цвет", "Артикул"], [
+      ["Синий", "<section>817</section><section>818</section>"],
+      ["Красный", "<section>900</section><section>900</section>"],
+    ]);
+    assert.deepEqual(statuses(resolveVariants([joined], [blue, red])), [[null, "review"], ["900", "verified"]]);
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

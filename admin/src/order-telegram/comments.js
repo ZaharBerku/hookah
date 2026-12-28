@@ -66,6 +66,7 @@ const getCommentTables = (strapi) => {
         "link",
         "sentAt",
         "editedAt",
+        "statusSet",
         "commandState",
         "summary",
         "createdAt",
@@ -98,8 +99,8 @@ const saveComment = async (strapi, orderId, described, { updateId, expected } = 
     [c.updatedAt]: now,
   };
   return strapi.db.connection.transaction(async (trx) => {
-    const lockRow = () =>
-      t.comments(trx).where(c.messageId, described.messageId).forUpdate().first("id", c.text, c.editedAt, c.commandState);
+    const lockRow = () => t.comments(trx).where(c.messageId, described.messageId).forUpdate()
+      .first("id", c.text, c.sentAt, c.editedAt, c.statusSet, c.commandState);
     let row = await lockRow();
     if (!row) {
       const [inserted] = await t
@@ -135,19 +136,24 @@ const saveComment = async (strapi, orderId, described, { updateId, expected } = 
     const saved = typeof raw === "string" ? JSON.parse(raw) : raw;
     const storedAt = row[c.editedAt] == null ? 0 : new Date(row[c.editedAt]).getTime();
     const incomingAt = described.editedAt?.getTime() ?? 0;
-    const outdated = incomingAt < storedAt || (incomingAt === storedAt && storedAt > 0 &&
+    const outdated = (incomingAt > 0 && saved?.outcome === "tracking") ||
+      incomingAt < storedAt || (incomingAt === storedAt && storedAt > 0 &&
       updateId != null && saved?.updateId != null && updateId < saved.updateId);
     if (outdated || (incomingAt === storedAt && (previousText === described.text || !incomingAt))) {
+      const redelivered = !incomingAt || updateId == null || updateId === saved?.updateId;
       if (!outdated && incomingAt && updateId != null && saved && updateId !== saved.updateId) {
         saved.updateId = updateId;
         await t.comments(trx).where("id", row.id).update({ [c.commandState]: JSON.stringify(saved) });
       }
-      return { id: row.id, created: false, previousText, text: previousText ?? "", outdated, state: saved };
+      return { id: row.id, created: false, previousText, text: previousText ?? "", outdated, redelivered, state: saved };
     }
-    if (saved?.settled) {
-      state.settled = true;
-      changes[c.commandState] = JSON.stringify(state);
+    if (saved?.settled) state.settled = true;
+    // Editing the text does not supersede the last committed decision.
+    state.decision = saved?.decision;
+    if (!state.decision && row[c.statusSet]) {
+      state.decision = { at: storedAt || new Date(row[c.sentAt]).getTime(), updateId: saved?.updateId };
     }
+    changes[c.commandState] = JSON.stringify(state);
     await t.comments(trx).where("id", row.id).update(changes);
     return { id: row.id, created: false, previousText, text: described.text, state };
   });

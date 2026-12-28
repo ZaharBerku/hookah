@@ -13,32 +13,73 @@ const statusVersion = (order) => ({
   status: order.orderStatus,
   at: order.statusChangedAt == null ? null : new Date(order.statusChangedAt).getTime(),
   reason: order.cancelReason,
-  updated: order.updatedAt == null ? null : new Date(order.updatedAt).getTime(),
 });
 
-const newerDecision = async (strapi, order, messageId, { command: { type, status }, isEdit }, expected) => {
-  const payment = type === "payment";
-  if (!payment) {
-    if (Number(order.statusCommentId) > messageId) return true;
-    if (expected && (isEdit || !order.statusCommentId)) {
-      const current = statusVersion(order);
-      if (expected.at !== current.at || expected.status !== current.status || expected.reason !== current.reason) return true;
-    }
+const laterThan = (comment, event, versionChanged = false) => {
+  const tracking = comment.commandState?.outcome === "tracking";
+  const decision = comment.commandState?.decision ?? {
+    at: new Date(tracking ? comment.sentAt : comment.editedAt ?? comment.sentAt).getTime(),
+    updateId: comment.commandState?.updateId,
+  };
+  // Telegram can restart the update id sequence after a week without events.
+  if (decision.at && event.at && decision.at !== event.at) return decision.at > event.at;
+  if (decision.updateId != null && event.updateId != null && decision.updateId !== event.updateId) {
+    return decision.updateId > event.updateId;
   }
-  const newer = await strapi.db.query(ORDER_COMMENT_UID).findOne({
+  return versionChanged || Number(comment.messageId) > event.messageId;
+};
+
+const newerPayment = (strapi, order, messageId) =>
+  strapi.db.query(ORDER_COMMENT_UID).findOne({
     where: {
       order: { id: order.id },
       messageId: { $gt: messageId },
-      statusSet: { $in: Object.values(payment ? PAYMENT_SET : STATUS) },
+      statusSet: { $in: Object.values(PAYMENT_SET) },
     },
     select: ["id"],
   });
-  if (newer || (type !== "items" && status !== STATUS.cancelled)) return Boolean(newer);
-  if (isEdit && expected?.updated === statusVersion(order).updated) return false;
-  return Boolean(await strapi.db.query(ORDER_CHANGE_UID).findOne({
-    where: { order: { id: order.id }, commentMessageId: { $gt: messageId } },
-    select: ["id"],
-  }));
+
+const newerDecision = async (strapi, order, event, expected, cancelling) => {
+  const current = statusVersion(order);
+  const changed = expected && (
+    expected.at !== current.at || expected.status !== current.status || expected.reason !== current.reason
+  );
+  if (changed && !order.statusCommentId) return true;
+
+  const statuses = Object.values(STATUS);
+  const candidates = [{ statusSet: { $in: statuses } }];
+  if (cancelling) candidates.push({ messageId: { $gt: event.messageId } });
+  const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({
+    where: { order: { id: order.id }, $or: candidates },
+    select: ["messageId", "sentAt", "editedAt", "statusSet", "commandState"],
+  });
+  const active = Number(order.statusCommentId);
+  const missingActive = active && !comments.some((comment) => Number(comment.messageId) === active);
+  if (missingActive && (changed || active > event.messageId)) return true;
+  // A reason-only change keeps the status author and timestamp. Only a matching receipt proves its event order.
+  if (changed && expected.at === current.at) {
+    const updated = new Date(order.updatedAt).getTime();
+    const matches = comments.some(({ commandState }) =>
+      commandState?.decision?.updated === updated && commandState.decision.reason === current.reason
+    );
+    if (!matches) return true;
+  }
+  for (const comment of comments) {
+    const id = Number(comment.messageId);
+    if (id === event.messageId) continue;
+    const tracking = cancelling && comment.commandState?.outcome === "tracking";
+    if (id !== active && !statuses.includes(comment.statusSet) && !tracking) continue;
+    if (laterThan(comment, event, changed && id === active)) return true;
+  }
+  if (!cancelling) return false;
+  const change = await strapi.db.query(ORDER_CHANGE_UID).findOne({
+    where: { order: { id: order.id }, commentMessageId: { $gt: event.messageId } },
+    orderBy: { commentMessageId: "desc" },
+    select: ["commentMessageId"],
+  });
+  if (!change) return false;
+  const source = comments.find((comment) => Number(comment.messageId) === Number(change.commentMessageId));
+  return !source || laterThan(source, event);
 };
 
 const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
@@ -59,7 +100,8 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
   if (saved?.id !== order.id || saved.orderStatus !== status || saved.cancelReason !== cancelReason) {
     throw new Error("The order status was not saved");
   }
-  return { outcome: "changed", statusSet: status, reasonOnly, ...stock };
+  const reasonStamp = reasonOnly ? { reason: saved.cancelReason, updated: new Date(saved.updatedAt).getTime() } : undefined;
+  return { outcome: "changed", statusSet: status, reasonOnly, reasonStamp, ...stock };
 };
 
 const applyItems = async (strapi, order, command, author, matchesPost) => {
@@ -68,19 +110,19 @@ const applyItems = async (strapi, order, command, author, matchesPost) => {
   const result = await changeOrderItems(strapi, order.id, command, author);
   switch (result.outcome) {
     case "done-before": return { outcome: "duplicate" };
-    case "cancelled": return { outcome: "rejected", refusal: "orderCancelled" };
+    case "cancelled": return {
+      outcome: "rejected", refusal: "orderCancelled", recovered: Number(order.statusCommentId) === author.commentMessageId,
+    };
     case "edited": return { outcome: "rejected", refusal: "itemsEdited" };
+    case "stale":
+    case "empties":
     case "rejected": return result;
     case "changed": return { ...result, outcome: "items" };
-    case "empties": {
-      const cancel = { status: STATUS.cancelled, cancelReason: command.reason };
-      return { ...await applyStatus(strapi, order, cancel, author), emptied: true };
-    }
     default: throw new Error("Unknown item change outcome");
   }
 };
 
-const applyCommand = async (strapi, context, order, input, state) => {
+const applyCommand = async (strapi, context, order, input, state, event) => {
   const { command, author, admin, isEdit, shippingNote, matchesPost } = input;
   const messageId = author.commentMessageId;
   const closed = shippingNote && (isClosed(state.expected?.status) || isClosed(order.orderStatus));
@@ -89,12 +131,20 @@ const applyCommand = async (strapi, context, order, input, state) => {
     return { outcome: "denied", statusSet: !isEdit && (shippingNote || command.type === "payment") ? "rejected" : undefined };
   }
   if (closed) return { outcome: "rejected", refusal: "closedNote", statusSet: "rejected" };
-  if (await newerDecision(strapi, order, messageId, input, state.expected)) {
-    return { outcome: isEdit ? "note" : "duplicate" };
+  if (command.type === "payment") {
+    if (await newerPayment(strapi, order, messageId)) return { outcome: "stale" };
+    return applyPayment(context, order, command);
   }
-  if (command.type === "payment") return applyPayment(context, order, command);
-  if (command.type === "items") return applyItems(strapi, order, command, author, matchesPost);
-  return applyStatus(strapi, order, command, author);
+  const items = command.type === "items";
+  if (items) {
+    const result = await applyItems(strapi, order, command, author, matchesPost);
+    if (result.outcome !== "empties") return result;
+  }
+  const transition = items ? { status: STATUS.cancelled, cancelReason: command.reason } : command;
+  if (await newerDecision(strapi, order, event, state.expected, transition.status === STATUS.cancelled)) {
+    return { outcome: "stale" };
+  }
+  return { ...await applyStatus(strapi, order, transition, author), emptied: items };
 };
 
 const repeatOutcome = (state, input) => {
@@ -109,7 +159,7 @@ const runOrderCommand = async (strapi, orderId, input) => {
     const { trx, row, orders } = context;
     const order = { id: orderId };
     for (const [key, column] of Object.entries(orders.columns)) order[key] = row[column];
-    const comments = getTable(strapi, ORDER_COMMENT_UID, ["text", "statusSet", "commandState"]);
+    const comments = getTable(strapi, ORDER_COMMENT_UID, ["text", "statusSet", "commandState", "sentAt", "editedAt"]);
     const c = comments.columns;
     const saved = await tableOf(trx, comments).where("id", comment.id).forUpdate().first(...Object.values(c));
     if (!saved) throw new Error("Missing order comment");
@@ -119,19 +169,28 @@ const runOrderCommand = async (strapi, orderId, input) => {
     if (state.outcome || (!isEdit && (state.settled || saved[c.statusSet]))) {
       return { outcome: repeatOutcome(state, input), repeated: true };
     }
+    const event = {
+      messageId: input.author.commentMessageId,
+      at: new Date(saved[c.editedAt] ?? saved[c.sentAt]).getTime(),
+      updateId: state.updateId,
+    };
     let decision;
     try {
-      decision = await strapi.db.savepoint(() => applyCommand(strapi, context, order, input, state));
+      decision = await strapi.db.savepoint(() => applyCommand(strapi, context, order, input, state, event));
     } catch (error) {
       const shortage = error?.details?.code === ERROR_CODES.outOfStock;
       if (!shortage && !(error instanceof errors.ValidationError)) throw error;
       decision = { outcome: "failed", shortage };
     }
     const receipt = randomUUID();
+    const applied = ["changed", "same", "items"].includes(decision.outcome);
     const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
       where: { id: comment.id },
       data: {
-        commandState: { revision: state.revision, updateId: state.updateId, settled: true, outcome: decision.outcome, receipt },
+        commandState: {
+          revision: state.revision, updateId: state.updateId, settled: true, outcome: decision.outcome, receipt,
+          decision: applied ? { at: event.at, updateId: event.updateId, ...decision.reasonStamp } : state.decision,
+        },
         ...(decision.statusSet && { statusSet: decision.statusSet }),
       },
     });

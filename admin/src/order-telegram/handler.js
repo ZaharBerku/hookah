@@ -167,7 +167,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const payment = command.type === "payment";
     const items = command.type === "items";
     const failure = payment ? PAYMENT_REPLIES.failed : items ? REPLIES.itemsFailed : REPLIES.failed;
-    const redelivered = !comment.created && !isEdit;
+    const { redelivered } = comment;
     const admin = !comment.state?.outcome && await isAdmin(described, payment || !comment.created);
     let result;
     try {
@@ -198,7 +198,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
     const { outcome, repeated, refusal, problems, productProblems } = result;
     if (outcome === "ignored" || outcome === "note") return outcome;
-    if (outcome === "failed") {
+    if (outcome === "stale") {
+      await reply(messageId, REPLIES.stale, { privateReply: shippingNote });
+    } else if (outcome === "failed") {
       const shortage = items
         ? command.kind === "add" ? REPLIES.addShortage : REPLIES.restoreShortage
         : REPLIES.outOfStock;
@@ -210,8 +212,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     } else if (outcome === "denied") {
       await reply(messageId, REPLIES.notAdmin, { privateReply: shippingNote });
     } else if (outcome === "rejected") {
-      if (redelivered && refusal === "orderCancelled") await refreshPosts(orderId);
-      if (!redelivered || shippingNote) {
+      if (result.recovered) await refreshPosts(orderId);
+      else {
         const text = shippingNote ? trackingReplies.closedNote : productProblems ? describeProductProblems(productProblems)
           : problems?.length ? describeProblems(problems) : REPLIES[refusal] ?? REPLIES.noPositions;
         await reply(messageId, text, { privateReply: shippingNote });
@@ -245,7 +247,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       const unchecked = command.kind === "verify" && trackingConfig(strapi).mode === "live" &&
         !["waiting", "problem", "shipped", "done"].includes(refreshed?.outcome);
       const result = await applyTracking(strapi, orderId, command, {
-        messageId, actor, admin, now, unchecked,
+        messageId, comment, actor, admin, now, unchecked,
         matchesPost: (current) => linesMatchPost(strapi, current), mismatch: REPLIES.itemsEdited,
       });
       if (result && !(await trackingEvent(strapi, messageId))) throw new Error("Missing tracking result");
@@ -260,7 +262,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   const handleComment = async (orderId, described, isEdit, senderChatId, updateId) => {
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
-      select: ["id", "orderStatus", "statusCommentId", "statusChangedAt", "cancelReason", "updatedAt"],
+      select: ["id", "orderStatus", "statusCommentId", "statusChangedAt", "cancelReason"],
     });
     if (!order) return "ignored";
     const incoming = parseComment(described.text);

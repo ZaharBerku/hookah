@@ -4,7 +4,7 @@ const { randomBytes } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, parseOrderItems, runLockedOrder, toInteger } = require("../api/order/utils/order-stock");
 const { queueOrderReport } = require("../order-report/events");
-const { STATUS } = require("../api/order/utils/order-domain");
+const { ORDER_COMMENT_UID, STATUS } = require("../api/order/utils/order-domain");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { queuePushSync } = require("./push");
 const {
@@ -127,7 +127,7 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
   return progress(count, total, command.positions ?? carried);
 };
 
-const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now, unchecked, matchesPost, mismatch }) =>
+const applyTracking = (strapi, orderId, command, { messageId, comment, actor, admin, now, unchecked, matchesPost, mismatch }) =>
   runLockedOrder(strapi, orderId, async ({ trx, row, orders }) => {
     const [event] = await trx(COMMANDS).insert({ order_id: orderId, message_id: messageId })
       .onConflict("message_id").ignore().returning("message_id");
@@ -181,6 +181,13 @@ const applyTracking = (strapi, orderId, command, { messageId, actor, admin, now,
     }
     const result = await mutate(trx, orderId, state, command, recipient, order);
     if (result.outcome === "tracking") {
+      if (comment) {
+        const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
+          where: { id: comment.id },
+          data: { commandState: { ...comment.state, settled: true, outcome: "tracking" } },
+        });
+        if (!marked) throw new Error("The tracking decision was not saved");
+      }
       queueActiveRefresh(strapi);
       queuePushSync(strapi);
       // Commands can clear a receipt, but only a carrier poll can create one.

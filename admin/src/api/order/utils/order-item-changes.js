@@ -412,6 +412,10 @@ const changeOrderItems = async (
       if (row[orders.columns.orderStatus] === CANCELLED_STATUS) {
         return done({ outcome: "cancelled" });
       }
+      if (commentMessageId != null && kind !== "add" && log.some((entry) =>
+        Number(entry.commentMessageId) > Number(commentMessageId) &&
+        lines?.some(({ position }) => position === entry.position)
+      )) return done({ outcome: "stale" });
       const stacks = outstandingRemovals(log);
       const state = await readPositions(context, stacks, log);
       if (state.edited) return done({ outcome: "edited" });

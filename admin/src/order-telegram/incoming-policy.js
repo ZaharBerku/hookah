@@ -42,13 +42,13 @@ const positionsOf = (row, command) => {
   return typeof positions === "string" ? JSON.parse(positions) : positions ?? [];
 };
 
-const waitsForTracking = ({ kind, slot, positions }, pending, { shipments, liveTracking }) => {
+const waitsForTracking = ({ kind, slot }, pending, { shipments, liveTracking }) => {
   if (pending.registrations.has(slot)) return true;
   if (kind === "resume") return pending.affectsResume;
   if (!pending.affectsProposal) return false;
   const shipment = shipments?.get(slot);
   if (kind === "verify") return pending.closes || (shipment && (liveTracking || shipment.observed));
-  if (kind === "add") return positions && shipment?.positioned;
+  if (kind === "add") return Boolean(shipment);
   if (kind === "remove" || kind === "replace") return pending.closes || Boolean(shipment);
   return kind === "confirm" || kind === "total";
 };
@@ -76,7 +76,7 @@ const needsEarlierCommand = (row, command, pending, dependencies) => {
   });
 };
 
-const canEmptyOrder = (removals, pending, activePositions) => {
+const recordRemovalsAndCheckEmpty = (removals, pending, activePositions) => {
   if (!activePositions?.size || !removals?.length) return false;
   // Count possible removals together, keeping live positions available for new registrations.
   pending.remaining ??= new Map(activePositions);
@@ -93,7 +93,7 @@ const pendingStatus = (row, command, pending, { order, comments, activePositions
   const saved = !row.is_edit && comments?.get(messageKey(row.message_id));
   if (saved?.statusSet || saved?.commandState?.settled || saved?.commandState?.outcome) return;
   if (row.kind === "items") {
-    if (saved?.editedAt || !canEmptyOrder(command?.removals, pending, activePositions)) return;
+    if (saved?.editedAt || !recordRemovalsAndCheckEmpty(command?.removals, pending, activePositions)) return;
     command = { status: STATUS.cancelled };
   }
   if (!saved) return command;

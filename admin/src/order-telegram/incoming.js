@@ -180,8 +180,8 @@ const createIncoming = (strapi, config, processComment) => {
     }
     const dependencies = { commands };
     const slots = new Set();
-    for (const { kind, slot, positions } of commands.values()) {
-      if (slot && (kind !== "add" || positions)) slots.add(slot);
+    for (const { slot } of commands.values()) {
+      if (slot) slots.add(slot);
     }
     if (slots.size) {
       const shipments = await trx(SHIPMENTS).where({ order_id: orderId }).whereIn("slot", [...slots])

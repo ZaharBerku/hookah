@@ -1907,17 +1907,87 @@ test("a note edited into a payment command is not run by a redelivery of the ori
   }
 });
 
-test("a payment refused for lack of rights stays refused after a promotion", async () => {
+const withRole = async (role, work) => {
+  const call = client.call;
+  client.call = async (method, ...rest) => {
+    const answer = await call.call(client, method, ...rest);
+    return method === "getChatMember" ? { status: role } : answer;
+  };
+  try {
+    return await work();
+  } finally {
+    client.call = call;
+  }
+};
+
+test("a payment command is judged once by the rights its author has at that moment", async () => {
   const order = await postedOrder();
-  const update = say(order, "💳", "member-comment");
-  assert.equal(await handle(update), "denied");
-  const promoted = messageOf(update).message_id;
-  await handle(say(order, "💳"));
-  await handle(say(order, "💳 ні"));
-  const asAdmin = say(order, "💳");
-  messageOf(asAdmin).message_id = promoted;
-  assert.equal(await handle(asAdmin), "duplicate");
+  const update = say(order, "💳");
+  assert.equal(await withRole("member", () => handle(update)), "denied");
+  assert.equal(await handle(update), "duplicate");
   assert.deepEqual(await paymentOf(order), UNMARKED);
+
+  assert.equal(await handle(say(order, "💳")), "payment");
+  const demoted = say(order, "💳 ні");
+  assert.equal(await withRole("member", () => handle(demoted)), "denied");
+  assert.deepEqual(await paymentOf(order), PAID);
+});
+
+test("a payment comment edited into another command changes nothing on a redelivery", async () => {
+  const order = await itemOrder();
+  const update = say(order, "💳");
+  client.fail("getChatMember", new Error("Telegram is unreachable"));
+  await assert.rejects(handler.handle(update), /unreachable/);
+  client.fail("getChatMember", null);
+  const before = await snapshotOf(order);
+  await handle(withMessage("comment-edit", {
+    message_id: messageOf(update).message_id, message_thread_id: order.thread, text: "➖ 1",
+  }));
+  assert.equal(await handle(update), "note");
+  await assertUntouched(order, before);
+});
+
+const failingReads = async (uid, fails, work) => {
+  const query = strapi.db.query;
+  strapi.db.query = (target) => {
+    const real = query.call(strapi.db, target);
+    if (target !== uid) return real;
+    return new Proxy(real, {
+      get: (object, key) => key === "findOne"
+        ? async (params) => {
+            if (fails(params)) throw new Error("the database is unreachable");
+            return object.findOne(params);
+          }
+        : typeof object[key] === "function" ? object[key].bind(object) : object[key],
+    });
+  };
+  try {
+    return await work();
+  } finally {
+    strapi.db.query = query;
+  }
+};
+
+test("a saved payment whose check cannot be read is left to the next delivery", async () => {
+  const order = await postedOrder();
+  const update = say(order, "💳");
+  let reads = 0;
+  const secondRead = ({ select }) => select?.length === 1 && select[0] === "statusSet" && ++reads === 2;
+  await failingReads(ORDER_COMMENT_UID, secondRead, () => assert.rejects(handler.handle(update), /unreachable/));
+  assert.deepEqual(replies(), []);
+  assert.deepEqual(await paymentOf(order), PAID);
+  assert.equal(await handle(update), "duplicate");
+  assert.deepEqual(headerEdits(), [`🔄 ${PROCESSING} · 💳 оплачено`]);
+});
+
+test("a cancellation is still reported when the payment cannot be read", async () => {
+  const order = await postedOrder();
+  const paymentRead = ({ select }) => select?.includes("paid") && select.length === 2;
+  const outcome = await failingReads(ORDER_UID, paymentRead, () => handle(say(order, "🚫")));
+  assert.equal(outcome, "changed");
+  assert.ok(replies().some(({ text }) => text.startsWith("Залишок на сайті обнулено")));
+  assert.ok(replies().some(({ text }) => text === PAYMENT_REPLIES.unknown));
+  assert.equal(headerEdits().length, 1);
 });
 
 test("a payment whose comment is gone or whose commit fails is reported as failed", async () => {

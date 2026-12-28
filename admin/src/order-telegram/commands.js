@@ -30,12 +30,12 @@ const ACCESSORY_SUBTYPES = new Map([
   ["shlangi", ["z-oholodzhuvachem"]],
 ]);
 
-const UNDO = /^\s*(?:ні(?!\p{L})|не\s+оплач)/iu;
+const UNDO = /^\s*ні(?!\p{L})/iu;
+const UNPAID = /^\s*не\s+оплачено(?!\p{L})/iu;
 const UNCLEAR_NEGATION = /^\s*не(?!\p{L})/iu;
 const LEADING_NUMBER = /^[^\p{L}]*\p{N}/u;
 const REFUND_AMOUNT =
   /^\s*(\d{1,3}(?:[ \u00A0\u202F]\d{3})+|\d+)\s*(?:[.!]?\s*$|(?:грн|гривень|гривні|гривня|₴)(?!\p{L}))/iu;
-const SECOND_AMOUNT = /^[^\p{L}]*\d|\d\s*(?:грн|гривень|гривні|гривня|₴|коп)/iu;
 
 // Unicode keeps every decimal digit set as a run of ten code points from 0 to 9,
 // so a digit's value is its distance from the start of its run.
@@ -125,7 +125,7 @@ function parsePayment(emoji, rest) {
   const payment = (action, amount = null) => ({ type: "payment", action, amount });
   const text = normalizeDigits(rest);
   const hasNumber = /\p{N}/u.test(text);
-  const undo = UNDO.test(text);
+  const undo = UNDO.test(text) || (emoji === PAYMENT_EMOJI.paid && UNPAID.test(text));
   const unclear = !undo && UNCLEAR_NEGATION.test(text);
   if (emoji === PAYMENT_EMOJI.paid) {
     if (unclear || LEADING_NUMBER.test(text) || (undo && hasNumber)) return payment("invalid-paid");
@@ -134,7 +134,7 @@ function parsePayment(emoji, rest) {
   if (unclear) return payment("invalid-refund");
   if (!hasNumber) return payment(undo ? "unrefund" : "refund");
   const match = REFUND_AMOUNT.exec(text);
-  if (!match || SECOND_AMOUNT.test(text.slice(match[0].length))) return payment("invalid-refund");
+  if (!match || /\p{N}/u.test(text.slice(match[0].length))) return payment("invalid-refund");
   const amount = Number(match[1].replace(/\D/g, ""));
   return Number.isSafeInteger(amount) && amount > 0 ? payment("refund", amount) : payment("invalid-refund");
 }

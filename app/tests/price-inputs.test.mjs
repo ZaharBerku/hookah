@@ -7,12 +7,12 @@ import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 const React = appRequire("react");
 const load = createLoader({});
 const {
-  keepUnmovedPrice,
   parsePriceText,
   priceDigits,
   priceStep,
   priceText,
-  shownPriceRange
+  shownPriceRange,
+  typedPriceMarks
 } = load(resolve(src, "utils/catalog/priceRange.ts"));
 
 const MIN = 0;
@@ -48,23 +48,12 @@ test("a price at the edge of the range leaves its field empty", () => {
   assert.deepEqual(shownPriceRange([4000, 20], MIN, MAX), [20, 4000]);
 });
 
-test("dragging one handle keeps the price typed for the other", () => {
-  assert.deepEqual(
-    keepUnmovedPrice([900, 1900], [0, 1933], MIN, MAX),
-    [900, 1933]
-  );
-  assert.deepEqual(
-    keepUnmovedPrice([300, 4000], [333, 1933], MIN, MAX),
-    [333, 4000]
-  );
-  assert.deepEqual(
-    keepUnmovedPrice([0, 2000], [50, 1933], MIN, MAX),
-    [50, 2000]
-  );
-  assert.deepEqual(
-    keepUnmovedPrice([1500, 1600], [1200, 1933], MIN, MAX),
-    [1500, 1600]
-  );
+test("typed prices between the steps become exact slider positions", () => {
+  const marks = (range) =>
+    Object.keys(typedPriceMarks(range, MIN, MAX)).map(Number);
+  assert.deepEqual(marks([333, 1933]), [333, 1933]);
+  assert.deepEqual(marks([0, 9999]), [9999]);
+  assert.deepEqual(marks([500, 10000]), []);
 });
 
 const mountInputs = (live) => {

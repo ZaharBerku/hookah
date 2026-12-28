@@ -15,9 +15,9 @@ import {
 } from "@/utils/catalog/filters";
 import {
   type PriceRange,
-  keepUnmovedPrice,
   priceStep,
-  shownPriceRange
+  shownPriceRange,
+  typedPriceMarks
 } from "@/utils/catalog/priceRange";
 
 import { PriceInputs } from "./PriceInputs";
@@ -76,7 +76,7 @@ const SliderBar: FC<SliderBarProps> = ({
   const handleChange = (data: number | number[]) => {
     if (!name) return;
     if (!isPrice || !Array.isArray(data)) return setFieldValue(name, data);
-    moved.current = keepUnmovedPrice(data, priceRange, min, max);
+    moved.current = shownPriceRange(data, min, max);
     setPrice(moved.current);
   };
   const handleChangeComplete = (data: number | number[]) => {
@@ -91,8 +91,18 @@ const SliderBar: FC<SliderBarProps> = ({
     if (syncUrl) setPriceInUrl(range);
   };
 
+  // The slider reads its values on mousedown, so a price still being typed has to land before it.
+  const finishTyping = () => {
+    if (document.activeElement instanceof HTMLInputElement) {
+      document.activeElement.blur();
+    }
+  };
+
   const slider = (
-    <div className="flex pt-12 pb-1 px-2 justify-start items-center">
+    <div
+      onPointerDownCapture={finishTyping}
+      className="flex pt-12 pb-1 px-2 justify-start items-center"
+    >
       <Slider
         range
         ariaLabelForHandle={[t("priceFrom"), t("priceTo")]}
@@ -107,6 +117,7 @@ const SliderBar: FC<SliderBarProps> = ({
         disabled={disabled}
         pushable={true}
         step={isPrice ? priceStep(min, max) : undefined}
+        marks={isPrice ? typedPriceMarks(priceRange, min, max) : undefined}
         min={min}
         max={max}
         defaultValue={value}

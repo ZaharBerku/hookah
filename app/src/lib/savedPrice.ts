@@ -1,4 +1,9 @@
-import { PRICE_BETWEEN, PRICE_FROM } from "@/utils/catalog/filters";
+import {
+  PRICE_BETWEEN,
+  PRICE_FROM,
+  parseFilterParams,
+  priceRangeValue
+} from "@/utils/catalog/filters";
 
 const PREFIX = "listingPrice::";
 const PRICE_PARAMS = [PRICE_BETWEEN, PRICE_FROM];
@@ -9,7 +14,11 @@ export const pricePart = (search: URLSearchParams) => {
     const value = search.get(name);
     if (value) price.set(name, value);
   }
-  return price.toString();
+  const range = priceRangeValue(
+    parseFilterParams(price).price as { between?: unknown; gte?: unknown },
+    Infinity
+  );
+  return range ? price.toString() : "";
 };
 
 export const savePrice = (path: string, search: URLSearchParams) => {

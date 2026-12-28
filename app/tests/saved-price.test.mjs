@@ -102,6 +102,16 @@ test("an address with its own parameters is left alone", (t) => {
   }
 });
 
+test("a broken price is neither saved nor restored", (t) => {
+  const broken = mount(t, { search: "?price.between=x" });
+  broken.render();
+  assert.equal(broken.stored(), undefined);
+  t.mock.timers.reset();
+  const { render, replaced } = mount(t, { saved: "price.between=x" });
+  render();
+  assert.deepEqual(replaced, []);
+});
+
 test("other parameters survive and the saved value cannot add foreign ones", (t) => {
   const { render, replaced } = mount(t, {
     search: "?utm_source=x",

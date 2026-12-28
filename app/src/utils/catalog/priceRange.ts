@@ -23,31 +23,13 @@ export const shownPriceRange = (
   return [clamp(from, min, max), clamp(to, min, max)];
 };
 
-// Mirrors how rc-slider rounds a controlled value to its step.
-const alignedPrice = (value: number, min: number, max: number) => {
-  const step = priceStep(min, max);
-  const stepped = min + Math.round((value - min) / step) * step;
-  return [stepped, min, max]
-    .filter((candidate) => candidate <= max)
-    .reduce((closest, candidate) =>
-      Math.abs(value - candidate) <= Math.abs(value - closest)
-        ? candidate
-        : closest
-    );
-};
-
-// rc-slider reports both handles rounded to the step. The one nobody moved keeps its typed price.
-export const keepUnmovedPrice = (
-  next: readonly number[],
-  current: PriceRange,
-  min: number,
-  max: number
-): PriceRange => {
-  const [from, to] = next.map((value, index) =>
-    value === alignedPrice(current[index], min, max) ? current[index] : value
+// rc-slider rounds its handles to the step, except at a mark, so typed prices become hidden marks.
+export const typedPriceMarks = (range: PriceRange, min: number, max: number) =>
+  Object.fromEntries(
+    range
+      .filter((price) => (price - min) % priceStep(min, max) && price < max)
+      .map((price) => [price, { label: " ", style: { display: "none" } }])
   );
-  return from <= to ? [from, to] : [next[0], next[1]];
-};
 
 export const priceDigits = (raw: string) =>
   raw.replace(/\D/g, "").slice(0, MAX_DIGITS);

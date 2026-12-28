@@ -823,7 +823,7 @@ describe("notification routes by numeric order id", () => {
     });
   });
 
-  test("mark-notified marks the order but refuses malformed posts", async () => {
+  test("mark-notified refuses malformed or incomplete posts and leaves the order unnotified", async () => {
     const valid = { messageId: 4201, text: "text" };
     const bad = [
       Array.from({ length: 11 }, (_, i) => ({ messageId: 4300 + i, text: "t" })),
@@ -835,6 +835,8 @@ describe("notification routes by numeric order id", () => {
       [{ messageId: 4203, text: "x".repeat(16385) }],
       [{ messageId: 4204, text: 5 }],
       [valid, null],
+      [],
+      [{ messageId: 4204, text: `🔄 ${PROCESSING}\n    № 1 (1/2)\nКлієнт` }],
       "nope",
     ];
     for (const posts of bad) {
@@ -849,7 +851,8 @@ describe("notification routes by numeric order id", () => {
       const label = JSON.stringify(posts).slice(0, 80);
       assert.equal(response.status, 400, label);
       assert.equal(response.body.error.message, "Posts are invalid", label);
-      assert.ok((await f.orderRow(order)).notified_at, label);
+      const row = await f.orderRow(order);
+      assert.deepEqual([row.notified_at, row.posted_at], [null, null], label);
     }
     assert.equal(
       await strapi.db
@@ -863,6 +866,29 @@ describe("notification routes by numeric order id", () => {
       body: { posts: "nope" },
     });
     assert.equal(unknown.status, 404);
+  });
+
+  test("mark-notified registers a batch as a whole or not at all", async () => {
+    const coal = await f.catalog.coal();
+    const [owner, order] = [
+      await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]),
+      await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]),
+    ];
+    const mark = (target, posts) =>
+      request(`/api/orders/${target.id}/mark-notified`, { token: storefrontToken, body: { posts } });
+    const taken = { messageId: 4252, text: `🔄 ${PROCESSING}\nowner` };
+    assert.equal((await mark(owner, [taken])).status, 200);
+    const response = await mark(order, [
+      { messageId: 4251, text: `🔄 ${PROCESSING}\nКлієнт` },
+      { messageId: taken.messageId, text: "continued" },
+    ]);
+    assert.equal(response.status, 409, response.text);
+    const row = await f.orderRow(order);
+    assert.deepEqual([row.notified_at, row.posted_at], [null, null]);
+    assert.equal(
+      await strapi.db.query("api::order-post.order-post").count({ where: { channelMessageId: 4251 } }),
+      0
+    );
   });
 
   test("mark-notified accepts a post source longer than the Telegram text limit", async () => {

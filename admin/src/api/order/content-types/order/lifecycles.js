@@ -50,6 +50,7 @@ module.exports = {
     const { data } = event.params;
     if (data) {
       delete data.originalItems;
+      delete data.notifyDelivery;
       delete data.cancelReason;
       dropPaymentMarks(data);
     }
@@ -83,6 +84,7 @@ module.exports = {
     delete data.stockReserved;
     delete data.originalItems;
     delete data.notifyClaimedAt;
+    delete data.notifyDelivery;
     dropPaymentMarks(data);
     if (data.notifiedAt === null) delete data.notifiedAt;
     await syncOrderUpdate(strapi, where, data, stampStatusChange(data));

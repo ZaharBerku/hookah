@@ -269,12 +269,12 @@ test("a post already linked to another order is not taken over", async () => {
   await registerOrderPosts(strapi, owner.id, [{ messageId: shared, text: textOf(" owner") }]);
   await recordThread(strapi, { channelMessageId: shared, threadMessageId: 83 });
 
-  assert.equal(
-    await registerOrderPosts(strapi, other.id, [
+  await assert.rejects(
+    registerOrderPosts(strapi, other.id, [
       { messageId: shared, text: "🔄 В обробці (other)\nchanged" },
       { messageId: own, text: textOf(" other") },
     ]),
-    1
+    { name: "PostConflictError" }
   );
 
   const [row] = await postRows(shared);
@@ -285,15 +285,10 @@ test("a post already linked to another order is not taken over", async () => {
   const { name, joinColumn } = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
   assert.equal((await strapi.db.connection(name).where(joinColumn.name, row.id)).length, 1);
   assert.equal((await findPostByThread(strapi, 83)).orderId, owner.id);
-  assert.equal((await postsOf(strapi, other.id))[0].channelMessageId, own);
-
-  const lone = await newOrder();
+  assert.deepEqual(await postRows(own), []);
+  assert.deepEqual(await postsOf(strapi, other.id), []);
   assert.equal(
-    await registerOrderPosts(strapi, lone.id, [{ messageId: shared, text: textOf(" lone") }]),
-    0
-  );
-  assert.equal(
-    (await strapi.db.query(ORDER_UID).findOne({ where: { id: lone.id } })).postedAt,
+    (await strapi.db.query(ORDER_UID).findOne({ where: { id: other.id } })).postedAt,
     null
   );
 });

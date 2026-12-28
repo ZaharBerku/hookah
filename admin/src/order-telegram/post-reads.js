@@ -57,15 +57,22 @@ const storedPost = (post) => ({
   }),
 });
 
+// Posts of one delivery share its ID. Older ones are told apart only by part and message ID.
 const copiesOf = (rows) => {
+  const deliveries = new Map();
   const copies = [];
   const counts = new Map();
   for (const post of rows) {
+    if (post.deliveryId) {
+      if (!deliveries.has(post.deliveryId)) deliveries.set(post.deliveryId, []);
+      deliveries.get(post.deliveryId).push(storedPost(post));
+      continue;
+    }
     const index = counts.get(post.part) ?? 0;
     counts.set(post.part, index + 1);
     (copies[index] ??= []).push(storedPost(post));
   }
-  return copies;
+  return [...deliveries.values(), ...copies];
 };
 
 const readPostedOrder = async (strapi, orderId) => {
@@ -73,11 +80,11 @@ const readPostedOrder = async (strapi, orderId) => {
     where: { order: { id: orderId }, part: { $notNull: true }, channelMessageId: { $notNull: true } },
     orderBy: [{ part: "asc" }, { channelMessageId: "asc" }],
   });
-  const structured = rows.filter(hasSnapshot);
-  if (!structured.length) return { posts: copiesOf(rows)[0] ?? [] };
-  const legacy = rows.filter((post) => !hasSnapshot(post));
+  const grouped = rows.filter((post) => hasSnapshot(post) || post.deliveryId);
+  if (!grouped.length) return { posts: copiesOf(rows)[0] ?? [] };
+  const legacy = rows.filter((post) => !grouped.includes(post));
   const copies = [
-    ...copiesOf(structured),
+    ...copiesOf(grouped),
     ...copiesOf(legacy.filter((post) => post.baseText !== "")),
   ].sort(([a], [b]) => a.part - b.part || a.channelMessageId - b.channelMessageId);
   // The oldest copy owns the pin and layout. Any structured copy can supply the product IDs.

@@ -40,6 +40,14 @@
     "baseText": {
       "type": "text"
     },
+    "deliveryId": {
+      "type": "string",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
     "snapshotVersion": {
       "type": "integer",
       "private": true,

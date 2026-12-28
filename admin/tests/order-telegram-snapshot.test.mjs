@@ -102,8 +102,10 @@ test("display snapshot from HTTP stays immutable across edits, thread upserts an
   assert.equal(await matches(order), true);
   const retry = render([...order.items].reverse(), { split: true });
   retry.forEach((post, i) => { post.messageId = posts[i].messageId; });
-  await registerOrderPosts(strapi, order.id, retry);
-  await registerOrderPosts(strapi, order.id, posts.map(({ messageId }) => ({ messageId, text: "legacy" })));
+  for (const conflicting of [retry, posts.map(({ messageId }) => ({ messageId, text: "legacy" }))]) {
+    await assert.rejects(registerOrderPosts(strapi, order.id, conflicting), { name: "PostConflictError" });
+  }
+  assert.equal(await registerOrderPosts(strapi, order.id, posts), 2);
   assert.deepEqual(await postsOf(strapi, order.id), changed);
   assert.equal(await handle(thread, "➕ 2"), "items");
   assert.equal((await postsOf(strapi, order.id))[1].text, posts[1].text);

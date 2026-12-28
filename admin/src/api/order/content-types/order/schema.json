@@ -113,6 +113,14 @@
     "notifyClaimedAt": {
       "type": "datetime"
     },
+    "notifyDelivery": {
+      "type": "json",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
     "statusChangedBy": {
       "type": "string"
     },

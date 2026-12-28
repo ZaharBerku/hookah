@@ -7,16 +7,16 @@ import {
 
 const PREFIX = "listingPrice::";
 
-export const pricePart = (search: URLSearchParams) => {
-  for (const name of [PRICE_BETWEEN, PRICE_FROM]) {
-    const part = new URLSearchParams({ [name]: search.get(name) ?? "" });
-    const price = parseFilterParams(part).price as Record<string, unknown>;
-    if (part.get(name) && priceRangeValue(price, Infinity)) {
-      return part.toString();
-    }
-  }
-  return "";
+const validPrice = (name: string, value: string | null) => {
+  if (!value) return "";
+  const part = new URLSearchParams([[name, value]]);
+  const price = parseFilterParams(part).price as Record<string, unknown>;
+  return priceRangeValue(price, Infinity) ? part.toString() : "";
 };
+
+export const pricePart = (search: URLSearchParams) =>
+  validPrice(PRICE_BETWEEN, search.get(PRICE_BETWEEN)) ||
+  validPrice(PRICE_FROM, search.get(PRICE_FROM));
 
 export const savePrice = (path: string, search: URLSearchParams) => {
   try {

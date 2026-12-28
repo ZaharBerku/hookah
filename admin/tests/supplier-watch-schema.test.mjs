@@ -59,6 +59,7 @@ describe("supplier watch content types", () => {
       "lastRunAt",
       "lastRunStatus",
       "runLeaseUntil",
+      "runOwner",
       "lastRunSummary",
       "lastFullRunAt",
       "lastFullRunStatus",

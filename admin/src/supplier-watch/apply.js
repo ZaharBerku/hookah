@@ -196,13 +196,14 @@ const sourcesStillMatch = async (strapi, trx, productDocumentId, expected) => {
   return rows.length === expected.size && sameSources(current, expected);
 };
 
-// Keep the source identities and product rows stable through the write.
-const applyProductChanges = async (strapi, { documentId, expected, expectedRule, expectedSources, changes }) => {
+// Keep the run's hold on the supplier, the source identities and the product rows stable through the write.
+const applyProductChanges = async (strapi, { documentId, expected, expectedRule, expectedSources, changes, ownership = null }) => {
   try {
     return await strapi.db.transaction(async ({ trx }) => {
       if (strapi.db.dialect.client === "postgres") {
         await strapi.db.connection.raw(`set local lock_timeout = '${LOCK_TIMEOUT}'`).transacting(trx);
       }
+      await ownership?.hold(trx);
       const locked = await lockDocumentRows(strapi, trx, documentId);
       if (locked.length === 0) return { status: "skipped", code: "product-missing" };
       if ((await ownStockProducts(strapi, [documentId])).has(documentId)) return { status: "skipped", code: "own-stock" };
@@ -290,7 +291,7 @@ const replaceChanges = (changes, documentId, fresh) => {
 // A product skipped as busy or changed is re-read and retried once after the others; one marked as our own
 // stock during the run loses its changes. Skip warnings go to `warnings` as they happen, so they survive a
 // later throw.
-const applyChanges = async (strapi, plan, warnings = [], checkChanges = null) => {
+const applyChanges = async (strapi, plan, warnings = [], checkChanges = null, ownership = null) => {
   const { changes, snapshots } = plan;
   const canRetry = Boolean(plan.context);
   const retry = [];
@@ -301,6 +302,7 @@ const applyChanges = async (strapi, plan, warnings = [], checkChanges = null) =>
       expectedRule: plan.rules?.has(documentId) ? plan.rules.get(documentId) : undefined,
       expectedSources: plan.sources?.get(documentId),
       changes: productChanges,
+      ownership,
     });
     if (outcome.code === "own-stock") {
       replaceChanges(changes, documentId, []);
@@ -339,7 +341,7 @@ const applyChanges = async (strapi, plan, warnings = [], checkChanges = null) =>
       continue;
     }
     const outcome = await applyProductChanges(strapi, {
-      documentId, expected: fresh.rows, expectedRule: fresh.rule, expectedSources: fresh.sources, changes: fresh.changes,
+      documentId, expected: fresh.rows, expectedRule: fresh.rule, expectedSources: fresh.sources, changes: fresh.changes, ownership,
     });
     if (outcome.code === "own-stock") {
       replaceChanges(changes, documentId, []);

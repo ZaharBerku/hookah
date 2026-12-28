@@ -37,4 +37,13 @@ const supplierApplyModeGuardMiddleware = (strapi) => async (context, next) => {
   return next();
 };
 
-module.exports = { supplierApplyModeGuardMiddleware, supplierDeleteGuardMiddleware };
+/** The admin form sends back every attribute it loaded, and an old run lock among them would end a run that goes on. */
+const supplierRunLockMiddleware = () => (context, next) => {
+  if (context.uid === SUPPLIER_UID && ["create", "update"].includes(context.action) && context.params?.data) {
+    const { runOwner, runLeaseUntil, ...data } = context.params.data;
+    context.params = { ...context.params, data };
+  }
+  return next();
+};
+
+module.exports = { supplierApplyModeGuardMiddleware, supplierDeleteGuardMiddleware, supplierRunLockMiddleware };

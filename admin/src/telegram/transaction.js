@@ -11,7 +11,7 @@ const runTransaction = async (strapi, change, { isSaved = async () => false } = 
   try {
     await strapi.db.transaction(async ({ trx } = {}) => {
       transaction = trx;
-      value = await change();
+      value = await change(trx);
     });
     await transaction?.executionPromise;
   } catch (error) {

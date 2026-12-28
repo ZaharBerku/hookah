@@ -16,6 +16,7 @@ const {
 const { findItemsByUrl } = require("../src/supplier-watch/item-commands.js");
 const { bootSupplierWatch, stopSupplierWatchScheduler } = require("../src/supplier-watch/scheduler.js");
 const { createTelegramClient } = require("../src/supplier-watch/telegram.js");
+const { createCommandStore } = require("../src/telegram/command-store.js");
 const { acquireDealerSampleLock, cancelDealerSampleWaits } = require("../src/supplier-watch/crawl.js");
 const { runAndReport } = require("../src/supplier-watch/run.js");
 const {
@@ -1327,6 +1328,60 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     assert.equal(texts(bot).at(-1), "Ця команда лише для адміністраторів групи.");
   });
 
+  test("a poller with an older list of commands counts the attempts of the others and asks for the rights again", async () => {
+    const batch = [numbered(606, { text: "/help" }), numbered(607, { text: "/reviews", thread: 77 })];
+    const statuses = { [ADMIN]: "administrator" };
+    const slow = createBot({ statuses });
+    slow.queue(...batch);
+    let answer;
+    slow.fail((method, body, respond) =>
+      method === "sendMessage" && !answer ? new Promise((resolve) => (answer = () => resolve(respond(method, body)))) : respond(method, body)
+    );
+    const polling = startPoller(slow).poller.poll();
+    await until(() => answer);
+
+    const { poller: other } = startPoller(createBotWith(...batch));
+    await refusingCommits({ table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => other.poll());
+    statuses[ADMIN] = "member";
+    answer();
+    await polling;
+    assert.equal((await settingsRow()).reviewsThreadId, null);
+    assert.equal(slow.of("getChatMember").length, 2);
+    assert.equal(texts(slow).at(-1), "Ця команда лише для адміністраторів групи.");
+    assert.equal((await commandRows()).at(-1).attempts, 2);
+  });
+
+  test("a claim counts from the stored attempts, and one of two claims at once succeeds", async () => {
+    const row = await strapi.db.query(BOT_COMMAND_UID).create({
+      data: { updateKey: `${BOT_ID}:609`, botId: BOT_ID, message: { text: "/help" }, receivedAt: new Date(clock) },
+    });
+    const stores = [0, 1].map(() => createCommandStore({ strapi, botId: BOT_ID, now: () => new Date(clock) }));
+    const attempts = [];
+    for (const store of [...stores, ...stores]) {
+      const work = await store.claim(row);
+      attempts.push(work.attempts);
+      await work.release();
+    }
+    assert.deepEqual(attempts, [1, 2, 3, 4]);
+
+    const claimed = (await Promise.all(stores.map((store) => store.claim(row)))).filter(Boolean);
+    assert.deepEqual(claimed.map((work) => work.attempts), [5]);
+    await claimed[0].release();
+
+    let between = null;
+    const stop = strapi.db.lifecycles.subscribe({
+      models: [BOT_COMMAND_UID],
+      async beforeUpdateMany() {
+        if (between) return;
+        between = "claiming";
+        between = await stores[1].claim(row);
+        await between.release();
+      },
+    });
+    const late = await stores[0].claim(row).finally(stop);
+    assert.deepEqual([between.attempts, late], [6, null], "an attempt made after the read is not lost");
+  });
+
   test("a saved command checks the sender's rights again when it runs", async () => {
     const bot = createBot();
     const { poller } = startPoller(bot);
@@ -1528,6 +1583,110 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await next.poll();
     await next.idle();
     assert.equal((await supplierRow("Dealer")).lastRunStatus, "skipped");
+  });
+
+  const addSupplier = (name, adapter) =>
+    strapi.documents(SUPPLIER_UID).create({ data: { name, baseUrl: "https://supplier.test/", adapter, enabled: true } });
+
+  /** Names of the suppliers whose run took its lock while `act` ran. */
+  const runsStartedDuring = async (act) => {
+    const ids = [];
+    const stop = strapi.db.lifecycles.subscribe({
+      models: [SUPPLIER_UID],
+      afterUpdateMany({ params, result }) {
+        if (params.data.lastRunStatus === "running" && result.count === 1) ids.push(params.where.id);
+      },
+    });
+    try {
+      await act(ids);
+    } finally {
+      stop();
+    }
+    const rows = await strapi.db.query(SUPPLIER_UID).findMany({ where: { id: { $in: ids } } });
+    return ids.map((id) => rows.find((row) => row.id === id).name);
+  };
+
+  /** Runs `act` during a dealer sample, with a run waiting 20 ms for it instead of 90 seconds. */
+  const duringDealerSample = async (act) => {
+    const setTimer = globalThis.setTimeout;
+    let waits = 0;
+    globalThis.setTimeout = (run, delay, ...rest) => {
+      if (delay !== 90_000) return setTimer(run, delay, ...rest);
+      waits += 1;
+      return setTimer(run, 20, ...rest);
+    };
+    const finishSample = acquireDealerSampleLock({ documentId: "sampled" });
+    try {
+      await act({ finishSample, waits: () => waits });
+    } finally {
+      finishSample();
+      globalThis.setTimeout = setTimer;
+    }
+  };
+
+  test("a supplier that could not start during a dealer sample starts after the others, once", async () => {
+    await addSupplier("Dealer", "kalyanchik-opt");
+    await addSupplier("Storm", "stormhookah");
+    const bot = createBotWith(numbered(763, { text: "/check" }));
+    const poller = startRealPoller(bot);
+    const started = await runsStartedDuring((ids) =>
+      duringDealerSample(async ({ finishSample }) => {
+        await poller.poll();
+        await until(() => ids.length === 1);
+        finishSample();
+        await poller.idle();
+        await poller.poll();
+        await poller.idle();
+      })
+    );
+    assert.deepEqual(started, ["Storm", "Dealer"]);
+    assert.equal((await supplierRow("Dealer")).lastRunSummary.reason, "no-watches", "the run took place");
+    assert.deepEqual(texts(bot).map((text) => text.split(/[.:]/)[0]), ["Запустив перевірку", "Готово", "Готово"]);
+    assert.ok((await commandRows()).every(({ finishedAt }) => finishedAt !== null));
+    assert.deepEqual(poller.pending, new Set());
+  });
+
+  test("a supplier that never gets past a dealer sample is given up with a word about it, and can be checked later", async () => {
+    await addSupplier("Dealer", "kalyanchik-opt");
+    const bot = createBotWith(numbered(764, { text: "/check" }));
+    const poller = startRealPoller(bot);
+    await duringDealerSample(async ({ waits }) => {
+      await poller.poll();
+      await poller.idle();
+      await poller.poll();
+      await poller.idle();
+      assert.equal(waits(), 3);
+    });
+    assert.equal((await supplierRow("Dealer")).lastRunAt, null);
+    assert.equal(texts(bot).length, 2);
+    assert.equal(texts(bot)[1], "Не вдалося запустити перевірку: Dealer. Надішліть /check ще раз.");
+    assert.ok((await commandRows()).every(({ finishedAt }) => finishedAt !== null));
+
+    bot.queue(numbered(765, { text: "/check" }));
+    const started = await runsStartedDuring(async () => {
+      await poller.poll();
+      await poller.idle();
+    });
+    assert.deepEqual(started, ["Dealer"]);
+  });
+
+  test("a supplier another process started first is refused once and not tried again", async () => {
+    await addSuppliers("Kalyanchik");
+    const { reading, resume, through } = stoppingAtSupplierRead();
+    const bot = createBotWith(numbered(766, { text: "/check" }));
+    const poller = startRealPoller(bot, { through });
+    await poller.poll();
+    await reading;
+    const other = { lastRunStatus: "running", lastRunAt: new Date(), runLeaseUntil: new Date(Date.now() + 60 * 1000) };
+    await strapi.db.query(SUPPLIER_UID).updateMany({ where: { name: "Kalyanchik" }, data: other });
+    resume();
+    await poller.idle();
+    await poller.poll();
+    await poller.idle();
+    assert.equal(texts(bot).length, 2);
+    assert.match(texts(bot)[1], /^Готово: Kalyanchik — пропущено\./);
+    assert.equal(new Date((await supplierRow("Kalyanchik")).lastRunAt).getTime(), other.lastRunAt.getTime());
+    assert.ok((await commandRows()).every(({ finishedAt }) => finishedAt !== null));
   });
 
   test("a supplier whose run died is offered again when its lease ends, and /status calls the run failed", async () => {
@@ -1784,25 +1943,45 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     assert.equal(rotated.of("getUpdates")[0].body.offset, 10000);
   });
 
-  test("the offset of the version with one for all bots is never sent, and only its own last update proves it", async () => {
+  test("the offset an earlier version kept for all bots neither skips a command nor is sent, on the first poll or later", async () => {
     await saveSettings({ telegramUpdateOffset: 602 });
-    const handled = numbered(600, { text: "/reviews", thread: 31 });
-    const lastHandled = numbered(601, { text: "/help" });
-    const bot = createBotWith(handled, lastHandled, numbered(602, { text: "/reviews", thread: 32 }));
     const topic = watchTopicWrites();
+    const batch = (first) => [
+      numbered(600, { text: "/reviews", thread: first }),
+      numbered(601, { text: "/help" }),
+      numbered(602, { text: "/reviews", thread: first + 1 }),
+    ];
+    const bot = createBotWith(...batch(31));
     const { poller } = startPoller(bot);
     await poller.poll();
     assert.equal(Object.hasOwn(bot.of("getUpdates")[0].body, "offset"), false);
-    assert.deepEqual(topic.saved, [32], "what the previous version ran is not run again");
-    assert.equal(bot.sent().length, 1);
+    assert.deepEqual(topic.saved, [31, 32], "an update right below the offset proves nothing");
+    assert.equal(bot.sent().length, 3);
     await poller.poll();
     assert.equal(bot.of("getUpdates")[1].body.offset, 603);
 
-    const other = createBotWith(numbered(15, { text: "/reviews", thread: 33 }));
-    await startPoller(other, { token: `${OTHER_BOT_ID}:another-token` }).poller.poll();
+    const other = createBotWith(numbered(598, { text: "/help" }));
+    const { poller: later } = startPoller(other, { token: `${OTHER_BOT_ID}:another-token` });
+    await later.poll();
+    other.queue(...batch(33));
+    await later.poll();
     topic.stop();
-    assert.deepEqual(topic.saved, [32, 33], "a bot with lower ids loses nothing");
+    assert.equal(other.of("getUpdates")[1].body.offset, 599);
+    assert.deepEqual(topic.saved, [31, 32, 33, 34], "a bot that has its own place reads the same ids");
+    assert.equal(other.sent().length, 4);
     assert.equal(Number((await settingsRow()).telegramUpdateOffset), 602, "the old value stays for a rollback");
+  });
+
+  test("a /check an earlier version has just run is refused by the cooldown when it comes again", async () => {
+    await addSuppliers("Kalyanchik");
+    await saveSettings({ telegramUpdateOffset: 602 });
+    await strapi.db.query(SUPPLIER_UID).updateMany({ where: { name: "Kalyanchik" }, data: { lastRunStatus: "ok", lastRunAt: new Date(clock - 60 * 1000) } });
+    const bot = createBotWith(numbered(601, { text: "/check" }));
+    const { poller, runs } = startPoller(bot);
+    await poller.poll();
+    await poller.idle();
+    assert.deepEqual(runs, []);
+    assert.match(texts(bot)[0], /перевіряли щойно/);
   });
 
   test("the database refuses a second row for one update and a second cursor for one bot", async () => {

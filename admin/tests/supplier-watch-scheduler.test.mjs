@@ -228,6 +228,7 @@ describe("supplier watch schedule", () => {
     const running = { enabled: true, intervalDays: 7, lastScheduledRunAt: null, lastRunAt: ago(60 * 60 * 1000), lastRunStatus: "running" };
     const leaseUntil = (ms) => ({ ...running, runLeaseUntil: new Date(NOW.getTime() + ms).toISOString() });
     assert.equal(isDue(leaseUntil(1000), NOW), false);
+    assert.equal(isDue({ ...leaseUntil(1000), lastRunAt: ago(STALE_RUN_MS + 1000) }, NOW), false, "a renewed lease outweighs the age of the run");
     assert.equal(isDue(leaseUntil(-1000), NOW), true);
     assert.equal(isDue({ ...running, runLeaseUntil: null }, NOW), false, "a run of a version without leases is judged by its age");
   });

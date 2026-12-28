@@ -167,17 +167,27 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
     return work;
   };
 
-  /** Resolves null when the command is finished or another process is working on it. */
-  const claim = async (row) => {
-    if (held.has(row.id)) return null;
+  /**
+   * Resolves null when the command is finished or another process is working on it. `row` may be from an old list, so
+   * the attempts are counted from the stored ones, and the claim fails when they change before it.
+   */
+  const claim = async ({ id }) => {
+    if (held.has(id)) return null;
+    const unfinishedRow = { id, finishedAt: { $null: true } };
+    const current = await query().findOne({ select: ["id", "attempts"], where: unfinishedRow });
+    if (!current) return null;
     const at = now();
     const owner = randomUUID();
     const { count } = await query().updateMany({
-      where: { id: row.id, finishedAt: { $null: true }, $or: [{ leaseUntil: { $null: true } }, { leaseUntil: { $lt: at } }] },
-      data: { owner, leaseUntil: new Date(at.getTime() + LEASE_MS), attempts: (Number(row.attempts) || 0) + 1 },
+      where: {
+        ...unfinishedRow,
+        attempts: current.attempts ?? { $null: true },
+        $or: [{ leaseUntil: { $null: true } }, { leaseUntil: { $lt: at } }],
+      },
+      data: { owner, leaseUntil: new Date(at.getTime() + LEASE_MS), attempts: (Number(current.attempts) || 0) + 1 },
     });
     if (count !== 1) return null;
-    const claimed = await query().findOne({ where: { id: row.id } });
+    const claimed = await query().findOne({ where: { id, owner } });
     return claimed ? createWork(claimed, owner) : null;
   };
 

@@ -19,12 +19,12 @@ const {
   reviewsTopicText,
 } = require("./command-texts");
 const { SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
-const { isSupplierRunning } = require("./crawl");
+const { isRunActive, isSupplierRunning } = require("./crawl");
 const itemCommands = require("./item-commands");
 const { createScheduler } = require("./loop");
 const { shorten, splitMessages } = require("./report");
 const { runAndReport } = require("./run");
-const { DEFAULT_FAILED_RETRY_MS, failedRetryMsOf, formatKyiv, isRunning, nextScheduledRunAt, runHourOf } = require("./schedule");
+const { DEFAULT_FAILED_RETRY_MS, failedRetryMsOf, formatKyiv, nextScheduledRunAt, runHourOf } = require("./schedule");
 
 const DEFAULT_POLL_MS = 30 * 1000;
 const DEFAULT_COOLDOWN_MS = 15 * 60 * 1000;
@@ -107,7 +107,7 @@ const statusMessage = (supplier, now, { failedRetryMs }) => {
   lines.push(`Увімкнено: ${supplier.enabled === true ? "так" : "ні"}; режим: ${MODE_TEXT[mode]} (${mode})`);
   const lastAt = formatKyiv(supplier.lastRunAt);
   if (!lastAt) lines.push("Останній обхід: ще не було");
-  else if (isRunning(supplier, now)) lines.push(`Останній обхід: триває, почався ${lastAt}`);
+  else if (isRunActive(supplier, now)) lines.push(`Останній обхід: триває, почався ${lastAt}`);
   else {
     const status = supplier.lastRunStatus === "running" ? "failed" : supplier.lastRunStatus;
     lines.push(`Останній обхід: ${lastAt}, ${STATUS_TEXT[status] ?? status ?? "стан невідомий"}`);
@@ -132,16 +132,14 @@ const topicLink = (chatId, threadId) => {
 
 const readSettings = async (strapi) => {
   const row = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({
-    select: ["id", "telegramChatId", "telegramThreadId", "reviewsThreadId", "telegramUpdateOffset"],
+    select: ["id", "telegramChatId", "telegramThreadId", "reviewsThreadId"],
   });
   const chatId = typeof row?.telegramChatId === "string" ? row.telegramChatId.trim() : "";
-  const offset = Number(row?.telegramUpdateOffset);
   return {
     id: row?.id ?? null,
     chatId: chatId || null,
     threadId: Number.isInteger(row?.telegramThreadId) ? row.telegramThreadId : null,
     reviewsThreadId: Number.isInteger(row?.reviewsThreadId) ? row.reviewsThreadId : null,
-    sharedOffset: Number.isSafeInteger(offset) && offset > 0 ? offset : null,
   };
 };
 
@@ -168,13 +166,6 @@ const orderKey = (message, botUsername) =>
   parseReviewCommand(message?.text)
     ? `review:${message.reply_to_message?.message_id}`
     : ORDERED_COMMANDS[parseCommand(message?.text, botUsername)?.name] ?? null;
-
-/**
- * An earlier version kept one offset in the settings for every bot. It is this bot's only when the update right
- * below it comes again, and then that version has already run the updates below it.
- */
-const handledBelow = (updates, { sharedOffset }) =>
-  sharedOffset !== null && updates.some((update) => Number(update.update_id) === sharedOffset - 1) ? sharedOffset : 0;
 
 /**
  * Commands are saved together with the bot's place in the updates and run from the saved rows, so a crash neither
@@ -254,7 +245,7 @@ const createCommandPoller = ({
 
   const refusalReason = (supplier, { queued = false } = {}) => {
     if (supplier.enabled !== true) return "вимкнено";
-    if ((!queued && pending.has(supplier.documentId)) || isSupplierRunning(supplier.documentId) || isRunning(supplier, now())) {
+    if ((!queued && pending.has(supplier.documentId)) || isSupplierRunning(supplier.documentId) || isRunActive(supplier, now())) {
       return "перевірка вже триває";
     }
     const last = lastActivityAt(supplier);
@@ -273,7 +264,8 @@ const createCommandPoller = ({
 
   /**
    * Runs one supplier and leaves `rest` to be started. The supplier leaves the saved list in one transaction with
-   * its run lock, so a stop or a failure before the lock keeps it there.
+   * its run lock, so a stop or a failure before the lock keeps it there. Resolves the reason it is still there, null
+   * when it is not.
    */
   const runSupplier = async (work, supplier, rest, settings) => {
     const { message } = work;
@@ -285,7 +277,10 @@ const createCommandPoller = ({
     try {
       const { result } = await runOne(supplier, { lockWith });
       if (!started) {
-        if (stopped || !(await work.saveWaiting(rest))) return;
+        const code = result?.reason?.code;
+        if (stopped || code === "run-cancelled") return "stopped";
+        if (code === "dealer-sample-running") return code;
+        if (!(await work.saveWaiting(rest))) return "lost";
         started = true;
       }
       await reportRun(supplier, message, settings, result);
@@ -296,25 +291,41 @@ const createCommandPoller = ({
         await reply(message, `Перевірка ${supplierName(supplier)} не вдалася, деталі в логах сервера.`);
       } catch {}
     }
+    return null;
   };
 
-  /** Runs the suppliers one by one, so no process starts one twice and none is lost before its run. */
+  /**
+   * Runs the suppliers one by one, so no process starts one twice and none is lost before its run. One held up by a
+   * dealer sample waits for it again after the others, up to MAX_ATTEMPTS times.
+   */
   const runSuppliers = async (work, suppliers, settings) => {
-    const ids = suppliers.map((supplier) => supplier.documentId);
-    for (const [index, supplier] of suppliers.entries()) {
-      if (!work.held) return;
-      if (stopped) break;
-      const rest = ids.slice(index + 1);
-      const current = (await loadSuppliers()).find(({ documentId }) => documentId === supplier.documentId);
+    const refuseRun = async (rest, text) => {
+      if (!(await work.saveWaiting(rest))) return;
+      await reply(work.message, text).catch((error) => log("warn", `a refused run was not answered: ${errorMessage(error)}`));
+    };
+    const samplesMet = new Map();
+    let left = [...suppliers];
+    while (left.length > 0 && !stopped) {
+      const [supplier, ...others] = left;
+      const { documentId } = supplier;
+      const rest = others.map((other) => other.documentId);
+      const current = (await loadSuppliers()).find((row) => row.documentId === documentId);
       const reason = current ? refusalReason(current, { queued: true }) : SUPPLIER_GONE;
-      if (reason === null) await runSupplier(work, current, rest, settings);
-      else {
-        if (!(await work.saveWaiting(rest))) return;
-        await reply(work.message, refusedRunText(supplierName(supplier), reason)).catch((error) =>
-          log("warn", `a refused run was not answered: ${errorMessage(error)}`)
-        );
-      }
-      pending.delete(supplier.documentId);
+      const held = reason === null ? await runSupplier(work, current, rest, settings) : null;
+      if (held === "stopped") break;
+      if (held === "dealer-sample-running") {
+        const met = (samplesMet.get(documentId) ?? 0) + 1;
+        samplesMet.set(documentId, met);
+        if (met < MAX_ATTEMPTS) {
+          if (!(await work.saveWaiting([...rest, documentId]))) return;
+          left = [...others, supplier];
+          continue;
+        }
+        await refuseRun(rest, notStartedText([supplierName(supplier)]));
+      } else if (reason !== null) await refuseRun(rest, refusedRunText(supplierName(supplier), reason));
+      if (!work.held) return;
+      pending.delete(documentId);
+      left = others;
     }
     await (work.waiting.length > 0 ? work.release() : work.finish());
   };
@@ -498,9 +509,8 @@ const createCommandPoller = ({
     const updates = await client.call("getUpdates", { ...(offset ? { offset } : {}), timeout: 0, allowed_updates: ["message"] });
     if (!Array.isArray(updates) || updates.length === 0) return;
     const next = Math.max(...updates.map((update) => Number(update.update_id) || 0)) + 1;
-    const handled = handledBelow(updates, settings);
     const commands = updates
-      .filter((update) => Number(update.update_id) >= handled && isCommand(update.message, settings))
+      .filter((update) => isCommand(update.message, settings))
       .map((update) => ({ updateId: Number(update.update_id), message: storedMessage(update.message) }))
       .sort((a, b) => a.updateId - b.updateId);
     // Telegram may restart the ids lower after a week without updates, and only then answers below the offset.

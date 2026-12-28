@@ -2596,6 +2596,7 @@ export interface ApiSupplierSupplier extends Struct.CollectionTypeSchema {
       > &
       Schema.Attribute.DefaultTo<3>;
     runLeaseUntil: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    runOwner: Schema.Attribute.String & Schema.Attribute.Private;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

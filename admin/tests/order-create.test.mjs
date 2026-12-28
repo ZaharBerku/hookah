@@ -1020,3 +1020,13 @@ test("a cancel reason sent by a client is not stored on create", async () => {
   );
   assert.equal((await f.orderRow(order)).cancel_reason, null);
 });
+
+test("payment marks sent by a client are not stored on create", async () => {
+  const coal = await f.catalog.coal();
+  const order = await f.createOrder(
+    [{ compositeId: coal.compositeId, quantity: 1 }],
+    { paid: true, refund: "partial", refundAmount: 5 }
+  );
+  const row = await f.orderRow(order);
+  assert.deepEqual([row.paid, row.refund, row.refund_amount], [null, null, null]);
+});

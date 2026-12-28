@@ -170,3 +170,34 @@ test("parseComment reads digits glued to text as a position", () => {
   assert.deepEqual(parseComment("🚫 2шт"), remove("supplier_out", [line(2)]));
   assert.deepEqual(parseComment("🚫 10-12"), remove("supplier_out", [line(10)]));
 });
+
+test("💳 marks the order paid, 💸 marks a refund and ні takes the mark back", () => {
+  const payment = (action, amount = null) => ({ type: "payment", action, amount });
+  const cases = [
+    ["💳", payment("paid")],
+    ["💳 на рахунок 27.12", payment("paid")],
+    ["💳 ні", payment("unpaid")],
+    ["💳 не оплачено", payment("unpaid")],
+    ["💳 Ніна оплатила", payment("paid")],
+    ["💳 200", payment("invalid-paid")],
+    ["💳 2️⃣0️⃣0️⃣", payment("invalid-paid")],
+    ["💸", payment("refund")],
+    ["💸 розбита колба", payment("refund")],
+    ["💸 ні", payment("unrefund")],
+    ["💸 200", payment("refund", 200)],
+    ["💸200 грн", payment("refund", 200)],
+    ["💸 200 грн. за колбу", payment("refund", 200)],
+    ["💸 1 500₴", payment("refund", 1500)],
+    ["💸 0", payment("invalid-refund")],
+    ["💸 200.50", payment("invalid-refund")],
+    ["💸 200 гривень за 2 колби", payment("refund", 200)],
+    ["💳 ні 200", payment("invalid-paid")],
+    ["💸 не 200", payment("invalid-refund")],
+    ["💸 0.5 грн", payment("invalid-refund")],
+    ["💸 2 колби", payment("invalid-refund")],
+    ["💸 повернув 200 грн", payment("invalid-refund")],
+    ["💸 -200", payment("invalid-refund")],
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(parseComment(text), expected, text);
+  assert.equal(parseComment("Оплачено 💳"), null);
+});

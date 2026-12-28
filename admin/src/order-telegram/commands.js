@@ -1,7 +1,7 @@
 "use strict";
 
 const { parseTracking } = require("../order-tracking/commands");
-const { REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
+const { PAYMENT_EMOJI, REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
 const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY } = require("../api/order/utils/order-stock");
 
 const REMOVE_CLIENT = "➖";
@@ -29,6 +29,11 @@ const ACCESSORY_SUBTYPES = new Map([
   ["mundshtuki", ["z-oholodzhuvachem"]],
   ["shlangi", ["z-oholodzhuvachem"]],
 ]);
+
+const NEGATION = /^\s*(?:ні|не)(?!\p{L})/iu;
+const LEADING_NUMBER = /^[^\p{L}]*\p{N}/u;
+const REFUND_AMOUNT =
+  /^\s*(\d{1,3}(?:[ \u00A0\u202F]\d{3})+|\d+)\s*(?:[.!]?\s*$|(?:грн|гривень|гривні|гривня|₴)(?!\p{L}|\s*\d))/iu;
 
 // Unicode keeps every decimal digit set as a run of ten code points from 0 to 9,
 // so a digit's value is its distance from the start of its run.
@@ -114,15 +119,31 @@ function parseProductLinks(rest) {
   return lines;
 }
 
+function parsePayment(emoji, rest) {
+  const payment = (action, amount = null) => ({ type: "payment", action, amount });
+  const text = normalizeDigits(rest);
+  const hasNumber = /\p{N}/u.test(text);
+  const negated = NEGATION.test(text);
+  if (emoji === PAYMENT_EMOJI.paid) {
+    if (LEADING_NUMBER.test(text) || (negated && hasNumber)) return payment("invalid-paid");
+    return payment(negated ? "unpaid" : "paid");
+  }
+  if (!hasNumber) return payment(negated ? "unrefund" : "refund");
+  const amount = Number(REFUND_AMOUNT.exec(text)?.[1].replace(/\D/g, ""));
+  return Number.isSafeInteger(amount) && amount > 0 ? payment("refund", amount) : payment("invalid-refund");
+}
+
 function parseComment(text) {
   if (typeof text !== "string") return null;
   const trimmed = text.trimStart();
-  const emoji = [REMOVE_CLIENT, RESTORE, REMOVE_SUPPLIER, ...Object.keys(STATUS_BY_EMOJI)].find((candidate) =>
-    trimmed.startsWith(candidate)
-  );
+  const emoji = [
+    REMOVE_CLIENT, RESTORE, REMOVE_SUPPLIER, ...Object.values(PAYMENT_EMOJI), ...Object.keys(STATUS_BY_EMOJI),
+  ].find((candidate) => trimmed.startsWith(candidate));
   if (!emoji) return null;
   let rest = trimmed.slice(emoji.length);
   if (rest.startsWith(VARIATION_SELECTOR)) rest = rest.slice(VARIATION_SELECTOR.length);
+
+  if (Object.values(PAYMENT_EMOJI).includes(emoji)) return parsePayment(emoji, rest);
 
   if (emoji in STATUS_BY_EMOJI) {
     const status = STATUS_BY_EMOJI[emoji];

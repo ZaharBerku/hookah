@@ -91,7 +91,7 @@ const refreshNow = async (strapi, orderId) => {
   if (!client || channelId === null) return "off";
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
-    select: ["id", "orderStatus", "statusChangedBy", "statusChangedAt", "cancelReason"],
+    select: ["id", "orderStatus", "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
   });
   if (!order) return "no-post";
   if (!Object.hasOwn(EMOJI_BY_STATUS, order.orderStatus ?? "")) return "unchanged";
@@ -102,6 +102,7 @@ const refreshNow = async (strapi, orderId) => {
     by: order.statusChangedBy,
     at: order.statusChangedAt ? new Date(order.statusChangedAt) : null,
     reason: order.cancelReason,
+    payment: order,
   });
   const plan = planTexts(posts, await loadOrderView(strapi, order.id), header, order.id);
   const targets = plan.targets ?? posts.map((post) => withHeader(post, post.text ?? "", header));

@@ -1,6 +1,6 @@
 "use strict";
 
-const { EMOJI_BY_STATUS, REASON_HEADER, STATUS } = require("./texts");
+const { EMOJI_BY_STATUS, PAYMENT_HEADER, REASON_HEADER, REFUND, STATUS } = require("./texts");
 
 const HEADER_MAX = 120;
 const SEPARATOR = " · ";
@@ -35,9 +35,18 @@ function reasonLabel(status, reason) {
   return REASON_HEADER[reason];
 }
 
-function formatHeader({ status, by = null, at = null, reason = null }) {
-  const label = reasonLabel(status, reason);
-  const head = `${EMOJI_BY_STATUS[status]} ${status}${label ? SEPARATOR + label : ""}`;
+function paymentLabels({ paid, refund, refundAmount } = {}) {
+  if (refund === REFUND.full) return [PAYMENT_HEADER.full];
+  return [
+    paid ? PAYMENT_HEADER.paid : null,
+    refund === REFUND.partial ? PAYMENT_HEADER.partial(refundAmount) : null,
+  ];
+}
+
+function formatHeader({ status, by = null, at = null, reason = null, payment }) {
+  const head = [`${EMOJI_BY_STATUS[status]} ${status}`, reasonLabel(status, reason), ...paymentLabels(payment)]
+    .filter(Boolean)
+    .join(SEPARATOR);
   if (!by && !at) return head;
   const time = at ? `${SEPARATOR}${formatTime(at)}` : "";
   if (!by) return head + time;

@@ -22,6 +22,21 @@
         "edit": {
           "editable": false
         }
+      },
+      "paid": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "refund": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "refundAmount": {
+        "edit": {
+          "editable": false
+        }
       }
     }
   },
@@ -119,6 +134,19 @@
     },
     "originalItems": {
       "type": "json"
+    },
+    "paid": {
+      "type": "boolean"
+    },
+    "refund": {
+      "type": "enumeration",
+      "enum": [
+        "full",
+        "partial"
+      ]
+    },
+    "refundAmount": {
+      "type": "integer"
     },
     "posts": {
       "type": "relation",

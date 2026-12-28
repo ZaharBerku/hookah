@@ -57,6 +57,39 @@ const REPLIES = {
   reasonOnly: "Причину скасування змінено. Залишки не змінювались.",
 };
 
+const PAYMENT_EMOJI = { paid: "💳", refund: "💸" };
+const REFUND = { full: "full", partial: "partial" };
+
+const PAYMENT_SET = {
+  paid: "Оплачено",
+  unpaid: "Не оплачено",
+  refund: "Повернення",
+  unrefund: "Без повернення",
+};
+
+const PAYMENT_HEADER = {
+  paid: `${PAYMENT_EMOJI.paid} оплачено`,
+  full: `${PAYMENT_EMOJI.refund} гроші повернуто`,
+  partial: (amount) => `${PAYMENT_EMOJI.refund} повернено ${amount} грн`,
+};
+
+const PAYMENT_REPLIES = {
+  notAdmin: "Оплату можуть відмічати лише адміни групи.",
+  invalidPaid: "Не зрозумів команду. Оплачено повністю: 💳. Зняти позначку: 💳 ні. Часткової передоплати бот не веде.",
+  invalidRefund:
+    "Не зрозумів суму. Повернули все: 💸. Повернули частину: 💸 200 або 💸 200 грн (цілі гривні). Зняти позначку: 💸 ні.",
+  notPaid: "Замовлення ще не оплачене. Спершу 💳, потім 💸 із сумою.",
+  cancelled: "Замовлення скасоване: повернути можна лише всю суму, напиши 💸 без цифр.",
+  tooMuch: (total) => `Не записано: сума замовлення ${total} грн, більше повернути не можна.`,
+  full: (total) => `Записано повне повернення: ${total} грн.`,
+  partial: (amount, total) => `Записано повернення ${amount} грн із ${total} грн. Дохід зменшиться на цю суму.`,
+  itemsChanged:
+    "Якщо гроші повернули за товар, який уже прибрали через ➖ чи 🚫, сума замовлення вже менша. Тоді зніми повернення: 💸 ні.",
+  returnMoney: "Замовлення було оплачене. Поверни клієнту гроші й напиши 💸.",
+  failed: "Оплату не записано: помилка на сервері, деталі в логах.",
+  postFailed: "Оплату записано, але пост не оновлено.",
+};
+
 const PROBLEM = {
   unknown: (n) => `позиції ${n} немає в замовленні`,
   gone: (n) => `позицію ${n} вже прибрано`,
@@ -187,6 +220,11 @@ module.exports = {
   REASON_HEADER,
   ACTION_LABELS,
   REPLIES,
+  PAYMENT_EMOJI,
+  PAYMENT_HEADER,
+  PAYMENT_REPLIES,
+  PAYMENT_SET,
+  REFUND,
   PROBLEM,
   describeProblems,
   describeProductProblems,

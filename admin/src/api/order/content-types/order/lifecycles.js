@@ -14,6 +14,12 @@ const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
 const { linesMatchPost } = require("../../../../order-telegram/posts");
 const { trackStatusChange } = require("../../../../order-tracking/store");
 
+const dropPaymentMarks = (data) => {
+  delete data.paid;
+  delete data.refund;
+  delete data.refundAmount;
+};
+
 const instantOf = (value) => {
   if (value === undefined || value === null || value === "") return null;
   const time = new Date(value).getTime();
@@ -45,6 +51,7 @@ module.exports = {
     if (data) {
       delete data.originalItems;
       delete data.cancelReason;
+      dropPaymentMarks(data);
     }
     await prepareOrderData(strapi, data);
     await enforceOrderLimit(strapi, data);
@@ -76,6 +83,7 @@ module.exports = {
     delete data.stockReserved;
     delete data.originalItems;
     delete data.notifyClaimedAt;
+    dropPaymentMarks(data);
     if (data.notifiedAt === null) delete data.notifiedAt;
     await syncOrderUpdate(strapi, where, data, stampStatusChange(data));
   },

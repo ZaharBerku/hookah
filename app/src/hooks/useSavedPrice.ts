@@ -14,6 +14,8 @@ import { usePathname } from "@/utils/navigation";
 const PHONE_QUERY = "(max-width: 767px)";
 
 interface SavedPriceOptions {
+  /** Off where the page itself fixes the price. */
+  enabled: boolean;
   /** The filter form is already on the page and refetches the list when the address changes. */
   filterReady: boolean;
   fetchFilterProduct: (values: ListFilters) => unknown;
@@ -21,6 +23,7 @@ interface SavedPriceOptions {
 
 /** On phones, brings the price filter back when the shopper reopens a listing in the same tab. */
 export const useSavedPrice = ({
+  enabled,
   filterReady,
   fetchFilterProduct
 }: SavedPriceOptions) => {
@@ -29,7 +32,7 @@ export const useSavedPrice = ({
   const openedPath = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!window.matchMedia(PHONE_QUERY).matches) return;
+    if (!enabled || !window.matchMedia(PHONE_QUERY).matches) return;
     const params = new URLSearchParams(search);
     const opened = openedPath.current !== path;
     openedPath.current = path;

@@ -4,7 +4,10 @@ import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const mount = (t, { search = "", saved, phone = true, blocked = false }) => {
+const mount = (
+  t,
+  { search = "", saved, phone = true, blocked = false, enabled = true }
+) => {
   const store = new Map(saved ? [["listingPrice::/hookah", saved]] : []);
   const replaced = [];
   const fetched = [];
@@ -42,6 +45,7 @@ const mount = (t, { search = "", saved, phone = true, blocked = false }) => {
   })(resolve(src, "hooks/useSavedPrice.ts"));
   const render = (filterReady = true) => {
     useSavedPrice({
+      enabled,
       filterReady,
       fetchFilterProduct: (values) => fetched.push(values)
     });
@@ -107,8 +111,12 @@ test("other parameters survive and the saved value cannot add foreign ones", (t)
   assert.deepEqual(replaced, [`/uk/hookah?utm_source=x&${PRICE}`]);
 });
 
-test("wide screens and blocked storage keep the listing as it opened", (t) => {
-  for (const options of [{ phone: false }, { blocked: true }]) {
+test("wide screens, fixed prices and blocked storage keep the listing as it opened", (t) => {
+  for (const options of [
+    { phone: false },
+    { enabled: false },
+    { blocked: true }
+  ]) {
     const { render, replaced } = mount(t, { saved: PRICE, ...options });
     render();
     assert.deepEqual(replaced, []);

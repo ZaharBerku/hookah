@@ -21,6 +21,12 @@ interface PriceInputsProps {
   onChange: (range: PriceRange) => void;
 }
 
+interface Draft {
+  text: PriceText;
+  /** The range the draft was typed over; any other one means the price changed elsewhere. */
+  base: PriceRange;
+}
+
 const FIELDS = ["from", "to"] as const;
 
 const sameRange = (a: PriceRange, b: PriceRange) =>
@@ -35,23 +41,21 @@ const PriceInputs: FC<PriceInputsProps> = ({
   onChange
 }) => {
   const t = useTranslations("Filter.price");
-  const [draft, setDraft] = useState<PriceText | null>(null);
-  const typed = draft && parsePriceText(draft, min, max);
-  // In the sheet a draft that no longer matches was overtaken by the slider or a reset.
-  const text =
-    draft && typed && (!live || sameRange(typed, range))
-      ? draft
-      : priceText(range, min, max);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const current = draft && sameRange(draft.base, range) ? draft.text : null;
+  const text = current ?? priceText(range, min, max);
 
   const commit = () => {
-    if (!live && typed && !sameRange(typed, range)) onChange(typed);
+    const typed = current && parsePriceText(current, min, max);
+    if (typed && !sameRange(typed, range)) onChange(typed);
     setDraft(null);
   };
 
   const handleType = (field: keyof PriceText, raw: string) => {
     const next = { ...text, [field]: priceDigits(raw) };
-    setDraft(next);
-    if (live) onChange(parsePriceText(next, min, max));
+    const typed = parsePriceText(next, min, max);
+    setDraft({ text: next, base: live ? typed : range });
+    if (live) onChange(typed);
   };
 
   const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
@@ -59,9 +63,10 @@ const PriceInputs: FC<PriceInputsProps> = ({
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (live || event.key !== "Enter") return;
+    if (event.key !== "Enter") return;
     event.preventDefault();
-    commit();
+    if (live) event.currentTarget.blur();
+    else commit();
   };
 
   return (

@@ -114,7 +114,12 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           </div>
         </div>
       </div>
-      <PriceFilterChip />
+      {scope?.landing?.field !== "price" && (
+        <PriceFilterChip
+          filterReady={Boolean(initialFilter)}
+          fetchFilterProduct={fetchFilterProduct}
+        />
+      )}
       {!knownMissing && (
         <Portal>
           <Filter

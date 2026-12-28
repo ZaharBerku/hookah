@@ -3,7 +3,7 @@
 import { useFormikContext } from "formik";
 import { useTranslations } from "next-intl";
 import Slider from "rc-slider";
-import React, { FC } from "react";
+import React, { FC, useRef } from "react";
 
 import { useURLParams } from "@/hooks";
 import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
@@ -62,6 +62,7 @@ const SliderBar: FC<SliderBarProps> = ({
     isPrice ? String(price) : formatPrice(price);
   const topLabel = (price: number) =>
     openTop(price) ? `${formatPrice(price)}+` : handleLabel(price);
+  const moved = useRef<PriceRange | null>(null);
   const priceRange = shownPriceRange(currentValue, min, max);
   const setPrice = (range: PriceRange) => {
     const { between, gte } = priceRangeFilter(range, min, max);
@@ -75,12 +76,15 @@ const SliderBar: FC<SliderBarProps> = ({
   const handleChange = (data: number | number[]) => {
     if (!name) return;
     if (!isPrice || !Array.isArray(data)) return setFieldValue(name, data);
-    setPrice(keepUnmovedPrice(data, priceRange, min, max));
+    moved.current = keepUnmovedPrice(data, priceRange, min, max);
+    setPrice(moved.current);
   };
   const handleChangeComplete = (data: number | number[]) => {
     if (!name || !syncUrl) return;
-    if (!isPrice || !Array.isArray(data)) return updateURLParams(name, data);
-    setPriceInUrl(keepUnmovedPrice(data, priceRange, min, max));
+    if (!isPrice) return updateURLParams(name, data);
+    // rc-slider ends a drag with the callback from its start, so only the ref knows the last range.
+    if (moved.current) setPriceInUrl(moved.current);
+    moved.current = null;
   };
   const handleTyped = (range: PriceRange) => {
     setPrice(range);

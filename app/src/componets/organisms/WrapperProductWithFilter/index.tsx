@@ -26,7 +26,11 @@ const WrapperProductWithFilter: FC<WrapperProductWithFilterProps> = ({
   filterMissing,
   initialFilter
 }) => {
-  useSavedPrice({ filterReady: Boolean(initialFilter), fetchFilterProduct });
+  useSavedPrice({
+    enabled: scope?.landing?.field !== "price",
+    filterReady: Boolean(initialFilter),
+    fetchFilterProduct
+  });
 
   return (
     <div className="flex flex-col md:flex-row relative">

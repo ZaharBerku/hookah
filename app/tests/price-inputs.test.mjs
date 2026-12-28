@@ -71,6 +71,7 @@ const mountInputs = (live) => {
   let draft = null;
   let range = [MIN, MAX];
   const changes = [];
+  const blurs = [];
   const { PriceInputs } = createLoader({
     react: {
       ...React,
@@ -95,6 +96,7 @@ const mountInputs = (live) => {
     ).props;
   return {
     changes,
+    blurs,
     input,
     text: () => [input(0).value, input(1).value],
     type: (index, value) => input(index).onChange({ target: { value } }),
@@ -102,6 +104,7 @@ const mountInputs = (live) => {
       let prevented = false;
       input(index).onKeyDown({
         key: "Enter",
+        currentTarget: { blur: () => blurs.push(index) },
         preventDefault: () => (prevented = true)
       });
       return prevented;
@@ -123,7 +126,7 @@ test("the fields open a number keyboard and show the open top", () => {
 });
 
 test("in the sheet the form follows every digit and swaps only after the pair is left", () => {
-  const { changes, text, type, blur, slide, enter } = mountInputs(true);
+  const { changes, blurs, text, type, blur, slide, enter } = mountInputs(true);
   type(1, "1933");
   assert.deepEqual(changes, [[0, 1933]]);
   type(0, "5000");
@@ -137,7 +140,8 @@ test("in the sheet the form follows every digit and swaps only after the pair is
   assert.deepEqual(text(), ["", "5000"]);
   slide([700, 5000]);
   assert.deepEqual(text(), ["700", "5000"]);
-  assert.equal(enter(0), false, "Enter submits the sheet");
+  assert.equal(enter(0), true, "Enter never submits the sheet");
+  assert.deepEqual(blurs, [0]);
 });
 
 test("in the sidebar a price applies once, on Enter or on leaving the pair", () => {
@@ -159,12 +163,66 @@ test("in the sidebar a price applies once, on Enter or on leaving the pair", () 
   ]);
 });
 
-test("the price chip names the limit and resets only the price", () => {
+test("a sidebar draft is dropped when the price changes elsewhere", () => {
+  const { changes, text, type, blur, slide } = mountInputs(false);
+  type(1, "1933");
+  slide([0, 4000]);
+  assert.deepEqual(text(), ["", "4000"]);
+  blur(false);
+  assert.deepEqual(changes, []);
+});
+
+test("the address gets the last price of a drag, not the one it started from", () => {
+  const values = { price: { between: [0, 1933] } };
+  const written = [];
+  const Slider = () => null;
+  const { SliderBar } = createLoader({
+    react: {
+      ...React,
+      useRef: (() => {
+        const ref = { current: null };
+        return () => ref;
+      })()
+    },
+    formik: {
+      useFormikContext: () => ({
+        values,
+        setFieldValue: (name, value) => {
+          values.price[name.split(".")[1]] = value;
+        }
+      })
+    },
+    "next-intl": { useTranslations: () => (key) => key },
+    "rc-slider": { __esModule: true, default: Slider },
+    "@/hooks": {
+      useURLParams: () => ({
+        updateURLParamsMany: (changes) => written.push(changes)
+      })
+    },
+    "@/hooks/useFilterUrlSync": { useFilterUrlSync: () => true }
+  })(resolve(src, "componets/molecules/SliderBar/index.tsx"));
+  const slider = () =>
+    SliderBar({ name: "price.between", min: MIN, max: MAX }).props.children[0]
+      .props.children.props;
+  const start = slider();
+  start.onChangeComplete([0, 1900]);
+  assert.deepEqual(written, [], "a tap without a move writes nothing");
+  slider().onChange([0, 2200]);
+  slider().onChange([0, 1900]);
+  start.onChangeComplete([0, 1900]);
+  assert.deepEqual(values.price.between, [0, 1900]);
+  assert.deepEqual(written, [
+    { "price.between": [0, 1900], "price.gte": undefined }
+  ]);
+});
+
+test("the price chip names the limit and resets only the price", (t) => {
   const uk = appRequire("./messages/uk.json").Filter.price;
   const ru = appRequire("./messages/ru.json").Filter.price;
   assert.deepEqual(Object.keys(uk), Object.keys(ru));
-  const chip = (query) => {
+  const chip = (query, filterReady = true) => {
     const updates = [];
+    const fetched = [];
     const { PriceFilterChip } = createLoader({
       "next-intl": {
         useTranslations: () => (key, values) =>
@@ -177,8 +235,11 @@ test("the price chip names the limit and resets only the price", () => {
         })
       }
     })(resolve(src, "componets/molecules/PriceFilterChip/index.tsx"));
-    const tree = PriceFilterChip();
-    return { button: tree?.props.children.props, updates };
+    const tree = PriceFilterChip({
+      filterReady,
+      fetchFilterProduct: (values) => fetched.push(values)
+    });
+    return { button: tree?.props.children.props, updates, fetched };
   };
   assert.equal(chip("sort=cheap").button, undefined);
   assert.equal(chip("price.between=x").button, undefined);
@@ -187,10 +248,18 @@ test("the price chip names the limit and resets only the price", () => {
     chip("price.between=500,1933").button["aria-label"],
     /^Ціна 500–1933 грн/
   );
-  const { button, updates } = chip("price.between=0,1933&sort=cheap");
+  const { button, updates, fetched } = chip("price.between=0,1933&sort=cheap");
   assert.equal(button["aria-label"], "Ціна до 1933 грн. Скинути фільтр ціни");
   button.onClick();
   assert.deepEqual(updates, [
     { "price.between": undefined, "price.gte": undefined }
   ]);
+  assert.deepEqual(fetched, []);
+
+  const previous = globalThis.window;
+  globalThis.window = { location: { search: "?brand.slug.in=hornet" } };
+  t.after(() => (globalThis.window = previous));
+  const early = chip("price.between=0,1933&brand.slug.in=hornet", false);
+  early.button.onClick();
+  assert.deepEqual(early.fetched, [{ brand: { slug: { in: ["hornet"] } } }]);
 });

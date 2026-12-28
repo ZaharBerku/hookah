@@ -85,7 +85,7 @@ const getCommentTables = (strapi) => {
   };
 };
 
-const saveComment = async (strapi, orderId, described, { updateId, expected } = {}) => {
+const saveComment = async (strapi, orderId, described, { updateId, expected, check } = {}) => {
   const t = getCommentTables(strapi);
   const c = t.columns;
   const now = new Date();
@@ -99,8 +99,9 @@ const saveComment = async (strapi, orderId, described, { updateId, expected } = 
     [c.updatedAt]: now,
   };
   return strapi.db.connection.transaction(async (trx) => {
+    await check?.(trx);
     const lockRow = () => t.comments(trx).where(c.messageId, described.messageId).forUpdate()
-      .first("id", c.text, c.sentAt, c.editedAt, c.statusSet, c.commandState);
+      .first("id", c.link, c.text, c.sentAt, c.editedAt, c.statusSet, c.commandState);
     let row = await lockRow();
     if (!row) {
       const [inserted] = await t
@@ -131,6 +132,9 @@ const saveComment = async (strapi, orderId, described, { updateId, expected } = 
       }
       row = await lockRow();
     }
+    if (row[c.link] && row[c.link] !== described.link) return { ignored: true };
+    const linked = await t.links(trx).where({ [t.link.comment]: row.id, [t.link.order]: orderId }).first(t.link.order);
+    if (!linked) return { ignored: true };
     const previousText = row[c.text] ?? null;
     const raw = row[c.commandState];
     const saved = typeof raw === "string" ? JSON.parse(raw) : raw;

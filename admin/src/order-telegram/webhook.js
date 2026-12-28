@@ -4,6 +4,7 @@ const { WEBHOOK_HEADERS } = require("../net/request-gate");
 const { secretMatches } = require("../net/webhook-secrets");
 const { scrub } = require("../supplier-watch/telegram");
 const { createUpdateHandler } = require("./handler");
+const { pruneIncoming } = require("./incoming");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 
 const WEBHOOK_PATH = "/api/order-telegram/webhook";
@@ -11,18 +12,86 @@ const SECRET_HEADER = WEBHOOK_HEADERS.get(WEBHOOK_PATH);
 const ALLOWED_UPDATES = ["message", "edited_message"];
 
 const handlers = new WeakMap();
+const workers = new WeakMap();
 
 const handlerOf = (strapi) => {
   if (strapi.orderTelegramHandler) return strapi.orderTelegramHandler;
-  let handler = handlers.get(strapi);
-  if (!handler) {
-    handler = createUpdateHandler(strapi, {
-      client: orderTelegramClient(strapi),
-      config: readOrderTelegramConfig(strapi),
-    });
-    handlers.set(strapi, handler);
-  }
+  const config = readOrderTelegramConfig(strapi);
+  const current = handlers.get(strapi);
+  if (current && Object.keys(config).every((key) => current.config[key] === config[key])) return current.handler;
+  const handler = createUpdateHandler(strapi, { client: orderTelegramClient(strapi), config });
+  handlers.set(strapi, { handler, config });
   return handler;
+};
+
+const recover = async (strapi, orderId, signal) => {
+  if (!orderId) await pruneIncoming(strapi);
+  if (!signal?.aborted && readOrderTelegramConfig(strapi).ready) {
+    await handlerOf(strapi).recover(orderId, signal);
+  }
+};
+
+const recoverIncomingOrders = async (strapi, orderId) => {
+  if (strapi.db.inTransaction()) throw new Error("Order comments require a committed registration");
+  const worker = workers.get(strapi);
+  if (worker?.signal.aborted) return;
+  const work = recover(strapi, orderId, worker?.signal);
+  worker?.active.add(work);
+  try {
+    await work;
+  } finally {
+    worker?.active.delete(work);
+  }
+};
+
+const startIncomingOrders = (strapi, { intervalMs = 30_000 } = {}) => {
+  if (workers.has(strapi)) return workers.get(strapi);
+  const server = strapi.server?.httpServer;
+  if (!server) return;
+  const controller = new AbortController();
+  let timer, running;
+  const tick = () => {
+    if (controller.signal.aborted) return;
+    running ??= recoverIncomingOrders(strapi)
+      .catch(() => strapi.log.error("Incoming order comment recovery failed"))
+      .finally(() => { running = null; });
+    return running;
+  };
+  const listen = () => {
+    timer = setInterval(tick, intervalMs);
+    timer.unref();
+    tick();
+  };
+  const worker = {
+    signal: controller.signal,
+    active: new Set(),
+    tick,
+    async stop() {
+      server.off("listening", listen);
+      clearInterval(timer);
+      controller.abort();
+      await Promise.allSettled(worker.active);
+      workers.delete(strapi);
+    },
+  };
+  workers.set(strapi, worker);
+  if (server.listening) listen();
+  else server.once("listening", listen);
+  return worker;
+};
+
+const stopIncomingOrders = (strapi) => workers.get(strapi)?.stop();
+
+const dispatch = async (strapi, update) => {
+  let timer;
+  try {
+    const timeout = new Promise((resolve, reject) => {
+      timer = setTimeout(() => reject(new Error("Order update timed out")), 8000);
+    });
+    await Promise.race([handlerOf(strapi).handle(update), timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
 };
 
 const resetOrderTelegramHandler = (strapi) => {
@@ -52,7 +121,7 @@ const registerOrderTelegramRoutes = (strapi) => {
             return;
           }
           try {
-            await handlerOf(strapi).handle(ctx.request.body);
+            await dispatch(strapi, ctx.request.body);
           } catch (error) {
             strapi.log.error(`Telegram update was not handled: ${errorText(error, config.botToken)}`);
             ctx.status = 500;
@@ -99,6 +168,9 @@ module.exports = {
   bootOrderTelegram,
   bootOrderTelegramWhenListening,
   handlerOf,
+  recoverIncomingOrders,
+  startIncomingOrders,
+  stopIncomingOrders,
   registerOrderTelegramRoutes,
   resetOrderTelegramHandler,
 };

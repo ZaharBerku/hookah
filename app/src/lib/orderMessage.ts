@@ -110,8 +110,14 @@ export const calculateOrderAmounts = (items: StoredOrderItem[]) =>
 
 export const TELEGRAM_MESSAGE_LIMIT = 4096;
 
+// Telegram counts the text a reader sees, without the markup.
+const visibleLength = (html: string) =>
+  html.replace(/<[^>]*>/g, "").replace(/&(?:amp|lt|gt|quot);/g, " ").length;
+
 const hasIdentifier = (item: StoredOrderItem) =>
   Boolean(item.compositeId) || item.odId != null || item.id != null;
+
+const MAX_COMPOSITE_ID_LENGTH = 200;
 
 const validIdentifier = (value?: number | null) =>
   value == null ||
@@ -120,10 +126,12 @@ const validIdentifier = (value?: number | null) =>
 const validDisplayedItem = (item: StoredOrderItem) =>
   hasIdentifier(item) &&
   validIdentifier(item.id) &&
-  validIdentifier(item.odId) &&
+  // The catalogue allows an odId of 0, which identifies nothing without the composite ID.
+  (validIdentifier(item.odId) ||
+    (item.odId === 0 && Boolean(item.compositeId))) &&
   (item.compositeId == null ||
     (typeof item.compositeId === "string" &&
-      item.compositeId.length <= 200 &&
+      item.compositeId.length <= MAX_COMPOSITE_ID_LENGTH &&
       item.compositeId.trim() !== "")) &&
   item.name.length <= TELEGRAM_MESSAGE_LIMIT &&
   item.name.trim() !== "" &&
@@ -228,9 +236,12 @@ ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
     footer: string
   ) => {
     const text = prefix + joinBlocks(group) + footer;
-    if (!identified) return { text };
-    if (text.length > TELEGRAM_MESSAGE_LIMIT)
+    if (
+      (identified ? text.length : visibleLength(text)) > TELEGRAM_MESSAGE_LIMIT
+    ) {
       throw new Error("Invalid order post length");
+    }
+    if (!identified) return { text };
     let titleLine = lineCount(prefix);
     const lines = group.map(({ text: block, product, position }) => {
       const { id, compositeId, odId, name, quantity, price, discount } =

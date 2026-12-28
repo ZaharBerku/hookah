@@ -8,7 +8,7 @@ import { load, src } from "./helpers/load-ts.mjs";
 const {
   MIN_MUTATION_MS,
   claimOrderNotification,
-  markOrderNotified,
+  recordOrderPart,
   strapiGraphql
 } = load(resolve(src, "lib/strapi.ts"));
 const { GET_ORDER_BY_KEY_QUERY } = load(resolve(src, "query/order.ts"));
@@ -26,54 +26,69 @@ afterEach(() => {
   }
 });
 
-test("marking an order notified posts to its own action with the server token", async () => {
+const respondWith = (body, status = 200) => {
   process.env.STRAPI_URL = "http://strapi.test";
   process.env.API_TOKEN = "test-token";
   const requests = [];
   globalThis.fetch = async (url, init) => {
-    requests.push({ url, init });
-    return { ok: true, status: 200 };
+    requests.push({ url, init, body: JSON.parse(init.body) });
+    return Response.json(body, { status });
   };
-  const posts = [{ messageId: 31, text: "post text" }];
-  await markOrderNotified("12/../x", posts, 1500);
+  return requests;
+};
+
+test("the outcome of a part goes to its own action and brings the next step", async () => {
+  const next = { state: "next", id: "d1", part: 2, total: 2, text: "part 2" };
+  const requests = respondWith({ data: { id: 12, delivery: next } });
+  const outcome = {
+    owner: "owner-1",
+    id: "d1",
+    part: 1,
+    outcome: "sent",
+    messageId: 31,
+    more: true
+  };
+  assert.deepEqual(await recordOrderPart("12/../x", outcome, 1500), next);
   assert.equal(requests.length, 1);
-  assert.equal(
-    requests[0].url,
-    "http://strapi.test/api/orders/12%2F..%2Fx/mark-notified"
+  const [{ url, init, body }] = requests;
+  assert.equal(url, "http://strapi.test/api/orders/12%2F..%2Fx/mark-notified");
+  assert.equal(init.method, "POST");
+  assert.deepEqual(body, { delivery: { version: 1, ...outcome } });
+  assert.equal(init.headers.Authorization, "Bearer test-token");
+  assert.ok(init.signal instanceof AbortSignal);
+});
+
+test("a refused outcome carries the status and the code of the CMS", async () => {
+  respondWith({ error: { details: { code: "DELIVERY_CONFLICT" } } }, 409);
+  await assert.rejects(
+    recordOrderPart("7", { owner: "owner-1", outcome: "not-sent" }),
+    { status: 409, code: "DELIVERY_CONFLICT", message: /409/ }
   );
-  assert.equal(requests[0].init.method, "POST");
-  assert.deepEqual(JSON.parse(requests[0].init.body), { posts });
-  assert.equal(requests[0].init.headers.Authorization, "Bearer test-token");
-  assert.ok(requests[0].init.signal instanceof AbortSignal);
 });
 
-test("a refused mark is reported as an error", async () => {
-  globalThis.fetch = async () => ({ ok: false, status: 403 });
-  await assert.rejects(markOrderNotified("7", []), /403/);
-});
-
-test("claiming a notification posts to its own action and reads the claim", async () => {
-  process.env.STRAPI_URL = "http://strapi.test";
-  process.env.API_TOKEN = "test-token";
-  const requests = [];
-  globalThis.fetch = async (url, init) => {
-    requests.push({ url, init });
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({ data: { id: 7, claimed: true, notified: false } })
-    };
-  };
-  assert.deepEqual(await claimOrderNotification("7", 1500), {
-    claimed: true,
-    notified: false
+test("a claim posts the parts to its own action and reads the delivery", async () => {
+  const delivery = { state: "busy" };
+  const requests = respondWith({
+    data: { id: 7, claimed: false, notified: false, posted: false, delivery }
   });
-  assert.equal(
-    requests[0].url,
-    "http://strapi.test/api/orders/7/claim-notification"
+  const parts = [{ text: "part 1" }];
+  assert.deepEqual(
+    await claimOrderNotification("7", { owner: "owner-1", parts }, 1500),
+    { notified: false, delivery }
   );
-  assert.equal(requests[0].init.method, "POST");
-  assert.equal(requests[0].init.headers.Authorization, "Bearer test-token");
+  const [{ url, init, body }] = requests;
+  assert.equal(url, "http://strapi.test/api/orders/7/claim-notification");
+  assert.equal(init.method, "POST");
+  assert.equal(init.headers.Authorization, "Bearer test-token");
+  assert.deepEqual(body, { delivery: { version: 1, owner: "owner-1", parts } });
+});
+
+test("the answer of a CMS without deliveries by part is told apart", async () => {
+  respondWith({ data: { id: 7, claimed: true, notified: false } });
+  assert.deepEqual(await claimOrderNotification("7", { owner: "owner-1" }), {
+    notified: false,
+    delivery: null
+  });
 });
 
 test("a refused claim is reported as an error carrying the HTTP status", async () => {
@@ -83,11 +98,14 @@ test("a refused claim is reported as an error carrying the HTTP status", async (
       status,
       json: async () => ({ error: { status, details: {} } })
     });
-    await assert.rejects(claimOrderNotification("7"), (error) => {
-      assert.equal(error.status, status);
-      assert.match(error.message, new RegExp(String(status)));
-      return true;
-    });
+    await assert.rejects(
+      claimOrderNotification("7", { owner: "owner-1" }),
+      (error) => {
+        assert.equal(error.status, status);
+        assert.match(error.message, new RegExp(String(status)));
+        return true;
+      }
+    );
   }
 });
 
@@ -114,10 +132,13 @@ test("a claim route that Strapi does not know is reported with its HTTP status",
   ];
   for (const answer of unknownRoutes) {
     globalThis.fetch = async () => ({ ok: false, ...answer });
-    await assert.rejects(claimOrderNotification("7"), (error) => {
-      assert.equal(error.status, answer.status);
-      return true;
-    });
+    await assert.rejects(
+      claimOrderNotification("7", { owner: "owner-1" }),
+      (error) => {
+        assert.equal(error.status, answer.status);
+        return true;
+      }
+    );
   }
 });
 
@@ -133,11 +154,14 @@ test("a 404 whose body cannot be read blocks the claim instead of counting as a 
       throw timeout;
     }
   });
-  await assert.rejects(claimOrderNotification("7"), (error) => {
-    assert.equal(error, timeout);
-    assert.equal(error.status, undefined);
-    return true;
-  });
+  await assert.rejects(
+    claimOrderNotification("7", { owner: "owner-1" }),
+    (error) => {
+      assert.equal(error, timeout);
+      assert.equal(error.status, undefined);
+      return true;
+    }
+  );
 });
 
 test("a claim for an order that no longer exists is refused without an error", async () => {
@@ -154,9 +178,9 @@ test("a claim for an order that no longer exists is refused without an error", a
       }
     })
   });
-  assert.deepEqual(await claimOrderNotification("7"), {
-    claimed: false,
-    notified: false
+  assert.deepEqual(await claimOrderNotification("7", { owner: "owner-1" }), {
+    notified: false,
+    delivery: { state: "none" }
   });
 });
 

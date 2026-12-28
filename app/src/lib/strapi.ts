@@ -1,7 +1,7 @@
 import type { DocumentNode } from "graphql";
 import { getOperationAST, print } from "graphql";
 
-import type { SentPost } from "@/lib/telegram";
+import type { RenderedOrderPost } from "@/lib/orderMessage";
 
 export type StrapiGraphqlError = {
   message: string;
@@ -82,56 +82,118 @@ export const strapiGraphql = async <T = any>(
   return response.json();
 };
 
-export const markOrderNotified = async (
-  orderId: string,
-  posts: SentPost[],
-  timeoutMs = 2000
-) => {
-  const response = await strapiFetch(
-    `/api/orders/${encodeURIComponent(orderId)}/mark-notified`,
-    { method: "POST", body: JSON.stringify({ posts }) },
-    timeoutMs
-  );
-  if (!response.ok) {
-    throw new Error(`Strapi answered ${response.status} to mark-notified`);
-  }
+const DELIVERY_VERSION = 1;
+
+/** What a sender has to do next with the order it asked about. */
+export type DeliveryStep =
+  | { state: "next"; id: string; part: number; total: number; text: string }
+  | { state: "done"; posts: number }
+  | { state: "uncertain"; part: number }
+  | { state: "paused" | "busy" | "none" };
+
+export type DeliveryClaim = {
+  owner: string;
+  parts?: RenderedOrderPost[];
+  repost?: boolean;
+  resolve?: PartDecision;
 };
 
-export type NotificationClaim = { claimed: boolean; notified: boolean };
+/** An operator's answer about a part with an unknown outcome: its message ID, or null when it is not in the channel. */
+export type PartDecision = { part: number; messageId: number | null };
+
+export type PartOutcome =
+  | { owner: string; outcome: "not-sent" }
+  | {
+      owner: string;
+      id: string;
+      part: number;
+      outcome: "sent" | "unknown";
+      messageId?: number;
+      more: boolean;
+    };
+
+export type NotificationClaim = {
+  notified: boolean;
+  /** Null when the CMS does not know the delivery protocol. */
+  delivery: DeliveryStep | null;
+};
 
 export class StrapiHttpError extends Error {
   constructor(
     readonly status: number,
-    action: string
+    action: string,
+    readonly code?: string
   ) {
-    super(`Strapi answered ${status} to ${action}`);
+    super(`Strapi answered ${status} to ${action}${code ? ` (${code})` : ""}`);
     this.name = "StrapiHttpError";
   }
 }
 
-const isMissingOrder = async (response: Response) => {
+const errorCode = async (response: Response): Promise<string | undefined> => {
   const body = await response.json().catch((error) => {
     if (error instanceof SyntaxError) return null;
     throw error;
   });
-  return body?.error?.details?.code === "ORDER_NOT_FOUND";
+  return body?.error?.details?.code;
+};
+
+const callDelivery = async (
+  orderId: string,
+  action: "claim-notification" | "mark-notified",
+  delivery: DeliveryClaim | PartOutcome,
+  timeoutMs: number
+) => {
+  const response = await strapiFetch(
+    `/api/orders/${encodeURIComponent(orderId)}/${action}`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        delivery: { version: DELIVERY_VERSION, ...delivery }
+      })
+    },
+    timeoutMs
+  );
+  if (!response.ok) {
+    throw new StrapiHttpError(
+      response.status,
+      action,
+      await errorCode(response)
+    );
+  }
+  return (await response.json()).data;
 };
 
 export const claimOrderNotification = async (
   orderId: string,
+  claim: DeliveryClaim,
   timeoutMs = 2000
 ): Promise<NotificationClaim> => {
-  const response = await strapiFetch(
-    `/api/orders/${encodeURIComponent(orderId)}/claim-notification`,
-    { method: "POST" },
-    timeoutMs
-  );
-  if (response.status === 404 && (await isMissingOrder(response))) {
-    return { claimed: false, notified: false };
+  try {
+    const data = await callDelivery(
+      orderId,
+      "claim-notification",
+      claim,
+      timeoutMs
+    );
+    return {
+      notified: data?.notified === true,
+      delivery: data?.delivery ?? null
+    };
+  } catch (error) {
+    if (
+      error instanceof StrapiHttpError &&
+      error.status === 404 &&
+      error.code === "ORDER_NOT_FOUND"
+    ) {
+      return { notified: false, delivery: { state: "none" } };
+    }
+    throw error;
   }
-  if (!response.ok) {
-    throw new StrapiHttpError(response.status, "claim-notification");
-  }
-  const { data } = await response.json();
-  return { claimed: data?.claimed === true, notified: data?.notified === true };
 };
+
+export const recordOrderPart = async (
+  orderId: string,
+  outcome: PartOutcome,
+  timeoutMs = 2000
+): Promise<DeliveryStep> =>
+  (await callDelivery(orderId, "mark-notified", outcome, timeoutMs)).delivery;

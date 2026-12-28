@@ -81,11 +81,14 @@ export const GET_ORDER_BY_KEY_QUERY = gql`
   }
 `;
 
+// Orders nobody has tried to send yet, then the tried ones from the least recent attempt. The second list has no
+// status filter: a delivery that has started is finished even when the order has already left processing.
 export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
   query GetUnnotifiedOrders($limit: Int!) {
     orders: orders_connection(
       filters: {
         notifiedAt: { null: true }
+        notifyClaimedAt: { null: true }
         stockReserved: { eq: true }
         idempotencyKey: { notNull: true }
         orderStatus: { eq: "В обробці" }
@@ -109,8 +112,42 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
           order
           promocode
           promocodeDiscount
+          stockReserved
           notifiedAt
           notifyClaimedAt
+          status: orderStatus
+        }
+      }
+    }
+    claimed: orders_connection(
+      filters: {
+        notifiedAt: { null: true }
+        notifyClaimedAt: { notNull: true }
+        idempotencyKey: { notNull: true }
+      }
+      sort: "notifyClaimedAt:asc"
+      pagination: { limit: $limit }
+    ) {
+      data {
+        id
+        attributes {
+          documentId
+          name
+          lastName
+          phoneNumber
+          address
+          department
+          deliveryType
+          street
+          house
+          apartment
+          order
+          promocode
+          promocodeDiscount
+          stockReserved
+          notifiedAt
+          notifyClaimedAt
+          status: orderStatus
         }
       }
     }

@@ -50,21 +50,16 @@ test("the send budget is 8 seconds", () => {
   assert.equal(telegram.NOTIFY_TIMEOUT_MS, 8000);
 });
 
-test("every part is sent in order and its message id returned", async () => {
-  const posts = await telegram.sendTelegramMessages(["one", "two", "three"]);
-  assert.deepEqual(posts, [
-    { messageId: 100, text: "one" },
-    { messageId: 101, text: "two" },
-    { messageId: 102, text: "three" }
-  ]);
+test("one message is sent and its id returned", async () => {
+  assert.equal(await telegram.sendTelegramMessage("one"), 100);
   assert.deepEqual(
     calls.map(({ body }) => body.text),
-    ["one", "two", "three"]
+    ["one"]
   );
 });
 
 test("a part goes to sendMessage with the channel, HTML and no link preview", async () => {
-  await telegram.sendTelegramMessages(["<b>hi</b>"]);
+  await telegram.sendTelegramMessage("<b>hi</b>");
   assert.equal(calls.length, 1);
   assert.equal(
     calls[0].url,
@@ -90,7 +85,7 @@ test("a rejected request throws the status and description without the token", a
       },
       400
     );
-  await assert.rejects(telegram.sendTelegramMessages(["x"]), (error) => {
+  await assert.rejects(telegram.sendTelegramMessage("x"), (error) => {
     assert.match(error.message, /400/);
     assert.match(error.message, /can't parse entities/);
     assert.ok(!error.message.includes(TOKEN));
@@ -105,40 +100,60 @@ test("a transport error that quotes the request url loses the token", async () =
       `fetch failed: https://api.telegram.org/bot${TOKEN}/sendMessage`
     );
   };
-  await assert.rejects(telegram.sendTelegramMessages(["x"]), (error) => {
+  await assert.rejects(telegram.sendTelegramMessage("x"), (error) => {
     assert.match(error.message, /fetch failed/);
     assert.ok(!error.message.includes(TOKEN));
     return true;
   });
 });
 
-test("a failing second part throws and sends nothing after it", async () => {
-  responder = async (count) =>
-    count === 2
-      ? jsonResponse({ ok: false, description: "Too Many Requests" }, 429)
-      : jsonResponse({ ok: true, result: { message_id: count } });
-  await assert.rejects(
-    telegram.sendTelegramMessages(["a", "b", "c"]),
-    /429.*Too Many Requests/
-  );
-  assert.equal(calls.length, 2);
+test("only a failure that rules the message out is reported as not sent", async () => {
+  const refusal = (status) => async () =>
+    jsonResponse({ ok: false, description: "refused" }, status);
+  const broken = (code) => async () => {
+    throw Object.assign(new TypeError("fetch failed"), { cause: { code } });
+  };
+  const cases = [
+    [refusal(400), true],
+    [refusal(403), true],
+    [refusal(429), true],
+    [refusal(500), false],
+    [broken("ENOTFOUND"), true],
+    [broken("ECONNREFUSED"), true],
+    [broken("UND_ERR_CONNECT_TIMEOUT"), true],
+    [broken("ECONNRESET"), false],
+    [broken("UND_ERR_SOCKET"), false],
+    [async () => new Response("", { status: 404 }), false],
+    [async () => new Response("<html>", { status: 502 }), false],
+    [async () => new Response("<html>", { status: 200 }), false],
+    [async () => jsonResponse({ ok: true, result: {} }), false]
+  ];
+  for (const [index, [answer, notSent]] of cases.entries()) {
+    responder = answer;
+    await assert.rejects(telegram.sendTelegramMessage("x"), (error) => {
+      assert.equal(error.name, "TelegramSendError");
+      assert.equal(error.notSent, notSent, `case ${index}`);
+      return true;
+    });
+  }
+  assert.equal(calls.length, cases.length);
 });
 
 test("an ok:false answer with a 2xx status is a failure", async () => {
   responder = async () => jsonResponse({ ok: false, description: "nope" });
-  await assert.rejects(telegram.sendTelegramMessages(["x"]), /nope/);
+  await assert.rejects(telegram.sendTelegramMessage("x"), /nope/);
 });
 
 test("an answer without a message id is a failure", async () => {
   responder = async () => jsonResponse({ ok: true, result: {} });
-  await assert.rejects(telegram.sendTelegramMessages(["x"]), /message_id/);
+  await assert.rejects(telegram.sendTelegramMessage("x"), /message_id/);
 });
 
 test("a non-JSON answer is a failure that names the status", async () => {
   responder = async () =>
     new Response("<html>bad gateway</html>", { status: 502 });
   await assert.rejects(
-    telegram.sendTelegramMessages(["x"]),
+    telegram.sendTelegramMessage("x"),
     /\(502\): no description/
   );
 });
@@ -155,32 +170,30 @@ test("a deadline that fires while the answer is read is reported as a timeout", 
       }),
       { status: 200 }
     );
-  await assert.rejects(telegram.sendTelegramMessages(["x"], 30), /timed out/);
+  await assert.rejects(telegram.sendTelegramMessage("x", 30), /timed out/);
 });
 
-test("the budget covers all parts together and aborts the request in flight", async () => {
+test("a request over its time is aborted and its outcome stays unknown", async () => {
   responder = (count, init) =>
-    count === 1
-      ? jsonResponse({ ok: true, result: { message_id: 1 } })
-      : new Promise((_, reject) => {
-          init.signal.addEventListener("abort", () =>
-            reject(init.signal.reason)
-          );
-        });
+    new Promise((_, reject) => {
+      init.signal.addEventListener("abort", () => reject(init.signal.reason));
+    });
   const startedAt = Date.now();
-  await assert.rejects(
-    telegram.sendTelegramMessages(["a", "b", "c"], 50),
-    /timed out/
-  );
+  await assert.rejects(telegram.sendTelegramMessage("a", 50), {
+    message: "Telegram request timed out",
+    notSent: false
+  });
   assert.ok(Date.now() - startedAt < 1000);
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 1);
 });
 
 test("a missing channel is a configuration error and nothing is sent", async () => {
   delete process.env.ORDER_TELEGRAM_CHANNEL_ID;
   await assert.rejects(
-    telegram.sendTelegramMessages(["lost"]),
-    /ORDER_TELEGRAM_CHANNEL_ID is not configured/
+    telegram.sendTelegramMessage("lost"),
+    (error) =>
+      error.notSent &&
+      /ORDER_TELEGRAM_CHANNEL_ID is not configured/.test(error.message)
   );
   assert.equal(calls.length, 0);
 });
@@ -188,8 +201,10 @@ test("a missing channel is a configuration error and nothing is sent", async () 
 test("a missing token is a configuration error and nothing is sent", async () => {
   delete process.env.ORDER_TELEGRAM_BOT_TOKEN;
   await assert.rejects(
-    telegram.sendTelegramMessages(["lost"]),
-    /ORDER_TELEGRAM_BOT_TOKEN is not configured/
+    telegram.sendTelegramMessage("lost"),
+    (error) =>
+      error.notSent &&
+      /ORDER_TELEGRAM_BOT_TOKEN is not configured/.test(error.message)
   );
   assert.equal(calls.length, 0);
 });
@@ -203,24 +218,39 @@ test("telegramConfigured needs both variables", () => {
   assert.equal(telegram.telegramConfigured(), false);
 });
 
-test("display snapshots reach registration alongside the sent part but never go to Telegram", async () => {
-  const { buildStoredOrderPosts } = load(resolve(src, "lib/placeOrder.ts"));
-  const parts = buildStoredOrderPosts({
-    name: "Buyer", phoneNumber: "+380000000000", address: "City",
-    order: JSON.stringify(Array.from({ length: 20 }, (_, i) => ({
-      compositeId: `private-id-${i}`, odId: String(i + 1), id: 1000 + i,
-      name: "A & <B>", price: "120", quantity: "1"
-    })))
-  }, "15");
+test("the product ids of a post stay out of the message to Telegram", async () => {
+  const { buildStoredOrderPosts } = load(resolve(src, "lib/orderNotifier.ts"));
+  const order = Array.from({ length: 20 }, (_, index) => ({
+    compositeId: `private-id-${index}`,
+    odId: String(index + 1),
+    id: 1000 + index,
+    name: "A & <B>",
+    price: "120",
+    quantity: "1"
+  }));
+  const parts = buildStoredOrderPosts(
+    {
+      name: "Buyer",
+      phoneNumber: "+380000000000",
+      address: "City",
+      order: JSON.stringify(order)
+    },
+    "15"
+  );
   assert.ok(parts.length > 1);
-  const sent = await telegram.sendTelegramMessages(parts);
-  assert.deepEqual(sent, parts.map((part, i) => ({ messageId: 100 + i, ...part })));
-  assert.equal(sent[0].snapshot.lines[0].odId, 1);
-  assert.equal(sent[0].snapshot.lines[0].discount, 0);
-  assert.equal(sent[0].snapshot.lines[0].price, 120);
-  assert.equal(sent[0].snapshot.lines[0].quantity, 1);
-  assert.equal(sent[0].snapshot.lines[0].name, "A & <B>");
-  assert.deepEqual(calls.map(({ body }) => body.text), parts.map(({ text }) => text));
-  assert.doesNotMatch(JSON.stringify(calls.map(({ body }) => body)), /snapshot|private-id/);
+  const [{ odId, discount, price, quantity, name }] = parts[0].snapshot.lines;
+  assert.deepEqual(
+    [odId, discount, price, quantity, name],
+    [1, 0, 120, 1, "A & <B>"]
+  );
+  for (const { text } of parts) await telegram.sendTelegramMessage(text);
+  assert.deepEqual(
+    calls.map(({ body }) => body.text),
+    parts.map(({ text }) => text)
+  );
+  assert.doesNotMatch(
+    JSON.stringify(calls.map(({ body }) => body)),
+    /snapshot|private-id/
+  );
   assert.match(calls[0].body.text, /A &amp; &lt;B&gt;/);
 });

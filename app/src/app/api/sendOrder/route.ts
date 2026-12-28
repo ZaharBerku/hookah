@@ -3,17 +3,12 @@ import { waitUntil } from "@vercel/functions";
 import { NextRequest, NextResponse } from "next/server";
 
 import { publishAfterOrder } from "@/lib/catalogPublish";
+import { deliveryDeps } from "@/lib/orderDelivery";
 import { ordersPaused } from "@/lib/ordersPaused";
 import { placeOrder } from "@/lib/placeOrder";
 import { createRateLimiter } from "@/lib/rateLimit";
 import { readLimitedBody } from "@/lib/readLimitedBody";
-import {
-  MIN_MUTATION_MS,
-  claimOrderNotification,
-  markOrderNotified,
-  strapiGraphql
-} from "@/lib/strapi";
-import { sendTelegramMessages } from "@/lib/telegram";
+import { MIN_MUTATION_MS, strapiGraphql } from "@/lib/strapi";
 import { getClientIp } from "@/utils/helpers/getClientIp";
 
 export const maxDuration = 20;
@@ -24,6 +19,8 @@ const STRAPI_CALL_TIMEOUT_MS = 3000;
 const STRAPI_RECOVERY_TIMEOUT_MS = 1500;
 const STRAPI_NOTIFICATION_TIMEOUT_MS = 2000;
 const SWEEP_START_LIMIT_MS = 6000;
+// Leaves a second of maxDuration for the answer.
+const DELIVERY_BUDGET_MS = 19_000;
 const orderRateLimiter = createRateLimiter({
   limit: 5,
   windowMs: 10 * 60 * 1000
@@ -93,11 +90,10 @@ export async function POST(request: NextRequest) {
         }
       );
     },
-    notify: sendTelegramMessages,
-    claimNotification: (orderId) =>
-      claimOrderNotification(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
-    markNotified: (orderId, posts) =>
-      markOrderNotified(orderId, posts, STRAPI_NOTIFICATION_TIMEOUT_MS),
+    delivery: deliveryDeps(
+      STRAPI_NOTIFICATION_TIMEOUT_MS,
+      startedAt + DELIVERY_BUDGET_MS
+    ),
     rateLimit: () => orderRateLimiter.check(clientIp),
     attemptLimit: () => orderAttemptLimiter.check(clientIp),
     canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,

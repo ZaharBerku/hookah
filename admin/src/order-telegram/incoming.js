@@ -5,7 +5,7 @@ const {
 } = require("node:crypto");
 const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
 const { messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("../api/order/utils/order-decisions");
-const { TRACKING, statusStamp } = require("../order-tracking/store");
+const { SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("../order-tracking/store");
 const { ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { inPostChannel } = require("./post-tables");
 const { parseComment } = require("./commands");
@@ -163,8 +163,10 @@ const createIncoming = (strapi, config, processComment) => {
     const first = rows[0];
     if (!first.is_edit && first.ready_at <= now && !(first.kind === "status" && editedBeforeClaim(first, rows))) return {};
     const commands = new Map();
-    const needed = rows.filter((row) => row.kind === "status" ||
-      (!row.is_edit && (row.kind === "tracking" || PAYMENT_KINDS.includes(row.kind))));
+    const needsPositions = rows.some((row) => row.kind === "items") && rows.some((row) => row.kind === "tracking");
+    const needed = rows.filter((row) => row.kind === "status" || (!row.is_edit && (
+      row.kind === "tracking" || PAYMENT_KINDS.includes(row.kind) || (needsPositions && row.kind === "items")
+    )));
     if (needed.length) {
       const ids = needed.map((row) => row.id);
       const events = await jobs(trx).whereIn("id", ids).select("id", "event_key", "payload");
@@ -177,6 +179,16 @@ const createIncoming = (strapi, config, processComment) => {
       }
     }
     const dependencies = { commands };
+    const slots = new Set();
+    for (const { kind, slot, positions } of commands.values()) {
+      if (slot && (kind !== "add" || positions)) slots.add(slot);
+    }
+    if (slots.size) {
+      const shipments = await trx(SHIPMENTS).where({ order_id: orderId }).whereIn("slot", [...slots])
+        .select("slot", trx.raw("positions is not null as positioned, carrier is not null as observed"));
+      dependencies.shipments = new Map(shipments.map((row) => [row.slot, row]));
+      dependencies.liveTracking = trackingConfig(strapi).mode === "live";
+    }
     const payments = rows.filter((row) => !row.is_edit && PAYMENT_KINDS.includes(row.kind));
     if (payments.length > 1 && payments.some((row) => ["refund", "unrefund"].includes(commands.get(row.id)?.action))) {
       const firstId = payments.map((row) => row.message_id).reduce((a, b) => newerMessage(a, b) ? b : a);
@@ -184,7 +196,6 @@ const createIncoming = (strapi, config, processComment) => {
         .select("messageId").orderBy({ messageId: "desc" }).first().execute();
       if (latest) dependencies.latestPaymentId = latest.messageId;
     }
-    const needsPositions = rows.some((row) => row.kind === "items") && rows.some((row) => row.kind === "tracking");
     const hasStatus = rows.some((row) => row.kind === "status");
     if (!needsPositions && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
     const query = tableOf(trx, dependencyFields).where({ id: orderId });
@@ -195,13 +206,14 @@ const createIncoming = (strapi, config, processComment) => {
     }
     const order = await query.first(dependencyFields.columns);
     dependencies.trackingPaused = order?.trackingTotal > 0 && order.trackingStamp !== statusStamp(order);
-    const waiting = rows.filter((row) => row.kind === "status" && !row.is_edit && row.ready_at > now)
+    const waiting = rows.filter((row) => !row.is_edit && row.ready_at > now &&
+      (row.kind === "status" || commands.get(row.id)?.removals))
       .map((row) => row.message_id);
     if (waiting.length) {
       if (order?.statusCommentId) waiting.push(order.statusCommentId);
       const saved = await comments(trx).where({ order: { id: orderId }, messageId: { $in: waiting } })
         .select(["messageId", "sentAt", "editedAt", "text", "statusSet", "commandState"]).execute();
-      dependencies.statusComments = new Map(saved.map((comment) => [messageKey(comment.messageId), comment]));
+      dependencies.comments = new Map(saved.map((comment) => [messageKey(comment.messageId), comment]));
     }
     return { ...dependencies, order, ...orderPositions(order) };
   };

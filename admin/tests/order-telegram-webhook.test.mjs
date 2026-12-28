@@ -2565,3 +2565,294 @@ test("the first bound command waiting for an earlier payment is queued, its repl
   assert.equal((await f.orderRow(order)).refund_amount, 10);
   assert.deepEqual(reactions().map(({ params }) => params.message_id), [paid.message.message_id, refund.message.message_id]);
 });
+
+const trackedDiscussion = async ({ paused = false, split = false, positioned = false } = {}) => {
+  const { order, say, bind } = await discussion({ twoLines: true });
+  await bind();
+  const first = String(20450000000000 + newId());
+  const second = String(20450000000000 + newId());
+  const add = say(`📦 ${split ? "1/2 " : ""}${first}${positioned ? ": 1" : ""}`);
+  await delivered(add);
+  const tracking = () => f.db("order_tracking").where({ order_id: order.id }).first();
+  const shipments = () => f.db("order_tracking_shipments").where({ order_id: order.id }).orderBy("slot");
+  const registered = async () => (await shipments().pluck("ttn"))
+    .map((number) => number === first ? "first" : number === second ? "second" : "unexpected");
+  if (paused) {
+    await delivered(say("📦"));
+    await delivered(say("👌"));
+    assert.equal((await tracking()).status_stamp, null);
+  }
+  const propose = async (text) => {
+    const question = say(`📦 ${text}`);
+    await delivered(question);
+    const { token } = await trackingReceipt(question);
+    assert.ok(token);
+    return { question, token };
+  };
+  return { order, say, add, first, second, tracking, shipments, registered, propose };
+};
+
+for (const [name, action, prior, status, answer, active] of [
+  ["completion", "remove", "✅", DONE, "closed", false],
+  ["forward status", "remove", "👌", CONFIRMED, "stale", true],
+  ["cancellation", "replace", "❌", CANCELLED, "stale", false],
+  ["shipment", "total", "📦", SHIPPED, "stale", true],
+  ["rollback while paused", "resume", "🔄", PROCESSING, "stale", false],
+  ["advance while paused", "resume", "📦", SHIPPED, "stale", false],
+  ["another registration", "remove", null, PROCESSING, "stale", true],
+  ["customer removal", "remove", "➖ 1, 2", CANCELLED, "stale", false],
+  ["supplier removal", "remove", "🚫 1, 2", CANCELLED, "stale", false],
+  ["all remaining units", "resume", "➖ 1 x2, 2 x2", CANCELLED, "stale", false],
+  ["a customer removing both lines", "resume request", "➖ 1, 2", CANCELLED, "closed", false],
+  ["a supplier removing both lines", "resume request", "🚫 1, 2", CANCELLED, "closed", false],
+]) {
+  test(`parcel approval for ${action} respects ${name} with or without a retry`, async (t) => {
+    for (const delayed of [false, true]) {
+      const split = prior === null;
+      const { order, say, add, first, second, tracking, registered, propose } =
+        await trackedDiscussion({ paused: ["resume", "resume request"].includes(action), split });
+      const input = { remove: "remove 1", replace: `replace 1/1 ${second}`, total: "total 2", resume: "resume" };
+      const { token, question } = action === "resume request" ? {} : await propose(input[action]);
+      const before = say(prior ?? `📦 2/2 ${second}`);
+      before.message.from.id = 502;
+      const decision = say(token ? `📦 confirm ${token}` : "📦 resume");
+      const logs = delayed ? await interruptCommand(t, before) : null;
+      if (!delayed) await delivered(before);
+      await delivered(decision);
+      await delivered(decision);
+      const early = answersTo(decision).length;
+      const queued = await forMessage(decision).first();
+      if (delayed) await resumeCommand(order, before);
+      resetOrderTelegramHandler(strapi);
+      for (const update of [add, question, before, decision].filter(Boolean)) await delivered(update);
+      const state = await tracking();
+      assert.equal(await f.statusOf(order), status);
+      assert.deepEqual(await registered(), split ? ["first", "second"] : ["first"]);
+      assert.equal(state.total, split ? 2 : 1);
+      assert.equal(state.version, split ? 2 : 1);
+      assert.equal(Boolean(state.status_stamp), active);
+      assert.equal(answersTo(decision).length, 1);
+      assert.ok(answersTo(decision)[0] === trackingReplies[answer]);
+      assert.equal(early, delayed ? 0 : 1);
+      assert.equal(Boolean(queued?.payload), delayed);
+      assert.ok(!(await trackingReceipt(decision)).token);
+      assert.equal(await pending().where({ order_id: order.id }).first("id"), undefined);
+      const diagnostics = JSON.stringify([logs?.logged, queued, await readComment(decision)]);
+      for (const secret of [first, second, token].filter(Boolean)) assert.ok(!diagnostics.includes(secret));
+    }
+  });
+}
+
+for (const [name, text, remaining] of [
+  ["an unchanged status", "🔄", [2, 2]],
+  ["a partial quantity", "➖ 1 x1", [1, 2]],
+  ["one unit of every line", "➖ 1 x1, 2 x1", [1, 1]],
+  ["one complete line", "🚫 1", [2]],
+]) {
+  test(`parcel approval progresses during a retry of ${name}`, async (t) => {
+    const { order, say, second, tracking, registered, propose } = await trackedDiscussion();
+    const { token } = await propose(`replace 1/1 ${second}`);
+    const before = say(text);
+    await interruptCommand(t, before);
+    const confirm = say(`📦 confirm ${token}`);
+    await delivered(confirm);
+    assert.deepEqual(await registered(), ["second"]);
+    await resumeCommand(order, before);
+    await delivered(confirm);
+    assert.deepEqual(answersTo(confirm), [trackingReplies.progress(1, 1)]);
+    assert.equal((await tracking()).version, 2);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), remaining);
+  });
+}
+
+for (const [denied, expired, answer] of [[502, false, "cleared"], [501, false, "denied"], [502, true, "stale"]]) {
+  test(`parcel approval checks ${expired ? "expiry" : denied === 502 ? "a refused status" : "a demotion"} on replay`, async (t) => {
+    const { order, say, tracking, registered, propose } = await trackedDiscussion();
+    const { token, question } = await propose("remove 1");
+    const before = say("✅");
+    before.message.from.id = 502;
+    const confirm = say(`📦 confirm ${token}`);
+    await interruptCommand(t, before);
+    await delivered(confirm);
+    assert.deepEqual(answersTo(confirm), []);
+    assert.equal(await trackingReceipt(confirm), undefined);
+    if (expired) {
+      const proposal = JSON.parse((await trackingReceipt(question)).proposal);
+      await f.db("order_tracking_commands").where({ message_id: question.message.message_id })
+        .update({ proposal: JSON.stringify({ ...proposal, expires: Date.now() - 1 }) });
+    }
+    client.member = (id) => ({ status: id === denied ? "member" : "administrator", user: { id } });
+    await resumeCommand(order, before);
+    client.member = (id) => ({ status: "administrator", user: { id } });
+    await delivered(before);
+    await delivered(confirm);
+    assert.equal(await f.statusOf(order), denied === 502 ? PROCESSING : DONE);
+    assert.deepEqual(answersTo(confirm), [trackingReplies[answer]]);
+    assert.deepEqual(await registered(), answer === "cleared" ? [] : ["first"]);
+    assert.equal((await tracking()).version, answer === "cleared" ? 2 : 1);
+  });
+}
+
+for (const [action, prior, outcome] of [
+  ["remove", "👌", "cleared"],
+  ["replace", "❌", "closed"],
+  ["total", "✅", "closed"],
+  ["verify", "👌", "confirmed"],
+  ["positions", "👌", "changed"],
+  ["remove", "registration", "changed"],
+  ["total", "➖ 1, 2", "closed"],
+]) {
+  test(`parcel proposal for ${action} uses the stamp after ${prior}`, async (t) => {
+    const split = prior === "registration";
+    const { order, say, first, second, tracking, shipments } =
+      await trackedDiscussion({ split, positioned: action === "positions" });
+    if (action === "verify") {
+      const { recipientKey } = require("../src/order-tracking/store");
+      const row = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+      const carrier = { identity: "missing", recipientKey: recipientKey(row), checkedAt: Date.now() };
+      await shipments().update({ carrier: JSON.stringify(carrier) });
+    }
+    const before = say(split ? `📦 2/2 ${second}` : prior);
+    const command = {
+      remove: "remove 1", replace: `replace 1/1 ${second}`, total: "total 2",
+      verify: `verify 1 ${first}`, positions: `${first}: 2`,
+    };
+    const question = say(`📦 ${command[action]}`);
+    await interruptCommand(t, before);
+    await delivered(question);
+    assert.equal(answersTo(question).length, 0);
+    await resumeCommand(order, before);
+    await delivered(question);
+    assert.equal(answersTo(question).length, 1);
+    const { token } = await trackingReceipt(question);
+    if (outcome === "closed") {
+      assert.ok(!token);
+      assert.deepEqual(answersTo(question), [trackingReplies.closed]);
+      assert.equal((await tracking()).version, 1);
+      return;
+    }
+    assert.ok(token && answersTo(question)[0].includes(token));
+    const confirm = say(`📦 confirm ${token}`);
+    await delivered(confirm);
+    await delivered(confirm);
+    const changed = split ? trackingReplies.progress(1, 2) : trackingReplies.progress(1, 1) + trackingReplies.withPositions([2]);
+    assert.deepEqual(answersTo(confirm), [outcome === "changed" ? changed : trackingReplies[outcome]]);
+    assert.equal((await tracking()).version, split ? 3 : 2);
+  });
+}
+
+test("parcel approval accounts for a removed position and successive decrements of the remaining quantity", async (t) => {
+  const { order, say, propose, tracking } = await trackedDiscussion();
+  await delivered(say("➖ 1"));
+  const { token } = await propose("remove 1");
+  const first = say("➖ 2 x1");
+  const last = say("🚫 2 x1");
+  await interruptCommand(t, first);
+  await delivered(last);
+  const approval = say(`📦 confirm ${token}`);
+  await delivered(approval);
+  assert.equal(answersTo(approval).length, 0);
+  await resumeCommand(order, first);
+  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.deepEqual(answersTo(approval), [trackingReplies.stale]);
+  assert.equal((await tracking()).version, 1);
+});
+
+test("parcel approval uses the saved correction and skips a superseded status", async (t) => {
+  const { order, say, propose, tracking } = await trackedDiscussion();
+  const { token } = await propose("remove 1");
+  const original = say("🔄");
+  await delivered(edit(original, "✅"));
+  await interruptCommand(t, original);
+  const confirm = say(`📦 confirm ${token}`);
+  await delivered(confirm);
+  assert.equal(answersTo(confirm).length, 0);
+  await delivered(say("👌"));
+  assert.deepEqual(answersTo(confirm), [trackingReplies.stale]);
+  await resumeCommand(order, original);
+  assert.deepEqual(answersTo(original), [REPLIES.stale]);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal((await tracking()).version, 1);
+});
+
+test("parcel approvals competing for the same version resolve in order while a separate registration progresses", async (t) => {
+  const { order, say, propose, tracking } = await trackedDiscussion();
+  const remove = await propose("remove 1");
+  const total = await propose("total 2");
+  const first = say(`📦 confirm ${remove.token}`);
+  const second = say(`📦 confirm ${total.token}`);
+  await interruptCommand(t, first);
+  await delivered(second);
+  const other = await trackedDiscussion();
+  assert.equal((await other.tracking()).version, 1);
+  assert.equal(answersTo(second).length, 0);
+  await resumeCommand(order, first);
+  assert.deepEqual(answersTo(first), [trackingReplies.cleared]);
+  assert.deepEqual(answersTo(second), [trackingReplies.stale]);
+  assert.equal((await tracking()).version, 2);
+});
+
+test("parcel approval waits for the last line while a new registration on a live position proceeds", async (t) => {
+  const { order, say, second, registered, propose } = await trackedDiscussion({ split: true });
+  const { token } = await propose("remove 1");
+  const cancel = say("➖ 1, 2");
+  await interruptCommand(t, cancel);
+  const approval = say(`📦 confirm ${token}`);
+  await delivered(approval);
+  assert.equal(answersTo(approval).length, 0);
+  const addition = say(`📦 2/2 ${second}: 2`);
+  await delivered(addition);
+  assert.deepEqual(await registered(), ["first", "second"]);
+  await resumeCommand(order, cancel);
+  assert.deepEqual(answersTo(cancel), [REPLIES.stale]);
+  assert.deepEqual(answersTo(approval), [trackingReplies.stale]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+});
+
+test("parcel approval waits for a first position assignment submitted with replace", async (t) => {
+  const { order, say, first, shipments, propose } = await trackedDiscussion();
+  const { token } = await propose("remove 1");
+  const assign = say(`📦 replace 1/1 ${first}: 1`);
+  await interruptCommand(t, assign);
+  const confirm = say(`📦 confirm ${token}`);
+  await delivered(confirm);
+  await resumeCommand(order, assign);
+  assert.deepEqual(answersTo(confirm), [trackingReplies.stale]);
+  assert.deepEqual(JSON.parse((await shipments().first()).positions), [1]);
+});
+
+test("parcel approval counts an earlier partial removal even across a newer status", async (t) => {
+  const { order, say, propose } = await trackedDiscussion();
+  const partial = say("➖ 1 x1, 2 x1");
+  await interruptCommand(t, partial);
+  await delivered(say("👌"));
+  const { token } = await propose("remove 1");
+  await delivered(say("➖ 1 x1, 2 x1"));
+  const confirm = say(`📦 confirm ${token}`);
+  await delivered(confirm);
+  await resumeCommand(order, partial);
+  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.deepEqual(answersTo(confirm), [trackingReplies.stale]);
+});
+
+test("parcel proposal skips an absent slot unrelated to a pending registration", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  const add = say(`📦 1/2 ${20450000000000 + newId()}`);
+  await interruptCommand(t, add);
+  const remove = say("📦 remove 2");
+  await delivered(remove);
+  assert.deepEqual(answersTo(remove), [trackingReplies.absent]);
+  await resumeCommand(order, add);
+});
+
+test("parcel verification without evidence waits for completion", async (t) => {
+  const { order, say, first } = await trackedDiscussion();
+  const done = say("✅");
+  await interruptCommand(t, done);
+  const verify = say(`📦 verify 1 ${first}`);
+  await delivered(verify);
+  await resumeCommand(order, done);
+  assert.deepEqual(answersTo(verify), [trackingReplies.closed]);
+});

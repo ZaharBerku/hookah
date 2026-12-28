@@ -732,9 +732,11 @@ Tracking comments use a placeholder in the order history.
   wait out that window and send a new command. Payment and parcel decisions, edits and recovery
   bypass this cache and clear a prior denial on success. A missing or invalid role leaves the
   command eligible for retry. Replaying a completed command keeps its decision, including a refusal.
-- A later decision, shipment or stock change can invalidate an earlier command. Dependent changes
-  wait for their prerequisites. A backward status change can stop tracking, so a later resume
-  waits for that decision.
+- A later decision, shipment or stock change can invalidate an earlier command. Parcel proposals
+  and confirmations wait for earlier commands that can change the order status or tracking
+  version, including removals that can cancel the order. When tracking is active, a resume
+  request can still proceed during a forward status change. A new shipment on a live line can
+  register in another slot and invalidate a pending confirmation.
 - Telegram timestamps and update IDs distinguish status corrections, including edits in the same
   second. Without IDs some same-second edits are indistinguishable. An edit cannot apply a new
   payment, item or tracking command. If the bot refuses an edited command, check the order and

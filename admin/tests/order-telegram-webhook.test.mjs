@@ -51,11 +51,12 @@ const fakeClient = () => {
   return {
     calls,
     failures: new Map(),
+    member: (id) => ({ status: "administrator", user: { id } }),
     async call(method, params) {
       calls.push({ method, params });
       const failure = this.failures.get(method);
       if (failure) throw failure;
-      if (method === "getChatMember") return { status: "administrator", user: { id: params.user_id } };
+      if (method === "getChatMember") return this.member(params.user_id);
       return true;
     },
   };
@@ -389,7 +390,38 @@ test("early status and its same-second edits keep event order before a bound not
   assert.equal(reactions().length, 3);
 });
 
-test("early cancellation is denied after a demotion even with cached rights and never reopens", async () => {
+for (const [action, text, refusal] of [
+  ["status", "❌", REPLIES.notAdmin],
+  ["quantity", "➖ 1 x1", REPLIES.notAdmin],
+  ["payment", "💳", PAYMENT_REPLIES.notAdmin],
+  ["parcel", "📦 20450000009601", trackingReplies.denied],
+]) {
+  test(`a demotion blocks a new ${action} command even after a successful order action`, async () => {
+    const { order, product, bind, say } = await discussion();
+    await bind();
+    await delivered(say("👌"));
+    assert.equal(await f.statusOf(order), CONFIRMED);
+    const before = await f.orderRow(order);
+    client.calls.length = 0;
+    client.member = (id) => ({ status: "member", user: { id } });
+    const command = say(text);
+    await delivered(command);
+    assert.deepEqual(answersTo(command), [refusal]);
+
+    resetOrderTelegramHandler(strapi);
+    client.member = (id) => ({ status: "creator", user: { id } });
+    await delivered(command);
+    assert.deepEqual(await f.orderRow(order), before);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.deepEqual(await f.db("order_tracking_shipments").where({ order_id: order.id }), []);
+    assert.deepEqual(answersTo(command), [refusal]);
+    assert.deepEqual(reactions(), []);
+    assert.deepEqual(client.calls.filter(({ method }) => method === "getChatMember").map(({ params }) => params),
+      [{ chat_id: GROUP_ID, user_id: command.message.from.id }]);
+  });
+}
+
+test("early cancellation is denied after a demotion and never reopens", async () => {
   const previous = await postedOrder();
   await delivered(previous.copy);
   const admin = fixture("admin-comment");
@@ -526,6 +558,29 @@ test("one write failure reply follows a failed permissions lookup across repeate
 
 const pending = () => f.db("order_incoming");
 const forMessage = (update) => pending().where({ message_id: update.message.message_id });
+
+test("an invalid membership response leaves the order command retryable until a current role is known", async (t) => {
+  const { order, bind, say } = await discussion();
+  await bind();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  const confirm = say("👌");
+  const member = client.member;
+  for (const invalid of [null, { status: "unknown" }, { status: "administrator", user: { id: 502 } }]) {
+    client.member = () => invalid;
+    assert.equal((await post(confirm)).status, 500);
+    assert.equal(Boolean((await forMessage(confirm).first()).denied), false);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual(replies(), []);
+    assert.deepEqual(reactions(), []);
+  }
+  client.member = member;
+  await resumeCommand(order, confirm);
+  await delivered(confirm);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal(reactions().length, 1);
+  assert.deepEqual(await forMessage(confirm), []);
+});
 
 test("incoming work stays private until recovery and retains only the original actor and command", async () => {
   const { order, bind, say } = await discussion();

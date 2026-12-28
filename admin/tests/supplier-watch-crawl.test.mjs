@@ -1851,6 +1851,65 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     );
   });
 
+  test("an item that returns changed to another watch gets every change in one update, and later only its new reasons", async () => {
+    const { supplier, watches, path } = await setup({ watches: [{}, { excludeBrands: ["Hornet"] }] });
+    const site = createSite();
+    site.product("1151", { model: "Mini", options: [{ name: "Чорний", id: "1" }] });
+    for (const id of ["1152", "1153"]) site.product(id);
+    site.listing(path(0), ["1151", "1152"]);
+    site.listing(path(1), ["1153"]);
+    await crawl(supplier, site);
+    site.listing(path(0), ["1152"]);
+    await crawl(supplier, site);
+    await crawl(supplier, site);
+    const gone = await itemOf(supplier, "1151");
+    assert.deepEqual([gone.state, gone.stateBeforeGone, gone.missedRuns], ["gone", "new", 2]);
+
+    site.product("1151", { price: 1200, brand: null, model: null, inStock: false, options: [] });
+    site.listing(path(1), ["1151", "1153"]);
+    const result = await crawl(supplier, site);
+    const returned = await itemOf(supplier, "1151");
+    const changes = {
+      price: { from: 1000, to: 1200 },
+      inStock: { from: true, to: false },
+      options: { from: [{ name: "Чорний", id: "1" }], to: [] },
+    };
+    const excluded = [{ code: "brand-excluded", value: "Hornet" }];
+    assert.deepEqual(returned.lastChange, {
+      at: now().toISOString(),
+      fields: changes,
+      state: { from: "gone", to: "ignored" },
+      ignoredReasons: excluded,
+    });
+    assert.deepEqual(
+      [returned.state, returned.ignoredBy, returned.stateBeforeGone, returned.missedRuns, returned.brand, returned.model, Number(returned.price)],
+      ["ignored", "rule", null, 0, "Hornet", "Mini", 1200]
+    );
+    assert.equal(returned.watch.documentId, watches[1].documentId);
+    assert.equal(returned.reportedNewAt, gone.reportedNewAt);
+    const run = watchResult(result, 1);
+    assert.deepEqual(run.returnedItems.map((item) => [item.externalId, item.previousState, item.state, item.reasons]), [
+      ["1151", "gone", "ignored", excluded],
+    ]);
+    assert.deepEqual(run.changedItems.map((item) => [item.externalId, item.changes]), [["1151", changes]]);
+    assert.deepEqual([run.newItems, run.ignoredItems], [[], []]);
+    assert.equal(run.counts.updated, 1);
+
+    await strapi.documents(SUPPLIER_WATCH_UID).update({ documentId: watches[1].documentId, data: { excludeBrands: [], requireInStock: true } });
+    const again = watchResult(await crawl(supplier, site), 1);
+    assert.deepEqual((await itemOf(supplier, "1151")).lastChange, {
+      at: now().toISOString(),
+      fields: {},
+      ignoredReasons: [{ code: "out-of-stock", value: null }],
+    });
+    assert.deepEqual([again.changedItems, again.returnedItems, again.ignoredItems, ids(again.newItems)], [[], [], [], ["1153"]]);
+    assert.equal(again.counts.updated, 2);
+
+    const { updatedAt } = await itemOf(supplier, "1151");
+    assert.equal(watchResult(await crawl(supplier, site), 1).counts.updated, 0);
+    assert.equal((await itemOf(supplier, "1151")).updatedAt, updatedAt);
+  });
+
   test("a linked item whose product link was removed is re-evaluated, a drafted one stays drafted", async () => {
     const { supplier, path } = await setup({ watches: [{ excludeBrands: ["Tiaga"] }] });
     const site = createSite();

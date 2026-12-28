@@ -4,6 +4,15 @@ const { getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
 const { scrubCredentials } = require("./html");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
+const {
+  DATA_FIELDS,
+  fieldsFromPage,
+  isRuleIgnored,
+  normalizeOptions,
+  planItemChange,
+  positivePrice,
+  sameValue,
+} = require("./item-change");
 const { append, collectRetail, verifyCosts } = require("./kalyanchik-costs");
 const { cents } = require("./price-rules");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
@@ -18,9 +27,6 @@ const STALE_RUN_MS = 6 * 60 * 60 * 1000;
 const DEALER_SAMPLE_WAIT_MS = 90_000;
 const KALYANCHIK_ADAPTER = "kalyanchik-opt";
 const ID_CHUNK = 500;
-const DATA_FIELDS = ["url", "name", "brand", "model", "price", "inStock", "options"];
-const KEPT_WHEN_MISSING = ["brand", "model", "price"];
-const RESTORABLE_STATES = new Set(["new", "linked", "drafted", "ignored"]);
 const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skipped"]);
 
 const runningSuppliers = new Map();
@@ -62,38 +68,6 @@ const withoutCredentials = (raw) => {
   }
 };
 
-const toNumber = (value) => {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-};
-
-const positivePrice = (value) => {
-  const number = toNumber(value);
-  return number !== null && number > 0 ? number : null;
-};
-
-const normalizeOptions = (options) =>
-  (Array.isArray(options) ? options : [])
-    .filter((option) => option && typeof option.name === "string")
-    .map((option) => ({ name: option.name, id: option.id ?? null }));
-
-const optionsKey = (options) =>
-  JSON.stringify(
-    normalizeOptions(options)
-      .map(({ name, id }) => [name.normalize("NFC"), id])
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  );
-
-const sameValue = (field, a, b) => {
-  if (field === "price") {
-    const [x, y] = [toNumber(a), toNumber(b)];
-    return x === null || y === null ? x === y : Math.abs(x - y) < 0.005;
-  }
-  if (field === "options") return optionsKey(a) === optionsKey(b);
-  return (a ?? null) === (b ?? null);
-};
-
 const toRecord = (row) => ({
   id: row.id,
   documentId: row.documentId,
@@ -116,17 +90,6 @@ const toRecord = (row) => ({
   lastChange: row.lastChange ?? null,
   reportedNewAt: row.reportedNewAt ?? null,
   lastPageError: row.lastPageError ?? null,
-});
-
-const fieldsFromPage = (page, url) => ({
-  externalId: String(page.externalId),
-  url,
-  name: page.name,
-  brand: page.brand ?? null,
-  model: page.model ?? null,
-  price: positivePrice(page.price),
-  inStock: page.inStock,
-  options: normalizeOptions(page.options),
 });
 
 const chunks = (values) => {
@@ -291,8 +254,6 @@ const createCrawlContext = async ({
 const isLinked = (ctx, item) => (ctx.links.get(item.id)?.size ?? 0) > 0;
 
 const isOwnStockOnly = (ctx, item) => isLinked(ctx, item) && [...ctx.links.get(item.id)].every((product) => ctx.ownStock.has(product));
-
-const isRuleIgnored = (item) => item.state === "ignored" && item.ignoredBy === "rule";
 
 const summarize = (ctx, item, previousState = item.state) => ({
   documentId: item.documentId,
@@ -647,24 +608,6 @@ const reasonsFor = (ctx, candidate, owner, obs) => {
   return reasons;
 };
 
-const nextStateFor = (ctx, owner, obs, state, candidate) => {
-  const { item } = obs;
-  if (isLinked(ctx, item)) {
-    const kept = state === "drafted" || (state === "ignored" && !isRuleIgnored(item));
-    return { state: kept ? state : "linked", reasons: null };
-  }
-  if (state === "drafted") return { state, reasons: null };
-  if (state === "ignored" && !isRuleIgnored(item)) return { state, reasons: null };
-  const reasons = reasonsFor(ctx, candidate, owner, obs);
-  return reasons.length > 0 ? { state: "ignored", reasons } : { state: "new", reasons: null };
-};
-
-const restoredState = (item) => (RESTORABLE_STATES.has(item.stateBeforeGone) ? item.stateBeforeGone : "new");
-
-const reasonsKey = (reasons) =>
-  (Array.isArray(reasons) ? reasons : []).map((reason) => `${reason?.code}:${reason?.value ?? ""}`).join("|");
-const sameReasons = (a, b) => reasonsKey(a) === reasonsKey(b);
-
 const differentProductId = (cardId, confirmedId) => cardId != null && confirmedId != null && String(cardId) !== String(confirmedId);
 
 const dealerCostKey = (costs, card, obs) => {
@@ -792,50 +735,22 @@ const keepGone = async (ctx, run, item, obs) => {
 };
 
 const updateItem = async (ctx, run, owner, obs, cost) => {
-  const { item, card, page } = obs;
-  const data = {};
-  const fieldChanges = {};
-  const next = page ? fieldsFromPage(page, card.url) : { url: card.url };
-  if (obs.retailInvalid) {
-    delete next.price;
-    data.lastPageAt = null;
-  }
-  if (page) for (const field of KEPT_WHEN_MISSING) if (next[field] === null) next[field] = item[field];
-  for (const field of DATA_FIELDS) {
-    if (!Object.hasOwn(next, field) || sameValue(field, item[field], next[field])) continue;
-    fieldChanges[field] = { from: item[field], to: next[field] };
-    data[field] = next[field];
-  }
-
-  if (cost !== null && !sameValue("price", item.costPrice, cost)) Object.assign(data, { costPrice: cost, costChangedAt: ctx.runAt });
-
-  const candidate = { ...item, ...data };
-  if (ctx.dealerCostsRead && cost === null && !ctx.rejectedRetailCosts.has(obs.externalId) &&
-      item.costPrice !== null && candidate.inStock === true && isLinked(ctx, item)) ctx.keptCosts += 1;
+  const { item, card, page, pageError, retailInvalid } = obs;
   const previousState = item.state;
-  const fromState = previousState === "gone" ? restoredState(item) : previousState;
-  const { state, reasons } = nextStateFor(ctx, owner, obs, fromState, candidate);
-  const stateChanged = state !== previousState;
-  const reasonsChanged = state === "ignored" && reasons !== null && !sameReasons(reasons, item.lastChange?.ignoredReasons);
-  const hasFieldChanges = Object.keys(fieldChanges).length > 0;
-  const returned = previousState === "gone";
-  const reportNew = state === "new" && !item.reportedNewAt;
-  if (stateChanged) data.state = state;
-  const ignoredBy = state === "ignored" ? (reasons ? "rule" : item.ignoredBy ?? "person") : null;
-  if (stateChanged || ignoredBy !== item.ignoredBy) data.ignoredBy = ignoredBy;
-  if (returned || item.stateBeforeGone !== null) data.stateBeforeGone = null;
-  if (hasFieldChanges || stateChanged || reasonsChanged) {
-    data.lastChange = {
-      at: ctx.runAt.toISOString(),
-      fields: fieldChanges,
-      ...(stateChanged ? { state: { from: previousState, to: state } } : {}),
-      ...(state === "ignored" && reasons ? { ignoredReasons: reasons } : {}),
-    };
-  }
-  if (owner.id !== item.watchId) data.watch = owner.documentId;
-  if (obs.pageError) data.lastPageError = obs.pageError;
-  else if (page && item.lastPageError !== null) data.lastPageError = null;
-  if (reportNew) data.reportedNewAt = ctx.runAt;
+  const { data, changes, changed, state, stateChanged, reasons, returned, reportNew, inStock } = planItemChange({
+    item,
+    url: card.url,
+    page,
+    pageError,
+    retailInvalid,
+    cost,
+    owner,
+    linked: isLinked(ctx, item),
+    runAt: ctx.runAt,
+    reasonsFor: (candidate) => reasonsFor(ctx, candidate, owner, obs),
+  });
+  if (ctx.dealerCostsRead && cost === null && !ctx.rejectedRetailCosts.has(obs.externalId) &&
+      item.costPrice !== null && inStock === true && isLinked(ctx, item)) ctx.keptCosts += 1;
 
   if (Object.keys(data).length === 0 && !ctx.wholesaleCards) {
     run.counts.unchanged += 1;
@@ -859,12 +774,12 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
     item.missedRuns = 0;
     index(ctx, item);
     ctx.written.add(item.id);
-    if (hasFieldChanges || stateChanged || reasonsChanged) run.counts.updated += 1;
+    if (changed) run.counts.updated += 1;
     else run.counts.unchanged += 1;
   }
 
   const summary = summarize(ctx, item, previousState);
-  if (hasFieldChanges) run.changedItems.push({ ...summary, changes: fieldChanges });
+  if (Object.keys(changes).length > 0) run.changedItems.push({ ...summary, changes });
   if (returned) run.returnedItems.push(state === "ignored" ? { ...summary, reasons: reasons ?? [] } : summary);
   else if (reportNew) run.newItems.push(summary);
   else if (stateChanged && state === "ignored") run.ignoredItems.push({ ...summary, reasons: reasons ?? [] });

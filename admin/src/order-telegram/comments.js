@@ -1,6 +1,6 @@
 "use strict";
 
-const { randomBytes } = require("node:crypto");
+const { randomBytes, randomUUID } = require("node:crypto");
 const { ORDER_COMMENT_UID } = require("./content-types");
 const { formatTime } = require("./status");
 const { ANONYMOUS_ADMIN } = require("./texts");
@@ -66,6 +66,7 @@ const getCommentTables = (strapi) => {
         "link",
         "sentAt",
         "editedAt",
+        "commandState",
         "summary",
         "createdAt",
         "updatedAt",
@@ -83,16 +84,14 @@ const getCommentTables = (strapi) => {
   };
 };
 
-const isOlderThanStored = (described, storedEditedAt) =>
-  storedEditedAt != null &&
-  (described.editedAt == null || new Date(described.editedAt) < new Date(storedEditedAt));
-
-const saveComment = async (strapi, orderId, described) => {
+const saveComment = async (strapi, orderId, described, { updateId, expected } = {}) => {
   const t = getCommentTables(strapi);
   const c = t.columns;
   const now = new Date();
+  const state = { revision: randomUUID(), updateId, expected };
   const changes = {
     [c.text]: described.text,
+    [c.commandState]: JSON.stringify(state),
     [c.media]: described.media,
     [c.editedAt]: described.editedAt,
     [c.summary]: summaryOf(described),
@@ -100,7 +99,7 @@ const saveComment = async (strapi, orderId, described) => {
   };
   return strapi.db.connection.transaction(async (trx) => {
     const lockRow = () =>
-      t.comments(trx).where(c.messageId, described.messageId).forUpdate().first("id", c.text, c.editedAt);
+      t.comments(trx).where(c.messageId, described.messageId).forUpdate().first("id", c.text, c.editedAt, c.commandState);
     let row = await lockRow();
     if (!row) {
       const [inserted] = await t
@@ -127,16 +126,30 @@ const saveComment = async (strapi, orderId, described) => {
           [t.link.order]: orderId,
           [t.link.position]: (Number(last) || 0) + 1,
         });
-        return { id: inserted.id, created: true, previousText: null, text: described.text };
+        return { id: inserted.id, created: true, previousText: null, text: described.text, state };
       }
       row = await lockRow();
     }
     const previousText = row[c.text] ?? null;
-    if (isOlderThanStored(described, row[c.editedAt])) {
-      return { id: row.id, created: false, previousText, text: previousText ?? "", outdated: true };
+    const raw = row[c.commandState];
+    const saved = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const storedAt = row[c.editedAt] == null ? 0 : new Date(row[c.editedAt]).getTime();
+    const incomingAt = described.editedAt?.getTime() ?? 0;
+    const outdated = incomingAt < storedAt || (incomingAt === storedAt && storedAt > 0 &&
+      updateId != null && saved?.updateId != null && updateId < saved.updateId);
+    if (outdated || (incomingAt === storedAt && (previousText === described.text || !incomingAt))) {
+      if (!outdated && incomingAt && updateId != null && saved && updateId !== saved.updateId) {
+        saved.updateId = updateId;
+        await t.comments(trx).where("id", row.id).update({ [c.commandState]: JSON.stringify(saved) });
+      }
+      return { id: row.id, created: false, previousText, text: previousText ?? "", outdated, state: saved };
+    }
+    if (saved?.settled) {
+      state.settled = true;
+      changes[c.commandState] = JSON.stringify(state);
     }
     await t.comments(trx).where("id", row.id).update(changes);
-    return { id: row.id, created: false, previousText, text: described.text };
+    return { id: row.id, created: false, previousText, text: described.text, state };
   });
 };
 

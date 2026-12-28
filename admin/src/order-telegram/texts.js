@@ -1,17 +1,12 @@
 "use strict";
 
+const { STATUS, REASON, REFUND } = require("../api/order/utils/order-domain");
+const { ACTION_LABELS, ADMIN_PANEL, PAYMENT_SET, REASON_HEADER } = require("../api/order/utils/order-uk");
+
 const TEXT_MAX = 4096;
 
 const continuationTitle = (orderId, part) => `🛒 <b>Замовлення № ${orderId} · частина ${part}</b>`;
 const FORWARDED_CONTINUATION = /^🛒 Замовлення № (\d+) · частина (\d+)$/u;
-
-const STATUS = {
-  processing: "В обробці",
-  confirmed: "Підтверджено",
-  shipped: "Відправлено",
-  done: "Виконано",
-  cancelled: "Скасовано",
-};
 
 const EMOJI_BY_STATUS = {
   [STATUS.processing]: "🔄",
@@ -25,19 +20,10 @@ const STATUS_BY_EMOJI = Object.fromEntries(
   Object.entries(EMOJI_BY_STATUS).map(([status, emoji]) => [emoji, status])
 );
 
-const REASON = { clientRefused: "client_refused", supplierOut: "supplier_out" };
-
 const REASON_LABEL = {
   [REASON.clientRefused]: "➖ клієнт відмовився",
   [REASON.supplierOut]: "🚫 немає у постачальника",
 };
-
-const REASON_HEADER = {
-  [REASON.clientRefused]: "клієнт відмовився",
-  [REASON.supplierOut]: "немає у постачальника",
-};
-
-const ACTION_LABELS = { removed: "прибрано", restored: "повернено", added: "додано" };
 
 const REPLIES = {
   notAdmin: "Статус можуть міняти лише адміни групи.",
@@ -58,15 +44,6 @@ const REPLIES = {
 };
 
 const PAYMENT_EMOJI = { paid: "💳", refund: "💸" };
-const REFUND = { full: "full", partial: "partial" };
-
-const PAYMENT_SET = {
-  paid: "Оплачено",
-  unpaid: "Не оплачено",
-  refund: "Повернення",
-  unrefund: "Без повернення",
-};
-
 const PAYMENT_HEADER = {
   paid: `${PAYMENT_EMOJI.paid} оплачено`,
   full: `${PAYMENT_EMOJI.refund} гроші повернуто`,
@@ -181,8 +158,6 @@ const splitReply = (text) => {
 };
 
 const ANONYMOUS_ADMIN = "анонімний адмін";
-const ADMIN_PANEL = "адмінка";
-
 const ACTIVE_LIST = {
   title: (total) => `📋 <b>Активні замовлення · ${total}</b>`,
   pageTitle: (page) => `📋 <b>Активні замовлення</b> · сторінка ${page}`,

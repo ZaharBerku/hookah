@@ -1,7 +1,7 @@
 "use strict";
 
 const { parseOrderItems } = require("../api/order/utils/order-stock");
-const { STATUS } = require("../order-telegram/texts");
+const { STATUS } = require("../api/order/utils/order-domain");
 
 const ORDER_UID = "api::order.order";
 const STATUS_TRACKED_FROM = new Date("2026-12-13T22:00:00.000Z");

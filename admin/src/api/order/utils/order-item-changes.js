@@ -21,7 +21,7 @@ const {
   publishStockMove,
   priceAddedItems,
 } = require("./order-stock");
-const { REASON } = require("../../../order-telegram/texts");
+const { REASON } = require("./order-domain");
 const {
   getChangeTables,
   readChanges,

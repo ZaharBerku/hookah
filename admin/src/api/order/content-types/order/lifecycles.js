@@ -1,5 +1,4 @@
 const {
-  CANCELLED_STATUS,
   ORDER_UID,
   prepareOrderData,
   reserveStockForOrder,
@@ -10,7 +9,6 @@ const { queueHeaderRefresh } = require("../../../../order-telegram/header");
 const { queueActiveRefresh } = require("../../../../order-telegram/active-scheduler");
 const { queueOrderPin } = require("../../../../order-telegram/pins");
 const { queueOrderReport } = require("../../../../order-report/events");
-const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
 const { linesMatchPost } = require("../../../../order-telegram/posts");
 const { trackStatusChange } = require("../../../../order-tracking/store");
 
@@ -20,22 +18,7 @@ const dropPaymentMarks = (data) => {
   delete data.refundAmount;
 };
 
-const instantOf = (value) => {
-  if (value === undefined || value === null || value === "") return null;
-  const time = new Date(value).getTime();
-  return Number.isFinite(time) ? time : null;
-};
-
-// The admin form echoes the stamp it loaded; only a time later than the stored one is set by the caller.
-const stampStatusChange = (data) => async (trx, orderId, previous) => {
-  const sent = instantOf(data.statusChangedAt);
-  const storedAt = instantOf(previous.statusChangedAt);
-  if (sent === null || (storedAt !== null && sent <= storedAt)) {
-    data.statusChangedBy = ADMIN_PANEL;
-    data.statusChangedAt = new Date();
-    data.statusCommentId = null;
-  }
-  if (data.orderStatus !== CANCELLED_STATUS) data.cancelReason = null;
+const syncTracking = async (trx, orderId, previous, data) => {
   const checkPost = () => linesMatchPost(strapi, { ...previous, id: orderId, orderStatus: data.orderStatus });
   await trackStatusChange(trx, orderId, previous, data, () =>
     strapi.db.savepoint(checkPost).catch((error) => {
@@ -85,7 +68,7 @@ module.exports = {
     delete data.notifyClaimedAt;
     dropPaymentMarks(data);
     if (data.notifiedAt === null) delete data.notifiedAt;
-    await syncOrderUpdate(strapi, where, data, stampStatusChange(data));
+    await syncOrderUpdate(strapi, where, data, syncTracking);
   },
   afterUpdate(event) {
     if (event.result?.id == null) return;

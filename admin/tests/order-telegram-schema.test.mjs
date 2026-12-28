@@ -67,6 +67,7 @@ test("an order comment links to its order and holds one discussion message", () 
     "anonymous",
     "authorId",
     "authorName",
+    "commandState",
     "editedAt",
     "link",
     "media",
@@ -94,6 +95,8 @@ test("an order comment links to its order and holds one discussion message", () 
   assert.equal(attributes.text.type, "text");
   assert.equal(attributes.sentAt.type, "datetime");
   assert.equal(attributes.editedAt.type, "datetime");
+  assert.equal(attributes.commandState.private, true);
+  assert.equal(attributes.commandState.pluginOptions["content-manager"].visible, false);
   assert.equal(commentSchema.config.settings.mainField, "summary");
   assert.equal(commentSchema.config.settings.defaultSortBy, "sentAt");
 });

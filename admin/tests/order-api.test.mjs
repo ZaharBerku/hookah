@@ -1194,8 +1194,13 @@ describe("admin edits through the Content Manager and MCP", () => {
     assert.equal(new Date(row.notified_at).getTime(), notifiedAt);
     assert.equal(new Date(row.notify_claimed_at).getTime(), claimedAt);
 
+    const stale = await contentManager(order, { ...form, orderStatus: PROCESSING, statusChangedAt: null });
+    assert.equal(stale.status, 409, stale.text);
+    assert.match(stale.body.error.message, /reload/i);
+    assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
     const restored = await contentManager(order, {
       ...form,
+      statusChangedAt: cancelled.body.data.statusChangedAt,
       orderStatus: PROCESSING,
     });
     assert.equal(restored.status, 200, restored.text);
@@ -1204,6 +1209,7 @@ describe("admin edits through the Content Manager and MCP", () => {
 
     const edit = await contentManager(order, {
       ...form,
+      statusChangedAt: restored.body.data.statusChangedAt,
       orderStatus: PROCESSING,
       order: [{ ...order.data.order[0], quantity: 1 }],
     });
@@ -1216,6 +1222,42 @@ describe("admin edits through the Content Manager and MCP", () => {
     assert.equal(bogus.status, 400, bogus.text);
     assert.equal(await f.statusOf(order), PROCESSING);
     assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
+  });
+
+  test("the order form sends only changed fields and conflicts on stale status edits", async () => {
+    const { loadNativeFormTransforms } = await import("./support/admin-form.mjs");
+    const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
+    const read = (path) => request(path, { token: adminToken, method: "GET" });
+    const init = (await read("/content-manager/init")).body.data;
+    const schema = init.contentTypes.find((entry) => entry.uid === ORDER_UID);
+    const components = Object.fromEntries(init.components.map((entry) => [entry.uid, entry]));
+    const bamboo = await f.catalog.bamboo();
+    const order = await f.createOrder([{ compositeId: bamboo.compositeId, quantity: 1 }]);
+    const open = async () => {
+      const result = await read(`/content-manager/collection-types/${ORDER_UID}/${order.documentId}`);
+      assert.equal(result.status, 200);
+      return transformDocument(schema, components)(result.body.data);
+    };
+    const { orderPatch } = await import("../src/admin/order-form.mjs");
+    const patch = (initialValues, changes) => orderPatch(initialValues, handleInvisibleAttributes(
+      { ...initialValues, ...changes }, { schema, components, initialValues }
+    ).data);
+    const stale = await open();
+    await f.updateOrder(order, { orderStatus: CANCELLED, cancelReason: "supplier_out" });
+    const rename = patch(stale, { name: "New name" });
+    assert.deepEqual(rename, { name: "New name" });
+    assert.equal((await contentManager(order, rename)).status, 200);
+    const conflict = await contentManager(order, patch(stale, { orderStatus: SHIPPED }));
+    assert.equal(conflict.status, 409, conflict.text);
+    const current = await open();
+    assert.equal(current.name, "New name");
+    assert.equal(current.orderStatus, CANCELLED);
+    assert.equal(current.cancelReason, "supplier_out");
+    assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
+    const restore = await contentManager(order, patch(current, { orderStatus: PROCESSING }));
+    assert.equal(restore.status, 200, restore.text);
+    assert.equal(restore.body.data.cancelReason, null);
+    assert.deepEqual(await f.stock(bamboo), [4, 4, 4, 4]);
   });
 
   test("the Content Manager shows, sorts and filters the order status", async () => {

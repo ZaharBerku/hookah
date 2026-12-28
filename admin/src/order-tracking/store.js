@@ -1,8 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { ORDER_UID } = require("../api/order/utils/order-stock");
-const { STATUS } = require("../order-telegram/texts");
+const { ORDER_UID, ACTIVE, STATUS } = require("../api/order/utils/order-domain");
 
 const TRACKING = "order_tracking";
 const SHIPMENTS = "order_tracking_shipments";
@@ -11,7 +10,6 @@ const COMMANDS = "order_tracking_commands";
 const INSTALL_LOCK = 815_200_404;
 const POLL_MS = 15 * 60_000;
 const SWEEP_MS = 24 * 60 * 60_000;
-const ACTIVE = [STATUS.processing, STATUS.confirmed, STATUS.shipped];
 
 const trackingConfig = (strapi) => {
   const { mode, apiKey, verified } = strapi.config.get("order-tracking", {});

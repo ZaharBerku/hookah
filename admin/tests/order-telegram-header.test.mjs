@@ -13,6 +13,7 @@ import {
 import { startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
+const { updateOrderStatus } = require("../src/api/order/utils/order-status");
 const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
 const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
@@ -252,10 +253,10 @@ test("message is not modified is treated as done", async () => {
   assert.equal((await storedPost(order)).header, edits()[0].params.text.split("\n", 1)[0]);
 });
 
-test("explicit author is kept", async () => {
+test("a trusted transition keeps its explicit author", async () => {
   const order = await postedOrder();
   const at = new Date();
-  await f.updateOrder(order, {
+  await updateOrderStatus(strapi, order, {
     orderStatus: DONE,
     statusChangedBy: "Назар",
     statusChangedAt: at.toISOString(),
@@ -320,33 +321,21 @@ test("a form echo of the previous stamp is restamped as the admin panel", async 
   assert.ok(!header.includes("Назар"), header);
 });
 
-test("a stale form saved after a newer comment is restamped as the admin panel", async () => {
-  const order = await postedOrder();
-  const t0 = new Date(Date.now() - 120000);
-  const t1 = new Date(Date.now() - 60000);
-  await f.updateOrder(order, {
-    orderStatus: SHIPPED,
-    statusChangedBy: "Назар",
-    statusChangedAt: t0.toISOString(),
-    statusCommentId: 42,
+test("a stale form saved after a newer comment requires a reload without changing the header", async () => {
+  const order = await stampedOrder();
+  const staleForm = { statusChangedBy: "Назар", statusChangedAt: OLD_STAMP.toISOString(), statusCommentId: 4242 };
+  await updateOrderStatus(strapi, order, {
+    orderStatus: DONE, statusChangedBy: "Oleh", statusChangedAt: new Date(), statusCommentId: 4243,
   });
-  const staleForm = { statusChangedBy: "Назар", statusChangedAt: t0.toISOString(), statusCommentId: 42 };
-  await f.updateOrder(order, {
-    orderStatus: DONE,
-    statusChangedBy: "Олег",
-    statusChangedAt: t1.toISOString(),
-    statusCommentId: 99,
-  });
-  assert.deepEqual(await stampOf(order), { by: "Олег", at: t1.getTime(), commentId: 99 });
   await settle();
+  const current = await stampOf(order);
+  assert.equal(current.commentId, 4243);
   client.calls.length = 0;
-
-  const startedAt = Date.now();
-  await f.updateOrder(order, { orderStatus: CANCELLED, ...staleForm });
+  await assert.rejects(f.updateOrder(order, { orderStatus: CANCELLED, ...staleForm }), /reload/i);
   await settle();
-  await assertFreshAdminStamp(order, startedAt);
-  const header = edits()[0].params.text.split("\n", 1)[0];
-  assert.ok(header.startsWith(`❌ ${CANCELLED} · адмінка · `), header);
+  assert.equal(await f.statusOf(order), DONE);
+  assert.deepEqual(await stampOf(order), current);
+  assert.deepEqual(edits(), []);
 });
 
 test("an author without a time is not an explicit stamp", async () => {

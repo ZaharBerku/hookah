@@ -1,7 +1,7 @@
 "use strict";
 
 const { errors } = require("@strapi/utils");
-const { ADMIN_PANEL } = require("../order-telegram/texts");
+const { ADMIN_PANEL } = require("../api/order/utils/order-uk");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
 

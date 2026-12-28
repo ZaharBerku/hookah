@@ -2,10 +2,11 @@
 
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
+const { updateOrderStatus } = require("../api/order/utils/order-status");
 const { queueOrderReport } = require("../order-report/events");
 const { refreshOrderHeader } = require("../order-telegram/header");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
-const { STATUS } = require("../order-telegram/texts");
+const { STATUS } = require("../api/order/utils/order-domain");
 const { BLOCKED, observe, provenReceipt } = require("./evidence");
 const { getDocuments } = require("./nova");
 const { PROBLEM_PRIORITY, progressOf, settledEvidence } = require("./progress");
@@ -118,9 +119,8 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     const collectionChanged = await saveShipments(trx, id, shipments, key);
     if (done || ship) {
       const orderStatus = done ? STATUS.done : STATUS.shipped;
-      const saved = await strapi.documents(ORDER_UID).update({
-        documentId: order.documentId,
-        data: { orderStatus, statusChangedBy: novaName, statusChangedAt: new Date(checkedAt), statusCommentId: null },
+      const saved = await updateOrderStatus(strapi, order, {
+        orderStatus, statusChangedBy: novaName, statusChangedAt: new Date(checkedAt), statusCommentId: null,
       });
       if (saved?.id !== id || saved.orderStatus !== orderStatus) throw new Error("Tracking transition was not saved");
       const stamp = statusStamp(saved);

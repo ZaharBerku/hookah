@@ -106,8 +106,8 @@ const statusMessage = (supplier, now, { failedRetryMs }) => {
   const mode = supplier.mode === "apply" ? "apply" : "report";
   lines.push(`Увімкнено: ${supplier.enabled === true ? "так" : "ні"}; режим: ${MODE_TEXT[mode]} (${mode})`);
   const lastAt = formatKyiv(supplier.lastRunAt);
-  if (!lastAt) lines.push("Останній обхід: ще не було");
-  else if (isRunActive(supplier, now)) lines.push(`Останній обхід: триває, почався ${lastAt}`);
+  if (isRunActive(supplier, now)) lines.push(`Останній обхід: триває${lastAt ? `, почався ${lastAt}` : ""}`);
+  else if (!lastAt) lines.push("Останній обхід: ще не було");
   else {
     const status = supplier.lastRunStatus === "running" ? "failed" : supplier.lastRunStatus;
     lines.push(`Останній обхід: ${lastAt}, ${STATUS_TEXT[status] ?? status ?? "стан невідомий"}`);

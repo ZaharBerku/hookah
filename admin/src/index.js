@@ -15,7 +15,7 @@ const {
 const {
   supplierApplyModeGuardMiddleware,
   supplierDeleteGuardMiddleware,
-  supplierRunLockMiddleware,
+  supplierRunFieldsMiddleware,
 } = require("./api/supplier/utils/document-middleware");
 const {
   productLinkCleanupMiddleware,
@@ -127,7 +127,7 @@ module.exports = {
     strapi.documents.use(supplierItemIgnoredByMiddleware());
     strapi.documents.use(supplierDeleteGuardMiddleware(strapi));
     strapi.documents.use(supplierApplyModeGuardMiddleware(strapi));
-    strapi.documents.use(supplierRunLockMiddleware());
+    strapi.documents.use(supplierRunFieldsMiddleware(strapi));
     strapi.documents.use(supplierLinkMiddleware(strapi));
     strapi.documents.use(supplierItemDeleteGuardMiddleware(strapi));
     strapi.documents.use(productLinkCleanupMiddleware(strapi));

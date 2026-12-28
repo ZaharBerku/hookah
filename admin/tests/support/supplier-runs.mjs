@@ -53,3 +53,18 @@ export const afterCommit = async (strapi, reached, then, act) => {
     strapi.db.transaction = transaction;
   }
 };
+
+/** While `act` runs, Postgres accepts every statement of a transaction and refuses the COMMIT if a row matches. */
+export const refusingCommits = async (strapi, { table, when }, act) => {
+  const knex = strapi.db.connection;
+  await knex.raw(`create function refuse_commit() returns trigger language plpgsql as
+    $$ begin raise exception 'refused at commit'; end $$`);
+  await knex.raw(`create constraint trigger refuse_commit after insert or update on ${table}
+    deferrable initially deferred for each row when (${when}) execute function refuse_commit()`);
+  try {
+    return await act();
+  } finally {
+    await knex.raw(`drop trigger refuse_commit on ${table}`);
+    await knex.raw("drop function refuse_commit()");
+  }
+};

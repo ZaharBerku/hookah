@@ -36,10 +36,13 @@ const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skippe
 const runningSuppliers = new Map();
 let dealerSampleFinished = null;
 
-/** The lease decides. A run without one was started by a version that had none, and only its age tells whether it is over. */
+/**
+ * The lease decides, whatever the status says. A run without one was started by a version that had none, and only its
+ * status and age tell whether it is over.
+ */
 const isRunActive = (supplier, now) => {
+  if (supplier?.runLeaseUntil != null) return new Date(supplier.runLeaseUntil).getTime() >= Number(now);
   if (supplier?.lastRunStatus !== "running") return false;
-  if (supplier.runLeaseUntil != null) return new Date(supplier.runLeaseUntil).getTime() >= Number(now);
   return supplier.lastRunAt != null && new Date(supplier.lastRunAt).getTime() >= Number(now) - STALE_RUN_MS;
 };
 
@@ -704,6 +707,8 @@ const observedCost = (ctx, obs) => {
   return cost === null ? null : positivePrice(cents(cost));
 };
 
+// A function that writes an item inside a transaction returns the change of what the run remembers and counts.
+// The caller applies it after the COMMIT, so a refused write leaves no trace in the run.
 const createItem = async (ctx, run, owner, obs, cost) => {
   const fields = { ...fieldsFromPage(obs.page, obs.card.url), ...(cost === null ? {} : { costPrice: cost, costChangedAt: ctx.runAt }) };
   if (obs.retailInvalid) fields.price = null;
@@ -732,30 +737,35 @@ const createItem = async (ctx, run, owner, obs, cost) => {
       lastPageAt: obs.retailInvalid ? null : ctx.runAt,
     },
   });
-  const item = toRecord({
-    ...created,
-    ...fields,
-    state,
-    ignoredBy: state === "ignored" ? "rule" : null,
-    missedRuns: 0,
-    lastChange,
-    reportedNewAt,
-    watch: { id: owner.id, documentId: owner.documentId },
-  });
-  ctx.items.push(item);
-  index(ctx, item);
-  ctx.seen.add(item.id);
-  ctx.written.add(item.id);
-  run.counts.created += 1;
-  if (state === "new") run.newItems.push(summarize(ctx, item, null));
-  else run.ignoredItems.push({ ...summarize(ctx, item, null), reasons });
-  return item;
+  return () => {
+    const item = toRecord({
+      ...created,
+      ...fields,
+      state,
+      ignoredBy: state === "ignored" ? "rule" : null,
+      missedRuns: 0,
+      lastChange,
+      reportedNewAt,
+      watch: { id: owner.id, documentId: owner.documentId },
+    });
+    ctx.items.push(item);
+    index(ctx, item);
+    ctx.seen.add(item.id);
+    ctx.written.add(item.id);
+    run.counts.created += 1;
+    if (state === "new") run.newItems.push(summarize(ctx, item, null));
+    else run.ignoredItems.push({ ...summarize(ctx, item, null), reasons });
+    return item;
+  };
 };
 
 const keepGone = async (ctx, run, item, obs) => {
   await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { lastPageError: obs.pageError } });
-  item.lastPageError = obs.pageError;
-  run.counts.unchanged += 1;
+  return () => {
+    item.lastPageError = obs.pageError;
+    run.counts.unchanged += 1;
+    return null;
+  };
 };
 
 const updateItem = async (ctx, run, owner, obs, cost) => {
@@ -773,12 +783,10 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
     runAt: ctx.runAt,
     reasonsFor: (candidate) => reasonsFor(ctx, candidate, owner, obs),
   });
-  if (ctx.dealerCostsRead && cost === null && !ctx.rejectedRetailCosts.has(obs.externalId) &&
-      item.costPrice !== null && inStock === true && isLinked(ctx, item)) ctx.keptCosts += 1;
-
-  if (Object.keys(data).length === 0 && !ctx.wholesaleCards) {
-    run.counts.unchanged += 1;
-  } else {
+  const costKept = ctx.dealerCostsRead && cost === null && !ctx.rejectedRetailCosts.has(obs.externalId) &&
+    item.costPrice !== null && inStock === true && isLinked(ctx, item);
+  const writes = Object.keys(data).length > 0 || Boolean(ctx.wholesaleCards);
+  if (writes) {
     await ctx.strapi.documents(SUPPLIER_ITEM_UID).update({
       documentId: item.documentId,
       data: {
@@ -788,33 +796,41 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
         ...(ctx.wholesaleCards && page && !obs.retailInvalid ? { lastPageAt: ctx.runAt } : {}),
       },
     });
-    if (data.url && data.url !== item.url && ctx.byUrl.get(item.url) === item) ctx.byUrl.delete(item.url);
-    for (const field of DATA_FIELDS) if (Object.hasOwn(data, field)) item[field] = data[field];
-    for (const field of ["costPrice", "costChangedAt", "lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone", "ignoredBy"]) {
-      if (Object.hasOwn(data, field)) item[field] = data[field];
-    }
-    if (data.watch) Object.assign(item, { watchId: owner.id, watchDocumentId: owner.documentId });
-    item.state = state;
-    item.missedRuns = 0;
-    index(ctx, item);
-    ctx.written.add(item.id);
-    if (changed) run.counts.updated += 1;
-    else run.counts.unchanged += 1;
   }
 
-  const summary = summarize(ctx, item, previousState);
-  if (Object.keys(changes).length > 0) run.changedItems.push({ ...summary, changes });
-  if (returned) run.returnedItems.push(state === "ignored" ? { ...summary, reasons: reasons ?? [] } : summary);
-  else if (reportNew) run.newItems.push(summary);
-  else if (stateChanged && state === "ignored") run.ignoredItems.push({ ...summary, reasons: reasons ?? [] });
-  if (isLinked(ctx, item) && !summary.ownStockOnly) {
-    run.linkedItems.push({
-      ...summary,
-      stale: obs.pageError !== null || obs.retailInvalid === true,
-      ...(obs.retailInvalid && !obs.pageError ? { retailInvalid: true } : {}),
-    });
-  }
-  if (page && !ctx.wholesaleCards && !obs.retailInvalid) ctx.pageRead.add(item.id);
+  return () => {
+    if (costKept) ctx.keptCosts += 1;
+    if (writes) {
+      if (data.url && data.url !== item.url && ctx.byUrl.get(item.url) === item) ctx.byUrl.delete(item.url);
+      for (const field of DATA_FIELDS) if (Object.hasOwn(data, field)) item[field] = data[field];
+      for (const field of ["costPrice", "costChangedAt", "lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone", "ignoredBy"]) {
+        if (Object.hasOwn(data, field)) item[field] = data[field];
+      }
+      if (data.watch) Object.assign(item, { watchId: owner.id, watchDocumentId: owner.documentId });
+      item.state = state;
+      item.missedRuns = 0;
+      index(ctx, item);
+      ctx.written.add(item.id);
+    }
+    if (changed) run.counts.updated += 1;
+    else run.counts.unchanged += 1;
+
+    const summary = summarize(ctx, item, previousState);
+    if (Object.keys(changes).length > 0) run.changedItems.push({ ...summary, changes });
+    if (returned) run.returnedItems.push(state === "ignored" ? { ...summary, reasons: reasons ?? [] } : summary);
+    else if (reportNew) run.newItems.push(summary);
+    else if (stateChanged && state === "ignored") run.ignoredItems.push({ ...summary, reasons: reasons ?? [] });
+    if (isLinked(ctx, item) && !summary.ownStockOnly) {
+      run.linkedItems.push({
+        ...summary,
+        stale: obs.pageError !== null || obs.retailInvalid === true,
+        ...(obs.retailInvalid && !obs.pageError ? { retailInvalid: true } : {}),
+      });
+    }
+    if (page && !ctx.wholesaleCards && !obs.retailInvalid) ctx.pageRead.add(item.id);
+    ctx.seen.add(item.id);
+    return item;
+  };
 };
 
 // A person may ignore or unignore an item while the crawl runs, so its state is read again right before
@@ -834,20 +850,16 @@ const rereadState = async (ctx, item) => {
 };
 
 const writeObservation = async (ctx, run, owner, obs) => {
-  let { item } = obs;
+  const { item } = obs;
   if (item && !(await rereadState(ctx, item))) return null;
-  if (item?.state === "gone" && !obs.page) {
-    await keepGone(ctx, run, item, obs);
-    return null;
-  }
+  if (item?.state === "gone" && !obs.page) return keepGone(ctx, run, item, obs);
 
   const cost = observedCost(ctx, obs);
-  if (!item) item = await createItem(ctx, run, owner, obs, cost);
-  else {
-    await updateItem(ctx, run, owner, obs, cost);
-    ctx.seen.add(item.id);
-  }
-  return cost === null ? null : { item, cost };
+  const remember = item ? await updateItem(ctx, run, owner, obs, cost) : await createItem(ctx, run, owner, obs, cost);
+  return () => {
+    const saved = remember();
+    return cost === null ? null : { item: saved, cost };
+  };
 };
 
 const writeObservations = async (ctx) => {
@@ -858,7 +870,7 @@ const writeObservations = async (ctx) => {
     const owner = settleOwner(ctx, obs.item, listers);
     const run = listers.find((candidate) => candidate.watch.id === owner.id) ?? listers[0];
     try {
-      const confirmed = await ctx.ownership.write(async (trx) => {
+      const remember = await ctx.ownership.write(async (trx) => {
         if (ctx.wholesaleCards && obs.item) {
           // Keep the identity checked by rereadState stable through the write.
           const { tableName } = ctx.strapi.db.metadata.get(SUPPLIER_ITEM_UID);
@@ -868,6 +880,7 @@ const writeObservations = async (ctx) => {
         }
         return writeObservation(ctx, run, owner, obs);
       });
+      const confirmed = remember?.();
       if (!confirmed) continue;
       const { item, cost } = confirmed;
       ctx.confirmedCosts.set(item.documentId, { externalId: obs.externalId, price: cost, changedAt: item.costChangedAt });
@@ -902,27 +915,32 @@ const markSeen = async (ctx) => {
 
 const clearPageError = async (ctx, item) => {
   await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { lastPageError: null } });
-  item.lastPageError = null;
+  return () => {
+    item.lastPageError = null;
+  };
 };
 
 const recordMiss = async (ctx, run, item) => {
   const missedRuns = item.missedRuns + 1;
   if (missedRuns < GONE_AFTER_MISSES) {
     await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { missedRuns, lastPageError: null } });
-    item.missedRuns = missedRuns;
-    item.lastPageError = null;
-    run.counts.missed += 1;
-    run.missedItems.push(summarize(ctx, item));
-    return;
+    return () => {
+      item.missedRuns = missedRuns;
+      item.lastPageError = null;
+      run.counts.missed += 1;
+      run.missedItems.push(summarize(ctx, item));
+    };
   }
   const previousState = item.state;
   const stateBeforeGone = isRuleIgnored(item) ? "new" : previousState;
   const lastChange = { at: ctx.runAt.toISOString(), fields: {}, state: { from: previousState, to: "gone" } };
   const data = { state: "gone", ignoredBy: null, missedRuns, lastChange, stateBeforeGone, lastPageError: null };
   await ctx.strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data });
-  Object.assign(item, data);
-  run.counts.gone += 1;
-  run.goneItems.push(summarize(ctx, item, previousState));
+  return () => {
+    Object.assign(item, data);
+    run.counts.gone += 1;
+    run.goneItems.push(summarize(ctx, item, previousState));
+  };
 };
 
 const recordMisses = async (ctx, { okRunsOnly = false } = {}) => {
@@ -931,13 +949,13 @@ const recordMisses = async (ctx, { okRunsOnly = false } = {}) => {
     const run = ctx.runsByWatchId.get(item.watchId);
     if (!run || (okRunsOnly && run.status !== "ok")) continue;
     try {
-      if (item.state === "gone") {
-        if (item.lastPageError !== null) await ctx.ownership.write(() => clearPageError(ctx, item));
-        continue;
-      }
-      await ctx.ownership.write(async () => {
-        if ((await rereadState(ctx, item)) && item.state !== "gone") await recordMiss(ctx, run, item);
+      const gone = item.state === "gone";
+      if (gone && item.lastPageError === null) continue;
+      const remember = await ctx.ownership.write(async () => {
+        if (gone) return clearPageError(ctx, item);
+        return (await rereadState(ctx, item)) && item.state !== "gone" ? recordMiss(ctx, run, item) : null;
       });
+      remember?.();
     } catch (error) {
       if (error instanceof RunLostError) throw error;
       run.counts.writeErrors += 1;
@@ -1095,7 +1113,11 @@ const acquireSupplierLock = async (strapi, supplier, ownership, startedAt, { sam
       const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
         where: {
           id: supplier.id,
-          $or: [{ lastRunStatus: { $null: true } }, { lastRunStatus: { $ne: "running" } }, ...overRunFilters(startedAt.getTime())],
+          $or: [
+            { runLeaseUntil: { $null: true }, lastRunStatus: { $null: true } },
+            { runLeaseUntil: { $null: true }, lastRunStatus: { $ne: "running" } },
+            ...overRunFilters(startedAt.getTime()),
+          ],
         },
         data: { lastRunStatus: "running", lastRunAt: startedAt, runLeaseUntil: runLease(), runOwner: ownership.token },
       });

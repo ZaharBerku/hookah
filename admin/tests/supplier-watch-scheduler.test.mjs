@@ -230,6 +230,7 @@ describe("supplier watch schedule", () => {
     assert.equal(isDue(leaseUntil(1000), NOW), false);
     assert.equal(isDue({ ...leaseUntil(1000), lastRunAt: ago(STALE_RUN_MS + 1000) }, NOW), false, "a renewed lease outweighs the age of the run");
     assert.equal(isDue(leaseUntil(-1000), NOW), true);
+    assert.equal(isDue({ ...leaseUntil(1000), lastRunStatus: "ok" }, NOW), false, "a lease outweighs the status too");
     assert.equal(isDue({ ...running, runLeaseUntil: null }, NOW), false, "a run of a version without leases is judged by its age");
   });
 

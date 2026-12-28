@@ -4,7 +4,7 @@ import { after, before, describe, test } from "node:test";
 
 import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
-import { afterCommit, takeOver } from "./support/supplier-runs.mjs";
+import { afterCommit, refusingCommits, takeOver } from "./support/supplier-runs.mjs";
 import { BASE, createSite, fakeAdapter } from "./support/supplier-site.mjs";
 
 const require = createRequire(import.meta.url);
@@ -874,6 +874,51 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     refreshCalls = [];
     return { supplier, site, products };
   };
+
+  test("a product change the database refuses at COMMIT is reported as not applied", async () => {
+    const { supplier, site, products: [written, refused, never] } = await reportedThenLinked("1331", "1332", "1333");
+    const when = `new.document_id = '${refused.documentId}'`;
+    const result = await refusingCommits(strapi, { table: "products", when }, () => run(supplier, site));
+
+    assert.deepEqual([result.status, result.reason?.code], ["failed", "apply-error"]);
+    assert.match(result.reason.message, /refused at commit/);
+    assert.deepEqual(result.apply.changes.map((change) => [change.productDocumentId, change.status]), [
+      [written.documentId, "applied"],
+      [refused.documentId, "not-applied"],
+      [never.documentId, "not-applied"],
+    ]);
+    assert.equal(result.apply.written, 1);
+    for (const [product, price] of [[written, 200], [refused, 100], [never, 100]]) {
+      assert.deepEqual(await prices(product), [price, price, price, price]);
+    }
+    assert.deepEqual(refreshCalls.map(({ documentIds }) => documentIds), [[written.documentId]]);
+    const { lastRunSummary } = await supplierRow(supplier);
+    assert.deepEqual([lastRunSummary.written, lastRunSummary.notAppliedChanges], [1, 2]);
+
+    const next = await run(supplier, site);
+    assert.deepEqual([next.status, next.apply.written], ["ok", 2]);
+    for (const product of [refused, never]) assert.deepEqual(await prices(product), [200, 200, 200, 200]);
+  });
+
+  test("a supplier item the database refuses at COMMIT decides nothing and is not in the saved summary", async () => {
+    const { supplier, site, products: [refused, written] } = await reportedThenLinked("1341", "1342");
+    site.product("1343");
+    site.listing(`listing-${sequence}-0/`, ["1341", "1342", "1343"]);
+    const when = "new.external_id = '1343' or (new.external_id = '1341' and new.price = 200)";
+    const result = await refusingCommits(strapi, { table: "supplier_items", when }, () => run(supplier, site));
+
+    assert.equal(result.status, "ok");
+    assert.deepEqual(result.apply.changes.map((change) => [change.productDocumentId, change.status]), [[written.documentId, "applied"]]);
+    assert.deepEqual(await prices(refused), [100, 100, 100, 100]);
+    assert.deepEqual(result.apply.excluded.map(({ reason }) => reason), ["not-seen-this-run"]);
+    const { new: fresh, gone, errors } = (await supplierRow(supplier)).lastRunSummary.watches[0];
+    assert.deepEqual({ fresh, gone, errors }, { fresh: 0, gone: 0, errors: 2 });
+
+    const next = await run(supplier, site);
+    assert.deepEqual(next.apply.changes.map((change) => [change.productDocumentId, change.status]), [[refused.documentId, "applied"]]);
+    assert.deepEqual(await prices(refused), [200, 200, 200, 200]);
+    assert.equal((await supplierRow(supplier)).lastRunSummary.watches[0].new, 1);
+  });
 
   test("an apply run whose lock was taken over changes no more products and leaves the newer run its status", async () => {
     const { supplier, site, products: [written, never] } = await reportedThenLinked("1311", "1312");

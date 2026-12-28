@@ -4,6 +4,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 
 import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
+import { refusingCommits } from "./support/supplier-runs.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -541,6 +542,23 @@ describe("supplier watch Telegram commands", () => {
     assert.match(texts[1], /^Запустив перевірку: Kalyanchik\./);
     assert.equal(texts[2], "Перевірку не запущено:\n• Kalyanchik: перевірка вже триває");
     assert.deepEqual(runs, ["kalyanchik"]);
+  });
+
+  test("a run with a valid lease is reported as going on whatever status the supplier carries", async () => {
+    const runLeaseUntil = new Date(NOW.getTime() + 60 * 1000).toISOString();
+    const { bot, poller, runs } = setup({
+      suppliers: [
+        supplier({ name: "Finished", lastRunStatus: "ok", lastRunAt: minutesAgo(60), runLeaseUntil }),
+        supplier({ name: "Unknown", runLeaseUntil }),
+      ],
+    });
+    bot.queue(update({ text: "/check" }), update({ text: "/status" }));
+    await poller.poll();
+    await poller.idle();
+    const [check, ...statuses] = bot.sent().map((message) => message.text);
+    assert.match(check, /Finished: перевірка вже триває\n• Unknown: перевірка вже триває/);
+    assert.deepEqual(statuses.map((text) => /Останній обхід: триває/.test(text)), [true, true]);
+    assert.deepEqual(runs, []);
   });
 
   test("/check waits for the cooldown after the last run of a supplier", async () => {
@@ -1229,27 +1247,12 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     assert.equal(bot.of("getUpdates")[2].body.offset, 723);
   });
 
-  /** While `act` runs, Postgres accepts every statement of a transaction and refuses the COMMIT if a row matches. */
-  const refusingCommits = async ({ table, when }, act) => {
-    const knex = strapi.db.connection;
-    await knex.raw(`create function refuse_commit() returns trigger language plpgsql as
-      $$ begin raise exception 'refused at commit'; end $$`);
-    await knex.raw(`create constraint trigger refuse_commit after insert or update on ${table}
-      deferrable initially deferred for each row when (${when}) execute function refuse_commit()`);
-    try {
-      await act();
-    } finally {
-      await knex.raw(`drop trigger refuse_commit on ${table}`);
-      await knex.raw("drop function refuse_commit()");
-    }
-  };
-
   test("updates whose COMMIT the database refuses are not confirmed to Telegram", async () => {
     const bot = createBot();
     const { poller } = startPoller(bot);
     const reviews = numbered(601, { text: "/reviews", thread: 77 });
     bot.queue(reviews);
-    await refusingCommits({ table: "bot_commands", when: "true" }, () => poller.poll());
+    await refusingCommits(strapi, { table: "bot_commands", when: "true" }, () => poller.poll());
     assert.deepEqual(await commandRows(), []);
     assert.deepEqual(bot.sent(), []);
 
@@ -1265,7 +1268,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     const bot = createBot();
     const { poller } = startPoller(bot);
     bot.queue(numbered(601, { text: "/reviews", thread: 77 }));
-    await refusingCommits({ table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => poller.poll());
+    await refusingCommits(strapi, { table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => poller.poll());
     assert.equal((await settingsRow()).reviewsThreadId, null);
     assert.deepEqual(texts(bot), []);
 
@@ -1302,7 +1305,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     const bot = createBot({ statuses });
     const { poller } = startPoller(bot);
     bot.queue(numbered(605, { text: "/reviews", thread: 77 }));
-    await refusingCommits({ table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => poller.poll());
+    await refusingCommits(strapi, { table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => poller.poll());
     statuses[ADMIN] = "member";
     pass(30 * 1000);
     await poller.poll();
@@ -1321,7 +1324,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
       numbered(607, { text: "/reviews", thread: 77 }),
       numbered(608, { text: "/reviews", thread: 78, from: other })
     );
-    await refusingCommits({ table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => poller.poll());
+    await refusingCommits(strapi, { table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => poller.poll());
     statuses[other] = "member";
     await poller.poll();
     assert.equal((await settingsRow()).reviewsThreadId, 77);
@@ -1341,7 +1344,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await until(() => answer);
 
     const { poller: other } = startPoller(createBotWith(...batch));
-    await refusingCommits({ table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => other.poll());
+    await refusingCommits(strapi, { table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => other.poll());
     statuses[ADMIN] = "member";
     answer();
     await polling;
@@ -1528,7 +1531,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await addSuppliers("Kalyanchik");
     const bot = createBotWith(numbered(756, { text: "/check" }));
     const poller = startRealPoller(bot);
-    await refusingCommits({ table: "suppliers", when: "new.last_run_status = 'running'" }, async () => {
+    await refusingCommits(strapi, { table: "suppliers", when: "new.last_run_status = 'running'" }, async () => {
       await poller.poll();
       await poller.idle();
     });

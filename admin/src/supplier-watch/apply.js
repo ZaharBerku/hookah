@@ -5,6 +5,7 @@ const { PRODUCT_UID, SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content
 const { classifyLink, toTime } = require("./freshness");
 const { loadProductEntries, ownStockProducts } = require("./links");
 const { loadPriceRules, ruleFingerprint } = require("./price-rule-store");
+const { runTransaction } = require("../telegram/transaction");
 const { applyStock, isBusyError, lockDocumentRows } = require("../api/product/utils/stock");
 
 const DEFAULT_MAX_CHANGE_SHARE = 0.3;
@@ -199,7 +200,7 @@ const sourcesStillMatch = async (strapi, trx, productDocumentId, expected) => {
 // Keep the run's hold on the supplier, the source identities and the product rows stable through the write.
 const applyProductChanges = async (strapi, { documentId, expected, expectedRule, expectedSources, changes, ownership = null }) => {
   try {
-    return await strapi.db.transaction(async ({ trx }) => {
+    return await runTransaction(strapi, async (trx) => {
       if (strapi.db.dialect.client === "postgres") {
         await strapi.db.connection.raw(`set local lock_timeout = '${LOCK_TIMEOUT}'`).transacting(trx);
       }

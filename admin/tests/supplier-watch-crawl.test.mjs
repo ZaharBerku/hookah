@@ -5,7 +5,7 @@ import { after, before, describe, test } from "node:test";
 
 import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
-import { afterCommit, otherProcess, takeOver } from "./support/supplier-runs.mjs";
+import { afterCommit, otherProcess, refusingCommits, takeOver } from "./support/supplier-runs.mjs";
 
 const require = createRequire(import.meta.url);
 const { HttpError } = require("../src/supplier-watch/http.js");
@@ -2118,6 +2118,93 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual((await itemRows(supplier)).map((row) => row.externalId), ["1451", "1453"]);
   });
 
+  test("writes the database refuses at COMMIT leave no trace in the run, and the next run repeats them", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    const first = ["1461", "1462", "1463", "1464", "1465", "1466", "1467", "1468"];
+    for (const id of first) site.product(id, { costPrice: 700 });
+    site.listing(path(), first);
+    await crawl(supplier, site);
+    for (const id of ["1461", "1462"]) await linkProduct(supplier, id);
+    const change = async (externalId, data) =>
+      strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: (await itemOf(supplier, externalId)).id }, data });
+    const oldError = { url: BASE, status: 503 };
+    await change("1465", { missedRuns: 1 });
+    await change("1466", { missedRuns: 1 });
+    await change("1467", { state: "gone", lastPageError: oldError });
+    await change("1468", { state: "gone", lastPageError: oldError });
+
+    for (const id of ["1461", "1462"]) site.product(id, { price: 1500, costPrice: 800 });
+    const failingPage = site.product("1467");
+    site.fail(failingPage);
+    for (const id of ["1469", "1470"]) site.product(id, { costPrice: 700 });
+    site.listing(path(), ["1461", "1462", "1467", "1469", "1470"]);
+
+    const before = await itemRows(supplier);
+    const refused = ["1461", "1463", "1465", "1467", "1468", "1469"];
+    const accepted = ["1462", "1464", "1466", "1470"];
+    // 1461 is refused only with its new price, so a later mark of its page would be accepted.
+    const when = `new.external_id in ('1463', '1465', '1467', '1468', '1469') or (new.external_id = '1461' and new.price = 1500)`;
+    const result = await refusingCommits(strapi, { table: "supplier_items", when }, () => crawl(supplier, site));
+
+    assert.deepEqual([result.status, result.reason], ["ok", null]);
+    const run = watchResult(result);
+    const { created, updated, unchanged, missed, gone, writeErrors, costPricesRead } = run.counts;
+    assert.deepEqual(
+      { created, updated, unchanged, missed, gone, writeErrors, costPricesRead },
+      { created: 1, updated: 1, unchanged: 0, missed: 1, gone: 1, writeErrors: 6, costPricesRead: 2 }
+    );
+    assert.deepEqual(
+      Object.fromEntries(["newItems", "changedItems", "linkedItems", "missedItems", "goneItems", "returnedItems", "ignoredItems"].map((list) => [list, ids(run[list])])),
+      { newItems: ["1470"], changedItems: ["1462"], linkedItems: ["1462"], missedItems: ["1464"], goneItems: ["1466"], returnedItems: [], ignoredItems: [] }
+    );
+    const refusedWrites = run.errors.filter(({ code }) => code === "write");
+    assert.deepEqual(ids(refusedWrites), refused);
+    assert.ok(refusedWrites.every(({ message }) => /refused at commit/.test(message)));
+
+    const rows = await itemRows(supplier);
+    const of = (list, externalIds) => list.filter((row) => externalIds.includes(row.externalId));
+    assert.deepEqual(of(rows, refused), of(before, refused), "a refused item stays as it was, its page mark included");
+    assert.deepEqual(of(rows, accepted).map((row) => [row.externalId, row.state, row.missedRuns, Number(row.price)]), [
+      ["1462", "linked", 0, 1500],
+      ["1464", "new", 1, 1000],
+      ["1466", "gone", 2, 1000],
+      ["1470", "new", 0, 1000],
+    ]);
+    const documentIds = new Map(rows.map((row) => [row.externalId, row.documentId]));
+    assert.deepEqual([...result.confirmedCosts.keys()].sort(), ["1462", "1470"].map((id) => documentIds.get(id)).sort());
+    assert.deepEqual([...result.itemIdentities.values()].map(({ externalId }) => externalId).sort(), rows.map((row) => row.externalId));
+
+    const next = watchResult(await crawl(supplier, site));
+    assert.equal(next.counts.writeErrors, 0);
+    assert.deepEqual(
+      [ids(next.newItems), ids(next.changedItems), ids(next.linkedItems), ids(next.missedItems), ids(next.goneItems)],
+      [["1469"], ["1461"], ["1461", "1462"], ["1463"], ["1464", "1465"]]
+    );
+    assert.deepEqual(next.changedItems[0].changes.price, { from: 1000, to: 1500 });
+    const saved = new Map((await itemRows(supplier)).map((row) => [row.externalId, row]));
+    assert.equal(saved.get("1467").lastPageError.status, 500);
+    assert.equal(saved.get("1468").lastPageError, null);
+  });
+
+  test("an item the database refuses at COMMIT is not counted among those that kept their cost", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    for (const id of ["1471", "1472"]) site.product(id, { costPrice: 700 });
+    site.listing(path(), ["1471", "1472"]);
+    await crawl(supplier, site);
+    for (const id of ["1471", "1472"]) await linkProduct(supplier, id);
+    for (const id of ["1471", "1472"]) site.product(id, { price: 1500, costPrice: null });
+
+    const adapter = { ...fakeAdapter, loadCosts: async () => ({ costs: new Map() }) };
+    const run = () => crawl(supplier, site, { adapter, sessionFetchText: site.fetchText });
+    const when = "new.external_id = '1471' and new.price = 1500";
+    const result = await refusingCommits(strapi, { table: "supplier_items", when }, run);
+    assert.equal(watchResult(result).counts.writeErrors, 1);
+    assert.deepEqual(result.warnings.map(({ code, count }) => [code, count]), [["dealer-cost-missing", 1]]);
+    assert.deepEqual((await run()).warnings.map(({ code, count }) => [code, count]), [["dealer-cost-missing", 2]]);
+  });
+
   test("an unexpected error fails its watch, or the run, and a result is still returned", async () => {
     const { supplier, path } = await setup();
     const site = createSite();
@@ -2856,6 +2943,26 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
 
       await setRun(stored, { runLeaseUntil: null });
       assert.equal((await withSupplierLock({ strapi, supplier: stored }, ok)).locked, true);
+    });
+
+    test("a lease decides whatever status the row carries", async () => {
+      const stored = await rowOf((await setup()).supplier);
+      const finished = { lastRunStatus: "ok", lastRunAt: fromNow(-24 * 60 * 60 * 1000) };
+      for (const status of ["ok", null]) {
+        await setRun(stored, { ...finished, lastRunStatus: status, runLeaseUntil: fromNow(60 * 1000), runOwner: "another run" });
+        const contender = await otherProcess().withSupplierLock({ strapi, supplier: stored }, ok);
+        assert.deepEqual([contender.locked, contender.refusal], [false, "already-running"]);
+        assert.equal(acquireDealerSampleLock(await rowOf(stored)), null);
+        await otherProcess().resetInterruptedRuns(strapi);
+        assert.equal((await rowOf(stored)).runOwner, "another run");
+      }
+      await setRun(stored, { runLeaseUntil: fromNow(-1000) });
+      assert.equal((await otherProcess().withSupplierLock({ strapi, supplier: stored }, ok)).locked, true);
+
+      await setRun(stored, { lastRunStatus: "running", lastRunAt: fromNow(-60 * 1000), runLeaseUntil: null, runOwner: null });
+      assert.equal((await otherProcess().withSupplierLock({ strapi, supplier: stored }, ok)).locked, false, "without a lease the status and the age decide");
+      await setRun(stored, { lastRunStatus: "ok" });
+      assert.equal((await otherProcess().withSupplierLock({ strapi, supplier: stored }, ok)).locked, true);
     });
 
     /** Everything a crawl of this supplier can change. */

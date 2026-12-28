@@ -31,8 +31,8 @@ const ACCESSORY_SUBTYPES = new Map([
 ]);
 
 const UNDO = /^\s*ні(?!\p{L})/iu;
-const UNPAID = /^\s*не\s+оплачено(?!\p{L})/iu;
-const UNCLEAR_NEGATION = /^\s*не(?!\p{L})/iu;
+const UNPAID = /^\s*не\s+оплачено[\s.!]*$/iu;
+const UNCLEAR_NEGATION = /(?<!\p{L})(?:ні|не|нема|немає|нет)(?!\p{L})/iu;
 const LEADING_NUMBER = /^[^\p{L}]*\p{N}/u;
 const REFUND_AMOUNT =
   /^\s*(\d{1,3}(?:[ \u00A0\u202F]\d{3})+|\d+)\s*(?:[.!]?\s*$|(?:грн|гривень|гривні|гривня|₴)(?!\p{L}))/iu;

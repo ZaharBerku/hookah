@@ -1927,7 +1927,9 @@ test("a payment command is judged once by the rights its author has at that mome
   assert.equal(await handle(update), "duplicate");
   assert.deepEqual(await paymentOf(order), UNMARKED);
 
-  assert.equal(await handle(say(order, "💳")), "payment");
+  const paid = say(order, "💳");
+  assert.equal(await handle(paid), "payment");
+  assert.equal(await withRole("member", () => handle(paid)), "duplicate");
   const demoted = say(order, "💳 ні");
   assert.equal(await withRole("member", () => handle(demoted)), "denied");
   assert.deepEqual(await paymentOf(order), PAID);
@@ -1978,6 +1980,23 @@ test("a saved payment whose check cannot be read is left to the next delivery", 
   assert.deepEqual(await paymentOf(order), PAID);
   assert.equal(await handle(update), "duplicate");
   assert.deepEqual(headerEdits(), [`🔄 ${PROCESSING} · 💳 оплачено`]);
+});
+
+test("a saved payment edited before the next delivery still reaches the post", async () => {
+  for (const text of ["💳 на рахунок", "на рахунок"]) {
+    const order = await postedOrder();
+    const update = say(order, "💳");
+    let reads = 0;
+    const secondRead = ({ select }) => select?.length === 1 && select[0] === "statusSet" && ++reads === 2;
+    await failingReads(ORDER_COMMENT_UID, secondRead, () => assert.rejects(handler.handle(update), /unreachable/));
+    await handle(withMessage("comment-edit", {
+      message_id: messageOf(update).message_id, message_thread_id: order.thread, text,
+    }));
+    client.calls.length = 0;
+    assert.equal(await handle(update), "note");
+    assert.deepEqual(await paymentOf(order), PAID);
+    assert.deepEqual(headerEdits(), [`🔄 ${PROCESSING} · 💳 оплачено`]);
+  }
 });
 
 test("a cancellation is still reported when the payment cannot be read", async () => {

@@ -388,6 +388,15 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return result.outcome;
   };
 
+  // The edited text is never run, but a command saved before the edit may still miss its post and sheet row.
+  const handleEditedPayment = async (order, comment) => {
+    if (await statusSetOf(comment.id)) {
+      queueOrderReport(strapi, order.id);
+      await refreshPosts(order.id);
+    }
+    return "note";
+  };
+
   const handleTracking = async (order, described, command, actor, isEdit) => {
     const { messageId } = described;
     try {
@@ -432,8 +441,11 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     if (isEdit && (comment.outdated || Number(order.statusCommentId) !== messageId)) return "note";
     const command = comment.text === described.text ? incoming : parseComment(comment.text);
     if (command?.type === "tracking") return "note";
+    if (!command && incoming?.type === "payment" && !isEdit) return handleEditedPayment(order, comment);
     if (!command || (isEdit && command.type !== "status")) return "note";
-    if (comment.text !== described.text && [incoming?.type, command.type].includes("payment")) return "note";
+    if (comment.text !== described.text && [incoming?.type, command.type].includes("payment")) {
+      return handleEditedPayment(order, comment);
+    }
     if (isShippingNote(command, comment.text)) {
       try {
         return await handleShippingNote(order, comment, described, command, isEdit);

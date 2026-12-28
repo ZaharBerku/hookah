@@ -20,7 +20,11 @@ const AMOUNT = new RegExp(`^${SIGN}?\\s*${NUMBER}$`, "u");
 const PLUS_NUMBER = /(?:^|[\s([])\+\s*\d/u;
 const WORD = /\p{L}+/gu;
 const INLINE = /^(?:a|abbr|acronym|b|bdi|bdo|big|cite|code|data|dfn|em|font|i|kbd|mark|nobr|samp|small|span|strong|time|tt|u|var|wbr)$/;
-const UNRENDERED_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))\s*(?:!\s*important\s*)?(?:;|$)/i;
+const HIDING_VALUES = { display: ["none"], visibility: ["hidden", "collapse"] };
+const STYLE_SWITCH = /display|visibility/i;
+const STYLE_QUOTE = /\/\*|["']/;
+const STYLE_GROUP = /\([^()]*\)/g;
+const IMPORTANT = /!\s*important\s*$/i;
 
 const headerKey = (text) => optionKey(text.replace(INVISIBLE, "")).replace(/\s*[:.]$/, "");
 
@@ -85,12 +89,31 @@ const moneyLevel = (text) => {
 
 const hintsOf = (node) => [node.attribs?.title, node.attribs?.alt].filter(Boolean);
 
-const unrendered = (node) =>
-  node.type === "tag" &&
-  (node.name === "template" ||
-    node.attribs?.hidden !== undefined ||
-    (node.name === "input" && (node.attribs?.type ?? "").trim().toLowerCase() === "hidden") ||
-    UNRENDERED_STYLE.test(node.attribs?.style ?? ""));
+const styleState = (node, property) => {
+  const raw = node.attribs?.style ?? "";
+  const style = raw.replace(STYLE_GROUP, "?");
+  if (raw.includes("\\") || (STYLE_SWITCH.test(raw) && (STYLE_QUOTE.test(raw) || /[()]/.test(style)))) return "unclear";
+  const values = style.split(";").flatMap((declaration) => {
+    const [name, ...value] = declaration.split(":");
+    return name.trim().toLowerCase() === property ? [value.join(":").replace(IMPORTANT, "").trim().toLowerCase()] : [];
+  });
+  const hiding = values.filter((value) => HIDING_VALUES[property].includes(value)).length;
+  if (values.length === 0) return "unset";
+  return hiding === 0 ? "shown" : hiding === values.length ? "hidden" : "unclear";
+};
+
+const reveals = (node) => !["unset", "hidden"].includes(styleState(node, "visibility"));
+
+const rendering = (node) => {
+  if (node.name === "template" || (node.name === "input" && (node.attribs?.type ?? "").toLowerCase() === "hidden")) return "hidden";
+  const display = styleState(node, "display");
+  const visibility = styleState(node, "visibility");
+  const flagged = node.attribs?.hidden !== undefined;
+  if (display === "hidden" || (flagged && display === "unset")) return "hidden";
+  if (flagged || display === "unclear" || visibility === "unclear") return "unclear";
+  if (visibility !== "hidden") return "shown";
+  return DomUtils.existsOne(reveals, node.children ?? []) ? "unclear" : "hidden";
+};
 
 const textRuns = (node, runs, skip, omit) => {
   if (node.type === "text") runs[runs.length - 1] += node.data;
@@ -160,10 +183,18 @@ const cellNames = (cell) => {
   return [...names.values()];
 };
 
-const skuValues = (cell) =>
-  textRuns(cell, [""], null, unrendered)
+const skuValues = (cell) => {
+  let unclear = false;
+  const omit = (node) => {
+    const state = node.type === "tag" ? rendering(node) : "shown";
+    unclear ||= state === "unclear";
+    return state !== "shown";
+  };
+  const values = textRuns(cell, [""], null, omit)
     .map((text) => text.replace(SKU_EDGES, ""))
     .filter(Boolean);
+  return unclear ? null : [...new Set(values)];
+};
 
 const tableRows = ({ header, exact: kinds, rows }) => {
   const column = (kind) => kinds.flatMap((value, index) => (value === kind ? [index] : []));
@@ -178,8 +209,9 @@ const tableRows = ({ header, exact: kinds, rows }) => {
     if (!labelled && optionId === null && cells.every((cell) => !cleanText(cell))) continue;
     if (optionId === undefined || (!labelled && optionId === null)) return null;
     const row = names.length > 1 ? { optionId, name: "", ambiguousNames: names } : { optionId, name: names[0] ?? "" };
-    const values = skus.length === 1 ? [...new Set(skuValues(cells[skus[0]]))] : [];
-    for (const colorSku of values.length > 0 ? values : [null]) read.push({ ...row, colorSku });
+    const values = skus.length === 1 ? skuValues(cells[skus[0]]) : [];
+    if (values === null) read.push({ ...row, colorSku: null, skuReview: true });
+    else for (const colorSku of values.length > 0 ? values : [null]) read.push({ ...row, colorSku });
   }
   return read;
 };
@@ -232,7 +264,7 @@ const rowEvidence = (row) => {
   const names = (Array.isArray(row.ambiguousNames) ? row.ambiguousNames : [row.name])
     .map((name) => String(name ?? "").trim())
     .filter((name) => optionKey(name));
-  return { id: idOf(row.optionId), names, keys: [...new Set(names.map(optionKey))], sku: row.colorSku ?? null };
+  return { id: idOf(row.optionId), names, keys: [...new Set(names.map(optionKey))], sku: row.colorSku ?? null, review: row.skuReview === true };
 };
 
 const assign = (colors, rows) => {
@@ -269,7 +301,7 @@ const assign = (colors, rows) => {
     const byName = byId.length > 0 || !key ? [] : listed.filter((color) => color.key === key);
     let targets = byId.length > 0 ? byId : byName;
     if (targets.length === 0 && (key || row.id !== null)) targets = slot(key || `\u0000${row.id}`);
-    if (targets.length > 1) flag(targets);
+    if (targets.length > 1 || row.review) flag(targets);
     if (targets.length !== 1 || disputedIds.has(row.id)) continue;
     if (byId.length === 0 && row.id !== null) targets[0].ids.add(row.id);
     if (row.sku !== null) targets[0].skus.add(row.sku);

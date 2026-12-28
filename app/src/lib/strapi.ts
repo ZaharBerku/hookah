@@ -86,9 +86,16 @@ const DELIVERY_VERSION = 1;
 
 /** What a sender has to do next with the order it asked about. */
 export type DeliveryStep =
-  | { state: "next"; id: string; part: number; total: number; text: string }
+  | {
+      state: "next";
+      id: string;
+      part: number;
+      total: number;
+      attempt: string;
+      text: string;
+    }
   | { state: "done"; posts: number }
-  | { state: "uncertain"; part: number }
+  | { state: "uncertain"; part: number; attempt: string }
   | { state: "paused" | "busy" | "none" };
 
 export type DeliveryClaim = {
@@ -98,8 +105,12 @@ export type DeliveryClaim = {
   resolve?: PartDecision;
 };
 
-/** An operator's answer about a part with an unknown outcome: its message ID, or null when it is not in the channel. */
-export type PartDecision = { part: number; messageId: number | null };
+/** An operator's answer about one attempt to send a part: its message ID, or null when it is not in the channel. */
+export type PartDecision = {
+  part: number;
+  attempt: string;
+  messageId: number | null;
+};
 
 export type PartOutcome =
   | { owner: string; outcome: "not-sent" }
@@ -137,12 +148,29 @@ const errorCode = async (response: Response): Promise<string | undefined> => {
   return body?.error?.details?.code;
 };
 
+const isText = (value: unknown) => typeof value === "string" && value !== "";
+const isCount = (value: unknown) =>
+  Number.isInteger(value) && Number(value) > 0;
+
+const readStep = (step: any): DeliveryStep => {
+  const known =
+    step?.state === "next"
+      ? [step.id, step.attempt, step.text].every(isText) &&
+        [step.part, step.total].every(isCount)
+      : step?.state === "uncertain"
+        ? isCount(step.part) && isText(step.attempt)
+        : ["done", "paused", "busy", "none"].includes(step?.state);
+  if (!known) throw new Error("Strapi gave an unknown answer to a delivery");
+  return step;
+};
+
+// An older CMS marks the order as notified on any call to "mark-notified", so outcomes go here as well.
 const callDelivery = async (
   orderId: string,
-  action: "claim-notification" | "mark-notified",
   delivery: DeliveryClaim | PartOutcome,
   timeoutMs: number
 ) => {
+  const action = "claim-notification";
   const response = await strapiFetch(
     `/api/orders/${encodeURIComponent(orderId)}/${action}`,
     {
@@ -160,7 +188,12 @@ const callDelivery = async (
       await errorCode(response)
     );
   }
-  return (await response.json()).data;
+  const body = await response.json().catch((error) => {
+    if (!(error instanceof SyntaxError)) throw error;
+    // The error quotes the answer, and that can be the text of a post.
+    throw new Error("Strapi answered a delivery with invalid JSON");
+  });
+  return body?.data;
 };
 
 export const claimOrderNotification = async (
@@ -169,15 +202,10 @@ export const claimOrderNotification = async (
   timeoutMs = 2000
 ): Promise<NotificationClaim> => {
   try {
-    const data = await callDelivery(
-      orderId,
-      "claim-notification",
-      claim,
-      timeoutMs
-    );
+    const data = await callDelivery(orderId, claim, timeoutMs);
     return {
       notified: data?.notified === true,
-      delivery: data?.delivery ?? null
+      delivery: data?.delivery == null ? null : readStep(data.delivery)
     };
   } catch (error) {
     if (
@@ -196,4 +224,4 @@ export const recordOrderPart = async (
   outcome: PartOutcome,
   timeoutMs = 2000
 ): Promise<DeliveryStep> =>
-  (await callDelivery(orderId, "mark-notified", outcome, timeoutMs)).delivery;
+  readStep((await callDelivery(orderId, outcome, timeoutMs))?.delivery);

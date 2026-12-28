@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { beforeEach, test } from "node:test";
+import { inspect } from "node:util";
 
 import { createFakeCms, refusedByTelegram } from "./helpers/fake-cms.mjs";
 import { load, src } from "./helpers/load-ts.mjs";
@@ -552,7 +553,7 @@ test("a Telegram failure does not fail an order that was recorded", async (t) =>
   });
   assert.match(
     console.error.mock.calls[0].arguments[0],
-    /Order 7: part 1 was not delivered to Telegram/
+    /Order 7: part 1 was not sent/
   );
   assert.deepEqual(registered(), []);
 });
@@ -1427,7 +1428,7 @@ test("an outcome that could not be saved does not fail the order and is logged w
   assert.equal(messages.length, 1);
   assert.match(
     console.error.mock.calls[0].arguments[0],
-    /Order 7: .*outcome of part 1 is not saved\. It is message 501\./
+    /Order 7: .*not confirmed whether the outcome of part 1 is saved\. .*message 501\b/
   );
 });
 
@@ -1587,7 +1588,7 @@ test("the sweep is skipped when this request could not save its outcome", async 
   assert.equal(messages.length, 1);
   assert.match(
     console.error.mock.calls[0].arguments[0],
-    /mark-notified answered 403.*"markNotified" permission/
+    /claim-notification answered 403.*"claimNotification" permission/
   );
 });
 
@@ -1668,6 +1669,76 @@ test("the sweep tries orders never claimed first, then the claimed ones", async 
   assert.equal(sweeps()[0].variables.limit, 11);
 });
 
+test("the sweep takes new and claimed orders in turn", async () => {
+  const claimed = ["11", "12", "13"].map((id) =>
+    pendingOrder(id, { notifyClaimedAt: "2026-01-02T02:00:00.000Z" })
+  );
+  const fresh = ["21", "22", "23", "24", "25"].map((id) => pendingOrder(id));
+  const swept = async (orders, limits) => {
+    cms = createFakeCms();
+    unnotifiedResponse = pendingOrders(...orders);
+    const summary = await sweepUnnotifiedOrders(
+      deps({ canSweep: () => true }),
+      limits
+    );
+    return [cms.claims, summary.found];
+  };
+  assert.deepEqual(
+    await swept([fresh, claimed], { limit: 2, candidates: 10 }),
+    [["21", "11"], 8]
+  );
+  assert.deepEqual(await swept([fresh, claimed], { limit: 7, candidates: 7 }), [
+    ["21", "11", "22", "12", "23", "13", "24"],
+    7
+  ]);
+  assert.deepEqual(await swept([[], claimed], { limit: 2, candidates: 10 }), [
+    ["11", "12"],
+    3
+  ]);
+});
+
+test("a failed lookup leaves no customer data in the log", async (t) => {
+  const logged = [];
+  t.mock.method(console, "error", (...values) => logged.push(values));
+  const found = [pendingOrder("3")];
+  const sweep = () =>
+    sweepUnnotifiedOrders(deps({ canSweep: () => true }), {
+      limit: 2,
+      candidates: 10
+    });
+  for (const response of [
+    { data: { orders: { data: found }, claimed: null } },
+    { data: { orders: null, claimed: { data: found } } },
+    {
+      data: { orders: { data: found }, claimed: { data: [] } },
+      errors: [
+        {
+          message: "Client 3, Kyiv is not valid",
+          extensions: { code: "INTERNAL_SERVER_ERROR" }
+        }
+      ]
+    },
+    () => JSON.parse(`{"name":"Client 3","address":Kyiv}`)
+  ]) {
+    unnotifiedResponse = response;
+    assert.equal(await sweep(), null);
+    lookupResponse =
+      typeof response === "function"
+        ? response
+        : { data: { orders: { data: found[0] } }, errors: response.errors };
+    assert.equal((await placeOrder(request(), deps())).status, 502);
+  }
+  assert.equal(logged.length, 8);
+  const text = logged
+    .flat()
+    .map((value) => `${inspect(value, { depth: 10 })} ${value?.stack}`)
+    .join("\n");
+  assert.doesNotMatch(text, /Client 3|Kyiv|Petrenko|\+380/);
+  assert.match(text, /INTERNAL_SERVER_ERROR/);
+  assert.match(text, /SyntaxError/);
+  assert.match(text, /claimed: false/);
+});
+
 test("the sweep only finishes what was started for an order that is closed or not reserved", async (t) => {
   t.mock.method(console, "error", () => {});
   const long = Array.from({ length: 14 }, (_, index) => ({
@@ -1679,9 +1750,10 @@ test("the sweep only finishes what was started for an order that is closed or no
     pendingOrder("4")
   ]);
   let refuse = [2, 3];
+  let lastId = 500;
   const sendPart = async (text) => {
     if (refuse.includes(messages.push(text))) throw refusedByTelegram();
-    return 500 + messages.length;
+    return (lastId += 1);
   };
   const sweep = () =>
     sweepUnnotifiedOrders(deps({ canSweep: () => true }, { sendPart }), {

@@ -155,6 +155,7 @@ test("a paused shop does not stop an operator repost", async () => {
 });
 
 test("a body that is not 1..10 distinct lowercase alphanumeric document ids is a bad request", async () => {
+  const attempt = "a".repeat(24);
   const bodies = [
     "not json",
     null,
@@ -168,10 +169,12 @@ test("a body that is not 1..10 distinct lowercase alphanumeric document ids is a
     { ids: ["a".repeat(65)] },
     { ids: ["doc1", "doc1"] },
     { ids: Array.from({ length: 11 }, (_, index) => docId(index + 1)) },
-    { ids: ["doc1", "doc2"], resolve: { part: 1, messageId: 5 } },
-    { ids: ["doc1"], resolve: { part: 0, messageId: 5 } },
-    { ids: ["doc1"], resolve: { part: 1 } },
-    { ids: ["doc1"], resolve: { part: 1, messageId: "5" } }
+    { ids: ["doc1", "doc2"], resolve: { part: 1, attempt, messageId: 5 } },
+    { ids: ["doc1"], resolve: { part: 0, attempt, messageId: 5 } },
+    { ids: ["doc1"], resolve: { part: 1, attempt } },
+    { ids: ["doc1"], resolve: { part: 1, attempt, messageId: "5" } },
+    { ids: ["doc1"], resolve: { part: 1, messageId: 5 } },
+    { ids: ["doc1"], resolve: { part: 1, attempt: "1", messageId: null } }
   ];
   for (const body of bodies) {
     const response = await authorized(body);
@@ -354,19 +357,20 @@ test("an outcome that could not be saved is reported with the message id", async
   orders.set(docId(2), order(2));
   recordFailures.add("1");
   const response = await authorized({ ids: [1, 2].map(docId) });
-  assert.deepEqual(await response.json(), {
-    results: [
-      {
-        id: docId(1),
-        orderId: "1",
-        outcome: "failed",
-        reason: "MARK",
-        part: 1,
-        messageIds: [701]
-      },
-      { id: docId(2), orderId: "2", outcome: "sent" }
-    ]
-  });
+  const { results } = await response.json();
+  assert.match(results[0].attempt, /^[a-f0-9]{24}$/);
+  assert.deepEqual(results, [
+    {
+      id: docId(1),
+      orderId: "1",
+      outcome: "failed",
+      reason: "MARK",
+      part: 1,
+      attempt: results[0].attempt,
+      messageIds: [701]
+    },
+    { id: docId(2), orderId: "2", outcome: "sent" }
+  ]);
   assert.equal(sent.length, 2);
 });
 
@@ -417,34 +421,45 @@ test("a refused second part is sent alone by the next call, as it was first rend
 test("a part with an unknown outcome waits for the operator's decision", async () => {
   orders.set(docId(1), longOrder(1));
   sendFailures.set(2, new Error("Telegram request timed out"));
-  const uncertain = {
+  const uncertain = (attempt) => ({
     id: docId(1),
     orderId: "1",
     outcome: "failed",
     reason: "UNCERTAIN",
-    part: 2
-  };
+    part: 2,
+    attempt
+  });
   const repost = async (resolve) => {
     const response = await authorized({ ids: [docId(1)], resolve });
     return (await response.json()).results[0];
   };
-  assert.deepEqual(await repost(), uncertain);
-  assert.deepEqual(await repost(), uncertain);
+  const first = await repost();
+  const { attempt } = first;
+  assert.match(attempt, /^[a-f0-9]{24}$/);
+  assert.deepEqual(first, uncertain(attempt));
+  assert.deepEqual(await repost(), uncertain(attempt));
   assert.equal(sent.length, 2);
-  assert.equal((await repost({ part: 1, messageId: 9 })).reason, "CONFLICT");
-  assert.equal((await repost({ part: 2, messageId: 9 })).outcome, "sent");
+  for (const wrong of [
+    { part: 1, attempt, messageId: 702 },
+    { part: 2, attempt: "f".repeat(24), messageId: 702 },
+    { part: 2, attempt, messageId: 9 }
+  ]) {
+    assert.equal((await repost(wrong)).reason, "CONFLICT");
+  }
+  const right = { part: 2, attempt, messageId: 702 };
+  assert.equal((await repost(right)).outcome, "sent");
   assert.equal(sent.length, 2);
   assert.deepEqual(
     cms.registered[0].posts.map(({ messageId }) => messageId),
-    [701, 9]
+    [701, 702]
   );
 
   orders.set(docId(2), order(2));
   sendFailures.set(3, new Error("Telegram request timed out"));
-  await authorized({ ids: [docId(2)] });
+  const [lost] = (await (await authorized({ ids: [docId(2)] })).json()).results;
   const response = await authorized({
     ids: [docId(2)],
-    resolve: { part: 1, messageId: null }
+    resolve: { part: 1, attempt: lost.attempt, messageId: null }
   });
   assert.equal((await response.json()).results[0].outcome, "sent");
   assert.equal(sent.length, 4);
@@ -573,6 +588,72 @@ test("no order is started without the time to look it up, send it and record it"
     { id: docId(4), outcome: "skipped", reason: "TIME" }
   ]);
   assert.equal(sent.length, 2);
+});
+
+test("no pause is started when the next order would not fit after it", async () => {
+  const pauses = [];
+  let clock = 0;
+  const results = await repostOrders(
+    [1, 2, 3].map(docId),
+    deps(
+      { sleep: async (ms) => pauses.push(ms) },
+      {
+        sendPart: async (text) => {
+          clock = 58_000 - (3200 + 5000 + 4 * 5000 + 4000) + 1;
+          return 100 + sent.push(text);
+        },
+        timeLeft: () => 58_000 - clock
+      }
+    )
+  );
+  assert.deepEqual(
+    results.map(({ outcome, reason }) => reason ?? outcome),
+    ["sent", "TIME", "TIME"]
+  );
+  assert.deepEqual(pauses, []);
+});
+
+test("an old order whose lines are damaged is bad data, even without product ids", async () => {
+  const line = { name: "Old bowl", price: 150, quantity: 2 };
+  const damaged = [
+    {},
+    "not json",
+    null,
+    [],
+    [null],
+    [{ ...line, name: " " }],
+    [{ ...line, name: null }],
+    [{ ...line, price: null }],
+    [{ ...line, price: "" }],
+    [{ ...line, price: -1 }],
+    [{ ...line, price: "abc" }],
+    [{ ...line, quantity: 0 }],
+    [{ ...line, quantity: 1.5 }],
+    [{ ...line, quantity: undefined }],
+    [{ ...line, discount: "half" }],
+    [{ ...line, discount: 101 }],
+    [line, { ...line, quantity: -1 }]
+  ];
+  for (const [index, items] of damaged.entries()) {
+    const id = index + 1;
+    orders.set(docId(id), order(id, { order: items }));
+    const response = await authorized({ ids: [docId(id)] });
+    const [{ outcome, reason }] = (await response.json()).results;
+    assert.deepEqual(
+      [outcome, reason],
+      ["failed", "DATA"],
+      JSON.stringify(items)
+    );
+  }
+  assert.deepEqual(sent, []);
+  const valid = [
+    { ...line, price: "150", quantity: "2", discount: null },
+    { ...line, price: 0, quantity: 30, discount: "10" }
+  ];
+  orders.set(docId(50), order(50, { order: valid }));
+  await authorized({ ids: [docId(50)] });
+  assert.equal(sent.length, 1);
+  assert.match(sent[0], /<b>Загальна сума:<\/b> 300 грн/);
 });
 
 test("reposting a legacy order carries its odId in the display snapshot", async () => {

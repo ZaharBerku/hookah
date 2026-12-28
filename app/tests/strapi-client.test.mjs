@@ -37,8 +37,18 @@ const respondWith = (body, status = 200) => {
   return requests;
 };
 
-test("the outcome of a part goes to its own action and brings the next step", async () => {
-  const next = { state: "next", id: "d1", part: 2, total: 2, text: "part 2" };
+const ATTEMPT = "0123456789abcdef01234567";
+const NEXT = {
+  state: "next",
+  id: "d1",
+  part: 2,
+  total: 2,
+  attempt: ATTEMPT,
+  text: "part 2"
+};
+
+test("the outcome of a part goes to the action that never silences an order and brings the next step", async () => {
+  const next = NEXT;
   const requests = respondWith({ data: { id: 12, delivery: next } });
   const outcome = {
     owner: "owner-1",
@@ -51,7 +61,10 @@ test("the outcome of a part goes to its own action and brings the next step", as
   assert.deepEqual(await recordOrderPart("12/../x", outcome, 1500), next);
   assert.equal(requests.length, 1);
   const [{ url, init, body }] = requests;
-  assert.equal(url, "http://strapi.test/api/orders/12%2F..%2Fx/mark-notified");
+  assert.equal(
+    url,
+    "http://strapi.test/api/orders/12%2F..%2Fx/claim-notification"
+  );
   assert.equal(init.method, "POST");
   assert.deepEqual(body, { delivery: { version: 1, ...outcome } });
   assert.equal(init.headers.Authorization, "Bearer test-token");
@@ -89,6 +102,54 @@ test("the answer of a CMS without deliveries by part is told apart", async () =>
     notified: false,
     delivery: null
   });
+});
+
+test("an answer that is not a delivery step is an error of the call", async () => {
+  const outcome = { owner: "owner-1", outcome: "not-sent" };
+  const claim = { owner: "owner-1" };
+  const broken = [
+    null,
+    "next",
+    {},
+    { state: "other" },
+    { state: "next" },
+    { ...NEXT, id: 7 },
+    { ...NEXT, part: 0 },
+    { ...NEXT, attempt: undefined },
+    { ...NEXT, text: "" },
+    { state: "uncertain", part: 1 },
+    { state: "uncertain", attempt: ATTEMPT }
+  ];
+  for (const delivery of broken) {
+    respondWith({ data: { id: 7, claimed: true, notified: false, delivery } });
+    const label = JSON.stringify(delivery);
+    await assert.rejects(
+      recordOrderPart("7", outcome),
+      /unknown answer/,
+      label
+    );
+    if (delivery === null) continue;
+    await assert.rejects(
+      claimOrderNotification("7", claim),
+      /unknown answer/,
+      label
+    );
+  }
+  for (const body of [null, {}, { data: { id: 7, marked: true } }]) {
+    respondWith(body);
+    await assert.rejects(recordOrderPart("7", outcome), /unknown answer/);
+  }
+  for (const step of [
+    NEXT,
+    { state: "done", posts: 2 },
+    { state: "uncertain", part: 1, attempt: ATTEMPT },
+    { state: "paused" },
+    { state: "busy" },
+    { state: "none" }
+  ]) {
+    respondWith({ data: { id: 7, delivery: step } });
+    assert.deepEqual(await recordOrderPart("7", outcome), step);
+  }
 });
 
 test("a refused claim is reported as an error carrying the HTTP status", async () => {

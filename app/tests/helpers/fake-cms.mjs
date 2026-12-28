@@ -2,8 +2,15 @@
  * The part of the CMS that hands out the parts of an order, kept in memory. The CMS specs run the same storefront
  * code against the real one, so this keeps only what the storefront can see.
  */
+const conflict = () =>
+  Object.assign(new Error("Strapi answered 409"), {
+    status: 409,
+    code: "DELIVERY_CONFLICT"
+  });
+
 export const createFakeCms = () => {
   const deliveries = new Map();
+  let attempts = 0;
   const cms = {
     /** The IDs of the claimed orders, one per call. */
     claims: [],
@@ -20,14 +27,19 @@ export const createFakeCms = () => {
   const handOut = (delivery, owner) => {
     const index = delivery.parts.findIndex(({ state }) => state !== "sent");
     if (index < 0) return null;
+    const part = delivery.parts[index];
+    if (part.state !== "sending") {
+      part.attempt = (attempts += 1).toString(16).padStart(24, "0");
+    }
     delivery.owner = owner;
-    delivery.parts[index].state = "sending";
+    part.state = "sending";
     return {
       state: "next",
       id: delivery.id,
       part: index + 1,
       total: delivery.parts.length,
-      text: delivery.parts[index].text
+      attempt: part.attempt,
+      text: part.text
     };
   };
 
@@ -40,6 +52,17 @@ export const createFakeCms = () => {
     }));
     cms.registered.push({ orderId, posts });
     return { state: "done", posts: posts.length };
+  };
+
+  const receive = ({ parts }, index, messageId) => {
+    const ordered = parts.every(
+      (part, other) =>
+        other === index ||
+        part.messageId === undefined ||
+        part.messageId < messageId === other < index
+    );
+    if (!ordered) throw conflict();
+    Object.assign(parts[index], { state: "sent", messageId });
   };
 
   cms.claim = async (orderId, { owner, parts, resolve }) => {
@@ -55,18 +78,11 @@ export const createFakeCms = () => {
     }
     if (resolve) {
       const part = delivery?.parts[resolve.part - 1];
-      if (part?.state !== "sending") {
-        throw Object.assign(new Error("Strapi answered 409"), {
-          status: 409,
-          code: "DELIVERY_CONFLICT"
-        });
+      if (part?.state !== "sending" || part.attempt !== resolve.attempt) {
+        throw conflict();
       }
-      Object.assign(
-        part,
-        resolve.messageId === null
-          ? { state: "waiting" }
-          : { state: "sent", messageId: resolve.messageId }
-      );
+      if (resolve.messageId === null) part.state = "waiting";
+      else receive(delivery, resolve.part - 1, resolve.messageId);
     }
     if (!delivery?.parts.some(({ state }) => state !== "waiting")) {
       if (!parts) return answer({ state: "none" });
@@ -80,7 +96,8 @@ export const createFakeCms = () => {
       ({ state }) => state === "sending"
     );
     if (unknown >= 0 && delivery.owner !== owner) {
-      return answer({ state: "uncertain", part: unknown + 1 });
+      const { attempt } = delivery.parts[unknown];
+      return answer({ state: "uncertain", part: unknown + 1, attempt });
     }
     return answer(handOut(delivery, owner) ?? finish(orderId, delivery));
   };
@@ -95,14 +112,18 @@ export const createFakeCms = () => {
     }
     if (outcome === "unknown") {
       delivery.owner = null;
-      return { state: "uncertain", part };
+      const { attempt } = delivery.parts[part - 1];
+      return { state: "uncertain", part, attempt };
     }
-    Object.assign(delivery.parts[part - 1], { state: "sent", messageId });
+    if (delivery.done) return { state: "done", posts: delivery.parts.length };
+    receive(delivery, part - 1, messageId);
     if (delivery.parts.every(({ state }) => state === "sent")) {
       return finish(orderId, delivery);
     }
     if (more) return handOut(delivery, owner);
     delivery.owner = null;
+    const next = delivery.parts[part];
+    if (next?.state === "sending") next.state = "waiting";
     return { state: "paused" };
   };
 

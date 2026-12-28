@@ -3,7 +3,11 @@ import {
   deliveryTimeMs,
   type DeliveryDeps
 } from "@/lib/orderDelivery";
-import { buildStoredOrderPosts, isOpenOrder } from "@/lib/orderNotifier";
+import {
+  buildStoredOrderPosts,
+  describeFailure,
+  isOpenOrder
+} from "@/lib/orderNotifier";
 import type { PartDecision } from "@/lib/strapi";
 
 export type RepostResult =
@@ -15,6 +19,7 @@ export type RepostResult =
       outcome: "failed";
       reason: string;
       part?: number;
+      attempt?: string;
       messageIds?: number[];
     };
 
@@ -48,12 +53,15 @@ export const repostOrders = async (
     }
   };
 
+  const fits = (pauseMs = 0) =>
+    timeLeft() >= pauseMs + callMs + deliveryTimeMs(callMs);
+
   for (const id of documentIds) {
-    if (pauseBeforeNext) {
+    if (pauseBeforeNext && fits(deps.pauseMs)) {
       await deps.sleep(deps.pauseMs);
       pauseBeforeNext = false;
     }
-    if (timeLeft() < callMs + deliveryTimeMs(callMs)) {
+    if (pauseBeforeNext || !fits()) {
       results.push({ id, outcome: "skipped", reason: "TIME" });
       continue;
     }
@@ -62,7 +70,10 @@ export const repostOrders = async (
     try {
       stored = await deps.loadOrder(id);
     } catch (error) {
-      console.error(`Order ${id} not reposted: lookup failed`, error);
+      console.error(
+        `Order ${id} not reposted: lookup failed`,
+        describeFailure(error)
+      );
       results.push({ id, outcome: "failed", reason: "LOOKUP" });
       continue;
     }

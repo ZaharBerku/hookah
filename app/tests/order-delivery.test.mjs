@@ -5,7 +5,7 @@ import { beforeEach, test } from "node:test";
 import { createFakeCms, refusedByTelegram } from "./helpers/fake-cms.mjs";
 import { load, src } from "./helpers/load-ts.mjs";
 
-const { deliverOrder, deliveryTimeMs, MIN_SEND_MS } = load(
+const { deliverOrder, deliveryDeps, deliveryTimeMs, MIN_SEND_MS } = load(
   resolve(src, "lib/orderDelivery.ts")
 );
 
@@ -121,6 +121,90 @@ test("a claim that never answers sends nothing and gives the part back", async (
   assert.deepEqual(cms.partsOf("7"), ["waiting", "waiting"]);
 });
 
+test("after two lost answers the outcome is saved once more without asking for the next part", async () => {
+  const recordPart = loseAnswers(cms.record, 2);
+  assert.deepEqual(await deliver({ recordPart }), {
+    outcome: "failed",
+    reason: "INCOMPLETE"
+  });
+  const receipts = recordPart.calls.map(([, { part, messageId, more }]) => [
+    part,
+    messageId,
+    more
+  ]);
+  assert.deepEqual(receipts, [
+    [1, 101, true],
+    [1, 101, true],
+    [1, 101, false]
+  ]);
+  assert.deepEqual(cms.partsOf("7"), ["sent", "waiting"]);
+  assert.deepEqual(await deliver(), { outcome: "sent" });
+  assert.deepEqual(sent, ["private part 1", "private part 2"]);
+});
+
+test("the outcome is not saved a third time without the time for a call", async () => {
+  let left = 60_000;
+  const recordPart = loseAnswers(async (...args) => {
+    left = CALL_MS - 1;
+    return cms.record(...args);
+  }, 3);
+  const result = await deliver({ recordPart, timeLeft: () => left });
+  assert.equal(result.reason, "MARK");
+  assert.equal(recordPart.calls.length, 2);
+});
+
+test("a CMS without deliveries by part never gets a call that would silence the order", async (t) => {
+  const order = { notified: false, calls: [] };
+  const previous = process.env.STRAPI_URL;
+  process.env.STRAPI_URL = "http://strapi.test";
+  t.after(() => {
+    if (previous === undefined) delete process.env.STRAPI_URL;
+    else process.env.STRAPI_URL = previous;
+  });
+  let lost = 2;
+  let handOut;
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const action = url.split("/").at(-1);
+    order.calls.push(action);
+    // The deployed CMS marks the order before it looks at the body.
+    if (action === "mark-notified") order.notified = true;
+    if (lost > 0) {
+      lost -= 1;
+      throw timeout();
+    }
+    const delivery = handOut;
+    handOut = undefined;
+    return Response.json({
+      data: { id: 7, claimed: true, notified: false, delivery }
+    });
+  });
+  const real = {
+    ...deliveryDeps(CALL_MS, Date.now() + 60_000),
+    sendPart: async (text) => 100 + sent.push(text)
+  };
+  for (const lostAnswers of [2, 0]) {
+    lost = lostAnswers;
+    assert.deepEqual(await deliver(real), {
+      outcome: "failed",
+      reason: "CLAIM"
+    });
+  }
+  assert.deepEqual(sent, []);
+
+  // The CMS was rolled back between the claim and the receipt.
+  const attempt = "a".repeat(24);
+  handOut = { state: "next", id: "d", part: 1, total: 1, attempt, text: "one" };
+  assert.deepEqual(await deliver(real), {
+    outcome: "failed",
+    reason: "MARK",
+    part: 1,
+    attempt,
+    messageIds: [101]
+  });
+  assert.deepEqual([...new Set(order.calls)], ["claim-notification"]);
+  assert.equal(order.notified, false);
+});
+
 test("a refused claim is not repeated and tells data, conflicts and rights apart", async () => {
   for (const [error, reason, message] of [
     [httpError(403), "CLAIM", /answered 403.*"claimNotification" permission/],
@@ -165,15 +249,16 @@ test("the outcome tells a refusal from an unknown result", async () => {
     const sendPart = async () => {
       throw failure;
     };
-    assert.deepEqual(await deliver({ sendPart, recordPart }), {
-      outcome: "failed",
-      reason: result,
-      part: 1
-    });
+    const { attempt, ...outcome } = await deliver({ sendPart, recordPart });
+    assert.deepEqual(outcome, { outcome: "failed", reason: result, part: 1 });
     assert.deepEqual(cms.partsOf("7"), states);
+    if (result === "SEND") continue;
+    assert.match(logged.at(-1)[0], /"resolve"/);
+    assert.ok(logged.at(-1)[0].includes(attempt));
   }
   assert.deepEqual(outcomes, ["not-sent", "unknown"]);
-  assert.match(logged.at(-1)[0], /"resolve"/);
+  assert.match(logged[0][0], /part 1 was not sent/);
+  assert.match(logged[1][0], /Telegram did not confirm part 1/);
 });
 
 test("the same part is never sent twice, whatever the CMS answers", async () => {
@@ -193,13 +278,20 @@ test("the log carries the order, the part and the message id but no text of the 
   const recordPart = async () => {
     throw httpError(403);
   };
-  assert.deepEqual(await deliver({ recordPart }), {
+  const { attempt, ...result } = await deliver({ recordPart });
+  assert.deepEqual(result, {
     outcome: "failed",
     reason: "MARK",
     part: 1,
     messageIds: [101]
   });
+  assert.match(attempt, /^[a-f0-9]{24}$/);
   const text = logged.flat().map(String).join("\n");
-  assert.match(text, /Order 7: .*part 1 is not saved\. It is message 101\./);
+  assert.match(
+    text,
+    /Order 7: .*not confirmed whether the outcome of part 1 is saved\. .*message 101\b.*do not delete/
+  );
+  assert.ok(text.includes(attempt));
+  assert.doesNotMatch(text, /not saved/);
   assert.doesNotMatch(text, /private/);
 });

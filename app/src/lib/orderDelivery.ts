@@ -14,8 +14,12 @@ import { NOTIFY_TIMEOUT_MS, sendTelegramMessage } from "@/lib/telegram";
 
 const CALL_ATTEMPTS = 2;
 export const MIN_SEND_MS = 4000;
-const RECONCILE_HINT =
-  'Look for it in the channel, then call /api/cron/repost-orders with "resolve"';
+const resolveHint = (
+  part: number,
+  attempt: string,
+  messageId = "<id or null>"
+) =>
+  `call /api/cron/repost-orders with "resolve": {"part": ${part}, "attempt": "${attempt}", "messageId": ${messageId}}`;
 
 export type DeliveryDeps = {
   claimNotification: (
@@ -62,6 +66,7 @@ export type DeliveryResult =
         | "UNCERTAIN"
         | "INCOMPLETE";
       part?: number;
+      attempt?: string;
       messageIds?: number[];
     };
 
@@ -80,11 +85,11 @@ const isRefusal = (error: unknown) => {
   return status >= 400 && status < 500;
 };
 
-const describeRefusal = (error: unknown, action: string, name: string) => {
+const describeRefusal = (error: unknown) => {
   const status = statusOf(error);
   return [403, 404, 405].includes(status)
-    ? `${action} answered ${status}, so the Strapi API token lacks the Order "${name}" permission or the route is not deployed`
-    : `${action} failed`;
+    ? `claim-notification answered ${status}, so the Strapi API token lacks the Order "claimNotification" permission or the route is not deployed`
+    : "claim-notification failed";
 };
 
 // Every call to the CMS can be repeated: the same question of the same owner gets the same answer.
@@ -95,6 +100,23 @@ const repeatable = async <T>(call: () => Promise<T>): Promise<T> => {
     } catch (error) {
       if (attempt === CALL_ATTEMPTS || isRefusal(error)) throw error;
     }
+  }
+};
+
+const saveOutcome = async (
+  orderId: string,
+  outcome: PartOutcome,
+  { recordPart, timeLeft, callMs }: DeliveryDeps
+) => {
+  try {
+    return await repeatable(() => recordPart(orderId, outcome));
+  } catch (error) {
+    if (isRefusal(error) || timeLeft() < callMs) throw error;
+    // A lost answer may have handed out the next part. Asking for no more gives it back.
+    return recordPart(
+      orderId,
+      "more" in outcome ? { ...outcome, more: false } : outcome
+    );
   }
 };
 
@@ -144,7 +166,7 @@ export const deliverOrder = async (
       return { outcome: "failed", reason };
     }
     console.error(
-      `Order ${orderId} not notified: ${describeRefusal(error, "claim-notification", "claimNotification")}. Nothing was sent, a later sweep tries again.`,
+      `Order ${orderId} not notified: ${describeRefusal(error)}. Nothing was sent, a later sweep tries again.`,
       error
     );
     if (!isRefusal(error)) {
@@ -164,7 +186,7 @@ export const deliverOrder = async (
   let step = claim.delivery;
   let lastPart = 0;
   while (step.state === "next" && step.part > lastPart) {
-    const { id, part, text } = step;
+    const { id, part, attempt, text } = step;
     lastPart = part;
     const sendMs = deps.timeLeft() - CALL_ATTEMPTS * deps.callMs;
     let outcome: PartOutcome;
@@ -183,24 +205,25 @@ export const deliverOrder = async (
       outcome = { owner, id, part, outcome: "sent", messageId, more: true };
     } catch (error) {
       failure = error;
-      outcome =
-        (error as { notSent?: unknown }).notSent === true
-          ? { owner, outcome: "not-sent" }
-          : { owner, id, part, outcome: "unknown", more: true };
+      const notSent = (error as { notSent?: unknown }).notSent === true;
+      outcome = notSent
+        ? { owner, outcome: "not-sent" }
+        : { owner, id, part, outcome: "unknown", more: true };
       console.error(
-        `Order ${orderId}: part ${part} was not delivered to Telegram`,
+        `Order ${orderId}: ${notSent ? `part ${part} was not sent` : `Telegram did not confirm part ${part}`}`,
         error
       );
     }
     if ("more" in outcome) outcome.more = hasTime();
     try {
-      const recorded = outcome;
-      step = await repeatable(() => deps.recordPart(orderId, recorded));
+      step = await saveOutcome(orderId, outcome, deps);
     } catch (error) {
       const found =
-        messageId === undefined ? "" : ` It is message ${messageId}.`;
+        messageId === undefined
+          ? ""
+          : ` The part is in the channel as message ${messageId}, do not delete it. A later attempt finishes the order or answers UNCERTAIN, then ${resolveHint(part, attempt, String(messageId))}.`;
       console.error(
-        `Order ${orderId}: ${describeRefusal(error, "mark-notified", "markNotified")}, so the outcome of part ${part} is not saved.${found}`,
+        `Order ${orderId}: ${describeRefusal(error)}, it is not confirmed whether the outcome of part ${part} is saved.${found}`,
         error
       );
       return failure
@@ -209,6 +232,7 @@ export const deliverOrder = async (
             outcome: "failed",
             reason: "MARK",
             part,
+            attempt,
             messageIds: [messageId as number]
           };
     }
@@ -227,9 +251,14 @@ export const deliverOrder = async (
       return { outcome: "failed", reason: "INCOMPLETE" };
     case "uncertain":
       console.error(
-        `Order ${orderId}: it is not known whether part ${step.part} is in the channel, so it is not sent again. ${RECONCILE_HINT}.`
+        `Order ${orderId}: it is not known whether part ${step.part} is in the channel, so it is not sent again. Look for it in the channel, then ${resolveHint(step.part, step.attempt)}.`
       );
-      return { outcome: "failed", reason: "UNCERTAIN", part: step.part };
+      return {
+        outcome: "failed",
+        reason: "UNCERTAIN",
+        part: step.part,
+        attempt: step.attempt
+      };
     default:
       if (unusable) return { outcome: "failed", reason: "DATA" };
       return {

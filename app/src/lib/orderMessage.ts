@@ -123,6 +123,15 @@ const validIdentifier = (value?: number | null) =>
   value == null ||
   (Number.isInteger(value) && value > 0 && value <= 2147483647);
 
+const validItem = (item: StoredOrderItem) =>
+  item.name.trim() !== "" &&
+  Number.isSafeInteger(item.quantity) &&
+  item.quantity > 0 &&
+  Number.isFinite(item.price) &&
+  item.price >= 0 &&
+  item.price <= Number.MAX_SAFE_INTEGER &&
+  (item.discount == null || (item.discount >= 0 && item.discount <= 100));
+
 const validDisplayedItem = (item: StoredOrderItem) =>
   hasIdentifier(item) &&
   validIdentifier(item.id) &&
@@ -134,16 +143,8 @@ const validDisplayedItem = (item: StoredOrderItem) =>
       item.compositeId.length <= MAX_COMPOSITE_ID_LENGTH &&
       item.compositeId.trim() !== "")) &&
   item.name.length <= TELEGRAM_MESSAGE_LIMIT &&
-  item.name.trim() !== "" &&
-  Number.isInteger(item.quantity) &&
-  item.quantity > 0 &&
   item.quantity <= MAX_ITEM_QUANTITY &&
-  Number.isFinite(item.price) &&
-  item.price >= 0 &&
-  item.price <= Number.MAX_SAFE_INTEGER &&
-  Number.isFinite(item.discount) &&
-  item.discount >= 0 &&
-  item.discount <= 100;
+  Number.isFinite(item.discount);
 
 const deliveryLines = (input: OrderMessageInput) => {
   if (input.deliveryType !== "courier") {
@@ -163,6 +164,9 @@ const deliveryLines = (input: OrderMessageInput) => {
 export const buildOrderPosts = (
   input: OrderMessageInput
 ): RenderedOrderPost[] => {
+  if (input.items.length === 0 || !input.items.every(validItem)) {
+    throw new Error("Invalid order items");
+  }
   const identified = input.items.some(hasIdentifier);
   if (
     identified &&

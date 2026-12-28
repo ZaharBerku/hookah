@@ -26,6 +26,7 @@ const BodySchema = z
     resolve: z
       .object({
         part: z.number().int().positive(),
+        attempt: z.string().regex(/^[a-f0-9]{24}$/),
         messageId: z.number().int().positive().nullable()
       })
       .optional()
@@ -53,6 +54,7 @@ const loadOrder = async (documentId: string) => {
 };
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   const secret = process.env.CRON_SECRET;
   if (!secret) {
     console.error("CRON_SECRET is not configured, order reposting is disabled");
@@ -69,7 +71,6 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const startedAt = Date.now();
   const body = BodySchema.safeParse(await request.json().catch(() => null));
   if (!body.success) {
     return NextResponse.json({ error: "INVALID_BODY" }, { status: 400 });

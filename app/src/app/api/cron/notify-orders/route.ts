@@ -18,6 +18,7 @@ const SWEEP_START_LIMIT_MS = 35_000;
 const DELIVERY_BUDGET_MS = 58_000;
 
 export async function GET(request: NextRequest) {
+  const startedAt = Date.now();
   const secret = process.env.CRON_SECRET;
   if (!secret) {
     console.error(
@@ -38,7 +39,6 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: true, skipped: "TELEGRAM_NOT_CONFIGURED" });
   }
 
-  const startedAt = Date.now();
   const summary = await sweepUnnotifiedOrders(
     {
       graphql: (query, variables) =>

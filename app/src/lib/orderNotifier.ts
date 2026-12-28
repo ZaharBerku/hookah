@@ -23,18 +23,55 @@ export type NotifierDeps = {
   canSweep?: () => boolean;
 };
 
+// Answers of the CMS hold customer data, and a JSON error quotes them, so the log gets only names and codes.
+export const describeFailure = (error: unknown) => {
+  const { name, cause } = Object(error) as Error & {
+    cause?: { code?: unknown };
+  };
+  return { name, code: cause?.code };
+};
+
+export const describeAnswer = (
+  { data, errors }: StrapiGraphqlResponse,
+  ...lists: string[]
+) => ({
+  codes: (errors ?? []).map(({ extensions }) => extensions?.code),
+  ...Object.fromEntries(
+    lists.map((list) => [list, Array.isArray(data?.[list]?.data)])
+  )
+});
+
+const toNumber = (value: unknown) =>
+  typeof value === "number" || (typeof value === "string" && value.trim())
+    ? Number(value)
+    : NaN;
+
 const parseStoredItems = (order: unknown): StoredOrderItem[] => {
-  const parsed = typeof order === "string" ? JSON.parse(order) : order;
-  return (Array.isArray(parsed) ? parsed : []).map((item: any) => ({
-    id: item.id == null ? null : Number(item.id),
-    compositeId: item.compositeId || null,
-    odId: item.odId == null ? null : Number(item.odId),
-    name: String(item.name),
-    price: Number(item.price),
-    discount: Number(item.discount) || 0,
-    quantity: Number(item.quantity)
+  let items = order;
+  if (typeof order === "string") {
+    try {
+      items = JSON.parse(order);
+    } catch {
+      throw new Error("The stored items are not valid JSON");
+    }
+  }
+  if (!Array.isArray(items)) throw new Error("The stored items are not a list");
+  return items.map((item: any) => ({
+    id: item?.id == null ? null : Number(item.id),
+    compositeId: item?.compositeId || null,
+    odId: item?.odId == null ? null : Number(item.odId),
+    name: typeof item?.name === "string" ? item.name : "",
+    price: toNumber(item?.price),
+    discount: item?.discount ? toNumber(item.discount) : 0,
+    quantity: toNumber(item?.quantity)
   }));
 };
+
+const inTurn = <T>(first: T[], second: T[]): T[] =>
+  Array.from({ length: Math.max(first.length, second.length) }, (_, index) => [
+    ...first.slice(index, index + 1),
+    ...second.slice(index, index + 1)
+  ]).flat();
 
 const adminOrderUrl = (documentId: unknown) => {
   const base = process.env.STRAPI_URL?.replace(/\/+$/, "");
@@ -127,14 +164,17 @@ export const createOrderNotifier = (deps: NotifierDeps) => {
         Array.isArray(orders?.data) &&
         Array.isArray(claimed?.data)
       ) {
-        return [...orders.data, ...claimed.data];
+        return inTurn(orders.data, claimed.data);
       }
       console.error(
         "Lookup of unnotified orders failed",
-        response.errors ?? response
+        describeAnswer(response, "orders", "claimed")
       );
     } catch (error) {
-      console.error("Lookup of unnotified orders failed", error);
+      console.error(
+        "Lookup of unnotified orders failed",
+        describeFailure(error)
+      );
     }
     return null;
   };

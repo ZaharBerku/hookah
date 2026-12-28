@@ -31,6 +31,7 @@ const orderAttemptLimiter = createRateLimiter({
 });
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   if (ordersPaused()) {
     return NextResponse.json({ error: "ORDERS_PAUSED" }, { status: 503 });
   }
@@ -51,8 +52,11 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const startedAt = Date.now();
-  const strapiDeadline = startedAt + STRAPI_BUDGET_MS;
+  const deliveryDeadline = startedAt + DELIVERY_BUDGET_MS;
+  const strapiDeadline = Math.min(
+    Date.now() + STRAPI_BUDGET_MS,
+    deliveryDeadline
+  );
   const lookupRetryDeadline = strapiDeadline - MIN_MUTATION_MS;
   let retried = false;
   // A replay of an order accepted by an earlier request moved no stock, so it refreshes nothing.
@@ -90,10 +94,7 @@ export async function POST(request: NextRequest) {
         }
       );
     },
-    delivery: deliveryDeps(
-      STRAPI_NOTIFICATION_TIMEOUT_MS,
-      startedAt + DELIVERY_BUDGET_MS
-    ),
+    delivery: deliveryDeps(STRAPI_NOTIFICATION_TIMEOUT_MS, deliveryDeadline),
     rateLimit: () => orderRateLimiter.check(clientIp),
     attemptLimit: () => orderAttemptLimiter.check(clientIp),
     canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,

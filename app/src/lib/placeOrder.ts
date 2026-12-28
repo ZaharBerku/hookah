@@ -9,6 +9,8 @@ import { z } from "zod";
 import { ADDRESS_LIMITS } from "@/lib/delivery";
 import {
   createOrderNotifier,
+  describeAnswer,
+  describeFailure,
   type GraphqlOptions,
   type NotifierDeps
 } from "@/lib/orderNotifier";
@@ -255,13 +257,16 @@ export const placeOrder = async (
       if (response.errors?.length || !Array.isArray(found)) {
         console.error(
           "Order lookup by idempotency key failed",
-          response.errors ?? response
+          describeAnswer(response, "orders")
         );
         return LOOKUP_FAILED;
       }
       return found[0] ?? null;
     } catch (error) {
-      console.error("Order lookup by idempotency key failed", error);
+      console.error(
+        "Order lookup by idempotency key failed",
+        describeFailure(error)
+      );
       return LOOKUP_FAILED;
     }
   };

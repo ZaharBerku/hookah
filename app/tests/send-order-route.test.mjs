@@ -352,6 +352,51 @@ test("a slow Telegram leaves the rest of a long order to a later sender and the 
   assert.equal(sweepLookups, 0);
 });
 
+test("a body that arrived slowly takes its time from the delivery, not from the order", async (t) => {
+  clientIp = "11.11.11.13";
+  const startedAt = Date.now();
+  let elapsed = 0;
+  t.mock.method(Date, "now", () => startedAt + elapsed);
+  t.mock.method(console, "error", () => {});
+  mocks.get("@/lib/strapi").strapiGraphql = async (query, variables) => {
+    elapsed += 1500;
+    return strapiResponse(print(query), variables);
+  };
+  orderOutcome = accepted;
+  lookupOrders = [];
+  sweepLookups = 0;
+  onSend = (timeoutMs) => {
+    elapsed += timeoutMs;
+  };
+  const slowly = (ms, body) =>
+    new ReadableStream({
+      pull(controller) {
+        elapsed += ms;
+        controller.enqueue(new TextEncoder().encode(body));
+        controller.close();
+      }
+    });
+  for (const [bodyMs, notified, attempt] of [
+    [0, true, 402],
+    [8000, false, 403]
+  ]) {
+    elapsed = 0;
+    sent = [];
+    delivery = createFakeCms();
+    const response = await POST(
+      new NextRequest("http://localhost/api/sendOrder", {
+        method: "POST",
+        body: slowly(bodyMs, validOrder(attempt)),
+        duplex: "half"
+      })
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).notified, notified);
+    assert.equal(sent.length, notified ? 1 : 0);
+    assert.ok(elapsed < route.maxDuration * 1000 - 1000, `${elapsed} ms`);
+  }
+});
+
 test("replays answer past the limit of new orders until the attempts run out", async () => {
   clientIp = "12.12.12.12";
   const requests = [];

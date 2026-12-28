@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
-import { CANCELLED, CONFIRMED, PROCESSING, SHIPPED, captureErrorLogs, createOrderFixtures } from "./order-fixtures.mjs";
+import { CANCELLED, CONFIRMED, ORDER_UID, PROCESSING, SHIPPED, captureErrorLogs, createOrderFixtures } from "./order-fixtures.mjs";
 import { adminClient, dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
@@ -432,6 +432,51 @@ test("a second worker accepts an edit during the original rights check without l
   assert.equal(transactionStates.includes(true), false);
 });
 
+test("a late original waits for an already claimed status edit before saving its comment", {
+  timeout: 12000,
+}, async (t) => {
+  const { product, order, bind, say } = await discussion();
+  await bind();
+  const original = say("👌");
+  const correction = edit(original, "❌");
+  const checking = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let second;
+  const unsubscribe = strapi.db.lifecycles.subscribe({
+    models: [ORDER_UID],
+    async beforeFindOne({ params }) {
+      if (params.where.id !== order.id) return;
+      unsubscribe();
+      const call = client.call.bind(client);
+      client.call = async (method, params) => {
+        if (method === "getChatMember") {
+          checking.resolve();
+          await resume.promise;
+        }
+        return call(method, params);
+      };
+      resetOrderTelegramHandler(strapi);
+      second = delivered(original);
+      await Promise.race([second, checking.promise]);
+      client.call = call;
+    },
+  });
+  t.after(unsubscribe);
+  try {
+    await delivered(correction);
+  } finally {
+    resume.resolve();
+    await second;
+  }
+  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.equal((await readComment(original)).text, "❌");
+  await delivered(original);
+  await delivered(correction);
+  assert.deepEqual(await f.stock(product), [6, 6, 6, 6]);
+  assert.equal(reactions().length, 1);
+  assert.deepEqual(await forMessage(original), []);
+});
+
 test("one write failure reply follows a failed permissions lookup across repeated deliveries", async (t) => {
   const { order, bind, say } = await discussion();
   await bind();
@@ -631,6 +676,56 @@ test("restart retries a timed-out original before the dependent edit but lets a 
   await recoverIncomingOrders(strapi);
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.equal(reactions().length, 2);
+  assert.deepEqual(await forMessage(original), []);
+});
+
+test("an item edit waits through retries of its early original without applying the edited quantity", async (t) => {
+  const { bind, order, product, say } = await discussion();
+  const remove = say("➖ 1 x1");
+  const correction = edit(remove, "➖ 1 x2");
+  await delivered(remove);
+  await delivered(correction);
+  await bind();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  client.failures.set("getChatMember", new Error("temporary"));
+  await recoverIncomingOrders(strapi, order.id);
+  await forMessage(remove).where({ is_edit: false }).update({ ready_at: 0 });
+  await recoverIncomingOrders(strapi, order.id);
+  client.failures.clear();
+  resetOrderTelegramHandler(strapi);
+  await forMessage(remove).where({ is_edit: false }).update({ ready_at: 0 });
+  await recoverIncomingOrders(strapi, order.id);
+  assert.equal((await f.storedItems(order))[0].quantity, 1);
+  assert.equal((await readComment(remove)).text, "➖ 1 x2");
+  await delivered(remove);
+  await delivered(correction);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+  assert.equal(reactions().length, 1);
+  assert.deepEqual(await forMessage(remove), []);
+});
+
+test("a bound tracking edit cannot erase the pending original or register a different parcel", async (t) => {
+  const { bind, order, say } = await discussion();
+  await bind();
+  const original = say("📦 20450000003752");
+  const correction = edit(original, "📦 20450000003753");
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  client.failures.set("getChatMember", new Error("temporary"));
+  assert.equal((await post(original)).status, 500);
+  client.failures.clear();
+  await delivered(correction);
+  assert.doesNotMatch(JSON.stringify(await forMessage(original)), /2045000000375[23]/);
+  resetOrderTelegramHandler(strapi);
+  await delivered(original);
+  await delivered(correction);
+  await delivered(original);
+  assert.deepEqual(await f.db("order_tracking_shipments").where({ order_id: order.id }).pluck("ttn"), ["20450000003752"]);
+  assert.equal((await readComment(original)).commandState.outcome, "tracking");
+  assert.equal(replies().length, 1);
+  assert.doesNotMatch(JSON.stringify([logs.logged, await readComment(original), replies()]), /2045000000375[23]/);
   assert.deepEqual(await forMessage(original), []);
 });
 
@@ -913,6 +1008,117 @@ test("a restore on the same position waits for a failed early removal without bl
   assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
   assert.deepEqual(reactions().map(({ params }) => params.message_id),
     [remove.message.message_id, restore.message.message_id]);
+});
+
+const failFirstMembershipCheck = () => {
+  const call = client.call.bind(client);
+  client.call = async (method, params) => {
+    if (method === "getChatMember") {
+      client.call = call;
+      throw new Error("temporary");
+    }
+    return call(method, params);
+  };
+};
+
+for (const early of [true, false]) {
+  test(`a partial refund waits for a failed ${early ? "early" : "bound"} payment across workers`, async (t) => {
+    const { order, say, bind } = await discussion();
+    const paid = say("💳");
+    const refund = say("💸 10");
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    failFirstMembershipCheck();
+    if (early) {
+      await delivered(paid);
+      await delivered(refund);
+      await bind();
+      await recoverIncomingOrders(strapi, order.id);
+    } else {
+      await bind();
+      assert.equal((await post(paid)).status, 500);
+    }
+    resetOrderTelegramHandler(strapi);
+    await delivered(refund);
+    const note = say("call back");
+    await delivered(note);
+    assert.equal((await readComment(note)).text, "call back");
+    assert.equal(await readComment(refund), null);
+    assert.deepEqual(replies(), []);
+    if (early) {
+      await forMessage(paid).update({ ready_at: 0 });
+      await recoverIncomingOrders(strapi, order.id);
+    } else {
+      await delivered(paid);
+    }
+    assert.deepEqual(reactions().map(({ params }) => params.message_id),
+      [paid.message.message_id, refund.message.message_id]);
+    await delivered(paid);
+    await delivered(refund);
+    const row = await f.orderRow(order);
+    assert.equal(Boolean(row.paid), true);
+    assert.equal(row.refund, "partial");
+    assert.equal(row.refund_amount, 10);
+    assert.equal(replies().length, 1);
+    assert.equal(reactions().length, 2);
+  });
+}
+
+test("a new position waits for a failed addition while an existing position can change", async (t) => {
+  const { order, product, say, bind } = await discussion();
+  const another = await f.catalog.coal(5);
+  const add = say(`➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${another.compositeId} x2`);
+  const remove = say("➖ 2 x1");
+  const independent = say("➖ 1 x1");
+  await delivered(add);
+  await delivered(remove);
+  await bind();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  failFirstMembershipCheck();
+  await recoverIncomingOrders(strapi, order.id);
+  resetOrderTelegramHandler(strapi);
+  await delivered(remove);
+  await delivered(independent);
+  assert.equal((await f.storedItems(order))[0].quantity, 1);
+  assert.equal(await readComment(remove), null);
+  await forMessage(add).update({ ready_at: 0 });
+  await recoverIncomingOrders(strapi, order.id);
+  await delivered(add);
+  await delivered(remove);
+  assert.deepEqual((await f.storedItems(order)).map(({ position, quantity }) => [position, quantity]), [[1, 1], [2, 1]]);
+  assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+  assert.deepEqual(await f.stock(another), [4, 4, 4, 4]);
+  assert.deepEqual(reactions().map(({ params }) => params.message_id),
+    [independent.message.message_id, add.message.message_id, remove.message.message_id]);
+});
+
+test("later additions and parcel positions cannot take the slot of a pending addition", async (t) => {
+  const { order, product, say, bind } = await discussion();
+  const another = await f.catalog.coal(5);
+  const add = say(`➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${another.compositeId}`);
+  const parcel = say("📦 20450000003754: 2");
+  const next = say(`➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${product.compositeId}`);
+  await bind();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  failFirstMembershipCheck();
+  assert.equal((await post(add)).status, 500);
+  await delivered(parcel);
+  await delivered(next);
+  assert.equal((await f.storedItems(order)).length, 1);
+  assert.equal(await readComment(parcel), null);
+  const stored = await forMessage(parcel).first();
+  assert.equal(stored.positions, null);
+  assert.doesNotMatch(JSON.stringify(stored), /20450000003754/);
+  resetOrderTelegramHandler(strapi);
+  await delivered(add);
+  assert.deepEqual((await f.storedItems(order)).map(({ compositeId }) => compositeId),
+    [product.compositeId, another.compositeId, product.compositeId]);
+  const shipment = await f.db("order_tracking_shipments").where({ order_id: order.id }).first();
+  assert.equal(shipment.ttn, "20450000003754");
+  assert.deepEqual(typeof shipment.positions === "string" ? JSON.parse(shipment.positions) : shipment.positions, [2]);
+  assert.doesNotMatch(JSON.stringify([logs.logged, await readComment(parcel), replies()]), /20450000003754/);
 });
 
 test("shutdown waits for a binding wake and leaves subsequent work for the next worker", { timeout: 12000 }, async () => {

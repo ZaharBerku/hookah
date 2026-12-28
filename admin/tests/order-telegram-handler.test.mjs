@@ -1941,11 +1941,17 @@ test("a payment comment edited into another command changes nothing on a redeliv
   await assert.rejects(handler.handle(update), /unreachable/);
   client.fail("getChatMember", null);
   const before = await snapshotOf(order);
-  await handle(withMessage("comment-edit", {
+  const correction = withMessage("comment-edit", {
     message_id: messageOf(update).message_id, message_thread_id: order.thread, text: "➖ 1",
-  }));
+  });
+  await handle(correction);
   assert.equal(await handle(update), "note");
+  await handle(correction, makeHandler());
+  assert.equal(await handle(update, makeHandler()), "note");
   await assertUntouched(order, before);
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+  assert.equal(replies().length, 1);
+  assertReply(messageOf(update).message_id, PAYMENT_REPLIES.edited);
 });
 
 const failingReads = async (uid, fails, work) => {
@@ -2100,6 +2106,22 @@ const pauseAdminCheck = async (update, during) => {
 const editOf = (original, text, updateId, seconds = 0) => ({
   update_id: updateId,
   edited_message: { ...original.message, text, edit_date: original.message.date + seconds },
+});
+
+test("an edit during a payment retry prevents both commands and survives replay", async () => {
+  const order = await itemOrder();
+  const original = say(order, "💳");
+  const correction = editOf(original, "💸", 100004, 1);
+  const before = await snapshotOf(order);
+  client.fail("getChatMember", new Error("temporary"));
+  await assert.rejects(handler.handle(original), { retryable: true });
+  client.fail("getChatMember", null);
+  await pauseAdminCheck(original, () => handle(correction));
+  await handle(original, makeHandler());
+  await handle(correction, makeHandler());
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+  await assertUntouched(order, before);
+  assertReply(messageOf(original).message_id, PAYMENT_REPLIES.edited);
 });
 
 const assertStaleOnce = async (update) => {

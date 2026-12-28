@@ -89,6 +89,15 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     (await strapi.db.query(ORDER_COMMENT_UID).findOne({ where: { id: commentId }, select: ["statusSet"] }))
       ?.statusSet ?? null;
 
+  const rejectEditedPayment = async (comment) => {
+    const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
+      where: { id: comment.id, statusSet: { $null: true } },
+      data: { commandState: { ...comment.state, settled: true, outcome: "rejected" } },
+    });
+    if (!marked) throw new Error("The payment rejection was not saved");
+    return { outcome: "note", refusal: "edited" };
+  };
+
   // Runs after a committed change, so a failed read must not cost the report about that change.
   const paymentWarning = async (orderId, applies, text) => {
     try {
@@ -170,11 +179,17 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const admin = !comment.state?.outcome && await authorize(described, context, payment || !comment.created);
     let result;
     try {
-      result = await context.commit(() => runOrderCommand(strapi, orderId, {
-        comment, command, admin, isEdit, shippingNote,
-        author: { authorName, authorId, commentMessageId: messageId, at: now() },
-        matchesPost: (current) => linesMatchPost(strapi, current),
-      }));
+      result = await context.commit(async (trx) => {
+        if (payment && admin && !comment.state?.settled &&
+          await context.editedOnRetry(trx) && !(await statusSetOf(comment.id))) {
+          return rejectEditedPayment(comment);
+        }
+        return runOrderCommand(strapi, orderId, {
+          comment, command, admin, isEdit, shippingNote,
+          author: { authorName, authorId, commentMessageId: messageId, at: now() },
+          matchesPost: (current) => linesMatchPost(strapi, current),
+        });
+      });
     } catch (error) {
       if (error instanceof LostClaim || shippingNote) throw error;
       const action = items ? "items were" : payment ? "payment was" : "status was";
@@ -196,6 +211,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
 
     const { outcome, repeated, refusal, problems, productProblems } = result;
+    if (payment && refusal === "edited") await reply(messageId, PAYMENT_REPLIES.edited);
     if (outcome === "ignored" || outcome === "note") return outcome;
     if (outcome === "stale") {
       await reply(messageId, REPLIES.stale, { privateReply: shippingNote });

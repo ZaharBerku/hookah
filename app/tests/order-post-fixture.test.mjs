@@ -159,3 +159,19 @@ test("display snapshot cannot mix unidentified lines into an identified order or
     assert.throws(() => buildOrderPosts({ ...input, items }), /invalid/i);
   }
 });
+
+test("an order without product ids is held to the same limits", () => {
+  const { input } = cases[0];
+  const line = { name: "Old bowl", price: 0, discount: 0, quantity: 20 };
+  const render = (items) => buildOrderPosts({ ...input, items });
+  const posts = render(Array.from({ length: 20 }, () => line));
+  assert.ok(posts.every((post) => post.snapshot === undefined));
+  assert.match(posts.at(-1).text, /2️⃣0️⃣ <b>Назва:<\/b> Old bowl/);
+  for (const items of [
+    [{ ...line, quantity: 21 }],
+    [line, { ...line, quantity: 21 }],
+    Array.from({ length: 21 }, () => line)
+  ]) {
+    assert.throws(() => render(items), /invalid/i);
+  }
+});

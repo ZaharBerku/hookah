@@ -648,12 +648,45 @@ test("an old order whose lines are damaged is bad data, even without product ids
   assert.deepEqual(sent, []);
   const valid = [
     { ...line, price: "150", quantity: "2", discount: null },
-    { ...line, price: 0, quantity: 30, discount: "10" }
+    { ...line, price: 0, quantity: 3, discount: "10" }
   ];
   orders.set(docId(50), order(50, { order: valid }));
   await authorized({ ids: [docId(50)] });
   assert.equal(sent.length, 1);
   assert.match(sent[0], /<b>Загальна сума:<\/b> 300 грн/);
+});
+
+test("an old order without product ids keeps the limits of a new one", async () => {
+  const line = { name: "Old bowl", price: "150", quantity: "1" };
+  const repostWith = async (id, items) => {
+    orders.set(docId(id), order(id, { order: items }));
+    const response = await authorized({ ids: [docId(id)] });
+    const [{ outcome, reason }] = (await response.json()).results;
+    return reason ?? outcome;
+  };
+  for (const [index, items] of [
+    [{ ...line, quantity: 21 }],
+    [{ ...line, quantity: "21" }],
+    [line, { ...line, price: 0, quantity: 30 }],
+    Array(21).fill(line)
+  ].entries()) {
+    assert.equal(await repostWith(index + 1, items), "DATA");
+  }
+  assert.deepEqual(sent, []);
+  assert.deepEqual(cms.registered, []);
+
+  for (const [index, items] of [
+    [{ ...line, quantity: 20 }],
+    [{ ...line, price: 0, quantity: "20" }],
+    Array(20).fill({ ...line, quantity: 20 })
+  ].entries()) {
+    assert.equal(await repostWith(index + 11, items), "sent");
+  }
+  const lines = [...sent.join("").matchAll(/<b>Кількість:<\/b> (\d+)/g)];
+  assert.deepEqual(
+    lines.map(([, quantity]) => quantity),
+    Array(22).fill("20")
+  );
 });
 
 test("reposting a legacy order carries its odId in the display snapshot", async () => {

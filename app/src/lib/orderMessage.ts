@@ -127,6 +127,7 @@ const validItem = (item: StoredOrderItem) =>
   item.name.trim() !== "" &&
   Number.isSafeInteger(item.quantity) &&
   item.quantity > 0 &&
+  item.quantity <= MAX_ITEM_QUANTITY &&
   Number.isFinite(item.price) &&
   item.price >= 0 &&
   item.price <= Number.MAX_SAFE_INTEGER &&
@@ -143,7 +144,6 @@ const validDisplayedItem = (item: StoredOrderItem) =>
       item.compositeId.length <= MAX_COMPOSITE_ID_LENGTH &&
       item.compositeId.trim() !== "")) &&
   item.name.length <= TELEGRAM_MESSAGE_LIMIT &&
-  item.quantity <= MAX_ITEM_QUANTITY &&
   Number.isFinite(item.discount);
 
 const deliveryLines = (input: OrderMessageInput) => {
@@ -164,15 +164,15 @@ const deliveryLines = (input: OrderMessageInput) => {
 export const buildOrderPosts = (
   input: OrderMessageInput
 ): RenderedOrderPost[] => {
-  if (input.items.length === 0 || !input.items.every(validItem)) {
+  if (
+    input.items.length === 0 ||
+    input.items.length > MAX_ORDER_ITEMS ||
+    !input.items.every(validItem)
+  ) {
     throw new Error("Invalid order items");
   }
   const identified = input.items.some(hasIdentifier);
-  if (
-    identified &&
-    (input.items.length > MAX_ORDER_ITEMS ||
-      !input.items.every(validDisplayedItem))
-  ) {
+  if (identified && !input.items.every(validDisplayedItem)) {
     throw new Error("Invalid displayed order items");
   }
   const { amount, amountWithDiscount } = calculateOrderAmounts(input.items);

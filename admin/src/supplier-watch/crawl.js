@@ -36,10 +36,7 @@ const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skippe
 const runningSuppliers = new Map();
 let dealerSampleFinished = null;
 
-/**
- * The lease decides, whatever the status says. A run without one was started by a version that had none, and only its
- * status and age tell whether it is over.
- */
+// Only legacy runs without a lease rely on status and age.
 const isRunActive = (supplier, now) => {
   if (supplier?.runLeaseUntil != null) return new Date(supplier.runLeaseUntil).getTime() >= Number(now);
   if (supplier?.lastRunStatus !== "running") return false;
@@ -1175,8 +1172,7 @@ const taskStatus = (strapi, supplier, value) => {
 };
 
 // `full` marks a run of all watches in the supplier's own mode; only a full run started by the scheduler
-// (`scheduled`) moves the night schedule. `lockWith(take)` takes the lock together with a write of its own.
-// `task` gets the ownership its writes must require. `refusal` says why a run did not take place.
+// (`scheduled`) moves the night schedule. `lockWith` can commit the lock and the caller's write together.
 const withSupplierLock = async (
   { strapi, supplier, startedAt = new Date(), full = false, scheduled = false, lockWith = null },
   task

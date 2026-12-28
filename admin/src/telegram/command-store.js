@@ -9,10 +9,7 @@ const RENEW_MS = 20 * 1000;
 // Telegram keeps an unconfirmed update for a day, so no redelivery outlives the record of it.
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
-/**
- * Received commands of one polling bot and its place in the updates. A command is claimed for LEASE_MS and renewed
- * while its owner works; every write of the owner requires the claim.
- */
+// Lease renewal can race with a takeover, so every worker write checks the command owner.
 const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
   const bot = botId ?? "unknown";
   const query = () => strapi.db.query(BOT_COMMAND_UID);
@@ -47,10 +44,7 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
     if (fresh.length > 0) await query().createMany({ data: fresh });
   };
 
-  /**
-   * Adds the commands not received before and moves the cursor to `next`, back only when the ids `restarted`.
-   * The cursor goes first: its row lock makes pollers with the same updates save them one after another.
-   */
+  // Lock the cursor first to serialize pollers saving the same updates. Only a reset of update IDs can move it back.
   const save = async (updates, { next, restarted = false }) => {
     await ensureCursor();
     const behind = { $or: [{ nextUpdateId: { $null: true } }, { nextUpdateId: { $lt: next } }] };
@@ -119,10 +113,7 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
         else letGo("lost");
         return kept;
       },
-      /**
-       * Leaves `waiting` to be started, in one transaction with `take`, which locks what is being started. Resolves
-       * false when `take` did, and rejects with nothing saved when another process owns the command now.
-       */
+      // Taking the lock and saving the remaining work must commit together or a retry could start the same run twice.
       startNext: async (waiting, take) => {
         const started = await runTransaction(
           strapi,
@@ -167,10 +158,7 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
     return work;
   };
 
-  /**
-   * Resolves null when the command is finished or another process is working on it. `row` may be from an old list, so
-   * the attempts are counted from the stored ones, and the claim fails when they change before it.
-   */
+  // Claim against the stored attempt count because the list of unfinished commands may be stale.
   const claim = async ({ id }) => {
     if (held.has(id)) return null;
     const unfinishedRow = { id, finishedAt: { $null: true } };

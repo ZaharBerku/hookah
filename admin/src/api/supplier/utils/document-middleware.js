@@ -64,10 +64,7 @@ const isLastRun = async (strapi, documentId, { lastRunAt, lastRunStatus }) => {
   return toTime(row?.lastRunAt) === toTime(lastRunAt) && (row?.lastRunStatus ?? null) === (lastRunStatus ?? null);
 };
 
-/**
- * An empty `lastScheduledRunAt` makes the supplier due again, but a form also sends one that was empty when it loaded.
- * So it counts while the last run sent with it is still the last one, and never in a form that shows no last run.
- */
+// A full form can echo a blank schedule. Only clear it if the run shown is still current.
 const saveEmptySchedule = (strapi, params, data, next) => {
   const form = sentForm(strapi, params.documentId);
   const namesOnlyChanges = !form || Object.keys(form).length === 1;
@@ -83,10 +80,7 @@ const saveEmptySchedule = (strapi, params, data, next) => {
   return next();
 };
 
-/**
- * Only the watch writes the run fields, past the documents service. The admin form sends back every attribute it
- * loaded, and old run fields among them would end a run that goes on or bring back one that ended.
- */
+// The watch owns run state. Stale admin forms could otherwise revive a finished run or end an active one.
 const supplierRunFieldsMiddleware = (strapi) => async (context, next) => {
   const { uid, action, params } = context;
   if (uid !== SUPPLIER_UID) return next();

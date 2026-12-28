@@ -24,10 +24,7 @@ const sameText = (part, stored, sent) => {
   return typeof stored === "string" && body(stored) === body(sent);
 };
 
-/**
- * Takes a channel message for a delivery in the caller's transaction, with the post itself in `data` once it is
- * complete. Until then the row has no order and no part, so the discussion of the message accepts no commands.
- */
+// Until registration, a reserved message has no order or part, so its discussion cannot accept commands.
 const takeMessage = async (trx, t, messageId, deliveryId, { data = {}, now = new Date() } = {}) => {
   const c = t.columns;
   await t.posts(trx).insert({
@@ -58,10 +55,7 @@ const storedCopy = async (trx, t, orderId, batch, messageId) => {
   return Number(count) === posts.length ? posts : [];
 };
 
-/**
- * Stores the sent parts of one order in the caller's transaction and reads them back. The messages have to be all new
- * or exactly the copy that is already registered, which is compared with them and never rewritten.
- */
+// A retry must match one complete registered copy. Never mix new and registered parts or rewrite a post.
 const registerInTransaction = async (context, orderId, posts, { firstPart = 1, deliveryId = null, now = new Date() } = {}) => {
   const { strapi, trx, t } = context;
   const c = t.columns;

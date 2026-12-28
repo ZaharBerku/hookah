@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 const require = createRequire(import.meta.url);
 const { TelegramError, botTokenOf, createTelegramClient, readTarget, sendRunReport, timeoutMsOf } = require("../src/supplier-watch/telegram.js");
 const shared = require("../src/telegram/client.js");
+const { groupTargetsOf } = require("../src/telegram/group-settings.js");
 const { MESSAGE_LIMIT } = require("../src/supplier-watch/report.js");
 
 const TOKEN = "123456:secret-bot-token";
@@ -51,6 +52,38 @@ const runResult = (lines = 0) => ({
     ],
   },
   apply: { changes: [], warnings: [], heldBack: [], excluded: [] },
+});
+
+describe("group bot targets", () => {
+  test("missing settings leave the chat and both topics unset", () => {
+    const empty = { chatId: null, reportThreadId: null, reviewsThreadId: null };
+    assert.deepEqual(groupTargetsOf(null), empty);
+    assert.deepEqual(groupTargetsOf(), empty);
+  });
+
+  test("report and review topics each preserve zero independently of the chat", () => {
+    assert.deepEqual(
+      groupTargetsOf({ telegramChatId: " -100777 ", telegramThreadId: 42, reviewsThreadId: 0 }),
+      { chatId: "-100777", reportThreadId: 42, reviewsThreadId: 0 }
+    );
+    assert.deepEqual(
+      groupTargetsOf({ telegramChatId: " ", telegramThreadId: 0, reviewsThreadId: 31 }),
+      { chatId: null, reportThreadId: 0, reviewsThreadId: 31 }
+    );
+  });
+
+  test("invalid or absent topics never inherit the other topic", () => {
+    for (const invalid of [null, undefined, "12", 1.5]) {
+      assert.deepEqual(
+        groupTargetsOf({ telegramThreadId: invalid, reviewsThreadId: 31 }),
+        { chatId: null, reportThreadId: null, reviewsThreadId: 31 }
+      );
+      assert.deepEqual(
+        groupTargetsOf({ telegramThreadId: 42, reviewsThreadId: invalid }),
+        { chatId: null, reportThreadId: 42, reviewsThreadId: null }
+      );
+    }
+  });
 });
 
 describe("supplier watch Telegram client", () => {

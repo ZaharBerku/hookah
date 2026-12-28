@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { after, before, beforeEach, describe, test } from "node:test";
 
-import { CANCELLED, CONFIRMED, DONE, ORDER_UID, SHIPPED, captureErrorLogs, createOrderFixtures } from "./order-fixtures.mjs";
+import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING, SHIPPED, captureErrorLogs, createOrderFixtures } from "./order-fixtures.mjs";
 import { SRC, load } from "./support/storefront-modules.mjs";
 import { startStrapi } from "./support/strapi.mjs";
 import { fakeClient } from "./support/telegram-client.mjs";
@@ -75,8 +75,13 @@ before(async () => {
     if (String(url).startsWith("https://api.telegram.org/")) return telegramFetch(init);
     const action = /\/(claim-notification|mark-notified)$/.exec(String(url))?.[1];
     if (action) cms.actions.push(action);
+    const kind = action && (JSON.parse(init.body).delivery.outcome ? "receipt" : "claim");
+    if (cms.hold[kind]?.shift()) {
+      cms.held.push(() => realFetch(url, { ...init, signal: undefined }).then((response) => response.json()));
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    }
     const response = await realFetch(url, init);
-    if (action && cms.lose[JSON.parse(init.body).delivery.outcome ? "receipt" : "claim"]?.shift()) {
+    if (cms.lose[kind]?.shift()) {
       await response.text();
       throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
     }
@@ -95,7 +100,7 @@ after(async () => {
 });
 beforeEach(async (t) => {
   telegram = { messages: [], plan: [] };
-  cms = { lose: {}, actions: [] };
+  cms = { lose: {}, hold: {}, held: [], actions: [] };
   logged = [];
   console.error = (...values) => logged.push(values.map((value) => value?.message ?? String(value)).join(" "));
   errors = captureErrorLogs(strapi);
@@ -178,6 +183,13 @@ const assertRegistered = async (order, parts, messages = telegram.messages) => {
   assert.equal(new Set(rows.map((row) => row.deliveryId)).size, 1);
   assert.ok(rows[0].deliveryId);
   return rows;
+};
+
+/** Delivers the calls the network kept back until their sender had given up. */
+const deliverHeld = async () => {
+  const answers = [];
+  for (const send of cms.held.splice(0)) answers.push((await send()).data.delivery);
+  return answers;
 };
 
 const expireLease = async (order) => {
@@ -457,6 +469,105 @@ describe("an unknown outcome", () => {
   }
 });
 
+describe("an attempt that was dismissed", () => {
+  const dismissed = async () => {
+    const order = await shortOrder();
+    telegram.plan = ["lost"];
+    const decision = { part: 1, attempt: (await uncertain(repost(order), 1)).attempt, messageId: null };
+    return { order, decision, early: telegram.messages[0] };
+  };
+  const decide = (order, decision) =>
+    call(order, "claim-notification", { delivery: { version: 1, owner: owner(), repost: true, resolve: decision } });
+  const setItems = (order, items) => f.orders().where("id", order.id).update({ order: JSON.stringify(items) });
+
+  const operations = {
+    "the decision came without parts": async (order, decision) => {
+      for (let round = 0; round < 2; round += 1) {
+        assert.deepEqual((await decide(order, decision)).body.data.delivery, { state: "none" });
+      }
+    },
+    "the order could not be rendered": async (order, decision) => {
+      const items = await f.storedItems(order);
+      await setItems(order, [{ ...items[0], price: null }]);
+      assert.equal((await repost(order, decision)).reason, "DATA");
+      await setItems(order, items);
+    },
+    "the order was closed and opened again": async (order, decision) => {
+      await f.updateOrder(order, { orderStatus: CONFIRMED });
+      await decide(order, decision);
+      assert.equal((await sweep()).found, 0);
+      await f.updateOrder(order, { orderStatus: PROCESSING });
+    },
+    "a sender without parts claimed the order and gave up": async (order, decision) => {
+      await decide(order, decision);
+      await expireLease(order);
+      const claims = [await call(order, "claim-notification"), await call(order, "claim-notification")];
+      assert.deepEqual(claims.map(({ body }) => body.data.claimed), [true, false]);
+      assert.equal((await claimAs(order, owner())).delivery.state, "busy");
+    },
+    "the order was silenced": async (order, decision) => {
+      await decide(order, decision);
+      assert.equal((await call(order, "mark-notified")).body.data.marked, true);
+    },
+    "another text was refused by Telegram": async (order, decision) => {
+      await decide(order, decision);
+      await expireLease(order);
+      const { name } = await read(order);
+      await f.updateOrder(order, { name: "Corrected" });
+      telegram.plan = ["refused"];
+      assert.equal((await deliver(order)).reason, "SEND");
+      await f.updateOrder(order, { name });
+    },
+  };
+  for (const [name, operation] of Object.entries(operations)) {
+    test(`its late forward proves nothing about the next one after ${name}`, async () => {
+      const { order, decision, early } = await dismissed();
+      await operation(order, decision);
+      await expireLease(order);
+      telegram.plan = ["lost"];
+      const { attempt } = await uncertain(repost(order), 1);
+      assert.equal(telegram.messages.at(-1).text, early.text);
+      const thread = await forward(early);
+      assert.equal((await findPostByThread(strapi, thread)).orderId, null);
+      assert.equal((await state(order)).parts[0], "sending");
+      assert.equal((await uncertain(repost(order, decision), 1)).attempt, attempt);
+      const late = telegram.messages.at(-1).id;
+      assert.equal((await repost(order, { part: 1, attempt, messageId: late })).outcome, "sent");
+      assert.deepEqual((await storedPosts(order)).map((row) => Number(row.channelMessageId)), [late]);
+      assert.equal(telegram.messages.length, 2);
+    });
+  }
+
+  test("gets no receipt and no part for its sender any more", async () => {
+    const order = await longOrder();
+    const [first, second] = [owner(), owner()];
+    const { delivery: step } = await claimAs(order, first);
+    await expireLease(order);
+    const decision = { part: 1, attempt: step.attempt, messageId: null };
+    await decide(order, decision);
+    assert.equal((await recordAs(order, first, step, { outcome: "sent", messageId: (messageId += 1), more: true })).status, 409);
+    assert.deepEqual((await claimAs(order, first)).delivery, { state: "paused" });
+    assert.deepEqual(await state(order), { ...PENDING, parts: ["waiting", "waiting"] });
+    const { delivery: next } = await claimAs(order, second);
+    assert.deepEqual([next.state, next.part], ["next", 1]);
+    assert.deepEqual((await decide(order, decision)).body.data.delivery, { state: "busy" });
+  });
+
+  test("is remembered in a bounded list", async () => {
+    const { order, decision, early } = await dismissed();
+    let next = decision;
+    for (let round = 0; round < 14; round += 1) {
+      telegram.plan = ["vanished"];
+      next = { ...decision, attempt: (await uncertain(repost(order, next), 1)).attempt };
+    }
+    const [{ dismissed: kept }] = (await read(order)).notifyDelivery.parts;
+    assert.equal(kept.length, 10);
+    assert.equal((await repost(order, decision)).reason, "CONFLICT");
+    await forward(early);
+    assert.equal((await state(order)).parts[0], "sending");
+  });
+});
+
 describe("a message that is already confirmed", () => {
   const unfinished = async () => {
     const order = await longOrder();
@@ -588,6 +699,80 @@ describe("ownership", () => {
   });
 });
 
+describe("a call that arrives after its sender has given up", () => {
+  const assertReleased = async (order, answers) => {
+    assert.deepEqual(answers, answers.map(() => ({ state: "paused" })));
+    assert.deepEqual(await state(order), { ...PENDING, parts: ["sent", "waiting"] });
+    assert.deepEqual(await sweep(), { found: 1, sent: 1, skipped: 0, failed: 0 });
+    assert.deepEqual(sentParts(), ["1", "2"]);
+    await assertRegistered(order, await render(order));
+  };
+
+  test("a receipt that asks for more does not take back a part its sender released", async () => {
+    const order = await longOrder();
+    cms.hold = { receipt: [true, true] };
+    assert.equal((await deliver(order)).reason, "INCOMPLETE");
+    await assertReleased(order, await deliverHeld());
+  });
+
+  for (const kind of ["receipt", "claim"]) {
+    test(`a ${kind} does not hand out a part Telegram has refused since`, async () => {
+      const order = await longOrder();
+      cms.hold = { [kind]: [true] };
+      telegram.plan = ["ok", "refused"];
+      assert.deepEqual(await deliver(order), { outcome: "failed", reason: "SEND", part: 2 });
+      await assertReleased(order, await deliverHeld());
+    });
+  }
+
+  for (const [held, parts] of [[1, ["waiting"]], [2, []]]) {
+    test(`${held} of 2 claims do not start the delivery their sender has cancelled`, async () => {
+      const order = await shortOrder();
+      cms.hold = { claim: Array(held).fill(true) };
+      cms.lose = { claim: [true] };
+      assert.equal((await deliver(order)).reason, "CLAIM");
+      assert.deepEqual(await deliverHeld(), Array(held).fill({ state: "paused" }));
+      assert.deepEqual(await state(order), { ...PENDING, parts });
+      assert.equal((await deliver(order)).outcome, "sent");
+      assert.equal(telegram.messages.length, 1);
+      await assertRegistered(order, await render(order));
+    });
+  }
+
+  test("a cancellation without a delivery neither ends the claim of a sender without parts nor touches a posted order", async () => {
+    const order = await shortOrder();
+    assert.equal((await call(order, "claim-notification")).body.data.claimed, true);
+    const cancel = () => call(order, "claim-notification", { delivery: { version: 1, owner: owner(), outcome: "not-sent" } });
+    assert.deepEqual((await cancel()).body.data.delivery, { state: "paused" });
+    assert.equal((await call(order, "claim-notification")).body.data.claimed, false);
+    assert.equal((await claimAs(order, owner())).delivery.state, "busy");
+    await expireLease(order);
+    assert.equal((await deliver(order)).outcome, "sent");
+    await cancel();
+    await assertRegistered(order, await render(order));
+  });
+
+  test("the part goes to the next sender while the released one keeps asking", async () => {
+    const order = await longOrder();
+    const [first, second] = [owner(), owner()];
+    const { delivery: step } = await claimAs(order, first);
+    const receipt = { outcome: "sent", messageId: (messageId += 1) };
+    const ask = (more) => recordAs(order, first, step, { ...receipt, more }).then(({ body }) => body.data.delivery);
+    assert.equal((await ask(true)).part, 2);
+    assert.deepEqual([await ask(false), await ask(true), await ask(false)], Array(3).fill({ state: "paused" }));
+    assert.deepEqual((await claimAs(order, first)).delivery, { state: "paused" });
+    const { delivery: next } = await claimAs(order, second);
+    assert.deepEqual([next.state, next.part], ["next", 2]);
+    assert.deepEqual([await ask(true), await ask(false)], Array(2).fill({ state: "busy" }));
+    assert.deepEqual((await claimAs(order, second)).delivery, next);
+    const unknown = () => recordAs(order, second, next, { outcome: "unknown", more: true }).then(({ body }) => body.data.delivery);
+    const expected = { state: "uncertain", part: 2, attempt: next.attempt };
+    assert.deepEqual([await unknown(), await unknown()], [expected, expected]);
+    const done = await recordAs(order, second, next, { outcome: "sent", messageId: (messageId += 1) });
+    assert.deepEqual(done.body.data.delivery, { state: "done", posts: 2 });
+  });
+});
+
 describe("a commit the database refuses", () => {
   test("a refused registration keeps the receipts and finishes after the order left processing", async (t) => {
     const order = await longOrder();
@@ -680,6 +865,30 @@ describe("silenced orders, older senders and missing rights", () => {
     const copy = (await render(started)).map(({ text }) => ({ messageId: (messageId += 1), text }));
     assert.equal((await call(started, "mark-notified", { posts: copy })).status, 409);
     assert.deepEqual(await state(started), { ...PENDING, parts: ["sent", "waiting"] });
+  });
+
+  test("two copies of the deployed sender are registered apart, and a mix of them is refused", async () => {
+    const order = await longOrder();
+    const copy = async () => (await render(order)).map(({ text }) => ({ messageId: (messageId += 1), text }));
+    const mark = (posts) => call(order, "mark-notified", { posts });
+    const [first, second] = [await copy(), await copy()];
+    for (const posts of [first, second]) assert.equal((await mark(posts)).status, 200);
+    await strapi.db.settleTransactionHooks();
+    const stored = await storedPosts(order);
+    for (const old of [false, true]) {
+      if (old) await f.db("order_posts").whereIn("id", stored.map(({ id }) => id)).update({ delivery_id: null });
+      const before = await storedPosts(order);
+      for (const mixed of [[first[0], second[1]], [second[0], first[1]]]) assert.equal((await mark(mixed)).status, 409);
+      for (const posts of [first, second]) {
+        assert.deepEqual((await mark(posts)).body, { data: { id: order.id, marked: false, posts: 2 } });
+      }
+      await strapi.db.settleTransactionHooks();
+      assert.deepEqual(await storedPosts(order), before);
+    }
+    const ids = stored.map((row) => row.deliveryId);
+    assert.ok(ids[0] && ids[2]);
+    assert.notEqual(ids[0], ids[2]);
+    assert.deepEqual(ids, [ids[0], ids[0], ids[2], ids[2]]);
   });
 
   test("a token without the claim right leaves the order recoverable and sends nothing", async (t) => {
@@ -813,6 +1022,133 @@ describe("an order that changed or was posted before the claim", () => {
   });
 });
 
+describe("several copies of an order without its dates", () => {
+  const forget = (order) => f.orders().where("id", order.id).update({ notified_at: null, posted_at: null, notify_claimed_at: null });
+  const asText = ({ text }) => ({ text });
+  const add = async (order, parts, { old = false, ids = parts.map(() => (messageId += 1)) } = {}) => {
+    const posts = parts.map((part, index) => ({ ...part, messageId: ids[index] }));
+    await registerOrderPosts(strapi, order.id, posts);
+    if (old) await rowsOf(posts).update({ delivery_id: null });
+    return posts;
+  };
+  const rowsOf = (posts) => f.db("order_posts").whereIn("channel_message_id", posts.map((post) => post.messageId));
+  const layouts = async (order) => {
+    const stored = await read(order);
+    return [stored, { ...stored, address: "City ".repeat(500) }].map((source) => buildStoredOrderPosts(source, order.id));
+  };
+  const assertConflict = async (order) => {
+    await strapi.db.settleTransactionHooks();
+    await forget(order);
+    const posts = await storedPosts(order);
+    for (const again of [() => repost(order), () => deliver(order)]) {
+      assert.equal((await again()).reason, "CONFLICT");
+      await expireLease(order);
+    }
+    assert.deepEqual((await call(order, "claim-notification")).body.data, { id: order.id, claimed: false, notified: false });
+    assert.deepEqual(await state(order), { ...PENDING, parts: null });
+    assert.deepEqual(await storedPosts(order), posts);
+    assert.deepEqual(telegram.messages, []);
+  };
+  const assertRecovered = async (order) => {
+    await strapi.db.settleTransactionHooks();
+    const posts = await storedPosts(order);
+    for (const again of [() => repost(order), () => deliver(order)]) {
+      await forget(order);
+      assert.equal((await again()).outcome, "sent");
+      assert.deepEqual(await state(order), FINISHED);
+    }
+    await strapi.db.settleTransactionHooks();
+    assert.deepEqual(await storedPosts(order), posts);
+    assert.deepEqual(telegram.messages, []);
+  };
+
+  for (const [name, firstAs, secondAs] of [
+    ["with display data", (part) => part, (part) => part],
+    ["of which one is older", asText, (part) => part],
+    ["of an older sender", asText, asText],
+  ]) {
+    test(`copies ${name} in different layouts are recovered while they show the same lines`, async () => {
+      const order = await longOrder();
+      const [two, three] = await layouts(order);
+      assert.deepEqual([two.length, three.length], [2, 3]);
+      await add(order, two.map(firstAs));
+      await add(order, three.map(secondAs));
+      await assertRecovered(order);
+    });
+
+    test(`copies ${name} that show different lines set no dates`, async () => {
+      const order = await longOrder();
+      const stored = await read(order);
+      const [two] = await layouts(order);
+      const changed = { ...stored, order: stored.order.map((item, index) => (index ? item : { ...item, quantity: 2 })) };
+      await add(order, two.map(firstAs));
+      await add(order, buildStoredOrderPosts(changed, order.id).map(secondAs));
+      await assertConflict(order);
+    });
+  }
+
+  test("old copies in different layouts are told apart by the order and the marks of their parts", async () => {
+    for (const mix of [([two, three]) => [two, three], ([two, three]) => [three, two, three]]) {
+      const order = await longOrder();
+      for (const parts of mix(await layouts(order))) await add(order, parts.map(asText), { old: true });
+      await assertRecovered(order);
+    }
+  });
+
+  test("old copies whose parts can be combined in several ways set no dates", async () => {
+    const order = await longOrder();
+    const [two] = await layouts(order);
+    const [a, b, c, d] = Array.from({ length: 4 }, () => (messageId += 1));
+    await add(order, two.map(asText), { old: true, ids: [a, c] });
+    await add(order, two.map(asText), { old: true, ids: [b, d] });
+    await assertConflict(order);
+  });
+
+  for (const [name, damage] of Object.entries({
+    "has lost its text": { text: null },
+    "has an empty text": { text: " " },
+    "shows no lines": { text: "🔄\nPrivate Buyer" },
+    "shows other totals": { text: (text) => text.replace(/(?<=сума:<\/b> )\d+/, "1") },
+  })) {
+    test(`a post that ${name} is not recovered, alone or next to a whole copy`, async () => {
+      for (const old of [true, false]) {
+        const order = await shortOrder();
+        const [part] = (await render(order)).map(asText);
+        const posts = await add(order, [part], { old });
+        await rowsOf(posts).update(typeof damage.text === "function" ? { text: damage.text(part.text) } : damage);
+        await assertConflict(order);
+        await add(order, await render(order));
+        await assertConflict(order);
+      }
+    });
+  }
+
+  test("posts of an order over the current limits are recovered although it cannot be rendered any more", async () => {
+    const order = await shortOrder();
+    const setQuantity = (quantity) =>
+      f.orders().where("id", order.id).update({ order: JSON.stringify([{ name: "Old bowl", price: 150, quantity }]) });
+    await setQuantity(2);
+    const [{ text }] = await render(order);
+    await setQuantity(30);
+    await assert.rejects(render(order));
+    await add(order, [{ text: text.replace("Кількість:</b> 2", "Кількість:</b> 30").replaceAll(" 300 грн", " 4500 грн") }], { old: true });
+    await assertRecovered(order);
+  });
+
+  test("a whole copy does not cover for one that misses a part or has damaged display data", async () => {
+    const order = await longOrder();
+    const parts = await render(order);
+    const [, copy] = [await add(order, parts), await add(order, parts)];
+    await assertRecovered(order);
+    const { snapshot } = (await storedPosts(order)).at(-1);
+    await rowsOf([copy[1]]).update({ snapshot: null });
+    await assertConflict(order);
+    await rowsOf([copy[1]]).update({ snapshot: JSON.stringify(snapshot) });
+    await strapi.db.query(ORDER_POST_UID).delete({ where: { channelMessageId: copy[1].messageId } });
+    await assertConflict(order);
+  });
+});
+
 describe("a busy shop", () => {
   test("two new orders before every sweep hold up neither a delivery to finish nor each other", async (t) => {
     const older = await shortOrder();
@@ -912,9 +1248,17 @@ describe("copies and rendered data", () => {
       await f.orders().where("id", order.id).update({ order: JSON.stringify(items) });
       return order;
     };
+    const unidentified = async (count, change) => {
+      const order = await shortOrder();
+      const line = { name: "Old bowl", price: "150", quantity: "1", ...change };
+      await f.orders().where("id", order.id).update({ order: JSON.stringify(Array(count).fill(line)) });
+      return order;
+    };
     const broken = [
       await legacy({ id: null, odId: null, compositeId: null }),
       await legacy({ quantity: 21 }),
+      await unidentified(1, { quantity: MAX_ITEM_QUANTITY + 1 }),
+      await unidentified(MAX_ORDER_ITEMS + 1),
       await legacy({ name: "x".repeat(5000) }),
       ...(await Promise.all([{}, [], [null], "{", [{ name: "Old", price: null, quantity: 1 }], [{ name: "Old", price: 100, quantity: 0 }],
         [{ name: " ", price: 100, quantity: 1 }], [{ name: "Old", price: 100, quantity: 1, discount: "half" }]].map(async (items) => {
@@ -931,5 +1275,11 @@ describe("copies and rendered data", () => {
     for (const order of broken) await expireLease(order);
     assert.deepEqual(await sweep({ limit: 1, candidates: 1 }), { found: 1, sent: 1, skipped: 0, failed: 0 });
     assert.deepEqual(await state(good), FINISHED);
+
+    const largest = await unidentified(MAX_ORDER_ITEMS, { quantity: String(MAX_ITEM_QUANTITY) });
+    telegram.messages = [];
+    assert.equal((await repost(largest)).outcome, "sent");
+    assert.equal([...telegram.messages.map(({ text }) => text).join("").matchAll(/Кількість:<\/b> 20\n/g)].length, MAX_ORDER_ITEMS);
+    assert.deepEqual(await state(largest), FINISHED);
   });
 });

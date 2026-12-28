@@ -259,4 +259,19 @@ const postMatchesItems = (baseTexts, items) => {
   );
 };
 
-module.exports = { patchPostTexts, postMatchesItems };
+/** The lines and totals a copy without display data shows, null when they do not make up a whole order. */
+const readTextDisplay = (baseTexts) => {
+  const text = baseTexts.join("\n");
+  const blocks = [...text.matchAll(ITEM_BLOCK)];
+  const [amounts, discounted] = [AMOUNT_LINE, DISCOUNTED_AMOUNT_LINE].map((pattern) => [...text.matchAll(pattern)]);
+  const whole = blocks.length > 0 && blocks.every(([, , emoji], index) => emoji === keycap(index + 1)) &&
+    amounts.length === 1 && discounted.length === 1;
+  return whole ? {
+    lines: blocks.map(([, , , name, , quantity, price, discount]) => ({
+      name, quantity: Number(quantity), price: Number(price), discount: Number(discount),
+    })),
+    totals: [Number(amounts[0][1]), Number(discounted[0][1])],
+  } : null;
+};
+
+module.exports = { patchPostTexts, postMatchesItems, readTextDisplay };

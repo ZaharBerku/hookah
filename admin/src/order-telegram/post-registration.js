@@ -4,8 +4,8 @@ const { randomBytes } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { queueActiveRefresh } = require("./active-scheduler");
 const { queueOrderPin } = require("./pins");
-const { readOrderDisplay } = require("./post-reads");
-const { getPostTables, parseJson } = require("./post-tables");
+const { readOrderDisplay, readOriginals, splitCopies } = require("./post-reads");
+const { getPostTables } = require("./post-tables");
 
 /** The posts cannot be stored without changing a post that is already registered. */
 class PostConflictError extends Error {
@@ -43,21 +43,17 @@ const takeMessage = async (trx, t, messageId, deliveryId, { data = {}, now = new
   if (!taken) throw new PostConflictError(`Message ${messageId} belongs to another delivery`);
 };
 
-/** The rows a registered copy consists of. Copies of older senders are told apart only while there is one of them. */
-const storedCopy = async (trx, t, orderId, posts, { batch, firstPart, added }) => {
-  const c = t.columns;
-  const messageIds = posts.map(({ messageId }) => messageId);
-  const linked = t.links(trx).where(t.link.order, orderId).select(t.link.post);
-  const rows = await t.posts(trx).whereIn("id", linked).where(c.deliveryId, batch).whereNotNull(c.part)
-    .orderBy([c.part, c.channelMessageId])
-    .select(c.channelMessageId, c.part, c.text, c.baseText, c.snapshot, c.snapshotVersion);
-  if (batch) {
-    const [{ count }] = await t.posts(trx).where(c.deliveryId, batch).count({ count: "id" });
-    return Number(count) === rows.length ? rows : [];
+/** The registered copy with the message, or nothing when its posts cannot be told from those of another copy. */
+const storedCopy = async (trx, t, orderId, batch, messageId) => {
+  const originals = await readOriginals(trx, t, orderId);
+  if (!batch) {
+    const copy = splitCopies(originals.filter((post) => !post.deliveryId))
+      .find(({ posts }) => posts.some((post) => post.channelMessageId === messageId));
+    return copy?.certain ? copy.posts : [];
   }
-  const originals = rows.filter((row) => row[c.baseText] !== "" && row[c.part] >= firstPart);
-  const single = new Set(originals.map((row) => row[c.part])).size === originals.length;
-  return single && !added ? originals : rows.filter((row) => messageIds.includes(Number(row[c.channelMessageId])));
+  const posts = originals.filter((post) => post.deliveryId === batch);
+  const [{ count }] = await t.posts(trx).where(t.columns.deliveryId, batch).count({ count: "id" });
+  return Number(count) === posts.length ? posts : [];
 };
 
 /**
@@ -70,8 +66,7 @@ const registerInTransaction = async (trx, t, orderId, posts, { firstPart = 1, de
     .whereNotNull(c.part).select(c.deliveryId);
   if (known.length > 0 && known.length !== posts.length) throw new PostConflictError();
   const added = known.length === 0;
-  const structured = posts.some((post) => post.snapshot);
-  const batch = added ? deliveryId ?? (structured ? newId() : null) : known[0][c.deliveryId];
+  const batch = added ? deliveryId ?? newId() : known[0][c.deliveryId];
   for (const [index, post] of (added ? posts : []).entries()) {
     const part = firstPart + index;
     await takeMessage(trx, t, post.messageId, batch, {
@@ -94,18 +89,18 @@ const registerInTransaction = async (trx, t, orderId, posts, { firstPart = 1, de
     }).onConflict([t.link.post, t.link.order]).ignore();
   }
 
-  const rows = await storedCopy(trx, t, orderId, posts, { batch, firstPart, added });
-  const registered = rows.length === posts.length && (deliveryId === null || batch === deliveryId) &&
+  const copy = await storedCopy(trx, t, orderId, batch, posts[0].messageId);
+  const registered = copy.length === posts.length && (deliveryId === null || batch === deliveryId) &&
     posts.every((post, index) => {
-      const row = rows[index];
-      return Number(row[c.channelMessageId]) === post.messageId &&
-        row[c.part] === firstPart + index &&
-        sameText(row[c.part], row[c.baseText] ?? row[c.text], post.text) &&
-        row[c.snapshotVersion] === (post.snapshot?.version ?? null) &&
-        isDeepStrictEqual(parseJson(row[c.snapshot]), post.snapshot ?? null);
+      const stored = copy[index];
+      return stored.channelMessageId === post.messageId &&
+        stored.part === firstPart + index &&
+        sameText(stored.part, stored.baseText ?? stored.text, post.text) &&
+        stored.snapshotVersion === (post.snapshot?.version ?? null) &&
+        isDeepStrictEqual(stored.snapshot, post.snapshot ?? null);
     });
   if (!registered) throw new PostConflictError();
-  return rows.length;
+  return copy.length;
 };
 
 const announcePosts = (strapi, orderId) => {

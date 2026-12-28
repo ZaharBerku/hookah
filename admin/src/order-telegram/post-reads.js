@@ -1,21 +1,26 @@
 "use strict";
 
+const { isDeepStrictEqual } = require("node:util");
 const { orderAmounts } = require("../api/order/utils/order-item-changes");
 const { ORDER_POST_UID } = require("./content-types");
-const { postMatchesItems } = require("./post-body");
+const { postMatchesItems, readTextDisplay } = require("./post-body");
 const { matchesDisplay, readPostDisplay } = require("./post-display");
 const { parseJson } = require("./post-tables");
 
 const PART_LINE = /^\s*№ \S+ \((\d+)\/(\d+)\)\s*$/mu;
+const SINGLE_LINE = /^\s*№ \S+\s*$/mu;
 
 const hasSnapshot = (post) => post.snapshotVersion != null || post.snapshot != null;
 
-const readOrderDisplay = (posts, firstPart = 1) => {
-  const display = readPostDisplay(posts, firstPart);
+const withRightTotals = (display) => {
   if (!display) return display;
   const { amount, amountWithDiscount } = orderAmounts(display.lines);
   return display.totals[0] === amount && display.totals[1] === amountWithDiscount ? display : null;
 };
+
+const readOrderDisplay = (posts, firstPart = 1) => withRightTotals(readPostDisplay(posts, firstPart));
+
+const baseTextOf = (post) => post.baseText ?? post.text ?? "";
 
 const commonDisplay = (copies, displays) => {
   if (displays.includes(null)) return null;
@@ -28,8 +33,7 @@ const commonDisplay = (copies, displays) => {
       if (display.lines.length !== reference.lines.length || !matchesDisplay(reference, display.lines)) return null;
     } else {
       if (copy.some((post, i) => post.part !== i + 1)) return null;
-      const bases = copy.map((post) => post.baseText ?? post.text ?? "");
-      if (!postMatchesItems(bases, reference.lines)) return null;
+      if (!postMatchesItems(copy.map(baseTextOf), reference.lines)) return null;
     }
   }
   return reference;
@@ -85,25 +89,73 @@ const areAllParts = (texts) =>
     return part === undefined || (Number(part) === index + 1 && Number(total) === texts.length);
   });
 
-const isWholeCopy = (copy) => {
-  const display = readOrderDisplay(copy);
-  if (display !== undefined) return display !== null;
-  return copy.every((post, index) => post.part === index + 1) &&
-    areAllParts(copy.map((post) => post.baseText ?? post.text ?? ""));
+const totalPartsOf = (post) => {
+  if (hasSnapshot(post)) return post.snapshot?.total;
+  const text = baseTextOf(post);
+  return Number(PART_LINE.exec(text)?.[2]) || (SINGLE_LINE.test(text) ? 1 : undefined);
 };
 
-const COPY_COLUMNS = ["part", "channelMessageId", "text", "baseText", "header", "snapshotVersion", "snapshot", "deliveryId"];
+/**
+ * Tells apart the copies of senders that stored no delivery ID. The parts of a copy went out in order, so a part follows
+ * the previous one of its copy. A copy is `certain` when the same posts cannot be divided so that it would differ.
+ */
+const splitCopies = (posts) => {
+  const copies = [];
+  for (const post of [...posts].sort((a, b) => a.channelMessageId - b.channelMessageId)) {
+    const total = totalPartsOf(post);
+    const open = post.part === 1 ? [] :
+      copies.filter((copy) => copy.total === total && copy.posts.at(-1).part === post.part - 1);
+    if (open.length === 0) {
+      copies.push({ total, posts: [post], certain: true });
+      continue;
+    }
+    if (open.length > 1) for (const copy of open) copy.certain = false;
+    open[0].posts.push(post);
+  }
+  return copies;
+};
 
-/** The original posts of an order as the caller's transaction sees them, one list per copy. */
-const readOriginalCopies = async (trx, t, orderId) => {
+const ORIGINAL_COLUMNS = ["part", "channelMessageId", "text", "baseText", "header", "snapshotVersion", "snapshot", "deliveryId"];
+
+/** The posts of an order as they were sent, without the continuations added later, as the transaction sees them. */
+const readOriginals = async (trx, t, orderId) => {
   const { part, channelMessageId } = t.columns;
   const rows = await t.posts(trx)
     .whereIn("id", t.links(trx).where(t.link.order, orderId).select(t.link.post))
     .whereNotNull(part)
     .whereNotNull(channelMessageId)
     .orderBy([part, channelMessageId])
-    .select("id", Object.fromEntries(COPY_COLUMNS.map((name) => [name, t.columns[name]])));
-  return copiesOf(rows.filter((post) => post.baseText !== "").map((post) => ({ ...post, snapshot: parseJson(post.snapshot) })));
+    .select("id", Object.fromEntries(ORIGINAL_COLUMNS.map((name) => [name, t.columns[name]])));
+  return rows.filter((post) => post.baseText !== "")
+    .map((post) => ({ ...post, channelMessageId: Number(post.channelMessageId), snapshot: parseJson(post.snapshot) }));
+};
+
+/** What a whole copy without display data shows. Its texts have to hold every part, line and total. */
+const readCopyText = (copy) => {
+  const texts = copy.map(baseTextOf);
+  const inOrder = copy.every((post, index) =>
+    post.part === index + 1 && (index === 0 || post.channelMessageId > copy[index - 1].channelMessageId));
+  return inOrder && areAllParts(texts) ? withRightTotals(readTextDisplay(texts)) : null;
+};
+
+/**
+ * The number of posts in the first copy of an order, 0 when it has no posts. Null when a copy is damaged or could be
+ * divided in another way, or when two copies show different lines: such posts do not prove what was sent.
+ */
+const countPostedParts = async (trx, t, orderId) => {
+  const originals = await readOriginals(trx, t, orderId);
+  if (originals.length === 0) return 0;
+  const older = splitCopies(originals.filter((post) => !post.deliveryId));
+  if (older.some(({ certain }) => !certain)) return null;
+  const copies = [
+    ...copiesOf(originals.filter((post) => post.deliveryId)),
+    ...older.map(({ posts }) => posts.map(storedPost)),
+  ];
+  const displays = copies.map((copy) => readOrderDisplay(copy));
+  const texts = copies.filter((_, index) => displays[index] === undefined).map(readCopyText);
+  const agree = !texts.includes(null) && texts.every((text) => isDeepStrictEqual(text, texts[0])) &&
+    commonDisplay(copies, displays) !== null;
+  return agree ? copies[0].length : null;
 };
 
 const readPostedOrder = async (strapi, orderId) => {
@@ -131,10 +183,11 @@ const postsOf = async (strapi, orderId) => (await readPostedOrder(strapi, orderI
 
 module.exports = {
   areAllParts,
+  countPostedParts,
   findPostByThread,
-  isWholeCopy,
   postsOf,
   readOrderDisplay,
-  readOriginalCopies,
+  readOriginals,
   readPostedOrder,
+  splitCopies,
 };

@@ -363,6 +363,50 @@ for (const legacyFirst of [true, false]) {
   });
 }
 
+for (const old of [true, false]) {
+  test(`display of legacy copies ${old ? "stored before copies had an ID" : "with an ID"} follows edits and keeps the texts as sent`, async () => {
+    const order = await makeOrder();
+    const full = () => legacyCopy(order.items, { padding: "x".repeat(4040 - render(order.items)[0].text.length) });
+    const first = full();
+    const second = old ? full() : legacyCopy(order.items, { split: true });
+    for (const copy of [first, second]) await registerOrderPosts(strapi, order.id, copy);
+    if (old) {
+      await f.db("order_posts").whereIn("channel_message_id", [...first, ...second].map((post) => post.messageId)).update({ delivery_id: null });
+    }
+    const [original] = await postsOf(strapi, order.id);
+    assert.deepEqual([original.channelMessageId, original.text], [first[0].messageId, first[0].text]);
+    assert.equal(Object.hasOwn(original, "snapshot"), false);
+    assert.equal(await matches(order), true);
+
+    const extra = await f.createProduct({ name: "Added item", stock: 5 });
+    await changeOrderItems(strapi, order.id, {
+      kind: "add", lines: [{ compositeId: extra.compositeId, odId: extra.odId, quantity: 1 }],
+    });
+    assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+    const [, continuation, ...rest] = await postsOf(strapi, order.id);
+    assert.deepEqual([continuation.part, continuation.baseText, rest], [2, "", []]);
+    assert.match(continuation.text, /3️⃣ .*Added item/);
+    await changeOrderItems(strapi, order.id, {
+      kind: "remove", reason: REASON.clientRefused, lines: [{ position: 1, quantity: 1 }, { position: 3, quantity: null }],
+    });
+    await f.updateOrder(order, { orderStatus: DONE });
+    await strapi.db.settleTransactionHooks();
+    await refreshOrderHeader(strapi, order.id);
+    const edited = await postsOf(strapi, order.id);
+    assert.ok(edited[0].text.startsWith(`✅ ${DONE}`));
+    assert.match(edited[0].text, /<b>Кількість:<\/b> 1 \(/);
+    assert.equal(edited[0].baseText, first[0].text);
+    assert.equal(edited[1].channelMessageId, continuation.channelMessageId);
+    assert.match(edited[1].text, /3️⃣ <s>.*Added item/);
+
+    for (const copy of [first, second]) assert.equal(await registerOrderPosts(strapi, order.id, copy), copy.length);
+    for (const changed of [[{ ...first[0], text: first[0].text.replace("Client", "Buyer") }], [...first, { messageId: edited[1].channelMessageId, text: edited[1].text }]]) {
+      await assert.rejects(registerOrderPosts(strapi, order.id, changed), { name: "PostConflictError" });
+    }
+    assert.deepEqual(await postsOf(strapi, order.id), edited);
+  });
+}
+
 test("display snapshot mixed copies reject a different legacy line or damaged secondary metadata", async () => {
   const order = await makeOrder();
   const posts = render(order.items);

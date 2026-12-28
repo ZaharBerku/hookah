@@ -324,6 +324,63 @@ test("copies of an older sender and a copy without part 1 can be registered agai
   assert.equal(await registerOrderPosts(strapi, other.id, continued, { firstPart: 2 }), 1);
 });
 
+const forgetDelivery = (...copies) =>
+  strapi.db.connection("order_posts").whereIn("channel_message_id", copies.flat().map((post) => post.messageId)).update({ delivery_id: null });
+const copyOf = (order, total, { ids, marked = true, note = "" } = {}) =>
+  Array.from({ length: total }, (_, index) => ({
+    messageId: ids?.[index] ?? messageId(),
+    text: `${index ? "" : HEADER}\n${marked ? `    № ${order.id}${total > 1 ? ` (${index + 1}/${total})` : ""}` : "Клієнт"}\n${note}`,
+  }));
+
+for (const old of [false, true]) {
+  test(`${old ? "old copies without an ID" : "copies"} of different sizes are repeated one by one and never mixed`, async () => {
+    const order = await newOrder();
+    const copies = [2, 1, 3, 2].map((total) => copyOf(order, total));
+    for (const copy of copies) await registerOrderPosts(strapi, order.id, copy);
+    const rows = await Promise.all(copies.flat().map(async (post) => (await postRows(post.messageId))[0]));
+    const groups = new Set(rows.map((row) => row.deliveryId));
+    assert.equal(groups.size, 4);
+    assert.ok(!groups.has(null));
+    if (old) await forgetDelivery(...copies);
+    const [a, single, c, d] = copies;
+    for (const mixed of [[a[0], d[1]], [d[0], a[1]], [single[0], a[1]], [c[0], c[1], d[1]], [a[0], c[1], c[2]], [a[0]], [...c, d[1]]]) {
+      await assert.rejects(registerOrderPosts(strapi, order.id, mixed), { name: "PostConflictError" });
+    }
+    for (const copy of copies) assert.equal(await registerOrderPosts(strapi, order.id, copy), copy.length);
+  });
+}
+
+test("a copy with an ID and an old one without it are never mixed", async () => {
+  const order = await newOrder();
+  const [old, fresh] = [copyOf(order, 2), copyOf(order, 2)];
+  await registerOrderPosts(strapi, order.id, old);
+  await forgetDelivery(old);
+  await registerOrderPosts(strapi, order.id, fresh);
+  for (const mixed of [[old[0], fresh[1]], [fresh[0], old[1]]]) {
+    await assert.rejects(registerOrderPosts(strapi, order.id, mixed), { name: "PostConflictError" });
+  }
+  for (const copy of [old, fresh]) assert.equal(await registerOrderPosts(strapi, order.id, copy), 2);
+});
+
+test("old copies that can be split in several ways are not confirmed, the ones around them are", async () => {
+  const order = await newOrder();
+  const [whole, crossed, twin] = [copyOf(order, 2), copyOf(order, 2, { ids: [9101, 9103] }), copyOf(order, 2, { ids: [9102, 9104] })];
+  const later = copyOf(order, 2, { ids: [9105, 9106] });
+  for (const copy of [whole, crossed, twin, later]) await registerOrderPosts(strapi, order.id, copy);
+  await forgetDelivery(whole, crossed, twin, later);
+  for (const copy of [crossed, twin, [crossed[0], twin[1]], [twin[0], crossed[1]]]) {
+    await assert.rejects(registerOrderPosts(strapi, order.id, copy), { name: "PostConflictError" });
+  }
+  for (const copy of [whole, later]) assert.equal(await registerOrderPosts(strapi, order.id, copy), 2);
+
+  const other = await newOrder();
+  const [single, pair] = [copyOf(other, 1, { marked: false }), copyOf(other, 2, { marked: false })];
+  for (const copy of [single, pair]) await registerOrderPosts(strapi, other.id, copy);
+  assert.equal(await registerOrderPosts(strapi, other.id, pair), 2);
+  await forgetDelivery(single, pair);
+  await assert.rejects(registerOrderPosts(strapi, other.id, [single[0], pair[1]]), { name: "PostConflictError" });
+});
+
 test("postsOf returns the earliest post of each part in part order", async () => {
   const order = await newOrder();
   const one = messageId();

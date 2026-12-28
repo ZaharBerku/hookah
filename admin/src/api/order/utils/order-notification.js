@@ -6,6 +6,8 @@ const {
   announceDelivered,
   isLeased,
   isStarted,
+  keepDelivery,
+  leaseFrom,
   recoverPosted,
   withOrder,
 } = require("../../../order-telegram/delivery");
@@ -18,7 +20,7 @@ const NOTHING_FOUND = { found: false, marked: false };
 const markOrderNotified = async (strapi, orderId) => {
   const result = await withOrder(strapi, orderId, async ({ order, save }) => {
     if (order.notifiedAt) return { found: true, marked: false };
-    await save({ notifiedAt: new Date(), ...(!isStarted(order.delivery) && { notifyDelivery: null }) });
+    await save({ notifiedAt: new Date(), notifyDelivery: keepDelivery(order.delivery) });
     return { found: true, marked: true };
   });
   return result ?? NOTHING_FOUND;
@@ -46,7 +48,10 @@ const claimOrderNotification = async (strapi, orderId, now = new Date()) => {
       !isStarted(order.delivery) && !isLeased(order, now);
     const recovered = free ? await recoverPosted(context, orderId, now) : 0;
     const claimed = free && recovered === 0;
-    if (claimed) await save({ notifyClaimedAt: now, notifyDelivery: null });
+    if (claimed) {
+      const kept = keepDelivery(order.delivery);
+      await save({ notifyClaimedAt: now, notifyDelivery: kept && { ...kept, leaseUntil: leaseFrom(now) } });
+    }
     return { found: true, claimed, notified: notified || recovered > 0, recovered };
   });
   if (!result) return { found: false, claimed: false, notified: false };

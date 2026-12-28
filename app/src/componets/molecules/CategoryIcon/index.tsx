@@ -5,6 +5,7 @@ import type { FC } from "react";
 import {
   BUNDLED_CATEGORY_ICONS,
   NEW_PRODUCTS_ICON,
+  SIDEBAR_ONLY_ICONS,
   TYPE_ICONS,
   isTextOnly,
   sectionKey
@@ -26,11 +27,19 @@ export const categoryIconSrc = (link: string, logos: CategoryLogos = {}) => {
 interface CategoryIconProps {
   link: string;
   size: number;
+  sidebar?: boolean;
   className?: string;
 }
 
-const CategoryIcon: FC<CategoryIconProps> = ({ link, size, className }) => {
-  const src = categoryIconSrc(link, useCategoryLogos());
+const CategoryIcon: FC<CategoryIconProps> = ({
+  link,
+  size,
+  sidebar,
+  className
+}) => {
+  const logos = useCategoryLogos();
+  const src =
+    (sidebar && SIDEBAR_ONLY_ICONS[link]) || categoryIconSrc(link, logos);
   if (!src) return null;
   return (
     <img

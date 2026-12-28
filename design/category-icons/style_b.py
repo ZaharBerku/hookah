@@ -1,7 +1,7 @@
 # Builds the style B category icon set (thin 1px outline) from gen_category_icons.py.
 # Run from the repo root: python3 design/category-icons/style_b.py
 # Reads src/cat-hookah.svg and src/cat-coal.svg (hand-drawn bases).
-# Writes design/category-icons/svg/*.svg and copies the homepage tiles to app/public/icons/categories/.
+# Writes design/category-icons/svg/*.svg and copies storefront icons to app/public/icons/categories/.
 import importlib.util, os, shutil, sys, xml.etree.ElementTree as ET
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,8 +23,11 @@ def puck(cx, cy, rx=17, h=9, handle=True):
     s += E(cx-rx*0.45, cy, rx*0.17, ry*0.32, O)+E(cx+rx*0.45, cy, rx*0.17, ry*0.32, O)+E(cx, cy-ry*0.5, rx*0.17, ry*0.3, O)+E(cx, cy+ry*0.5, rx*0.17, ry*0.3, O)+E(cx, cy, rx*0.1, ry*0.2, K)
     return s
 
-# New drawings chosen by the owner on Dec 19
 OVR = {
+ "cat-mixtures": P("M13 7h38v9l-3 3 4 34q0 4-4 4H16q-4 0-4-4l4-34-3-3z", O)
+   + R(13, 7, 38, 8, L, 1.5) + line("M16 19h32M13 51h38", 2, K)
+   + P("M23 42c-3-12 6-16 19-17 0 13-6 20-19 17z", W)
+   + line("M21 45l15-14", 2.5) + HL("M19 23l-1.5 15"),
  "chasha": P("M9 12C9 24 15 30 23 32L21 53c0 3 2 5 5 5h12c3 0 5-2 5-5L41 32C49 30 55 24 55 12z", O)
    + line("M22.6 37h18.8M22 44h20M21.4 50.5h21.2", 3.2, K) + E(32, 12, 23, 5.5, L) + E(32, 12, 18, 3.6, "#C9C9C9") + HL("M13 17c1 5 3 9 7 11"),
  "kalaudi": heat([22, 30, 38], 15) + puck(30, 30, 19, 11),
@@ -73,7 +76,8 @@ def main():
         thin(os.path.join(tmp, f), os.path.join(out, f))
     shutil.rmtree(tmp)
     for pub, k in {"accessory": "cat-accessory", "bonhy": "bonhy", "chasha": "chasha", "coal": "cat-coal", "hookah": "cat-hookah",
-                   "kalaudi": "kalaudi", "kolbi": "kolbi", "new": "cat-new", "shlangi": "shlangi"}.items():
+                   "kalaudi": "kalaudi", "kolbi": "kolbi", "new": "cat-new", "shlangi": "shlangi",
+                   "mixtures": "cat-mixtures", "pod": "pod-systemy"}.items():
         shutil.copy(os.path.join(out, k+".svg"), os.path.join(PUB, pub+".svg"))
     print(len(os.listdir(out)), "icons")
 

@@ -36,20 +36,25 @@ const isClosed = (status) => status === STATUS.cancelled || status === STATUS.do
 const paymentChange = ({ action, amount }, { status, total, stored }) => {
   if (action === "invalid-paid") return { refused: PAYMENT_REPLIES.invalidPaid };
   if (action === "invalid-refund") return { refused: PAYMENT_REPLIES.invalidRefund };
-  if (action === "paid") return { data: { paid: true, refund: null, refundAmount: null } };
+  if (action === "paid") {
+    const answer = status === STATUS.cancelled ? PAYMENT_REPLIES.returnMoney : undefined;
+    return { data: { paid: true, refund: null, refundAmount: null }, answer };
+  }
   if (action === "unpaid") return { data: { paid: false, refund: null, refundAmount: null } };
   if (action === "unrefund") return { data: { refund: null, refundAmount: null } };
   if (amount === null) return { data: { refund: REFUND.full, refundAmount: null }, answer: PAYMENT_REPLIES.full(total) };
   if (status === STATUS.cancelled) return { refused: PAYMENT_REPLIES.cancelled };
-  const done = status === STATUS.done;
-  if (!done && !stored.paid && !stored.refund) return { refused: PAYMENT_REPLIES.notPaid };
+  if (status !== STATUS.done && !stored.paid && !stored.refund) return { refused: PAYMENT_REPLIES.notPaid };
   if (amount > total) return { refused: PAYMENT_REPLIES.tooMuch(total) };
   if (amount === total) return { data: { refund: REFUND.full, refundAmount: null }, answer: PAYMENT_REPLIES.full(total) };
   return {
-    data: { refund: REFUND.partial, refundAmount: amount, ...(!done && { paid: true }) },
+    data: { refund: REFUND.partial, refundAmount: amount },
     answer: PAYMENT_REPLIES.partial(amount, total),
   };
 };
+
+const holdsMoney = (payment) =>
+  payment?.refund === REFUND.partial || (Boolean(payment?.paid) && payment.refund !== REFUND.full);
 
 const isShippingNote = (command, text) => command?.status === STATUS.shipped && !/^📦\uFE0F?$/u.test(text.trim());
 
@@ -113,6 +118,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   const statusSetOf = async (commentId) =>
     (await strapi.db.query(ORDER_COMMENT_UID).findOne({ where: { id: commentId }, select: ["statusSet"] }))
       ?.statusSet ?? null;
+
+  const paymentOf = (orderId) =>
+    strapi.db.query(ORDER_UID).findOne({ where: { id: orderId }, select: ["paid", "refund"] });
 
   const refreshPosts = async (orderId) => {
     try {
@@ -231,7 +239,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     await thumbsUp(messageId);
     await markStatusSet(comment.id, status);
     const zeroedText = describeZeroed(zeroed);
-    const owesMoney = status === STATUS.cancelled && !reasonOnly && order.paid && order.refund !== REFUND.full;
+    const owesMoney = status === STATUS.cancelled && !reasonOnly && holdsMoney(await paymentOf(order.id));
     const summary = emptied
       ? [REPLIES.emptied, zeroedText].filter(Boolean).join("\n")
       : reasonOnly
@@ -292,7 +300,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
         queueOrderReport(strapi, order.id);
         await thumbsUp(messageId);
         const summary = describeChange({ ...result, kind: command.kind, reason: command.reason });
-        await reply(messageId, summary);
+        const doubled = command.kind === "remove" && (await paymentOf(order.id))?.refund === REFUND.partial;
+        await reply(messageId, doubled ? `${summary}\n${PAYMENT_REPLIES.itemsChanged}` : summary);
         if (await refreshPosts(order.id)) await reply(messageId, REPLIES.postFailed);
         return "items";
       }
@@ -330,13 +339,20 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           total: orderAmounts(parseOrderItems(row[orders.columns.order])).amountWithDiscount,
           stored: { paid: saved[columns.paid], refund: saved[columns.refund] },
         });
-        await markStatusSet(comment.id, refused ? "rejected" : PAYMENT_SET[command.action]);
+        const marked = await markStatusSet(comment.id, refused ? "rejected" : PAYMENT_SET[command.action]);
+        if (!marked) throw new Error("the comment is gone");
         if (refused) return { outcome: "rejected", answer: refused };
         const changed = Object.fromEntries(Object.entries(data).map(([field, value]) => [columns[field], value]));
         await tableOf(trx, table).where("id", order.id).update({ ...changed, [columns.updatedAt]: new Date() });
-        const hint = data.refund === REFUND.partial && row[orders.columns.originalItems] ? PAYMENT_REPLIES.itemsChanged : null;
-        return { outcome: "payment", answer: [answer, hint].filter(Boolean).join("\n") };
+        const lines = [
+          answer,
+          data.refund === REFUND.partial && row[orders.columns.originalItems] && PAYMENT_REPLIES.itemsChanged,
+          !row[orders.columns.orderStatus] && PAYMENT_REPLIES.noStatus,
+        ];
+        return { outcome: "payment", answer: lines.filter(Boolean).join("\n") };
       });
+      // A COMMIT that Postgres refuses resolves like a successful one, so the mark is read back.
+      if (result && !(await statusSetOf(comment.id))) throw new Error("the change was not committed");
     } catch (error) {
       strapi.log.error(`Order ${order.id} payment was not changed by comment ${messageId}: ${errorText(error)}`);
       if (!redelivered) await reply(messageId, PAYMENT_REPLIES.failed);
@@ -379,7 +395,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   const handleComment = async (orderId, described, isEdit, senderChatId) => {
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
-      select: ["id", "documentId", "orderStatus", "statusCommentId", "cancelReason", "order", "originalItems", "paid", "refund"],
+      select: ["id", "documentId", "orderStatus", "statusCommentId", "cancelReason", "order", "originalItems"],
     });
     if (!order) return "ignored";
     const incoming = parseComment(described.text);
@@ -397,6 +413,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const command = comment.text === described.text ? incoming : parseComment(comment.text);
     if (command?.type === "tracking") return "note";
     if (!command || (isEdit && command.type !== "status")) return "note";
+    if (command.type === "payment" && comment.text !== described.text) return "note";
     if (isShippingNote(command, comment.text)) {
       try {
         return await handleShippingNote(order, comment, described, command, isEdit);
@@ -406,11 +423,13 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
 
     const redelivered = !comment.created && !isEdit;
-    if (!(await isAdmin(described))) {
-      if (!redelivered) await reply(messageId, command.type === "payment" ? PAYMENT_REPLIES.notAdmin : REPLIES.notAdmin);
+    const isPayment = command.type === "payment";
+    if (!(await isAdmin(described, isPayment))) {
+      if (isPayment && !(await statusSetOf(comment.id))) await markStatusSet(comment.id, "rejected");
+      if (!redelivered) await reply(messageId, isPayment ? PAYMENT_REPLIES.notAdmin : REPLIES.notAdmin);
       return "denied";
     }
-    if (command.type === "payment") return handlePayment(order, comment, described, command, redelivered);
+    if (isPayment) return handlePayment(order, comment, described, command, redelivered);
     return command.type === "items"
       ? handleItems(order, comment, described, command, redelivered)
       : handleStatus(order, comment, described, command, redelivered);

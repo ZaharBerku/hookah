@@ -197,6 +197,16 @@ test("💳 marks the order paid, 💸 marks a refund and ні takes the mark bac
     ["💸 2 колби", payment("invalid-refund")],
     ["💸 повернув 200 грн", payment("invalid-refund")],
     ["💸 -200", payment("invalid-refund")],
+    ["💸 ні, не підійшов розмір", payment("unrefund")],
+    ["💸 не підійшов розмір", payment("invalid-refund")],
+    ["💸 не було в наявності", payment("invalid-refund")],
+    ["💳 не той рахунок", payment("invalid-paid")],
+    ["💳\uFE0E ні", payment("unpaid")],
+    ["💸\uFE0F ні", payment("unrefund")],
+    ["💸 200 грн + 100 грн", payment("invalid-refund")],
+    ["💸 200 грн, 50 коп.", payment("invalid-refund")],
+    ["💸 200 грн/300 грн", payment("invalid-refund")],
+    ["💸 200 грн за колбу і 100 грн за доставку", payment("invalid-refund")],
   ];
   for (const [text, expected] of cases) assert.deepEqual(parseComment(text), expected, text);
   assert.equal(parseComment("Оплачено 💳"), null);

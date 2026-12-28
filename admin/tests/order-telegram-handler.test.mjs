@@ -1872,7 +1872,9 @@ test("a full refund can be corrected to a part, and a rejected command stays rej
   await handle(say(order, "💸"));
   assert.equal(await handle(early), "duplicate");
   await handle(say(order, "💸 5"));
-  assert.deepEqual(await paymentOf(order), { paid: true, refund: "partial", refundAmount: 5 });
+  assert.deepEqual(await paymentOf(order), { paid: false, refund: "partial", refundAmount: 5 });
+  await handle(say(order, "💸 ні"));
+  assert.deepEqual(await paymentOf(order), UNMARKED);
 });
 
 test("an order form saved after a payment command cannot undo it", async () => {
@@ -1889,4 +1891,88 @@ test("a partial refund after removed items warns that the total is already lower
   client.calls.length = 0;
   assert.equal(await handle(say(order, "💸 1")), "payment");
   assert.ok(replies()[0].text.endsWith(PAYMENT_REPLIES.itemsChanged));
+});
+
+test("a note edited into a payment command is not run by a redelivery of the original", async () => {
+  const order = await postedOrder();
+  for (const text of ["💳", "💸"]) {
+    const note = say(order, "дзвонив");
+    await handle(note);
+    const edit = withMessage("comment-edit", {
+      message_id: messageOf(note).message_id, message_thread_id: order.thread, text,
+    });
+    await handle(edit);
+    assert.equal(await handle(note), "note");
+    assert.deepEqual(await paymentOf(order), UNMARKED);
+  }
+});
+
+test("a payment refused for lack of rights stays refused after a promotion", async () => {
+  const order = await postedOrder();
+  const update = say(order, "💳", "member-comment");
+  assert.equal(await handle(update), "denied");
+  const promoted = messageOf(update).message_id;
+  await handle(say(order, "💳"));
+  await handle(say(order, "💳 ні"));
+  const asAdmin = say(order, "💳");
+  messageOf(asAdmin).message_id = promoted;
+  assert.equal(await handle(asAdmin), "duplicate");
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+});
+
+test("a payment whose comment is gone or whose commit fails is reported as failed", async () => {
+  const order = await postedOrder();
+  const knex = strapi.db.connection;
+  if (strapi.db.dialect.client === "postgres") {
+    await knex.raw(`create function reject_payment() returns trigger language plpgsql as
+      $$ begin raise exception 'rejected at commit'; end $$`);
+    await knex.raw(`create constraint trigger reject_payment after update on orders
+      deferrable initially deferred for each row execute function reject_payment()`);
+    try {
+      const update = say(order, "💳");
+      assert.equal(await handle(update), "failed");
+      assertReply(messageOf(update).message_id, PAYMENT_REPLIES.failed);
+      assert.deepEqual(callsOf("setMessageReaction"), []);
+    } finally {
+      await knex.raw("drop trigger reject_payment on orders");
+      await knex.raw("drop function reject_payment()");
+    }
+    assert.deepEqual(await paymentOf(order), UNMARKED);
+  }
+  const call = client.call;
+  client.call = async (method, ...rest) => {
+    if (method === "getChatMember") await strapi.db.query(ORDER_COMMENT_UID).deleteMany({ where: { order: { id: order.id } } });
+    return call.call(client, method, ...rest);
+  };
+  try {
+    assert.equal(await handle(say(order, "💳")), "failed");
+  } finally {
+    client.call = call;
+  }
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+});
+
+test("removing items after a partial refund warns about subtracting it twice", async () => {
+  const order = await itemOrder();
+  await handle(say(order, "💳"));
+  await handle(say(order, "💸 1"));
+  client.calls.length = 0;
+  assert.equal(await handle(say(order, "➖ 1 х1")), "items");
+  assert.ok(replies()[0].text.endsWith(PAYMENT_REPLIES.itemsChanged));
+});
+
+test("a payment marked on a cancelled order also reminds to return the money", async () => {
+  const order = await postedOrder();
+  await handle(say(order, "❌"));
+  client.calls.length = 0;
+  assert.equal(await handle(say(order, "💳")), "payment");
+  assert.deepEqual(replies().map((call) => call.text), [PAYMENT_REPLIES.returnMoney]);
+});
+
+test("a payment of an old order without a status says the post cannot show it", async () => {
+  const order = await postedOrder();
+  await f.orders().where("id", order.id).update({ status: null });
+  assert.equal(await handle(say(order, "💳")), "payment");
+  assert.deepEqual(await paymentOf(order), PAID);
+  assert.deepEqual(replies().map((call) => call.text), [PAYMENT_REPLIES.noStatus]);
 });

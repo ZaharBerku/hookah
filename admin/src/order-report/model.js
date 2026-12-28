@@ -191,7 +191,7 @@ const desiredPaid = (status, partial) => {
 // What a payment command in Telegram says about the money, or null when it says nothing.
 const markedPaid = ({ status, paid, refund }) => {
   if (refund === REFUND.full) return PAID.refunded;
-  return paid && status !== STATUS.cancelled ? PAID.yes : null;
+  return (paid || refund === REFUND.partial) && status !== STATUS.cancelled ? PAID.yes : null;
 };
 
 const paidDecision = ({ status, cell, lastWritten, partial, live, paid = false, refund = null }) => {

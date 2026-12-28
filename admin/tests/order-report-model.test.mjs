@@ -596,6 +596,9 @@ test("payment marks decide the paid cell once over a manual value", async (t) =>
     ["full refund of a cancelled order", { ...full, paid: true, status: "Скасовано", cell: "Ні", lastWritten: "Ні" }, true, "Повернення"],
     ["manual value after the refund stays", { ...full, status: "Виконано", cell: "Так", lastWritten: "Повернення" }, false, "Повернення"],
     ["partial refund keeps the order paid", { refund: "partial", status: "Виконано", cell: "Так", lastWritten: "Так" }, false, "Так"],
+    ["partial refund of a reopened order", { refund: "partial", live: true, partial: true, status: "Відправлено", cell: "Частково", lastWritten: "Частково" }, true, "Так"],
+    ["full refund corrected to a part over a manual value", { refund: "partial", live: true, status: "Виконано", cell: "Тест", lastWritten: "Повернення" }, true, "Так"],
+    ["partial refund of a cancelled order", { refund: "partial", live: true, status: "Скасовано", cell: "Так", lastWritten: "Так" }, true, "Ні"],
     ["paid outside live mode is not frozen", { paid: true, live: false, status: "Відправлено", cell: "Частково", lastWritten: "Частково" }, true, "Так"],
   ];
   for (const [name, input, write, value] of cases) {

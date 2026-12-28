@@ -2,7 +2,7 @@
 
 const { randomUUID } = require("node:crypto");
 const { BOT_COMMAND_UID, BOT_CURSOR_UID } = require("./content-types");
-const { runTransaction } = require("./transaction");
+const { runTransaction } = require("../database/transaction");
 
 const LEASE_MS = 60 * 1000;
 const RENEW_MS = 20 * 1000;

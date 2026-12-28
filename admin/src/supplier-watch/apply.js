@@ -5,7 +5,7 @@ const { PRODUCT_UID, SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID } = require("./content
 const { classifyLink, toTime } = require("./freshness");
 const { loadProductEntries, ownStockProducts } = require("./links");
 const { loadPriceRules, ruleFingerprint } = require("./price-rule-store");
-const { runTransaction } = require("../telegram/transaction");
+const { runTransaction } = require("../database/transaction");
 const { applyStock, isBusyError, lockDocumentRows } = require("../api/product/utils/stock");
 
 const DEFAULT_MAX_CHANGE_SHARE = 0.3;

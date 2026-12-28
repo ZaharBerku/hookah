@@ -46,6 +46,7 @@ test("an order post links to its order and holds one channel message", () => {
   const { attributes } = postSchema;
   assert.deepEqual(Object.keys(attributes).sort(), [
     "baseText",
+    "channelId",
     "channelMessageId",
     "deliveryId",
     "header",
@@ -62,6 +63,7 @@ test("an order post links to its order and holds one channel message", () => {
     target: "api::order.order",
     inversedBy: "posts",
   });
+  assert.equal(attributes.channelId.type, "biginteger");
   assert.equal(attributes.channelMessageId.type, "biginteger");
   assert.equal(attributes.channelMessageId.unique, true);
   assert.equal(attributes.threadMessageId.type, "biginteger");
@@ -74,6 +76,7 @@ test("an order post links to its order and holds one channel message", () => {
   assert.equal(attributes.deliveryId.type, "string");
   assert.equal(orderSchema.attributes.notifyDelivery.type, "json");
   for (const field of [
+    attributes.channelId,
     attributes.snapshot,
     attributes.snapshotVersion,
     attributes.deliveryId,

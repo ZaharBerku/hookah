@@ -25,6 +25,9 @@ const itemCommands = require("./item-commands");
 const { createScheduler } = require("./loop");
 const { shorten, splitMessages } = require("./report");
 const { runAndReport } = require("./run");
+const {
+  NO_LAST_RUN, STATUS_TEXT, SUPPLIER_DISABLED, runningText, runFailedText, runReportText,
+} = require("./run-texts");
 const { DEFAULT_FAILED_RETRY_MS, failedRetryMsOf, formatKyiv, nextScheduledRunAt, runHourOf } = require("./schedule");
 
 const DEFAULT_POLL_MS = 30 * 1000;
@@ -35,15 +38,6 @@ const MAX_COMMAND_AGE_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
 const CLEAN_UP_EVERY_MS = 60 * 60 * 1000;
 const ADMIN_STATUSES = new Set(["creator", "administrator"]);
-
-const STATUS_TEXT = {
-  running: "триває",
-  ok: "успішно",
-  partial: "частково",
-  failed: "помилка",
-  blocked: "спрацював запобіжник",
-  skipped: "пропущено",
-};
 
 const MODE_TEXT = { apply: "застосування змін", report: "лише звіт" };
 
@@ -107,8 +101,8 @@ const statusMessage = (supplier, now, { failedRetryMs }) => {
   const mode = supplier.mode === "apply" ? "apply" : "report";
   lines.push(`Увімкнено: ${supplier.enabled === true ? "так" : "ні"}; режим: ${MODE_TEXT[mode]} (${mode})`);
   const lastAt = formatKyiv(supplier.lastRunAt);
-  if (isRunActive(supplier, now)) lines.push(`Останній обхід: триває${lastAt ? `, почався ${lastAt}` : ""}`);
-  else if (!lastAt) lines.push("Останній обхід: ще не було");
+  if (isRunActive(supplier, now)) lines.push(runningText(lastAt));
+  else if (!lastAt) lines.push(NO_LAST_RUN);
   else {
     const status = supplier.lastRunStatus === "running" ? "failed" : supplier.lastRunStatus;
     lines.push(`Останній обхід: ${lastAt}, ${STATUS_TEXT[status] ?? status ?? "стан невідомий"}`);
@@ -168,10 +162,7 @@ const orderKey = (message, botUsername) =>
     ? `review:${message.reply_to_message?.message_id}`
     : ORDERED_COMMANDS[parseCommand(message?.text, botUsername)?.name] ?? null;
 
-/**
- * Commands are saved together with the bot's place in the updates and run from the saved rows, so a crash neither
- * loses nor repeats one. `supplierCommands: false` leaves only the commands about reviews.
- */
+// Save commands and the bot cursor together so a restart can resume unfinished work.
 const createCommandPoller = ({
   strapi,
   client,
@@ -245,7 +236,7 @@ const createCommandPoller = ({
   };
 
   const refusalReason = (supplier, { queued = false } = {}) => {
-    if (supplier.enabled !== true) return "вимкнено";
+    if (supplier.enabled !== true) return SUPPLIER_DISABLED;
     if ((!queued && pending.has(supplier.documentId)) || isSupplierRunning(supplier.documentId) || isRunActive(supplier, now())) {
       return "перевірка вже триває";
     }
@@ -258,16 +249,10 @@ const createCommandPoller = ({
   const reportRun = async (supplier, message, settings, result) => {
     if (topicOf(message) === settings.threadId) return;
     const link = topicLink(settings.chatId, settings.threadId);
-    const where = settings.threadId == null ? "у загальній темі" : `у темі звітів${link ? `: ${link}` : ""}`;
-    const outcome = STATUS_TEXT[result?.status] ?? result?.status ?? "невідомо";
-    await reply(message, `Готово: ${supplierName(supplier)} — ${outcome}. Звіт ${where}.`);
+    await reply(message, runReportText(supplierName(supplier), result?.status, settings.threadId, link));
   };
 
-  /**
-   * Runs one supplier and leaves `rest` to be started. The supplier leaves the saved list in one transaction with
-   * its run lock, so a stop or a failure before the lock keeps it there. Resolves the reason it is still there, null
-   * when it is not.
-   */
+  // Removing a supplier from the saved list and taking its run lock must commit together.
   const runSupplier = async (work, supplier, rest, settings) => {
     const { message } = work;
     let started = false;
@@ -289,16 +274,13 @@ const createCommandPoller = ({
       if (!started) throw error;
       log("error", `the run of ${supplier.documentId} failed: ${errorMessage(error)}`);
       try {
-        await reply(message, `Перевірка ${supplierName(supplier)} не вдалася, деталі в логах сервера.`);
+        await reply(message, runFailedText(supplierName(supplier)));
       } catch {}
     }
     return null;
   };
 
-  /**
-   * Runs the suppliers one by one, so no process starts one twice and none is lost before its run. One held up by a
-   * dealer sample waits for it again after the others, up to MAX_ATTEMPTS times.
-   */
+  // Suppliers waiting for a dealer sample get another turn after the others.
   const runSuppliers = async (work, suppliers, settings) => {
     const refuseRun = async (rest, text) => {
       if (!(await work.saveWaiting(rest))) return;

@@ -2,10 +2,10 @@
 
 const { randomBytes } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
-const { queueActiveRefresh } = require("./active-scheduler");
-const { queueOrderPin } = require("./pins");
+const { withTransaction } = require("../database/transaction");
+const { ORDER_REFRESH_UID } = require("./content-types");
 const { readOrderDisplay, readOriginals, splitCopies } = require("./post-reads");
-const { getPostTables } = require("./post-tables");
+const { getPostTables, inPostChannel, registeredChannel } = require("./post-tables");
 
 /** The posts cannot be stored without changing a post that is already registered. */
 class PostConflictError extends Error {
@@ -32,14 +32,16 @@ const takeMessage = async (trx, t, messageId, deliveryId, { data = {}, now = new
   const c = t.columns;
   await t.posts(trx).insert({
     [t.documentId]: newId(),
+    [c.channelId]: t.channelId,
     [c.channelMessageId]: messageId,
     [c.createdAt]: now,
     [c.updatedAt]: now,
     [c.publishedAt]: now,
   }).onConflict(c.channelMessageId).ignore();
-  const taken = await t.posts(trx).where(c.channelMessageId, messageId).whereNull(c.part)
+  const taken = await inPostChannel(t.posts(trx), c.channelId, t.channelId)
+    .where(c.channelMessageId, messageId).whereNull(c.part)
     .where((free) => free.whereNull(c.deliveryId).orWhere(c.deliveryId, deliveryId))
-    .update({ ...data, [c.deliveryId]: deliveryId, [c.updatedAt]: now });
+    .update({ ...data, [c.channelId]: t.channelId, [c.deliveryId]: deliveryId, [c.updatedAt]: now });
   if (!taken) throw new PostConflictError(`Message ${messageId} belongs to another delivery`);
 };
 
@@ -60,8 +62,11 @@ const storedCopy = async (trx, t, orderId, batch, messageId) => {
  * Stores the sent parts of one order in the caller's transaction and reads them back. The messages have to be all new
  * or exactly the copy that is already registered, which is compared with them and never rewritten.
  */
-const registerInTransaction = async (trx, t, orderId, posts, { firstPart = 1, deliveryId = null, now = new Date() } = {}) => {
+const registerInTransaction = async (context, orderId, posts, { firstPart = 1, deliveryId = null, now = new Date() } = {}) => {
+  const { strapi, trx, t } = context;
   const c = t.columns;
+  const bound = await registeredChannel(trx, t, orderId);
+  if (bound !== null && bound !== t.channelId) throw new PostConflictError();
   const known = await t.posts(trx).whereIn(c.channelMessageId, posts.map(({ messageId }) => messageId))
     .whereNotNull(c.part).select(c.deliveryId);
   if (known.length > 0 && known.length !== posts.length) throw new PostConflictError();
@@ -100,12 +105,8 @@ const registerInTransaction = async (trx, t, orderId, posts, { firstPart = 1, de
         isDeepStrictEqual(stored.snapshot, post.snapshot ?? null);
     });
   if (!registered) throw new PostConflictError();
+  await strapi.service(ORDER_REFRESH_UID).schedule(context, orderId, { registered: true });
   return copy.length;
-};
-
-const announcePosts = (strapi, orderId) => {
-  queueActiveRefresh(strapi);
-  queueOrderPin(strapi, orderId);
 };
 
 /** Registers all the posts or none. Resolves with their number once the database has confirmed the commit. */
@@ -114,19 +115,16 @@ const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}
   if (readOrderDisplay(posts, firstPart) === null) throw new TypeError("Invalid post snapshot");
   const t = getPostTables(strapi);
   const now = new Date();
-  const count = await strapi.db.connection.transaction(async (trx) => {
+  return withTransaction(strapi, async (trx, onCommit) => {
     await t.orders(trx).where("id", orderId).forUpdate().first("id");
-    const registered = await registerInTransaction(trx, t, orderId, posts, { firstPart, now });
+    const registered = await registerInTransaction({ strapi, trx, onCommit, t }, orderId, posts, { firstPart, now });
     await t.orders(trx).where("id", orderId).whereNull(t.order.postedAt).update({ [t.order.postedAt]: now });
     return registered;
   });
-  announcePosts(strapi, orderId);
-  return count;
 };
 
 module.exports = {
   PostConflictError,
-  announcePosts,
   newId,
   registerInTransaction,
   registerOrderPosts,

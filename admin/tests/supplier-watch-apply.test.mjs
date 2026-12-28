@@ -969,6 +969,8 @@ describe("supplier watch apply on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(after.lastRunSummary, before.lastRunSummary);
     assert.deepEqual([after.lastFullRunAt, after.lastFullRunStatus], [before.lastFullRunAt, before.lastFullRunStatus]);
     await end();
+    assert.deepEqual([result.status, result.reason?.code], ["failed", "run-lost"]);
+    assert.match(formatMcpRunReport(result).join("\n"), /Обхід: помилка — .*інший процес/);
   });
 
   test("a product locked for the whole run is retried once and then skipped", async () => {

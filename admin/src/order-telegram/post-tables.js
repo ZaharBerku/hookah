@@ -2,6 +2,7 @@
 
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { ORDER_POST_UID } = require("./content-types");
+const { readOrderTelegramConfig } = require("./settings");
 
 // Strapi turns off the JSON parser of the driver, so raw queries return text.
 const parseJson = (value) => (typeof value === "string" ? JSON.parse(value) : value);
@@ -13,8 +14,11 @@ const getPostTables = (strapi) => {
   const schema = strapi.db.getSchemaName?.();
   const open = (db, name) => (schema ? db(name).withSchema(schema) : db(name));
   return {
+    channelId: readOrderTelegramConfig(strapi).channelId,
+    postName: meta.tableName,
     columns: Object.fromEntries(
       [
+        "channelId",
         "channelMessageId",
         "threadMessageId",
         "part",
@@ -46,4 +50,15 @@ const getPostTables = (strapi) => {
   };
 };
 
-module.exports = { getPostTables, parseJson };
+const registeredChannel = async (trx, t, orderId) => {
+  const { channelId } = t.columns;
+  const row = await t.posts(trx)
+    .whereIn("id", t.links(trx).where(t.link.order, orderId).select(t.link.post))
+    .whereNotNull(channelId).orderBy("id").first(channelId);
+  return row ? Number(row[channelId]) : null;
+};
+
+const inPostChannel = (query, column, channelId) =>
+  query.where((q) => q.whereNull(column).orWhere(column, channelId));
+
+module.exports = { getPostTables, inPostChannel, parseJson, registeredChannel };

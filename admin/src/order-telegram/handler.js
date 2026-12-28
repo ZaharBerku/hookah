@@ -7,7 +7,8 @@ const { applyTracking } = require("../order-tracking/operations");
 const { refreshTracking } = require("../order-tracking/scheduler");
 const { replies: trackingReplies } = require("../order-tracking/uk");
 const { trackingConfig, trackingEvent } = require("../order-tracking/store");
-const { scrub } = require("../supplier-watch/telegram");
+const { TelegramError, scrub } = require("../telegram/client");
+const { failureText, toSafeError } = require("../telegram/failure");
 const { describeMessage, hasDecision, itemChangeExists, refuseEditedCommand, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
 const { isShippingNote, parseComment } = require("./commands");
@@ -36,7 +37,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   const admins = new Map();
 
   const errorText = (error) => error?.code || error?.sql || error?.bindings
-    ? "Order operation failed" : scrub(error?.message ?? error, config.botToken);
+    ? "Order operation failed" : error instanceof TelegramError ? failureText(error) : scrub(error?.message ?? error, config.botToken);
 
   const reply = async (messageId, text, { privateReply = false } = {}) => {
     for (const part of splitReply(text)) {
@@ -204,10 +205,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
     const verified = await checkReceipt(orderId, () => verifyCommand(strapi, comment, result));
     if (verified === "superseded") {
-      if (payment || items) {
-        queueOrderReport(strapi, orderId);
-        await refreshPosts(orderId);
-      }
+      if (payment || items) queueOrderReport(strapi, orderId);
+      await refreshPosts(orderId);
       return "note";
     }
     if (verified === "missing") {
@@ -360,7 +359,6 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           threadMessageId: message.message_id,
           text: message.text,
         });
-        if (post?.recovered) await refreshPosts(post.orderId);
         if (!post && message.text) {
           await confirmForward(strapi, { channelMessageId: origin.message_id, text: message.text });
         }
@@ -387,7 +385,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       try {
         return await handle(update);
       } catch (error) {
-        throw Object.assign(new Error(errorText(error)), { retryable: true });
+        const safe = error instanceof TelegramError ? toSafeError(error) : new Error(errorText(error));
+        throw Object.assign(safe, { retryable: true });
       }
     },
   };

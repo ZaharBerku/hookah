@@ -1,5 +1,7 @@
 "use strict";
 
+const { afterCommit } = require("../database/transaction");
+
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { ACTIVE, PUSH, SHIPMENTS, TRACKING, trackingConfig } = require("./store");
 
@@ -267,7 +269,7 @@ const queuePushSync = (strapi) => {
       state.queued.add(job);
     };
     if (!strapi.db.inTransaction()) return run();
-    strapi.db.transaction(({ onCommit }) => onCommit(run)).catch(failed);
+    strapi.db.transaction((context) => afterCommit(context, run)).catch(failed);
   } catch {
     failed();
   }

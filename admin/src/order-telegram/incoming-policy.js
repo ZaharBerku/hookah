@@ -1,6 +1,6 @@
 "use strict";
 
-const { ACTIVE, STATUS, isClosed } = require("../api/order/utils/order-domain");
+const { ACTIVE, STATUS, advancesTracking, isClosed } = require("../api/order/utils/order-domain");
 const { laterThan, messageKey, newerMessage } = require("../api/order/utils/order-decisions");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-pricing");
 const { isShippingNote, parseComment } = require("./commands");
@@ -54,6 +54,7 @@ const needsEarlierCommand = (row, command, pending, { order, positionCount, acti
   if (row.kind === "addition" && pending.addition) return true;
   if (cancelled && pending.leavesCancellation && ["items", "addition"].includes(row.kind)) return true;
   if (row.kind === "tracking") {
+    if (command?.kind === "resume" && pending.stopsTracking) return true;
     if (pending.registrations.has(command?.slot)) return true;
     if (pending.registrations.size && ["total", "resume"].includes(command?.kind)) return true;
     if (pending.activates && !ACTIVE.includes(order?.orderStatus) && (command?.kind !== "remove" || !cancelled)) return true;
@@ -85,6 +86,8 @@ const remember = (row, command, pending, dependencies) => {
   if (row.kind === "status") {
     const effective = pendingStatus(row, command, dependencies);
     if (!effective?.status || (effective.shippingNote && isClosed(dependencies.order?.orderStatus))) return;
+    const current = dependencies.order?.orderStatus;
+    if (effective.status !== current && !advancesTracking(current, effective.status)) pending.stopsTracking = true;
     if (effective.status !== STATUS.cancelled) pending.leavesCancellation = true;
     if (effective.status === STATUS.done) pending.completes = true;
     if (ACTIVE.includes(effective.status)) pending.activates = true;

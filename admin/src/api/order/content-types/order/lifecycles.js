@@ -6,8 +6,7 @@ const {
 } = require("../../utils/order-stock");
 const { enforceOrderLimit } = require("../../utils/order-limit");
 const { commandWillRefresh } = require("../../utils/order-status");
-const { afterOrderCommit } = require("../../utils/order-events");
-const { recordOrderRefresh, wakeOrderRefresh } = require("../../../../order-telegram/header");
+const { ORDER_REFRESH_UID } = require("../../utils/order-domain");
 const { queueActiveRefresh } = require("../../../../order-telegram/active-scheduler");
 const { queueOrderPin } = require("../../../../order-telegram/pins");
 const { queueOrderReport } = require("../../../../order-report/events");
@@ -72,10 +71,9 @@ module.exports = {
     delete data.notifyDelivery;
     dropPaymentMarks(data);
     if (data.notifiedAt === null) delete data.notifiedAt;
-    await syncOrderUpdate(strapi, where, data, syncTracking, async (context, orderId) => {
-      await recordOrderRefresh(strapi, context.trx, orderId);
-      if (!commandWillRefresh(orderId)) afterOrderCommit(context, () => wakeOrderRefresh(strapi, orderId));
-    });
+    await syncOrderUpdate(strapi, where, data, syncTracking, (context, orderId) =>
+      strapi.service(ORDER_REFRESH_UID).schedule(context, orderId, { inReply: commandWillRefresh(orderId) })
+    );
   },
   afterUpdate(event) {
     if (event.result?.id == null) return;

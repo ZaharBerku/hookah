@@ -1,13 +1,15 @@
 "use strict";
 
 const { randomBytes } = require("node:crypto");
+const { withTransaction } = require("../database/transaction");
+const { ORDER_REFRESH_UID } = require("./content-types");
 const { parseOrderItems } = require("../api/order/utils/order-stock");
 const { isProductIdRepair, loadOrderView } = require("../api/order/utils/order-item-changes");
 const { postMatchesItems } = require("./post-body");
-const { matchesDisplay, sameItem, samePricing } = require("./post-display");
+const { matchesDisplay, sameIdentifiers, samePricing } = require("./post-display");
 const { findPostByThread, postsOf, readOrderDisplay, readPostedOrder } = require("./post-reads");
 const { registerOrderPosts } = require("./post-registration");
-const { getPostTables } = require("./post-tables");
+const { getPostTables, inPostChannel } = require("./post-tables");
 const { FORWARDED_CONTINUATION, STATUS } = require("./texts");
 
 const CONTINUATION_CLAIM_MS = 2 * 60 * 1000;
@@ -16,14 +18,15 @@ const firstLine = (text) => text.split("\n", 1)[0];
 
 const withContinuation = (strapi, orderId, part, work) => {
   const t = getPostTables(strapi);
-  return strapi.db.connection.transaction(async (trx) => {
+  return withTransaction(strapi, async (trx, onCommit) => {
     const order = await t.orders(trx).where("id", orderId).forUpdate().first("id");
     if (!order) return null;
     const linked = t.links(trx).where(t.link.order, orderId).select(t.link.post);
     // A longer repost can have an original part with the same number as this continuation.
     const post = await t.posts(trx).whereIn("id", linked)
       .where(t.columns.part, part).where(t.columns.baseText, "").orderBy("id").first();
-    return work(trx, t, post);
+    if (post?.[t.columns.channelId] != null && Number(post[t.columns.channelId]) !== t.channelId) return null;
+    return work(trx, t, post, onCommit);
   });
 };
 
@@ -44,6 +47,7 @@ const claimContinuation = (strapi, orderId, part, text, { retryMissing } = {}) =
     }
     const [{ id }] = await t.posts(trx).insert({
       [t.documentId]: randomBytes(12).toString("hex"),
+      [t.columns.channelId]: t.channelId,
       [t.columns.part]: part,
       [t.columns.text]: text,
       [t.columns.baseText]: "",
@@ -60,7 +64,7 @@ const claimContinuation = (strapi, orderId, part, text, { retryMissing } = {}) =
   });
 
 const finishContinuation = (strapi, orderId, part, channelMessageId, { claimedAt, threadMessageId } = {}) =>
-  withContinuation(strapi, orderId, part, async (trx, t, post) => {
+  withContinuation(strapi, orderId, part, async (trx, t, post, onCommit) => {
     if (!post) return null;
     const currentMessageId = post[t.columns.channelMessageId];
     if (currentMessageId !== null && Number(currentMessageId) !== channelMessageId) return null;
@@ -76,6 +80,9 @@ const finishContinuation = (strapi, orderId, part, channelMessageId, { claimedAt
       ...(retriedForward && { [t.columns.text]: null }),
       [t.columns.updatedAt]: new Date(),
     });
+    if (pending && threadMessageId !== undefined) {
+      await strapi.service(ORDER_REFRESH_UID).schedule({ trx, onCommit }, orderId, { registered: true });
+    }
     return { recovered: pending };
   });
 
@@ -99,10 +106,10 @@ const recordThread = async (strapi, { channelMessageId, threadMessageId, text })
   }
   const t = getPostTables(strapi);
   const now = new Date();
-  await t
-    .posts(strapi.db.connection)
+  const upsert = t.posts(strapi.db.connection)
     .insert({
       [t.documentId]: randomBytes(12).toString("hex"),
+      [t.columns.channelId]: t.channelId,
       [t.columns.channelMessageId]: channelMessageId,
       [t.columns.threadMessageId]: threadMessageId,
       [t.columns.createdAt]: now,
@@ -110,7 +117,9 @@ const recordThread = async (strapi, { channelMessageId, threadMessageId, text })
       [t.columns.publishedAt]: now,
     })
     .onConflict(t.columns.channelMessageId)
-    .merge([t.columns.threadMessageId, t.columns.updatedAt]);
+    .merge([t.columns.channelId, t.columns.threadMessageId, t.columns.updatedAt]);
+  const saved = await inPostChannel(upsert, `${t.postName}.${t.columns.channelId}`, t.channelId).returning("id");
+  if (!saved.length) return { ignored: true };
 };
 
 const displayMatchesOrder = async (strapi, display, order, { view, db = strapi.db.connection } = {}) => {
@@ -132,8 +141,10 @@ const displayMatchesOrder = async (strapi, display, order, { view, db = strapi.d
     if (!expected) continue;
     const item = current[active++];
     if (item?.position !== index + 1 || Number(item.quantity) !== expected) return false;
-    if (sameItem(source, item)) continue;
-    if (!samePricing(source, item) || !(await isProductIdRepair(strapi, db, item, source))) return false;
+    if (!samePricing(source, item)) return false;
+    if (sameIdentifiers(source, item)) {
+      if (source.added && source.name !== item.name) return false;
+    } else if (!(await isProductIdRepair(strapi, db, item, source))) return false;
   }
   return active === current.length;
 };

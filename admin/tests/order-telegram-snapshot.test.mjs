@@ -299,6 +299,7 @@ test("display snapshot header-only refunds and status changes work after a cance
   await f.updateOrder(order, { orderStatus: CANCELLED });
   await f.updateOrder(order, { order: [{ ...order.items[0], quantity: 1 }, order.items[1]] });
   await strapi.db.settleTransactionHooks();
+  assert.equal(await handle(thread, "➖ 1"), "rejected");
   assert.equal(await handle(thread, "💸"), "payment");
   assert.equal(await handle(thread, "🔄"), "changed");
   assert.equal(await matches(order), false);
@@ -308,7 +309,7 @@ test("display snapshot header-only refunds and status changes work after a cance
   assert.ok(updated.header.startsWith(`✅ ${DONE} · ${PAYMENT_HEADER.full}`));
   assert.equal(updated.text.slice(updated.header.length), post.text.slice(post.text.indexOf("\n")));
   assert.deepEqual(client.calls.filter(({ method }) => method === "sendMessage").map(({ params }) => params.text),
-    [PAYMENT_REPLIES.full(300)]);
+    [REPLIES.orderCancelled, PAYMENT_REPLIES.full(300)]);
   assert.deepEqual(errors.logged, []);
   await strapi.db.query(ORDER_POST_UID).update({ where: { id: updated.id }, data: { snapshot: null } });
   await assert.rejects(refreshOrderHeader(strapi, order.id), PostBodyError);
@@ -531,3 +532,28 @@ test("a structured refresh uses one committed snapshot and catches up across a c
   assert.match(saved[1].text, /Qty:<\/b> 1 \(було 2/);
   assert.match(saved[1].text, /Total:<\/b> 200 грн/);
 });
+
+for (const nameOnly of [false, true]) {
+  test(`structured commands ${nameOnly ? "allow a name correction with stable IDs" : "refuse a replacement for an unresolved original"} after removal`, async () => {
+    const order = await makeOrder();
+    const [first, second] = order.items;
+    const original = nameOnly ? first : { ...first, compositeId: null, odId: 2147483646 };
+    const items = [original, second];
+    await f.orders().where("id", order.id).update({ order: JSON.stringify(items) });
+    const [post] = render(items);
+    const thread = ++sequence;
+    await registerOrderPosts(strapi, order.id, [post]);
+    await recordThread(strapi, { channelMessageId: post.messageId, threadMessageId: thread });
+    assert.equal(await handle(thread, "➖ 2 x1"), "items");
+    const [target, remaining] = await f.storedItems(order);
+    const replacement = nameOnly ? { ...target, name: "Renamed coal" } : { ...second, position: 1 };
+    await f.orders().where("id", order.id).update({ order: JSON.stringify([replacement, remaining]) });
+    const prior = await f.stock(second.compositeId);
+    assert.equal(await handle(thread, nameOnly ? "📦 20450000009401: 1" : "📦 20450000009402: 1"), nameOnly ? "tracking" : "rejected");
+    assert.equal(await handle(thread, "➖ 1 x1"), nameOnly ? "items" : "rejected");
+    assert.deepEqual(await f.stock(second.compositeId), prior);
+    assert.deepEqual(await f.stock(first.compositeId), nameOnly ? [5, 5, 5, 5] : [4, 4, 4, 4]);
+    assert.equal((await f.storedItems(order))[0].quantity, nameOnly ? 1 : 2);
+    assert.equal((await f.db("order_tracking_shipments").where({ order_id: order.id })).length, nameOnly ? 1 : 0);
+  });
+}

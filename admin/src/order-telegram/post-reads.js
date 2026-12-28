@@ -6,6 +6,7 @@ const { ORDER_POST_UID } = require("./content-types");
 const { postMatchesItems, readTextDisplay } = require("./post-body");
 const { matchesDisplay, readPostDisplay } = require("./post-display");
 const { parseJson } = require("./post-tables");
+const { readOrderTelegramConfig } = require("./settings");
 
 const hasSnapshot = (post) => post.snapshotVersion != null || post.snapshot != null;
 
@@ -167,6 +168,10 @@ const readPostedOrder = async (strapi, orderId) => {
     where: { order: { id: orderId }, part: { $notNull: true }, channelMessageId: { $notNull: true } },
     orderBy: [{ part: "asc" }, { channelMessageId: "asc" }],
   });
+  const { channelId } = readOrderTelegramConfig(strapi);
+  if (rows.some((post) => post.channelId != null && Number(post.channelId) !== channelId)) {
+    return { posts: [], reference: null, foreignChannel: true };
+  }
   const grouped = rows.filter((post) => hasSnapshot(post) || post.deliveryId);
   if (!grouped.length) return { posts: copiesOf(rows)[0] ?? [] };
   const legacy = rows.filter((post) => !grouped.includes(post));

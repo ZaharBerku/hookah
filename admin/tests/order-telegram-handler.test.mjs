@@ -172,6 +172,22 @@ const assertThumbsUp = (messageId) => {
   );
 };
 
+test("a reused message number in a different channel cannot redirect an order discussion", async () => {
+  const order = await postedOrder();
+  const channelId = -1008888888888;
+  strapi.config.set("order-telegram", { ...CONFIG, channelId: String(channelId) });
+  const next = makeHandler();
+  const copy = automaticCopy("automatic-copy", { channelMessageId: order.channelMessageId, thread: newId() });
+  copy.message.forward_origin.chat.id = channelId;
+  await handle(copy, next);
+  assert.equal(await findPostByThread(strapi, copy.message.message_id), null);
+  assert.equal(await handle(say(order, "❌"), next), "ignored");
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(client.calls, []);
+  strapi.config.set("order-telegram", { ...CONFIG });
+  assert.equal((await findPostByThread(strapi, order.thread)).orderId, order.id);
+});
+
 test("automatic copy links the thread; an edit of the copy changes nothing", async () => {
   const order = await postedOrder();
   const linked = await findPostByThread(strapi, order.thread);
@@ -613,7 +629,6 @@ test("comments outside order threads, other chats, service messages and bots are
     "thread"
   );
   const updates = [
-    withMessage("admin-comment", { message_id: newId(), message_thread_id: orphanThread }),
     withMessage("admin-comment", { message_id: newId(), message_thread_id: newId() }),
     withMessage("admin-comment", { message_id: newId() }),
     commentOn(order, "other-chat"),
@@ -621,7 +636,10 @@ test("comments outside order threads, other chats, service messages and bots are
     commentOn(order, "bot-comment"),
     { update_id: 1, channel_post: { message_id: newId(), chat: { id: CHANNEL_ID }, text: "✅" } },
   ];
-  delete messageOf(updates[2]).message_thread_id;
+  const waiting = withMessage("admin-comment", { message_id: newId(), message_thread_id: orphanThread });
+  assert.equal(await handle(waiting), "queued");
+  assert.deepEqual(await commentRows(messageOf(waiting).message_id), []);
+  delete messageOf(updates[1]).message_thread_id;
   for (const update of updates) {
     assert.equal(await handle(update), "ignored", JSON.stringify(update));
     const message = messageOf(update);
@@ -3095,28 +3113,33 @@ test("a pending status cannot be applied by redelivering a plain note after an e
   assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
 });
 
-const supersedeResult = async (t, failFirstRead) => {
+const supersedeResult = async (t, failFirstRead, note = false) => {
   const order = await itemOrder([1]);
   const update = say(order, "👌");
   const edit = withMessage("comment-edit", {
-    message_id: messageOf(update).message_id, message_thread_id: order.thread, text: "❌",
+    message_id: messageOf(update).message_id, message_thread_id: order.thread, text: note ? "call back" : "❌",
   });
   const unsubscribe = strapi.db.lifecycles.subscribe({
     models: [ORDER_COMMENT_UID],
     async beforeFindOne({ params }) {
       if (strapi.db.inTransaction() || !params.select?.includes("commandState")) return;
       unsubscribe();
-      assert.equal(await makeHandler().handle(edit), "changed");
+      assert.equal(await makeHandler().handle(edit), note ? "note" : "changed");
       if (failFirstRead) throw new Error("connection lost");
     },
   });
   t.after(unsubscribe);
   assert.equal(await handle(update), "note");
-  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.equal(await f.statusOf(order), note ? CONFIRMED : CANCELLED);
   assert.deepEqual(replies(), []);
-  assertThumbsUp(messageOf(update).message_id);
+  if (note) {
+    assert.equal(headerEdits().length, 1);
+    assert.ok(headerEdits()[0].includes(CONFIRMED));
+    assert.deepEqual(callsOf("setMessageReaction"), []);
+  } else assertThumbsUp(messageOf(update).message_id);
 };
 
+test("a status superseded by a note refreshes the post immediately without another reply", (t) => supersedeResult(t, false, true));
 test("a pending result superseded before verification does not answer the newer edit", (t) => supersedeResult(t, false));
 test("a transient check failure still respects a superseding edit", (t) => supersedeResult(t, true));
 
@@ -3277,4 +3300,103 @@ test("shutdown waits for the editor even after the webhook has returned", { time
   assert.equal(await f.db("order_refreshes").where({ order_id: order.id }).first(), undefined);
   const post = await strapi.db.query(ORDER_POST_UID).findOne({ where: { channelMessageId: order.channelMessageId } });
   assert.ok(post.header.includes("💳"));
+});
+
+for (const refund of [false, true]) {
+  test(`a ${refund ? "refund" : "payment"} reset protects the order until a fresh cancellation`, async () => {
+    const order = await itemOrder([1]);
+    await handle(say(order, "💳"));
+    if (refund) await handle(say(order, "💸"));
+    const cancel = { ...say(order, "❌"), update_id: 100006 };
+    client.fail("getChatMember", new Error("offline"));
+    await assert.rejects(makeHandler().handle(cancel), { retryable: true });
+    client.fail("getChatMember", null);
+    assert.equal(await handle({ ...say(order, refund ? "💸 ні" : "💳 ні"), update_id: 100007 }), "payment");
+    await assertStaleOnce(cancel);
+    assert.deepEqual(await paymentOf(order), refund ? PAID : UNMARKED);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+    assert.equal(await handle({ ...say(order, "❌"), update_id: 100008 }), "changed");
+    assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
+  });
+}
+
+for (const condition of ["held", "multiple", "replenished", "new base", "expired", "last line"]) {
+  test(`a delayed supplier removal across positions respects shared inventory (${condition})`, async () => {
+    const multiple = ["multiple", "replenished", "new base"].includes(condition);
+    const order = await itemOrder(condition === "last line" ? [1] : multiple ? [1, 1, 1] : [1, 1]);
+    const product = order.at(1);
+    assert.equal(await handle(say(order, `➕ ${linkTo(product)}`)), "items");
+    const earlier = say(order, multiple ? "🚫 1, 2" : "🚫 1");
+    const later = say(order, `🚫 ${order.items.length + 1}`);
+    const fresh = makeHandler({ now: () => new Date() });
+    assert.equal(await handle(later, fresh), "items");
+    const rows = () => f.products().where("document_id", product.documentId).orderBy("id");
+    const state = () => rows().select("number_of", "stock_base", "restock_held_until");
+    const variant = (await rows().first("id")).id;
+    if (condition === "replenished") await rows().where("id", variant).update({ number_of: 9 });
+    if (condition === "new base") await rows().where("id", variant).update({ stock_base: 9 });
+    if (condition === "expired") await rows().where("id", variant).update({ restock_held_until: new Date(0) });
+    const inventory = await state();
+    const before = await snapshotOf(order);
+    if (["multiple", "held"].includes(condition)) {
+      assert.equal(await handle(earlier, makeHandler()), "items");
+      assert.equal(await handle(earlier, makeHandler()), "duplicate");
+      assert.deepEqual((await f.storedItems(order)).map((line) => line.position), [multiple ? 3 : 2]);
+      const changes = (await changesOf(order)).filter(({ position }) => position === 1);
+      assert.deepEqual(changes.map(({ stockEffect, stockBefore }) => [stockEffect, stockBefore]), [["consumed", 0]]);
+      if (multiple) assert.deepEqual(await f.stock(order.at(2)), [0, 0, 0, 0]);
+    } else {
+      await assertStaleOnce(earlier);
+      assert.deepEqual(await snapshotOf(order), before);
+    }
+    assert.deepEqual(await state(), inventory);
+    assert.equal(await f.statusOf(order), PROCESSING);
+  });
+}
+
+test("a replacement published while a shared removal waits can replenish stock", {
+  skip: !process.env.STRAPI_TEST_PG_URL,
+}, async () => {
+  const order = await itemOrder([1, 1]);
+  const product = order.at(1);
+  assert.equal(await handle(say(order, `➕ ${linkTo(product)}`)), "items");
+  const earlier = say(order, "🚫 1");
+  assert.equal(await handle(say(order, "🚫 3"), makeHandler({ now: () => new Date() })), "items");
+  const before = await f.storedItems(order);
+  const published = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const publishing = strapi.db.transaction(async ({ trx }) => {
+    const { documentId } = product;
+    await strapi.documents("api::product.product").publish({ documentId, locale: "uk" });
+    const count = await f.products().transacting(trx).where({ document_id: documentId, locale: "uk" })
+      .whereNotNull("published_at").update({ number_of: 9, stock_base: 9, restock_held_until: null });
+    assert.equal(count, 1);
+    published.resolve((await trx.raw("select pg_backend_pid() as pid")).rows[0].pid);
+    await release.promise;
+  });
+  publishing.catch(published.reject);
+  const pid = await published.promise;
+  const removing = handle(earlier, makeHandler());
+  let blocked = false;
+  try {
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const { rows } = await f.db.raw(
+        "select pid from pg_stat_activity where datname = current_database() and ? = any(pg_blocking_pids(pid))", [pid]);
+      if (rows.length) {
+        blocked = true;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  } finally {
+    release.resolve();
+    await publishing;
+  }
+  const outcome = await removing;
+  assert.equal(blocked, true);
+  assert.deepEqual((await f.stock(product)).sort(), [0, 0, 0, 9]);
+  assert.equal(outcome, "stale");
+  assert.deepEqual(await f.storedItems(order), before);
 });

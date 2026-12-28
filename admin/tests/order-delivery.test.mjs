@@ -1139,6 +1139,7 @@ describe("silenced orders, older senders and missing rights", () => {
       const [one, two] = ["🔄", ""].map((header) => ({ messageId: (messageId += 1), text: `${header}\n${mark(order)}\nItems` }));
       await registerOrderPosts(strapi, order.id, [one]);
       await registerOrderPosts(strapi, order.id, [two], { firstPart: 2 });
+      await strapi.db.settleTransactionHooks();
       await f.db("order_posts").whereIn("channel_message_id", [one.messageId, two.messageId]).update({ delivery_id: null });
       await f.orders().where("id", order.id).update({ posted_at: null, notified_at: null });
       const before = await storedPosts(order);
@@ -1595,6 +1596,14 @@ describe("several copies of an order without its dates", () => {
       await assertRecovered(order);
     });
   }
+
+  test("a text-only copy accepts the storefront's scientific notation for small decimal amounts", async () => {
+    const { order, parts: [{ text }] } = await withItems([{ name: "Gift", price: 1e-7, quantity: 1, discount: 2e-7 }]);
+    assert.match(text, /1e-7/);
+    assert.match(text, /2e-7/);
+    await add(order, [{ text }], { old: true });
+    await assertRecovered(order);
+  });
 
   test("an old text with more lines than an order can have now is recovered", async () => {
     const count = MAX_ORDER_ITEMS + 5;

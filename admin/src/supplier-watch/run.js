@@ -235,7 +235,7 @@ const compactSummary = (result) => ({
 
 const saveSummary = async (strapi, supplier, ownership, result) => {
   try {
-    await ownership.update({ lastRunSummary: compactSummary(result) });
+    return await ownership.update({ lastRunSummary: compactSummary(result) });
   } catch (error) {
     strapi.log.error(`Supplier watch: the run summary of ${supplier.documentId} was not saved: ${errorMessage(error)}`);
   }
@@ -310,7 +310,11 @@ const runSupplier = async ({
       strapi.log.error(`Supplier watch run of ${documentId} failed: ${result.reason.message}`);
     }
     result.finishedAt = now().toISOString();
-    await saveSummary(strapi, supplier, ownership, result);
+    if (await saveSummary(strapi, supplier, ownership, result) === false) {
+      const { code, message } = new RunLostError();
+      result.status = "failed";
+      result.reason = { code, message };
+    }
     return result;
   });
   return outcome.locked ? outcome.value : skip(outcome.refusal);

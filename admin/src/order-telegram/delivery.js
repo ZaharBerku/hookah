@@ -1,10 +1,10 @@
 "use strict";
 
-const { queueHeaderRefresh } = require("./header");
+const { STATUS, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
+const { withTransaction } = require("../database/transaction");
 const { countPostedParts } = require("./post-reads");
-const { PostConflictError, announcePosts, newId, registerInTransaction, takeMessage } = require("./post-registration");
+const { PostConflictError, newId, registerInTransaction, takeMessage } = require("./post-registration");
 const { getPostTables, parseJson } = require("./post-tables");
-const { STATUS } = require("./texts");
 
 const DELIVERY_VERSION = 1;
 const NOTIFY_CLAIM_TTL_MS = 2 * 60 * 1000;
@@ -26,7 +26,7 @@ const timeOf = (value) => (value == null ? null : new Date(value).getTime());
 const withOrder = (strapi, orderId, work) => {
   const t = getPostTables(strapi);
   const { orderStatus, stockReserved, notifiedAt, notifyClaimedAt, postedAt, notifyDelivery } = t.order;
-  return strapi.db.connection.transaction(async (trx) => {
+  return withTransaction(strapi, async (trx, onCommit) => {
     const row = await t.orders(trx).where("id", orderId).forUpdate().first(Object.values(t.order));
     if (!row) return null;
     const order = {
@@ -43,7 +43,7 @@ const withOrder = (strapi, orderId, work) => {
         attribute === "notifyDelivery" && value !== null ? JSON.stringify(value) : value,
       ]))
     );
-    return work({ trx, t, order, save });
+    return work({ strapi, trx, onCommit, t, order, save });
   });
 };
 
@@ -151,33 +151,32 @@ const registeredParts = (trx, t, orderId, deliveryId) =>
 
 const doneWith = (posts) => ({ state: "done", posts });
 
-const announceDelivered = (strapi, orderId) => {
-  announcePosts(strapi, orderId);
-  queueHeaderRefresh(strapi, orderId);
-};
-
 /**
  * Takes the original posts of an order for its delivery, so no copy is made from its current items. Resolves with the
  * number of posts in a copy, 0 when the order has no posts, and null when the posts do not prove what was sent.
  */
-const recoverPosted = async ({ trx, t, order, save }, orderId, now) => {
+const recoverPosted = async (context, orderId, now) => {
+  const { strapi, trx, t, order, save } = context;
   const posts = await countPostedParts(trx, t, orderId);
-  if (posts) await save({ notifyDelivery: null, notifiedAt: order.notifiedAt ?? now, postedAt: order.postedAt ?? now });
+  if (posts) {
+    await save({ notifyDelivery: null, notifiedAt: order.notifiedAt ?? now, postedAt: order.postedAt ?? now });
+    await strapi.service(ORDER_REFRESH_UID).schedule(context, orderId, { registered: true });
+  }
   return posts;
 };
 
 /** Registers a delivery whose parts are all in the channel. Repeating it after a lost answer changes nothing. */
 const finishDelivery = async (strapi, orderId, deliveryId) => {
-  const result = await withOrder(strapi, orderId, async ({ trx, t, order, save }) => {
+  const result = await withOrder(strapi, orderId, async (context) => {
+    const { trx, t, order, save } = context;
     const { delivery } = order;
     if (delivery?.id !== deliveryId) return { posts: (await registeredParts(trx, t, orderId, deliveryId)).length };
     const now = new Date();
-    const posts = await registerInTransaction(trx, t, orderId, delivery.parts, { deliveryId, now });
+    const posts = await registerInTransaction(context, orderId, delivery.parts, { deliveryId, now });
     await save({ notifyDelivery: null, notifiedAt: order.notifiedAt ?? now, postedAt: order.postedAt ?? now });
-    return { posts, registered: true };
+    return { posts };
   });
   if (!result?.posts) throw new DeliveryConflictError("The delivery is not in progress");
-  if (result.registered) announceDelivered(strapi, orderId);
   return doneWith(result.posts);
 };
 
@@ -267,7 +266,6 @@ const claimDelivery = async (strapi, orderId, { owner, parts = null, repost = fa
   });
   if (claim?.delivery.state === "damaged") throw new DeliveryConflictError("The posts of the order are damaged or contradict each other");
   if (claim?.delivery.state === "recovered") {
-    announceDelivered(strapi, orderId);
     return { notified: true, posted: true, delivery: doneWith(claim.delivery.posts) };
   }
   if (claim?.delivery.state === "complete") {
@@ -367,7 +365,6 @@ module.exports = {
   DELIVERY_VERSION,
   DeliveryConflictError,
   NOTIFY_CLAIM_TTL_MS,
-  announceDelivered,
   claimDelivery,
   confirmForward,
   isLeased,

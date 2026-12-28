@@ -1,5 +1,7 @@
 "use strict";
 
+const { RUN_REASONS } = require("./run-texts");
+
 const LIST_CAP = 15;
 const MAX_ECHO_LENGTH = 60;
 
@@ -8,9 +10,7 @@ const REASON_TEXT = {
   "supplier-disabled": () => "постачальника вимкнено",
   "no-watches": () => "немає увімкнених правил",
   "already-running": () => "інший обхід цього постачальника ще триває",
-  "dealer-sample-running": () => "ще зчитується зразок дилерських цін",
-  "run-cancelled": () => "сервер зупиняється",
-  "run-lost": () => "цього постачальника вже обходить інший процес, тож цей обхід зупинено",
+  ...RUN_REASONS,
   "max-change-share": (reason, result) => {
     const blocked = result.apply?.blocked ?? {};
     const share = `${Math.round((blocked.maxChangeShare ?? 0) * 100)}%`;

@@ -2,8 +2,7 @@
 
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { orderViewOf } = require("../api/order/utils/order-item-changes");
-const { TelegramError } = require("../supplier-watch/telegram");
-const { afterOrderCommit } = require("../api/order/utils/order-events");
+const { TelegramError } = require("../telegram/client");
 const {
   claimRefresh, finishRefresh, prepareRequest, recordOrderRefresh, saveEdit, Superseded, workers,
 } = require("./refresh-queue");
@@ -152,7 +151,11 @@ const refreshNow = async (strapi, client, job, { retryMissing, signal }) => {
   }
   let editFailure;
   for (const [index, post] of posts.entries()) {
-    const text = bodyFailure ? withHeader(post, post.text ?? "", header) : targets[index];
+    if (bodyFailure && !post.text) {
+      delete job.recheck[post.id];
+      continue;
+    }
+    const text = bodyFailure ? withHeader(post, post.text, header) : targets[index];
     const uncertain = job.pending.has(post.id) || job.recheck[post.id] <= Date.now();
     if (!uncertain && (editFailure || text === (post.text ?? ""))) continue;
     if (bodyFailure?.cause?.retryAfter) throw bodyFailure.cause;
@@ -216,6 +219,7 @@ const drain = async (strapi, orderId, options) => {
     }
     const cause = deliveryError(failure);
     if (await finishRefresh(strapi, job, outcome, isPermanent(cause) ? null : cause)) continue;
+    if (cause instanceof Superseded) return "pending";
     if (failure) throw failure;
     return outcome === "gone" ? "no-post" : outcome;
   }
@@ -250,13 +254,6 @@ const wakeOrderRefresh = async (strapi, orderId, signal) => {
   }
 };
 
-const queueHeaderRefresh = (strapi, orderId) => {
-  strapi.db.transaction(async (context) => {
-    await recordOrderRefresh(strapi, context.trx, orderId);
-    afterOrderCommit(context, () => wakeOrderRefresh(strapi, orderId));
-  }).catch((error) => refreshFailure(strapi, orderId, error));
-};
-
 module.exports = {
-  PostBodyError, queueHeaderRefresh, recordOrderRefresh, refreshFailure, refreshOrderHeader, wakeOrderRefresh,
+  PostBodyError, recordOrderRefresh, refreshFailure, refreshOrderHeader, wakeOrderRefresh,
 };

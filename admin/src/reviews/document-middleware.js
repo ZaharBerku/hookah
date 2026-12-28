@@ -2,7 +2,7 @@
 
 const { errors } = require("@strapi/utils");
 const { ADMIN_PANEL } = require("../api/order/utils/order-uk");
-const { afterCommit } = require("../telegram/transaction");
+const { afterCommit } = require("../database/transaction");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
 const { updateReviewMessage, visibilityLine } = require("./telegram");
@@ -31,9 +31,9 @@ const visibilityData = (data, current) => {
   };
 };
 
-const refreshAfterCommit = (strapi, onCommit, review, reason) => {
+const refreshAfterCommit = (strapi, context, review, reason) => {
   if (!review) return;
-  onCommit(() => refreshReviewedProduct(strapi, review.productOdId, { reviewId: review.id, reason }));
+  afterCommit(context, () => refreshReviewedProduct(strapi, review.productOdId, { reviewId: review.id, reason }));
 };
 
 const onUpdate = (strapi) => async (context, next) =>
@@ -43,16 +43,16 @@ const onUpdate = (strapi) => async (context, next) =>
     const data = visibilityData(context.params.data, current);
     context.params.data = data;
     const result = await next();
-    if (touched) refreshAfterCommit(strapi, onCommit, current, "a review changed in the admin panel");
+    if (touched) refreshAfterCommit(strapi, { trx, onCommit }, current, "a review changed in the admin panel");
     if (data.visibilityNote) afterCommit({ trx, onCommit }, () => updateReviewMessage(strapi, current));
     return result;
   });
 
 const onDelete = (strapi) => async (context, next) =>
-  strapi.db.transaction(async ({ onCommit }) => {
+  strapi.db.transaction(async ({ trx, onCommit }) => {
     const current = await findReview(strapi, context.params.documentId);
     const result = await next();
-    refreshAfterCommit(strapi, onCommit, current, "a deleted review");
+    refreshAfterCommit(strapi, { trx, onCommit }, current, "a deleted review");
     return result;
   });
 

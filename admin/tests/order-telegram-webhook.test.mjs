@@ -20,6 +20,7 @@ const {
   recoverIncomingOrders,
   startIncomingOrders,
   stopIncomingOrders,
+  stopOrderTelegram,
   resetOrderTelegramHandler,
 } = require("../src/order-telegram/webhook.js");
 
@@ -319,14 +320,22 @@ const discussion = async ({ twoLines = false } = {}) => {
     ]),
     "-----", `💵 <b>Загальна сума:</b> ${total} грн`, `💵 <b>Загальна сума зі знижкою:</b> ${total} грн`,
   ].join("\n");
-  const bind = () => registerOrderPosts(strapi, order.id, [{ messageId, text }]);
+  const bind = async ({ offline = false } = {}) => {
+    if (offline) strapi.config.set("order-telegram", { ...CONFIG, botToken: "" });
+    try {
+      await registerOrderPosts(strapi, order.id, [{ messageId, text }]);
+      if (!strapi.db.inTransaction()) await strapi.db.settleTransactionHooks();
+    } finally {
+      if (offline) strapi.config.set("order-telegram", { ...CONFIG });
+    }
+  };
   const say = (text) => {
     const update = fixture("admin-comment");
     update.update_id = newId();
     Object.assign(update.message, { message_thread_id: thread, message_id: newId(), text });
     return update;
   };
-  return { product, order, thread, bind, say };
+  return { product, order, thread, messageId, text, bind, say };
 };
 
 const edit = ({ message }, text) => ({
@@ -552,7 +561,7 @@ test("incoming work stays private until recovery and retains only the original a
   assert.ok([403, 404].includes(response.status), `Content Manager returned ${response.status}`);
   assert.ok(!JSON.stringify(response.body).includes(stored.payload));
 
-  await bind();
+  await bind({ offline: true });
   for (const config of [{ botToken: "" }, { botToken: "99999:other" }, { groupId: "123" }, { channelId: "456" }]) {
     strapi.config.set("order-telegram", { ...CONFIG, ...config });
     await recoverIncomingOrders(strapi);
@@ -578,7 +587,7 @@ test("a pending note survives a restart and the recovery worker stops cleanly", 
   note.message.caption = "contact customer later";
   note.message.photo = [{ file_id: "private-picture" }];
   await delivered(note);
-  await bind();
+  await bind({ offline: true });
   resetOrderTelegramHandler(strapi);
   const worker = startIncomingOrders(strapi);
   try {
@@ -596,7 +605,7 @@ test("a pending note survives a restart and the recovery worker stops cleanly", 
   const afterStop = await discussion();
   const other = afterStop.say("later");
   await delivered(other);
-  await afterStop.bind();
+  await afterStop.bind({ offline: true });
   await worker.tick();
   assert.equal(await readComment(other), null);
   await recoverIncomingOrders(strapi, afterStop.order.id);
@@ -633,7 +642,7 @@ test("an abandoned lease fences the old permission result and recovery keeps the
   const { bind, order, product, say } = await discussion();
   const cancel = say("❌");
   await delivered(cancel);
-  await bind();
+  await bind({ offline: true });
   const checking = Promise.withResolvers();
   const resume = Promise.withResolvers();
   const call = client.call.bind(client);
@@ -669,7 +678,7 @@ test("restart retries a timed-out original before the dependent edit but lets a 
   const correction = edit(original, "📦");
   await delivered(original);
   await delivered(correction);
-  await bind();
+  await bind({ offline: true });
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   client.failures.set("getChatMember", new Error("unreachable"));
@@ -694,7 +703,7 @@ test("an item edit waits through retries of its early original without applying 
   const correction = edit(remove, "➖ 1 x2");
   await delivered(remove);
   await delivered(correction);
-  await bind();
+  await bind({ offline: true });
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   client.failures.set("getChatMember", new Error("temporary"));
@@ -749,7 +758,7 @@ test("exhaustion and expiry discard private work with a bounded redacted signal"
   await forMessage(expired).update({ expires_at: 0 });
   await recoverIncomingOrders(strapi);
   assert.equal((await forMessage(expired).first()).payload, null);
-  await bind();
+  await bind({ offline: true });
   client.failures.set("getChatMember", new Error("private-auth-message"));
   for (let i = 0; i < 12; i++) {
     await forMessage(failed).update({ ready_at: 0 });
@@ -762,6 +771,7 @@ test("exhaustion and expiry discard private work with a bounded redacted signal"
   assert.equal(await f.statusOf(order), PROCESSING);
   const signals = logs.logged.filter(([entry]) => /expired|exhausted/.test(entry));
   assert.equal(signals.length, 2);
+  assert.ok(signals.some(([entry]) => entry.includes(`Order ${order.id}`) && entry.includes("exhausted")));
   assert.doesNotMatch(JSON.stringify(logs.logged), /private|test-token|❌/);
   await pending().whereNull("payload").update({ expires_at: 0 });
   await recoverIncomingOrders(strapi);
@@ -811,7 +821,7 @@ test("a bound restore waits for an early decrement claimed by another worker", {
   const remove = say("➖ 1 x1");
   const restore = say("➕ 1 x1");
   await delivered(remove);
-  await bind();
+  await bind({ offline: true });
   const checking = Promise.withResolvers();
   const resume = Promise.withResolvers();
   const call = client.call.bind(client);
@@ -843,7 +853,7 @@ test("a failed receipt cannot turn a terminal refusal into a cancellation after 
   const { order, say, bind } = await discussion();
   const cancel = say("❌");
   await delivered(cancel);
-  await bind();
+  await bind({ offline: true });
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   const call = client.call.bind(client);
@@ -875,7 +885,7 @@ test("a rejected command commit keeps the early payload and the original status 
   const { order, product, say, bind } = await discussion();
   const cancel = say("❌");
   await delivered(cancel);
-  await bind();
+  await bind({ offline: true });
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   await f.db.raw(`create function reject_early_decision() returns trigger language plpgsql as
@@ -906,11 +916,11 @@ test("an unreadable early payload does not block recovery for another order", as
   const bad = await discussion();
   const command = bad.say("❌");
   await delivered(command);
-  await bad.bind();
+  await bad.bind({ offline: true });
   await forMessage(command).update({ payload: "unreadable-private-payload" });
   const good = await discussion();
   await delivered(good.say("👌"));
-  await good.bind();
+  await good.bind({ offline: true });
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   await recoverIncomingOrders(strapi);
@@ -963,7 +973,7 @@ test("a changed discussion cannot replay the old comment or block the replacemen
   const { order, thread, bind, say } = await discussion();
   const cancel = say("❌");
   await delivered(cancel);
-  await bind();
+  await bind({ offline: true });
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   const replacement = newId();
@@ -1000,7 +1010,7 @@ test("a restore on the same position waits for a failed early removal without bl
   const remove = say("➖ 1 x1");
   const restore = say("➕ 1 x1");
   await delivered(remove);
-  await bind();
+  await bind({ offline: true });
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   client.failures.set("getChatMember", new Error("temporary"));
@@ -1859,11 +1869,10 @@ test("a new position waits for a failed addition while an existing position can 
   const independent = say("➖ 1 x1");
   await delivered(add);
   await delivered(remove);
-  await bind();
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   failFirstMembershipCheck();
-  await recoverIncomingOrders(strapi, order.id);
+  await bind();
   resetOrderTelegramHandler(strapi);
   await delivered(remove);
   await delivered(independent);
@@ -1916,7 +1925,7 @@ test("shutdown waits for a binding wake and leaves subsequent work for the next 
   const correction = edit(confirm, "📦");
   await delivered(confirm);
   await delivered(correction);
-  await bind();
+  await bind({ offline: true });
   const checking = Promise.withResolvers();
   const resume = Promise.withResolvers();
   const call = client.call.bind(client);
@@ -2044,4 +2053,308 @@ test("a full batch of blocked refunds lets other orders progress and eventually 
   const recovered = await f.orders().whereIn("id", blocked).select("paid", "refund_amount");
   assert.ok(recovered.every((row) => row.paid && row.refund_amount === 10));
   assert.equal(reactions().length, 41);
+});
+
+for (const demoted of [false, true]) {
+  test(`parcel resume waits for a backward status before ${demoted ? "refusing a demoted actor" : "offering confirmation"}`, async (t) => {
+    const { order, say, bind } = await discussion();
+    await bind();
+    await delivered(say("📦"));
+    const code = String(20450000000000 + newId());
+    await delivered(say(`📦 1/2 ${code}`));
+    const back = say("👌");
+    const resume = say("📦 resume");
+    resume.message.from.id = 555;
+    await interruptCommand(t, back);
+    await delivered(resume);
+    await delivered(resume);
+    const verify = say(`📦 verify 1 ${code}`);
+    await delivered(verify);
+    assert.deepEqual(answersTo(verify), [trackingReplies.blocked]);
+    assert.equal(await trackingReceipt(resume), undefined);
+    assert.deepEqual(answersTo(resume), []);
+    const call = client.call.bind(client);
+    client.call = (method, params) => demoted && method === "getChatMember" && params.user_id === 555
+      ? { status: "member" } : call(method, params);
+    await resumeCommand(order, back);
+    assert.equal(await f.statusOf(order), CONFIRMED);
+    client.call = call;
+    await delivered(resume);
+    const { token } = await trackingReceipt(resume);
+    assert.deepEqual(answersTo(resume), [demoted ? trackingReplies.denied : trackingReplies.confirm(trackingReplies.resume, token)]);
+    if (!demoted) {
+      assert.match(token, /^[a-f0-9]{12}$/);
+      const confirm = say(`📦 confirm ${token}`);
+      confirm.message.from.id = 555;
+      await delivered(confirm);
+      const again = say("📦 resume");
+      await delivered(again);
+      assert.deepEqual(answersTo(again), [trackingReplies.running]);
+    }
+  });
+}
+
+test("parcel resume need not wait for a forward status that keeps tracking active", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  await delivered(say("📦 1/2 20450000009977"));
+  const forward = say("👌");
+  await interruptCommand(t, forward);
+  const resume = say("📦 resume");
+  await delivered(resume);
+  assert.deepEqual(answersTo(resume), [trackingReplies.running]);
+  await resumeCommand(order, forward);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+});
+
+test("binding commits the revision with the post and wakes an early command only after the outer commit", async () => {
+  const { bind, order, say, product } = await discussion();
+  const decrement = say("➖ 1 x1");
+  await delivered(decrement);
+  await delivered(decrement);
+  const call = client.call.bind(client);
+  const locked = [];
+  client.call = (method, params) => {
+    locked.push(strapi.db.inTransaction());
+    return call(method, params);
+  };
+  await strapi.db.transaction(() => strapi.db.savepoint(async () => {
+    await bind();
+    if (dialect === "postgres") assert.equal(await f.db("order_refreshes").where({ order_id: order.id }).first(), undefined);
+    await strapi.db.transaction(async ({ trx }) => {
+      const saved = await trx("order_refreshes").where({ order_id: order.id }).first();
+      assert.equal(Number(saved?.channel_id), CHANNEL_ID);
+    });
+    assert.deepEqual(locked, []);
+  }));
+  await strapi.db.settleTransactionHooks();
+  assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+  assert.equal(await forMessage(decrement).first(), undefined);
+  assert.equal(await f.db("order_refreshes").where({ order_id: order.id }).first(), undefined);
+  await delivered(decrement);
+  assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+  assert.equal(reactions().length, 1);
+  assert.ok(locked.length && !locked.some(Boolean));
+});
+
+test("a rejected outer commit leaves both the discussion and the command unbound", {
+  skip: dialect !== "postgres" && "requires a deferred trigger",
+}, async () => {
+  const { order, bind, say, thread } = await discussion();
+  const cancel = say("❌");
+  await delivered(cancel);
+  await f.db.raw(`create function reject_registration() returns trigger language plpgsql as
+    $$ begin raise exception 'registration rejected'; end $$`);
+  await f.db.raw(`create constraint trigger reject_registration after insert on order_refreshes
+    deferrable initially deferred for each row execute function reject_registration()`);
+  let transaction;
+  try {
+    await strapi.db.transaction(async ({ trx }) => {
+      transaction = trx;
+      await strapi.db.savepoint(bind);
+    });
+    await assert.rejects(transaction.executionPromise, /registration rejected/);
+    await strapi.db.settleTransactionHooks();
+    assert.equal((await f.db("order_posts").where({ thread_message_id: thread }).first()).part, null);
+    assert.equal((await forMessage(cancel).first()).order_id, null);
+    assert.equal((await f.orderRow(order)).posted_at, null);
+    assert.deepEqual(client.calls, []);
+  } finally {
+    await f.db.raw("drop trigger reject_registration on order_refreshes");
+    await f.db.raw("drop function reject_registration()");
+  }
+  await bind();
+  await strapi.db.settleTransactionHooks();
+  assert.equal(await f.statusOf(order), CANCELLED);
+});
+
+for (const route of ["direct", "legacy", "partial", "forward"]) {
+  test(`the ${route} registration wakes the queued correction without a later webhook`, async () => {
+    const { order, say, messageId, bind } = await discussion();
+    const original = say("👌");
+    await delivered(original);
+    await delivered(edit(original, "📦"));
+    const text = `🔄 ${PROCESSING}\n№ ${order.id}`;
+    if (route === "direct") await bind();
+    else if (route === "legacy") {
+      const { markOrderPosted } = require("../src/api/order/utils/order-notification");
+      await markOrderPosted(strapi, order.id, [{ messageId, text }]);
+    } else {
+      const { claimDelivery, recordPart } = require("../src/order-telegram/delivery");
+      const owner = "registration-test";
+      const parts = route === "forward" ? [{ text }] : [{ text: text + " (1/2)" }, { text: text + " (2/2)" }];
+      const { delivery } = await claimDelivery(strapi, order.id, { owner, parts });
+      if (route === "forward") {
+        const copy = fixture("automatic-copy");
+        copy.message.message_id = original.message.message_thread_id;
+        copy.message.forward_origin.message_id = messageId;
+        copy.message.text = text;
+        await delivered(copy);
+      } else {
+        const sent = { owner, id: delivery.id, outcome: "sent", messageId };
+        await recordPart(strapi, order.id, { ...sent, part: 1, more: true });
+        await strapi.db.settleTransactionHooks();
+        assert.equal(await f.db("order_refreshes").where({ order_id: order.id }).first(), undefined);
+        assert.equal(await readComment(original), null);
+        assert.equal((await forMessage(original)).length, 2);
+        await recordPart(strapi, order.id, { ...sent, part: 2, messageId: newId() });
+      }
+    }
+    await strapi.db.settleTransactionHooks();
+    assert.equal(await f.statusOf(order), SHIPPED);
+    assert.equal((await readComment(original)).text, "📦");
+    assert.equal((await f.db("order_posts").where({ channel_message_id: messageId }).first()).header.startsWith("📦"), true);
+    assert.equal(reactions().length, 2);
+    await delivered(original);
+    assert.equal(reactions().length, 2);
+  });
+}
+
+test("the webhook deadline releases HTTP while a saved command still has one outcome", { timeout: 15000 }, async (t) => {
+  const { order, product, say, bind } = await discussion();
+  await bind();
+  const remove = say("➖ 1 x1");
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  const checking = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const reacted = Promise.withResolvers();
+  const call = client.call.bind(client);
+  client.call = async (method, params) => {
+    if (method === "getChatMember") {
+      checking.resolve();
+      await resume.promise;
+    }
+    if (method === "setMessageReaction") reacted.resolve();
+    return call(method, params);
+  };
+  const started = Date.now();
+  const response = post(remove);
+  await checking.promise;
+  try {
+    assert.equal((await response).status, 500);
+    assert.ok(Date.now() - started >= 7900);
+    assert.ok((await forMessage(remove).first()).payload);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  } finally {
+    resume.resolve();
+  }
+  await reacted.promise;
+  await delivered(remove);
+  await delivered(remove);
+  assert.equal(reactions().length, 1);
+  assert.equal((await f.storedItems(order))[0].quantity, 1);
+  assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+  assert.doesNotMatch(JSON.stringify(logs.logged), /➖|test-token/);
+});
+
+test("a Telegram rejection cannot quote the order in webhook logs", async (t) => {
+  const { bind, say } = await discussion();
+  await bind();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  const { TelegramError } = require("../src/telegram/client");
+  client.failures.set("getChatMember", new TelegramError("private-order 20450000009405", 429, 12));
+  const command = say("👌");
+  assert.equal((await post(command)).status, 500);
+  assert.doesNotMatch(JSON.stringify(logs.logged), /private-order|20450000009405/);
+  assert.match(JSON.stringify(logs.logged), /429/);
+  client.failures.clear();
+  await delivered(command);
+});
+
+test("ambiguous discussions stop before admission and identify only the thread in logs", async (t) => {
+  const { thread, say } = await discussion();
+  const other = await discussion();
+  await f.db("order_posts").where({ thread_message_id: other.thread }).update({ thread_message_id: thread });
+  const warnings = [];
+  t.mock.method(strapi.log, "warn", (message) => warnings.push(message));
+  const command = say("❌ private comment");
+  await delivered(command);
+  assert.equal(await forMessage(command).first(), undefined);
+  assert.equal(await readComment(command), null);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], new RegExp(String(thread)));
+  assert.doesNotMatch(warnings[0], /private|test-token|❌/);
+});
+
+test("first admission distinguishes waiting for registration from a duplicate", async () => {
+  const { bind, say } = await discussion();
+  const note = say("call later");
+  assert.equal(await handlerOf(strapi).handle(note), "queued");
+  assert.equal(await handlerOf(strapi).handle(note), "duplicate");
+  await bind();
+  await strapi.db.settleTransactionHooks();
+  assert.equal((await readComment(note)).text, note.message.text);
+});
+
+for (const legacy of [true, false]) {
+  test(`recovery of a complete copy wakes its note and paid header for the ${legacy ? "legacy" : "current"} sender`, async () => {
+    const { order, say, messageId, text } = await discussion();
+    const note = say("Call later");
+    await delivered(note);
+    strapi.config.set("order-telegram", { ...CONFIG, botToken: "" });
+    await registerOrderPosts(strapi, order.id, [{ messageId, text: text.replace("👤 Client", `№ ${order.id}\n👤 Client`) }]);
+    await strapi.db.settleTransactionHooks();
+    assert.equal(await readComment(note), null);
+    await f.orders().where({ id: order.id }).update({ paid: true, notified_at: null, posted_at: null });
+    strapi.config.set("order-telegram", { ...CONFIG });
+    if (legacy) {
+      const { claimOrderNotification } = require("../src/api/order/utils/order-notification");
+      assert.equal((await claimOrderNotification(strapi, order.id)).notified, true);
+    } else {
+      const { claimDelivery } = require("../src/order-telegram/delivery");
+      assert.equal((await claimDelivery(strapi, order.id, { owner: "sender" })).delivery.state, "done");
+    }
+    await strapi.db.settleTransactionHooks();
+    assert.equal((await readComment(note)).text, note.message.text);
+    const edits = client.calls.filter(({ method, params }) => method === "editMessageText" && params.message_id === messageId);
+    assert.equal(edits.length, 1);
+    assert.ok(edits[0].params.text.includes(PAYMENT_HEADER.paid));
+  });
+}
+
+test("full shutdown gives a stuck worker five seconds and refuses late binding wakes", async (t) => {
+  const started = Promise.withResolvers();
+  const resumed = Promise.withResolvers();
+  const warnings = [];
+  let calls = 0;
+  const instance = {
+    db: strapi.db, server: strapi.server, config: strapi.config,
+    log: { warn: (message) => warnings.push(message) },
+    orderTelegramHandler: { recover: async () => {
+      calls++;
+      started.resolve();
+      await resumed.promise;
+    } },
+  };
+  const worker = startIncomingOrders(instance);
+  await started.promise;
+  const tick = worker.tick();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const stopping = stopOrderTelegram(instance);
+  t.mock.timers.tick(4999);
+  assert.deepEqual(warnings, []);
+  t.mock.timers.tick(1);
+  await stopping;
+  assert.deepEqual(warnings, ["Order comment recovery still running at shutdown"]);
+  resumed.resolve();
+  await tick;
+  await recoverIncomingOrders(instance, 42);
+  assert.equal(calls, 1);
+});
+
+test("the first bound command waiting for an earlier payment is queued, its replay is a duplicate", async (t) => {
+  const { order, bind, say } = await discussion();
+  await bind();
+  const paid = say("💳");
+  const refund = say("💸 10");
+  await interruptCommand(t, paid);
+  assert.equal(await handlerOf(strapi).handle(refund), "queued");
+  assert.equal(await handlerOf(strapi).handle(refund), "duplicate");
+  assert.equal(await readComment(refund), null);
+  await forMessage(paid).update({ ready_at: 0 });
+  await recoverIncomingOrders(strapi, order.id);
+  assert.equal((await f.orderRow(order)).refund_amount, 10);
+  assert.deepEqual(reactions().map(({ params }) => params.message_id), [paid.message.message_id, refund.message.message_id]);
 });

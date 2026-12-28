@@ -1,6 +1,6 @@
 "use strict";
 
-const { ACTION_LABELS, REASON, REASON_LABEL } = require("./texts");
+const { ACTION_LABELS, ITEM_LABELS, REASON, REASON_LABEL } = require("./texts");
 const { escapeName, keycap, TOTAL_VALUE } = require("./post-display");
 
 const REASON_ORDER = [REASON.clientRefused, REASON.supplierOut];
@@ -13,8 +13,8 @@ const ITEM_BLOCK = new RegExp(
   "gm",
 );
 
-const ITEM_LABELS = ["Назва", "Кількість", "Ціна", "Знижка"].map((label) => `<b>${label}:</b>`);
-const DECIMAL = /^\d+(?:\.\d+)?$/;
+const printedDecimal = (value) => /^\d+(?:\.\d+)?$/.test(value) ||
+  (/^\d(?:\.\d+)?e-\d+$/.test(value) && String(Number(value)) === value);
 
 const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+) грн/g;
 const DISCOUNTED_AMOUNT_LINE =
@@ -266,8 +266,8 @@ const readTextLine = ([, , emoji, name, , quantity, price, discount], index) => 
   const line = { name, quantity: Number(quantity), price: Number(price), discount: Number(discount) };
   const valid = emoji === keycap(index + 1) && name.trim() !== "" &&
     Number.isSafeInteger(line.quantity) && line.quantity > 0 &&
-    DECIMAL.test(price) && line.price <= Number.MAX_SAFE_INTEGER &&
-    DECIMAL.test(discount) && line.discount <= 100;
+    printedDecimal(price) && line.price <= Number.MAX_SAFE_INTEGER &&
+    printedDecimal(discount) && line.discount <= 100;
   return valid ? line : null;
 };
 

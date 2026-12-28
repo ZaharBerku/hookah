@@ -5,8 +5,10 @@ import { deliverOrder, type DeliveryDeps } from "@/lib/orderDelivery";
 import { buildOrderPosts, type StoredOrderItem } from "@/lib/orderMessage";
 import type { StrapiGraphqlResponse } from "@/lib/strapi";
 
+import orderUk from "../../messages/order-uk.json";
+
 // Strapi GraphQL answers with the transliterated enum name, the database keeps the label.
-const OPEN_STATUSES = new Set(["В обробці", "V_obrobczi"]);
+const OPEN_STATUSES = new Set([orderUk.processing, "V_obrobczi"]);
 
 export const isOpenOrder = (status: unknown) =>
   OPEN_STATUSES.has(status as string);

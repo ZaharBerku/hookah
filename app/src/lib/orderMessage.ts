@@ -2,6 +2,8 @@ import type { DeliveryType } from "@/lib/delivery";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } from "@/utils/helpers/stock";
 
+import orderUk from "../../messages/order-uk.json";
+
 export type StoredOrderItem = {
   id?: number | null;
   compositeId?: string | null;
@@ -77,7 +79,7 @@ export const escapeMessageText = (value: string | number) =>
 const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
-const STATUS_HEADER = "🔄 В обробці";
+const STATUS_HEADER = `🔄 ${orderUk.processing}`;
 const HEADER_RESERVE = 120;
 const ADMIN_LINK_LABEL = "Відкрити в адмінці";
 const ORDER_DATE_LABEL = "📅 Замовлення від";

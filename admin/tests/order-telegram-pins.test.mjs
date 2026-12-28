@@ -65,6 +65,22 @@ afterEach(async () => {
   delete strapi.orderTelegramClient;
 });
 
+test("pins and the active list do not reuse registered messages after a channel change", async () => {
+  const { loadActiveOrders } = require("../src/order-telegram/active-pages");
+  const order = await post(PROCESSING);
+  await reconcile(order);
+  assert.deepEqual(calls.splice(0), [pin(order)]);
+  assert.equal((await loadActiveOrders(strapi, time))[0].messageId, order.messageId);
+  strapi.config.set("order-telegram", { ...config, channelId: "-1008888888888" });
+  assert.deepEqual(await loadActiveOrders(strapi, time), []);
+  await setStatus(order, DONE);
+  await reconcile(order);
+  assert.deepEqual(calls, []);
+  strapi.config.set("order-telegram", { ...config });
+  await reconcile(order);
+  assert.deepEqual(calls, [unpin(order)]);
+});
+
 test("pins only part one, once per transition, including both closures and reopening", async () => {
   for (const closed of [DONE, CANCELLED]) {
     const order = await post(PROCESSING, 3);

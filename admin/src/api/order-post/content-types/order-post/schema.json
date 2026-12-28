@@ -18,6 +18,14 @@
       "target": "api::order.order",
       "inversedBy": "posts"
     },
+    "channelId": {
+      "type": "biginteger",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
     "channelMessageId": {
       "type": "biginteger",
       "unique": true,

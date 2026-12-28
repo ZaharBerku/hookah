@@ -86,7 +86,7 @@ const makeOrder = async (product) => {
     ? await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }], { phoneNumber: phone })
     : await f.insertOrder({ status: PROCESSING, name: "Client", phone_number: phone });
   await f.orders().where({ id: order.id }).update({ created_at: placed });
-  await registerOrderPosts(strapi, order.id, [{ messageId: ++id, text: "order\nitems" }]);
+  await registerOrderPosts(strapi, order.id, [{ messageId: ++id, text: `🔄 ${PROCESSING}\nitems` }]);
   await settle();
   return order;
 };

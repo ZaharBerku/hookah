@@ -6,6 +6,7 @@ const {
 const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
 const { messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("../api/order/utils/order-decisions");
 const { ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
+const { inPostChannel } = require("./post-tables");
 const { parseComment } = require("./commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
 const { exhaustedAttempts, nextAttempt, retryAt } = require("./incoming-retries");
@@ -47,16 +48,20 @@ const incoming = (strapi) => {
 };
 
 const retired = () => ({ owner: null, payload: null, expected: null, positions: null, expires_at: Date.now() + RETENTION_MS });
-const exhausted = (strapi, count) => {
-  if (count) strapi.log.error(`Incoming order comments expired or exhausted retries: ${count}`);
+const exhausted = (strapi, orderId, reason) => {
+  strapi.log.error(`Order ${orderId ?? "unbound"} incoming comment ${reason}`);
 };
 
 const pruneIncoming = async (strapi) => {
   const jobs = incoming(strapi);
   const expired = () => jobs().where("expires_at", "<=", Date.now()).orderBy("id").limit(100).select("id");
   await jobs().whereIn("id", expired().whereNull("payload")).delete();
-  exhausted(strapi, await jobs().whereIn("id", expired().whereNotNull("payload"))
-    .whereNotNull("payload").update(retired()));
+  const rows = await jobs().whereIn("id", expired().whereNotNull("payload"))
+    .whereNotNull("payload").update(retired()).returning("order_id");
+  if (rows.length) {
+    const ids = new Set(rows.map((row) => row.order_id ?? "unbound"));
+    strapi.log.error(`Incoming order comments expired: ${rows.length} (orders: ${[...ids].join(", ")})`);
+  }
 };
 
 class LostClaim extends Error {}
@@ -71,7 +76,8 @@ const createIncoming = (strapi, config, processComment) => {
   const dependencyFields = getTable(strapi, ORDER_UID, [
     "orderStatus", "statusCommentId", "paid", "refund", "order", "originalItems",
   ]);
-  const posts = getTable(strapi, ORDER_POST_UID, ["channelMessageId", "threadMessageId"]);
+  const posts = getTable(strapi, ORDER_POST_UID, ["channelId", "channelMessageId", "threadMessageId"]);
+  const scopedPosts = (trx) => inPostChannel(tableOf(trx, posts), posts.columns.channelId, config.channelId);
   const comments = (trx) => strapi.db.queryBuilder(ORDER_COMMENT_UID).transacting(trx);
   const link = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
   const postKey = link.joinColumn.name;
@@ -103,9 +109,10 @@ const createIncoming = (strapi, config, processComment) => {
     const { described, thread, isEdit, updateId } = event;
     const { messageId, editedAt, sentAt, text } = described;
     const now = new Date();
-    const found = await tableOf(trx, posts).where(posts.columns.threadMessageId, thread)
+    const found = await scopedPosts(trx).where(posts.columns.threadMessageId, thread)
       .forUpdate().select("id", posts.columns.channelMessageId).limit(2);
-    if (found.length !== 1) return;
+    if (found.length > 1) return { ambiguous: true };
+    if (!found.length) return;
     const [post] = found;
     const channel = Number(post[posts.columns.channelMessageId]);
     if (!channel) return;
@@ -147,7 +154,7 @@ const createIncoming = (strapi, config, processComment) => {
       created_at: now, updated_at: now, published_at: now,
     }).onConflict("event_key").ignore().returning("id");
     const row = inserted ?? await jobs(trx).where({ event_key: eventKey }).whereNotNull("payload").first("id");
-    return { orderId, id: row?.id };
+    return { orderId, id: row?.id, inserted: Boolean(inserted) };
   });
 
   const dependenciesOf = async (trx, orderId, rows, now) => {
@@ -251,7 +258,7 @@ const createIncoming = (strapi, config, processComment) => {
       if (config.ready && (!current.ready || scopeOf(current) !== scope)) throw new LostClaim();
       const live = await owned(trx).forUpdate().first("ready_at", "expires_at");
       if (!live || live.ready_at <= Date.now() || live.expires_at <= Date.now()) throw new LostClaim();
-      const post = await tableOf(trx, posts).where({
+      const post = await scopedPosts(trx).where({
         id: row.post_id, [posts.columns.threadMessageId]: event.thread, [posts.columns.channelMessageId]: event.channel,
       }).whereIn("id", links(trx).where(orderKey, orderId).select(postKey)).first("id");
       if (!post) throw new UnlinkedPost();
@@ -298,10 +305,11 @@ const createIncoming = (strapi, config, processComment) => {
     const last = exhaustedAttempts(row) || row.expires_at <= now;
     const count = await jobs().where({ id: row.id, owner: row.owner })
       .update(last ? retired() : { owner: null, deferred: true, ready_at: retryAt(row, now) });
-    if (last) exhausted(strapi, count);
+    if (last && count) exhausted(strapi, row.order_id, exhaustedAttempts(row) ? "exhausted retries" : "expired");
   };
 
-  const drain = async (orderId, target, signal) => {
+  const drain = async (orderId, receipt, signal) => {
+    const target = receipt?.id;
     let outcome;
     for (let n = 0; n < BATCH && !signal?.aborted; n++) {
       const row = await claim(orderId, {
@@ -309,7 +317,7 @@ const createIncoming = (strapi, config, processComment) => {
       }).catch(() => { throw ingressError(); });
       if (!row) break;
       if (row.exhausted) {
-        exhausted(strapi, 1);
+        exhausted(strapi, orderId, "exhausted retries");
         continue;
       }
       try {
@@ -328,15 +336,17 @@ const createIncoming = (strapi, config, processComment) => {
         strapi.log.error("Incoming order comment recovery deferred");
       }
     }
-    return outcome ?? "duplicate";
+    return outcome ?? (receipt?.inserted ? "queued" : "duplicate");
   };
 
   return {
     async submit(event) {
       const receipt = await admit(event).catch(() => { throw ingressError(); });
-      if (!receipt?.orderId) return "ignored";
+      if (receipt?.ambiguous) strapi.log.warn(`Order discussion ${event.thread} matches multiple posts`);
+      if (!receipt || receipt.ambiguous) return "ignored";
+      if (!receipt.orderId) return receipt.inserted ? "queued" : "duplicate";
       if (!receipt.id) return "duplicate";
-      return drain(receipt.orderId, receipt.id);
+      return drain(receipt.orderId, receipt);
     },
     async recover(orderId, signal) {
       if (orderId) return drain(orderId, null, signal);

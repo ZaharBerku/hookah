@@ -4,6 +4,7 @@ const { randomBytes, randomUUID } = require("node:crypto");
 const { getTable, tableOf } = require("../api/order/utils/order-stock");
 const { ORDER_POST_UID, ORDER_REFRESH_UID } = require("./content-types");
 const { readOrderTelegramConfig } = require("./settings");
+const { getPostTables, registeredChannel } = require("./post-tables");
 
 const workers = new WeakMap();
 const RETENTION_MS = 24 * 60 * 60_000;
@@ -13,23 +14,28 @@ const BATCH = 20;
 
 const jobs = (strapi, db = strapi.db.connection) => tableOf(db, getTable(strapi, ORDER_REFRESH_UID, []));
 const released = { owner: null, lease_until: 0 };
-const revisions = (strapi, trx, orderId, channelId) => {
+const revisions = async (strapi, trx, orderId, requestedChannel) => {
+  const bound = await registeredChannel(trx, getPostTables(strapi), orderId);
   const now = new Date();
   const next = {
     revision: randomUUID(), updated_at: now, ready_at: now.getTime(),
     expires_at: now.getTime() + RETENTION_MS, attempts: 0,
   };
   const insert = jobs(strapi, trx).insert({
-    ...next, ...released, order_id: orderId, channel_id: channelId, document_id: randomBytes(12).toString("hex"),
+    ...next, ...released, order_id: orderId, channel_id: bound ?? requestedChannel, document_id: randomBytes(12).toString("hex"),
     created_at: now, published_at: now,
   }).onConflict("order_id");
+  if (bound !== null) {
+    const table = strapi.db.metadata.get(ORDER_REFRESH_UID).tableName;
+    next.channel_id = trx.raw("coalesce(??, ?)", [`${table}.channel_id`, bound]);
+  }
   return { insert, next };
 };
 
 const recordOrderRefresh = async (strapi, trx, orderId) => {
   if (!trx?.isTransaction) throw new Error("A post refresh must be recorded in the originating transaction");
   const { channelId } = readOrderTelegramConfig(strapi);
-  const { insert, next } = revisions(strapi, trx, orderId, channelId);
+  const { insert, next } = await revisions(strapi, trx, orderId, channelId);
   // A newer revision wakes the current editor without revoking its in-flight request.
   await insert.merge(next);
 };
@@ -40,7 +46,10 @@ const recheckOf = (row) => jsonOf(row.recheck) ?? {};
 const available = (query, now) => query.where("lease_until", "<=", now).where("expires_at", ">", now);
 const inChannel = (query, channelId) => query.where((q) => q.whereNull("channel_id").orWhere("channel_id", channelId));
 const claimRefresh = (strapi, orderId, channelId, direct) => strapi.db.connection.transaction(async (trx) => {
-  if (direct) await revisions(strapi, trx, orderId, channelId).insert.ignore();
+  if (direct) {
+    const { insert } = await revisions(strapi, trx, orderId, channelId);
+    await insert.ignore();
+  }
   const now = Date.now();
   const query = available(inChannel(jobs(strapi, trx), channelId), now).where({ order_id: orderId });
   if (!direct) query.where("ready_at", "<=", now);
@@ -98,7 +107,7 @@ const recheckAfterTimeout = (row, job) => JSON.stringify({
 
 // A former owner can finish after the replacement has already updated the cache and removed its job.
 const repairLateEdit = async (strapi, trx, job) => {
-  const { insert, next } = revisions(strapi, trx, job.orderId, job.channelId);
+  const { insert, next } = await revisions(strapi, trx, job.orderId, job.channelId);
   const [row] = await insert.merge(next).returning("*");
   const pending = pendingOf(row);
   pending.add(job.editing);
@@ -144,15 +153,19 @@ const finishRefresh = (strapi, job, result, retry) => strapi.db.connection.trans
 });
 
 const adoptTrackingRefresh = async (strapi, trx, orderId, channelId) => {
-  const { insert, next } = revisions(strapi, trx, orderId, channelId);
+  const { insert, next } = await revisions(strapi, trx, orderId, channelId);
   await insert.merge({ ready_at: next.ready_at, expires_at: next.expires_at });
 };
 
 const dueRefreshes = async (strapi, channelId) => {
   const now = Date.now();
-  const expired = () => jobs(strapi).where("expires_at", "<=", now).where("lease_until", "<=", now);
-  const count = await expired().whereIn("id", expired().orderBy("id").limit(100).select("id")).delete();
-  if (count) strapi.log.warn(`Expired order post refreshes: ${count}`);
+  const expired = await strapi.db.connection.transaction(async (trx) => {
+    const rows = await jobs(strapi, trx).where("expires_at", "<=", now).where("lease_until", "<=", now)
+      .orderBy("id").limit(100).forUpdate().select("id", "order_id");
+    if (rows.length) await jobs(strapi, trx).whereIn("id", rows.map(({ id }) => id)).delete();
+    return rows;
+  });
+  for (const row of expired) strapi.log.warn(`Order ${row.order_id} post refresh expired`);
   if (channelId === null) return [];
   return available(inChannel(jobs(strapi), channelId), now).where("ready_at", "<=", now)
     .orderBy("ready_at").orderBy("id").limit(BATCH).pluck("order_id");

@@ -61,6 +61,7 @@ const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes
 const {
   bootOrderTelegramWhenListening,
   registerOrderTelegramRoutes,
+  stopOrderTelegram,
 } = require("./order-telegram/webhook");
 const {
   bootOrderReportWhenListening,
@@ -204,8 +205,8 @@ module.exports = {
     resumeStorefrontDelivery(strapi);
     await bootSupplierLinks(strapi);
     bootSupplierWatchWhenListening(strapi);
-    bootOrderTelegramWhenListening(strapi);
     if (process.env.NODE_ENV !== "test") {
+      bootOrderTelegramWhenListening(strapi);
       startActiveIndex(strapi);
       startOrderPins(strapi);
     }
@@ -214,6 +215,7 @@ module.exports = {
     ratingChecks.set(strapi, reconcileProductRatings(strapi));
   },
   async destroy({ strapi }) {
+    await stopOrderTelegram(strapi);
     await stopActiveIndex(strapi);
     await stopOrderPins(strapi);
     await stopTracking(strapi);

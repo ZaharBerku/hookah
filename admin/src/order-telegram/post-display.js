@@ -96,9 +96,11 @@ const idOf = (value) => value == null ? null : numeric(value);
 const samePricing = (line, item) =>
   numeric(line.price) === numeric(item.price) && numeric(line.discount ?? 0) === numeric(item.discount ?? 0);
 
-const sameItem = (line, item) => item != null &&
+const sameIdentifiers = (line, item) => item != null &&
   (line.compositeId || null) === (item.compositeId || null) &&
-  idOf(line.id) === idOf(item.id) && idOf(line.odId) === idOf(item.odId) &&
+  idOf(line.id) === idOf(item.id) && idOf(line.odId) === idOf(item.odId);
+
+const sameItem = (line, item) => sameIdentifiers(line, item) &&
   line.name === item.name && samePricing(line, item);
 
 const matchesDisplay = (display, items) => {
@@ -110,4 +112,4 @@ const matchesDisplay = (display, items) => {
   });
 };
 
-module.exports = { MAX_SNAPSHOT_POSTS, TOTAL_VALUE, keycap, escapeName, readPostDisplay, matchesDisplay, sameItem, samePricing };
+module.exports = { MAX_SNAPSHOT_POSTS, TOTAL_VALUE, keycap, escapeName, readPostDisplay, matchesDisplay, sameIdentifiers, samePricing };

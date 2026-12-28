@@ -1,7 +1,7 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
-const { runTransaction } = require("../telegram/transaction");
+const { runTransaction } = require("../database/transaction");
 const { SUPPLIER_UID } = require("./content-types");
 
 class RunLostError extends Error {

@@ -1,5 +1,6 @@
 "use strict";
 
+const { waitForWork } = require("./worker");
 const { TRACKING } = require("../order-tracking/store");
 const { wakeOrderRefresh } = require("./header");
 const { adoptTrackingRefresh, dueRefreshes, workers } = require("./refresh-queue");
@@ -67,15 +68,7 @@ const startOrderRefreshes = (strapi, { intervalMs = 30_000 } = {}) => {
       controller.abort();
       server?.off("listening", listen);
       clearInterval(timer);
-      let timeout;
-      try {
-        await Promise.race([
-          Promise.allSettled([running, ...worker.active]),
-          new Promise((resolve) => { timeout = setTimeout(resolve, 5000); }),
-        ]);
-      } finally {
-        clearTimeout(timeout);
-      }
+      await waitForWork([running, ...worker.active], () => strapi.log.warn("Order post recovery still running at shutdown"));
     },
   };
   workers.set(strapi, worker);

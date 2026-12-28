@@ -173,4 +173,6 @@ function parseComment(text) {
   return { type: "items", kind: "remove", reason, lines };
 }
 
-module.exports = { parseComment };
+const isShippingNote = (command, text) => command?.status === STATUS.shipped && !/^📦\uFE0F?$/u.test(text.trim());
+
+module.exports = { isShippingNote, parseComment };

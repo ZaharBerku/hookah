@@ -2,7 +2,7 @@
 
 const { randomBytes, randomUUID } = require("node:crypto");
 const { senderOf } = require("../telegram/sender");
-const { ORDER_COMMENT_UID } = require("./content-types");
+const { ORDER_CHANGE_UID, ORDER_COMMENT_UID } = require("./content-types");
 const { formatTime } = require("./status");
 
 const MEDIA_KINDS = [
@@ -148,9 +148,15 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, che
         saved.updateId = updateId;
         await t.comments(trx).where("id", row.id).update({ [c.commandState]: JSON.stringify(saved) });
       }
-      return { id: row.id, created: false, previousText, text: previousText ?? "", outdated, redelivered, state: saved };
+      return {
+        id: row.id, created: false, previousText, text: previousText ?? "", outdated, redelivered,
+        state: saved, statusSet: row[c.statusSet], editedAt: storedAt,
+      };
     }
     if (saved?.settled) state.settled = true;
+    if (!row[c.statusSet] && saved?.settled && ["rejected", "denied"].includes(saved.outcome)) {
+      state.outcome = saved.outcome;
+    }
     // Editing the text does not supersede the last committed decision.
     state.decision = saved?.decision;
     if (!state.decision && row[c.statusSet]) {
@@ -162,4 +168,31 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, che
   });
 };
 
-module.exports = { describeMessage, saveComment };
+const hasDecision = ({ state, statusSet }) =>
+  Boolean(statusSet || state?.settled || state?.outcome || state?.receipt || state?.decision);
+
+const itemChangeExists = async (strapi, orderId, messageId) => Boolean(await strapi.db.query(ORDER_CHANGE_UID).findOne({
+  where: { order: { id: orderId }, commentMessageId: messageId }, select: ["id"],
+}));
+
+const refuseEditedCommand = async (strapi, trx, comment, admin) => {
+  const t = getCommentTables(strapi);
+  const c = t.columns;
+  const row = await t.comments(trx).where({ id: comment.id }).forUpdate().first(c.commandState, c.statusSet);
+  if (!row) throw new Error("Missing order comment");
+  const raw = row[c.commandState];
+  const state = typeof raw === "string" ? JSON.parse(raw) : raw;
+  if (hasDecision({ state, statusSet: row[c.statusSet] })) return false;
+  if (state?.revision !== comment.state?.revision) throw new Error("The order comment was edited again");
+  const outcome = admin ? "rejected" : "denied";
+  const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
+    where: { id: comment.id },
+    data: { commandState: { ...state, settled: true, outcome } },
+  });
+  if (!marked?.commandState?.settled || marked.commandState.outcome !== outcome) {
+    throw new Error("The command refusal was not saved");
+  }
+  return true;
+};
+
+module.exports = { describeMessage, saveComment, hasDecision, itemChangeExists, refuseEditedCommand };

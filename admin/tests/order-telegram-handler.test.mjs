@@ -23,11 +23,11 @@ const { ORDER_COMMENT_UID, ORDER_POST_UID } = require("../src/order-telegram/con
 const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { readOrderTelegramConfig } = require("../src/order-telegram/settings.js");
 const { PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
+const { replies: trackingReplies } = require("../src/order-tracking/uk.js");
 const { describeMessage, saveComment } = require("../src/order-telegram/comments.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
 const { syncOrderToSheet } = require("../src/order-report/sheet-sync");
 const { COMMANDS, SHIPMENTS, recipientKey, readTracking } = require("../src/order-tracking/store");
-const { replies: trackingReplies } = require("../src/order-tracking/uk");
 const { REVIEW_UID } = require("../src/reviews/content-types.js");
 
 const CHANNEL_ID = -1001000000001;
@@ -2197,6 +2197,140 @@ const editOf = (original, text, updateId, seconds = 0) => ({
   update_id: updateId,
   edited_message: { ...original.message, text, edit_date: original.message.date + seconds },
 });
+
+test("a late status edited away rechecks cached rights and cannot revive after promotion", async () => {
+  const order = await itemOrder([1, 1]);
+  await handle(say(order, "👌"));
+  const original = say(order, "🚫");
+  const correction = editOf(original, "call back", 100004, 1);
+  await handle(correction);
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  const before = await snapshotOf(order);
+  await withRole("member", () => handle(original));
+  await handle(editOf(original, "🚫", 100005, 2));
+  await handle(original, makeHandler());
+  await handle(correction);
+  await assertUntouched(order, before);
+  assert.equal((await commentRow(original.message.message_id)).commandState.outcome, "denied");
+  assert.equal(callsOf("getChatMember").length, 1);
+  assertReply(original.message.message_id, REPLIES.notAdmin);
+});
+
+test("replaying applied status comments edited to notes never reports an unexecuted command", async () => {
+  const order = await itemOrder([1]);
+  const older = say(order, "👌");
+  const current = say(order, "📦");
+  await handle(older);
+  await handle(current);
+  await strapi.db.query(ORDER_COMMENT_UID).update({
+    where: { messageId: current.message.message_id }, data: { commandState: null, statusSet: null },
+  });
+  const before = await snapshotOf(order);
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  for (const original of [older, current]) {
+    await handle(editOf(original, "note", 100005, 2));
+    await handle(original, makeHandler());
+  }
+  await assertUntouched(order, before);
+  assert.deepEqual(client.calls, []);
+});
+
+for (const [kind, initial, revised, refusal] of [
+  ["item", "➖ 1 x1", "➖ 1 x2", REPLIES.notAdmin],
+  ["payment", "💳", "💸", PAYMENT_REPLIES.notAdmin],
+  ["tracking", "📦 20450000008901", "revised", trackingReplies.denied],
+  ["status", "🚫", "📦", REPLIES.notAdmin],
+]) {
+  test(`a late edited ${kind} command rechecks cached rights and cannot revive a denial`, async () => {
+    const order = await itemOrder([2, 2]);
+    await handle(say(order, "👌"));
+    const original = say(order, initial);
+    const correction = editOf(original, revised, 100004, 1);
+    await handle(correction);
+    client.calls.length = 0;
+    orderUpdates.length = 0;
+    const before = await snapshotOf(order);
+    await withRole("member", () => handle(original));
+    await handle(original, makeHandler());
+    await handle(correction);
+    await assertUntouched(order, before);
+    assert.deepEqual(await f.db(SHIPMENTS).where({ order_id: order.id }), []);
+    const comment = await commentRow(original.message.message_id);
+    assert.equal(comment.commandState.outcome, "denied");
+    assert.equal(comment.text, revised);
+    assert.equal(callsOf("getChatMember").length, 1);
+    assert.equal(replies().length, 1);
+    assertReply(original.message.message_id, refusal);
+  });
+}
+
+test("an edited original with a legacy item change gets no false refusal", async () => {
+  const order = await itemOrder([2, 2]);
+  const original = say(order, "➖ 1 x1");
+  assert.equal(await handle(original), "items");
+  await strapi.db.query(ORDER_COMMENT_UID).update({
+    where: { messageId: original.message.message_id }, data: { commandState: null },
+  });
+  await handle(editOf(original, "➖ 1 x2", 100004, 1));
+  const before = await snapshotOf(order);
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  await handle(original, makeHandler());
+  await assertUntouched(order, before);
+  assert.deepEqual(replies(), []);
+});
+
+test("a parcel on a live line can supersede a delayed last-item cancellation", async (t) => {
+  const order = await itemOrder([2]);
+  const remove = say(order, "➖ 1");
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  failNextMark(t, (data) => data.statusSet === CANCELLED);
+  await assert.rejects(handle(remove), { retryable: true });
+  const parcel = { ...say(order, "📦 20450000003764: 1"), update_id: 100004 };
+  assert.equal(await handle(parcel, makeHandler()), "tracking");
+  await assertStaleOnce(remove);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(await f.stock(order.at(1)), [3, 3, 3, 3]);
+  assert.equal((await readTracking(f.db, order.id)).shipments.length, 1);
+});
+
+for (const delayed of [false, true]) {
+  test(`a parcel can use the position of a ${delayed ? "retried" : "completed"} restoration`, async (t) => {
+    const order = await itemOrder([2, 2]);
+    assert.equal(await handle(say(order, "➖ 1")), "items");
+    const restore = say(order, "➕ 1 x1");
+    const number = delayed ? "20450000003754" : "20450000003755";
+    const parcel = say(order, `📦 ${number}: 1`);
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    if (delayed) {
+      client.fail("getChatMember", new Error("interrupted"));
+      await assert.rejects(handle(restore, makeHandler()), { retryable: true });
+      client.fail("getChatMember", null);
+      await handle(parcel, makeHandler());
+      const queued = await f.db("order_incoming").where("message_id", parcel.message.message_id).first();
+      assert.ok(queued?.payload);
+      assert.equal(queued.positions, null);
+      assert.doesNotMatch(JSON.stringify(queued), new RegExp(number));
+      await f.db("order_incoming").where("message_id", restore.message.message_id).update({ ready_at: 0 });
+      await makeHandler().recover(order.id);
+    } else {
+      assert.equal(await handle(restore), "items");
+      assert.equal(await handle(parcel), "tracking");
+    }
+    await handle(parcel, makeHandler());
+    await handle(restore, makeHandler());
+    assert.deepEqual((await f.storedItems(order)).map((line) => line.quantity), [1, 2]);
+    assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+    const { shipments } = await readTracking(f.db, order.id);
+    assert.deepEqual(shipments.map(({ ttn, positions }) => [ttn, positions]), [[number, [1]]]);
+    const comment = await commentRow(parcel.message.message_id);
+    assert.doesNotMatch(JSON.stringify([comment, replies(), logs.logged]), new RegExp(number));
+  });
+}
 
 test("an edit during a payment retry prevents both commands and survives replay", async () => {
   const order = await itemOrder();

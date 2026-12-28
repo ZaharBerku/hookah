@@ -1,15 +1,14 @@
 "use strict";
 
 const { API_URL, TelegramError, createTelegramClient, scrub } = require("../telegram/client");
-const { botTokenOf, timeoutMsOf } = require("./bot-config");
+const { botTokenOf, groupTargetsOf, timeoutMsOf } = require("../telegram/group-settings");
 const { SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
 const { formatRunReport, splitMessages } = require("./report");
 
 const readTarget = async (strapi) => {
   const settings = await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).findFirst();
-  const chatId = typeof settings?.telegramChatId === "string" ? settings.telegramChatId.trim() : "";
-  const threadId = Number.isInteger(settings?.telegramThreadId) ? settings.telegramThreadId : null;
-  return { chatId: chatId || null, threadId };
+  const { chatId, reportThreadId } = groupTargetsOf(settings);
+  return { chatId, threadId: reportThreadId };
 };
 
 // Never throws: without a token or a chat it logs and skips.

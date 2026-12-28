@@ -1,6 +1,6 @@
 "use strict";
 
-const { rankLinks } = require("../api/supplier-link/utils/ranking");
+const { rankLinks } = require("../supplier-links/ranking");
 const { PRODUCT_UID, SUPPLIER_LINK_UID } = require("./content-types");
 const { cleanOption } = require("./links");
 

@@ -1,10 +1,10 @@
 "use strict";
 
 const { findProductRoute } = require("../storefront/product-routes");
-const { botTokenOf, timeoutMsOf } = require("../supplier-watch/bot-config");
-const { SUPPLIER_WATCH_SETTINGS_UID } = require("../supplier-watch/content-types");
 const { createTelegramClient, isTransient } = require("../telegram/client");
+const { GROUP_SETTINGS_UID } = require("../telegram/content-types");
 const { SafeError, failureText, toSafeError } = require("../telegram/failure");
+const { botTokenOf, groupTargetsOf, timeoutMsOf } = require("../telegram/group-settings");
 const { senderOf } = require("../telegram/sender");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
@@ -73,9 +73,9 @@ const productLink = async (strapi, compositeId) => {
 };
 
 const readReviewTarget = async (strapi) => {
-  const row = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ select: ["telegramChatId", "reviewsThreadId"] });
-  const chatId = typeof row?.telegramChatId === "string" ? row.telegramChatId.trim() : "";
-  return { chatId: chatId || null, threadId: Number.isInteger(row?.reviewsThreadId) ? row.reviewsThreadId : null };
+  const row = await strapi.db.query(GROUP_SETTINGS_UID).findOne({ select: ["telegramChatId", "reviewsThreadId"] });
+  const { chatId, reviewsThreadId } = groupTargetsOf(row);
+  return { chatId, threadId: reviewsThreadId };
 };
 
 const SAVE_ATTEMPTS = 2;

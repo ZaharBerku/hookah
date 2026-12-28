@@ -1,6 +1,6 @@
 "use strict";
 
-const { DEFAULT_PRIORITY, rankLinks } = require("../api/supplier-link/utils/ranking");
+const { DEFAULT_PRIORITY, rankLinks } = require("../supplier-links/ranking");
 const { DEFAULT_ROUNDING, cents, rulePrice } = require("./price-rules");
 const { floorPrice, marginAt, meetsMargin, roundedMargin } = require("./margin");
 const { findBrand } = require("./rules");

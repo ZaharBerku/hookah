@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { rankLinks } = require("../src/api/supplier-link/utils/ranking.js");
+const { rankLinks } = require("../src/supplier-links/ranking.js");
 
 test("loading order report suppliers does not load the supplier watch diff", () => {
   require("../src/order-report/suppliers.js");

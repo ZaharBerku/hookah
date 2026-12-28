@@ -1,7 +1,7 @@
 "use strict";
 
 const { getTable, tableOf } = require("../api/order/utils/order-stock");
-const { rankLinks } = require("../api/supplier-link/utils/ranking");
+const { rankLinks } = require("../supplier-links/ranking");
 
 const PRODUCT_UID = "api::product.product";
 const SUPPLIER_LINK_UID = "api::supplier-link.supplier-link";

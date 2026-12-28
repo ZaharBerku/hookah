@@ -829,6 +829,31 @@ test("a delayed supplier removal distinguishes exact products sharing an odId", 
   assert.deepEqual(await f.stock(other), [4, 4, 4, 4]);
 });
 
+test("a mixed supplier removal matches legacy aliases and leaves an unrelated name unmatched", async () => {
+  const { order, items: [lower, higher], at } = await setup({ quantities: [2, 2] });
+  const legacy = { ...lower, quantity: 1, compositeId: "old-slug" };
+  const missing = { ...legacy, name: "Different product" };
+  await f.orders().where("id", order.id).update({
+    order: JSON.stringify([legacy, higher, { ...lower, quantity: 1 }, missing]),
+  });
+  assert.equal((await add(order, [addLine(at(2))])).outcome, "changed");
+  const earlier = author();
+  assert.equal((await remove(order, REASON.supplierOut, [line(5)], author(new Date()))).outcome, "changed");
+  const held = await productRows(at(2));
+  const lines = [line(1), line(2, 1), line(3), line(4)];
+  const result = await remove(order, REASON.supplierOut, lines, earlier);
+  assert.equal(result.outcome, "changed");
+  assert.deepEqual(result.applied.map(({ position, stockEffect, stockBefore }) => [position, stockEffect, stockBefore]), [
+    [1, "consumed", 0],
+    [2, "consumed", 0],
+    [3, "consumed", 3],
+    [4, "unmatched", null],
+  ]);
+  assert.deepEqual(await f.stock(at(1)), [0, 0, 0, 0]);
+  assert.deepEqual(await productRows(at(2)), held);
+  assert.deepEqual(await remove(order, REASON.supplierOut, lines, earlier), { outcome: "done-before" });
+});
+
 test("adding the same product creates a separate position and redelivery leaves it alone", async () => {
   const { order, at } = await setup({ quantities: [1, 1] });
   const product = at(1);

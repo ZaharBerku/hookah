@@ -1,5 +1,6 @@
 "use strict";
 
+const { afterOrderCommit } = require("../api/order/utils/order-events");
 const { enabled, refreshActiveIndex } = require("./active-index");
 
 const schedulers = new WeakMap();
@@ -67,7 +68,7 @@ const queueActiveRefresh = (strapi) => {
   const scheduler = schedulers.get(strapi);
   if (!scheduler) return;
   if (!strapi.db.inTransaction()) return scheduler.schedule();
-  strapi.db.transaction(({ onCommit }) => onCommit(scheduler.schedule))
+  strapi.db.transaction((context) => afterOrderCommit(context, scheduler.schedule))
     .catch(() => strapi.log.warn("Active order list refresh deferred"));
 };
 

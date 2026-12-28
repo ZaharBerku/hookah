@@ -23,6 +23,7 @@ const {
   priceAddedItems,
 } = require("./order-stock");
 const { REASON } = require("./order-domain");
+const { recordOrderRefresh } = require("../../../order-telegram/refresh-queue");
 const {
   getChangeTables,
   readChanges,
@@ -501,6 +502,7 @@ const changeOrderItems = async (
           }),
         });
       await insertRecords(trx, changes, orderId, records, author);
+      await recordOrderRefresh(strapi, trx, orderId);
       await publishStockMove(strapi, {
         onCommit,
         reason: PUBLICATION_REASON,
@@ -594,13 +596,16 @@ const loadOrderView = async (strapi, orderId, db = strapi.db.connection) => {
   const orders = getTable(strapi, ORDER_UID, ["order", "originalItems"]);
   const row = await tableOf(db, orders)
     .where("id", orderId)
-    .first(orders.columns.order, orders.columns.originalItems);
-  if (!row) return null;
-  const current = listOf(row[orders.columns.order]) ?? [];
-  const original = listOf(row[orders.columns.originalItems]);
+    .first(orders.columns);
+  return row ? orderViewOf(strapi, { ...row, id: orderId }, db) : null;
+};
+
+const orderViewOf = async (strapi, { id, order, originalItems }, db) => {
+  const current = listOf(order) ?? [];
+  const original = listOf(originalItems);
   const base = original ?? current;
   const stacks = outstandingRemovals(
-    await readChanges(db, getChangeTables(strapi), orderId)
+    await readChanges(db, getChangeTables(strapi), id)
   );
   const positions = base.map((line, index) => {
     const position = index + 1;
@@ -634,4 +639,5 @@ module.exports = {
   changeOrderItems,
   consumeOrderStock,
   loadOrderView,
+  orderViewOf,
 };

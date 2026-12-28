@@ -4,7 +4,7 @@ const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { updateOrderStatus } = require("../api/order/utils/order-status");
 const { queueOrderReport } = require("../order-report/events");
-const { refreshOrderHeader } = require("../order-telegram/header");
+const { repairTrackingHeaders } = require("../order-telegram/refresh-worker");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { STATUS } = require("../api/order/utils/order-domain");
 const { BLOCKED, observe, provenReceipt } = require("./evidence");
@@ -149,20 +149,6 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
   });
 };
 
-const repairHeaders = async (strapi, signal) => {
-  const db = strapi.db.connection;
-  const pending = await db(TRACKING).whereNotNull("pending_header").select("order_id", "pending_header");
-  for (const row of pending) {
-    if (signal?.aborted) return;
-    try {
-      const outcome = await refreshOrderHeader(strapi, row.order_id);
-      if (outcome !== "off") await db(TRACKING).where(row).update({ pending_header: null });
-    } catch {
-      strapi.log.warn("Tracking header refresh deferred");
-    }
-  }
-};
-
 const pollOrder = async (strapi, id, options, summary) => {
   const { apiKey, now, fetchImpl, signal } = options;
   let rows = null;
@@ -202,7 +188,7 @@ const syncTracking = async (strapi, { now = Date.now, fetchImpl, signal } = {}) 
     summary.identities = counters(["matched", "missing", "mismatch", "unavailable"]);
     summary.problems = counters(PROBLEM_PRIORITY);
   }
-  if (live) await repairHeaders(strapi, signal);
+  if (live) await repairTrackingHeaders(strapi, signal);
   const { tableName, attributes } = strapi.db.metadata.get(ORDER_UID);
   const candidates = await strapi.db.connection(TRACKING)
     .join(tableName, tableName + ".id", TRACKING + ".order_id")

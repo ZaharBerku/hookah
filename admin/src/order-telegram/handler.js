@@ -11,7 +11,7 @@ const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
 const { parseComment } = require("./commands");
-const { PostBodyError, refreshOrderHeader } = require("./header");
+const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header");
 const { createIncoming, LostClaim } = require("./incoming");
 const { linesMatchPost, recordThread } = require("./posts");
 const {
@@ -110,12 +110,18 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   };
 
   const refreshPosts = async (orderId) => {
-    try {
-      await refreshOrderHeader(strapi, orderId);
-      return null;
-    } catch (error) {
-      strapi.log.error(`Order ${orderId} posts were not refreshed in Telegram: ${errorText(error)}`);
+    let timer;
+    const delivery = refreshOrderHeader(strapi, orderId).then(() => null, (error) => {
+      refreshFailure(strapi, orderId, error);
       return error;
+    });
+    try {
+      return await Promise.race([
+        delivery,
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), 2500); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
     }
   };
 
@@ -197,7 +203,12 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       if (await context.notify()) await reply(messageId, failure);
       throw new Error("Could not process the order command");
     }
-    const verified = await verifyCommand(strapi, comment, result);
+    // The inbox has verified the outer COMMIT. A failed follow-up read cannot undo the saved decision.
+    const readReceipt = () => verifyCommand(strapi, comment, result);
+    const verified = await readReceipt().catch(readReceipt).catch(() => {
+      strapi.log.warn(`Order ${orderId} command receipt could not be reread after commit`);
+      return "committed";
+    });
     if (verified === "superseded") {
       if (payment || items) {
         queueOrderReport(strapi, orderId);

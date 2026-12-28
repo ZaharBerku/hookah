@@ -342,10 +342,16 @@ const moveStock = async (
 
 // Inside a Document Service write the stock moves in the same transaction as
 // the order row; the savepoint undoes only this work when it fails.
-const withOrderTransaction = (strapi, work) => {
-  const run = () =>
-    strapi.db.transaction(({ trx, onCommit }) => work(trx, onCommit));
-  return strapi.db.inTransaction() ? strapi.db.savepoint(run) : run();
+const withOrderTransaction = async (strapi, work) => {
+  let transaction;
+  const run = () => strapi.db.transaction(({ trx, onCommit }) => {
+    transaction = trx;
+    return work(trx, onCommit);
+  });
+  if (strapi.db.inTransaction()) return strapi.db.savepoint(run);
+  const result = await run();
+  await transaction.executionPromise;
+  return result;
 };
 
 const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
@@ -453,7 +459,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
   }
 };
 
-const syncOrderUpdate = async (strapi, where, data, onStatusChange) => {
+const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) => {
   const nextStatus =
     typeof data.orderStatus === "string" ? data.orderStatus : undefined;
   const clearsStatus = data.orderStatus === null;
@@ -529,6 +535,10 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange) => {
       }
       if (Object.keys(changes).length) {
         await tableOf(trx, orders).where("id", orderId).update(changes);
+      }
+      if (statusChanged || Object.hasOwn(changes, orders.columns.order) ||
+          (stamp.cancelReason !== undefined && stamp.cancelReason !== previous.cancelReason)) {
+        await onRefresh?.({ trx, onCommit }, orderId);
       }
       await publishStockMove(strapi, {
         onCommit,

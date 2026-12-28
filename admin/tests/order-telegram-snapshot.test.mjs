@@ -405,3 +405,41 @@ test("display snapshot ID repairs see pending order changes and product renames 
     assert.equal(await matches(order), true);
   });
 });
+
+test("a structured refresh uses one committed snapshot and catches up across a concurrent item change", async (t) => {
+  const order = await makeOrder();
+  const posts = render(order.items, { split: true, translated: true });
+  await registerOrderPosts(strapi, order.id, posts);
+  const remove = (position) => changeOrderItems(strapi, order.id, {
+    kind: "remove", reason: REASON.clientRefused, lines: [{ position, quantity: 1 }],
+  });
+  await remove(1);
+  const reached = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const unsubscribe = strapi.db.lifecycles.subscribe({
+    models: [ORDER_UID],
+    async afterFindOne({ result }) {
+      if (result?.id !== order.id) return;
+      unsubscribe();
+      reached.resolve();
+      await resume.promise;
+    },
+  });
+  t.after(unsubscribe);
+  const refresh = refreshOrderHeader(strapi, order.id);
+  await reached.promise;
+  try {
+    await remove(2);
+  } finally {
+    resume.resolve();
+  }
+  assert.equal(await refresh, "updated");
+  const saved = await postsOf(strapi, order.id);
+  const edited = client.calls.filter(({ method }) => method === "editMessageText");
+  assert.equal(edited.length, 2);
+  assert.deepEqual(saved.map(({ text }) => text), edited.map(({ params }) => params.text));
+  assert.deepEqual(saved.map(({ snapshot }) => snapshot), posts.map(({ snapshot }) => snapshot));
+  assert.match(saved[0].text, /Qty:<\/b> 1 \(було 2/);
+  assert.match(saved[1].text, /Qty:<\/b> 1 \(було 2/);
+  assert.match(saved[1].text, /Total:<\/b> 200 грн/);
+});

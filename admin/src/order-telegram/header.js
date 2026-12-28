@@ -1,9 +1,12 @@
 "use strict";
 
 const { ORDER_UID } = require("../api/order/utils/order-stock");
-const { loadOrderView } = require("../api/order/utils/order-item-changes");
-const { scrub, TelegramError } = require("../supplier-watch/telegram");
-const { ORDER_POST_UID } = require("./content-types");
+const { orderViewOf } = require("../api/order/utils/order-item-changes");
+const { TelegramError } = require("../supplier-watch/telegram");
+const { afterOrderCommit } = require("../api/order/utils/order-events");
+const {
+  claimRefresh, finishRefresh, prepareRequest, recordOrderRefresh, saveEdit, Superseded, workers,
+} = require("./refresh-queue");
 const { patchPostTexts } = require("./post-body");
 const { readPostedOrder } = require("./post-reads");
 const { claimContinuation, displayMatchesOrder, finishContinuation, releaseContinuation } = require("./posts");
@@ -39,11 +42,11 @@ const withHeader = (post, text, header) => (post.part === 1 ? replaceHeader(text
 
 const partAt = (posts, index) => posts[index]?.part ?? posts.at(-1).part + index - posts.length + 1;
 
-const planTexts = async (strapi, { posts, display, reference }, header, order) => {
-  const view = await loadOrderView(strapi, order.id);
+const planTexts = async (strapi, { posts, display, reference }, header, order, db) => {
+  const view = await orderViewOf(strapi, order, db);
   const bases = posts.map((post) => post.baseText ?? post.text ?? "");
   if (reference === null ||
-      (reference && view?.changed && !(await displayMatchesOrder(strapi, reference, order, { view })))) {
+      (reference && view?.changed && !(await displayMatchesOrder(strapi, reference, order, { view, db })))) {
     return { failure: "the displayed positions do not line up with the order items" };
   }
   let overflow = false;
@@ -65,9 +68,10 @@ const planTexts = async (strapi, { posts, display, reference }, header, order) =
   return { bases, patched, targets };
 };
 
-const sendContinuation = async (strapi, client, channelId, orderId, part, text) => {
+const sendContinuation = async (strapi, client, job, part, text, retryMissing) => {
+  const { channelId, orderId } = job;
   // A timeout can mean Telegram accepted the message. Its automatic forward can finish the claim.
-  const claimedAt = await claimContinuation(strapi, orderId, part, text);
+  const claimedAt = await claimContinuation(strapi, orderId, part, text, { retryMissing });
   if (!claimedAt) {
     throw new PostBodyError(`Order ${orderId} continuation ${part} already has a delivery claim`);
   }
@@ -90,17 +94,16 @@ const sendContinuation = async (strapi, client, channelId, orderId, part, text) 
     !(await finishContinuation(strapi, orderId, part, messageId, { claimedAt }))) {
     throw new PostBodyError(`Order ${orderId} continuation ${part} could not be recorded`);
   }
+  job.continued = true;
 };
 
-const refreshNow = async (strapi, orderId) => {
-  const client = orderTelegramClient(strapi);
-  const { channelId } = readOrderTelegramConfig(strapi);
-  if (!client || channelId === null) return "off";
+const readProjection = async (strapi, orderId, trx) => {
+  if (strapi.db.dialect.client === "postgres") await trx.raw("set transaction isolation level repeatable read");
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
     select: ["id", "order", "originalItems", "orderStatus", "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
   });
-  if (!order) return "no-post";
+  if (!order) return "gone";
   if (!Object.hasOwn(EMOJI_BY_STATUS, order.orderStatus ?? "")) return "unchanged";
   const posted = await readPostedOrder(strapi, order.id);
   const { posts } = posted;
@@ -112,17 +115,36 @@ const refreshNow = async (strapi, orderId) => {
     reason: order.cancelReason,
     payment: order,
   });
-  const plan = await planTexts(strapi, posted, header, order);
+  const plan = await planTexts(strapi, posted, header, order, trx);
   const targets = plan.targets ?? posts.map((post) => withHeader(post, post.text ?? "", header));
 
+  return { posts, header, plan, targets };
+};
+
+const refreshNow = async (strapi, client, job, { retryMissing, signal }) => {
+  const { orderId, channelId } = job;
+  const projection = await strapi.db.transaction(({ trx }) => readProjection(strapi, orderId, trx));
+  if (typeof projection === "string") {
+    job.recheck = {};
+    return projection;
+  }
+  const { posts, header, plan, targets } = projection;
+  for (const id of Object.keys(job.recheck)) {
+    if (!posts.some((post) => post.id === Number(id))) delete job.recheck[id];
+  }
   let updated = false;
   for (const [offset, text] of targets.slice(posts.length).entries()) {
-    await sendContinuation(strapi, client, channelId, order.id, partAt(posts, posts.length + offset), text);
+    if (signal?.aborted) throw new Superseded();
+    await prepareRequest(strapi, job);
+    await sendContinuation(strapi, client, job, partAt(posts, posts.length + offset), text, retryMissing);
     updated = true;
   }
   for (const [index, post] of posts.entries()) {
     const text = targets[index];
-    if (text === (post.text ?? "")) continue;
+    const uncertain = job.pending.has(post.id) || job.recheck[post.id] <= Date.now();
+    if (text === (post.text ?? "") && !uncertain) continue;
+    if (signal?.aborted) throw new Superseded();
+    await prepareRequest(strapi, job, post.id);
     try {
       await client.call("editMessageText", {
         chat_id: channelId,
@@ -132,35 +154,86 @@ const refreshNow = async (strapi, orderId) => {
         link_preview_options: { is_disabled: true },
       });
     } catch (error) {
-      if (!isNotModified(error)) throw error;
+      if (!isNotModified(error)) {
+        job.uncertain = error instanceof TelegramError && !(error.status >= 400 && error.status < 500);
+        throw error;
+      }
     }
     const data = { text };
     if (post.part === 1) data.header = header;
     if (plan.targets && post.baseText === null && plan.patched[index] !== plan.bases[index]) {
       data.baseText = plan.bases[index];
     }
-    await strapi.db.query(ORDER_POST_UID).update({ where: { id: post.id }, data });
+    await saveEdit(strapi, job, post, data);
     updated = true;
   }
-  if (plan.failure) throw new PostBodyError(`Order ${order.id} post bodies were not refreshed: ${plan.failure}`);
+  if (plan.failure) throw new PostBodyError(`Order ${orderId} post bodies were not refreshed: ${plan.failure}`);
   return updated ? "updated" : "unchanged";
 };
 
-const refreshOrderHeader = (strapi, orderId) => serializePerOrder(strapi, orderId, () => refreshNow(strapi, orderId));
+const refreshFailure = (strapi, orderId, error) => {
+  if (error instanceof PostBodyError) return strapi.log.error(error.message);
+  const reason = /message to edit not found/i.test(error?.message) ? "message to edit not found"
+    : error instanceof TelegramError && Number.isInteger(error.status) ? `HTTP ${error.status}` : "delivery deferred";
+  strapi.log.error(`Order ${orderId} header was not refreshed in Telegram: ${reason}`);
+};
 
-const queueHeaderRefresh = (strapi, orderId) => {
-  const failed = (error) => {
-    const message = scrub(error?.message ?? error, readOrderTelegramConfig(strapi).botToken);
-    if (error instanceof PostBodyError) strapi.log.error(message);
-    else strapi.log.error(`Order ${orderId} header was not refreshed in Telegram: ${message}`);
-  };
-  const run = () => refreshOrderHeader(strapi, orderId).catch(failed);
+const drain = async (strapi, orderId, options) => {
+  if (strapi.db.inTransaction()) throw new Error("Order posts require a committed transaction");
+  const { channelId } = readOrderTelegramConfig(strapi);
+  const client = orderTelegramClient(strapi);
+  if (!client || channelId === null) return "off";
+  for (let pass = 0; pass < 4 && !options.signal?.aborted; pass++) {
+    const job = await claimRefresh(strapi, orderId, channelId, pass === 0 && options.direct);
+    if (!job) return "pending";
+    let outcome, failure;
+    try {
+      outcome = await refreshNow(strapi, client, job, options);
+    } catch (error) {
+      failure = error;
+    }
+    if (await finishRefresh(strapi, job, outcome, failure)) continue;
+    if (failure) throw failure;
+    return outcome === "gone" ? "no-post" : outcome;
+  }
+  return "pending";
+};
+
+const trackRefresh = async (strapi, run) => {
+  const worker = workers.get(strapi);
+  if (worker?.signal.aborted) return "pending";
+  const work = run(worker?.signal);
+  worker?.active.add(work);
   try {
-    if (!orderTelegramClient(strapi)) return;
-    strapi.db.transaction(({ onCommit }) => onCommit(run)).catch(failed);
-  } catch (error) {
-    failed(error);
+    return await work;
+  } finally {
+    worker?.active.delete(work);
   }
 };
 
-module.exports = { PostBodyError, queueHeaderRefresh, refreshOrderHeader };
+const refreshOrderHeader = (strapi, orderId, { retryMissing } = {}) =>
+  trackRefresh(strapi, (signal) =>
+    serializePerOrder(strapi, orderId, () => drain(strapi, orderId, { direct: true, retryMissing, signal })));
+
+const wakeOrderRefresh = async (strapi, orderId, signal) => {
+  if (strapi.db.inTransaction()) throw new Error("Order posts require a committed registration");
+  try {
+    return await trackRefresh(strapi, (stop) => drain(strapi, orderId, {
+      signal: signal && stop && signal !== stop ? AbortSignal.any([signal, stop]) : signal ?? stop,
+    }));
+  } catch (error) {
+    refreshFailure(strapi, orderId, error);
+    return "failed";
+  }
+};
+
+const queueHeaderRefresh = (strapi, orderId) => {
+  strapi.db.transaction(async (context) => {
+    await recordOrderRefresh(strapi, context.trx, orderId);
+    afterOrderCommit(context, () => wakeOrderRefresh(strapi, orderId));
+  }).catch((error) => refreshFailure(strapi, orderId, error));
+};
+
+module.exports = {
+  PostBodyError, queueHeaderRefresh, recordOrderRefresh, refreshFailure, refreshOrderHeader, wakeOrderRefresh,
+};

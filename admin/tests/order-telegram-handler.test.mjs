@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { fork } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
@@ -1975,23 +1977,110 @@ const failingReads = async (uid, fails, work) => {
   }
 };
 
-test("a saved payment whose check cannot be read is left to the next delivery", async () => {
+const pauseAdminEdit = async (t, order, chat) => {
+  const child = fork(new URL("./support/delayed-order-edit.mjs", import.meta.url), [order.documentId], { execArgv: [] });
+  const exit = once(child, "exit");
+  t.after(() => { if (child.connected) child.kill(); });
+  child.on("message", ({ text }) => { if (text) chat.push(text); });
+  const [message] = await Promise.race([once(child, "message"), exit]);
+  assert.equal(message?.paused, true);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  return { child, exit };
+};
+
+test("a killed editor leaves a committed projection for another process", {
+  skip: !process.env.STRAPI_TEST_PG_URL, timeout: 30000,
+}, async (t) => {
+  const order = await postedOrder();
+  const { child, exit } = await pauseAdminEdit(t, order, []);
+  child.kill("SIGKILL");
+  assert.equal((await exit)[1], "SIGKILL");
+  const pending = () => f.db("order_refreshes").where({ order_id: order.id });
+  assert.ok((await pending().first()).owner);
+  const { recoverOrderRefreshes } = require("../src/order-telegram/refresh-worker");
+  await recoverOrderRefreshes(strapi, order.id);
+  assert.deepEqual(headerEdits(), []);
+  await pending().update({ lease_until: 0 });
+  await recoverOrderRefreshes(strapi, order.id);
+  assert.equal(headerEdits().length, 1);
+  assert.ok(headerEdits()[0].includes(CONFIRMED));
+  const post = await strapi.db.query(ORDER_POST_UID).findOne({ where: { channelMessageId: order.channelMessageId } });
+  assert.equal(post.header, headerEdits()[0]);
+  assert.equal(await pending().first(), undefined);
+});
+
+test("a delayed admin edit cannot overwrite a shipment from another process", {
+  skip: !process.env.STRAPI_TEST_PG_URL, timeout: 30000,
+}, async (t) => {
+  const order = await postedOrder();
+  const chat = [];
+  const send = client.call;
+  client.call = async (method, params) => {
+    assert.equal(strapi.db.inTransaction(), false);
+    const result = await send(method, params);
+    if (method === "editMessageText") chat.push(params.text);
+    return result;
+  };
+  const { child, exit } = await pauseAdminEdit(t, order, chat);
+  const response = await fetch(app.url + "/api/order-telegram/webhook", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": CONFIG.webhookSecret },
+    body: JSON.stringify(say(order, "📦")),
+  });
+  assert.equal(response.status, 200);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  child.send("release");
+  assert.equal((await exit)[0], 0);
+  await settle();
+  const post = await strapi.db.query(ORDER_POST_UID).findOne({ where: { channelMessageId: order.channelMessageId } });
+  assert.ok(chat.at(-1)?.includes(SHIPPED), JSON.stringify(chat));
+  assert.equal(post.text, chat.at(-1));
+  assert.equal(post.header, chat.at(-1).split("\n")[0]);
+});
+
+test("a failed receipt read preserves one confirmed cancellation and its paid stock warning", async () => {
+  const order = await itemOrder([1]);
+  await handle(say(order, "💳"));
+  client.calls.length = 0;
+  const update = say(order, "🚫");
+  const verifyReceipt = ({ select }) => select?.includes("commandState") && !strapi.db.inTransaction();
+  const result = await failingReads(ORDER_COMMENT_UID, verifyReceipt, () => handle(update));
+  assert.equal(result, "changed");
+  assert.equal(await handle(update, makeHandler()), "duplicate");
+  assertThumbsUp(update.message.message_id);
+  assert.equal(replies().length, 2);
+  assert.match(replies()[0].text, /^Залишок на сайті обнулено/);
+  assert.equal(replies()[1].text, PAYMENT_REPLIES.returnMoney);
+  assert.equal(await f.statusOf(order), CANCELLED);
+  assert.deepEqual(await f.stock(order.at(1)), [0, 0, 0, 0]);
+  assert.equal(headerEdits().length, 1);
+});
+
+test("a saved payment whose check cannot be read is acknowledged once before redelivery", async () => {
   const order = await postedOrder();
   const update = say(order, "💳");
   const verifyReceipt = ({ select }) => select?.includes("commandState") && !strapi.db.inTransaction();
-  await failingReads(ORDER_COMMENT_UID, verifyReceipt, () => assert.rejects(handler.handle(update), /unreachable/));
+  assert.equal(await failingReads(ORDER_COMMENT_UID, verifyReceipt, () => handle(update)), "payment");
   assert.deepEqual(replies(), []);
   assert.deepEqual(await paymentOf(order), PAID);
   assert.equal(await handle(update), "duplicate");
+  assertThumbsUp(update.message.message_id);
   assert.deepEqual(headerEdits(), [`🔄 ${PROCESSING} · 💳 оплачено`]);
 });
 
-test("a saved payment edited before the next delivery still reaches the post", async () => {
+test("a saved payment edited before the next delivery still reaches the post", async (t) => {
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
   for (const text of ["💳 на рахунок", "на рахунок"]) {
+    client.calls.length = 0;
     const order = await postedOrder();
     const update = say(order, "💳");
     const verifyReceipt = ({ select }) => select?.includes("commandState") && !strapi.db.inTransaction();
-    await failingReads(ORDER_COMMENT_UID, verifyReceipt, () => assert.rejects(handler.handle(update), /unreachable/));
+    client.fail("editMessageText", new Error("post update failed"));
+    assert.equal(await failingReads(ORDER_COMMENT_UID, verifyReceipt, () => handle(update)), "payment");
+    assertThumbsUp(update.message.message_id);
+    assertReply(update.message.message_id, PAYMENT_REPLIES.postFailed);
+    client.fail("editMessageText", null);
     await handle(withMessage("comment-edit", {
       message_id: messageOf(update).message_id, message_thread_id: order.thread, text,
     }));
@@ -2805,7 +2894,7 @@ test("a pending status cannot be applied by redelivering a plain note after an e
   assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
 });
 
-test("a pending result superseded before verification does not answer the newer edit", async (t) => {
+const supersedeResult = async (t, failFirstRead) => {
   const order = await itemOrder([1]);
   const update = say(order, "👌");
   const edit = withMessage("comment-edit", {
@@ -2817,6 +2906,7 @@ test("a pending result superseded before verification does not answer the newer 
       if (strapi.db.inTransaction() || !params.select?.includes("commandState")) return;
       unsubscribe();
       assert.equal(await makeHandler().handle(edit), "changed");
+      if (failFirstRead) throw new Error("connection lost");
     },
   });
   t.after(unsubscribe);
@@ -2824,7 +2914,10 @@ test("a pending result superseded before verification does not answer the newer 
   assert.equal(await f.statusOf(order), CANCELLED);
   assert.deepEqual(replies(), []);
   assertThumbsUp(messageOf(update).message_id);
-});
+};
+
+test("a pending result superseded before verification does not answer the newer edit", (t) => supersedeResult(t, false));
+test("a transient check failure still respects a superseding edit", (t) => supersedeResult(t, true));
 
 test("the local webhook rejects a lost status receipt and preserves a later admin decision", async (t) => {
   const order = await itemOrder([1]);
@@ -2913,4 +3006,74 @@ test("a failed status edit cannot override a later confirmation of the current s
   await assertStaleOnce(edit);
   assert.equal(await f.statusOf(order), CONFIRMED);
   assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+});
+
+test("a rejected refresh write rolls back the command, stock and receipt together", {
+  skip: !process.env.STRAPI_TEST_PG_URL,
+}, async (t) => {
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  for (const [text, expected] of [["💳", "payment"], ["➖ 2 x1", "items"], ["👌", "changed"]]) {
+    const order = await itemOrder();
+    const update = say(order, text);
+    const before = await snapshotOf(order);
+    await f.db.raw(`create function reject_projection() returns trigger language plpgsql as
+      $$ begin raise exception 'rejected at commit'; end $$`);
+    await f.db.raw(`create constraint trigger reject_projection after insert or update on order_refreshes
+      deferrable initially deferred for each row execute function reject_projection()`);
+    try {
+      await assert.rejects(handler.handle(update), { retryable: true });
+      await settle();
+      assert.deepEqual(await snapshotOf(order), before);
+      assert.deepEqual(await paymentOf(order), UNMARKED);
+      assert.equal(await f.db("order_refreshes").where({ order_id: order.id }).first(), undefined);
+      assert.equal((await commentRow(update.message.message_id)).statusSet, null);
+      assert.deepEqual(callsOf("setMessageReaction"), []);
+      assert.deepEqual(postEdits(), []);
+    } finally {
+      await f.db.raw("drop trigger reject_projection on order_refreshes");
+      await f.db.raw("drop function reject_projection()");
+    }
+    client.calls.length = 0;
+    assert.equal(await handle(update, makeHandler()), expected);
+    assert.equal(await handle(update), "duplicate");
+    assertThumbsUp(update.message.message_id);
+    assert.equal(postEdits().length, 1);
+  }
+});
+
+test("shutdown waits for the editor even after the webhook has returned", { timeout: 15000 }, async (t) => {
+  const { startOrderRefreshes, stopOrderRefreshes } = require("../src/order-telegram/refresh-worker");
+  const order = await postedOrder();
+  const resume = Promise.withResolvers();
+  const editing = Promise.withResolvers();
+  const call = client.call;
+  const worker = startOrderRefreshes(strapi);
+  t.after(async () => { resume.resolve(); await stopOrderRefreshes(strapi); });
+  await worker.tick();
+  client.call = async (method, params) => {
+    if (method === "editMessageText" && params.message_id === order.channelMessageId) {
+      editing.resolve();
+      await resume.promise;
+    }
+    return call(method, params);
+  };
+  const http = fetch(app.url + "/api/order-telegram/webhook", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": CONFIG.webhookSecret },
+    body: JSON.stringify(say(order, "💳")),
+  });
+  await editing.promise;
+  assert.equal((await http).status, 200);
+  assert.deepEqual(await paymentOf(order), PAID);
+  let stopped = false;
+  const stop = stopOrderRefreshes(strapi).then(() => { stopped = true; });
+  await new Promise((resolve) => setImmediate(resolve));
+  const waited = !stopped;
+  resume.resolve();
+  await stop;
+  assert.ok(waited);
+  assert.equal(await f.db("order_refreshes").where({ order_id: order.id }).first(), undefined);
+  const post = await strapi.db.query(ORDER_POST_UID).findOne({ where: { channelMessageId: order.channelMessageId } });
+  assert.ok(post.header.includes("💳"));
 });

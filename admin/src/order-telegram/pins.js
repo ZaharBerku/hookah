@@ -1,5 +1,6 @@
 "use strict";
 
+const { afterOrderCommit } = require("../api/order/utils/order-events");
 const { setTimeout: delay } = require("node:timers/promises");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { ACTIVE } = require("../order-tracking/store");
@@ -229,7 +230,7 @@ const queueOrderPin = async (strapi, orderId) => {
   try {
     const run = () => scheduler.schedule(orderId);
     if (!strapi.db.inTransaction()) return await run();
-    await strapi.db.transaction(({ onCommit }) => onCommit(run));
+    await strapi.db.transaction((context) => afterOrderCommit(context, run));
   } catch {
     deferred(strapi);
   }

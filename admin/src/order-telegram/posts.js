@@ -63,13 +63,15 @@ const withContinuation = (strapi, orderId, part, work) => {
   });
 };
 
-const claimContinuation = (strapi, orderId, part, text) =>
+const claimContinuation = (strapi, orderId, part, text, { retryMissing } = {}) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
     const now = new Date();
     if (post) {
-      if (post[t.columns.channelMessageId] !== null) return null;
+      if (retryMissing?.id !== post.id || post[t.columns.channelMessageId] !== null) return null;
       const lastAttempt = new Date(post[t.columns.updatedAt] ?? post[t.columns.createdAt]);
-      if (now - lastAttempt < CONTINUATION_CLAIM_MS) return null;
+      if (now - lastAttempt < CONTINUATION_CLAIM_MS || new Date(retryMissing.claimedAt).getTime() !== lastAttempt.getTime()) {
+        return null;
+      }
       await t.posts(trx).where("id", post.id).update({
         [t.columns.text]: text,
         [t.columns.updatedAt]: now,

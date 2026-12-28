@@ -8,6 +8,7 @@ const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stoc
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
 const { updateOrderStatus } = require("./order-status");
 const { applyPayment } = require("./order-payment");
+const { recordOrderRefresh } = require("../../../order-telegram/refresh-queue");
 
 const PAYMENT_MARKS = Object.values(PAYMENT_SET);
 
@@ -99,7 +100,7 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
     statusChangedBy: author.authorName,
     statusChangedAt: author.at,
     statusCommentId: author.commentMessageId,
-  });
+  }, { refreshInReply: true });
   if (saved?.id !== order.id || saved.orderStatus !== status || saved.cancelReason !== cancelReason) {
     throw new Error("The order status was not saved");
   }
@@ -185,6 +186,7 @@ const runOrderCommand = async (strapi, orderId, input) => {
       if (!shortage && !(error instanceof errors.ValidationError)) throw error;
       decision = { outcome: "failed", shortage };
     }
+    if (decision.outcome === "payment") await recordOrderRefresh(strapi, trx, orderId);
     const receipt = randomUUID();
     const applied = ["changed", "same", "items", "payment"].includes(decision.outcome);
     const marked = await strapi.db.query(ORDER_COMMENT_UID).update({

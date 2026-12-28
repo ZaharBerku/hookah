@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 const {
   ORDER_CHANGE_UID,
   ORDER_INCOMING_UID,
+  ORDER_REFRESH_UID,
   ORDER_COMMENT_UID,
   ORDER_POST_UID,
   ORDER_TELEGRAM_UIDS,
@@ -23,12 +24,14 @@ test("the Telegram collections have stable UIDs", () => {
   assert.equal(ORDER_POST_UID, "api::order-post.order-post");
   assert.equal(ORDER_COMMENT_UID, "api::order-comment.order-comment");
   assert.equal(ORDER_INCOMING_UID, "api::order-incoming.order-incoming");
+  assert.equal(ORDER_REFRESH_UID, "api::order-refresh.order-refresh");
   assert.equal(ORDER_CHANGE_UID, "api::order-change.order-change");
   assert.deepEqual(ORDER_TELEGRAM_UIDS, [
     ORDER_POST_UID,
     ORDER_COMMENT_UID,
     ORDER_CHANGE_UID,
     ORDER_INCOMING_UID,
+    ORDER_REFRESH_UID,
   ]);
 });
 

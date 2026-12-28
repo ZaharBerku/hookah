@@ -55,7 +55,10 @@ test("a retried continuation can recover from a late forward without trusting th
     created_at: staleAt,
     updated_at: staleAt,
   });
-  const retriedAt = await claimContinuation(strapi, order.id, part, `${title}\nNew total`);
+  assert.equal(await claimContinuation(strapi, order.id, part, `${title}\nNew total`), null);
+  const retriedAt = await claimContinuation(strapi, order.id, part, `${title}\nNew total`, {
+    retryMissing: { id: claim.id, claimedAt: staleAt },
+  });
   assert.ok(retriedAt);
 
   await releaseContinuation(strapi, order.id, part, staleAt);

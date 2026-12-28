@@ -1110,3 +1110,51 @@ test("removing and re-adding the same number still invalidates the original look
   assert.equal((await state(order)).shipments[0].carrier, null);
   assert.equal(await f.statusOf(order), PROCESSING);
 });
+
+test("old pending headers and a new tracking failure recover while carrier polling is off", async (t) => {
+  const { order: legacy } = await tracked();
+  await f.orders().where({ id: legacy.id }).update({ status: DONE });
+  const { order, ttn } = await tracked();
+  const errors = [];
+  const log = strapi.log.error;
+  strapi.log.error = (...args) => errors.push(args);
+  t.after(() => { strapi.log.error = log; });
+  telegram.fail("editMessageText", new Error(ttn));
+  assert.equal((await poll([row(ttn)])).done, 1);
+  assert.ok(!JSON.stringify(errors).includes(ttn));
+  strapi.config.set("order-tracking", { mode: "off" });
+  const { recordOrderRefresh } = require("../src/order-telegram/header");
+  await f.db.transaction((trx) => recordOrderRefresh(strapi, trx, legacy.id));
+  await f.db("order_refreshes").where({ order_id: legacy.id }).update({ expires_at: 0 });
+  await f.db(TRACKING).where({ order_id: legacy.id }).update({ pending_header: "before-upgrade" });
+  telegram.fail("editMessageText", null);
+  await f.db("order_refreshes").update({ ready_at: 0 });
+  const { recoverOrderRefreshes } = require("../src/order-telegram/refresh-worker");
+  await recoverOrderRefreshes(strapi);
+  for (const id of [order.id, legacy.id]) {
+    assert.ok((await postsOf(strapi, id))[0].header.includes(DONE));
+    assert.equal((await f.db(TRACKING).where({ order_id: id }).first()).pending_header, null);
+    assert.equal(await f.db("order_refreshes").where({ order_id: id }).first(), undefined);
+  }
+});
+
+test("a rejected tracking commit does not announce a delivery", { skip: dialect !== "postgres" }, async () => {
+  const { order, ttn } = await tracked();
+  await f.db.raw(`create function reject_tracking() returns trigger language plpgsql as
+    $$ begin raise exception 'tracking commit rejected'; end $$`);
+  await f.db.raw(`create constraint trigger reject_tracking after insert on order_refreshes
+    deferrable initially deferred for each row execute function reject_tracking()`);
+  try {
+    const result = await syncTracking(strapi, { now, fetchImpl: async () => reply([row(ttn)]) });
+    await settle();
+    assert.equal(result.failed, 1);
+    assert.equal(result.done, 0);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.equal((await f.db(TRACKING).where({ order_id: order.id }).first()).pending_header, null);
+    assert.equal(await f.db("order_refreshes").where({ order_id: order.id }).first(), undefined);
+    assert.deepEqual(telegram.calls.filter(({ method }) => method === "editMessageText"), []);
+  } finally {
+    await f.db.raw("drop trigger reject_tracking on order_refreshes");
+    await f.db.raw("drop function reject_tracking()");
+  }
+});

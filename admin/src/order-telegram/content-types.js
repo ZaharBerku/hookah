@@ -1,6 +1,7 @@
 "use strict";
 
 const ORDER_INCOMING_UID = "api::order-incoming.order-incoming";
+const ORDER_REFRESH_UID = "api::order-refresh.order-refresh";
 const ORDER_POST_UID = "api::order-post.order-post";
 const { ORDER_COMMENT_UID, ORDER_CHANGE_UID } = require("../api/order/utils/order-domain");
 const ORDER_TELEGRAM_UIDS = [
@@ -8,6 +9,7 @@ const ORDER_TELEGRAM_UIDS = [
   ORDER_COMMENT_UID,
   ORDER_CHANGE_UID,
   ORDER_INCOMING_UID,
+  ORDER_REFRESH_UID,
 ];
 
 module.exports = {
@@ -15,5 +17,6 @@ module.exports = {
   ORDER_COMMENT_UID,
   ORDER_CHANGE_UID,
   ORDER_INCOMING_UID,
+  ORDER_REFRESH_UID,
   ORDER_TELEGRAM_UIDS,
 };

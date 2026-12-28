@@ -5,7 +5,7 @@ const { createAdminCheck, setSenderExpiry } = require("../telegram/admin-check")
 const { botIdOf, createTelegramClient, isTransient, scrub } = require("../telegram/client");
 const { createCommandStore } = require("../telegram/command-store");
 const { failureText } = require("../telegram/failure");
-const { botTokenOf, timeoutMsOf } = require("./bot-config");
+const { botTokenOf, groupTargetsOf, timeoutMsOf } = require("../telegram/group-settings");
 const {
   COMMANDS,
   HELP_TEXT,
@@ -129,13 +129,8 @@ const readSettings = async (strapi) => {
   const row = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({
     select: ["id", "telegramChatId", "telegramThreadId", "reviewsThreadId"],
   });
-  const chatId = typeof row?.telegramChatId === "string" ? row.telegramChatId.trim() : "";
-  return {
-    id: row?.id ?? null,
-    chatId: chatId || null,
-    threadId: Number.isInteger(row?.telegramThreadId) ? row.telegramThreadId : null,
-    reviewsThreadId: Number.isInteger(row?.reviewsThreadId) ? row.reviewsThreadId : null,
-  };
+  const { chatId, reportThreadId, reviewsThreadId } = groupTargetsOf(row);
+  return { id: row?.id ?? null, chatId, threadId: reportThreadId, reviewsThreadId };
 };
 
 const topicOf = (message) => (message.is_topic_message === true ? message.message_thread_id ?? null : null);

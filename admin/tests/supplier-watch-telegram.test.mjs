@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { TelegramError, createTelegramClient, sendRunReport } = require("../src/supplier-watch/telegram.js");
+const { TelegramError, botTokenOf, createTelegramClient, readTarget, sendRunReport, timeoutMsOf } = require("../src/supplier-watch/telegram.js");
 const shared = require("../src/telegram/client.js");
 const { MESSAGE_LIMIT } = require("../src/supplier-watch/report.js");
 
@@ -11,12 +11,14 @@ const TOKEN = "123456:secret-bot-token";
 
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
-const fakeStrapi = ({ chatId = "-100777", threadId, token = TOKEN, settings = true } = {}) => {
+const fakeStrapi = ({ chatId = "-100777", threadId, token = TOKEN, timeoutMs = 1000, settings = true } = {}) => {
   const logs = [];
+  const config = { "supplier-watch.telegramBotToken": token, "supplier-watch.telegramTimeoutMs": timeoutMs };
+  const row = { telegramChatId: chatId, reviewsThreadId: 31, ...(threadId !== undefined && { telegramThreadId: threadId }) };
   return {
     logs,
-    config: { get: (key, fallback) => ({ "supplier-watch.telegramBotToken": token, "supplier-watch.telegramTimeoutMs": 1000 })[key] ?? fallback },
-    documents: () => ({ findFirst: async () => (settings ? { telegramChatId: chatId, ...(threadId !== undefined && { telegramThreadId: threadId }) } : null) }),
+    config: { get: (key, fallback) => config[key] ?? fallback },
+    documents: () => ({ findFirst: async () => (settings ? row : null) }),
     log: {
       info: (message) => logs.push(["info", message]),
       warn: (message) => logs.push(["warn", message]),
@@ -55,6 +57,22 @@ describe("supplier watch Telegram client", () => {
   test("is the client every bot shares", () => {
     assert.equal(createTelegramClient, shared.createTelegramClient);
     assert.equal(TelegramError, shared.TelegramError);
+  });
+
+  test("the group bot trims its token and falls back to the client timeout for zero", () => {
+    const configured = fakeStrapi({ token: ` ${TOKEN} `, timeoutMs: "2500" });
+    assert.equal(botTokenOf(configured), TOKEN);
+    assert.equal(timeoutMsOf(configured), 2500);
+    const empty = fakeStrapi({ token: " ", timeoutMs: 0 });
+    assert.equal(botTokenOf(empty), "");
+    assert.equal(timeoutMsOf(empty), shared.DEFAULT_TIMEOUT_MS);
+  });
+
+  test("the report target keeps topic zero and never falls back to the reviews topic", async () => {
+    assert.deepEqual(await readTarget(fakeStrapi({ chatId: " -100777 ", threadId: 0 })), { chatId: "-100777", threadId: 0 });
+    assert.deepEqual(await readTarget(fakeStrapi({ chatId: 0, threadId: "42" })), { chatId: null, threadId: null });
+    assert.deepEqual(await readTarget(fakeStrapi({ chatId: " ", threadId: null })), { chatId: null, threadId: null });
+    assert.deepEqual(await readTarget(fakeStrapi({ settings: false })), { chatId: null, threadId: null });
   });
 
   test("a bot is known by the public part of its token", () => {

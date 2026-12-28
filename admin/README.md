@@ -379,10 +379,15 @@ group may use commands. `/command@<bot username>` works as well as `/command`. T
 list with `setMyCommands` for that chat on the first poll.
 
 Each new command or review decision by a named administrator costs one `getChatMember` call, even
-within the same poll. Only a denial is cached, for five minutes per user and chat in this poller.
-After promotion, wait for that window to end and send a new command. A denied command stays closed
-even if the refusal message fails. Missing or invalid roles leave the command pending for the usual
-retries. Recovery checks membership again and clears a cached denial on success.
+within the same poll. The result must include a recognized role and the requested `user.id`.
+A missing or mismatched ID or an invalid role leaves the command eligible for retry, up to three
+attempts in all. The poller caches only confirmed denials for five minutes per user and chat.
+Recovery checks membership again and clears a cached denial on success. After promotion, wait for
+the cache to expire and send a new command.
+
+The poller closes a denied command before trying to send a short refusal. It makes at most one
+such attempt per sender and chat in five minutes, even if Telegram fails to confirm delivery.
+This limit is separate from the role cache. A failed reply never reopens the command.
 
 - `/check` runs every enabled supplier now, one at a time in the background, each in its own mode, like a
   scheduled run but without moving the night schedule. `/check <name>` runs one supplier (the name is
@@ -426,8 +431,7 @@ retries. Recovery checks membership again and clears a cached denial on success.
 The poller saves each batch of commands and the bot's next update ID in one transaction. The
 numeric bot ID identifies the cursor, so rotating a token for the same bot keeps its place.
 A new bot starts without an offset. The poller checks the bot's username with `getMe` for
-addressed commands. Members without admin rights get at most one refusal every five minutes.
-Only administrators see the command menu.
+addressed commands. Only administrators see the command menu.
 
 A saved command has a one-minute lease renewed every 20 seconds. On restart the poller picks up
 unfinished work. A transient failure allows up to three attempts in all. The bot checks permissions
@@ -730,8 +734,10 @@ Tracking comments use a placeholder in the order history.
 - Each new status or item command by a named administrator costs one `getChatMember` call. Only
   denials are cached, for five minutes per user and discussion group in this bot. After promotion,
   wait out that window and send a new command. Payment and parcel decisions, edits and recovery
-  bypass this cache and clear a prior denial on success. A missing or invalid role leaves the
-  command eligible for retry. Replaying a completed command keeps its decision, including a refusal.
+  bypass this cache and clear a prior denial on success. Both approval and denial require a
+  recognized role and a matching `user.id`. An invalid role or a missing or mismatched ID leaves
+  the command eligible for the retries above. Replaying a completed command keeps its decision,
+  including a refusal.
 - A later decision, shipment or stock change can invalidate an earlier command. Dependent changes
   wait for their prerequisites. A backward status change can stop tracking, so a later resume
   waits for that decision.

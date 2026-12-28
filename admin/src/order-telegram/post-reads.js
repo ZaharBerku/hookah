@@ -97,11 +97,8 @@ const totalPartsOf = (post, orderId) => {
   return agrees ? total : null;
 };
 
-/**
- * Tells apart the copies of senders that stored no delivery ID. The parts of a copy went out in order, so a part follows
- * the previous one of its copy. A copy is `certain` when it is whole and its posts cannot be divided in another way.
- * A missing part leaves no copy of its size certain, a post without its right mark no copy of several parts.
- */
+// Without delivery IDs, only complete copies with a unique sequence of parts are certain.
+// A missing part affects copies of the same size. An invalid mark makes all multipart copies uncertain.
 const splitCopies = (posts, orderId) => {
   const copies = [];
   for (const post of [...posts].sort((a, b) => a.channelMessageId - b.channelMessageId)) {
@@ -141,10 +138,7 @@ const readCopyText = (copy) => {
   return inOrder ? withRightTotals(readTextDisplay(copy.map(baseTextOf))) : null;
 };
 
-/**
- * The number of posts in the first copy of an order, 0 when it has no posts. Null when a copy is damaged, misses a part
- * or could be divided in another way, or when two copies show different lines: such posts do not prove what was sent.
- */
+/** Returns the first copy's size, 0 for no posts or null for damaged, ambiguous or conflicting copies. */
 const countPostedParts = async (trx, t, orderId) => {
   const originals = await readOriginals(trx, t, orderId);
   if (originals.length === 0) return 0;

@@ -66,7 +66,7 @@ beforeEach(async () => {
   client = {
     async call(method, params) {
       calls.push({ method, ...params });
-      if (method === "getChatMember") return { status: "administrator" };
+      if (method === "getChatMember") return { status: "administrator", user: { id: params.user_id } };
       if (params.chat_id !== channel) return true;
       await client.intercept?.(method, params);
       if (method === "sendMessage") {

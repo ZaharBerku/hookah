@@ -164,10 +164,7 @@ const MAX_EDITS = 5;
 const NOT_MODIFIED = /message is not modified/;
 const SHOWN_FIELDS = ["groupChatId", "groupMessageId", "messageText", "visibilityNote"];
 
-/**
- * Edits the review message until it shows the decision saved last, which another process may make during an edit.
- * Rejects when a later try may still do it.
- */
+// Recheck after each edit because another moderator can change the decision during the Telegram call.
 const showReviewState = async (strapi, { client, review }) => {
   let shown = null;
   for (let edits = 0; ; edits += 1) {
@@ -258,11 +255,7 @@ const runReviewCommand = async (
   return true;
 };
 
-/**
- * Resolves false when the message is not a hide or show reply to a review message. `applied` is the outcome of the
- * change when an earlier attempt saved it: then only the rating, the reaction and the message are left. A failed
- * change is answered on the last attempt and thrown before it. The poller logs what is thrown, so it is a SafeError.
- */
+// With `applied` saved, retry only the rating, reaction and message. The poller logs any error we throw.
 const handleReviewCommand = async (strapi, message, options) => {
   try {
     return await runReviewCommand(strapi, message, options);

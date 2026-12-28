@@ -120,10 +120,7 @@ const saveOutcome = async (
   }
 };
 
-/**
- * Sends the parts of one order that are not in the channel yet. The CMS decides which part is next and keeps its
- * text, so a part is sent only after the CMS has recorded that this sender is about to send it.
- */
+/** Send each part only after the CMS has recorded its exact text and sender. */
 export const deliverOrder = async (
   orderId: string,
   {

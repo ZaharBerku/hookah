@@ -1940,7 +1940,7 @@ const withRole = async (role, work) => {
   const call = client.call;
   client.call = async (method, ...rest) => {
     const answer = await call.call(client, method, ...rest);
-    return method === "getChatMember" ? { status: role } : answer;
+    return method === "getChatMember" ? { ...answer, status: role } : answer;
   };
   try {
     return await work();

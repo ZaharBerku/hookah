@@ -1,7 +1,3 @@
-/**
- * The part of the CMS that hands out the parts of an order, kept in memory. The CMS specs run the same storefront
- * code against the real one, so this keeps only what the storefront can see.
- */
 const conflict = () =>
   Object.assign(new Error("Strapi answered 409"), {
     status: 409,

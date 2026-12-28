@@ -58,10 +58,7 @@ const leaseFrom = (now) => new Date(now.getTime() + NOTIFY_CLAIM_TTL_MS).toISOSt
 
 const remember = (list, value) => [...(list ?? []).filter((known) => known !== value), value].slice(-MAX_REMEMBERED);
 
-/**
- * A delivery that has not started is rendered anew, so its parts go. A dismissed attempt can still turn up in the
- * channel, and a call of a released sender can still arrive, so these stay until the order is posted.
- */
+// Unstarted deliveries can be rendered again. Keep dismissed attempts and released owners for late messages and claims.
 const keepDelivery = (delivery) => {
   if (isStarted(delivery) || delivery?.parts.some((part) => part.dismissed)) return delivery;
   return delivery?.released ? { ...delivery, parts: [] } : null;
@@ -75,10 +72,7 @@ const startOf = (owner) => {
   return startedAt === undefined ? null : Number(startedAt);
 };
 
-/**
- * Takes a released sender off the list without letting it back. A time in the past ends the turn of all that started no
- * later. A time that is still ahead widens a range of its own, so a fast clock does not hold back the present.
- */
+// Remember evicted owners by start time. Keep future times separate so a fast clock cannot block current senders.
 const forget = (delivery, owner, now) => {
   const startedAt = startOf(owner);
   const endPast = (time) => (delivery.releasedThrough = Math.max(time, delivery.releasedThrough ?? 0));
@@ -151,10 +145,7 @@ const registeredParts = (trx, t, orderId, deliveryId) =>
 
 const doneWith = (posts) => ({ state: "done", posts });
 
-/**
- * Takes the original posts of an order for its delivery, so no copy is made from its current items. Resolves with the
- * number of posts in a copy, 0 when the order has no posts, and null when the posts do not prove what was sent.
- */
+// Recover from the original posts because the order's items may have changed since delivery.
 const recoverPosted = async (context, orderId, now) => {
   const { strapi, trx, t, order, save } = context;
   const posts = await countPostedParts(trx, t, orderId);
@@ -206,11 +197,7 @@ const registeredWith = async ({ trx, t }, orderId, { part, messageId }) => {
   return post ? (await registeredParts(trx, t, orderId, post[t.columns.deliveryId])).length : 0;
 };
 
-/**
- * Claims the order for one sender. `parts` start a delivery only while nothing of an earlier one is in the channel,
- * so without them the call can only continue what was started. `repost` allows an order that was marked as
- * notified without being posted. `resolve` is an operator's decision about a part whose outcome is unknown.
- */
+// Without `parts` a sender can only resume a delivery. `repost` allows notified orders that were never posted.
 const claimDelivery = async (strapi, orderId, { owner, parts = null, repost = false, resolve = null }, now = new Date()) => {
   const claim = await withOrder(strapi, orderId, async (context) => {
     const { order, save } = context;
@@ -274,11 +261,7 @@ const claimDelivery = async (strapi, orderId, { owner, parts = null, repost = fa
   return claim;
 };
 
-/**
- * Records what became of the part `owner` was told to send and hands out the following one when `more` is set.
- * The outcome is `sent` with the message ID, `unknown`, or `not-sent` when the part is certainly not in the channel.
- * A late answer counts only while the part still waits for that very owner.
- */
+// A late result can settle a pending part only for its owner. An unknown outcome must not trigger a resend.
 const recordPart = async (strapi, orderId, { id, owner, part, outcome, messageId, more = false }, now = new Date()) => {
   const step = await withOrder(strapi, orderId, async (context) => {
     const { trx, t, order, save } = context;

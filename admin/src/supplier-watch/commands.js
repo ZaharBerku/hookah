@@ -1,7 +1,7 @@
 "use strict";
 
 const { handleReviewCommand, parseReviewCommand } = require("../reviews/telegram");
-const { createAdminCheck } = require("../telegram/admin-check");
+const { createAdminCheck, setSenderExpiry } = require("../telegram/admin-check");
 const { botIdOf, createTelegramClient, isTransient, scrub } = require("../telegram/client");
 const { createCommandStore } = require("../telegram/command-store");
 const { failureText } = require("../telegram/failure");
@@ -180,7 +180,7 @@ const createCommandPoller = ({
   let queue = Promise.resolve();
   const pending = new Set();
   const isAdmin = createAdminCheck({ client, now });
-  const refusedAt = new Map();
+  const refusedUntil = new Map();
   const answered = new WeakSet();
   const inBackground = new WeakSet();
   let justReceived = new Set();
@@ -383,9 +383,10 @@ const createCommandPoller = ({
     if (!(await work.finish())) return;
     const { message } = work;
     const senderKey = `${message.chat.id}:${message.from?.id ?? message.sender_chat?.id}`;
-    const last = refusedAt.get(senderKey);
-    if (last !== undefined && now().getTime() - last < REFUSAL_INTERVAL_MS) return;
-    refusedAt.set(senderKey, now().getTime());
+    const at = now().getTime();
+    const until = refusedUntil.get(senderKey);
+    if (until !== undefined && at < until) return;
+    setSenderExpiry(refusedUntil, senderKey, at, REFUSAL_INTERVAL_MS);
     await reply(message, text);
   };
 

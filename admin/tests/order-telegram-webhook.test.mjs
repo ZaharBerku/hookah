@@ -46,6 +46,8 @@ let nextId = 5000;
 
 const newId = () => (nextId += 1);
 
+const nonAdmin = (id) => ({ status: "member", user: { id } });
+
 const fakeClient = () => {
   const calls = [];
   return {
@@ -403,7 +405,7 @@ for (const [action, text, refusal] of [
     assert.equal(await f.statusOf(order), CONFIRMED);
     const before = await f.orderRow(order);
     client.calls.length = 0;
-    client.member = (id) => ({ status: "member", user: { id } });
+    client.member = nonAdmin;
     const command = say(text);
     await delivered(command);
     assert.deepEqual(answersTo(command), [refusal]);
@@ -431,7 +433,7 @@ test("early cancellation is denied after a demotion and never reopens", async ()
   const cancel = say("❌");
   await delivered(cancel);
   const call = client.call.bind(client);
-  client.call = (method, params) => method === "getChatMember" ? { status: "member" } : call(method, params);
+  client.call = (method, params) => method === "getChatMember" ? nonAdmin(params.user_id) : call(method, params);
   await bind();
   await delivered(say("note"));
   client.call = call;
@@ -566,7 +568,10 @@ test("an invalid membership response leaves the order command retryable until a 
   t.after(logs.restore);
   const confirm = say("👌");
   const member = client.member;
-  for (const invalid of [null, { status: "unknown" }, { status: "administrator", user: { id: 502 } }]) {
+  for (const invalid of [
+    null, { status: "unknown" }, { status: "unknown", user: { id: confirm.message.from.id } },
+    { status: "administrator", user: { id: 502 } }, { status: "member", user: { id: 502 } },
+  ]) {
     client.member = () => invalid;
     assert.equal((await post(confirm)).status, 500);
     assert.equal(Boolean((await forMessage(confirm).first()).denied), false);
@@ -581,6 +586,45 @@ test("an invalid membership response leaves the order command retryable until a 
   assert.equal(reactions().length, 1);
   assert.deepEqual(await forMessage(confirm), []);
 });
+
+for (const status of ["administrator", "member"]) {
+  test(`the ${status} role without a user leaves the order pending and does not block a new command`, async (t) => {
+    const { order, product, bind, say } = await discussion();
+    await bind();
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    const remove = say("➖ 1 x1");
+    remove.message.from.first_name = "private-actor";
+    const member = client.member;
+    client.member = () => ({ status });
+    const response = await post(remove);
+    assert.equal(response.status, 500);
+    assert.deepEqual(await response.json(), { error: "FAILED" });
+    assert.equal(Boolean((await forMessage(remove).first()).denied), false);
+    assert.equal((await f.storedItems(order))[0].quantity, 2);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.deepEqual(replies(), []);
+    assert.deepEqual(reactions(), []);
+    assert.match(JSON.stringify(logs.logged), /membership could not be verified/);
+    assert.doesNotMatch(JSON.stringify(logs.logged), /private-actor|test-token|➖/);
+
+    client.member = member;
+    const other = await discussion();
+    await other.bind();
+    await delivered(other.say("👌"));
+    assert.equal(await f.statusOf(other.order), CONFIRMED);
+    await resumeCommand(order, remove);
+    assert.equal((await f.storedItems(order))[0].quantity, 1);
+    assert.deepEqual(await forMessage(remove), []);
+    resetOrderTelegramHandler(strapi);
+    await delivered(remove);
+    assert.equal((await f.storedItems(order))[0].quantity, 1);
+    assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+    assert.deepEqual(await forMessage(remove), []);
+    assert.equal(reactions().filter(({ params }) => params.message_id === remove.message.message_id).length, 1);
+    assert.equal(client.calls.filter(({ method }) => method === "getChatMember").length, 3);
+  });
+}
 
 test("incoming work stays private until recovery and retains only the original actor and command", async () => {
   const { order, bind, say } = await discussion();
@@ -703,7 +747,7 @@ test("an abandoned lease fences the old permission result and recovery keeps the
   const call = client.call.bind(client);
   client.call = async (method, params) => {
     if (method === "getChatMember") {
-      client.call = (next, args) => next === "getChatMember" ? { status: "member" } : call(next, args);
+      client.call = (next, args) => next === "getChatMember" ? nonAdmin(args.user_id) : call(next, args);
       checking.resolve();
       await resume.promise;
     }
@@ -912,7 +956,7 @@ test("a failed receipt cannot turn a terminal refusal into a cancellation after 
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   const call = client.call.bind(client);
-  client.call = (method, params) => method === "getChatMember" ? { status: "member" } : call(method, params);
+  client.call = (method, params) => method === "getChatMember" ? nonAdmin(params.user_id) : call(method, params);
   const unsubscribe = strapi.db.lifecycles.subscribe({
     models: [ORDER_COMMENT_UID],
     beforeUpdate({ params }) {
@@ -1525,7 +1569,7 @@ for (const allowed of [true, false]) {
     assert.equal(await readComment(refund), null);
     const call = client.call.bind(client);
     client.call = (method, params) => !allowed && method === "getChatMember" && params.user_id === done.message.from.id
-      ? { status: "member" } : call(method, params);
+      ? nonAdmin(params.user_id) : call(method, params);
     await resumeCommand(order, done);
     client.call = call;
     await delivered(done);
@@ -1604,7 +1648,7 @@ test("a denied payment reset cannot release a refund before payment", async (t) 
   reset.message.from.id = 502;
   const call = client.call.bind(client);
   client.call = (method, params) => method === "getChatMember" && params.user_id === 502
-    ? { status: "member" } : call(method, params);
+    ? nonAdmin(params.user_id) : call(method, params);
   await delivered(reset);
   assert.equal((await readComment(reset)).commandState.outcome, "denied");
   const refund = say("💸 10");
@@ -1823,7 +1867,7 @@ test("parcel recovery checks rights again before proposing a new total", async (
   let granted = false;
   client.call = async (method, params) => {
     if (method === "getChatMember") {
-      if (granted) return { status: "member" };
+      if (granted) return nonAdmin(params.user_id);
       granted = true;
     }
     return call(method, params);
@@ -2136,7 +2180,7 @@ for (const demoted of [false, true]) {
     assert.deepEqual(answersTo(resume), []);
     const call = client.call.bind(client);
     client.call = (method, params) => demoted && method === "getChatMember" && params.user_id === 555
-      ? { status: "member" } : call(method, params);
+      ? nonAdmin(params.user_id) : call(method, params);
     await resumeCommand(order, back);
     assert.equal(await f.statusOf(order), CONFIRMED);
     client.call = call;
@@ -2180,7 +2224,7 @@ for (const [denied, afterShipment, afterRollback, refusal] of [
     const call = client.call.bind(client);
     const revoked = { shipment: ship, rollback: back, resume }[denied]?.message.from.id;
     client.call = (method, params) => method === "getChatMember" && params.user_id === revoked
-      ? { status: "member" } : call(method, params);
+      ? nonAdmin(params.user_id) : call(method, params);
     await resumeCommand(order, ship);
     assert.equal(await f.statusOf(order), afterShipment);
     assert.deepEqual(answersTo(resume), denied === "shipment" ? [trackingReplies.running] : []);
@@ -2266,7 +2310,7 @@ test("parcel resume ignores a denied shipment whose duplicate is awaiting a retr
   const ship = say("📦");
   ship.message.from.id = 502;
   const call = client.call.bind(client);
-  client.call = (method, params) => method === "getChatMember" ? { status: "member" } : call(method, params);
+  client.call = (method, params) => method === "getChatMember" ? nonAdmin(params.user_id) : call(method, params);
   await delivered(ship);
   client.call = call;
   assert.equal((await readComment(ship)).commandState.outcome, "denied");

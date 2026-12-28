@@ -74,10 +74,7 @@ const changedFields = (item, { url, page, retailInvalid }) => {
   return changes;
 };
 
-/**
- * What an observation changes in a stored item, and why. `data` is what to write and is empty when nothing
- * changed. `reasonsFor` tells why the rules ignore an item with the given fields.
- */
+// A cost or ownership update can require a write even when `changed` is false.
 const planItemChange = ({ item, url, page, pageError, retailInvalid, cost, owner, linked, runAt, reasonsFor }) => {
   const changes = changedFields(item, { url, page, retailInvalid });
   const data = Object.fromEntries(Object.entries(changes).map(([field, { to }]) => [field, to]));

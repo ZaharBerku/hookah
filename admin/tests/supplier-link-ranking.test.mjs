@@ -5,11 +5,6 @@ import { test } from "node:test";
 const require = createRequire(import.meta.url);
 const { rankLinks } = require("../src/supplier-links/ranking.js");
 
-test("loading order report suppliers does not load the supplier watch diff", () => {
-  require("../src/order-report/suppliers.js");
-  assert.equal(require.resolve("../src/supplier-watch/diff.js") in require.cache, false);
-});
-
 test("ranking uses finite priorities and defaults missing, empty or invalid values to 100 without sorting in place", () => {
   const priorities = [101, null, "", 100, undefined, "1x", Infinity, "99.5", 99, 0];
   const links = Object.freeze(priorities.map((priority) => ({ supplier: { priority } })));

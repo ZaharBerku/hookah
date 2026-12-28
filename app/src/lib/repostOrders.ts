@@ -1,4 +1,5 @@
-import { buildStoredOrderMessages } from "@/lib/placeOrder";
+import type { RenderedOrderPost } from "@/lib/orderMessage";
+import { buildStoredOrderPosts } from "@/lib/placeOrder";
 import type { SentPost } from "@/lib/telegram";
 
 const OPEN_STATUSES = new Set(["В обробці", "V_obrobczi"]);
@@ -22,7 +23,7 @@ export type RepostDeps = {
   loadOrder: (
     documentId: string
   ) => Promise<{ id: unknown; attributes: any } | null>;
-  send: (messages: string[]) => Promise<SentPost[]>;
+  send: (messages: RenderedOrderPost[]) => Promise<SentPost[]>;
   markPosted: (orderId: string, posts: SentPost[]) => Promise<void>;
   pauseMs: number;
   sleep: (ms: number) => Promise<void>;
@@ -99,7 +100,7 @@ export const repostOrders = async (
     let posts: SentPost[];
     try {
       posts = await deps.send(
-        buildStoredOrderMessages(
+        buildStoredOrderPosts(
           stored.attributes,
           orderId,
           stored.attributes.createdAt

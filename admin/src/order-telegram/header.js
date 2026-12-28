@@ -5,7 +5,8 @@ const { loadOrderView } = require("../api/order/utils/order-item-changes");
 const { scrub, TelegramError } = require("../supplier-watch/telegram");
 const { ORDER_POST_UID } = require("./content-types");
 const { patchPostTexts } = require("./post-body");
-const { claimContinuation, finishContinuation, postsOf, releaseContinuation } = require("./posts");
+const { readPostedOrder } = require("./post-reads");
+const { claimContinuation, displayMatchesOrder, finishContinuation, releaseContinuation } = require("./posts");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 const { formatHeader, replaceHeader } = require("./status");
 const { EMOJI_BY_STATUS, TEXT_MAX, continuationTitle } = require("./texts");
@@ -38,11 +39,17 @@ const withHeader = (post, text, header) => (post.part === 1 ? replaceHeader(text
 
 const partAt = (posts, index) => posts[index]?.part ?? posts.at(-1).part + index - posts.length + 1;
 
-const planTexts = (posts, view, header, orderId) => {
+const planTexts = async (strapi, { posts, display, reference }, header, order) => {
+  const view = await loadOrderView(strapi, order.id);
   const bases = posts.map((post) => post.baseText ?? post.text ?? "");
+  if (reference === null ||
+      (reference && view?.changed && !(await displayMatchesOrder(strapi, reference, order, { view })))) {
+    return { failure: "the displayed positions do not line up with the order items" };
+  }
   let overflow = false;
   const patched = view ? patchPostTexts(bases, view, {
-    continuation: (index) => continuationTitle(orderId, partAt(posts, index)),
+    display,
+    continuation: (index) => continuationTitle(order.id, partAt(posts, index)),
     fits: (text, index, reserve = 0) => {
       const length = posts[index] ? withHeader(posts[index], text, header).length : text.length;
       if (length + reserve <= TEXT_MAX) return true;
@@ -91,11 +98,12 @@ const refreshNow = async (strapi, orderId) => {
   if (!client || channelId === null) return "off";
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
-    select: ["id", "orderStatus", "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
+    select: ["id", "order", "originalItems", "orderStatus", "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
   });
   if (!order) return "no-post";
   if (!Object.hasOwn(EMOJI_BY_STATUS, order.orderStatus ?? "")) return "unchanged";
-  const posts = await postsOf(strapi, order.id);
+  const posted = await readPostedOrder(strapi, order.id);
+  const { posts } = posted;
   if (posts.length === 0) return "no-post";
   const header = formatHeader({
     status: order.orderStatus,
@@ -104,7 +112,7 @@ const refreshNow = async (strapi, orderId) => {
     reason: order.cancelReason,
     payment: order,
   });
-  const plan = planTexts(posts, await loadOrderView(strapi, order.id), header, order.id);
+  const plan = await planTexts(strapi, posted, header, order);
   const targets = plan.targets ?? posts.map((post) => withHeader(post, post.text ?? "", header));
 
   let updated = false;

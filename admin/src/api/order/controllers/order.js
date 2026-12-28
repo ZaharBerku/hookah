@@ -10,7 +10,8 @@ const {
   markOrderNotified,
 } = require('../utils/order-notification');
 const { queueHeaderRefresh } = require('../../../order-telegram/header');
-const { registerOrderPosts } = require('../../../order-telegram/posts');
+const { readOrderDisplay, registerOrderPosts } = require('../../../order-telegram/posts');
+const { MAX_SNAPSHOT_POSTS } = require('../../../order-telegram/post-display');
 
 const MAX_POSTS = 10;
 const MAX_POST_TEXT_LENGTH = 16384;
@@ -20,7 +21,7 @@ const parsePosts = (body) => {
   if (posts === undefined) return { posts: undefined };
   const valid =
     Array.isArray(posts) &&
-    posts.length <= MAX_POSTS &&
+    posts.length <= MAX_SNAPSHOT_POSTS &&
     posts.every(
       (post) =>
         post !== null &&
@@ -31,11 +32,15 @@ const parsePosts = (body) => {
         post.text.length >= 1 &&
         post.text.length <= MAX_POST_TEXT_LENGTH
     );
-  return valid
-    ? {
-        posts: posts.map(({ messageId, text }) => ({ messageId, text })),
-      }
-    : { invalid: true };
+  if (!valid) return { invalid: true };
+  const parsed = posts.map((post) => ({
+    messageId: post.messageId,
+    text: post.text,
+    ...(Object.hasOwn(post, 'snapshot') && { snapshot: post.snapshot }),
+  }));
+  const display = readOrderDisplay(parsed);
+  if (display === null || (!display && posts.length > MAX_POSTS)) return { invalid: true };
+  return { posts: parsed };
 };
 
 const parseOrderId = (ctx) => {

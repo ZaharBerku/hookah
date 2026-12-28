@@ -2,10 +2,13 @@
 
 const { randomBytes } = require("node:crypto");
 const { ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
+const { isProductIdRepair, loadOrderView } = require("../api/order/utils/order-item-changes");
 const { ORDER_POST_UID } = require("./content-types");
 const { queueActiveRefresh } = require("./active-scheduler");
 const { queueOrderPin } = require("./pins");
 const { postMatchesItems } = require("./post-body");
+const { matchesDisplay, sameItem, samePricing } = require("./post-display");
+const { findPostByThread, postsOf, readOrderDisplay, readPostedOrder } = require("./post-reads");
 const { FORWARDED_CONTINUATION, STATUS } = require("./texts");
 
 const CONTINUATION_CLAIM_MS = 2 * 60 * 1000;
@@ -24,6 +27,8 @@ const getPostTables = (strapi) => {
         "part",
         "text",
         "baseText",
+        "snapshotVersion",
+        "snapshot",
         "header",
         "createdAt",
         "updatedAt",
@@ -51,8 +56,9 @@ const withContinuation = (strapi, orderId, part, work) => {
     const order = await t.orders(trx).where("id", orderId).forUpdate().first("id");
     if (!order) return null;
     const linked = t.links(trx).where(t.link.order, orderId).select(t.link.post);
+    // A longer repost can have an original part with the same number as this continuation.
     const post = await t.posts(trx).whereIn("id", linked)
-      .where(t.columns.part, part).orderBy("id").first();
+      .where(t.columns.part, part).where(t.columns.baseText, "").orderBy("id").first();
     return work(trx, t, post);
   });
 };
@@ -61,7 +67,7 @@ const claimContinuation = (strapi, orderId, part, text) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
     const now = new Date();
     if (post) {
-      if (post[t.columns.channelMessageId] !== null || post[t.columns.baseText] !== "") return null;
+      if (post[t.columns.channelMessageId] !== null) return null;
       const lastAttempt = new Date(post[t.columns.updatedAt] ?? post[t.columns.createdAt]);
       if (now - lastAttempt < CONTINUATION_CLAIM_MS) return null;
       await t.posts(trx).where("id", post.id).update({
@@ -89,7 +95,7 @@ const claimContinuation = (strapi, orderId, part, text) =>
 
 const finishContinuation = (strapi, orderId, part, channelMessageId, { claimedAt, threadMessageId } = {}) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
-    if (!post || post[t.columns.baseText] !== "") return null;
+    if (!post) return null;
     const currentMessageId = post[t.columns.channelMessageId];
     if (currentMessageId !== null && Number(currentMessageId) !== channelMessageId) return null;
     const pending = currentMessageId === null;
@@ -109,7 +115,7 @@ const finishContinuation = (strapi, orderId, part, channelMessageId, { claimedAt
 
 const releaseContinuation = (strapi, orderId, part, claimedAt) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
-    if (post?.[t.columns.channelMessageId] !== null || post[t.columns.baseText] !== "") return;
+    if (post?.[t.columns.channelMessageId] !== null) return;
     if (new Date(post[t.columns.updatedAt]).getTime() !== claimedAt.getTime()) return;
     await t.links(trx).where(t.link.post, post.id).delete();
     await t.posts(trx).where("id", post.id).delete();
@@ -117,11 +123,16 @@ const releaseContinuation = (strapi, orderId, part, claimedAt) =>
 
 const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}) => {
   if (posts.length === 0) return 0;
+  const display = readOrderDisplay(posts, firstPart);
+  if (display === null) throw new TypeError("Invalid post snapshot");
+  const sent = display ? posts.map(({ messageId, text, snapshot }) => ({
+    messageId, text, snapshot: JSON.stringify(snapshot), version: snapshot.version,
+  })) : posts;
   const t = getPostTables(strapi);
   const now = new Date();
   const count = await strapi.db.connection.transaction(async (trx) => {
     let registered = 0;
-    for (const [index, post] of posts.entries()) {
+    for (const [index, post] of sent.entries()) {
       const part = firstPart + index;
       await t
         .posts(trx)
@@ -134,17 +145,22 @@ const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}
         })
         .onConflict(t.columns.channelMessageId)
         .ignore();
-      const { id } = await t
+      const existing = await t
         .posts(trx)
         .where(t.columns.channelMessageId, post.messageId)
         .forUpdate()
-        .first("id");
+        .first("id", t.columns.part, t.columns.snapshotVersion);
+      const { id } = existing;
       const linkedElsewhere = await t
         .links(trx)
         .where(t.link.post, id)
         .whereNot(t.link.order, orderId)
         .first(t.link.post);
       if (linkedElsewhere) continue;
+      if (existing[t.columns.part] != null && (existing[t.columns.snapshotVersion] != null || post.snapshot)) {
+        if (existing[t.columns.part] === part) registered += 1;
+        continue;
+      }
       await t
         .posts(trx)
         .where("id", id)
@@ -153,6 +169,10 @@ const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}
           [t.columns.text]: post.text,
           [t.columns.header]: part === 1 ? firstLine(post.text) : null,
           ...(post.baseText !== undefined && { [t.columns.baseText]: post.baseText }),
+          ...(post.snapshot && {
+            [t.columns.snapshotVersion]: post.version,
+            [t.columns.snapshot]: post.snapshot,
+          }),
           [t.columns.updatedAt]: now,
         });
       await t
@@ -208,43 +228,42 @@ const recordThread = async (strapi, { channelMessageId, threadMessageId, text })
     .merge([t.columns.threadMessageId, t.columns.updatedAt]);
 };
 
-const findPostByThread = async (strapi, threadMessageId) => {
-  const post = await strapi.db.query(ORDER_POST_UID).findOne({
-    where: { threadMessageId },
-    populate: { order: { select: ["id"] } },
-  });
-  if (!post) return null;
-  return {
-    id: post.id,
-    orderId: post.order ? Number(post.order.id) : null,
-    part: post.part ?? null,
-  };
-};
-
-const postsOf = async (strapi, orderId) => {
-  const rows = await strapi.db.query(ORDER_POST_UID).findMany({
-    where: { order: { id: orderId }, part: { $notNull: true }, channelMessageId: { $notNull: true } },
-    orderBy: [{ part: "asc" }, { channelMessageId: "asc" }],
-  });
-  const earliest = new Map();
-  for (const row of rows) {
-    if (!earliest.has(row.part)) earliest.set(row.part, row);
+const displayMatchesOrder = async (strapi, display, order, { view, db = strapi.db.connection } = {}) => {
+  const current = parseOrderItems(order.order);
+  const original = parseOrderItems(order.originalItems);
+  if (!display || !Array.isArray(current)) return false;
+  if (order.originalItems == null) {
+    return current.length === display.lines.length && matchesDisplay(display, current);
   }
-  return [...earliest.values()].map((post) => ({
-    id: post.id,
-    part: post.part,
-    channelMessageId: Number(post.channelMessageId),
-    text: post.text,
-    baseText: post.baseText ?? null,
-    header: post.header,
-  }));
+  if (!matchesDisplay(display, original)) return false;
+  view ??= await loadOrderView(strapi, order.id, db);
+  if (!view?.changed || view.positions.length !== original.length) return false;
+  let active = 0;
+  for (const [index, source] of original.entries()) {
+    const position = view.positions[index];
+    const removed = Object.values(position.removed).reduce((sum, count) => sum + count, 0);
+    const expected = Number(source.quantity) - removed;
+    if (position.quantity !== expected) return false;
+    if (!expected) continue;
+    const item = current[active++];
+    if (item?.position !== index + 1 || Number(item.quantity) !== expected) return false;
+    if (sameItem(source, item)) continue;
+    if (!samePricing(source, item) || !(await isProductIdRepair(strapi, db, item, source))) return false;
+  }
+  return active === current.length;
 };
 
-// Before the first item change the post is the only record of which line each position number means.
 const linesMatchPost = async (strapi, order) => {
+  const { posts, reference } = await readPostedOrder(strapi, order.id);
+  if (reference === null) return false;
+  if (reference) {
+    if (order.originalItems != null && strapi.db.inTransaction()) {
+      return strapi.db.transaction(({ trx }) => displayMatchesOrder(strapi, reference, order, { db: trx }));
+    }
+    return displayMatchesOrder(strapi, reference, order);
+  }
   if (order.orderStatus === STATUS.cancelled || parseOrderItems(order.originalItems) != null) return true;
   const items = parseOrderItems(order.order);
-  const posts = await postsOf(strapi, order.id);
   return postMatchesItems(
     posts.map((post) => post.baseText ?? post.text ?? ""),
     Array.isArray(items) ? items : [],
@@ -253,10 +272,12 @@ const linesMatchPost = async (strapi, order) => {
 
 module.exports = {
   claimContinuation,
+  displayMatchesOrder,
   findPostByThread,
   finishContinuation,
   linesMatchPost,
   postsOf,
+  readOrderDisplay,
   recordThread,
   registerOrderPosts,
   releaseContinuation,

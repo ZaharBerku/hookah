@@ -39,6 +39,22 @@
     },
     "baseText": {
       "type": "text"
+    },
+    "snapshotVersion": {
+      "type": "integer",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
+    "snapshot": {
+      "type": "json",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
     }
   }
 }

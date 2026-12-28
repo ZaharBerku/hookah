@@ -8,6 +8,7 @@ const {
   MAX_COMPOSITE_ID_LENGTH,
   StockRowsChanged,
   getTable,
+  getProductTable,
   tableOf,
   toInteger,
   parseOrderItems,
@@ -92,12 +93,21 @@ const sameProduct = (line, source) =>
   (line.compositeId || null) === (source.compositeId || null) &&
   toInteger(line.odId) === toInteger(source.odId);
 
+const sameIdentity = (line, source) =>
+  sameProduct(line, source) && toInteger(line.id) === toInteger(source.id);
+
 const keepsLegacyProductFix = async (line, source, { trx, products, limitLockWait }) => {
   const previous = await resolveStockProduct(trx, products, stockItemOf(source, 0), limitLockWait);
   if (!previous) return !source.compositeId;
   const current = await resolveStockProduct(trx, products, stockItemOf(line, 0), limitLockWait);
   return current !== null && stockKey(current) === stockKey(previous);
 };
+
+const isProductIdRepair = (strapi, db, line, source) =>
+  source.added !== true && !sameIdentity(line, source) &&
+  keepsLegacyProductFix(line, source, {
+    trx: db, products: getProductTable(strapi), limitLockWait: async () => {},
+  });
 
 const readPositions = async (context, stacks, log) => {
   const { row, orders } = context;
@@ -130,8 +140,7 @@ const readPositions = async (context, stacks, log) => {
     if (quantityOf(line) !== expected) return { edited: true };
     if (!line) continue;
     if (!samePricing(line, source)) return { edited: true };
-    const sameIdentity = sameProduct(line, source) && toInteger(line.id) === toInteger(source.id);
-    if (!sameIdentity && (addition || !(await keepsLegacyProductFix(line, source, context)))) {
+    if (!sameIdentity(line, source) && (addition || !(await keepsLegacyProductFix(line, source, context)))) {
       return { edited: true };
     }
   }
@@ -621,6 +630,7 @@ const loadOrderView = async (strapi, orderId, db = strapi.db.connection) => {
 
 module.exports = {
   orderAmounts,
+  isProductIdRepair,
   changeOrderItems,
   consumeOrderStock,
   loadOrderView,

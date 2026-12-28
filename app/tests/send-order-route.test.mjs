@@ -31,8 +31,8 @@ mocks.set("@/lib/strapi", {
 });
 mocks.set("@/lib/telegram", {
   sendTelegramMessages: async (messages) => {
-    telegramBatches.push(messages);
-    return messages.map((text, index) => ({ messageId: 800 + index, text }));
+    telegramBatches.push(messages.map(({ text }) => text));
+    return messages.map((post, index) => ({ ...post, messageId: 800 + index }));
   }
 });
 const catalogPublications = [];

@@ -32,13 +32,13 @@ mocks.set("@/lib/strapi", {
 });
 mocks.set("@/lib/telegram", {
   sendTelegramMessages: async (messages) => {
-    telegramBatches.push(messages);
+    telegramBatches.push(messages.map(({ text }) => text));
     if (sendFailures.has(telegramBatches.length)) {
       throw new Error("Telegram is down");
     }
-    return messages.map((text, index) => ({
-      messageId: 700 + telegramBatches.length * 10 + index,
-      text
+    return messages.map((post, index) => ({
+      ...post,
+      messageId: 700 + telegramBatches.length * 10 + index
     }));
   },
   telegramConfigured: () => telegramReady
@@ -379,7 +379,7 @@ test("the response carries no personal data", async () => {
 const deps = (overrides = {}) => ({
   loadOrder: async (id) => order(Number(id.slice(3))),
   send: async (messages) =>
-    messages.map((text, index) => ({ messageId: 100 + index, text })),
+    messages.map((post, index) => ({ ...post, messageId: 100 + index })),
   markPosted: async () => {},
   pauseMs: 3200,
   sleep: async () => {},
@@ -421,7 +421,7 @@ test("an order whose lookup used up the time is skipped without a send", async (
       },
       send: async (messages) => {
         sent.push(messages);
-        return [{ messageId: 1, text: messages[0] }];
+        return [{ ...messages[0], messageId: 1 }];
       },
       now: () => clock
     })
@@ -452,7 +452,7 @@ test("an order the normal flow is sending right now is left to it", async () => 
       loadOrder: async (id) => stored[Number(id.slice(3))],
       send: async (messages) => {
         sent.push(messages);
-        return [{ messageId: 1, text: messages[0] }];
+        return [{ ...messages[0], messageId: 1 }];
       },
       now: () => now
     })
@@ -473,7 +473,7 @@ test("new sends stop when less than twenty seconds of the minute remain", async 
     deps({
       send: async (messages) => {
         sent.push(messages);
-        return [{ messageId: 1, text: messages[0] }];
+        return [{ ...messages[0], messageId: 1 }];
       },
       sleep: async (ms) => {
         clock += ms + 22_000;
@@ -488,4 +488,17 @@ test("new sends stop when less than twenty seconds of the minute remain", async 
     { id: docId(4), outcome: "skipped", reason: "TIME" }
   ]);
   assert.equal(sent.length, 2);
+});
+
+test("reposting a legacy order carries its odId in the display snapshot", async () => {
+  orders.set(docId(21), legacyOrder(21));
+  const response = await authorized({ ids: [docId(21)] });
+  assert.equal(response.status, 200);
+  const [post] = markCalls[0].posts;
+  assert.equal(post.snapshot?.version, 1);
+  const [line] = post.snapshot.lines;
+  assert.equal(line.odId, 12);
+  assert.equal(line.compositeId, null);
+  assert.equal(line.discount, 0);
+  assert.match(post.text, /Old bowl/);
 });

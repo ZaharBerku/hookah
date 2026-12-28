@@ -187,11 +187,12 @@ const deps = (extra = {}) => ({
       : createResponse;
   },
   notify: async (parts) => {
-    notifications.push(parts);
-    messages.push(...parts);
-    return parts.map((text, index) => ({
-      messageId: 500 + messages.length - parts.length + index,
-      text
+    const texts = parts.map(({ text }) => text);
+    notifications.push(texts);
+    messages.push(...texts);
+    return parts.map((post, index) => ({
+      ...post,
+      messageId: 500 + messages.length - parts.length + index
     }));
   },
   claimNotification: async (orderId) => {
@@ -1343,7 +1344,7 @@ test("a failed notification stays unmarked and is retried once its claim expires
   const flaky = deps({
     notify: async (parts) => {
       if (!telegramUp) throw new Error("telegram down");
-      messages.push(...parts);
+      messages.push(...parts.map(({ text }) => text));
     }
   });
   const first = await placeOrder(request(), flaky);
@@ -2640,4 +2641,15 @@ test("the courier message keeps the owner layout without an apartment", () => {
     ----------------------`),
     message
   );
+});
+
+test("checkout registers the display snapshot with the stored product ids and price", async () => {
+  const result = await placeOrder(request(), deps());
+  assert.deepEqual(result.body, accepted(true));
+  assert.equal(markedPosts[0][0].text, messages[0]);
+  assert.equal(markedPosts[0][0].snapshot?.version, 1);
+  const [line] = markedPosts[0][0].snapshot.lines;
+  assert.deepEqual([line.id, line.compositeId, line.odId, line.position], [41, "10-bamboo", 10, 1]);
+  assert.deepEqual([line.name, line.quantity, line.price, line.discount], ["Bamboo", 2, 300, 10]);
+  assert.doesNotMatch(JSON.stringify(result.body), /snapshot|titleLine/);
 });

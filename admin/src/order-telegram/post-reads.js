@@ -1,0 +1,94 @@
+"use strict";
+
+const { orderAmounts } = require("../api/order/utils/order-item-changes");
+const { ORDER_POST_UID } = require("./content-types");
+const { postMatchesItems } = require("./post-body");
+const { matchesDisplay, readPostDisplay } = require("./post-display");
+
+const hasSnapshot = (post) => post.snapshotVersion != null || post.snapshot != null;
+
+const readOrderDisplay = (posts, firstPart = 1) => {
+  const display = readPostDisplay(posts, firstPart);
+  if (!display) return display;
+  const { amount, amountWithDiscount } = orderAmounts(display.lines);
+  return display.totals[0] === amount && display.totals[1] === amountWithDiscount ? display : null;
+};
+
+const commonDisplay = (copies, displays) => {
+  if (displays.includes(null)) return null;
+  const reference = displays.find(Boolean);
+  if (!reference) return undefined;
+  for (const [index, copy] of copies.entries()) {
+    const display = displays[index];
+    if (display === reference) continue;
+    if (display) {
+      if (display.lines.length !== reference.lines.length || !matchesDisplay(reference, display.lines)) return null;
+    } else {
+      if (copy.some((post, i) => post.part !== i + 1)) return null;
+      const bases = copy.map((post) => post.baseText ?? post.text ?? "");
+      if (!postMatchesItems(bases, reference.lines)) return null;
+    }
+  }
+  return reference;
+};
+
+const findPostByThread = async (strapi, threadMessageId) => {
+  const post = await strapi.db.query(ORDER_POST_UID).findOne({
+    where: { threadMessageId },
+    populate: { order: { select: ["id"] } },
+  });
+  if (!post) return null;
+  return {
+    id: post.id,
+    orderId: post.order ? Number(post.order.id) : null,
+    part: post.part ?? null,
+  };
+};
+
+const storedPost = (post) => ({
+  id: post.id,
+  part: post.part,
+  channelMessageId: Number(post.channelMessageId),
+  text: post.text,
+  baseText: post.baseText ?? null,
+  header: post.header,
+  ...(hasSnapshot(post) && {
+    snapshot: post.snapshot?.version === post.snapshotVersion ? post.snapshot : null,
+  }),
+});
+
+const copiesOf = (rows) => {
+  const copies = [];
+  const counts = new Map();
+  for (const post of rows) {
+    const index = counts.get(post.part) ?? 0;
+    counts.set(post.part, index + 1);
+    (copies[index] ??= []).push(storedPost(post));
+  }
+  return copies;
+};
+
+const readPostedOrder = async (strapi, orderId) => {
+  const rows = await strapi.db.query(ORDER_POST_UID).findMany({
+    where: { order: { id: orderId }, part: { $notNull: true }, channelMessageId: { $notNull: true } },
+    orderBy: [{ part: "asc" }, { channelMessageId: "asc" }],
+  });
+  const structured = rows.filter(hasSnapshot);
+  if (!structured.length) return { posts: copiesOf(rows)[0] ?? [] };
+  const legacy = rows.filter((post) => !hasSnapshot(post));
+  const copies = [
+    ...copiesOf(structured),
+    ...copiesOf(legacy.filter((post) => post.baseText !== "")),
+  ].sort(([a], [b]) => a.part - b.part || a.channelMessageId - b.channelMessageId);
+  // The oldest copy owns the pin and layout. Any structured copy can supply the product IDs.
+  const [posts] = copies;
+  posts.push(...legacy.filter((post) => post.baseText === "").map(storedPost));
+  const displays = copies.map((copy) => readOrderDisplay(copy));
+  const reference = commonDisplay(copies, displays);
+  if (reference === null && copies.length > 1) posts[0].snapshotConflict = true;
+  return { posts, display: displays[0], reference };
+};
+
+const postsOf = async (strapi, orderId) => (await readPostedOrder(strapi, orderId)).posts;
+
+module.exports = { findPostByThread, postsOf, readOrderDisplay, readPostedOrder };

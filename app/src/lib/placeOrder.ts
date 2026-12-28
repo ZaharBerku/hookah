@@ -9,7 +9,11 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import { ADDRESS_LIMITS } from "@/lib/delivery";
-import { buildOrderMessages, type StoredOrderItem } from "@/lib/orderMessage";
+import {
+  buildOrderPosts,
+  type RenderedOrderPost,
+  type StoredOrderItem
+} from "@/lib/orderMessage";
 import { buildOrderReceipt } from "@/lib/orderReceipt";
 import { UA_PHONE_REGEX } from "@/lib/phone";
 import type { RateLimitResult } from "@/lib/rateLimit";
@@ -107,7 +111,7 @@ export type OrderDeps = {
     variables: Record<string, unknown>,
     options?: GraphqlOptions
   ) => Promise<StrapiGraphqlResponse>;
-  notify: (messages: string[]) => Promise<SentPost[]>;
+  notify: (messages: RenderedOrderPost[]) => Promise<SentPost[]>;
   claimNotification: (orderId: string) => Promise<NotificationClaim>;
   markNotified: (orderId: string, posts: SentPost[]) => Promise<void>;
   rateLimit?: () => RateLimitResult;
@@ -201,6 +205,9 @@ const acceptedProducts = (order: unknown): AcceptedProduct[] => {
 const parseStoredItems = (order: unknown): StoredOrderItem[] => {
   const parsed = typeof order === "string" ? JSON.parse(order) : order;
   return (Array.isArray(parsed) ? parsed : []).map((item: any) => ({
+    id: item.id == null ? null : Number(item.id),
+    compositeId: item.compositeId || null,
+    odId: item.odId == null ? null : Number(item.odId),
     name: String(item.name),
     price: Number(item.price),
     discount: Number(item.discount) || 0,
@@ -229,12 +236,12 @@ const adminOrderUrl = (documentId: unknown) => {
     : undefined;
 };
 
-export const buildStoredOrderMessages = (
+export const buildStoredOrderPosts = (
   stored: any,
   orderId: unknown,
   createdAt?: string
 ) =>
-  buildOrderMessages({
+  buildOrderPosts({
     orderId: String(orderId),
     firstName: stored.name,
     lastName: stored.lastName ?? "",
@@ -251,6 +258,12 @@ export const buildStoredOrderMessages = (
     adminUrl: adminOrderUrl(stored.documentId),
     createdAt
   });
+
+export const buildStoredOrderMessages = (
+  stored: any,
+  orderId: unknown,
+  createdAt?: string
+) => buildStoredOrderPosts(stored, orderId, createdAt).map(({ text }) => text);
 
 const createOrderNotifier = (deps: NotifierDeps) => {
   const handledOrders = new Set<string>();
@@ -292,7 +305,7 @@ const createOrderNotifier = (deps: NotifierDeps) => {
     if (!claim.claimed) return claim.notified ? "notified" : "busy";
     let posts: SentPost[];
     try {
-      posts = await deps.notify(buildStoredOrderMessages(stored, orderId));
+      posts = await deps.notify(buildStoredOrderPosts(stored, orderId));
     } catch (error) {
       console.error(
         `Order ${orderId} not notified: the Telegram message was not delivered`,

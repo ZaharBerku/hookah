@@ -3,6 +3,7 @@
 const { setTimeout: delay } = require("node:timers/promises");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { ACTIVE } = require("../order-tracking/store");
+const { postsOf } = require("./post-reads");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 
 const TABLE = "order_telegram_pins";
@@ -67,7 +68,7 @@ const apply = async (strapi, worker, orderId, { call, now = Date.now, signal, ba
   if (signal?.aborted) return;
   const db = strapi.db.connection;
   const saved = await db(TABLE).where({ order_id: orderId }).first();
-  const posts = await require("./posts").postsOf(strapi, orderId);
+  const posts = await postsOf(strapi, orderId);
   const first = posts.find((post) => post.part === 1)?.channelMessageId;
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId }, select: ["orderStatus"],

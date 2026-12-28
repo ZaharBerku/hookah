@@ -168,6 +168,7 @@ test("the address gets the last price of a drag, not the one it started from", (
   const { SliderBar } = createLoader({
     react: {
       ...React,
+      useState: () => [undefined, () => {}],
       useRef: (() => {
         const ref = { current: null };
         return () => ref;

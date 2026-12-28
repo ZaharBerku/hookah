@@ -4,7 +4,7 @@ const {
   createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID,
 } = require("node:crypto");
 const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
-const { statusVersion } = require("../api/order/utils/order-commands");
+const { newerPaymentWhere, statusVersion } = require("../api/order/utils/order-commands");
 const { ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { parseComment } = require("./commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
@@ -72,7 +72,7 @@ const createIncoming = (strapi, config, processComment) => {
     "orderStatus", "statusCommentId", "paid", "refund", "order", "originalItems",
   ]);
   const posts = getTable(strapi, ORDER_POST_UID, ["channelMessageId", "threadMessageId"]);
-  const comments = getTable(strapi, ORDER_COMMENT_UID, ["messageId", "editedAt", "text"]);
+  const comments = (trx) => strapi.db.queryBuilder(ORDER_COMMENT_UID).transacting(trx);
   const link = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
   const postKey = link.joinColumn.name;
   const orderKey = link.inverseJoinColumn.name;
@@ -119,14 +119,16 @@ const createIncoming = (strapi, config, processComment) => {
         .whereIn("kind", PAYMENT_KINDS).forUpdate().first("id");
     }
     const command = parseComment(text);
-    if (!isEdit && command?.type === "status") {
-      // An expired or exhausted edit must never expose an older cancellation.
-      const edit = await jobs(trx).where({ scope, post_id: post.id, message_id: messageId, is_edit: true })
-        .orderBy("event_at", "desc").orderBy("update_id", "desc").orderBy("id", "desc")
-        .first("event_at", "update_id", "event_key");
-      if (edit) data.requiredEdit = {
-        at: Number(edit.event_at), updateId: edit.update_id, key: edit.update_id == null ? edit.event_key : undefined,
-      };
+    if (!isEdit && command) {
+      // The original can outlive both the correction and its retired row.
+      const edits = jobs(trx).where({ scope, post_id: post.id, message_id: messageId, is_edit: true });
+      if (command.type === "status") {
+        const edit = await edits.orderBy("event_at", "desc").orderBy("update_id", "desc").orderBy("id", "desc")
+          .first("event_at", "update_id", "event_key");
+        if (edit) data.requiredEdit = {
+          at: Number(edit.event_at), updateId: edit.update_id, key: edit.update_id == null ? edit.event_key : undefined,
+        };
+      } else if (await edits.first("id")) data.priorEdit = true;
     }
     if (command?.type === "tracking") {
       data.described = { ...described, text: "[tracking]" };
@@ -166,20 +168,26 @@ const createIncoming = (strapi, config, processComment) => {
         }
       }
     }
-    const waiting = new Map(rows.filter((row) => row.kind === "status" && !row.is_edit && row.ready_at > now)
-      .map((row) => [row.message_id, row.id]));
-    if (waiting.size) {
-      const edits = await tableOf(trx, comments).whereIn(comments.columns.messageId, [...waiting.keys()])
-        .whereNotNull(comments.columns.editedAt).select(comments.columns);
-      for (const edit of edits) {
-        const facts = commandFacts({ described: edit });
-        commands.set(waiting.get(edit.messageId), facts.status ? facts : undefined);
-      }
+    const dependencies = { commands };
+    const payments = rows.filter((row) => !row.is_edit && PAYMENT_KINDS.includes(row.kind));
+    if (payments.length > 1 && payments.some((row) => ["refund", "unrefund"].includes(commands.get(row.id)?.action))) {
+      const firstId = payments.reduce((min, row) => Math.min(min, Number(row.message_id)), Infinity);
+      const latest = await comments(trx).where(newerPaymentWhere(orderId, firstId))
+        .select("messageId").orderBy({ messageId: "desc" }).first().execute();
+      if (latest) dependencies.latestPaymentId = Number(latest.messageId);
     }
     const needsPositions = rows.some((row) => row.kind === "items") && rows.some((row) => row.kind === "tracking");
-    if (!needsPositions && !rows.some((row) => row.kind === "addition" || row.kind === "status")) return { commands };
+    if (!needsPositions && !rows.some((row) => row.kind === "addition" || row.kind === "status")) return dependencies;
     const order = await tableOf(trx, dependencyFields).where({ id: orderId }).first(dependencyFields.columns);
-    return { order, commands, ...orderPositions(order) };
+    const waiting = rows.filter((row) => row.kind === "status" && !row.is_edit && row.ready_at > now)
+      .map((row) => row.message_id);
+    if (waiting.length) {
+      if (order?.statusCommentId) waiting.push(order.statusCommentId);
+      const saved = await comments(trx).where({ order: { id: orderId }, messageId: { $in: waiting } })
+        .select(["messageId", "sentAt", "editedAt", "text", "statusSet", "commandState"]).execute();
+      dependencies.statusComments = new Map(saved.map((comment) => [comment.messageId, comment]));
+    }
+    return { ...dependencies, order, ...orderPositions(order) };
   };
 
   const dueOrders = () => {
@@ -204,7 +212,7 @@ const createIncoming = (strapi, config, processComment) => {
     const rows = await pending().where("expires_at", ">", now).forUpdate()
       .orderBy(["event_at", "update_id", "message_id", "id"])
       .select("id", "kind", "positions", "owner", "message_id", "is_edit", "deferred", "ready_at", "denied");
-    if (visit && rows.length > 1) {
+    if (visit && rows.length) {
       // Move visited orders behind unvisited work even when every due row is blocked.
       await pending().where("ready_at", "<=", now).where("expires_at", ">", now).update({ updated_at: new Date(now) });
     }
@@ -264,7 +272,7 @@ const createIncoming = (strapi, config, processComment) => {
     };
     const context = {
       check, commit, refresh: row.deferred, denied: row.denied,
-      editedBeforeClaim: row.editedBeforeClaim,
+      editedBeforeClaim: row.editedBeforeClaim || event.priorEdit === true,
       hasRequiredEdit: (comment) => hasRequiredEdit(row.post_id, event, comment),
       editedOnRetry: async (trx) => row.deferred && Boolean(await jobs(trx)
         .where({ scope, post_id: row.post_id, message_id: row.message_id, is_edit: true }).first("id")),

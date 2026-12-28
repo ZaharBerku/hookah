@@ -21,6 +21,7 @@ const { ORDER_COMMENT_UID, ORDER_POST_UID } = require("../src/order-telegram/con
 const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { readOrderTelegramConfig } = require("../src/order-telegram/settings.js");
 const { PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
+const { replies: trackingReplies } = require("../src/order-tracking/uk.js");
 const { describeMessage, saveComment } = require("../src/order-telegram/comments.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
 const { syncOrderToSheet } = require("../src/order-report/sheet-sync");
@@ -2147,23 +2148,34 @@ test("replaying applied status comments edited to notes never reports an unexecu
   assert.deepEqual(client.calls, []);
 });
 
-test("a late edited item command rechecks cached rights and cannot revive a denial", async () => {
-  const order = await itemOrder([2, 2]);
-  await handle(say(order, "👌"));
-  const original = say(order, "➖ 1 x1");
-  const correction = editOf(original, "➖ 1 x2", 100004, 1);
-  await handle(correction);
-  client.calls.length = 0;
-  orderUpdates.length = 0;
-  const before = await snapshotOf(order);
-  await withRole("member", () => handle(original));
-  await handle(original, makeHandler());
-  await handle(correction);
-  await assertUntouched(order, before);
-  assert.equal((await commentRow(original.message.message_id)).commandState.outcome, "denied");
-  assert.equal(callsOf("getChatMember").length, 1);
-  assertReply(original.message.message_id, REPLIES.notAdmin);
-});
+for (const [kind, initial, revised, refusal] of [
+  ["item", "➖ 1 x1", "➖ 1 x2", REPLIES.notAdmin],
+  ["payment", "💳", "💸", PAYMENT_REPLIES.notAdmin],
+  ["tracking", "📦 20450000008901", "revised", trackingReplies.denied],
+  ["status", "🚫", "📦", REPLIES.notAdmin],
+]) {
+  test(`a late edited ${kind} command rechecks cached rights and cannot revive a denial`, async () => {
+    const order = await itemOrder([2, 2]);
+    await handle(say(order, "👌"));
+    const original = say(order, initial);
+    const correction = editOf(original, revised, 100004, 1);
+    await handle(correction);
+    client.calls.length = 0;
+    orderUpdates.length = 0;
+    const before = await snapshotOf(order);
+    await withRole("member", () => handle(original));
+    await handle(original, makeHandler());
+    await handle(correction);
+    await assertUntouched(order, before);
+    assert.deepEqual(await f.db(SHIPMENTS).where({ order_id: order.id }), []);
+    const comment = await commentRow(original.message.message_id);
+    assert.equal(comment.commandState.outcome, "denied");
+    assert.equal(comment.text, revised);
+    assert.equal(callsOf("getChatMember").length, 1);
+    assert.equal(replies().length, 1);
+    assertReply(original.message.message_id, refusal);
+  });
+}
 
 test("an edited original with a legacy item change gets no false refusal", async () => {
   const order = await itemOrder([2, 2]);

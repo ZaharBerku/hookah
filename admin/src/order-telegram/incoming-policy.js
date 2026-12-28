@@ -1,6 +1,7 @@
 "use strict";
 
 const { ACTIVE, STATUS, isClosed } = require("../api/order/utils/order-domain");
+const { laterThan } = require("../api/order/utils/order-commands");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-pricing");
 const { isShippingNote, parseComment } = require("./commands");
 
@@ -16,7 +17,7 @@ const editedBeforeClaim = (row, rows) => !row.is_edit && rows.some((other) => ot
   other.message_id === row.message_id && (other.id < row.id || PAYMENT_KINDS.includes(row.kind)));
 
 const commandFacts = ({ tracking, described }) => {
-  if (tracking) return { kind: tracking.kind, positions: tracking.positions };
+  if (tracking) return { kind: tracking.kind, slot: tracking.slot, positions: tracking.positions };
   const command = parseComment(described.text);
   return { status: command?.status, action: command?.action, shippingNote: isShippingNote(command, described.text) };
 };
@@ -52,6 +53,7 @@ const needsEarlierCommand = (row, command, pending, { order, positionCount, acti
   if (command?.action === "refund" || command?.action === "unrefund") return pending.changesPaid;
   if (row.kind === "addition" && pending.addition) return true;
   if (cancelled && pending.leavesCancellation && ["items", "addition"].includes(row.kind)) return true;
+  if (["add", "remove", "replace"].includes(command?.kind) && pending.registrations.has(command.slot)) return true;
   if (row.kind === "tracking" && pending.activates &&
     !ACTIVE.includes(order?.orderStatus) && (command?.kind !== "remove" || !cancelled)) return true;
   return positionsOf(row, command).some((position) => {
@@ -61,19 +63,37 @@ const needsEarlierCommand = (row, command, pending, { order, positionCount, acti
   });
 };
 
-const remember = (row, command, pending, order) => {
+const pendingStatus = (row, command, { order, statusComments }) => {
+  const saved = !row.is_edit && statusComments?.get(row.message_id);
+  if (!saved) return command;
+  const current = statusComments.get(order?.statusCommentId);
+  if (current && current !== saved && current.statusSet === order.orderStatus && current.commandState?.decision) {
+    const event = {
+      messageId: Number(saved.messageId),
+      at: new Date(saved.editedAt ?? saved.sentAt).getTime(),
+      updateId: saved.commandState?.updateId,
+    };
+    if (laterThan(current, event)) return;
+  }
+  return saved.editedAt ? commandFacts({ described: saved }) : command;
+};
+
+const remember = (row, command, pending, dependencies) => {
   if (row.denied) return;
-  if (command?.status) {
-    if (command.shippingNote && isClosed(order?.orderStatus)) return;
-    if (command.status !== STATUS.cancelled) pending.leavesCancellation = true;
-    if (command.status === STATUS.done) pending.completes = true;
-    if (ACTIVE.includes(command.status)) pending.activates = true;
+  if (row.kind === "status") {
+    const effective = pendingStatus(row, command, dependencies);
+    if (!effective?.status || (effective.shippingNote && isClosed(dependencies.order?.orderStatus))) return;
+    if (effective.status !== STATUS.cancelled) pending.leavesCancellation = true;
+    if (effective.status === STATUS.done) pending.completes = true;
+    if (ACTIVE.includes(effective.status)) pending.activates = true;
   }
   if (PAYMENT_KINDS.includes(row.kind)) {
+    if (dependencies.latestPaymentId > Number(row.message_id)) return;
     if (["paid", "unpaid"].includes(command?.action)) pending.changesPaid = true;
     if (pending.changesPaid || ["refund", "unrefund"].includes(command?.action)) pending.payment = true;
   }
   if (row.kind === "addition") pending.addition = true;
+  if (command?.kind === "add") pending.registrations.add(command.slot);
   if (row.kind === "items") {
     for (const position of positionsOf(row, command)) pending.positions.add(position);
   }
@@ -101,7 +121,7 @@ const selectNext = (rows, target, now, dependencies) => {
     if (active.some((row) => row.kind !== "status" || (!direct.is_edit && row.message_id === direct.message_id))) return;
     return direct;
   }
-  const pending = { positions: new Set() };
+  const pending = { positions: new Set(), registrations: new Set() };
   for (const row of rows) {
     const correction = corrections.get(row);
     if (correction) {
@@ -117,7 +137,7 @@ const selectNext = (rows, target, now, dependencies) => {
     } else if (ready && !needsEarlierCommand(row, command, pending, dependencies)) {
       return row;
     }
-    remember(row, command, pending, order);
+    remember(row, command, pending, dependencies);
   }
 };
 

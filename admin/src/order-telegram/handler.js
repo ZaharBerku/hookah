@@ -315,13 +315,11 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     if (!isEdit && (editedStatus || editedCommand)) {
       return handleEditedOriginal(order, comment, described, incoming, context);
     }
-    if (command?.type === "tracking") return "note";
-    if (!command && incoming?.type === "payment" && !isEdit) return handleEditedPayment(order, comment);
-    if (!command || (isEdit && command.type !== "status")) return "note";
-    if (comment.text !== described.text && [incoming?.type, command.type].includes("payment")) {
+    if (command?.type === "tracking" || (isEdit && command?.type !== "status")) return "note";
+    if (comment.text !== described.text && [incoming?.type, command?.type].includes("payment")) {
       return handleEditedPayment(order, comment);
     }
-    if (comment.outdated && (command.type !== "status" || incoming?.type !== "status")) return "note";
+    if (!command || (comment.outdated && (command.type !== "status" || incoming?.type !== "status"))) return "note";
     const shippingNote = isShippingNote(command, comment.text);
     try {
       return await handleCommand(orderId, comment, described, command, isEdit, shippingNote, context);

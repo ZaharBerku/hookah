@@ -31,15 +31,14 @@ const laterThan = (comment, event, versionChanged = false) => {
   return versionChanged || Number(comment.messageId) > event.messageId;
 };
 
+const newerPaymentWhere = (orderId, messageId) => ({
+  order: { id: orderId },
+  messageId: { $gt: messageId },
+  statusSet: { $in: PAYMENT_MARKS },
+});
+
 const newerPayment = (strapi, order, messageId) =>
-  strapi.db.query(ORDER_COMMENT_UID).findOne({
-    where: {
-      order: { id: order.id },
-      messageId: { $gt: messageId },
-      statusSet: { $in: PAYMENT_MARKS },
-    },
-    select: ["id"],
-  });
+  strapi.db.query(ORDER_COMMENT_UID).findOne({ where: newerPaymentWhere(order.id, messageId), select: ["id"] });
 
 const newerDecision = async (strapi, order, event, expected, cancelling) => {
   const current = statusVersion(order);
@@ -215,4 +214,4 @@ const verifyCommand = async (strapi, comment, result) => {
   return "confirmed";
 };
 
-module.exports = { runOrderCommand, statusVersion, verifyCommand };
+module.exports = { laterThan, newerPaymentWhere, runOrderCommand, statusVersion, verifyCommand };

@@ -3,7 +3,7 @@
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
 const { orderAmounts } = require("../api/order/utils/order-item-changes");
 const { ACTIVE } = require("../order-tracking/store");
-const { STATUS, REASON_HEADER, ACTION_LABELS } = require("../order-telegram/texts");
+const { STATUS, REASON_HEADER, ACTION_LABELS, REFUND } = require("../order-telegram/texts");
 
 const TIME_ZONE = "Europe/Kyiv";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -18,7 +18,7 @@ const CATEGORY_LABELS = {
   pod: "Под-системи",
 };
 
-const PAID = { yes: "Так", no: "Ні", check: "Перевірити", partial: "Частково" };
+const PAID = { yes: "Так", no: "Ні", check: "Перевірити", partial: "Частково", refunded: "Повернення" };
 
 const kyivParts = new Intl.DateTimeFormat("en-GB", {
   timeZone: TIME_ZONE,
@@ -100,6 +100,8 @@ const incomeCells = (order) => {
     status,
     documentId: textOf(order?.documentId),
     cancelReason,
+    refunded:
+      order?.refund === REFUND.partial && status !== STATUS.cancelled ? toInteger(order.refundAmount) ?? "" : "",
   };
 };
 
@@ -186,7 +188,18 @@ const desiredPaid = (status, partial) => {
   return partial && ACTIVE.includes(status) ? PAID.partial : PAID.check;
 };
 
-const paidDecision = ({ status, cell, lastWritten, partial, live }) => {
+// What a payment command in Telegram says about the money, or null when it says nothing.
+const markedPaid = ({ status, paid, refund }) => {
+  if (refund === REFUND.full) return PAID.refunded;
+  return (paid || refund === REFUND.partial) && status !== STATUS.cancelled ? PAID.yes : null;
+};
+
+const paidDecision = ({ status, cell, lastWritten, partial, live, paid = false, refund = null }) => {
+  const marked = markedPaid({ status, paid, refund });
+  if (marked) {
+    const fresh = textOf(lastWritten).trim() !== marked || textOf(cell).trim() === "";
+    return { write: fresh, value: marked };
+  }
   if (!live && !partial && ACTIVE.includes(status) && lastWritten === PAID.partial) return { write: false, frozen: true };
   const value = desiredPaid(status, partial);
   const current = textOf(cell).trim();
@@ -212,6 +225,7 @@ module.exports = {
   shippedProductIds,
   changeRows,
   partialCash,
+  markedPaid,
   paidDecision,
   packingDecision,
 };

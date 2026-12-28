@@ -20,7 +20,7 @@ const require = createRequire(import.meta.url);
 const { ORDER_COMMENT_UID, ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
 const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { readOrderTelegramConfig } = require("../src/order-telegram/settings.js");
-const { REPLIES } = require("../src/order-telegram/texts.js");
+const { PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
 const { describeMessage, saveComment } = require("../src/order-telegram/comments.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
 const { syncOrderToSheet } = require("../src/order-report/sheet-sync");
@@ -1743,3 +1743,325 @@ for (const { name, edit, viaDone, lookupFails } of [
     assert.equal(await cash(), edit || lookupFails ? "" : 50);
   });
 }
+
+const paymentOf = async (order) => {
+  const { paid, refund, refundAmount } = await orderRow(order);
+  return { paid: Boolean(paid), refund, refundAmount };
+};
+const UNMARKED = { paid: false, refund: null, refundAmount: null };
+const PAID = { ...UNMARKED, paid: true };
+
+test("💳 marks the order paid and leaves its status, stock and items alone", async () => {
+  const order = await postedOrder();
+  await f.orders().where("id", order.id).update({ updated_at: new Date("2026-01-01T00:00:00Z") });
+  const before = await f.orderRow(order);
+  const stock = await f.stock(order.coal);
+  const comment = say(order, "💳 на рахунок");
+
+  assert.equal(await handle(comment), "payment");
+
+  assert.deepEqual(await paymentOf(order), PAID);
+  const row = await f.orderRow(order);
+  for (const column of ["status", "status_changed_at", "status_comment_id", "stock_reserved"]) {
+    assert.deepEqual(row[column], before[column], column);
+  }
+  assert.ok(new Date(row.updated_at) > new Date(before.updated_at));
+  assert.deepEqual(await f.stock(order.coal), stock);
+  assert.equal((await commentRow(messageOf(comment).message_id)).statusSet, "Оплачено");
+  assertThumbsUp(messageOf(comment).message_id);
+  assert.deepEqual(headerEdits(), [`🔄 ${PROCESSING} · 💳 оплачено`]);
+  assert.deepEqual(replies(), []);
+});
+
+test("💸 refunds a completed order in full or in part, the last amount wins", async () => {
+  const order = await postedOrder();
+  const { amountWithDiscount: total } = (await loadOrderView(strapi, order.id)).totals;
+  await handle(say(order, "✅"));
+  client.calls.length = 0;
+
+  assert.equal(await handle(say(order, "💸 10")), "payment");
+  assert.deepEqual(await paymentOf(order), { paid: false, refund: "partial", refundAmount: 10 });
+  assert.equal(replies()[0].text, PAYMENT_REPLIES.partial(10, total));
+
+  assert.equal(await handle(say(order, "💸 5 грн")), "payment");
+  assert.equal((await paymentOf(order)).refundAmount, 5);
+
+  assert.equal(await handle(say(order, `💸 ${total}`)), "payment");
+  assert.deepEqual(await paymentOf(order), { paid: false, refund: "full", refundAmount: null });
+  assert.equal(replies().at(-1).text, PAYMENT_REPLIES.full(total));
+
+  assert.equal(await handle(say(order, "💸 ні")), "payment");
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+  assert.equal(await f.statusOf(order), DONE);
+});
+
+test("💳 replaces an earlier refund and 💳 ні clears every mark", async () => {
+  const order = await postedOrder();
+  await handle(say(order, "💳"));
+  await handle(say(order, "💸"));
+  assert.deepEqual(await paymentOf(order), { ...PAID, refund: "full" });
+  await handle(say(order, "💸 ні"));
+  assert.deepEqual(await paymentOf(order), PAID);
+  await handle(say(order, "💸 10"));
+  await handle(say(order, "💳"));
+  assert.deepEqual(await paymentOf(order), PAID);
+  await handle(say(order, "💸 10"));
+  await handle(say(order, "💳 ні"));
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+});
+
+test("a payment command that makes no sense is explained and changes nothing", async () => {
+  const order = await postedOrder();
+  const { amountWithDiscount: total } = (await loadOrderView(strapi, order.id)).totals;
+  const refused = async (text, answer) => {
+    client.calls.length = 0;
+    const before = await paymentOf(order);
+    assert.equal(await handle(say(order, text)), "rejected", text);
+    assert.deepEqual(replies().map((call) => call.text), [answer], text);
+    assert.deepEqual(callsOf("setMessageReaction"), []);
+    assert.deepEqual(await paymentOf(order), before);
+  };
+  await refused("💸 10", PAYMENT_REPLIES.notPaid);
+  await refused("💳 10", PAYMENT_REPLIES.invalidPaid);
+  await refused("💸 2 колби", PAYMENT_REPLIES.invalidRefund);
+  await handle(say(order, "💳"));
+  await refused(`💸 ${total + 1}`, PAYMENT_REPLIES.tooMuch(total));
+  await handle(say(order, "❌"));
+  await refused("💸 10", PAYMENT_REPLIES.cancelled);
+});
+
+test("cancelling a paid order reminds to return the money", async () => {
+  const order = await postedOrder();
+  await handle(say(order, "💳"));
+  client.calls.length = 0;
+  assert.equal(await handle(say(order, "❌")), "changed");
+  assert.deepEqual(replies().map((call) => call.text), [PAYMENT_REPLIES.returnMoney]);
+  assert.equal(await handle(say(order, "💸")), "payment");
+  assert.equal(await f.statusOf(order), CANCELLED);
+
+  await handle(say(order, "🔄"));
+  client.calls.length = 0;
+  await handle(say(order, "❌"));
+  assert.deepEqual(replies(), []);
+});
+
+test("a payment command needs an admin, ignores edits and is applied once", async () => {
+  const order = await postedOrder();
+  const denied = say(order, "💳", "member-comment");
+  assert.equal(await handle(denied), "denied");
+  assertReply(messageOf(denied).message_id, PAYMENT_REPLIES.notAdmin);
+  const note = say(order, "дзвонив");
+  await handle(note);
+  const edit = withMessage("comment-edit", {
+    message_id: messageOf(note).message_id, message_thread_id: order.thread, text: "💳",
+  });
+  assert.equal(await handle(edit), "note");
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+
+  const paid = say(order, "💳");
+  assert.equal(await handle(paid), "payment");
+  await handle(say(order, "💳 ні"));
+  assert.equal(await handle(paid), "duplicate");
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+});
+
+test("a full refund can be corrected to a part, and a rejected command stays rejected", async () => {
+  const order = await postedOrder();
+  const early = say(order, "💸 10");
+  assert.equal(await handle(early), "rejected");
+  await handle(say(order, "💸"));
+  assert.equal(await handle(early), "duplicate");
+  await handle(say(order, "💸 5"));
+  assert.deepEqual(await paymentOf(order), { paid: false, refund: "partial", refundAmount: 5 });
+  await handle(say(order, "💸 ні"));
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+});
+
+test("an order form saved after a payment command cannot undo it", async () => {
+  const order = await postedOrder();
+  await handle(say(order, "💳"));
+  await f.updateOrder(order, { name: "Saved form", paid: false, refund: "full", refundAmount: 7 });
+  assert.deepEqual(await paymentOf(order), PAID);
+});
+
+test("a partial refund after removed items warns that the total is already lower", async () => {
+  const order = await itemOrder();
+  await handle(say(order, "✅"));
+  await handle(say(order, "➖ 1 х1"));
+  client.calls.length = 0;
+  assert.equal(await handle(say(order, "💸 1")), "payment");
+  assert.ok(replies()[0].text.endsWith(PAYMENT_REPLIES.itemsChanged));
+});
+
+test("a note edited into a payment command is not run by a redelivery of the original", async () => {
+  const order = await postedOrder();
+  for (const text of ["💳", "💸"]) {
+    const note = say(order, "дзвонив");
+    await handle(note);
+    const edit = withMessage("comment-edit", {
+      message_id: messageOf(note).message_id, message_thread_id: order.thread, text,
+    });
+    await handle(edit);
+    assert.equal(await handle(note), "note");
+    assert.deepEqual(await paymentOf(order), UNMARKED);
+  }
+});
+
+const withRole = async (role, work) => {
+  const call = client.call;
+  client.call = async (method, ...rest) => {
+    const answer = await call.call(client, method, ...rest);
+    return method === "getChatMember" ? { status: role } : answer;
+  };
+  try {
+    return await work();
+  } finally {
+    client.call = call;
+  }
+};
+
+test("a payment command is judged once by the rights its author has at that moment", async () => {
+  const order = await postedOrder();
+  const update = say(order, "💳");
+  assert.equal(await withRole("member", () => handle(update)), "denied");
+  assert.equal(await handle(update), "duplicate");
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+
+  const paid = say(order, "💳");
+  assert.equal(await handle(paid), "payment");
+  assert.equal(await withRole("member", () => handle(paid)), "duplicate");
+  const demoted = say(order, "💳 ні");
+  assert.equal(await withRole("member", () => handle(demoted)), "denied");
+  assert.deepEqual(await paymentOf(order), PAID);
+});
+
+test("a payment comment edited into another command changes nothing on a redelivery", async () => {
+  const order = await itemOrder();
+  const update = say(order, "💳");
+  client.fail("getChatMember", new Error("Telegram is unreachable"));
+  await assert.rejects(handler.handle(update), /unreachable/);
+  client.fail("getChatMember", null);
+  const before = await snapshotOf(order);
+  await handle(withMessage("comment-edit", {
+    message_id: messageOf(update).message_id, message_thread_id: order.thread, text: "➖ 1",
+  }));
+  assert.equal(await handle(update), "note");
+  await assertUntouched(order, before);
+});
+
+const failingReads = async (uid, fails, work) => {
+  const query = strapi.db.query;
+  strapi.db.query = (target) => {
+    const real = query.call(strapi.db, target);
+    if (target !== uid) return real;
+    return new Proxy(real, {
+      get: (object, key) => key === "findOne"
+        ? async (params) => {
+            if (fails(params)) throw new Error("the database is unreachable");
+            return object.findOne(params);
+          }
+        : typeof object[key] === "function" ? object[key].bind(object) : object[key],
+    });
+  };
+  try {
+    return await work();
+  } finally {
+    strapi.db.query = query;
+  }
+};
+
+test("a saved payment whose check cannot be read is left to the next delivery", async () => {
+  const order = await postedOrder();
+  const update = say(order, "💳");
+  let reads = 0;
+  const secondRead = ({ select }) => select?.length === 1 && select[0] === "statusSet" && ++reads === 2;
+  await failingReads(ORDER_COMMENT_UID, secondRead, () => assert.rejects(handler.handle(update), /unreachable/));
+  assert.deepEqual(replies(), []);
+  assert.deepEqual(await paymentOf(order), PAID);
+  assert.equal(await handle(update), "duplicate");
+  assert.deepEqual(headerEdits(), [`🔄 ${PROCESSING} · 💳 оплачено`]);
+});
+
+test("a saved payment edited before the next delivery still reaches the post", async () => {
+  for (const text of ["💳 на рахунок", "на рахунок"]) {
+    const order = await postedOrder();
+    const update = say(order, "💳");
+    let reads = 0;
+    const secondRead = ({ select }) => select?.length === 1 && select[0] === "statusSet" && ++reads === 2;
+    await failingReads(ORDER_COMMENT_UID, secondRead, () => assert.rejects(handler.handle(update), /unreachable/));
+    await handle(withMessage("comment-edit", {
+      message_id: messageOf(update).message_id, message_thread_id: order.thread, text,
+    }));
+    client.calls.length = 0;
+    assert.equal(await handle(update), "note");
+    assert.deepEqual(await paymentOf(order), PAID);
+    assert.deepEqual(headerEdits(), [`🔄 ${PROCESSING} · 💳 оплачено`]);
+  }
+});
+
+test("a cancellation is still reported when the payment cannot be read", async () => {
+  const order = await postedOrder();
+  const paymentRead = ({ select }) => select?.includes("paid") && select.length === 2;
+  const outcome = await failingReads(ORDER_UID, paymentRead, () => handle(say(order, "🚫")));
+  assert.equal(outcome, "changed");
+  assert.ok(replies().some(({ text }) => text.startsWith("Залишок на сайті обнулено")));
+  assert.ok(replies().some(({ text }) => text === PAYMENT_REPLIES.unknown));
+  assert.equal(headerEdits().length, 1);
+});
+
+test("a payment whose comment is gone or whose commit fails is reported as failed", async () => {
+  const order = await postedOrder();
+  const knex = strapi.db.connection;
+  if (strapi.db.dialect.client === "postgres") {
+    await knex.raw(`create function reject_payment() returns trigger language plpgsql as
+      $$ begin raise exception 'rejected at commit'; end $$`);
+    await knex.raw(`create constraint trigger reject_payment after update on orders
+      deferrable initially deferred for each row execute function reject_payment()`);
+    try {
+      const update = say(order, "💳");
+      assert.equal(await handle(update), "failed");
+      assertReply(messageOf(update).message_id, PAYMENT_REPLIES.failed);
+      assert.deepEqual(callsOf("setMessageReaction"), []);
+    } finally {
+      await knex.raw("drop trigger reject_payment on orders");
+      await knex.raw("drop function reject_payment()");
+    }
+    assert.deepEqual(await paymentOf(order), UNMARKED);
+  }
+  const call = client.call;
+  client.call = async (method, ...rest) => {
+    if (method === "getChatMember") await strapi.db.query(ORDER_COMMENT_UID).deleteMany({ where: { order: { id: order.id } } });
+    return call.call(client, method, ...rest);
+  };
+  try {
+    assert.equal(await handle(say(order, "💳")), "failed");
+  } finally {
+    client.call = call;
+  }
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+});
+
+test("removing items after a partial refund warns about subtracting it twice", async () => {
+  const order = await itemOrder();
+  await handle(say(order, "💳"));
+  await handle(say(order, "💸 1"));
+  client.calls.length = 0;
+  assert.equal(await handle(say(order, "➖ 1 х1")), "items");
+  assert.ok(replies()[0].text.endsWith(PAYMENT_REPLIES.itemsChanged));
+});
+
+test("a payment marked on a cancelled order also reminds to return the money", async () => {
+  const order = await postedOrder();
+  await handle(say(order, "❌"));
+  client.calls.length = 0;
+  assert.equal(await handle(say(order, "💳")), "payment");
+  assert.deepEqual(replies().map((call) => call.text), [PAYMENT_REPLIES.returnMoney]);
+});
+
+test("a payment of an old order without a status says the post cannot show it", async () => {
+  const order = await postedOrder();
+  await f.orders().where("id", order.id).update({ status: null });
+  assert.equal(await handle(say(order, "💳")), "payment");
+  assert.deepEqual(await paymentOf(order), PAID);
+  assert.deepEqual(replies().map((call) => call.text), [PAYMENT_REPLIES.noStatus]);
+});

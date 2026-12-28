@@ -1495,12 +1495,15 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     > &
       Schema.Attribute.DefaultTo<'\u0412 \u043E\u0431\u0440\u043E\u0431\u0446\u0456'>;
     originalItems: Schema.Attribute.JSON;
+    paid: Schema.Attribute.Boolean;
     phoneNumber: Schema.Attribute.String;
     postedAt: Schema.Attribute.DateTime;
     posts: Schema.Attribute.Relation<'oneToMany', 'api::order-post.order-post'>;
     promocode: Schema.Attribute.String;
     promocodeDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     publishedAt: Schema.Attribute.DateTime;
+    refund: Schema.Attribute.Enumeration<['full', 'partial']>;
+    refundAmount: Schema.Attribute.Integer;
     requestHash: Schema.Attribute.String;
     statusChangedAt: Schema.Attribute.DateTime;
     statusChangedBy: Schema.Attribute.String;

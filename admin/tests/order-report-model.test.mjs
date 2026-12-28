@@ -581,3 +581,35 @@ for (const [price, discount, quantity, share, packing, expected] of [
     assert.equal(partialCash({ rows, collected: [1], packing }), expected);
   });
 }
+
+test("payment marks decide the paid cell once over a manual value", async (t) => {
+  const paid = { paid: true, live: true };
+  const full = { refund: "full", live: true };
+  const cases = [
+    ["paid before shipping", { ...paid, status: "Підтверджено", cell: "Перевірити", lastWritten: "Перевірити" }, true, "Так"],
+    ["paid takes over the same manual value", { ...paid, status: "Підтверджено", cell: "Так", lastWritten: "Перевірити" }, true, "Так"],
+    ["manual value after the mark stays", { ...paid, status: "Підтверджено", cell: "Тест", lastWritten: "Так" }, false, "Так"],
+    ["paid and cancelled", { ...paid, status: "Скасовано", cell: "Так", lastWritten: "Так" }, true, "Ні"],
+    ["paid beats a collected parcel", { ...paid, partial: true, status: "Відправлено", cell: "Частково", lastWritten: "Частково" }, true, "Так"],
+    ["full refund of a completed order", { ...full, status: "Виконано", cell: "Так", lastWritten: "Так" }, true, "Повернення"],
+    ["full refund over a manual value", { ...full, status: "Підтверджено", cell: "Так", lastWritten: "Перевірити" }, true, "Повернення"],
+    ["full refund of a cancelled order", { ...full, paid: true, status: "Скасовано", cell: "Ні", lastWritten: "Ні" }, true, "Повернення"],
+    ["manual value after the refund stays", { ...full, status: "Виконано", cell: "Так", lastWritten: "Повернення" }, false, "Повернення"],
+    ["partial refund keeps the order paid", { refund: "partial", status: "Виконано", cell: "Так", lastWritten: "Так" }, false, "Так"],
+    ["partial refund of a reopened order", { refund: "partial", live: true, partial: true, status: "Відправлено", cell: "Частково", lastWritten: "Частково" }, true, "Так"],
+    ["full refund corrected to a part over a manual value", { refund: "partial", live: true, status: "Виконано", cell: "Тест", lastWritten: "Повернення" }, true, "Так"],
+    ["partial refund of a cancelled order", { refund: "partial", live: true, status: "Скасовано", cell: "Так", lastWritten: "Так" }, true, "Ні"],
+    ["paid outside live mode is not frozen", { paid: true, live: false, status: "Відправлено", cell: "Частково", lastWritten: "Частково" }, true, "Так"],
+  ];
+  for (const [name, input, write, value] of cases) {
+    await t.test(name, () => assert.deepEqual(paidDecision(input), { write, value }));
+  }
+});
+
+test("incomeCells carries only a partial refund of an order that is not cancelled", () => {
+  const refunded = (extra) => incomeCells(baseOrder({ refundAmount: 200, ...extra })).refunded;
+  assert.equal(refunded({ refund: "partial", orderStatus: "Виконано" }), 200);
+  assert.equal(refunded({ refund: "partial", orderStatus: "Скасовано" }), "");
+  assert.equal(refunded({ refund: "full", orderStatus: "Виконано" }), "");
+  assert.equal(refunded({ refund: null, orderStatus: "Виконано" }), "");
+});

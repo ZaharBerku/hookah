@@ -94,3 +94,19 @@ test("formatHeader shortens a long author, not the reason, within HEADER_MAX", (
     }
   }
 });
+
+test("formatHeader shows the payment marks between the status and its author", () => {
+  const at = new Date("2026-12-14T13:30:00Z");
+  const header = (payment, extra = {}) => formatHeader({ status: "Підтверджено", by: "Олег", at, payment, ...extra });
+  assert.equal(header({ paid: true }), "👌 Підтверджено · 💳 оплачено · Олег · 14.12 15:30");
+  assert.equal(header({ paid: true, refund: "full" }), "👌 Підтверджено · 💸 гроші повернуто · Олег · 14.12 15:30");
+  assert.equal(
+    header({ paid: true, refund: "partial", refundAmount: 200 }),
+    "👌 Підтверджено · 💳 оплачено · 💸 повернено 200 грн · Олег · 14.12 15:30"
+  );
+  assert.equal(
+    header({ refund: "full" }, { status: "Скасовано", reason: "client_refused" }),
+    "❌ Скасовано · клієнт відмовився · 💸 гроші повернуто · Олег · 14.12 15:30"
+  );
+  assert.equal(header({ paid: false, refund: null, refundAmount: null }), "👌 Підтверджено · Олег · 14.12 15:30");
+});

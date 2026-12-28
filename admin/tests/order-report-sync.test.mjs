@@ -464,7 +464,7 @@ test("the sheets grow by columns and rows before anything lands outside the grid
 
   await sync(fake, order);
 
-  assert.deepEqual(fake.gridSize(INCOME), { rowCount: 203, columnCount: 23 });
+  assert.deepEqual(fake.gridSize(INCOME), { rowCount: 203, columnCount: 24 });
   assert.deepEqual(fake.gridSize(POSITIONS), { rowCount: 204, columnCount: 13 });
   assert.equal(fake.cell(INCOME, "P3"), order.documentId);
   assert.equal(fake.cell(POSITIONS, "M4"), `${order.documentId}:2`);
@@ -532,7 +532,7 @@ test("writes never touch formula or human columns", async () => {
   await sync(sheet, order);
   await f.updateOrder(order, { orderStatus: DONE });
   await sync(sheet, order);
-  const columns = { [INCOME]: /^[ABDEFGHIPSTUVW]$/, [POSITIONS]: /^[A-HJM]$/, [CHANGES]: /^[A-K]$/ };
+  const columns = { [INCOME]: /^[ABDEFGHIPSTUVWX]$/, [POSITIONS]: /^[A-HJM]$/, [CHANGES]: /^[A-K]$/ };
   for (const call of sheet.writes()) {
     for (const { range } of call.data) {
       const [, sheet, start, end] = /^'(.+)'!([A-Z]+)\d+:([A-Z]+)\d+$/.exec(range);
@@ -858,11 +858,12 @@ test("an added line gets a stable position row and increases the income total on
   assert.deepEqual(await sync(fake, order), { income: "unchanged", positions: 0, changes: 0 });
 });
 
-test("layout adds W after V and refuses to overwrite another header", async () => {
+test("layout adds W and X after V and refuses to overwrite another header", async () => {
   const fake = createFakeSheet({ grids: { [INCOME]: { columnCount: 22 } } });
   await ensureLayout(fake.client);
-  assert.equal(fake.gridSize(INCOME).columnCount, 23);
+  assert.equal(fake.gridSize(INCOME).columnCount, 24);
   assert.equal(fake.cell(INCOME, "W1"), "Каса за отримані посилки, грн");
+  assert.equal(fake.cell(INCOME, "X1"), "Повернено клієнту, грн");
 
   const occupied = createFakeSheet({ grids: { [INCOME]: { columnCount: 23 } } });
   occupied.setCell(INCOME, "W1", "Notes");
@@ -970,4 +971,35 @@ test("only collected Kalyanchik items incur the effective packing fee", async (t
   await f.db(SHIPMENTS).where({ order_id: order.id }).update({ positions: "[1]" });
   await sync(fake, order);
   assert.equal(fake.cell(INCOME, "W2"), 40);
+});
+
+test("payment marks reach the paid cell and the refunded amount", async () => {
+  const fake = createFakeSheet();
+  const order = await createOrder();
+  const mark = (data) => f.orders().where("id", order.id).update(data);
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "X1"), "Повернено клієнту, грн");
+  assert.equal(fake.cell(INCOME, "X2"), undefined);
+
+  await mark({ paid: true });
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "H2"), "В обробці");
+  assert.deepEqual([fake.cell(INCOME, "I2"), fake.cell(INCOME, "T2")], ["Так", "Так"]);
+
+  await mark({ refund: "partial", refund_amount: 50 });
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "I2"), "Так");
+  assert.equal(fake.cell(INCOME, "X2"), 50);
+  const writes = fake.writes().length;
+  assert.equal((await sync(fake, order)).income, "unchanged");
+  assert.equal(fake.writes().length, writes);
+
+  await mark({ refund: "full", refund_amount: null });
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "I2"), "Повернення");
+  assert.ok(!fake.cell(INCOME, "X2"));
+
+  fake.setCell(INCOME, "I2", "Тест");
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "I2"), "Тест");
 });

@@ -6,7 +6,7 @@ const { loadOrderView } = require("../api/order/utils/order-item-changes");
 const { ACTIVE, RECIPIENT_FIELDS } = require("../order-tracking/store");
 const { collectedPositions } = require("../order-tracking/collected");
 const {
-  dateSerial, incomeCells, marginPercent, positionRows, shippedProductIds, changeRows, paidDecision, packingDecision, partialCash,
+  dateSerial, incomeCells, marginPercent, positionRows, shippedProductIds, changeRows, markedPaid, paidDecision, packingDecision, partialCash,
 } = require("./model");
 const { readOrderReportConfig } = require("./settings");
 const { shipsFromKalyanchik } = require("./suppliers");
@@ -25,6 +25,9 @@ const ORDER_FIELDS = [
   "cancelReason",
   "promocode",
   "promocodeDiscount",
+  "paid",
+  "refund",
+  "refundAmount",
 ];
 
 const cellText = (value) => (value === undefined || value === null ? "" : String(value).trim());
@@ -111,6 +114,7 @@ const incomeBlocks = (cells) => [
   { column: "D", offset: 3, values: [cells.client, cells.items, cells.units, cells.total, cells.status] },
   { column: "P", offset: 15, values: [cells.documentId] },
   { column: "S", offset: 18, values: [cells.cancelReason] },
+  { column: "X", offset: 23, values: [cells.refunded] },
 ];
 
 const positionBlocks = (entry) => [
@@ -137,7 +141,7 @@ const changeValues = (entry) => [
 ];
 
 const SCANNED_BLOCKS = {
-  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "W"]],
+  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "X"]],
   [SHEET.positions]: [["A", "H"], ["J", "J"], ["M", "M"]],
   [SHEET.changes]: [["A", "K"]],
 };
@@ -271,8 +275,9 @@ const syncLocked = async (strapi, client, {
   const positions = locatePositions(strapi, order, entries, sheets[SHEET.positions]);
 
   const incomeWrites = blockWrites(SHEET.income, income.row, income.current, incomeBlocks(cells));
-  const partial = collected.length > 0;
-  const paid = paidDecision({ status: cells.status, cell: income.paid, lastWritten: income.lastPaid, partial, live });
+  const payment = { status: cells.status, paid: Boolean(order.paid), refund: order.refund };
+  const partial = collected.length > 0 && !markedPaid(payment);
+  const paid = paidDecision({ ...payment, cell: income.paid, lastWritten: income.lastPaid, partial, live });
   if (paid.write) {
     incomeWrites.push({ range: writeRange(SHEET.income, "I", income.row, 1), values: [[paid.value]] });
     if (income.lastPaid !== paid.value) {

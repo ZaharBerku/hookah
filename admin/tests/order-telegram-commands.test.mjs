@@ -170,3 +170,57 @@ test("parseComment reads digits glued to text as a position", () => {
   assert.deepEqual(parseComment("🚫 2шт"), remove("supplier_out", [line(2)]));
   assert.deepEqual(parseComment("🚫 10-12"), remove("supplier_out", [line(10)]));
 });
+
+test("💳 marks the order paid, 💸 marks a refund and ні takes the mark back", () => {
+  const payment = (action, amount = null) => ({ type: "payment", action, amount });
+  const cases = [
+    ["💳", payment("paid")],
+    ["💳 на рахунок 27.12", payment("paid")],
+    ["💳 ні", payment("unpaid")],
+    ["💳 не оплачено", payment("unpaid")],
+    ["💳 Ніна оплатила", payment("paid")],
+    ["💳 200", payment("invalid-paid")],
+    ["💳 2️⃣0️⃣0️⃣", payment("invalid-paid")],
+    ["💸", payment("refund")],
+    ["💸 розбита колба", payment("refund")],
+    ["💸 ні", payment("unrefund")],
+    ["💸 200", payment("refund", 200)],
+    ["💸200 грн", payment("refund", 200)],
+    ["💸 200 грн. за колбу", payment("refund", 200)],
+    ["💸 1 500₴", payment("refund", 1500)],
+    ["💸 0", payment("invalid-refund")],
+    ["💸 200.50", payment("invalid-refund")],
+    ["💸 200 гривень за колбу", payment("refund", 200)],
+    ["💸 200 гривень за 2 колби", payment("invalid-refund")],
+    ["💸 200 грн за колбу + 100 за доставку", payment("invalid-refund")],
+    ["💸 200 грн і ще 100", payment("invalid-refund")],
+    ["💸 не оплачена доставка", payment("invalid-refund")],
+    ["💸 не оплачено", payment("invalid-refund")],
+    ["💳 не оплачена доставка", payment("invalid-paid")],
+    ["💳 ні 200", payment("invalid-paid")],
+    ["💸 не 200", payment("invalid-refund")],
+    ["💸 0.5 грн", payment("invalid-refund")],
+    ["💸 2 колби", payment("invalid-refund")],
+    ["💸 повернув 200 грн", payment("invalid-refund")],
+    ["💸 -200", payment("invalid-refund")],
+    ["💸 ні, не підійшов розмір", payment("unrefund")],
+    ["💸 не підійшов розмір", payment("invalid-refund")],
+    ["💸 не було в наявності", payment("invalid-refund")],
+    ["💳 немає оплати", payment("invalid-paid")],
+    ["💳 ще не оплачено", payment("invalid-paid")],
+    ["💳 не оплачено доставку", payment("invalid-paid")],
+    ["💳 Немирів, на рахунок", payment("paid")],
+    ["💸 немає повернення", payment("invalid-refund")],
+    ["💸 гроші не повернули", payment("invalid-refund")],
+    ["💸 200 грн не повернули", payment("invalid-refund")],
+    ["💳 не той рахунок", payment("invalid-paid")],
+    ["💳\uFE0E ні", payment("unpaid")],
+    ["💸\uFE0F ні", payment("unrefund")],
+    ["💸 200 грн + 100 грн", payment("invalid-refund")],
+    ["💸 200 грн, 50 коп.", payment("invalid-refund")],
+    ["💸 200 грн/300 грн", payment("invalid-refund")],
+    ["💸 200 грн за колбу і 100 грн за доставку", payment("invalid-refund")],
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(parseComment(text), expected, text);
+  assert.equal(parseComment("Оплачено 💳"), null);
+});

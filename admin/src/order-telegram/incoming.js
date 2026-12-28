@@ -5,7 +5,7 @@ const {
 } = require("node:crypto");
 const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
 const { statusVersion } = require("../api/order/utils/order-commands");
-const { ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
+const { ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { parseComment } = require("./commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
 const { exhaustedAttempts, nextAttempt, retryAt } = require("./incoming-retries");
@@ -72,12 +72,23 @@ const createIncoming = (strapi, config, processComment) => {
     "orderStatus", "statusCommentId", "paid", "refund", "order", "originalItems",
   ]);
   const posts = getTable(strapi, ORDER_POST_UID, ["channelMessageId", "threadMessageId"]);
+  const comments = getTable(strapi, ORDER_COMMENT_UID, ["messageId", "editedAt", "text"]);
   const link = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
   const postKey = link.joinColumn.name;
   const orderKey = link.inverseJoinColumn.name;
   const links = (trx) => tableOf(trx, { name: link.name, schema: posts.schema });
   const scope = scopeOf(config);
   const { open, seal } = codec(strapi);
+  const keyFor = (postId, { channel, thread, described }, edit) =>
+    hash([scope, postId, channel, thread, described.messageId, edit]);
+
+  const hasRequiredEdit = (postId, event, { editedAt, state, text }) => {
+    const edit = event.requiredEdit;
+    if (!edit) return true;
+    if (editedAt !== edit.at) return editedAt > edit.at;
+    if (edit.updateId == null) return keyFor(postId, event, [editedAt, hash(text)]) === edit.key;
+    return state?.updateId != null && state.updateId >= Number(edit.updateId);
+  };
 
   const version = async (trx, id, receivedAt) => {
     const order = await tableOf(trx, orders).where({ id }).first(orders.columns);
@@ -100,14 +111,23 @@ const createIncoming = (strapi, config, processComment) => {
     if (!channel) return;
     const orderId = (await links(trx).where(postKey, post.id).first(orderKey))?.[orderKey] ?? null;
     const revision = isEdit ? [editedAt?.getTime(), updateId ?? hash(text)] : null;
-    const keyFor = (edit) => hash([scope, post.id, channel, thread, messageId, edit]);
-    const eventKey = keyFor(revision);
+    const data = { ...event, channel };
+    const eventKey = keyFor(post.id, data, revision);
     if (isEdit) {
       // Serialize admission with the retry's final check for edits.
-      await jobs(trx).where({ event_key: keyFor(null) }).whereIn("kind", PAYMENT_KINDS).forUpdate().first("id");
+      await jobs(trx).where({ event_key: keyFor(post.id, data, null) })
+        .whereIn("kind", PAYMENT_KINDS).forUpdate().first("id");
     }
     const command = parseComment(text);
-    const data = { ...event, channel };
+    if (!isEdit && command?.type === "status") {
+      // An expired or exhausted edit must never expose an older cancellation.
+      const edit = await jobs(trx).where({ scope, post_id: post.id, message_id: messageId, is_edit: true })
+        .orderBy("event_at", "desc").orderBy("update_id", "desc").orderBy("id", "desc")
+        .first("event_at", "update_id", "event_key");
+      if (edit) data.requiredEdit = {
+        at: Number(edit.event_at), updateId: edit.update_id, key: edit.update_id == null ? edit.event_key : undefined,
+      };
+    }
     if (command?.type === "tracking") {
       data.described = { ...described, text: "[tracking]" };
       data.tracking = command;
@@ -129,7 +149,9 @@ const createIncoming = (strapi, config, processComment) => {
   });
 
   const dependenciesOf = async (trx, orderId, rows, now) => {
-    if (rows.length < 2 || (!rows[0].is_edit && rows[0].ready_at <= now)) return {};
+    if (rows.length < 2) return {};
+    const first = rows[0];
+    if (!first.is_edit && first.ready_at <= now && !(first.kind === "status" && editedBeforeClaim(first, rows))) return {};
     const commands = new Map();
     const needed = rows.filter((row) => row.kind === "status" ||
       (!row.is_edit && (row.kind === "tracking" || PAYMENT_KINDS.includes(row.kind))));
@@ -142,6 +164,16 @@ const createIncoming = (strapi, config, processComment) => {
         } catch {
           // The normal attempt handles unreadable payloads without blocking other work.
         }
+      }
+    }
+    const waiting = new Map(rows.filter((row) => row.kind === "status" && !row.is_edit && row.ready_at > now)
+      .map((row) => [row.message_id, row.id]));
+    if (waiting.size) {
+      const edits = await tableOf(trx, comments).whereIn(comments.columns.messageId, [...waiting.keys()])
+        .whereNotNull(comments.columns.editedAt).select(comments.columns);
+      for (const edit of edits) {
+        const facts = commandFacts({ described: edit });
+        commands.set(waiting.get(edit.messageId), facts.status ? facts : undefined);
       }
     }
     const needsPositions = rows.some((row) => row.kind === "items") && rows.some((row) => row.kind === "tracking");
@@ -233,6 +265,7 @@ const createIncoming = (strapi, config, processComment) => {
     const context = {
       check, commit, refresh: row.deferred, denied: row.denied,
       editedBeforeClaim: row.editedBeforeClaim,
+      hasRequiredEdit: (comment) => hasRequiredEdit(row.post_id, event, comment),
       editedOnRetry: async (trx) => row.deferred && Boolean(await jobs(trx)
         .where({ scope, post_id: row.post_id, message_id: row.message_id, is_edit: true }).first("id")),
       async deny() {
@@ -243,7 +276,12 @@ const createIncoming = (strapi, config, processComment) => {
     const { described } = event;
     for (const key of ["sentAt", "editedAt"]) if (described[key]) described[key] = new Date(described[key]);
     const outcome = await processComment(orderId, event, context);
-    if (!committed) await owned().delete();
+    if (!committed) {
+      // Without update ids, a replay of a superseded same-second status looks like a fresh edit.
+      if (row.is_edit && row.kind === "status" && row.update_id == null && outcome === "note") {
+        await owned().update(retired());
+      } else await owned().delete();
+    }
     return outcome;
   };
 

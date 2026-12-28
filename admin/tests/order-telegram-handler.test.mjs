@@ -2108,6 +2108,45 @@ const editOf = (original, text, updateId, seconds = 0) => ({
   edited_message: { ...original.message, text, edit_date: original.message.date + seconds },
 });
 
+test("a late status edited away rechecks cached rights and cannot revive after promotion", async () => {
+  const order = await itemOrder([1, 1]);
+  await handle(say(order, "👌"));
+  const original = say(order, "🚫");
+  const correction = editOf(original, "call back", 100004, 1);
+  await handle(correction);
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  const before = await snapshotOf(order);
+  await withRole("member", () => handle(original));
+  await handle(editOf(original, "🚫", 100005, 2));
+  await handle(original, makeHandler());
+  await handle(correction);
+  await assertUntouched(order, before);
+  assert.equal((await commentRow(original.message.message_id)).commandState.outcome, "denied");
+  assert.equal(callsOf("getChatMember").length, 1);
+  assertReply(original.message.message_id, REPLIES.notAdmin);
+});
+
+test("replaying applied status comments edited to notes never reports an unexecuted command", async () => {
+  const order = await itemOrder([1]);
+  const older = say(order, "👌");
+  const current = say(order, "📦");
+  await handle(older);
+  await handle(current);
+  await strapi.db.query(ORDER_COMMENT_UID).update({
+    where: { messageId: current.message.message_id }, data: { commandState: null, statusSet: null },
+  });
+  const before = await snapshotOf(order);
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  for (const original of [older, current]) {
+    await handle(editOf(original, "note", 100005, 2));
+    await handle(original, makeHandler());
+  }
+  await assertUntouched(order, before);
+  assert.deepEqual(client.calls, []);
+});
+
 test("a late edited item command rechecks cached rights and cannot revive a denial", async () => {
   const order = await itemOrder([2, 2]);
   await handle(say(order, "👌"));

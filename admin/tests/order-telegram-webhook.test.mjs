@@ -1089,38 +1089,224 @@ test("an edit admitted before the item original while unbound prevents both quan
   assert.equal((await readComment(original)).commandState.outcome, "rejected");
 });
 
-test("the refusal of an edited payment waits for a successful commit across restarts", {
-  skip: dialect !== "postgres" && "requires a deferred constraint",
-}, async (t) => {
-  const { order, say, bind } = await discussion();
+for (const bound of [true, false]) {
+  for (const [initial, replacement, shipped, tracking] of [
+    ["🚫", "📦", true], ["🚫", "ready", false], ["✅", "📦", true], ["🚫", "📦 ready", true],
+    ["✅", "💳", false], ["✅", "➖ 1", false], ["✅", "📦 20450000003766", false, true],
+  ]) {
+    const revision = tracking ? "tracking" : replacement;
+    test(`a ${bound ? "bound" : "queued"} status edited first from ${initial} to ${revision} skips the obsolete command`, async (t) => {
+      const { order, product, say, bind } = await discussion();
+      if (bound) await bind();
+      const original = say(initial);
+      const correction = edit(original, replacement);
+      correction.edited_message.edit_date += 1;
+      const logs = captureErrorLogs(strapi);
+      t.after(logs.restore);
+      if (tracking) client.failures.set("sendMessage", new Error("private 20450000003766"));
+      await delivered(correction);
+      resetOrderTelegramHandler(strapi);
+      await Promise.all([delivered(original), delivered(original)]);
+      if (!bound) {
+        assert.doesNotMatch(JSON.stringify(await forMessage(original)), /20450000003766/);
+        await bind();
+        await recoverIncomingOrders(strapi, order.id);
+      }
+      resetOrderTelegramHandler(strapi);
+      for (const update of [original, correction, original]) await delivered(update);
+      assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+      assert.equal(await f.statusOf(order), shipped ? SHIPPED : PROCESSING);
+      assert.equal((await f.storedItems(order))[0].quantity, 2);
+      assert.equal(Boolean((await f.orderRow(order)).paid), false);
+      assert.deepEqual(await f.db("order_tracking_shipments").where({ order_id: order.id }), []);
+      assert.equal(reactions().length, shipped ? 1 : 0);
+      assert.deepEqual(replies(), shipped ? [] : [REPLIES.edited]);
+      const comment = await readComment(original);
+      assert.equal(comment.commandState.settled, true);
+      assert.equal(comment.commandState.outcome, shipped ? "changed" : "rejected");
+      assert.equal(comment.commandState.updateId, correction.update_id);
+      assert.doesNotMatch(JSON.stringify([comment, replies(), logs.logged]), /20450000003766|private/);
+      assert.deepEqual(await forMessage(original), []);
+    });
+  }
+}
+
+for (const [replacement, shipped] of [["📦", true], ["call back", false]]) {
+  test(`multiple edits before a queued status use only the last revision (${replacement})`, async () => {
+    const { order, product, say, bind } = await discussion();
+    const original = say("👌");
+    const obsolete = edit(original, "🚫");
+    const latest = edit(original, replacement);
+    for (const update of [latest, obsolete, original]) await delivered(update);
+    await bind();
+    await recoverIncomingOrders(strapi, order.id);
+    resetOrderTelegramHandler(strapi);
+    for (const update of [obsolete, original, latest]) await delivered(update);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.equal(await f.statusOf(order), shipped ? SHIPPED : PROCESSING);
+    assert.equal((await readComment(original)).text, replacement);
+    assert.equal(reactions().length, shipped ? 1 : 0);
+    assert.deepEqual(replies(), shipped ? [] : [REPLIES.edited]);
+    assert.deepEqual(await forMessage(original), []);
+  });
+}
+
+test("an earlier correction in backoff blocks a late status until it is stored", async (t) => {
+  const { order, product, say, bind } = await discussion();
   await bind();
-  const paid = say("💳");
-  const correction = edit(paid, "💸");
+  const original = say("🚫");
+  const correction = edit(original, "📦");
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
-  await delivered(correction);
-  await f.db.raw(`create function reject_refusal() returns trigger language plpgsql as
-    $$ begin raise exception 'private failure'; end $$`);
-  await f.db.raw(`create constraint trigger reject_refusal after update on order_comments
-    deferrable initially deferred for each row execute function reject_refusal()`);
-  try {
-    assert.equal((await post(paid)).status, 500);
-    assert.deepEqual(replies(), []);
-    assert.deepEqual(reactions(), []);
-    assert.ok((await forMessage(paid).first()).payload);
-    assert.ok(!(await readComment(paid)).commandState.settled);
-  } finally {
-    await f.db.raw("drop trigger reject_refusal on order_comments");
-    await f.db.raw("drop function reject_refusal()");
-  }
-  await resumeCommand(order, paid);
-  await delivered(paid);
-  await delivered(correction);
-  assert.equal(Boolean((await f.orderRow(order)).paid), false);
+  const unsubscribe = strapi.db.lifecycles.subscribe({
+    models: [ORDER_UID],
+    beforeFindOne({ params }) {
+      if (params.where.id !== order.id) return;
+      unsubscribe();
+      throw new Error("temporary read failure");
+    },
+  });
+  t.after(unsubscribe);
+  assert.equal((await post(correction)).status, 500);
+  resetOrderTelegramHandler(strapi);
+  await delivered(original);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.equal(await f.statusOf(order), PROCESSING);
   assert.deepEqual(reactions(), []);
-  assert.deepEqual(replies(), [PAYMENT_REPLIES.edited]);
-  assert.doesNotMatch(JSON.stringify(logs.logged), /private failure/);
+  await forMessage(original).where({ is_edit: true }).update({ ready_at: 0 });
+  await recoverIncomingOrders(strapi, order.id);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.equal(reactions().length, 1);
+  assert.deepEqual(await forMessage(original), []);
 });
+
+for (const loss of ["expiry", "retry exhaustion"]) {
+  test(`an earlier status correction lost to ${loss} cannot revive a superseded cancellation`, async (t) => {
+    const { order, product, say, bind } = await discussion();
+    const original = say(loss === "expiry" ? "🚫" : "👌");
+    const correction = edit(original, "🚫");
+    const latest = edit(original, "ready");
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    if (loss !== "expiry") await delivered(correction);
+    await delivered(latest);
+    await delivered(original);
+    await forMessage(original).where({ update_id: latest.update_id })
+      .update(loss === "expiry" ? { expires_at: 0 } : { attempts: 8 });
+    await bind();
+    await recoverIncomingOrders(strapi);
+    resetOrderTelegramHandler(strapi);
+    await delivered(original);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual(reactions(), []);
+    assert.deepEqual(replies(), [REPLIES.edited]);
+    assert.equal((await readComment(original)).commandState.outcome, "rejected");
+  });
+}
+
+test("a corrected status still respects a manual decision between the edit and its late original", async () => {
+  const { order, product, say, bind } = await discussion();
+  const original = say("👌");
+  await delivered(edit(original, "🚫"));
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await delivered(original);
+  await bind();
+  await recoverIncomingOrders(strapi, order.id);
+  resetOrderTelegramHandler(strapi);
+  await delivered(original);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.deepEqual(reactions(), []);
+  assert.deepEqual(replies(), [REPLIES.stale]);
+});
+
+for (const expired of [false, true]) {
+  test(`same-second edits without update ids require the ${expired ? "expired" : "stored"} correction`, async (t) => {
+    const { order, product, say, bind } = await discussion();
+    const original = say("👌");
+    const obsolete = edit(original, "🚫");
+    const latest = edit(original, "📦");
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    for (const update of [obsolete, latest, original]) {
+      delete update.update_id;
+      await delivered(update);
+    }
+    if (expired) {
+      const last = await forMessage(original).where({ is_edit: true }).orderBy("id", "desc").first("id");
+      await forMessage(original).where({ id: last.id }).update({ expires_at: 0 });
+    }
+    await bind();
+    await recoverIncomingOrders(strapi);
+    resetOrderTelegramHandler(strapi);
+    for (const update of [original, obsolete, latest]) await delivered(update);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.equal(await f.statusOf(order), expired ? PROCESSING : SHIPPED);
+    assert.equal(reactions().length, expired ? 0 : 1);
+    assert.deepEqual(replies(), expired ? [REPLIES.edited] : []);
+    for (const row of await forMessage(original)) {
+      assert.deepEqual([row.payload, row.expected, row.positions], [null, null, null]);
+    }
+  });
+}
+
+test("a late status awaiting permission uses the saved correction for dependent commands", async (t) => {
+  const { order, product, say, bind } = await discussion();
+  const original = say("🚫");
+  await delivered(edit(original, "✅"));
+  await bind();
+  await interruptCommand(t, original);
+  const refund = say("💸 10");
+  await delivered(refund);
+  assert.equal(await readComment(refund), null);
+  await resumeCommand(order, original);
+  const saved = await f.orderRow(order);
+  assert.equal(saved.status, DONE);
+  assert.equal(saved.refund_amount, 10);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+});
+
+for (const [kind, initial, replacement, refusal] of [
+  ["payment", "💳", "💸", PAYMENT_REPLIES.edited],
+  ["status", "🚫", "ready", REPLIES.edited],
+]) {
+  test(`the refusal of an edited ${kind} waits for a successful commit across restarts`, {
+    skip: dialect !== "postgres" && "requires a deferred constraint",
+  }, async (t) => {
+    const { order, product, say, bind } = await discussion();
+    await bind();
+    const original = say(initial);
+    const correction = edit(original, replacement);
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    await delivered(correction);
+    await f.db.raw(`create function reject_refusal() returns trigger language plpgsql as
+      $$ begin raise exception 'private failure'; end $$`);
+    await f.db.raw(`create constraint trigger reject_refusal after update on order_comments
+      deferrable initially deferred for each row execute function reject_refusal()`);
+    try {
+      assert.equal((await post(original)).status, 500);
+      assert.deepEqual(replies(), []);
+      assert.deepEqual(reactions(), []);
+      assert.ok((await forMessage(original).first()).payload);
+      assert.ok(!(await readComment(original)).commandState.settled);
+    } finally {
+      await f.db.raw("drop trigger reject_refusal on order_comments");
+      await f.db.raw("drop function reject_refusal()");
+    }
+    await resumeCommand(order, original);
+    await delivered(original);
+    await delivered(correction);
+    assert.equal(Boolean((await f.orderRow(order)).paid), false);
+    assert.deepEqual(reactions(), []);
+    assert.deepEqual(replies(), [refusal]);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.doesNotMatch(JSON.stringify(logs.logged), /private failure/);
+  });
+}
 
 test("an edited refund waiting for payment cannot run either amount on its first attempt", async (t) => {
   const { order, say, bind } = await discussion();

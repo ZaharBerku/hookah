@@ -84,9 +84,18 @@ const selectNext = (rows, target, now, dependencies) => {
   const active = rows.filter((row) => row.owner && row.ready_at > now);
   const direct = rows.find((row) => row.id === target);
   const originals = new Map(rows.filter((row) => !row.is_edit).map((row) => [row.message_id, row]));
+  // Row ids identify edits admitted before the original. Drain those edits in Telegram order.
+  const corrections = new Map();
+  for (const row of rows) {
+    if (!row.is_edit) continue;
+    const original = originals.get(row.message_id);
+    if (original?.kind === "status" && row.id < original.id && !corrections.has(original)) {
+      corrections.set(original, row);
+    }
+  }
   if (active.length) {
     // Live statuses may supersede each other during authorization, but an original and its edit must serialize.
-    if (!direct || direct.deferred || active.some((row) => row.deferred)) return;
+    if (!direct || direct.deferred || corrections.has(direct) || active.some((row) => row.deferred)) return;
     if (active.includes(direct)) return direct;
     if (direct.kind !== "status" || (direct.is_edit && originals.has(direct.message_id))) return;
     if (active.some((row) => row.kind !== "status" || (!direct.is_edit && row.message_id === direct.message_id))) return;
@@ -94,6 +103,11 @@ const selectNext = (rows, target, now, dependencies) => {
   }
   const pending = { positions: new Set() };
   for (const row of rows) {
+    const correction = corrections.get(row);
+    if (correction) {
+      if (correction.ready_at <= now || correction === direct) return correction;
+      continue;
+    }
     const ready = row.ready_at <= now || row === direct;
     const command = commands?.get(row.id);
     if (row.is_edit) {

@@ -248,8 +248,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const payment = command.type === "payment";
     const tracking = command.type === "tracking";
     if (hasDecision(comment)) return payment ? handleEditedPayment(order, comment) : "note";
-    if (command.type === "items" &&
-      (Number(order.statusCommentId) === messageId || await itemChangeExists(strapi, order.id, messageId))) return "note";
+    if (["items", "status"].includes(command.type) && Number(order.statusCommentId) === messageId) return "note";
+    if (command.type === "items" && await itemChangeExists(strapi, order.id, messageId)) return "note";
     const admin = await authorize(described, context, true);
     const refused = await context.commit((trx) => refuseEditedCommand(strapi, trx, comment, admin));
     if (refused) {
@@ -308,10 +308,13 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     if (comment.ignored) return "ignored";
     const { messageId } = described;
     if (isEdit && (comment.outdated || Number(order.statusCommentId) !== messageId)) return "note";
-    if (!isEdit && (comment.outdated || context.editedBeforeClaim) && ["items", "payment"].includes(incoming?.type)) {
+    const command = comment.text === described.text ? incoming : parseComment(comment.text);
+    const editedStatus = incoming?.type === "status" &&
+      ((comment.outdated && command?.type !== "status") || !context.hasRequiredEdit(comment));
+    const editedCommand = ["items", "payment"].includes(incoming?.type) && (comment.outdated || context.editedBeforeClaim);
+    if (!isEdit && (editedStatus || editedCommand)) {
       return handleEditedOriginal(order, comment, described, incoming, context);
     }
-    const command = comment.text === described.text ? incoming : parseComment(comment.text);
     if (command?.type === "tracking") return "note";
     if (!command && incoming?.type === "payment" && !isEdit) return handleEditedPayment(order, comment);
     if (!command || (isEdit && command.type !== "status")) return "note";

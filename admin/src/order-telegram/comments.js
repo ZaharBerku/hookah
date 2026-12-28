@@ -151,7 +151,7 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, che
       }
       return {
         id: row.id, created: false, previousText, text: previousText ?? "", outdated, redelivered,
-        state: saved, statusSet: row[c.statusSet],
+        state: saved, statusSet: row[c.statusSet], editedAt: storedAt,
       };
     }
     if (saved?.settled) state.settled = true;

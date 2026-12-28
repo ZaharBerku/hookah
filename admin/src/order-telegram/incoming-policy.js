@@ -16,9 +16,10 @@ const kindOf = (command) => {
 const editedBeforeClaim = (row, rows) => !row.is_edit && rows.some((other) => other.is_edit &&
   other.message_id === row.message_id && (other.id < row.id || PAYMENT_KINDS.includes(row.kind)));
 
-const commandFacts = ({ tracking, described }) => {
+const commandFacts = ({ tracking, described, priorEdit }) => {
   if (tracking) return { kind: tracking.kind, slot: tracking.slot, positions: tracking.positions };
   const command = parseComment(described.text);
+  if (!priorEdit && command?.type === "items" && command.kind === "remove") return { removals: command.lines };
   return { status: command?.status, action: command?.action, shippingNote: isShippingNote(command, described.text) };
 };
 
@@ -26,12 +27,11 @@ const orderPositions = (order) => {
   const lines = parseOrderItems(order?.order);
   // Removed lines keep their numbers. Additions append to the original list.
   const positionCount = (parseOrderItems(order?.originalItems) ?? lines)?.length ?? 0;
-  const activePositions = new Set();
+  const activePositions = new Map();
   if (Array.isArray(lines)) {
     for (const [index, line] of lines.entries()) {
-      if (toInteger(line?.quantity) > 0) {
-        activePositions.add(order.originalItems == null ? index + 1 : toInteger(line.position));
-      }
+      const quantity = toInteger(line?.quantity);
+      if (quantity > 0) activePositions.set(order.originalItems == null ? index + 1 : toInteger(line.position), quantity);
     }
   }
   return { positionCount, activePositions };
@@ -42,7 +42,19 @@ const positionsOf = (row, command) => {
   return typeof positions === "string" ? JSON.parse(positions) : positions ?? [];
 };
 
-const needsEarlierCommand = (row, command, pending, { order, positionCount, activePositions }) => {
+const waitsForTracking = ({ kind, slot, positions }, pending, { shipments, liveTracking }) => {
+  if (pending.registrations.has(slot)) return true;
+  if (kind === "resume") return pending.affectsResume;
+  if (!pending.affectsProposal) return false;
+  const shipment = shipments?.get(slot);
+  if (kind === "verify") return pending.closes || (shipment && (liveTracking || shipment.observed));
+  if (kind === "add") return positions && shipment?.positioned;
+  if (kind === "remove" || kind === "replace") return pending.closes || Boolean(shipment);
+  return kind === "confirm" || kind === "total";
+};
+
+const needsEarlierCommand = (row, command, pending, dependencies) => {
+  const { order, positionCount, activePositions } = dependencies;
   if (row.denied) return false;
   const cancelled = order?.orderStatus === STATUS.cancelled;
   if (row.kind === "partial-refund") {
@@ -53,11 +65,9 @@ const needsEarlierCommand = (row, command, pending, { order, positionCount, acti
   if (command?.action === "refund" || command?.action === "unrefund") return pending.changesPaid;
   if (row.kind === "addition" && pending.addition) return true;
   if (cancelled && pending.leavesCancellation && ["items", "addition"].includes(row.kind)) return true;
-  if (row.kind === "tracking") {
-    if (command?.kind === "resume" && pending.affectsResume) return true;
-    if (pending.registrations.has(command?.slot)) return true;
-    if (pending.registrations.size && ["total", "resume"].includes(command?.kind)) return true;
-    if (pending.activates && !ACTIVE.includes(order?.orderStatus) && (command?.kind !== "remove" || !cancelled)) return true;
+  if (row.kind === "tracking" && command) {
+    if (waitsForTracking(command, pending, dependencies)) return true;
+    if (pending.activates && !ACTIVE.includes(order?.orderStatus) && (command.kind !== "remove" || !cancelled)) return true;
   }
   return positionsOf(row, command).some((position) => {
     if (pending.addition && position > positionCount) return true;
@@ -66,11 +76,28 @@ const needsEarlierCommand = (row, command, pending, { order, positionCount, acti
   });
 };
 
-const pendingStatus = (row, command, { order, statusComments }) => {
-  const saved = !row.is_edit && statusComments?.get(messageKey(row.message_id));
+const canEmptyOrder = (removals, pending, activePositions) => {
+  if (!activePositions?.size || !removals?.length) return false;
+  // Count possible removals together, keeping live positions available for new registrations.
+  pending.remaining ??= new Map(activePositions);
+  for (const { position, quantity } of removals) {
+    const left = pending.remaining.get(position);
+    if (!left) continue;
+    if (quantity === null || quantity >= left) pending.remaining.delete(position);
+    else pending.remaining.set(position, left - quantity);
+  }
+  return pending.remaining.size === 0;
+};
+
+const pendingStatus = (row, command, pending, { order, comments, activePositions }) => {
+  const saved = !row.is_edit && comments?.get(messageKey(row.message_id));
+  if (saved?.statusSet || saved?.commandState?.settled || saved?.commandState?.outcome) return;
+  if (row.kind === "items") {
+    if (saved?.editedAt || !canEmptyOrder(command?.removals, pending, activePositions)) return;
+    command = { status: STATUS.cancelled };
+  }
   if (!saved) return command;
-  if (saved.statusSet || saved.commandState?.settled || saved.commandState?.outcome) return;
-  const current = statusComments.get(messageKey(order?.statusCommentId));
+  const current = comments.get(messageKey(order?.statusCommentId));
   if (current && current !== saved && current.statusSet === order.orderStatus && current.commandState?.decision) {
     const event = {
       messageId: saved.messageId,
@@ -86,13 +113,17 @@ const pendingStatus = (row, command, { order, statusComments }) => {
 
 const remember = (row, command, pending, dependencies) => {
   if (row.denied) return;
-  if (row.kind === "status") {
-    const effective = pendingStatus(row, command, dependencies);
+  if (row.kind === "items") {
+    for (const position of positionsOf(row, command)) pending.positions.add(position);
+  }
+  if (row.kind === "status" || row.kind === "items") {
+    const effective = pendingStatus(row, command, pending, dependencies);
     if (!effective?.status || (effective.shippingNote && isClosed(dependencies.order?.orderStatus))) return;
     const current = pending.trackingStatus ?? dependencies.order?.orderStatus;
-    // A forward change keeps active tracking running but invalidates a pending resume confirmation.
-    if (effective.status !== current && (dependencies.trackingPaused || !advancesTracking(current, effective.status))) {
-      pending.affectsResume = true;
+    if (effective.status !== current) {
+      pending.affectsProposal = true;
+      if (isClosed(effective.status)) pending.closes = true;
+      if (dependencies.trackingPaused || !advancesTracking(current, effective.status)) pending.affectsResume = true;
     }
     pending.trackingStatus = effective.status;
     if (effective.status !== STATUS.cancelled) pending.leavesCancellation = true;
@@ -106,8 +137,10 @@ const remember = (row, command, pending, dependencies) => {
   }
   if (row.kind === "addition") pending.addition = true;
   if (command?.kind === "add") pending.registrations.add(command.slot);
-  if (row.kind === "items") {
-    for (const position of positionsOf(row, command)) pending.positions.add(position);
+  const assignsPositions = command?.kind === "replace" && command.positions && !dependencies.shipments?.get(command.slot)?.positioned;
+  if (command?.kind === "add" || command?.kind === "confirm" || assignsPositions) {
+    pending.affectsProposal = true;
+    pending.affectsResume = true;
   }
 };
 

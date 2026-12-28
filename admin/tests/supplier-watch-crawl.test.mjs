@@ -5,11 +5,19 @@ import { after, before, describe, test } from "node:test";
 
 import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
+import { afterCommit, otherProcess, refusingCommits, takeOver } from "./support/supplier-runs.mjs";
 
 const require = createRequire(import.meta.url);
 const { HttpError } = require("../src/supplier-watch/http.js");
 const { readDealerListing } = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
-const { STALE_RUN_MS, acquireDealerSampleLock, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const {
+  RUN_LEASE_MS,
+  STALE_RUN_MS,
+  acquireDealerSampleLock,
+  crawlSupplier,
+  resetInterruptedRuns,
+  withSupplierLock,
+} = require("../src/supplier-watch/crawl.js");
 const { verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
 const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
@@ -1851,6 +1859,65 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     );
   });
 
+  test("an item that returns changed to another watch gets every change in one update, and later only its new reasons", async () => {
+    const { supplier, watches, path } = await setup({ watches: [{}, { excludeBrands: ["Hornet"] }] });
+    const site = createSite();
+    site.product("1151", { model: "Mini", options: [{ name: "Чорний", id: "1" }] });
+    for (const id of ["1152", "1153"]) site.product(id);
+    site.listing(path(0), ["1151", "1152"]);
+    site.listing(path(1), ["1153"]);
+    await crawl(supplier, site);
+    site.listing(path(0), ["1152"]);
+    await crawl(supplier, site);
+    await crawl(supplier, site);
+    const gone = await itemOf(supplier, "1151");
+    assert.deepEqual([gone.state, gone.stateBeforeGone, gone.missedRuns], ["gone", "new", 2]);
+
+    site.product("1151", { price: 1200, brand: null, model: null, inStock: false, options: [] });
+    site.listing(path(1), ["1151", "1153"]);
+    const result = await crawl(supplier, site);
+    const returned = await itemOf(supplier, "1151");
+    const changes = {
+      price: { from: 1000, to: 1200 },
+      inStock: { from: true, to: false },
+      options: { from: [{ name: "Чорний", id: "1" }], to: [] },
+    };
+    const excluded = [{ code: "brand-excluded", value: "Hornet" }];
+    assert.deepEqual(returned.lastChange, {
+      at: now().toISOString(),
+      fields: changes,
+      state: { from: "gone", to: "ignored" },
+      ignoredReasons: excluded,
+    });
+    assert.deepEqual(
+      [returned.state, returned.ignoredBy, returned.stateBeforeGone, returned.missedRuns, returned.brand, returned.model, Number(returned.price)],
+      ["ignored", "rule", null, 0, "Hornet", "Mini", 1200]
+    );
+    assert.equal(returned.watch.documentId, watches[1].documentId);
+    assert.equal(returned.reportedNewAt, gone.reportedNewAt);
+    const run = watchResult(result, 1);
+    assert.deepEqual(run.returnedItems.map((item) => [item.externalId, item.previousState, item.state, item.reasons]), [
+      ["1151", "gone", "ignored", excluded],
+    ]);
+    assert.deepEqual(run.changedItems.map((item) => [item.externalId, item.changes]), [["1151", changes]]);
+    assert.deepEqual([run.newItems, run.ignoredItems], [[], []]);
+    assert.equal(run.counts.updated, 1);
+
+    await strapi.documents(SUPPLIER_WATCH_UID).update({ documentId: watches[1].documentId, data: { excludeBrands: [], requireInStock: true } });
+    const again = watchResult(await crawl(supplier, site), 1);
+    assert.deepEqual((await itemOf(supplier, "1151")).lastChange, {
+      at: now().toISOString(),
+      fields: {},
+      ignoredReasons: [{ code: "out-of-stock", value: null }],
+    });
+    assert.deepEqual([again.changedItems, again.returnedItems, again.ignoredItems, ids(again.newItems)], [[], [], [], ["1153"]]);
+    assert.equal(again.counts.updated, 2);
+
+    const { updatedAt } = await itemOf(supplier, "1151");
+    assert.equal(watchResult(await crawl(supplier, site), 1).counts.updated, 0);
+    assert.equal((await itemOf(supplier, "1151")).updatedAt, updatedAt);
+  });
+
   test("a linked item whose product link was removed is re-evaluated, a drafted one stays drafted", async () => {
     const { supplier, path } = await setup({ watches: [{ excludeBrands: ["Tiaga"] }] });
     const site = createSite();
@@ -2049,6 +2116,93 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       [["write", "1452"]]
     );
     assert.deepEqual((await itemRows(supplier)).map((row) => row.externalId), ["1451", "1453"]);
+  });
+
+  test("writes the database refuses at COMMIT leave no trace in the run, and the next run repeats them", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    const first = ["1461", "1462", "1463", "1464", "1465", "1466", "1467", "1468"];
+    for (const id of first) site.product(id, { costPrice: 700 });
+    site.listing(path(), first);
+    await crawl(supplier, site);
+    for (const id of ["1461", "1462"]) await linkProduct(supplier, id);
+    const change = async (externalId, data) =>
+      strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: (await itemOf(supplier, externalId)).id }, data });
+    const oldError = { url: BASE, status: 503 };
+    await change("1465", { missedRuns: 1 });
+    await change("1466", { missedRuns: 1 });
+    await change("1467", { state: "gone", lastPageError: oldError });
+    await change("1468", { state: "gone", lastPageError: oldError });
+
+    for (const id of ["1461", "1462"]) site.product(id, { price: 1500, costPrice: 800 });
+    const failingPage = site.product("1467");
+    site.fail(failingPage);
+    for (const id of ["1469", "1470"]) site.product(id, { costPrice: 700 });
+    site.listing(path(), ["1461", "1462", "1467", "1469", "1470"]);
+
+    const before = await itemRows(supplier);
+    const refused = ["1461", "1463", "1465", "1467", "1468", "1469"];
+    const accepted = ["1462", "1464", "1466", "1470"];
+    // 1461 is refused only with its new price, so a later mark of its page would be accepted.
+    const when = `new.external_id in ('1463', '1465', '1467', '1468', '1469') or (new.external_id = '1461' and new.price = 1500)`;
+    const result = await refusingCommits(strapi, { table: "supplier_items", when }, () => crawl(supplier, site));
+
+    assert.deepEqual([result.status, result.reason], ["ok", null]);
+    const run = watchResult(result);
+    const { created, updated, unchanged, missed, gone, writeErrors, costPricesRead } = run.counts;
+    assert.deepEqual(
+      { created, updated, unchanged, missed, gone, writeErrors, costPricesRead },
+      { created: 1, updated: 1, unchanged: 0, missed: 1, gone: 1, writeErrors: 6, costPricesRead: 2 }
+    );
+    assert.deepEqual(
+      Object.fromEntries(["newItems", "changedItems", "linkedItems", "missedItems", "goneItems", "returnedItems", "ignoredItems"].map((list) => [list, ids(run[list])])),
+      { newItems: ["1470"], changedItems: ["1462"], linkedItems: ["1462"], missedItems: ["1464"], goneItems: ["1466"], returnedItems: [], ignoredItems: [] }
+    );
+    const refusedWrites = run.errors.filter(({ code }) => code === "write");
+    assert.deepEqual(ids(refusedWrites), refused);
+    assert.ok(refusedWrites.every(({ message }) => /refused at commit/.test(message)));
+
+    const rows = await itemRows(supplier);
+    const of = (list, externalIds) => list.filter((row) => externalIds.includes(row.externalId));
+    assert.deepEqual(of(rows, refused), of(before, refused), "a refused item stays as it was, its page mark included");
+    assert.deepEqual(of(rows, accepted).map((row) => [row.externalId, row.state, row.missedRuns, Number(row.price)]), [
+      ["1462", "linked", 0, 1500],
+      ["1464", "new", 1, 1000],
+      ["1466", "gone", 2, 1000],
+      ["1470", "new", 0, 1000],
+    ]);
+    const documentIds = new Map(rows.map((row) => [row.externalId, row.documentId]));
+    assert.deepEqual([...result.confirmedCosts.keys()].sort(), ["1462", "1470"].map((id) => documentIds.get(id)).sort());
+    assert.deepEqual([...result.itemIdentities.values()].map(({ externalId }) => externalId).sort(), rows.map((row) => row.externalId));
+
+    const next = watchResult(await crawl(supplier, site));
+    assert.equal(next.counts.writeErrors, 0);
+    assert.deepEqual(
+      [ids(next.newItems), ids(next.changedItems), ids(next.linkedItems), ids(next.missedItems), ids(next.goneItems)],
+      [["1469"], ["1461"], ["1461", "1462"], ["1463"], ["1464", "1465"]]
+    );
+    assert.deepEqual(next.changedItems[0].changes.price, { from: 1000, to: 1500 });
+    const saved = new Map((await itemRows(supplier)).map((row) => [row.externalId, row]));
+    assert.equal(saved.get("1467").lastPageError.status, 500);
+    assert.equal(saved.get("1468").lastPageError, null);
+  });
+
+  test("an item the database refuses at COMMIT is not counted among those that kept their cost", async () => {
+    const { supplier, path } = await setup();
+    const site = createSite();
+    for (const id of ["1471", "1472"]) site.product(id, { costPrice: 700 });
+    site.listing(path(), ["1471", "1472"]);
+    await crawl(supplier, site);
+    for (const id of ["1471", "1472"]) await linkProduct(supplier, id);
+    for (const id of ["1471", "1472"]) site.product(id, { price: 1500, costPrice: null });
+
+    const adapter = { ...fakeAdapter, loadCosts: async () => ({ costs: new Map() }) };
+    const run = () => crawl(supplier, site, { adapter, sessionFetchText: site.fetchText });
+    const when = "new.external_id = '1471' and new.price = 1500";
+    const result = await refusingCommits(strapi, { table: "supplier_items", when }, run);
+    assert.equal(watchResult(result).counts.writeErrors, 1);
+    assert.deepEqual(result.warnings.map(({ code, count }) => [code, count]), [["dealer-cost-missing", 1]]);
+    assert.deepEqual((await run()).warnings.map(({ code, count }) => [code, count]), [["dealer-cost-missing", 2]]);
   });
 
   test("an unexpected error fails its watch, or the run, and a result is still returned", async () => {
@@ -2734,18 +2888,284 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     nextDay();
     const takenOverAt = new Date(clock + STALE_RUN_MS);
     await withSupplierLock({ strapi, supplier: stored, startedAt: startedAt() }, async () => {
-      await strapi.db.query(SUPPLIER_UID).update({ where: { id: stored.id }, data: { lastRunStatus: "running", lastRunAt: takenOverAt } });
+      await strapi.db.query(SUPPLIER_UID).update({ where: { id: stored.id }, data: { lastRunStatus: "running", lastRunAt: takenOverAt, runOwner: "another run" } });
       return { status: "ok" };
     });
     const after = await row();
     assert.equal(after.lastRunStatus, "running", "the run that took the lock over keeps it");
     assert.equal(new Date(after.lastRunAt).getTime(), takenOverAt.getTime());
 
-    const other = (await setup()).supplier;
-    await strapi.db.query(SUPPLIER_UID).update({ where: { documentId: other.documentId }, data: { lastRunStatus: "ok" } });
-    assert.ok((await resetInterruptedRuns(strapi)) >= 1);
-    assert.equal((await row()).lastRunStatus, "failed", "a run left running by a previous process is marked failed");
-    assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: other.documentId } })).lastRunStatus, "ok");
     clock = takenOverAt.getTime();
+  });
+
+  describe("a run and other processes", () => {
+    const rowOf = (supplier) => strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: supplier.documentId } });
+    const setRun = (supplier, data) => strapi.db.query(SUPPLIER_UID).update({ where: { documentId: supplier.documentId }, data });
+    const fromNow = (ms) => new Date(Date.now() + ms);
+    const ok = async () => ({ status: "ok" });
+
+    test("a run that goes on is neither reset nor started again by another process", async () => {
+      const stored = await rowOf((await setup()).supplier);
+      const other = otherProcess();
+      const startedAt = fromNow(-60 * 60 * 1000);
+      await withSupplierLock({ strapi, supplier: stored, startedAt }, async () => {
+        await other.resetInterruptedRuns(strapi);
+        assert.equal((await rowOf(stored)).lastRunStatus, "running");
+        assert.equal((await other.withSupplierLock({ strapi, supplier: stored }, ok)).locked, false);
+        return { status: "ok" };
+      });
+      const after = await rowOf(stored);
+      assert.deepEqual([after.lastRunStatus, after.runLeaseUntil], ["ok", null]);
+      assert.equal(new Date(after.lastRunAt).getTime(), startedAt.getTime());
+    });
+
+    test("the lock of a run that died is free when its lease ends", async () => {
+      const stored = await rowOf((await setup()).supplier);
+      await setRun(stored, { lastRunStatus: "running", lastRunAt: fromNow(-10 * 60 * 1000), runLeaseUntil: fromNow(60 * 1000) });
+      assert.equal((await withSupplierLock({ strapi, supplier: stored }, ok)).locked, false);
+      assert.equal(acquireDealerSampleLock(await rowOf(stored)), null);
+
+      await setRun(stored, { runLeaseUntil: fromNow(-1000) });
+      const finishSample = acquireDealerSampleLock(await rowOf(stored));
+      assert.equal(typeof finishSample, "function");
+      finishSample();
+      assert.equal((await withSupplierLock({ strapi, supplier: stored }, ok)).locked, true);
+      assert.equal((await rowOf(stored)).lastRunStatus, "ok");
+    });
+
+    test("a run older than six hours keeps its lock while its lease is renewed, and only without a lease its age decides", async () => {
+      const stored = await rowOf((await setup()).supplier);
+      await setRun(stored, { lastRunStatus: "running", lastRunAt: fromNow(-STALE_RUN_MS - 60 * 60 * 1000), runLeaseUntil: fromNow(60 * 1000) });
+      assert.equal((await withSupplierLock({ strapi, supplier: stored }, ok)).locked, false);
+      assert.equal(acquireDealerSampleLock(await rowOf(stored)), null);
+      await resetInterruptedRuns(strapi);
+      assert.equal((await rowOf(stored)).lastRunStatus, "running");
+
+      await setRun(stored, { runLeaseUntil: null });
+      assert.equal((await withSupplierLock({ strapi, supplier: stored }, ok)).locked, true);
+    });
+
+    test("a lease decides whatever status the row carries", async () => {
+      const stored = await rowOf((await setup()).supplier);
+      const finished = { lastRunStatus: "ok", lastRunAt: fromNow(-24 * 60 * 60 * 1000) };
+      for (const status of ["ok", null]) {
+        await setRun(stored, { ...finished, lastRunStatus: status, runLeaseUntil: fromNow(60 * 1000), runOwner: "another run" });
+        const contender = await otherProcess().withSupplierLock({ strapi, supplier: stored }, ok);
+        assert.deepEqual([contender.locked, contender.refusal], [false, "already-running"]);
+        assert.equal(acquireDealerSampleLock(await rowOf(stored)), null);
+        await otherProcess().resetInterruptedRuns(strapi);
+        assert.equal((await rowOf(stored)).runOwner, "another run");
+      }
+      await setRun(stored, { runLeaseUntil: fromNow(-1000) });
+      assert.equal((await otherProcess().withSupplierLock({ strapi, supplier: stored }, ok)).locked, true);
+
+      await setRun(stored, { lastRunStatus: "running", lastRunAt: fromNow(-60 * 1000), runLeaseUntil: null, runOwner: null });
+      assert.equal((await otherProcess().withSupplierLock({ strapi, supplier: stored }, ok)).locked, false, "without a lease the status and the age decide");
+      await setRun(stored, { lastRunStatus: "ok" });
+      assert.equal((await otherProcess().withSupplierLock({ strapi, supplier: stored }, ok)).locked, true);
+    });
+
+    /** Everything a crawl of this supplier can change. */
+    const stateOf = async (supplier) => ({
+      items: await itemRows(supplier),
+      watches: await strapi.db.query(SUPPLIER_WATCH_UID).findMany({ where: { supplier: { documentId: supplier.documentId } }, orderBy: { id: "asc" } }),
+    });
+
+    /** A supplier with an item to change, one that stays, one that left the listing, a new one and a gone one with an old error. */
+    const changedSupplier = async () => {
+      const { supplier, path } = await setup();
+      const site = createSite();
+      const first = ["2501", "2502", "2503", "2505"];
+      for (const id of first) site.product(id);
+      site.listing(path(), first);
+      await crawl(supplier, site);
+      const gone = { state: "gone", lastPageError: { url: BASE, status: 500 } };
+      await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: (await itemOf(supplier, "2505")).id }, data: gone });
+      site.product("2501", { price: 1500 });
+      site.product("2504");
+      site.listing(path(), ["2501", "2502", "2504"]);
+      return { supplier, site, path, stored: await rowOf(supplier) };
+    };
+
+    const assertLost = async (result, stored, end) => {
+      assert.deepEqual([result.status, result.reason?.code], ["failed", "run-lost"]);
+      assert.equal((await rowOf(stored)).lastRunStatus, "running", "the newer run keeps the lock");
+      await end();
+      assert.equal((await rowOf(stored)).lastRunStatus, "ok");
+    };
+
+    test("a run whose lock was taken over while it read the site writes nothing", async () => {
+      const { supplier, site, stored } = await changedSupplier();
+      const before = await stateOf(supplier);
+      let end;
+      const fetchText = async (url) => {
+        const page = await site.fetchText(url);
+        end ??= await takeOver(strapi, stored);
+        return page;
+      };
+      const result = await crawl(supplier, site, { fetchText });
+      assert.deepEqual(await stateOf(supplier), before);
+      await assertLost(result, stored, end);
+    });
+
+    const itemsBy = async (supplier) => new Map((await itemRows(supplier)).map((row) => [row.externalId, row]));
+    const POINTS = {
+      "a changed item": (items) => Number(items.get("2501").price) === 1500,
+      "a new item": (items) => items.has("2504"),
+      "the items seen again": (items, start) => new Date(items.get("2502").lastSeenAt) > start,
+      "the pages it read": (items, start) => new Date(items.get("2501").lastPageAt) > start,
+      "a missing item": (items) => items.get("2503").missedRuns === 1,
+      "a cleared page error": (items) => items.get("2505").lastPageError === null,
+    };
+    for (const [point, reached] of Object.entries(POINTS)) {
+      test(`a run whose lock was taken over right after it saved ${point} writes nothing more`, async () => {
+        const { supplier, site, stored } = await changedSupplier();
+        const start = new Date((await itemOf(supplier, "2502")).lastSeenAt);
+        let end;
+        let atTakeOver;
+        const result = await afterCommit(
+          strapi,
+          async () => reached(await itemsBy(supplier), start),
+          async () => {
+            end = await takeOver(strapi, stored);
+            atTakeOver = await stateOf(supplier);
+          },
+          () => crawl(supplier, site)
+        );
+        assert.ok(end, "the point was reached");
+        assert.deepEqual(await stateOf(supplier), atTakeOver);
+        await assertLost(result, stored, end);
+      });
+    }
+
+    test("the lock cannot be taken over in the middle of a write", async () => {
+      const { supplier, site, stored } = await changedSupplier();
+      const order = [];
+      let taking;
+      const stop = strapi.db.lifecycles.subscribe({
+        models: [SUPPLIER_ITEM_UID],
+        async beforeUpdate() {
+          if (taking) return;
+          taking = strapi.db.connection("suppliers").where({ id: stored.id }).update({ run_lease_until: fromNow(RUN_LEASE_MS) })
+            .then(() => order.push("lock changed"));
+          await new Promise((resolve) => setTimeout(resolve, 200));
+          order.push("item written");
+        },
+      });
+      try {
+        assert.equal((await crawl(supplier, site)).status, "ok");
+      } finally {
+        stop();
+      }
+      await taking;
+      assert.deepEqual(order, ["item written", "lock changed"]);
+    });
+
+    for (const [part, taking] of [["the listing", 1], ["the product pages", 3]]) {
+      test(`a run that finds at a renewal, while it reads ${part}, that its lock was taken over asks the site for nothing more`, async () => {
+        const { supplier, site, stored, path } = await changedSupplier();
+        site.product("2506");
+        site.listing(path(), ["2501", "2502", "2504", "2506"]);
+        const setTimer = globalThis.setInterval;
+        const renewals = [];
+        globalThis.setInterval = (run, delay, ...rest) => {
+          if (delay === 60_000) renewals.push(run);
+          return setTimer(run, delay, ...rest);
+        };
+        let end;
+        site.clearRequests();
+        const fetchText = async (url) => {
+          const page = await site.fetchText(url);
+          if (site.requests.length === taking) {
+            end = await takeOver(strapi, stored);
+            renewals[0]();
+            await new Promise((resolve) => setTimeout(resolve, 200));
+          }
+          return page;
+        };
+        let result;
+        try {
+          result = await crawl(supplier, site, { fetchText });
+        } finally {
+          globalThis.setInterval = setTimer;
+        }
+        assert.equal(site.requests.length, taking);
+        assert.deepEqual(result.watches[0].errors, []);
+        await assertLost(result, stored, end);
+      });
+    }
+
+    test("saving the supplier in the admin panel during a run leaves the run its lock", async () => {
+      const { supplier, site, stored } = await changedSupplier();
+      const form = { lastRunStatus: "failed", lastRunAt: stored.lastRunAt, runLeaseUntil: null, runOwner: null, name: "Renamed" };
+      let saved = null;
+      const fetchText = async (url) => {
+        if (!saved) {
+          const lock = async () => Object.fromEntries(Object.entries(await rowOf(supplier)).filter(([field]) => ["runLeaseUntil", "runOwner"].includes(field)));
+          const before = await lock();
+          await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: form });
+          saved = { before, after: await lock() };
+        }
+        return site.fetchText(url);
+      };
+      const result = await crawl(supplier, site, { fetchText });
+      assert.equal(result.status, "ok");
+      assert.ok(saved.before.runOwner && saved.before.runLeaseUntil);
+      assert.deepEqual(saved.after, saved.before);
+      assert.equal(Number((await itemOf(supplier, "2501")).price), 1500);
+      const after = await rowOf(supplier);
+      assert.deepEqual([after.name, after.lastRunStatus, after.runLeaseUntil, after.runOwner], ["Renamed", "ok", null, null]);
+    });
+
+    test("only runs whose process is gone are marked failed", async () => {
+      const cases = [
+        ["running", { lastRunAt: fromNow(-1000), runLeaseUntil: fromNow(RUN_LEASE_MS) }],
+        ["failed", { lastRunAt: fromNow(-1000), runLeaseUntil: fromNow(-1000) }],
+        ["running", { lastRunAt: fromNow(60_000 - STALE_RUN_MS), runLeaseUntil: null }],
+        ["failed", { lastRunAt: fromNow(-60_000 - STALE_RUN_MS), runLeaseUntil: null }],
+        ["failed", { lastRunAt: null, runLeaseUntil: null }],
+        ["ok", { lastRunStatus: "ok", lastRunAt: fromNow(-60_000 - STALE_RUN_MS), runLeaseUntil: null }],
+      ];
+      const suppliers = [];
+      for (const [, data] of cases) {
+        const { supplier } = await setup();
+        await setRun(supplier, { lastRunStatus: "running", ...data });
+        suppliers.push(supplier);
+      }
+      await resetInterruptedRuns(strapi);
+      const statuses = [];
+      for (const supplier of suppliers) statuses.push((await rowOf(supplier)).lastRunStatus);
+      assert.deepEqual(statuses, cases.map(([expected]) => expected));
+    });
+
+    test("a run renews its lease while it goes on, and not after its lock was taken over", async () => {
+      const stored = await rowOf((await setup()).supplier);
+      const setTimer = globalThis.setInterval;
+      const renewals = [];
+      globalThis.setInterval = (run, delay, ...rest) => {
+        if (delay === 60_000) renewals.push(run);
+        return setTimer(run, delay, ...rest);
+      };
+      const leaseAfterRenewal = async () => {
+        renewals[0]();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return new Date((await rowOf(stored)).runLeaseUntil).getTime();
+      };
+      try {
+        await withSupplierLock({ strapi, supplier: stored }, async () => {
+          assert.equal(renewals.length, 1);
+          await setRun(stored, { runLeaseUntil: fromNow(1000) });
+          assert.ok((await leaseAfterRenewal()) > Date.now() + RUN_LEASE_MS - 60_000);
+
+          const taken = { lastRunAt: fromNow(5000), runLeaseUntil: fromNow(1000), runOwner: "another run" };
+          await setRun(stored, taken);
+          assert.equal(await leaseAfterRenewal(), taken.runLeaseUntil.getTime());
+          return { status: "ok" };
+        });
+      } finally {
+        globalThis.setInterval = setTimer;
+      }
+      assert.equal((await rowOf(stored)).lastRunStatus, "running", "the run that has the lock keeps it");
+    });
   });
 });

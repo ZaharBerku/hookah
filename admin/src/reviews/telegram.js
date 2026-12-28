@@ -2,8 +2,9 @@
 
 const { describeMessage } = require("../order-telegram/comments");
 const { findProductRoute } = require("../storefront/product-routes");
+const { botTokenOf, timeoutMsOf } = require("../supplier-watch/bot-config");
 const { SUPPLIER_WATCH_SETTINGS_UID } = require("../supplier-watch/content-types");
-const { botTokenOf, createTelegramClient, scrub, timeoutMsOf } = require("../supplier-watch/telegram");
+const { createTelegramClient, isTransient, scrub } = require("../telegram/client");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
 
@@ -139,64 +140,99 @@ const findReviewByMessage = async (strapi, chatId, messageId) => {
 const visibilityLine = (hidden, { by, at }) =>
   `${hidden ? "🙈 Приховано" : "👁 Повернуто"}: ${by ?? ""}, ${formatKyivTime(at)}`;
 
-const setReviewHidden = async (strapi, review, hidden, { by, at }) => {
-  const { count } = await strapi.db.query(REVIEW_UID).updateMany({
-    where: {
-      id: review.id,
-      ...(hidden ? { $or: [{ hidden: false }, { hidden: { $null: true } }] } : { hidden: true }),
-    },
-    data: hidden
-      ? { hidden: true, hiddenBy: by, hiddenAt: at }
-      : { hidden: false, hiddenBy: null, hiddenAt: null },
+const runDirectly = async (change) => ({ committed: true, value: await change() });
+
+// `apply` runs the change. Resolves null when it refused, because another process has the command.
+const setReviewHidden = async (strapi, review, hidden, { by, at }, { apply = runDirectly } = {}) => {
+  const { committed, value } = await apply(async () => {
+    const { count } = await strapi.db.query(REVIEW_UID).updateMany({
+      where: {
+        id: review.id,
+        ...(hidden ? { $or: [{ hidden: false }, { hidden: { $null: true } }] } : { hidden: true }),
+      },
+      data: {
+        ...(hidden ? { hidden: true, hiddenBy: by, hiddenAt: at } : { hidden: false, hiddenBy: null, hiddenAt: null }),
+        visibilityNote: visibilityLine(hidden, { by, at }),
+      },
+    });
+    return { changed: count > 0 };
   });
-  await refreshReviewedProduct(strapi, review.productOdId, {
-    reviewId: review.id,
-    reason: hidden ? "a hidden review" : "a restored review",
-  });
-  return count === 0 ? "same" : "changed";
+  return committed ? value : null;
 };
 
-const editReviewMessage = async (strapi, { client, review, line, token }) => {
-  if (!review.messageText) return;
-  try {
-    await client.call("editMessageText", {
-      chat_id: review.groupChatId,
-      message_id: Number(review.groupMessageId),
-      text: `${review.messageText}\n\n${line}`,
-      link_preview_options: NO_PREVIEW,
-    });
-  } catch (error) {
-    strapi.log.warn(`Review ${review.id} message was not edited in Telegram: ${scrub(error?.message ?? error, token)}`);
+const MAX_EDITS = 5;
+const NOT_MODIFIED = /message is not modified/;
+
+/**
+ * Makes the review message show the state the review has once the edit is through, so an edit that was slow or was
+ * overtaken by another process is corrected. Rejects when Telegram may accept the edit later.
+ */
+const showReviewState = async (strapi, { client, review, token }) => {
+  let shown = null;
+  for (let edits = 0; edits < MAX_EDITS; edits += 1) {
+    const current = await strapi.db.query(REVIEW_UID).findOne({ where: { id: review.id }, select: ["messageText", "visibilityNote"] });
+    if (!current?.messageText || !current.visibilityNote || current.visibilityNote === shown) return;
+    try {
+      await client.call("editMessageText", {
+        chat_id: review.groupChatId,
+        message_id: Number(review.groupMessageId),
+        text: `${current.messageText}\n\n${current.visibilityNote}`,
+        link_preview_options: NO_PREVIEW,
+      });
+    } catch (error) {
+      if (isTransient(error)) throw error;
+      if (!NOT_MODIFIED.test(error.message)) {
+        strapi.log.warn(`Review ${review.id} message was not edited in Telegram: ${scrub(error.message, token)}`);
+        return;
+      }
+    }
+    shown = current.visibilityNote;
   }
 };
 
-// Resolves false when the message is not a hide or show reply to a review message.
-const handleReviewCommand = async (strapi, message, { client, isAdmin, reply, refuse, now = () => new Date() }) => {
+/**
+ * Resolves false when the message is not a hide or show reply to a review message. `applied` is the outcome of the
+ * change when an earlier attempt saved it: then only the rating, the reaction and the message are left. A failed
+ * change is answered on the last attempt and thrown before it.
+ */
+const handleReviewCommand = async (
+  strapi,
+  message,
+  { client, isAdmin, reply, refuse, now = () => new Date(), apply, applied = null, lastAttempt = true }
+) => {
   const command = parseReviewCommand(message?.text);
   if (!command) return false;
   const review = await findReviewByMessage(strapi, message.chat?.id, message.reply_to_message?.message_id);
   if (!review) return false;
   const token = botTokenOf(strapi);
-  if (!(await isAdmin(message))) {
-    await refuse(message, NOT_ADMIN);
-    return true;
-  }
   const hidden = command === "hide";
-  const change = { by: describeMessage(message, message.chat.id).authorName, at: now() };
-  let outcome;
-  try {
-    outcome = await setReviewHidden(strapi, review, hidden, change);
-  } catch (error) {
-    strapi.log.error(`Review ${review.id} was not changed by message ${message.message_id}: ${scrub(error?.message ?? error, token)}`);
-    await reply(message, FAILED);
-    return true;
+  let outcome = applied;
+  if (!outcome) {
+    if (!(await isAdmin(message))) {
+      await refuse(message, NOT_ADMIN);
+      return true;
+    }
+    const change = { by: describeMessage(message, message.chat.id).authorName, at: now() };
+    try {
+      outcome = await setReviewHidden(strapi, review, hidden, change, { apply });
+    } catch (error) {
+      if (!lastAttempt) throw error;
+      strapi.log.error(`Review ${review.id} was not changed by message ${message.message_id}: ${scrub(error?.message ?? error, token)}`);
+      await reply(message, FAILED);
+      return true;
+    }
+    if (!outcome) return true;
   }
+  await refreshReviewedProduct(strapi, review.productOdId, {
+    reviewId: review.id,
+    reason: hidden ? "a hidden review" : "a restored review",
+  });
   try {
     await client.call("setMessageReaction", { chat_id: message.chat.id, message_id: message.message_id, reaction: THUMBS_UP });
   } catch (error) {
     strapi.log.warn(`Review command ${message.message_id} got no reaction in Telegram: ${scrub(error?.message ?? error, token)}`);
   }
-  if (outcome === "changed") await editReviewMessage(strapi, { client, review, line: visibilityLine(hidden, change), token });
+  if (outcome.changed) await showReviewState(strapi, { client, review, token });
   return true;
 };
 

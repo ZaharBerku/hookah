@@ -142,7 +142,7 @@ const visibilityLine = (hidden, { by, at }) =>
 
 const runDirectly = async (change) => ({ committed: true, value: await change() });
 
-// `apply` runs the change. Resolves null when it refused, because another process has the command.
+// A lost claim or a retired group prevents the change and its acknowledgement.
 const setReviewHidden = async (strapi, review, hidden, { by, at }, { apply = runDirectly } = {}) => {
   const { committed, value } = await apply(async () => {
     const { count } = await strapi.db.query(REVIEW_UID).updateMany({
@@ -246,6 +246,7 @@ const runReviewCommand = async (
     reviewId: review.id,
     reason: hidden ? "a hidden review" : "a restored review",
   });
+  if ((await readReviewTarget(strapi)).chatId !== String(message.chat.id)) return true;
   try {
     await client.call("setMessageReaction", { chat_id: message.chat.id, message_id: message.message_id, reaction: THUMBS_UP });
   } catch (error) {

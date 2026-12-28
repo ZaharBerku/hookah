@@ -1,6 +1,7 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
 const { BOT_COMMAND_UID, BOT_CURSOR_UID } = require("./content-types");
 const { runTransaction } = require("../database/transaction");
 
@@ -10,7 +11,7 @@ const RENEW_MS = 20 * 1000;
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
 // Lease renewal can race with a takeover, so every worker write checks the command owner.
-const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
+const createCommandStore = ({ strapi, botId, now = () => new Date(), canApply }) => {
   const bot = botId ?? "unknown";
   const query = () => strapi.db.query(BOT_COMMAND_UID);
   const cursors = () => strapi.db.query(BOT_CURSOR_UID);
@@ -45,12 +46,14 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
   };
 
   // Lock the cursor first to serialize pollers saving the same updates. Only a reset of update IDs can move it back.
-  const save = async (updates, { next, restarted = false }) => {
+  const save = async (selectUpdates, { next, restarted = false }) => {
     await ensureCursor();
     const behind = { $or: [{ nextUpdateId: { $null: true } }, { nextUpdateId: { $lt: next } }] };
-    await runTransaction(strapi, async () => {
+    return runTransaction(strapi, async () => {
       await cursors().updateMany({ where: { botId: bot, ...(restarted ? {} : behind) }, data: { nextUpdateId: next } });
+      const updates = await selectUpdates();
       await addCommands(updates);
+      return updates;
     });
   };
 
@@ -74,23 +77,52 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
     };
     const done = () => ({ finishedAt: now(), message: null, waiting: null, applied: null, leaseUntil: null });
 
-    /** Runs `change` and writes its outcome to the command, both or neither, and only for the owner. */
-    const change = (run, outcome) =>
-      runTransaction(
+    const reviseFollowing = async (revise) => {
+      const following = await query().findMany({
+        select: ["id", "message"],
+        where: { botId: bot, id: { $gt: row.id }, finishedAt: { $null: true } },
+        orderBy: { id: "asc" },
+      });
+      for (const next of following) {
+        const message = revise(next.message);
+        if (message) await query().updateMany({ where: { id: next.id, finishedAt: { $null: true } }, data: { message } });
+      }
+    };
+
+    // Retire a superseded command under the same locks as a real decision.
+    const change = async (run, outcome) => {
+      let receipt;
+      const result = await runTransaction(
         strapi,
         async () => {
-          if (!(await writeOwned({ leaseUntil: lease() }))) return { committed: false, value: undefined };
-          const value = await run();
-          await writeOwned(outcome(value));
-          return { committed: true, value };
+          if (!(await writeOwned({ leaseUntil: lease() }))) return { committed: false };
+          const allowed = await canApply(row.message);
+          const value = allowed ? await run() : undefined;
+          const data = allowed ? outcome(value) : done();
+          if (data && !(await writeOwned(data))) throw new Error("another process continues this command");
+          receipt = data;
+          return { committed: allowed, value, finished: Boolean(data?.finishedAt) };
         },
         {
           isSaved: async () => {
+            if (!receipt) return false;
             const current = await saved();
-            return Boolean(current?.finishedAt || current?.applied);
+            if (receipt.finishedAt) return Boolean(current?.finishedAt);
+            if (receipt.applied) return isDeepStrictEqual(current?.applied, receipt.applied);
+            return isDeepStrictEqual(current?.waiting, receipt.waiting);
           },
         }
       );
+      if (result.finished) letGo("finished");
+      else if (!result.committed) letGo("lost");
+      return result;
+    };
+
+    const saveWaiting = async (waiting, take) => {
+      const result = await change(take, (started) => started ? { waiting, leaseUntil: lease() } : null);
+      if (result.value) row.waiting = waiting;
+      return result.committed && result.value;
+    };
 
     const work = {
       updateKey: row.updateKey,
@@ -106,39 +138,15 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
       get held() {
         return state === "held";
       },
-      /** Saves what is still to be started. Resolves false when another process owns the command now. */
-      saveWaiting: async (waiting) => {
-        const kept = await writeOwned({ waiting, leaseUntil: lease() });
-        if (kept) row.waiting = waiting;
-        else letGo("lost");
-        return kept;
-      },
+      saveWaiting: (waiting) => saveWaiting(waiting, () => true),
       // Taking the lock and saving the remaining work must commit together or a retry could start the same run twice.
-      startNext: async (waiting, take) => {
-        const started = await runTransaction(
-          strapi,
-          async () => {
-            if (!(await take())) return false;
-            if (await writeOwned({ waiting, leaseUntil: lease() })) return true;
-            letGo("lost");
-            throw new Error("another process continues this command");
-          },
-          { isSaved: async () => (await saved())?.waiting?.length === waiting.length }
-        );
-        if (started) row.waiting = waiting;
-        return started;
-      },
+      startNext: saveWaiting,
       /** Runs database changes in one transaction with the end of the command, so they happen once or not at all. */
-      commit: async (run) => {
-        const result = await change(run, done);
-        letGo(result.committed ? "finished" : "lost");
-        return result;
-      },
+      commit: (run) => change(() => run(reviseFollowing), done),
       /** The same, but the command stays unfinished: what has to follow the change is resumed from `applied`. */
       apply: async (run) => {
         const result = await change(run, (value) => ({ applied: value }));
         if (result.committed) row.applied = result.value;
-        else letGo("lost");
         return result;
       },
       /** Resolves false when another process owns the command now, so it is not known to be done. */

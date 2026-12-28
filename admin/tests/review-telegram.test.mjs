@@ -4,7 +4,7 @@ import { after, before, beforeEach, test } from "node:test";
 import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { loadNativeFormTransforms } from "./support/admin-form.mjs";
 import { SKIP_REASON, adminClient, dialect, startStrapi } from "./support/strapi.mjs";
-import { refusingCommits } from "./support/supplier-runs.mjs";
+import { afterCommit, refusingCommits } from "./support/supplier-runs.mjs";
 
 const require = createRequire(import.meta.url);
 const { REVIEW_UID } = require("../src/reviews/content-types.js");
@@ -755,6 +755,31 @@ const heldOnce = (method) => {
   return { hold, release, waiting };
 };
 
+test("a group change during the role lookup retires moderation without hiding the review", { timeout: 10_000 }, async () => {
+  const product = await routedProduct();
+  const stored = await postedReview(product);
+  const hide = answer(stored, "🙈");
+  const group = createGroup();
+  const held = heldOnce("getChatMember");
+  const old = group.member({ hold: held.hold });
+  old.queue(hide);
+  const polling = old.poll();
+  await held.waiting;
+  await setSettings({ telegramChatId: "-1001000000004" });
+  held.release();
+  await polling;
+  assert.equal((await reviewRow(stored)).hidden, false);
+  assert.deepEqual(await ratingOf(product), { count: 1, average: 4 });
+  assert.deepEqual(old.own().map(({ method }) => method), ["getChatMember"]);
+
+  await setSettings({ telegramChatId: String(CHAT) });
+  const next = group.member();
+  next.queue(hide);
+  await next.poll();
+  assert.deepEqual(next.own(), []);
+  assert.equal((await reviewRow(stored)).hidden, false);
+});
+
 for (const [label, method] of [
   ["edit", "editMessageText"],
   ["reaction", "setMessageReaction"],
@@ -804,6 +829,20 @@ test("a decision saved before a stop is shown by the next process without asking
   assert.deepEqual(await ratingOf(product), { count: 1, average: 5 });
   held.release();
   await polling;
+});
+
+test("a committed moderation decision updates the rating without reacting in a group removed since", async () => {
+  const product = await routedProduct();
+  const stored = await postedReview(product);
+  const hide = answer(stored, "🙈");
+  await afterCommit(strapi, async () => (await reviewRow(stored)).hidden,
+    () => setSettings({ telegramChatId: "-1001000000004" }), () => send(hide));
+  assert.equal((await reviewRow(stored)).hidden, true);
+  assert.deepEqual(await ratingOf(product), { count: 0, average: null });
+  assert.deepEqual(bot.own().map(({ method }) => method), ["getChatMember"]);
+  restartedPoller();
+  await send(hide);
+  assert.deepEqual(bot.own(), []);
 });
 
 test("a decision made in the admin panel during an edit is the one the message shows", async () => {

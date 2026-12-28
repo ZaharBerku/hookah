@@ -7,6 +7,7 @@ const { applyTracking } = require("../order-tracking/operations");
 const { refreshTracking } = require("../order-tracking/scheduler");
 const { replies: trackingReplies } = require("../order-tracking/uk");
 const { trackingConfig, trackingEvent } = require("../order-tracking/store");
+const { createAdminCheck } = require("../telegram/admin-check");
 const { TelegramError, scrub } = require("../telegram/client");
 const { failureText, toSafeError } = require("../telegram/failure");
 const { describeMessage, hasDecision, itemChangeExists, refuseEditedCommand, saveComment } = require("./comments");
@@ -27,14 +28,13 @@ const {
   splitReply,
 } = require("./texts");
 
-const ADMIN_STATUSES = new Set(["creator", "administrator"]);
 const THUMBS_UP = [{ type: "emoji", emoji: "👍" }];
 
 const holdsMoney = (payment) =>
   payment?.refund === REFUND.partial || (Boolean(payment?.paid) && payment.refund !== REFUND.full);
 
-const createUpdateHandler = (strapi, { client, config, now = () => new Date(), adminCacheMs = 300000 }) => {
-  const admins = new Map();
+const createUpdateHandler = (strapi, { client, config, now = () => new Date(), adminCacheMs }) => {
+  const checkAdmin = createAdminCheck({ client, now, adminCacheMs });
 
   const errorText = (error) => error?.code || error?.sql || error?.bindings
     ? "Order operation failed" : error instanceof TelegramError ? failureText(error) : scrub(error?.message ?? error, config.botToken);
@@ -66,21 +66,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
   };
 
-  const isAdmin = async ({ anonymous, authorId }, refresh = false) => {
-    if (anonymous) return true;
-    if (authorId === null) return false;
-    const cached = admins.get(authorId);
-    if (!refresh && cached && now().getTime() - cached.at < adminCacheMs) return cached.admin;
-    const member = await client.call("getChatMember", { chat_id: config.groupId, user_id: authorId });
-    if (!member?.status) throw new Error("Telegram membership could not be verified");
-    const admin = ADMIN_STATUSES.has(member.status);
-    admins.set(authorId, { admin, at: now().getTime() });
-    return admin;
-  };
-
-  const authorize = async (described, context, refresh) => {
+  const authorize = async ({ anonymous, authorId }, context, refresh) => {
     if (context.denied) return false;
-    const admin = await isAdmin(described, context.refresh || refresh);
+    const admin = anonymous || await checkAdmin(config.groupId, authorId, context.refresh || refresh);
     if (!admin) await context.deny();
     return admin;
   };

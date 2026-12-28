@@ -1314,6 +1314,141 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     assert.deepEqual(texts(bot), ["Ця команда лише для адміністраторів групи."]);
   });
 
+  test("a demotion blocks topic changes and supplier runs until the denial expires", async (t) => {
+    await addSuppliers("First");
+    const statuses = { [ADMIN]: "creator" };
+    const bot = createBot({ statuses });
+    const { poller, runs } = startPoller(bot);
+    const topic = watchTopicWrites();
+    t.after(topic.stop);
+    const bind = (thread) => numbered(600 + thread, { text: "/reviews", thread, messageId: thread });
+    bot.queue(bind(41), bind(42));
+    await poller.poll();
+    assert.deepEqual(topic.saved, [41, 42]);
+
+    statuses[ADMIN] = "member";
+    bot.queue(bind(43), bind(44), numbered(645, { text: "/check", messageId: 45 }));
+    await poller.poll();
+    await poller.idle();
+    assert.deepEqual(topic.saved, [41, 42]);
+    assert.deepEqual(runs, []);
+    assert.equal(bot.of("getChatMember").length, 3);
+    assert.deepEqual(bot.sent().map(({ reply_parameters }) => reply_parameters.message_id), [41, 42, 43]);
+
+    statuses[ADMIN] = "administrator";
+    pass(5 * 60 * 1000 - 1);
+    bot.queue(bind(46));
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 42);
+    pass(1);
+    bot.queue(bind(47));
+    await poller.poll();
+    assert.deepEqual(topic.saved, [41, 42, 47]);
+    assert.equal(bot.of("getChatMember").length, 4);
+    assert.deepEqual(bot.sent().map(({ reply_parameters }) => reply_parameters.message_id), [41, 42, 43, 47]);
+  });
+
+  test("missing or malformed membership leaves a topic change for the next poller", async (t) => {
+    const topic = watchTopicWrites();
+    t.after(topic.stop);
+    const command = numbered(651, { text: "/reviews", thread: 47 });
+    const bot = createBotWith(command);
+    const { poller } = startPoller(bot);
+    const incomplete = [null, { status: ["administrator"] }];
+    bot.fail((method, body, respond) => method === "getChatMember"
+      ? { ok: true, status: 200, json: async () => ({ ok: true, result: incomplete.shift() }) }
+      : respond(method, body));
+    await poller.poll();
+    await poller.poll();
+    assert.equal(await cursorOf(), 652);
+    const [waiting] = await commandRows();
+    assert.equal(waiting.attempts, 2);
+    assert.equal(waiting.finishedAt, null);
+    assert.deepEqual(topic.saved, []);
+    assert.deepEqual(bot.sent(), []);
+    poller.stop();
+
+    const next = createBot();
+    const { poller: restarted } = startPoller(next);
+    await restarted.poll();
+    next.queue(command);
+    await restarted.poll();
+    assert.deepEqual(topic.saved, [47]);
+    assert.equal((await settingsRow()).reviewsThreadId, 47);
+    assert.equal(next.of("getChatMember").length, 1);
+    assert.equal(next.sent().length, 1);
+    assert.ok((await commandRows())[0].finishedAt);
+  });
+
+  test("a retry clears a cached denial independently of the refusal throttle", async () => {
+    const statuses = { [ADMIN]: "member" };
+    const bot = createBot({ statuses });
+    const { poller } = startPoller(bot);
+    let first = true;
+    bot.fail((method, body, respond) => {
+      if (method === "getChatMember" && first) {
+        first = false;
+        return { ok: true, status: 200, json: async () => ({ ok: true, result: {} }) };
+      }
+      return respond(method, body);
+    });
+    bot.queue(numbered(661, { text: "/reviews", thread: 51 }), numbered(662, { text: "/help", messageId: 52 }));
+    await poller.poll();
+    assert.deepEqual(bot.sent().map(({ reply_parameters }) => reply_parameters.message_id), [52]);
+    statuses[ADMIN] = "administrator";
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 51);
+    bot.queue(numbered(663, { text: "/reviews", thread: 53 }));
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 53);
+    statuses[ADMIN] = "member";
+    bot.queue(numbered(664, { text: "/reviews", thread: 54 }));
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 53);
+    assert.equal(bot.of("getChatMember").length, 5);
+    assert.equal(bot.sent().length, 3);
+  });
+
+  test("a cached denial applies only to the same bot, chat and sender", async () => {
+    const statuses = { [ADMIN]: "restricted", [MEMBER]: "creator" };
+    const bot = createBot({ statuses });
+    const { poller } = startPoller(bot);
+    bot.queue(numbered(671, { text: "/reviews", thread: 61 }));
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, null);
+
+    bot.queue(numbered(672, { text: "/reviews", from: MEMBER, thread: 62 }));
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 62);
+    const other = createBotWith(numbered(671, { text: "/reviews", thread: 63 }));
+    await startPoller(other, { token: `${OTHER_BOT_ID}:token` }).poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 63);
+    await saveSettings({ telegramChatId: "-100888" });
+    statuses[ADMIN] = "administrator";
+    bot.queue(numbered(673, { text: "/reviews", thread: 64, chat: -100888 }));
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 64);
+    assert.deepEqual(bot.of("getChatMember").map(({ body }) => [body.chat_id, body.user_id]),
+      [[CHAT, ADMIN], [CHAT, MEMBER], [-100888, ADMIN]]);
+  });
+
+  test("a failed refusal reply cannot revive a denied command after promotion", async () => {
+    const command = numbered(681, { text: "/reviews", thread: 71 });
+    const bot = createBot({ statuses: { [ADMIN]: "member" } });
+    bot.fail((method, body, respond) => method === "sendMessage"
+      ? { ok: false, status: 502, json: async () => ({ ok: false }) }
+      : respond(method, body));
+    bot.queue(command);
+    await startPoller(bot).poller.poll();
+    assert.equal(bot.sent().length, 1);
+    const next = createBotWith(command);
+    await startPoller(next).poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, null);
+    assert.deepEqual(next.of("getChatMember"), []);
+    assert.deepEqual(next.sent(), []);
+    assert.ok((await commandRows())[0].finishedAt);
+  });
+
   test("a command that waited since an earlier poll does not use rights checked back then", async () => {
     const other = 3;
     const statuses = { [ADMIN]: "administrator", [other]: "administrator" };

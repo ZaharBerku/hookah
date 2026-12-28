@@ -1,6 +1,7 @@
 "use strict";
 
 const { handleReviewCommand, parseReviewCommand } = require("../reviews/telegram");
+const { createAdminCheck } = require("../telegram/admin-check");
 const { botIdOf, createTelegramClient, isTransient, scrub } = require("../telegram/client");
 const { createCommandStore } = require("../telegram/command-store");
 const { failureText } = require("../telegram/failure");
@@ -32,12 +33,11 @@ const { DEFAULT_FAILED_RETRY_MS, failedRetryMsOf, formatKyiv, nextScheduledRunAt
 
 const DEFAULT_POLL_MS = 30 * 1000;
 const DEFAULT_COOLDOWN_MS = 15 * 60 * 1000;
-const ADMIN_CACHE_MS = 5 * 60 * 1000;
+const REFUSAL_INTERVAL_MS = 5 * 60 * 1000;
 // A command older than this is dropped, so a lost update offset never replays old runs.
 const MAX_COMMAND_AGE_MS = 10 * 60 * 1000;
 const MAX_ATTEMPTS = 3;
 const CLEAN_UP_EVERY_MS = 60 * 60 * 1000;
-const ADMIN_STATUSES = new Set(["creator", "administrator"]);
 
 const MODE_TEXT = { apply: "застосування змін", report: "лише звіт" };
 
@@ -184,7 +184,7 @@ const createCommandPoller = ({
   let stopped = false;
   let queue = Promise.resolve();
   const pending = new Set();
-  const admins = new Map();
+  const isAdmin = createAdminCheck({ client, now });
   const refusedAt = new Map();
   const answered = new WeakSet();
   const inBackground = new WeakSet();
@@ -209,19 +209,6 @@ const createCommandPoller = ({
     } catch (error) {
       log("warn", `the command list was not registered: ${errorMessage(error)}`);
     }
-  };
-
-  const isAdmin = async (message, { fresh = false } = {}) => {
-    if (message.sender_chat) return message.sender_chat.id === message.chat.id;
-    const userId = message.from?.id;
-    if (userId == null) return false;
-    const key = `${message.chat.id}:${userId}`;
-    const cached = admins.get(key);
-    if (!fresh && cached && now().getTime() - cached.at < ADMIN_CACHE_MS) return cached.admin;
-    const member = await client.call("getChatMember", { chat_id: message.chat.id, user_id: userId });
-    const admin = ADMIN_STATUSES.has(member?.status);
-    admins.set(key, { admin, at: now().getTime() });
-    return admin;
   };
 
   const loadSuppliers = () => strapi.db.query(SUPPLIER_UID).findMany({ select: SUPPLIER_FIELDS, orderBy: { id: "asc" } });
@@ -397,10 +384,12 @@ const createCommandPoller = ({
     for (const text of splitMessages(lines)) await reply(work.message, text);
   };
 
-  const refuse = async (message, text) => {
+  const refuse = async (work, text) => {
+    if (!(await work.finish())) return;
+    const { message } = work;
     const senderKey = `${message.chat.id}:${message.from?.id ?? message.sender_chat?.id}`;
     const last = refusedAt.get(senderKey);
-    if (last !== undefined && now().getTime() - last < ADMIN_CACHE_MS) return;
+    if (last !== undefined && now().getTime() - last < REFUSAL_INTERVAL_MS) return;
     refusedAt.set(senderKey, now().getTime());
     await reply(message, text);
   };
@@ -427,13 +416,18 @@ const createCommandPoller = ({
     // A saved change was allowed when it was made; only what follows it is left.
     if (!applied && !(await mayRun(work, settings))) return;
     const fresh = work.attempts > 1 || !justReceived.has(work.updateKey);
-    const checkAdmin = (sender) => isAdmin(sender, { fresh });
-    const review = { client, isAdmin: checkAdmin, reply, refuse, now, apply, applied, lastAttempt: isLastAttempt(work) };
+    const checkAdmin = (sender) => sender.sender_chat
+      ? sender.sender_chat.id === sender.chat.id
+      : isAdmin(sender.chat.id, sender.from?.id, fresh);
+    const review = {
+      client, isAdmin: checkAdmin, reply, refuse: (_, text) => refuse(work, text),
+      now, apply, applied, lastAttempt: isLastAttempt(work),
+    };
     if (await handleReviewCommand(strapi, message, review)) return;
     const command = parseCommand(message.text, botUsername);
     if (!command || !COMMANDS.some((entry) => entry.command === command.name)) return;
     if (!(await checkAdmin(message))) {
-      await refuse(message, REFUSAL_TEXT);
+      await refuse(work, REFUSAL_TEXT);
       return;
     }
     if (command.name === "help") await reply(message, supplierCommands ? HELP_TEXT : REVIEW_HELP_TEXT);

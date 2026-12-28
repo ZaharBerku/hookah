@@ -61,4 +61,7 @@ const createTelegramClient = ({ token, fetchImpl = globalThis.fetch, timeoutMs =
 /** The bot's public id, the part of a token before the colon. */
 const botIdOf = (token) => /^(\d+):/.exec(String(token ?? ""))?.[1] ?? null;
 
-module.exports = { API_URL, DEFAULT_TIMEOUT_MS, TelegramError, botIdOf, createTelegramClient, scrub };
+/** A refusal by Telegram is final, any other failure may pass when the call or the database write is tried again. */
+const isTransient = (error) => !(error?.status >= 400 && error.status < 500 && error.status !== 429);
+
+module.exports = { API_URL, DEFAULT_TIMEOUT_MS, TelegramError, botIdOf, createTelegramClient, isTransient, scrub };

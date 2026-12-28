@@ -1,7 +1,7 @@
 "use strict";
 
 const { handleReviewCommand, parseReviewCommand } = require("../reviews/telegram");
-const { botIdOf, createTelegramClient, scrub } = require("../telegram/client");
+const { botIdOf, createTelegramClient, isTransient, scrub } = require("../telegram/client");
 const { createCommandStore } = require("../telegram/command-store");
 const { botTokenOf, timeoutMsOf } = require("./bot-config");
 const {
@@ -11,7 +11,12 @@ const {
   REFUSAL_TEXT,
   REVIEW_COMMANDS,
   REVIEW_HELP_TEXT,
+  SUPPLIER_GONE,
+  failedText,
   interruptedText,
+  notStartedText,
+  refusedRunText,
+  reviewsTopicText,
 } = require("./command-texts");
 const { SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
 const { isSupplierRunning } = require("./crawl");
@@ -51,6 +56,7 @@ const SUPPLIER_FIELDS = [
   "runHour",
   "lastRunAt",
   "lastRunStatus",
+  "runLeaseUntil",
   "lastRunSummary",
   "lastScheduledRunAt",
   "lastScheduledRunStatus",
@@ -103,7 +109,7 @@ const statusMessage = (supplier, now, { failedRetryMs }) => {
   if (!lastAt) lines.push("Останній обхід: ще не було");
   else if (isRunning(supplier, now)) lines.push(`Останній обхід: триває, почався ${lastAt}`);
   else {
-    const status = supplier.lastRunStatus;
+    const status = supplier.lastRunStatus === "running" ? "failed" : supplier.lastRunStatus;
     lines.push(`Останній обхід: ${lastAt}, ${STATUS_TEXT[status] ?? status ?? "стан невідомий"}`);
     const counts = countsText(supplier.lastRunSummary);
     if (counts) lines.push(counts[0].toUpperCase() + counts.slice(1));
@@ -135,7 +141,7 @@ const readSettings = async (strapi) => {
     chatId: chatId || null,
     threadId: Number.isInteger(row?.telegramThreadId) ? row.telegramThreadId : null,
     reviewsThreadId: Number.isInteger(row?.reviewsThreadId) ? row.reviewsThreadId : null,
-    offset: Number.isSafeInteger(offset) && offset > 0 ? offset : null,
+    sharedOffset: Number.isSafeInteger(offset) && offset > 0 ? offset : null,
   };
 };
 
@@ -163,12 +169,16 @@ const orderKey = (message, botUsername) =>
     ? `review:${message.reply_to_message?.message_id}`
     : ORDERED_COMMANDS[parseCommand(message?.text, botUsername)?.name] ?? null;
 
-// A refusal by Telegram is final, anything else may pass on the next poll.
-const isTransient = (error) => !(error?.status >= 400 && error.status < 500 && error.status !== 429);
+/**
+ * An earlier version kept one offset in the settings for every bot. It is this bot's only when the update right
+ * below it comes again, and then that version has already run the updates below it.
+ */
+const handledBelow = (updates, { sharedOffset }) =>
+  sharedOffset !== null && updates.some((update) => Number(update.update_id) === sharedOffset - 1) ? sharedOffset : 0;
 
 /**
- * Commands are saved together with the update offset and run from the saved rows, so a crash neither loses nor
- * repeats one. `supplierCommands: false` leaves only the commands about reviews.
+ * Commands are saved together with the bot's place in the updates and run from the saved rows, so a crash neither
+ * loses nor repeats one. `supplierCommands: false` leaves only the commands about reviews.
  */
 const createCommandPoller = ({
   strapi,
@@ -176,7 +186,7 @@ const createCommandPoller = ({
   token = "",
   now = () => new Date(),
   runAndReportImpl = runAndReport,
-  runOne = (supplier) => runAndReportImpl({ strapi, supplier: supplier.documentId }),
+  runOne = (supplier, { lockWith }) => runAndReportImpl({ strapi, supplier: supplier.documentId, lockWith }),
   cooldownMs = DEFAULT_COOLDOWN_MS,
   failedRetryMs = DEFAULT_FAILED_RETRY_MS,
   supplierCommands = true,
@@ -195,6 +205,7 @@ const createCommandPoller = ({
   const refusedAt = new Map();
   const answered = new WeakSet();
   const inBackground = new WeakSet();
+  let justReceived = new Set();
 
   const log = (level, message) => strapi.log?.[level]?.(`Supplier watch commands: ${scrub(message, token)}`);
 
@@ -217,13 +228,13 @@ const createCommandPoller = ({
     }
   };
 
-  const isAdmin = async (message) => {
+  const isAdmin = async (message, { fresh = false } = {}) => {
     if (message.sender_chat) return message.sender_chat.id === message.chat.id;
     const userId = message.from?.id;
     if (userId == null) return false;
     const key = `${message.chat.id}:${userId}`;
     const cached = admins.get(key);
-    if (cached && now().getTime() - cached.at < ADMIN_CACHE_MS) return cached.admin;
+    if (!fresh && cached && now().getTime() - cached.at < ADMIN_CACHE_MS) return cached.admin;
     const member = await client.call("getChatMember", { chat_id: message.chat.id, user_id: userId });
     const admin = ADMIN_STATUSES.has(member?.status);
     admins.set(key, { admin, at: now().getTime() });
@@ -252,15 +263,34 @@ const createCommandPoller = ({
     return null;
   };
 
-  const runSupplier = async (supplier, message, settings) => {
+  const reportRun = async (supplier, message, settings, result) => {
+    if (topicOf(message) === settings.threadId) return;
+    const link = topicLink(settings.chatId, settings.threadId);
+    const where = settings.threadId == null ? "у загальній темі" : `у темі звітів${link ? `: ${link}` : ""}`;
+    const outcome = STATUS_TEXT[result?.status] ?? result?.status ?? "невідомо";
+    await reply(message, `Готово: ${supplierName(supplier)} — ${outcome}. Звіт ${where}.`);
+  };
+
+  /**
+   * Runs one supplier and leaves `rest` to be started. The supplier leaves the saved list in one transaction with
+   * its run lock, so a stop or a failure before the lock keeps it there.
+   */
+  const runSupplier = async (work, supplier, rest, settings) => {
+    const { message } = work;
+    let started = false;
+    const lockWith = async (take) => {
+      started = await work.startNext(rest, take);
+      return started;
+    };
     try {
-      const { result } = await runOne(supplier);
-      if (topicOf(message) === settings.threadId) return;
-      const link = topicLink(settings.chatId, settings.threadId);
-      const where = settings.threadId == null ? "у загальній темі" : `у темі звітів${link ? `: ${link}` : ""}`;
-      const outcome = STATUS_TEXT[result?.status] ?? result?.status ?? "невідомо";
-      await reply(message, `Готово: ${supplierName(supplier)} — ${outcome}. Звіт ${where}.`);
+      const { result } = await runOne(supplier, { lockWith });
+      if (!started) {
+        if (stopped || !(await work.saveWaiting(rest))) return;
+        started = true;
+      }
+      await reportRun(supplier, message, settings, result);
     } catch (error) {
+      if (!started) throw error;
       log("error", `the run of ${supplier.documentId} failed: ${errorMessage(error)}`);
       try {
         await reply(message, `Перевірка ${supplierName(supplier)} не вдалася, деталі в логах сервера.`);
@@ -268,27 +298,25 @@ const createCommandPoller = ({
     }
   };
 
-  /** Runs the suppliers one by one. Each is taken off the saved list before its run, so no process starts it twice. */
+  /** Runs the suppliers one by one, so no process starts one twice and none is lost before its run. */
   const runSuppliers = async (work, suppliers, settings) => {
-    const waiting = suppliers.map((supplier) => supplier.documentId);
-    for (const supplier of suppliers) {
-      if (stopped) {
-        await work.release();
-        return;
-      }
+    const ids = suppliers.map((supplier) => supplier.documentId);
+    for (const [index, supplier] of suppliers.entries()) {
+      if (!work.held) return;
+      if (stopped) break;
+      const rest = ids.slice(index + 1);
       const current = (await loadSuppliers()).find(({ documentId }) => documentId === supplier.documentId);
-      const reason = current ? refusalReason(current, { queued: true }) : "його вже немає";
-      waiting.shift();
-      if (!(await work.saveWaiting([...waiting]))) return;
-      if (reason === null) await runSupplier(current, work.message, settings);
+      const reason = current ? refusalReason(current, { queued: true }) : SUPPLIER_GONE;
+      if (reason === null) await runSupplier(work, current, rest, settings);
       else {
-        await reply(work.message, `${supplierName(supplier)} не запущено: ${reason}.`).catch((error) =>
+        if (!(await work.saveWaiting(rest))) return;
+        await reply(work.message, refusedRunText(supplierName(supplier), reason)).catch((error) =>
           log("warn", `a refused run was not answered: ${errorMessage(error)}`)
         );
       }
       pending.delete(supplier.documentId);
     }
-    await work.finish();
+    await (work.waiting.length > 0 ? work.release() : work.finish());
   };
 
   const runInBackground = (work, suppliers, settings) => {
@@ -353,22 +381,26 @@ const createCommandPoller = ({
   };
 
   /** A /check that cannot be resumed any more: names the suppliers it had not started. */
-  const reportInterrupted = async (work) => {
+  const reportInterrupted = async (work, textOf) => {
     const names = (await loadSuppliers()).filter((supplier) => work.waiting.includes(supplier.documentId)).map(supplierName);
-    if (names.length > 0) await reply(work.message, interruptedText(names));
+    if (names.length > 0) await reply(work.message, textOf(names));
   };
 
-  const runItemCommand = async ({ message, commit }, command) => {
+  const isLastAttempt = (work) => work.attempts >= MAX_ATTEMPTS;
+
+  /** Changes the database and answers with the lines `change` resolves with. A failure is answered on the last attempt. */
+  const runChange = async (work, name, change) => {
     let lines;
     try {
-      const result = await commit(() => itemCommands[command.name](strapi, command.args));
+      const result = await work.commit(change);
       if (!result.committed) return;
       lines = result.value;
     } catch (error) {
-      log("error", `/${command.name} failed: ${errorMessage(error)}`);
-      lines = [`Не вдалося виконати /${command.name}, деталі в логах сервера.`];
+      if (!isLastAttempt(work)) throw error;
+      log("error", `/${name} failed: ${errorMessage(error)}`);
+      lines = [failedText(name)];
     }
-    for (const text of splitMessages(lines)) await reply(message, text);
+    for (const text of splitMessages(lines)) await reply(work.message, text);
   };
 
   const refuse = async (message, text) => {
@@ -379,35 +411,43 @@ const createCommandPoller = ({
     await reply(message, text);
   };
 
-  const bindReviews = async ({ message, commit }, settings) => {
-    const threadId = topicOf(message);
-    const { committed } = await commit(() =>
-      strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settings.id }, data: { reviewsThreadId: threadId } })
-    );
-    if (committed) await reply(message, `Готово: нові відгуки приходитимуть у ${threadId === null ? "загальну тему" : "цю тему"}.`);
+  const bindReviews = (settings, threadId) => async () => {
+    await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settings.id }, data: { reviewsThreadId: threadId } });
+    return [reviewsTopicText(threadId)];
+  };
+
+  /** False for a command that may not run any more: another chat, too old, or tried too many times. */
+  const mayRun = async (work, settings) => {
+    const { message } = work;
+    if (String(message.chat?.id) !== settings.chatId) return false;
+    const stale = isStale(message, now());
+    if (!stale && work.attempts <= MAX_ATTEMPTS) return true;
+    if (work.waiting?.length > 0) await reportInterrupted(work, stale ? interruptedText : notStartedText);
+    else if (!stale) log("warn", `message ${message.message_id} was dropped after ${MAX_ATTEMPTS} attempts`);
+    return false;
   };
 
   const handle = async (work, settings) => {
-    const { message, commit } = work;
-    if (!message || String(message.chat?.id) !== settings.chatId) return;
-    if (isStale(message, now()) || work.attempts > MAX_ATTEMPTS) {
-      if (work.waiting?.length > 0) await reportInterrupted(work);
-      else if (work.attempts > MAX_ATTEMPTS) log("warn", `message ${message.message_id} was dropped after ${MAX_ATTEMPTS} attempts`);
-      return;
-    }
-    if (await handleReviewCommand(strapi, message, { client, isAdmin, reply, refuse, now, commit })) return;
+    const { message, apply, applied } = work;
+    if (!message) return;
+    // A saved change was allowed when it was made; only what follows it is left.
+    if (!applied && !(await mayRun(work, settings))) return;
+    const fresh = work.attempts > 1 || !justReceived.has(work.updateKey);
+    const checkAdmin = (sender) => isAdmin(sender, { fresh });
+    const review = { client, isAdmin: checkAdmin, reply, refuse, now, apply, applied, lastAttempt: isLastAttempt(work) };
+    if (await handleReviewCommand(strapi, message, review)) return;
     const command = parseCommand(message.text, botUsername);
     if (!command || !COMMANDS.some((entry) => entry.command === command.name)) return;
-    if (!(await isAdmin(message))) {
+    if (!(await checkAdmin(message))) {
       await refuse(message, REFUSAL_TEXT);
       return;
     }
     if (command.name === "help") await reply(message, supplierCommands ? HELP_TEXT : REVIEW_HELP_TEXT);
-    else if (command.name === "reviews") await bindReviews(work, settings);
+    else if (command.name === "reviews") await runChange(work, command.name, bindReviews(settings, topicOf(message)));
     else if (!supplierCommands) await reply(message, MONITORING_OFF_TEXT);
     else if (command.name === "status") await status(message);
     else if (command.name === "check") await check(work, command.args, settings);
-    else await runItemCommand(work, command);
+    else await runChange(work, command.name, () => itemCommands[command.name](strapi, command.args));
   };
 
   const release = async (work) => {
@@ -452,31 +492,26 @@ const createCommandPoller = ({
     return command !== null && COMMANDS.some((entry) => entry.command === command.name);
   };
 
-  // The offset goes first: its row lock makes pollers that received the same updates save them one after another.
   const receive = async (settings) => {
-    const offset = Math.max(memoryOffset ?? 0, settings.offset ?? 0) || null;
+    justReceived = new Set();
+    const offset = Math.max(memoryOffset ?? 0, (await store.nextUpdateId()) ?? 0) || null;
     const updates = await client.call("getUpdates", { ...(offset ? { offset } : {}), timeout: 0, allowed_updates: ["message"] });
     if (!Array.isArray(updates) || updates.length === 0) return;
     const next = Math.max(...updates.map((update) => Number(update.update_id) || 0)) + 1;
+    const handled = handledBelow(updates, settings);
     const commands = updates
-      .filter((update) => isCommand(update.message, settings))
+      .filter((update) => Number(update.update_id) >= handled && isCommand(update.message, settings))
       .map((update) => ({ updateId: Number(update.update_id), message: storedMessage(update.message) }))
       .sort((a, b) => a.updateId - b.updateId);
     // Telegram may restart the ids lower after a week without updates, and only then answers below the offset.
     const restarted = offset !== null && next <= offset;
-    const behind = { $or: [{ telegramUpdateOffset: { $null: true } }, { telegramUpdateOffset: { $lt: next } }] };
     try {
-      await strapi.db.transaction(async () => {
-        await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).updateMany({
-          where: { id: settings.id, ...(restarted ? {} : behind) },
-          data: { telegramUpdateOffset: next },
-        });
-        await store.save(commands);
-      });
+      await store.save(commands, { next, restarted });
     } catch (error) {
       throw new Error(`the received updates were not saved and will be read again: ${errorMessage(error)}`);
     }
     memoryOffset = next;
+    justReceived = new Set(commands.map(({ updateId }) => store.keyOf(updateId)));
   };
 
   const cleanUp = async () => {
@@ -493,10 +528,10 @@ const createCommandPoller = ({
   const poll = async () => {
     if (stopped) return;
     try {
+      await cleanUp();
       const settings = await readSettings(strapi);
       if (!settings.chatId) return;
       await setUp(settings.chatId);
-      await cleanUp();
       let failure = null;
       try {
         await receive(settings);

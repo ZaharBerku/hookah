@@ -248,6 +248,7 @@ const runSupplier = async ({
   mode: requestedMode = null,
   watchDocumentIds = null,
   scheduled = false,
+  lockWith = null,
   now = () => new Date(),
   deps = {},
 }) => {
@@ -264,7 +265,7 @@ const runSupplier = async ({
   if (supplier.enabled !== true) return skip("supplier-disabled");
 
   const full = watchDocumentIds === null && mode === (supplier.mode === "apply" ? "apply" : "report");
-  const outcome = await withSupplierLock({ strapi, supplier, startedAt, full, scheduled }, async () => {
+  const outcome = await withSupplierLock({ strapi, supplier, startedAt, full, scheduled, lockWith }, async () => {
     const result = {
       supplier: supplierSummary(supplier, documentId),
       mode,
@@ -328,8 +329,8 @@ const linkProblems = async (strapi) => {
 };
 
 // The products the links migration could not link are named in the next report that reaches Telegram.
-const runAndReport = async ({ strapi, supplier, mode = null, watchDocumentIds = null, scheduled = false, deps = {} }) => {
-  const result = await runSupplier({ strapi, supplier, mode, watchDocumentIds, scheduled, deps });
+const runAndReport = async ({ strapi, supplier, mode = null, watchDocumentIds = null, scheduled = false, lockWith = null, deps = {} }) => {
+  const result = await runSupplier({ strapi, supplier, mode, watchDocumentIds, scheduled, lockWith, deps });
   const problems = await linkProblems(strapi);
   if (problems.length > 0) result.linkMigrationProblems = problems;
   const telegram = await (deps.sendReport ?? sendRunReport)({ strapi, result });

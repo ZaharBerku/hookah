@@ -4,6 +4,7 @@ const { errors } = require("@strapi/utils");
 const { ADMIN_PANEL } = require("../order-telegram/texts");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
+const { visibilityLine } = require("./telegram");
 
 const findReview = (strapi, documentId) =>
   strapi.db.query(REVIEW_UID).findOne({ where: { documentId }, select: ["id", "productOdId", "hidden"] });
@@ -14,9 +15,13 @@ const visibilityData = (data, current) => {
   if (!carriesVisibility(data)) return {};
   const hidden = data.hidden === true;
   if (!current || hidden === (current.hidden === true)) return { hidden };
-  return hidden
-    ? { hidden, hiddenBy: ADMIN_PANEL, hiddenAt: new Date() }
-    : { hidden, hiddenBy: null, hiddenAt: null };
+  const at = new Date();
+  return {
+    hidden,
+    hiddenBy: hidden ? ADMIN_PANEL : null,
+    hiddenAt: hidden ? at : null,
+    visibilityNote: visibilityLine(hidden, { by: ADMIN_PANEL, at }),
+  };
 };
 
 const refreshAfterCommit = (strapi, onCommit, review, reason) => {

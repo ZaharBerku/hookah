@@ -9,7 +9,14 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const { HttpError } = require("../src/supplier-watch/http.js");
 const { readDealerListing } = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
-const { STALE_RUN_MS, acquireDealerSampleLock, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const {
+  RUN_LEASE_MS,
+  STALE_RUN_MS,
+  acquireDealerSampleLock,
+  crawlSupplier,
+  resetInterruptedRuns,
+  withSupplierLock,
+} = require("../src/supplier-watch/crawl.js");
 const { verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
 const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
@@ -2800,11 +2807,105 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(after.lastRunStatus, "running", "the run that took the lock over keeps it");
     assert.equal(new Date(after.lastRunAt).getTime(), takenOverAt.getTime());
 
-    const other = (await setup()).supplier;
-    await strapi.db.query(SUPPLIER_UID).update({ where: { documentId: other.documentId }, data: { lastRunStatus: "ok" } });
-    assert.ok((await resetInterruptedRuns(strapi)) >= 1);
-    assert.equal((await row()).lastRunStatus, "failed", "a run left running by a previous process is marked failed");
-    assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: other.documentId } })).lastRunStatus, "ok");
     clock = takenOverAt.getTime();
+  });
+
+  describe("a run and other processes", () => {
+    const rowOf = (supplier) => strapi.db.query(SUPPLIER_UID).findOne({ where: { documentId: supplier.documentId } });
+    const setRun = (supplier, data) => strapi.db.query(SUPPLIER_UID).update({ where: { documentId: supplier.documentId }, data });
+    const fromNow = (ms) => new Date(Date.now() + ms);
+    const ok = async () => ({ status: "ok" });
+
+    /** The lock code as another process has it: the same database, nothing shared in memory. */
+    const otherProcess = () => {
+      const path = require.resolve("../src/supplier-watch/crawl.js");
+      const own = require.cache[path];
+      delete require.cache[path];
+      try {
+        return require(path);
+      } finally {
+        require.cache[path] = own;
+      }
+    };
+
+    test("a run that goes on is neither reset nor started again by another process", async () => {
+      const stored = await rowOf((await setup()).supplier);
+      const other = otherProcess();
+      const startedAt = fromNow(-60 * 60 * 1000);
+      await withSupplierLock({ strapi, supplier: stored, startedAt }, async () => {
+        await other.resetInterruptedRuns(strapi);
+        assert.equal((await rowOf(stored)).lastRunStatus, "running");
+        assert.equal((await other.withSupplierLock({ strapi, supplier: stored }, ok)).locked, false);
+        return { status: "ok" };
+      });
+      const after = await rowOf(stored);
+      assert.deepEqual([after.lastRunStatus, after.runLeaseUntil], ["ok", null]);
+      assert.equal(new Date(after.lastRunAt).getTime(), startedAt.getTime());
+    });
+
+    test("the lock of a run that died is free when its lease ends", async () => {
+      const stored = await rowOf((await setup()).supplier);
+      await setRun(stored, { lastRunStatus: "running", lastRunAt: fromNow(-10 * 60 * 1000), runLeaseUntil: fromNow(60 * 1000) });
+      assert.equal((await withSupplierLock({ strapi, supplier: stored }, ok)).locked, false);
+      assert.equal(acquireDealerSampleLock(await rowOf(stored)), null);
+
+      await setRun(stored, { runLeaseUntil: fromNow(-1000) });
+      const finishSample = acquireDealerSampleLock(await rowOf(stored));
+      assert.equal(typeof finishSample, "function");
+      finishSample();
+      assert.equal((await withSupplierLock({ strapi, supplier: stored }, ok)).locked, true);
+      assert.equal((await rowOf(stored)).lastRunStatus, "ok");
+    });
+
+    test("only runs whose process is gone are marked failed", async () => {
+      const cases = [
+        ["running", { lastRunAt: fromNow(-1000), runLeaseUntil: fromNow(RUN_LEASE_MS) }],
+        ["failed", { lastRunAt: fromNow(-1000), runLeaseUntil: fromNow(-1000) }],
+        ["running", { lastRunAt: fromNow(60_000 - STALE_RUN_MS), runLeaseUntil: null }],
+        ["failed", { lastRunAt: fromNow(-60_000 - STALE_RUN_MS), runLeaseUntil: null }],
+        ["failed", { lastRunAt: null, runLeaseUntil: null }],
+        ["ok", { lastRunStatus: "ok", lastRunAt: fromNow(-60_000 - STALE_RUN_MS), runLeaseUntil: null }],
+      ];
+      const suppliers = [];
+      for (const [, data] of cases) {
+        const { supplier } = await setup();
+        await setRun(supplier, { lastRunStatus: "running", ...data });
+        suppliers.push(supplier);
+      }
+      await resetInterruptedRuns(strapi);
+      const statuses = [];
+      for (const supplier of suppliers) statuses.push((await rowOf(supplier)).lastRunStatus);
+      assert.deepEqual(statuses, cases.map(([expected]) => expected));
+    });
+
+    test("a run renews its lease while it goes on, and not after its lock was taken over", async () => {
+      const stored = await rowOf((await setup()).supplier);
+      const setTimer = globalThis.setInterval;
+      const renewals = [];
+      globalThis.setInterval = (run, delay, ...rest) => {
+        if (delay === 60_000) renewals.push(run);
+        return setTimer(run, delay, ...rest);
+      };
+      const leaseAfterRenewal = async () => {
+        renewals[0]();
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        return new Date((await rowOf(stored)).runLeaseUntil).getTime();
+      };
+      try {
+        await withSupplierLock({ strapi, supplier: stored }, async () => {
+          assert.equal(renewals.length, 1);
+          await setRun(stored, { runLeaseUntil: fromNow(1000) });
+          assert.ok((await leaseAfterRenewal()) > Date.now() + RUN_LEASE_MS - 60_000);
+
+          const taken = { lastRunAt: fromNow(5000), runLeaseUntil: fromNow(1000) };
+          await setRun(stored, taken);
+          assert.equal(await leaseAfterRenewal(), taken.runLeaseUntil.getTime());
+          return { status: "ok" };
+        });
+      } finally {
+        globalThis.setInterval = setTimer;
+      }
+      assert.equal((await rowOf(stored)).lastRunStatus, "running", "the run that has the lock keeps it");
+    });
   });
 });

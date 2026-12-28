@@ -1,7 +1,8 @@
 "use strict";
 
 const { randomUUID } = require("node:crypto");
-const { BOT_COMMAND_UID } = require("./content-types");
+const { BOT_COMMAND_UID, BOT_CURSOR_UID } = require("./content-types");
+const { runTransaction } = require("./transaction");
 
 const LEASE_MS = 60 * 1000;
 const RENEW_MS = 20 * 1000;
@@ -9,23 +10,54 @@ const RENEW_MS = 20 * 1000;
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Commands a polling bot has received, one row per bot and update. A row is claimed for LEASE_MS at a time and
- * renewed while its owner works, so another process can take it over only after the owner died. Every write of an
- * owner requires the claim: once it is lost, `commit`, `saveWaiting` and `finish` change nothing.
+ * Received commands of one polling bot and its place in the updates. A command is claimed for LEASE_MS and renewed
+ * while its owner works; every write of the owner requires the claim.
  */
 const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
   const bot = botId ?? "unknown";
   const query = () => strapi.db.query(BOT_COMMAND_UID);
+  const cursors = () => strapi.db.query(BOT_CURSOR_UID);
   const held = new Map();
 
-  /** Adds the commands not received before. Call it in one transaction with the confirmation of the updates. */
-  const save = async (updates) => {
+  const keyOf = (updateId) => `${bot}:${updateId}`;
+
+  const readCursor = () => cursors().findOne({ where: { botId: bot } });
+
+  /** The next update to ask Telegram for, null when this bot has not received any. */
+  const nextUpdateId = async () => {
+    const value = Number((await readCursor())?.nextUpdateId);
+    return Number.isSafeInteger(value) && value > 0 ? value : null;
+  };
+
+  const ensureCursor = async () => {
+    if (await readCursor()) return;
+    try {
+      await cursors().create({ data: { botId: bot } });
+    } catch (error) {
+      if (!(await readCursor())) throw error;
+    }
+  };
+
+  const addCommands = async (updates) => {
     if (updates.length === 0) return;
-    const rows = updates.map(({ updateId, message }) => ({ updateKey: `${bot}:${updateId}`, botId: bot, message, receivedAt: now() }));
+    const rows = updates.map(({ updateId, message }) => ({ updateKey: keyOf(updateId), botId: bot, message, receivedAt: now() }));
     const known = await query().findMany({ select: ["updateKey"], where: { updateKey: { $in: rows.map((row) => row.updateKey) } } });
     const keys = new Set(known.map((row) => row.updateKey));
     const fresh = rows.filter((row) => !keys.has(row.updateKey));
     if (fresh.length > 0) await query().createMany({ data: fresh });
+  };
+
+  /**
+   * Adds the commands not received before and moves the cursor to `next`, back only when the ids `restarted`.
+   * The cursor goes first: its row lock makes pollers with the same updates save them one after another.
+   */
+  const save = async (updates, { next, restarted = false }) => {
+    await ensureCursor();
+    const behind = { $or: [{ nextUpdateId: { $null: true } }, { nextUpdateId: { $lt: next } }] };
+    await runTransaction(strapi, async () => {
+      await cursors().updateMany({ where: { botId: bot, ...(restarted ? {} : behind) }, data: { nextUpdateId: next } });
+      await addCommands(updates);
+    });
   };
 
   /** The unfinished commands of this bot in the order they were received. */
@@ -33,7 +65,9 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
 
   const createWork = (row, owner) => {
     let state = "held";
-    const writeOwned = async (data) => (await query().updateMany({ where: { id: row.id, owner }, data })).count === 1;
+    const saved = () => query().findOne({ where: { id: row.id, owner } });
+    const writeOwned = async (data) =>
+      (await query().updateMany({ where: { id: row.id, owner, finishedAt: { $null: true } }, data })).count === 1;
     const lease = () => new Date(now().getTime() + LEASE_MS);
     const timer = setInterval(() => {
       writeOwned({ leaseUntil: lease() }).then((kept) => kept || state !== "held" || letGo("lost"), () => {});
@@ -44,13 +78,36 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
       clearInterval(timer);
       held.delete(row.id);
     };
-    const done = () => ({ finishedAt: now(), message: null, waiting: null, owner: null, leaseUntil: null });
+    const done = () => ({ finishedAt: now(), message: null, waiting: null, applied: null, leaseUntil: null });
+
+    /** Runs `change` and writes its outcome to the command, both or neither, and only for the owner. */
+    const change = (run, outcome) =>
+      runTransaction(
+        strapi,
+        async () => {
+          if (!(await writeOwned({ leaseUntil: lease() }))) return { committed: false, value: undefined };
+          const value = await run();
+          await writeOwned(outcome(value));
+          return { committed: true, value };
+        },
+        {
+          isSaved: async () => {
+            const current = await saved();
+            return Boolean(current?.finishedAt || current?.applied);
+          },
+        }
+      );
 
     const work = {
+      updateKey: row.updateKey,
       message: row.message,
       attempts: row.attempts,
       get waiting() {
         return Array.isArray(row.waiting) ? row.waiting : null;
+      },
+      /** What `apply` saved, here or in the process that had the command before. */
+      get applied() {
+        return row.applied ?? null;
       },
       get held() {
         return state === "held";
@@ -62,13 +119,35 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
         else letGo("lost");
         return kept;
       },
+      /**
+       * Leaves `waiting` to be started, in one transaction with `take`, which locks what is being started. Resolves
+       * false when `take` did, and rejects with nothing saved when another process owns the command now.
+       */
+      startNext: async (waiting, take) => {
+        const started = await runTransaction(
+          strapi,
+          async () => {
+            if (!(await take())) return false;
+            if (await writeOwned({ waiting, leaseUntil: lease() })) return true;
+            letGo("lost");
+            throw new Error("another process continues this command");
+          },
+          { isSaved: async () => (await saved())?.waiting?.length === waiting.length }
+        );
+        if (started) row.waiting = waiting;
+        return started;
+      },
       /** Runs database changes in one transaction with the end of the command, so they happen once or not at all. */
-      commit: async (change) => {
-        const result = await strapi.db.transaction(async () => {
-          if (!(await writeOwned(done()))) return { committed: false, value: undefined };
-          return { committed: true, value: await change() };
-        });
+      commit: async (run) => {
+        const result = await change(run, done);
         letGo(result.committed ? "finished" : "lost");
+        return result;
+      },
+      /** The same, but the command stays unfinished: what has to follow the change is resumed from `applied`. */
+      apply: async (run) => {
+        const result = await change(run, (value) => ({ applied: value }));
+        if (result.committed) row.applied = result.value;
+        else letGo("lost");
         return result;
       },
       /** Resolves false when another process owns the command now, so it is not known to be done. */
@@ -106,7 +185,7 @@ const createCommandStore = ({ strapi, botId, now = () => new Date() }) => {
 
   const deleteOld = () => query().deleteMany({ where: { receivedAt: { $lt: new Date(now().getTime() - RETENTION_MS) } } });
 
-  return { claim, deleteOld, releaseHeld, save, unfinished };
+  return { claim, deleteOld, keyOf, nextUpdateId, releaseHeld, save, unfinished };
 };
 
 module.exports = { LEASE_MS, RETENTION_MS, createCommandStore };

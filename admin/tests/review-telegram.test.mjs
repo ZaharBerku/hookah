@@ -8,11 +8,14 @@ const require = createRequire(import.meta.url);
 const { REVIEW_UID } = require("../src/reviews/content-types.js");
 const { recalculateProductRating } = require("../src/reviews/rating.js");
 const { parseReviewCommand, sendReviewMessage } = require("../src/reviews/telegram.js");
+const { ADMIN_PANEL } = require("../src/order-telegram/texts.js");
 const { MAX_COMMAND_AGE_MS, createCommandPoller } = require("../src/supplier-watch/commands.js");
 const { SUPPLIER_WATCH_SETTINGS_UID } = require("../src/supplier-watch/content-types.js");
 const { createTelegramClient } = require("../src/supplier-watch/telegram.js");
 const { readCatalogState } = require("../src/storefront/catalog-state.js");
 const { storefrontNotifierIdle } = require("../src/storefront/refresh.js");
+const { LEASE_MS } = require("../src/telegram/command-store.js");
+const { BOT_CURSOR_UID } = require("../src/telegram/content-types.js");
 
 const TOKEN = "777000:review-bot-token";
 const CHAT = -1001000000003;
@@ -526,7 +529,7 @@ test("a 🙈 delivered again after the review was restored does not hide it a se
   await send(hide, answer(stored, "👁"));
   assert.equal((await reviewRow(stored)).hidden, false);
 
-  await setSettings({ telegramUpdateOffset: null });
+  await strapi.db.query(BOT_CURSOR_UID).deleteMany({ where: {} });
   restartedPoller();
   await send(hide);
   assert.equal((await reviewRow(stored)).hidden, false);
@@ -625,27 +628,183 @@ test("a 🙈 older than ten minutes is ignored", async () => {
   assert.equal((await reviewRow(stored)).hidden, false);
 });
 
-test("a failed change answers with the failure text", async () => {
-  const coal = await f.catalog.coal();
-  const stored = await postedReview(coal);
-  const update = answer(stored, "🙈");
+const failingReviewWrites = async (times, act) => {
   const query = strapi.db.query;
+  let left = times;
   strapi.db.query = function (uid) {
     const repository = query.call(this, uid);
-    if (uid !== REVIEW_UID) return repository;
+    if (uid !== REVIEW_UID || left === 0) return repository;
     return {
       ...repository,
       updateMany: async () => {
+        left -= 1;
         throw new Error("database is down");
       },
     };
   };
+  try {
+    await act();
+  } finally {
+    strapi.db.query = query;
+  }
+};
+
+test("a change the database refused once is made on the next poll", async () => {
+  const stored = await postedReview(await f.catalog.coal());
+  const update = answer(stored, "🙈");
+  await failingReviewWrites(1, async () => {
+    await send(update);
+    assert.equal((await reviewRow(stored)).hidden, false);
+    assert.deepEqual(bot.of("setMessageReaction"), []);
+    await poller.poll();
+  });
+  assert.equal((await reviewRow(stored)).hidden, true);
+  assertThumbsUp(update);
+  assertEdited(stored, `🙈 Приховано: Олег, ${NOW_IN_KYIV}`);
+  assert.deepEqual(bot.of("sendMessage"), []);
+});
+
+/** What the group sees: a request to Telegram takes effect only when its `hold` is over. */
+const createGroup = () => {
+  const shown = new Map();
+  return {
+    lineOf: (stored) => shown.get(Number(stored.groupMessageId))?.split("\n").at(-1),
+    member({ hold = async () => {}, statuses } = {}) {
+      const own = createBot(statuses);
+      let clock = NOW;
+      const fetchImpl = async (url, init) => {
+        const method = url.split("/").at(-1);
+        const body = JSON.parse(init.body);
+        await hold(method, body);
+        const response = await own.fetchImpl(url, init);
+        if (method === "editMessageText" && response.ok) shown.set(body.message_id, body.text);
+        return response;
+      };
+      const client = createTelegramClient({ token: TOKEN, fetchImpl });
+      const member = createCommandPoller({ strapi, client, token: TOKEN, now: () => clock });
+      return { ...own, poll: member.poll, pass: (ms) => (clock = new Date(clock.getTime() + ms)) };
+    },
+  };
+};
+
+const heldOnce = (method) => {
+  let release;
+  let reached;
+  let used = false;
+  const gate = new Promise((resolve) => (release = resolve));
+  const waiting = new Promise((resolve) => (reached = resolve));
+  const hold = async (called) => {
+    if (called !== method || used) return;
+    used = true;
+    reached();
+    await gate;
+  };
+  return { hold, release, waiting };
+};
+
+for (const [label, method] of [
+  ["edit", "editMessageText"],
+  ["reaction", "setMessageReaction"],
+]) {
+  test(`a slow ${label} of one process does not leave the message behind the decision made in another`, async () => {
+    const stored = await postedReview(await f.catalog.coal());
+    const group = createGroup();
+    const held = heldOnce(method);
+    const slow = group.member({ hold: held.hold });
+    slow.queue(answer(stored, "🙈"), answer(stored, "👁"));
+    const polling = slow.poll();
+    await held.waiting;
+    assert.equal((await reviewRow(stored)).hidden, true);
+
+    const next = group.member();
+    next.pass(LEASE_MS + 1000);
+    await next.poll();
+    assert.equal((await reviewRow(stored)).hidden, false);
+    assert.match(group.lineOf(stored), /^👁 Повернуто: Олег/);
+
+    held.release();
+    await polling;
+    assert.match(group.lineOf(stored), /^👁 Повернуто: Олег/);
+    assert.equal((await reviewRow(stored)).hidden, false);
+  });
+}
+
+test("a decision saved before a stop is shown by the next process without asking for the rights again", async () => {
+  const product = await routedProduct();
+  await addReview(product, { phone: "380960001386", rating: 5 });
+  const stored = await postedReview(product, { rating: 2 });
+  const group = createGroup();
+  const held = heldOnce("setMessageReaction");
+  const stopped = group.member({ hold: held.hold });
+  const update = answer(stored, "🙈");
+  stopped.queue(update);
+  const polling = stopped.poll();
+  await held.waiting;
+  assert.equal(group.lineOf(stored), undefined);
+
+  const next = group.member({ statuses: { [ADMIN.id]: "left" } });
+  next.pass(LEASE_MS + 1000);
+  await next.poll();
+  assert.deepEqual(next.of("getChatMember"), []);
+  assert.deepEqual(next.of("setMessageReaction").map(({ body }) => body.message_id), [update.message.message_id]);
+  assert.equal(group.lineOf(stored), `🙈 Приховано: Олег, ${NOW_IN_KYIV}`, "the time of the decision, not of the restart");
+  assert.deepEqual(await ratingOf(product), { count: 1, average: 5 });
+  held.release();
+  await polling;
+});
+
+test("a decision made in the admin panel during an edit is the one the message shows", async () => {
+  const stored = await postedReview(await f.catalog.coal());
+  const group = createGroup();
+  const held = heldOnce("editMessageText");
+  const member = group.member({ hold: held.hold });
+  member.queue(answer(stored, "🙈"));
+  const polling = member.poll();
+  await held.waiting;
+  await strapi.documents(REVIEW_UID).update({ documentId: stored.documentId, data: { hidden: false } });
+  held.release();
+  await polling;
+  assert.equal((await reviewRow(stored)).hidden, false);
+  assert.ok(group.lineOf(stored).startsWith(`👁 Повернуто: ${ADMIN_PANEL}, `), group.lineOf(stored));
+});
+
+test("an edit Telegram could not take is repeated, and the change itself is not", async () => {
+  const stored = await postedReview(await f.catalog.coal());
+  const group = createGroup();
+  let refusals = 1;
+  const member = group.member({
+    hold: async (method) => {
+      if (method === "editMessageText" && refusals-- > 0) throw new Error("socket hang up");
+    },
+  });
+  member.queue(answer(stored, "🙈"));
+  await member.poll();
+  assert.equal(group.lineOf(stored), undefined);
+  const { hiddenAt } = await reviewRow(stored);
+
+  member.pass(60_000);
+  await member.poll();
+  assert.equal(group.lineOf(stored), `🙈 Приховано: Олег, ${NOW_IN_KYIV}`);
+  assert.deepEqual((await reviewRow(stored)).hiddenAt, hiddenAt);
+  await member.poll();
+  assert.equal(member.of("editMessageText").length, 1);
+});
+
+test("a change that keeps failing answers with the failure text on the last attempt", async () => {
+  const coal = await f.catalog.coal();
+  const stored = await postedReview(coal);
+  const update = answer(stored, "🙈");
   const logs = captureLogs();
   try {
-    await send(update);
+    await failingReviewWrites(Infinity, async () => {
+      await send(update);
+      await poller.poll();
+      assert.deepEqual(bot.of("sendMessage"), []);
+      await poller.poll();
+      await poller.poll();
+    });
   } finally {
     logs.restore();
-    strapi.db.query = query;
   }
 
   assert.deepEqual(

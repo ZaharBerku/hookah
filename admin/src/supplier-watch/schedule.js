@@ -1,6 +1,6 @@
 "use strict";
 
-const { STALE_RUN_MS } = require("./crawl");
+const { STALE_RUN_MS, isRunLeaseOver } = require("./crawl");
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -52,7 +52,7 @@ const runHourOf = (supplier) => {
 const intervalDaysOf = (supplier) => (Number(supplier?.intervalDays) >= 1 ? Number(supplier.intervalDays) : DEFAULT_INTERVAL_DAYS);
 
 const isRunning = (supplier, now) => {
-  if (supplier?.lastRunStatus !== "running") return false;
+  if (supplier?.lastRunStatus !== "running" || isRunLeaseOver(supplier, now)) return false;
   const started = new Date(supplier.lastRunAt).getTime();
   return Number.isFinite(started) && now.getTime() - started < STALE_RUN_MS;
 };

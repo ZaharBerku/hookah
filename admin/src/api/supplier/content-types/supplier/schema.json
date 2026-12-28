@@ -15,6 +15,20 @@
       "localized": false
     }
   },
+  "config": {
+    "metadatas": {
+      "runLeaseUntil": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
+      }
+    }
+  },
   "attributes": {
     "name": {
       "type": "string"
@@ -88,6 +102,10 @@
         "blocked",
         "skipped"
       ]
+    },
+    "runLeaseUntil": {
+      "type": "datetime",
+      "private": true
     },
     "lastRunSummary": {
       "type": "json"

@@ -44,6 +44,10 @@
       "type": "json",
       "private": true
     },
+    "applied": {
+      "type": "json",
+      "private": true
+    },
     "attempts": {
       "type": "integer",
       "default": 0,

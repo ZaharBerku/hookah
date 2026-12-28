@@ -774,6 +774,7 @@ export interface ApiBotCommandBotCommand extends Struct.CollectionTypeSchema {
     };
   };
   attributes: {
+    applied: Schema.Attribute.JSON & Schema.Attribute.Private;
     attempts: Schema.Attribute.Integer &
       Schema.Attribute.Private &
       Schema.Attribute.DefaultTo<0>;
@@ -802,6 +803,46 @@ export interface ApiBotCommandBotCommand extends Struct.CollectionTypeSchema {
       Schema.Attribute.Required &
       Schema.Attribute.Private;
     waiting: Schema.Attribute.JSON & Schema.Attribute.Private;
+  };
+}
+
+export interface ApiBotCursorBotCursor extends Struct.CollectionTypeSchema {
+  collectionName: 'bot_cursors';
+  info: {
+    description: 'The next update a polling Telegram bot asks for, one row per bot';
+    displayName: 'Bot cursor';
+    pluralName: 'bot-cursors';
+    singularName: 'bot-cursor';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    botId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::bot-cursor.bot-cursor'
+    > &
+      Schema.Attribute.Private;
+    nextUpdateId: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
   };
 }
 
@@ -2554,6 +2595,7 @@ export interface ApiSupplierSupplier extends Struct.CollectionTypeSchema {
         number
       > &
       Schema.Attribute.DefaultTo<3>;
+    runLeaseUntil: Schema.Attribute.DateTime & Schema.Attribute.Private;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -3317,6 +3359,7 @@ declare module '@strapi/strapi' {
       'api::article.article': ApiArticleArticle;
       'api::bong.bong': ApiBongBong;
       'api::bot-command.bot-command': ApiBotCommandBotCommand;
+      'api::bot-cursor.bot-cursor': ApiBotCursorBotCursor;
       'api::bowl.bowl': ApiBowlBowl;
       'api::brand.brand': ApiBrandBrand;
       'api::calaud.calaud': ApiCalaudCalaud;

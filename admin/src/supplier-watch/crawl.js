@@ -24,6 +24,9 @@ const MIN_LISTING_SHARE = 0.5;
 const SHRINK_RUNS_BEFORE_ACCEPT = 2;
 const MAX_LISTING_PAGES = 500;
 const STALE_RUN_MS = 6 * 60 * 60 * 1000;
+// A run renews its lease while its process lives, so a lease that ended belongs to a run that died.
+const RUN_LEASE_MS = 5 * 60 * 1000;
+const RUN_RENEW_MS = 60 * 1000;
 const DEALER_SAMPLE_WAIT_MS = 90_000;
 const KALYANCHIK_ADAPTER = "kalyanchik-opt";
 const ID_CHUNK = 500;
@@ -32,9 +35,13 @@ const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skippe
 const runningSuppliers = new Map();
 let dealerSampleFinished = null;
 
+/** A run without a lease was started by a version that had none, and only its age tells whether it is over. */
+const isRunLeaseOver = (supplier, now) =>
+  supplier.runLeaseUntil != null && new Date(supplier.runLeaseUntil).getTime() < Number(now);
+
 const acquireDealerSampleLock = (supplier, now = Date.now()) => {
   const lastRunAt = new Date(supplier.lastRunAt).getTime();
-  const running = supplier.lastRunStatus === "running" && supplier.lastRunAt != null &&
+  const running = supplier.lastRunStatus === "running" && supplier.lastRunAt != null && !isRunLeaseOver(supplier, now) &&
     (!Number.isFinite(lastRunAt) || lastRunAt >= now - STALE_RUN_MS);
   if (dealerSampleFinished || running || [...runningSuppliers.values()].includes(KALYANCHIK_ADAPTER)) return null;
   let finish;
@@ -1054,7 +1061,11 @@ const runCrawl = async (options) => {
   };
 };
 
-const acquireSupplierLock = async (strapi, supplier, startedAt, sample, signal) => {
+const errorText = (error) => scrubCredentials(error?.message ?? error);
+
+const runLease = () => new Date(Date.now() + RUN_LEASE_MS);
+
+const acquireSupplierLock = async (strapi, supplier, startedAt, { sample, signal, lockWith }) => {
   if (runningSuppliers.has(supplier.documentId)) return false;
   runningSuppliers.set(supplier.documentId, supplier.adapter);
   let acquired = false;
@@ -1062,26 +1073,40 @@ const acquireSupplierLock = async (strapi, supplier, startedAt, sample, signal) 
     if (sample && !(await waitWithTimeout(sample, DEALER_SAMPLE_WAIT_MS, signal))) return false;
     if (signal?.aborted) return false;
 
-    const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
-      where: {
-        id: supplier.id,
-        $or: [
-          { lastRunStatus: { $null: true } },
-          { lastRunStatus: { $ne: "running" } },
-          { lastRunAt: { $null: true } },
-          { lastRunAt: { $lt: new Date(startedAt.getTime() - STALE_RUN_MS) } },
-        ],
-      },
-      data: { lastRunStatus: "running", lastRunAt: startedAt },
-    });
-    acquired = count === 1;
+    const take = async () => {
+      const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
+        where: {
+          id: supplier.id,
+          $or: [
+            { lastRunStatus: { $null: true } },
+            { lastRunStatus: { $ne: "running" } },
+            { lastRunAt: { $null: true } },
+            { lastRunAt: { $lt: new Date(startedAt.getTime() - STALE_RUN_MS) } },
+            { runLeaseUntil: { $lt: new Date() } },
+          ],
+        },
+        data: { lastRunStatus: "running", lastRunAt: startedAt, runLeaseUntil: runLease() },
+      });
+      return count === 1;
+    };
+    acquired = await (lockWith ? lockWith(take) : take());
     return acquired;
   } finally {
     if (!acquired) runningSuppliers.delete(supplier.documentId);
   }
 };
 
-const errorText = (error) => scrubCredentials(error?.message ?? error);
+/** A run whose lock was taken over renews nothing. */
+const renewSupplierLock = (strapi, supplier, startedAt) => {
+  const timer = setInterval(() => {
+    strapi.db
+      .query(SUPPLIER_UID)
+      .updateMany({ where: { id: supplier.id, lastRunStatus: "running", lastRunAt: startedAt }, data: { runLeaseUntil: runLease() } })
+      .catch((error) => strapi.log.warn(`Supplier watch: the run lock of ${supplier.documentId} was not renewed: ${errorText(error)}`));
+  }, RUN_RENEW_MS);
+  timer.unref?.();
+  return timer;
+};
 
 // Writes the final status only while the row still carries this run's start time, so a run that lost the
 // lock to a stale takeover does not overwrite the run that took it.
@@ -1091,6 +1116,7 @@ const releaseSupplierLock = async (strapi, supplier, startedAt, status, { full, 
       where: { id: supplier.id, lastRunAt: startedAt },
       data: {
         lastRunStatus: status,
+        runLeaseUntil: null,
         ...(full ? { lastFullRunAt: startedAt, lastFullRunStatus: status } : {}),
         ...(full && scheduled ? { lastScheduledRunAt: startedAt, lastScheduledRunStatus: status } : {}),
       },
@@ -1118,14 +1144,18 @@ const taskStatus = (strapi, supplier, value) => {
 };
 
 // `full` marks a run of all watches in the supplier's own mode; only a full run started by the scheduler
-// (`scheduled`) moves the night schedule.
-const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), full = false, scheduled = false }, task) => {
+// (`scheduled`) moves the night schedule. `lockWith(take)` takes the lock together with a write of its own.
+const withSupplierLock = async (
+  { strapi, supplier, startedAt = new Date(), full = false, scheduled = false, lockWith = null },
+  task
+) => {
   const sample = supplier.adapter === KALYANCHIK_ADAPTER ? dealerSampleFinished : null;
   const controller = sample ? new AbortController() : null;
   if (controller) waitingForSample.set(controller, strapi);
   const work = (async () => {
-    const locked = await acquireSupplierLock(strapi, supplier, startedAt, sample, controller?.signal);
+    const locked = await acquireSupplierLock(strapi, supplier, startedAt, { sample, signal: controller?.signal, lockWith });
     if (!locked) return { locked: false, value: null };
+    const renewal = renewSupplierLock(strapi, supplier, startedAt);
     let status = "failed";
     try {
       if (controller?.signal.aborted) {
@@ -1137,6 +1167,7 @@ const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), full
       status = taskStatus(strapi, supplier, value);
       return { locked: true, value };
     } finally {
+      clearInterval(renewal);
       await releaseSupplierLock(strapi, supplier, startedAt, status, { full: full && !controller?.signal.aborted, scheduled });
     }
   })();
@@ -1172,12 +1203,20 @@ const waitForSupplierRuns = (timeoutMs) => inFlight.size === 0
 
 const isSupplierRunning = (documentId) => runningSuppliers.has(documentId);
 
+/** Marks failed the runs whose process died. A run that is still going, here or in another process, is left alone. */
 const resetInterruptedRuns = async (strapi) => {
   const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
-    where: { lastRunStatus: "running" },
-    data: { lastRunStatus: "failed" },
+    where: {
+      lastRunStatus: "running",
+      $or: [
+        { runLeaseUntil: { $lt: new Date() } },
+        { runLeaseUntil: { $null: true }, lastRunAt: { $lt: new Date(Date.now() - STALE_RUN_MS) } },
+        { runLeaseUntil: { $null: true }, lastRunAt: { $null: true } },
+      ],
+    },
+    data: { lastRunStatus: "failed", runLeaseUntil: null },
   });
-  if (count > 0) strapi.log.warn(`Supplier watch: ${count} run(s) interrupted by a restart were marked failed`);
+  if (count > 0) strapi.log.warn(`Supplier watch: ${count} interrupted run(s) were marked failed`);
   return count;
 };
 
@@ -1236,6 +1275,7 @@ const crawlSupplier = async ({
 };
 
 module.exports = {
+  RUN_LEASE_MS,
   GONE_AFTER_MISSES,
   MIN_LISTING_SHARE,
   STALE_RUN_MS,
@@ -1243,6 +1283,7 @@ module.exports = {
   acquireDealerSampleLock,
   cancelDealerSampleWaits,
   crawlSupplier,
+  isRunLeaseOver,
   isSupplierRunning,
   resetInterruptedRuns,
   waitForSupplierRuns,

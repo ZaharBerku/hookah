@@ -1,7 +1,7 @@
 "use strict";
 
 const { SUPPLIER_UID } = require("./content-types");
-const { cancelDealerSampleWaits, resetInterruptedRuns, waitForSupplierRuns } = require("./crawl");
+const { RUN_LEASE_MS, cancelDealerSampleWaits, resetInterruptedRuns, waitForSupplierRuns } = require("./crawl");
 const { runAndReport } = require("./run");
 const { DAY_MS, DEFAULT_FAILED_RETRY_MS, failedRetryMsOf, isDue } = require("./schedule");
 const { startCommandPoller, stopCommandPoller } = require("./commands");
@@ -23,6 +23,7 @@ const SCHEDULE_FIELDS = [
   "runHour",
   "lastRunAt",
   "lastRunStatus",
+  "runLeaseUntil",
   "lastScheduledRunAt",
   "lastScheduledRunStatus",
 ];
@@ -67,6 +68,7 @@ const runDueSuppliers = async ({ strapi, now = () => new Date(), runOne, isStopp
 };
 
 const schedulers = new WeakMap();
+const runChecks = new WeakMap();
 
 const startSupplierWatchScheduler = (strapi) => {
   if (strapi.config.get("supplier-watch.schedulerEnabled", false) !== true) return null;
@@ -86,22 +88,37 @@ const startSupplierWatchScheduler = (strapi) => {
 const stopSupplierWatchScheduler = async (strapi, { timeoutMs } = {}) => {
   schedulers.get(strapi)?.stop();
   schedulers.delete(strapi);
+  runChecks.get(strapi)?.stop();
+  runChecks.delete(strapi);
   cancelDealerSampleWaits(strapi);
   await stopCommandPoller(strapi);
   cancelDealerSampleWaits(strapi);
   const configured = Number(strapi.config?.get?.("supplier-watch.shutdownWaitMs", DEFAULT_SHUTDOWN_WAIT_MS));
   const wait = timeoutMs ?? (Number.isFinite(configured) && configured >= 0 ? configured : DEFAULT_SHUTDOWN_WAIT_MS);
   const ended = await waitForSupplierRuns(wait);
-  if (!ended) strapi.log?.warn?.("Supplier watch: a run was still going at shutdown; the next boot marks it failed");
+  if (!ended) strapi.log?.warn?.("Supplier watch: a run was still going at shutdown; it is marked failed once its lease ends");
   return ended;
 };
 
-const bootSupplierWatch = async (strapi) => {
+const checkInterruptedRuns = async (strapi) => {
   try {
     await resetInterruptedRuns(strapi);
   } catch (error) {
     strapi.log.error(`Supplier watch: interrupted runs were not reset: ${errorMessage(error)}`);
   }
+};
+
+/** A run that died shortly before the boot still has its lease then, so the check is repeated. */
+const startRunChecks = (strapi) => {
+  runChecks.get(strapi)?.stop();
+  const checks = createScheduler({ tick: () => checkInterruptedRuns(strapi), tickMs: RUN_LEASE_MS, startDelayMs: RUN_LEASE_MS });
+  runChecks.set(strapi, checks);
+  checks.start();
+};
+
+const bootSupplierWatch = async (strapi) => {
+  await checkInterruptedRuns(strapi);
+  startRunChecks(strapi);
   const scheduler = startSupplierWatchScheduler(strapi);
   if (strapi.config.get("supplier-watch.commandsEnabled", false) === true) {
     startCommandPoller(strapi, { supplierCommands: scheduler !== null });
@@ -110,7 +127,7 @@ const bootSupplierWatch = async (strapi) => {
 };
 
 // Only the process that serves HTTP boots the watch: `strapi console` and data transfers load the app
-// without listening, and must neither reset a live run's lock nor start a second scheduler.
+// without listening, and must not start a second scheduler.
 const bootSupplierWatchWhenListening = (strapi) => {
   const httpServer = strapi.server?.httpServer;
   if (!httpServer || typeof httpServer.once !== "function") return false;

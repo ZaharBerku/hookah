@@ -45,6 +45,16 @@ const MONITORING_OFF_TEXT = "Моніторинг постачальників �
 const interruptedText = (names) =>
   `Перевірку перервав перезапуск сервера, не запущено: ${names.join(", ")}. Надішліть /check ще раз.`;
 
+const notStartedText = (names) => `Не вдалося запустити перевірку: ${names.join(", ")}. Надішліть /check ще раз.`;
+
+const SUPPLIER_GONE = "його вже немає";
+
+const refusedRunText = (name, reason) => `${name} не запущено: ${reason}.`;
+
+const failedText = (command) => `Не вдалося виконати /${command}, деталі в логах сервера.`;
+
+const reviewsTopicText = (threadId) => `Готово: нові відгуки приходитимуть у ${threadId === null ? "загальну тему" : "цю тему"}.`;
+
 module.exports = {
   COMMANDS,
   HELP_TEXT,
@@ -52,5 +62,10 @@ module.exports = {
   REFUSAL_TEXT,
   REVIEW_COMMANDS,
   REVIEW_HELP_TEXT,
+  SUPPLIER_GONE,
+  failedText,
   interruptedText,
+  notStartedText,
+  refusedRunText,
+  reviewsTopicText,
 };

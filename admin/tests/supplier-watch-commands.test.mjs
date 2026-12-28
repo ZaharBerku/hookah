@@ -16,6 +16,8 @@ const {
 const { findItemsByUrl } = require("../src/supplier-watch/item-commands.js");
 const { bootSupplierWatch, stopSupplierWatchScheduler } = require("../src/supplier-watch/scheduler.js");
 const { createTelegramClient } = require("../src/supplier-watch/telegram.js");
+const { acquireDealerSampleLock, cancelDealerSampleWaits } = require("../src/supplier-watch/crawl.js");
+const { runAndReport } = require("../src/supplier-watch/run.js");
 const {
   SUPPLIER_ITEM_UID,
   SUPPLIER_LINK_UID,
@@ -25,7 +27,10 @@ const {
 
 const LEASE_MS = 60 * 1000;
 const BOT_COMMAND_UID = "api::bot-command.bot-command";
-const TOKEN = "123456:secret-bot-token";
+const BOT_CURSOR_UID = "api::bot-cursor.bot-cursor";
+const BOT_ID = "123456";
+const OTHER_BOT_ID = "654321";
+const TOKEN = `${BOT_ID}:secret-bot-token`;
 const CHAT = -100777;
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 const ADMIN = 1;
@@ -93,6 +98,7 @@ const memoryTable = (rows) => {
   return {
     findOne: async ({ where } = {}) => (find(where)[0] ? { ...find(where)[0] } : null),
     findMany: async ({ where } = {}) => find(where).map((row) => ({ ...row })),
+    create: async ({ data }) => rows.push({ id: rows.length + 1, ...data }),
     createMany: async ({ data }) => {
       for (const row of data) rows.push({ id: rows.length + 1, attempts: 0, ...row });
       return { count: data.length };
@@ -107,18 +113,21 @@ const memoryTable = (rows) => {
   };
 };
 
-const fakeStrapi = ({ suppliers = [], settings = {} } = {}) => {
+const fakeStrapi = ({ suppliers = [], settings = {}, nextUpdateId: cursor = null } = {}) => {
   const logs = [];
   const row = { id: 1, telegramChatId: String(CHAT), telegramThreadId: 5, telegramUpdateOffset: null, ...settings };
+  const cursors = cursor === null ? [] : [{ id: 1, botId: BOT_ID, nextUpdateId: cursor }];
   const log = (level) => (message) => logs.push([level, String(message)]);
   const tables = {
     [SUPPLIER_WATCH_SETTINGS_UID]: memoryTable([row]),
     [BOT_COMMAND_UID]: memoryTable([]),
+    [BOT_CURSOR_UID]: memoryTable(cursors),
     [SUPPLIER_UID]: { findMany: async () => suppliers.map((supplier) => ({ ...supplier })) },
   };
   return {
     logs,
     row,
+    cursors,
     suppliers,
     config: { get: (key, fallback) => fallback },
     log: { info: log("info"), warn: log("warn"), error: log("error") },
@@ -143,6 +152,10 @@ const until = async (reached) => {
   }
 };
 
+/** A run that takes its lock the way a real one does, without the supplier's site. */
+const locking = (run) => async (target, { lockWith }) =>
+  (await lockWith(async () => true)) ? run(target) : { result: { status: "skipped" } };
+
 const supplier = (fields) => ({
   documentId: fields.name.toLowerCase(),
   enabled: true,
@@ -157,8 +170,8 @@ const supplier = (fields) => ({
   ...fields,
 });
 
-const setup = ({ suppliers = [], settings, bot = createBot(), cooldownMs, gate = Promise.resolve() } = {}) => {
-  const strapi = fakeStrapi({ suppliers, settings });
+const setup = ({ suppliers = [], settings, nextUpdateId: cursor, bot = createBot(), cooldownMs, gate = Promise.resolve() } = {}) => {
+  const strapi = fakeStrapi({ suppliers, settings, nextUpdateId: cursor });
   const runs = [];
   const poller = createCommandPoller({
     strapi,
@@ -166,11 +179,11 @@ const setup = ({ suppliers = [], settings, bot = createBot(), cooldownMs, gate =
     token: TOKEN,
     now: () => NOW,
     ...(cooldownMs === undefined ? {} : { cooldownMs }),
-    runOne: async (target) => {
+    runOne: locking(async (target) => {
       runs.push(target.documentId);
       await gate;
       return { result: { status: "ok" } };
-    },
+    }),
   });
   return { strapi, bot, poller, runs };
 };
@@ -195,7 +208,7 @@ describe("supplier watch Telegram commands", () => {
     const first = bot.of("getUpdates");
     assert.equal(Object.hasOwn(first[0].body, "offset"), false, "no offset before the first update");
     assert.deepEqual(first[0].body.allowed_updates, ["message"]);
-    assert.equal(strapi.row.telegramUpdateOffset, nextUpdateId + 1);
+    assert.deepEqual(strapi.cursors.map(({ botId, nextUpdateId: next }) => [botId, next]), [[BOT_ID, nextUpdateId + 1]]);
 
     await poller.poll();
     assert.equal(bot.of("getUpdates")[1].body.offset, nextUpdateId + 1);
@@ -204,18 +217,18 @@ describe("supplier watch Telegram commands", () => {
     await restarted.poll();
     assert.equal(bot.of("getUpdates")[2].body.offset, nextUpdateId + 1, "a new process reads the saved offset");
 
-    strapi.row.telegramUpdateOffset = 3;
+    strapi.cursors[0].nextUpdateId = 3;
     await poller.poll();
     assert.equal(bot.of("getUpdates")[3].body.offset, nextUpdateId + 1, "an older saved offset never moves it back");
   });
 
   test("follows update ids that start again below the saved offset", async () => {
-    const { strapi, bot, poller } = setup({ settings: { telegramUpdateOffset: "900000" } });
+    const { strapi, bot, poller } = setup({ nextUpdateId: "900000" });
     const { update_id: id, message } = update({ text: "/help" });
     bot.queue({ update_id: id, message });
     await poller.poll();
     assert.equal(bot.sent().length, 1);
-    assert.equal(strapi.row.telegramUpdateOffset, id + 1);
+    assert.equal(strapi.cursors[0].nextUpdateId, id + 1);
     await poller.poll();
     assert.equal(bot.of("getUpdates")[1].body.offset, id + 1);
   });
@@ -377,7 +390,7 @@ describe("supplier watch Telegram commands", () => {
     const { strapi, bot, poller } = setup();
     const { query } = strapi.db;
     strapi.db.query = (uid) => {
-      if (![SUPPLIER_WATCH_SETTINGS_UID, BOT_COMMAND_UID].includes(uid)) throw new Error(`unexpected query of ${uid}`);
+      if (![SUPPLIER_WATCH_SETTINGS_UID, BOT_COMMAND_UID, BOT_CURSOR_UID].includes(uid)) throw new Error(`unexpected query of ${uid}`);
       return query(uid);
     };
     strapi.documents = (uid) => {
@@ -394,14 +407,17 @@ describe("supplier watch Telegram commands", () => {
     assert.deepEqual(strapi.logs, []);
   });
 
-  test("an item command that throws gets a short error reply and a log line", async () => {
+  test("an item command that keeps throwing gets one short error reply and a log line", async () => {
     const { strapi, bot, poller } = setup();
     const query = strapi.db.query;
     strapi.db.query = (uid) => (uid === SUPPLIER_UID ? { findMany: async () => Promise.reject(new Error("database is down")) } : query(uid));
     bot.queue(update({ text: "/ignore https://opt.kalyanchik.ua/123_x/" }));
-    await poller.poll();
+    for (let round = 0; round < 5; round += 1) await poller.poll();
     assert.deepEqual(bot.sent().map((message) => message.text), ["Не вдалося виконати /ignore, деталі в логах сервера."]);
-    assert.deepEqual(strapi.logs, [["error", "Supplier watch commands: /ignore failed: database is down"]]);
+    assert.deepEqual(strapi.logs, [
+      ...Array(2).fill(["warn", "Supplier watch commands: a command was not handled: database is down"]),
+      ["error", "Supplier watch commands: /ignore failed: database is down"],
+    ]);
   });
 
   test("a long item command reply is capped and split under the Telegram limit", async () => {
@@ -459,7 +475,7 @@ describe("supplier watch Telegram commands", () => {
     await poller.poll();
     await poller.idle();
     assert.equal(calls.length, 1);
-    assert.deepEqual(Object.keys(calls[0]).sort(), ["strapi", "supplier"], "no scheduled flag and no mode");
+    assert.deepEqual(Object.keys(calls[0]).sort(), ["lockWith", "strapi", "supplier"], "no scheduled flag and no mode");
     assert.equal(calls[0].supplier, "kalyanchik");
   });
 
@@ -471,9 +487,9 @@ describe("supplier watch Telegram commands", () => {
       client: bot.client,
       token: TOKEN,
       now: () => NOW,
-      runOne: async () => {
+      runOne: locking(async () => {
         throw new Error(`boom ${TOKEN}`);
-      },
+      }),
     });
     bot.queue(update({ text: "/check" }));
     await poller.poll();
@@ -671,7 +687,7 @@ describe("supplier watch commands on Strapi", { skip: SKIP_REASON }, () => {
 
   after(() => app?.stop());
 
-  test("the offset is stored in the settings, survives a settings edit, and status reads real rows", async () => {
+  test("the offset is stored for the bot, and status reads real rows", async () => {
     await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({ data: { telegramChatId: String(CHAT), telegramThreadId: 5 } });
     await strapi.documents(SUPPLIER_UID).create({
       data: { name: "Kalyanchik", baseUrl: "https://supplier.test/", enabled: true, runHour: 2, intervalDays: 7 },
@@ -683,10 +699,10 @@ describe("supplier watch commands on Strapi", { skip: SKIP_REASON }, () => {
       client: bot.client,
       token: TOKEN,
       now: () => NOW,
-      runOne: async (target) => {
+      runOne: locking(async (target) => {
         runs.push(target.name);
         return { result: { status: "ok" } };
-      },
+      }),
     });
     bot.queue(update({ text: "/status" }), update({ text: "/check KALYANCHIK" }));
     await poller.poll();
@@ -697,11 +713,8 @@ describe("supplier watch commands on Strapi", { skip: SKIP_REASON }, () => {
     assert.match(texts[1], /^Запустив перевірку: Kalyanchik\./);
 
     const settings = await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).findFirst();
-    const stored = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ where: { id: settings.id } });
-    assert.equal(Number(stored.telegramUpdateOffset), nextUpdateId + 1);
-    await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).update({ documentId: settings.documentId, data: { telegramThreadId: 6 } });
-    const edited = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ where: { id: settings.id } });
-    assert.equal(Number(edited.telegramUpdateOffset), nextUpdateId + 1, "editing the settings keeps the offset");
+    const [cursor] = await strapi.db.query(BOT_CURSOR_UID).findMany({});
+    assert.deepEqual([cursor.botId, Number(cursor.nextUpdateId)], [BOT_ID, nextUpdateId + 1]);
 
     bot.queue(update({ text: "/reviews", thread: 31 }));
     await poller.poll();
@@ -788,7 +801,7 @@ describe("supplier watch item and brand commands on Strapi", { skip: SKIP_REASON
 
   const settingsRow = () =>
     strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({
-      select: ["bannedBrands", "telegramUpdateOffset", "telegramChatId", "telegramThreadId", "bannedCategoryUrls", "inStockOnlyBrands"],
+      select: ["bannedBrands", "telegramChatId", "telegramThreadId", "bannedCategoryUrls", "inStockOnlyBrands"],
     });
 
   test("/ignore finds a Kalyanchik item by its URL and ignores it as a person's decision", async () => {
@@ -1009,16 +1022,12 @@ describe("supplier watch item and brand commands on Strapi", { skip: SKIP_REASON
     await send("/ban Hi-tech");
   });
 
-  test("/ban and /unban keep every other setting, and the update offset moves on", async () => {
+  test("/ban and /unban keep every other setting", async () => {
     const before = await settingsRow();
-    const offset = Number(before.telegramUpdateOffset);
-    assert.ok(offset > 0);
     await send("/ban Keeper");
     await send("/unban Keeper");
     const after = await settingsRow();
-    assert.ok(Number(after.telegramUpdateOffset) > offset, "the brand edits keep the update offset");
-    const others = ({ telegramUpdateOffset, ...row }) => row;
-    assert.deepEqual(others(after), others(before));
+    assert.deepEqual(after, before);
     assert.deepEqual(
       { telegramChatId: after.telegramChatId, telegramThreadId: after.telegramThreadId, bannedCategoryUrls: after.bannedCategoryUrls, inStockOnlyBrands: after.inStockOnlyBrands },
       OTHER_SETTINGS
@@ -1048,7 +1057,9 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
 
   beforeEach(async () => {
     clock = NOW.getTime();
-    if (strapi.contentTypes[BOT_COMMAND_UID]) await strapi.db.query(BOT_COMMAND_UID).deleteMany({});
+    for (const uid of [BOT_COMMAND_UID, BOT_CURSOR_UID]) {
+      if (strapi.contentTypes[uid]) await strapi.db.query(uid).deleteMany({});
+    }
     await strapi.db.query(SUPPLIER_UID).deleteMany({});
     await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({
       where: { id: settingsId },
@@ -1062,6 +1073,10 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
   const settingsRow = () => strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({ where: { id: settingsId } });
   const saveSettings = (data) => strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settingsId }, data });
   const commandRows = () => strapi.db.query(BOT_COMMAND_UID).findMany({ orderBy: { id: "asc" } });
+  const cursorOf = async (botId = BOT_ID) => {
+    const row = await strapi.db.query(BOT_CURSOR_UID).findOne({ where: { botId } });
+    return row && Number(row.nextUpdateId);
+  };
   const addSuppliers = async (...names) => {
     for (const name of names) await strapi.documents(SUPPLIER_UID).create({ data: { name, baseUrl: "https://supplier.test/", enabled: true } });
   };
@@ -1073,10 +1088,10 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
       client: bot.client,
       token: TOKEN,
       now: () => new Date(clock),
-      runOne: async (target) => {
+      runOne: locking(async (target) => {
         runs.push(target.name);
         return { result: { status: "ok" } };
-      },
+      }),
       ...options,
     });
     abandoned.push(poller);
@@ -1146,7 +1161,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await first.poller.idle();
     assert.deepEqual(first.runs, ["Kalyanchik"]);
 
-    await saveSettings({ telegramUpdateOffset: null });
+    await strapi.db.query(BOT_CURSOR_UID).deleteMany({});
     const again = createBot();
     const second = startPoller(again);
     again.queue(check);
@@ -1154,7 +1169,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await second.poller.idle();
     assert.deepEqual(second.runs, []);
     assert.deepEqual(again.sent(), []);
-    assert.equal(Number((await settingsRow()).telegramUpdateOffset), 702);
+    assert.equal(await cursorOf(), 702);
   });
 
   test("two pollers given the same batch run every command once", async () => {
@@ -1175,13 +1190,21 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     assert.equal(replies.filter((text) => text.startsWith("Команди моніторингу")).length, 1);
   });
 
+  test("a chat removed from the settings does not keep old commands", async () => {
+    await strapi.db.query(BOT_COMMAND_UID).create({
+      data: { updateKey: `${BOT_ID}:1`, botId: BOT_ID, message: { text: "/help" }, receivedAt: new Date(clock - 25 * 60 * 60 * 1000) },
+    });
+    await saveSettings({ telegramChatId: null });
+    const bot = createBot();
+    await startPoller(bot).poller.poll();
+    assert.deepEqual(await commandRows(), []);
+    assert.deepEqual(bot.calls, []);
+  });
+
   test("a command that could not be saved is not confirmed to Telegram and runs when it is read again", async () => {
     let failing = true;
     const stop = strapi.db.lifecycles.subscribe({
-      models: [SUPPLIER_WATCH_SETTINGS_UID],
-      beforeUpdate() {
-        if (failing) throw new Error("database is down");
-      },
+      models: [BOT_CURSOR_UID],
       beforeUpdateMany() {
         if (failing) throw new Error("database is down");
       },
@@ -1194,7 +1217,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     failing = false;
     stop();
     assert.deepEqual(bot.sent(), [], "nothing runs from an unsaved batch");
-    if (strapi.contentTypes[BOT_COMMAND_UID]) assert.deepEqual(await commandRows(), [], "the batch is saved as a whole or not at all");
+    assert.deepEqual(await commandRows(), [], "the batch is saved as a whole or not at all");
 
     bot.queue(...batch);
     await poller.poll();
@@ -1203,6 +1226,105 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     assert.equal((await settingsRow()).reviewsThreadId, 12);
     await poller.poll();
     assert.equal(bot.of("getUpdates")[2].body.offset, 723);
+  });
+
+  /** While `act` runs, Postgres accepts every statement of a transaction and refuses the COMMIT if a row matches. */
+  const refusingCommits = async ({ table, when }, act) => {
+    const knex = strapi.db.connection;
+    await knex.raw(`create function refuse_commit() returns trigger language plpgsql as
+      $$ begin raise exception 'refused at commit'; end $$`);
+    await knex.raw(`create constraint trigger refuse_commit after insert or update on ${table}
+      deferrable initially deferred for each row when (${when}) execute function refuse_commit()`);
+    try {
+      await act();
+    } finally {
+      await knex.raw(`drop trigger refuse_commit on ${table}`);
+      await knex.raw("drop function refuse_commit()");
+    }
+  };
+
+  test("updates whose COMMIT the database refuses are not confirmed to Telegram", async () => {
+    const bot = createBot();
+    const { poller } = startPoller(bot);
+    const reviews = numbered(601, { text: "/reviews", thread: 77 });
+    bot.queue(reviews);
+    await refusingCommits({ table: "bot_commands", when: "true" }, () => poller.poll());
+    assert.deepEqual(await commandRows(), []);
+    assert.deepEqual(bot.sent(), []);
+
+    bot.queue(reviews);
+    await poller.poll();
+    assert.equal(Object.hasOwn(bot.of("getUpdates")[1].body, "offset"), false, "the same updates are asked for again");
+    assert.equal((await settingsRow()).reviewsThreadId, 77);
+    await poller.poll();
+    assert.equal(bot.of("getUpdates")[2].body.offset, 602);
+  });
+
+  test("a /reviews whose COMMIT the database refuses is not answered as done and is tried again", async () => {
+    const bot = createBot();
+    const { poller } = startPoller(bot);
+    bot.queue(numbered(601, { text: "/reviews", thread: 77 }));
+    await refusingCommits({ table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => poller.poll());
+    assert.equal((await settingsRow()).reviewsThreadId, null);
+    assert.deepEqual(texts(bot), []);
+
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 77);
+    assert.deepEqual(texts(bot), ["Готово: нові відгуки приходитимуть у цю тему."]);
+  });
+
+  test("a change whose COMMIT went through without an answer is answered as done", async () => {
+    const bot = createBot();
+    const { poller } = startPoller(bot);
+    bot.queue(numbered(601, { text: "/reviews", thread: 77 }));
+    const { transaction } = strapi.db;
+    let lost = 0;
+    strapi.db.transaction = async (...args) => {
+      const value = await transaction.apply(strapi.db, args);
+      if (!args[0] || strapi.db.inTransaction() || lost > 0 || (await settingsRow()).reviewsThreadId !== 77) return value;
+      lost += 1;
+      throw new Error("Connection terminated unexpectedly");
+    };
+    try {
+      await poller.poll();
+    } finally {
+      strapi.db.transaction = transaction;
+    }
+    assert.equal(lost, 1);
+    assert.deepEqual(texts(bot), ["Готово: нові відгуки приходитимуть у цю тему."]);
+    await poller.poll();
+    assert.equal(bot.sent().length, 1);
+  });
+
+  test("a second attempt asks Telegram for the sender's rights again", async () => {
+    const statuses = { [ADMIN]: "administrator" };
+    const bot = createBot({ statuses });
+    const { poller } = startPoller(bot);
+    bot.queue(numbered(605, { text: "/reviews", thread: 77 }));
+    await refusingCommits({ table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => poller.poll());
+    statuses[ADMIN] = "member";
+    pass(30 * 1000);
+    await poller.poll();
+    assert.equal(bot.of("getChatMember").length, 2);
+    assert.equal((await settingsRow()).reviewsThreadId, null);
+    assert.deepEqual(texts(bot), ["Ця команда лише для адміністраторів групи."]);
+  });
+
+  test("a command that waited since an earlier poll does not use rights checked back then", async () => {
+    const other = 3;
+    const statuses = { [ADMIN]: "administrator", [other]: "administrator" };
+    const bot = createBot({ statuses });
+    const { poller } = startPoller(bot);
+    bot.queue(
+      numbered(606, { text: "/help", from: other }),
+      numbered(607, { text: "/reviews", thread: 77 }),
+      numbered(608, { text: "/reviews", thread: 78, from: other })
+    );
+    await refusingCommits({ table: "supplier_watch_settings", when: "new.reviews_thread_id = 77" }, () => poller.poll());
+    statuses[other] = "member";
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 77);
+    assert.equal(texts(bot).at(-1), "Ця команда лише для адміністраторів групи.");
   });
 
   test("a saved command checks the sender's rights again when it runs", async () => {
@@ -1249,10 +1371,10 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await addSuppliers("First", "Second", "Third");
     const started = [];
     const dead = startPoller(createBotWith(numbered(741, { text: "/check" })), {
-      runOne: (target) => {
+      runOne: locking((target) => {
         started.push(target.name);
         return new Promise(() => {});
-      },
+      }),
     });
     await dead.poller.poll();
     await until(() => started.length === 1);
@@ -1280,10 +1402,10 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await addSuppliers("First", "Second");
     let started = 0;
     const dead = startPoller(createBotWith(numbered(751, { text: "/check", thread: 9 })), {
-      runOne: () => {
+      runOne: locking(() => {
         started += 1;
         return new Promise(() => {});
-      },
+      }),
     });
     await dead.poller.poll();
     await until(() => started === 1);
@@ -1298,6 +1420,141 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     assert.equal(bot.sent()[0].message_thread_id, 9);
   });
 
+  const supplierRow = (name) => strapi.db.query(SUPPLIER_UID).findOne({ where: { name } });
+
+  /** A poller that runs suppliers for real. Without watches a run takes its lock, reads no site and is skipped. */
+  const startRealPoller = (bot, { through = strapi } = {}) =>
+    startPoller(bot, {
+      runOne: undefined,
+      runAndReportImpl: (options) => runAndReport({ ...options, strapi: through, deps: { sendReport: async () => ({ sent: false }) } }),
+    }).poller;
+
+  /** Strapi whose next read of a supplier document stops until `resume`. */
+  const stoppingAtSupplierRead = () => {
+    let resume;
+    let reached;
+    const reading = new Promise((resolve) => (reached = resolve));
+    const gate = new Promise((resolve) => (resume = resolve));
+    const documents = (uid) => {
+      const service = strapi.documents(uid);
+      if (uid !== SUPPLIER_UID) return service;
+      return { ...service, findOne: async (options) => (reached(), await gate, service.findOne(options)) };
+    };
+    return { reading, resume, through: new Proxy(strapi, { get: (target, key) => (key === "documents" ? documents : target[key]) }) };
+  };
+
+  test("a supplier whose run had not taken its lock is started by the next process, once", async () => {
+    await addSuppliers("Kalyanchik");
+    const { reading, resume, through } = stoppingAtSupplierRead();
+    const slowBot = createBotWith(numbered(755, { text: "/check" }));
+    const slow = startRealPoller(slowBot, { through });
+    await slow.poll();
+    await reading;
+    assert.equal((await supplierRow("Kalyanchik")).lastRunAt, null);
+
+    pass(LEASE_MS + 1000);
+    const bot = createBot();
+    const next = startRealPoller(bot);
+    await next.poll();
+    await next.idle();
+    const ran = await supplierRow("Kalyanchik");
+    assert.deepEqual([ran.lastRunStatus, ran.lastRunSummary?.reason], ["skipped", "no-watches"], "the run took place");
+    assert.match(texts(bot)[0], /^Запустив перевірку: Kalyanchik\./);
+
+    resume();
+    await slow.idle();
+    const after = await supplierRow("Kalyanchik");
+    assert.deepEqual([after.lastRunAt, after.lastRunStatus], [ran.lastRunAt, "skipped"], "the first process takes no lock any more");
+    assert.equal(slowBot.sent().length, 1);
+    assert.ok((await commandRows()).every((row) => row.finishedAt !== null));
+  });
+
+  test("a supplier whose lock the database refused at COMMIT stays in the /check and is started later", async () => {
+    await addSuppliers("Kalyanchik");
+    const bot = createBotWith(numbered(756, { text: "/check" }));
+    const poller = startRealPoller(bot);
+    await refusingCommits({ table: "suppliers", when: "new.last_run_status = 'running'" }, async () => {
+      await poller.poll();
+      await poller.idle();
+    });
+    assert.equal((await supplierRow("Kalyanchik")).lastRunAt, null);
+    const [row] = await commandRows();
+    assert.equal(row.finishedAt, null);
+    assert.equal(row.waiting.length, 1);
+
+    await poller.poll();
+    await poller.idle();
+    assert.equal((await supplierRow("Kalyanchik")).lastRunStatus, "skipped");
+    assert.ok((await commandRows()).every(({ finishedAt }) => finishedAt !== null));
+  });
+
+  test("a /check that never gets a lock is given up with a word about it", async () => {
+    await addSuppliers("Kalyanchik");
+    const bot = createBotWith(numbered(757, { text: "/check" }));
+    let attempts = 0;
+    const { poller } = startPoller(bot, {
+      runOne: async () => {
+        attempts += 1;
+        throw new Error("database is down");
+      },
+    });
+    for (let round = 0; round < 6; round += 1) {
+      await poller.poll();
+      await poller.idle();
+    }
+    assert.equal(attempts, 3);
+    assert.equal(texts(bot).at(-1), "Не вдалося запустити перевірку: Kalyanchik. Надішліть /check ще раз.");
+    assert.ok((await commandRows()).every(({ finishedAt }) => finishedAt !== null));
+  });
+
+  test("a supplier waiting for a dealer sample at a stop is left to the next process", async () => {
+    await strapi.documents(SUPPLIER_UID).create({
+      data: { name: "Dealer", baseUrl: "https://supplier.test/", adapter: "kalyanchik-opt", enabled: true },
+    });
+    const finishSample = acquireDealerSampleLock({ documentId: "sampled" });
+    try {
+      const stopping = startRealPoller(createBotWith(numbered(758, { text: "/check" })));
+      await stopping.poll();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      cancelDealerSampleWaits(strapi);
+      stopping.stop();
+      await stopping.idle();
+    } finally {
+      finishSample();
+    }
+    assert.equal((await supplierRow("Dealer")).lastRunAt, null);
+
+    const next = startRealPoller(createBot());
+    await next.poll();
+    await next.idle();
+    assert.equal((await supplierRow("Dealer")).lastRunStatus, "skipped");
+  });
+
+  test("a supplier whose run died is offered again when its lease ends, and /status calls the run failed", async () => {
+    await addSuppliers("Kalyanchik");
+    const setLease = (ms) =>
+      strapi.db.query(SUPPLIER_UID).updateMany({
+        where: { name: "Kalyanchik" },
+        data: { lastRunStatus: "running", lastRunAt: new Date(clock - 60 * 60 * 1000), runLeaseUntil: new Date(clock + ms) },
+      });
+    await setLease(60 * 1000);
+    const bot = createBot();
+    const { poller, runs } = startPoller(bot);
+    bot.queue(numbered(759, { text: "/check" }), numbered(760, { text: "/status" }));
+    await poller.poll();
+    await poller.idle();
+    assert.deepEqual(runs, []);
+    assert.match(texts(bot)[0], /Kalyanchik: перевірка вже триває/);
+    assert.match(texts(bot)[1], /Останній обхід: триває/);
+
+    await setLease(-1000);
+    bot.queue(numbered(761, { text: "/status" }), numbered(762, { text: "/check" }));
+    await poller.poll();
+    await poller.idle();
+    assert.match(texts(bot)[2], /Останній обхід: .*, помилка/);
+    assert.deepEqual(runs, ["Kalyanchik"]);
+  });
+
   test("stopping the poller hands the rest of a /check to the next process at once", async () => {
     await addSuppliers("First", "Second");
     let release;
@@ -1307,11 +1564,11 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     const bot = createBotWith(numbered(761, { text: "/check" }));
     const started = [];
     const { poller } = startPoller(bot, {
-      runOne: async (target) => {
+      runOne: locking(async (target) => {
         started.push(target.name);
         await gate;
         return { result: { status: "ok" } };
-      },
+      }),
     });
     await poller.poll();
     await until(() => started.length === 1);
@@ -1332,11 +1589,11 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await addSuppliers("First", "Second");
     let finishFirst;
     const slow = startPoller(createBotWith(numbered(765, { text: "/check" })), {
-      runOne: (target) => {
+      runOne: locking((target) => {
         slow.runs.push(target.name);
         const done = { result: { status: "ok" } };
         return finishFirst ? done : new Promise((resolve) => (finishFirst = () => resolve(done)));
-      },
+      }),
     });
     await slow.poller.poll();
     await until(() => finishFirst);
@@ -1356,11 +1613,11 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await addSuppliers("First", "Second");
     const bot = createBotWith(numbered(771, { text: "/check" }));
     const { poller, runs } = startPoller(bot, {
-      runOne: async (target) => {
+      runOne: locking(async (target) => {
         runs.push(target.name);
         await strapi.db.query(SUPPLIER_UID).updateMany({ where: { name: "Second" }, data: { lastRunStatus: "ok", lastRunAt: new Date(clock) } });
         return { result: { status: "ok" } };
-      },
+      }),
     });
     await poller.poll();
     await poller.idle();
@@ -1465,7 +1722,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
       return query.call(strapi.db, uid);
     };
     try {
-      await poller.poll();
+      for (let round = 0; round < 3; round += 1) await poller.poll();
     } finally {
       strapi.db.query = query;
     }
@@ -1506,25 +1763,67 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     pass(LEASE_MS + 1000);
 
     const other = createBotWith(numbered(821, { text: "/reviews", thread: 32 }));
-    await startPoller(other, { token: "654321:another-token" }).poller.poll();
+    await startPoller(other, { token: `${OTHER_BOT_ID}:another-token` }).poller.poll();
     assert.equal(other.sent().length, 1);
     assert.equal((await settingsRow()).reviewsThreadId, 32);
   });
 
-  test("the database refuses a second row for one update", async () => {
+  test("every bot keeps its own place in the updates, also after its token is replaced", async () => {
+    const first = createBotWith(numbered(9999, { text: "/help" }));
+    await startPoller(first).poller.poll();
+
+    const other = createBotWith(numbered(15, { text: "/reviews", thread: 32 }));
+    const { poller } = startPoller(other, { token: `${OTHER_BOT_ID}:another-token` });
+    await poller.poll();
+    assert.equal(Object.hasOwn(other.of("getUpdates")[0].body, "offset"), false, "a new bot asks for everything it has not read");
+    assert.equal((await settingsRow()).reviewsThreadId, 32);
+    assert.deepEqual([await cursorOf(), await cursorOf(OTHER_BOT_ID)], [10000, 16]);
+
+    const rotated = createBot();
+    await startPoller(rotated, { token: `${BOT_ID}:replaced-secret` }).poller.poll();
+    assert.equal(rotated.of("getUpdates")[0].body.offset, 10000);
+  });
+
+  test("the offset of the version with one for all bots is never sent, and only its own last update proves it", async () => {
+    await saveSettings({ telegramUpdateOffset: 602 });
+    const handled = numbered(600, { text: "/reviews", thread: 31 });
+    const lastHandled = numbered(601, { text: "/help" });
+    const bot = createBotWith(handled, lastHandled, numbered(602, { text: "/reviews", thread: 32 }));
+    const topic = watchTopicWrites();
+    const { poller } = startPoller(bot);
+    await poller.poll();
+    assert.equal(Object.hasOwn(bot.of("getUpdates")[0].body, "offset"), false);
+    assert.deepEqual(topic.saved, [32], "what the previous version ran is not run again");
+    assert.equal(bot.sent().length, 1);
+    await poller.poll();
+    assert.equal(bot.of("getUpdates")[1].body.offset, 603);
+
+    const other = createBotWith(numbered(15, { text: "/reviews", thread: 33 }));
+    await startPoller(other, { token: `${OTHER_BOT_ID}:another-token` }).poller.poll();
+    topic.stop();
+    assert.deepEqual(topic.saved, [32, 33], "a bot with lower ids loses nothing");
+    assert.equal(Number((await settingsRow()).telegramUpdateOffset), 602, "the old value stays for a rollback");
+  });
+
+  test("the database refuses a second row for one update and a second cursor for one bot", async () => {
     const add = () => strapi.db.query(BOT_COMMAND_UID).create({ data: { updateKey: "123456:831", botId: "123456", receivedAt: new Date(clock) } });
     await add();
     await assert.rejects(add(), { code: "23505" });
+    const addCursor = () => strapi.db.query(BOT_CURSOR_UID).create({ data: { botId: BOT_ID } });
+    await addCursor();
+    await assert.rejects(addCursor(), { code: "23505" });
   });
 
-  test("the stored commands are in no API, admin list or MCP tool", () => {
-    const type = strapi.contentTypes[BOT_COMMAND_UID];
+  test("the stored commands and cursors are in no API, admin list or MCP tool", () => {
     const listed = strapi.plugin("content-manager").service("content-types").findDisplayedContentTypes();
-    assert.equal(listed.some(({ uid }) => uid === BOT_COMMAND_UID), false);
-    assert.ok(Object.entries(type.attributes).every(([name, { private: hidden }]) => hidden || ["createdAt", "updatedAt", "publishedAt"].includes(name)));
+    for (const type of [BOT_COMMAND_UID, BOT_CURSOR_UID]) {
+      assert.equal(listed.some(({ uid }) => uid === type), false);
+      const attributes = Object.entries(strapi.contentTypes[type].attributes);
+      assert.ok(attributes.every(([name, { private: hidden }]) => hidden || ["createdAt", "updatedAt", "publishedAt"].includes(name)));
+    }
     const graphqlTypes = Object.keys(strapi.plugin("graphql").service("content-api").buildSchema().getTypeMap());
     assert.ok(graphqlTypes.includes("Product"));
-    assert.equal(graphqlTypes.some((name) => /BotCommand/.test(name)), false);
+    assert.equal(graphqlTypes.some((name) => /BotCommand|BotCursor/.test(name)), false);
   });
 });
 

@@ -5,6 +5,7 @@ const {
 } = require("node:crypto");
 const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
 const { messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("../api/order/utils/order-decisions");
+const { TRACKING, statusStamp } = require("../order-tracking/store");
 const { ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { inPostChannel } = require("./post-tables");
 const { parseComment } = require("./commands");
@@ -184,8 +185,16 @@ const createIncoming = (strapi, config, processComment) => {
       if (latest) dependencies.latestPaymentId = latest.messageId;
     }
     const needsPositions = rows.some((row) => row.kind === "items") && rows.some((row) => row.kind === "tracking");
-    if (!needsPositions && !rows.some((row) => row.kind === "addition" || row.kind === "status")) return dependencies;
-    const order = await tableOf(trx, dependencyFields).where({ id: orderId }).first(dependencyFields.columns);
+    const hasStatus = rows.some((row) => row.kind === "status");
+    if (!needsPositions && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
+    const query = tableOf(trx, dependencyFields).where({ id: orderId });
+    if (hasStatus && rows.some((row) => commands.get(row.id)?.kind === "resume")) {
+      query.leftJoin(TRACKING, `${TRACKING}.order_id`, `${dependencyFields.name}.id`).select({
+        statusChangedAt: orders.columns.statusChangedAt, trackingTotal: "total", trackingStamp: "status_stamp",
+      });
+    }
+    const order = await query.first(dependencyFields.columns);
+    dependencies.trackingPaused = order?.trackingTotal > 0 && order.trackingStamp !== statusStamp(order);
     const waiting = rows.filter((row) => row.kind === "status" && !row.is_edit && row.ready_at > now)
       .map((row) => row.message_id);
     if (waiting.length) {

@@ -4,6 +4,7 @@ import { SortSelect } from "@/componets/molecules/SortControl";
 import { Filter, StickyFilterBar } from "@/componets/organisms";
 import { FC, PropsWithChildren } from "react";
 
+import { useSavedPrice } from "@/hooks/useSavedPrice";
 import type { InitialFilter } from "@/utils/catalog/filterBrands";
 import type { FilterScope } from "@/utils/catalog/filterFacets";
 
@@ -25,6 +26,8 @@ const WrapperProductWithFilter: FC<WrapperProductWithFilterProps> = ({
   filterMissing,
   initialFilter
 }) => {
+  useSavedPrice({ filterReady: Boolean(initialFilter), fetchFilterProduct });
+
   return (
     <div className="flex flex-col md:flex-row relative">
       {!filterMissing && (

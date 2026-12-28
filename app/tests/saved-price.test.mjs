@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { createLoader, src } from "./support/load-tsx.mjs";
+
+const mount = (t, { search = "", saved, phone = true, blocked = false }) => {
+  const store = new Map(saved ? [["listingPrice::/hookah", saved]] : []);
+  const replaced = [];
+  const fetched = [];
+  const location = { pathname: "/uk/hookah", search, hash: "" };
+  const previous = globalThis.window;
+  globalThis.window = {
+    location,
+    matchMedia: () => ({ matches: phone }),
+    history: {
+      replaceState: (_state, _title, url) => {
+        replaced.push(url);
+        location.search = url.slice(url.indexOf("?"));
+      }
+    },
+    get sessionStorage() {
+      if (blocked) throw new Error("blocked");
+      return {
+        getItem: (key) => store.get(key) ?? null,
+        setItem: (key, value) => store.set(key, value),
+        removeItem: (key) => store.delete(key)
+      };
+    }
+  };
+  t.after(() => (globalThis.window = previous));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+
+  const ref = { current: null };
+  let effect;
+  const { useSavedPrice } = createLoader({
+    react: { useRef: () => ref, useEffect: (run) => (effect = run) },
+    "next/navigation": {
+      useSearchParams: () => new URLSearchParams(location.search)
+    },
+    "@/utils/navigation": { usePathname: () => "/hookah" }
+  })(resolve(src, "hooks/useSavedPrice.ts"));
+  const render = (filterReady = true) => {
+    useSavedPrice({
+      filterReady,
+      fetchFilterProduct: (values) => fetched.push(values)
+    });
+    effect();
+    t.mock.timers.tick(1);
+  };
+  return {
+    render,
+    replaced,
+    fetched,
+    stored: () => store.get("listingPrice::/hookah"),
+    go: (next) => (location.search = next)
+  };
+};
+
+const PRICE = "price.between=0%2C1933";
+
+test("a listing reopened without parameters gets the saved price back", (t) => {
+  const { render, replaced, fetched, stored } = mount(t, { saved: PRICE });
+  render();
+  render();
+  assert.deepEqual(replaced, [`/uk/hookah?${PRICE}`]);
+  assert.deepEqual(fetched, []);
+  assert.equal(stored(), PRICE);
+});
+
+test("the list is fetched directly while the filter form is not on the page", (t) => {
+  const { render, fetched } = mount(t, { saved: PRICE });
+  render(false);
+  assert.deepEqual(fetched, [{ price: { between: [0, 1933] } }]);
+});
+
+test("only the price is saved, and clearing it forgets it", (t) => {
+  const { render, replaced, stored, go } = mount(t, {
+    search: `?sort=cheap&page=2&brand.slug.in=hornet&${PRICE}`
+  });
+  render();
+  assert.equal(stored(), PRICE);
+  go("?sort=cheap");
+  render();
+  assert.equal(stored(), undefined);
+  go("");
+  render();
+  assert.deepEqual(replaced, []);
+});
+
+test("an address with its own parameters is left alone", (t) => {
+  for (const search of ["?sort=new", "?page=2", "?brand.slug.in=hornet"]) {
+    const { render, replaced, stored } = mount(t, { search, saved: PRICE });
+    render();
+    assert.deepEqual(replaced, []);
+    assert.equal(stored(), PRICE);
+    t.mock.timers.reset();
+  }
+});
+
+test("other parameters survive and the saved value cannot add foreign ones", (t) => {
+  const { render, replaced } = mount(t, {
+    search: "?utm_source=x",
+    saved: `${PRICE}&sort=cheap`
+  });
+  render();
+  assert.deepEqual(replaced, [`/uk/hookah?utm_source=x&${PRICE}`]);
+});
+
+test("wide screens and blocked storage keep the listing as it opened", (t) => {
+  for (const options of [{ phone: false }, { blocked: true }]) {
+    const { render, replaced } = mount(t, { saved: PRICE, ...options });
+    render();
+    assert.deepEqual(replaced, []);
+    t.mock.timers.reset();
+  }
+});

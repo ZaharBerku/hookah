@@ -2,6 +2,7 @@
 
 import { Icon, Portal } from "@/componets/atoms";
 import { ListViewButton } from "@/componets/molecules/ListViewSheet";
+import { PriceFilterChip } from "@/componets/molecules/PriceFilterChip";
 import { SortSheetButton } from "@/componets/molecules/SortControl";
 import clsx from "clsx";
 import { useTranslations } from "next-intl";
@@ -113,6 +114,7 @@ const StickyFilterBar: FC<StickyFilterBarProps> = ({
           </div>
         </div>
       </div>
+      <PriceFilterChip />
       {!knownMissing && (
         <Portal>
           <Filter

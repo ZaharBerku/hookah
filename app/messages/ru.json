@@ -10538,6 +10538,14 @@
       "submit": "Применить"
     },
     "brand": "Производитель",
+    "price": {
+      "from": "От, грн",
+      "to": "До, грн",
+      "above": "Цена от {from} грн",
+      "below": "Цена до {to} грн",
+      "between": "Цена {from}–{to} грн",
+      "reset": "Сбросить фильтр цены"
+    },
     "count": "{count, plural, one {# товар} few {# товара} many {# товаров} other {# товара}}",
     "toggles": {
       "inStock": "В наличии",

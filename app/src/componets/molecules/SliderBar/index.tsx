@@ -13,6 +13,14 @@ import {
   priceRangeFilter,
   priceRangeValue
 } from "@/utils/catalog/filters";
+import {
+  type PriceRange,
+  keepUnmovedPrice,
+  priceStep,
+  shownPriceRange
+} from "@/utils/catalog/priceRange";
+
+import { PriceInputs } from "./PriceInputs";
 
 type SliderBarProps = {
   min: number;
@@ -50,30 +58,43 @@ const SliderBar: FC<SliderBarProps> = ({
   const currentValue = priceRangeValue(values?.price, max) ?? value;
   const isPrice = name === PRICE_BETWEEN;
   const openTop = (price: number) => isPrice && price >= max;
+  const handleLabel = (price: number) =>
+    isPrice ? String(price) : formatPrice(price);
   const topLabel = (price: number) =>
-    openTop(price) ? `${formatPrice(price)}+` : formatPrice(price);
+    openTop(price) ? `${formatPrice(price)}+` : handleLabel(price);
+  const priceRange = shownPriceRange(currentValue, min, max);
+  const setPrice = (range: PriceRange) => {
+    const { between, gte } = priceRangeFilter(range, min, max);
+    setFieldValue(PRICE_BETWEEN, between);
+    setFieldValue(PRICE_FROM, gte);
+  };
+  const setPriceInUrl = (range: PriceRange) => {
+    const { between, gte } = priceRangeFilter(range, min, max);
+    updateURLParamsMany({ [PRICE_BETWEEN]: between, [PRICE_FROM]: gte });
+  };
   const handleChange = (data: number | number[]) => {
     if (!name) return;
     if (!isPrice || !Array.isArray(data)) return setFieldValue(name, data);
-    const { between, gte } = priceRangeFilter(data, min, max);
-    setFieldValue(PRICE_BETWEEN, between);
-    setFieldValue(PRICE_FROM, gte);
+    setPrice(keepUnmovedPrice(data, priceRange, min, max));
   };
   const handleChangeComplete = (data: number | number[]) => {
     if (!name || !syncUrl) return;
     if (!isPrice || !Array.isArray(data)) return updateURLParams(name, data);
-    const { between, gte } = priceRangeFilter(data, min, max);
-    updateURLParamsMany({ [PRICE_BETWEEN]: between, [PRICE_FROM]: gte });
+    setPriceInUrl(keepUnmovedPrice(data, priceRange, min, max));
+  };
+  const handleTyped = (range: PriceRange) => {
+    setPrice(range);
+    if (syncUrl) setPriceInUrl(range);
   };
 
-  return (
+  const slider = (
     <div className="flex pt-12 pb-1 px-2 justify-start items-center">
       <Slider
         range
         ariaLabelForHandle={[t("priceFrom"), t("priceTo")]}
         ariaValueTextFormatterForHandle={[
-          String,
-          (price) => (openTop(price) ? `${price}+` : String(price))
+          () => String(priceRange[0]),
+          () => `${priceRange[1]}${openTop(priceRange[1]) ? "+" : ""}`
         ]}
         tabIndex={tabIndex}
         onChange={handleChange}
@@ -81,6 +102,7 @@ const SliderBar: FC<SliderBarProps> = ({
         value={currentValue}
         disabled={disabled}
         pushable={true}
+        step={isPrice ? priceStep(min, max) : undefined}
         min={min}
         max={max}
         defaultValue={value}
@@ -97,11 +119,26 @@ const SliderBar: FC<SliderBarProps> = ({
         }}
         handleStyle={
           {
-            ["--before-text-1"]: `"${formatPrice(currentValue?.at(0) ?? min)}"`,
+            ["--before-text-1"]: `"${handleLabel(currentValue?.at(0) ?? min)}"`,
             ["--before-text-2"]: `"${topLabel(currentValue?.at(1) ?? max)}"`
           } as any
         }
         dotStyle={{ border: "none", backgroundColor: "transparent" }}
+      />
+    </div>
+  );
+
+  if (!isPrice) return slider;
+  return (
+    <div className="flex flex-col gap-5">
+      {slider}
+      <PriceInputs
+        range={priceRange}
+        min={min}
+        max={max}
+        disabled={disabled}
+        live={!syncUrl}
+        onChange={handleTyped}
       />
     </div>
   );

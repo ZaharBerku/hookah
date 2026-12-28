@@ -253,6 +253,10 @@ const graphql = async (query, variables, token = storefrontToken) => {
 const errorDetails = (response) =>
   response.errors?.[0]?.extensions?.error?.details;
 
+/** The text of a part the way every sender writes it: the second line names the order and the part. */
+const postText = (order, part = 1, total = 1) =>
+  `${part === 1 ? `🔄 ${PROCESSING}` : ""}\n    № ${order.id}${total > 1 ? ` (${part}/${total})` : ""}\nКлієнт`;
+
 let phoneSequence = 1000000;
 
 const storefrontOrder = (items, extra = {}) => ({
@@ -398,7 +402,7 @@ describe("storefront GraphQL with the API token", () => {
 
     const mark = await request(`/api/orders/${order.id}/mark-notified`, {
       token: storefrontToken,
-      body: { posts: [{ messageId: 987001, text: "🔄 В обробці\nrepost" }] },
+      body: { posts: [{ messageId: 987001, text: postText(order) }] },
     });
     assert.equal(mark.status, 200, JSON.stringify(mark.body));
     await f.updateOrder(order, { orderStatus: SHIPPED });
@@ -798,7 +802,7 @@ describe("notification routes by numeric order id", () => {
       { compositeId: coal.compositeId, quantity: 1 },
     ]);
     const path = `/api/orders/${order.id}/mark-notified`;
-    const posts = [{ messageId: 4101, text: "🔄 В обробці\nКлієнт" }];
+    const posts = [{ messageId: 4101, text: postText(order) }];
     const first = await request(path, {
       token: storefrontToken,
       body: { posts },
@@ -824,31 +828,39 @@ describe("notification routes by numeric order id", () => {
   });
 
   test("mark-notified refuses malformed or incomplete posts and leaves the order unnotified", async () => {
-    const valid = { messageId: 4201, text: "text" };
-    const bad = [
-      Array.from({ length: 11 }, (_, i) => ({ messageId: 4300 + i, text: "t" })),
-      [{ messageId: -5, text: "t" }],
-      [{ messageId: 0, text: "t" }],
-      [{ messageId: 1.5, text: "t" }],
-      [{ messageId: "7", text: "t" }],
-      [{ messageId: 4202, text: "" }],
-      [{ messageId: 4203, text: "x".repeat(16385) }],
-      [{ messageId: 4204, text: 5 }],
-      [valid, null],
-      [],
-      [{ messageId: 4204, text: `🔄 ${PROCESSING}\n    № 1 (1/2)\nКлієнт` }],
-      "nope",
-    ];
-    for (const posts of bad) {
+    const bad = {
+      "too many posts without display data": (text) => Array.from({ length: 11 }, (_, i) => ({ messageId: 4300 + i, text: text(i + 1, 11) })),
+      "a negative message ID": (text) => [{ messageId: -5, text: text() }],
+      "a message ID of 0": (text) => [{ messageId: 0, text: text() }],
+      "a fractional message ID": (text) => [{ messageId: 1.5, text: text() }],
+      "a message ID in a string": (text) => [{ messageId: "7", text: text() }],
+      "an empty text": () => [{ messageId: 4202, text: "" }],
+      "a text over the limit": (text) => [{ messageId: 4203, text: text().padEnd(16385, "x") }],
+      "a text that is no string": () => [{ messageId: 4204, text: 5 }],
+      "a post that is no object": (text) => [{ messageId: 4201, text: text(1, 2) }, null],
+      "no posts": () => [],
+      "no list": () => "nope",
+      "the first part only": (text) => [{ messageId: 4204, text: text(1, 2) }],
+      "the parts in another order": (text) => [{ messageId: 4201, text: text(2, 2) }, { messageId: 4204, text: text(1, 2) }],
+      "a part twice": (text) => [{ messageId: 4201, text: text(1, 2) }, { messageId: 4204, text: text(1, 2) }],
+      "two whole orders": (text) => [{ messageId: 4201, text: text() }, { messageId: 4204, text: text() }],
+      "a fraction of one part": (text, mark) => [{ messageId: 4204, text: text().replace(mark, `${mark} (1/1)`) }],
+      "a broken fraction": (text, mark) => [{ messageId: 4204, text: text().replace(mark, `${mark} (1/x)`) }],
+      "no order number": (text, mark) => [{ messageId: 4204, text: text().replace(mark, "") }],
+      "the number of another order": (text, mark) => [{ messageId: 4204, text: text().replace(mark, "№ 9999999") }],
+      "the number one line lower": (text, mark) => [{ messageId: 4204, text: text().replace(mark, `\n    ${mark}`) }],
+      "a wrong number above the right one": (text, mark) => [{ messageId: 4204, text: text().replace(mark, `№ 9999999 (1/x)\n    ${mark}`) }],
+    };
+    for (const [label, build] of Object.entries(bad)) {
       const coal = await f.catalog.coal();
       const order = await f.createOrder([
         { compositeId: coal.compositeId, quantity: 1 },
       ]);
+      const posts = build((part, total) => postText(order, part, total), `№ ${order.id}`);
       const response = await request(`/api/orders/${order.id}/mark-notified`, {
         token: storefrontToken,
         body: { posts },
       });
-      const label = JSON.stringify(posts).slice(0, 80);
       assert.equal(response.status, 400, label);
       assert.equal(response.body.error.message, "Posts are invalid", label);
       const row = await f.orderRow(order);
@@ -874,7 +886,7 @@ describe("notification routes by numeric order id", () => {
     const mark = (order, body) =>
       request(`/api/orders/${order.id}/mark-notified`, { token: storefrontToken, body });
     const order = await newOrder();
-    const posts = [{ messageId: 4601, text: "text" }];
+    const posts = [{ messageId: 4601, text: postText(order) }];
     const delivery = { version: 1, owner: "o".repeat(16), outcome: "not-sent" };
     for (const body of [
       { post: posts }, { delivery }, { posts, delivery }, { posts: null }, [], [{}], { silence: true },
@@ -900,11 +912,11 @@ describe("notification routes by numeric order id", () => {
     ];
     const mark = (target, posts) =>
       request(`/api/orders/${target.id}/mark-notified`, { token: storefrontToken, body: { posts } });
-    const taken = { messageId: 4252, text: `🔄 ${PROCESSING}\nowner` };
+    const taken = { messageId: 4252, text: postText(owner) };
     assert.equal((await mark(owner, [taken])).status, 200);
     const response = await mark(order, [
-      { messageId: 4251, text: `🔄 ${PROCESSING}\nКлієнт` },
-      { messageId: taken.messageId, text: "continued" },
+      { messageId: 4251, text: postText(order, 1, 2) },
+      { messageId: taken.messageId, text: postText(order, 2, 2) },
     ]);
     assert.equal(response.status, 409, response.text);
     const row = await f.orderRow(order);
@@ -920,7 +932,7 @@ describe("notification routes by numeric order id", () => {
     const order = await f.createOrder([
       { compositeId: coal.compositeId, quantity: 1 },
     ]);
-    const text = `🔄 В обробці\n${"&amp;".repeat(1000)}`.slice(0, 5000);
+    const text = `${postText(order)}\n${"&amp;".repeat(1000)}`.slice(0, 5000);
     const response = await request(`/api/orders/${order.id}/mark-notified`, {
       token: storefrontToken,
       body: { posts: [{ messageId: 4401, text }] },
@@ -966,7 +978,7 @@ describe("notification routes by numeric order id", () => {
       for (const [order, messageId] of [[changed, 4501], [fresh, 4502]]) {
         const response = await request(`/api/orders/${order.id}/mark-notified`, {
           token: storefrontToken,
-          body: { posts: [{ messageId, text: `🔄 ${PROCESSING}\nКлієнт` }] },
+          body: { posts: [{ messageId, text: postText(order) }] },
         });
         assert.equal(response.status, 200, response.text);
       }

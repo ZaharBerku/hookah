@@ -69,30 +69,45 @@ const keepDelivery = (delivery) => {
 
 const takeBack = (part) => Object.assign(part, { state: "waiting", owner: null });
 
-/** When a sender started, by the time in its ID. Null when there is none or it is too far ahead to be trusted. */
-const startOf = (owner, now) => {
-  const startedAt = Number(TIMED_OWNER.exec(owner)?.[1]);
-  return startedAt <= now.getTime() + NOTIFY_CLAIM_TTL_MS ? startedAt : null;
+/** When a sender started, by the time in its ID. Null when the ID does not say. */
+const startOf = (owner) => {
+  const startedAt = TIMED_OWNER.exec(owner)?.[1];
+  return startedAt === undefined ? null : Number(startedAt);
+};
+
+/**
+ * Takes a released sender off the list without letting it back. A time in the past ends the turn of all that started no
+ * later. A time that is still ahead widens a range of its own, so a fast clock does not hold back the present.
+ */
+const forget = (delivery, owner, now) => {
+  const startedAt = startOf(owner);
+  const endPast = (time) => (delivery.releasedThrough = Math.max(time, delivery.releasedThrough ?? 0));
+  const [from, to] = delivery.releasedAhead ?? [];
+  if (startedAt === null) delivery.releasedUntimed = true;
+  else if (startedAt <= now.getTime()) endPast(startedAt);
+  else if (to > now.getTime()) delivery.releasedAhead = [Math.min(from, startedAt), Math.max(to, startedAt)];
+  else {
+    if (to !== undefined) endPast(to);
+    delivery.releasedAhead = [startedAt, startedAt];
+  }
 };
 
 /** Ends the turn of `owner` for good. A call of it that the network has delayed gets no part any more. */
 const release = (delivery, owner, now) => {
-  const known = (delivery.released ?? []).filter((other) => other !== owner);
-  // Forgetting a sender ends the turn of all that started no later. Without its time all such senders wait for a while.
-  if (known.length === MAX_REMEMBERED) {
-    const startedAt = startOf(known.shift(), now);
-    if (startedAt === null) delivery.refusedUntil = leaseFrom(now);
-    else delivery.releasedThrough = Math.max(startedAt, delivery.releasedThrough ?? 0);
-  }
-  delivery.released = [...known, owner];
+  const latestFirst = [...new Set([...(delivery.released ?? []), owner])]
+    .sort((a, b) => (startOf(b) ?? 0) - (startOf(a) ?? 0));
+  delivery.released = latestFirst.slice(0, MAX_REMEMBERED);
+  for (const forgotten of latestFirst.slice(MAX_REMEMBERED)) forget(delivery, forgotten, now);
   if (delivery.owner === owner) Object.assign(delivery, { owner: null, leaseUntil: null });
 };
 
-const isReleased = (delivery, owner, now) => {
+const isReleased = (delivery, owner) => {
   if (!delivery || delivery.owner === owner) return false;
   if (delivery.released?.includes(owner)) return true;
-  const startedAt = startOf(owner, now);
-  return startedAt === null ? timeOf(delivery.refusedUntil) > now.getTime() : startedAt <= delivery.releasedThrough;
+  const startedAt = startOf(owner);
+  if (startedAt === null) return delivery.releasedUntimed === true;
+  const [from, to] = delivery.releasedAhead ?? [];
+  return startedAt <= delivery.releasedThrough || (startedAt >= from && startedAt <= to);
 };
 
 const isComplete = (delivery) => delivery.parts.every((part) => part.state === "sent");
@@ -205,7 +220,7 @@ const claimDelivery = async (strapi, orderId, { owner, parts = null, repost = fa
     const answer = (delivery) => ({ notified, posted, delivery });
     let { delivery } = order;
 
-    if (isReleased(delivery, owner, now)) return answer({ state: "paused" });
+    if (isReleased(delivery, owner)) return answer({ state: "paused" });
     if (isLeased(order, now)) {
       const asked = delivery?.parts.findIndex((part) => part.state === "sending" && part.owner === owner) ?? -1;
       return answer(asked >= 0 ? instructionOf(delivery, asked) : { state: "busy" });

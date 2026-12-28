@@ -47,7 +47,7 @@ const takeMessage = async (trx, t, messageId, deliveryId, { data = {}, now = new
 const storedCopy = async (trx, t, orderId, batch, messageId) => {
   const originals = await readOriginals(trx, t, orderId);
   if (!batch) {
-    const copy = splitCopies(originals.filter((post) => !post.deliveryId))
+    const copy = splitCopies(originals.filter((post) => !post.deliveryId), orderId)
       .find(({ posts }) => posts.some((post) => post.channelMessageId === messageId));
     return copy?.certain ? copy.posts : [];
   }

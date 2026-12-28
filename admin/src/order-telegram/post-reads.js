@@ -7,9 +7,6 @@ const { postMatchesItems, readTextDisplay } = require("./post-body");
 const { matchesDisplay, readPostDisplay } = require("./post-display");
 const { parseJson } = require("./post-tables");
 
-const NUMBER_LINE = /^\s*№ (\S+)(?: \((\d+)\/(\d+)\))?\s*$/mu;
-const PART_LINE = /^\s*№ \S+ \((\d+)\/(\d+)\)\s*$/mu;
-
 const hasSnapshot = (post) => post.snapshotVersion != null || post.snapshot != null;
 
 const withRightTotals = (display) => {
@@ -82,39 +79,42 @@ const copiesOf = (rows) => {
   return [...deliveries.values(), ...copies];
 };
 
-/** Whether the part numbers written in the texts, if any, are the ones of a whole copy. */
-const areAllParts = (texts) =>
-  texts.every((text, index) => {
-    const [, part, total] = PART_LINE.exec(text) ?? [];
-    return part === undefined || (Number(part) === index + 1 && Number(total) === texts.length);
-  });
+/** The mark of a part. Every sender writes it on the second line, above anything the buyer has typed. */
+const markOf = (orderId, part, total) => `№ ${orderId}${total > 1 ? ` (${part}/${total})` : ""}`;
+const markLineOf = (text) => (text.split("\n", 2)[1] ?? "").trim();
 
-const totalPartsOf = (post) => {
-  if (hasSnapshot(post)) return post.snapshot?.total;
-  const mark = NUMBER_LINE.exec(baseTextOf(post));
-  return mark ? Number(mark[3] ?? 1) : undefined;
+/** Whether the texts are the parts of one whole copy of the order. */
+const areAllParts = (texts, orderId) =>
+  texts.every((text, index) => markLineOf(text) === markOf(orderId, index + 1, texts.length));
+
+/** The size of the copy a stored post is from, null when its mark is not the one of this order and part. */
+const totalPartsOf = (post, orderId) => {
+  const line = markLineOf(baseTextOf(post));
+  const total = Number(/\/(\d+)\)$/.exec(line)?.[1] ?? 1);
+  if (post.part > total || line !== markOf(orderId, post.part, total)) return null;
+  const agrees = !hasSnapshot(post) || (post.snapshot?.part === post.part && post.snapshot.total === total);
+  return agrees ? total : null;
 };
 
 /**
  * Tells apart the copies of senders that stored no delivery ID. The parts of a copy went out in order, so a part follows
- * the previous one of its copy. A copy is `certain` when the same posts cannot be divided so that it would differ.
- * Without marks in the texts nothing shows which posts went out together, so then only first parts can be certain.
+ * the previous one of its copy. A copy is `certain` when it is whole and its posts cannot be divided in another way.
+ * A missing part leaves no copy of its size certain, a post without its right mark no copy of several parts.
  */
-const splitCopies = (posts) => {
+const splitCopies = (posts, orderId) => {
   const copies = [];
   for (const post of [...posts].sort((a, b) => a.channelMessageId - b.channelMessageId)) {
-    const total = totalPartsOf(post);
-    const open = post.part === 1 ? [] :
+    const total = totalPartsOf(post, orderId);
+    const open = post.part === 1 || total === null ? [] :
       copies.filter((copy) => copy.total === total && copy.posts.at(-1).part === post.part - 1);
-    if (open.length === 0) {
-      copies.push({ total, posts: [post], certain: true });
-      continue;
-    }
     if (open.length > 1) for (const copy of open) copy.certain = false;
-    open[0].posts.push(post);
+    if (open.length > 0) open[0].posts.push(post);
+    else copies.push({ total, posts: [post], certain: true });
   }
-  const unmarked = copies.filter(({ total }) => total === undefined);
-  if (unmarked.some((copy) => copy.posts.some((post) => post.part > 1))) for (const copy of unmarked) copy.certain = false;
+  const broken = copies.filter((copy) => copy.posts.length !== copy.total);
+  for (const copy of copies) {
+    if (broken.some(({ total }) => total === copy.total || (total === null && copy.total > 1))) copy.certain = false;
+  }
   return copies;
 };
 
@@ -133,18 +133,6 @@ const readOriginals = async (trx, t, orderId) => {
     .map((post) => ({ ...post, channelMessageId: Number(post.channelMessageId), snapshot: parseJson(post.snapshot) }));
 };
 
-/**
- * Whether no text of a copy is lost. A part can show no lines, so only its own text tells. The lines with the number of
- * the order name every part of the copy, or none of the texts has one.
- */
-const hasEveryText = (copy, orderId) => {
-  const texts = copy.map(baseTextOf);
-  if (texts.some((text) => text.trim() === "")) return false;
-  const marks = texts.map((text) => NUMBER_LINE.exec(text));
-  return marks.every((mark) => mark === null) || marks.every((mark, index) =>
-    mark?.[1] === String(orderId) && Number(mark[2] ?? 1) === index + 1 && Number(mark[3] ?? 1) === texts.length);
-};
-
 /** What a whole copy without display data shows. Its texts have to hold every line and total. */
 const readCopyText = (copy) => {
   const inOrder = copy.every((post, index) =>
@@ -153,19 +141,20 @@ const readCopyText = (copy) => {
 };
 
 /**
- * The number of posts in the first copy of an order, 0 when it has no posts. Null when a copy is damaged or could be
- * divided in another way, or when two copies show different lines: such posts do not prove what was sent.
+ * The number of posts in the first copy of an order, 0 when it has no posts. Null when a copy is damaged, misses a part
+ * or could be divided in another way, or when two copies show different lines: such posts do not prove what was sent.
  */
 const countPostedParts = async (trx, t, orderId) => {
   const originals = await readOriginals(trx, t, orderId);
   if (originals.length === 0) return 0;
-  const older = splitCopies(originals.filter((post) => !post.deliveryId));
+  const older = splitCopies(originals.filter((post) => !post.deliveryId), orderId);
   if (older.some(({ certain }) => !certain)) return null;
   const copies = [
     ...copiesOf(originals.filter((post) => post.deliveryId)),
     ...older.map(({ posts }) => posts.map(storedPost)),
   ];
-  if (!copies.every((copy) => hasEveryText(copy, orderId))) return null;
+  // A part can show no lines, so only its own mark tells that its text is not lost.
+  if (!copies.every((copy) => areAllParts(copy.map(baseTextOf), orderId))) return null;
   const displays = copies.map((copy) => readOrderDisplay(copy));
   const texts = copies.filter((_, index) => displays[index] === undefined).map(readCopyText);
   const agree = !texts.includes(null) && texts.every((text) => isDeepStrictEqual(text, texts[0])) &&

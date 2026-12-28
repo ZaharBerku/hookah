@@ -12,6 +12,7 @@ import { fakeClient } from "./support/telegram-client.mjs";
 
 const require = createRequire(import.meta.url);
 const { ORDER_POST_UID } = require("../src/order-telegram/content-types");
+const { claimDelivery, recordPart } = require("../src/order-telegram/delivery");
 const { findPostByThread, linesMatchPost, registerOrderPosts } = require("../src/order-telegram/posts");
 const { readPostedOrder } = require("../src/order-telegram/post-reads");
 const { keycap } = require("../src/order-telegram/post-display");
@@ -789,20 +790,149 @@ describe("a call that arrives after its sender has given up", () => {
     }
   }
 
-  test("senders that do not say when they started wait for a while once too many have given up", async () => {
-    const order = await shortOrder();
-    const first = owner();
-    await cancel(order, first);
-    for (let round = 0; round < 10; round += 1) await cancel(order, owner());
-    for (const late of [first, owner()]) assert.deepEqual((await claimAs(order, late)).delivery, { state: "paused" });
-    const known = sender();
-    assert.equal((await claimAs(order, known)).delivery.state, "next");
-    await cancel(order, known);
+  const MINUTE = 60 * 1000;
+  const DAY = 24 * 60 * MINUTE;
+  /** An order whose calls reach the CMS at chosen times, in ms from the start. A sender can have a clock that is ahead. */
+  const timeline = async () => {
+    const order = await shortOrder(1);
+    const parts = await render(order);
+    const start = Date.now();
+    return {
+      order,
+      startedAt: (time) => sender(start + time),
+      cancel: async (claimant, time) => {
+        const step = await recordPart(strapi, order.id, { owner: claimant, outcome: "not-sent" }, new Date(start + time));
+        assert.deepEqual(step, { state: "paused" });
+      },
+      claim: async (claimant, time) =>
+        (await claimDelivery(strapi, order.id, { owner: claimant, parts }, new Date(start + time))).delivery.state,
+    };
+  };
+  const statesOf = async (claimants, ask) => {
+    const states = [];
+    for (const claimant of claimants) states.push(await ask(claimant));
+    return states;
+  };
+
+  for (const ahead of [0, 119_000, 121_000, DAY]) {
+    for (const later of [1500, 3 * MINUTE + ahead]) {
+      test(`11 senders cancelled with a clock ${ahead / 1000} s ahead get no part after ${later / 1000} s, a new one does`, async () => {
+        const { order, startedAt, cancel, claim } = await timeline();
+        const cancelled = Array.from({ length: 11 }, (_, index) => startedAt(ahead + index));
+        for (const [index, claimant] of cancelled.entries()) await cancel(claimant, index);
+        assert.deepEqual(await statesOf(cancelled, (claimant) => claim(claimant, later)), cancelled.map(() => "paused"));
+        assert.equal(await claim(startedAt(later + 1), later + 1), "next");
+        assert.equal((await read(order)).notifyDelivery.released.length, 10);
+      });
+    }
+  }
+
+  test("a sender with a clock two minutes ahead stays cancelled when ten others give up after it", async () => {
+    const { startedAt, cancel, claim } = await timeline();
+    const first = startedAt(121_000);
+    await cancel(first, 0);
+    for (let time = 1; time <= 10; time += 1) await cancel(startedAt(time), time);
+    const times = [11, 1500, 120_999, 121_001, 5 * MINUTE, 2 * DAY];
+    assert.deepEqual(await statesOf(times, (time) => claim(first, time)), times.map(() => "paused"));
+    assert.equal(await claim(startedAt(1501), 1501), "next");
+  });
+
+  test("senders with a fast clock that give up again and again stay cancelled and do not hold back the others", async () => {
+    const { startedAt, cancel, claim } = await timeline();
+    const cancelled = [];
+    for (let time = 0; time < 50 * MINUTE; time += 10 * MINUTE) {
+      for (let index = 0; index < 12; index += 1) {
+        cancelled.push(startedAt(time + 119_000 + index));
+        await cancel(cancelled.at(-1), time + index);
+      }
+      const ordinary = startedAt(time + 1500);
+      assert.equal(await claim(ordinary, time + 1500), "next", `${time / MINUTE} min`);
+      await cancel(ordinary, time + 1600);
+      cancelled.push(ordinary);
+    }
+    for (const time of [41 * MINUTE, 50 * MINUTE, DAY]) {
+      assert.deepEqual(await statesOf(cancelled, (claimant) => claim(claimant, time)), cancelled.map(() => "paused"));
+    }
+  });
+
+  test("a sender forgotten while its time was still ahead stays cancelled once that time has passed", async () => {
+    const { startedAt, cancel, claim } = await timeline();
+    for (let index = 0; index < 10; index += 1) await cancel(startedAt(DAY + index), 0);
+    const cancelled = [];
+    for (const time of [0, 10 * MINUTE, 20 * MINUTE]) {
+      for (const ahead of [119_000, 100_000, 130_000]) {
+        cancelled.push(startedAt(time + ahead));
+        await cancel(cancelled.at(-1), time);
+      }
+    }
+    for (const time of [20 * MINUTE, 21 * MINUTE, 30 * MINUTE]) {
+      assert.deepEqual(await statesOf(cancelled, (claimant) => claim(claimant, time)), cancelled.map(() => "paused"));
+    }
+    assert.equal(await claim(startedAt(21 * MINUTE), 21 * MINUTE), "next");
+  });
+
+  test("a late cancellation of an early sender does not let later ones back", async () => {
+    const { startedAt, cancel, claim } = await timeline();
+    const cancelled = Array.from({ length: 12 }, (_, index) => startedAt(100 + index));
+    for (const [index, claimant] of cancelled.entries()) await cancel(claimant, 200 + index);
+    await cancel(startedAt(0), 300);
+    assert.deepEqual(await statesOf(cancelled, (claimant) => claim(claimant, 400)), cancelled.map(() => "paused"));
+    assert.equal(await claim(startedAt(401), 401), "next");
+  });
+
+  test("two senders with fast clocks do not hold back one that starts between their times, however many others give up", async () => {
+    const { startedAt, cancel, claim } = await timeline();
+    const fast = [startedAt(100_000), startedAt(140_000)];
+    for (const claimant of fast) await cancel(claimant, 0);
+    for (let time = 1; time <= 20; time += 1) await cancel(startedAt(time), time);
+    assert.deepEqual(await statesOf(fast, (claimant) => claim(claimant, 120_000)), ["paused", "paused"]);
+    assert.equal(await claim(startedAt(120_000), 120_000), "next");
+  });
+
+  test("a sender that starts among forgotten ones of a fast clock waits no longer than that clock was ahead", async () => {
+    const { startedAt, cancel, claim } = await timeline();
+    for (const time of [0, MINUTE]) {
+      for (let index = 0; index < 12; index += 1) await cancel(startedAt(time + 119_000 + index), time + index);
+    }
+    assert.equal(await claim(startedAt(130_000), 130_000), "paused");
+    assert.equal(await claim(startedAt(180_000), 180_000), "next");
+  });
+
+  test("cancellations of any clocks in any order leave no way back and little to store", async () => {
+    const { order, startedAt, cancel, claim } = await timeline();
+    const clocks = [0, 0, -1, -3 * MINUTE, 90_000, 119_000, 121_000, DAY];
+    let seed = 7;
+    const random = (limit) => (seed = (seed * 48271) % 2147483647) % limit;
+    const cancelled = [];
+    let time = 0;
+    for (let index = 0; index < 60; index += 1) {
+      time += random(40_000);
+      const claimant = index % 9 === 4 ? owner() : startedAt(time + clocks[random(clocks.length)]);
+      await cancel(claimant, time);
+      cancelled.push(claimant);
+    }
+    for (const later of [0, 1500, 2 * MINUTE, 3 * MINUTE, DAY]) {
+      assert.deepEqual(await statesOf(cancelled, (claimant) => claim(claimant, time + later)), cancelled.map(() => "paused"), `${later} ms`);
+    }
     const { notifyDelivery } = await read(order);
-    assert.ok(new Date(notifyDelivery.refusedUntil) - Date.now() <= 2 * 60 * 1000);
-    const past = new Date(Date.now() - 1000).toISOString();
-    await f.orders().where("id", order.id).update({ notify_delivery: JSON.stringify({ ...notifyDelivery, refusedUntil: past }) });
-    assert.equal((await claimAs(order, owner())).delivery.state, "next");
+    assert.equal(notifyDelivery.released.length, 10);
+    assert.deepEqual(notifyDelivery.parts, []);
+    assert.ok(JSON.stringify(notifyDelivery).length < 1000);
+    assert.equal(await claim(startedAt(time + 2 * DAY), time + 2 * DAY), "next");
+  });
+
+  test("senders that do not say when they started get no part any more once one of them is forgotten", async () => {
+    const { startedAt, cancel, claim } = await timeline();
+    const first = owner();
+    await cancel(first, 0);
+    for (let time = 1; time <= 9; time += 1) await cancel(owner(), time);
+    const early = owner();
+    assert.equal(await claim(early, 10), "next");
+    await cancel(early, 11);
+    for (const time of [12, 3 * MINUTE, DAY]) {
+      assert.deepEqual(await statesOf([first, early, owner()], (claimant) => claim(claimant, time)), Array(3).fill("paused"));
+    }
+    assert.equal(await claim(startedAt(DAY + 1), DAY + 1), "next");
   });
 
   test("a sender whose clock is far ahead does not hold back the others once it is forgotten", async () => {
@@ -814,15 +944,18 @@ describe("a call that arrives after its sender has given up", () => {
     assert.equal((await deliver(order)).outcome, "sent");
   });
 
-  test("the sender at work keeps its turn while later ones give up", async () => {
-    const order = await longOrder();
-    const first = sender();
-    const { delivery: step } = await claimAs(order, first);
-    for (let round = 1; round <= 12; round += 1) await cancel(order, sender(Date.now() + round));
-    assert.deepEqual((await claimAs(order, first)).delivery, step);
-    const { delivery: next } = (await recordAs(order, first, step, { outcome: "sent", messageId: (messageId += 1), more: true })).body.data;
-    assert.deepEqual([next.state, next.part], ["next", 2]);
-  });
+  for (const ahead of [0, 119_000]) {
+    test(`the sender at work keeps its turn while others give up${ahead ? ", all with a fast clock" : ""}`, async () => {
+      const order = await longOrder();
+      const now = Date.now() + ahead;
+      const first = sender(now + 6);
+      const { delivery: step } = await claimAs(order, first);
+      for (let round = 1; round <= 22; round += 1) await cancel(order, sender(now + round));
+      assert.deepEqual((await claimAs(order, first)).delivery, step);
+      const { delivery: next } = (await recordAs(order, first, step, { outcome: "sent", messageId: (messageId += 1), more: true })).body.data;
+      assert.deepEqual([next.state, next.part], ["next", 2]);
+    });
+  }
 
   test("a cancellation without a delivery neither ends the claim of a sender without parts nor touches a posted order", async () => {
     const order = await shortOrder();
@@ -976,19 +1109,50 @@ describe("silenced orders, older senders and missing rights", () => {
     assert.deepEqual(ids, [ids[0], ids[0], ids[2], ids[2]]);
   });
 
-  test("two old posts without marks are not confirmed as one copy", async () => {
-    const order = await shortOrder();
-    const [one, two] = ["🔄\nBuyer", "Items"].map((text) => ({ messageId: (messageId += 1), text }));
-    await registerOrderPosts(strapi, order.id, [one]);
-    await registerOrderPosts(strapi, order.id, [two], { firstPart: 2 });
-    await f.db("order_posts").whereIn("channel_message_id", [one.messageId, two.messageId]).update({ delivery_id: null });
+  test("an old copy is confirmed after its header has changed, but not after its body has", async () => {
+    const order = await longOrder();
+    const posts = (await render(order)).map(({ text }) => ({ messageId: (messageId += 1), text }));
+    const rows = () => f.db("order_posts").whereIn("channel_message_id", posts.map((post) => post.messageId));
+    const mark = () => call(order, "mark-notified", { posts });
+    assert.equal((await mark()).status, 200);
+    await rows().update({ delivery_id: null });
+    await f.updateOrder(order, { orderStatus: SHIPPED });
+    await waitForHeader(order, `${EMOJI_BY_STATUS[SHIPPED]} ${SHIPPED}`);
+    await f.orders().where("id", order.id).update({ posted_at: null, notified_at: null });
+    assert.deepEqual((await mark()).body, { data: { id: order.id, marked: true, posts: 2 } });
+    await strapi.db.settleTransactionHooks();
+    assert.deepEqual(await state(order), FINISHED);
+
+    const [first] = await storedPosts(order);
+    await rows().where("channel_message_id", posts[0].messageId).update({ text: first.text.replace("Buyer", "Other") });
     await f.orders().where("id", order.id).update({ posted_at: null, notified_at: null });
     const before = await storedPosts(order);
-    for (const posts of [[one, two], [one]]) assert.equal((await call(order, "mark-notified", { posts })).status, 409);
+    assert.equal((await mark()).status, 409);
     await strapi.db.settleTransactionHooks();
     assert.deepEqual(await state(order), { ...PENDING, parts: null });
     assert.deepEqual(await storedPosts(order), before);
   });
+
+  for (const [name, mark] of [["without marks", () => "Buyer"], ["that each name the whole order", (order) => `    № ${order.id}`]]) {
+    test(`two old posts ${name} are not confirmed as one copy`, async () => {
+      const order = await shortOrder();
+      const [one, two] = ["🔄", ""].map((header) => ({ messageId: (messageId += 1), text: `${header}\n${mark(order)}\nItems` }));
+      await registerOrderPosts(strapi, order.id, [one]);
+      await registerOrderPosts(strapi, order.id, [two], { firstPart: 2 });
+      await f.db("order_posts").whereIn("channel_message_id", [one.messageId, two.messageId]).update({ delivery_id: null });
+      await f.orders().where("id", order.id).update({ posted_at: null, notified_at: null });
+      const before = await storedPosts(order);
+      const named = [one, two].map((post, index) => ({ ...post, text: post.text.replace(/\n.*\n/, `\n    № ${order.id} (${index + 1}/2)\n`) }));
+      for (const [posts, status] of [[[one, two], 400], [[two, one], 400], [named, 409]]) {
+        assert.equal((await call(order, "mark-notified", { posts })).status, status);
+      }
+      await assert.rejects(registerOrderPosts(strapi, order.id, [one, two]), { name: "PostConflictError" });
+      assert.equal((await deliver(order)).reason, "CONFLICT");
+      await strapi.db.settleTransactionHooks();
+      assert.deepEqual(await state(order), { ...PENDING, parts: null });
+      assert.deepEqual(await storedPosts(order), before);
+    });
+  }
 
   test("a token without the claim right leaves the order recoverable and sends nothing", async (t) => {
     const order = await shortOrder();
@@ -1051,6 +1215,67 @@ describe("silenced orders, older senders and missing rights", () => {
     assert.equal((await call({ id: 999999 }, "claim-notification", { delivery: valid })).body.error.details.code, "ORDER_NOT_FOUND");
     assert.deepEqual(await state(order), { ...PENDING, parts: null });
   });
+});
+
+describe("parts that do not name their order and place", () => {
+  const buyerLine = "№ 9000000 (2/3)";
+  const variants = {
+    "no order number": [shortOrder, 0, () => ""],
+    "the number of another order": [shortOrder, 0, () => "№ 9999999"],
+    "the number one line lower": [shortOrder, 0, (mark) => `\n    ${mark}`],
+    "a broken fraction": [shortOrder, 0, (mark) => `${mark} (1/x)`],
+    "a fraction of one part": [shortOrder, 0, (mark) => `${mark} (1/1)`],
+    "a wrong number above the right one": [shortOrder, 0, (mark) => `№ 9999999 (1/x)\n    ${mark}`],
+    "a first part without its fraction": [longOrder, 0, (mark) => mark.replace(" (1/2)", "")],
+    "a last part without its fraction": [longOrder, 1, (mark) => mark.replace(" (2/2)", "")],
+    "the same part twice": [longOrder, 1, (mark) => mark.replace("2/2", "1/2")],
+    "a part of a longer copy": [longOrder, 0, (mark) => mark.replace("1/2", "1/3")],
+  };
+  for (const [name, [create, index, change]] of Object.entries(variants)) {
+    test(`${name} is refused before anything is stored or sent`, async () => {
+      const order = await create();
+      const parts = await render(order);
+      const mark = `№ ${order.id}${parts.length > 1 ? ` (${index + 1}/${parts.length})` : ""}`;
+      const text = parts[index].text.replace(mark, change(mark));
+      assert.notEqual(text, parts[index].text);
+      for (const structured of [true, false]) {
+        const wrong = parts.map((part, other) => ({ text: other === index ? text : part.text, ...(structured && { snapshot: part.snapshot }) }));
+        const posts = wrong.map((part) => ({ ...part, messageId: (messageId += 1) }));
+        const marked = await call(order, "mark-notified", { posts });
+        assert.deepEqual([marked.status, marked.body.error?.message], [400, "Posts are invalid"]);
+        const claimed = await call(order, "claim-notification", { delivery: { version: 1, owner: sender(), parts: wrong } });
+        assert.deepEqual([claimed.status, claimed.body.error?.details?.code], [400, "PARTS_INVALID"]);
+        await expireLease(order);
+        assert.deepEqual(await state(order), { ...PENDING, parts: null });
+        assert.deepEqual(await storedPosts(order), []);
+      }
+      assert.equal((await deliver(order)).outcome, "sent");
+      await assertRegistered(order, parts);
+    });
+  }
+
+  for (const [name, create] of [["one part", shortOrder], ["several parts", longOrder]]) {
+    test(`a line of the buyer that looks like a mark does not matter in ${name}`, async () => {
+      const orders = [await create(), await create()];
+      for (const order of orders) await f.orders().where("id", order.id).update({ address: `City\n    ${buyerLine}\n    District` });
+      const [order, older] = orders;
+      const parts = await render(order);
+      assert.match(parts[0].text, /№ 9000000 \(2\/3\)/);
+      assert.equal((await deliver(order)).outcome, "sent");
+      await assertRegistered(order, parts);
+
+      const posts = (await render(older)).map(({ text }) => ({ messageId: (messageId += 1), text }));
+      const rows = f.db("order_posts").whereIn("channel_message_id", posts.map((post) => post.messageId));
+      for (const marked of [true, false]) {
+        assert.deepEqual((await call(older, "mark-notified", { posts })).body, { data: { id: older.id, marked, posts: posts.length } });
+      }
+      await rows.update({ delivery_id: null });
+      await f.orders().where("id", older.id).update({ notified_at: null, posted_at: null });
+      assert.equal((await deliver(older)).outcome, "sent");
+      assert.deepEqual(await state(older), FINISHED);
+      assert.equal(telegram.messages.length, parts.length);
+    });
+  }
 });
 
 describe("an order that changed or was posted before the claim", () => {
@@ -1194,6 +1419,17 @@ describe("several copies of an order without its dates", () => {
     }
   });
 
+  test("an old copy that misses a part sets no dates, also next to a whole one", async () => {
+    for (const missing of [0, 1]) {
+      const order = await longOrder();
+      const [two] = await layouts(order);
+      const [, copy] = [await add(order, two.map(asText), { old: true }), await add(order, two.map(asText), { old: true })];
+      await assertRecovered(order);
+      await strapi.db.query(ORDER_POST_UID).delete({ where: { channelMessageId: copy[missing].messageId } });
+      await assertConflict(order);
+    }
+  });
+
   test("old copies whose parts can be combined in several ways set no dates", async () => {
     const order = await longOrder();
     const [two] = await layouts(order);
@@ -1206,7 +1442,7 @@ describe("several copies of an order without its dates", () => {
   for (const [name, damage] of Object.entries({
     "has lost its text": { text: null },
     "has an empty text": { text: " " },
-    "shows no lines": { text: "🔄\nPrivate Buyer" },
+    "shows no lines": { text: (text) => text.split("\n", 3).join("\n") },
     "shows other totals": { text: (text) => text.replace(/(?<=сума:<\/b> )\d+/, "1") },
   })) {
     test(`a post that ${name} is not recovered, alone or next to a whole copy`, async () => {
@@ -1237,7 +1473,10 @@ describe("several copies of an order without its dates", () => {
     }
     return assert.fail("no address leaves the first part without lines");
   };
-  const formats = [["with display data", (part) => part, false], ["of an older sender", asText, false], ["without an ID", asText, true]];
+  const formats = [
+    ["with display data", (part) => part, false], ["of an older sender", asText, false], ["without an ID", asText, true],
+    ["with display data but without an ID", (part) => part, true],
+  ];
 
   for (const [name, as, old] of formats) {
     test(`a copy ${name} with a first part that shows no lines is recovered, also after a new header`, async () => {
@@ -1257,6 +1496,10 @@ describe("several copies of an order without its dates", () => {
       "has the mark of another part": (text) => text.replace("(1/2)", "(2/2)"),
       "has the mark of another copy": (text) => text.replace("(1/2)", "(1/3)"),
       "has the number of another order": (text) => text.replace(/№ \d+/, "№ 999999"),
+      "has a number without a fraction": (text) => text.replace(" (1/2)", ""),
+      "has a broken fraction": (text) => text.replace("(1/2)", "(1/x)"),
+      "has its mark one line lower": (text) => text.replace("\n", "\n\n"),
+      "has a wrong mark above the right one": (text) => text.replace("\n", "\n    № 999999 (1/x)\n"),
       "is another text": () => "🔄\nPrivate Buyer",
     })) {
       test(`a copy ${name} whose first part ${damage} sets no dates`, async () => {
@@ -1272,15 +1515,63 @@ describe("several copies of an order without its dates", () => {
     }
   }
 
-  test("parts without marks are recovered only when their delivery is known", async () => {
+  test("parts without marks set no dates, even when their delivery is known", async () => {
     for (const old of [false, true]) {
       const { order, parts } = await headerAlone();
       const bare = parts.map(({ text }) => ({ text: text.replace(/^\s*№.*\n/m, "") }));
       assert.ok(bare.every(({ text }, index) => text !== parts[index].text));
       await add(order, bare, { old });
-      await (old ? assertConflict : assertRecovered)(order);
+      await assertConflict(order);
     }
   });
+
+  const badNumbers = {
+    "no number": () => "",
+    "the number of another order": () => "№ 999999",
+    "the number of another order and a broken fraction": () => "№ 999999 (1/x)",
+    "a broken fraction": (mark) => `${mark} (1/x)`,
+    "a fraction of one part": (mark) => `${mark} (1/1)`,
+    "a fraction of a longer copy": (mark) => `${mark} (1/2)`,
+    "the number one line lower": (mark) => `\n    ${mark}`,
+    "a wrong number above the right one": (mark) => `№ 999999 (1/x)\n    ${mark}`,
+  };
+  for (const [name, as, old] of formats) {
+    test(`the only post of a copy ${name} sets no dates unless its second line names the order`, async () => {
+      const order = await shortOrder();
+      const mark = `№ ${order.id}`;
+      const [post] = await add(order, (await render(order)).map(as), { old });
+      const third = post.text.split("\n")[2];
+      for (const [damage, change] of Object.entries(badNumbers)) {
+        const text = post.text.replace(mark, change(mark));
+        assert.notEqual(text, post.text, damage);
+        // The line below can hold the right number, as the buyer types what follows. The sent text counts, not the edited one.
+        for (const row of [{ text }, { text: text.replace(third, `    ${mark}`) }, { text: post.text, base_text: text }]) {
+          await rowsOf([post]).update(row);
+          await assertConflict(order);
+        }
+        await rowsOf([post]).update({ base_text: null });
+      }
+      await rowsOf([post]).update({ text: post.text.replace(third, "    № 9000000 (2/3)") });
+      await assertRecovered(order);
+    });
+
+    test(`the first post alone of a longer copy ${name} sets no dates, whatever its mark says`, async () => {
+      const order = await longOrder();
+      const [first] = (await render(order)).map(as);
+      const { text } = first;
+      const post = { messageId: (messageId += 1), text };
+      await registerOrderPosts(strapi, order.id, [post]);
+      await rowsOf([post]).update({
+        text,
+        ...(first.snapshot && { snapshot_version: first.snapshot.version, snapshot: JSON.stringify(first.snapshot) }),
+        ...(old && { delivery_id: null }),
+      });
+      for (const mark of ["(1/2)", "(1/1)", "(1/x)", ""]) {
+        await rowsOf([post]).update({ text: text.replace(" (1/2)", mark && ` ${mark}`) });
+        await assertConflict(order);
+      }
+    });
+  }
 
   const gifts = [
     { name: "Old bowl", price: 99.5, quantity: 2, discount: 12.5 },

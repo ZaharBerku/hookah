@@ -29,7 +29,7 @@ const isObject = (value) => value !== null && typeof value === 'object' && !Arra
 const isPositive = (value) => Number.isSafeInteger(value) && value > 0;
 const isPart = (value) => isPositive(value) && value <= MAX_SNAPSHOT_POSTS;
 
-const parsePosts = (posts) => {
+const parsePosts = (posts, orderId) => {
   const valid =
     Array.isArray(posts) &&
     posts.length > 0 &&
@@ -44,7 +44,7 @@ const parsePosts = (posts) => {
         post.text.length <= MAX_POST_TEXT_LENGTH
     );
   if (!valid) return null;
-  const complete = areAllParts(posts.map(({ text }) => text));
+  const complete = areAllParts(posts.map(({ text }) => text), orderId);
   const parsed = posts.map((post) => ({
     messageId: post.messageId,
     text: post.text,
@@ -56,9 +56,9 @@ const parsePosts = (posts) => {
 };
 
 // The parts have no message IDs yet, so they are checked with their positions instead.
-const parseParts = (parts) =>
+const parseParts = (parts, orderId) =>
   Array.isArray(parts)
-    ? parsePosts(parts.map((part, index) => part && { ...part, messageId: index + 1 }))
+    ? parsePosts(parts.map((part, index) => part && { ...part, messageId: index + 1 }), orderId)
     : null;
 
 const isDecision = (resolve) =>
@@ -109,7 +109,7 @@ module.exports = createCoreController('api::order.order', ({ strapi }) => ({
       return found ? { data: { id: orderId, marked } } : orderNotFound(ctx);
     }
     const isBatch = isObject(body) && Object.keys(body).every((key) => key === 'posts');
-    const posts = isBatch ? parsePosts(body.posts) : null;
+    const posts = isBatch ? parsePosts(body.posts, orderId) : null;
     if (!posts) {
       const known = await strapi.db.query('api::order.order').count({ where: { id: orderId } });
       return known ? ctx.badRequest('Posts are invalid') : orderNotFound(ctx);
@@ -137,7 +137,7 @@ module.exports = createCoreController('api::order.order', ({ strapi }) => ({
         return step ? { data: { id: orderId, delivery: step } } : orderNotFound(ctx);
       });
     }
-    const parts = delivery.parts === undefined ? null : parseParts(delivery.parts);
+    const parts = delivery.parts === undefined ? null : parseParts(delivery.parts, orderId);
     const repost = delivery.repost === true;
     return orConflict(ctx, async () => {
       const claim = await claimDelivery(strapi, orderId, {

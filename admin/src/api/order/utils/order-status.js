@@ -7,6 +7,7 @@ const { ADMIN_PANEL } = require("./order-uk");
 
 const transitions = new AsyncLocalStorage();
 const instant = (value) => value == null ? null : new Date(value).getTime();
+const REASON_FIELDS = new Set(["orderStatus", "statusChangedAt", "cancelReason", "updatedAt", "publishedAt"]);
 
 const updateOrderStatus = (strapi, order, data) =>
   transitions.run({ id: order.id, ...data }, () =>
@@ -27,6 +28,8 @@ const statusIntent = (strapi, data) => {
   const checksTime = form || Object.hasOwn(data, "statusChangedAt");
   const expected = instant(version ? version.at : data.statusChangedAt);
   const reason = data.cancelReason;
+  const reasonOnly = data.orderStatus === undefined && !checksTime;
+  const stampedReason = !ctx && expected !== null && Object.keys(data).every((key) => REASON_FIELDS.has(key));
   const metadataOnly = data.orderStatus === undefined && !version &&
     (Object.hasOwn(data, "statusCommentId") || Object.hasOwn(data, "statusChangedBy"));
   delete data.statusChangedBy;
@@ -44,7 +47,7 @@ const statusIntent = (strapi, data) => {
       if (version && (version.status !== previous.orderStatus || version.reason !== previous.cancelReason)) conflict(ctx);
     }
     if (!changed) {
-      if (editsReason && previous.orderStatus === STATUS.cancelled && (trusted || version || data.orderStatus === undefined)) {
+      if (editsReason && previous.orderStatus === STATUS.cancelled && (trusted || version || stampedReason || reasonOnly)) {
         return { cancelReason: reason };
       }
       return {};

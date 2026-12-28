@@ -1224,6 +1224,29 @@ describe("admin edits through the Content Manager and MCP", () => {
     assert.deepEqual(await f.stock(bamboo), [3, 3, 3, 3]);
   });
 
+  test("a matching status timestamp alone cannot overwrite a newer reason through the Content Manager", async () => {
+    const product = await f.catalog.bamboo();
+    const order = await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]);
+    const { statusChangedAt } = await f.updateOrder(order, { orderStatus: CANCELLED, cancelReason: "client_refused" });
+    const version = { status: CANCELLED, at: statusChangedAt, reason: "client_refused" };
+    const correction = await contentManager(order, { orderStatusVersion: version, cancelReason: "supplier_out" });
+    assert.equal(correction.status, 200, correction.text);
+    assert.equal(correction.body.data.cancelReason, "supplier_out");
+    const echo = { orderStatus: CANCELLED, statusChangedAt, cancelReason: "client_refused" };
+    const unversioned = await contentManager(order, echo);
+    assert.equal(unversioned.status, 200, unversioned.text);
+    assert.equal(unversioned.body.data.cancelReason, "supplier_out");
+    const rename = await contentManager(order, { name: "Renamed", statusChangedAt, cancelReason: "client_refused" });
+    assert.equal(rename.status, 200, rename.text);
+    assert.equal(rename.body.data.name, "Renamed");
+    assert.equal(rename.body.data.cancelReason, "supplier_out");
+    const stale = await contentManager(order, { ...echo, orderStatusVersion: version });
+    assert.equal(stale.status, 409, stale.text);
+    assert.match(stale.body.error.message, /reload/i);
+    assert.equal((await f.orderRow(order)).cancel_reason, "supplier_out");
+    assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+  });
+
   test("the order form sends only changed fields and conflicts on stale status edits", async () => {
     const { loadNativeFormTransforms } = await import("./support/admin-form.mjs");
     const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();

@@ -9,6 +9,8 @@ const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
 const { updateOrderStatus } = require("./order-status");
 const { applyPayment } = require("./order-payment");
 
+const PAYMENT_MARKS = Object.values(PAYMENT_SET);
+
 const statusVersion = (order) => ({
   status: order.orderStatus,
   at: order.statusChangedAt == null ? null : new Date(order.statusChangedAt).getTime(),
@@ -16,15 +18,15 @@ const statusVersion = (order) => ({
 });
 
 const laterThan = (comment, event, versionChanged = false) => {
-  const tracking = comment.commandState?.outcome === "tracking";
-  const decision = comment.commandState?.decision ?? {
-    at: new Date(tracking ? comment.sentAt : comment.editedAt ?? comment.sentAt).getTime(),
-    updateId: comment.commandState?.updateId,
-  };
+  const state = comment.commandState;
+  const originalOnly = state?.outcome === "tracking" || PAYMENT_MARKS.includes(comment.statusSet);
+  const at = originalOnly ? new Date(comment.sentAt).getTime()
+    : state?.decision?.at ?? new Date(comment.editedAt ?? comment.sentAt).getTime();
+  const updateId = state?.decision ? state.decision.updateId : state?.updateId;
   // Telegram can restart the update id sequence after a week without events.
-  if (decision.at && event.at && decision.at !== event.at) return decision.at > event.at;
-  if (decision.updateId != null && event.updateId != null && decision.updateId !== event.updateId) {
-    return decision.updateId > event.updateId;
+  if (at && event.at && at !== event.at) return at > event.at;
+  if (updateId != null && event.updateId != null && updateId !== event.updateId) {
+    return updateId > event.updateId;
   }
   return versionChanged || Number(comment.messageId) > event.messageId;
 };
@@ -34,7 +36,7 @@ const newerPayment = (strapi, order, messageId) =>
     where: {
       order: { id: order.id },
       messageId: { $gt: messageId },
-      statusSet: { $in: Object.values(PAYMENT_SET) },
+      statusSet: { $in: PAYMENT_MARKS },
     },
     select: ["id"],
   });
@@ -46,8 +48,9 @@ const newerDecision = async (strapi, order, event, expected, cancelling) => {
   );
   if (changed && !order.statusCommentId) return true;
 
-  const statuses = Object.values(STATUS);
-  const candidates = [{ statusSet: { $in: statuses } }];
+  const marks = Object.values(STATUS);
+  if (cancelling) marks.push(...PAYMENT_MARKS);
+  const candidates = [{ statusSet: { $in: marks } }];
   if (cancelling) candidates.push({ messageId: { $gt: event.messageId } });
   const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({
     where: { order: { id: order.id }, $or: candidates },
@@ -68,7 +71,7 @@ const newerDecision = async (strapi, order, event, expected, cancelling) => {
     const id = Number(comment.messageId);
     if (id === event.messageId) continue;
     const tracking = cancelling && comment.commandState?.outcome === "tracking";
-    if (id !== active && !statuses.includes(comment.statusSet) && !tracking) continue;
+    if (id !== active && !marks.includes(comment.statusSet) && !tracking) continue;
     if (laterThan(comment, event, changed && id === active)) return true;
   }
   if (!cancelling) return false;
@@ -183,7 +186,7 @@ const runOrderCommand = async (strapi, orderId, input) => {
       decision = { outcome: "failed", shortage };
     }
     const receipt = randomUUID();
-    const applied = ["changed", "same", "items"].includes(decision.outcome);
+    const applied = ["changed", "same", "items", "payment"].includes(decision.outcome);
     const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
       where: { id: comment.id },
       data: {

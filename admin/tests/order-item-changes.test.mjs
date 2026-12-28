@@ -56,19 +56,19 @@ const line = (position, quantity = null) => ({ position, quantity });
 
 let productSequence = 0;
 const setup = async ({ quantities = [1, 3, 2], stock = 5 } = {}) => {
-  const products = [];
-  for (const [index, quantity] of quantities.entries()) {
+  const created = [];
+  for (const index of quantities.keys()) {
     productSequence += 1;
-    products.push({
-      ...(await f.createProduct({
-        name: `Item ${productSequence}`,
-        ruName: `Товар ${productSequence}`,
-        price: 100 + index * 10,
-        stock,
-      })),
-      ordered: quantity,
-    });
+    created.push(await f.createProduct({
+      name: `Item ${productSequence}`,
+      ruName: `Товар ${productSequence}`,
+      price: 100 + index * 10,
+      stock,
+    }));
   }
+  const products = created
+    .sort((a, b) => (a.compositeId < b.compositeId ? -1 : 1))
+    .map((product, index) => ({ ...product, ordered: quantities[index] }));
   const order = await f.createOrder(
     products.map((product) => ({
       compositeId: product.compositeId,
@@ -76,6 +76,7 @@ const setup = async ({ quantities = [1, 3, 2], stock = 5 } = {}) => {
     }))
   );
   const items = await f.storedItems(order);
+  assert.deepEqual(items.map((item) => item.quantity), quantities);
   const byPosition = items.map((item) =>
     products.find((product) => product.compositeId === item.compositeId)
   );
@@ -804,6 +805,29 @@ const addLine = (product, quantity = 1, compositeId = product.compositeId) =>
 
 const add = (order, lines, by = author()) =>
   changeOrderItems(strapi, order.id, { kind: "add", lines }, by);
+
+for (const compositeId of [undefined, "obsolete-slug"]) {
+  test(`a delayed supplier removal recognizes a legacy stock alias with ${compositeId} composite id`, async () => {
+    const { order, items: [item], at } = await setup({ quantities: [1] });
+    await f.orders().where("id", order.id).update({ order: JSON.stringify([{ ...item, compositeId }]) });
+    const earlier = author();
+    assert.equal((await add(order, [addLine(at(1))])).outcome, "changed");
+    const before = await snapshot(order, [at(1)]);
+    assert.equal((await remove(order, REASON.supplierOut, [line(1)], earlier)).outcome, "stale");
+    assert.deepEqual(await snapshot(order, [at(1)]), before);
+  });
+}
+
+test("a delayed supplier removal distinguishes exact products sharing an odId", async () => {
+  const { order, at } = await setup({ quantities: [1] });
+  const other = await f.catalog.bamboo();
+  await f.products().where("document_id", other.documentId).update({ od_id: at(1).odId });
+  const earlier = author();
+  assert.equal((await add(order, [addLine({ ...other, odId: at(1).odId })])).outcome, "changed");
+  assert.equal((await remove(order, REASON.supplierOut, [line(1)], earlier)).outcome, "changed");
+  assert.deepEqual(await f.stock(at(1)), [0, 0, 0, 0]);
+  assert.deepEqual(await f.stock(other), [4, 4, 4, 4]);
+});
 
 test("adding the same product creates a separate position and redelivery leaves it alone", async () => {
   const { order, at } = await setup({ quantities: [1, 1] });

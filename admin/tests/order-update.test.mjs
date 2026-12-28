@@ -666,6 +666,47 @@ test("an admin cancel with a reason returns stock like any cancel and keeps the 
   assert.equal(await cancelReasonOf(order), "supplier_out");
 });
 
+test("a matching internal stamp allows a narrow reason correction without changing the cancellation", async () => {
+  const product = await f.catalog.bamboo();
+  const order = await orderOf(product, 1);
+  await f.updateOrder(order, { orderStatus: CANCELLED, cancelReason: "client_refused" });
+  const before = await f.orderRow(order);
+  const stamp = new Date(before.status_changed_at).toISOString();
+  await f.updateOrder(order, { orderStatus: CANCELLED, statusChangedAt: stamp, cancelReason: "supplier_out" });
+  const after = await f.orderRow(order);
+  assert.equal(after.cancel_reason, "supplier_out");
+  for (const field of ["status", "status_changed_at", "status_changed_by", "status_comment_id", "stock_reserved"]) {
+    assert.deepEqual(after[field], before[field], field);
+  }
+  assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+  await assert.rejects(f.updateOrder(order, {
+    orderStatus: CANCELLED, statusChangedAt: null, cancelReason: "client_refused",
+  }), /reload/i);
+  assert.deepEqual(await f.orderRow(order), after);
+});
+
+test("a matching stamp on a form echo or forged metadata cannot overwrite a newer reason", async () => {
+  const product = await f.catalog.bamboo();
+  const order = await orderOf(product, 1);
+  await f.updateOrder(order, { orderStatus: CANCELLED, cancelReason: "client_refused" });
+  const before = await f.orderRow(order);
+  const echo = { orderStatus: CANCELLED, statusChangedAt: before.status_changed_at, cancelReason: "client_refused" };
+  await f.updateOrder(order, { cancelReason: "supplier_out" });
+  await f.updateOrder(order, { ...echo, name: "Renamed" });
+  assert.equal((await f.orderRow(order)).name, "Renamed");
+  assert.equal(await cancelReasonOf(order), "supplier_out");
+  await f.updateOrder(order, { name: "Another name", statusChangedAt: echo.statusChangedAt, cancelReason: echo.cancelReason });
+  assert.equal((await f.orderRow(order)).name, "Another name");
+  assert.equal(await cancelReasonOf(order), "supplier_out");
+  await f.updateOrder(order, { ...echo, statusChangedBy: "Fake", statusCommentId: 42, stockReserved: true, paid: true });
+  const after = await f.orderRow(order);
+  assert.equal(after.cancel_reason, "supplier_out");
+  for (const field of ["status_changed_at", "status_changed_by", "status_comment_id", "stock_reserved", "paid"]) {
+    assert.deepEqual(after[field], before[field], field);
+  }
+  assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+});
+
 test("leaving the cancelled status clears the cancel reason", async () => {
   const bamboo = await f.catalog.bamboo();
   const order = await orderOf(bamboo, 2);

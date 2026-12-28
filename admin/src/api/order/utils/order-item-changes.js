@@ -373,6 +373,23 @@ const moveRecordStock = async (records, context, hold) => {
 const sameMessage = (stored, wanted) =>
   stored !== null && stored !== undefined && String(stored) === String(wanted);
 
+const affectsNewerStock = async ({ trx, products, limitLockWait }, steps, newer) => {
+  if (!newer.length) return false;
+  const keyOf = async (line) => {
+    const product = await resolveStockProduct(trx, products, stockItemOf(line, 0), limitLockWait);
+    return product && stockKey(product);
+  };
+  const targets = new Set();
+  for (const { line } of steps) {
+    const key = await keyOf(line);
+    if (key) targets.add(key);
+  }
+  for (const change of newer) {
+    if (targets.has(await keyOf(change))) return true;
+  }
+  return false;
+};
+
 const changeOrderItems = async (
   strapi,
   orderId,
@@ -412,10 +429,11 @@ const changeOrderItems = async (
       if (row[orders.columns.orderStatus] === CANCELLED_STATUS) {
         return done({ outcome: "cancelled" });
       }
-      if (commentMessageId != null && kind !== "add" && log.some((entry) =>
-        Number(entry.commentMessageId) > Number(commentMessageId) &&
-        lines?.some(({ position }) => position === entry.position)
-      )) return done({ outcome: "stale" });
+      const newer = commentMessageId == null || kind === "add" ? []
+        : log.filter((entry) => Number(entry.commentMessageId) > Number(commentMessageId));
+      if (newer.some((entry) => lines?.some(({ position }) => position === entry.position))) {
+        return done({ outcome: "stale" });
+      }
       const stacks = outstandingRemovals(log);
       const state = await readPositions(context, stacks, log);
       if (state.edited) return done({ outcome: "edited" });
@@ -446,6 +464,9 @@ const changeOrderItems = async (
         const { problems, steps } = checkLines(state, stacks, kind, lines ?? []);
         if (problems.length || steps.length === 0) {
           return done({ outcome: "rejected", problems });
+        }
+        if (kind === "remove" && reason === REASON.supplierOut && await affectsNewerStock(context, steps, newer)) {
+          return done({ outcome: "stale" });
         }
         nextLines = nextLinesOf(state.lines, kind, steps);
         if (!nextLines.some((line) => quantityOf(line) > 0)) {

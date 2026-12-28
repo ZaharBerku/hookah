@@ -2285,6 +2285,36 @@ test("a pending status edit preserves an intervening admin reason change", async
   assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
 });
 
+for (const manual of [false, true]) {
+  test(`an unprovable reason after a rename${manual ? " and manual correction" : ""} is protected and explained once`, async () => {
+    const order = await itemOrder([1]);
+    const original = say(order, "❌");
+    await handle(original);
+    const edit = editOf(original, "🔄", 100005);
+    const outcome = await pauseAdminCheck(edit, async () => {
+      assert.equal(await handle({ ...say(order, "🚫"), update_id: 100004 }), "changed");
+      if (manual) {
+        await f.updateOrder(order, { cancelReason: REASON.clientRefused });
+        await f.updateOrder(order, { cancelReason: REASON.supplierOut });
+      }
+      await f.updateOrder(order, { name: "New name" });
+      await settle();
+      client.calls.length = 0;
+    });
+    assert.equal(outcome, "stale");
+    assert.equal(await handle(edit), "duplicate");
+    assertReply(original.message.message_id, REPLIES.stale);
+    assert.deepEqual(callsOf("setMessageReaction"), []);
+    const current = await orderRow(order);
+    assert.equal(current.name, "New name");
+    assert.equal(current.cancelReason, REASON.supplierOut);
+    assert.equal(current.orderStatus, CANCELLED);
+    assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
+    assert.equal(await handle(editOf(original, "👌", 100006)), "changed");
+    assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+  });
+}
+
 test("an unapplied cancellation during an admin status change is explained once", async () => {
   const order = await itemOrder([1]);
   const cancel = say(order, "❌");
@@ -2374,6 +2404,23 @@ test("a temporary rights failure does not silence a stale command or an item ref
 });
 
 for (const text of ["❌", "🚫", "➖ 1", "🚫 1"]) {
+  test(`a failed cancellation ${text} cannot override a newer payment`, async (t) => {
+    const order = await itemOrder([1]);
+    const cancel = say(order, text);
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    failNextMark(t, (data) => data.statusSet === CANCELLED);
+    await assert.rejects(handler.handle(cancel), { retryable: true });
+    assert.equal(await handle({ ...say(order, "💳"), update_id: 100004 }), "payment");
+    const paid = await snapshotOf(order);
+    assert.deepEqual(await paymentOf(order), PAID);
+    await assertStaleOnce(cancel);
+    assert.deepEqual(await snapshotOf(order), paid);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+    assert.deepEqual(await heldUntil(order.at(1)), [null, null, null, null]);
+  });
+
   test(`a failed cancellation ${text} cannot override a newer edit of an older status`, async (t) => {
     const order = await itemOrder([1]);
     const original = say(order, "👌");
@@ -2523,6 +2570,82 @@ test("remove-all holds the order lock through cancellation and cannot cancel an 
   assert.deepEqual(await f.storedItems(order), order.items);
 });
 
+for (const [text, refund, refundAmount] of [["💸", "full", null], ["💸 10", "partial", 10]]) {
+  test(`a newer ${refund} refund blocks delayed cancellation but allows a fresh one`, async () => {
+    const order = await itemOrder([1]);
+    await handle(say(order, "💳"));
+    const cancel = { ...say(order, "🚫 1"), update_id: 100004 };
+    assert.equal(await handle({ ...say(order, text), update_id: 100005 }), "payment");
+    await assertStaleOnce(cancel);
+    assert.deepEqual(await paymentOf(order), { paid: true, refund, refundAmount });
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+    client.calls.length = 0;
+    assert.equal(await handle({ ...say(order, "❌"), update_id: 100006 }), "changed");
+    assert.deepEqual(replies().map(({ text }) => text), refundAmount ? [PAYMENT_REPLIES.returnMoney] : []);
+    assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
+  });
+}
+
+test("a payment protects against a delayed status edit without making its own later note a decision", async () => {
+  const order = await itemOrder([1]);
+  const active = say(order, "👌");
+  assert.equal(await handle(active), "changed");
+  const paid = { ...say(order, "💳"), update_id: 100005 };
+  assert.equal(await handle(paid), "payment");
+  assert.equal(await handle(editOf(paid, "received", 100007)), "note");
+  await assertStaleOnce(editOf(active, "🚫", 100004));
+  assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+  client.calls.length = 0;
+  assert.equal(await handle(editOf(active, "❌", 100006)), "changed");
+  assertReply(active.message.message_id, PAYMENT_REPLIES.returnMoney);
+  assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
+});
+
+test("a legacy payment keeps its original time after an inactive edit and an update id reset", async () => {
+  const order = await itemOrder([1]);
+  const delayed = say(order, "❌");
+  const paid = { ...say(order, "💳"), update_id: 2 };
+  paid.message.date += 8 * 86400;
+  assert.equal(await handle(paid), "payment");
+  assert.equal(await handle(editOf(paid, "🚫", 4, 2)), "note");
+  await strapi.db.query(ORDER_COMMENT_UID).update({
+    where: { messageId: paid.message.message_id }, data: { commandState: null },
+  });
+  await assertStaleOnce(delayed);
+  const later = { ...say(order, "❌"), update_id: 3 };
+  later.message.date = paid.message.date + 1;
+  client.calls.length = 0;
+  assert.equal(await handle(later), "changed");
+  assertReply(later.message.message_id, PAYMENT_REPLIES.returnMoney);
+});
+
+test("denied, invalid, refused and rolled-back payments do not block an earlier cancellation", async (t) => {
+  const order = await itemOrder([1]);
+  const cancel = say(order, "❌");
+  assert.equal(await handle(say(order, "💳", "member-comment")), "denied");
+  assert.equal(await handle(say(order, "💳 25")), "rejected");
+  assert.equal(await handle(say(order, "💸 10")), "rejected");
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  failNextMark(t, (data) => data.commandState?.outcome === "payment");
+  await assert.rejects(handler.handle(say(order, "💳")), { retryable: true });
+  assert.equal(await handle(cancel), "changed");
+  assert.deepEqual(await paymentOf(order), UNMARKED);
+  assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
+});
+
+test("a newer payment still allows an independent partial removal", async () => {
+  const order = await itemOrder([1, 1]);
+  const remove = say(order, "➖ 1");
+  assert.equal(await handle({ ...say(order, "💳"), update_id: 100004 }), "payment");
+  assert.equal(await handle(remove), "items");
+  assert.deepEqual(await paymentOf(order), PAID);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
+  assert.deepEqual(await f.stock(order.at(2)), [4, 4, 4, 4]);
+});
+
 test("a retry of an aborted payment cannot undo a newer payment decision", async (t) => {
   const order = await itemOrder([1]);
   const update = say(order, "💳");
@@ -2572,6 +2695,64 @@ test("a pending cancellation rechecks rights before retry and cannot replay a de
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
   assert.deepEqual(callsOf("setMessageReaction"), []);
+});
+
+test("a failed supplier removal cannot zero the same stock added at a second position", async (t) => {
+  const order = await itemOrder([1]);
+  const product = order.at(1);
+  const remove = say(order, "🚫 1");
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  failNextMark(t, (data) => data.statusSet === CANCELLED);
+  await assert.rejects(handler.handle(remove), { retryable: true });
+  assert.equal(await handle(say(order, `➕ ${linkTo(product)}`)), "items");
+  const before = await snapshotOf(order);
+  await assertStaleOnce(remove);
+  assert.deepEqual(await snapshotOf(order), before);
+  assert.deepEqual(await f.stock(product), [3, 3, 3, 3]);
+  assert.deepEqual(await heldUntil(product), [null, null, null, null]);
+  assert.equal((await commentRow(remove.message.message_id)).statusSet, null);
+  assert.equal(await handle(say(order, "🚫 1")), "items");
+  assert.deepEqual(await f.stock(product), [0, 0, 0, 0]);
+});
+
+test("a supplier removal protects every requested product when another position was restored", async () => {
+  const order = await itemOrder([1, 1]);
+  const product = order.at(2);
+  assert.equal(await handle(say(order, `➕ ${linkTo(product)}`)), "items");
+  assert.equal(await handle(say(order, "➖ 3")), "items");
+  const remove = say(order, "🚫 1, 2");
+  assert.equal(await handle(say(order, "➕ 3")), "items");
+  const before = await snapshotOf(order);
+  await assertStaleOnce(remove);
+  assert.deepEqual(await snapshotOf(order), before);
+  for (const position of [1, 2]) assert.deepEqual(await heldUntil(order.at(position)), [null, null, null, null]);
+});
+
+test("a delayed supplier removal cannot erase returned stock from another position", async () => {
+  const order = await itemOrder([1, 1]);
+  const product = order.at(1);
+  assert.equal(await handle(say(order, `➕ ${linkTo(product)}`)), "items");
+  const remove = say(order, "🚫 1");
+  assert.equal(await handle(say(order, "➖ 3")), "items");
+  const before = await snapshotOf(order);
+  await assertStaleOnce(remove);
+  assert.deepEqual(await snapshotOf(order), before);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual(await heldUntil(product), [null, null, null, null]);
+});
+
+test("a later addition does not block a client removal or a supplier removal of different stock", async () => {
+  const order = await itemOrder([1, 1]);
+  const clientRemove = say(order, "➖ 1");
+  const supplierRemove = say(order, "🚫 2");
+  assert.equal(await handle(say(order, `➕ ${linkTo(order.at(1))}`)), "items");
+  assert.equal(await handle(clientRemove), "items");
+  assert.equal(await handle(supplierRemove), "items");
+  assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+  assert.deepEqual(await heldUntil(order.at(1)), [null, null, null, null]);
+  assert.deepEqual(await f.stock(order.at(2)), [0, 0, 0, 0]);
+  assert.deepEqual((await f.storedItems(order)).map((item) => item.position), [3]);
 });
 
 test("a pending supplier cancellation cannot zero a product added by a newer command", async (t) => {

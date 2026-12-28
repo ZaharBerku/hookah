@@ -825,16 +825,10 @@ test("a legacy first post with a newer header is patched from its stored text", 
 });
 
 const orderWithoutFirstPart = async (bodyOf) => {
-  const owner = await newOrder();
   const order = await itemOrder();
-  const shared = (nextMessageId += 1);
   const own = (nextMessageId += 1);
-  await registerOrderPosts(strapi, owner.id, [{ messageId: shared, text: `${HEAD}${BODY}` }]);
   const body = bodyOf(order.items);
-  await registerOrderPosts(strapi, order.id, [
-    { messageId: shared, text: `${HEAD}\nshared` },
-    { messageId: own, text: body },
-  ]);
+  await registerOrderPosts(strapi, order.id, [{ messageId: own, text: body }], { firstPart: 2 });
   await settle();
   client.calls.length = 0;
   const rows = await storedPosts(order);

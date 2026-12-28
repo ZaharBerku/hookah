@@ -11,6 +11,7 @@ const { scrub } = require("../supplier-watch/telegram");
 const { describeMessage, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
 const { parseComment } = require("./commands");
+const { confirmForward } = require("./delivery");
 const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header");
 const { createIncoming, LostClaim } = require("./incoming");
 const { linesMatchPost, recordThread } = require("./posts");
@@ -344,6 +345,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           text: message.text,
         });
         if (post?.recovered) await refreshPosts(post.orderId);
+        if (!post && message.text) {
+          await confirmForward(strapi, { channelMessageId: origin.message_id, text: message.text });
+        }
       }
       return "thread";
     }

@@ -18,6 +18,7 @@ const {
 const postSchema = require("../src/api/order-post/content-types/order-post/schema.json");
 const commentSchema = require("../src/api/order-comment/content-types/order-comment/schema.json");
 const changeSchema = require("../src/api/order-change/content-types/order-change/schema.json");
+const orderSchema = require("../src/api/order/content-types/order/schema.json");
 const productSchema = require("../src/api/product/content-types/product/schema.json");
 
 test("the Telegram collections have stable UIDs", () => {
@@ -46,6 +47,7 @@ test("an order post links to its order and holds one channel message", () => {
   assert.deepEqual(Object.keys(attributes).sort(), [
     "baseText",
     "channelMessageId",
+    "deliveryId",
     "header",
     "order",
     "part",
@@ -69,7 +71,14 @@ test("an order post links to its order and holds one channel message", () => {
   assert.equal(attributes.baseText.type, "text");
   assert.equal(attributes.snapshot.type, "json");
   assert.equal(attributes.snapshotVersion.type, "integer");
-  for (const field of [attributes.snapshot, attributes.snapshotVersion]) {
+  assert.equal(attributes.deliveryId.type, "string");
+  assert.equal(orderSchema.attributes.notifyDelivery.type, "json");
+  for (const field of [
+    attributes.snapshot,
+    attributes.snapshotVersion,
+    attributes.deliveryId,
+    orderSchema.attributes.notifyDelivery,
+  ]) {
     assert.equal(field.private, true);
     assert.equal(field.configurable, false);
     assert.equal(field.pluginOptions["content-manager"].visible, false);

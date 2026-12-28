@@ -53,12 +53,13 @@ const makeOrder = async () => {
   return { ...order, items, products };
 };
 
-const render = (items, { split = false, padding = "", translated = false } = {}) => {
+const render = (items, { split = false, padding = "", translated = false, orderId } = {}) => {
   const totals = orderAmounts(items);
   const groups = split ? [[items[0]], items.slice(1)] : [items];
   let position = 0;
   return groups.map((group, i) => {
-    const rows = [i ? "" : `🔄 ${PROCESSING}`, "Client " + padding, "-----"];
+    const number = orderId ? [`    № ${orderId}${groups.length > 1 ? ` (${i + 1}/${groups.length})` : ""}`] : [];
+    const rows = [i ? "" : `🔄 ${PROCESSING}`, ...number, "Client " + padding, "-----"];
     const lines = group.map(({ id, compositeId, odId, name, price, discount, quantity }) => {
       position += 1;
       const titleLine = rows.length;
@@ -83,7 +84,7 @@ const render = (items, { split = false, padding = "", translated = false } = {})
 
 test("display snapshot from HTTP stays immutable across edits, thread upserts and stale registration retries", async () => {
   const order = await makeOrder();
-  const posts = render(order.items, { split: true, translated: true });
+  const posts = render(order.items, { split: true, translated: true, orderId: order.id });
   const thread = ++sequence;
   await recordThread(strapi, { channelMessageId: posts[1].messageId, threadMessageId: thread });
   const response = await mark(order, posts);
@@ -100,15 +101,42 @@ test("display snapshot from HTTP stays immutable across edits, thread upserts an
   assert.match(changed[1].text, /Qty:<\/b> 1 \(було 2,/);
   assert.match(changed[1].text, /Total:<\/b> 300 грн \(було 400\)/);
   assert.equal(await matches(order), true);
-  const retry = render([...order.items].reverse(), { split: true });
+  const retry = render([...order.items].reverse(), { split: true, orderId: order.id });
   retry.forEach((post, i) => { post.messageId = posts[i].messageId; });
-  await registerOrderPosts(strapi, order.id, retry);
-  await registerOrderPosts(strapi, order.id, posts.map(({ messageId }) => ({ messageId, text: "legacy" })));
+  for (const conflicting of [retry, posts.map(({ messageId }) => ({ messageId, text: "legacy" }))]) {
+    await assert.rejects(registerOrderPosts(strapi, order.id, conflicting), { name: "PostConflictError" });
+  }
+  assert.equal(await registerOrderPosts(strapi, order.id, posts), 2);
   assert.deepEqual(await postsOf(strapi, order.id), changed);
   assert.equal(await handle(thread, "➕ 2"), "items");
   assert.equal((await postsOf(strapi, order.id))[1].text, posts[1].text);
   assert.equal(await handle(thread, "📦 20450000000001: 2"), "tracking");
   assert.deepEqual((await readTracking(f.db, order.id)).shipments[0].positions, [2]);
+});
+
+test("display snapshot has to be complete and unchanged for a repeated registration", async () => {
+  const order = await makeOrder();
+  const posts = render(order.items, { split: true });
+  await registerOrderPosts(strapi, order.id, posts);
+  const [, second] = await strapi.db.query(ORDER_POST_UID).findMany({ where: { order: { id: order.id } }, orderBy: { part: "asc" } });
+  const { id, snapshot, snapshotVersion } = second;
+  const update = (data) => strapi.db.query(ORDER_POST_UID).update({ where: { id }, data });
+  for (const damage of [
+    { snapshot: null, snapshotVersion: null }, { snapshot: null }, { snapshotVersion: null }, { snapshotVersion: 2 },
+  ]) {
+    await update(damage);
+    await assert.rejects(registerOrderPosts(strapi, order.id, posts), { name: "PostConflictError" }, JSON.stringify(damage));
+    await update({ snapshot, snapshotVersion });
+  }
+  await assert.rejects(registerOrderPosts(strapi, order.id, [posts[0]]));
+  const [, replaced] = render(order.items, { split: true });
+  await assert.rejects(registerOrderPosts(strapi, order.id, [posts[0], replaced]), { name: "PostConflictError" });
+  assert.equal(await strapi.db.query(ORDER_POST_UID).count({ where: { channelMessageId: replaced.messageId } }), 0);
+  assert.equal(await registerOrderPosts(strapi, order.id, posts), 2);
+
+  const [plain] = render(order.items);
+  await registerOrderPosts(strapi, order.id, [{ messageId: plain.messageId, text: plain.text }]);
+  await assert.rejects(registerOrderPosts(strapi, order.id, [plain]), { name: "PostConflictError" });
 });
 
 test("display snapshot blocks stock and positional tracking after an identical-looking swap before first registration", async () => {
@@ -167,7 +195,7 @@ test("display snapshot compares every line and rejects corrupted stored versions
 
 test("display snapshot rejects invalid or mixed parts over HTTP and never falls back to the legacy parser", async () => {
   const order = await makeOrder();
-  const valid = render(order.items, { split: true });
+  const valid = render(order.items, { split: true, orderId: order.id });
   const bad = [
     (parts) => parts.reverse(),
     (parts) => parts.pop(),
@@ -198,6 +226,7 @@ test("display snapshot rejects invalid or mixed parts over HTTP and never falls 
     await assert.rejects(registerOrderPosts(strapi, order.id, posts), /invalid/i);
   }
   assert.deepEqual(await postsOf(strapi, order.id), []);
+  assert.equal((await mark(order, valid)).status, 200);
 });
 
 test("display snapshot preserves stable added positions and overflow continuations across removals", async () => {
@@ -335,6 +364,65 @@ for (const legacyFirst of [true, false]) {
     assert.equal(await matches(order), true);
   });
 }
+
+for (const old of [true, false]) {
+  test(`display of legacy copies ${old ? "stored before copies had an ID" : "with an ID"} follows edits and keeps the texts as sent`, async () => {
+    const order = await makeOrder();
+    const named = { orderId: order.id };
+    const full = () => legacyCopy(order.items, { ...named, padding: "x".repeat(4040 - render(order.items, named)[0].text.length) });
+    const first = full();
+    const second = old ? full() : legacyCopy(order.items, { ...named, split: true });
+    for (const copy of [first, second]) await registerOrderPosts(strapi, order.id, copy);
+    if (old) {
+      await f.db("order_posts").whereIn("channel_message_id", [...first, ...second].map((post) => post.messageId)).update({ delivery_id: null });
+    }
+    const [original] = await postsOf(strapi, order.id);
+    assert.deepEqual([original.channelMessageId, original.text], [first[0].messageId, first[0].text]);
+    assert.equal(Object.hasOwn(original, "snapshot"), false);
+    assert.equal(await matches(order), true);
+
+    const extra = await f.createProduct({ name: "Added item", stock: 5 });
+    await changeOrderItems(strapi, order.id, {
+      kind: "add", lines: [{ compositeId: extra.compositeId, odId: extra.odId, quantity: 1 }],
+    });
+    assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+    const [, continuation, ...rest] = await postsOf(strapi, order.id);
+    assert.deepEqual([continuation.part, continuation.baseText, rest], [2, "", []]);
+    assert.match(continuation.text, /3️⃣ .*Added item/);
+    await changeOrderItems(strapi, order.id, {
+      kind: "remove", reason: REASON.clientRefused, lines: [{ position: 1, quantity: 1 }, { position: 3, quantity: null }],
+    });
+    await f.updateOrder(order, { orderStatus: DONE });
+    await strapi.db.settleTransactionHooks();
+    await refreshOrderHeader(strapi, order.id);
+    const edited = await postsOf(strapi, order.id);
+    assert.ok(edited[0].text.startsWith(`✅ ${DONE}`));
+    assert.match(edited[0].text, /<b>Кількість:<\/b> 1 \(/);
+    assert.equal(edited[0].baseText, first[0].text);
+    assert.equal(edited[1].channelMessageId, continuation.channelMessageId);
+    assert.match(edited[1].text, /3️⃣ <s>.*Added item/);
+
+    for (const copy of [first, second]) assert.equal(await registerOrderPosts(strapi, order.id, copy), copy.length);
+    for (const changed of [[{ ...first[0], text: first[0].text.replace("Client", "Buyer") }], [...first, { messageId: edited[1].channelMessageId, text: edited[1].text }]]) {
+      await assert.rejects(registerOrderPosts(strapi, order.id, changed), { name: "PostConflictError" });
+    }
+    assert.deepEqual(await postsOf(strapi, order.id), edited);
+  });
+}
+
+test("old copies are not confirmed when the display snapshot of a part names another place than its text", async () => {
+  const order = await makeOrder();
+  const copies = [0, 1].map(() => render(order.items, { split: true, orderId: order.id }));
+  const again = (copy) => registerOrderPosts(strapi, order.id, copy);
+  for (const copy of copies) await again(copy);
+  await f.db("order_posts").whereIn("channel_message_id", copies.flat().map((post) => post.messageId)).update({ delivery_id: null });
+  for (const copy of copies) assert.equal(await again(copy), 2);
+  const { messageId, snapshot } = copies[1][0];
+  for (const place of [{ part: 2 }, { total: 3 }]) {
+    await f.db("order_posts").where("channel_message_id", messageId).update({ snapshot: JSON.stringify({ ...snapshot, ...place }) });
+    for (const copy of copies) await assert.rejects(again(copy), { name: "PostConflictError" });
+  }
+});
 
 test("display snapshot mixed copies reject a different legacy line or damaged secondary metadata", async () => {
   const order = await makeOrder();

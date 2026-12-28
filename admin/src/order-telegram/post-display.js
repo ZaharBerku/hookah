@@ -1,11 +1,9 @@
 "use strict";
 
+const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("../api/order/utils/order-limits");
 const { TEXT_MAX } = require("./texts");
 
-const MAX_LINES = 20;
-const MAX_SNAPSHOT_POSTS = MAX_LINES + 2;
-const MAX_QUANTITY = 20;
-const MAX_COMPOSITE_ID_LENGTH = 200;
+const MAX_SNAPSHOT_POSTS = MAX_ORDER_ITEMS + 2;
 const TOTAL_VALUE = / (\d+) \D+$/;
 
 const keycap = (number) =>
@@ -25,12 +23,12 @@ const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const productId = (value) => value === null || (positive(value) && value <= 2147483647);
 const validLine = (line, position) =>
   record(line, 9) && line.position === position && positive(line.titleLine) &&
-  productId(line.id) && productId(line.odId) &&
+  productId(line.id) && (productId(line.odId) || (line.odId === 0 && line.compositeId !== null)) &&
   (line.compositeId === null || (typeof line.compositeId === "string" &&
     line.compositeId.length <= MAX_COMPOSITE_ID_LENGTH && line.compositeId.trim() !== "")) &&
   (line.compositeId !== null || line.odId !== null || line.id !== null) &&
   typeof line.name === "string" && line.name.length <= TEXT_MAX && line.name.trim() !== "" &&
-  positive(line.quantity) && line.quantity <= MAX_QUANTITY &&
+  positive(line.quantity) && line.quantity <= MAX_ITEM_QUANTITY &&
   Number.isFinite(line.price) && line.price >= 0 && line.price <= Number.MAX_SAFE_INTEGER &&
   Number.isFinite(line.discount) && line.discount >= 0 && line.discount <= 100;
 
@@ -64,7 +62,7 @@ const readPostDisplay = (posts, firstPart = 1) => {
     if (index !== parts.length || !record(snapshot, 5) || snapshot.version !== 1 ||
         snapshot.part !== index + 1 || !positive(snapshot.total) || snapshot.total > MAX_SNAPSHOT_POSTS ||
         snapshot.total !== posts[0].snapshot?.total || !Array.isArray(snapshot.lines) ||
-        snapshot.lines.length + lines.length > MAX_LINES || typeof text !== "string" ||
+        snapshot.lines.length + lines.length > MAX_ORDER_ITEMS || typeof text !== "string" ||
         text.length < 1 || text.length > TEXT_MAX) return null;
     const rows = text.split("\n");
     const items = [];

@@ -941,12 +941,12 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     </div>${next ? `<a class="next-pagination" href="${next}">Next</a>` : ""}</main>`;
 
   const setupDealerRun = async (urls, productPage, beforeDealerListing = async () => {}) => {
-    const { supplier } = await setup({ watches: urls.map((listingUrl) => ({ listingUrl })) });
+    const { supplier, watches } = await setup({ watches: urls.map((listingUrl) => ({ listingUrl })) });
     const guest = new Map();
     const dealer = new Map();
     const fetchText = async (url) => guest.has(url) ? { url, text: guest.get(url) } : productPage(url);
     const env = { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" };
-    const run = ({ useDealer = true, crawlOnly = false, loginFailed = false } = {}) => {
+    const run = ({ useDealer = true, crawlOnly = false, loginFailed = false, clock = now, watchDocumentIds = null } = {}) => {
       const sessionFetchText = async (url, options) => {
         if (options?.form && !loginFailed) return { url, text: "Account" };
         if (options?.form || url === `${dealerBase}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
@@ -956,11 +956,218 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       nextDay();
       const refresh = async () => ({ ok: true });
       const deps = { fetchText, refresh, ...(useDealer ? { sessionFetchText, env } : {}) };
-      if (crawlOnly) return crawlSupplier({ strapi, supplier: supplier.documentId, now, ...deps });
-      return runSupplier({ strapi, supplier: supplier.documentId, now, deps });
+      if (crawlOnly) return crawlSupplier({ strapi, supplier: supplier.documentId, now: clock, ...deps });
+      return runSupplier({ strapi, supplier: supplier.documentId, now: clock, watchDocumentIds, deps });
     };
-    return { supplier, guest, dealer, run };
+    return { supplier, watches, guest, dealer, run };
   };
+
+  // Each reading is a second later, so the lock, the crawl and the dealer read get different times.
+  const tickingClock = () => {
+    clock += 1000;
+    return new Date(clock);
+  };
+  const colourPage = (id, url, retail, colours) => dealerPage(id, url, retail).replace(
+    '<input type="hidden" name="product_id"',
+    `<div class="one-card__color"><span>Вид</span><ul>${colours.map(([name, value]) =>
+      `<li><a href="javascript:void(0);" title="${name}"><input type="radio" name="option[1]" value="${value}"/></a></li>`
+    ).join("")}</ul></div><input type="hidden" name="product_id"`
+  );
+  const swap = (text, from, to) => {
+    assert.ok(text.includes(from), `fixture contains ${from}`);
+    return text.replace(from, to);
+  };
+  const evidenceOf = async (supplier, externalId) => {
+    const item = await itemOf(supplier, externalId);
+    return { ...item, costPrice: Number(item.costPrice), costChangedAt: new Date(item.costChangedAt).toISOString() };
+  };
+
+  test("dealer evidence follows a completed run", async () => {
+    const listingUrl = `${dealerBase}component/evidence-shlangi/`;
+    const cards = [
+      [`${dealerBase}10252_pruzhina_hornet_dlya_shlanga_black/`, 55],
+      [`${dealerBase}10253_shlang_hornet_silikon/`, 220],
+      [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350],
+    ];
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+      const [, retail] = cards.find(([cardUrl]) => url === cardUrl);
+      const id = new URL(url).pathname.slice(1).split("_")[0];
+      return { url, text: id === "10253" ? colourPage(id, url, retail, [["Синий", "7"]]) : dealerPage(id, url, retail) };
+    });
+    guest.set(listingUrl, dealerListing(cards));
+    const live = fixture("kalyanchik-dealer-listing-live.html");
+    const monitor = async (html, options = {}) => {
+      dealer.set(listingUrl, html);
+      const result = await run({ clock: tickingClock, ...options });
+      return { result, hose: await evidenceOf(supplier, "10253"), spring: await evidenceOf(supplier, "10252") };
+    };
+    const counts = ({ result }) => {
+      const { created, updated, unchanged, costPricesRead } = result.crawl.watches[0].counts;
+      return { created, updated, unchanged, costPricesRead, changed: result.crawl.watches[0].changedItems.length };
+    };
+
+    const { result: firstRun, hose: first, spring: firstSpring } = await monitor(live);
+    assert.equal(firstRun.status, "ok", JSON.stringify(firstRun.reason));
+    assert.notEqual(firstRun.crawl.startedAt, firstRun.startedAt, "the crawl clock is later than the lock");
+    assert.deepEqual(first.dealerEvidence, {
+      supplierDocumentId: supplier.documentId,
+      adapter: "kalyanchik-opt",
+      externalId: "10253",
+      runAt: firstRun.startedAt,
+      priceCheckedAt: first.dealerEvidence.priceCheckedAt,
+      checkedCostKop: 13000,
+      priceScope: "card",
+      tableCheckedAt: first.dealerEvidence.priceCheckedAt,
+      colors: [{ optionId: "7", name: "Синий", colorSku: "817", skuStatus: "verified" }],
+      stormSku: null,
+    });
+    assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) > Date.parse(firstRun.crawl.startedAt), "the dealer read is timed on its own");
+    assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) < Date.parse(firstRun.finishedAt));
+    assert.equal(first.costChangedAt, firstRun.crawl.startedAt, "the cost change keeps the crawl clock");
+    assert.deepEqual([firstSpring.dealerEvidence.priceScope, firstSpring.dealerEvidence.checkedCostKop, firstSpring.dealerEvidence.colors], ["variant", 1500, []]);
+    assert.equal(firstSpring.dealerEvidence.tableCheckedAt, firstSpring.dealerEvidence.priceCheckedAt);
+    assert.deepEqual(counts({ result: firstRun }), { created: 3, updated: 0, unchanged: 0, costPricesRead: 3, changed: 0 });
+    assert.equal(JSON.stringify(firstRun).includes("dealerEvidence"), false);
+    assert.equal(formatMcpRunReport(firstRun).join("\n").includes("817"), false);
+    assert.deepEqual(first.options, [{ name: "Синий", id: "7" }]);
+
+    const { result: secondRun, hose: second } = await monitor(swap(live, "<td>817</td>", "<td>00817-B</td>"));
+    assert.equal(second.costChangedAt, first.costChangedAt);
+    assert.equal(second.dealerEvidence.runAt, secondRun.startedAt);
+    assert.ok(Date.parse(second.dealerEvidence.priceCheckedAt) > Date.parse(first.dealerEvidence.priceCheckedAt));
+    assert.ok(Date.parse(second.dealerEvidence.priceCheckedAt) > Date.parse(secondRun.startedAt));
+    assert.equal(second.dealerEvidence.checkedCostKop, 13000);
+    assert.deepEqual(counts({ result: secondRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 3, changed: 0 });
+    assert.deepEqual(secondRun.apply.changes, []);
+
+    const { hose: removed } = await monitor(swap(live, "<td>817</td>", "<td></td>"));
+    assert.deepEqual([first, second, removed].map((item) => item.dealerEvidence.colors[0].colorSku), ["817", "00817-B", null]);
+    assert.deepEqual(removed.dealerEvidence.colors, [{ optionId: "7", name: "Синий", colorSku: null, skuStatus: "missing" }]);
+    assert.equal(removed.dealerEvidence.priceScope, "card");
+    assert.equal(removed.dealerEvidence.checkedCostKop, 13000, "a missing SKU does not touch the price check");
+
+    const { hose: lostRow } = await monitor(swap(live, "<tr><td>Синий</td><td>817</td></tr>", "<tr><td>Красный</td><td>900</td></tr>"));
+    assert.deepEqual(lostRow.dealerEvidence.colors, [
+      { optionId: "7", name: "Синий", colorSku: null, skuStatus: "missing" },
+      { optionId: null, name: "Красный", colorSku: "900", skuStatus: "verified" },
+    ]);
+
+    const { hose: conflicting } = await monitor(swap(
+      live,
+      "<tr><td>Синий</td><td>817</td></tr>",
+      "<tr><td>Синий</td><td>817</td></tr><tr><td>Синий</td><td>818</td></tr>"
+    ));
+    assert.deepEqual(conflicting.dealerEvidence.colors, [{ optionId: "7", name: "Синий", colorSku: null, skuStatus: "review" }]);
+    assert.equal(JSON.stringify(conflicting.dealerEvidence.colors).includes("81"), false, "an ambiguous SKU is not stored at all");
+    assert.equal(conflicting.dealerEvidence.checkedCostKop, 13000);
+
+    const withColumn = (header, cell) => swap(swap(live, "<th>Артикул</th>", `<th>Артикул</th><th>${header}</th>`), "<td>817</td>", `<td>817</td><td>${cell}</td>`);
+    const surcharge = await monitor(withColumn("Доплата", "+20 грн"));
+    assert.deepEqual(
+      [surcharge.hose.dealerEvidence.priceScope, surcharge.hose.dealerEvidence.checkedCostKop, surcharge.hose.dealerEvidence.colors[0].colorSku],
+      ["variantRequired", 13000, "817"]
+    );
+    const unclear = await monitor(withColumn("", "140"));
+    assert.equal(unclear.hose.dealerEvidence.priceScope, "unknown");
+    assert.equal(unclear.hose.dealerEvidence.checkedCostKop, 13000);
+
+    const { result: incompleteRun, hose: unpriced, spring: confirmedSpring } = await monitor(
+      swap(live, '<span class="opt-price--close">ВАША ЦІНА: 130 грн</span>', "")
+    );
+    assert.deepEqual(incompleteRun.crawl.warnings.map(({ code }) => code), ["kalyanchik-dealer-listing-incomplete"]);
+    assert.deepEqual(
+      [unpriced.dealerEvidence.runAt, unpriced.dealerEvidence.priceCheckedAt, unpriced.dealerEvidence.checkedCostKop, unpriced.dealerEvidence.priceScope],
+      [incompleteRun.startedAt, null, null, "unknown"]
+    );
+    assert.equal(unpriced.costPrice, first.costPrice);
+    assert.equal(unpriced.costChangedAt, first.costChangedAt);
+    assert.deepEqual(unpriced.dealerEvidence.colors, first.dealerEvidence.colors, "the table read stands without the price");
+    assert.ok(Date.parse(unpriced.dealerEvidence.tableCheckedAt) > Date.parse(incompleteRun.startedAt));
+    assert.equal(confirmedSpring.dealerEvidence.runAt, incompleteRun.startedAt);
+    assert.equal(confirmedSpring.dealerEvidence.checkedCostKop, 1500);
+    assert.ok(Date.parse(confirmedSpring.dealerEvidence.priceCheckedAt) > Date.parse(incompleteRun.startedAt));
+    assert.equal(confirmedSpring.costChangedAt, firstSpring.costChangedAt);
+
+    const { result: failedRun, hose: failed, spring: failedSpring } = await monitor(live, { loginFailed: true });
+    assert.deepEqual(failedRun.crawl.warnings.map(({ code }) => code), ["dealer-login-failed"]);
+    assert.equal(failed.dealerEvidence.priceCheckedAt, null);
+    assert.equal(failed.costPrice, first.costPrice);
+    assert.deepEqual(failed.dealerEvidence, {
+      supplierDocumentId: supplier.documentId,
+      adapter: "kalyanchik-opt",
+      externalId: "10253",
+      runAt: failedRun.startedAt,
+      priceCheckedAt: null,
+      checkedCostKop: null,
+      priceScope: "unknown",
+      tableCheckedAt: null,
+      colors: [{ optionId: "7", name: "Синий", colorSku: null, skuStatus: "review" }],
+      stormSku: null,
+    });
+    assert.deepEqual(
+      [failedSpring.dealerEvidence.priceCheckedAt, failedSpring.dealerEvidence.checkedCostKop, failedSpring.costPrice],
+      [null, null, firstSpring.costPrice]
+    );
+    assert.deepEqual(counts({ result: failedRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 0, changed: 0 });
+
+    const { hose: recovered } = await monitor(swap(live, "ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 120 грн"));
+    assert.deepEqual([recovered.costPrice, recovered.dealerEvidence.checkedCostKop, recovered.dealerEvidence.colors[0].colorSku], [120, 12000, "817"]);
+  });
+
+  test("dealer evidence accepts a newer targeted check", async () => {
+    const sections = [`${dealerBase}component/evidence-section-a/`, `${dealerBase}component/evidence-section-b/`];
+    const cards = [[`${dealerBase}10253_shlang_hornet_silikon/`, 220], [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350]];
+    const { supplier, watches, guest, dealer, run } = await setupDealerRun(sections, async (url) => {
+      const [, retail] = cards.find(([cardUrl]) => url === cardUrl);
+      return { url, text: dealerPage(new URL(url).pathname.slice(1).split("_")[0], url, retail) };
+    });
+    const dealerSection = ([url], cost, sku) => `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          <div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн
+            <span class="opt-price--close">Ваша цена: ${cost} грн</span>
+            <div class="options-category"><table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div>
+            <a class="btn-buy">Купить</a>
+          </span></div>
+        </div>
+      </div></main>`;
+    sections.forEach((url, index) => guest.set(url, dealerListing([cards[index]])));
+    dealer.set(sections[0], dealerSection(cards[0], 130, "817"));
+    dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
+    const supplierRow = () => strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } });
+
+    const fullRun = await run({ clock: tickingClock });
+    assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+    const beforeTargeted = await supplierRow();
+    const checkedBefore = await evidenceOf(supplier, "10253");
+    const untouchedBefore = await evidenceOf(supplier, "10254");
+    assert.equal(new Date(beforeTargeted.lastFullRunAt).toISOString(), fullRun.startedAt);
+    assert.deepEqual([checkedBefore, untouchedBefore].map((item) => item.dealerEvidence.runAt), [fullRun.startedAt, fullRun.startedAt]);
+    assert.deepEqual([checkedBefore, untouchedBefore].map((item) => item.dealerEvidence.colors[0].colorSku), ["817", "B-01"]);
+
+    dealer.set(sections[0], dealerSection(cards[0], 120, "00817-B"));
+    dealer.set(sections[1], dealerSection(cards[1], 160, "B-02"));
+    const targetedRun = await run({ clock: tickingClock, watchDocumentIds: [watches[0].documentId] });
+    assert.equal(targetedRun.status, "ok", JSON.stringify(targetedRun.reason));
+    assert.equal(targetedRun.crawl.partialRun, true);
+    const afterTargeted = await supplierRow();
+    const targeted = await evidenceOf(supplier, "10253");
+    const untouchedAfter = await evidenceOf(supplier, "10254");
+
+    assert.equal(targeted.dealerEvidence.runAt, targetedRun.startedAt);
+    assert.equal(new Date(afterTargeted.lastFullRunAt).getTime(), new Date(beforeTargeted.lastFullRunAt).getTime());
+    assert.equal(new Date(afterTargeted.lastRunAt).toISOString(), targetedRun.startedAt);
+    assert.deepEqual(untouchedAfter.dealerEvidence, untouchedBefore.dealerEvidence);
+    assert.deepEqual([untouchedAfter.costPrice, untouchedAfter.costChangedAt], [untouchedBefore.costPrice, untouchedBefore.costChangedAt]);
+    assert.deepEqual(
+      [targeted.costPrice, targeted.dealerEvidence.checkedCostKop, targeted.dealerEvidence.colors[0].colorSku],
+      [120, 12000, "00817-B"]
+    );
+    assert.ok(Date.parse(targeted.dealerEvidence.priceCheckedAt) > Date.parse(untouchedAfter.dealerEvidence.priceCheckedAt));
+    assert.ok(Date.parse(targeted.dealerEvidence.runAt) > Date.parse(new Date(afterTargeted.lastFullRunAt).toISOString()));
+  });
 
   test("rejects dealer costs at or above the same card's RRP and keeps previous costs", async () => {
     const listingUrl = `${dealerBase}component/shlangi-dlja-kaljana/`;

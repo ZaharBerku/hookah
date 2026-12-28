@@ -234,6 +234,7 @@ describe("stormhookah product pages", () => {
       name: "Кальян Storm Hookah Mini DARK, Crystal Glass 82C",
       brand: "Storm hookah",
       model: "4583349258",
+      sku: "4583349258",
       price: 2600,
       inStock: true,
       options: [],
@@ -241,6 +242,18 @@ describe("stormhookah product pages", () => {
     assert.equal(images.length, 9);
     assert.equal(images[0], `${SITE}/image/cache/catalog/storm%20hookah/Storm%20Mini/DARK/%20Storm%20Hookah%20Mini%20Dark,%20Crystal%20Glass%2082C-1000x1000.png`);
     assert.equal(new Set(images).size, images.length);
+  });
+
+  test("dealer evidence reads the current Product.sku apart from the catalogue model", () => {
+    const page = fixture("product-in-stock.html");
+    const read = (html) => {
+      const { model, sku } = adapter.parseProduct(html, IN_STOCK_URL);
+      return { model, sku };
+    };
+    assert.deepEqual(read(replaceOnce(page, '"sku": "4583349258"', '"sku": " 00ST-07b "')), { model: "00ST-07b", sku: "00ST-07b" });
+    assert.deepEqual(read(replaceOnce(page, '"sku": "4583349258",', "")), { model: "4583349258", sku: null });
+    assert.deepEqual(read(replaceOnce(page, '"sku": "4583349258"', '"sku": ""')), { model: null, sku: null });
+    assert.deepEqual(read(replaceOnce(page, '"sku": "4583349258"', '"sku": {"@type": "PropertyValue"}')).sku, null);
   });
 
   test("an out-of-stock product keeps its price and decodes entities in the name", () => {
@@ -514,8 +527,10 @@ describe("stormhookah dealer prices", () => {
 describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
   let app;
   let strapi;
+  let orderFixtures;
   let clock = Date.parse("2026-12-01T03:00:00.000Z");
   const now = () => new Date(clock);
+  const sharedFixtures = () => (orderFixtures ??= createOrderFixtures(strapi));
 
   before(async () => {
     app = await startStrapi({ name: "supplier_watch_storm" });
@@ -662,7 +677,7 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(sessionRequests, [`${SITE}/index.php?route=account/login`, `${LISTING_URL}?limit=1000`, `${LISTING_URL}?limit=1000&page=2`]);
     assert.deepEqual(await costTimes(), { 1296: created.startedAt, 1299: promoOver.startedAt, 1641: created.startedAt }, "only a changed cost is stamped");
 
-    const fixtures = createOrderFixtures(strapi);
+    const fixtures = sharedFixtures();
     const product = await fixtures.createProduct({ name: "Storm linked", price: 1300, stock: 5 });
     const linked = (await itemRows()).find((row) => row.externalId === "1296");
     await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: linked.documentId });
@@ -701,6 +716,86 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.ok(storedPrices.length > 0);
     assert.ok(storedPrices.every(({ price, purchase_price }) => Number(price) === 1300 && Number(purchase_price) === 910));
 
+  });
+
+  test("dealer evidence drops missing Storm SKU", async () => {
+    const supplier = await strapi.documents(SUPPLIER_UID).create({
+      data: { name: "Storm Hookah SKU", baseUrl: `${SITE}/`, adapter: "stormhookah", enabled: true },
+    });
+    const listingUrl = `${LISTING_URL}?page=2`;
+    await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Кальяни", listingUrl } });
+    const listing = fixture("listing-last-page.html");
+    const cards = adapter.parseListing(listing, listingUrl).items;
+    const card = cards.find(({ externalId }) => externalId === "1641");
+    const skuPage = (sku) => replaceOnce(productPage(card), '"sku": "4583349258",', sku);
+    const pages = new Map([[listingUrl, listing], ...cards.map((other) => [other.url, productPage(other)])]);
+    const fetchText = async (url) => {
+      if (!pages.has(url)) throw new HttpError("HTTP 404", { url, status: 404 });
+      return { url, status: 200, text: pages.get(url) };
+    };
+    const dealerUrl = `${LISTING_URL}?limit=1000&page=2`;
+    const sessionFetchText = async (url, options = {}) => {
+      if (options.form) return { url: `${SITE}/index.php?route=account/account`, status: 200, text: fixture("dealer-account.html") };
+      if (url !== dealerUrl) throw new HttpError("HTTP 404", { url, status: 404 });
+      return { url, status: 200, text: fixture("dealer-listing-last-page.html") };
+    };
+    const env = { STORM_DEALER_EMAIL: "dealer@example.com", STORM_DEALER_PASSWORD: "secret-pass" };
+    const stored = () => strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId: "1641" } });
+    const run = async (page) => {
+      pages.set(card.url, page);
+      clock += 24 * 60 * 60 * 1000;
+      const result = await runSupplier({
+        strapi, supplier: supplier.documentId, mode: "report", now,
+        deps: { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) },
+      });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      return { result, item: await stored() };
+    };
+
+    const { result: firstRun, item: firstStorm } = await run(skuPage('"sku": "ST-07",'));
+    const product = await sharedFixtures().createProduct({ name: "Storm SKU linked", price: 6900, stock: 5 });
+    await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: firstStorm.documentId });
+    assert.equal(firstStorm.model, "ST-07");
+    assert.equal(firstStorm.dealerEvidence.stormSku, "ST-07");
+    assert.deepEqual(firstStorm.dealerEvidence, {
+      supplierDocumentId: supplier.documentId,
+      adapter: "stormhookah",
+      externalId: "1641",
+      runAt: firstRun.startedAt,
+      priceCheckedAt: firstRun.startedAt,
+      checkedCostKop: 483000,
+      priceScope: "variant",
+      tableCheckedAt: null,
+      colors: [],
+      stormSku: "ST-07",
+    });
+
+    const { item: nextStorm } = await run(skuPage(""));
+    assert.equal(nextStorm.dealerEvidence.stormSku, null);
+    assert.equal(nextStorm.model, "4583349258", "the catalogue model still falls back to Product.model");
+    assert.equal(nextStorm.dealerEvidence.checkedCostKop, 483000);
+
+    const { result: bareRun, item: bare } = await run(replaceOnce(skuPage(""), '"model": "4583349258",', ""));
+    assert.equal(bare.model, "4583349258", "a missing model keeps the stored one");
+    assert.deepEqual(bareRun.crawl.watches[0].changedItems, []);
+    assert.equal(bare.dealerEvidence.runAt, bareRun.startedAt, "an unchanged item still gets the evidence of its run");
+    assert.equal(bare.dealerEvidence.stormSku, null);
+    assert.equal(JSON.stringify(bare.dealerEvidence).includes("4583349258"), false);
+
+    const { item: back } = await run(skuPage('"sku": "ST-08",'));
+    assert.deepEqual([back.model, back.dealerEvidence.stormSku], ["ST-08", "ST-08"]);
+
+    pages.delete(card.url);
+    clock += 24 * 60 * 60 * 1000;
+    const failed = await runSupplier({
+      strapi, supplier: supplier.documentId, mode: "report", now,
+      deps: { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) },
+    });
+    assert.equal(failed.crawl.watches[0].counts.productPageErrors, 1);
+    const unread = await stored();
+    assert.equal(unread.model, "ST-08");
+    assert.equal(unread.dealerEvidence.stormSku, null, "an unread page gives no SKU");
+    assert.equal(unread.dealerEvidence.runAt, failed.startedAt);
   });
 
   test("without dealer credentials the crawl warns once and makes no dealer request", async () => {

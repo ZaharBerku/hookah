@@ -4,7 +4,8 @@ const { getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
 const { scrubCredentials } = require("./html");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
-const { append, collectRetail, verifyCosts } = require("./kalyanchik-costs");
+const { buildDealerEvidence } = require("./dealer-evidence");
+const { append, collectRetail, groupDealerCards, verifyCosts } = require("./kalyanchik-costs");
 const { cents } = require("./price-rules");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
 const { ownStockProducts, productsByItem } = require("./links");
@@ -228,6 +229,8 @@ const createCrawlContext = async ({
   strapi,
   supplier,
   runAt,
+  supplierRunAt,
+  now,
   fetchText,
   sessionFetchText,
   env,
@@ -256,6 +259,12 @@ const createCrawlContext = async ({
     wholesaleCards: verifyDealerCosts ? [] : null,
     identityChanged: new Set(),
     runAt,
+    supplierRunAt,
+    now,
+    tracksDealerEvidence: typeof adapter.loadCosts === "function",
+    dealerCheckedAt: null,
+    dealerCostsById: new Map(),
+    dealerTables: new Map(),
     minListingShare,
     maxListingPages,
     items,
@@ -694,10 +703,14 @@ const loadCosts = async (ctx, runs) => {
       });
     }
     if (!costs) return;
+    ctx.dealerCheckedAt = ctx.now();
     if (ctx.wholesaleCards) return { costs, incompleteUrls };
     for (const obs of ctx.observations) {
       const key = dealerCostKey(costs, obs.card, obs);
-      if (key !== undefined) ctx.verifiedDealerCosts.set(obs, positivePrice(costs.get(key)));
+      if (key === undefined) continue;
+      const price = positivePrice(costs.get(key));
+      ctx.verifiedDealerCosts.set(obs, price);
+      if (key === String(obs.externalId)) ctx.dealerCostsById.set(obs, price);
     }
     ctx.dealerCostsRead = true;
   } catch (error) {
@@ -727,6 +740,7 @@ const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
     });
   }
   ctx.verifiedDealerCosts = verified;
+  ctx.dealerTables = new Map([...groupDealerCards(evidence, costs)].map(([id, cards]) => [id, cards.map(({ variants }) => variants)]));
   ctx.rejectedRetailCosts = rejectedRetailCosts;
   ctx.dealerCostsRead = true;
 };
@@ -735,6 +749,22 @@ const observedCost = (ctx, obs) => {
   const cost = positivePrice(obs.page?.costPrice) ?? positivePrice(obs.card.costPrice) ??
     ctx.verifiedDealerCosts.get(ctx.wholesaleCards ? obs.externalId : obs) ?? null;
   return cost === null ? null : positivePrice(cents(cost));
+};
+
+// The dealer price counts as checked only when it was found under the item's own ID and is the price stored.
+const dealerEvidenceOf = (ctx, obs, storedCost, options) => {
+  const dealerCost = (ctx.wholesaleCards ? ctx.verifiedDealerCosts.get(obs.externalId) : ctx.dealerCostsById.get(obs)) ?? null;
+  const confirmed = dealerCost !== null && storedCost !== null && sameValue("price", cents(dealerCost), storedCost);
+  return buildDealerEvidence({
+    supplier: ctx.supplier,
+    runAt: ctx.supplierRunAt,
+    checkedAt: ctx.dealerCheckedAt,
+    externalId: obs.externalId,
+    cost: confirmed ? storedCost : null,
+    variants: ctx.dealerTables.get(obs.externalId) ?? null,
+    options,
+    stormSku: obs.page?.sku ?? null,
+  });
 };
 
 const createItem = async (ctx, run, owner, obs, cost) => {
@@ -763,6 +793,7 @@ const createItem = async (ctx, run, owner, obs, cost) => {
       reportedNewAt,
       lastPageError: null,
       lastPageAt: obs.retailInvalid ? null : ctx.runAt,
+      ...(ctx.tracksDealerEvidence ? { dealerEvidence: dealerEvidenceOf(ctx, obs, cost, fields.options) } : {}),
     },
   });
   const item = toRecord({
@@ -836,14 +867,21 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
   if (obs.pageError) data.lastPageError = obs.pageError;
   else if (page && item.lastPageError !== null) data.lastPageError = null;
   if (reportNew) data.reportedNewAt = ctx.runAt;
+  const evidence = ctx.tracksDealerEvidence
+    ? { dealerEvidence: dealerEvidenceOf(ctx, obs, candidate.costPrice, candidate.options) }
+    : null;
 
   if (Object.keys(data).length === 0 && !ctx.wholesaleCards) {
+    if (evidence) {
+      await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id, externalId: item.externalId }, data: evidence });
+    }
     run.counts.unchanged += 1;
   } else {
     await ctx.strapi.documents(SUPPLIER_ITEM_UID).update({
       documentId: item.documentId,
       data: {
         ...data,
+        ...evidence,
         lastSeenAt: ctx.runAt,
         missedRuns: 0,
         ...(ctx.wholesaleCards && page && !obs.retailInvalid ? { lastPageAt: ctx.runAt } : {}),
@@ -1284,6 +1322,7 @@ const crawlSupplier = async ({
   minListingShare = MIN_LISTING_SHARE,
   maxListingPages = MAX_LISTING_PAGES,
   lock = true,
+  supplierRunAt = null,
 }) => {
   const startedAt = now();
   const { documentId, found: supplier } = await findSupplier(strapi, supplierRef);
@@ -1303,6 +1342,7 @@ const crawlSupplier = async ({
       strapi,
       supplier,
       runAt: startedAt,
+      supplierRunAt: supplierRunAt ?? startedAt,
       now,
       watches,
       allWatches,

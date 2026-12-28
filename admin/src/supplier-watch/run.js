@@ -288,6 +288,7 @@ const runSupplier = async ({
         adapter: deps.adapter ?? null,
         now,
         lock: false,
+        supplierRunAt: startedAt,
         ...(deps.crawlOptions ?? {}),
       });
       result.crawl = crawlPart(crawl);

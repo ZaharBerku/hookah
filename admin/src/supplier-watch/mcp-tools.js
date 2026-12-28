@@ -501,6 +501,28 @@ const hasItemCostSort = (sort) => [sort].flat().some((entry) =>
     : hasItemCostFilter(entry)
 );
 
+const EVIDENCE_NAME = /^dealer_?evidence(?![a-z0-9])/i;
+const EVIDENCE_TEXT = /dealer_?evidence/i;
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !(value instanceof Date);
+
+const namesEvidence = (field) => EVIDENCE_NAME.test(String(field).trim());
+
+const hasEvidenceKey = (value) => {
+  if (Array.isArray(value)) return value.some(hasEvidenceKey);
+  return isPlainObject(value) && Object.entries(value).some(([key, entry]) => namesEvidence(key) || hasEvidenceKey(entry));
+};
+
+const hasEvidenceSort = (sort) => [sort].flat(Infinity).some((entry) =>
+  typeof entry === "string" ? entry.split(",").some((clause) => namesEvidence(clause.split(":")[0])) : hasEvidenceKey(entry)
+);
+
+const withoutEvidence = (value) => {
+  if (Array.isArray(value)) return value.map(withoutEvidence);
+  if (!isPlainObject(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([key]) => !namesEvidence(key)).map(([key, entry]) => [key, withoutEvidence(entry)]));
+};
+
+// The dealer evidence of an item is internal for every role, the costs only for tokens without cost access.
 const restrictSupplierItemMcpCosts = (strapi) => {
   const mcp = strapi.ai?.mcp;
   if (!mcp?.isEnabled()) return;
@@ -512,15 +534,21 @@ const restrictSupplierItemMcpCosts = (strapi) => {
       ...tool,
       createHandler(instance, context) {
         const handle = tool.createHandler(instance, context);
-        if (canReadCost(context)) return handle;
+        const costs = canReadCost(context);
         return async (request) => {
-          const { filters, sort } = request.args ?? {};
-          if (hasItemCostFilter(filters) || hasItemCostSort(sort)) {
+          const { filters, sort, data } = request.args ?? {};
+          if (hasEvidenceKey(filters) || hasEvidenceSort(sort) || hasEvidenceKey(data)) {
+            return failure("Supplier items cannot be filtered, sorted or written by internal fields.");
+          }
+          if (!costs && (hasItemCostFilter(filters) || hasItemCostSort(sort))) {
             return failure("Filtering or sorting by supplier item costs requires read access to product purchase prices.");
           }
           const result = await handle(request);
-          if (!result.structuredContent) return result;
-          const body = withoutCosts(result.structuredContent);
+          const inText = EVIDENCE_TEXT.test(JSON.stringify(result?.content ?? null));
+          if (!result?.structuredContent) return inText ? failure("The supplier item result could not be shown.") : result;
+          if (costs && !inText && !hasEvidenceKey(result.structuredContent)) return result;
+          const shown = withoutEvidence(result.structuredContent);
+          const body = costs ? shown : withoutCosts(shown);
           return { ...result, structuredContent: body, content: [{ type: "text", text: JSON.stringify(body) }] };
         };
       },

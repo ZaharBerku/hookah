@@ -1,28 +1,23 @@
 import {
   CREATE_ORDER_MUTATION,
   GET_ORDER_BY_KEY_QUERY,
-  GET_ORDER_PRODUCTS_QUERY,
-  GET_UNNOTIFIED_ORDERS_QUERY
+  GET_ORDER_PRODUCTS_QUERY
 } from "@/query/order";
-import type { DocumentNode } from "graphql";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
 import { ADDRESS_LIMITS } from "@/lib/delivery";
 import {
-  buildOrderPosts,
-  type RenderedOrderPost,
-  type StoredOrderItem
-} from "@/lib/orderMessage";
+  createOrderNotifier,
+  describeAnswer,
+  describeFailure,
+  type GraphqlOptions,
+  type NotifierDeps
+} from "@/lib/orderNotifier";
 import { buildOrderReceipt } from "@/lib/orderReceipt";
 import { UA_PHONE_REGEX } from "@/lib/phone";
 import type { RateLimitResult } from "@/lib/rateLimit";
-import type {
-  NotificationClaim,
-  StrapiGraphqlError,
-  StrapiGraphqlResponse
-} from "@/lib/strapi";
-import type { SentPost } from "@/lib/telegram";
+import type { StrapiGraphqlError, StrapiGraphqlResponse } from "@/lib/strapi";
 import {
   getAvailableQuantity,
   MAX_ITEM_QUANTITY,
@@ -40,7 +35,6 @@ const COMPLETED_STATUSES = new Set([
   "Відправлено",
   "Vidpravleno"
 ]);
-const CLAIM_UNAVAILABLE_STATUSES = new Set([403, 404, 405]);
 const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const LOOKUP_FAILED = Symbol("LOOKUP_FAILED");
@@ -103,20 +97,9 @@ const OrderRequestSchema = z.preprocess(
   ])
 );
 
-export type GraphqlOptions = { recovery?: boolean };
-
-export type OrderDeps = {
-  graphql: (
-    query: DocumentNode,
-    variables: Record<string, unknown>,
-    options?: GraphqlOptions
-  ) => Promise<StrapiGraphqlResponse>;
-  notify: (messages: RenderedOrderPost[]) => Promise<SentPost[]>;
-  claimNotification: (orderId: string) => Promise<NotificationClaim>;
-  markNotified: (orderId: string, posts: SentPost[]) => Promise<void>;
+export type OrderDeps = NotifierDeps & {
   rateLimit?: () => RateLimitResult;
   attemptLimit?: () => RateLimitResult;
-  canSweep?: () => boolean;
   // Keeps the sweep of older unnotified orders running after the answer is sent.
   defer?: (work: Promise<unknown>) => void;
   onOrderAccepted?: (products: AcceptedProduct[], orderId: string) => void;
@@ -202,188 +185,6 @@ const acceptedProducts = (order: unknown): AcceptedProduct[] => {
   }
 };
 
-const parseStoredItems = (order: unknown): StoredOrderItem[] => {
-  const parsed = typeof order === "string" ? JSON.parse(order) : order;
-  return (Array.isArray(parsed) ? parsed : []).map((item: any) => ({
-    id: item.id == null ? null : Number(item.id),
-    compositeId: item.compositeId || null,
-    odId: item.odId == null ? null : Number(item.odId),
-    name: String(item.name),
-    price: Number(item.price),
-    discount: Number(item.discount) || 0,
-    quantity: Number(item.quantity)
-  }));
-};
-
-export type NotifierDeps = Pick<
-  OrderDeps,
-  "graphql" | "notify" | "claimNotification" | "markNotified" | "canSweep"
->;
-
-type NotifyOutcome = "sent" | "notified" | "busy" | "failed";
-
-export type SweepSummary = {
-  found: number;
-  sent: number;
-  skipped: number;
-  failed: number;
-};
-
-const adminOrderUrl = (documentId: unknown) => {
-  const base = process.env.STRAPI_URL?.replace(/\/+$/, "");
-  return base && typeof documentId === "string" && documentId
-    ? `${base}/admin/content-manager/collection-types/api::order.order/${encodeURIComponent(documentId)}`
-    : undefined;
-};
-
-export const buildStoredOrderPosts = (
-  stored: any,
-  orderId: unknown,
-  createdAt?: string
-) =>
-  buildOrderPosts({
-    orderId: String(orderId),
-    firstName: stored.name,
-    lastName: stored.lastName ?? "",
-    city: stored.address,
-    phone: stored.phoneNumber,
-    warehouse: stored.department,
-    deliveryType: stored.deliveryType,
-    street: stored.street,
-    house: stored.house,
-    apartment: stored.apartment,
-    items: parseStoredItems(stored.order),
-    promocode: stored.promocode,
-    promocodeDiscount: stored.promocodeDiscount,
-    adminUrl: adminOrderUrl(stored.documentId),
-    createdAt
-  });
-
-export const buildStoredOrderMessages = (
-  stored: any,
-  orderId: unknown,
-  createdAt?: string
-) => buildStoredOrderPosts(stored, orderId, createdAt).map(({ text }) => text);
-
-const createOrderNotifier = (deps: NotifierDeps) => {
-  const handledOrders = new Set<string>();
-  const state = { delivered: false, markFailed: false };
-
-  const takeNotificationClaim = async (
-    orderId: string
-  ): Promise<NotificationClaim | null> => {
-    try {
-      return await deps.claimNotification(orderId);
-    } catch (error) {
-      const status = (error as { status?: unknown } | null)?.status;
-      if (
-        typeof status === "number" &&
-        CLAIM_UNAVAILABLE_STATUSES.has(status)
-      ) {
-        console.error(
-          `Order ${orderId}: claim-notification answered ${status}, so the Strapi API token lacks the Order "claimNotification" permission or the route is not deployed. Sending without a claim, a duplicate message is possible.`,
-          error
-        );
-        return { claimed: true, notified: false };
-      }
-      console.error(
-        `Order ${orderId} not notified: the notification could not be claimed`,
-        error
-      );
-      return null;
-    }
-  };
-
-  const notify = async (
-    stored: any,
-    orderId: unknown
-  ): Promise<NotifyOutcome> => {
-    handledOrders.add(String(orderId));
-    if (stored.notifiedAt) return "notified";
-    const claim = await takeNotificationClaim(String(orderId));
-    if (!claim) return "failed";
-    if (!claim.claimed) return claim.notified ? "notified" : "busy";
-    let posts: SentPost[];
-    try {
-      posts = await deps.notify(buildStoredOrderPosts(stored, orderId));
-    } catch (error) {
-      console.error(
-        `Order ${orderId} not notified: the Telegram message was not delivered`,
-        error
-      );
-      return "failed";
-    }
-    state.delivered = true;
-    try {
-      await deps.markNotified(String(orderId), posts);
-    } catch (error) {
-      state.markFailed = true;
-      console.error(
-        `Order ${orderId} was sent to Telegram but notifiedAt was not saved, a replay can send it again`,
-        error
-      );
-    }
-    return "sent";
-  };
-
-  const notifyOrder = async (stored: any, orderId: unknown) => {
-    const outcome = await notify(stored, orderId);
-    return outcome === "sent" || outcome === "notified";
-  };
-
-  const sweep = async (
-    limit: number,
-    candidates: number
-  ): Promise<SweepSummary | null> => {
-    let pending: any[];
-    try {
-      const response = await deps.graphql(
-        GET_UNNOTIFIED_ORDERS_QUERY,
-        { limit: candidates + handledOrders.size },
-        { recovery: true }
-      );
-      const found = response.data?.orders?.data;
-      if (response.errors?.length || !Array.isArray(found)) {
-        console.error(
-          "Lookup of unnotified orders failed",
-          response.errors ?? response
-        );
-        return null;
-      }
-      pending = found;
-    } catch (error) {
-      console.error("Lookup of unnotified orders failed", error);
-      return null;
-    }
-    const lastClaimed = (order: any) =>
-      Date.parse(order.attributes?.notifyClaimedAt ?? "") || 0;
-    const unhandled = pending
-      .filter(({ id }) => !handledOrders.has(String(id)))
-      .sort((a, b) => lastClaimed(a) - lastClaimed(b));
-    const summary: SweepSummary = {
-      found: unhandled.length,
-      sent: 0,
-      skipped: 0,
-      failed: 0
-    };
-    for (const order of unhandled.slice(0, limit)) {
-      if (state.markFailed || !deps.canSweep?.()) break;
-      const outcome = await notify(order.attributes, order.id);
-      if (outcome === "sent") summary.sent += 1;
-      else if (outcome === "failed") summary.failed += 1;
-      else summary.skipped += 1;
-    }
-    return summary;
-  };
-
-  return { notifyOrder, sweep, state };
-};
-
-export const sweepUnnotifiedOrders = (
-  deps: NotifierDeps & { canSweep: () => boolean },
-  { limit, candidates }: { limit: number; candidates: number }
-) => createOrderNotifier(deps).sweep(limit, candidates);
-
 export const placeOrder = async (
   input: unknown,
   deps: OrderDeps
@@ -456,13 +257,16 @@ export const placeOrder = async (
       if (response.errors?.length || !Array.isArray(found)) {
         console.error(
           "Order lookup by idempotency key failed",
-          response.errors ?? response
+          describeAnswer(response, "orders")
         );
         return LOOKUP_FAILED;
       }
       return found[0] ?? null;
     } catch (error) {
-      console.error("Order lookup by idempotency key failed", error);
+      console.error(
+        "Order lookup by idempotency key failed",
+        describeFailure(error)
+      );
       return LOOKUP_FAILED;
     }
   };

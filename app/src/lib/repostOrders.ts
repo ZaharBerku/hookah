@@ -1,12 +1,14 @@
-import type { RenderedOrderPost } from "@/lib/orderMessage";
-import { buildStoredOrderPosts } from "@/lib/placeOrder";
-import type { SentPost } from "@/lib/telegram";
-
-const OPEN_STATUSES = new Set(["В обробці", "V_obrobczi"]);
-const BUDGET_MS = 60_000;
-const MIN_TIME_TO_START_MS = 20_000;
-const MIN_TIME_TO_SEND_MS = 15_000;
-const CLAIM_TTL_MS = 2 * 60 * 1000;
+import {
+  deliverOrder,
+  deliveryTimeMs,
+  type DeliveryDeps
+} from "@/lib/orderDelivery";
+import {
+  buildStoredOrderPosts,
+  describeFailure,
+  isOpenOrder
+} from "@/lib/orderNotifier";
+import type { PartDecision } from "@/lib/strapi";
 
 export type RepostResult =
   | { id: string; orderId?: string; outcome: "sent" }
@@ -16,6 +18,8 @@ export type RepostResult =
       orderId?: string;
       outcome: "failed";
       reason: string;
+      part?: number;
+      attempt?: string;
       messageIds?: number[];
     };
 
@@ -23,36 +27,41 @@ export type RepostDeps = {
   loadOrder: (
     documentId: string
   ) => Promise<{ id: unknown; attributes: any } | null>;
-  send: (messages: RenderedOrderPost[]) => Promise<SentPost[]>;
-  markPosted: (orderId: string, posts: SentPost[]) => Promise<void>;
+  delivery: DeliveryDeps;
   pauseMs: number;
   sleep: (ms: number) => Promise<void>;
-  now: () => number;
+};
+
+const closedReason = ({ status, stockReserved }: any) => {
+  if (!isOpenOrder(status)) return "NOT_OPEN";
+  return stockReserved === false ? "NOT_RESERVED" : null;
 };
 
 export const repostOrders = async (
   documentIds: string[],
-  deps: RepostDeps
+  deps: RepostDeps,
+  resolve?: PartDecision
 ): Promise<RepostResult[]> => {
-  const startedAt = deps.now();
-  const timeLeft = () => BUDGET_MS - (deps.now() - startedAt);
-  const claimedByNormalFlow = (attributes: any) => {
-    const claimedAt = Date.parse(attributes.notifyClaimedAt ?? "");
-    return (
-      !attributes.notifiedAt &&
-      Number.isFinite(claimedAt) &&
-      deps.now() - claimedAt < CLAIM_TTL_MS
-    );
-  };
+  const { callMs, timeLeft } = deps.delivery;
   const results: RepostResult[] = [];
   let pauseBeforeNext = false;
+  const delivery: DeliveryDeps = {
+    ...deps.delivery,
+    sendPart: (text, timeoutMs) => {
+      pauseBeforeNext = true;
+      return deps.delivery.sendPart(text, timeoutMs);
+    }
+  };
+
+  const fits = (pauseMs = 0) =>
+    timeLeft() >= pauseMs + callMs + deliveryTimeMs(callMs);
 
   for (const id of documentIds) {
-    if (pauseBeforeNext) {
+    if (pauseBeforeNext && fits(deps.pauseMs)) {
       await deps.sleep(deps.pauseMs);
       pauseBeforeNext = false;
     }
-    if (timeLeft() < MIN_TIME_TO_START_MS) {
+    if (pauseBeforeNext || !fits()) {
       results.push({ id, outcome: "skipped", reason: "TIME" });
       continue;
     }
@@ -61,7 +70,10 @@ export const repostOrders = async (
     try {
       stored = await deps.loadOrder(id);
     } catch (error) {
-      console.error(`Order ${id} not reposted: lookup failed`, error);
+      console.error(
+        `Order ${id} not reposted: lookup failed`,
+        describeFailure(error)
+      );
       results.push({ id, outcome: "failed", reason: "LOOKUP" });
       continue;
     }
@@ -70,15 +82,8 @@ export const repostOrders = async (
       continue;
     }
     const orderId = String(stored.id);
-    if (!OPEN_STATUSES.has(stored.attributes.status)) {
-      results.push({ id, orderId, outcome: "skipped", reason: "NOT_OPEN" });
-      continue;
-    }
-    if (stored.attributes.stockReserved === false) {
-      results.push({ id, orderId, outcome: "skipped", reason: "NOT_RESERVED" });
-      continue;
-    }
-    if (stored.attributes.postedAt) {
+    const { attributes } = stored;
+    if (attributes.postedAt) {
       results.push({
         id,
         orderId,
@@ -87,50 +92,26 @@ export const repostOrders = async (
       });
       continue;
     }
-    if (claimedByNormalFlow(stored.attributes)) {
-      results.push({ id, orderId, outcome: "skipped", reason: "CLAIMED" });
-      continue;
-    }
-    if (timeLeft() < MIN_TIME_TO_SEND_MS) {
-      results.push({ id, orderId, outcome: "skipped", reason: "TIME" });
-      continue;
-    }
 
-    pauseBeforeNext = true;
-    let posts: SentPost[];
-    try {
-      posts = await deps.send(
-        buildStoredOrderPosts(
-          stored.attributes,
-          orderId,
-          stored.attributes.createdAt
-        )
-      );
-    } catch (error) {
-      console.error(
-        `Order ${orderId} not reposted: Telegram send failed`,
-        error
-      );
-      results.push({ id, orderId, outcome: "failed", reason: "SEND" });
-      continue;
-    }
-    try {
-      await deps.markPosted(orderId, posts);
-    } catch (error) {
-      console.error(
-        `Order ${orderId} was reposted to Telegram but the posts were not registered`,
-        error
-      );
-      results.push({
-        id,
-        orderId,
-        outcome: "failed",
-        reason: "MARK",
-        messageIds: posts.map((post) => post.messageId)
-      });
-      continue;
-    }
-    results.push({ id, orderId, outcome: "sent" });
+    // A closed order is not posted anew, but the parts of it that are already in the channel need the rest.
+    const closed = closedReason(attributes);
+    const result = await deliverOrder(
+      orderId,
+      {
+        render: closed
+          ? undefined
+          : () =>
+              buildStoredOrderPosts(attributes, orderId, attributes.createdAt),
+        repost: true,
+        resolve
+      },
+      delivery
+    );
+    results.push(
+      closed && result.outcome === "skipped" && result.reason !== "CLAIMED"
+        ? { id, orderId, outcome: "skipped", reason: closed }
+        : { id, orderId, ...result }
+    );
   }
   return results;
 };

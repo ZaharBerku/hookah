@@ -1,6 +1,6 @@
 "use strict";
 
-const { ACTION_LABELS, REASON, REASON_LABEL } = require("./texts");
+const { ACTION_LABELS, ITEM_LABELS, REASON, REASON_LABEL } = require("./texts");
 const { escapeName, keycap, TOTAL_VALUE } = require("./post-display");
 
 const REASON_ORDER = [REASON.clientRefused, REASON.supplierOut];
@@ -12,6 +12,9 @@ const ITEM_BLOCK = new RegExp(
     " *<b>Знижка:</b> *([^\\n]+?) *%[^\\n]*",
   "gm",
 );
+
+const printedDecimal = (value) => /^\d+(?:\.\d+)?$/.test(value) ||
+  (/^\d(?:\.\d+)?e-\d+$/.test(value) && String(Number(value)) === value);
 
 const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+) грн/g;
 const DISCOUNTED_AMOUNT_LINE =
@@ -259,4 +262,25 @@ const postMatchesItems = (baseTexts, items) => {
   );
 };
 
-module.exports = { patchPostTexts, postMatchesItems };
+const readTextLine = ([, , emoji, name, , quantity, price, discount], index) => {
+  const line = { name, quantity: Number(quantity), price: Number(price), discount: Number(discount) };
+  const valid = emoji === keycap(index + 1) && name.trim() !== "" &&
+    Number.isSafeInteger(line.quantity) && line.quantity > 0 &&
+    printedDecimal(price) && line.price <= Number.MAX_SAFE_INTEGER &&
+    printedDecimal(discount) && line.discount <= 100;
+  return valid ? line : null;
+};
+
+/** The lines and totals a copy without display data shows, null when they do not make up a whole order. */
+const readTextDisplay = (baseTexts) => {
+  const text = baseTexts.join("\n");
+  const lines = [...text.matchAll(ITEM_BLOCK)].map(readTextLine);
+  const [amounts, discounted] = [AMOUNT_LINE, DISCOUNTED_AMOUNT_LINE].map((pattern) => [...text.matchAll(pattern)]);
+  // A line the pattern does not match can be free of charge, then the totals do not show that it is missing.
+  const whole = lines.length > 0 && !lines.includes(null) &&
+    ITEM_LABELS.every((label) => text.split(label).length === lines.length + 1) &&
+    amounts.length === 1 && discounted.length === 1;
+  return whole ? { lines, totals: [Number(amounts[0][1]), Number(discounted[0][1])] } : null;
+};
+
+module.exports = { patchPostTexts, postMatchesItems, readTextDisplay };

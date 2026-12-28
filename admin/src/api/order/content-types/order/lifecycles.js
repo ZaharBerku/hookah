@@ -5,7 +5,8 @@ const {
   syncOrderUpdate,
 } = require("../../utils/order-stock");
 const { enforceOrderLimit } = require("../../utils/order-limit");
-const { queueHeaderRefresh } = require("../../../../order-telegram/header");
+const { commandWillRefresh } = require("../../utils/order-status");
+const { ORDER_REFRESH_UID } = require("../../utils/order-domain");
 const { queueActiveRefresh } = require("../../../../order-telegram/active-scheduler");
 const { queueOrderPin } = require("../../../../order-telegram/pins");
 const { queueOrderReport } = require("../../../../order-report/events");
@@ -33,6 +34,7 @@ module.exports = {
     const { data } = event.params;
     if (data) {
       delete data.originalItems;
+      delete data.notifyDelivery;
       delete data.cancelReason;
       dropPaymentMarks(data);
     }
@@ -66,13 +68,15 @@ module.exports = {
     delete data.stockReserved;
     delete data.originalItems;
     delete data.notifyClaimedAt;
+    delete data.notifyDelivery;
     dropPaymentMarks(data);
     if (data.notifiedAt === null) delete data.notifiedAt;
-    await syncOrderUpdate(strapi, where, data, syncTracking);
+    await syncOrderUpdate(strapi, where, data, syncTracking, (context, orderId) =>
+      strapi.service(ORDER_REFRESH_UID).schedule(context, orderId, { inReply: commandWillRefresh(orderId) })
+    );
   },
   afterUpdate(event) {
     if (event.result?.id == null) return;
-    queueHeaderRefresh(strapi, event.result.id);
     queueOrderReport(strapi, event.result.id);
     queueActiveRefresh(strapi);
     queueOrderPin(strapi, event.result.id);

@@ -1,9 +1,10 @@
 "use strict";
 
+const { afterCommit } = require("../database/transaction");
 const { setTimeout: delay } = require("node:timers/promises");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { ACTIVE } = require("../order-tracking/store");
-const { postsOf } = require("./post-reads");
+const { readPostedOrder } = require("./post-reads");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 
 const TABLE = "order_telegram_pins";
@@ -68,7 +69,8 @@ const apply = async (strapi, worker, orderId, { call, now = Date.now, signal, ba
   if (signal?.aborted) return;
   const db = strapi.db.connection;
   const saved = await db(TABLE).where({ order_id: orderId }).first();
-  const posts = await postsOf(strapi, orderId);
+  const { posts, foreignChannel } = await readPostedOrder(strapi, orderId);
+  if (foreignChannel) return;
   const first = posts.find((post) => post.part === 1)?.channelMessageId;
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId }, select: ["orderStatus"],
@@ -229,7 +231,7 @@ const queueOrderPin = async (strapi, orderId) => {
   try {
     const run = () => scheduler.schedule(orderId);
     if (!strapi.db.inTransaction()) return await run();
-    await strapi.db.transaction(({ onCommit }) => onCommit(run));
+    await strapi.db.transaction((context) => afterCommit(context, run));
   } catch {
     deferred(strapi);
   }

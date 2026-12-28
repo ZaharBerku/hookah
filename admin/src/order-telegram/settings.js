@@ -1,6 +1,6 @@
 "use strict";
 
-const { createTelegramClient } = require("../supplier-watch/telegram");
+const { createTelegramClient } = require("../telegram/client");
 
 const DEFAULT_TIMEOUT_MS = 10_000;
 

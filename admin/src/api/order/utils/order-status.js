@@ -9,8 +9,13 @@ const transitions = new AsyncLocalStorage();
 const instant = (value) => value == null ? null : new Date(value).getTime();
 const REASON_FIELDS = new Set(["orderStatus", "statusChangedAt", "cancelReason", "updatedAt", "publishedAt"]);
 
-const updateOrderStatus = (strapi, order, data) =>
-  transitions.run({ id: order.id, ...data }, () =>
+const commandWillRefresh = (id) => {
+  const source = transitions.getStore();
+  return source?.id === id && source.refreshInReply;
+};
+
+const updateOrderStatus = (strapi, order, data, { refreshInReply = false } = {}) =>
+  transitions.run({ id: order.id, ...data, refreshInReply }, () =>
     strapi.documents(ORDER_UID).update({ documentId: order.documentId, data })
   );
 
@@ -62,4 +67,4 @@ const statusIntent = (strapi, data) => {
   };
 };
 
-module.exports = { statusIntent, updateOrderStatus };
+module.exports = { commandWillRefresh, statusIntent, updateOrderStatus };

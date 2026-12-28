@@ -2,6 +2,8 @@ import type { DeliveryType } from "@/lib/delivery";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } from "@/utils/helpers/stock";
 
+import orderUk from "../../messages/order-uk.json";
+
 export type StoredOrderItem = {
   id?: number | null;
   compositeId?: string | null;
@@ -77,7 +79,7 @@ export const escapeMessageText = (value: string | number) =>
 const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
-const STATUS_HEADER = "🔄 В обробці";
+const STATUS_HEADER = `🔄 ${orderUk.processing}`;
 const HEADER_RESERVE = 120;
 const ADMIN_LINK_LABEL = "Відкрити в адмінці";
 const ORDER_DATE_LABEL = "📅 Замовлення від";
@@ -110,32 +112,41 @@ export const calculateOrderAmounts = (items: StoredOrderItem[]) =>
 
 export const TELEGRAM_MESSAGE_LIMIT = 4096;
 
+// Telegram counts the text a reader sees, without the markup.
+const visibleLength = (html: string) =>
+  html.replace(/<[^>]*>/g, "").replace(/&(?:amp|lt|gt|quot);/g, " ").length;
+
 const hasIdentifier = (item: StoredOrderItem) =>
   Boolean(item.compositeId) || item.odId != null || item.id != null;
+
+const MAX_COMPOSITE_ID_LENGTH = 200;
 
 const validIdentifier = (value?: number | null) =>
   value == null ||
   (Number.isInteger(value) && value > 0 && value <= 2147483647);
 
-const validDisplayedItem = (item: StoredOrderItem) =>
-  hasIdentifier(item) &&
-  validIdentifier(item.id) &&
-  validIdentifier(item.odId) &&
-  (item.compositeId == null ||
-    (typeof item.compositeId === "string" &&
-      item.compositeId.length <= 200 &&
-      item.compositeId.trim() !== "")) &&
-  item.name.length <= TELEGRAM_MESSAGE_LIMIT &&
+const validItem = (item: StoredOrderItem) =>
   item.name.trim() !== "" &&
-  Number.isInteger(item.quantity) &&
+  Number.isSafeInteger(item.quantity) &&
   item.quantity > 0 &&
   item.quantity <= MAX_ITEM_QUANTITY &&
   Number.isFinite(item.price) &&
   item.price >= 0 &&
   item.price <= Number.MAX_SAFE_INTEGER &&
-  Number.isFinite(item.discount) &&
-  item.discount >= 0 &&
-  item.discount <= 100;
+  (item.discount == null || (item.discount >= 0 && item.discount <= 100));
+
+const validDisplayedItem = (item: StoredOrderItem) =>
+  hasIdentifier(item) &&
+  validIdentifier(item.id) &&
+  // The catalogue allows an odId of 0, which identifies nothing without the composite ID.
+  (validIdentifier(item.odId) ||
+    (item.odId === 0 && Boolean(item.compositeId))) &&
+  (item.compositeId == null ||
+    (typeof item.compositeId === "string" &&
+      item.compositeId.length <= MAX_COMPOSITE_ID_LENGTH &&
+      item.compositeId.trim() !== "")) &&
+  item.name.length <= TELEGRAM_MESSAGE_LIMIT &&
+  Number.isFinite(item.discount);
 
 const deliveryLines = (input: OrderMessageInput) => {
   if (input.deliveryType !== "courier") {
@@ -155,12 +166,15 @@ const deliveryLines = (input: OrderMessageInput) => {
 export const buildOrderPosts = (
   input: OrderMessageInput
 ): RenderedOrderPost[] => {
-  const identified = input.items.some(hasIdentifier);
   if (
-    identified &&
-    (input.items.length > MAX_ORDER_ITEMS ||
-      !input.items.every(validDisplayedItem))
+    input.items.length === 0 ||
+    input.items.length > MAX_ORDER_ITEMS ||
+    !input.items.every(validItem)
   ) {
+    throw new Error("Invalid order items");
+  }
+  const identified = input.items.some(hasIdentifier);
+  if (identified && !input.items.every(validDisplayedItem)) {
     throw new Error("Invalid displayed order items");
   }
   const { amount, amountWithDiscount } = calculateOrderAmounts(input.items);
@@ -228,9 +242,12 @@ ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
     footer: string
   ) => {
     const text = prefix + joinBlocks(group) + footer;
-    if (!identified) return { text };
-    if (text.length > TELEGRAM_MESSAGE_LIMIT)
+    if (
+      (identified ? text.length : visibleLength(text)) > TELEGRAM_MESSAGE_LIMIT
+    ) {
       throw new Error("Invalid order post length");
+    }
+    if (!identified) return { text };
     let titleLine = lineCount(prefix);
     const lines = group.map(({ text: block, product, position }) => {
       const { id, compositeId, odId, name, quantity, price, discount } =

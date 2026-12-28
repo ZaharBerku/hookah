@@ -2,7 +2,7 @@
 
 const { randomUUID } = require("node:crypto");
 const { errors } = require("@strapi/utils");
-const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, REASON, STATUS, isClosed } = require("./order-domain");
+const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_REFRESH_UID, REASON, STATUS, isClosed } = require("./order-domain");
 const { PAYMENT_MARKS, laterThan, messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("./order-decisions");
 const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stock");
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
@@ -71,7 +71,7 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
     statusChangedBy: author.authorName,
     statusChangedAt: author.at,
     statusCommentId: author.commentMessageId,
-  });
+  }, { refreshInReply: true });
   if (saved?.id !== order.id || saved.orderStatus !== status || saved.cancelReason !== cancelReason) {
     throw new Error("The order status was not saved");
   }
@@ -81,7 +81,7 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
 
 const applyItems = async (strapi, order, command, author, matchesPost) => {
   if (!command.lines.length) return { outcome: "rejected", refusal: "noPositions" };
-  if (!(await matchesPost(order))) return { outcome: "rejected", refusal: "itemsEdited" };
+  if (order.orderStatus !== STATUS.cancelled && !(await matchesPost(order))) return { outcome: "rejected", refusal: "itemsEdited" };
   const result = await changeOrderItems(strapi, order.id, command, author);
   switch (result.outcome) {
     case "done-before": return { outcome: "duplicate" };
@@ -157,6 +157,7 @@ const runOrderCommand = async (strapi, orderId, input) => {
       if (!shortage && !(error instanceof errors.ValidationError)) throw error;
       decision = { outcome: "failed", shortage };
     }
+    if (decision.outcome === "payment") await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
     const receipt = randomUUID();
     const applied = ["changed", "same", "items", "payment"].includes(decision.outcome);
     const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
@@ -187,4 +188,4 @@ const verifyCommand = async (strapi, comment, result) => {
   return "confirmed";
 };
 
-module.exports = { laterThan, newerPaymentWhere, runOrderCommand, statusVersion, verifyCommand };
+module.exports = { runOrderCommand, verifyCommand };

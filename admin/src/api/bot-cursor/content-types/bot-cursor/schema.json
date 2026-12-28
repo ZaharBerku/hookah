@@ -1,0 +1,39 @@
+{
+  "kind": "collectionType",
+  "collectionName": "bot_cursors",
+  "info": {
+    "singularName": "bot-cursor",
+    "pluralName": "bot-cursors",
+    "displayName": "Bot cursor",
+    "description": "The next update a polling Telegram bot asks for, one row per bot"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    }
+  },
+  "indexes": [
+    {
+      "name": "bot_cursors_bot_id_unique",
+      "type": "unique",
+      "columns": ["bot_id"]
+    }
+  ],
+  "attributes": {
+    "botId": {
+      "type": "string",
+      "required": true,
+      "private": true
+    },
+    "nextUpdateId": {
+      "type": "biginteger",
+      "private": true
+    }
+  }
+}

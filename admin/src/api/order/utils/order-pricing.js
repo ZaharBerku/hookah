@@ -1,13 +1,11 @@
 "use strict";
 
 const { errors } = require("@strapi/utils");
+const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("./order-limits");
 
 const PRODUCT_UID = "api::product.product";
 const PROMOCODE_UID = "api::promocode.promocode";
 const NO_PROMO_CATEGORIES = new Set(["pod"]);
-const MAX_ORDER_ITEMS = 20;
-const MAX_ITEM_QUANTITY = 20;
-const MAX_COMPOSITE_ID_LENGTH = 200;
 
 const STRING_FIELD_LIMITS = {
   name: 255,

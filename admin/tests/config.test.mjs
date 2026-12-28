@@ -11,6 +11,7 @@ const pluginsConfig = require("../config/plugins.js");
 const serverConfig = require("../config/server.js");
 const databaseConfig = require("../config/database.js");
 const middlewaresConfig = require("../config/middlewares.js");
+const supplierWatchConfig = require("../config/supplier-watch.js");
 
 const fakeEnv = (values) => {
   const env = (key, fallback) => values[key] ?? fallback;
@@ -19,6 +20,27 @@ const fakeEnv = (values) => {
   env.array = (key, fallback) => (key in values ? values[key].split(",") : fallback);
   return env;
 };
+
+describe("config/supplier-watch.js", () => {
+  const switches = (values) => {
+    const { schedulerEnabled, commandsEnabled } = supplierWatchConfig({ env: fakeEnv(values) });
+    return { schedulerEnabled, commandsEnabled };
+  };
+
+  test("the schedule and the Telegram commands run in production only, unless asked for", () => {
+    assert.deepEqual(switches({ NODE_ENV: "production" }), { schedulerEnabled: true, commandsEnabled: true });
+    for (const NODE_ENV of ["development", "test"]) {
+      assert.deepEqual(switches({ NODE_ENV }), { schedulerEnabled: false, commandsEnabled: false });
+      assert.deepEqual(switches({ NODE_ENV, SUPPLIER_WATCH_SCHEDULER: "true" }), { schedulerEnabled: true, commandsEnabled: true });
+    }
+  });
+
+  test("the commands and the schedule are switched off separately", () => {
+    const NODE_ENV = "production";
+    assert.deepEqual(switches({ NODE_ENV, SUPPLIER_WATCH_SCHEDULER: "false" }), { schedulerEnabled: false, commandsEnabled: true });
+    assert.deepEqual(switches({ NODE_ENV, SUPPLIER_WATCH_COMMANDS: "false" }), { schedulerEnabled: true, commandsEnabled: false });
+  });
+});
 
 describe("config/plugins.js", () => {
   test("refuses to load in production without JWT_SECRET", () => {

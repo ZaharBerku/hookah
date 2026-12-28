@@ -2,6 +2,7 @@
 
 const { isDeepStrictEqual } = require("node:util");
 const { errors } = require("@strapi/utils");
+const { afterCommit, withTransaction } = require("../../../database/transaction");
 const {
   publishForDelivery,
   recordIntent,
@@ -340,20 +341,12 @@ const moveStock = async (
   return { shortages, unreleased: [], moved };
 };
 
-// Inside a Document Service write the stock moves in the same transaction as
-// the order row; the savepoint undoes only this work when it fails.
-const withOrderTransaction = (strapi, work) => {
-  const run = () =>
-    strapi.db.transaction(({ trx, onCommit }) => work(trx, onCommit));
-  return strapi.db.inTransaction() ? strapi.db.savepoint(run) : run();
-};
-
 const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
   const orders = getOrderTable(strapi);
   const products = getProductTable(strapi);
   let shortages = [];
   try {
-    return await withOrderTransaction(strapi, async (trx, onCommit) => {
+    return await withTransaction(strapi, async (trx, onCommit) => {
       const { limitLockWait, restoreTimeouts } = await createLockWaitLimit(trx);
       await limitLockWait();
       const row = await lockOrder(trx, orders, orderId);
@@ -384,7 +377,7 @@ const runLockedOrder = async (strapi, orderId, action, shortageMessage) => {
 // while the catalog state is busy, an intent published after the commit. Without either it fails.
 const publishStockMove = async (
   strapi,
-  { onCommit, reason, products, limitLockWait, orderId }
+  { trx, onCommit, reason, products, limitLockWait, orderId }
 ) => {
   if (products.length === 0) return;
   try {
@@ -400,7 +393,7 @@ const publishStockMove = async (
     );
   }
   try {
-    onCommit(() => deliverStorefront(strapi, { reason }));
+    afterCommit({ trx, onCommit }, () => deliverStorefront(strapi, { reason }));
   } catch (error) {
     strapi.log.warn(
       `Storefront refresh after ${reason} was not scheduled: ${error?.message ?? error}`
@@ -437,7 +430,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
           .update({ [orders.columns.stockReserved]: true });
         if (movesStock) {
           await publishStockMove(strapi, {
-            onCommit,
+            trx, onCommit,
             reason: "a new order",
             products: moved,
             limitLockWait,
@@ -453,7 +446,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
   }
 };
 
-const syncOrderUpdate = async (strapi, where, data, onStatusChange) => {
+const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) => {
   const nextStatus =
     typeof data.orderStatus === "string" ? data.orderStatus : undefined;
   const clearsStatus = data.orderStatus === null;
@@ -530,8 +523,12 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange) => {
       if (Object.keys(changes).length) {
         await tableOf(trx, orders).where("id", orderId).update(changes);
       }
+      if (statusChanged || Object.hasOwn(changes, orders.columns.order) ||
+          (stamp.cancelReason !== undefined && stamp.cancelReason !== previous.cancelReason)) {
+        await onRefresh?.({ trx, onCommit }, orderId);
+      }
       await publishStockMove(strapi, {
-        onCommit,
+        trx, onCommit,
         reason: "an order status change",
         products: stockMoved,
         limitLockWait,

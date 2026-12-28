@@ -1,7 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
-const { ORDER_UID, ACTIVE, STATUS } = require("../api/order/utils/order-domain");
+const { ORDER_UID, ACTIVE, STATUS, advancesTracking } = require("../api/order/utils/order-domain");
 
 const TRACKING = "order_tracking";
 const SHIPMENTS = "order_tracking_shipments";
@@ -116,8 +116,7 @@ const trackStatusChange = async (trx, orderId, previous, next, matchesPost) => {
     const keepPositions = previous.originalItems == null && await matchesPost().catch(() => false);
     if (!keepPositions) await trx(SHIPMENTS).where({ order_id: orderId }).update({ positions: null });
   }
-  const before = ACTIVE.indexOf(previous.orderStatus);
-  const forward = before >= 0 && ACTIVE.indexOf(next.orderStatus) > before;
+  const forward = advancesTracking(previous.orderStatus, next.orderStatus);
   const follow = forward && row.status_stamp === statusStamp(previous);
   await tracking.update({ status_stamp: follow ? statusStamp(next) : null, failed_for: null });
   await trx(COMMANDS).where({ order_id: orderId }).whereNotNull("proposal").update({ token: null, proposal: null });

@@ -7,11 +7,13 @@ const { applyTracking } = require("../order-tracking/operations");
 const { refreshTracking } = require("../order-tracking/scheduler");
 const { replies: trackingReplies } = require("../order-tracking/uk");
 const { trackingConfig, trackingEvent } = require("../order-tracking/store");
-const { scrub } = require("../supplier-watch/telegram");
+const { TelegramError, scrub } = require("../telegram/client");
+const { failureText, toSafeError } = require("../telegram/failure");
 const { describeMessage, hasDecision, itemChangeExists, refuseEditedCommand, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
 const { isShippingNote, parseComment } = require("./commands");
-const { PostBodyError, refreshOrderHeader } = require("./header");
+const { confirmForward } = require("./delivery");
+const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header");
 const { createIncoming, LostClaim } = require("./incoming");
 const { linesMatchPost, recordThread } = require("./posts");
 const {
@@ -35,7 +37,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   const admins = new Map();
 
   const errorText = (error) => error?.code || error?.sql || error?.bindings
-    ? "Order operation failed" : scrub(error?.message ?? error, config.botToken);
+    ? "Order operation failed" : error instanceof TelegramError ? failureText(error) : scrub(error?.message ?? error, config.botToken);
 
   const reply = async (messageId, text, { privateReply = false } = {}) => {
     for (const part of splitReply(text)) {
@@ -99,12 +101,18 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   };
 
   const refreshPosts = async (orderId) => {
-    try {
-      await refreshOrderHeader(strapi, orderId);
-      return null;
-    } catch (error) {
-      strapi.log.error(`Order ${orderId} posts were not refreshed in Telegram: ${errorText(error)}`);
+    let timer;
+    const delivery = refreshOrderHeader(strapi, orderId).then(() => null, (error) => {
+      refreshFailure(strapi, orderId, error);
       return error;
+    });
+    try {
+      return await Promise.race([
+        delivery,
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), 2500); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
     }
   };
 
@@ -159,6 +167,12 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     if (await refreshPosts(orderId)) await reply(messageId, REPLIES.postFailed);
   };
 
+  // The inbox has verified the outer COMMIT. A failed follow-up read cannot undo the saved decision.
+  const checkReceipt = (orderId, read) => read().catch(read).catch(() => {
+    strapi.log.warn(`Order ${orderId} command receipt could not be reread after commit`);
+    return "committed";
+  });
+
   const handleCommand = async (orderId, comment, described, command, isEdit, shippingNote, context) => {
     const { messageId, authorName, authorId } = described;
     const payment = command.type === "payment";
@@ -189,12 +203,10 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       if (await context.notify()) await reply(messageId, failure);
       throw new Error("Could not process the order command");
     }
-    const verified = await verifyCommand(strapi, comment, result);
+    const verified = await checkReceipt(orderId, () => verifyCommand(strapi, comment, result));
     if (verified === "superseded") {
-      if (payment || items) {
-        queueOrderReport(strapi, orderId);
-        await refreshPosts(orderId);
-      }
+      if (payment || items) queueOrderReport(strapi, orderId);
+      await refreshPosts(orderId);
       return "note";
     }
     if (verified === "missing") {
@@ -278,9 +290,12 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
         messageId, comment, actor, admin, now, unchecked,
         matchesPost: (current) => linesMatchPost(strapi, current), mismatch: REPLIES.itemsEdited,
       }));
-      if (result && !(await trackingEvent(strapi, messageId))) throw new Error("Missing tracking result");
-      if (result?.text) await reply(messageId, result.text, { privateReply: true });
-      return result?.outcome ?? "ignored";
+      if (!result) return "ignored";
+      const verified = await checkReceipt(orderId, async () =>
+        await trackingEvent(strapi, messageId) ? "confirmed" : "missing");
+      if (verified === "missing") throw new Error("Missing tracking result");
+      if (result.text) await reply(messageId, result.text, { privateReply: true });
+      return result.outcome ?? "ignored";
     } catch (error) {
       if (error instanceof LostClaim) throw error;
       // Database errors can include the query and its bound tracking number.
@@ -344,7 +359,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           threadMessageId: message.message_id,
           text: message.text,
         });
-        if (post?.recovered) await refreshPosts(post.orderId);
+        if (!post && message.text) {
+          await confirmForward(strapi, { channelMessageId: origin.message_id, text: message.text });
+        }
       }
       return "thread";
     }
@@ -368,7 +385,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       try {
         return await handle(update);
       } catch (error) {
-        throw Object.assign(new Error(errorText(error)), { retryable: true });
+        const safe = error instanceof TelegramError ? toSafeError(error) : new Error(errorText(error));
+        throw Object.assign(safe, { retryable: true });
       }
     },
   };

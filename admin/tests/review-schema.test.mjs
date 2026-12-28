@@ -21,7 +21,7 @@ test("the review type has a stable UID and ships no REST routes", () => {
 
 test("the review type keeps the phone, the order and the bot message private", () => {
   const { attributes } = reviewSchema;
-  for (const name of ["phone", "dedupeKey", "order", "groupMessageId", "groupChatId", "messageText"]) {
+  for (const name of ["phone", "dedupeKey", "order", "groupMessageId", "groupChatId", "messageText", "visibilityNote"]) {
     assert.equal(attributes[name].private, true, name);
   }
   assert.equal(reviewSchema.options.draftAndPublish, false);
@@ -74,7 +74,7 @@ test("an admin cannot edit what a buyer wrote or who hid it", () => {
     "hiddenBy",
     "hiddenAt",
   ];
-  const service = ["groupMessageId", "groupChatId", "messageText"];
+  const service = ["groupMessageId", "groupChatId", "messageText", "visibilityNote"];
   assert.deepEqual(Object.keys(reviewSchema.config.metadatas).sort(), [...locked, ...service].sort());
   for (const name of [...locked, ...service]) {
     assert.equal(reviewSchema.config.metadatas[name].edit.editable, false, name);

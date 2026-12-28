@@ -4,6 +4,7 @@ const { STATUS, REASON, REFUND } = require("../api/order/utils/order-domain");
 const { ACTION_LABELS, ADMIN_PANEL, PAYMENT_SET, REASON_HEADER } = require("../api/order/utils/order-uk");
 
 const TEXT_MAX = 4096;
+const ITEM_LABELS = ["Назва", "Кількість", "Ціна", "Знижка"].map((label) => `<b>${label}:</b>`);
 
 const continuationTitle = (orderId, part) => `🛒 <b>Замовлення № ${orderId} · частина ${part}</b>`;
 const FORWARDED_CONTINUATION = /^🛒 Замовлення № (\d+) · частина (\d+)$/u;
@@ -160,7 +161,6 @@ const splitReply = (text) => {
   return messages;
 };
 
-const ANONYMOUS_ADMIN = "анонімний адмін";
 const ACTIVE_LIST = {
   title: (total) => `📋 <b>Активні замовлення · ${total}</b>`,
   pageTitle: (page) => `📋 <b>Активні замовлення</b> · сторінка ${page}`,
@@ -199,6 +199,7 @@ module.exports = {
   REASON_LABEL,
   REASON_HEADER,
   ACTION_LABELS,
+  ITEM_LABELS,
   REPLIES,
   PAYMENT_EMOJI,
   PAYMENT_HEADER,
@@ -212,6 +213,5 @@ module.exports = {
   describeZeroed,
   describeChange,
   splitReply,
-  ANONYMOUS_ADMIN,
   ADMIN_PANEL,
 };

@@ -2,7 +2,10 @@
 
 const { WEBHOOK_HEADERS } = require("../net/request-gate");
 const { secretMatches } = require("../net/webhook-secrets");
-const { scrub } = require("../supplier-watch/telegram");
+const { TelegramError, scrub } = require("../telegram/client");
+const { failureText } = require("../telegram/failure");
+const { startOrderRefreshes, stopOrderRefreshes } = require("./refresh-worker");
+const { waitForWork } = require("./worker");
 const { createUpdateHandler } = require("./handler");
 const { pruneIncoming } = require("./incoming");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
@@ -13,6 +16,8 @@ const ALLOWED_UPDATES = ["message", "edited_message"];
 
 const handlers = new WeakMap();
 const workers = new WeakMap();
+const listeners = new WeakMap();
+const stopped = new WeakSet();
 
 const handlerOf = (strapi) => {
   if (strapi.orderTelegramHandler) return strapi.orderTelegramHandler;
@@ -31,17 +36,21 @@ const recover = async (strapi, orderId, signal) => {
   }
 };
 
-const recoverIncomingOrders = async (strapi, orderId) => {
-  if (strapi.db.inTransaction()) throw new Error("Order comments require a committed registration");
+const trackIncoming = async (strapi, run) => {
   const worker = workers.get(strapi);
-  if (worker?.signal.aborted) return;
-  const work = recover(strapi, orderId, worker?.signal);
+  if (stopped.has(strapi) || worker?.signal.aborted) return;
+  const work = run(worker?.signal);
   worker?.active.add(work);
   try {
     await work;
   } finally {
     worker?.active.delete(work);
   }
+};
+
+const recoverIncomingOrders = async (strapi, orderId) => {
+  if (strapi.db.inTransaction()) throw new Error("Order comments require a committed registration");
+  return trackIncoming(strapi, (signal) => recover(strapi, orderId, signal));
 };
 
 const startIncomingOrders = (strapi, { intervalMs = 30_000 } = {}) => {
@@ -70,7 +79,7 @@ const startIncomingOrders = (strapi, { intervalMs = 30_000 } = {}) => {
       server.off("listening", listen);
       clearInterval(timer);
       controller.abort();
-      await Promise.allSettled(worker.active);
+      await waitForWork(worker.active, () => strapi.log.warn("Order comment recovery still running at shutdown"));
       workers.delete(strapi);
     },
   };
@@ -88,7 +97,8 @@ const dispatch = async (strapi, update) => {
     const timeout = new Promise((resolve, reject) => {
       timer = setTimeout(() => reject(new Error("Order update timed out")), 8000);
     });
-    await Promise.race([handlerOf(strapi).handle(update), timeout]);
+    if (stopped.has(strapi) || workers.get(strapi)?.signal.aborted) throw new Error("Order comments are stopping");
+    await Promise.race([trackIncoming(strapi, () => handlerOf(strapi).handle(update)), timeout]);
   } finally {
     clearTimeout(timer);
   }
@@ -98,7 +108,8 @@ const resetOrderTelegramHandler = (strapi) => {
   handlers.delete(strapi);
 };
 
-const errorText = (error, token) => scrub(error?.message ?? error, token);
+const errorText = (error, token) =>
+  error instanceof TelegramError ? failureText(error) : scrub(error?.message ?? error, token);
 
 const registerOrderTelegramRoutes = (strapi) => {
   strapi.server.routes({
@@ -156,12 +167,26 @@ const bootOrderTelegram = async (strapi) => {
 const bootOrderTelegramWhenListening = (strapi) => {
   const httpServer = strapi.server?.httpServer;
   if (!httpServer || typeof httpServer.once !== "function") return false;
-  httpServer.once("listening", () => {
-    bootOrderTelegram(strapi).catch((error) =>
-      strapi.log.warn(`Telegram webhook for orders was not registered: ${errorText(error)}`)
-    );
-  });
+  if (listeners.has(strapi)) return true;
+  const listen = () => {
+    startIncomingOrders(strapi);
+    startOrderRefreshes(strapi);
+    bootOrderTelegram(strapi).catch(() => strapi.log.warn("Telegram webhook for orders was not registered"));
+  };
+  stopped.delete(strapi);
+  listeners.set(strapi, listen);
+  if (httpServer.listening) listen();
+  else httpServer.once("listening", listen);
   return true;
+};
+
+const stopOrderTelegram = async (strapi) => {
+  const listen = listeners.get(strapi);
+  if (listen) strapi.server.httpServer.off("listening", listen);
+  stopped.add(strapi);
+  listeners.delete(strapi);
+  await Promise.all([stopIncomingOrders(strapi), stopOrderRefreshes(strapi)]);
+  handlers.delete(strapi);
 };
 
 module.exports = {
@@ -171,6 +196,7 @@ module.exports = {
   recoverIncomingOrders,
   startIncomingOrders,
   stopIncomingOrders,
+  stopOrderTelegram,
   registerOrderTelegramRoutes,
   resetOrderTelegramHandler,
 };

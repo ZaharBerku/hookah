@@ -11,7 +11,7 @@ const { LOCK_WAIT } = require("../src/api/order/utils/order-stock.js");
 const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
 const { pruneIncoming } = require("../src/order-telegram/incoming.js");
 const { registerOrderPosts } = require("../src/order-telegram/posts.js");
-const { PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
+const { PAYMENT_HEADER, PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
 const { replies: trackingReplies } = require("../src/order-tracking/uk.js");
 const {
   bootOrderTelegram,
@@ -335,6 +335,9 @@ const edit = ({ message }, text) => ({
 const delivered = async (body) => assert.equal((await post(body)).status, 200);
 const reactions = () => client.calls.filter(({ method }) => method === "setMessageReaction");
 const replies = () => client.calls.filter(({ method }) => method === "sendMessage").map(({ params }) => params.text);
+const answersTo = (update) => client.calls
+  .filter(({ method, params }) => method === "sendMessage" && params.reply_parameters?.message_id === update.message.message_id)
+  .map(({ params }) => params.text);
 const readComment = (update) => strapi.db.query(ORDER_COMMENT_UID).findOne({
   where: { messageId: update.message.message_id },
 });
@@ -1482,6 +1485,29 @@ for (const resetEarly of [true, false]) {
   });
 }
 
+test("a payment replay repairs a stale post when a legacy note has no edit timestamp", async (t) => {
+  const { order, thread, say, bind } = await discussion();
+  await bind();
+  const paid = say("💳");
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  client.failures.set("editMessageText", new Error("post unavailable"));
+  await delivered(paid);
+  client.failures.clear();
+  await strapi.db.query(ORDER_COMMENT_UID).update({
+    where: { messageId: paid.message.message_id }, data: { text: "bank transfer", editedAt: null, commandState: null },
+  });
+  const header = () => f.db("order_posts").where({ thread_message_id: thread }).first("header");
+  assert.ok(!(await header()).header?.includes(PAYMENT_HEADER.paid));
+  client.calls.length = 0;
+  resetOrderTelegramHandler(strapi);
+  await delivered(paid);
+  assert.ok((await header()).header.includes(PAYMENT_HEADER.paid));
+  assert.equal(Boolean((await f.orderRow(order)).paid), true);
+  assert.equal((await readComment(paid)).text, "bank transfer");
+  assert.deepEqual([...replies(), ...reactions()], []);
+});
+
 test("a superseded payment cannot delay a later refund", async (t) => {
   const { order, say, bind } = await discussion();
   await bind();
@@ -1516,6 +1542,22 @@ test("a denied payment reset cannot release a refund before payment", async (t) 
   await resumeCommand(order, payment);
   const saved = await f.orderRow(order);
   assert.deepEqual([saved.paid, saved.refund, saved.refund_amount], [true, "partial", 10]);
+});
+
+test("a missing active status cannot match a neighboring bigint comment id", {
+  skip: dialect !== "postgres" && "requires lossless bigint reads",
+}, async () => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  const confirmed = say("👌");
+  await delivered(confirmed);
+  await f.db("order_comments").where({ message_id: confirmed.message.message_id }).update({ message_id: "9007199254740992" });
+  await f.orders().where({ id: order.id }).update({ status_comment_id: "9007199254740993" });
+  const shipped = say("📦");
+  shipped.message.date += 1;
+  await delivered(shipped);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.deepEqual(answersTo(shipped), [REPLIES.stale]);
 });
 
 for (const superseded of [true, false]) {
@@ -1629,6 +1671,145 @@ for (const early of [true, false]) {
   });
 }
 
+const trackingReceipt = (update) => f.db("order_tracking_commands").where({ message_id: update.message.message_id }).first();
+
+for (const action of ["verify", "total", "resume"]) {
+  for (const delayed of [false, true]) {
+    test(`parcel ${action} answers once after ${delayed ? "delayed" : "immediate"} registration`, async (t) => {
+      const { order, say, bind } = await discussion();
+      await bind();
+      const number = String(20450000000000 + newId());
+      const add = say(`📦 1/2 ${number}`);
+      const input = { verify: `verify 1 ${number}`, total: "total 3", resume: "resume" }[action];
+      const change = say(`📦 ${input}`);
+      const logs = delayed ? await interruptCommand(t, add) : null;
+      if (!delayed) await delivered(add);
+      await delivered(change);
+      await delivered(change);
+      if (delayed) {
+        assert.deepEqual(answersTo(change), []);
+        assert.equal(await trackingReceipt(change), undefined);
+        assert.equal(await readComment(change), null);
+        assert.doesNotMatch(JSON.stringify(await forMessage(change)), new RegExp(number));
+        await resumeCommand(order, add);
+      }
+      const { token, proposal } = await trackingReceipt(change);
+      const expected = action === "total" ? trackingReplies.confirm(trackingReplies.total(2, 3, [], false), token)
+        : action === "verify" ? trackingReplies.blocked : trackingReplies.running;
+      assert.deepEqual(answersTo(change), [expected]);
+      resetOrderTelegramHandler(strapi);
+      for (const update of [add, change]) await delivered(update);
+      assert.deepEqual(answersTo(add), [trackingReplies.progress(1, 2)]);
+      assert.deepEqual(answersTo(change), [expected]);
+      assert.deepEqual(await f.db("order_tracking_shipments").where({ order_id: order.id })
+        .select("slot", "ttn", "confirmed_for"), [{ slot: 1, ttn: number, confirmed_for: null }]);
+      const tracking = () => f.db("order_tracking").where({ order_id: order.id }).first("total", "version");
+      assert.deepEqual(await tracking(), { total: 2, version: 1 });
+      if (action === "total") {
+        assert.match(token, /^[a-f0-9]{12}$/);
+        await delivered(say(`📦 confirm ${token}`));
+        assert.deepEqual(await tracking(), { total: 3, version: 2 });
+      } else assert.deepEqual([token, proposal], [null, null]);
+      assert.doesNotMatch(JSON.stringify([logs?.logged, replies(), await readComment(change)]), new RegExp(number));
+    });
+  }
+}
+
+test("a pending parcel registration leaves other slots, orders and payments independent", async (t) => {
+  const { order, say, bind } = await discussion();
+  const other = await discussion();
+  await bind();
+  await other.bind();
+  const add = say("📦 1/2 20450000009101");
+  await interruptCommand(t, add);
+  const total = say("📦 total 3");
+  await delivered(total);
+  await delivered(say("📦 2/2 20450000009102"));
+  const verify = say("📦 verify 2 20450000009102");
+  await delivered(verify);
+  assert.deepEqual(answersTo(verify), [trackingReplies.blocked]);
+  const resume = other.say("📦 resume");
+  await delivered(resume);
+  assert.deepEqual(answersTo(resume), [trackingReplies.absent]);
+  await delivered(say("💳"));
+  assert.equal(Boolean((await f.orderRow(order)).paid), true);
+  assert.equal(await trackingReceipt(total), undefined);
+  await resumeCommand(order, add);
+  const { token } = await trackingReceipt(total);
+  await delivered(say(`📦 confirm ${token}`));
+  assert.equal((await f.db("order_tracking").where({ order_id: order.id }).first()).total, 3);
+  assert.deepEqual(await f.db("order_tracking_shipments").where({ order_id: order.id }).orderBy("slot").pluck("slot"), [1, 2]);
+});
+
+test("parcel recovery checks rights again before proposing a new total", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  const add = say("📦 1/2 20450000009103");
+  const total = say("📦 total 3");
+  await interruptCommand(t, add);
+  await delivered(total);
+  const call = client.call.bind(client);
+  let granted = false;
+  client.call = async (method, params) => {
+    if (method === "getChatMember") {
+      if (granted) return { status: "member" };
+      granted = true;
+    }
+    return call(method, params);
+  };
+  await resumeCommand(order, add);
+  client.call = call;
+  await delivered(total);
+  assert.deepEqual(answersTo(add), [trackingReplies.progress(1, 2)]);
+  assert.deepEqual(answersTo(total), [trackingReplies.denied]);
+  assert.equal((await trackingReceipt(total)).token, null);
+});
+
+test("parcel recovery waits for the registration commit before evaluating a dependent command", {
+  skip: dialect !== "postgres" && "requires a deferred constraint",
+}, async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  const add = say("📦 1/2 20450000009104");
+  const resume = say("📦 resume");
+  const logs = await interruptCommand(t, add);
+  await delivered(resume);
+  await f.db.raw(`create function reject_shipment() returns trigger language plpgsql as
+    $$ begin raise exception 'failed %', NEW.ttn; end $$`);
+  await f.db.raw(`create constraint trigger reject_shipment after insert on order_tracking_shipments
+    deferrable initially deferred for each row execute function reject_shipment()`);
+  try {
+    await resumeCommand(order, add);
+    assert.equal(await trackingReceipt(add), undefined);
+    assert.equal(await trackingReceipt(resume), undefined);
+    assert.deepEqual(replies(), []);
+  } finally {
+    await f.db.raw("drop trigger reject_shipment on order_tracking_shipments");
+    await f.db.raw("drop function reject_shipment()");
+  }
+  await resumeCommand(order, add);
+  assert.deepEqual(replies(), [trackingReplies.progress(1, 2), trackingReplies.running]);
+  assert.doesNotMatch(JSON.stringify(logs.logged), /20450000009104/);
+});
+
+test("a stalled parcel confirmation cannot remove a shipment after a later registration", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  await delivered(say("📦 1/2 20450000009105"));
+  const remove = say("📦 remove 1");
+  await delivered(remove);
+  const { token } = await trackingReceipt(remove);
+  const confirm = say(`📦 confirm ${token}`);
+  await interruptCommand(t, confirm);
+  await delivered(say("📦 2/2 20450000009106"));
+  assert.deepEqual(answersTo(confirm), []);
+  await resumeCommand(order, confirm);
+  await delivered(confirm);
+  assert.deepEqual(answersTo(confirm), [trackingReplies.stale]);
+  assert.deepEqual(await f.db("order_tracking_shipments").where({ order_id: order.id })
+    .orderBy("slot").pluck("ttn"), ["20450000009105", "20450000009106"]);
+});
+
 for (const action of ["remove", "replace"]) {
   for (const delayed of [false, true]) {
     test(`parcel ${action} confirms the right slot after ${delayed ? "delayed" : "immediate"} registration`, async (t) => {
@@ -1641,8 +1822,6 @@ for (const action of ["remove", "replace"]) {
       const change = say(action === "remove" ? "📦 remove 1" : `📦 replace 1/2 ${replacement}`);
       const competing = say(`📦 1/2 ${rival}`);
       const shipments = () => f.db("order_tracking_shipments").where({ order_id: order.id }).orderBy("slot").pluck("ttn");
-      const answers = () => client.calls.filter(({ method, params }) =>
-        method === "sendMessage" && params.reply_parameters.message_id === change.message.message_id);
       const logs = delayed ? await interruptCommand(t, add) : null;
       if (!delayed) await delivered(add);
       await delivered(second);
@@ -1650,24 +1829,23 @@ for (const action of ["remove", "replace"]) {
       await delivered(change);
       await delivered(competing);
       if (delayed) {
-        assert.deepEqual(answers(), []);
+        assert.deepEqual(answersTo(change), []);
         assert.deepEqual(await shipments(), [other]);
         assert.doesNotMatch(JSON.stringify(await forMessage(change)), new RegExp(numbers.join("|")));
         await resumeCommand(order, add);
       }
       assert.deepEqual(await shipments(), [first, other]);
-      assert.equal(answers().length, 1);
-      const { token } = await f.db("order_tracking_commands").where({ message_id: change.message.message_id }).first();
+      const { token } = await trackingReceipt(change);
       assert.match(token, /^[a-f0-9]{12}$/);
       const summary = action === "remove" ? trackingReplies.remove(1, first.slice(-4))
         : trackingReplies.replace(1, first.slice(-4), replacement.slice(-4));
-      assert.equal(answers()[0].params.text, trackingReplies.confirm(summary, token));
+      assert.deepEqual(answersTo(change), [trackingReplies.confirm(summary, token)]);
       const confirm = say(`📦 confirm ${token}`);
       await delivered(confirm);
       resetOrderTelegramHandler(strapi);
       for (const event of [add, change, competing, confirm]) await delivered(event);
       assert.deepEqual(await shipments(), action === "remove" ? [other] : [replacement, other]);
-      assert.equal(answers().length, 1);
+      assert.equal(answersTo(change).length, 1);
       assert.doesNotMatch(JSON.stringify([logs?.logged, replies(), await readComment(change)]), new RegExp(numbers.join("|")));
     });
   }

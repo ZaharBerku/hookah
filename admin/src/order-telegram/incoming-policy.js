@@ -1,7 +1,7 @@
 "use strict";
 
 const { ACTIVE, STATUS, isClosed } = require("../api/order/utils/order-domain");
-const { laterThan } = require("../api/order/utils/order-commands");
+const { laterThan, messageKey, newerMessage } = require("../api/order/utils/order-decisions");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-pricing");
 const { isShippingNote, parseComment } = require("./commands");
 
@@ -53,9 +53,11 @@ const needsEarlierCommand = (row, command, pending, { order, positionCount, acti
   if (command?.action === "refund" || command?.action === "unrefund") return pending.changesPaid;
   if (row.kind === "addition" && pending.addition) return true;
   if (cancelled && pending.leavesCancellation && ["items", "addition"].includes(row.kind)) return true;
-  if (["add", "remove", "replace"].includes(command?.kind) && pending.registrations.has(command.slot)) return true;
-  if (row.kind === "tracking" && pending.activates &&
-    !ACTIVE.includes(order?.orderStatus) && (command?.kind !== "remove" || !cancelled)) return true;
+  if (row.kind === "tracking") {
+    if (pending.registrations.has(command?.slot)) return true;
+    if (pending.registrations.size && ["total", "resume"].includes(command?.kind)) return true;
+    if (pending.activates && !ACTIVE.includes(order?.orderStatus) && (command?.kind !== "remove" || !cancelled)) return true;
+  }
   return positionsOf(row, command).some((position) => {
     if (pending.addition && position > positionCount) return true;
     if (row.kind === "tracking" && activePositions?.has(position)) return false;
@@ -64,12 +66,12 @@ const needsEarlierCommand = (row, command, pending, { order, positionCount, acti
 };
 
 const pendingStatus = (row, command, { order, statusComments }) => {
-  const saved = !row.is_edit && statusComments?.get(row.message_id);
+  const saved = !row.is_edit && statusComments?.get(messageKey(row.message_id));
   if (!saved) return command;
-  const current = statusComments.get(order?.statusCommentId);
+  const current = statusComments.get(messageKey(order?.statusCommentId));
   if (current && current !== saved && current.statusSet === order.orderStatus && current.commandState?.decision) {
     const event = {
-      messageId: Number(saved.messageId),
+      messageId: saved.messageId,
       at: new Date(saved.editedAt ?? saved.sentAt).getTime(),
       updateId: saved.commandState?.updateId,
     };
@@ -88,7 +90,7 @@ const remember = (row, command, pending, dependencies) => {
     if (ACTIVE.includes(effective.status)) pending.activates = true;
   }
   if (PAYMENT_KINDS.includes(row.kind)) {
-    if (dependencies.latestPaymentId > Number(row.message_id)) return;
+    if (newerMessage(dependencies.latestPaymentId, row.message_id)) return;
     if (["paid", "unpaid"].includes(command?.action)) pending.changesPaid = true;
     if (pending.changesPaid || ["refund", "unrefund"].includes(command?.action)) pending.payment = true;
   }
@@ -133,7 +135,8 @@ const selectNext = (rows, target, now, dependencies) => {
     if (row.is_edit) {
       const original = originals.get(row.message_id);
       if (ready && !original) return row;
-      if (row.kind !== "status" || (original?.kind !== "status" && order?.statusCommentId !== row.message_id)) continue;
+      if (row.kind !== "status") continue;
+      if (original?.kind !== "status" && messageKey(order?.statusCommentId) !== messageKey(row.message_id)) continue;
     } else if (ready && !needsEarlierCommand(row, command, pending, dependencies)) {
       return row;
     }

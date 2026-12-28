@@ -4,7 +4,7 @@ const {
   createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID,
 } = require("node:crypto");
 const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
-const { newerPaymentWhere, statusVersion } = require("../api/order/utils/order-commands");
+const { messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("../api/order/utils/order-decisions");
 const { ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { parseComment } = require("./commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
@@ -171,10 +171,10 @@ const createIncoming = (strapi, config, processComment) => {
     const dependencies = { commands };
     const payments = rows.filter((row) => !row.is_edit && PAYMENT_KINDS.includes(row.kind));
     if (payments.length > 1 && payments.some((row) => ["refund", "unrefund"].includes(commands.get(row.id)?.action))) {
-      const firstId = payments.reduce((min, row) => Math.min(min, Number(row.message_id)), Infinity);
+      const firstId = payments.map((row) => row.message_id).reduce((a, b) => newerMessage(a, b) ? b : a);
       const latest = await comments(trx).where(newerPaymentWhere(orderId, firstId))
         .select("messageId").orderBy({ messageId: "desc" }).first().execute();
-      if (latest) dependencies.latestPaymentId = Number(latest.messageId);
+      if (latest) dependencies.latestPaymentId = latest.messageId;
     }
     const needsPositions = rows.some((row) => row.kind === "items") && rows.some((row) => row.kind === "tracking");
     if (!needsPositions && !rows.some((row) => row.kind === "addition" || row.kind === "status")) return dependencies;
@@ -185,7 +185,7 @@ const createIncoming = (strapi, config, processComment) => {
       if (order?.statusCommentId) waiting.push(order.statusCommentId);
       const saved = await comments(trx).where({ order: { id: orderId }, messageId: { $in: waiting } })
         .select(["messageId", "sentAt", "editedAt", "text", "statusSet", "commandState"]).execute();
-      dependencies.statusComments = new Map(saved.map((comment) => [comment.messageId, comment]));
+      dependencies.statusComments = new Map(saved.map((comment) => [messageKey(comment.messageId), comment]));
     }
     return { ...dependencies, order, ...orderPositions(order) };
   };

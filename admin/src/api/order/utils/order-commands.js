@@ -3,39 +3,11 @@
 const { randomUUID } = require("node:crypto");
 const { errors } = require("@strapi/utils");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, REASON, STATUS, isClosed } = require("./order-domain");
-const { PAYMENT_SET } = require("./order-uk");
+const { PAYMENT_MARKS, laterThan, messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("./order-decisions");
 const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stock");
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
 const { updateOrderStatus } = require("./order-status");
 const { applyPayment } = require("./order-payment");
-
-const PAYMENT_MARKS = Object.values(PAYMENT_SET);
-
-const statusVersion = (order) => ({
-  status: order.orderStatus,
-  at: order.statusChangedAt == null ? null : new Date(order.statusChangedAt).getTime(),
-  reason: order.cancelReason,
-});
-
-const laterThan = (comment, event, versionChanged = false) => {
-  const state = comment.commandState;
-  const originalOnly = state?.outcome === "tracking" || PAYMENT_MARKS.includes(comment.statusSet);
-  const at = originalOnly ? new Date(comment.sentAt).getTime()
-    : state?.decision?.at ?? new Date(comment.editedAt ?? comment.sentAt).getTime();
-  const updateId = state?.decision ? state.decision.updateId : state?.updateId;
-  // Telegram can restart the update id sequence after a week without events.
-  if (at && event.at && at !== event.at) return at > event.at;
-  if (updateId != null && event.updateId != null && updateId !== event.updateId) {
-    return updateId > event.updateId;
-  }
-  return versionChanged || Number(comment.messageId) > event.messageId;
-};
-
-const newerPaymentWhere = (orderId, messageId) => ({
-  order: { id: orderId },
-  messageId: { $gt: messageId },
-  statusSet: { $in: PAYMENT_MARKS },
-});
 
 const newerPayment = (strapi, order, messageId) =>
   strapi.db.query(ORDER_COMMENT_UID).findOne({ where: newerPaymentWhere(order.id, messageId), select: ["id"] });
@@ -55,9 +27,9 @@ const newerDecision = async (strapi, order, event, expected, cancelling) => {
     where: { order: { id: order.id }, $or: candidates },
     select: ["messageId", "sentAt", "editedAt", "statusSet", "commandState"],
   });
-  const active = Number(order.statusCommentId);
-  const missingActive = active && !comments.some((comment) => Number(comment.messageId) === active);
-  if (missingActive && (changed || active > event.messageId)) return true;
+  const active = messageKey(order.statusCommentId);
+  const missingActive = active && !comments.some((comment) => messageKey(comment.messageId) === active);
+  if (missingActive && (changed || newerMessage(active, event.messageId))) return true;
   // A reason-only change keeps the status author and timestamp. Only a matching receipt proves its event order.
   if (changed && expected.at === current.at) {
     const updated = new Date(order.updatedAt).getTime();
@@ -66,9 +38,10 @@ const newerDecision = async (strapi, order, event, expected, cancelling) => {
     );
     if (!matches) return true;
   }
+  const eventId = messageKey(event.messageId);
   for (const comment of comments) {
-    const id = Number(comment.messageId);
-    if (id === event.messageId) continue;
+    const id = messageKey(comment.messageId);
+    if (id === eventId) continue;
     const tracking = cancelling && comment.commandState?.outcome === "tracking";
     if (id !== active && !marks.includes(comment.statusSet) && !tracking) continue;
     if (laterThan(comment, event, changed && id === active)) return true;
@@ -80,7 +53,7 @@ const newerDecision = async (strapi, order, event, expected, cancelling) => {
     select: ["commentMessageId"],
   });
   if (!change) return false;
-  const source = comments.find((comment) => Number(comment.messageId) === Number(change.commentMessageId));
+  const source = comments.find((comment) => messageKey(comment.messageId) === messageKey(change.commentMessageId));
   return !source || laterThan(source, event);
 };
 

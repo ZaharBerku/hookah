@@ -3,7 +3,7 @@
 import { useFormikContext } from "formik";
 import { useTranslations } from "next-intl";
 import Slider from "rc-slider";
-import React, { FC, useRef } from "react";
+import React, { FC, useRef, useState } from "react";
 
 import { useURLParams } from "@/hooks";
 import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
@@ -64,6 +64,9 @@ const SliderBar: FC<SliderBarProps> = ({
     openTop(price) ? `${formatPrice(price)}+` : handleLabel(price);
   const moved = useRef<PriceRange | null>(null);
   const priceRange = shownPriceRange(currentValue, min, max);
+  const marks = isPrice ? typedPriceMarks(priceRange, min, max) : undefined;
+  // rc-slider measures a drag from its start, so the start price stays a mark until the end.
+  const [dragMarks, setDragMarks] = useState<typeof marks>();
   const setPrice = (range: PriceRange) => {
     const { between, gte } = priceRangeFilter(range, min, max);
     setFieldValue(PRICE_BETWEEN, between);
@@ -80,6 +83,7 @@ const SliderBar: FC<SliderBarProps> = ({
     setPrice(moved.current);
   };
   const handleChangeComplete = (data: number | number[]) => {
+    setDragMarks(undefined);
     if (!name || !syncUrl) return;
     if (!isPrice) return updateURLParams(name, data);
     // rc-slider ends a drag with the callback from its start, so only the ref knows the last range.
@@ -117,7 +121,8 @@ const SliderBar: FC<SliderBarProps> = ({
         disabled={disabled}
         pushable={true}
         step={isPrice ? priceStep(min, max) : undefined}
-        marks={isPrice ? typedPriceMarks(priceRange, min, max) : undefined}
+        marks={dragMarks ?? marks}
+        onBeforeChange={() => setDragMarks(marks)}
         min={min}
         max={max}
         defaultValue={value}

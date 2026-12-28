@@ -6,19 +6,16 @@ import {
 } from "@/utils/catalog/filters";
 
 const PREFIX = "listingPrice::";
-const PRICE_PARAMS = [PRICE_BETWEEN, PRICE_FROM];
 
 export const pricePart = (search: URLSearchParams) => {
-  const price = new URLSearchParams();
-  for (const name of PRICE_PARAMS) {
-    const value = search.get(name);
-    if (value) price.set(name, value);
+  for (const name of [PRICE_BETWEEN, PRICE_FROM]) {
+    const part = new URLSearchParams({ [name]: search.get(name) ?? "" });
+    const price = parseFilterParams(part).price as Record<string, unknown>;
+    if (part.get(name) && priceRangeValue(price, Infinity)) {
+      return part.toString();
+    }
   }
-  const range = priceRangeValue(
-    parseFilterParams(price).price as { between?: unknown; gte?: unknown },
-    Infinity
-  );
-  return range ? price.toString() : "";
+  return "";
 };
 
 export const savePrice = (path: string, search: URLSearchParams) => {

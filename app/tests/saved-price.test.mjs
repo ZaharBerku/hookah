@@ -106,6 +106,9 @@ test("a broken price is neither saved nor restored", (t) => {
   const broken = mount(t, { search: "?price.between=x" });
   broken.render();
   assert.equal(broken.stored(), undefined);
+  broken.go("?price.between=x&price.gte=500");
+  broken.render();
+  assert.equal(broken.stored(), "price.gte=500");
   t.mock.timers.reset();
   const { render, replaced } = mount(t, { saved: "price.between=x" });
   render();

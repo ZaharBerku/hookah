@@ -1,8 +1,16 @@
 "use strict";
 
-const { DeliveryConflictError, NOTIFY_CLAIM_TTL_MS, isLeased, isStarted, withOrder } = require("../../../order-telegram/delivery");
-const { queueHeaderRefresh } = require("../../../order-telegram/header");
-const { announcePosts, registerInTransaction } = require("../../../order-telegram/post-registration");
+const {
+  DeliveryConflictError,
+  NOTIFY_CLAIM_TTL_MS,
+  announceDelivered,
+  isLeased,
+  isStarted,
+  recoverPosted,
+  withOrder,
+} = require("../../../order-telegram/delivery");
+const { registerInTransaction } = require("../../../order-telegram/post-registration");
+const { STATUS } = require("../../../order-telegram/texts");
 
 const NOTHING_FOUND = { found: false, marked: false };
 
@@ -26,19 +34,25 @@ const markOrderPosted = async (strapi, orderId, posts) => {
     return { found: true, marked: !order.notifiedAt, count };
   });
   if (!result) return NOTHING_FOUND;
-  announcePosts(strapi, orderId);
-  queueHeaderRefresh(strapi, orderId);
+  announceDelivered(strapi, orderId);
   return result;
 };
 
 const claimOrderNotification = async (strapi, orderId, now = new Date()) => {
-  const result = await withOrder(strapi, orderId, async ({ order, save }) => {
+  const result = await withOrder(strapi, orderId, async (context) => {
+    const { order, save } = context;
     const notified = Boolean(order.notifiedAt);
-    const claimed = !notified && order.reserved === true && !isStarted(order.delivery) && !isLeased(order, now);
+    const free = !notified && order.reserved === true && order.status === STATUS.processing &&
+      !isStarted(order.delivery) && !isLeased(order, now);
+    const recovered = free ? await recoverPosted(context, orderId, now) : 0;
+    const claimed = free && recovered === 0;
     if (claimed) await save({ notifyClaimedAt: now, notifyDelivery: null });
-    return { found: true, claimed, notified };
+    return { found: true, claimed, notified: notified || recovered > 0, recovered };
   });
-  return result ?? { found: false, claimed: false, notified: false };
+  if (!result) return { found: false, claimed: false, notified: false };
+  const { recovered, ...claim } = result;
+  if (recovered) announceDelivered(strapi, orderId);
+  return claim;
 };
 
 module.exports = {

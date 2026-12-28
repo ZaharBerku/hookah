@@ -3,6 +3,9 @@
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { ORDER_POST_UID } = require("./content-types");
 
+// Strapi turns off the JSON parser of the driver, so raw queries return text.
+const parseJson = (value) => (typeof value === "string" ? JSON.parse(value) : value);
+
 const getPostTables = (strapi) => {
   const meta = strapi.db.metadata.get(ORDER_POST_UID);
   const orderMeta = strapi.db.metadata.get(ORDER_UID);
@@ -43,4 +46,4 @@ const getPostTables = (strapi) => {
   };
 };
 
-module.exports = { getPostTables };
+module.exports = { getPostTables, parseJson };

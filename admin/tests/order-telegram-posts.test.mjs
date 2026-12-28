@@ -293,6 +293,37 @@ test("a post already linked to another order is not taken over", async () => {
   );
 });
 
+test("a repeated registration has to name every post of the copy and no other", async () => {
+  const order = await newOrder();
+  const [one, two, extra] = [messageId(), messageId(), messageId()];
+  const first = { messageId: one, text: textOf() };
+  const second = { messageId: two, text: "continued" };
+  await registerOrderPosts(strapi, order.id, [first, second]);
+  const stored = await postsOf(strapi, order.id);
+  for (const posts of [
+    [first, { messageId: extra, text: "continued" }], [first], [first, second, { messageId: extra, text: "continued" }],
+    [second, first], [{ messageId: extra, text: textOf() }, second],
+  ]) {
+    await assert.rejects(registerOrderPosts(strapi, order.id, posts), { name: "PostConflictError" });
+  }
+  await assert.rejects(registerOrderPosts(strapi, order.id, [second], { firstPart: 1 }), { name: "PostConflictError" });
+  assert.deepEqual(await postRows(extra), []);
+  assert.deepEqual(await postsOf(strapi, order.id), stored);
+  assert.equal(await registerOrderPosts(strapi, order.id, [first, second]), 2);
+});
+
+test("copies of an older sender and a copy without part 1 can be registered again", async () => {
+  const order = await newOrder();
+  const copies = [["a", "b"], ["c"], ["d", "e"]].map((texts) => texts.map((text) => ({ messageId: messageId(), text: textOf(` ${text}`) })));
+  for (const posts of copies) await registerOrderPosts(strapi, order.id, posts);
+  for (const posts of copies) assert.equal(await registerOrderPosts(strapi, order.id, posts), posts.length);
+
+  const other = await newOrder();
+  const continued = [{ messageId: messageId(), text: "continued" }];
+  await registerOrderPosts(strapi, other.id, continued, { firstPart: 2 });
+  assert.equal(await registerOrderPosts(strapi, other.id, continued, { firstPart: 2 }), 1);
+});
+
 test("postsOf returns the earliest post of each part in part order", async () => {
   const order = await newOrder();
   const one = messageId();

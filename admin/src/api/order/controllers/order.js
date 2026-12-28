@@ -17,14 +17,15 @@ const {
   recordPart,
 } = require('../../../order-telegram/delivery');
 const { MAX_SNAPSHOT_POSTS } = require('../../../order-telegram/post-display');
-const { readOrderDisplay } = require('../../../order-telegram/post-reads');
+const { areAllParts, readOrderDisplay } = require('../../../order-telegram/post-reads');
 const { PostConflictError } = require('../../../order-telegram/post-registration');
 
 const MAX_POSTS = 10;
 const MAX_POST_TEXT_LENGTH = 16384;
-const PART_LINE = /^\s*№ \S+ \((\d+)\/(\d+)\)\s*$/mu;
 const OWNER = /^[A-Za-z0-9_-]{16,64}$/;
+const ATTEMPT = /^[a-f0-9]{24}$/;
 
+const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isPositive = (value) => Number.isSafeInteger(value) && value > 0;
 const isPart = (value) => isPositive(value) && value <= MAX_SNAPSHOT_POSTS;
 
@@ -43,10 +44,7 @@ const parsePosts = (posts) => {
         post.text.length <= MAX_POST_TEXT_LENGTH
     );
   if (!valid) return null;
-  const complete = posts.every(({ text }, index) => {
-    const [, part, total] = PART_LINE.exec(text) ?? [];
-    return part === undefined || (Number(part) === index + 1 && Number(total) === posts.length);
-  });
+  const complete = areAllParts(posts.map(({ text }) => text));
   const parsed = posts.map((post) => ({
     messageId: post.messageId,
     text: post.text,
@@ -68,6 +66,8 @@ const isDecision = (resolve) =>
   (resolve !== null &&
     typeof resolve === 'object' &&
     isPart(resolve.part) &&
+    typeof resolve.attempt === 'string' &&
+    ATTEMPT.test(resolve.attempt) &&
     (resolve.messageId === null || isPositive(resolve.messageId)));
 
 const isDelivery = (delivery) =>
@@ -103,21 +103,13 @@ module.exports = createCoreController('api::order.order', ({ strapi }) => ({
   async markNotified(ctx) {
     const orderId = parseOrderId(ctx);
     if (orderId === null) return ctx.badRequest('Order id is invalid');
-    const { posts: sent, delivery } = ctx.request.body ?? {};
-    if (delivery !== undefined) {
-      if (sent !== undefined || !isDelivery(delivery) || !isOutcome(delivery)) {
-        return ctx.badRequest('Delivery is invalid');
-      }
-      return orConflict(ctx, async () => {
-        const step = await recordPart(strapi, orderId, { ...delivery, more: delivery.more === true });
-        return step ? { data: { id: orderId, delivery: step } } : orderNotFound(ctx);
-      });
-    }
-    if (sent === undefined) {
+    const { body } = ctx.request;
+    if (body === undefined || (isObject(body) && Object.keys(body).length === 0)) {
       const { found, marked } = await markOrderNotified(strapi, orderId);
       return found ? { data: { id: orderId, marked } } : orderNotFound(ctx);
     }
-    const posts = parsePosts(sent);
+    const isBatch = isObject(body) && Object.keys(body).every((key) => key === 'posts');
+    const posts = isBatch ? parsePosts(body.posts) : null;
     if (!posts) {
       const known = await strapi.db.query('api::order.order').count({ where: { id: orderId } });
       return known ? ctx.badRequest('Posts are invalid') : orderNotFound(ctx);
@@ -135,8 +127,15 @@ module.exports = createCoreController('api::order.order', ({ strapi }) => ({
       const { found, claimed, notified } = await claimOrderNotification(strapi, orderId);
       return found ? { data: { id: orderId, claimed, notified } } : orderNotFound(ctx);
     }
-    if (!isDelivery(delivery) || !isDecision(delivery.resolve)) {
+    const isReceipt = isObject(delivery) && delivery.outcome !== undefined;
+    if (!isDelivery(delivery) || !(isReceipt ? isOutcome(delivery) : isDecision(delivery.resolve))) {
       return ctx.badRequest('Delivery is invalid');
+    }
+    if (isReceipt) {
+      return orConflict(ctx, async () => {
+        const step = await recordPart(strapi, orderId, { ...delivery, more: delivery.more === true });
+        return step ? { data: { id: orderId, delivery: step } } : orderNotFound(ctx);
+      });
     }
     const parts = delivery.parts === undefined ? null : parseParts(delivery.parts);
     const repost = delivery.repost === true;

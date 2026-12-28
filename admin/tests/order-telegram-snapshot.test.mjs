@@ -113,6 +113,31 @@ test("display snapshot from HTTP stays immutable across edits, thread upserts an
   assert.deepEqual((await readTracking(f.db, order.id)).shipments[0].positions, [2]);
 });
 
+test("display snapshot has to be complete and unchanged for a repeated registration", async () => {
+  const order = await makeOrder();
+  const posts = render(order.items, { split: true });
+  await registerOrderPosts(strapi, order.id, posts);
+  const [, second] = await strapi.db.query(ORDER_POST_UID).findMany({ where: { order: { id: order.id } }, orderBy: { part: "asc" } });
+  const { id, snapshot, snapshotVersion } = second;
+  const update = (data) => strapi.db.query(ORDER_POST_UID).update({ where: { id }, data });
+  for (const damage of [
+    { snapshot: null, snapshotVersion: null }, { snapshot: null }, { snapshotVersion: null }, { snapshotVersion: 2 },
+  ]) {
+    await update(damage);
+    await assert.rejects(registerOrderPosts(strapi, order.id, posts), { name: "PostConflictError" }, JSON.stringify(damage));
+    await update({ snapshot, snapshotVersion });
+  }
+  await assert.rejects(registerOrderPosts(strapi, order.id, [posts[0]]));
+  const [, replaced] = render(order.items, { split: true });
+  await assert.rejects(registerOrderPosts(strapi, order.id, [posts[0], replaced]), { name: "PostConflictError" });
+  assert.equal(await strapi.db.query(ORDER_POST_UID).count({ where: { channelMessageId: replaced.messageId } }), 0);
+  assert.equal(await registerOrderPosts(strapi, order.id, posts), 2);
+
+  const [plain] = render(order.items);
+  await registerOrderPosts(strapi, order.id, [{ messageId: plain.messageId, text: plain.text }]);
+  await assert.rejects(registerOrderPosts(strapi, order.id, [plain]), { name: "PostConflictError" });
+});
+
 test("display snapshot blocks stock and positional tracking after an identical-looking swap before first registration", async () => {
   const order = await makeOrder();
   const posts = render(order.items);

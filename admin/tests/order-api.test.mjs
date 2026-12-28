@@ -868,6 +868,30 @@ describe("notification routes by numeric order id", () => {
     assert.equal(unknown.status, 404);
   });
 
+  test("only an empty request silences an order, any other body without posts is refused", async () => {
+    const coal = await f.catalog.coal(20);
+    const newOrder = () => f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+    const mark = (order, body) =>
+      request(`/api/orders/${order.id}/mark-notified`, { token: storefrontToken, body });
+    const order = await newOrder();
+    const posts = [{ messageId: 4601, text: "text" }];
+    const delivery = { version: 1, owner: "o".repeat(16), outcome: "not-sent" };
+    for (const body of [
+      { post: posts }, { delivery }, { posts, delivery }, { posts: null }, [], [{}], { silence: true },
+    ]) {
+      const response = await mark(order, body);
+      const label = JSON.stringify(body);
+      assert.equal(response.status, 400, label);
+      const row = await f.orderRow(order);
+      assert.deepEqual([row.notified_at, row.posted_at], [null, null], label);
+    }
+    for (const body of [undefined, {}]) {
+      const silenced = await newOrder();
+      const response = await mark(silenced, body);
+      assert.deepEqual(response.body, { data: { id: silenced.id, marked: true } });
+    }
+  });
+
   test("mark-notified registers a batch as a whole or not at all", async () => {
     const coal = await f.catalog.coal();
     const [owner, order] = [

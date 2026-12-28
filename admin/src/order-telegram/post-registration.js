@@ -5,7 +5,7 @@ const { isDeepStrictEqual } = require("node:util");
 const { queueActiveRefresh } = require("./active-scheduler");
 const { queueOrderPin } = require("./pins");
 const { readOrderDisplay } = require("./post-reads");
-const { getPostTables } = require("./post-tables");
+const { getPostTables, parseJson } = require("./post-tables");
 
 /** The posts cannot be stored without changing a post that is already registered. */
 class PostConflictError extends Error {
@@ -17,7 +17,6 @@ class PostConflictError extends Error {
 
 const newId = () => randomBytes(12).toString("hex");
 const firstLine = (text) => text.split("\n", 1)[0];
-const parseJson = (value) => (typeof value === "string" ? JSON.parse(value) : value);
 
 // A status change replaces the first line of part 1, an item change keeps the sent text in `baseText`.
 const sameText = (part, stored, sent) => {
@@ -26,36 +25,67 @@ const sameText = (part, stored, sent) => {
 };
 
 /**
- * Stores the sent parts of one order in the caller's transaction and reads them back. A post that is already
- * registered is never rewritten: it has to be the same part of the same order with the same sent text.
+ * Takes a channel message for a delivery in the caller's transaction, with the post itself in `data` once it is
+ * complete. Until then the row has no order and no part, so the discussion of the message accepts no commands.
+ */
+const takeMessage = async (trx, t, messageId, deliveryId, { data = {}, now = new Date() } = {}) => {
+  const c = t.columns;
+  await t.posts(trx).insert({
+    [t.documentId]: newId(),
+    [c.channelMessageId]: messageId,
+    [c.createdAt]: now,
+    [c.updatedAt]: now,
+    [c.publishedAt]: now,
+  }).onConflict(c.channelMessageId).ignore();
+  const taken = await t.posts(trx).where(c.channelMessageId, messageId).whereNull(c.part)
+    .where((free) => free.whereNull(c.deliveryId).orWhere(c.deliveryId, deliveryId))
+    .update({ ...data, [c.deliveryId]: deliveryId, [c.updatedAt]: now });
+  if (!taken) throw new PostConflictError(`Message ${messageId} belongs to another delivery`);
+};
+
+/** The rows a registered copy consists of. Copies of older senders are told apart only while there is one of them. */
+const storedCopy = async (trx, t, orderId, posts, { batch, firstPart, added }) => {
+  const c = t.columns;
+  const messageIds = posts.map(({ messageId }) => messageId);
+  const linked = t.links(trx).where(t.link.order, orderId).select(t.link.post);
+  const rows = await t.posts(trx).whereIn("id", linked).where(c.deliveryId, batch).whereNotNull(c.part)
+    .orderBy([c.part, c.channelMessageId])
+    .select(c.channelMessageId, c.part, c.text, c.baseText, c.snapshot, c.snapshotVersion);
+  if (batch) {
+    const [{ count }] = await t.posts(trx).where(c.deliveryId, batch).count({ count: "id" });
+    return Number(count) === rows.length ? rows : [];
+  }
+  const originals = rows.filter((row) => row[c.baseText] !== "" && row[c.part] >= firstPart);
+  const single = new Set(originals.map((row) => row[c.part])).size === originals.length;
+  return single && !added ? originals : rows.filter((row) => messageIds.includes(Number(row[c.channelMessageId])));
+};
+
+/**
+ * Stores the sent parts of one order in the caller's transaction and reads them back. The messages have to be all new
+ * or exactly the copy that is already registered, which is compared with them and never rewritten.
  */
 const registerInTransaction = async (trx, t, orderId, posts, { firstPart = 1, deliveryId = null, now = new Date() } = {}) => {
   const c = t.columns;
-  const messageIds = posts.map((post) => post.messageId);
-  const known = await t.posts(trx).whereIn(c.channelMessageId, messageIds).whereNotNull(c.part).select(c.deliveryId);
+  const known = await t.posts(trx).whereIn(c.channelMessageId, posts.map(({ messageId }) => messageId))
+    .whereNotNull(c.part).select(c.deliveryId);
+  if (known.length > 0 && known.length !== posts.length) throw new PostConflictError();
+  const added = known.length === 0;
   const structured = posts.some((post) => post.snapshot);
-  const batch = known.length ? known[0][c.deliveryId] : deliveryId ?? (structured ? newId() : null);
-  for (const [index, post] of posts.entries()) {
+  const batch = added ? deliveryId ?? (structured ? newId() : null) : known[0][c.deliveryId];
+  for (const [index, post] of (added ? posts : []).entries()) {
     const part = firstPart + index;
-    await t.posts(trx).insert({
-      [t.documentId]: newId(),
-      [c.channelMessageId]: post.messageId,
-      [c.createdAt]: now,
-      [c.updatedAt]: now,
-      [c.publishedAt]: now,
-    }).onConflict(c.channelMessageId).ignore();
-    const added = await t.posts(trx).where(c.channelMessageId, post.messageId).whereNull(c.part).update({
-      [c.part]: part,
-      [c.text]: post.text,
-      [c.header]: part === 1 ? firstLine(post.text) : null,
-      [c.deliveryId]: batch,
-      ...(post.snapshot && {
-        [c.snapshotVersion]: post.snapshot.version,
-        [c.snapshot]: JSON.stringify(post.snapshot),
-      }),
-      [c.updatedAt]: now,
+    await takeMessage(trx, t, post.messageId, batch, {
+      now,
+      data: {
+        [c.part]: part,
+        [c.text]: post.text,
+        [c.header]: part === 1 ? firstLine(post.text) : null,
+        ...(post.snapshot && {
+          [c.snapshotVersion]: post.snapshot.version,
+          [c.snapshot]: JSON.stringify(post.snapshot),
+        }),
+      },
     });
-    if (!added) continue;
     const { id } = await t.posts(trx).where(c.channelMessageId, post.messageId).first("id");
     await t.links(trx).insert({
       [t.link.post]: id,
@@ -64,19 +94,16 @@ const registerInTransaction = async (trx, t, orderId, posts, { firstPart = 1, de
     }).onConflict([t.link.post, t.link.order]).ignore();
   }
 
-  const linked = t.links(trx).where(t.link.order, orderId).select(t.link.post);
-  const rows = await t.posts(trx).whereIn("id", linked).whereIn(c.channelMessageId, messageIds).orderBy(c.part)
-    .select(c.channelMessageId, c.part, c.text, c.baseText, c.snapshot, c.deliveryId);
-  const registered = rows.length === posts.length && posts.every((post, index) => {
-    const row = rows[index];
-    const snapshot = parseJson(row[c.snapshot]);
-    return Number(row[c.channelMessageId]) === post.messageId &&
-      row[c.part] === firstPart + index &&
-      (row[c.deliveryId] ?? null) === (batch ?? null) &&
-      (deliveryId === null || batch === deliveryId) &&
-      sameText(row[c.part], row[c.baseText] ?? row[c.text], post.text) &&
-      (snapshot == null || !post.snapshot || isDeepStrictEqual(snapshot, post.snapshot));
-  });
+  const rows = await storedCopy(trx, t, orderId, posts, { batch, firstPart, added });
+  const registered = rows.length === posts.length && (deliveryId === null || batch === deliveryId) &&
+    posts.every((post, index) => {
+      const row = rows[index];
+      return Number(row[c.channelMessageId]) === post.messageId &&
+        row[c.part] === firstPart + index &&
+        sameText(row[c.part], row[c.baseText] ?? row[c.text], post.text) &&
+        row[c.snapshotVersion] === (post.snapshot?.version ?? null) &&
+        isDeepStrictEqual(parseJson(row[c.snapshot]), post.snapshot ?? null);
+    });
   if (!registered) throw new PostConflictError();
   return rows.length;
 };
@@ -102,4 +129,11 @@ const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}
   return count;
 };
 
-module.exports = { PostConflictError, announcePosts, newId, parseJson, registerInTransaction, registerOrderPosts };
+module.exports = {
+  PostConflictError,
+  announcePosts,
+  newId,
+  registerInTransaction,
+  registerOrderPosts,
+  takeMessage,
+};

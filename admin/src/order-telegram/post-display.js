@@ -95,11 +95,13 @@ const numeric = (value) => typeof value === "number" ||
   (typeof value === "string" && value.trim() !== "") ? Number(value) : NaN;
 const idOf = (value) => value == null ? null : numeric(value);
 
+const samePricing = (line, item) =>
+  numeric(line.price) === numeric(item.price) && numeric(line.discount ?? 0) === numeric(item.discount ?? 0);
+
 const sameItem = (line, item) => item != null &&
   (line.compositeId || null) === (item.compositeId || null) &&
   idOf(line.id) === idOf(item.id) && idOf(line.odId) === idOf(item.odId) &&
-  line.name === item.name && numeric(line.price) === numeric(item.price) &&
-  numeric(line.discount ?? 0) === numeric(item.discount ?? 0);
+  line.name === item.name && samePricing(line, item);
 
 const matchesDisplay = (display, items) => {
   if (!display || !Array.isArray(items) || items.length < display.lines.length) return false;
@@ -110,4 +112,4 @@ const matchesDisplay = (display, items) => {
   });
 };
 
-module.exports = { MAX_SNAPSHOT_POSTS, TOTAL_VALUE, keycap, escapeName, readPostDisplay, matchesDisplay, sameItem };
+module.exports = { MAX_SNAPSHOT_POSTS, TOTAL_VALUE, keycap, escapeName, readPostDisplay, matchesDisplay, sameItem, samePricing };

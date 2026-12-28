@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
-import { ORDER_UID, PROCESSING, createOrderFixtures } from "./order-fixtures.mjs";
+import { CANCELLED, DONE, ORDER_UID, PROCESSING, captureErrorLogs, createOrderFixtures } from "./order-fixtures.mjs";
 import { startStrapi } from "./support/strapi.mjs";
 import { fakeClient } from "./support/telegram-client.mjs";
 
@@ -12,7 +12,7 @@ const { linesMatchPost, postsOf, registerOrderPosts, recordThread } = require(".
 const { ORDER_POST_UID } = require("../src/order-telegram/content-types");
 const { readTracking } = require("../src/order-tracking/store");
 const { changeOrderItems, orderAmounts } = require("../src/api/order/utils/order-item-changes");
-const { REASON, REPLIES } = require("../src/order-telegram/texts");
+const { PAYMENT_HEADER, PAYMENT_REPLIES, REASON, REPLIES } = require("../src/order-telegram/texts");
 
 const config = { channelId: -100101, groupId: -100102 };
 let app, strapi, f, token, client, handler;
@@ -256,4 +256,152 @@ test("display snapshot rejects conflicting reposts when two threads disagree abo
   await registerOrderPosts(strapi, order.id, different);
   assert.equal((await postsOf(strapi, order.id))[0].channelMessageId, posts[0].messageId);
   assert.equal(await matches(order), false);
+});
+
+test("display snapshot header-only refunds and status changes work after a cancelled order was edited", async (t) => {
+  const order = await makeOrder();
+  const [post] = render(order.items);
+  await registerOrderPosts(strapi, order.id, [post]);
+  const thread = ++sequence;
+  await recordThread(strapi, { channelMessageId: post.messageId, threadMessageId: thread });
+  const errors = captureErrorLogs(strapi);
+  t.after(errors.restore);
+  await f.orders().where("id", order.id).update({ paid: true });
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  await f.updateOrder(order, { order: [{ ...order.items[0], quantity: 1 }, order.items[1]] });
+  await strapi.db.settleTransactionHooks();
+  assert.equal(await handle(thread, "💸"), "payment");
+  assert.equal(await handle(thread, "🔄"), "changed");
+  assert.equal(await matches(order), false);
+  assert.equal(await handle(thread, "✅"), "changed");
+  await strapi.db.settleTransactionHooks();
+  const [updated] = await postsOf(strapi, order.id);
+  assert.ok(updated.header.startsWith(`✅ ${DONE} · ${PAYMENT_HEADER.full}`));
+  assert.equal(updated.text.slice(updated.header.length), post.text.slice(post.text.indexOf("\n")));
+  assert.deepEqual(client.calls.filter(({ method }) => method === "sendMessage").map(({ params }) => params.text),
+    [PAYMENT_REPLIES.full(300)]);
+  assert.deepEqual(errors.logged, []);
+  await strapi.db.query(ORDER_POST_UID).update({ where: { id: updated.id }, data: { snapshot: null } });
+  await assert.rejects(refreshOrderHeader(strapi, order.id), PostBodyError);
+});
+
+const legacyCopy = (items, options) => render(items, options).map(({ messageId, text }) => ({ messageId, text }));
+
+for (const legacyFirst of [true, false]) {
+  test(`display snapshot mixed copies keep the oldest ${legacyFirst ? "legacy" : "structured"} layout and check IDs`, async () => {
+    const order = await makeOrder();
+    const legacy = () => legacyCopy(order.items, { split: true, padding: "\nextra row" });
+    const structured = () => render(order.items, { split: true, translated: true });
+    const [first, next] = legacyFirst ? [legacy(), structured()] : [structured(), legacy()];
+    await registerOrderPosts(strapi, order.id, first);
+    await registerOrderPosts(strapi, order.id, next);
+    const thread = ++sequence;
+    await recordThread(strapi, { channelMessageId: next[1].messageId, threadMessageId: thread });
+    assert.equal(await linesMatchPost(strapi, { ...order, order: [...order.items].reverse() }), false);
+    assert.equal(await handle(thread, "➖ 2 x1"), "items");
+    const saved = await postsOf(strapi, order.id);
+    assert.deepEqual(saved.map((p) => p.channelMessageId), first.map((p) => p.messageId));
+    assert.equal(saved[1].baseText, first[1].text);
+    assert.match(saved[1].text, /1 \(було 2,/);
+    assert.equal(await matches(order), true);
+    await registerOrderPosts(strapi, order.id, render([...order.items].reverse(), { split: true }));
+    assert.equal(await matches(order), false);
+  });
+
+  test(`display snapshot mixed copies allow a split repost after one ${legacyFirst ? "legacy" : "structured"} part`, async () => {
+    const order = await makeOrder();
+    const first = (legacyFirst ? legacyCopy : render)(order.items, {
+      padding: "x".repeat(4040 - render(order.items)[0].text.length),
+    });
+    const next = legacyFirst ? render(order.items, { split: true }) : legacyCopy(order.items, { split: true });
+    await registerOrderPosts(strapi, order.id, first);
+    await registerOrderPosts(strapi, order.id, next);
+    assert.equal(await matches(order), true);
+    await changeOrderItems(strapi, order.id, {
+      kind: "remove", reason: REASON.clientRefused, lines: [{ position: 2, quantity: 1 }],
+    });
+    assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+    assert.deepEqual(client.calls.filter(({ method }) => method === "editMessageText").map(({ params }) => params.message_id),
+      [first[0].messageId]);
+    assert.equal(await matches(order), true);
+    const { compositeId, odId } = order.items[0];
+    await changeOrderItems(strapi, order.id, { kind: "add", lines: [{ compositeId, odId, quantity: 1 }] });
+    assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+    const [, continuation] = await postsOf(strapi, order.id);
+    assert.notEqual(continuation.channelMessageId, next[1].messageId);
+    assert.equal(continuation.baseText, "");
+    assert.match(continuation.text, /3️⃣ .*➕/);
+    assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
+    assert.equal(await matches(order), true);
+  });
+}
+
+test("display snapshot mixed copies reject a different legacy line or damaged secondary metadata", async () => {
+  const order = await makeOrder();
+  const posts = render(order.items);
+  await registerOrderPosts(strapi, order.id, posts);
+  const copy = render(order.items);
+  await registerOrderPosts(strapi, order.id, copy);
+  copy[0].snapshot.lines[0].titleLine += 1;
+  await strapi.db.query(ORDER_POST_UID).update({
+    where: { channelMessageId: copy[0].messageId }, data: { snapshot: copy[0].snapshot },
+  });
+  assert.equal(await matches(order), false);
+  await strapi.db.query(ORDER_POST_UID).update({
+    where: { channelMessageId: copy[0].messageId }, data: { snapshot: posts[0].snapshot },
+  });
+  assert.equal(await matches(order), true);
+  await registerOrderPosts(strapi, order.id, legacyCopy([order.items[0], { ...order.items[1], price: 101 }]));
+  assert.equal(await matches(order), false);
+});
+
+test("display snapshot ID repairs after an item change work for tracking, stock and body refresh", async () => {
+  const order = await makeOrder();
+  const [target, other] = order.items;
+  const original = [{ ...target, compositeId: `${target.odId}-old-slug` }, { ...other, compositeId: null }];
+  await f.orders().where("id", order.id).update({ order: JSON.stringify(original) });
+  const [post] = render(original);
+  await registerOrderPosts(strapi, order.id, [post]);
+  const thread = ++sequence;
+  await recordThread(strapi, { channelMessageId: post.messageId, threadMessageId: thread });
+  assert.equal(await linesMatchPost(strapi, { ...order, order: order.items }), false);
+  assert.equal(await handle(thread, "➖ 1 x1"), "items");
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  const [partial, legacy] = await f.storedItems(order);
+  const fixed = { ...partial, compositeId: target.compositeId };
+  const remaining = { ...legacy, compositeId: other.compositeId };
+  await f.updateOrder(order, { order: [fixed, remaining] });
+  await f.updateOrder(order, { orderStatus: PROCESSING });
+  await strapi.db.settleTransactionHooks();
+  const current = await read(order);
+  for (const change of [{ compositeId: other.compositeId }, { price: 101 }, { quantity: 2 }, { discount: 10 }, { position: 2 }]) {
+    assert.equal(await linesMatchPost(strapi, { ...current, order: [{ ...fixed, ...change }, remaining] }), false);
+  }
+  assert.equal(await handle(thread, "📦 20450000000003: 1"), "tracking");
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments[0].positions, [1]);
+  assert.equal(await handle(thread, "➖ 1 x1"), "items");
+  assert.deepEqual(await f.stock(order.products[0]), [6, 6, 6, 6]);
+  assert.match((await postsOf(strapi, order.id))[0].text, /1️⃣ <s>/);
+  assert.equal(await handle(thread, "➕ 1"), "items");
+  assert.equal((await f.storedItems(order))[0].compositeId, target.compositeId);
+  assert.equal(await matches(order), true);
+});
+
+test("display snapshot ID repairs see pending order changes and product renames under the caller's lock", async () => {
+  const order = await makeOrder();
+  await registerOrderPosts(strapi, order.id, render(order.items));
+  await strapi.db.transaction(async ({ trx }) => {
+    const result = await changeOrderItems(strapi, order.id, {
+      kind: "remove", reason: REASON.clientRefused, lines: [{ position: 1, quantity: 1 }],
+    });
+    assert.equal(result.outcome, "changed");
+    const [target] = order.items;
+    const compositeId = `${target.odId}-renamed`;
+    await trx("products").where("composite_id", target.compositeId).update({ composite_id: compositeId });
+    const current = await read(order);
+    const [first, second] = current.order;
+    const corrected = [{ ...first, compositeId }, second];
+    await trx("orders").where("id", order.id).update({ order: JSON.stringify(corrected) });
+    assert.equal(await matches(order), true);
+  });
 });

@@ -2,13 +2,13 @@
 
 const { randomBytes } = require("node:crypto");
 const { ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
-const { loadOrderView, orderAmounts } = require("../api/order/utils/order-item-changes");
+const { isProductIdRepair, loadOrderView } = require("../api/order/utils/order-item-changes");
 const { ORDER_POST_UID } = require("./content-types");
 const { queueActiveRefresh } = require("./active-scheduler");
 const { queueOrderPin } = require("./pins");
 const { postMatchesItems } = require("./post-body");
-const { readPostDisplay, matchesDisplay, sameItem } = require("./post-display");
-const { findPostByThread, postsOf } = require("./post-reads");
+const { matchesDisplay, sameItem, samePricing } = require("./post-display");
+const { findPostByThread, postsOf, readOrderDisplay, readPostedOrder } = require("./post-reads");
 const { FORWARDED_CONTINUATION, STATUS } = require("./texts");
 
 const CONTINUATION_CLAIM_MS = 2 * 60 * 1000;
@@ -56,8 +56,9 @@ const withContinuation = (strapi, orderId, part, work) => {
     const order = await t.orders(trx).where("id", orderId).forUpdate().first("id");
     if (!order) return null;
     const linked = t.links(trx).where(t.link.order, orderId).select(t.link.post);
+    // A longer repost can have an original part with the same number as this continuation.
     const post = await t.posts(trx).whereIn("id", linked)
-      .where(t.columns.part, part).orderBy("id").first();
+      .where(t.columns.part, part).where(t.columns.baseText, "").orderBy("id").first();
     return work(trx, t, post);
   });
 };
@@ -66,7 +67,7 @@ const claimContinuation = (strapi, orderId, part, text) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
     const now = new Date();
     if (post) {
-      if (post[t.columns.channelMessageId] !== null || post[t.columns.baseText] !== "") return null;
+      if (post[t.columns.channelMessageId] !== null) return null;
       const lastAttempt = new Date(post[t.columns.updatedAt] ?? post[t.columns.createdAt]);
       if (now - lastAttempt < CONTINUATION_CLAIM_MS) return null;
       await t.posts(trx).where("id", post.id).update({
@@ -94,7 +95,7 @@ const claimContinuation = (strapi, orderId, part, text) =>
 
 const finishContinuation = (strapi, orderId, part, channelMessageId, { claimedAt, threadMessageId } = {}) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
-    if (!post || post[t.columns.baseText] !== "") return null;
+    if (!post) return null;
     const currentMessageId = post[t.columns.channelMessageId];
     if (currentMessageId !== null && Number(currentMessageId) !== channelMessageId) return null;
     const pending = currentMessageId === null;
@@ -114,18 +115,11 @@ const finishContinuation = (strapi, orderId, part, channelMessageId, { claimedAt
 
 const releaseContinuation = (strapi, orderId, part, claimedAt) =>
   withContinuation(strapi, orderId, part, async (trx, t, post) => {
-    if (post?.[t.columns.channelMessageId] !== null || post[t.columns.baseText] !== "") return;
+    if (post?.[t.columns.channelMessageId] !== null) return;
     if (new Date(post[t.columns.updatedAt]).getTime() !== claimedAt.getTime()) return;
     await t.links(trx).where(t.link.post, post.id).delete();
     await t.posts(trx).where("id", post.id).delete();
   });
-
-const readOrderDisplay = (posts, firstPart = 1) => {
-  const display = readPostDisplay(posts, firstPart);
-  if (!display) return display;
-  const { amount, amountWithDiscount } = orderAmounts(display.lines);
-  return display.totals[0] === amount && display.totals[1] === amountWithDiscount ? display : null;
-};
 
 const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}) => {
   if (posts.length === 0) return 0;
@@ -234,14 +228,16 @@ const recordThread = async (strapi, { channelMessageId, threadMessageId, text })
     .merge([t.columns.threadMessageId, t.columns.updatedAt]);
 };
 
-const displayMatchesOrder = (display, order, view) => {
+const displayMatchesOrder = async (strapi, display, order, { view, db = strapi.db.connection } = {}) => {
   const current = parseOrderItems(order.order);
   const original = parseOrderItems(order.originalItems);
   if (!display || !Array.isArray(current)) return false;
   if (order.originalItems == null) {
     return current.length === display.lines.length && matchesDisplay(display, current);
   }
-  if (!matchesDisplay(display, original) || !view?.changed || view.positions.length !== original.length) return false;
+  if (!matchesDisplay(display, original)) return false;
+  view ??= await loadOrderView(strapi, order.id, db);
+  if (!view?.changed || view.positions.length !== original.length) return false;
   let active = 0;
   for (const [index, source] of original.entries()) {
     const position = view.positions[index];
@@ -250,18 +246,21 @@ const displayMatchesOrder = (display, order, view) => {
     if (position.quantity !== expected) return false;
     if (!expected) continue;
     const item = current[active++];
-    if (item?.position !== index + 1 || !sameItem(source, item) || Number(item.quantity) !== expected) return false;
+    if (item?.position !== index + 1 || Number(item.quantity) !== expected) return false;
+    if (sameItem(source, item)) continue;
+    if (!samePricing(source, item) || !(await isProductIdRepair(strapi, db, item, source))) return false;
   }
   return active === current.length;
 };
 
 const linesMatchPost = async (strapi, order) => {
-  const posts = await postsOf(strapi, order.id);
-  const display = readOrderDisplay(posts);
-  if (display === null) return false;
-  if (display) {
-    const view = order.originalItems == null ? null : await loadOrderView(strapi, order.id);
-    return displayMatchesOrder(display, order, view);
+  const { posts, reference } = await readPostedOrder(strapi, order.id);
+  if (reference === null) return false;
+  if (reference) {
+    if (order.originalItems != null && strapi.db.inTransaction()) {
+      return strapi.db.transaction(({ trx }) => displayMatchesOrder(strapi, reference, order, { db: trx }));
+    }
+    return displayMatchesOrder(strapi, reference, order);
   }
   if (order.orderStatus === STATUS.cancelled || parseOrderItems(order.originalItems) != null) return true;
   const items = parseOrderItems(order.order);

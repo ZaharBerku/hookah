@@ -3,14 +3,15 @@ import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
 import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { loadNativeFormTransforms } from "./support/admin-form.mjs";
-import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
+import { SKIP_REASON, adminClient, dialect, startStrapi } from "./support/strapi.mjs";
 import { refusingCommits } from "./support/supplier-runs.mjs";
 
 const require = createRequire(import.meta.url);
 const { REVIEW_UID } = require("../src/reviews/content-types.js");
 const { recalculateProductRating } = require("../src/reviews/rating.js");
-const { parseReviewCommand, sendReviewMessage } = require("../src/reviews/telegram.js");
+const { handleReviewCommand, parseReviewCommand, sendReviewMessage } = require("../src/reviews/telegram.js");
 const { ADMIN_PANEL } = require("../src/order-telegram/texts.js");
+const { isTransient } = require("../src/telegram/client.js");
 const { MAX_COMMAND_AGE_MS, createCommandPoller } = require("../src/supplier-watch/commands.js");
 const { SUPPLIER_WATCH_SETTINGS_UID } = require("../src/supplier-watch/content-types.js");
 const { createTelegramClient } = require("../src/supplier-watch/telegram.js");
@@ -27,6 +28,9 @@ const SHOP = "https://shop.example.test";
 const NOW = new Date("2026-12-18T13:30:00Z");
 const NOW_IN_KYIV = "18.12.2026 15:30";
 const PHONE = "380960001385";
+const QUOTED = `Петренко Іван, +380 96 000 13 85 ${PHONE}: Смак тримає довго, bot${TOKEN}`;
+const SECRETS = [TOKEN, PHONE, "000 13 85", "Петренко", "Іван", "Смак тримає"];
+const NOT_HANDLED = "Supplier watch commands: a command was not handled:";
 const ADMIN = { id: 501, is_bot: false, first_name: "Олег" };
 const MEMBER = { id: 502, is_bot: false, first_name: "Ірина" };
 const FOOTER = "Приховати: 🙈 у відповідь на це повідомлення. Повернути: 👁";
@@ -63,7 +67,8 @@ const createBot = (statuses = { [ADMIN.id]: "administrator", [MEMBER.id]: "membe
     const call = { method, url, body: JSON.parse(init.body) };
     calls.push(call);
     if (failures.has(method)) {
-      return { ok: false, status: 500, json: async () => ({ ok: false, description: failures.get(method) }) };
+      const { description, status, parameters } = failures.get(method);
+      return { ok: false, status, json: async () => ({ ok: false, description, parameters }) };
     }
     if (method === "getMe") return ok({ id: 99, is_bot: true, username: "HookahWatchBot" });
     if (method === "getUpdates") return ok(batches.shift() ?? []);
@@ -79,7 +84,7 @@ const createBot = (statuses = { [ADMIN.id]: "administrator", [MEMBER.id]: "membe
     fetchImpl,
     client: createTelegramClient({ token: TOKEN, fetchImpl }),
     queue: (...updates) => batches.push(updates),
-    fail: (method, description) => failures.set(method, description),
+    fail: (method, description, { status = 500, parameters } = {}) => failures.set(method, { description, status, parameters }),
     of: (method) => calls.filter((call) => call.method === method),
     own: () => calls.filter((call) => !POLLER_METHODS.has(call.method)),
   };
@@ -95,9 +100,13 @@ const captureLogs = () => {
   return {
     logged,
     about: (review) => logged.filter(([, text]) => text.includes(`Review ${review.id} `)),
+    problems: () => logged.filter(([level, text]) => level !== "info" && !text.startsWith("Storefront refresh ")),
     restore: () => Object.assign(strapi.log, originals),
   };
 };
+
+const assertNoSecrets = ({ logged }) =>
+  assert.deepEqual(logged.filter(([, text]) => SECRETS.some((secret) => text.includes(secret))), []);
 
 const setSettings = (data) => strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settingsId }, data });
 
@@ -366,10 +375,10 @@ test("without a bot token or a chat nothing is sent and the review stays", async
   }
 });
 
-test("a failed send keeps the review and the log never shows the token", async () => {
+test("a failed send keeps the review and the log never quotes the answer of Telegram", async () => {
   const coal = await f.catalog.coal();
   const review = await addReview(coal);
-  bot.fail("sendMessage", `Bad Request: chat not found for bot${TOKEN}`);
+  bot.fail("sendMessage", `Bad Request: ${QUOTED}`);
   const logs = captureLogs();
   try {
     await post(review, coal);
@@ -381,9 +390,8 @@ test("a failed send keeps the review and the log never shows the token", async (
   assert.equal(stored.groupMessageId, null);
   assert.equal(stored.groupChatId, null);
   assert.equal(stored.messageText, null);
-  assert.deepEqual(logs.about(review).map(([level]) => level), ["error"]);
-  assert.match(logs.about(review)[0][1], /was not posted to Telegram/);
-  assert.ok(logs.logged.every(([, text]) => !text.includes(TOKEN)));
+  assert.deepEqual(logs.about(review), [["error", `Review ${review.id} was not posted to Telegram: Telegram answered HTTP 500`]]);
+  assertNoSecrets(logs);
 });
 
 test("a posted review whose link is not saved says so, and one failed save is retried", async () => {
@@ -398,13 +406,12 @@ test("a posted review whose link is not saved says so, and one failed save is re
         update: async (params) => {
           if (left === 0) return repository.update(params);
           left -= 1;
-          throw new Error(`update "reviews" set "message_text" = 'Іван Петренко +380 96 000 13 85' near bot${TOKEN}`);
+          throw new Error(`update "reviews" set "message_text" = '${QUOTED}'`);
         },
       };
     };
     return () => (strapi.db.query = query);
   };
-  const quiet = (text) => ![TOKEN, PHONE, "000 13 85", "Петренко", "Іван"].some((secret) => text.includes(secret));
 
   const coal = await f.catalog.coal();
   const lost = await addReview(coal);
@@ -426,7 +433,7 @@ test("a posted review whose link is not saved says so, and one failed save is re
   assert.match(lines[0][1], new RegExp(`posted to Telegram as message ${sent[0].result.message_id}\\b`));
   assert.match(lines[0][1], /admin panel/);
   assert.doesNotMatch(lines[0][1], /was not posted/);
-  assert.ok(logs.logged.every(([, text]) => quiet(text)), JSON.stringify(logs.logged));
+  assertNoSecrets(logs);
 
   bot.calls.length = 0;
   const linked = await addReview(coal, { phone: "380960001386" });
@@ -657,7 +664,7 @@ const failingReviewWrites = async (times, act) => {
       ...repository,
       updateMany: async () => {
         left -= 1;
-        throw new Error("database is down");
+        throw Object.assign(new Error(`update "reviews" set "visibility_note" = '${QUOTED}' - deadlock detected`), { code: "40P01" });
       },
     };
   };
@@ -832,11 +839,86 @@ test("a change that keeps failing answers with the failure text on the last atte
   );
   assert.deepEqual(bot.of("setMessageReaction"), []);
   assert.deepEqual(bot.of("editMessageText"), []);
-  assert.deepEqual(
-    logs.logged.filter(([level]) => level === "error").map(([, text]) => /database is down/.test(text)),
-    [true]
-  );
+  assert.deepEqual(logs.problems(), [
+    ...Array(2).fill(["warn", `${NOT_HANDLED} server error (40P01)`]),
+    ["error", `Review ${stored.id} was not changed by message ${update.message.message_id}: server error (40P01)`],
+  ]);
   assert.equal((await reviewRow(stored)).hidden, false);
+});
+
+for (const [method, status, linesOf] of [
+  ["getChatMember", 502, () => Array(3).fill(`${NOT_HANDLED} Telegram answered HTTP 502`)],
+  ["getChatMember", 403, () => [`${NOT_HANDLED} Telegram answered HTTP 403`]],
+  ["editMessageText", 502, () => Array(3).fill(`${NOT_HANDLED} Telegram answered HTTP 502`)],
+  ["editMessageText", 400, ({ id }) => [`Review ${id} message was not edited in Telegram: Telegram answered HTTP 400`]],
+  ["setMessageReaction", 502, (_, { message }) => [`Review command ${message.message_id} got no reaction in Telegram: Telegram answered HTTP 502`]],
+]) {
+  test(`the log does not quote the answer when ${method} fails with ${status} for a review command`, async () => {
+    const stored = await postedReview(await f.catalog.coal());
+    const update = answer(stored, "🙈");
+    bot.fail(method, `Bad answer: ${QUOTED}`, { status });
+    const logs = captureLogs();
+    try {
+      await send(update);
+      for (let poll = 0; poll < 3; poll += 1) await poller.poll();
+    } finally {
+      logs.restore();
+    }
+    assert.deepEqual(logs.problems(), linesOf(stored, update).map((line) => ["warn", line]));
+    assertNoSecrets(logs);
+  });
+}
+
+test("a failed review command keeps what the poller needs to try it again", async () => {
+  const stored = await postedReview(await f.catalog.coal());
+  bot.fail("editMessageText", `Too Many Requests: ${QUOTED}`, { status: 429, parameters: { retry_after: 7 } });
+  const { message } = answer(stored, "🙈");
+  await assert.rejects(handleReviewCommand(strapi, message, { client: bot.client, isAdmin: async () => true }), (error) => {
+    assert.equal(error.message, "Telegram answered HTTP 429, retry after 7 s");
+    assert.equal(error.status, 429);
+    assert.equal(error.retryAfter, 7);
+    assert.equal(isTransient(error), true);
+    assert.ok(!SECRETS.some((secret) => String(error.stack).includes(secret)));
+    return true;
+  });
+});
+
+const REFUSED_INSERT = {
+  postgres: {
+    code: "P0001",
+    create: [
+      "create function refuse_command() returns trigger language plpgsql as $$ begin raise exception 'refused %', new.message; end $$",
+      "create trigger refuse_command before insert on bot_commands for each row execute function refuse_command()",
+    ],
+    drop: ["drop trigger refuse_command on bot_commands", "drop function refuse_command()"],
+  },
+  sqlite: {
+    code: "SQLITE_CONSTRAINT_TRIGGER",
+    create: ["create trigger refuse_command before insert on bot_commands begin select raise(abort, 'refused'); end"],
+    drop: ["drop trigger refuse_command"],
+  },
+}[dialect];
+
+test("the log does not quote review commands the database could not save", async () => {
+  const stored = await postedReview(await f.catalog.coal());
+  const run = async (statements) => {
+    for (const statement of statements) await strapi.db.connection.raw(statement);
+  };
+  await run(REFUSED_INSERT.create);
+  const logs = captureLogs();
+  try {
+    await send(answer(stored, `🙈 ${QUOTED}`));
+  } finally {
+    logs.restore();
+    await run(REFUSED_INSERT.drop);
+  }
+  assertNoSecrets(logs);
+  assert.deepEqual(logs.problems(), [
+    [
+      "warn",
+      `Supplier watch commands: polling failed: the received updates were not saved and will be read again: server error (${REFUSED_INSERT.code})`,
+    ],
+  ]);
 });
 
 test("hiding and showing a review republishes the pages of its product", async () => {
@@ -1024,9 +1106,9 @@ test("a save in the admin panel does not wait for Telegram", { timeout: 10_000 }
   assert.deepEqual(await ratingOf(coal), { count: 0, average: null });
 });
 
-for (const [label, status, attempts] of [
-  ["refuses", 400, 1],
-  ["cannot take", 502, 3],
+for (const [label, status, attempts, warning] of [
+  ["refuses", 400, 1, "was not edited in Telegram"],
+  ["cannot take", 502, 3, "may show an older decision"],
 ]) {
   test(`an edit Telegram ${label} leaves the saved decision and the rating as they are`, async () => {
     const coal = await f.catalog.coal();
@@ -1034,7 +1116,7 @@ for (const [label, status, attempts] of [
     let edits = 0;
     telegram = async () => {
       edits += 1;
-      return { ok: false, status, json: async () => ({ ok: false, description: `Bad answer to bot${TOKEN}` }) };
+      return { ok: false, status, json: async () => ({ ok: false, description: `Bad answer: ${QUOTED}` }) };
     };
     const logs = captureLogs();
     try {
@@ -1046,9 +1128,8 @@ for (const [label, status, attempts] of [
     assert.equal(edits, attempts);
     assert.equal((await reviewRow(stored)).hidden, true);
     assert.deepEqual(await ratingOf(coal), { count: 0, average: null });
-    assert.deepEqual(logs.about(stored).map(([level]) => level), ["warn"]);
-    const secrets = [TOKEN, PHONE, "000 13 85", "Петренко", stored.text];
-    assert.ok(logs.logged.every(([, text]) => !secrets.some((secret) => text.includes(secret))), JSON.stringify(logs.logged));
+    assert.deepEqual(logs.about(stored), [["warn", `Review ${stored.id} message ${warning}: Telegram answered HTTP ${status}`]]);
+    assertNoSecrets(logs);
   });
 }
 
@@ -1067,7 +1148,9 @@ test("an edit is not repeated when Telegram asks for a longer wait than the limi
     logs.restore();
   }
   assert.equal(edits, 1);
-  assert.deepEqual(logs.about(stored).map(([level]) => level), ["warn"]);
+  assert.deepEqual(logs.about(stored), [
+    ["warn", `Review ${stored.id} message may show an older decision: Telegram answered HTTP 429, retry after 3600 s`],
+  ]);
 });
 
 test("a repeated edit shows the decision made since, and none goes to a group changed since", async () => {
@@ -1122,6 +1205,116 @@ test("a slow edit from the admin panel does not leave the message behind a newer
   assert.equal((await reviewRow(stored)).hidden, false);
   assert.equal(group.lineOf(stored), `👁 Повернуто: Олег, ${NOW_IN_KYIV}`);
 });
+
+const MAX_EDITS = 5;
+const KEEPS_CHANGING = "the decision changed during each of 5 edits";
+
+/** Holds the first `times` edits of a process until `decide` saved a newer decision and its own process showed it. */
+const overtakenBy = (times, decide) => {
+  let edits = 0;
+  return async (method) => {
+    if (method !== "editMessageText" || edits === times) return;
+    edits += 1;
+    await decide(edits);
+  };
+};
+
+const NOT_MODIFIED = { ok: false, status: 400, json: async () => ({ ok: false, description: "Bad Request: message is not modified" }) };
+
+for (const [label, times, edits, { answered = (response) => response, warnings = [] } = {}] of [
+  ["four decisions made during its edits needs no edit after the fifth", MAX_EDITS - 1, MAX_EDITS],
+  ["five decisions made during its edits shows the last one", MAX_EDITS, MAX_EDITS + 1],
+  ["five decisions made during edits that changed nothing shows the last one", MAX_EDITS, MAX_EDITS + 1, { answered: () => NOT_MODIFIED }],
+  ["decisions that never stop gives up with a warning", Infinity, 3 * MAX_EDITS, { warnings: [KEEPS_CHANGING] }],
+]) {
+  test(`a message behind ${label}`, { timeout: 20_000 }, async () => {
+    const stored = await postedReview(await f.catalog.coal());
+    const group = createGroup();
+    const moderator = group.member();
+    const decide = async (edit) => {
+      moderator.queue(answer(stored, edit % 2 === 1 ? "👁" : "🙈"));
+      await moderator.poll();
+    };
+    const panel = group.member({ hold: overtakenBy(times, decide) });
+    const sent = () => panel.of("editMessageText").length;
+    telegram = async (url, init) => {
+      const response = await panel.fetchImpl(url, init);
+      return sent() <= MAX_EDITS ? answered(response) : response;
+    };
+    const logs = captureLogs();
+    try {
+      await saveHidden(stored, true);
+      await settled();
+    } finally {
+      logs.restore();
+    }
+    assert.equal(sent(), edits);
+    assert.deepEqual(
+      logs.problems(),
+      warnings.map((reason) => ["warn", `Review ${stored.id} message may show an older decision: ${reason}`])
+    );
+    if (warnings.length === 0) assert.equal(group.lineOf(stored), (await reviewRow(stored)).visibilityNote);
+  });
+}
+
+for (const [label, telegramChatId] of [
+  ["changed", "-1001000000999"],
+  ["removed", null],
+]) {
+  test(`a decision made during the last edit is not sent to a group ${label} since`, async () => {
+    const stored = await postedReview(await f.catalog.coal());
+    const group = createGroup();
+    const moderator = group.member();
+    const decide = async (edit) => {
+      moderator.queue(answer(stored, edit % 2 === 1 ? "👁" : "🙈"));
+      await moderator.poll();
+      if (edit === MAX_EDITS) await setSettings({ telegramChatId });
+    };
+    const panel = group.member({ hold: overtakenBy(Infinity, decide) });
+    telegram = panel.fetchImpl;
+    const logs = captureLogs();
+    try {
+      await saveHidden(stored, true);
+      await settled();
+    } finally {
+      logs.restore();
+    }
+    assert.equal(panel.calls.length, MAX_EDITS);
+    assert.deepEqual(logs.problems(), []);
+  });
+}
+
+for (const [label, times, edits, failures, movedTo] of [
+  ["the last edit of a command is shown on the next poll", MAX_EDITS, MAX_EDITS + 1, 1],
+  ["every edit of a command ends the attempts with a warning", Infinity, 3 * MAX_EDITS, 3],
+  ["the last edit of a command is not sent to a group changed since", Infinity, MAX_EDITS, 0, "-1001000000999"],
+]) {
+  test(`a decision made in the admin panel during ${label}`, { timeout: 20_000 }, async () => {
+    const stored = await postedReview(await f.catalog.coal());
+    const group = createGroup();
+    telegram = group.member().fetchImpl;
+    const decide = async (edit) => {
+      await saveHidden(stored, edit % 2 === 0);
+      await settled();
+      if (movedTo && edit === MAX_EDITS) await setSettings({ telegramChatId: movedTo });
+    };
+    const member = group.member({ hold: overtakenBy(times, decide) });
+    member.queue(answer(stored, "🙈"));
+    const logs = captureLogs();
+    try {
+      for (let poll = 0; poll < 4; poll += 1) await member.poll();
+    } finally {
+      logs.restore();
+    }
+    assert.equal(member.of("editMessageText").length, edits);
+    assert.deepEqual(logs.problems(), Array(failures).fill(["warn", `${NOT_HANDLED} ${KEEPS_CHANGING}`]));
+    const { hidden, visibilityNote } = await reviewRow(stored);
+    if (times === MAX_EDITS) {
+      assert.equal(hidden, false, "the command is not carried out a second time");
+      assert.equal(group.lineOf(stored), visibilityNote);
+    }
+  });
+}
 
 test("a save that meets an unfinished decision of another process is recorded after it", { skip: SKIP_REASON }, async () => {
   const coal = await f.catalog.coal();

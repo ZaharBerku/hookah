@@ -2,6 +2,8 @@
 
 const API_URL = "https://api.telegram.org";
 const DEFAULT_TIMEOUT_MS = 10_000;
+const TIMED_OUT = "Telegram request timed out";
+const UNREACHABLE = "Telegram is unreachable";
 
 class TelegramError extends Error {
   constructor(message, status = null, retryAfter) {
@@ -29,7 +31,7 @@ const createTelegramClient = ({ token, fetchImpl = globalThis.fetch, timeoutMs =
       });
     } catch (error) {
       const timedOut = error?.name === "TimeoutError" || error?.name === "AbortError";
-      throw new TelegramError(timedOut ? "Telegram request timed out" : "Telegram is unreachable");
+      throw new TelegramError(timedOut ? TIMED_OUT : UNREACHABLE);
     }
     let body = null;
     try {
@@ -64,4 +66,14 @@ const botIdOf = (token) => /^(\d+):/.exec(String(token ?? ""))?.[1] ?? null;
 /** A refusal by Telegram is final, any other failure may pass when the call or the database write is tried again. */
 const isTransient = (error) => !(error?.status >= 400 && error.status < 500 && error.status !== 429);
 
-module.exports = { API_URL, DEFAULT_TIMEOUT_MS, TelegramError, botIdOf, createTelegramClient, isTransient, scrub };
+module.exports = {
+  API_URL,
+  DEFAULT_TIMEOUT_MS,
+  TIMED_OUT,
+  TelegramError,
+  UNREACHABLE,
+  botIdOf,
+  createTelegramClient,
+  isTransient,
+  scrub,
+};

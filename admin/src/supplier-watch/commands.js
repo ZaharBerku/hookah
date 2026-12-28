@@ -3,6 +3,7 @@
 const { handleReviewCommand, parseReviewCommand } = require("../reviews/telegram");
 const { botIdOf, createTelegramClient, isTransient, scrub } = require("../telegram/client");
 const { createCommandStore } = require("../telegram/command-store");
+const { failureText } = require("../telegram/failure");
 const { botTokenOf, timeoutMsOf } = require("./bot-config");
 const {
   COMMANDS,
@@ -518,7 +519,7 @@ const createCommandPoller = ({
     try {
       await store.save(commands, { next, restarted });
     } catch (error) {
-      throw new Error(`the received updates were not saved and will be read again: ${errorMessage(error)}`);
+      throw new Error(`the received updates were not saved and will be read again: ${failureText(error)}`);
     }
     memoryOffset = next;
     justReceived = new Set(commands.map(({ updateId }) => store.keyOf(updateId)));

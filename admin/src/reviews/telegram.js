@@ -3,7 +3,8 @@
 const { findProductRoute } = require("../storefront/product-routes");
 const { botTokenOf, timeoutMsOf } = require("../supplier-watch/bot-config");
 const { SUPPLIER_WATCH_SETTINGS_UID } = require("../supplier-watch/content-types");
-const { createTelegramClient, isTransient, scrub } = require("../telegram/client");
+const { createTelegramClient, isTransient } = require("../telegram/client");
+const { SafeError, failureText, toSafeError } = require("../telegram/failure");
 const { senderOf } = require("../telegram/sender");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
@@ -86,10 +87,9 @@ const saveReviewMessage = async (strapi, review, data) => {
       return;
     } catch (error) {
       if (attempt < SAVE_ATTEMPTS) continue;
-      // Some database clients quote the bound values in the error message, and the message text holds the buyer's phone.
       strapi.log.error(
         `Review ${review.id} was posted to Telegram as message ${data.groupMessageId}, but the link to it was not saved ` +
-          `(${error?.code ?? error?.name ?? "unknown error"}), so replies to it cannot hide it: hide it in the admin panel`
+          `(${failureText(error)}), so replies to it cannot hide it: hide it in the admin panel`
       );
     }
   }
@@ -114,7 +114,7 @@ const sendReviewMessage = async (strapi, review, product, { fetchImpl = globalTh
     text = reviewMessageText({ review, product, link });
     sent = await client.sendMessage(chatId, text, { threadId });
   } catch (error) {
-    strapi.log.error(`Review ${review.id} was not posted to Telegram: ${scrub(error?.message ?? error, token)}`);
+    strapi.log.error(`Review ${review.id} was not posted to Telegram: ${failureText(error)}`);
     return;
   }
   await saveReviewMessage(strapi, review, { groupMessageId: sent?.message_id ?? null, groupChatId: chatId, messageText: text });
@@ -165,17 +165,17 @@ const NOT_MODIFIED = /message is not modified/;
 const SHOWN_FIELDS = ["groupChatId", "groupMessageId", "messageText", "visibilityNote"];
 
 /**
- * Makes the review message show the state the review has once the edit is through, so an edit that was slow or was
- * overtaken by another process is corrected. A message outside the configured chat is left alone. Rejects when
- * Telegram may accept the edit later.
+ * Edits the review message until it shows the decision saved last, which another process may make during an edit.
+ * Rejects when a later try may still do it.
  */
-const showReviewState = async (strapi, { client, review, token }) => {
+const showReviewState = async (strapi, { client, review }) => {
   let shown = null;
-  for (let edits = 0; edits < MAX_EDITS; edits += 1) {
+  for (let edits = 0; ; edits += 1) {
     const current = await strapi.db.query(REVIEW_UID).findOne({ where: { id: review.id }, select: SHOWN_FIELDS });
     if (!current?.groupMessageId || !current.messageText || !current.visibilityNote || current.visibilityNote === shown) return;
     const { chatId } = await readReviewTarget(strapi);
     if (!chatId || current.groupChatId !== chatId) return;
+    if (edits === MAX_EDITS) throw new SafeError(`the decision changed during each of ${MAX_EDITS} edits`);
     try {
       await client.call("editMessageText", {
         chat_id: chatId,
@@ -186,7 +186,7 @@ const showReviewState = async (strapi, { client, review, token }) => {
     } catch (error) {
       if (isTransient(error)) throw error;
       if (!NOT_MODIFIED.test(error.message)) {
-        strapi.log.warn(`Review ${review.id} message was not edited in Telegram: ${scrub(error.message, token)}`);
+        strapi.log.warn(`Review ${review.id} message was not edited in Telegram: ${failureText(error)}`);
         return;
       }
     }
@@ -205,12 +205,12 @@ const updateReviewMessage = async (strapi, review, { fetchImpl = globalThis.fetc
   const client = createTelegramClient({ token, fetchImpl, timeoutMs: timeoutMsOf(strapi) });
   for (let attempt = 1; attempt <= EDIT_ATTEMPTS; attempt += 1) {
     try {
-      await showReviewState(strapi, { client, review, token });
+      await showReviewState(strapi, { client, review });
       return;
     } catch (error) {
       const waitMs = Math.max(attempt * EDIT_RETRY_MS, (error?.retryAfter ?? 0) * 1000);
       if (attempt === EDIT_ATTEMPTS || waitMs > MAX_EDIT_WAIT_MS) {
-        strapi.log.warn(`Review ${review.id} message may show an older decision: ${scrub(error?.message ?? error, token)}`);
+        strapi.log.warn(`Review ${review.id} message may show an older decision: ${failureText(error)}`);
         return;
       }
       await new Promise((resolve) => setTimeout(resolve, waitMs));
@@ -218,12 +218,7 @@ const updateReviewMessage = async (strapi, review, { fetchImpl = globalThis.fetc
   }
 };
 
-/**
- * Resolves false when the message is not a hide or show reply to a review message. `applied` is the outcome of the
- * change when an earlier attempt saved it: then only the rating, the reaction and the message are left. A failed
- * change is answered on the last attempt and thrown before it.
- */
-const handleReviewCommand = async (
+const runReviewCommand = async (
   strapi,
   message,
   { client, isAdmin, reply, refuse, now = () => new Date(), apply, applied = null, lastAttempt = true }
@@ -232,7 +227,6 @@ const handleReviewCommand = async (
   if (!command) return false;
   const review = await findReviewByMessage(strapi, message.chat?.id, message.reply_to_message?.message_id);
   if (!review) return false;
-  const token = botTokenOf(strapi);
   const hidden = command === "hide";
   let outcome = applied;
   if (!outcome) {
@@ -245,7 +239,7 @@ const handleReviewCommand = async (
       outcome = await setReviewHidden(strapi, review, hidden, change, { apply });
     } catch (error) {
       if (!lastAttempt) throw error;
-      strapi.log.error(`Review ${review.id} was not changed by message ${message.message_id}: ${scrub(error?.message ?? error, token)}`);
+      strapi.log.error(`Review ${review.id} was not changed by message ${message.message_id}: ${failureText(error)}`);
       await reply(message, FAILED);
       return true;
     }
@@ -258,10 +252,23 @@ const handleReviewCommand = async (
   try {
     await client.call("setMessageReaction", { chat_id: message.chat.id, message_id: message.message_id, reaction: THUMBS_UP });
   } catch (error) {
-    strapi.log.warn(`Review command ${message.message_id} got no reaction in Telegram: ${scrub(error?.message ?? error, token)}`);
+    strapi.log.warn(`Review command ${message.message_id} got no reaction in Telegram: ${failureText(error)}`);
   }
-  if (outcome.changed) await showReviewState(strapi, { client, review, token });
+  if (outcome.changed) await showReviewState(strapi, { client, review });
   return true;
+};
+
+/**
+ * Resolves false when the message is not a hide or show reply to a review message. `applied` is the outcome of the
+ * change when an earlier attempt saved it: then only the rating, the reaction and the message are left. A failed
+ * change is answered on the last attempt and thrown before it. The poller logs what is thrown, so it is a SafeError.
+ */
+const handleReviewCommand = async (strapi, message, options) => {
+  try {
+    return await runReviewCommand(strapi, message, options);
+  } catch (error) {
+    throw toSafeError(error);
+  }
 };
 
 module.exports = {

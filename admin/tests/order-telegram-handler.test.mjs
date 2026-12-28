@@ -815,6 +815,10 @@ const itemOrder = async (quantities = [1, 3, 2], text = null, data) => {
       await f.createProduct({ name: `Handler item ${itemSequence}`, ruName: `Товар ${itemSequence}`, stock: 5 }),
     );
   }
+  return postItemOrder(created, quantities, text, data);
+};
+
+const postItemOrder = async (created, quantities, text, data) => {
   // Orders store their items sorted by compositeId, so prices and quantities follow that order.
   created.sort((a, b) => (a.compositeId < b.compositeId ? -1 : 1));
   const products = [];
@@ -3164,25 +3168,26 @@ test("a status superseded by a note refreshes the post immediately without anoth
 test("a pending result superseded before verification does not answer the newer edit", (t) => supersedeResult(t, false));
 test("a transient check failure still respects a superseding edit", (t) => supersedeResult(t, true));
 
+const postToWebhook = async (update) => {
+  const response = await fetch(app.url + "/api/order-telegram/webhook", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": CONFIG.webhookSecret },
+    body: JSON.stringify(update),
+  });
+  await response.json();
+  return response.status;
+};
+
 test("the local webhook rejects a lost status receipt and preserves a later admin decision", async (t) => {
   const order = await itemOrder([1]);
   const update = say(order, "❌");
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
-  const post = async () => {
-    const response = await fetch(app.url + "/api/order-telegram/webhook", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": CONFIG.webhookSecret },
-      body: JSON.stringify(update),
-    });
-    await response.json();
-    return response.status;
-  };
   failNextMark(t, (data) => data.statusSet === CANCELLED);
-  assert.equal(await post(), 500);
+  assert.equal(await postToWebhook(update), 500);
   assert.equal(await f.statusOf(order), PROCESSING);
   await f.updateOrder(order, { orderStatus: SHIPPED, statusChangedAt: null });
-  assert.equal(await post(), 200);
+  assert.equal(await postToWebhook(update), 200);
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
   assert.deepEqual(callsOf("setMessageReaction"), []);
@@ -3387,7 +3392,7 @@ const waitForProductWaiter = async (pid) => {
   return false;
 };
 
-const removeBehindStockWriter = async (order, earlier, update) => {
+const whileLowerStockLocked = async (order, remove, update) => {
   const locked = Promise.withResolvers();
   const writer = f.db.transaction(async (trx) => {
     const lock = (product) => f.products().transacting(trx).where("composite_id", product.compositeId)
@@ -3396,18 +3401,23 @@ const removeBehindStockWriter = async (order, earlier, update) => {
     locked.resolve();
     const [{ pid }] = (await trx.raw("select pg_backend_pid() as pid")).rows;
     assert.ok(await waitForProductWaiter(pid));
-    const higher = await lock(order.at(2));
-    assert.equal(higher.length, 4);
-    await update?.(trx, higher);
+    await update(trx, lock);
   });
   writer.catch(locked.reject);
   await locked.promise;
   try {
-    return await handle(earlier, makeHandler());
+    return await remove();
   } finally {
     await writer;
   }
 };
+
+const removeBehindStockWriter = (order, earlier, update) =>
+  whileLowerStockLocked(order, () => handle(earlier, makeHandler()), async (trx, lock) => {
+    const higher = await lock(order.at(2));
+    assert.equal(higher.length, 4);
+    await update?.(trx, higher);
+  });
 
 for (const [scenario, sharedPosition, replenish] of [
   ["no shared product", null],
@@ -3463,6 +3473,101 @@ test("a delayed supplier removal rechecks the legacy name after waiting for stoc
   assert.deepEqual(await heldUntil(order.at(2)), [null, null, null, null]);
   assert.equal((await changesOf(order)).find(({ position }) => position === 2).stockEffect, "unmatched");
 });
+
+const numericKeyRemoval = async (legacy) => {
+  const products = [await f.catalog.coal(6), await f.catalog.coal(6)];
+  const higher = String(products[0].odId) > String(products[1].odId) ? products[0] : products[1];
+  higher.compositeId = String(higher.odId);
+  await f.products().where("document_id", higher.documentId).update({ composite_id: higher.compositeId });
+  const order = await postItemOrder(products, [2, 2]);
+  assert.equal(order.items[1].compositeId, higher.compositeId);
+  if (legacy) {
+    await f.orders().where("id", order.id).update({
+      order: JSON.stringify([order.items[0], { ...order.items[1], compositeId: undefined }]),
+    });
+  }
+  const lower = order.at(1);
+  assert.equal(await handle(say(order, `➕ ${linkTo(lower)}`)), "items");
+  const earlier = say(order, "🚫 1 х1, 2 х1");
+  assert.equal(await handle(say(order, "🚫 3"), makeHandler({ now: () => new Date() })), "items");
+  await strapi.documents("api::product.product").unpublish({ documentId: higher.documentId, locale: "*" });
+  assert.deepEqual(await f.stock(lower), [0, 0, 0, 0]);
+  assert.deepEqual(await f.stock(higher), [4, 4]);
+  return { order, lower, higher, earlier };
+};
+
+for (const scenario of ["stable", "before locking", "while waiting", "different name", "legacy odId with old key reused"]) {
+  test(`a delayed supplier removal handles a numeric product key (${scenario})`, {
+    skip: !process.env.STRAPI_TEST_PG_URL,
+  }, async (t) => {
+    const { resetOrderTelegramHandler, recoverIncomingOrders } = require("../src/order-telegram/webhook");
+    resetOrderTelegramHandler(strapi);
+    const legacy = scenario === "legacy odId with old key reused";
+    const { order, lower, higher, earlier } = await numericKeyRemoval(legacy);
+    const replacement = legacy && await f.catalog.coal(6);
+    const { documentId, odId } = higher;
+    const messageId = earlier.message.message_id;
+    const inventory = (product) => f.products().where("document_id", product.documentId).orderBy("id")
+      .select("number_of", "stock_base", "restock_held_until");
+    const held = await inventory(lower);
+    const untouched = await inventory(higher);
+    const renamed = scenario === "different name";
+    const assignSlug = async () => {
+      const slug = `legacy-${odId}`;
+      await strapi.documents("api::product.product").update({
+        documentId, locale: "uk", data: { slug, ...(renamed && { name: "Other product" }) },
+      });
+      const key = `${odId}-${slug}`;
+      assert.deepEqual((await f.rowsOf(documentId)).map((row) => row.composite_id), [key, key]);
+      if (replacement) {
+        await f.products().where("document_id", replacement.documentId).update({ composite_id: higher.compositeId });
+      }
+    };
+    if (scenario === "before locking") await assignSlug();
+    const during = scenario !== "stable" && scenario !== "before locking";
+    const before = await snapshotOf(order);
+    client.calls.length = 0;
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    const attempt = () => postToWebhook(earlier);
+    const status = during ? await whileLowerStockLocked(order, attempt, assignSlug) : await attempt();
+    await settle();
+    assert.equal(status, during ? 500 : 200);
+    assert.equal(callsOf("getChatMember").length, 1);
+    const queued = () => f.db("order_incoming").where("message_id", messageId);
+    if (during) {
+      await assertUntouched(order, before);
+      assert.deepEqual(await inventory(lower), held);
+      assert.deepEqual(await inventory(higher), untouched);
+      assert.equal((await commentRow(messageId)).commandState?.outcome, undefined);
+      assert.equal(await queued().where({ deferred: true }).whereNotNull("payload").update({ ready_at: 0 }), 1);
+      resetOrderTelegramHandler(strapi);
+      await recoverIncomingOrders(strapi, order.id);
+      await settle();
+      assert.equal(callsOf("getChatMember").length, 2);
+    }
+    assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), [1, 1]);
+    assert.deepEqual(await f.stock(higher), renamed ? [4, 4] : [0, 0]);
+    assert.equal((await commentRow(messageId)).commandState.outcome, "items");
+    assert.equal(await queued().first(), undefined);
+    const applied = await inventory(higher);
+    if (renamed) assert.deepEqual(applied, untouched);
+    else assert.ok(applied.every((row) => row.stock_base === 0 && new Date(row.restock_held_until) > new Date()));
+    const committed = await snapshotOf(order);
+    assert.equal(await attempt(), 200);
+    await settle();
+    assert.deepEqual(await snapshotOf(order), committed);
+    assertThumbsUp(messageId);
+    assert.deepEqual(await inventory(lower), held);
+    assert.deepEqual(await inventory(higher), applied);
+    if (replacement) assert.deepEqual(await f.stock(replacement), [6, 6, 6, 6]);
+    assert.deepEqual((await changesOf(order)).map(({ position, stockEffect, stockBefore }) =>
+      [position, stockEffect, stockBefore]), [
+      [3, "reserved", null], [3, "consumed", 3], [1, "consumed", 0],
+      renamed ? [2, "unmatched", null] : [2, "consumed", 4],
+    ]);
+  });
+}
 
 test("a replacement published while a shared removal waits can replenish stock", {
   skip: !process.env.STRAPI_TEST_PG_URL,

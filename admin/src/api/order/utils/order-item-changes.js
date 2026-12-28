@@ -395,7 +395,7 @@ const stillConsumed = async ({ trx, products }, { column, value, rows }, hold) =
   const c = products.columns;
   const current = await tableOf(trx, products).where(column, value).select(c.numberOf, c.stockBase, hold.column);
   const now = Date.now();
-  return rows.length > 0 && rows.length === current.length && current.every((row) =>
+  return rows.length === current.length && current.every((row) =>
     row[c.numberOf] === 0 && row[c.stockBase] === 0 && new Date(row[hold.column]).getTime() > now);
 };
 
@@ -434,29 +434,29 @@ const prepareDelayedRemoval = async (context, moves, newer, hold, empty) => {
     const value = compositeId ?? odId;
     await limitLockWait();
     const rows = await lockAllStockRows(trx, products, column, value, limitLockWait);
+    // A key that moved while we waited must be resolved and sorted again on retry.
+    if (rows.length === 0) throw new StockRowsChanged();
     target.locked = { column, value, rows };
   }
   const pending = [];
   for (const target of ordered) {
-    let consumed = target.shared;
-    if (consumed && !(await stillConsumed(context, target.locked, hold))) return null;
+    if (target.shared && !(await stillConsumed(context, target.locked, hold))) return null;
+    let needsZero = !target.shared;
     for (const { record, item } of target.moves) {
       if (!item.compositeId || item.compositeId !== target.item.compositeId) {
         // An odId and name can stop matching while a lower key is locked.
         const current = await resolve(item);
-        if (current && stockKey(current) !== stockKey(target.item)) return null;
         if (!current) {
           unmatched.push(record);
           continue;
         }
+        if (stockKey(current) !== stockKey(target.item)) throw new StockRowsChanged();
       }
-      if (consumed) {
-        Object.assign(record, { move: null, stockEffect: "consumed", stockBefore: 0 });
-      } else if (!target.locked.rows.length) {
-        unmatched.push(record);
-      } else {
+      if (needsZero) {
         pending.push({ record, item, locked: target.locked });
-        consumed = true;
+        needsZero = false;
+      } else {
+        Object.assign(record, { move: null, stockEffect: "consumed", stockBefore: 0 });
       }
     }
   }

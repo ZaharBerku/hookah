@@ -1095,12 +1095,14 @@ const failFirstMembershipCheck = () => {
   };
 };
 
-const interruptCommand = async (t, update) => {
+const interruptCommand = async (t, ...updates) => {
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
-  resetOrderTelegramHandler(strapi);
-  failFirstMembershipCheck();
-  assert.equal((await post(update)).status, 500);
+  for (const update of updates) {
+    resetOrderTelegramHandler(strapi);
+    failFirstMembershipCheck();
+    assert.equal((await post(update)).status, 500);
+  }
   return logs;
 };
 
@@ -1282,13 +1284,7 @@ for (const [replacement, shipped] of [["📦", true], ["call back", false]]) {
   });
 }
 
-test("an earlier correction in backoff blocks a late status until it is stored", async (t) => {
-  const { order, product, say, bind } = await discussion();
-  await bind();
-  const original = say("🚫");
-  const correction = edit(original, "📦");
-  const logs = captureErrorLogs(strapi);
-  t.after(logs.restore);
+const failNextOrderRead = (t, order) => {
   const unsubscribe = strapi.db.lifecycles.subscribe({
     models: [ORDER_UID],
     beforeFindOne({ params }) {
@@ -1298,6 +1294,16 @@ test("an earlier correction in backoff blocks a late status until it is stored",
     },
   });
   t.after(unsubscribe);
+};
+
+test("an earlier correction in backoff blocks a late status until it is stored", async (t) => {
+  const { order, product, say, bind } = await discussion();
+  await bind();
+  const original = say("🚫");
+  const correction = edit(original, "📦");
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  failNextOrderRead(t, order);
   assert.equal((await post(correction)).status, 500);
   resetOrderTelegramHandler(strapi);
   await delivered(original);
@@ -2148,6 +2154,152 @@ for (const demoted of [false, true]) {
     }
   });
 }
+
+for (const [denied, afterShipment, afterRollback, refusal] of [
+  [null, SHIPPED, CONFIRMED, null],
+  ["resume", SHIPPED, CONFIRMED, trackingReplies.denied],
+  ["shipment", PROCESSING, CONFIRMED, trackingReplies.running],
+  ["rollback", SHIPPED, SHIPPED, trackingReplies.running],
+]) {
+  test(`parcel resume after two delayed statuses with ${denied ? denied + " denied on replay" : "both approved"}`, async (t) => {
+    const { order, say, bind } = await discussion();
+    await bind();
+    const code = String(20450000000000 + newId());
+    const add = say(`📦 ${code}`);
+    await delivered(add);
+    const ship = say("📦");
+    const back = say("👌");
+    back.message.from.id = 502;
+    const resume = say("📦 resume");
+    resume.message.from.id = 555;
+    const logs = await interruptCommand(t, ship, back);
+    await delivered(resume);
+    await delivered(resume);
+    assert.deepEqual(answersTo(resume), []);
+    assert.equal(await trackingReceipt(resume), undefined);
+    const call = client.call.bind(client);
+    const revoked = { shipment: ship, rollback: back, resume }[denied]?.message.from.id;
+    client.call = (method, params) => method === "getChatMember" && params.user_id === revoked
+      ? { status: "member" } : call(method, params);
+    await resumeCommand(order, ship);
+    assert.equal(await f.statusOf(order), afterShipment);
+    assert.deepEqual(answersTo(resume), denied === "shipment" ? [trackingReplies.running] : []);
+    await resumeCommand(order, back);
+    assert.equal(await f.statusOf(order), afterRollback);
+    const { token, proposal } = await trackingReceipt(resume);
+    client.call = call;
+    resetOrderTelegramHandler(strapi);
+    for (const update of [add, ship, back, resume]) await delivered(update);
+    assert.deepEqual(answersTo(resume), [refusal ?? trackingReplies.confirm(trackingReplies.resume, token)]);
+    assert.ok(!JSON.stringify([logs.logged, replies()]).includes(code));
+    if (denied) assert.deepEqual([token, proposal], [null, null]);
+    else {
+      assert.match(token, /^[a-f0-9]{12}$/);
+      const confirm = say(`📦 confirm ${token}`);
+      confirm.message.from.id = resume.message.from.id;
+      await delivered(confirm);
+      await delivered(confirm);
+      assert.deepEqual(answersTo(confirm), [trackingReplies.resumed]);
+    }
+    const tracking = await f.db("order_tracking").where({ order_id: order.id }).first("version", "status_stamp");
+    assert.equal(tracking.version, denied ? 1 : 2);
+    assert.equal(tracking.status_stamp === null, denied === "resume");
+    assert.deepEqual(await pending().where({ order_id: order.id }), []);
+  });
+}
+
+test("parcel resume after a saved shipping edit waits through a rollback and a final advance", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  await delivered(say(`📦 ${20450000000000 + newId()}`));
+  const ship = say("👌");
+  await delivered(edit(ship, "📦"));
+  const back = say("👌");
+  const forward = say("📦");
+  await interruptCommand(t, ship, back, forward);
+  const resume = say("📦 resume");
+  await delivered(resume);
+  assert.equal(await trackingReceipt(resume), undefined);
+  await resumeCommand(order, ship);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  await resumeCommand(order, back);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal(await trackingReceipt(resume), undefined);
+  await resumeCommand(order, forward);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  const { token } = await trackingReceipt(resume);
+  assert.match(token, /^[a-f0-9]{12}$/);
+  assert.deepEqual(answersTo(resume), [trackingReplies.confirm(trackingReplies.resume, token)]);
+  const confirm = say(`📦 confirm ${token}`);
+  await delivered(confirm);
+  assert.deepEqual(answersTo(confirm), [trackingReplies.resumed]);
+});
+
+test("parcel resume skips a superseded shipment and a later shipping note saved while closed", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  const ship = say("📦");
+  await delivered(say("❌"));
+  const note = say("📦 ready");
+  note.message.date += 1;
+  const forward = say("👌");
+  forward.message.date += 2;
+  await interruptCommand(t, ship, note, forward);
+  await delivered(say("🔄"));
+  await delivered(say(`📦 ${20450000000000 + newId()}`));
+  const resume = say("📦 resume");
+  resume.message.date += 3;
+  await delivered(resume);
+  assert.deepEqual(answersTo(resume), [trackingReplies.running]);
+  await resumeCommand(order, ship);
+  await resumeCommand(order, note);
+  await resumeCommand(order, forward);
+  assert.deepEqual(answersTo(ship), [REPLIES.stale]);
+  assert.deepEqual(answersTo(note), [trackingReplies.closedNote]);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+});
+
+test("parcel resume ignores a denied shipment whose duplicate is awaiting a retry", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  await delivered(say(`📦 ${20450000000000 + newId()}`));
+  const ship = say("📦");
+  ship.message.from.id = 502;
+  const call = client.call.bind(client);
+  client.call = (method, params) => method === "getChatMember" ? { status: "member" } : call(method, params);
+  await delivered(ship);
+  client.call = call;
+  assert.equal((await readComment(ship)).commandState.outcome, "denied");
+  const forward = say("👌");
+  await interruptCommand(t, forward);
+  failNextOrderRead(t, order);
+  assert.equal((await post(ship)).status, 500);
+  const resume = say("📦 resume");
+  await delivered(resume);
+  assert.deepEqual(answersTo(resume), [trackingReplies.running]);
+  await resumeCommand(order, ship);
+  await resumeCommand(order, forward);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.deepEqual(answersTo(ship), [REPLIES.notAdmin]);
+});
+
+test("parcel resume need not wait for two forward statuses that keep tracking active", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  await delivered(say(`📦 ${20450000000000 + newId()}`));
+  const forward = say("👌");
+  const ship = say("📦");
+  await interruptCommand(t, forward, ship);
+  const resume = say("📦 resume");
+  await delivered(resume);
+  assert.deepEqual(answersTo(resume), [trackingReplies.running]);
+  await resumeCommand(order, forward);
+  await resumeCommand(order, ship);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  const again = say("📦 resume");
+  await delivered(again);
+  assert.deepEqual(answersTo(again), [trackingReplies.running]);
+});
 
 test("parcel resume need not wait for a forward status that keeps tracking active", async (t) => {
   const { order, say, bind } = await discussion();

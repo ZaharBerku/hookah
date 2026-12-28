@@ -230,7 +230,7 @@ const nextLinesOf = (lines, kind, steps) => {
 const holdColumnOf = (strapi) =>
   strapi.db.metadata.get(PRODUCT_UID).attributes.restockHeldUntil.columnName;
 
-const zeroProduct = async (trx, products, hold, item, limitLockWait) => {
+const lockProductToZero = async (trx, products, item, limitLockWait) => {
   await limitLockWait();
   let column = products.columns.compositeId;
   let value = item.compositeId;
@@ -252,6 +252,12 @@ const zeroProduct = async (trx, products, hold, item, limitLockWait) => {
       );
     }
   }
+  return { column, value, rows };
+};
+
+const zeroProduct = async (trx, products, hold, item, limitLockWait, locked) => {
+  if (locked) await limitLockWait();
+  const { column, value, rows } = locked ?? (await lockProductToZero(trx, products, item, limitLockWait));
   if (rows.length === 0) return null;
   const updated = await tableOf(trx, products)
     .where(column, value)
@@ -331,18 +337,20 @@ const addRecords = (items, baseLength, reserved) =>
     };
   });
 
-const moveRecordStock = async (records, context, hold) => {
-  const { trx, products, limitLockWait } = context;
-  const moved = [];
-  const shortages = [];
-  const moves = records
+const stockMoves = (records) =>
+  records
     .filter((record) => record.move)
     .map((record) => ({
       record,
       item: stockItemOf(record.line, record.quantity),
     }))
     .sort(byStockKey);
-  for (const { record, item } of moves) {
+
+const moveRecordStock = async (moves, context, hold) => {
+  const { trx, products, limitLockWait } = context;
+  const moved = [];
+  const shortages = [];
+  for (const { record, item, locked } of moves) {
     if (record.move === "release") {
       const released = await releaseInTransaction(
         trx,
@@ -360,7 +368,8 @@ const moveRecordStock = async (records, context, hold) => {
         products,
         hold,
         item,
-        limitLockWait
+        limitLockWait,
+        locked
       );
       record.stockEffect = zeroed ? "consumed" : "unmatched";
       record.stockBefore = zeroed?.stockBefore ?? null;
@@ -382,42 +391,77 @@ const moveRecordStock = async (records, context, hold) => {
 const sameMessage = (stored, wanted) =>
   stored !== null && stored !== undefined && String(stored) === String(wanted);
 
-// A later removal can have consumed the same stock from a different line. Never renew its hold.
-const consumedPositions = async ({ trx, products, limitLockWait }, steps, newer, hold) => {
-  const consumed = new Set();
-  if (!newer.length) return consumed;
+const stillConsumed = async ({ trx, products }, { column, value, rows }, hold) => {
+  const c = products.columns;
+  const current = await tableOf(trx, products).where(column, value).select(c.numberOf, c.stockBase, hold.column);
+  const now = Date.now();
+  return rows.length > 0 && rows.length === current.length && current.every((row) =>
+    row[c.numberOf] === 0 && row[c.stockBase] === 0 && new Date(row[hold.column]).getTime() > now);
+};
+
+const prepareDelayedRemoval = async (context, moves, newer, hold, empty) => {
+  const { trx, products, limitLockWait } = context;
   const targets = new Map();
-  const resolve = (line) => resolveStockProduct(trx, products, stockItemOf(line, 0), limitLockWait);
-  for (const { line, position } of steps) {
-    const product = await resolve(line);
-    if (!product) continue;
+  const unmatched = [];
+  const resolve = (item) => resolveStockProduct(trx, products, item, limitLockWait);
+  for (const move of moves) {
+    const product = await resolve(move.item);
+    if (!product) {
+      unmatched.push(move.record);
+      continue;
+    }
     const key = stockKey(product);
-    if (!targets.has(key)) targets.set(key, []);
-    targets.get(key).push(position);
+    if (!targets.has(key)) targets.set(key, { item: product, moves: [], shared: false });
+    targets.get(key).moves.push(move);
   }
-  const shared = new Map();
   for (const change of newer) {
-    const product = await resolve(change);
-    if (!product || !targets.has(stockKey(product))) continue;
-    if (change.action !== "removed" || change.stockEffect !== "consumed" || change.reason !== REASON.supplierOut) {
+    const product = await resolve(stockItemOf(change, 0));
+    const target = product && targets.get(stockKey(product));
+    if (!target) continue;
+    if (empty || change.action !== "removed" || change.stockEffect !== "consumed" || change.reason !== REASON.supplierOut) {
       return null;
     }
-    shared.set(stockKey(product), product);
+    target.shared = true;
   }
+  const ordered = [...targets.values()];
+  if (!ordered.some((target) => target.shared)) return moves;
+
+  // Lock validation and write targets together, before checking holds or changing stock.
   const c = products.columns;
-  for (const key of [...shared.keys()].sort()) {
-    const product = shared.get(key);
-    const column = product.compositeId !== undefined ? c.compositeId : c.odId;
-    const value = product.compositeId ?? product.odId;
+  for (const target of ordered.sort(byStockKey)) {
+    const { compositeId, odId } = target.item;
+    const column = compositeId !== undefined ? c.compositeId : c.odId;
+    const value = compositeId ?? odId;
     await limitLockWait();
-    const locked = await lockAllStockRows(trx, products, column, value, limitLockWait);
-    const rows = await tableOf(trx, products).where(column, value).select(c.numberOf, c.stockBase, hold.column);
-    const now = Date.now();
-    if (!locked.length || locked.length !== rows.length || !rows.every((row) =>
-      row[c.numberOf] === 0 && row[c.stockBase] === 0 && new Date(row[hold.column]).getTime() > now)) return null;
-    for (const position of targets.get(key)) consumed.add(position);
+    const rows = await lockAllStockRows(trx, products, column, value, limitLockWait);
+    target.locked = { column, value, rows };
   }
-  return consumed;
+  const pending = [];
+  for (const target of ordered) {
+    let consumed = target.shared;
+    if (consumed && !(await stillConsumed(context, target.locked, hold))) return null;
+    for (const { record, item } of target.moves) {
+      if (!item.compositeId || item.compositeId !== target.item.compositeId) {
+        // An odId and name can stop matching while a lower key is locked.
+        const current = await resolve(item);
+        if (current && stockKey(current) !== stockKey(target.item)) return null;
+        if (!current) {
+          unmatched.push(record);
+          continue;
+        }
+      }
+      if (consumed) {
+        Object.assign(record, { move: null, stockEffect: "consumed", stockBefore: 0 });
+      } else if (!target.locked.rows.length) {
+        unmatched.push(record);
+      } else {
+        pending.push({ record, item, locked: target.locked });
+        consumed = true;
+      }
+    }
+  }
+  for (const record of unmatched) Object.assign(record, { move: null, stockEffect: "unmatched" });
+  return pending;
 };
 
 const changeOrderItems = async (
@@ -469,6 +513,7 @@ const changeOrderItems = async (
       if (state.edited) return done({ outcome: "edited" });
       const reserved = isStockReserved(row, orders);
       let records;
+      let moves;
       let nextLines;
       let missingPromocode;
       let nextBase = state.original === null ? state.base : null;
@@ -500,17 +545,14 @@ const changeOrderItems = async (
         records = kind === "remove"
           ? removalRecords(steps, reason, reserved)
           : restoreRecords(steps, stacks, reserved);
-        if (kind === "remove" && reason === REASON.supplierOut) {
-          const consumed = await consumedPositions(context, steps, newer, hold);
-          if (!consumed || (empty && consumed.size)) return done({ outcome: "stale" });
-          for (const record of records) {
-            if (consumed.has(record.position)) Object.assign(record, { move: null, stockEffect: "consumed", stockBefore: 0 });
-          }
+        if (kind === "remove" && reason === REASON.supplierOut && newer.length) {
+          moves = await prepareDelayedRemoval(context, stockMoves(records), newer, hold, empty);
+          if (!moves) return done({ outcome: "stale" });
         }
         if (empty) return done({ outcome: "empties" });
       }
       const { moved, shortages } = await moveRecordStock(
-        records,
+        moves ?? stockMoves(records),
         context,
         hold
       );

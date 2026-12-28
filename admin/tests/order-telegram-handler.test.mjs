@@ -3376,6 +3376,94 @@ for (const condition of ["held", "multiple", "replenished", "new base", "expired
   });
 }
 
+const waitForProductWaiter = async (pid) => {
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    const { rows } = await f.db.raw(
+      "select pid from pg_stat_activity where datname = current_database() and ? = any(pg_blocking_pids(pid))", [pid]);
+    if (rows.length) return true;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  return false;
+};
+
+const removeBehindStockWriter = async (order, earlier, update) => {
+  const locked = Promise.withResolvers();
+  const writer = f.db.transaction(async (trx) => {
+    const lock = (product) => f.products().transacting(trx).where("composite_id", product.compositeId)
+      .orderBy("id").forNoKeyUpdate().noWait().select("id");
+    assert.equal((await lock(order.at(1))).length, 4);
+    locked.resolve();
+    const [{ pid }] = (await trx.raw("select pg_backend_pid() as pid")).rows;
+    assert.ok(await waitForProductWaiter(pid));
+    const higher = await lock(order.at(2));
+    assert.equal(higher.length, 4);
+    await update?.(trx, higher);
+  });
+  writer.catch(locked.reject);
+  await locked.promise;
+  try {
+    return await handle(earlier, makeHandler());
+  } finally {
+    await writer;
+  }
+};
+
+for (const [scenario, sharedPosition, replenish] of [
+  ["no shared product", null],
+  ["lower key consumed", 1],
+  ["higher key consumed", 2],
+  ["higher key replenished", 2, true],
+]) {
+  test(`a delayed supplier removal follows a sorted stock writer (${scenario})`, {
+    skip: !process.env.STRAPI_TEST_PG_URL,
+  }, async () => {
+    const order = await itemOrder([2, 2]);
+    const shared = sharedPosition && order.at(sharedPosition);
+    if (shared) assert.equal(await handle(say(order, `➕ ${linkTo(shared)}`)), "items");
+    const earlier = say(order, "🚫 1 х1, 2 х1");
+    if (shared) assert.equal(await handle(say(order, "🚫 3"), makeHandler({ now: () => new Date() })), "items");
+    const hold = shared && await heldUntil(shared);
+
+    const outcome = await removeBehindStockWriter(order, earlier, async (trx, higher) => {
+      if (replenish) await trx("products").where("id", higher[0].id).update({ number_of: 9 });
+    });
+    if (replenish) {
+      assert.equal(outcome, "stale");
+      assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), [2, 2]);
+      assert.deepEqual(await f.stock(order.at(1)), [3, 3, 3, 3]);
+      assert.deepEqual(await heldUntil(order.at(1)), [null, null, null, null]);
+      assert.deepEqual(await f.stock(shared), [9, 0, 0, 0]);
+      assert.deepEqual(await heldUntil(shared), hold);
+      assert.equal((await changesOf(order)).length, 2);
+      return;
+    }
+    assert.equal(outcome, "items");
+    assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), [1, 1]);
+    for (const position of [1, 2]) assert.deepEqual(await f.stock(order.at(position)), [0, 0, 0, 0]);
+    if (shared) assert.deepEqual(await heldUntil(shared), hold);
+  });
+}
+
+test("a delayed supplier removal rechecks the legacy name after waiting for stock", {
+  skip: !process.env.STRAPI_TEST_PG_URL,
+}, async () => {
+  const order = await itemOrder([2, 2]);
+  const [lower, higher] = order.items;
+  await f.orders().where("id", order.id).update({
+    order: JSON.stringify([lower, { ...higher, compositeId: undefined }]),
+  });
+  assert.equal(await handle(say(order, `➕ ${linkTo(order.at(1))}`)), "items");
+  const earlier = say(order, "🚫 1 х1, 2 х1");
+  assert.equal(await handle(say(order, "🚫 3"), makeHandler({ now: () => new Date() })), "items");
+  const outcome = await removeBehindStockWriter(order, earlier, (trx) =>
+    trx("products").where("composite_id", higher.compositeId).update({ name: "Different product" }));
+  assert.equal(outcome, "items");
+  assert.deepEqual(await f.stock(order.at(2)), [3, 3, 3, 3]);
+  assert.deepEqual(await heldUntil(order.at(2)), [null, null, null, null]);
+  assert.equal((await changesOf(order)).find(({ position }) => position === 2).stockEffect, "unmatched");
+});
+
 test("a replacement published while a shared removal waits can replenish stock", {
   skip: !process.env.STRAPI_TEST_PG_URL,
 }, async () => {
@@ -3401,16 +3489,7 @@ test("a replacement published while a shared removal waits can replenish stock",
   const removing = handle(earlier, makeHandler());
   let blocked = false;
   try {
-    const deadline = Date.now() + 5000;
-    while (Date.now() < deadline) {
-      const { rows } = await f.db.raw(
-        "select pid from pg_stat_activity where datname = current_database() and ? = any(pg_blocking_pids(pid))", [pid]);
-      if (rows.length) {
-        blocked = true;
-        break;
-      }
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
+    blocked = await waitForProductWaiter(pid);
   } finally {
     release.resolve();
     await publishing;

@@ -982,29 +982,45 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     return { ...item, costPrice: Number(item.costPrice), costChangedAt: new Date(item.costChangedAt).toISOString() };
   };
 
-  test("dealer evidence follows a completed run", async () => {
-    const listingUrl = `${dealerBase}component/evidence-shlangi/`;
-    const cards = [
-      [`${dealerBase}10252_pruzhina_hornet_dlya_shlanga_black/`, 55],
-      [`${dealerBase}10253_shlang_hornet_silikon/`, 220],
-      [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350],
-    ];
+  const evidenceCards = [
+    [`${dealerBase}10252_pruzhina_hornet_dlya_shlanga_black/`, 55],
+    [`${dealerBase}10253_shlang_hornet_silikon/`, 220],
+    [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350],
+  ];
+  const counts = ({ result }) => {
+    const { created, updated, unchanged, costPricesRead } = result.crawl.watches[0].counts;
+    return { created, updated, unchanged, costPricesRead, changed: result.crawl.watches[0].changedItems.length };
+  };
+  // The live dealer listing with a spring, a one-colour hose and a second hose; `edit.next` runs once,
+  // while the crawl reads the dealer listing.
+  const setupEvidenceRun = async (listingUrl) => {
+    const edit = { next: null };
     const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
-      const [, retail] = cards.find(([cardUrl]) => url === cardUrl);
+      const [, retail] = evidenceCards.find(([cardUrl]) => url === cardUrl);
       const id = new URL(url).pathname.slice(1).split("_")[0];
       return { url, text: id === "10253" ? colourPage(id, url, retail, [["Синий", "7"]]) : dealerPage(id, url, retail) };
+    }, async () => {
+      const pending = edit.next;
+      edit.next = null;
+      await pending?.();
     });
-    guest.set(listingUrl, dealerListing(cards));
-    const live = fixture("kalyanchik-dealer-listing-live.html");
-    const monitor = async (html, options = {}) => {
+    guest.set(listingUrl, dealerListing(evidenceCards));
+    const check = async (html, options = {}) => {
       dealer.set(listingUrl, html);
       const result = await run({ clock: tickingClock, ...options });
+      assert.equal(edit.next, null, "the edit ran during the crawl");
+      return result;
+    };
+    const monitor = async (html, options) => {
+      const result = await check(html, options);
       return { result, hose: await evidenceOf(supplier, "10253"), spring: await evidenceOf(supplier, "10252") };
     };
-    const counts = ({ result }) => {
-      const { created, updated, unchanged, costPricesRead } = result.crawl.watches[0].counts;
-      return { created, updated, unchanged, costPricesRead, changed: result.crawl.watches[0].changedItems.length };
-    };
+    return { supplier, edit, check, monitor };
+  };
+
+  test("dealer evidence follows a completed run", async () => {
+    const { supplier, monitor } = await setupEvidenceRun(`${dealerBase}component/evidence-shlangi/`);
+    const live = fixture("kalyanchik-dealer-listing-live.html");
 
     const { result: firstRun, hose: first, spring: firstSpring } = await monitor(live);
     assert.equal(firstRun.status, "ok", JSON.stringify(firstRun.reason));
@@ -1112,6 +1128,52 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
 
     const { hose: recovered } = await monitor(swap(live, "ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 120 грн"));
     assert.deepEqual([recovered.costPrice, recovered.dealerEvidence.checkedCostKop, recovered.dealerEvidence.colors[0].colorSku], [120, 12000, "817"]);
+  });
+
+  test("dealer evidence confirms only the cost stored at the write", async () => {
+    const { edit, monitor } = await setupEvidenceRun(`${dealerBase}component/evidence-cost-edit/`);
+    const live = fixture("kalyanchik-dealer-listing-live.html");
+    const { hose: first } = await monitor(live);
+    assert.deepEqual([first.costPrice, first.dealerEvidence.checkedCostKop], [130, 13000]);
+    const setCost = (costPrice) => () => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: first.documentId, data: { costPrice } });
+
+    edit.next = setCost(120);
+    const { result: editedRun, hose: edited, spring } = await monitor(live);
+    assert.equal(edited.costPrice, 120, "the cost a person set during the crawl is kept");
+    assert.deepEqual(
+      [edited.dealerEvidence.runAt, edited.dealerEvidence.priceCheckedAt, edited.dealerEvidence.checkedCostKop, edited.dealerEvidence.priceScope],
+      [editedRun.startedAt, null, null, "unknown"],
+      "the dealer price of 130 is not a check of the stored 120"
+    );
+    assert.deepEqual(edited.dealerEvidence.colors, first.dealerEvidence.colors, "the table read stands without the price");
+    assert.ok(Date.parse(edited.dealerEvidence.tableCheckedAt) > Date.parse(editedRun.startedAt));
+    assert.deepEqual([spring.dealerEvidence.runAt, spring.dealerEvidence.checkedCostKop], [editedRun.startedAt, 1500]);
+    assert.deepEqual(counts({ result: editedRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 3, changed: 0 });
+
+    edit.next = setCost(110);
+    const { hose: rewritten } = await monitor(swap(live, "ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 140 грн"));
+    assert.deepEqual([rewritten.costPrice, rewritten.dealerEvidence.checkedCostKop], [140, 14000], "a cost the crawl writes is the cost it confirms");
+  });
+
+  test("dealer evidence stays off an item that moved to another supplier during the crawl", async () => {
+    const { supplier, edit, check, monitor } = await setupEvidenceRun(`${dealerBase}component/evidence-moved/`);
+    const { supplier: other } = await setup({ watches: [] });
+    const live = fixture("kalyanchik-dealer-listing-live.html");
+    const { hose: first } = await monitor(live);
+    assert.equal(first.dealerEvidence.checkedCostKop, 13000);
+
+    edit.next = () => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: first.documentId, data: { supplier: other.documentId } });
+    const movedRun = await check(live);
+    const moved = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({
+      where: { documentId: first.documentId },
+      populate: { supplier: { select: ["documentId"] } },
+    });
+    assert.equal(movedRun.status, "ok", JSON.stringify(movedRun.reason));
+    assert.equal(moved.supplier.documentId, other.documentId);
+    assert.deepEqual(moved.dealerEvidence, first.dealerEvidence, "the check of the old supplier is not attached to the moved item");
+    const spring = await evidenceOf(supplier, "10252");
+    assert.deepEqual([spring.dealerEvidence.runAt, spring.dealerEvidence.checkedCostKop], [movedRun.startedAt, 1500]);
+    assert.deepEqual(counts({ result: movedRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 3, changed: 0 });
   });
 
   test("dealer evidence accepts a newer targeted check", async () => {
@@ -1439,13 +1501,17 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     );
     guest.set(listingUrl, dealerListing([[productUrl, 1500]]));
     await run({ useDealer: false });
-    ({ documentId } = await itemOf(supplier, id));
+    const before = await itemOf(supplier, id);
+    ({ documentId } = before);
     dealer.set(listingUrl, dealerListing([[productUrl, 1200]], { signedIn: true }));
 
     const result = await run({ crawlOnly: true });
 
     assert.deepEqual([...result.confirmedCosts], []);
-    assert.equal((await itemOf(supplier, "10239")).costPrice, null);
+    const renumbered = await itemOf(supplier, "10239");
+    assert.equal(renumbered.costPrice, null);
+    assert.equal(before.dealerEvidence.externalId, id);
+    assert.deepEqual(renumbered.dealerEvidence, before.dealerEvidence);
   });
 
   test("holds both sale and cost when the item changes external ID before the work list read", async () => {

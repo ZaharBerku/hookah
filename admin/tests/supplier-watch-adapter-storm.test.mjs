@@ -718,9 +718,11 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
 
   });
 
-  test("dealer evidence drops missing Storm SKU", async () => {
+  // One Storm listing whose item 1641 is read from its product page; `edit.next` runs once, while the
+  // crawl reads the dealer listing.
+  const setupSkuSupplier = async (name) => {
     const supplier = await strapi.documents(SUPPLIER_UID).create({
-      data: { name: "Storm Hookah SKU", baseUrl: `${SITE}/`, adapter: "stormhookah", enabled: true },
+      data: { name, baseUrl: `${SITE}/`, adapter: "stormhookah", enabled: true },
     });
     const listingUrl = `${LISTING_URL}?page=2`;
     await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Кальяни", listingUrl } });
@@ -734,23 +736,71 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       return { url, status: 200, text: pages.get(url) };
     };
     const dealerUrl = `${LISTING_URL}?limit=1000&page=2`;
+    const edit = { next: null };
     const sessionFetchText = async (url, options = {}) => {
       if (options.form) return { url: `${SITE}/index.php?route=account/account`, status: 200, text: fixture("dealer-account.html") };
       if (url !== dealerUrl) throw new HttpError("HTTP 404", { url, status: 404 });
+      const pending = edit.next;
+      edit.next = null;
+      await pending?.();
       return { url, status: 200, text: fixture("dealer-listing-last-page.html") };
     };
     const env = { STORM_DEALER_EMAIL: "dealer@example.com", STORM_DEALER_PASSWORD: "secret-pass" };
-    const stored = () => strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId: "1641" } });
-    const run = async (page) => {
-      pages.set(card.url, page);
+    const monitor = () => {
       clock += 24 * 60 * 60 * 1000;
-      const result = await runSupplier({
+      return runSupplier({
         strapi, supplier: supplier.documentId, mode: "report", now,
         deps: { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) },
       });
+    };
+    const stored = () => strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId: "1641" } });
+    const run = async (page) => {
+      pages.set(card.url, page);
+      const result = await monitor();
       assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      assert.equal(edit.next, null, "the edit ran during the crawl");
       return { result, item: await stored() };
     };
+    return { supplier, card, pages, skuPage, edit, monitor, stored, run };
+  };
+
+  // The item after its first run, linked to a product so that every later run reads its page.
+  const linkedSkuItem = async (name) => {
+    const site = await setupSkuSupplier(name);
+    const { item } = await site.run(site.skuPage('"sku": "ST-07",'));
+    const product = await sharedFixtures().createProduct({ name: `${name} linked`, price: 6900, stock: 5 });
+    await linkProductToSupplierItem(strapi, { product: product.documentId, supplierItem: item.documentId });
+    const reread = () => strapi.db.query(SUPPLIER_ITEM_UID).findOne({
+      where: { documentId: item.documentId },
+      populate: { supplier: { select: ["documentId"] } },
+    });
+    const update = (data) => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data });
+    return { ...site, first: item, reread, update };
+  };
+
+  // Commits a person's edit at the moment the crawl waits for the row that edit still holds.
+  const commitWhileCrawlWaits = async (edit, startCrawl) => {
+    const edited = Promise.withResolvers();
+    const held = strapi.db.transaction(async () => {
+      await edit();
+      edited.resolve();
+      for (let attempt = 0; attempt < 500; attempt += 1) {
+        const waiting = await strapi.db.connection.raw(
+          "select 1 from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'"
+        );
+        if (waiting.rows.length > 0) return;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      throw new Error("the crawl never waited for the edited row");
+    });
+    held.catch(edited.reject);
+    await edited.promise;
+    const [result] = await Promise.all([startCrawl(), held]);
+    return result;
+  };
+
+  test("dealer evidence drops missing Storm SKU", async () => {
+    const { supplier, card, pages, skuPage, monitor, stored, run } = await setupSkuSupplier("Storm Hookah SKU");
 
     const { result: firstRun, item: firstStorm } = await run(skuPage('"sku": "ST-07",'));
     const product = await sharedFixtures().createProduct({ name: "Storm SKU linked", price: 6900, stock: 5 });
@@ -786,16 +836,66 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual([back.model, back.dealerEvidence.stormSku], ["ST-08", "ST-08"]);
 
     pages.delete(card.url);
-    clock += 24 * 60 * 60 * 1000;
-    const failed = await runSupplier({
-      strapi, supplier: supplier.documentId, mode: "report", now,
-      deps: { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) },
-    });
+    const failed = await monitor();
     assert.equal(failed.crawl.watches[0].counts.productPageErrors, 1);
     const unread = await stored();
     assert.equal(unread.model, "ST-08");
     assert.equal(unread.dealerEvidence.stormSku, null, "an unread page gives no SKU");
     assert.equal(unread.dealerEvidence.runAt, failed.startedAt);
+  });
+
+  test("dealer evidence drops a Storm price check that a concurrent cost edit made stale", async () => {
+    const { first, edit, skuPage, run, update } = await linkedSkuItem("Storm cost edit");
+    assert.deepEqual([Number(first.costPrice), first.dealerEvidence.checkedCostKop], [4830, 483000]);
+
+    edit.next = () => update({ costPrice: 4000 });
+    const { result, item } = await run(skuPage('"sku": "ST-07",'));
+    const [watch] = result.crawl.watches;
+    assert.equal(Number(item.costPrice), 4000, "the cost a person set during the crawl is kept");
+    assert.deepEqual(item.dealerEvidence, {
+      ...first.dealerEvidence,
+      runAt: result.startedAt,
+      priceCheckedAt: null,
+      checkedCostKop: null,
+      priceScope: "unknown",
+    }, "the dealer price of 4830 is not a check of the stored 4000, the SKU read stands");
+    assert.deepEqual([watch.counts.updated, watch.changedItems, watch.counts.writeErrors], [0, [], 0]);
+  });
+
+  test("dealer evidence stays off a Storm item whose identity changed during the crawl", async (t) => {
+    await t.test("an unchanged item moved to another supplier", async () => {
+      const { first, edit, skuPage, run, reread, update } = await linkedSkuItem("Storm moved");
+      const other = await strapi.documents(SUPPLIER_UID).create({
+        data: { name: "Storm moved target", baseUrl: `${SITE}/`, adapter: "stormhookah", enabled: true },
+      });
+      edit.next = () => update({ supplier: other.documentId });
+      const { result } = await run(skuPage('"sku": "ST-07",'));
+      const moved = await reread();
+      assert.equal(moved.supplier.documentId, other.documentId);
+      assert.deepEqual(moved.dealerEvidence, first.dealerEvidence);
+      assert.equal(result.crawl.watches[0].counts.writeErrors, 0);
+    });
+
+    await t.test("an unchanged item whose ID changes while the crawl writes it", async () => {
+      const { first, pages, card, skuPage, monitor, reread, update } = await linkedSkuItem("Storm renumbered");
+      pages.set(card.url, skuPage('"sku": "ST-07",'));
+      const result = await commitWhileCrawlWaits(() => update({ externalId: "1641-renumbered" }), monitor);
+      const renumbered = await reread();
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      assert.equal(renumbered.externalId, "1641-renumbered");
+      assert.deepEqual(renumbered.dealerEvidence, first.dealerEvidence);
+      assert.deepEqual([result.crawl.watches[0].counts.updated, result.crawl.watches[0].counts.writeErrors], [0, 0]);
+    });
+
+    await t.test("a changed item keeps its page data without the check of the old ID", async () => {
+      const { first, edit, skuPage, run, reread, update } = await linkedSkuItem("Storm renumbered and changed");
+      edit.next = () => update({ externalId: "1641-changed" });
+      const { result } = await run(skuPage('"sku": "ST-09",'));
+      const changed = await reread();
+      assert.deepEqual([changed.externalId, changed.model], ["1641-changed", "ST-09"]);
+      assert.deepEqual(changed.dealerEvidence, first.dealerEvidence);
+      assert.deepEqual(result.crawl.watches[0].changedItems.map(({ changes }) => changes), [{ model: { from: "ST-07", to: "ST-09" } }]);
+    });
   });
 
   test("without dealer credentials the crawl warns once and makes no dealer request", async () => {

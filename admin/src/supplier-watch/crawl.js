@@ -822,7 +822,7 @@ const keepGone = async (ctx, run, item, obs) => {
   run.counts.unchanged += 1;
 };
 
-const updateItem = async (ctx, run, owner, obs, cost) => {
+const updateItem = async (ctx, run, owner, obs, cost, stored) => {
   const { item, card, page } = obs;
   const data = {};
   const fieldChanges = {};
@@ -867,14 +867,11 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
   if (obs.pageError) data.lastPageError = obs.pageError;
   else if (page && item.lastPageError !== null) data.lastPageError = null;
   if (reportNew) data.reportedNewAt = ctx.runAt;
-  const evidence = ctx.tracksDealerEvidence
-    ? { dealerEvidence: dealerEvidenceOf(ctx, obs, candidate.costPrice, candidate.options) }
-    : null;
+  const storedCost = Object.hasOwn(data, "costPrice") ? data.costPrice : stored.costPrice;
+  const evidence = stored.checkedItem ? { dealerEvidence: dealerEvidenceOf(ctx, obs, storedCost, candidate.options) } : null;
 
   if (Object.keys(data).length === 0 && !ctx.wholesaleCards) {
-    if (evidence) {
-      await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id, externalId: item.externalId }, data: evidence });
-    }
+    if (evidence) await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id: item.id }, data: evidence });
     run.counts.unchanged += 1;
   } else {
     await ctx.strapi.documents(SUPPLIER_ITEM_UID).update({
@@ -917,24 +914,30 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
 };
 
 // A person may ignore or unignore an item while the crawl runs, so its state is read again right before
-// the crawl decides on it. Returns false when the item was deleted meanwhile.
-const rereadState = async (ctx, item) => {
-  const row = await ctx.strapi.db.query(SUPPLIER_ITEM_UID).findOne({
-    select: ["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId"],
-    where: { id: item.id },
-  });
-  if (!row) return false;
-  if (ctx.wholesaleCards && (row.externalId !== item.externalId || row.documentId !== item.documentId)) {
+// the crawl decides on it; `lock` holds the row as read until the transaction ends. Null when it was deleted.
+const rereadState = async (ctx, item, { lock = false } = {}) => {
+  const query = ctx.strapi.db.queryBuilder(SUPPLIER_ITEM_UID)
+    .select(["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId", "costPrice"])
+    .where({ id: item.id });
+  if (lock && ctx.strapi.db.dialect.client === "postgres") query.forUpdate();
+  const row = await query.first().execute();
+  if (!row) return null;
+  const sameItem = row.externalId === item.externalId && row.documentId === item.documentId;
+  if (ctx.wholesaleCards && !sameItem) {
     ctx.identityChanged.add(item.id);
-    return false;
+    return null;
   }
   Object.assign(item, { state: row.state ?? "new", ignoredBy: row.ignoredBy ?? null, stateBeforeGone: row.stateBeforeGone ?? null });
-  return true;
+  return { costPrice: positivePrice(row.costPrice), sameItem };
 };
 
-const writeObservation = async (ctx, run, owner, obs) => {
+const belongsToSupplier = async (ctx, item) =>
+  (await ctx.strapi.db.query(SUPPLIER_ITEM_UID).count({ where: { id: item.id, supplier: { id: ctx.supplier.id } } })) === 1;
+
+const writeObservation = async (ctx, run, owner, obs, lock) => {
   let { item } = obs;
-  if (item && !(await rereadState(ctx, item))) return null;
+  const stored = item ? await rereadState(ctx, item, { lock }) : null;
+  if (item && !stored) return null;
   if (item?.state === "gone" && !obs.page) {
     await keepGone(ctx, run, item, obs);
     return null;
@@ -943,7 +946,8 @@ const writeObservation = async (ctx, run, owner, obs) => {
   const cost = observedCost(ctx, obs);
   if (!item) item = await createItem(ctx, run, owner, obs, cost);
   else {
-    await updateItem(ctx, run, owner, obs, cost);
+    stored.checkedItem = ctx.tracksDealerEvidence && stored.sameItem && (await belongsToSupplier(ctx, item));
+    await updateItem(ctx, run, owner, obs, cost, stored);
     ctx.seen.add(item.id);
   }
   return cost === null ? null : { item, cost };
@@ -957,17 +961,10 @@ const writeObservations = async (ctx) => {
     const owner = settleOwner(ctx, obs.item, listers);
     const run = listers.find((candidate) => candidate.watch.id === owner.id) ?? listers[0];
     try {
-      const write = () => writeObservation(ctx, run, owner, obs);
-      const confirmed = ctx.wholesaleCards && obs.item
-        ? await ctx.strapi.db.transaction(async ({ trx }) => {
-            // Keep the identity checked by rereadState stable through the write.
-            const { tableName } = ctx.strapi.db.metadata.get(SUPPLIER_ITEM_UID);
-            const row = ctx.strapi.db.getConnection(tableName).where({ id: obs.item.id }).transacting(trx);
-            if (ctx.strapi.db.dialect.client === "postgres") row.forUpdate();
-            await row.first("id");
-            return write();
-          })
-        : await write();
+      // A dealer check is stored against the identity and cost read under the row lock of this transaction.
+      const lock = Boolean(obs.item) && (Boolean(ctx.wholesaleCards) || ctx.tracksDealerEvidence);
+      const write = () => writeObservation(ctx, run, owner, obs, lock);
+      const confirmed = lock ? await ctx.strapi.db.transaction(write) : await write();
       if (!confirmed) continue;
       const { item, cost } = confirmed;
       ctx.confirmedCosts.set(item.documentId, { externalId: obs.externalId, price: cost, changedAt: item.costChangedAt });

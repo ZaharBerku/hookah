@@ -677,12 +677,17 @@ test("a 🙈 reply in the orders group is not a review command", async () => {
   assert.equal((await strapi.db.query(REVIEW_UID).findOne({ where: { id: review.id } })).hidden, false);
 });
 
-test("getChatMember is asked once for two comments of one user", async () => {
+test("each new order action checks the same administrator's current role once", async () => {
   const first = await postedOrder();
   const second = await postedOrder();
   assert.equal(await handle(commentOn(first, "admin-comment")), "changed");
   assert.equal(await handle(commentOn(second, "admin-reply")), "changed");
-  assert.equal(callsOf("getChatMember").length, 1);
+  assert.equal(await f.statusOf(first), DONE);
+  assert.equal(await f.statusOf(second), SHIPPED);
+  assert.deepEqual(callsOf("getChatMember").map(({ params }) => params), [
+    { chat_id: GROUP_ID, user_id: 501 },
+    { chat_id: GROUP_ID, user_id: 501 },
+  ]);
 });
 
 test("the admin check is asked again once the cache expires", async () => {
@@ -1953,6 +1958,22 @@ test("a payment command is judged once by the rights its author has at that mome
   const demoted = say(order, "💳 ні");
   assert.equal(await withRole("member", () => handle(demoted)), "denied");
   assert.deepEqual(await paymentOf(order), PAID);
+});
+
+test("a successful payment check clears an old denial without authorizing the next order action", async () => {
+  const order = await postedOrder();
+  const cancel = say(order, "❌");
+  assert.equal(await withRole("member", () => handle(cancel)), "denied");
+  assert.equal(await handle(say(order, "👌")), "denied");
+  assert.equal(callsOf("getChatMember").length, 1);
+
+  assert.equal(await handle(say(order, "💳")), "payment");
+  assert.equal(await handle(say(order, "👌")), "changed");
+  assert.equal(callsOf("getChatMember").length, 3);
+  assert.equal(await handle(cancel, makeHandler()), "denied");
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.deepEqual(await paymentOf(order), PAID);
+  assert.equal(callsOf("getChatMember").length, 3);
 });
 
 test("a payment comment edited into another command changes nothing on a redelivery", async () => {

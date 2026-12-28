@@ -374,10 +374,15 @@ take updates. With the night scheduler off, the bot still handles moderation, `/
 The poller accepts messages in
 the report chat, in any forum topic, replying in the topic of the command. Messages from other chats,
 other bots' commands (`/check@OtherBot`), unknown commands and commands older than 10 minutes are
-ignored silently. Only chat administrators (status `creator` or `administrator`, checked with
-`getChatMember` and cached for 5 minutes, or an anonymous administrator posting as the group) may use
-them; anyone else gets a short refusal. `/command@<bot username>` works as well as `/command`. The list is
-registered with `setMyCommands` for that chat on the first poll.
+ignored silently. Only a `creator`, an `administrator` or an anonymous administrator posting as the
+group may use commands. `/command@<bot username>` works as well as `/command`. The bot registers the
+list with `setMyCommands` for that chat on the first poll.
+
+Each new command or review decision by a named administrator costs one `getChatMember` call, even
+within the same poll. Only a denial is cached, for five minutes per user and chat in this poller.
+After promotion, wait for that window to end and send a new command. A denied command stays closed
+even if the refusal message fails. Missing or invalid roles leave the command pending for the usual
+retries. Recovery checks membership again and clears a cached denial on success.
 
 - `/check` runs every enabled supplier now, one at a time in the background, each in its own mode, like a
   scheduled run but without moving the night schedule. `/check <name>` runs one supplier (the name is
@@ -722,10 +727,14 @@ Tracking comments use a placeholder in the order history.
   for 60 seconds. Failed attempts become eligible again after 5, 10, 20, 40, 80, 160 and 320 seconds.
   There are eight scheduled attempts including the first. Up to seven earlier redeliveries can
   try again without spending or postponing those attempts. The polling interval affects actual times.
-- The bot checks admin rights again on replay, even with a five-minute cache for live commands.
-  A refusal stands after a promotion. A later decision, shipment or stock change can invalidate
-  an earlier command. Dependent changes wait for their prerequisites. A backward status change
-  can stop tracking, so a later resume waits for that decision.
+- Each new status or item command by a named administrator costs one `getChatMember` call. Only
+  denials are cached, for five minutes per user and discussion group in this bot. After promotion,
+  wait out that window and send a new command. Payment and parcel decisions, edits and recovery
+  bypass this cache and clear a prior denial on success. A missing or invalid role leaves the
+  command eligible for retry. Replaying a completed command keeps its decision, including a refusal.
+- A later decision, shipment or stock change can invalidate an earlier command. Dependent changes
+  wait for their prerequisites. A backward status change can stop tracking, so a later resume
+  waits for that decision.
 - Telegram timestamps and update IDs distinguish status corrections, including edits in the same
   second. Without IDs some same-second edits are indistinguishable. An edit cannot apply a new
   payment, item or tracking command. If the bot refuses an edited command, check the order and
@@ -776,7 +785,7 @@ Set `ORDER_TELEGRAM_ACTIVE_INDEX=true` on the Strapi HTTP server and restart to 
 
 The bot silently pins the first page after publishing it, even for an empty list. It retries until Telegram confirms the pin, then leaves it alone. If staff unpin that message, it stays unpinned across refreshes and restarts. Staff can pin it again manually. Deleting the first page makes the bot publish and pin a replacement. The list worker never unpins or deletes messages.
 
-Every open order appears, including older rows without a status, post or waybill. Only completed and cancelled orders are excluded. The number links to the first registered part of the order when available. Use the comments under that order for commands. A missing post leaves a plain number. The list shows problems first, then order numbers in ascending order within each priority. The fraction counts verified collections out of expected parcels. Carrier acceptance alone does not establish arrival or collection.
+The list includes open orders, even those without a status, post or waybill. It excludes completed and cancelled orders. If any registered first part is known to belong to another channel, the bot omits the entire order from the list and the count. The bot links the order number to the first registered part using the configured channel, even for older posts with no recorded channel ID. Without a registered first part, the number appears as plain text. Use the comments under the order post for commands. The list shows problems first, then order numbers in ascending order within each priority. The fraction counts verified collections out of expected parcels. Carrier acceptance alone does not establish arrival or collection.
 
 Each page holds at most 25 orders. The first page shows the total and links to the second and last pages. Other pages link to the first and their neighbors. Appending an order usually changes only the summary and the last page. Opening a new page also changes the previous last page. A change in priority or the removal of an early order can shift rows across many pages.
 

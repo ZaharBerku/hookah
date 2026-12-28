@@ -54,7 +54,7 @@ const needsEarlierCommand = (row, command, pending, { order, positionCount, acti
   if (row.kind === "addition" && pending.addition) return true;
   if (cancelled && pending.leavesCancellation && ["items", "addition"].includes(row.kind)) return true;
   if (row.kind === "tracking") {
-    if (command?.kind === "resume" && pending.stopsTracking) return true;
+    if (command?.kind === "resume" && pending.affectsResume) return true;
     if (pending.registrations.has(command?.slot)) return true;
     if (pending.registrations.size && ["total", "resume"].includes(command?.kind)) return true;
     if (pending.activates && !ACTIVE.includes(order?.orderStatus) && (command?.kind !== "remove" || !cancelled)) return true;
@@ -69,6 +69,7 @@ const needsEarlierCommand = (row, command, pending, { order, positionCount, acti
 const pendingStatus = (row, command, { order, statusComments }) => {
   const saved = !row.is_edit && statusComments?.get(messageKey(row.message_id));
   if (!saved) return command;
+  if (saved.statusSet || saved.commandState?.settled || saved.commandState?.outcome) return;
   const current = statusComments.get(messageKey(order?.statusCommentId));
   if (current && current !== saved && current.statusSet === order.orderStatus && current.commandState?.decision) {
     const event = {
@@ -78,7 +79,9 @@ const pendingStatus = (row, command, { order, statusComments }) => {
     };
     if (laterThan(current, event)) return;
   }
-  return saved.editedAt ? commandFacts({ described: saved }) : command;
+  const effective = saved.editedAt ? commandFacts({ described: saved }) : command;
+  if (effective?.shippingNote && isClosed(saved.commandState?.expected?.status)) return;
+  return effective;
 };
 
 const remember = (row, command, pending, dependencies) => {
@@ -86,8 +89,12 @@ const remember = (row, command, pending, dependencies) => {
   if (row.kind === "status") {
     const effective = pendingStatus(row, command, dependencies);
     if (!effective?.status || (effective.shippingNote && isClosed(dependencies.order?.orderStatus))) return;
-    const current = dependencies.order?.orderStatus;
-    if (effective.status !== current && !advancesTracking(current, effective.status)) pending.stopsTracking = true;
+    const current = pending.trackingStatus ?? dependencies.order?.orderStatus;
+    // A forward change keeps active tracking running but invalidates a pending resume confirmation.
+    if (effective.status !== current && (dependencies.trackingPaused || !advancesTracking(current, effective.status))) {
+      pending.affectsResume = true;
+    }
+    pending.trackingStatus = effective.status;
     if (effective.status !== STATUS.cancelled) pending.leavesCancellation = true;
     if (effective.status === STATUS.done) pending.completes = true;
     if (ACTIVE.includes(effective.status)) pending.activates = true;

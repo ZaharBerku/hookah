@@ -81,6 +81,7 @@ const createBot = (statuses = { [ADMIN.id]: "administrator", [MEMBER.id]: "membe
   };
   return {
     calls,
+    statuses,
     fetchImpl,
     client: createTelegramClient({ token: TOKEN, fetchImpl }),
     queue: (...updates) => batches.push(updates),
@@ -512,6 +513,32 @@ const restartedPoller = () => {
   bot = createBot();
   poller = createCommandPoller({ strapi, client: bot.client, token: TOKEN, now: () => NOW });
 };
+
+test("a demotion prevents restoring a hidden review and its rating, including after replay", async () => {
+  const product = await routedProduct();
+  const stored = await postedReview(product);
+  const hide = answer(stored, "🙈");
+  await send(hide);
+  const hidden = await reviewRow(stored);
+  assert.equal(hidden.hidden, true);
+  assert.deepEqual(await ratingOf(product), { count: 0, average: null });
+
+  bot.statuses[ADMIN.id] = "member";
+  const show = answer(stored, "👁");
+  await send(show, answer(stored, "👁"));
+  assert.deepEqual(await reviewRow(stored), hidden);
+  assert.deepEqual(await ratingOf(product), { count: 0, average: null });
+  assert.equal(bot.of("getChatMember").length, 2);
+  assert.deepEqual(bot.of("sendMessage").map(({ body }) => body.text), [NOT_ADMIN]);
+  assertThumbsUp(hide);
+  assert.equal(bot.of("editMessageText").length, 1);
+
+  restartedPoller();
+  await send(hide, show);
+  assert.deepEqual(bot.own(), []);
+  assert.deepEqual(await reviewRow(stored), hidden);
+  assert.deepEqual(await ratingOf(product), { count: 0, average: null });
+});
 
 test("🙈 and 👁 left unfinished by a stop are carried out in order after the restart", async () => {
   const product = await routedProduct();

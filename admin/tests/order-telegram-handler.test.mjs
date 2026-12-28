@@ -11,6 +11,7 @@ import {
   ORDER_UID,
   PROCESSING,
   SHIPPED,
+  assertRejected,
   captureErrorLogs,
   createOrderFixtures,
 } from "./order-fixtures.mjs";
@@ -3177,6 +3178,78 @@ const postToWebhook = async (update) => {
   await response.json();
   return response.status;
 };
+
+const orderWebhook = (order) => {
+  const { resetOrderTelegramHandler, recoverIncomingOrders } = require("../src/order-telegram/webhook");
+  client = fakeClient({ 501: "administrator", 502: "member", 503: "administrator" });
+  strapi.orderTelegramClient = client;
+  resetOrderTelegramHandler(strapi);
+  const send = async (update, status = 200) => {
+    assert.equal(await postToWebhook(update), status);
+    await settle();
+  };
+  const queued = (update) => f.db("order_incoming").where({ order_id: order.id, message_id: update.message.message_id });
+  const interrupt = async (update) => {
+    const logs = captureErrorLogs(strapi);
+    client.fail("getChatMember", new Error("interrupted"));
+    try {
+      await send(update, 500);
+    } finally {
+      client.fail("getChatMember", null);
+      logs.restore();
+    }
+    assert.equal(await queued(update).update({ ready_at: Date.now() + 60000 }), 1);
+  };
+  const recover = async (...updates) => {
+    for (const update of updates) assert.equal(await queued(update).update({ ready_at: 0 }), 1);
+    resetOrderTelegramHandler(strapi);
+    await recoverIncomingOrders(strapi, order.id);
+    await settle();
+    assert.equal(await f.db("order_incoming").where({ order_id: order.id }).first("id"), undefined);
+  };
+  const answers = (update) => replies().filter((reply) => reply.reply_parameters.message_id === update.message.message_id)
+    .map(({ text }) => text);
+  return { send, interrupt, recover, answers };
+};
+
+for (const timing of ["in order", "interrupted", "late", "independent", "fresh"]) {
+  test(`client release and supplier zero across positions (${timing})`, async () => {
+    const order = await itemOrder([2, 2]);
+    const product = order.at(1);
+    const { send, interrupt, recover, answers } = orderWebhook(order);
+    await send(say(order, `➕ ${linkTo(timing === "independent" ? order.at(2) : product)}`));
+    let release = say(order, "➖ 1 x1");
+    release.message.from.id = 503;
+    const zero = say(order, "🚫 3");
+    if (timing === "in order") await send(release);
+    if (timing === "interrupted") await interrupt(release);
+    await send(zero);
+    const hold = await heldUntil(product);
+    if (timing !== "independent") assert.ok(hold.every((until) => until > Date.now()));
+    if (timing === "fresh") release = say(order, "➖ 1 x1");
+    if (timing === "interrupted") await recover(release);
+    else if (timing !== "in order") await send(release);
+    const committed = await snapshotOf(order);
+    await send(release);
+    await send(zero);
+    assert.deepEqual(await snapshotOf(order), committed);
+    assert.deepEqual(await heldUntil(product), hold);
+    const stale = timing === "late" || timing === "interrupted";
+    if (stale) assert.deepEqual(answers(release), [REPLIES.stale]);
+    assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), stale ? [2, 2] : [1, 2]);
+    assert.equal((await changesOf(order)).length, stale ? 2 : 3);
+    const available = timing === "independent" ? 4 : timing === "fresh" ? 1 : 0;
+    assert.deepEqual(await f.stock(product), Array(4).fill(available));
+    if (!available) {
+      await assertRejected(f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]), "OUT_OF_STOCK");
+    }
+    if (timing === "fresh") {
+      await send(say(order, "➕ 1"));
+      assert.deepEqual(await f.stock(product), [0, 0, 0, 0]);
+      assert.equal((await changesOf(order)).at(-1).stockEffect, "reserved");
+    }
+  });
+}
 
 test("the local webhook rejects a lost status receipt and preserves a later admin decision", async (t) => {
   const order = await itemOrder([1]);

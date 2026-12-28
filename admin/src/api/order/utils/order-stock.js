@@ -258,6 +258,11 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
   return { shortages, moved };
 };
 
+const releaseLockedStock = async (trx, table, { column, value, rows }, quantity) => {
+  await addToLockedRows(trx, table, column, value, rows, quantity);
+  return movedProducts(table, rows);
+};
+
 const releaseInTransaction = async (trx, table, items, limitLockWait) => {
   const unreleased = [];
   const moved = [];
@@ -281,8 +286,7 @@ const releaseInTransaction = async (trx, table, items, limitLockWait) => {
       unreleased.push(item);
       continue;
     }
-    await addToLockedRows(trx, table, column, value, rows, item.quantity);
-    moved.push(...movedProducts(table, rows));
+    moved.push(...await releaseLockedStock(trx, table, { column, value, rows }, item.quantity));
   }
   return { unreleased, moved };
 };
@@ -578,6 +582,7 @@ module.exports = {
   lockAllStockRows,
   matchProductByOdId,
   resolveStockProduct,
+  releaseLockedStock,
   releaseInTransaction,
   reserveInTransaction,
   runLockedOrder,

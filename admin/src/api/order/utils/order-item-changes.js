@@ -16,6 +16,7 @@ const {
   lockAllStockRows,
   matchProductByOdId,
   resolveStockProduct,
+  releaseLockedStock,
   releaseInTransaction,
   reserveInTransaction,
   runLockedOrder,
@@ -351,7 +352,11 @@ const moveRecordStock = async (moves, context, hold) => {
   const moved = [];
   const shortages = [];
   for (const { record, item, locked } of moves) {
-    if (record.move === "release") {
+    if (record.move === "release" && locked) {
+      await limitLockWait();
+      moved.push(...await releaseLockedStock(trx, products, locked, item.quantity));
+      record.stockEffect = "returned";
+    } else if (record.move === "release") {
       const released = await releaseInTransaction(
         trx,
         products,
@@ -399,36 +404,20 @@ const stillConsumed = async ({ trx, products }, { column, value, rows }, hold) =
     row[c.numberOf] === 0 && row[c.stockBase] === 0 && new Date(row[hold.column]).getTime() > now);
 };
 
-const prepareDelayedRemoval = async (context, moves, newer, hold, empty) => {
+const lockRemovalProducts = async (context, entries) => {
   const { trx, products, limitLockWait } = context;
   const targets = new Map();
-  const unmatched = [];
   const resolve = (item) => resolveStockProduct(trx, products, item, limitLockWait);
-  for (const move of moves) {
-    const product = await resolve(move.item);
-    if (!product) {
-      unmatched.push(move.record);
-      continue;
-    }
+  for (const entry of entries) {
+    const product = await resolve(entry.item);
+    if (!product) continue;
     const key = stockKey(product);
-    if (!targets.has(key)) targets.set(key, { item: product, moves: [], shared: false });
-    targets.get(key).moves.push(move);
+    if (!targets.has(key)) targets.set(key, { item: product, moves: [], changes: [] });
+    entry.target = targets.get(key);
   }
-  for (const change of newer) {
-    const product = await resolve(stockItemOf(change, 0));
-    const target = product && targets.get(stockKey(product));
-    if (!target) continue;
-    if (empty || change.action !== "removed" || change.stockEffect !== "consumed" || change.reason !== REASON.supplierOut) {
-      return null;
-    }
-    target.shared = true;
-  }
-  const ordered = [...targets.values()];
-  if (!ordered.some((target) => target.shared)) return moves;
-
-  // Lock validation and write targets together, before checking holds or changing stock.
+  const ordered = [...targets.values()].sort(byStockKey);
   const c = products.columns;
-  for (const target of ordered.sort(byStockKey)) {
+  for (const target of ordered) {
     const { compositeId, odId } = target.item;
     const column = compositeId !== undefined ? c.compositeId : c.odId;
     const value = compositeId ?? odId;
@@ -438,29 +427,45 @@ const prepareDelayedRemoval = async (context, moves, newer, hold, empty) => {
     if (rows.length === 0) throw new StockRowsChanged();
     target.locked = { column, value, rows };
   }
+  // Either lookup can straddle a key change, even when the first results appear disjoint.
+  for (const { item, target, record, change } of entries) {
+    const current = await resolve(item);
+    if (!current && record) {
+      Object.assign(record, { move: null, stockEffect: "unmatched" });
+      continue;
+    }
+    if ((current && stockKey(current)) !== (target ? stockKey(target.item) : null)) throw new StockRowsChanged();
+    if (change) target?.changes.push(change);
+    else target.moves.push({ item, record });
+  }
+  return ordered;
+};
+
+const supplierZero = (entry) =>
+  entry.action === "removed" && entry.reason === REASON.supplierOut && entry.stockEffect === "consumed";
+
+const prepareDelayedRemoval = async (context, moves, newer, hold, empty) => {
+  const changes = newer.map((change) => ({ item: stockItemOf(change, 0), change }));
+  const ordered = await lockRemovalProducts(context, [...moves, ...changes]);
+  const unresolved = changes.filter(({ target }) => !target);
   const pending = [];
-  for (const target of ordered) {
-    if (target.shared && !(await stillConsumed(context, target.locked, hold))) return null;
-    let needsZero = !target.shared;
-    for (const { record, item } of target.moves) {
-      if (!item.compositeId || item.compositeId !== target.item.compositeId) {
-        // An odId and name can stop matching while a lower key is locked.
-        const current = await resolve(item);
-        if (!current) {
-          unmatched.push(record);
-          continue;
-        }
-        if (stockKey(current) !== stockKey(target.item)) throw new StockRowsChanged();
-      }
-      if (needsZero) {
-        pending.push({ record, item, locked: target.locked });
-        needsZero = false;
-      } else {
+  for (const { locked, moves, changes } of ordered) {
+    if (!moves.length) continue;
+    if (unresolved.some(({ item, change }) => supplierZero(change) &&
+      (item.odId == null || locked.rows.some((row) => row[context.products.columns.odId] === item.odId)))) return null;
+    const shared = changes.length > 0;
+    if (shared && (empty || moves[0].record.move === "release" || !changes.every(supplierZero) ||
+      !(await stillConsumed(context, locked, hold)))) return null;
+    let consumed = shared;
+    for (const { record, item } of moves) {
+      if (consumed) {
         Object.assign(record, { move: null, stockEffect: "consumed", stockBefore: 0 });
+      } else {
+        pending.push({ record, item, locked });
+        consumed = record.move === "zero";
       }
     }
   }
-  for (const record of unmatched) Object.assign(record, { move: null, stockEffect: "unmatched" });
   return pending;
 };
 
@@ -545,8 +550,9 @@ const changeOrderItems = async (
         records = kind === "remove"
           ? removalRecords(steps, reason, reserved)
           : restoreRecords(steps, stacks, reserved);
-        if (kind === "remove" && reason === REASON.supplierOut && newer.length) {
-          moves = await prepareDelayedRemoval(context, stockMoves(records), newer, hold, empty);
+        const relevant = reason === REASON.supplierOut ? newer : newer.filter(supplierZero);
+        if (kind === "remove" && relevant.length) {
+          moves = await prepareDelayedRemoval(context, stockMoves(records), relevant, hold, empty);
           if (!moves) return done({ outcome: "stale" });
         }
         if (empty) return done({ outcome: "empties" });

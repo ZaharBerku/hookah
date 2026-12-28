@@ -2,8 +2,9 @@
 
 const { describeMessage } = require("../order-telegram/comments");
 const { findProductRoute } = require("../storefront/product-routes");
+const { botTokenOf, timeoutMsOf } = require("../supplier-watch/bot-config");
 const { SUPPLIER_WATCH_SETTINGS_UID } = require("../supplier-watch/content-types");
-const { botTokenOf, createTelegramClient, scrub, timeoutMsOf } = require("../supplier-watch/telegram");
+const { createTelegramClient, scrub } = require("../telegram/client");
 const { REVIEW_UID } = require("./content-types");
 const { refreshReviewedProduct } = require("./rating");
 
@@ -139,21 +140,27 @@ const findReviewByMessage = async (strapi, chatId, messageId) => {
 const visibilityLine = (hidden, { by, at }) =>
   `${hidden ? "🙈 Приховано" : "👁 Повернуто"}: ${by ?? ""}, ${formatKyivTime(at)}`;
 
-const setReviewHidden = async (strapi, review, hidden, { by, at }) => {
-  const { count } = await strapi.db.query(REVIEW_UID).updateMany({
-    where: {
-      id: review.id,
-      ...(hidden ? { $or: [{ hidden: false }, { hidden: { $null: true } }] } : { hidden: true }),
-    },
-    data: hidden
-      ? { hidden: true, hiddenBy: by, hiddenAt: at }
-      : { hidden: false, hiddenBy: null, hiddenAt: null },
-  });
+const runDirectly = async (change) => ({ committed: true, value: await change() });
+
+// `commit` runs the change; it may refuse when another process already did, and then nothing else happens here.
+const setReviewHidden = async (strapi, review, hidden, { by, at }, { commit = runDirectly } = {}) => {
+  const { committed, value } = await commit(() =>
+    strapi.db.query(REVIEW_UID).updateMany({
+      where: {
+        id: review.id,
+        ...(hidden ? { $or: [{ hidden: false }, { hidden: { $null: true } }] } : { hidden: true }),
+      },
+      data: hidden
+        ? { hidden: true, hiddenBy: by, hiddenAt: at }
+        : { hidden: false, hiddenBy: null, hiddenAt: null },
+    })
+  );
+  if (!committed) return "taken";
   await refreshReviewedProduct(strapi, review.productOdId, {
     reviewId: review.id,
     reason: hidden ? "a hidden review" : "a restored review",
   });
-  return count === 0 ? "same" : "changed";
+  return value.count === 0 ? "same" : "changed";
 };
 
 const editReviewMessage = async (strapi, { client, review, line, token }) => {
@@ -171,7 +178,7 @@ const editReviewMessage = async (strapi, { client, review, line, token }) => {
 };
 
 // Resolves false when the message is not a hide or show reply to a review message.
-const handleReviewCommand = async (strapi, message, { client, isAdmin, reply, refuse, now = () => new Date() }) => {
+const handleReviewCommand = async (strapi, message, { client, isAdmin, reply, refuse, now = () => new Date(), commit }) => {
   const command = parseReviewCommand(message?.text);
   if (!command) return false;
   const review = await findReviewByMessage(strapi, message.chat?.id, message.reply_to_message?.message_id);
@@ -185,12 +192,13 @@ const handleReviewCommand = async (strapi, message, { client, isAdmin, reply, re
   const change = { by: describeMessage(message, message.chat.id).authorName, at: now() };
   let outcome;
   try {
-    outcome = await setReviewHidden(strapi, review, hidden, change);
+    outcome = await setReviewHidden(strapi, review, hidden, change, { commit });
   } catch (error) {
     strapi.log.error(`Review ${review.id} was not changed by message ${message.message_id}: ${scrub(error?.message ?? error, token)}`);
     await reply(message, FAILED);
     return true;
   }
+  if (outcome === "taken") return true;
   try {
     await client.call("setMessageReaction", { chat_id: message.chat.id, message_id: message.message_id, reaction: THUMBS_UP });
   } catch (error) {

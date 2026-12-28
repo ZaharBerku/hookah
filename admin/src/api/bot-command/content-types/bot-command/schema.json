@@ -1,0 +1,69 @@
+{
+  "kind": "collectionType",
+  "collectionName": "bot_commands",
+  "info": {
+    "singularName": "bot-command",
+    "pluralName": "bot-commands",
+    "displayName": "Bot command",
+    "description": "A command received by a polling Telegram bot, kept until it is done and then for a day to recognise a repeated delivery"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    }
+  },
+  "indexes": [
+    {
+      "name": "bot_commands_update_key_unique",
+      "type": "unique",
+      "columns": ["update_key"]
+    }
+  ],
+  "attributes": {
+    "updateKey": {
+      "type": "string",
+      "required": true,
+      "private": true
+    },
+    "botId": {
+      "type": "string",
+      "required": true,
+      "private": true
+    },
+    "message": {
+      "type": "json",
+      "private": true
+    },
+    "waiting": {
+      "type": "json",
+      "private": true
+    },
+    "attempts": {
+      "type": "integer",
+      "default": 0,
+      "private": true
+    },
+    "owner": {
+      "type": "string",
+      "private": true
+    },
+    "leaseUntil": {
+      "type": "datetime",
+      "private": true
+    },
+    "receivedAt": {
+      "type": "datetime",
+      "private": true
+    },
+    "finishedAt": {
+      "type": "datetime",
+      "private": true
+    }
+  }
+}

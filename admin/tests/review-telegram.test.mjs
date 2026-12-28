@@ -478,6 +478,61 @@ test("an admin restores a review by replying 👁", async () => {
   }
 });
 
+const restartedPoller = () => {
+  poller.stop();
+  bot = createBot();
+  poller = createCommandPoller({ strapi, client: bot.client, token: TOKEN, now: () => NOW });
+};
+
+test("🙈 and 👁 left unfinished by a stop are carried out in order after the restart", async () => {
+  const product = await routedProduct();
+  const stored = await postedReview(product);
+  const other = await postedReview(await routedProduct());
+  const { fetchImpl } = bot;
+  const stopping = createCommandPoller({
+    strapi,
+    token: TOKEN,
+    now: () => NOW,
+    client: createTelegramClient({
+      token: TOKEN,
+      fetchImpl: async (url, init) => {
+        if (url.endsWith("/setMessageReaction")) stopping.stop();
+        return fetchImpl(url, init);
+      },
+    }),
+  });
+  const updates = [answer(other, "🙈"), answer(stored, "🙈"), answer(stored, "👁"), answer(stored, "🙈 спам")];
+  bot.queue(...updates);
+  await stopping.poll();
+  assert.equal((await reviewRow(other)).hidden, true);
+  assert.equal((await reviewRow(stored)).hidden, false);
+
+  restartedPoller();
+  await poller.poll();
+  await poller.poll();
+  await strapi.db.settleTransactionHooks();
+  assert.deepEqual(
+    bot.of("editMessageText").map(({ body }) => body.text.split("\n").at(-1).split(":")[0]),
+    ["🙈 Приховано", "👁 Повернуто", "🙈 Приховано"]
+  );
+  assert.deepEqual(bot.of("setMessageReaction").map(({ body }) => body.message_id), updates.slice(1).map(({ message }) => message.message_id));
+  assert.equal((await reviewRow(stored)).hidden, true);
+  assert.deepEqual(await ratingOf(product), { count: 0, average: null });
+});
+
+test("a 🙈 delivered again after the review was restored does not hide it a second time", async () => {
+  const stored = await postedReview(await routedProduct());
+  const hide = answer(stored, "🙈");
+  await send(hide, answer(stored, "👁"));
+  assert.equal((await reviewRow(stored)).hidden, false);
+
+  await setSettings({ telegramUpdateOffset: null });
+  restartedPoller();
+  await send(hide);
+  assert.equal((await reviewRow(stored)).hidden, false);
+  assert.deepEqual(bot.own(), []);
+});
+
 test("a member who is not an admin cannot hide a review", async () => {
   const coal = await f.catalog.coal();
   const stored = await postedReview(coal);

@@ -754,6 +754,57 @@ export interface ApiBongBong extends Struct.CollectionTypeSchema {
   };
 }
 
+export interface ApiBotCommandBotCommand extends Struct.CollectionTypeSchema {
+  collectionName: 'bot_commands';
+  info: {
+    description: 'A command received by a polling Telegram bot, kept until it is done and then for a day to recognise a repeated delivery';
+    displayName: 'Bot command';
+    pluralName: 'bot-commands';
+    singularName: 'bot-command';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    attempts: Schema.Attribute.Integer &
+      Schema.Attribute.Private &
+      Schema.Attribute.DefaultTo<0>;
+    botId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    finishedAt: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    leaseUntil: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::bot-command.bot-command'
+    > &
+      Schema.Attribute.Private;
+    message: Schema.Attribute.JSON & Schema.Attribute.Private;
+    owner: Schema.Attribute.String & Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    receivedAt: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    updateKey: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    waiting: Schema.Attribute.JSON & Schema.Attribute.Private;
+  };
+}
+
 export interface ApiBowlBowl extends Struct.CollectionTypeSchema {
   collectionName: 'bowls';
   info: {
@@ -3265,6 +3316,7 @@ declare module '@strapi/strapi' {
       'api::accessory.accessory': ApiAccessoryAccessory;
       'api::article.article': ApiArticleArticle;
       'api::bong.bong': ApiBongBong;
+      'api::bot-command.bot-command': ApiBotCommandBotCommand;
       'api::bowl.bowl': ApiBowlBowl;
       'api::brand.brand': ApiBrandBrand;
       'api::calaud.calaud': ApiCalaudCalaud;

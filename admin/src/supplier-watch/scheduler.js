@@ -103,7 +103,9 @@ const bootSupplierWatch = async (strapi) => {
     strapi.log.error(`Supplier watch: interrupted runs were not reset: ${errorMessage(error)}`);
   }
   const scheduler = startSupplierWatchScheduler(strapi);
-  if (scheduler) startCommandPoller(strapi);
+  if (strapi.config.get("supplier-watch.commandsEnabled", false) === true) {
+    startCommandPoller(strapi, { supplierCommands: scheduler !== null });
+  }
   return scheduler;
 };
 

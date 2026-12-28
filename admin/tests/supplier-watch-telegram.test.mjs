@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
 const { TelegramError, createTelegramClient, sendRunReport } = require("../src/supplier-watch/telegram.js");
+const shared = require("../src/telegram/client.js");
 const { MESSAGE_LIMIT } = require("../src/supplier-watch/report.js");
 
 const TOKEN = "123456:secret-bot-token";
@@ -51,6 +52,17 @@ const runResult = (lines = 0) => ({
 });
 
 describe("supplier watch Telegram client", () => {
+  test("is the client every bot shares", () => {
+    assert.equal(createTelegramClient, shared.createTelegramClient);
+    assert.equal(TelegramError, shared.TelegramError);
+  });
+
+  test("a bot is known by the public part of its token", () => {
+    assert.equal(shared.botIdOf(TOKEN), "123456");
+    assert.equal(shared.botIdOf(""), null);
+    assert.equal(shared.botIdOf("secret"), null);
+  });
+
   test("posts plain text to the Bot API sendMessage method", async () => {
     const calls = [];
     const client = createTelegramClient({

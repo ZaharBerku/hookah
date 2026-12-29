@@ -136,10 +136,8 @@ const createPathResolver = ({
 };
 
 /**
- * Requests the pages of delivered changes one run at a time, so the storefront rebuilds them before
- * a visitor has to wait. A settle pass deletes pages again without being a new change, so it does not
- * prolong the pause a run waits for. A delivery too close to a run's longest wait is left for the
- * next run. A full refresh is left to the visitors.
+ * Requests the pages of delivered changes one run at a time, so the storefront rebuilds them before a
+ * visitor has to wait. A settle pass does not prolong the pause before a run; a full refresh is left to visitors.
  */
 const createPageRebuilder = ({
   resolve,
@@ -187,7 +185,11 @@ const createPageRebuilder = ({
     if (!scope) return;
     try {
       const paths = await resolve(scope, controller.signal);
-      if (paths.length && !stopped) await warm(paths, controller.signal);
+      // A page that a later delivery deleted again is opened once, by the run of that delivery.
+      const later = paths.length && batch.scope ? resolve(batch.scope, controller.signal).catch(() => []) : [];
+      const again = new Set(await later);
+      const open = paths.filter((path) => !again.has(path));
+      if (open.length && !stopped) await warm(open, controller.signal);
     } catch (error) {
       if (!stopped) log(`Changed storefront pages were not rebuilt: ${error?.message ?? error}`);
     }

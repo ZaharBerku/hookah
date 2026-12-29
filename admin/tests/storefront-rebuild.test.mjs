@@ -312,6 +312,7 @@ describe("createPageRebuilder", () => {
     const timers = [];
     const resolved = [];
     const warmed = [];
+    const warmedAt = [];
     const logs = [];
     const clock = { now: 1_000_000 };
     let gate = null;
@@ -324,6 +325,7 @@ describe("createPageRebuilder", () => {
       },
       warm: async (paths, signal) => {
         warmed.push(paths);
+        warmedAt.push(clock.now);
         if (warmWith) await warmWith(paths, signal);
         if (gate) await gate.promise;
       },
@@ -341,6 +343,7 @@ describe("createPageRebuilder", () => {
       rebuilder,
       resolved,
       warmed,
+      warmedAt,
       logs,
       timers,
       clock,
@@ -432,12 +435,88 @@ describe("createPageRebuilder", () => {
       const tooLate = at > MAX_WAIT_MS - DELAY_MS;
       h.rebuilder.request({ products: [product(tooLate ? 4 : 1 + ((at / step) % 3))] });
     }
-    assert.equal(h.warmed.length, 1);
-    assert.equal(h.timers.find(({ fired }) => fired).at, start + MAX_WAIT_MS);
-    assert.deepEqual(h.resolved[0].products, [1, 2, 3].map(product));
+    const pages = (...odIds) => odIds.map((odId) => `/uk/hookah/alpha/${odId}-item`);
+    assert.deepEqual(h.warmed, [pages(1, 2, 3)]);
+    assert.deepEqual(h.warmedAt, [start + MAX_WAIT_MS]);
     await h.until(start + end + QUIET_MS);
-    assert.deepEqual(h.resolved[1].products, [product(4)], "changes too late for a run wait for the next one");
-    assert.equal(h.timers.findLast(({ fired }) => fired).at, start + end + QUIET_MS);
+    assert.deepEqual(h.warmed, [pages(1, 2, 3), pages(4)], "changes too late for a run wait for the next one");
+    assert.deepEqual(h.warmedAt, [start + MAX_WAIT_MS, start + end + QUIET_MS]);
+  });
+
+  test("a settle pass too late for a run leaves its pages to the run after it, which opens them once", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    const deliver = async (seconds, options) => {
+      await h.until(start + seconds * 1000);
+      h.rebuilder.request({ products: [product(1)] }, options);
+    };
+    for (const seconds of [0, 100, 200, 300, 400, 500, 600, 700]) {
+      await deliver(seconds);
+      await deliver(seconds + 90, { settle: true });
+    }
+    await deliver(805);
+    await deliver(895, { settle: true });
+    await h.until(start + MAX_WAIT_MS + QUIET_MS);
+    assert.deepEqual(h.warmed, [["/uk/hookah/alpha/1-item"]]);
+    assert.deepEqual(h.warmedAt, [start + 895_000 + DELAY_MS]);
+  });
+
+  test("a run opens on time the pages that a delivery too late for it does not name", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    for (let at = 0; at < MAX_WAIT_MS - DELAY_MS; at += 60_000) {
+      await h.until(start + at);
+      h.rebuilder.request({ products: [product(1), product(2)] });
+    }
+    await h.until(start + MAX_WAIT_MS - 1000);
+    h.rebuilder.request({ products: [product(2)] }, { settle: true });
+    await h.until(start + MAX_WAIT_MS + QUIET_MS);
+    assert.deepEqual(h.warmed, [["/uk/hookah/alpha/1-item"], ["/uk/hookah/alpha/2-item"]]);
+    assert.deepEqual(h.warmedAt, [start + MAX_WAIT_MS, start + MAX_WAIT_MS - 1000 + DELAY_MS]);
+  });
+
+  test("a run opens all of its pages when those of the delivery after it cannot be resolved", async () => {
+    const h = harness({
+      resolveWith: (scope) => {
+        if (scope.products.length === 1) throw new Error("the sitemap answered HTTP 500");
+        return scope.products.map(({ compositeId }) => `/${compositeId}`);
+      },
+    });
+    const start = h.clock.now;
+    for (let at = 0; at < MAX_WAIT_MS - DELAY_MS; at += 60_000) {
+      await h.until(start + at);
+      h.rebuilder.request({ products: [product(1), product(2)] });
+    }
+    await h.until(start + MAX_WAIT_MS - 1000);
+    h.rebuilder.request({ products: [product(2)] }, { settle: true });
+    await h.until(start + MAX_WAIT_MS);
+    assert.deepEqual(h.warmed, [["/1-item", "/2-item"]]);
+    assert.deepEqual(h.logs, []);
+    await h.until(start + MAX_WAIT_MS + DELAY_MS);
+    assert.match(h.logs.at(-1), /not rebuilt: the sitemap answered HTTP 500/);
+  });
+
+  test("deliveries that waited behind a long run are opened once when it ends", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    const deliver = async (seconds, odId, options) => {
+      await h.until(start + seconds * 1000);
+      h.rebuilder.request({ products: [product(odId)] }, options);
+    };
+    await deliver(0, 9);
+    h.hold();
+    await h.until(start + QUIET_MS);
+    await deliver(181, 1);
+    await deliver(271, 1, { settle: true });
+    await deliver(1000, 1);
+    await deliver(1090, 1, { settle: true });
+    h.clock.now = start + 1_200_000;
+    h.release();
+    await h.rebuilder.idle();
+    await sleep(5);
+    await h.until(start + 1_200_000);
+    assert.deepEqual(h.warmed, [["/uk/hookah/alpha/9-item"], ["/uk/hookah/alpha/1-item"]]);
+    assert.deepEqual(h.pending(), []);
   });
 
   test("no run starts right before the storefront's second deletion", async () => {

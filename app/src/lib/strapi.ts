@@ -2,6 +2,7 @@ import type { DocumentNode } from "graphql";
 import { getOperationAST, print } from "graphql";
 
 import type { RenderedOrderPost } from "@/lib/orderMessage";
+import type { PromoRequest } from "@/lib/promoQuote";
 
 export type StrapiGraphqlError = {
   message: string;
@@ -39,6 +40,35 @@ const busyWaitMs = (retryAfter: string) =>
   /^\d+(\.\d+)?$/.test(retryAfter)
     ? Math.min(Math.max(Number(retryAfter) * 1000, 200), 1000)
     : 500;
+
+export const strapiPromoQuote = async (
+  input: PromoRequest,
+  timeoutMs = 5000
+) => {
+  if (!process.env.API_TOKEN)
+    throw new Error("Promo checks require a server token");
+  const deadline = Date.now() + timeoutMs;
+  const init = {
+    method: "POST",
+    body: JSON.stringify(input),
+    redirect: "error" as const
+  };
+  const send = (budget: number) =>
+    strapiFetch("/api/orders/promo-quote", init, budget);
+  const response = await send(timeoutMs);
+  const after = response.headers.get("retry-after");
+  if (
+    response.status !== 503 ||
+    response.headers.get("x-request-not-started") !== "1" ||
+    after === null
+  )
+    return response;
+  const wait = busyWaitMs(after);
+  if (Date.now() + wait + MIN_QUERY_MS > deadline) return response;
+  response.body?.cancel().catch(() => {});
+  await new Promise((resolve) => setTimeout(resolve, wait));
+  return send(Math.max(deadline - Date.now(), 1));
+};
 
 // `retryUntil` (epoch ms) lets a 503 with Retry-After be sent again. A mutation is sent again
 // only when the CMS also says that it never started.

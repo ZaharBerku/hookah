@@ -1030,3 +1030,107 @@ test("payment marks sent by a client are not stored on create", async () => {
   const row = await f.orderRow(order);
   assert.deepEqual([row.paid, row.refund, row.refund_amount], [null, null, null]);
 });
+
+test("placement rejects missing or outdated cost confirmations before creating an order or reserving stock", async () => {
+  const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
+  const product = await f.createProduct({ name: "Recalculate", price: 200, purchasePrice: 123.45 });
+  await f.linkSupplier(product);
+  const { coal } = await f.sharedRecords();
+  const promo = await f.createPromocode({ usePurchasePrice: true, categories: [coal.documentId] });
+  const item = { compositeId: product.compositeId, quantity: 1 };
+  const { quoteId } = await quotePromocode(strapi, { name: promo.name, items: [item] });
+  const count = await f.orderCount();
+  const submit = (promoQuoteId, quantity = 1) =>
+    f.createOrder([{ ...item, quantity, promoQuoteId }], { promocode: promo.name });
+  await assertRejected(submit(undefined), "PROMOCODE_CHANGED");
+  await assertRejected(submit(quoteId, 2), "PROMOCODE_CHANGED");
+  await assertRejected(f.createOrder([{ ...item, promoQuoteId: quoteId }]), "PROMOCODE_CHANGED");
+  await f.products().where("document_id", product.documentId).update({ purchase_price: 120 });
+  await assertRejected(submit(quoteId), "PROMOCODE_CHANGED");
+  await f.products().where("document_id", product.documentId).update({ purchase_price: 123.45 });
+  strapi.config.set("order-report.packingFee", 30);
+  try {
+    await assertRejected(submit(quoteId), "PROMOCODE_CHANGED");
+  } finally {
+    strapi.config.set("order-report.packingFee", 20);
+  }
+  const publish = (data) => strapi.documents("api::promocode.promocode").update({
+    documentId: promo.documentId, status: "published", data,
+  });
+  await publish({ minAmount: 250 });
+  await assertRejected(submit(quoteId), "PROMOCODE_CHANGED");
+  await publish({ usePurchasePrice: false, minAmount: 100 });
+  await assertRejected(submit(quoteId), "PROMOCODE_CHANGED");
+  await publish({ usePurchasePrice: true, numberOfUses: 0 });
+  await assertRejected(submit(quoteId), "PROMOCODE_INVALID");
+  assert.equal(await f.orderCount(), count);
+  assert.deepEqual(await f.stock(product), [2, 2]);
+});
+
+test("customer input and cancelled order edits cannot introduce or change cost terms", async () => {
+  const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
+  const product = await f.createProduct({ name: "Protected", price: 200, purchasePrice: 123.45, stock: 5 });
+  const { coal } = await f.sharedRecords();
+  const promo = await f.createPromocode({ usePurchasePrice: true, categories: [coal.documentId] });
+  const item = { compositeId: product.compositeId, quantity: 1 };
+  const forged = { promoPricing: { status: "cost", packingKop: 1 } };
+  const promoTerms = { categoryIds: ["fake"], packingKop: 1 };
+  const regular = await f.createOrder([{ ...item, ...forged }], { promoTerms });
+  assert.equal(regular.data.promoTerms, null);
+  assert.equal(regular.data.order[0].promoPricing, undefined);
+  await f.updateOrder(regular, { orderStatus: CANCELLED });
+  await assertRejected(f.updateOrder(regular, { order: [{ ...regular.data.order[0], ...forged }] }), "INVALID_ORDER");
+
+  const { quoteId } = await quotePromocode(strapi, { name: promo.name, items: [item] });
+  const order = await f.createOrder([{ ...item, promoQuoteId: quoteId }], { promocode: promo.name, promoTerms });
+  const terms = { categoryIds: [coal.documentId], packingKop: 2000 };
+  assert.deepEqual(order.data.promoTerms, terms);
+  const cancelled = await f.updateOrder(order, { orderStatus: CANCELLED, promoTerms, promocode: "Fake", promocodeDiscount: 90 });
+  assert.deepEqual(cancelled.promoTerms, terms);
+  assert.equal(cancelled.promocode, promo.name);
+  assert.equal(cancelled.promocodeDiscount, 0);
+  const [stored] = order.data.order;
+  for (const change of [forged, { promoPricing: null }, { price: 1 }, { discount: 10 }]) {
+    await assertRejected(f.updateOrder(order, { order: [{ ...stored, ...change }] }), "INVALID_ORDER");
+  }
+  assert.deepEqual(await f.storedItems(order), [stored]);
+});
+
+test("confirmation sees a new published price even when placement waited for the publish", { skip: SKIP_REASON }, async () => {
+  const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
+  const product = await f.createProduct({ name: "Publishing", price: 200, purchasePrice: 123.45 });
+  const { coal } = await f.sharedRecords();
+  const promo = await f.createPromocode({ usePurchasePrice: true, categories: [coal.documentId] });
+  const item = { compositeId: product.compositeId, quantity: 1 };
+  const { quoteId } = await quotePromocode(strapi, { name: promo.name, items: [item] });
+  const count = await f.orderCount();
+  const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const publishing = strapi.db.transaction(async () => {
+    await strapi.documents(PRODUCT_UID).update({
+      documentId: product.documentId, locale: "uk", status: "published", data: { purchasePrice: 140 },
+    });
+    ready.resolve();
+    await release.promise;
+  });
+  await Promise.race([ready.promise, publishing]);
+  const placement = f.createOrder([{ ...item, promoQuoteId: quoteId }], { promocode: promo.name })
+    .then(() => null, (error) => error);
+  try {
+    const deadline = Date.now() + 5000;
+    while (true) {
+      const { rows } = await f.db.raw(
+        "select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()"
+      );
+      if (rows.length) break;
+      assert.ok(Date.now() < deadline, "placement did not wait for the publish");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  } finally {
+    release.resolve();
+    await publishing;
+  }
+  assert.equal((await placement)?.details?.code, "PROMOCODE_CHANGED");
+  assert.equal(await f.orderCount(), count);
+  assert.deepEqual(await f.stock(product), [2, 2]);
+});

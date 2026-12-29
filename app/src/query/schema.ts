@@ -1,5 +1,7 @@
 import { gql } from "@apollo/client";
 
+import { MAX_ORDER_ITEMS } from "@/utils/helpers/stock";
+
 import {
   PRODUCT_ATTRIBUTES_FRAGMENT,
   PRODUCT_CARD_FRAGMENT
@@ -476,6 +478,7 @@ export const GET_PRODUCTS_BY_COMPOSITE_ID_QUERY = gql`
     products: products_connection(
       locale: $locale
       filters: { compositeId: { in: $compositeIds } }
+      pagination: { limit: ${MAX_ORDER_ITEMS} }
       sort: ["createdAt:asc", "compositeId:asc"]
     ) {
       data {

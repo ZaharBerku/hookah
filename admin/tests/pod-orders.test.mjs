@@ -99,3 +99,28 @@ test("promocodes cannot be linked to pod", async () => {
   });
   assert.deepEqual(stored.categories.map((item) => item.name), ["tobacco"]);
 });
+
+test("pods never contribute to the quote minimum or receive an at-cost price or a packing charge", async () => {
+  const { quotePromocode } = await import("../src/api/order/utils/order-pricing.js");
+  const { coal, pod } = await f.sharedRecords();
+  const promo = await f.createPromocode({ usePurchasePrice: true, minAmount: 200, categories: [coal.documentId] });
+  const stored = await strapi.db.query(PROMOCODE_UID).findOne({
+    where: { documentId: promo.documentId, publishedAt: { $notNull: true } },
+  });
+  await strapi.db.query(PROMOCODE_UID).update({
+    where: { id: stored.id }, data: { categories: [{ id: coal.id }, { id: pod.id }] },
+  });
+  const product = await f.createProduct({ name: "Pod cost", price: 300, category: "pod", purchasePrice: 150 });
+  await f.linkSupplier(product);
+  const regular = await f.createProduct({ name: "Non-pod", price: 100, purchasePrice: 70 });
+  const items = [{ compositeId: product.compositeId, quantity: 1 }, { compositeId: regular.compositeId, quantity: 1 }];
+  await assertRejected(quotePromocode(strapi, { name: promo.name, items }), "PROMOCODE_MIN_AMOUNT");
+  items[1].quantity = 2;
+  const quote = await quotePromocode(strapi, { name: promo.name, items });
+  assert.deepEqual([quote.goodsKop, quote.packingKop, quote.totalKop], [44000, 0, 44000]);
+  assert.equal(quote.lines.find((entry) => entry.compositeId === product.compositeId).status, "regular");
+  const { data } = await f.createOrder([{ ...items[0], promoQuoteId: quote.quoteId }, items[1]], { promocode: promo.name });
+  assert.deepEqual(data.order.find((entry) => entry.compositeId === product.compositeId).promoPricing, {
+    status: "regular", packingKop: 0,
+  });
+});

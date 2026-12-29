@@ -7,7 +7,7 @@ const { parseOrderItems } = require("../api/order/utils/order-stock");
 const { isProductIdRepair, loadOrderView } = require("../api/order/utils/order-item-changes");
 const { postMatchesItems } = require("./post-body");
 const { matchesDisplay, sameIdentifiers, samePricing } = require("./post-display");
-const { findPostByThread, postsOf, readOrderDisplay, readPostedOrder } = require("./post-reads");
+const { findPostByThread, hasPricing, postsOf, readOrderDisplay, readPostedOrder } = require("./post-reads");
 const { registerOrderPosts } = require("./post-registration");
 const { getPostTables, inPostChannel } = require("./post-tables");
 const { FORWARDED_CONTINUATION, STATUS } = require("./texts");
@@ -158,8 +158,10 @@ const linesMatchPost = async (strapi, order) => {
     }
     return displayMatchesOrder(strapi, reference, order);
   }
-  if (order.orderStatus === STATUS.cancelled || parseOrderItems(order.originalItems) != null) return true;
   const items = parseOrderItems(order.order);
+  const original = parseOrderItems(order.originalItems);
+  if (hasPricing(original) || hasPricing(items)) return false;
+  if (order.orderStatus === STATUS.cancelled || original != null) return true;
   return postMatchesItems(
     posts.map((post) => post.baseText ?? post.text ?? ""),
     Array.isArray(items) ? items : [],

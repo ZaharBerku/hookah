@@ -1,5 +1,47 @@
 [
   {
+    "name": "cost-and-packing",
+    "input": {
+      "orderId": "1002",
+      "firstName": "Test",
+      "lastName": "Buyer",
+      "city": "Київ",
+      "phone": "+380000000000",
+      "warehouse": "Відділення №1",
+      "promocode": "SPECIAL",
+      "promocodeDiscount": 0,
+      "items": [
+        {
+          "compositeId": "cost",
+          "name": "Coal",
+          "price": 123.45,
+          "discount": 0,
+          "quantity": 2,
+          "promoPricing": { "status": "cost", "packingKop": 2000 }
+        },
+        {
+          "compositeId": "fallback",
+          "name": "Bowl",
+          "price": 100,
+          "discount": 10,
+          "quantity": 1,
+          "promoPricing": { "status": "fallback", "packingKop": 0 }
+        },
+        {
+          "compositeId": "regular",
+          "name": "Hose",
+          "price": 50,
+          "discount": 0,
+          "quantity": 1,
+          "promoPricing": { "status": "regular", "packingKop": 0 }
+        }
+      ]
+    },
+    "messages": [
+      "🔄 В обробці\n    № 1002\n    🔔 <b>Нове замовлення</b>\n\n    👤 <b>Ім'я:</b> Test Buyer\n    🏙️ <b>Місто:</b> Київ\n    📞 <b>Телефон:</b> +380000000000\n    🏢 <b>Відділення:</b> Відділення №1\n    ----------------------\n    🛒 <b>Замовлення:</b>\n        ----------------------\n            1️⃣ <b>Назва:</b> Coal\n                 <b>Кількість:</b> 2\n                 <b>Ціна:</b>  123.45грн\n                 <b>Сума:</b> 246.90 грн\n                ---------------------- ----------------------\n            2️⃣ <b>Назва:</b> Bowl\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  100грн\n                 <b>Знижка:</b> 10%\n                ---------------------- ----------------------\n            3️⃣ <b>Назва:</b> Hose\n                 <b>Кількість:</b> 1\n                 <b>Ціна:</b>  50грн\n                 <b>Знижка:</b> 0%\n                ----------------------\n      ----------------------\n      <b>Промокод:</b> SPECIAL (за закупівельною ціною)\n      📦 <b>Пакування:</b> 20 грн\n      💵 <b>Загальна сума:</b> 416.90 грн\n      💵 <b>До сплати:</b> 406.90 грн\n    "
+    ]
+  },
+  {
     "name": "three-items",
     "input": {
       "orderId": "TEST-1001",

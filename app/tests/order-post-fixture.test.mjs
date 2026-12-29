@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { orderAmounts } from "../../admin/src/api/order/utils/order-amounts.js";
 import { patchPostTexts } from "../../admin/src/order-telegram/post-body.js";
 import {
   matchesDisplay,
@@ -13,6 +14,7 @@ import { load, src } from "./helpers/load-ts.mjs";
 const { buildOrderMessages, buildOrderPosts, calculateOrderAmounts } = load(
   resolve(src, "lib/orderMessage.ts")
 );
+const { buildOrderReceipt } = load(resolve(src, "lib/orderReceipt.ts"));
 
 const cases = JSON.parse(
   readFileSync(
@@ -32,6 +34,7 @@ for (const { name, input, messages } of cases) {
 
 for (const { name, input, messages } of cases) {
   test(`display snapshot survives translated labels and edits: ${name}`, () => {
+    const costMode = Boolean(input.items[0].promoPricing);
     const items = input.items.map((item, index) => ({
       ...item,
       compositeId: `sku-${index}`,
@@ -53,7 +56,7 @@ for (const { name, input, messages } of cases) {
       snapshot
     }));
     const lines = posts.flatMap(({ snapshot }, index) => {
-      assert.equal(snapshot.version, 1);
+      assert.equal(snapshot.version, costMode ? 2 : 1);
       assert.equal(snapshot.part, index + 1);
       assert.equal(snapshot.total, messages.length);
       assert.doesNotMatch(
@@ -97,13 +100,17 @@ for (const { name, input, messages } of cases) {
     const edited = patchPostTexts(bases, view, { display });
     assert.equal(edited.length, messages.length);
     assert.match(edited[0], /1️⃣ <s><b>Товар:<\/b> .*<\/s>/);
-    assert.ok(
-      edited
-        .at(-1)
-        .includes(
-          `Total:</b> ${view.totals.amount} грн (було ${view.originalTotals.amount})`
-        )
-    );
+    if (costMode) {
+      assert.match(edited[0], /Пакування:<\/b> 0 грн \(було 20\)/);
+      assert.match(edited[0], /До сплати:<\/b> 140 грн \(було 406\.90\)/);
+    } else
+      assert.ok(
+        edited
+          .at(-1)
+          .includes(
+            `Total:</b> ${view.totals.amount} грн (було ${view.originalTotals.amount})`
+          )
+      );
     assert.ok(edited.every((text) => text.length <= 4096));
     assert.doesNotMatch(edited.join(""), /<b>Назва:|Tom & "|Jerry" <b>/);
     const restored = {
@@ -116,11 +123,105 @@ for (const { name, input, messages } of cases) {
       }))
     };
     assert.deepEqual(patchPostTexts(bases, restored, { display }), bases);
+    if (costMode) {
+      assert.ok(Object.isFrozen(lines[0].promoPricing));
+      assert.notEqual(lines[0].promoPricing, items[0].promoPricing);
+    }
     items[0].name = "Changed after render";
     assert.equal(lines[0].name, input.items[0].name);
     assert.ok(Object.isFrozen(lines[0]));
   });
 }
+
+const mixed = cases.find(({ name }) => name === "cost-and-packing").input;
+
+test("cost and ordinary sale receipts agree with the CMS and charge each order once", () => {
+  const [cost, fallback, regular] = mixed.items;
+  const ordinary = { ...cost, promoPricing: undefined };
+  for (const [items, amount, net, packing] of [
+    [[cost], 266.9, 266.9, 20],
+    [
+      [cost, { ...cost, compositeId: "second", quantity: 1 }],
+      390.35,
+      390.35,
+      20
+    ],
+    [[cost, fallback, regular], 416.9, 406.9, 20],
+    [[fallback, regular], 150, 140],
+    [
+      [{ ...cost, promoPricing: { status: "cost", packingKop: 0 } }],
+      246.9,
+      246.9
+    ],
+    [[ordinary], 246, 246],
+    [[{ ...ordinary, quantity: 3 }], 370, 370],
+    [[{ ...ordinary, price: 399, discount: 12 }], 798, 702],
+    [[{ ...fallback, price: 123.45, discount: 0, quantity: 2 }], 246, 246]
+  ]) {
+    const expected = { amount, amountWithDiscount: net };
+    assert.deepEqual(orderAmounts(items), expected);
+    assert.deepEqual(calculateOrderAmounts(items), expected);
+    const posts = buildOrderPosts({ ...mixed, items }).map((post, i) => ({
+      ...post,
+      messageId: i + 1
+    }));
+    const display = readPostDisplay(posts);
+    assert.deepEqual(display?.totals, [amount, net]);
+    assert.ok(matchesDisplay(display, items));
+    const receipt = buildOrderReceipt("12", JSON.stringify(items));
+    assert.equal(receipt.value, net);
+    assert.equal(receipt.packing, packing);
+    assert.equal(receipt.items.length, items.length);
+    assert.doesNotMatch(
+      JSON.stringify(receipt),
+      /promoPricing|status|packingKop/
+    );
+  }
+});
+
+test("malformed cost metadata cannot fall back to an ordinary receipt or post", () => {
+  const [cost, fallback] = mixed.items;
+  for (const items of [
+    [cost, { ...fallback, promoPricing: undefined }],
+    [{ ...cost, discount: 10 }],
+    [{ ...cost, price: 123.456 }],
+    [{ ...cost, promoPricing: { status: "cost", packingKop: "2000" } }],
+    [{ ...cost, promoPricing: { status: "regular", packingKop: 2000 } }],
+    [cost, { ...cost, promoPricing: { status: "cost", packingKop: 3000 } }]
+  ]) {
+    assert.equal(buildOrderReceipt("12", items), null);
+    assert.throws(() => buildOrderPosts({ ...mixed, items }), /invalid/i);
+  }
+});
+
+test("a multipart cost order keeps its fee in the summary even when that part has no products", () => {
+  const items = Array.from({ length: 20 }, (_, index) => ({
+    ...mixed.items[0],
+    compositeId: "sku-" + index,
+    name: "&".repeat(255)
+  }));
+  const parts = buildOrderPosts({
+    ...mixed,
+    firstName: "&".repeat(100),
+    city: "&".repeat(200),
+    warehouse: "&".repeat(300),
+    promocode: "&".repeat(100),
+    adminUrl: "https://admin.example.test/" + "x".repeat(500),
+    items
+  }).map((part, i) => ({ ...part, messageId: i + 1 }));
+  assert.ok(parts.length > 10);
+  assert.ok(parts.every(({ snapshot }) => snapshot.version === 2));
+  assert.equal(parts.at(-1).snapshot.lines.length, 0);
+  assert.equal(parts.at(-1).snapshot.summary.packingKop, 2000);
+  assert.deepEqual(readPostDisplay(parts)?.totals, [4958, 4958]);
+  assert.equal(
+    parts.filter(({ text }) => text.includes("Пакування:")).length,
+    1
+  );
+  const broken = structuredClone(parts);
+  broken[0].snapshot.version = 1;
+  assert.equal(readPostDisplay(broken), null);
+});
 
 test("display snapshot fits maximal escaped orders with separate first and summary parts", () => {
   const items = Array.from({ length: 20 }, (_, index) => ({
@@ -148,7 +249,7 @@ test("display snapshot fits maximal escaped orders with separate first and summa
 });
 
 test("display snapshot cannot mix unidentified lines into an identified order or exceed storage bounds", () => {
-  const { input } = cases[0];
+  const { input } = cases.find(({ name }) => name === "three-items");
   const first = { ...input.items[0], compositeId: "known" };
   for (const items of [
     [first, input.items[1]],
@@ -161,7 +262,7 @@ test("display snapshot cannot mix unidentified lines into an identified order or
 });
 
 test("an order without product ids is held to the same limits", () => {
-  const { input } = cases[0];
+  const { input } = cases.find(({ name }) => name === "three-items");
   const line = { name: "Old bowl", price: 0, discount: 0, quantity: 20 };
   const render = (items) => buildOrderPosts({ ...input, items });
   const posts = render(Array.from({ length: 20 }, () => line));

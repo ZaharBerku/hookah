@@ -118,6 +118,17 @@ const chunks = (values) => {
 
 const errorDetails = (error) => ({ status: error?.status ?? null, message: scrubCredentials(error?.message ?? error) });
 
+const DATABASE_ERROR_CODE = /^[A-Z0-9_]{2,40}$/;
+
+// A database error can name its statement and the values it carried, so outside the crawl a failed write is told
+// in these words and by the code of the error.
+const writeFailureText = (error) => {
+  const code = typeof error?.code === "string" && DATABASE_ERROR_CODE.test(error.code) ? ` (${error.code})` : "";
+  return `the write to the database failed${code}`;
+};
+
+const writeFailure = (error) => ({ ...errorDetails(error), safeMessage: writeFailureText(error) });
+
 const emptyCounts = () => ({
   listed: 0,
   listingPages: 0,
@@ -970,7 +981,7 @@ const writeObservations = async (ctx) => {
         url: obs.card.url,
         externalId: obs.externalId,
         itemState: obs.item?.state ?? null,
-        ...errorDetails(error),
+        ...writeFailure(error),
       });
     }
   }
@@ -1036,7 +1047,7 @@ const recordMisses = async (ctx, { okRunsOnly = false } = {}) => {
     } catch (error) {
       if (error instanceof RunLostError) throw error;
       run.counts.writeErrors += 1;
-      run.errors.push({ code: "write", url: item.url, externalId: item.externalId, itemState: item.state, ...errorDetails(error) });
+      run.errors.push({ code: "write", url: item.url, externalId: item.externalId, itemState: item.state, ...writeFailure(error) });
     }
   }
 };
@@ -1063,7 +1074,7 @@ const storeListedCounts = async (ctx, runs) => {
       await ctx.ownership.write(() => ctx.strapi.db.query(SUPPLIER_WATCH_UID).update({ where: { id: run.watch.id }, data }));
     } catch (error) {
       if (error instanceof RunLostError) throw error;
-      run.errors.push({ code: "write", url: withoutCredentials(run.watch.listingUrl), externalId: null, itemState: null, ...errorDetails(error) });
+      run.errors.push({ code: "write", url: withoutCredentials(run.watch.listingUrl), externalId: null, itemState: null, ...writeFailure(error) });
     }
   }
 };
@@ -1114,6 +1125,7 @@ const runCrawl = async (options) => {
   let productPages = false;
   let ctx = null;
   let missesCounted = false;
+  let writing = false;
   try {
     const adapter = options.adapter ?? getAdapter(supplier.adapter);
     productPages = adapter.productPageWatches === true;
@@ -1142,6 +1154,7 @@ const runCrawl = async (options) => {
       for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
       await loadCosts(ctx, runs);
     }
+    writing = true;
     // With nothing to write, a lost run would otherwise pass for one that only could not read the site.
     await ctx.ownership.write(async () => {});
     await writeObservations(ctx);
@@ -1154,7 +1167,8 @@ const runCrawl = async (options) => {
     if (missesCounted) await recordMisses(ctx, { okRunsOnly: productPages });
     await storeListedCounts(ctx, runs);
   } catch (error) {
-    reason = { code: error instanceof RunLostError ? error.code : "unexpected-error", ...errorDetails(error) };
+    const lost = error instanceof RunLostError;
+    reason = { code: lost ? error.code : "unexpected-error", ...(writing && !lost ? writeFailure(error) : errorDetails(error)) };
   }
   return {
     supplier: supplierSummary(supplier),
@@ -1219,33 +1233,48 @@ const renewSupplierLock = (strapi, supplier, ownership) => {
   return timer;
 };
 
-// Ends the stored check of every matching row in one statement of the given database: the run status is set
-// and the mark of the run that made the check is taken off.
-const CONFIRMATION_SQL = {
+const FRESH_STATUS_MARKS = [...FRESH_RUN_STATUSES].map(() => "?").join(", ");
+
+// One statement ends the stored checks of a supplier: `confirm` sets the run status of a run's `own` checks and takes
+// its mark off, `mark` flags the `unseen` cards, those a full run did not check that have a confirmed check or none.
+const EVIDENCE_SQL = {
   postgres: {
-    match: "??->>'runOwner' = ? and ??->>'runAt' = ? and ??->>'supplierDocumentId' = ?",
-    set: "jsonb_set(??, '{runStatus}', to_jsonb(?::text)) - 'runOwner'",
+    own: "??->>'runOwner' = ? and ??->>'runAt' = ? and ??->>'supplierDocumentId' = ?",
+    confirm: "jsonb_set(??, '{runStatus}', to_jsonb(?::text)) - 'runOwner'",
+    unseen: `(?? is null or jsonb_typeof(??) = 'null' or ??->>'runStatus' in (${FRESH_STATUS_MARKS})) and coalesce(??->>'missedFullRun', '') <> 'true'`,
+    mark: "jsonb_set(case when jsonb_typeof(??) = 'object' then ?? else '{}'::jsonb end, '{missedFullRun}', 'true'::jsonb)",
   },
   sqlite: {
-    match: "json_extract(??, '$.runOwner') = ? and json_extract(??, '$.runAt') = ? and json_extract(??, '$.supplierDocumentId') = ?",
-    set: "json_remove(json_set(??, '$.runStatus', ?), '$.runOwner')",
+    own: "json_extract(??, '$.runOwner') = ? and json_extract(??, '$.runAt') = ? and json_extract(??, '$.supplierDocumentId') = ?",
+    confirm: "json_remove(json_set(??, '$.runStatus', ?), '$.runOwner')",
+    unseen: `(?? is null or json_type(??) = 'null' or json_extract(??, '$.runStatus') in (${FRESH_STATUS_MARKS})) and coalesce(json_extract(??, '$.missedFullRun'), 0) <> 1`,
+    mark: "json_set(case when json_type(??) = 'object' then ?? else '{}' end, '$.missedFullRun', json('true'))",
   },
 };
 
 // Confirms the dealer checks this very run wrote while it held the supplier, and only on items of this supplier.
-const confirmDealerEvidence = async (strapi, trx, supplier, ownership, startedAt, status) => {
+// A full run also marks the supplier's other cards: start times can repeat, so they cannot tell what a run saw.
+const confirmDealerEvidence = async (strapi, trx, supplier, ownership, startedAt, status, full) => {
   const { client } = strapi.db.dialect;
-  const sql = CONFIRMATION_SQL[client];
+  const sql = EVIDENCE_SQL[client];
   if (!sql) throw new Error(`dealer checks cannot be confirmed on a ${client} database`);
   const meta = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
   const column = meta.attributes.dealerEvidence.columnName;
   const link = meta.attributes.supplier.joinTable;
   const schema = strapi.db.getSchemaName?.();
   const from = (table) => (schema ? trx(table).withSchema(schema) : trx(table));
-  await from(meta.tableName)
-    .whereIn("id", from(link.name).where(link.inverseJoinColumn.name, supplier.id).select(link.joinColumn.name))
-    .whereRaw(sql.match, [column, ownership.token, column, startedAt.toISOString(), column, supplier.documentId])
-    .update({ [column]: trx.raw(sql.set, [column, status]) });
+  const items = from(meta.tableName)
+    .whereIn("id", from(link.name).where(link.inverseJoinColumn.name, supplier.id).select(link.joinColumn.name));
+  const own = [column, ownership.token, column, startedAt.toISOString(), column, supplier.documentId];
+  const confirm = [column, status];
+  if (!full) {
+    await items.whereRaw(sql.own, own).update({ [column]: trx.raw(sql.confirm, confirm) });
+    return;
+  }
+  const unseen = [column, column, column, ...FRESH_RUN_STATUSES, column];
+  await items
+    .whereRaw(`((${sql.own}) or (${sql.unseen}))`, [...own, ...unseen])
+    .update({ [column]: trx.raw(`case when ${sql.own} then ${sql.confirm} else ${sql.mark} end`, [...own, ...confirm, column, column]) });
 };
 
 // A run that lost the lock does not overwrite the status of the run that took it. A usable run of a dealer supplier
@@ -1269,11 +1298,11 @@ const releaseSupplierLock = async (strapi, supplier, ownership, startedAt, statu
       await runTransaction(strapi, async (trx) => {
         const held = await finish();
         statusWritten = true;
-        if (held) await confirmDealerEvidence(strapi, trx, supplier, ownership, startedAt, status);
+        if (held) await confirmDealerEvidence(strapi, trx, supplier, ownership, startedAt, status, full);
       });
     } catch (error) {
       if (!statusWritten) throw error;
-      strapi.log.error(`Supplier watch: the dealer checks of ${supplier.documentId} were not confirmed: ${errorText(error)}`);
+      strapi.log.error(`Supplier watch: the dealer checks of ${supplier.documentId} were not confirmed: ${writeFailureText(error)}`);
       await finish();
     }
   } catch (error) {

@@ -193,6 +193,11 @@ const foreignCheck = (link) => {
   return stored !== null && stored !== undefined && ownEvidence(link) === null ? "identity-unconfirmed" : null;
 };
 
+// A usable full run marks every card of its supplier it did not check, and the mark stays until a run checks
+// the card: start times can repeat or go back, so they alone do not say the latest full run saw it.
+const missedFullRun = (link) =>
+  link.item.state !== "gone" && link.item.dealerEvidence?.missedFullRun === true ? "not-seen-this-run" : null;
+
 const observedAt = (item) => Math.max(toTime(item.lastSeenAt) ?? 0, toTime(item.lastPageAt) ?? 0);
 
 // A run confirms its checks only when it ends usable and still holds the supplier: the card of a run that
@@ -326,7 +331,8 @@ const availability = (link, time) => {
   if (!link.item || !link.supplier) return [REJECTED.unknown, "link-broken"];
   const unused = unusedReason(link, false);
   if (unused && unused !== REPORT_MODE) return [unused, null];
-  const stale = otherSupplierStaleReason(link, time) ?? foreignCheck(link) ?? unconfirmedRun(link) ?? unfinishedRun(link);
+  const stale =
+    otherSupplierStaleReason(link, time) ?? missedFullRun(link) ?? foreignCheck(link) ?? unconfirmedRun(link) ?? unfinishedRun(link);
   const verdict = linkVerdict({ ...link, fresh: stale === null });
   if (verdict.state === "stale") return [REJECTED.unknown, stale];
   if (verdict.state === "out") return [REJECTED.out, verdict.reason];

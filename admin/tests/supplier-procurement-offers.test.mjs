@@ -525,6 +525,9 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       noStockData: await linked(kalyanchik, { inStock: null }),
       pageError: await linked(kalyanchik, { lastPageError: { at: SEEN.toISOString(), status: 500 } }),
       pageNotRead: await linked(kalyanchik, { lastPageAt: new Date(FULL.getTime() - DAY) }),
+      missedByFullRun: await linked(kalyanchik, { evidence: { missedFullRun: true } }),
+      missedUnderAnotherId: await linked(kalyanchik, { evidence: { missedFullRun: true, externalId: "another" } }),
+      goneAndMissed: await linked(kalyanchik, { state: "gone", stateBeforeGone: "linked", evidence: { missedFullRun: true } }),
       ignored: await linked(kalyanchik, { state: "ignored", ignoredBy: "person" }),
       unlistedColour: await linked(kalyanchik, { options: hoseOptions }, "Зелений"),
       colourNotLinked: await linked(kalyanchik, { options: hoseOptions }),
@@ -560,6 +563,9 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       noStockData: ["no-eligible-source", "unknown", "stock-unknown"],
       pageError: ["no-eligible-source", "unknown", "page-error"],
       pageNotRead: ["no-eligible-source", "unknown", "page-not-read-this-run"],
+      missedByFullRun: ["no-eligible-source", "unknown", "not-seen-this-run"],
+      missedUnderAnotherId: ["no-eligible-source", "unknown", "not-seen-this-run"],
+      goneAndMissed: ["no-eligible-source", "out", "supplier-gone"],
       ignored: ["no-eligible-source", "item-ignored", null],
       unlistedColour: ["no-eligible-source", "out", "option-not-listed"],
       colourNotLinked: ["no-eligible-source", "variant-required", null],
@@ -1438,8 +1444,9 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
     return new Date(time.clock);
   };
   // `within` runs the crawl in a run that really holds the supplier and decides how that run ends; `atFirstFetch` reads mid-run.
-  const run = ({ watchDocumentIds = null, loginFailed = false, within = null, atFirstFetch = null } = {}) => {
-    time.clock += DAY;
+  // `startAt` is the time the run starts at instead of a day after the previous one.
+  const run = ({ watchDocumentIds = null, loginFailed = false, within = null, atFirstFetch = null, startAt = null } = {}) => {
+    time.clock = startAt === null ? time.clock + DAY : Date.parse(startAt) - 1000;
     let pending = atFirstFetch;
     const fetchText = async (url) => {
       const observe = pending;
@@ -1682,6 +1689,96 @@ test("procurement offers never take a check from a run that did not finish", { s
     const [a, b] = await read();
     assert.deepEqual(a, [10500, null, "card", "00817-D", "verified"]);
     assert.deepEqual(b, ["no-eligible-source", [["unknown", "not-seen-this-run"]]]);
+  });
+});
+
+test("procurement offers take no card that the latest usable full run did not check", { skip: SKIP_REASON }, async (t) => {
+  const { watches, sections, cards, guest, dealer, run, itemOf, supplierRow, order } = await liveDealer("procurement-membership");
+  const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
+  const unseenA = ["no-eligible-source", [["unknown", "not-seen-this-run"]]];
+  const prices = (a, b) => {
+    dealer.set(sections[0], dealerSection(cards[0], a[0], a[1]));
+    dealer.set(sections[1], dealerSection(cards[1], b[0], b[1]));
+  };
+  const listingA = guest.get(sections[0]);
+  const fullRunWithoutA = async (startAt) => {
+    guest.set(sections[0], "not a listing");
+    try {
+      const partial = await run({ startAt });
+      assert.deepEqual([partial.status, partial.startedAt, partial.crawl.partialRun], ["partial", startAt, false], JSON.stringify(partial.reason));
+      assert.equal(new Date((await supplierRow()).lastFullRunAt).toISOString(), startAt);
+      return partial;
+    } finally {
+      guest.set(sections[0], listingA);
+    }
+  };
+  const hourFrom = (time, hours) => new Date(Date.parse(time) + hours * 60 * 60 * 1000).toISOString();
+
+  prices([130, "817"], [171, "B-01"]);
+  const first = await run();
+  assert.equal(first.status, "ok", JSON.stringify(first.reason));
+  const read = await order();
+  let goodA = [13000, null, "card", "817", "verified"];
+  assert.deepEqual(await read(), [goodA, [17100, null, "card", "B-01", "verified"]]);
+
+  await t.test("a check of another section at the very same time keeps the card of the full run", async () => {
+    prices([130, "817"], [165, "B-02"]);
+    const targeted = await run({ watchDocumentIds: sectionB, startAt: first.startedAt });
+    assert.deepEqual([targeted.status, targeted.startedAt, targeted.crawl.partialRun], ["ok", first.startedAt, true], JSON.stringify(targeted.reason));
+    assert.deepEqual(await read(), [goodA, [16500, null, "card", "B-02", "verified"]]);
+  });
+
+  await t.test("a partial full run at the very same time drops the card it did not see and keeps what is stored for it", async () => {
+    const before = await itemOf("10253");
+    prices([130, "817"], [160, "B-03"]);
+    await fullRunWithoutA(first.startedAt);
+    assert.deepEqual(await read(), [unseenA, [16000, null, "card", "B-03", "verified"]]);
+
+    const { dealerEvidence: check, ...stored } = await itemOf("10253");
+    const { dealerEvidence: checkBefore, ...storedBefore } = before;
+    assert.deepEqual(stored, storedBefore, "price, cost, stock, state and the times of the card are untouched");
+    assert.deepEqual([check.runStatus, check.checkedCostKop, check.colors[0].colorSku, Object.hasOwn(check, "runOwner")], ["ok", 13000, "817", false]);
+    assert.deepEqual([checkBefore.runStatus, checkBefore.runAt], [check.runStatus, check.runAt]);
+  });
+
+  await t.test("a later check of another section at that time does not bring the card back", async () => {
+    prices([130, "817"], [150, "B-04"]);
+    const targeted = await run({ watchDocumentIds: sectionB, startAt: first.startedAt });
+    assert.deepEqual([targeted.status, targeted.startedAt], ["ok", first.startedAt], JSON.stringify(targeted.reason));
+    assert.deepEqual(await read(), [unseenA, [15000, null, "card", "B-04", "verified"]]);
+  });
+
+  let checkedA = null;
+  await t.test("the card is used again once a run checks it", async () => {
+    prices([125, "818"], [150, "B-04"]);
+    checkedA = await run({ watchDocumentIds: sectionA });
+    assert.equal(checkedA.status, "ok", JSON.stringify(checkedA.reason));
+    goodA = [12500, null, "card", "818", "verified"];
+    assert.deepEqual(await read(), [goodA, [15000, null, "card", "B-04", "verified"]]);
+  });
+
+  await t.test("a partial full run whose clock went back drops the card it did not see", async () => {
+    prices([125, "818"], [140, "B-05"]);
+    await fullRunWithoutA(hourFrom(first.startedAt, -1));
+    assert.deepEqual(await read(), [unseenA, [14000, null, "card", "B-05", "verified"]]);
+
+    const later = await run({ watchDocumentIds: sectionB, startAt: hourFrom(checkedA.startedAt, 1) });
+    assert.equal(later.status, "ok", JSON.stringify(later.reason));
+    assert.deepEqual(await read(), [unseenA, [14000, null, "card", "B-05", "verified"]], "a later check of another section leaves it out");
+  });
+
+  await t.test("a card that never had a check is dropped by the full run that did not see it", async () => {
+    prices([130, "817"], [171, "B-01"]);
+    const full = await run({ startAt: hourFrom(checkedA.startedAt, 48) });
+    assert.equal(full.status, "ok", JSON.stringify(full.reason));
+    const goodB = [17100, null, "card", "B-01", "verified"];
+    assert.deepEqual(await read(), [[13000, null, "card", "817", "verified"], goodB]);
+    const { id } = await itemOf("10253");
+    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id }, data: { dealerEvidence: null } });
+    assert.deepEqual(await read(), [[null, 13000, "unknown", null, "review"], goodB], "a card seen before the checks were kept shows its stored cost");
+
+    await fullRunWithoutA(full.startedAt);
+    assert.deepEqual(await read(), [unseenA, goodB]);
   });
 });
 

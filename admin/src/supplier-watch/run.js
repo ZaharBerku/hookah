@@ -65,15 +65,18 @@ const skippedRun = ({ supplier, documentId, mode, requestedMode, startedAt, now,
   refresh: null,
 });
 
+// A failed write is shown in the words the crawl made for it, never in the database's own.
+const reported = ({ safeMessage, ...entry }) => (safeMessage === undefined ? entry : { ...entry, message: safeMessage });
+
 const crawlPart = ({ startedAt, status, reason, partialRun, missesCounted, bannedListings, warnings = [], watches }) => ({
   startedAt,
   status,
-  reason,
+  reason: reason && reported(reason),
   partialRun,
   missesCounted,
   bannedListings,
   warnings,
-  watches,
+  watches: watches.map((watch) => ({ ...watch, errors: watch.errors.map(reported) })),
 });
 
 const describeChange = (change, names) => {
@@ -294,7 +297,7 @@ const runSupplier = async ({
       });
       result.crawl = crawlPart(crawl);
       result.status = crawl.status;
-      result.reason = crawl.reason;
+      result.reason = result.crawl.reason;
       const { apply, refreshResult, applyError } = await evaluate({ strapi, supplier, ownership, mode, crawl, refresh, now });
       result.apply = apply;
       result.refresh = refreshResult;

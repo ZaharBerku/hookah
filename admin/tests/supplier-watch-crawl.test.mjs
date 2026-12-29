@@ -21,6 +21,7 @@ const {
 const { buildDealerEvidence } = require("../src/supplier-watch/dealer-evidence.js");
 const { verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
 const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
+const { buildRunTool } = require("../src/supplier-watch/mcp-tools.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
@@ -300,7 +301,10 @@ test("dealer evidence lifts a known colour choice only through a confirmed read 
 
 // The release of a run on a real SQLite database behind the few calls the supplier lock makes. A row given as
 // a function gets the mark of the run that holds the supplier.
-const sqliteRelease = async (adapter, { rows = [], breakItems = false, statusFails = false, client = "sqlite" } = {}) => {
+const sqliteRelease = async (
+  adapter,
+  { rows = [], breakItems = false, statusFails = false, client = "sqlite", full = false, status = "ok", lost = false } = {}
+) => {
   const db = require("knex")({ client: "better-sqlite3", connection: { filename: ":memory:" }, useNullAsDefault: true });
   const supplier = { id: 1, documentId: `confirm-${adapter}`, adapter };
   const writes = [];
@@ -319,7 +323,8 @@ const sqliteRelease = async (adapter, { rows = [], breakItems = false, statusFai
     const insertRows = async (runOwner) => {
       for (const [id, supplierId, check] of rows) {
         const evidence = typeof check === "function" ? check(runOwner) : check;
-        await db("items").insert({ id, dealer_evidence: evidence === null ? null : JSON.stringify(evidence) });
+        const stored = evidence === null || typeof evidence === "string" ? evidence : JSON.stringify(evidence);
+        await db("items").insert({ id, dealer_evidence: stored });
         await db("items_supplier_lnk").insert({ item_id: id, supplier_id: supplierId });
       }
     };
@@ -346,22 +351,24 @@ const sqliteRelease = async (adapter, { rows = [], breakItems = false, statusFai
           updateMany: async ({ data }) => {
             writes.push(data.lastRunStatus);
             if (statusFails && data.lastRunStatus !== "running") throw new Error("database went away");
-            return { count: 1 };
+            return { count: lost && data.lastRunStatus !== "running" ? 0 : 1 };
           },
         }),
       },
     };
     const startedAt = new Date("2026-12-27T03:00:00.000Z");
-    const outcome = await withSupplierLock({ strapi, supplier, startedAt }, async (ownership) => {
-      await insertRows(ownership.token);
-      return { status: "ok" };
+    let runOwner = null;
+    const outcome = await withSupplierLock({ strapi, supplier, startedAt, full }, async (ownership) => {
+      runOwner = ownership.token;
+      await insertRows(runOwner);
+      return { status };
     });
-    assert.deepEqual(outcome, { locked: true, value: { status: "ok" } });
+    assert.deepEqual(outcome, { locked: true, value: { status } });
     const stored = breakItems ? [] : await db("items").select("id", "dealer_evidence").orderBy("id");
     const checks = stored.map((row) => [row.id, row.dealer_evidence === null ? null : JSON.parse(row.dealer_evidence)]);
     const statuses = Object.fromEntries(checks.map(([id, check]) => [id, check === null ? null : check.runStatus]));
     const marked = checks.filter(([, check]) => check !== null && Object.hasOwn(check, "runOwner")).map(([id]) => id);
-    return { writes, errors, statements, transactions, statuses, marked, supplier, runAt: startedAt.toISOString() };
+    return { writes, errors, statements, transactions, statuses, marked, checks: Object.fromEntries(checks), supplier, runOwner, runAt: startedAt.toISOString() };
   } finally {
     await db.destroy();
   }
@@ -389,11 +396,76 @@ test("dealer evidence of a run is confirmed in one statement on SQLite", async (
   assert.match(statements[0], /json_set/);
 });
 
+test("a usable full run marks the cards of its supplier it did not check, in the statement that confirms its own", async () => {
+  const runAt = "2026-12-27T03:00:00.000Z";
+  const named = { supplierDocumentId: "confirm-kalyanchik-opt", adapter: "kalyanchik-opt", externalId: "1", runAt, colors: [] };
+  const check = (fields = {}) => (runOwner) => ({ ...named, runOwner, runStatus: null, ...fields });
+  const earlier = { ...named, runAt: "2026-12-20T03:00:00.000Z", runStatus: "ok", checkedCostKop: 13000 };
+  const sameTime = { ...named, runStatus: "partial" };
+  const unfinished = { ...named, runStatus: null };
+  const marked = { ...earlier, missedFullRun: true };
+  const rows = [
+    [1, 1, check()],
+    [2, 1, earlier],
+    [3, 1, sameTime],
+    [4, 1, null],
+    [5, 1, "null"],
+    [6, 1, check({ runOwner: "another run of the same time" })],
+    [7, 1, unfinished],
+    [8, 1, marked],
+    [9, 1, "[]"],
+    [10, 2, earlier],
+    [11, 2, null],
+  ];
+  const untouched = {
+    2: earlier,
+    3: sameTime,
+    4: null,
+    5: null,
+    6: { ...named, runOwner: "another run of the same time", runStatus: null },
+    7: unfinished,
+    8: marked,
+    9: [],
+    10: earlier,
+    11: null,
+  };
+
+  const full = await sqliteRelease("kalyanchik-opt", { rows, full: true });
+  assert.deepEqual(full.checks, {
+    ...untouched,
+    1: { ...named, runStatus: "ok" },
+    2: { ...earlier, missedFullRun: true },
+    3: { ...sameTime, missedFullRun: true },
+    4: { missedFullRun: true },
+    5: { missedFullRun: true },
+  });
+  assert.deepEqual([full.statements.length, full.errors, full.writes, full.transactions], [1, [], ["running", "ok"], 1]);
+
+  const partial = await sqliteRelease("kalyanchik-opt", { rows, full: true, status: "partial" });
+  assert.deepEqual([partial.checks[1].runStatus, partial.checks[2], partial.checks[4]], ["partial", { ...earlier, missedFullRun: true }, { missedFullRun: true }]);
+
+  const selective = await sqliteRelease("kalyanchik-opt", { rows });
+  assert.deepEqual(selective.checks, { ...untouched, 1: { ...named, runStatus: "ok" } }, "a run of some watches marks no card");
+
+  for (const status of ["failed", "blocked"]) {
+    const unusable = await sqliteRelease("kalyanchik-opt", { rows, full: true, status });
+    assert.deepEqual(unusable.checks, { ...untouched, 1: { ...named, runOwner: unusable.checks[1].runOwner, runStatus: null } }, status);
+    assert.deepEqual([unusable.statements, unusable.transactions], [[], 0]);
+  }
+
+  const lost = await sqliteRelease("kalyanchik-opt", { rows, full: true, lost: true });
+  assert.deepEqual(lost.checks, { ...untouched, 1: { ...named, runOwner: lost.checks[1].runOwner, runStatus: null } }, "a run that lost the supplier marks no card");
+  assert.deepEqual([lost.statements, lost.errors], [[], []]);
+
+  const retail = await sqliteRelease("kalyanchik-retail", { rows: rows.slice(1), full: true });
+  assert.deepEqual([retail.checks[2], retail.checks[4], retail.statements], [earlier, null, []], "a supplier without dealer checks marks none");
+});
+
 test("dealer evidence that cannot be confirmed leaves the run status saved", async () => {
   const failed = await sqliteRelease("kalyanchik-opt", { breakItems: true });
   assert.deepEqual(failed.writes, ["running", "ok", "ok"], "the status is written again outside the failed transaction");
-  assert.equal(failed.errors.length, 1);
-  assert.match(failed.errors[0], /dealer checks of confirm-kalyanchik-opt were not confirmed: .*no such table/);
+  assert.deepEqual(failed.errors, ["Supplier watch: the dealer checks of confirm-kalyanchik-opt were not confirmed: the write to the database failed (SQLITE_ERROR)"]);
+  assert.match(failed.runOwner, /^[0-9a-f-]{36}$/, "the refused statement named the run, the log does not");
 
   const confirmed = await sqliteRelease("stormhookah");
   assert.deepEqual([confirmed.writes, confirmed.errors, confirmed.transactions], [["running", "ok"], [], 1]);
@@ -1181,6 +1253,16 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const fetchText = async (url) => guest.has(url) ? { url, text: guest.get(url) } : productPage(url);
     const env = { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" };
     // `within(crawl, startedAt, ownership)` is the whole task of a run that holds the supplier; `crawl` runs the crawl in it.
+    const depsOf = ({ useDealer = true, loginFailed = false } = {}) => {
+      const sessionFetchText = async (url, options) => {
+        if (options?.form && !loginFailed) return { url, text: "Account" };
+        if (options?.form || url === `${dealerBase}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
+        await beforeDealerListing(url);
+        return { url, text: dealer.get(url) };
+      };
+      const refresh = async () => ({ ok: true });
+      return { fetchText, refresh, ...(useDealer ? { sessionFetchText, env } : {}) };
+    };
     const run = ({
       useDealer = true,
       crawlOnly = false,
@@ -1190,15 +1272,8 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       crawlOptions = {},
       within = null,
     } = {}) => {
-      const sessionFetchText = async (url, options) => {
-        if (options?.form && !loginFailed) return { url, text: "Account" };
-        if (options?.form || url === `${dealerBase}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
-        await beforeDealerListing(url);
-        return { url, text: dealer.get(url) };
-      };
       nextDay();
-      const refresh = async () => ({ ok: true });
-      const deps = { fetchText, refresh, ...(useDealer ? { sessionFetchText, env } : {}) };
+      const deps = depsOf({ useDealer, loginFailed });
       const direct = (options) =>
         crawlSupplier({ strapi, supplier: supplier.documentId, now: clock, watchDocumentIds, ...deps, ...crawlOptions, ...options });
       if (within) {
@@ -1209,7 +1284,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       if (crawlOnly) return direct();
       return runSupplier({ strapi, supplier: supplier.documentId, now: clock, watchDocumentIds, deps });
     };
-    return { supplier, watches, guest, dealer, run };
+    return { supplier, watches, guest, dealer, run, depsOf };
   };
 
   // Each reading is a second later, so the lock, the crawl and the dealer read get different times.
@@ -1692,7 +1767,11 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       await crawled();
       const checked = await rowOf(second.id);
       assert.equal(checked.externalId, "10256");
-      assert.deepEqual(checked.dealerEvidence, before.dealerEvidence, "a card that has a check keeps it: it already names the old ID");
+      assert.deepEqual(
+        checked.dealerEvidence,
+        { ...before.dealerEvidence, missedFullRun: true },
+        "a card that has a check keeps it, marked as not checked by this full run: it already names the old ID"
+      );
     });
 
     await t.test("a dealer card the run no longer lists", async () => {
@@ -2028,8 +2107,11 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
         [saved.lastRunStatus, new Date(saved.lastRunAt).toISOString(), saved.lastFullRunStatus, new Date(saved.lastFullRunAt).toISOString()],
         ["ok", refused.startedAt, "ok", refused.startedAt]
       );
-      assert.equal(errors.length, 1, JSON.stringify(errors));
-      assert.match(errors[0], new RegExp(`dealer checks of ${supplier.documentId} were not confirmed: .*confirmation refused`));
+      assert.deepEqual(
+        errors,
+        [`Supplier watch: the dealer checks of ${supplier.documentId} were not confirmed: the write to the database failed (P0001)`],
+        "the log names the failure by its code, not by the statement that carries the run's mark"
+      );
     } finally {
       await dropProbes();
     }
@@ -2394,6 +2476,86 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       assert.deepEqual(applied.warnings.map(({ code }) => code), ["supplier-item-changed"]);
     });
   }
+
+  test("a refused write reaches the MCP result and the Telegram report without the words of the database", async () => {
+    const id = "10238";
+    const url = dealerProductUrl(id);
+    const listingUrl = `${dealerBase}write-refused-listing/`;
+    const { supplier, guest, dealer, run, depsOf } = await setupDealerRun([listingUrl], async (url) => ({ url, text: dealerPage(id) }));
+    guest.set(listingUrl, dealerListing([[url, 1500]]));
+    dealer.set(listingUrl, dealerListing([[url, 1100]], { signedIn: true }));
+    assert.equal((await run()).status, "ok");
+    const item = await itemOf(supplier, id);
+    assert.deepEqual([item.dealerEvidence.checkedCostKop, item.dealerEvidence.runStatus], [110000, "ok"]);
+    dealer.set(listingUrl, dealerListing([[url, 1234]], { signedIn: true }));
+
+    // Every update of the card is refused with the row it would write in the message, as SQLite words its errors.
+    const knex = strapi.db.connection;
+    const { tableName } = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+    const refusingTheCard = async (act) => {
+      await knex.raw(`create function echo_refused_row() returns trigger language plpgsql as
+        $$ begin raise exception 'refused %', row_to_json(new); end $$`);
+      await knex.raw(`create trigger echo_refused_row before update on ?? for each row when (new.id = ${Number(item.id)}) execute function echo_refused_row()`, [tableName]);
+      try {
+        return await act();
+      } finally {
+        await knex.raw("drop trigger echo_refused_row on ??", [tableName]);
+        await knex.raw("drop function echo_refused_row()");
+      }
+    };
+    const READ = "plugin::content-manager.explorer.read";
+    const callRunTool = async (readsCost) => {
+      const reports = [];
+      const owners = [];
+      const deps = depsOf();
+      const fetchText = async (...args) => {
+        owners.push((await strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } })).runOwner);
+        return deps.fetchText(...args);
+      };
+      const sendReport = async ({ result }) => {
+        reports.push(formatRunReport(result).join("\n"));
+        return { sent: true, reason: null, messages: 1 };
+      };
+      const context = { userAbility: { can: (action) => action !== READ || readsCost } };
+      const handler = buildRunTool(null, { ...deps, fetchText, sendReport }).createHandler(strapi, context);
+      const output = await refusingTheCard(() => handler({ args: { supplier: supplier.documentId } }));
+      assert.equal(reports.length, 1);
+      assert.match(owners[0], /^[0-9a-f-]{36}$/, "the run held the supplier under its own mark");
+      return { output, shown: [output.content[0].text, JSON.stringify(output.structuredContent), reports[0]], runOwner: owners[0] };
+    };
+    const assertNothingPrivate = ({ shown, runOwner }) => {
+      for (const text of shown) {
+        for (const secret of [runOwner, "runOwner", "checkedCostKop", "dealer_evidence", "123400", "110000", "refused {", tableName]) {
+          assert.equal(text.includes(secret), false, `${secret} is not shown: ${text.slice(0, 300)}`);
+        }
+      }
+    };
+    const refusedWrite = "the write to the database failed (P0001)";
+
+    const refused = await callRunTool(true);
+    const { status, reason, crawl } = refused.output.structuredContent;
+    assert.deepEqual([status, reason, refused.output.isError], ["ok", null, undefined]);
+    assert.deepEqual(crawl.watches[0].errors, [{ code: "write", url, externalId: id, itemState: "new", status: null, message: refusedWrite }]);
+    const { created, updated, unchanged, missed, writeErrors } = crawl.watches[0].counts;
+    assert.deepEqual({ created, updated, unchanged, missed, writeErrors }, { created: 0, updated: 0, unchanged: 0, missed: 0, writeErrors: 1 });
+    assert.ok(refused.shown[0].includes(`${url} — ${refusedWrite}`), refused.shown[0]);
+    assert.ok(refused.shown[2].includes(refusedWrite) && refused.shown[2].includes(url), refused.shown[2]);
+    assertNothingPrivate(refused);
+    const kept = await itemOf(supplier, id);
+    assert.deepEqual([Number(kept.costPrice), kept.dealerEvidence], [1100, item.dealerEvidence], "the refused card stays as it was");
+
+    await knex(tableName).where({ id: item.id }).update({ missed_runs: 1 });
+    const failed = await callRunTool(false);
+    const run2 = failed.output.structuredContent;
+    assert.deepEqual([run2.status, failed.output.isError], ["failed", true]);
+    assert.deepEqual(run2.reason, { code: "unexpected-error", status: null, message: refusedWrite });
+    assert.deepEqual(run2.crawl.reason, run2.reason);
+    assert.deepEqual(run2.crawl.watches[0].errors, [{ code: "write", url, externalId: id, itemState: "new", status: null, message: refusedWrite }]);
+    assert.equal(run2.crawl.watches[0].counts.writeErrors, 1);
+    assert.ok(failed.shown[0].includes(refusedWrite), failed.shown[0]);
+    assertNothingPrivate(failed);
+    assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } })).lastRunStatus, "failed");
+  });
 
   for (const useDealer of [false, true]) {
     test(`keeps stored retail when an unlinked card is invalid (dealer: ${useDealer})`, async () => {

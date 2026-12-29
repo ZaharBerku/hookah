@@ -892,7 +892,9 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       const moved = await reread();
       assert.equal(moved.supplier.documentId, other.documentId);
       assert.equal(first.dealerEvidence.checkedCostKop, 483000);
-      assert.deepEqual(moved.dealerEvidence, visit(site, result.startedAt, null), "a run cannot confirm an item that is no longer its supplier's");
+      const { runOwner, ...unconfirmed } = moved.dealerEvidence;
+      assert.deepEqual(unconfirmed, visit(site, result.startedAt, null), "a run cannot confirm an item that is no longer its supplier's");
+      assert.match(runOwner, /^[0-9a-f-]{36}$/, "the unconfirmed visit still names the run that made it");
       assert.equal(result.crawl.watches[0].counts.writeErrors, 0);
     });
 

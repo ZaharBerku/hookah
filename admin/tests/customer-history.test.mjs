@@ -95,7 +95,7 @@ test("collecting needs a recorded take time, even with an unverified journal ent
   assert.deepEqual(timeline(takenAt), [takenAt]);
 });
 
-test("first parcel received keeps the order open and hides unverified or stale numbers", async () => {
+test("first parcel received stays visible while unverified numbers and invalid dates remain private", async () => {
   const { recipientKey } = await import("../src/order-tracking/store.js");
   const now = Date.now();
   const record = { ...order, phoneNumber: "380506660000", orderStatus: STATUS.shipped };
@@ -115,12 +115,93 @@ test("first parcel received keeps the order open and hides unverified or stale n
   assert.equal(detail().progress.problem, "pending");
   shipments[0] = shipment(1, "refused");
   assert.equal(detail().progress.problem, "refused");
-  for (const extra of [{ recipientKey: "old" }, { checkedAt: now - 86400000 }, { stage: "refused" },
+  shipments[0] = shipment(1, "delivered", { checkedAt: now - 86400000 });
+  assert.deepEqual(detail().progress, { total: 2, delivered: 1, problem: "pending" });
+  assert.equal(detail().parcels[0].ttn, "99000001234001");
+  assert.equal(detail().parcels[0].checkedAt, new Date(now - 86400000).toISOString());
+  for (const extra of [{ recipientKey: "old" }, { checkedAt: now + 86400000 }, { checkedAt: null }, { stage: "refused" },
     { identity: "missing" }, { stage: "unknown" }, { stage: "mismatch" }]) {
     shipments[0] = shipment(1, "delivered", extra);
-    assert.equal(detail().progress.delivered, 0);
+    assert.equal(detail().progress.delivered, null);
     assert.equal(JSON.stringify(detail()).includes("99000001234001"), false);
   }
+});
+
+test("closed parcels distinguish dated exceptions from missing evidence without promising another update", async () => {
+  const { recipientKey } = await import("../src/order-tracking/store.js");
+  const key = recipientKey(order);
+  const checkedAt = Date.now() - 3 * 86400000;
+  const date = new Date(checkedAt).toISOString();
+  const view = (stage, recipient = key, confirmedFor = key) => presentOrder(archived, {
+    ...order, tracking: {
+      total: 1, daily: true, stamp: null, failedFor: key, shipments: [{
+        slot: 1, ttn: "99000001234001", confirmedFor, carrier: { stage, checkedAt, recipientKey: recipient, identity: "missing" },
+      }],
+    },
+  });
+  for (const stage of ["refused", "return", "redirected", "deleted"]) {
+    assert.deepEqual(view(stage).parcels, [{ slot: 1, stage, checkedAt: date }]);
+    assert.deepEqual(view(stage).progress, { total: 1, delivered: null, problem: stage });
+    assert.deepEqual(view(stage, "previous").parcels, [{ slot: 1, stage: "missing", checkedAt: null }]);
+  }
+  assert.deepEqual(view("retry").parcels, [{ slot: 1, stage: "missing", checkedAt: null }]);
+  for (const stage of ["unknown", "mismatch", "old", "linked", "delivered"]) {
+    const missing = view(stage, key, "previous");
+    assert.deepEqual(missing.parcels, [{ slot: 1, stage: "missing", checkedAt: date }]);
+    assert.deepEqual(missing.progress, { total: 1, delivered: null, problem: "missing" });
+  }
+  assert.equal(view("delivered").parcels[0].ttn, "99000001234001");
+  assert.deepEqual(view("delivered").progress, { total: 1, delivered: 1, problem: null });
+});
+
+test("list and detail retain dated receipts after polling stops without changing operational freshness", async (t) => {
+  const { portalApp, SCOPES } = await import("./support/portal.mjs");
+  const { TRACKING, SHIPMENTS, statusStamp, recipientKey } = await import("../src/order-tracking/store.js");
+  const { readTrackingProgress } = await import("../src/order-tracking/progress.js");
+  const app = await portalApp("parcel_history");
+  t.after(() => app.stop());
+  const { strapi, f } = app;
+  const token = await app.makeToken(SCOPES);
+  const { guest, submit } = await app.prepare();
+  const { receipt, ref } = await submit();
+  const id = Number(receipt.transaction_id);
+  const saved = await strapi.db.query("api::order.order").findOne({ where: { id } });
+  const key = recipientKey(saved);
+  const at = Date.now() - 3 * 86400000;
+  const date = new Date(at).toISOString();
+  const query = async (body) => {
+    const response = await app.post("query", { sessionDigest: guest, ...body }, token);
+    assert.equal(response.status, 200);
+    return response.body;
+  };
+  const tracking = () => f.db(TRACKING).where({ order_id: id });
+  await f.db(TRACKING).insert({ order_id: id, version: 1, total: 2 });
+  const carrier = (stage) => JSON.stringify({ stage, identity: "matched", checkedAt: at, recipientKey: key });
+  await f.db(SHIPMENTS).insert([
+    { order_id: id, slot: 1, ttn: "99000001234001", carrier: carrier("delivered") },
+    { order_id: id, slot: 2, ttn: "99000001234002", carrier: carrier("accepted") },
+  ]);
+  const check = async (orderStatus, manual, delivered, problem, numbers = true) => {
+    await f.orders().where({ id }).update({ status: orderStatus });
+    await tracking().update({ status_stamp: manual ? null : statusStamp({ ...saved, orderStatus }) });
+    const detail = await query({ kind: "detail", ref });
+    const [summary] = (await query({ kind: "list" })).items;
+    for (const item of [detail, summary]) {
+      assert.equal(item.status, orderStatus);
+      assert.deepEqual(item.progress, { total: 2, delivered, problem });
+      assert.equal(item.trackingCheckedAt, numbers ? date : null);
+    }
+    assert.deepEqual(detail.parcels.map((p) => p.ttn), numbers ? ["99000001234001", "99000001234002"] : [undefined, undefined]);
+    assert.equal(JSON.stringify(summary).includes("99000001234"), false);
+    assert.equal((await readTrackingProgress(strapi, [id])).get(id).delivered, 0);
+  };
+  await check(STATUS.shipped, false, 1, "pending");
+  await check(STATUS.cancelled, true, 1, null);
+  await f.db(SHIPMENTS).where({ order_id: id, slot: 2 }).update({ carrier: carrier("delivered") });
+  await check(STATUS.done, false, 2, null);
+  await check(STATUS.done, true, 2, null);
+  await f.orders().where({ id }).update({ other_recipient: JSON.stringify({ name: "Other", phone: "+380500000111" }) });
+  await check(STATUS.done, true, null, "missing", false);
 });
 
 test("same-date pages apply grants and filters before the cursor and recheck after revocation", async (t) => {

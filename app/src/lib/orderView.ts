@@ -37,6 +37,7 @@ const line = z.object({
 });
 const exception = z.enum([
   "pending",
+  "missing",
   "refused",
   "return",
   "redirected",
@@ -67,10 +68,11 @@ const summary = access.extend({
   archived: z.boolean(),
   paymentMethod: z.enum(["cod", "transfer"]).nullable(),
   items: z.array(line),
+  trackingCheckedAt: instant.optional(),
   progress: z
     .object({
       total: positive,
-      delivered: count,
+      delivered: count.nullable(),
       problem: exception.nullable()
     })
     .nullable(),

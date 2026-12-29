@@ -3,7 +3,7 @@
 const { ACTIVE, STATUS, REASON } = require("../api/order/utils/order-domain");
 const { instant, timelineOf } = require("./conversation");
 const { saleOf, originalLines } = require("./money");
-const { publicProgress, parcelView } = require("./parcels");
+const { parcelView } = require("./parcels");
 const { deliveryTypeOf, ownDelivery } = require("./recipient");
 const { orderAmounts } = require("../api/order/utils/order-item-changes");
 
@@ -24,7 +24,7 @@ function orderAccess(actor, order) {
   };
 }
 
-function summaryOf(actor, order) {
+function summaryOf(actor, order, { progress = null, trackingCheckedAt = null } = {}) {
   const { items, money } = saleOf(order);
   const statusCode = Object.keys(STATUS).find((key) => STATUS[key] === order.orderStatus) ?? "unknown";
   return {
@@ -32,7 +32,7 @@ function summaryOf(actor, order) {
     paymentMethod: ["cod", "transfer"].includes(order.paymentMethod) ? order.paymentMethod : null,
     active: ACTIVE.includes(order.orderStatus), statusCode, guest: actor.source === "guest", archived: actor.access === "view",
     collecting: statusCode === "confirmed" && Boolean(instant(order.takenAt)),
-    items, money, progress: publicProgress(order.progress),
+    items, money, progress, trackingCheckedAt,
   };
 }
 

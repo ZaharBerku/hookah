@@ -135,6 +135,44 @@ test("a new device reads a list and detail with only an account cookie and versi
   }
 });
 
+test("private views retain carrier dates and show a missing receipt without a zero count", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { createLoader } = await import("./support/load-tsx.mjs");
+  const { OrderStatus } = createLoader({
+    "next-intl": {
+      useLocale: () => "uk",
+      useTranslations: () => (name) => name
+    }
+  })(resolve(src, "componets/organisms/OrderHistory/OrderFacts.tsx"));
+  const trackingCheckedAt = "2026-12-23T17:29:00.000Z";
+  const progress = { delivered: null, total: 1, problem: "missing" };
+  const item = { ...list.items[0], progress, trackingCheckedAt };
+  const parcel = { slot: 1, stage: "missing", checkedAt: trackingCheckedAt };
+  globalThis.fetch = async (_, init) =>
+    Response.json(
+      JSON.parse(init.body).kind === "list"
+        ? { ...list, items: [item] }
+        : { ...detail, progress, trackingCheckedAt, parcels: [parcel] }
+    );
+  const orders = await call({ kind: "list" });
+  assert.equal(orders.status, 200);
+  assert.deepEqual(orders.body.items, [item]);
+  const result = await call({ kind: "detail", ref });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.parcels, [parcel]);
+  const render = (order) =>
+    renderToStaticMarkup(createElement(OrderStatus, { order }));
+  const markup = render(item);
+  assert.doesNotMatch(markup, /received|pending/);
+  assert.match(markup, /parcel.missing/);
+  assert.ok(markup.includes(trackingCheckedAt));
+  assert.match(
+    render({ ...item, progress: { ...progress, delivered: 1, problem: null } }),
+    /received/
+  );
+});
+
 test("empty and guest history need no account and strict requests cannot name someone else", async () => {
   const empty = {
     items: [],
@@ -170,7 +208,7 @@ test("empty and guest history need no account and strict requests cannot name so
   assert.equal(received[0].sessionDigest.length, 64);
 });
 
-test("legacy delivery is resolved by full address, previewed and checked again before saving", async () => {
+async function deliveryRoute() {
   const { createLoader } = await import("./support/load-tsx.mjs");
   const loadRoute = createLoader({
     "@/utils/helpers/getClientIp": { getClientIp: async () => "127.0.0.1" },
@@ -179,7 +217,7 @@ test("legacy delivery is resolved by full address, previewed and checked again b
     }
   });
   const { POST } = loadRoute(resolve(src, "app/api/orders/delivery/route.ts"));
-  const send = async (input) => {
+  return async (input) => {
     const response = await POST(
       new NextRequest(origin + "/api/orders/delivery", {
         method: "POST",
@@ -195,6 +233,10 @@ test("legacy delivery is resolved by full address, previewed and checked again b
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     return { status: response.status, body: await response.json() };
   };
+}
+
+test("legacy delivery is resolved by full address, previewed and checked again before saving", async () => {
+  const send = await deliveryRoute();
   const cityLabel = "м. Київ, Київська обл.";
   const warehouseLabel = "Відділення №7 — Київ";
   const delivery = { deliveryType: "warehouse", cityLabel, warehouseLabel };
@@ -276,6 +318,163 @@ test("legacy delivery is resolved by full address, previewed and checked again b
       fromOrder: { ref, version }
     }
   ]);
+});
+
+async function warehouseDirectory() {
+  const send = await deliveryRoute();
+  const city = {
+    Ref: "S",
+    DeliveryCity: "C",
+    Present: "м. Київ, Київська обл."
+  };
+  const branch = {
+    Ref: "W",
+    SettlementRef: "S",
+    CityRef: "C",
+    WarehouseStatus: "Working",
+    Number: "7",
+    Description: "Відділення №7 — Київ",
+    DescriptionRu: "Отделение №7 — Киев"
+  };
+  const delivery = {
+    deliveryType: "warehouse",
+    cityLabel: city.Present,
+    warehouseLabel: branch.Description
+  };
+  const state = { calls: [], writes: 0, rows: [branch], numberOnly: false };
+  globalThis.fetch = async (url, init) => {
+    assert.equal(init.method, "POST");
+    assert.equal(init.cache, "no-store");
+    assert.equal(new URL(url).search, "");
+    if (url.endsWith("/portal/query"))
+      return Response.json({
+        delivery,
+        profileRevision: 3,
+        version: "a".repeat(64)
+      });
+    if (url.endsWith("/profile/update")) {
+      state.writes++;
+      return Response.json({ sessionVersion });
+    }
+    const { calledMethod, methodProperties: query } = JSON.parse(init.body);
+    if (calledMethod === "searchSettlements")
+      return Response.json({
+        success: true,
+        data: [{ Addresses: [city], TotalCount: 1 }]
+      });
+    const { FindByString, Language, SettlementRef, Limit, Page } = query;
+    assert.equal(SettlementRef, "S");
+    state.calls.push([FindByString, Language]);
+    if (state.truncate && Page === "2")
+      return Response.json({ success: true, data: [] });
+    const rows = state.rows.filter((row) => {
+      const text = Language === "ru" ? row.DescriptionRu : row.Description;
+      return state.numberOnly
+        ? row.Number.includes(FindByString)
+        : text.includes(FindByString);
+    });
+    return Response.json({
+      success: true,
+      data: rows.slice((Page - 1) * Limit, Page * Limit),
+      info: { totalCount: rows.length }
+    });
+  };
+  return { send, state, delivery, branch };
+}
+
+test("both warehouse labels recover a unique branch among over 750 number matches", async () => {
+  const { send, state, delivery, branch } = await warehouseDirectory();
+  state.rows.unshift(
+    ...Array.from({ length: 801 }, (_, index) => ({
+      ...branch,
+      Ref: "other-" + index,
+      Number: String(7000 + index),
+      Description: "Відділення №" + (7000 + index),
+      DescriptionRu: "Отделение №" + (7000 + index)
+    }))
+  );
+  for (const label of [branch.Description, branch.DescriptionRu]) {
+    delivery.warehouseLabel = label;
+    state.calls.length = 0;
+    const preview = await send({ kind: "preview" });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.body.delivery.warehouseRef, "W");
+    assert.equal(preview.body.delivery.warehouseLabel, branch.Description);
+    assert.deepEqual(state.calls, [
+      [label, "uk"],
+      [label, "ru"]
+    ]);
+  }
+  assert.equal(state.writes, 0);
+});
+
+test("an ambiguous exact warehouse label cannot fall back to a number or survive the save recheck", async () => {
+  const { send, state, branch } = await warehouseDirectory();
+  const preview = await send({ kind: "preview" });
+  assert.equal(preview.status, 200);
+  const save = () => send({ kind: "save", preview: preview.body });
+  const duplicate = { ...branch, Ref: "another" };
+  for (const extra of [
+    duplicate,
+    { ...duplicate, Description: "Other", DescriptionRu: branch.Description },
+    { ...branch, WarehouseStatus: "Closed" }
+  ]) {
+    state.rows = [extra, branch];
+    assert.equal((await save()).status, 409);
+  }
+  state.rows = [
+    branch,
+    ...Array.from({ length: 14 }, (_, i) => ({
+      ...branch,
+      Ref: "other-" + i,
+      Description: branch.Description + " extra"
+    })),
+    duplicate
+  ];
+  assert.equal((await save()).status, 409);
+  state.truncate = true;
+  assert.equal((await save()).status, 409, "missing last page");
+  assert.equal(
+    state.calls.some(([text]) => text === "7"),
+    false
+  );
+  assert.equal(state.writes, 0);
+});
+
+test("legacy number fallback still requires the full address, matching branch and complete directory results", async () => {
+  const { send, state, branch } = await warehouseDirectory();
+  state.numberOnly = true;
+  const preview = () => send({ kind: "preview" });
+  const result = await preview();
+  assert.equal(result.status, 200);
+  assert.deepEqual(state.calls, [
+    [branch.Description, "uk"],
+    [branch.Description, "ru"],
+    ["7", "uk"]
+  ]);
+  for (const conflict of [
+    { SettlementRef: "elsewhere" },
+    { CityRef: "elsewhere" },
+    { Number: "17" },
+    { WarehouseStatus: "Closed" },
+    { Description: "Other" },
+    { DenyToSelect: 1 }
+  ]) {
+    state.rows = [{ ...branch, ...conflict }];
+    assert.equal((await preview()).status, 409);
+  }
+  state.rows = [
+    branch,
+    ...Array.from({ length: 800 }, (_, i) => ({
+      ...branch,
+      Ref: "other-" + i,
+      Description: "Other"
+    }))
+  ];
+  state.calls.length = 0;
+  assert.equal((await preview()).status, 409);
+  assert.equal(state.calls.length, 3);
+  assert.equal(state.writes, 0);
 });
 
 test("a lost grant never degrades into a temporary error for private views", async () => {

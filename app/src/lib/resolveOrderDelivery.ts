@@ -44,11 +44,13 @@ type Row = Record<string, string>;
 const normalized = (value?: string) =>
   value?.trim().replace(/\s+/g, " ").normalize("NFC").toLowerCase();
 
+// Only a complete search with no match (undefined) permits a broader search.
 async function findUnique(
   lookup: Record<string, string>,
   matches: Parameters<Row[]["filter"]>[0]
 ) {
   const seen = new Set<string>();
+  let expected: number | undefined;
   let found: Row | undefined;
   for (let page = 1; page <= LOOKUP_LAST_PAGE; page++) {
     const parsed = parseCarrierLookup(
@@ -60,24 +62,72 @@ async function findUnique(
     const { data, info } = await response.json();
     const settlements = lookup.method === "searchSettlements";
     const rows: Row[] = settlements ? data?.[0]?.Addresses : data;
-    const total = Number(
-      settlements ? data?.[0]?.TotalCount : info?.totalCount
-    );
     if (!Array.isArray(rows)) return null;
+    const count = settlements ? data?.[0]?.TotalCount : info?.totalCount;
+    if (count != null) {
+      const total = Number(count);
+      if (
+        !Number.isSafeInteger(total) ||
+        total < 0 ||
+        total > LOOKUP_LAST_PAGE * LOOKUP_PAGE_SIZE ||
+        (expected !== undefined && total !== expected)
+      )
+        return null;
+      expected = total;
+    }
     const before = seen.size;
     for (const row of rows) {
-      if (!row.Ref) return null;
+      if (!row?.Ref) return null;
       seen.add(row.Ref);
     }
     for (const match of rows.filter(matches)) {
-      if (found && found.Ref !== match.Ref) return null;
+      if (found) return null;
       found = match;
     }
-    if (total > 0 ? seen.size >= total : rows.length < LOOKUP_PAGE_SIZE)
-      return found;
+    if (expected === undefined) {
+      if (rows.length < LOOKUP_PAGE_SIZE) return found;
+    } else if (seen.size >= expected) {
+      return seen.size === expected ? found : null;
+    }
     if (before === seen.size) break;
   }
   return null;
+}
+
+async function findWarehouse(settlement: Row, warehouseLabel: string) {
+  const target = normalized(warehouseLabel);
+  const number = warehouseLabel.match(/№\s*(\d+)/u)?.[1];
+  const search = async (findByString: string, location: "uk" | "ru") => {
+    const row = await findUnique(
+      {
+        method: "getWarehouses",
+        settlementRef: settlement.Ref,
+        findByString,
+        location
+      },
+      (item) =>
+        [item.Description, item.DescriptionRu].some(
+          (text) => normalized(text) === target
+        )
+    );
+    if (
+      row &&
+      (!row.Description ||
+        row.SettlementRef !== settlement.Ref ||
+        row.CityRef !== settlement.DeliveryCity ||
+        (number && row.Number != null && String(row.Number) !== number) ||
+        row.WarehouseStatus !== "Working" ||
+        warehouseUnavailable(row))
+    )
+      return null;
+    return row;
+  };
+  const text = warehouseLabel.slice(0, LOOKUP_TEXT_LIMIT);
+  const uk = await search(text, "uk");
+  if (uk === null) return null;
+  const ru = await search(text, "ru");
+  if (ru === null || (uk && ru && uk.Ref !== ru.Ref)) return null;
+  return uk ?? ru ?? (number ? search(number, "uk") : null);
 }
 
 export async function resolveOrderDelivery(
@@ -105,27 +155,8 @@ export async function resolveOrderDelivery(
       profileRevision,
       delivery: { ...delivery, ...common }
     });
-  const target = normalized(delivery.warehouseLabel);
-  const number = delivery.warehouseLabel.match(/№\s*(\d+)/u)?.[1];
-  const warehouse = await findUnique(
-    {
-      method: "getWarehouses",
-      settlementRef: match.Ref,
-      findByString:
-        number || delivery.warehouseLabel.slice(0, LOOKUP_TEXT_LIMIT)
-    },
-    (row) =>
-      row.SettlementRef === match.Ref &&
-      row.CityRef === match.DeliveryCity &&
-      [row.Description, row.DescriptionRu].some(
-        (text) => normalized(text) === target
-      )
-  );
-  if (
-    warehouse?.WarehouseStatus !== "Working" ||
-    warehouseUnavailable(warehouse)
-  )
-    return null;
+  const warehouse = await findWarehouse(match, delivery.warehouseLabel);
+  if (!warehouse) return null;
   return deliveryPreview.parse({
     version,
     profileRevision,

@@ -21,6 +21,8 @@ async function count(strapi, lane, key, max) {
 
 const limitIp = (strapi, lane, ip) => count(strapi, lane + ":ip", ip, lane === "mail" ? 30 : 60);
 const limitAddress = (strapi, lane, email) => count(strapi, lane + ":address", email, lane === "mail" ? 6 : 10);
+const limitOrderReadIp = (strapi, ip) => count(strapi, "portalQuery:aggregate", ip, 1200);
+const limitOrderReader = (strapi, kind, session) => count(strapi, "portalQuery:" + kind, session, 120);
 
 async function lockEmail(trx, email) {
   if (trx.client.dialect === "postgresql") {
@@ -28,4 +30,4 @@ async function lockEmail(trx, email) {
   }
 }
 
-module.exports = { limitAddress, limitIp, lockEmail };
+module.exports = { limitAddress, limitIp, limitOrderReadIp, limitOrderReader, lockEmail };

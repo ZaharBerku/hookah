@@ -1,5 +1,6 @@
 "use strict";
 
+const { hash } = require("node:crypto");
 const { deliveryRecipient } = require("../order-portal/recipient");
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
@@ -12,6 +13,7 @@ const ACCEPTED = new Set(["4", "41", "5", "6", "7", "8", "101"]);
 const RECEIVED = new Set(["9", "10", "11"]);
 const MAX_DAY = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const BLOCKED = new Set(["mismatch", "old", "return", "refused", "deleted", "redirected"]);
+const SETTLED = new Set(["created", "accepted", "delivered"]);
 const kyiv = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Kyiv", dateStyle: "short", timeStyle: "medium" });
 
 const carrierTime = (value) => {
@@ -183,7 +185,7 @@ const assess = (order, row, now, previous, key = recipientKey(order)) => {
   if (!row) return Object.keys(conflicts).length ? { ...previous, conflicts } : withMasks({ stage: "retry" });
   const stage = stageOf(order, row, now);
   if (BLOCKED.has(stage)) return { stage };
-  const direct = ["created", "accepted", "delivered"].includes(stage);
+  const direct = SETTLED.has(stage);
   const checks = recipientChecks(deliveryRecipient(order), row);
   for (const [field, result] of Object.entries(checks)) {
     if (result === "mismatch") conflicts[field] = key;
@@ -202,22 +204,45 @@ const assess = (order, row, now, previous, key = recipientKey(order)) => {
   return withMasks({ stage, identity: variant || masked.size ? "missing" : checks.phone });
 };
 
+const verifiedRecipient = ({ carrier, confirmedFor }, key) =>
+  carrier.identity === "matched" || (carrier.identity === "missing" && confirmedFor === key);
+
+const dated = (at, now) => Number.isSafeInteger(at) && at > 0 && at <= now;
+const parcelKey = (shipment, key) => hash("sha256", key + ":" + shipment.ttn);
+
+const buyerObservation = (shipment, key, now) => {
+  const carrier = shipment?.carrier;
+  if (carrier?.recipientKey !== key || !dated(carrier.checkedAt, now)) return null;
+  if (carrier.stage !== "retry") return carrier;
+  const saved = carrier.lastVerified;
+  if (!SETTLED.has(saved?.stage) || !dated(saved.checkedAt, carrier.checkedAt) ||
+      saved.parcelKey !== parcelKey(shipment, key) ||
+      !verifiedRecipient({ carrier: saved, confirmedFor: shipment.confirmedFor }, key)) return null;
+  return saved;
+};
+
 const observe = (shipment, order, rows, key, checkedAt) => {
   const previous = shipment.carrier;
   const permanent = BLOCKED.has(previous?.stage) && previous.stage !== "mismatch";
-  const result = permanent ? previous : assess(order, rows?.get(shipment.ttn), checkedAt, previous, key);
+  if (permanent) return { ...shipment, confirmedFor: null };
+  const row = rows?.get(shipment.ttn);
+  const result = assess(order, row, checkedAt, previous, key);
   const confirmedFor = !BLOCKED.has(result.stage) && shipment.confirmedFor === key ? key : null;
-  return {
-    ...shipment,
-    confirmedFor,
-    carrier: { ...result, identity: result.identity ?? null, recipientKey: key, checkedAt },
-  };
+  if (!row && result.stage === "mismatch") return { ...shipment, confirmedFor, carrier: result };
+  const carrier = { ...result, identity: result.identity ?? null, recipientKey: key, checkedAt };
+  if (result.stage === "retry") {
+    const last = buyerObservation(shipment, key, checkedAt);
+    if (SETTLED.has(last?.stage) && verifiedRecipient({ carrier: last, confirmedFor }, key)) {
+      // Keep one dated display fact. Only the top-level observation can drive a transition.
+      carrier.lastVerified = {
+        parcelKey: parcelKey(shipment, key), stage: last.stage, identity: last.identity, checkedAt: last.checkedAt,
+      };
+    }
+  }
+  return { ...shipment, confirmedFor, carrier };
 };
-
-const verifiedRecipient = ({ carrier, confirmedFor }, key) =>
-  carrier.identity === "matched" || (carrier.identity === "missing" && confirmedFor === key);
 
 const provenReceipt = (shipment, key) =>
   shipment.carrier.stage === "delivered" && verifiedRecipient(shipment, key);
 
-module.exports = { assess, observe, BLOCKED, verifiedRecipient, provenReceipt };
+module.exports = { assess, observe, BLOCKED, SETTLED, buyerObservation, verifiedRecipient, provenReceipt };

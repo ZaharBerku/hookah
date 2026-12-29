@@ -46,6 +46,10 @@ const grantGuest = (strapi, orderDocumentId, sessionDigest, expiresAt) =>
 
 const isGuest = (record) => record?.source === "guest" && !record.customerId && record.access === "none";
 
+const activeGuest = (strapi, sessionDigest) => isDigest(sessionDigest) && strapi.db.query(SESSION).findOne({
+  where: { sessionDigest, expiresAt: { $gt: Date.now() } }, select: ["id"],
+});
+
 async function authorize(strapi, record, { sessionDigest, customerSessionDigest }) {
   if (!isGuest(record)) return requireOwner(strapi, record, customerSessionDigest);
   if (!isDigest(sessionDigest)) throw denied();
@@ -53,8 +57,7 @@ async function authorize(strapi, record, { sessionDigest, customerSessionDigest 
     where: { orderDocumentId: record.orderDocumentId, sessionDigest, expiresAt: { $gt: Date.now() } },
   });
   if (!guest) throw denied();
-  const session = await strapi.db.query(SESSION).findOne({ where: { sessionDigest, expiresAt: { $gt: Date.now() } } });
-  if (!session) throw denied();
+  if (!await activeGuest(strapi, sessionDigest)) throw denied();
   return { ref: record.ref, access: "manage", source: "guest" };
 }
 
@@ -133,5 +136,5 @@ async function restore(strapi, code, newSession) {
 }
 
 module.exports = {
-  guestSession, openGuest, revokeGuest, grantGuest, authorize, withOrderRef, readOrder, orderView, issueTransferCode, restore,
+  guestSession, activeGuest, openGuest, revokeGuest, grantGuest, authorize, withOrderRef, readOrder, orderView, issueTransferCode, restore,
 };

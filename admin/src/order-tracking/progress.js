@@ -3,7 +3,7 @@
 const { SHIPPING_FIELDS } = require("../order-portal/recipient");
 
 const { ORDER_UID } = require("../api/order/utils/order-stock");
-const { BLOCKED, verifiedRecipient, provenReceipt } = require("./evidence");
+const { BLOCKED, SETTLED, verifiedRecipient, provenReceipt } = require("./evidence");
 const { MAX_DOCUMENTS } = require("./nova");
 const { notifiedCodes } = require("./push");
 const {
@@ -15,12 +15,10 @@ const PROBLEM_PRIORITY = Object.freeze([
   "slots", "verify", "manual", "transition", "unknown", "stale", "retry",
 ]);
 
-const SETTLED = new Set(["created", "accepted", "delivered"]);
-
 const settledEvidence = (shipments, key) => shipments.length > 0 &&
   shipments.every(({ carrier }) => carrier?.recipientKey === key && SETTLED.has(carrier.stage));
 
-const progressOf = ({ total, shipments, daily }, key, now, manual = false, buyer = false) => {
+const progressOf = ({ total, shipments, daily }, key, now, manual = false) => {
   const result = { total, registered: shipments.length, delivered: 0, accepted: 0, problem: null };
   if (!total && !shipments.length) return result;
   const problems = new Set();
@@ -31,7 +29,7 @@ const progressOf = ({ total, shipments, daily }, key, now, manual = false, buyer
     const { carrier } = shipment;
     if (!carrier) continue;
     const { stage } = carrier;
-    if (BLOCKED.has(stage) && (!buyer || freshEvidence(carrier, key, now, daily ? SWEEP_MS : POLL_MS))) {
+    if (BLOCKED.has(stage)) {
       problems.add(stage);
     } else if (!freshEvidence(carrier, key, now, daily ? SWEEP_MS : POLL_MS)) {
       problems.add("stale");
@@ -50,7 +48,7 @@ const progressOf = ({ total, shipments, daily }, key, now, manual = false, buyer
   return result;
 };
 
-const readTrackingProgress = async (strapi, orderIds, now = Date.now(), { buyer = false } = {}) => {
+const readTrackingProgress = async (strapi, orderIds, now = Date.now(), { project } = {}) => {
   const result = new Map();
   for (let i = 0; i < orderIds.length; i += 200) {
     const ids = orderIds.slice(i, i + 200);
@@ -68,14 +66,19 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now(), { buyer 
       const total = group[0]?.total ?? 0;
       const parcels = group.filter((row) => row.slot != null);
       const shipments = parcels.map((row) => ({
-        slot: row.slot, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
+        slot: row.slot, ttn: row.ttn, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
       }));
-      const manual = group[0]?.status_stamp !== statusStamp(order);
       const key = recipientKey(order);
       const daily = group[0]?.settled_at != null && settledEvidence(shipments, key) &&
         parcels.every((row) => notified.has(row.ttn));
-      const progress = progressOf({ total, shipments, daily }, key, now, manual, buyer);
-      if (!manual && group[0]?.failed_for === key) progress.problem = "transition";
+      const tracking = { total, shipments, daily, stamp: group[0]?.status_stamp, failedFor: group[0]?.failed_for };
+      if (project) {
+        result.set(order.id, project({ ...order, tracking }, now));
+        continue;
+      }
+      const manual = tracking.stamp !== statusStamp(order);
+      const progress = progressOf(tracking, key, now, manual);
+      if (!manual && tracking.failedFor === key) progress.problem = "transition";
       result.set(order.id, progress);
     }
   }

@@ -7,6 +7,99 @@ let app;
 before(async () => { app = await portalApp("portal_access"); });
 after(() => app?.stop());
 
+test("customer and guest reads share an IP but have separate bounded session quotas", async (t) => {
+  const token = await app.makeToken(SCOPES);
+  const customer = await app.account();
+  const guest = digest();
+  const ip = "192.0.2.61";
+  const buyers = [];
+  for (const account of [customer, undefined]) {
+    const identity = account
+      ? { customerSessionDigest: account.sessionDigest, sessionVersion: account.sessionVersion }
+      : { sessionDigest: guest };
+    const refs = [];
+    for (let i = 0; i < 2; i++) {
+      const attempt = await app.prepare({}, account ? undefined : guest, account);
+      refs.push((await attempt.submit()).ref);
+    }
+    const read = (body) => app.post("query", { ip, ...identity, ...body }, token);
+    buyers.push({ read, refs });
+  }
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  for (const { read, refs } of buyers) {
+    const first = await read({ kind: "list", limit: 1 });
+    assert.equal(first.status, 200);
+    const second = await read({ kind: "list", limit: 1, cursor: first.body.nextCursor });
+    assert.deepEqual([...first.body.items, ...second.body.items].map((row) => row.ref).sort(), refs.sort());
+    assert.equal((await read({ kind: "overview" })).body.activeCount, 2);
+  }
+  for (let i = 3; i < 120; i++) {
+    for (const { read, refs } of buyers) {
+      const reply = await read({ kind: "detail", ref: refs[i % 2] });
+      assert.equal(reply.status, 200, "refresh " + i);
+      assert.equal(reply.body.ref, refs[i % 2]);
+    }
+  }
+  for (const [index, { read, refs }] of buyers.entries()) {
+    const extra = index ? { customerSessionDigest: digest() } : { sessionDigest: digest() };
+    for (const query of [{ kind: "list" }, { kind: "overview" }, { ref: refs[0] }, { kind: "detail", ref: refs[1] },
+      { kind: "delivery", ref: refs[0] }]) {
+      const reply = await read({ ...query, ...extra, ip: "192.0.2.62" });
+      assert.equal(reply.status, 429);
+      assert.deepEqual(reply.body, { error: "RATE_LIMITED" });
+    }
+  }
+  const other = await app.prepare();
+  assert.equal((await app.post("query", { ip, kind: "list", sessionDigest: other.guest }, token)).status, 200);
+});
+
+test("invalid sessions and access failures keep the original IP quota separately from valid reads", async (t) => {
+  const token = await app.makeToken(SCOPES);
+  const active = await app.prepare();
+  const { ref } = await active.submit();
+  const other = await app.prepare();
+  const expired = await app.prepare();
+  await app.f.db("order_sessions").where({ session_digest: expired.guest }).update({ expires_at: Date.now() - 1000 });
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const ip = "192.0.2.63";
+  const post = (payload) => app.post("query", { ip, ...payload }, token);
+  for (let i = 0; i < 15; i++) {
+    for (const credentials of [
+      { sessionDigest: digest() }, { customerSessionDigest: digest() },
+      { sessionDigest: expired.guest }, { sessionDigest: other.guest },
+    ]) {
+      assert.equal((await post({ ...credentials, ref })).status, 403);
+    }
+  }
+  for (const credentials of [
+    {}, { sessionDigest: "invalid" }, { sessionDigest: digest() }, { customerSessionDigest: digest() },
+    { sessionDigest: expired.guest }, { sessionDigest: other.guest, ref },
+  ]) {
+    const reply = await post({ kind: credentials.ref ? "detail" : "list", ...credentials });
+    assert.equal(reply.status, 429);
+  }
+  assert.equal((await post({ sessionDigest: active.guest, ref })).status, 200);
+});
+
+test("order queries retain an aggregate IP limit even across distinct valid sessions", async (t) => {
+  const token = await app.makeToken(SCOPES);
+  const attempt = await app.prepare();
+  const other = await app.prepare();
+  const { ref } = await attempt.submit();
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const ip = "192.0.2.64";
+  const read = (ip) => app.post("query", { ip, kind: "list", sessionDigest: other.guest }, token);
+  const { fingerprint } = await import("../src/customer-account/email.js");
+  const bucket = fingerprint(app.strapi, "limit", "portalQuery:aggregate", ip, Math.floor(now / 900000));
+  await app.f.db("customer_auth_limits").insert({ bucket, hits: 1199, expires_at: now + 900000 });
+  assert.equal((await app.post("query", { ip, ref, sessionDigest: attempt.guest }, token)).status, 200);
+  assert.equal((await read(ip)).status, 429);
+  assert.equal((await read("192.0.2.65")).status, 200);
+});
+
 test("foreign session cannot use an attempt, reference, phone or customer token to read orders", async () => {
   const token = await app.makeToken(SCOPES);
   const body = { create: true, sessionDigest: digest(), checkout: await app.form() };

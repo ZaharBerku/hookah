@@ -2,6 +2,7 @@
 
 const { ACTIVE, STATUS, ORDER_UID } = require("../api/order/utils/order-domain");
 const { summaryOf } = require("../order-portal/presentation");
+const { parcelView } = require("../order-portal/parcels");
 const { PortalError, changed, denied } = require("../order-portal/types");
 const { readTrackingProgress } = require("../order-tracking/progress");
 const { isDigest, resolveCustomer } = require("./sessions");
@@ -58,7 +59,7 @@ async function listMyOrders({ strapi, customerSessionDigest, sessionDigest, sess
     where: { id: { $in: ids } }, select: cardFields,
   }) : [];
   const byId = new Map(orders.map((order) => [order.id, order]));
-  const progress = await readTrackingProgress(strapi, ids, Date.now(), { buyer: true });
+  const progress = await readTrackingProgress(strapi, ids, Date.now(), { project: parcelView });
   if (customer && (await resolveCustomer(strapi, customerSessionDigest))?.sessionVersion !== customer.sessionVersion) throw denied();
   if (ids.length) {
     const current = await eligible().whereIn("o.id", ids).select({ ref: "r.ref", version: "r.revision" });
@@ -68,7 +69,7 @@ async function listMyOrders({ strapi, customerSessionDigest, sessionDigest, sess
     const order = byId.get(row.number);
     if (!order) throw denied();
     const view = summaryOf({ ...row, access: row.source === "guest" ? "manage" : row.access },
-      { ...order, progress: progress.get(row.number) });
+      order, progress.get(row.number));
     return { ...view, items: view.items.slice(0, 2), itemCount: view.items.length };
   });
   return {

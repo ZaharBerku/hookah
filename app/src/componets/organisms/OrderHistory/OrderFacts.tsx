@@ -46,7 +46,7 @@ export function OrderStatus({ order }: { order: OrderSummary }) {
             {t("bankTransfer")} · {t("unpaid")}
           </span>
         )}
-      {progress && (
+      {progress && progress.delivered !== null && (
         <span className="tabular-nums">
           {t("received", {
             delivered: progress.delivered,
@@ -56,6 +56,11 @@ export function OrderStatus({ order }: { order: OrderSummary }) {
       )}
       {progress?.problem && (
         <span className="font-medium">{t("parcel." + progress.problem)}</span>
+      )}
+      {order.trackingCheckedAt && !("parcels" in order) && (
+        <span className="text-sm">
+          {t("checked")} <OrderTime at={order.trackingCheckedAt} />
+        </span>
       )}
     </span>
   );

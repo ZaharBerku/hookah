@@ -1,0 +1,45 @@
+{
+  "kind": "collectionType",
+  "collectionName": "customer_orders",
+  "info": {
+    "singularName": "customer-order",
+    "pluralName": "customer-orders",
+    "displayName": "Customer Order"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    }
+  },
+  "indexes": [
+    {
+      "name": "customer_orders_phone_digest_idx",
+      "columns": [
+        "phone_digest"
+      ]
+    },
+    {
+      "name": "customer_orders_customer_id_idx",
+      "columns": [
+        "customer_id"
+      ]
+    }
+  ],
+  "attributes": {
+    "orderDocumentId": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "ref": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "phoneDigest": {"type": "string", "private": true},
+    "keyVersion": {"type": "integer", "required": true, "private": true},
+    "matchState": {"type": "enumeration", "enum": ["review", "exact"], "default": "review", "private": true},
+    "customerId": {"type": "string", "private": true},
+    "source": {"type": "enumeration", "enum": ["archive", "checkout", "guest", "manager"], "default": "archive", "private": true},
+    "access": {"type": "enumeration", "enum": ["none", "view", "manage", "revoked"], "default": "none", "private": true},
+    "revision": {"type": "integer", "required": true, "private": true}
+  }
+}

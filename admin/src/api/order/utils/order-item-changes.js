@@ -1,5 +1,6 @@
 "use strict";
 
+const { recordChange } = require("../../../order-portal/events");
 const {
   ORDER_UID,
   CANCELLED_STATUS,
@@ -573,6 +574,7 @@ const changeOrderItems = async (
           }),
         });
       await insertRecords(trx, changes, orderId, records, author);
+      await recordChange(strapi, context, "items", "command", { content: true });
       await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
       await publishStockMove(strapi, {
         trx, onCommit,

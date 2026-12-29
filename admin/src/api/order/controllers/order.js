@@ -4,6 +4,7 @@
  * order controller
  */
 
+const { portalHandlers } = require('../../../order-portal/storefront-routes');
 const { createCoreController } = require('@strapi/strapi').factories;
 const {
   claimOrderNotification,
@@ -100,6 +101,7 @@ const orConflict = async (ctx, work) => {
 };
 
 module.exports = createCoreController('api::order.order', ({ strapi }) => ({
+  ...portalHandlers(strapi),
   async markNotified(ctx) {
     const orderId = parseOrderId(ctx);
     if (orderId === null) return ctx.badRequest('Order id is invalid');

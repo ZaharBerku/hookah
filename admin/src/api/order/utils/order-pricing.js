@@ -265,6 +265,7 @@ const resolvePromocode = async (strapi, name, amount) => {
   if (!isActive) fail();
   return {
     name: promocode.name,
+    minAmount: Number(promocode.minAmount || 0),
     discount: Number(promocode.discount) || 0,
     categories: promocodeCategories(promocode),
   };
@@ -342,6 +343,9 @@ const prepareOrderData = async (strapi, data) => {
   data.order = buildOrderItems(items, promocode);
   data.promocode = promocode ? promocode.name : null;
   data.promocodeDiscount = promocode ? promocode.discount : 0;
+  if (data.checkoutVersion === 2 && promocode) {
+    data.promocodeSnapshot = { ...promocode, categories: [...promocode.categories] };
+  }
   data.stockReserved = false;
 };
 

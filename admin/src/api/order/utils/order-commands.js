@@ -7,6 +7,7 @@ const { decisionQueries, hasNewerDecision, newerPaymentWhere } = require("./orde
 const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stock");
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
 const { updateOrderStatus } = require("./order-status");
+const { recordChange } = require("../../../order-portal/events");
 const { applyPayment } = require("./order-payment");
 
 const newerPayment = (strapi, order, messageId) =>
@@ -119,7 +120,10 @@ const runOrderCommand = async (strapi, orderId, input) => {
       if (!shortage && !(error instanceof errors.ValidationError)) throw error;
       decision = { outcome: "failed", shortage };
     }
-    if (decision.outcome === "payment") await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
+    if (decision.outcome === "payment") {
+      await recordChange(strapi, context, "payment", "command");
+      await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
+    }
     const receipt = randomUUID();
     const applied = ["changed", "same", "items", "payment"].includes(decision.outcome);
     const marked = await strapi.db.query(ORDER_COMMENT_UID).update({

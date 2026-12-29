@@ -2,6 +2,31 @@
 
 const { errors } = require("@strapi/utils");
 const { ORDER_UID, ERROR_CODES } = require("./order-stock");
+const { portalCall } = require("../../../order-portal/types");
+
+function staffDelivery(ctx, where) {
+  const { auth, route } = ctx.state;
+  if (auth?.credentials?.type !== "custom" || !auth.ability?.can("api::order.order.claimNotification")) return false;
+  if (["api::order.order.claimNotification", "api::order.order.markNotified"].includes(route.handler)) return true;
+  if (ctx.path !== "/graphql" || !where) return false;
+  const repost = typeof where.documentId?.$eq === "string" && Object.keys(where).length === 1;
+  const sweep = where.idempotencyKey?.$notNull === true && where.notifiedAt?.$null === true &&
+    (where.notifyClaimedAt?.$null === true || where.notifyClaimedAt?.$notNull === true);
+  return repost || sweep;
+}
+
+const guardPortalOrders = (strapi) => {
+  const visible = ({ params }) => {
+    const ctx = strapi.requestContext.get();
+    if (ctx?.state?.route?.info?.type !== "content-api" || portalCall.getStore()) return;
+    if (staffDelivery(ctx, params.where)) return;
+    params.where = { $and: [params.where ?? {}, { checkoutVersion: { $null: true } }] };
+  };
+  strapi.db.lifecycles.subscribe({
+    models: [ORDER_UID],
+    beforeFindOne: visible, beforeFindMany: visible, beforeCount: visible,
+  });
+};
 
 const countOrder = (strapi, id) =>
   strapi.db.query(ORDER_UID).count({ where: { id } });
@@ -23,6 +48,13 @@ const confirmOrderSaved = async (strapi, order) => {
 };
 
 const orderDocumentMiddleware = (strapi) => async (context, next) => {
+  const ctx = strapi.requestContext.get();
+  if (context.uid === ORDER_UID && ["update", "delete", "clone"].includes(context.action) &&
+      ctx?.state?.route?.info?.type === "content-api" && !portalCall.getStore()) {
+    const versioned = await strapi.db.connection("orders")
+      .where({ document_id: context.params.documentId, checkout_version: 2 }).first("id");
+    if (versioned) throw new errors.NotFoundError();
+  }
   const result = await next();
   if (
     context.uid === ORDER_UID &&
@@ -35,4 +67,4 @@ const orderDocumentMiddleware = (strapi) => async (context, next) => {
   return result;
 };
 
-module.exports = { orderDocumentMiddleware };
+module.exports = { orderDocumentMiddleware, guardPortalOrders };

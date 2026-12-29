@@ -1,0 +1,35 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_accesses",
+  "info": {
+    "singularName": "order-access",
+    "pluralName": "order-accesses",
+    "displayName": "Order Access"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    }
+  },
+  "indexes": [
+    {
+      "name": "order_accesses_session_digest_idx",
+      "columns": [
+        "session_digest"
+      ]
+    }
+  ],
+  "attributes": {
+    "orderDocumentId": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "sessionDigest": {"type": "string", "private": true},
+    "expiresAt": {"type": "biginteger", "required": true, "private": true},
+    "transferDigest": {"type": "string", "unique": true, "column": {"unique": true}, "private": true},
+    "transferExpiresAt": {"type": "biginteger", "private": true}
+  }
+}

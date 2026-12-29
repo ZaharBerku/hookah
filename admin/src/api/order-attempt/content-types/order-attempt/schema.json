@@ -1,0 +1,36 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_attempts",
+  "info": {
+    "singularName": "order-attempt",
+    "pluralName": "order-attempts",
+    "displayName": "Order Attempt"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    }
+  },
+  "indexes": [
+    {
+      "name": "order_attempts_expires_at_idx",
+      "columns": [
+        "expires_at"
+      ]
+    }
+  ],
+  "attributes": {
+    "attemptKey": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "requestHash": {"type": "string", "required": true, "private": true},
+    "sessionDigest": {"type": "string", "required": true, "private": true},
+    "sessionVersion": {"type": "string", "private": true},
+    "customerId": {"type": "string", "private": true},
+    "expiresAt": {"type": "biginteger", "required": true, "private": true}
+  }
+}

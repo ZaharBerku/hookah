@@ -1,5 +1,6 @@
 "use strict";
 const { PRIVATE_TYPES, guardCustomerData } = require("./customer-account/types");
+const { guardPortalOrders } = require("./api/order/utils/document-middleware");
 const { revokeBlockedSessions } = require("./customer-account/sessions");
 const { scheduleExpiry } = require("./customer-account/expiry");
 const { intArg, nonNull } = require("nexus");
@@ -187,6 +188,7 @@ module.exports = {
   },
   async bootstrap({ strapi }) {
     guardCustomerData(strapi);
+    guardPortalOrders(strapi);
     revokeBlockedSessions(strapi);
     registerStorefrontRefreshRoute(strapi);
     registerOwnStockRoutes(strapi);

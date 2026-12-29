@@ -1,0 +1,32 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_sessions",
+  "info": {
+    "singularName": "order-session",
+    "pluralName": "order-sessions",
+    "displayName": "Order Session"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    }
+  },
+  "indexes": [
+    {
+      "name": "order_sessions_expires_at_idx",
+      "columns": [
+        "expires_at"
+      ]
+    }
+  ],
+  "attributes": {
+    "sessionDigest": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "expiresAt": {"type": "biginteger", "required": true, "private": true}
+  }
+}

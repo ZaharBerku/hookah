@@ -1,11 +1,12 @@
 "use strict";
 
 const { CHALLENGE, LIMIT, PENDING, SESSION, USER } = require("./types");
+const { ATTEMPT, SESSION: GUEST_SESSION } = require("../order-portal/types");
 const { lockEmail } = require("./limits");
 
 async function purgeExpired(strapi) {
   const expired = { expiresAt: { $lte: Date.now() } };
-  for (const uid of [LIMIT, SESSION]) {
+  for (const uid of [LIMIT, SESSION, GUEST_SESSION, ATTEMPT]) {
     await strapi.db.query(uid).deleteMany({ where: expired });
   }
   const challenges = strapi.db.query(CHALLENGE);

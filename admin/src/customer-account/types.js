@@ -10,7 +10,8 @@ const SESSION = "api::customer-session.customer-session";
 const CHALLENGE = "api::customer-email-challenge.customer-email-challenge";
 const LIMIT = "api::customer-auth-limit.customer-auth-limit";
 const AVATAR = "api::customer-avatar.customer-avatar";
-const PRIVATE_TYPES = [CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR];
+const { PRIVATE_TYPES: ORDER_TYPES } = require("../order-portal/types");
+const PRIVATE_TYPES = [CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR, ...ORDER_TYPES];
 const guardedTypes = [...PRIVATE_TYPES, USER];
 
 const access = new AsyncLocalStorage();

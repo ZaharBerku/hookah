@@ -10,7 +10,8 @@ const {
 const { deliverStorefront } = require("../../../storefront/refresh");
 
 const { ORDER_UID, STATUS } = require("./order-domain");
-const { statusIntent } = require("./order-status");
+const { statusIntent, commandWillRefresh } = require("./order-status");
+const { recordEdit, contactFields } = require("../../../order-portal/events");
 const {
   PRODUCT_UID, NO_PROMO_CATEGORIES, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
   toInteger, invalidOrder, validateColumnLimits, normalizeItems, parseOrderItems, describeItems, shortageError,
@@ -49,6 +50,7 @@ const getProductTable = (strapi) =>
 const getOrderTable = (strapi) =>
   getTable(strapi, ORDER_UID, [
     "documentId",
+    ...contactFields, "checkoutVersion", "revision", "contentRevision", "checkedRevision", "checkedAt", "checkedBy",
     "orderStatus",
     "statusChangedAt",
     "statusChangedBy",
@@ -457,7 +459,8 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
   const hasItems = data.order !== undefined;
   const hasReason = data.cancelReason !== undefined;
   const prepareStatus = statusIntent(strapi, data);
-  if (nextStatus === undefined && !clearsStatus && !hasItems && !hasReason)
+  if (nextStatus === undefined && !clearsStatus && !hasItems && !hasReason &&
+      !contactFields.some((field) => Object.hasOwn(data, field)))
     return { statusChanged: false };
   validateColumnLimits(data);
   const orderId = await resolveOrderId(strapi, where);
@@ -521,6 +524,10 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
         changes[orders.columns.stockReserved] = shouldHold;
       }
       const statusChanged = nextStatus !== undefined && nextStatus !== currentStatus;
+      await recordEdit(strapi, { trx, row, orders }, data, {
+        status: nextStatus, statusChanged, reasonChanged: stamp.cancelReason !== undefined && stamp.cancelReason !== previous.cancelReason,
+        itemsChanged: Object.hasOwn(changes, orders.columns.order), fromCommand: commandWillRefresh(orderId),
+      });
       if (statusChanged) {
         await onStatusChange(trx, orderId, previous, { orderStatus: nextStatus, ...stamp });
       }

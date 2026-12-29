@@ -73,6 +73,8 @@ module.exports = (plugin) => {
     const handle = handlers[action];
     handlers[action] = async function (ctx) {
       if (ctx.params.model === ORDER_UID && action === "update" && ctx.request.body) {
+        ctx.state.orderRevision = ctx.request.body.orderRevision;
+        delete ctx.request.body.orderRevision;
         ctx.state.orderStatusVersion = ctx.request.body.orderStatusVersion;
         delete ctx.request.body.orderStatusVersion;
       }

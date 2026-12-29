@@ -1,0 +1,114 @@
+"use strict";
+
+const { runTransaction } = require("../database/transaction");
+const { isDigest } = require("../customer-account/sessions");
+const { requireOwner } = require("../customer-account/ownership");
+const { runLockedOrder, ORDER_UID } = require("../api/order/utils/order-stock");
+const { presentOrder } = require("./presentation");
+const { SESSION, ACCESS, INDEX, secret, hash, denied } = require("./types");
+
+const LIFETIME = 30 * 24 * 60 * 60_000;
+const opaque = (value) => typeof value === "string" && /^[a-zA-Z0-9_-]{43}$/.test(value);
+const table = (strapi, trx, uid) => trx(strapi.db.metadata.get(uid).tableName);
+
+async function guestSession(strapi, trx, sessionDigest, { create = false, renew = false } = {}) {
+  if (!isDigest(sessionDigest)) throw denied();
+  const sessions = () => table(strapi, trx, SESSION);
+  const expiresAt = Date.now() + LIFETIME;
+  if (create) {
+    await sessions().insert({ session_digest: sessionDigest, expires_at: expiresAt })
+      .onConflict("session_digest").ignore();
+  }
+  const current = await sessions().where({ session_digest: sessionDigest }).forUpdate().first();
+  if (!current || Number(current.expires_at) <= Date.now()) throw denied();
+  if (!renew) return Number(current.expires_at);
+  await sessions().where({ id: current.id }).update({ expires_at: expiresAt });
+  await table(strapi, trx, ACCESS).where({ session_digest: sessionDigest })
+    .where("expires_at", ">", Date.now()).update({ expires_at: expiresAt });
+  return expiresAt;
+}
+
+const openGuest = (strapi, sessionDigest, options) => runTransaction(strapi, async (trx) =>
+  ({ expiresAt: await guestSession(strapi, trx, sessionDigest, options) }));
+
+async function revokeGuest(strapi, sessionDigest) {
+  if (!isDigest(sessionDigest)) return;
+  await runTransaction(strapi, async (trx) => {
+    await table(strapi, trx, SESSION).where({ session_digest: sessionDigest }).delete();
+    await table(strapi, trx, ACCESS).where({ session_digest: sessionDigest }).update({ session_digest: null, expires_at: 0 });
+  });
+}
+
+const grantGuest = (strapi, orderDocumentId, sessionDigest, expiresAt) =>
+  strapi.db.query(ACCESS).create({ data: { orderDocumentId, sessionDigest, expiresAt } });
+
+const isGuest = (record) => record?.source === "guest" && !record.customerId && record.access === "none";
+
+async function authorize(strapi, record, { sessionDigest, customerSessionDigest }) {
+  if (!isGuest(record)) return requireOwner(strapi, record, customerSessionDigest);
+  if (!isDigest(sessionDigest)) throw denied();
+  const guest = await strapi.db.query(ACCESS).findOne({
+    where: { orderDocumentId: record.orderDocumentId, sessionDigest, expiresAt: { $gt: Date.now() } },
+  });
+  if (!guest) throw denied();
+  const session = await strapi.db.query(SESSION).findOne({ where: { sessionDigest, expiresAt: { $gt: Date.now() } } });
+  if (!session) throw denied();
+  return { ref: record.ref, access: "manage", source: "guest" };
+}
+
+async function withOrderRef(strapi, ref, work) {
+  if (!opaque(ref)) throw denied();
+  const index = strapi.db.query(INDEX);
+  const record = await index.findOne({ where: { ref } });
+  const documentId = record?.orderDocumentId;
+  const orders = strapi.db.query(ORDER_UID);
+  const order = record && await orders.findOne({ select: ["id"], where: { documentId } });
+  if (!order) throw denied();
+  const result = await runLockedOrder(strapi, order.id, async (context) => {
+    const current = await index.findOne({ where: { ref, orderDocumentId: documentId } });
+    if (!current) throw denied();
+    return work(context, current, await orders.findOne({ where: { documentId } }));
+  });
+  if (!result) throw denied();
+  return result;
+}
+
+const readOrder = (strapi, session, ref) => withOrderRef(strapi, ref, async (_, record, order) =>
+  presentOrder(await authorize(strapi, record, session), order));
+
+const issueTransferCode = (strapi, ref, sessionDigest) => withOrderRef(strapi, ref, async ({ trx }, record) => {
+  if (!isGuest(record)) throw denied();
+  await guestSession(strapi, trx, sessionDigest);
+  await authorize(strapi, record, { sessionDigest });
+  const code = secret();
+  const expiresAt = Date.now() + LIFETIME;
+  const saved = await strapi.db.query(ACCESS).update({
+    where: { orderDocumentId: record.orderDocumentId, sessionDigest },
+    data: { transferDigest: hash(code), transferExpiresAt: expiresAt },
+  });
+  if (!saved) throw denied();
+  return { code, expiresAt };
+});
+
+async function restore(strapi, code, newSession) {
+  if (!opaque(code) || !isDigest(newSession)) throw denied();
+  const transferDigest = hash(code);
+  const candidate = await strapi.db.query(ACCESS).findOne({ where: { transferDigest } });
+  if (!candidate) throw denied();
+  const orderDocumentId = candidate.orderDocumentId;
+  const match = await strapi.db.query(INDEX).findOne({ where: { orderDocumentId } });
+  return withOrderRef(strapi, match?.ref, async ({ trx }, record) => {
+    if (!isGuest(record)) throw denied();
+    const expiresAt = await guestSession(strapi, trx, newSession);
+    const moved = await table(strapi, trx, ACCESS)
+      .where({ order_document_id: orderDocumentId, transfer_digest: transferDigest })
+      .where("transfer_expires_at", ">", Date.now())
+      .update({ session_digest: newSession, expires_at: expiresAt, transfer_digest: null, transfer_expires_at: null });
+    if (moved !== 1) throw denied();
+    return { ref: record.ref, expiresAt };
+  });
+}
+
+module.exports = {
+  guestSession, openGuest, revokeGuest, grantGuest, authorize, withOrderRef, readOrder, issueTransferCode, restore,
+};

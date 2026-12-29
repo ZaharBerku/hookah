@@ -1,0 +1,78 @@
+"use strict";
+
+const { isIP } = require("node:net");
+const { isApiToken } = require("../net/request-gate");
+const { withCustomerAccess, AccountError } = require("../customer-account/types");
+const { isDigest } = require("../customer-account/sessions");
+const { limitIp } = require("../customer-account/limits");
+const { ORDER_UID } = require("../api/order/utils/order-domain");
+const { prepareCheckout, submitOrder } = require("./submit");
+const { openGuest, revokeGuest, readOrder, issueTransferCode, restore } = require("./access");
+const { executeOrderAction } = require("./commands");
+const { portalCall, denied, PortalError } = require("./types");
+
+const operations = {
+  async portalSession(strapi, body) {
+    const { sessionDigest, customerSessionDigest, checkout, sessionVersion, create } = body;
+    if (body.logout === true) {
+      await revokeGuest(strapi, sessionDigest);
+      return { signedOut: true };
+    }
+    if (!checkout) return openGuest(strapi, sessionDigest, { create: create === true, renew: true });
+    return prepareCheckout(strapi, checkout, sessionDigest, customerSessionDigest, sessionVersion, { create: create === true, asGuest: body.asGuest === true });
+  },
+  async portalSubmit(strapi, body) {
+    const { checkout, sessionDigest, customerSessionDigest } = body;
+    const saved = await submitOrder(strapi, checkout, sessionDigest, customerSessionDigest, {
+      paused: body.paused === true, rateLimited: body.rateLimited === true,
+    });
+    if (saved.replayed) return saved;
+    const order = await strapi.db.query(ORDER_UID).findOne({
+      where: { id: Number(saved.receipt.transaction_id) },
+      select: ["documentId", "name", "lastName", "phoneNumber", "address", "department", "deliveryType", "street",
+        "house", "apartment", "order", "promocode", "promocodeDiscount", "notifiedAt"],
+    });
+    return { ...saved, notification: order };
+  },
+  portalQuery: (strapi, body) => readOrder(strapi, body, body.ref),
+  portalAction: (strapi, body) => body.command?.kind === "issueTransferCode"
+    ? issueTransferCode(strapi, body.command.ref, body.sessionDigest)
+    : executeOrderAction(strapi, body, body.command),
+  portalRestore: (strapi, body) => restore(strapi, body.code, body.sessionDigest),
+};
+
+function failure(error) {
+  if (error instanceof PortalError || error instanceof AccountError) {
+    return [error.status, { error: error.message, ...error.details }];
+  }
+  const { code, items, retryAfterSeconds } = error.details ?? {};
+  if (code === "OUT_OF_STOCK") return [409, { error: code, items }];
+  if (code === "ORDER_LIMIT") return [429, { error: code, retryAfterSeconds }];
+  if (code === "STOCK_BUSY") return [503, { error: code }];
+  if (code === "PROMOCODE_INVALID") return [422, { error: code }];
+  if (code === "INVALID_ORDER") return [400, { error: code, fields: ["items"] }];
+  return [503, { error: "UPSTREAM_ERROR" }];
+}
+
+function portalHandlers(strapi) {
+  return Object.fromEntries(Object.entries(operations).map(([name, perform]) => [name, async (ctx) => {
+    ctx.set("Cache-Control", "private, no-store");
+    try {
+      const { auth } = ctx.state;
+      const body = ctx.request.body;
+      if (!isApiToken(auth) || auth.credentials?.type !== "custom" || !isDigest(body?.sessionDigest) ||
+          (body.customerSessionDigest !== undefined && !isDigest(body.customerSessionDigest)) || !isIP(body.ip)) throw denied();
+      ctx.body = await withCustomerAccess(() => portalCall.run(true, async () => {
+        if (!(name === "portalSession" && body.logout === true)) await limitIp(strapi, name, body.ip);
+        return perform(strapi, body);
+      }));
+    } catch (error) {
+      const [status, body] = failure(error);
+      if (body.error === "UPSTREAM_ERROR") strapi.log.error("Order portal operation failed");
+      ctx.status = status;
+      ctx.body = body;
+    }
+  }]));
+}
+
+module.exports = { portalHandlers };

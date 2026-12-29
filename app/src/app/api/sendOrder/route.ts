@@ -103,5 +103,8 @@ export async function POST(request: NextRequest) {
       if (createAttempted) publishAfterOrder(products, orderId);
     }
   });
-  return NextResponse.json(result, { status, headers });
+  return NextResponse.json(result, {
+    status,
+    headers: { ...headers, "Cache-Control": "no-store" }
+  });
 }

@@ -8,6 +8,8 @@ import { useTranslations } from "next-intl";
 import { FC, PropsWithChildren } from "react";
 
 import { useStores } from "@/hooks";
+import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
+import { formatKop } from "@/lib/promoQuote";
 
 interface OrderAmountProps extends PropsWithChildren {
   title: string;
@@ -16,7 +18,15 @@ interface OrderAmountProps extends PropsWithChildren {
   pendingText?: string;
   isSubmitting?: boolean;
   hasPendingOrder?: boolean;
+  showItems?: boolean;
 }
+
+const AmountRow = ({ label, value }: { label: string; value: string }) => (
+  <li className="flex justify-between items-center gap-3 text-3xs text-black">
+    <span className="text-black/60">{label}</span>
+    <span className="font-bold text-right">{value}</span>
+  </li>
+);
 
 const OrderAmount: FC<OrderAmountProps> = observer(
   ({
@@ -26,15 +36,28 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     textButton,
     pendingText,
     isSubmitting,
-    hasPendingOrder
+    hasPendingOrder,
+    showItems
   }) => {
     const { cart } = useStores();
-    const isBlocked = cart.hasUnavailableItems && !hasPendingOrder;
+    const { promo } = cart;
+    const quote = promo.cost;
+    const stockBlocked = cart.hasUnavailableItems && !hasPendingOrder;
+    const isBlocked =
+      !hasPendingOrder &&
+      (stockBlocked || promo.blocked || cart.refreshing || cart.refreshFailed);
+    const messages = useCheckoutReadMessages();
     const t = useTranslations("OrderAmount");
     const tCart = useTranslations("Cart");
     const { amount, amountWithDiscount } = cart;
-    const discount = Math.floor(amount - amountWithDiscount);
+    const discount = quote ? 0 : Math.floor(amount - amountWithDiscount);
     const hasPrices = cart.cart.length > 0;
+    const showTotal =
+      hasPrices &&
+      !promo.blocked &&
+      !cart.refreshing &&
+      !cart.refreshFailed &&
+      !cart.missingItems.length;
     if (!Object.keys(cart?.selectedProducts)?.length) {
       return null;
     }
@@ -47,47 +70,116 @@ const OrderAmount: FC<OrderAmountProps> = observer(
         <Typography tag="h3" text={title} />
         {cart.refreshFailed && <CartRefreshNotice />}
         {children}
-        {hasPrices && (
-          <>
-            <ul className="flex flex-col w-full gap-5 border-b border-black border-opacity-10 pb-5">
-              <li className="flex justify-between items-center">
-                <span className="text-3xs text-black text-opacity-60">
-                  {t("labels.totalPrice")}
-                </span>
-                <span className="text-3xs font-bold text-black">₴{amount}</span>
-              </li>
-              {Boolean(discount) && (
-                <li className="flex justify-between items-center">
-                  <span className="text-3xs text-black text-opacity-60">
-                    {t("labels.discount")}
-                  </span>
-                  <span className="text-3xs font-bold text-accent-content">
-                    -₴{discount}
-                  </span>
-                </li>
-              )}
-              <li className="flex justify-between items-center">
-                <span className="text-3xs text-black text-opacity-60">
-                  {t("labels.deliveryCost")}
-                </span>
-                <span className="text-3xs font-bold text-black">
-                  {t("labels.deliveryByTariff")}
-                </span>
-              </li>
-            </ul>
-            <PromocodeField />
-            <div className="flex justify-between items-center">
-              <span className="text-lg">{t("labels.totalSum")}</span>
-              <span className=" text-xl font-bold text-black">
-                ₴{amountWithDiscount}
-              </span>
-            </div>
-          </>
+        {hasPendingOrder && showItems && (
+          <p role="status" className="text-sm">
+            {messages.pendingCheck}
+          </p>
         )}
-        {isBlocked && (
+        {promo.changed && (
+          <p role="alert" className="text-sm text-accent-content">
+            {messages.promocodeChanged}
+          </p>
+        )}
+        {showTotal && (
+          <ul className="flex flex-col w-full gap-4 border-b border-black border-opacity-10 pb-5">
+            {quote ? (
+              <>
+                {showItems &&
+                  quote.lines.map((line) => {
+                    const product = cart.cart.find(
+                      ({ attributes }: any) =>
+                        attributes.compositeId === line.compositeId
+                    );
+                    return (
+                      <li className="text-sm" key={line.compositeId}>
+                        <span className="font-medium">
+                          {product?.attributes.name || line.compositeId}
+                        </span>
+                        <div className="flex justify-between gap-2">
+                          <span>
+                            {line.quantity} × ₴{formatKop(line.unitKop)}
+                          </span>
+                          <span className="font-bold">
+                            ₴{formatKop(line.totalKop)}
+                          </span>
+                        </div>
+                        {line.status === "fallback" && (
+                          <p className="text-accent-content">{t("fallback")}</p>
+                        )}
+                      </li>
+                    );
+                  })}
+                <AmountRow
+                  label={t("labels.withoutCode")}
+                  value={"₴" + formatKop(quote.regularKop)}
+                />
+                {quote.regularKop > quote.goodsKop && (
+                  <AmountRow
+                    label={t("labels.goodsDifference")}
+                    value={"−₴" + formatKop(quote.regularKop - quote.goodsKop)}
+                  />
+                )}
+                <AmountRow
+                  label={t("labels.goods")}
+                  value={"₴" + formatKop(quote.goodsKop)}
+                />
+                {quote.packingKop > 0 && (
+                  <AmountRow
+                    label={t("labels.packing")}
+                    value={"₴" + formatKop(quote.packingKop)}
+                  />
+                )}
+              </>
+            ) : (
+              <>
+                <AmountRow
+                  label={t("labels.totalPrice")}
+                  value={"₴" + amount}
+                />
+                {discount > 0 && (
+                  <AmountRow
+                    label={t("labels.discount")}
+                    value={"−₴" + discount}
+                  />
+                )}
+              </>
+            )}
+            <AmountRow
+              label={t("labels.deliveryCost")}
+              value={t("labels.deliveryByTariff")}
+            />
+          </ul>
+        )}
+        {quote && quote.totalKop >= quote.regularKop && (
+          <p role="status" className="text-sm text-accent-content">
+            {quote.packingKop ? messages.packingOffset : messages.noReduction}
+          </p>
+        )}
+        {(hasPrices || promo.input) && (
+          <PromocodeField disabled={isSubmitting} />
+        )}
+        {showTotal && (
+          <div
+            className="flex justify-between items-center gap-2"
+            aria-live="polite"
+          >
+            <span className="text-lg">
+              {quote ? t("labels.withCode") : t("labels.totalSum")}
+            </span>
+            <span className="text-xl font-bold text-black">
+              ₴{quote ? formatKop(quote.totalKop) : amountWithDiscount}
+            </span>
+          </div>
+        )}
+        {stockBlocked && (
           <p className="text-sm text-accent-content">
             {tCart("checkoutBlocked")}
           </p>
+        )}
+        {showItems && (stockBlocked || promo.error === "OUT_OF_STOCK") && (
+          <Button as="link" href="/cart" color="second" full>
+            {tCart("adjust")}
+          </Button>
         )}
         <Button
           className={"!min-h-11 md:!min-h-12"}

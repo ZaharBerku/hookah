@@ -1,5 +1,6 @@
 import type { Companion } from "@/lib/companionProducts";
 import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
+import type { CostQuote } from "@/lib/promoQuote";
 import {
   type AnalyticsItem,
   trackCommerceEvent,
@@ -17,6 +18,7 @@ export type CartFacts = {
   cart: { attributes?: any }[];
   selectedProducts: Record<string, { quantity?: unknown; attributes?: any }>;
   promocode?: unknown;
+  promo?: { blocked: boolean; cost: CostQuote | null };
 };
 
 type Line = { item: AnalyticsItem; total: number };
@@ -99,7 +101,12 @@ function lineOf(
   ) {
     return null;
   }
-  const price = calculeteAmountWithDiscount(listPrice, discount);
+  const quoted = cart.promo?.cost?.lines.find(
+    (line) => line.compositeId === compositeId
+  );
+  const price = quoted
+    ? quoted.unitKop / 100
+    : calculeteAmountWithDiscount(listPrice, discount);
   return {
     item: {
       item_id: compositeId,
@@ -112,7 +119,12 @@ function lineOf(
       price,
       quantity
     },
-    total: Math.floor(price * quantity)
+    total:
+      quoted?.quantity === quantity
+        ? quoted.totalKop / 100
+        : quoted?.status === "cost"
+          ? (quoted.unitKop * quantity) / 100
+          : Math.floor(price * quantity)
   };
 }
 
@@ -213,6 +225,7 @@ export function takeCheckoutEntry(): CheckoutEntry {
 
 export function trackCheckoutEntry(cart: CartFacts, entry: CheckoutEntry) {
   try {
+    if (cart.promo?.blocked) return;
     const lines = Object.keys(cart.selectedProducts)
       .map((compositeId) =>
         lineOf(cart, compositeId, quantityOf(cart, compositeId))
@@ -221,6 +234,7 @@ export function trackCheckoutEntry(cart: CartFacts, entry: CheckoutEntry) {
     if (lines.length) {
       trackCommerceEvent("begin_checkout", {
         ...basketOf(lines),
+        ...(cart.promo?.cost && { value: cart.promo.cost.totalKop / 100 }),
         checkout_entry: entry
       });
     }

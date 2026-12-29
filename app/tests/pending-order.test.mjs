@@ -127,3 +127,31 @@ test("a blocked first attempt stores nothing", async () => {
   assert.equal(key, null);
   assert.equal(readPendingOrderKey(), null);
 });
+
+test("pending retries preserve only the original items, code and opaque confirmation with the key", async () => {
+  const key = "pending-order-123";
+  const identity = {
+    items: [{ compositeId: "101-blend", quantity: 2 }],
+    promocode: "WINTER",
+    promoQuoteId: "a".repeat(64)
+  };
+  savePendingOrderKey(key, {
+    ...identity,
+    items: [{ ...identity.items[0], quantity: 2, unitKop: 12345, price: 299 }],
+    quote: { packingKop: 2000 },
+    name: "private",
+    purchasePrice: 123.45
+  });
+  assert.deepEqual(JSON.parse(storage.getItem("pendingOrderKey")), {
+    key,
+    identity
+  });
+  await prepareOrderAttempt({
+    current: key,
+    checkStock: () => assert.fail("no stock check on a retry")
+  });
+  assert.deepEqual(JSON.parse(storage.getItem("pendingOrderKey")), {
+    key,
+    identity
+  });
+});

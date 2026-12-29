@@ -2788,3 +2788,103 @@ test("checkout registers the display snapshot with the stored product ids and pr
   );
   assert.doesNotMatch(JSON.stringify(result.body), /snapshot|titleLine/);
 });
+
+test("quoted orders include only the confirmation in the hash and the first merged line", async () => {
+  const promoQuoteId = "a".repeat(64);
+  const promocode = "WINTER";
+  const items = [
+    { compositeId: "20-coal", quantity: 1, promoQuoteId: "forged" },
+    { compositeId: "10-bamboo", quantity: 2, purchasePrice: 1 },
+    { compositeId: "20-coal", quantity: 1 }
+  ];
+  await placeOrder(request({ items, promocode, promoQuoteId }), deps());
+  const { order, requestHash } = created()[0].variables.data;
+  assert.deepEqual(order, [
+    { compositeId: "20-coal", odId: 20, quantity: 2, promoQuoteId },
+    { compositeId: "10-bamboo", odId: 10, quantity: 2 }
+  ]);
+  assert.equal(
+    requestHash,
+    hashOf(
+      [
+        ["10-bamboo", 2],
+        ["20-coal", 2]
+      ],
+      { promocode, promoQuoteId }
+    )
+  );
+  lookupReturns(
+    existingOrder({ requestHash, notifiedAt: "2026-01-02T03:04:05.000Z" })
+  );
+  catalogue = { uk: [], ru: [] };
+  assert.equal(
+    (
+      await placeOrder(
+        request({ items, promocode, promoQuoteId, replayOnly: true }),
+        deps()
+      )
+    ).status,
+    200
+  );
+  for (const different of ["b".repeat(64), undefined]) {
+    const response = await placeOrder(
+      request({ items, promocode, promoQuoteId: different }),
+      deps()
+    );
+    assert.equal(response.body.error, "IDEMPOTENCY_CONFLICT");
+  }
+  assert.equal(created().length, 1);
+});
+
+test("quoted attempts need a code and a valid confirmation and never create during a lookup-only retry", async () => {
+  for (const promoQuoteId of [null, 123, "a", "G".repeat(64), "a".repeat(65)]) {
+    assert.equal(
+      (await placeOrder(request({ promocode: "WINTER", promoQuoteId }), deps()))
+        .status,
+      400
+    );
+  }
+  assert.equal(
+    (await placeOrder(request({ promoQuoteId: "a".repeat(64) }), deps()))
+      .status,
+    400
+  );
+  assert.deepEqual(calls, []);
+  const answer = await placeOrder(request({ replayOnly: true }), deps());
+  assert.equal(answer.body.error, "ORDER_FAILED");
+  assert.deepEqual(created(), []);
+  assert.equal(calls.length, 1);
+});
+
+test("quoted price changes are definitive and require a fresh order confirmation", async () => {
+  const { shouldKeepIdempotencyKey } = load(
+    resolve(src, "utils/helpers/shouldKeepIdempotencyKey.ts")
+  );
+  createResponse = {
+    errors: [
+      {
+        extensions: {
+          error: { details: { code: "PROMOCODE_CHANGED", purchasePrice: 200 } }
+        }
+      }
+    ]
+  };
+  const result = await placeOrder(
+    request({ promocode: "WINTER", promoQuoteId: "a".repeat(64) }),
+    deps()
+  );
+  assert.deepEqual(result, {
+    status: 409,
+    body: { error: "PROMOCODE_CHANGED" }
+  });
+  assert.equal(
+    shouldKeepIdempotencyKey(result.status, result.body.error),
+    false
+  );
+  assert.deepEqual(messages, []);
+  assert.equal(created().length, 1);
+  assert.equal(
+    calls.filter(({ text }) => text.includes("GetOrderByKey")).length,
+    1
+  );
+});

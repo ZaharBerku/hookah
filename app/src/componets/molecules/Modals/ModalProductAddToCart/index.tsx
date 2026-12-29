@@ -6,13 +6,15 @@ import { CartRefreshNotice } from "@/componets/molecules/CartRefreshNotice";
 import { ListCartCardSkeleton } from "@/componets/organisms";
 import clsx from "clsx";
 import { observer } from "mobx-react-lite";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { FC, MouseEvent, useEffect, useId } from "react";
 
 import { useStores } from "@/hooks";
+import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import { markCheckoutEntry } from "@/lib/cartAnalytics";
 import { dismissMiniCart } from "@/lib/miniCartPrompt";
+import { formatKop } from "@/lib/promoQuote";
 import { modalNames } from "@/utils/variables";
 
 const ListCartCard = dynamic(() => import("../../../organisms/ListCartCard"), {
@@ -30,8 +32,12 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
   ({ open, onClose: closeModal, data }) => {
     const titleId = useId();
     const t = useTranslations();
+    const messages = useCheckoutReadMessages();
     const { cart, modal } = useStores();
+    const locale = useLocale() as "uk" | "ru";
     const { loading, refetchProductsInTheCart } = cart;
+    const { promo } = cart;
+    const quote = promo.cost;
     const numberOfProductsInCart = cart.calculeteTotalProductQuantity();
     const onClose = () => {
       dismissMiniCart();
@@ -39,8 +45,9 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
     };
 
     useEffect(() => {
-      refetchProductsInTheCart();
-    }, []);
+      void refetchProductsInTheCart({ locale });
+      return promo.connect();
+    }, [locale, promo, refetchProductsInTheCart]);
 
     const handleClearCart = () => {
       cart.clearCart();
@@ -118,6 +125,38 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
               />
             )}
           </div>
+          {promo.input && (
+            <div className="flex flex-col items-end text-sm">
+              {quote && quote.totalKop >= quote.regularKop && (
+                <>
+                  <p>
+                    {t("OrderAmount.labels.withoutCode")} ₴
+                    {formatKop(quote.regularKop)}
+                  </p>
+                  <p className="text-accent-content">
+                    {quote.packingKop
+                      ? messages.packingOffset
+                      : messages.noReduction}
+                  </p>
+                </>
+              )}
+              {promo.blocked && (
+                <p role="status">
+                  {promo.checking || cart.refreshing
+                    ? messages.checking
+                    : t("Cart.adjust")}
+                </p>
+              )}
+              <Button
+                type="button"
+                color="transparent"
+                className="text-accent-content underline"
+                onClick={() => promo.edit("")}
+              >
+                {t("Button.Promocode.remove")}
+              </Button>
+            </div>
+          )}
           {data?.compositeId && (
             <CartCompanionStrip
               key={data.compositeId}
@@ -126,16 +165,30 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
             />
           )}
         </Modal.Body>
-        {(!cart.refreshFailed || cart.cart.length > 0) && (
-          <div className="flex items-center gap-1 justify-end">
-            <span className="text-lg font-bold">
-              {t("ModalProductAddToCart.common-sum")}:
-            </span>{" "}
-            <span className="text-primary-text font-bold text-base-xl-serif">
-              ₴{cart.amountWithDiscount}
-            </span>
-          </div>
-        )}
+        {!promo.blocked &&
+          !cart.refreshing &&
+          !cart.refreshFailed &&
+          !cart.missingItems.length && (
+            <>
+              {quote && quote.packingKop > 0 && (
+                <p className="text-right text-sm">
+                  {t("OrderAmount.labels.packing")} ₴
+                  {formatKop(quote.packingKop)}
+                </p>
+              )}
+              <div className="flex items-center gap-1 justify-end">
+                <span className="text-lg font-bold">
+                  {quote
+                    ? t("OrderAmount.labels.withCode")
+                    : t("ModalProductAddToCart.common-sum")}
+                  :
+                </span>{" "}
+                <span className="text-primary-text font-bold text-base-xl-serif">
+                  ₴{quote ? formatKop(quote.totalKop) : cart.amountWithDiscount}
+                </span>
+              </div>
+            </>
+          )}
         <Modal.Footer className="flex flex-col md:flex-row gap-2.5">
           <Button onClick={onClose} full color="second">
             {t("Button.ContinueShopping.text")}

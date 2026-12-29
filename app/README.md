@@ -20,6 +20,20 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-optimization) to automatically optimize and load Inter, a custom Google Font.
 
+## Promocodes in the cart and checkout
+
+Deploy the CMS changes before this storefront. Set `STRAPI_URL` and the server-only `API_TOKEN` on Next.js. The token needs Order create and Promocode find for previews, plus the existing Order find permission for checkout retries. Publish a code in Strapi with an exact name, valid dates, a positive number of uses, any minimum in UAH and its chosen categories. The number of uses is checked but never decremented. A value of one does not make the code single-use.
+
+The purchase-price switch takes precedence over the percentage. Pods never receive a promo discount or count toward the minimum. An empty category selection applies to no products. A missing, inconsistent or excessive purchase price keeps the product's ordinary selling price, including its own discount. The buyer sees a notice beside that product. A qualifying Kalyanchik shipment adds the CMS setting `ORDER_REPORT_PACKING_FEE` once per order. The default is 20 UAH, and zero disables the fee. Delivery is separate.
+
+Enter the code in the cart or at checkout and choose Apply. The summary compares the price without the code to the amount due, including any packing. For example, two units at 123.45 UAH with 20 UAH packing cost 266.90 UAH. If 100 UAH plus 20 UAH packing exceeds the ordinary 110 UAH price, the buyer can remove the code before ordering. Changing quantities or reopening checkout runs another check. A stock issue keeps the code while the buyer adjusts the cart. A failed check requires a retry or explicit removal.
+
+The browser posts only `name` and `items` with `compositeId` and `quantity` to `/api/promocode`. The route limits each IP to 30 checks per minute per instance and forwards checks to `/api/orders/promo-quote`. Neither response is cached. Only the code is remembered in a one-hour cookie. Quoted prices and packing stay in memory. For a pending submission, tab session storage keeps the existing key, product IDs and quantities, code and opaque confirmation ID so a reload can replay the original attempt. If the checkout no longer matches, the retry only looks up the old order. It cannot place a new one.
+
+After five minutes, checkout refreshes stock before placing a new order. It waits up to seven seconds for the matching promo check and continues only if the cart, code and terms still match the buyer's confirmation. A failed or superseded check stops the submission.
+
+Only a purchase-price order sends `promoQuoteId` to `/api/sendOrder`. If the CMS reports `PROMOCODE_CHANGED`, review the refreshed amount and confirm again. The accepted receipt's `value` already includes packing. Analytics uses that value and the sold products, with no separate packing item. Keep the legacy `CheckPromocode` GraphQL document available to tabs opened before the rollout.
+
 ## GraphQL documents from the previous deployment
 
 The browser's GraphQL requests go through `/api/graphql`, which accepts only the documents listed in `src/lib/graphqlAllowlist.ts`. A tab opened before a deploy keeps sending the old documents until it reloads, so the proxy also accepts the documents stored in `src/lib/previousGraphqlDocuments.json`: the browser documents of the deployment that is live now.

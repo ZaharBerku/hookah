@@ -3,8 +3,8 @@
 import { Typography } from "@/componets/atoms";
 import { OrderLimitNotice } from "@/componets/molecules/OrderLimitNotice";
 import { ContactForm, OrderAmountSkeleton } from "@/componets/organisms";
-import { deleteCookie, getCookie } from "cookies-next";
 import { useFormik } from "formik";
+import { when } from "mobx";
 import { observer } from "mobx-react-lite";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
@@ -13,6 +13,7 @@ import { toast } from "react-hot-toast";
 import { toFormikValidationSchema } from "zod-formik-adapter";
 
 import { useStores } from "@/hooks";
+import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import {
   takeCheckoutEntry,
   trackCheckoutEntry,
@@ -33,7 +34,13 @@ import {
   readPendingOrderKey,
   shouldKeepIdempotencyKey
 } from "@/utils/helpers";
-import { modalNames, cookiesKeys } from "@/utils/variables";
+import {
+  type OrderIdentity,
+  type PendingOrder,
+  readPendingOrder,
+  savePendingOrderKey
+} from "@/utils/helpers/pendingOrder";
+import { modalNames } from "@/utils/variables";
 
 const ALREADY_ACCEPTED_TOAST_MS = 10_000;
 // The server checks stock again when it places the order.
@@ -50,15 +57,17 @@ interface CheckoutPageProps {
 
 const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   const t = useTranslations();
+  const messages = useCheckoutReadMessages();
   const locale = useLocale();
   const { cart, modal } = useStores();
-  const { promocode } = cart;
+  const { promo } = cart;
+  const language = getLocale({ locale: locale as "uk" | "ru" });
   const { refetchProductsInTheCart } = cart;
   const notifyUnavailable = (names: string[]) => {
     toast.error(t("CheckOut.unavailable", { names: names.join(", ") }));
   };
 
-  const idempotencyKey = useRef<string | null>(null);
+  const attempt = useRef<PendingOrder | null>(null);
   const isSubmitting = useRef(false);
   const checkoutEntry = useRef<CheckoutEntry | null>(null);
   const [hasPendingOrder, setHasPendingOrder] = useState(false);
@@ -69,31 +78,78 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
     if (isSubmitting.current) return;
     isSubmitting.current = true;
     try {
+      const pending = attempt.current ?? readPendingOrder();
+      const identity = (): OrderIdentity => ({
+        items: cart.orderItems,
+        promocode: promo.name || undefined,
+        promoQuoteId: promo.cost?.quoteId
+      });
+      const confirmed = pending?.identity ?? identity();
+      const context = cart.pricingContext;
+      const terms = promo.confirmation;
+      const selection = cart.selectedProducts;
+      let refreshId = cart.refreshId;
+      const matches = () =>
+        !promo.syncCookie() &&
+        !promo.blocked &&
+        !cart.refreshing &&
+        !cart.refreshFailed &&
+        refreshId === cart.refreshId &&
+        selection === cart.selectedProducts &&
+        terms === promo.confirmation &&
+        context === cart.pricingContext &&
+        JSON.stringify(confirmed) === JSON.stringify(identity());
+      if (!pending && !matches()) {
+        toast.error(messages.checkTotal);
+        return;
+      }
       const key = await prepareOrderAttempt({
-        current: idempotencyKey.current,
+        current: pending?.key ?? null,
         checkStock: async () => {
           if (!cart.refreshedWithin(FRESH_STOCK_MS)) {
-            await refetchProductsInTheCart();
+            const refresh = refetchProductsInTheCart({ locale: language });
+            refreshId = cart.refreshId;
+            if (
+              (await refresh) === false ||
+              refreshId !== cart.refreshId ||
+              !(await promo.waitForCheck())
+            ) {
+              toast.error(messages.checkTotal);
+              return false;
+            }
           }
-          if (!cart.hasUnavailableItems) return true;
-          notifyUnavailable(cart.unavailableItems.map(({ name }) => name));
-          return false;
+          if (cart.hasUnavailableItems) {
+            notifyUnavailable(cart.unavailableItems.map(({ name }) => name));
+            return false;
+          }
+          return true;
         }
       });
       if (key === null) return;
-      idempotencyKey.current = key;
+      const replayOnly =
+        !matches() ||
+        cart.hasUnavailableItems ||
+        Boolean(pending && !pending.identity && promo.cost);
+      if (!pending && replayOnly) {
+        clearPendingOrderKey();
+        toast.error(messages.checkTotal);
+        return;
+      }
+      const order =
+        pending && !pending.identity
+          ? { items: cart.orderItems, promocode: promo.name || undefined }
+          : confirmed;
+      attempt.current = { key, identity: order };
+      savePendingOrderKey(key, order);
       const response = await fetch("/api/sendOrder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ...toOrderContact(values),
           idempotencyKey: key,
-          locale: getLocale({ locale: locale as "uk" | "ru" }),
-          promocode: promocode?.name ?? getCookie(cookiesKeys.promocode),
-          items: Object.values(cart.selectedProducts).map((product: any) => ({
-            compositeId: product.attributes.compositeId,
-            quantity: product.quantity
-          }))
+          locale: language,
+          ...order,
+          ...(replayOnly && { replayOnly: true })
         })
       });
       const result = (await response.json().catch(() => null)) ?? {};
@@ -104,12 +160,18 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           : null;
       setLimitedUntil(retryTime);
       if (!shouldKeepIdempotencyKey(response.status, result.error)) {
-        idempotencyKey.current = null;
+        attempt.current = null;
         clearPendingOrderKey();
       }
       if (response.ok) {
         trackPurchase(result.receipt, cart);
-        deleteCookie(cookiesKeys.promocode);
+        if (JSON.stringify(cart.orderItems) !== JSON.stringify(order.items)) {
+          if (promo.name === order.promocode) promo.edit("");
+          toast.error(messages.previousBasketAccepted, {
+            duration: ALREADY_ACCEPTED_TOAST_MS
+          });
+          return;
+        }
         cart.clearCart();
         modal.openModal(modalNames.ModalCompletionOrder);
         return;
@@ -128,9 +190,12 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         });
         notifyUnavailable(names.filter(Boolean));
         await refetchProductsInTheCart();
+      } else if (result.error === "PROMOCODE_CHANGED") {
+        const refresh = refetchProductsInTheCart();
+        promo.refreshChanged();
+        await refresh;
       } else if (result.error === "PROMOCODE_INVALID") {
-        cart.setPromocode(null);
-        deleteCookie(cookiesKeys.promocode);
+        if (promo.name === order.promocode) promo.invalidate();
         toast.error(t("CheckOut.promocodeInvalid"));
       } else if (result.error === "INVALID_ORDER") {
         toast.error(
@@ -180,14 +245,13 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           )
         );
       }
-    } catch (error) {
-      console.log(error);
+    } catch {
       toast.error(
-        t(idempotencyKey.current ? "CheckOut.maybeAccepted" : "CheckOut.error")
+        t(attempt.current ? "CheckOut.maybeAccepted" : "CheckOut.error")
       );
     } finally {
       isSubmitting.current = false;
-      setHasPendingOrder(idempotencyKey.current !== null);
+      setHasPendingOrder(attempt.current !== null);
     }
   };
 
@@ -211,12 +275,22 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
 
   useEffect(() => {
     setHasPendingOrder(readPendingOrderKey() !== null);
-    const entry = checkoutEntry.current === null ? takeCheckoutEntry() : null;
-    if (entry) checkoutEntry.current = entry;
-    refetchProductsInTheCart().then(() => {
-      if (entry) trackCheckoutEntry(cart, entry);
-    });
-  }, []);
+    checkoutEntry.current ??= takeCheckoutEntry();
+    void refetchProductsInTheCart({ locale: language });
+    const disconnect = promo.connect();
+    const stop = when(
+      () => !cart.refreshing && !promo.blocked,
+      () => {
+        if (checkoutEntry.current)
+          trackCheckoutEntry(cart, checkoutEntry.current);
+        checkoutEntry.current = null;
+      }
+    );
+    return () => {
+      stop();
+      disconnect();
+    };
+  }, [cart, language, promo, refetchProductsInTheCart]);
 
   return (
     <section className="flex flex-col gap-6 w-full">
@@ -235,6 +309,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       >
         <ContactForm formik={formik} />
         <OrderAmount
+          showItems
           handleCheckout={formik.submitForm}
           title={t("CheckOut.your-order")}
           textButton={t("Button.Order.text")}

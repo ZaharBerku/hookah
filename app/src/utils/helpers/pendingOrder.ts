@@ -1,3 +1,5 @@
+import type { PromoItem } from "@/lib/promoQuote";
+
 import { createIdempotencyKey } from "./createIdempotencyKey";
 
 const STORAGE_KEY = "pendingOrderKey";
@@ -10,19 +12,46 @@ function withStorage<T>(action: () => T, fallback: T): T {
   }
 }
 
-export const readPendingOrderKey = (): string | null =>
-  withStorage<string | null>(() => {
+export type OrderIdentity = {
+  items: PromoItem[];
+  promocode?: string;
+  promoQuoteId?: string;
+};
+
+export type PendingOrder = { key: string; identity?: OrderIdentity };
+
+const orderIdentity = (value?: OrderIdentity): OrderIdentity | undefined => {
+  if (!Array.isArray(value?.items)) return;
+  return {
+    items: value.items.map((item) => ({
+      compositeId: item?.compositeId,
+      quantity: item?.quantity
+    })),
+    promocode: value.promocode,
+    promoQuoteId: value.promoQuoteId
+  };
+};
+
+export const readPendingOrder = (): PendingOrder | null =>
+  withStorage<PendingOrder | null>(() => {
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const { key } = JSON.parse(raw);
-    if (typeof key === "string") return key;
+    const { key, identity } = JSON.parse(raw);
+    if (typeof key === "string")
+      return { key, identity: orderIdentity(identity) };
     window.sessionStorage.removeItem(STORAGE_KEY);
     return null;
   }, null);
 
-export const savePendingOrderKey = (key: string) =>
+export const readPendingOrderKey = () => readPendingOrder()?.key ?? null;
+
+export const savePendingOrderKey = (key: string, identity?: OrderIdentity) =>
   withStorage(
-    () => window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ key })),
+    () =>
+      window.sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ key, identity: orderIdentity(identity) })
+      ),
     undefined
   );
 
@@ -41,6 +70,6 @@ export const prepareOrderAttempt = async ({
   const pending = current ?? readPendingOrderKey();
   if (pending === null && !(await checkStock())) return null;
   const key = pending ?? createKey();
-  savePendingOrderKey(key);
+  if (readPendingOrderKey() !== key) savePendingOrderKey(key);
   return key;
 };

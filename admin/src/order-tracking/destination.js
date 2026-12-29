@@ -1,27 +1,28 @@
 "use strict";
 
-const { cityPrefix, cityLabel, regionName, regions, branchNumbers, warehousePoint, spellingVariant } = require("./uk");
+const { cityPrefix, cityLabel, regionName, regions, warehousePoint, spellingVariant } = require("./uk");
 
 const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
 const title = (value) => value.toLowerCase().replace(/(^|[ -])\p{L}/gu, (letter) => letter.toUpperCase());
 const scalar = (value) => typeof value === "string" || Number.isInteger(value);
 
-const branchEvidence = (department, number) => {
+const branchEvidence = (department, { number, ordered }) => {
   const description = scalar(department) ? String(department).trim() : "";
   const point = warehousePoint(description);
   const supplied = number && number !== "0";
   const numeric = supplied && scalar(number) ? String(number) : null;
-  const numbers = branchNumbers(description);
-  const branch = numeric ?? point?.branch ?? numbers[0] ?? null;
+  const branch = numeric ?? point.branch ?? point.numbers[0] ?? null;
   const malformed = (department && !scalar(department)) || (supplied && !numeric) ||
     (branch && !/^[1-9]\d{0,5}$/.test(branch));
-  const contradictory = point?.ambiguous || (point?.branch && point.branch !== branch) ||
-    numbers.some((value) => value !== branch);
+  const contradictory = point.ambiguous || (point.branch && point.branch !== branch) ||
+    point.numbers.some((value) => value !== branch);
+  // The first number in a free-form order can constrain the match without being safe to display.
+  if (ordered && point.first && (!point.branch || malformed || contradictory)) return { branch: point.first };
   if (malformed || contradictory) return { invalid: true };
-  return { branch, display: numeric ?? point?.branch ?? null, kind: point?.kind ?? null };
+  return { branch, display: numeric ?? point.branch ?? null, kind: point.kind ?? null };
 };
 
-const location = (address, department, number, contacts) => {
+const location = (address, point, contacts) => {
   const invalid = [];
   const text = typeof address === "string" ? address.trim() : "";
   const place = text.split(/[,(]/)[0].trim().replace(cityPrefix, "").replace(/\.$/u, "")
@@ -34,7 +35,6 @@ const location = (address, department, number, contacts) => {
   if (address && !words(place).length) invalid.push("city");
   if (names.size > 1) invalid.push("region");
 
-  const point = branchEvidence(department, number);
   if (point.invalid) invalid.push("branch");
   const destination = { city, region, branch: point.display ?? null, kind: point.kind ?? null };
   const values = { city: place || null, region: name ? title(name) : null, branch: point.branch ?? null, kind: destination.kind };
@@ -76,10 +76,10 @@ const retiredPoint = ({ phase, destination, summary }) => {
 
 const destinationChecks = (order, row, previous) => {
   const contacts = new Set([order.name, order.lastName, row.RecipientFullName, row.RecipientFullNameEW].flatMap(words));
-  const ordered = location(order.address, order.department, null, contacts);
-  const actual = location(row.CityRecipient, row.WarehouseRecipient, row.WarehouseRecipientNumber, contacts);
+  const ordered = location(order.address, branchEvidence(order.department, { ordered: true }), contacts);
+  const recipient = branchEvidence(row.WarehouseRecipient, { number: row.WarehouseRecipientNumber });
+  const actual = location(row.CityRecipient, recipient, contacts);
   const { destination, values, invalid } = actual;
-  if (ordered.invalid.includes("branch")) invalid.push("branch");
   const originalChecks = compare(ordered.values, actual);
   const checks = previous ? compare(ordered.values, actual, previous) : originalChecks;
   const changes = differences(checks);

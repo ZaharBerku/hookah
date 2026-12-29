@@ -89,7 +89,7 @@ test("alternate pickup descriptions support a scoped decision without exposing a
   const yes = approve(poll(initial, { WarehouseRecipientNumber: 955 }));
   for (const WarehouseRecipient of [
     description, "Доставка кур’єром", "вул. Соборна, 31", "вул. Соборна, буд. №30",
-    "Відділення №955: вул. Соборна, магазин №8",
+    "Відділення №955: вул. Соборна, магазин №8", "Відділення №955: вул. Соборна, поштомат №6",
   ]) {
     const fresh = poll(yes, { ...fields, WarehouseRecipient });
     assert.equal(fresh.review, yes.review);
@@ -97,12 +97,85 @@ test("alternate pickup descriptions support a scoped decision without exposing a
   }
   for (const WarehouseRecipient of [
     "Пункт №956", "Пункт №955, інший №956", "НП відділення №955b", ["Відділення №956"],
-    "Відділення №955 (поштомат №955)", "Відділення №955: вул. Соборна, поштомат №6",
+    "Відділення №955 (поштомат №955)", "Відділення: №955, відділення №6: вул. Соборна",
+    "Відділення: №955b: вул. Соборна", "Пункт видачі: Відділення №6: вул. Соборна",
+    "Відділення 'Нова Пошта' 955b",
   ]) {
     const contradictory = { ...fields, WarehouseRecipient };
     assert.equal(poll(initial, contradictory).review, null);
     assert.equal(provenReceipt(poll(yes, contradictory).shipment, key), false);
   }
+});
+
+test("a street or a conflicting order label never authorizes a blind branch change", () => {
+  for (const department of ["вул. Соборна 5, №1", "Відділення №1 або №2", "Відділення №1b"]) {
+    const recipient = { ...order, department };
+    const wrong = poll(initial, hidden, recipient);
+    assert.equal(wrong.shipment.carrier.stage, "mismatch", department);
+    assert.equal(wrong.review, null);
+    assert.doesNotMatch(JSON.stringify(wrong.shipment.carrier), /Соборна|Петренко|38050000000|99999999999991/);
+  }
+});
+
+test("only the primary pickup heading identifies the branch, including after a label colon", () => {
+  for (const WarehouseRecipient of [
+    "1-ше відділення", "Відділення №1; вул. Соборна, 33", "Відділення: №1",
+    "Відділення: 1: бульв. Шевченка, 5, під'їзд №2", "Пункт видачі: Відділення №1: вул. Соборна",
+    "Відділення №1: вул. Київська, 24 (Відділення №12)", "Відділення №1: бульв. Шевченка, 5, під'їзд №2",
+  ]) {
+    const fields = { WarehouseRecipient, WarehouseRecipientNumber: "" };
+    assert.equal(provenReceipt(poll(initial, fields).shipment, key), true, WarehouseRecipient);
+    const recipient = { ...order, department: "Відділення №9" };
+    const pending = poll(initial, fields, recipient);
+    assert.equal(pending.review?.destination.branch, "1", WarehouseRecipient);
+    assert.equal(provenReceipt(pending.shipment, recipientKey(recipient)), false);
+    const yes = approve(pending);
+    const fresh = poll(yes, { WarehouseRecipient: "Відділення №1" }, recipient);
+    assert.equal(provenReceipt(fresh.shipment, recipientKey(recipient)), true);
+    const conflict = poll(yes, { WarehouseRecipient, WarehouseRecipientNumber: "9" }, recipient);
+    assert.equal(conflict.review, null);
+    assert.equal(provenReceipt(conflict.shipment, recipientKey(recipient)), false);
+  }
+});
+
+test("a locker inside a warehouse keeps its own number and type across polls", () => {
+  const description = 'Поштомат "Нова Пошта" №39339: вул. Хрещатик, 16а, всередині відділення №543';
+  const fields = { WarehouseRecipient: description, WarehouseRecipientNumber: "39339" };
+  for (const department of [description, "Поштомат №39339"]) {
+    const recipient = { ...order, department };
+    assert.equal(provenReceipt(poll(initial, fields, recipient).shipment, recipientKey(recipient)), true);
+    const other = poll(initial, { WarehouseRecipientNumber: "543", WarehouseRecipient: "Відділення №543" }, recipient);
+    assert.equal(provenReceipt(other.shipment, recipientKey(recipient)), false);
+    assert.deepEqual(other.review?.disputed, ["branch", "kind"]);
+    assert.equal(other.review.summary.order.branch, "39339");
+    assert.doesNotMatch(JSON.stringify(other.review), /Хрещатик|16а/);
+  }
+  const recipient = { ...order, department: "Поштомат №1" };
+  const pending = poll(initial, { ...hidden, WarehouseRecipientNumber: "39339" }, recipient);
+  const yes = approve(pending);
+  const fresh = poll(yes, { ...hidden, ...fields }, recipient);
+  assert.equal(fresh.review, yes.review);
+  assert.equal(provenReceipt(fresh.shipment, recipientKey(recipient)), true);
+  assert.equal(poll(fresh, { ...fields, WarehouseRecipientNumber: "543" }, recipient).review, null);
+  assert.doesNotMatch(JSON.stringify([fresh.review, fresh.shipment.carrier]), /Хрещатик|16а|"543"|Петренко|38050000000/);
+});
+
+test("single-quoted locker labels distinguish a warehouse with the same number on either side", () => {
+  const locker = "Поштомат 'Нова Пошта' №35035";
+  const warehouse = "Відділення №35035";
+  for (const [department, WarehouseRecipient] of [[locker, warehouse], [warehouse, locker]]) {
+    const recipient = { ...order, department };
+    const fields = { WarehouseRecipient, WarehouseRecipientNumber: "35035" };
+    const pending = poll(initial, fields, recipient);
+    assert.deepEqual(pending.review?.disputed, ["kind"]);
+    assert.equal(provenReceipt(pending.shipment, recipientKey(recipient)), false);
+    assert.equal(provenReceipt(poll(approve(pending), fields, recipient).shipment, recipientKey(recipient)), true);
+  }
+  const other = poll(initial, { WarehouseRecipientNumber: "777" }, { ...order, department: locker });
+  assert.deepEqual(other.review?.disputed, ["branch"]);
+  assert.equal(other.review.summary.order.kind, "locker");
+  const noMarker = { WarehouseRecipient: "Поштомат 'Нова Пошта' 35035: вул. Соборна, 31", WarehouseRecipientNumber: "" };
+  assert.equal(poll(initial, noMarker).review?.destination.branch, "35035");
 });
 
 test("a pickup point with a longer label still supplies its explicit number", () => {
@@ -412,6 +485,45 @@ test("a redirect-specific link permits a question but never acceptance or collec
       assert.notEqual(poll(initial, response).review?.phase, "pending");
       assert.equal(provenReceipt(poll(yes, response).shipment, key), false);
     }
+  }
+});
+
+test("redirect date and payer metadata permit only a scoped question for an explicit redirect", () => {
+  const date = { LastCreatedOnTheBasisDateTime: "20-12-2026 08:19:00" };
+  const payer = { LastCreatedOnTheBasisPayerType: "Recipient" };
+  const link = { LastCreatedOnTheBasisDocumentType: "Redirecting" };
+  for (const metadata of [date, payer, { ...date, ...payer }]) {
+    for (const signal of [redirect, { ...redirect, StatusCode: "7" }]) {
+      const fields = { ...hidden, ...signal, ...link, ...metadata };
+      const pending = poll(initial, fields);
+      assert.equal(pending.review?.phase, "pending");
+      assert.deepEqual(pending.review.disputed, ["branch"]);
+      assert.equal(pending.shipment.carrier.stage, "redirected");
+      assert.doesNotMatch(JSON.stringify([pending.review, pending.shipment.carrier]), /LastCreated|08:19:00|"Recipient"/);
+      const yes = approve(pending);
+      const repeat = poll(yes, fields);
+      assert.equal(repeat.review, yes.review);
+      assert.equal(repeat.shipment.carrier.stage, "redirected");
+      assert.equal(provenReceipt(repeat.shipment, key), false);
+      for (const extra of [{}, { StatusCode: "7", Status: "Прибув на відділення", RecipientDateTime: "" }]) {
+        const linked = poll(repeat, { ...hidden, ...metadata, ...link, ...extra });
+        assert.equal(linked.shipment.carrier.stage, "linked");
+        assert.equal(provenReceipt(linked.shipment, key), false);
+        assert.equal(provenReceipt(poll(linked, hidden).shipment, key), true);
+      }
+      assert.notEqual(poll(initial, { ...hidden, ...signal, ...metadata }).review?.phase, "pending");
+    }
+  }
+  for (const extra of [
+    { Number: "99999999999992" }, { LastCreatedOnTheBasisNumber: "99999999999992" },
+    { LastCreatedOnTheBasisDateTime: [] }, { LastCreatedOnTheBasisPayerType: {} },
+    { LastCreatedOnTheBasisPayerTypeRef: "unclassified" }, { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" },
+    { OwnerDocumentNumber: "99999999999992" }, { Redelivery: 1 }, { IsReturn: true },
+    { PhoneRecipient: "380500000001" }, { StatusCode: 2 }, { StatusCode: 102 }, { CityRecipient: "" },
+  ]) {
+    const result = poll(initial, { ...changed, ...redirect, ...link, ...date, ...payer, ...extra });
+    assert.notEqual(result.review?.phase, "pending");
+    assert.equal(provenReceipt(result.shipment, key), false);
   }
 });
 

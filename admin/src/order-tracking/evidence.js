@@ -13,6 +13,9 @@ const RECEIVED = new Set(["9", "10", "11"]);
 const MAX_DAY = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const TERMINAL = new Set(["old", "return", "refused", "deleted"]);
 const BLOCKED = new Set(["mismatch", ...TERMINAL, "redirected"]);
+const REDIRECT_FIELDS = new Set([
+  "LastCreatedOnTheBasisDocumentType", "LastCreatedOnTheBasisDateTime", "LastCreatedOnTheBasisPayerType",
+]);
 const kyiv = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Kyiv", dateStyle: "short", timeStyle: "medium" });
 
 const carrierTime = (value) => {
@@ -36,7 +39,7 @@ const indirect = (row, redirectLink) => [
   row.LightReturnNumber, row.ReturnNumber, row.IsLightReturn, row.IsReturn,
   Array.isArray(row.PartialReturnGoods) ? row.PartialReturnGoods.length : row.PartialReturnGoods,
 ].some(filled) || Object.entries(row).some(([field, value]) => {
-  if (redirectLink && field === "LastCreatedOnTheBasisDocumentType") return false;
+  if (redirectLink && REDIRECT_FIELDS.has(field) && typeof value !== "object") return false;
   if (field === "CreatedOnTheBasis") return !Array.isArray(value) || value.length !== 0;
   if (field === "UndeliveryReasons" && Array.isArray(value)) return value.length !== 0;
   return /^(?:OwnerDocument|CreatedOnTheBasis|LastCreatedOnTheBasis|Redelivery|UndeliveryReasons)/.test(field) && filled(value);

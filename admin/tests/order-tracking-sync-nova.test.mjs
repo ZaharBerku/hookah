@@ -168,6 +168,30 @@ test("legacy checks compare explicit branch numbers independently of the warehou
   }
 });
 
+test("legacy verification keeps the first order number even after a street or in a free-form label", () => {
+  for (const department of [
+    "вул. Соборна 5, №1", "просп. Науки 8 №1", "вул. Соборна, буд. 5, № 1",
+    "вул. Соборна 5, №1: всередині відділення №9",
+    "Відділення №1, поштомат", "Відділення №1 (не поштомат)", "1-ше відділення",
+    "Відділення №1; вул. Соборна, 33", "Відділення №1: бульв. Шевченка, 5, під'їзд №2",
+    "Відділення №1: вул. Київська, 24 (Відділення №12)", "Відділення №1 або №2",
+  ]) {
+    const recipient = { ...order, department };
+    const check = (number, PhoneRecipient) => {
+      const parcel = { ...row, PhoneRecipient, WarehouseRecipientNumber: number, WarehouseRecipient: "Відділення №" + number };
+      return observe({ ttn, slot: 1, confirmedFor: "recipient" }, recipient, new Map([[ttn, parcel]]), "recipient", at);
+    };
+    for (const contact of [phone, ""]) {
+      const same = check("1", contact);
+      assert.equal(progressOf({ total: 1, shipments: [same] }, "recipient", at).delivered, 1, department);
+      const wrong = check("9", contact);
+      assert.deepEqual(wrong.carrier.conflicts, { branch: "recipient" }, department);
+      assert.equal(wrong.confirmedFor, null);
+      assert.equal(progressOf({ total: 1, shipments: [wrong] }, "recipient", at).delivered, 0, department);
+    }
+  }
+});
+
 test("an unstructured description alone is not a branch conflict", () => {
   for (const WarehouseRecipient of ["вул. Соборна, 31", "Доставка кур’єром", "Пункт видачі"]) {
     assert.equal(assessWith({ WarehouseRecipient }).stage, "delivered");

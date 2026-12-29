@@ -10,27 +10,38 @@ const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|
 const regions = (value) => new Set(Array.from(value.matchAll(regionLabel), ([, name]) =>
   name.toLowerCase().replace(/[’'ʼ]/gu, "").replace(/([сцз]ьк)(?:ій|ої|ою|у)$/u, "$1а")));
 const streetLabel = /(?:^|[\s,:])(?:вул(?:иця)?|пров(?:улок)?|просп(?:ект)?|буд(?:инок)?|ул(?:ица)?|street)(?:\.|\s)/iu;
-const branchNumber = /(?:^|[№#]|(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?)\s*[№#]?)\s*(\d[^\s:,().]*)/giu;
-const branchNumbers = (value) => {
+const branchNumber = /(?:^|[№#]|(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*:)?(?:\s*[№#])?)\s*((\d+)[^\s:;,().]*)/giu;
+const warehouseHeading = (value) => {
   const street = value.search(streetLabel);
+  let heading = value;
+  let first = null;
   const numbers = [];
   for (const match of value.matchAll(branchNumber)) {
-    if (match[1] || street < 0 || match.index < street) numbers.push(match[2]);
+    if (match.index >= heading.length) break;
+    const [raw, label, token, digits] = match;
+    first ??= digits;
+    if (!label && street >= 0 && match.index >= street) continue;
+    if (!numbers.length) {
+      const end = value.indexOf(":", match.index + raw.length);
+      if (end >= 0) heading = value.slice(0, end);
+    }
+    numbers.push(token);
   }
-  return numbers;
+  return { heading, numbers, first };
 };
-const warehouseLabel = /^(?:[\p{L}’'ʼ. -]+,\s*)?(?:(?:нп|мобільне)\s+)?(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*["«]нова пошта["»])?\s*/iu;
+const warehouseLabel = /^(?:[\p{L}’'ʼ. -]+[,:]\s*)?(?:(?:нп|мобільне)\s+)?(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*:)?\s*/iu;
 const lockerLabel = /поштомат|почтомат/iu;
 const branchLabel = /відділення|отделение/iu;
 const warehousePoint = (value) => {
-  const [heading] = value.split(":", 1);
-  if (lockerLabel.test(heading) && branchLabel.test(heading)) return { ambiguous: true };
-  const [prefix = "", label] = warehouseLabel.exec(value) ?? [];
+  const normalized = value.replace(/(["'])нова пошта\1|«нова пошта»/giu, " ")
+    .replace(/^(\d+)-ше\s+відділення(?=$|[\s:;,().])/iu, "Відділення №$1");
+  const { heading, numbers, first } = warehouseHeading(normalized);
+  if (lockerLabel.test(heading) && branchLabel.test(heading)) return { first, numbers, ambiguous: true };
+  const [prefix = "", label] = warehouseLabel.exec(heading) ?? [];
   const kind = lockerLabel.test(label) ? "locker" : branchLabel.test(label) ? "warehouse" : null;
-  const text = value.slice(prefix.length);
-  if (!text && kind) return { kind, branch: null };
-  const match = /^[№#]?\s*([1-9]\d{0,5})(?=$|[\s:,.()])/u.exec(text);
-  return match ? { kind, branch: match[1] } : null;
+  const text = heading.slice(prefix.length);
+  const match = /^[№#]?\s*([1-9]\d{0,5})(?=$|[\s;,.()])/u.exec(text);
+  return { first, numbers, kind: !text || match ? kind : null, branch: match?.[1] };
 };
 const deliveryLabel = /^відправлення отримано(?: (\d{2}[.-]\d{2}[.-]\d{4}(?: \d{2}:\d{2}:\d{2})?))?\.?$/iu;
 const acceptanceLabel = /^(?:прибув на відділення|відправлення (?:прийнято|в дорозі|у відділенні|прибуло (?:до|у|на) відділення|передано кур’єру))\.?$/iu;
@@ -123,7 +134,7 @@ const replies = {
 };
 
 module.exports = {
-  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, cityLabel, regionName, regions, branchNumbers,
+  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, cityLabel, regionName, regions,
   warehousePoint, spellingVariant,
   deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
 };

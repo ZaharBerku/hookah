@@ -166,6 +166,18 @@ test("a change keeps the listings it is limited to only while every one of them 
   );
 });
 
+test("a change merged with its own repeat stays limited to its listings", () => {
+  const numbers = Array.from({ length: 110 }, (_, index) => index + 1);
+  const change = normalizeChange({
+    products: numbers.map((odId) => ({ odId })),
+    lists: ["coal", "coal:b:ember"],
+    stockLists: ["coal"],
+    stockProducts: numbers,
+  });
+  assert.deepEqual(change.stockProducts, numbers);
+  assert.deepEqual(mergeChanges(change, change), change);
+});
+
 test("a change naming more tobacco groups than it can carry refreshes everything", () => {
   const products = [{ odId: 1, compositeId: "1-a" }];
   const groups = (count) => Array.from({ length: count }, (_, index) => `tobacco:brand-${index}`);

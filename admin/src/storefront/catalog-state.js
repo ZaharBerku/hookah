@@ -119,7 +119,7 @@ const mergeChanges = (a, b) => {
       b.lists && {
         lists: [...a.lists, ...b.lists],
         stockLists: [...(a.stockLists ?? []), ...(b.stockLists ?? [])],
-        stockProducts: [...(a.stockProducts ?? []), ...(b.stockProducts ?? [])],
+        stockProducts: [...new Set([...(a.stockProducts ?? []), ...(b.stockProducts ?? [])])],
       }),
   });
 };

@@ -30,6 +30,7 @@ const pickupLabel = (noun, numbers) => {
 };
 const accessUnit = /(?:поверх|[эе]таж|під[’'ʼ]?їзд|подъезд|вхід|вход|корпус)(?!\p{L})/u;
 const numberedAccess = new RegExp(String.raw`^\d+(?:-?(?:й|ій|ий|ой|го))?\s*${accessUnit.source}`, "iu");
+const unitBeforeMarker = new RegExp(numberedAccess.source + String.raw`\s*\)\s*(?=[№#]\s*\d)`, "iu");
 const numberedComponent = new RegExp(String.raw`^${accessUnit.source}\s+(?=(?:[№#]\s*)?\d)`, "iu");
 const accessDirection = /^(?:(?:вхід|вход)\s+(?:збоку(?!\p{L})|(?:з|із|зі|с|со|через|від|от)\s+\p{L})|корпус\s+\p{L}(?![\p{L}\d]))/iu;
 const dateOrMeasure = (text) => calendarStreet.test(text) || /^\d{1,2}[.:/]\d/u.test(text) ||
@@ -83,6 +84,7 @@ const describedPoint = new RegExp(
 const priorPoint = new RegExp(
   String.raw`(?:^|[\s,;(])(?:${pickupNoun.source}|${alternativeMarker})(?!\p{L})`, "iu");
 const numberedBrand = new RegExp(String.raw`(?:^|[\s,;(])${orderBrand.source}\s*:?\s*[№#]?\s*\d`, "iu");
+const numberedAddress = /\p{L}[\s,]+\d+[,;\s]+$/u;
 const competingPoint = new RegExp(
   String.raw`(?:[,;(–—-]|\s${alternativeMarker}\s)\s*(?=[№#]|${orderBrand.source}|` +
   String.raw`(?:${orderNumber.source}\s+)?${pickupNoun.source}(?!\p{L}))`, "iu");
@@ -97,18 +99,28 @@ const separateDescribedPoint = (value, isOrderCity) => {
   if (/^\d/u.test(place) && !datedStreet.test(place)) return;
 
   const multiple = firstAlternative.test(numbers);
-  const anchored = !place || multiple || /\d/u.test(place) || isOrderCity?.(addressPrefix(place));
-  const house = !multiple && (awaitsHouse(place) || (comma && !anchored));
   const beforeAccess = numberedDetail && pickupBeforeAccess(description);
-  if (house && comma && !beforeAccess) return { heading: pickupLabel(noun) };
+  const address = addressPrefix(place).trim();
+  const street = orderStreet.test(place);
+  const brand = numberedBrand.test(place);
+  const anchored = !place || multiple || !/^\d/u.test(numbers) || street || brand ||
+    numberedAddress.test(place) || isOrderCity?.(address);
+  const separated = comma && place && beforeAccess && !numberedBrand.test(numbers);
+  const house = !multiple && (separated || awaitsHouse(place) || calendarStreet.exec(address)?.[0] === address);
+  if (beforeAccess && !house && !anchored) return { uncertain: true };
+
+  const keepPrefix = street || /[№#]/u.test(place) || brand;
+  const prefix = keepPrefix ? place.replace(/[),;:\s]+$/u, "") + ", " : "";
+  const unit = raw.trimEnd().endsWith("(") && unitBeforeMarker.exec(description);
+  if (comma && !beforeAccess && (house || !anchored)) {
+    if (!unit) return { heading: pickupLabel(noun) };
+    return { heading: prefix + pickupLabel(noun) + " " + description.slice(unit[0].length) };
+  }
   if (!description) return;
-  if (beforeAccess && !house && !anchored && /^\d/u.test(numbers)) return { uncertain: true };
 
   const [details] = description.split(/(?<!\d):|:(?!\d)/u, 1);
-  const next = competingPoint.exec(details);
+  const next = unit || competingPoint.exec(details);
   const suffix = next ? ", " + description.slice(next.index + next[0].length) : "";
-  const keepPrefix = orderStreet.test(place) || /[№#]/u.test(place) || numberedBrand.test(place);
-  const prefix = keepPrefix ? place.replace(/[),;:\s]+$/u, "") + ", " : "";
   const pickup = beforeAccess && house ? pickupLabel(noun, /^\d+/u.exec(description)[0]) : numbers + " " + noun;
   return { heading: prefix + pickup + suffix };
 };
@@ -169,7 +181,7 @@ const orderHeading = (description, isOrderCity) => {
       fallback ??= digits;
       continue;
     }
-    const afterAddress = fallback || orderStreet.test(before) || /\p{L}[\s,]+\d+[,;\s]+$/u.test(before);
+    const afterAddress = fallback || orderStreet.test(before) || numberedAddress.test(before);
     if (label) return warehouseHeading(afterAddress ? value.slice(index) : value, true);
     if (!afterAddress) break;
     fallback = digits;

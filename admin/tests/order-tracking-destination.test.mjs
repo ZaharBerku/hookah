@@ -303,6 +303,24 @@ test("a pickup after the order city or a complete address survives entrance dire
   checkDescribedPickup("вул. Соборна 22 або №5 відділення 2 вхід збоку", "5", "warehouse", "2", "22");
 });
 
+test("a comma separates address details from a numbered pickup before entrance directions", () => {
+  checkDescribedPickup("вул. Соборна 22, корпус 3, відділення 5 вхід збоку", "5", "warehouse", "3", "22");
+  checkDescribedPickup("вул. Соборна 22, кв. 3, відділення 5 вхід збоку", "5", "warehouse", "3", "22");
+  checkDescribedPickup("Київ 22, відділення 5 вхід збоку", "5", "warehouse", "22");
+});
+
+test("a calendar street name still needs its house number before the pickup", () => {
+  checkDescribedPickup("8 Березня, 22 відділення 5 вхід збоку", "5", "warehouse", "8", "22");
+});
+
+test("a marked pickup after a parenthesized floor retains its number and type", () => {
+  checkDescribedPickup("вул. Соборна 22, відділення (2 поверх) №5", "5", "warehouse", "2", "22", "77");
+});
+
+test("a marked pickup after a district survives a comma and opening hours", () => {
+  checkDescribedPickup("Київ, Оболонь №5, відділення 9.00-18.00", "5", "warehouse", "9", "77");
+});
+
 test("additional numbered components leave the pickup on the same side of its label", () => {
   for (const detail of ["корпус 2", "корпус 2 поверх 3", "корпус 2 вхід з двору"]) {
     checkDescribedPickup("вул. Соборна 22 відділення 5 " + detail, "5", "warehouse", "22", "2");
@@ -318,6 +336,7 @@ test("only a numbered brand before the city competes with a described pickup", (
   checkDescribedPickup("НП Київ 5 поштомат 2 вхід збоку", "5", "locker", "2", "77");
   for (const department of [
     "Нова Пошта 8, Київ 5 відділення 2-й поверх", "Нова Пошта 8, вул. Соборна 22 відділення 5 вхід збоку",
+    "Нова Пошта 8, вул. Соборна 22, відділення (2 поверх) №5",
   ]) {
     const recipient = { ...order, department };
     const first = poll(initial, { WarehouseRecipientNumber: "8" }, recipient);
@@ -342,6 +361,9 @@ test("a house before an unnumbered pickup supplies neither a house nor a floor f
     ["вул. Соборна 22, відділення", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення вхід збоку", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення 2 поверх", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна №22, відділення 2 поверх", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення (2 поверх) буд. №7", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення (2 поверх): поштомат №8", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна №22, поштомат 2 поверх", "locker", "Поштомат", "Відділення"],
   ]) {
     const recipient = { ...order, department, deliveryType: "warehouse" };
@@ -354,8 +376,8 @@ test("a house before an unnumbered pickup supplies neither a house nor a floor f
   }
 });
 
-test("a two-way pickup ambiguity blocks both candidates, missing points and prior consent", () => {
-  const recipient = { ...order, department: "Соборна, 22 відділення 5 вхід збоку", deliveryType: "warehouse" };
+const checkUncertainPickup = (department) => {
+  const recipient = { ...order, department, deliveryType: "warehouse" };
   const currentKey = recipientKey(recipient);
   const visible = { WarehouseRecipientNumber: "77", WarehouseRecipient: "Відділення №77" };
   assert.equal(destinationChecks(recipient, {}).branch, null);
@@ -384,10 +406,18 @@ test("a two-way pickup ambiguity blocks both candidates, missing points and prio
   }
   assert.equal(poll(initial, { ...visible, PhoneRecipient: "380500000001" }, recipient).review?.phase, "identity");
   assert.equal(poll(prior, { ...visible, StatusCode: 105 }, recipient).shipment.carrier.stage, "return");
-  const prefixed = { ...recipient, department: "Київ, Соборна, 22 відділення 5 вхід збоку" };
+};
+
+test("a two-way pickup ambiguity blocks both candidates, missing points and prior consent", () => {
+  checkUncertainPickup("Соборна, 22 відділення 5 вхід збоку");
+  const prefixed = { ...order, department: "Київ, Соборна, 22 відділення 5 вхід збоку", deliveryType: "warehouse" };
   const result = poll(initial, { WarehouseRecipientNumber: "22" }, prefixed);
   assert.deepEqual(result.shipment.carrier.conflicts, { branch: recipientKey(prefixed) });
   assert.equal(result.review, null);
+});
+
+test("a postal code cannot resolve a two-way pickup ambiguity", () => {
+  checkUncertainPickup("Київ 02000, Соборна, 22 відділення 5 вхід збоку");
 });
 
 test("only direct evidence after an order correction clears an uncertain pickup", () => {
@@ -489,6 +519,8 @@ test("competing order points keep the first number for comparison only", () => {
     "Київ (Оболонь) 5 або 8 відділення 2 поверх 24/7", "5 або 8 відділення НП 2 поверх 24/7",
     "5 відділення 2 поверх, або №8", "5 поштомат 2 поверх, поштомат №8", "5 відділення 1 поверх, інший №8",
     "5 відділення 2 поверх (відділення №8)", "5 відділення 2 поверх - №8",
+    "вул. Соборна 22, відділення (2 поверх) №5 або №8", "Київ, Оболонь №5, відділення 9.00-18.00, або №8",
+    "Київ, Оболонь №5, відділення (2 поверх) №8",
     "вул. Соборна, 22 відділення (№5 або №8, біля парку)",
     "Відділення 5 або 8 відділення",
     "Відділення номер 5 або 8", "Поштомат Нової пошти 5 або 8",

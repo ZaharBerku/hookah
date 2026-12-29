@@ -327,12 +327,20 @@ export const placeOrder = async (
     return accepted(notified, storedHash ? existing : undefined);
   };
 
-  const replayCreatedOrder = async (): Promise<PlaceOrderResult> => {
+  const replayCreatedOrder = async (
+    sent: AcceptedProduct[]
+  ): Promise<PlaceOrderResult> => {
     const created = await findExistingOrder({ recovery: true });
     if (!created || created === LOOKUP_FAILED) {
       return fail(502, "UPSTREAM_ERROR");
     }
-    return replayExistingOrder(created);
+    const result = await replayExistingOrder(created);
+    // The stored order may have changed since it took the stock of every product sent with it.
+    const stored = new Set(acceptedItems.map(({ compositeId }) => compositeId));
+    acceptedItems = acceptedItems.concat(
+      sent.filter(({ compositeId }) => !stored.has(compositeId))
+    );
+    return result;
   };
 
   const createNewOrder = async (): Promise<PlaceOrderResult> => {
@@ -460,10 +468,10 @@ export const placeOrder = async (
       created = response.data?.createOrder?.data;
       if (response.errors?.length || !created) {
         createRefused = Boolean(response.errors?.length);
-        return replayCreatedOrder();
+        return replayCreatedOrder(acceptedProducts(order));
       }
     } catch {
-      return replayCreatedOrder();
+      return replayCreatedOrder(acceptedProducts(order));
     }
 
     acceptedItems = acceptedProducts(order);

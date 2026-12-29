@@ -196,6 +196,34 @@ describe("runWarm", () => {
     assert.ok(run.pauses >= 1);
   });
 
+  test("names each answered path with the start of the request that was answered, and none that failed", async () => {
+    const run = newRun();
+    const c = clock();
+    const starts = { "/a": [], "/b": [], "/c": [] };
+    const answers = { "/a": [{ status: 200 }], "/b": [{ status: 502 }, { status: 502 }], "/c": [{ status: 503 }, { status: 404 }] };
+    const served = [];
+    await runWarm({
+      origin: ORIGIN,
+      paths: ["/a", "/b", "/c"],
+      run,
+      concurrency: 1,
+      now: c.now,
+      wait: c.wait,
+      onServed: (path, startedAt) => served.push([path, startedAt]),
+      load: async (url) => {
+        const path = url.slice(ORIGIN.length);
+        starts[path].push(c.now());
+        c.advance(700);
+        return { cache: "MISS", ...answers[path].shift() };
+      },
+    });
+    assert.equal(starts["/c"].length, 2);
+    assert.deepEqual(served, [
+      ["/a", starts["/a"][0]],
+      ["/c", starts["/c"][1]],
+    ]);
+  });
+
   test("a slow answer pauses every worker before the next request", async () => {
     const run = newRun();
     const c = clock();

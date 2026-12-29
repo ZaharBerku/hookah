@@ -7,6 +7,7 @@ const {
   publishForDelivery,
   recordIntent,
 } = require("../../../storefront/delivery");
+const { stockChangeOfProducts } = require("../../../storefront/catalog-state");
 const { deliverStorefront } = require("../../../storefront/refresh");
 
 const { ORDER_UID, STATUS } = require("./order-domain");
@@ -371,6 +372,21 @@ const prepareOrderData = (strapi, data) => data.order?.[0]?.promoQuoteId === und
   ? priceOrderData(strapi, data)
   : runWithStockLocks(strapi, ({ trx }) => priceOrderData(strapi, data, trx));
 
+// The move limited to the listings that show its products; every listing when they cannot be read.
+const stockMoveChange = async (strapi, { products, reason, limitLockWait }) => {
+  try {
+    await limitLockWait(LOCK_WAIT.publicationMs);
+    return await strapi.db.savepoint(() =>
+      strapi.db.transaction(({ trx }) => stockChangeOfProducts(strapi, trx, products))
+    );
+  } catch (error) {
+    strapi.log.warn(
+      `The listings of ${reason} could not be read, so every listing is refreshed: ${error?.message ?? error}`
+    );
+    return { products };
+  }
+};
+
 // A stock move commits only with a durable record of its publication: the publication itself or,
 // while the catalog state is busy, an intent published after the commit. Without either it fails.
 const publishStockMove = async (
@@ -378,16 +394,17 @@ const publishStockMove = async (
   { trx, onCommit, reason, products, limitLockWait, orderId }
 ) => {
   if (products.length === 0) return;
+  const change = await stockMoveChange(strapi, { products, reason, limitLockWait });
   try {
     await limitLockWait(LOCK_WAIT.publicationMs);
-    await strapi.db.savepoint(() => publishForDelivery(strapi, { products }));
+    await strapi.db.savepoint(() => publishForDelivery(strapi, change));
   } catch (error) {
     strapi.log.warn(
       `Storefront publication after ${reason} waits for the commit: ${error?.message ?? error}`
     );
     await limitLockWait(LOCK_WAIT.intentMs);
     await strapi.db.savepoint(() =>
-      recordIntent(strapi, { products }, { orderId })
+      recordIntent(strapi, change, { orderId })
     );
   }
   try {

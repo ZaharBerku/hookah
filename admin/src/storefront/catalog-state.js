@@ -334,11 +334,12 @@ const stockChangeOfProducts = async (strapi, db, products, { allPublished = fals
   const rows = await publishedPlacements(strapi, db, (where, column) =>
     where.whereIn(column("compositeId"), ids).orWhereIn(column("odId"), numbers)
   );
+  // Products can share a number, so it stands for a product only when its composite ID is not known.
   const isPublished = ({ compositeId, odId }) =>
-    rows.some(
-      (row) =>
-        (compositeId !== undefined && row.composite_id === compositeId) ||
-        (odId !== undefined && row.od_id != null && Number(row.od_id) === odId)
+    rows.some((row) =>
+      compositeId !== undefined
+        ? row.composite_id === compositeId
+        : odId !== undefined && row.od_id != null && Number(row.od_id) === odId
     );
   if (allPublished && !change.products.every(isPublished)) return change;
   return changeOfPlacements(change.products, rows, () => true);

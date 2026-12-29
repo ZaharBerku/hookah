@@ -1,0 +1,1214 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { after, before, test } from "node:test";
+
+import { CANCELLED, CONFIRMED, ORDER_UID, PROCESSING, PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
+import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
+import { READ_ONLY, createMcpClient, createOwner, tokenFor } from "./support/supplier-mcp.mjs";
+
+const require = createRequire(import.meta.url);
+
+// Nothing here may leave this machine: the supplier transport refuses and fetch reaches the local Strapi only.
+const outsideRequests = [];
+const transport = require("../src/net/https-get.js");
+const realHttpsGet = transport.httpsGet;
+transport.httpsGet = async (url) => {
+  outsideRequests.push(String(url));
+  throw new Error("an outside request was refused");
+};
+const realFetch = globalThis.fetch;
+globalThis.fetch = (input, ...rest) => {
+  const { hostname } = new URL(input?.url ?? input);
+  if (hostname !== "127.0.0.1") {
+    outsideRequests.push(hostname);
+    throw new Error("an outside request was refused");
+  }
+  return realFetch(input, ...rest);
+};
+
+const {
+  SUPPLIER_ITEM_UID,
+  SUPPLIER_LINK_UID,
+  SUPPLIER_OWN_STOCK_UID,
+  SUPPLIER_UID,
+  SUPPLIER_WATCH_SETTINGS_UID,
+  SUPPLIER_WATCH_UID,
+} = require("../src/supplier-watch/content-types.js");
+const { TRACKING, SHIPMENTS } = require("../src/order-tracking/store.js");
+
+const TOOL = "prepare_supplier_order";
+const READ = "plugin::content-manager.explorer.read";
+const MODELS = [
+  ORDER_UID,
+  PRODUCT_UID,
+  SUPPLIER_OWN_STOCK_UID,
+  SUPPLIER_LINK_UID,
+  SUPPLIER_ITEM_UID,
+  SUPPLIER_UID,
+  SUPPLIER_WATCH_SETTINGS_UID,
+];
+const HOSTS = {
+  "kalyanchik-opt": "https://opt.kalyanchik.ua/",
+  stormhookah: "https://www.stormhookah.com.ua/",
+  "kalyanchik-retail": "https://kalyanchik.ua/uk/",
+};
+const HOUR = 60 * 60 * 1000;
+const FULL = new Date(Date.now() - HOUR);
+const SEEN = new Date(FULL.getTime() + 1000);
+const CHECKED = new Date(FULL.getTime() + 2000).toISOString();
+const EARLIER = new Date(FULL.getTime() - 48 * HOUR);
+const PRIVATE = {
+  name: "PRIVATE-NAME",
+  last_name: "PRIVATE-LAST-NAME",
+  phone_number: "PRIVATE-PHONE",
+  address: "PRIVATE-ADDRESS",
+  department: "PRIVATE-DEPARTMENT",
+  street: "PRIVATE-STREET",
+  promocode: "PRIVATE-PROMOCODE",
+};
+const PROTECTED =
+  /PRIVATE-|dealerEvidence|dealerFullRunId|fullRunId|checkedCostKop|runOwner|runLeaseUntil|choiceBefore|documentId|revision|supplierId|itemId|productKey|purchasePriceKop/;
+const CUSTOMER_COLUMNS = /phone_number|last_name|address|department|street|house|apartment|promocode|refund_amount|ttn|carrier/i;
+const ITEM_KEYS = ["color", "model", "name", "quantity", "sku", "url"];
+const PACKING = { kalyanchik: 20, storm: 15 };
+const fixture = (name) => readFileSync(new URL(`./fixtures/supplier-watch/${name}`, import.meta.url), "utf8");
+
+let app;
+let strapi;
+let f;
+let owner;
+let readOnly;
+let sequence = 0;
+const { mcp, initialize, callTool } = createMcpClient(() => app.url, "procurement");
+
+before(async () => {
+  if (SKIP_REASON) return;
+  app = await startStrapi({ name: "supplier_procurement", listen: true, env: { MCP_ENABLED: "true", TELEGRAM_BOT_TOKEN: "" } });
+  strapi = app.strapi;
+  f = createOrderFixtures(strapi);
+  await strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).create({ data: { keepCostBrands: ["Swipe"] } });
+  owner = await createOwner(strapi);
+  readOnly = await readToken();
+});
+
+after(async () => {
+  transport.httpsGet = realHttpsGet;
+  globalThis.fetch = realFetch;
+  await app?.stop();
+});
+
+const readToken = (adjust, subjects = MODELS) => tokenFor(strapi, subjects, owner, adjust, READ_ONLY);
+
+// Every answer of the tool is checked for personal data and internal fields, whatever the test is about.
+const call = async (args, token = readOnly) => {
+  const result = await callTool(TOOL, args, token);
+  assert.doesNotMatch(JSON.stringify(result), PROTECTED);
+  return result;
+};
+
+const prepared = async (args, token) => {
+  const result = await call(args, token);
+  assert.equal(result.isError, undefined, JSON.stringify(result).slice(0, 600));
+  assert.equal(result.structuredContent.ok, true);
+  return result;
+};
+
+const draftOf = async (order, packingUah = PACKING, token) => {
+  const result = await prepared({ orderId: order.id, ...(packingUah ? { packingUah } : {}) }, token);
+  assert.equal(result.structuredContent.orders.length, 1);
+  return { result, text: result.content[0].text, order: result.structuredContent.orders[0] };
+};
+
+const createSupplier = async (adapter, fields = {}) => {
+  sequence += 1;
+  const supplier = await strapi.documents(SUPPLIER_UID).create({
+    data: {
+      name: `${adapter} ${sequence}`,
+      baseUrl: HOSTS[adapter],
+      adapter,
+      enabled: true,
+      mode: "apply",
+      priority: 100,
+      intervalDays: 7,
+      lastFullRunAt: FULL,
+      lastFullRunStatus: "ok",
+      lastRunAt: FULL,
+      lastRunStatus: "ok",
+      ...fields,
+    },
+  });
+  const dealerFullRunId = adapter === "kalyanchik-retail" ? null : `PRIVATE-JS-FULL-RUN-${sequence}`;
+  await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { dealerFullRunId, runOwner: "PRIVATE-JS-RUN-OWNER" } });
+  return { ...supplier, dealerFullRunId };
+};
+
+const createCard = (supplier, { evidence = {}, ...fields } = {}) => {
+  sequence += 1;
+  const externalId = String(30000 + sequence);
+  const stored = {
+    externalId,
+    url: `${HOSTS[supplier.adapter]}${externalId}_card/`,
+    name: `Картка ${externalId}`,
+    brand: "Hornet",
+    model: `M-${externalId}`,
+    price: 1990,
+    costPrice: 130,
+    inStock: true,
+    options: [],
+    state: "linked",
+    lastSeenAt: SEEN,
+    lastPageAt: SEEN,
+    ...fields,
+  };
+  const dealerEvidence = {
+    supplierDocumentId: supplier.documentId,
+    adapter: supplier.adapter,
+    externalId: stored.externalId,
+    runAt: FULL.toISOString(),
+    priceCheckedAt: CHECKED,
+    checkedCostKop: Math.round(stored.costPrice * 100),
+    priceScope: "variant",
+    tableCheckedAt: null,
+    colors: [],
+    stormSku: supplier.adapter === "stormhookah" ? stored.model : null,
+    choice: supplier.adapter === "kalyanchik-opt" ? false : null,
+    runStatus: "ok",
+    fullRunId: supplier.dealerFullRunId,
+    choiceBefore: true,
+    ...evidence,
+  };
+  return strapi.documents(SUPPLIER_ITEM_UID).create({ data: { ...stored, supplier: supplier.documentId, dealerEvidence } });
+};
+
+const link = (product, card, supplierOption = null) =>
+  strapi.documents(SUPPLIER_LINK_UID).create({ data: { product: product.documentId, supplierItem: card.documentId, supplierOption } });
+
+const createProduct = (name, fields = {}) => {
+  sequence += 1;
+  return f.createProduct({ name: `${name} ${sequence}`, ...fields });
+};
+
+const lineOf = (product, price, quantity = 1, extra = {}) => ({
+  compositeId: product.compositeId,
+  odId: product.odId,
+  name: product.name,
+  price,
+  discount: 0,
+  quantity,
+  ...extra,
+});
+
+const insertOrder = (items, row = {}) =>
+  f.insertOrder({ status: CONFIRMED, status_changed_at: EARLIER, order: items, ...PRIVATE, ...row });
+
+const hoseColors = [
+  { optionId: "7", name: "Синій", colorSku: "00817-B", skuStatus: "verified" },
+  { optionId: "8", name: "Червоний", colorSku: "R-0817", skuStatus: "verified" },
+];
+const hoseOptions = [
+  { name: "Синій", id: "7" },
+  { name: "Червоний", id: "8" },
+];
+
+// The control example of the specification: 900 + 500 at Kalyanchik, 800 + 700 at Storm, revenue 2 000, all confirmed.
+const controlExample = async () => {
+  const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const hose = await createProduct("Шланг");
+  const flask = await createProduct("Колба");
+  const cards = {
+    kHose: await createCard(kalyanchik, {
+      model: "H-20",
+      costPrice: 900,
+      options: hoseOptions,
+      evidence: { tableCheckedAt: CHECKED, colors: hoseColors, choice: true },
+    }),
+    kFlask: await createCard(kalyanchik, { model: "KX-21", costPrice: 500 }),
+    sHose: await createCard(storm, { model: "ST-20", costPrice: 800 }),
+    sFlask: await createCard(storm, { model: "ST-21", costPrice: 700 }),
+  };
+  await link(hose, cards.kHose, "Синій");
+  await link(flask, cards.kFlask);
+  await link(hose, cards.sHose);
+  await link(flask, cards.sFlask);
+  const order = await insertOrder([lineOf(hose, 1200), lineOf(flask, 800)]);
+  return { kalyanchik, storm, hose, flask, cards, order };
+};
+
+const tableOf = (uid) => strapi.db.metadata.get(uid).tableName;
+
+const queriesDuring = async (work) => {
+  const queries = [];
+  const listen = ({ sql }) => queries.push(sql);
+  strapi.db.connection.client.on("query", listen);
+  try {
+    return { value: await work(), queries };
+  } finally {
+    strapi.db.connection.client.removeListener("query", listen);
+  }
+};
+
+const refused = (result) => result?.isError === true || typeof result?.code === "number";
+
+test("procurement MCP returns the same denial", { skip: SKIP_REASON }, async (t) => {
+  const { order } = await controlExample();
+  const missing = 1999999991;
+  const withoutField = (subject, field) => (permission) =>
+    permission.subject === subject
+      ? { ...permission, properties: { ...permission.properties, fields: permission.properties.fields.filter((name) => name !== field) } }
+      : permission;
+  const limited = {
+    "no supplier watch settings": await readToken(undefined, MODELS.filter((uid) => uid !== SUPPLIER_WATCH_SETTINGS_UID)),
+    "no dealer evidence": await readToken(withoutField(SUPPLIER_ITEM_UID, "dealerEvidence")),
+    "no full-run ID": await readToken(withoutField(SUPPLIER_UID, "dealerFullRunId")),
+    "no purchase price": await readToken(withoutField(PRODUCT_UID, "purchasePrice")),
+    "no stock reserve": await readToken(withoutField(ORDER_UID, "stockReserved")),
+    "one locale": await readToken((permission) =>
+      permission.subject === PRODUCT_UID ? { ...permission, properties: { ...permission.properties, locales: ["uk"] } } : permission
+    ),
+    "conditional rule": await readToken((permission) =>
+      permission.subject === SUPPLIER_ITEM_UID ? { ...permission, conditions: ["admin::is-creator"] } : permission
+    ),
+  };
+  let denial;
+
+  await t.test("the tool is listed for a role that only reads and accepts no unknown input", async () => {
+    await initialize(readOnly);
+    const tools = (await mcp("tools/list", {}, readOnly)).body.result.tools;
+    const tool = tools.find(({ name }) => name === TOOL);
+    assert.ok(tool, "the tool is registered");
+    assert.equal(tool.inputSchema.additionalProperties, false);
+    assert.deepEqual(Object.keys(tool.inputSchema.properties).sort(), ["confirmedToday", "confirmedUndated", "cursor", "orderId", "packingUah"]);
+    assert.equal(tool.inputSchema.properties.packingUah.additionalProperties, false);
+    assert.equal(tool.outputSchema.additionalProperties, false);
+    const { order: draft } = await draftOf(order);
+    assert.equal(draft.comparison.savingsKop, 8500);
+  });
+
+  for (const [label, token] of Object.entries(limited)) {
+    await t.test(`${label}: an existing and an invented number get one answer`, async () => {
+      const refusedExisting = await call({ orderId: order.id }, token);
+      const refusedMissing = await call({ orderId: missing }, token);
+      assert.deepEqual(refusedExisting, refusedMissing);
+      assert.equal(refusedExisting.isError, true);
+      assert.equal(refusedExisting.structuredContent.ok, false);
+      assert.equal(refusedExisting.content[0].text, refusedExisting.structuredContent.message);
+      assert.doesNotMatch(JSON.stringify(refusedExisting), new RegExp(`${order.id}|${missing}|Шланг|Колба|H-20|00817|\\d{3}`));
+      denial ??= refusedExisting;
+      assert.deepEqual(refusedExisting, denial, "every missing part gets the same denial");
+      for (const args of [{ confirmedToday: true }, { confirmedUndated: true }, { orderId: order.id, packingUah: PACKING }]) {
+        assert.deepEqual(await call(args, token), denial);
+      }
+    });
+  }
+
+  await t.test("a role without orders does not get the tool at all", async () => {
+    const token = await readToken(undefined, MODELS.filter((uid) => uid !== ORDER_UID));
+    await initialize(token);
+    const names = (await mcp("tools/list", {}, token)).body.result.tools.map(({ name }) => name);
+    assert.equal(names.includes(TOOL), false);
+    const existing = await call({ orderId: order.id }, token);
+    assert.deepEqual(existing, await call({ orderId: missing }, token));
+    assert.ok(refused(existing));
+    assert.doesNotMatch(JSON.stringify(existing), /Шланг|Колба|H-20|00817/);
+  });
+
+  await t.test("no business table is read for a refused caller", async () => {
+    const tables = [ORDER_UID, PRODUCT_UID, SUPPLIER_LINK_UID, SUPPLIER_ITEM_UID, SUPPLIER_UID].map(tableOf);
+    const { value, queries } = await queriesDuring(() => call({ orderId: order.id }, limited["no stock reserve"]));
+    assert.deepEqual(value, denial);
+    assert.deepEqual(queries.filter((sql) => tables.some((table) => sql.includes(`"${table}"`))), []);
+  });
+
+  await t.test("a database error in the access check or in the read tells nothing", async () => {
+    const locales = strapi.plugin("i18n").service("locales");
+    const find = locales.find;
+    locales.find = async () => {
+      throw new Error("PRIVATE-DB-ERROR select * from orders");
+    };
+    try {
+      assert.deepEqual(await call({ orderId: order.id }), denial);
+      assert.deepEqual(await call({ orderId: missing }), denial);
+    } finally {
+      locales.find = find;
+    }
+
+    const { transaction } = strapi.db;
+    const logged = [];
+    const { error: logError } = strapi.log;
+    strapi.log.error = (...args) => logged.push(args.join(" "));
+    strapi.db.transaction = async () => {
+      throw Object.assign(new Error(`PRIVATE-DB-ERROR order ${order.id}`), { code: "57014" });
+    };
+    try {
+      const failedExisting = await call({ orderId: order.id });
+      assert.deepEqual(failedExisting, await call({ orderId: missing }));
+      assert.equal(failedExisting.isError, true);
+      assert.notDeepEqual(failedExisting, denial);
+      assert.doesNotMatch(JSON.stringify(failedExisting), new RegExp(`${order.id}|${missing}|Шланг|57014`));
+      assert.doesNotMatch(logged.join("\n"), /PRIVATE-DB-ERROR/);
+    } finally {
+      strapi.db.transaction = transaction;
+      strapi.log.error = logError;
+    }
+  });
+
+  await t.test("every field the procurement reads is required of the caller", async () => {
+    const { PROCUREMENT_READ_FIELDS, canReadProcurement } = require("../src/supplier-procurement/access.js");
+    const { READ_FIELDS } = require("../src/supplier-procurement/catalog.js");
+    assert.deepEqual(Object.keys(PROCUREMENT_READ_FIELDS).sort(), [...MODELS].sort());
+    assert.deepEqual(PROCUREMENT_READ_FIELDS[ORDER_UID], ["orderStatus", "statusChangedAt", "refund", "stockReserved", "order", "originalItems"]);
+    const system = new Set(["documentId", "locale", "publishedAt", "updatedAt"]);
+    for (const [uid, fields] of Object.entries(READ_FIELDS)) {
+      assert.deepEqual(PROCUREMENT_READ_FIELDS[uid], fields.filter((field) => !system.has(field)), uid);
+    }
+    assert.ok(PROCUREMENT_READ_FIELDS[SUPPLIER_UID].includes("dealerFullRunId"));
+    assert.ok(PROCUREMENT_READ_FIELDS[SUPPLIER_ITEM_UID].includes("dealerEvidence"));
+
+    const superAdmin = await strapi.service("admin::role").getSuperAdmin();
+    const granted = (await strapi.db.query("admin::permission").findMany({ where: { role: superAdmin.id, action: READ, subject: { $in: MODELS } } }))
+      .map(({ action, subject, properties }) => ({ action, subject, properties, conditions: [] }));
+    const { engine } = strapi.service("admin::permission");
+    const allowed = async (permissions) => canReadProcurement(strapi, { userAbility: await engine.generateTokenAbility(permissions, owner) });
+    assert.equal(await allowed(granted), true);
+    for (const [uid, fields] of Object.entries(PROCUREMENT_READ_FIELDS)) {
+      assert.ok(strapi.contentTypes[uid], uid);
+      assert.equal(await allowed(granted.filter(({ subject }) => subject !== uid)), false, `without ${uid}`);
+      for (const field of fields) {
+        assert.ok(strapi.contentTypes[uid].attributes[field], `${uid}.${field} is an attribute`);
+        const without = granted.map((permission) =>
+          permission.subject === uid
+            ? { ...permission, properties: { ...permission.properties, fields: permission.properties.fields.filter((name) => name !== field) } }
+            : permission
+        );
+        assert.equal(await allowed(without), false, `without ${uid}.${field}`);
+      }
+    }
+    const localized = (locales) => granted.map((permission) =>
+      permission.subject === PRODUCT_UID ? { ...permission, properties: { ...permission.properties, locales } } : permission
+    );
+    assert.equal(await allowed(localized(["uk"])), false);
+    assert.equal(await allowed(localized(["uk", "ru"])), true);
+    const split = [...localized(["uk"]), ...localized(["ru"]).filter(({ subject }) => subject === PRODUCT_UID)];
+    assert.equal(await allowed(split), true, "two rules that together cover every locale");
+  });
+
+  await t.test("a missing ability, a prohibition and an unreadable condition are refused", async () => {
+    const { PROCUREMENT_READ_FIELDS, canReadProcurement } = require("../src/supplier-procurement/access.js");
+    const { AbilityBuilder, Ability } = createRequire(require.resolve("@strapi/permissions"))("@casl/ability");
+    const abilityOf = (define) => {
+      const builder = new AbilityBuilder(Ability);
+      for (const [uid, fields] of Object.entries(PROCUREMENT_READ_FIELDS)) builder.can(READ, uid, fields);
+      define(builder);
+      return builder.build({ conditionsMatcher: () => () => true });
+    };
+    const decide = (define) => canReadProcurement(strapi, { userAbility: abilityOf(define) });
+    const locale = (codes) => ({ $and: [{ locale: { $in: codes } }] });
+
+    assert.equal(await decide(() => {}), true);
+    for (const context of [undefined, null, {}, { userAbility: null }, { userAbility: { can: () => true } }, { userAbility: { can: () => true, rulesFor: () => [] } }]) {
+      assert.equal(await canReadProcurement(strapi, context), false);
+    }
+    assert.equal(await decide(({ cannot }) => cannot(READ, SUPPLIER_ITEM_UID, ["dealerEvidence"])), false);
+    assert.equal(await decide(({ cannot }) => cannot(READ, PRODUCT_UID, ["purchasePrice"], { locale: "ru" })), false);
+    assert.equal(await decide(({ cannot }) => cannot(READ, ORDER_UID)), false);
+    assert.equal(await decide(({ can }) => can(READ, ORDER_UID, ["refund"], { "createdBy.id": 1 })), true, "a narrower rule beside the full one takes nothing away");
+    assert.equal(await decide(({ can }) => can(READ, PRODUCT_UID, ["name"], locale(["uk"]))), true);
+
+    const only = (uid, conditions) => {
+      const builder = new AbilityBuilder(Ability);
+      for (const [subject, fields] of Object.entries(PROCUREMENT_READ_FIELDS)) {
+        builder.can(READ, subject, fields, subject === uid ? conditions : undefined);
+      }
+      return canReadProcurement(strapi, { userAbility: builder.build({ conditionsMatcher: () => () => true }) });
+    };
+    assert.equal(await only(PRODUCT_UID, locale(["uk", "ru"])), true);
+    assert.equal(await only(PRODUCT_UID, locale(["uk"])), false);
+    assert.equal(await only(PRODUCT_UID, { locale: { $in: ["uk", "ru"] } }), false, "an unknown shape is not read as a locale limit");
+    assert.equal(await only(PRODUCT_UID, { $and: [{ locale: { $in: ["uk", "ru"] } }, { "createdBy.id": 1 }] }), false);
+    assert.equal(await only(PRODUCT_UID, { $and: [{ locale: { $nin: [] } }] }), false);
+    assert.equal(await only(SUPPLIER_UID, locale(["uk", "ru"])), false, "a model without locales takes no locale limit");
+    assert.equal(await only(ORDER_UID, { $and: [{ $or: [{ "createdBy.id": 1 }] }] }), false);
+  });
+});
+
+test("procurement MCP returns both color lists", { skip: SKIP_REASON }, async (t) => {
+  await t.test("the control example puts one dispatch first and shows the split that is 85 UAH cheaper", async (control) => {
+    const { hose, flask, cards, order } = await controlExample();
+    const { result, text, order: draft } = await draftOf(order);
+    const { primary, alternative, comparison } = draft;
+
+    assert.deepEqual([draft.orderId, draft.status, draft.disposition, draft.reason], [order.id, CONFIRMED, "draft", null]);
+    assert.equal(draft.statusChangedAt, EARLIER.toISOString());
+    assert.deepEqual(draft.manual, []);
+    assert.deepEqual([primary.dispatches, primary.totals.revenueKop, primary.totals.purchaseKop, primary.totals.marginKop, primary.totals.marginPercent], [1, 200000, 140000, 60000, 30]);
+    assert.deepEqual([primary.totals.packingKop, primary.totals.afterPackingKop], [2000, 58000]);
+    assert.deepEqual(
+      [alternative.dispatches, alternative.totals.purchaseKop, alternative.totals.marginPercent, alternative.totals.packingKop, alternative.totals.afterPackingKop],
+      [2, 130000, 35, 3500, 66500]
+    );
+    assert.deepEqual(comparison, {
+      basis: "goodsAndPacking",
+      goodsDeltaKop: 10000,
+      packingDeltaKop: -1500,
+      savingsKop: 8500,
+      extraDispatches: 1,
+      quality: "confirmed",
+      reasons: [],
+    });
+    assert.equal(result.structuredContent.orders[0].comparison.savingsKop, 8500);
+    assert.ok(result.content[0].text.includes("00817-B"));
+    assert.deepEqual([primary.dealerBlocks.length, alternative.dealerBlocks.length], [1, 2]);
+
+    assert.deepEqual(primary.lists.map((list) => [list.source, list.packing]), [["kalyanchik", { amountKop: 2000, origin: "input" }]]);
+    const [hoseRow, flaskRow] = primary.lists[0].rows;
+    assert.deepEqual(
+      [hoseRow.name, hoseRow.quantity, hoseRow.offer.model, hoseRow.offer.option, hoseRow.offer.colorSku, hoseRow.offer.skuStatus, hoseRow.offer.url],
+      [hose.name, 1, "H-20", "Синій", "00817-B", "verified", cards.kHose.url]
+    );
+    assert.deepEqual(hoseRow.lines, [
+      { position: 1, internalSku: hose.odId, quantity: 1, revenueKop: 120000, costKop: 90000, marginKop: 30000, marginPercent: 25 },
+    ]);
+    assert.deepEqual(
+      [hoseRow.offer.unitCostKop, hoseRow.offer.quality, hoseRow.offer.priceScope, hoseRow.offer.priceCheckedAt, hoseRow.offer.checkedAt],
+      [90000, "confirmed", "variant", CHECKED, SEEN.toISOString()]
+    );
+    assert.deepEqual(
+      [hoseRow, flaskRow].map((row) => [row.backupOffer.source, row.backupOffer.unitCostKop, row.backupOffer.quality, row.backupOffer.url, row.backupOffer.model]),
+      [
+        ["storm", 80000, "confirmed", cards.sHose.url, "ST-20"],
+        ["storm", 70000, "confirmed", cards.sFlask.url, "ST-21"],
+      ]
+    );
+    assert.deepEqual(alternative.lists.map((list) => [list.source, list.rows.map((row) => row.name), list.rows.map((row) => row.backupOffer)]), [
+      ["storm", [hose.name], [null]],
+      ["kalyanchik", [flask.name], [null]],
+    ]);
+
+    for (const url of Object.values(cards).map((card) => card.url)) assert.ok(text.includes(url), url);
+    for (const phrase of ["85 грн", "1 400 грн", "1 300 грн", "580 грн", "665 грн", "30%", "35%", "800 грн", "700 грн", `№${order.id}`]) {
+      assert.ok(text.includes(phrase), `${phrase}\n${text}`);
+    }
+    assert.match(text, /не відстежу/);
+    assert.deepEqual(result.structuredContent.warnings, ["manual-purchases-untracked"]);
+    assert.deepEqual([result.structuredContent.undatedCount, result.structuredContent.undated, result.structuredContent.nextCursor], [null, [], null]);
+    assert.ok(Math.abs(Date.parse(result.structuredContent.calculatedAt) - Date.now()) < 60_000);
+
+    await control.test("an unknown Storm fee leaves the goods difference without a saving, equal costs add no dispatch", async () => {
+      const unknown = (await draftOf(order, { kalyanchik: 20 })).order;
+      assert.deepEqual([unknown.comparison.basis, unknown.comparison.goodsDeltaKop, unknown.comparison.savingsKop], ["goodsOnly", 10000, null]);
+      assert.ok(unknown.comparison.reasons.includes("packing-unknown"));
+      const unknownText = (await draftOf(order, { kalyanchik: 20 })).text;
+      assert.ok(unknownText.includes("100 грн"));
+      assert.doesNotMatch(unknownText, /85 грн/);
+
+      const tie = (await draftOf(order, { kalyanchik: 20, storm: 100 })).order;
+      assert.deepEqual([tie.primary.dispatches, tie.alternative, tie.comparison], [1, null, null]);
+      assert.equal(tie.primary.dealerBlocks.length, 1);
+    });
+
+    await control.test("a split that loses after packing is explained without a second list", async () => {
+      const { order: loss, text: lossText } = await draftOf(order, { kalyanchik: 20, storm: 120 });
+      assert.equal(loss.alternative, null);
+      assert.deepEqual([loss.comparison.goodsDeltaKop, loss.comparison.packingDeltaKop, loss.comparison.savingsKop], [10000, -12000, -2000]);
+      assert.ok(loss.comparison.reasons.includes("split-loses-after-packing"));
+      assert.equal(loss.primary.dealerBlocks.length, 1);
+      assert.ok(lossText.includes("100 грн") && lossText.includes("20 грн"), lossText);
+      assert.doesNotMatch(lossText, /заощад/i);
+    });
+
+    await control.test("the fee from the report setting is an estimate and zero is a real fee", async () => {
+      const estimated = (await draftOf(order, { storm: 15 })).order;
+      assert.deepEqual(estimated.primary.lists[0].packing, { amountKop: 2000, origin: "reportEstimate" });
+      assert.ok(estimated.primary.warnings.includes("packing-estimated"));
+      assert.deepEqual([estimated.comparison.savingsKop, estimated.comparison.quality, estimated.comparison.reasons], [8500, "confirmed", []]);
+      const free = (await draftOf(order, { kalyanchik: 0, storm: 0.5 })).order;
+      assert.deepEqual([free.primary.totals.packingKop, free.primary.totals.afterPackingKop, free.comparison.savingsKop], [0, 60000, 9950]);
+      const none = (await draftOf(order, null)).order;
+      assert.deepEqual([none.comparison.basis, none.comparison.savingsKop], ["goodsOnly", null]);
+    });
+  });
+
+  await t.test("a card read by the regular crawl gives each ordered colour its own SKU in both lists", async (crawl) => {
+    const { runSupplier } = require("../src/supplier-watch/run.js");
+    const base = HOSTS["kalyanchik-opt"];
+    const cardUrl = `${base}10253_shlang_hornet_silikon/`;
+    const sectionUrl = `${base}component/procurement-mcp/`;
+    const selector = `<div class="one-card__color"><span>Вид</span><ul>${[["Синий", 7], ["Красный", 8]]
+      .map(([title, id]) => `<li><a href="javascript:void(0);" title="${title}"><input type="radio" name="option[1]" value="${id}"/></a></li>`)
+      .join("")}</ul></div>`;
+    const productPage = fixture("product-no-options.html")
+      .replace(`href="${base}10238_kalyan_hornet_eco_01/" rel="canonical"`, `href="${cardUrl}" rel="canonical"`)
+      .replace('name="product_id" value="10238"', 'name="product_id" value="10253"')
+      .replace('<input type="hidden" name="product_id"', `${selector}<input type="hidden" name="product_id"`);
+    const guestListing = `<main class="catalog-block__right"><div id="catalog-list"><div class="productions-slider__card">
+      <a href="${cardUrl}"><span class="prod-name">Шланг Hornet</span></a><span class="prod-price__opt">1500 грн</span><a class="btn-buy">Купить</a>
+      </div></div></main>`;
+    const dealerListing = (blue, red) => `<a href="/logout/">Logout</a><main class="catalog-block__right"><div id="catalog-list">
+      <div class="productions-slider__card"><a href="${cardUrl}"><span class="prod-name">Шланг Hornet</span></a>
+      <div class="opt-cat"><span class="prod-price__opt">РРЦ: 1500 грн <span class="opt-price--close">Ваша цена: 900 грн</span>
+      <div class="options-category"><table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${blue}</td></tr><tr><td>Красный</td><td>${red}</td></tr></table></div>
+      <a class="btn-buy">Купить</a></span></div></div></div></main>`;
+    let dealerPage = dealerListing("00817-B", "R-0817");
+
+    const supplier = await strapi.documents(SUPPLIER_UID).create({
+      data: { name: "Kalyanchik crawl", baseUrl: base, adapter: "kalyanchik-opt", enabled: true, mode: "apply", priority: 10 },
+    });
+    const watch = await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Hoses", listingUrl: sectionUrl } });
+    const fetched = [];
+    const run = ({ loginFailed = false, watchDocumentIds = null } = {}) =>
+      runSupplier({
+        strapi,
+        supplier: supplier.documentId,
+        watchDocumentIds,
+        deps: {
+          fetchText: async (url) => {
+            fetched.push(url);
+            return { url, text: url === sectionUrl ? guestListing : productPage };
+          },
+          sessionFetchText: async (url, options) => {
+            fetched.push(url);
+            if (options?.form && !loginFailed) return { url, text: "Account" };
+            if (options?.form || url === `${base}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
+            return { url, text: dealerPage };
+          },
+          env: { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" },
+          refresh: async () => ({ ok: true }),
+        },
+      });
+
+    const first = await run();
+    assert.equal(first.status, "ok", JSON.stringify(first.reason));
+    const card = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId: "10253" } });
+    const storm = await createSupplier("stormhookah", { priority: 20 });
+    const stormCard = await createCard(storm, { model: "ST-30", costPrice: 800 });
+    const blue = await createProduct("Шланг синій");
+    const red = await createProduct("Шланг червоний");
+    await link(blue, card, "Синий");
+    await link(red, card, "Красный");
+    await link(blue, stormCard);
+    const order = await insertOrder([lineOf(blue, 1200), lineOf(red, 1200)]);
+    const itemOf = (product, color, sku) => ({ name: product.name, model: card.model, color, sku, quantity: 1, url: cardUrl });
+    const kalyanchikBlock = (plan) => plan.dealerBlocks.find((block) => block.source === "kalyanchik");
+
+    const { order: draft, text, result } = await draftOf(order);
+    assert.deepEqual(draft.manual, []);
+    assert.deepEqual(draft.primary.dealerBlocks.map((block) => block.source), ["kalyanchik"]);
+    assert.deepEqual(kalyanchikBlock(draft.primary).items, [itemOf(blue, "Синий", "00817-B"), itemOf(red, "Красный", "R-0817")]);
+    assert.deepEqual(draft.alternative.dealerBlocks.map((block) => block.source), ["storm", "kalyanchik"]);
+    assert.deepEqual(kalyanchikBlock(draft.alternative).items, [itemOf(red, "Красный", "R-0817")]);
+    for (const row of draft.primary.lists[0].rows) {
+      assert.deepEqual([row.offer.unitCostKop, row.offer.quality, row.offer.reason, row.offer.priceScope, row.offer.url], [90000, "estimated", "card-price", "card", cardUrl]);
+      assert.ok(row.offer.priceCheckedAt && row.offer.tableCheckedAt);
+    }
+    assert.deepEqual(draft.primary.lists[0].rows.map((row) => [row.offer.colorSku, row.offer.skuStatus]), [["00817-B", "verified"], ["R-0817", "verified"]]);
+    assert.deepEqual(draft.alternative.lists.map((list) => list.rows.map((row) => [list.source, row.offer.colorSku, row.offer.quality])), [
+      [["storm", null, "confirmed"]],
+      [["kalyanchik", "R-0817", "estimated"]],
+    ]);
+    assert.deepEqual([draft.comparison.savingsKop, draft.comparison.quality, draft.comparison.reasons], [8500, "estimated", ["card-price"]]);
+    assert.ok(text.includes("оцінка за ціною картки"));
+    assert.match(text, /оцінка, а не підтверджена економія/);
+    assert.equal(kalyanchikBlock(draft.primary).text, [
+      `${blue.name} · модель ${card.model} · Синий · артикул 00817-B · 1 шт. · ${cardUrl}`,
+      `${red.name} · модель ${card.model} · Красный · артикул R-0817 · 1 шт. · ${cardUrl}`,
+    ].join("\n"));
+    assert.equal(JSON.stringify(result).includes(supplier.documentId), false);
+
+    await crawl.test("a SKU the dealer no longer shows is gone from every field", async () => {
+      dealerPage = dealerListing("", "R-0817");
+      assert.equal((await run()).status, "ok");
+      const { order: next, text: nextText, result: nextResult } = await draftOf(order);
+      assert.equal(JSON.stringify(nextResult).includes("00817-B"), false);
+      assert.deepEqual(next.primary.lists[0].rows.map((row) => [row.offer.colorSku, row.offer.skuStatus]), [[null, "missing"], ["R-0817", "verified"]]);
+      assert.deepEqual(kalyanchikBlock(next.primary).items, [itemOf(blue, "Синий", null), itemOf(red, "Красный", "R-0817")]);
+      assert.equal(kalyanchikBlock(next.primary).text.split("\n")[0], `${blue.name} · модель ${card.model} · Синий · 1 шт. · ${cardUrl}`);
+      assert.ok(nextText.includes("Артикул кольору не вказано"));
+      assert.equal(kalyanchikBlock(next.primary).text.includes("Артикул"), false);
+    });
+
+    await crawl.test("conflicting styles in the SKU cell leave the warning to the operator only", async () => {
+      dealerPage = dealerListing('12<span style="display:none;display:inline">5</span>34', "R-0817");
+      assert.equal((await run()).status, "ok");
+      const { order: next, text: nextText, result: nextResult } = await draftOf(order);
+      assert.doesNotMatch(JSON.stringify(nextResult), /00817-B|12534|1234/);
+      assert.deepEqual(next.primary.lists[0].rows.map((row) => [row.offer.colorSku, row.offer.skuStatus]), [[null, "review"], ["R-0817", "verified"]]);
+      assert.ok(next.primary.lists[0].rows[0].offer.warnings.includes("color-sku-review"));
+      assert.ok(nextText.includes("Артикул кольору потребує звірки"));
+      for (const block of [...next.primary.dealerBlocks, ...next.alternative.dealerBlocks]) {
+        assert.doesNotMatch(block.text, /звірки|Артикул кольору/);
+        assert.doesNotMatch(JSON.stringify(block.items), /review|warning/);
+      }
+      assert.deepEqual(kalyanchikBlock(next.primary).items[0], itemOf(blue, "Синий", null));
+    });
+
+    await crawl.test("a check without the dealer read keeps no SKU and no price of the earlier one", async () => {
+      dealerPage = dealerListing("00817-B", "R-0817");
+      const failed = await run({ loginFailed: true, watchDocumentIds: [watch.documentId] });
+      assert.deepEqual(failed.crawl.warnings.map((warning) => warning.code), ["dealer-login-failed"]);
+      const { order: next, text: nextText, result: nextResult } = await draftOf(order);
+      assert.doesNotMatch(JSON.stringify(nextResult), /00817-B|R-0817/);
+      const rows = next.primary.lists.flatMap((list) => list.rows).filter((row) => row.offer.source === "kalyanchik");
+      assert.ok(rows.length >= 1);
+      for (const row of rows) {
+        assert.deepEqual(
+          [row.offer.unitCostKop, row.offer.quality, row.offer.reason, row.offer.referencePriceKop, row.offer.referenceKind, row.offer.skuStatus],
+          [null, "unknown", "price-unconfirmed", 90000, "previous-price", "review"]
+        );
+      }
+      assert.equal(next.primary.totals.purchaseKop, null);
+      assert.equal(next.comparison?.savingsKop ?? null, null);
+      assert.doesNotMatch(nextText, /заощад|дешевший на/i);
+      assert.ok(nextText.includes("900 грн"), "the earlier price is shown apart");
+    });
+    assert.ok(fetched.length > 0 && fetched.every((url) => url.startsWith(base)));
+  });
+});
+
+test("procurement MCP separates copy blocks", { skip: SKIP_REASON }, async (t) => {
+  const { hose, flask, cards, order } = await controlExample();
+  const { order: draft, text } = await draftOf(order);
+  const { primary, alternative } = draft;
+  const allUrls = Object.values(cards).map((card) => card.url);
+
+  await t.test("a block holds six fields of the dealer's own lines and its text says nothing else", () => {
+    const expectedDealerText = [
+      `${hose.name} · модель H-20 · Синій · артикул 00817-B · 1 шт. · ${cards.kHose.url}`,
+      `${flask.name} · модель KX-21 · 1 шт. · ${cards.kFlask.url}`,
+    ].join("\n");
+    assert.deepEqual(Object.keys(primary.dealerBlocks[0]).sort(), ["items", "source", "text"]);
+    assert.deepEqual(Object.keys(primary.dealerBlocks[0].items[0]).sort(), ["color", "model", "name", "quantity", "sku", "url"]);
+    assert.equal(primary.dealerBlocks[0].text, expectedDealerText);
+    assert.deepEqual(primary.dealerBlocks[0].items, [
+      { name: hose.name, model: "H-20", color: "Синій", sku: "00817-B", quantity: 1, url: cards.kHose.url },
+      { name: flask.name, model: "KX-21", color: null, sku: null, quantity: 1, url: cards.kFlask.url },
+    ]);
+    assert.deepEqual(alternative.dealerBlocks.map((block) => [block.source, block.text]), [
+      ["storm", `${hose.name} · артикул ST-20 · 1 шт. · ${cards.sHose.url}`],
+      ["kalyanchik", `${flask.name} · модель KX-21 · 1 шт. · ${cards.kFlask.url}`],
+    ]);
+    const own = { kalyanchik: [cards.kHose.url, cards.kFlask.url], storm: [cards.sHose.url, cards.sFlask.url] };
+    for (const plan of [primary, alternative]) {
+      for (const block of plan.dealerBlocks) {
+        for (const item of block.items) assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS);
+        assert.deepEqual(block.items.map((item) => item.url), allUrls.filter((url) => block.text.includes(url)));
+        for (const url of allUrls) assert.equal(block.text.includes(url) && !own[block.source].includes(url), false, "no link of the other dealer");
+        assert.doesNotMatch(block.text, /грн|UAH|₴|марж|пакуван|знижк|№|резерв|склад|PRIVATE|оцінк|\d{3} \d{3}/i);
+        assert.equal(block.text.split("\n").length, block.items.length);
+      }
+    }
+    for (const url of allUrls) assert.ok(text.includes(url), "the calculation has the links of both dealers");
+    const blockAt = text.indexOf(primary.dealerBlocks[0].text);
+    assert.ok(blockAt > 0, "the text carries the block as it is");
+    assert.match(text.slice(0, blockAt).split("\n").filter(Boolean).at(-1), /Кальянчик/);
+  });
+
+  await t.test("blocks are built from the six allowed fields only", () => {
+    const { buildDealerBlocks } = require("../src/supplier-procurement/format.js");
+    const row = (offer, name = "Шланг\n  подвійний", quantity = 2) => ({ name, quantity, offer, backupOffer: { url: "https://www.stormhookah.com.ua/backup/", model: "BACKUP" }, lines: [{ position: 7, internalSku: 4242 }], warnings: ["check-quantity"] });
+    const blocks = buildDealerBlocks({
+      lists: [
+        { source: "own", rows: [row({ source: "own", model: null, option: null, colorSku: null, url: null })] },
+        {
+          source: "kalyanchik",
+          rows: [
+            row({ source: "kalyanchik", model: "0077", option: "Синій\r\nматовий", colorSku: "0077", skuStatus: "verified", url: "https://opt.kalyanchik.ua/1_a/", unitCostKop: 90000 }),
+            row({ source: "kalyanchik", model: "H-20", option: "Синій", colorSku: "SECRET", skuStatus: "review", url: null }, null, 1),
+          ],
+        },
+        { source: "storm", rows: [row({ source: "storm", model: null, option: null, colorSku: null, url: "https://www.stormhookah.com.ua/kalian/" }, "Кальян", 1)] },
+      ],
+    });
+    assert.deepEqual(blocks, [
+      {
+        source: "kalyanchik",
+        items: [
+          { name: "Шланг подвійний", model: "0077", color: "Синій матовий", sku: "0077", quantity: 2, url: "https://opt.kalyanchik.ua/1_a/" },
+          { name: null, model: "H-20", color: "Синій", sku: null, quantity: 1, url: null },
+        ],
+        text: "Шланг подвійний · модель 0077 · Синій матовий · 2 шт. · https://opt.kalyanchik.ua/1_a/\nмодель H-20 · Синій · 1 шт.",
+      },
+      {
+        source: "storm",
+        items: [{ name: "Кальян", model: null, color: null, sku: null, quantity: 1, url: "https://www.stormhookah.com.ua/kalian/" }],
+        text: "Кальян · 1 шт. · https://www.stormhookah.com.ua/kalian/",
+      },
+    ]);
+    assert.deepEqual(buildDealerBlocks(null), []);
+    assert.deepEqual(buildDealerBlocks({ lists: [] }), []);
+  });
+
+  await t.test("own stock gets its own list, reference offers and no block", async () => {
+    const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
+    const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+    const storm = await createSupplier("stormhookah", { priority: 20 });
+    const product = await createProduct("Чаша", { stock: 5 });
+    const references = [await createCard(kalyanchik, { costPrice: 210 }), await createCard(storm, { costPrice: 190 })];
+    for (const card of references) await link(product, card);
+    await setOwnStock(strapi, { product: product.documentId, ownStock: true });
+    await f.products().where("document_id", product.documentId).update({ purchase_price: 123.5 });
+    const { order: stockOnly, text: stockText } = await draftOf(await insertOrder([lineOf(product, 400, 2)]));
+
+    assert.equal(stockOnly.primary.dealerBlocks.length, 0);
+    assert.deepEqual([stockOnly.primary.dispatches, stockOnly.alternative, stockOnly.comparison], [1, null, null]);
+    const [list] = stockOnly.primary.lists;
+    const [row] = list.rows;
+    assert.deepEqual([list.source, list.packing, row.stock, row.warnings], ["own", { amountKop: null, origin: "unknown" }, { reserved: true, available: 5 }, []]);
+    assert.deepEqual([row.offer.source, row.offer.unitCostKop, row.offer.costKop, row.offer.purchaseKop, row.offer.quality], ["own", 12350, 24700, 0, "confirmed"]);
+    assert.deepEqual(row.lines.map((line) => [line.position, line.internalSku, line.quantity]), [[1, product.odId, 2]]);
+    assert.deepEqual(row.referenceOffers.map((offer) => [offer.source, offer.priceKop, offer.reason, offer.url]), [
+      ["kalyanchik", 21000, "own-stock", references[0].url],
+      ["storm", 19000, "own-stock", references[1].url],
+    ]);
+    assert.deepEqual([stockOnly.primary.totals.purchaseKop, stockOnly.primary.totals.costKop, stockOnly.primary.totals.afterPackingKop], [0, 24700, null]);
+    assert.ok(stockText.includes(String(product.odId)) && stockText.includes(references[1].url));
+    assert.match(stockText, /Наш склад/);
+    assert.match(stockText, /довідк/i);
+    assert.match(stockText, /відкладено під це замовлення/);
+
+    const short = await draftOf(await insertOrder([lineOf(product, 400, 6)], { stock_reserved: false }));
+    const [shortRow] = short.order.primary.lists[0].rows;
+    assert.deepEqual([shortRow.stock, shortRow.warnings], [{ reserved: false, available: 5 }, ["check-stock"]]);
+    assert.match(short.text, /Уточнити залишок на нашому складі/);
+    assert.equal(short.order.primary.dealerBlocks.length, 0);
+  });
+
+  await t.test("a skipped or reviewed order has no plan, sum or block", async () => {
+    const cancelled = await draftOf(await insertOrder([lineOf(hose, 1200)], { status: CANCELLED }));
+    assert.deepEqual(
+      [cancelled.order.disposition, cancelled.order.reason, cancelled.order.manual, cancelled.order.primary, cancelled.order.alternative, cancelled.order.comparison],
+      ["skip", "cancelled", [], null, null, null]
+    );
+    assert.doesNotMatch(JSON.stringify(cancelled.result), /dealerBlocks|opt\.kalyanchik|H-20|Kop":\d/);
+
+    const absent = await draftOf({ id: 1999999992 });
+    assert.deepEqual([absent.order.disposition, absent.order.reason, absent.order.status, absent.order.primary], ["skip", "not-found", null, null]);
+
+    const refunded = await draftOf(await insertOrder([lineOf(hose, 1200, 2), lineOf(flask, 800, 0)], { refund: "partial" }));
+    assert.deepEqual([refunded.order.disposition, refunded.order.reason, refunded.order.primary, refunded.order.alternative, refunded.order.comparison], ["review", "refund-partial", null, null, null]);
+    assert.deepEqual(refunded.order.manual, [
+      { position: 1, internalSku: hose.odId, name: hose.name, quantity: 2, revenueKop: null, reason: "order-review", until: null, candidates: [], referenceOffers: [] },
+    ]);
+    assert.doesNotMatch(JSON.stringify(refunded.result), /dealerBlocks|opt\.kalyanchik|H-20|Kop":\d/);
+    assert.match(refunded.text, /част/i);
+
+    const processing = await draftOf(await insertOrder([lineOf(hose, 1200)], { status: PROCESSING }));
+    assert.deepEqual([processing.order.disposition, processing.order.reason, processing.order.warnings], ["draft", "processing", ["composition-may-change"]]);
+    assert.equal(processing.order.primary.dealerBlocks.length, 1);
+    assert.match(processing.text, /склад (замовлення )?ще може змінитися/);
+  });
+
+  await t.test("a kept-cost brand is costed by the manual price and the site price is only shown", async () => {
+    const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+    const storm = await createSupplier("stormhookah", { priority: 20 });
+    const swipe = await createProduct("Суміш Swipe Mango");
+    const other = await createProduct("Вугілля");
+    await f.products().where("document_id", swipe.documentId).update({ purchase_price: 600 });
+    const swipeCards = [await createCard(kalyanchik, { costPrice: 300, brand: "Swipe" }), await createCard(storm, { costPrice: 280, brand: "Swipe" })];
+    const otherCards = [await createCard(kalyanchik, { costPrice: 150 }), await createCard(storm, { costPrice: 200 })];
+    for (const card of swipeCards) await link(swipe, card);
+    for (const card of otherCards) await link(other, card);
+    const { order: kept, text: keptText } = await draftOf(await insertOrder([lineOf(swipe, 1000), lineOf(other, 400)]));
+
+    const row = kept.primary.lists.flatMap((list) => list.rows).find(({ name }) => name === swipe.name);
+    assert.deepEqual(
+      [row.offer.keepCost, row.offer.unitCostKop, row.offer.costKop, row.offer.purchaseKop, row.offer.quality, row.offer.reason, row.offer.referencePriceKop, row.offer.referenceKind],
+      [true, 60000, 60000, null, "estimated", "accounting-estimate", 30000, "site-price"]
+    );
+    assert.ok(row.offer.warnings.includes("site-price-reference"));
+    assert.deepEqual([row.backupOffer.keepCost, row.backupOffer.purchaseKop, row.backupOffer.referencePriceKop, row.backupOffer.referenceKind], [true, null, 28000, "site-price"]);
+    assert.equal(kept.primary.totals.purchaseKop, null);
+    assert.equal(kept.primary.totals.costKop, 75000);
+    assert.equal(kept.primary.totals.details.costKop.quality, "estimated");
+    assert.ok(keptText.includes("облікова оцінка"));
+    assert.match(keptText, /акці/i);
+    assert.equal(kept.comparison?.savingsKop ?? null, null);
+    assert.doesNotMatch(keptText, /заощад|дешевший на/i);
+    for (const block of kept.primary.dealerBlocks) assert.doesNotMatch(block.text, /грн|оцінк|акці/);
+  });
+
+  await t.test("a restock hold and a repeated article ask the operator in the exact words", async () => {
+    const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+    const held = await createProduct("Мундштук");
+    const twice = await createProduct("Щипці");
+    const heldCard = await createCard(kalyanchik, { costPrice: 50 });
+    const twiceCard = await createCard(kalyanchik, { costPrice: 70 });
+    await link(held, heldCard);
+    await link(twice, twiceCard);
+    const until = new Date(Date.now() + 5 * HOUR);
+    await f.products().where("document_id", held.documentId).update({ restock_held_until: until });
+    const { order: asked, text: askedText } = await draftOf(await insertOrder([lineOf(held, 100), lineOf(twice, 100, 2), lineOf(twice, 100, 1)]));
+
+    assert.deepEqual(asked.manual.map((line) => [line.position, line.reason, line.until, line.revenueKop]), [[1, "restock-held", until.toISOString(), 10000]]);
+    assert.deepEqual(asked.manual[0].candidates.map((candidate) => [candidate.source, candidate.url, candidate.reason]), [["kalyanchik", heldCard.url, null]]);
+    const [row] = asked.primary.lists[0].rows;
+    assert.deepEqual([row.quantity, row.lines.map((line) => line.position), row.warnings], [3, [2, 3], ["check-quantity"]]);
+    assert.deepEqual(asked.primary.lists[0].demand.map((entry) => [entry.quantity, entry.positions, entry.warnings]), [[3, [2, 3], ["check-quantity"]]]);
+    assert.deepEqual([asked.primary.partial, asked.primary.totals.uncoveredRevenueKop, asked.primary.totals.revenueKop], [true, 10000, 30000]);
+    assert.deepEqual(asked.primary.dealerBlocks[0].items.map((item) => [item.name, item.quantity]), [[twice.name, 3]]);
+    assert.ok(askedText.includes("Уточнити наявність"));
+    assert.ok(askedText.includes("Уточнити кількість"));
+    assert.equal(asked.primary.dealerBlocks[0].text.includes(heldCard.url), false);
+    assert.equal(asked.primary.dealerBlocks[0].text.includes("Уточнити"), false);
+  });
+
+  await t.test("a quantity that the numbers cannot carry sends only that order to review", async () => {
+    const storm = await createSupplier("stormhookah", { priority: 20 });
+    const one = await createProduct("Колба велика");
+    const two = await createProduct("Колба мала");
+    const sameCode = { model: "ST-SAME", costPrice: 1 };
+    await link(one, await createCard(storm, sameCode));
+    await link(two, await createCard(storm, sameCode));
+    const duplicated = await draftOf(await insertOrder([lineOf(one, 0, Number.MAX_SAFE_INTEGER), lineOf(one, 0, 1)]));
+    const combined = await draftOf(await insertOrder([lineOf(one, 0, 2 ** 52), lineOf(two, 0, 2 ** 52)]));
+    for (const { order: unsafe, result } of [duplicated, combined]) {
+      assert.deepEqual(
+        [unsafe.disposition, unsafe.reason, unsafe.manual, unsafe.primary, unsafe.alternative, unsafe.comparison],
+        ["review", "lines-invalid", [], null, null, null]
+      );
+      assert.doesNotMatch(JSON.stringify(result), /ST-SAME|stormhookah|900719925474099|4503599627370496|dealerBlocks/);
+    }
+    const valid = await draftOf(await insertOrder([lineOf(one, 0, 2 ** 52), lineOf(two, 10, 1)]));
+    assert.deepEqual([valid.order.disposition, valid.order.primary.lists[0].demand.map((entry) => entry.quantity)], ["draft", [2 ** 52 + 1]]);
+  });
+});
+
+test("procurement MCP omits obsolete Storm codes", { skip: SKIP_REASON }, async () => {
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+  const product = await createProduct("Кальян");
+  const second = await createProduct("Чаша");
+  const card = await createCard(storm, { model: "ST-07", costPrice: 2500, evidence: { stormSku: null } });
+  const secondCard = await createCard(storm, { model: "ST-07", costPrice: 400, evidence: { stormSku: null } });
+  const cheaper = await createCard(kalyanchik, { model: "KX-9", costPrice: 300 });
+  await link(product, card);
+  await link(second, secondCard);
+  await link(second, cheaper);
+  const { result, text, order: draft } = await draftOf(await insertOrder([lineOf(product, 4000, 2), lineOf(second, 600)]));
+
+  assert.equal(JSON.stringify(result).includes("ST-07"), false);
+  assert.deepEqual(draft.primary.lists.map((list) => list.source), ["storm"]);
+  assert.deepEqual(
+    draft.primary.lists[0].rows.map((row) => [row.offer.model, row.offer.url, row.offer.unitCostKop, row.offer.warnings]),
+    [
+      [null, card.url, 250000, ["storm-sku-missing"]],
+      [null, secondCard.url, 40000, ["storm-sku-missing"]],
+    ]
+  );
+  assert.deepEqual(draft.primary.lists[0].demand.map((entry) => [entry.model, entry.quantity, entry.positions]), [
+    [null, 2, [1]],
+    [null, 1, [2]],
+  ]);
+  const [block] = draft.primary.dealerBlocks;
+  assert.deepEqual(block.items, [
+    { name: product.name, model: null, color: null, sku: null, quantity: 2, url: card.url },
+    { name: second.name, model: null, color: null, sku: null, quantity: 1, url: secondCard.url },
+  ]);
+  assert.equal(block.text, `${product.name} · 2 шт. · ${card.url}\n${second.name} · 1 шт. · ${secondCard.url}`);
+  assert.deepEqual(draft.alternative.dealerBlocks.map((entry) => [entry.source, entry.items.map((item) => item.model)]), [
+    ["storm", [null]],
+    ["kalyanchik", ["KX-9"]],
+  ]);
+  assert.equal(draft.comparison.savingsKop, 8000);
+  assert.doesNotMatch(JSON.stringify([draft.primary.dealerBlocks, draft.alternative.dealerBlocks]), /storm-sku-missing|Артикул Storm/);
+  assert.match(text, /Артикул Storm не вказано/);
+});
+
+test("procurement MCP excludes report-only rows from dealer blocks", { skip: SKIP_REASON }, async () => {
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const reporting = await createSupplier("kalyanchik-opt", { priority: 10, mode: "report" });
+  const product = await createProduct("Калауд");
+  const lonely = await createProduct("Сітка");
+  const bought = await createCard(storm, { model: "ST-40", costPrice: 700 });
+  const cheaper = await createCard(reporting, { model: "KX-40", costPrice: 500 });
+  const onlyReport = await createCard(reporting, { model: "KX-41", costPrice: 90 });
+  await link(product, bought);
+  await link(product, cheaper);
+  await link(lonely, onlyReport);
+  const { result, text, order: draft } = await draftOf(await insertOrder([lineOf(product, 1000), lineOf(lonely, 200)]));
+
+  assert.deepEqual(draft.primary.lists.map((list) => [list.source, list.rows.map((row) => row.offer.url)]), [["storm", [bought.url]]]);
+  const [row] = draft.primary.lists[0].rows;
+  assert.deepEqual(row.referenceOffers.map((offer) => [offer.source, offer.priceKop, offer.reason, offer.url, offer.model]), [
+    ["kalyanchik", 50000, "supplier-report-mode", cheaper.url, "KX-40"],
+  ]);
+  assert.equal(row.backupOffer, null);
+  assert.deepEqual([draft.primary.totals.purchaseKop, draft.primary.totals.uncoveredRevenueKop, draft.alternative, draft.comparison], [70000, 20000, null, null]);
+  assert.deepEqual(draft.manual.map((line) => [line.position, line.reason, line.referenceOffers.map((offer) => [offer.url, offer.reason])]), [
+    [2, "no-eligible-source", [[onlyReport.url, "supplier-report-mode"]]],
+  ]);
+  assert.deepEqual(draft.primary.dealerBlocks.map((block) => block.source), ["storm"]);
+  const blocks = JSON.stringify(draft.primary.dealerBlocks);
+  for (const url of [cheaper.url, onlyReport.url]) {
+    assert.equal(blocks.includes(url), false);
+    assert.equal(text.split(url).length - 1, 1, "the reference link is in the internal reference only");
+  }
+  assert.doesNotMatch(blocks, /KX-4/);
+  assert.equal(JSON.stringify(result.structuredContent).split(cheaper.url).length - 1, 1);
+  assert.match(text, /лише звіт/);
+});
+
+const kyivClock = () =>
+  new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
+    .format(new Date())
+    .split(":")
+    .reduce((seconds, part) => seconds * 60 + Number(part), 0);
+
+// The day list is read at the server's own time, so the test stays clear of the Kyiv midnight.
+const awayFromMidnight = async () => {
+  const day = 24 * 60 * 60;
+  while (kyivClock() < 30 || kyivClock() > day - 120) await new Promise((resume) => setTimeout(resume, 5000));
+};
+
+test("procurement MCP paginates confirmations", { skip: SKIP_REASON }, async () => {
+  await awayFromMidnight();
+  const { hose, flask, cards } = await controlExample();
+  const undatedOrder = () => insertOrder([lineOf(hose, 1200)], { status_changed_at: null });
+  const firstUndated = await undatedOrder();
+
+  const today = (await prepared({ confirmedToday: true })).structuredContent;
+  assert.deepEqual(today.orders, []);
+  assert.equal(today.undatedCount, 1);
+  assert.deepEqual(today.undated, []);
+  assert.equal(today.nextCursor, null);
+  const undated = (await prepared({ confirmedUndated: true })).structuredContent;
+  assert.deepEqual(undated.orders, []);
+  assert.deepEqual(undated.undated, [{ orderId: firstUndated.id, status: CONFIRMED, reason: "confirmation-undated" }]);
+  assert.deepEqual([undated.undatedCount, undated.nextCursor, undated.warnings], [1, null, []]);
+
+  const now = Date.now();
+  const offsets = [5000, 1000, 4000, 2000, 3000, 3000];
+  const created = [];
+  for (const [index, offset] of offsets.entries()) {
+    const lines = index % 2 ? [lineOf(flask, 800)] : [lineOf(hose, 1200), lineOf(flask, 800)];
+    created.push({ id: (await insertOrder(lines, { status_changed_at: new Date(now - 20000 + offset), created_at: new Date(now - 90 * HOUR - index) })).id, offset });
+  }
+  const byConfirmationThenId = [...created].sort((a, b) => a.offset - b.offset || a.id - b.id).map(({ id }) => id);
+  assert.notDeepEqual(byConfirmationThenId, created.map(({ id }) => id));
+  const otherUndated = [];
+  for (let index = 0; index < 5; index += 1) otherUndated.push((await undatedOrder()).id);
+  await insertOrder([lineOf(hose, 1200)], { status: PROCESSING, status_changed_at: new Date(now - 1000) });
+  await insertOrder([lineOf(hose, 1200)], { status: CANCELLED, status_changed_at: new Date(now - 1000) });
+
+  const links = tableOf(SUPPLIER_LINK_UID);
+  const { value: first, queries } = await queriesDuring(() => prepared({ confirmedToday: true, packingUah: PACKING }));
+  assert.equal(queries.filter((sql) => /^select/i.test(sql) && sql.includes(`"${links}"`) && !sql.includes("_lnk")).length, 1, "one catalogue read for the page");
+  const firstPage = first.structuredContent;
+  assert.equal(firstPage.orders.length, 5);
+  assert.equal(firstPage.undatedCount, 6);
+  assert.deepEqual(firstPage.undated, []);
+  assert.deepEqual(Object.keys(firstPage.nextCursor).sort(), ["afterConfirmedAt", "afterId", "day", "kind"]);
+  assert.deepEqual(firstPage.warnings, ["manual-purchases-untracked", "undated-confirmations"]);
+  assert.match(first.content[0].text, /"confirmedUndated": ?true/);
+  assert.match(first.content[0].text, /без дати.*6/s);
+
+  const next = (await prepared({ confirmedToday: true, cursor: firstPage.nextCursor, packingUah: PACKING })).structuredContent;
+  assert.deepEqual([next.orders.length, next.nextCursor, next.undatedCount], [1, null, 6]);
+  const listed = [...firstPage.orders, ...next.orders];
+  assert.deepEqual(listed.map((draft) => draft.orderId), byConfirmationThenId);
+
+  // Two buyers of one day stay two drafts: each has its own lines, sums and blocks.
+  for (const draft of listed) {
+    const own = created.findIndex(({ id }) => id === draft.orderId) % 2 ? [flask.name] : [hose.name, flask.name];
+    assert.deepEqual([draft.disposition, draft.status], ["draft", CONFIRMED]);
+    assert.deepEqual(draft.primary.lists.flatMap((list) => list.rows.map((row) => row.name)), own);
+    assert.deepEqual(draft.primary.dealerBlocks.flatMap((block) => block.items.map((item) => item.name)), own);
+    assert.equal(draft.primary.totals.revenueKop, own.length === 2 ? 200000 : 80000);
+    assert.equal(draft.comparison?.savingsKop ?? null, own.length === 2 ? 8500 : null);
+  }
+  assert.ok(first.content[0].text.includes(cards.kHose.url));
+
+  const pageOne = (await prepared({ confirmedUndated: true })).structuredContent;
+  assert.deepEqual([pageOne.orders, pageOne.undated.length, pageOne.undatedCount], [[], 5, 6]);
+  const pageTwo = (await prepared({ confirmedUndated: true, cursor: pageOne.nextCursor })).structuredContent;
+  assert.deepEqual([pageTwo.orders, pageTwo.nextCursor, pageTwo.undatedCount], [[], null, 6]);
+  assert.deepEqual([...pageOne.undated, ...pageTwo.undated].map((entry) => entry.orderId), [firstUndated.id, ...otherUndated]);
+  assert.doesNotMatch(JSON.stringify(pageOne), /Kop|dealerBlocks|opt\.kalyanchik/);
+
+  for (const args of [
+    { confirmedUndated: true, cursor: firstPage.nextCursor },
+    { confirmedToday: true, cursor: pageOne.nextCursor },
+    { confirmedToday: true, cursor: { ...firstPage.nextCursor, day: "2020-01-01" } },
+  ]) {
+    assert.ok(refused(await call(args)), JSON.stringify(args));
+  }
+});
+
+test("procurement MCP validates the request", { skip: SKIP_REASON }, async () => {
+  const { order } = await controlExample();
+  const todayCursor = { kind: "today", day: "2026-12-29", afterConfirmedAt: "2026-12-29T10:00:00.000000", afterId: 1 };
+  const invalid = [
+    {},
+    { orderId: 0 },
+    { orderId: -1 },
+    { orderId: 1.5 },
+    { orderId: String(order.id) },
+    { orderId: 2147483648 },
+    { orderId: order.id, confirmedToday: true },
+    { orderId: order.id, confirmedUndated: true },
+    { confirmedToday: true, confirmedUndated: true },
+    { confirmedToday: false },
+    { confirmedUndated: "true" },
+    { orderId: order.id, cursor: todayCursor },
+    { orderId: order.id, cursor: null },
+    { confirmedToday: true, cursor: { kind: "undated", afterId: 1 } },
+    { confirmedUndated: true, cursor: todayCursor },
+    { confirmedToday: true, cursor: { ...todayCursor, extra: 1 } },
+    { confirmedToday: true, cursor: { ...todayCursor, afterConfirmedAt: "2026-12-29" } },
+    { confirmedUndated: true, cursor: { kind: "undated", afterId: 0 } },
+    { confirmedUndated: true, packingUah: { own: 1 } },
+    { orderId: order.id, packingUah: { own: -1 } },
+    { orderId: order.id, packingUah: { storm: 1.005 } },
+    { orderId: order.id, packingUah: { storm: "15" } },
+    { orderId: order.id, packingUah: { kalyanchik: null } },
+    { orderId: order.id, packingUah: { retail: 1 } },
+    { orderId: order.id, packingUah: [15] },
+    { orderId: order.id, extra: true },
+    { orderId: order.id, name: "PRIVATE-NAME" },
+    { orderId: order.id, phoneNumber: "PRIVATE-PHONE" },
+    { orderId: order.id, filters: { name: "x" } },
+  ];
+  const orders = tableOf(ORDER_UID);
+  for (const args of invalid) {
+    const { value, queries } = await queriesDuring(() => call(args));
+    assert.ok(refused(value), JSON.stringify(args));
+    assert.deepEqual(queries.filter((sql) => sql.includes(`"${orders}"`)), [], JSON.stringify(args));
+    assert.doesNotMatch(JSON.stringify(value), /Шланг|H-20|Kop/);
+  }
+
+  const { RequestError, prepareSupplierOrder } = require("../src/supplier-procurement/prepare.js");
+  for (const args of [...invalid, null, [], "42", { orderId: order.id, packingUah: { storm: Number.NaN } }, { orderId: order.id, packingUah: { storm: 1e300 } }]) {
+    await assert.rejects(prepareSupplierOrder(strapi, args, new Date()), RequestError, JSON.stringify(args));
+  }
+  await assert.rejects(prepareSupplierOrder(strapi, { orderId: order.id }, new Date("invalid")), TypeError);
+
+  // Order rows are read by their status, items and marks only; the customer's columns and the TTN are never selected.
+  const { value, queries } = await queriesDuring(() => prepared({ orderId: order.id, packingUah: { own: 0, storm: 15.5, kalyanchik: 20.25 } }));
+  assert.equal(value.structuredContent.orders[0].comparison.savingsKop, 8450);
+  const orderReads = queries.filter((sql) => sql.includes(`"${orders}"`) || sql.includes(TRACKING) || sql.includes(SHIPMENTS));
+  assert.ok(orderReads.length >= 2);
+  for (const sql of orderReads) {
+    assert.match(sql, /^select/i);
+    assert.doesNotMatch(sql, CUSTOMER_COLUMNS);
+    assert.doesNotMatch(sql, /"name"|\*/);
+  }
+});
+
+test("procurement MCP rechecks the orders after the snapshot", { skip: SKIP_REASON }, async () => {
+  const { hose, flask, cards, order } = await controlExample();
+  const args = { orderId: order.id, packingUah: PACKING };
+  assert.equal((await prepared(args)).structuredContent.orders[0].comparison.savingsKop, 8500);
+
+  // The catalogue read waits on a lock while another connection registers a shipment without touching the order row.
+  const { Client } = require("pg");
+  const operator = new Client({ connectionString: process.env.DATABASE_URL });
+  const links = tableOf(SUPPLIER_LINK_UID);
+  await operator.connect();
+  const held = Promise.withResolvers();
+  const listen = ({ sql }) => {
+    if (/^select/i.test(sql) && sql.includes(`"${links}"`)) held.resolve();
+  };
+  let result;
+  try {
+    await operator.query("begin");
+    await operator.query("set local idle_in_transaction_session_timeout = '15s'");
+    await operator.query(`lock table "${links}" in access exclusive mode`);
+    strapi.db.connection.client.on("query", listen);
+    const pending = call(args);
+    await Promise.race([
+      held.promise,
+      pending.then(() => {
+        throw new Error("the catalogue read was not held");
+      }),
+    ]);
+    await operator.query(`insert into ${TRACKING} (order_id, total, version) values ($1, 1, 1)`, [order.id]);
+    await operator.query(`insert into ${SHIPMENTS} (order_id, slot, ttn) values ($1, 1, $2)`, [order.id, "PRIVATE-TTN-01"]);
+    await operator.query("commit");
+    result = await pending;
+  } finally {
+    strapi.db.connection.client.removeListener("query", listen);
+    await operator.end();
+  }
+
+  assert.equal(result.isError, undefined);
+  const [changed] = result.structuredContent.orders;
+  assert.deepEqual(
+    [changed.orderId, changed.disposition, changed.reason, changed.manual, changed.primary, changed.alternative, changed.comparison],
+    [order.id, "review", "changed", [], null, null, null]
+  );
+  const stale = new RegExp([hose.name, flask.name, "H-20", "KX-21", "ST-2", "00817", ...Object.values(cards).map((card) => card.externalId), "Kop\":\\d", "dealerBlocks"].join("|"));
+  assert.doesNotMatch(JSON.stringify(result), stale);
+  assert.match(result.content[0].text, /змінилось під час розрахунку/);
+
+  const again = (await prepared(args)).structuredContent.orders[0];
+  assert.deepEqual([again.disposition, again.reason, again.primary, again.alternative, again.comparison], ["review", "shipment-registered", null, null, null]);
+  assert.deepEqual(again.manual.map((line) => [line.position, line.name, line.quantity, line.reason, line.revenueKop]), [
+    [1, hose.name, 1, "order-review", null],
+    [2, flask.name, 1, "order-review", null],
+  ]);
+});
+
+test("procurement MCP does not write", { skip: SKIP_REASON }, async () => {
+  const { hose, flask, order } = await controlExample();
+  const second = await insertOrder([lineOf(flask, 800, 2)], { name: "PRIVATE-OTHER-BUYER" });
+  await strapi.db.connection(TRACKING).insert({ order_id: second.id, total: 1, version: 3 });
+
+  const tables = (await strapi.db.connection.raw("select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE' order by 1")).rows.map((row) => row.table_name);
+  const tokens = tableOf("admin::api-token");
+  for (const uid of [ORDER_UID, PRODUCT_UID, SUPPLIER_UID, SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID, SUPPLIER_WATCH_SETTINGS_UID]) {
+    assert.ok(tables.includes(tableOf(uid)), uid);
+  }
+  for (const table of [TRACKING, SHIPMENTS, tokens]) assert.ok(tables.includes(table), table);
+  assert.ok(tables.some((table) => /storefront/.test(table)), "the storefront queues are compared");
+  // The token's last use is service data the authentication itself writes.
+  const rowText = (table) => (table === tokens ? "(to_jsonb(t) - 'last_used_at' - 'updated_at')::text" : "t::text");
+  const businessSnapshot = async () => {
+    const state = {};
+    for (const table of tables) {
+      const { rows } = await strapi.db.connection.raw(
+        `select count(*)::int as count, md5(coalesce(string_agg(md5(${rowText(table)}), '' order by md5(${rowText(table)})), '')) as hash from "${table}" t`
+      );
+      state[table] = `${rows[0].count}:${rows[0].hash}`;
+    }
+    return state;
+  };
+
+  const requests = [
+    { orderId: order.id, packingUah: PACKING },
+    { orderId: second.id },
+    { confirmedToday: true },
+    { confirmedUndated: true },
+    { orderId: 1999999993 },
+  ];
+  const beforeCalls = await businessSnapshot();
+  const answers = [];
+  for (const args of requests) answers.push(await prepared(args));
+  for (const [index, args] of requests.entries()) {
+    const repeated = await prepared(args);
+    const strip = (value) => ({ ...value.structuredContent, calculatedAt: null });
+    assert.deepEqual(strip(repeated), strip(answers[index]), "a repeated request recalculates the same draft");
+  }
+  assert.deepEqual(await businessSnapshot(), beforeCalls);
+  assert.deepEqual(outsideRequests, []);
+  assert.equal(answers[0].structuredContent.orders[0].comparison.savingsKop, 8500);
+  assert.equal(answers[1].structuredContent.orders[0].primary.lists[0].rows[0].quantity, 2);
+
+  // An item taken out and put back: the draft follows the current composition and keeps the line numbers.
+  const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
+  const { REASON } = require("../src/order-telegram/texts.js");
+  const change = (kind, reason) =>
+    changeOrderItems(strapi, order.id, { kind, reason, lines: [{ position: 1, quantity: null }] }, { authorName: "Operator", authorId: 42 });
+  await change("remove", REASON.clientRefused);
+  const removed = (await draftOf(order)).order;
+  assert.deepEqual(removed.primary.lists.flatMap((list) => list.rows.map((row) => [row.name, row.lines.map((line) => line.position)])), [[flask.name, [2]]]);
+  assert.deepEqual([removed.primary.totals.revenueKop, removed.alternative, removed.comparison], [80000, null, null]);
+  assert.equal(JSON.stringify(removed).includes(hose.name), false);
+  await change("restore", null);
+  const restored = (await draftOf(order)).order;
+  assert.deepEqual(restored.primary.lists.flatMap((list) => list.rows.map((row) => [row.name, row.lines.map((line) => line.position)])), [
+    [hose.name, [1]],
+    [flask.name, [2]],
+  ]);
+  assert.equal(restored.comparison.savingsKop, 8500);
+});

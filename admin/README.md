@@ -650,6 +650,128 @@ To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `base
 `https://kalyanchik.ua/`, `adapter: kalyanchik-retail`, `enabled: true` and `mode: report`; then one
 `supplier-watch` per product with the product's `/uk/` URL. Then follow "First run" above.
 
+## Supplier purchase drafts
+
+The MCP tool `prepare_supplier_order` prepares a purchase draft for an order: what to take from our own
+stock, what to order from Storm and from Kalyanchik wholesale, at which price, with which margin, and the
+text to send to each dealer. It only reads. It orders nothing, sends nothing, writes nothing and does not
+know which purchases were already made by hand, so every call recalculates the same draft from the current
+data. The person places the orders.
+
+### Access
+
+The token needs unconditional `plugin::content-manager.explorer.read` on seven models, with every field the
+calculation reads:
+
+| Model | Fields |
+|---|---|
+| `api::order.order` | `orderStatus`, `statusChangedAt`, `refund`, `stockReserved`, `order`, `originalItems` |
+| `api::product.product` | `name`, `odId`, `compositeId`, `numberOf`, `restockHeldUntil`, `purchasePrice`, in every locale |
+| `api::supplier-own-stock.supplier-own-stock` | `product` |
+| `api::supplier-link.supplier-link` | `product`, `supplierOption`, `supplierItem` |
+| `api::supplier-item.supplier-item` | `externalId`, `url`, `name`, `brand`, `model`, `costPrice`, `inStock`, `options`, `state`, `ignoredBy`, `stateBeforeGone`, `lastSeenAt`, `lastPageAt`, `lastPageError`, `dealerEvidence`, `supplier` |
+| `api::supplier.supplier` | `name`, `adapter`, `priority`, `enabled`, `mode`, `intervalDays`, `lastFullRunAt`, `lastFullRunStatus`, `lastRunAt`, `lastRunStatus`, `dealerFullRunId` |
+| `api::supplier-watch-settings.supplier-watch-settings` | `keepCostBrands` |
+
+The code keeps this list in `PROCUREMENT_READ_FIELDS` (`src/supplier-procurement/access.js`), built from the
+fields the catalogue reader names. A role without read access to orders does not get the tool. A role that
+lacks any other part (a model, a field, a locale, or a rule with a condition such as "created by me") gets
+one fixed refusal before any order, product or supplier row is read. The refusal is the same for an existing
+order number and an invented one. Customer fields of an order (name, phone, address, promo code, TTN) are
+never selected.
+
+### Requests
+
+Exactly one of three selectors, and no other keys:
+
+```json
+{ "orderId": 1234 }
+{ "orderId": 1234, "packingUah": { "kalyanchik": 20, "storm": 15 } }
+{ "confirmedToday": true }
+{ "confirmedToday": true, "cursor": { "kind": "today", "day": "2026-12-29", "afterConfirmedAt": "2026-12-29T10:15:00.000000", "afterId": 1234 } }
+{ "confirmedUndated": true }
+```
+
+- `orderId` is the order number from the admin panel. An order in «В обробці» is calculated with the warning
+  «склад замовлення ще може змінитися». A cancelled, shipped or finished order and a full refund are skipped
+  with the reason. A partial refund, a registered shipment, an unknown status and unreadable lines give
+  `disposition: "review"` with the lines for a manual check and no plan, sum or dealer text.
+- `confirmedToday` lists the orders that are «Підтверджено» now and got that status today by Kyiv time, oldest
+  confirmation first, five per page. Each order is its own draft. `nextCursor` goes back unchanged as
+  `cursor`; after Kyiv midnight an old cursor is refused. The page always carries `undatedCount`.
+- `confirmedUndated` lists the numbers of confirmed orders without a reliable confirmation date, five per
+  page, with its own cursor. No draft is made for them.
+- `packingUah` gives the packing the shop pays per dispatch, per source (`own`, `storm`, `kalyanchik`), in
+  hryvnias with at most two decimals, for this calculation only. `0` is a real fee. Without it Kalyanchik
+  uses the `packingFee` setting of the order report as an estimate, and the Storm and own-stock fees are
+  unknown, which is not zero. It is refused together with `confirmedUndated`.
+
+### The answer
+
+`structuredContent` is `{ ok, calculatedAt, orders, undatedCount, undated, nextCursor, warnings }`. Every
+order has `orderId`, `status`, `statusChangedAt`, `disposition` (`draft`, `skip`, `review`), `reason`,
+`manual`, `primary`, `alternative`, `comparison` and `warnings`. `content[0].text` says the same in Ukrainian
+and is built from the structured answer alone.
+
+- `primary` is the variant with the fewest dispatches. `alternative` is the cheapest split when it costs
+  less; `comparison` holds the difference in goods, in packing and after both. A split that is cheaper for
+  the goods but loses after packing leaves `alternative: null` and a `comparison` with
+  `split-loses-after-packing`, so both numbers stay visible.
+- A plan has `dispatches`, `totals`, `lists` (one per source, with `packing`, `rows` and `demand`) and
+  `dealerBlocks`. A row keeps the internal part: internal SKU, lines, revenue, cost, margin, the chosen
+  `offer` with its link, model, colour, colour SKU and check times, `backupOffer` (the other dealer's price
+  for the same line, in no sum), `referenceOffers` (report-only suppliers and dealer prices of own-stock
+  products, in no sum), `rejected` cards with the reason, and `warnings`.
+- `manual` lists the lines nothing is chosen for, with the reason and the cards a person can pick from. A
+  product on a restock hold says «Уточнити наявність» with the end of the hold.
+- `dealerBlocks[]` is `{ source, items, text }`, one block per dealer and none for own stock. An item has
+  exactly `name`, `model`, `color`, `sku`, `quantity`, `url`: the lines assigned to this dealer in this
+  variant. `text` has one line per item and is the only part meant for the dealer:
+
+  ```text
+  Шланг · модель H-20 · Синій · артикул 00817-B · 1 шт. · https://opt.kalyanchik.ua/…
+  ```
+
+  The block has no order number, price, margin, stock, internal SKU, warning, customer data or link of the
+  other dealer. `sku` is the colour SKU of the ordered colour and is filled only when the last dealer check
+  verified it; the Storm product code is `model`. A missing or disputed SKU leaves `sku: null` in the block
+  and «Артикул кольору не вказано» or «Артикул кольору потребує звірки» in the internal part.
+
+### Estimates and unknown amounts
+
+Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unknown`) and `reason`:
+
+- A Kalyanchik card with a colour choice has one dealer price for all colours: «оцінка за ціною картки»
+  (`card-price`). The margin and the difference that rest on it are estimates as well.
+- A brand from `keepCostBrands` is costed by the manual `purchasePrice`: «облікова оцінка»
+  (`accounting-estimate`). The dealer's site price is shown as `referencePriceKop` with
+  `referenceKind: "site-price"` and is never our purchase, so `purchaseKop` stays `null`.
+- A price the last check did not confirm is unknown. The stored one is shown apart as
+  `referenceKind: "previous-price"` and enters no sum.
+- Packing has `origin`: `input`, `reportEstimate` or `unknown`.
+- A sum with an unknown part is `null`; `totals.details` names the known part and what is missing.
+- A saving is stated only when it is positive and confirmed. An estimated difference is called an estimate,
+  a difference without a known packing fee is given for the goods alone, and an unknown one is not given.
+- Two or more units of one article ask «Уточнити кількість»: a page shows availability, not the quantity.
+
+### Before the first dealer crawl
+
+The draft trusts only what the supplier watch stored in a finished, usable run. Until the first full dealer
+run after this version is deployed, the cards have no dealer check: prices are unknown (the stored price is
+shown apart), Kalyanchik colour SKUs ask for a check, and Storm cards have no product code. After a full
+run, a card that run did not check is not offered (`not-seen-this-run`), and a card of a failed or unfinished
+run stays unknown until a later run checks it. Run the suppliers once after the deploy (see "Runs, modes and
+safety") before relying on a draft.
+
+### How to verify
+
+- `node --test --test-name-pattern='procurement MCP' tests/supplier-procurement-mcp.test.mjs` on a local
+  Postgres checks the access refusals, the control example, the dealer blocks, pagination, the recheck of
+  changed orders and that no table changes.
+- After a deploy, call the tool with a known order number and compare the draft with the cards in the admin
+  panel. A second call returns the same draft. Call it with a token of a role that lacks one of the fields
+  above and expect the refusal for a real and for an invented number alike.
+
 ## Storefront pages after a catalog change
 
 Every catalog change is published under a revision and delivered to the storefront at `STOREFRONT_REVALIDATE_URL`. The storefront deletes the pages the change names: the changed products' pages and their listings, or every catalog page when the change cannot be limited. A deleted page is rendered again on its next request, so nobody is served a copy older than the change. The storefront deletes the same pages once more a few seconds later, and Strapi sends one settle pass after 90 seconds, for pages a render stored while the change was being published. Code lives in `src/storefront/`.

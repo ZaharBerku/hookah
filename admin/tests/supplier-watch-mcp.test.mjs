@@ -5,6 +5,7 @@ import { after, before, describe, test } from "node:test";
 
 import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, adminClient, startStrapi } from "./support/strapi.mjs";
+import { createMcpClient, createOwner, tokenFor as createToken } from "./support/supplier-mcp.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -265,68 +266,15 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
   let ownStockOnlyToken;
   let priceRuleOnlyToken;
 
-  const mcp = async (method, params, token) => {
-    const response = await fetch(`${app.url}/mcp`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        accept: "application/json, text/event-stream",
-        "mcp-protocol-version": "2025-06-18",
-        ...(token ? { authorization: `Bearer ${token}` } : {}),
-      },
-      body: JSON.stringify({ jsonrpc: "2.0", id: randomUUID(), method, params }),
-    });
-    const text = await response.text();
-    const payload =
-      text
-        .split("\n")
-        .filter((line) => line.startsWith("data:"))
-        .map((line) => line.slice(5))
-        .join("") || text;
-    return { status: response.status, body: payload ? JSON.parse(payload) : null };
-  };
-
-  const initialize = (token) =>
-    mcp("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "supplier", version: "0" } }, token);
-
-  const callTool = async (name, args, token = fullToken) => {
-    await initialize(token);
-    const { body } = await mcp("tools/call", { name, arguments: args }, token);
-    return body.result ?? body.error;
-  };
-
-  const tokenFor = async (subjects, owner, adjust = (permission) => permission) => {
-    const superAdmin = await strapi.service("admin::role").getSuperAdmin();
-    const granted = await strapi.db.query("admin::permission").findMany({
-      where: { role: superAdmin.id, subject: { $in: subjects } },
-    });
-    const { accessKey } = await strapi.service("admin::api-token-admin").create(
-      {
-        name: `mcp ${randomUUID()}`,
-        description: "",
-        lifespan: null,
-        adminPermissions: granted
-          .filter(({ action }) => /explorer\.(read|create|update)$/.test(action))
-          .map(({ action, subject, properties }) => adjust({ action, subject, properties, conditions: [] })),
-      },
-      owner
-    );
-    return accessKey;
-  };
+  const { mcp, initialize, callTool: call } = createMcpClient(() => app.url);
+  const callTool = (name, args, token = fullToken) => call(name, args, token);
+  const tokenFor = (subjects, owner, adjust) => createToken(strapi, subjects, owner, adjust);
 
   before(async () => {
     app = await startStrapi({ name: "supplier_watch_mcp", listen: true, env: { MCP_ENABLED: "true", TELEGRAM_BOT_TOKEN: "" } });
     strapi = app.strapi;
     fixtures = createOrderFixtures(strapi);
-    const superAdmin = await strapi.service("admin::role").getSuperAdmin();
-    const owner = await strapi.service("admin::user").create({
-      email: `owner-${randomUUID()}@example.com`,
-      firstname: "Owner",
-      lastname: "Test",
-      password: "Test-password-1",
-      isActive: true,
-      roles: [superAdmin.id],
-    });
+    const owner = await createOwner(strapi);
     fullToken = await tokenFor([...SUPPLIER_WATCH_UIDS, PRODUCT_UID], owner);
     supplierOnlyToken = await tokenFor([SUPPLIER_UID], owner);
     productOnlyToken = await tokenFor([PRODUCT_UID], owner);

@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { after, before, test } from "node:test";
+import { orderPatch } from "../src/admin/order-form.mjs";
+import { ORDER_COMMENT_UID } from "../src/api/order/utils/order-domain.js";
+import { claimDelivery } from "../src/order-telegram/delivery.js";
+import { CONFIRMED, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
+import { portalApp } from "./support/portal.mjs";
+import { adminClient } from "./support/strapi.mjs";
+
+const collection = "/content-manager/collection-types/";
+const orders = collection + ORDER_UID;
+const recipient = { name: "Other", lastName: "Recipient", phone: "+380 96 123 45 67" };
+const comment = "Call the recipient at the side entrance";
+const serviceFields = [
+  "notifyDelivery", "notifyClaimedAt", "termsSnapshot", "promocodeSnapshot", "contentRevision", "idempotencyKey", "requestHash",
+  "takenAt", "takenBy", "checkedRevision", "checkedBy", "checkedAt",
+];
+const statusFields = new Set([
+  "id", "documentId", "orderStatus", "revision", "status", "createdAt", "updatedAt", "publishedAt",
+  "createdBy", "updatedBy", "locale", "localizations",
+]);
+
+let app, clerk, manager;
+const permission = (subject, action, fields, conditions = []) => ({
+  subject, action: "plugin::content-manager.explorer." + action, properties: fields ? { fields } : {}, conditions,
+});
+
+async function staff(name, permissions) {
+  const roles = app.strapi.service("admin::role");
+  const role = await roles.create({ name, description: "" });
+  await roles.assignPermissions(role.id, permissions);
+  return adminClient(app.strapi, app.url, { role: role.id });
+}
+
+before(async () => {
+  app = await portalApp("order_editor_permissions");
+  manager = await adminClient(app.strapi, app.url);
+  clerk = await staff("Status editor", [
+    permission(ORDER_UID, "read", ["orderStatus"]),
+    permission(ORDER_UID, "update", ["orderStatus"]),
+    permission(ORDER_COMMENT_UID, "read", ["order"]),
+  ]);
+});
+after(() => app?.stop());
+
+async function checkout() {
+  const attempt = await app.prepare({
+    otherRecipient: recipient, comment, paymentMethod: "transfer",
+    terms: { accepted: true, locale: "uk", revision: "shop-terms" },
+  });
+  const saved = await attempt.submit();
+  const id = Number(saved.receipt.transaction_id);
+  const row = await app.f.orderRow({ id });
+  return { id, documentId: row.document_id, phone: attempt.checkout.phone };
+}
+
+async function request(client, method, path, body) {
+  const response = await client(method, path, body);
+  assert.equal(response.status, 200, path);
+  return response.body;
+}
+
+function assertStatusOnly(row, status, revision) {
+  assert.equal(row.orderStatus, status);
+  assert.equal(row.revision, revision);
+  assert.deepEqual(Object.keys(row).filter((key) => !statusFields.has(key)), []);
+}
+
+test("status-only staff can read, validate and save legacy and portal orders without private fields", async () => {
+  const { f, strapi } = app;
+  const legacy = await f.createOrder([{ compositeId: (await f.catalog.coal()).compositeId, quantity: 1 }], {
+    phoneNumber: "+380 97 000 00 00", address: "Old address", idempotencyKey: "legacy-attempt",
+  });
+  const portal = await checkout();
+  const documentIds = [legacy.documentId, portal.documentId];
+  for (const { id } of [legacy, portal]) {
+    const { delivery } = await claimDelivery(strapi, id, { owner: "sender", parts: [{ text: "Private post" }] });
+    assert.equal(delivery.text, "Private post");
+  }
+  const list = await request(clerk, "GET", orders);
+  const validation = await request(clerk, "POST", orders + "/actions/bulkFindForValidation", { documentIds });
+  for (const [documentId, revision] of [[legacy.documentId, null], [portal.documentId, 1]]) {
+    const path = orders + "/" + documentId;
+    const { data } = await request(clerk, "GET", path);
+    const patch = orderPatch(data, { orderStatus: CONFIRMED }, data);
+    const saved = await request(clerk, "PUT", path, patch);
+    for (const { results } of [list, validation]) {
+      assertStatusOnly(results.find((row) => row.documentId === documentId), PROCESSING, revision);
+    }
+    assertStatusOnly(data, PROCESSING, revision);
+    assertStatusOnly(saved.data, CONFIRMED, revision === null ? null : 2);
+    assert.equal((await clerk("PUT", path, patch)).status, 409);
+  }
+});
+
+test("the manager keeps checkout and billing details while the delivery draft stays with its sender", async () => {
+  const { id, documentId, phone } = await checkout();
+  const path = orders + "/" + documentId;
+  const claim = await claimDelivery(app.strapi, id, { owner: "sender", parts: [{ text: "Private post" }] });
+  const { results } = await request(manager, "GET", orders);
+  const listed = results.find((row) => row.id === id);
+  assert.equal(listed.name, "Buyer");
+  assert.deepEqual([...serviceFields, "otherRecipient", "comment"].filter((key) => Object.hasOwn(listed, key)), []);
+  const opened = await request(manager, "GET", path);
+  const updated = await request(manager, "PUT", path, { name: "Edited", orderRevision: opened.data.revision });
+  for (const { data } of [opened, updated]) {
+    assert.equal(data.checkoutVersion, 2);
+    assert.equal(data.phoneNumber, phone);
+    assert.deepEqual(data.otherRecipient, recipient);
+    assert.equal(data.comment, comment);
+    assert.equal(data.paymentMethod, "transfer");
+    assert.equal(data.contactMode, "call");
+    assert.deepEqual(serviceFields.filter((key) => Object.hasOwn(data, key)), []);
+  }
+  assert.equal(updated.data.name, "Edited");
+  assert.equal(updated.data.revision, 2);
+  assert.equal(claim.delivery.text, "Private post");
+  assert.deepEqual(await claimDelivery(app.strapi, id, { owner: "sender" }), claim);
+});
+
+test("contact permission is evaluated separately for each order in the same response", async () => {
+  const reader = await staff("Own contacts", [
+    permission(ORDER_UID, "read", ["orderStatus"]),
+    permission(ORDER_UID, "read", undefined, ["admin::is-creator"]),
+  ]);
+  const { data: user } = await request(reader, "GET", "/admin/users/me");
+  const own = await checkout();
+  const other = await checkout();
+  await app.f.orders().where({ id: own.id }).update({ created_by_id: user.id });
+  const owned = await request(reader, "GET", orders + "/" + own.documentId);
+  assert.equal(owned.data.phoneNumber, own.phone);
+  assert.deepEqual(owned.data.otherRecipient, recipient);
+  const { results } = await request(reader, "GET", orders);
+  assert.equal(results.find((row) => row.id === own.id).phoneNumber, own.phone);
+  assertStatusOnly(results.find((row) => row.id === other.id), PROCESSING, 1);
+  assertStatusOnly((await request(reader, "GET", orders + "/" + other.documentId)).data, PROCESSING, 1);
+});
+
+test("contact and payment details follow the corresponding read permissions", async () => {
+  const { documentId, phone } = await checkout();
+  const path = orders + "/" + documentId;
+  const phoneReader = await staff("Phone reader", [permission(ORDER_UID, "read", ["phoneNumber"])]);
+  const { data: contact } = await request(phoneReader, "GET", path);
+  assert.equal(contact.phoneNumber, phone);
+  assert.equal(contact.contactMode, "call");
+  assert.equal(contact.otherRecipient, undefined);
+  assert.equal(contact.comment, undefined);
+  assert.equal(contact.paymentMethod, undefined);
+  const billing = await staff("Billing reader", [permission(ORDER_UID, "read", ["paid"])]);
+  const { data: payment } = await request(billing, "GET", path);
+  assert.equal(payment.checkoutVersion, 2);
+  assert.equal(payment.paymentMethod, "transfer");
+  assert.equal(payment.contactMode, undefined);
+  assert.equal(payment.otherRecipient, undefined);
+  assert.equal(payment.comment, undefined);
+});
+
+test("populating an order from a staff comment respects the order's own field permissions", async () => {
+  const { id, documentId } = await checkout();
+  const note = await app.strapi.documents(ORDER_COMMENT_UID).create({
+    data: { order: documentId, text: "Private staff note" },
+  });
+  const { results } = await request(clerk, "GET", collection + ORDER_COMMENT_UID);
+  const related = results.find((row) => row.order?.id === id);
+  assert.equal(related.text, undefined);
+  assertStatusOnly(related.order, PROCESSING, 1);
+  const existing = await request(clerk, "GET", "/content-manager/relations/" + ORDER_COMMENT_UID + "/" + note.documentId + "/order");
+  assert.equal(existing.results[0].documentId, documentId);
+  assert.deepEqual(Object.keys(existing.results[0]).filter((key) => !statusFields.has(key)), []);
+  const links = await staff("Comment links", [permission(ORDER_COMMENT_UID, "read", ["order"])]);
+  const withoutAccess = await request(links, "GET", collection + ORDER_COMMENT_UID);
+  assert.deepEqual(withoutAccess.results[0].order, { id, documentId });
+
+  const filtered = await request(manager, "GET", orders + "?filters[comments][order][id][$eq]=" + id);
+  const linked = filtered.results[0].comments[0].order;
+  assert.equal(linked.documentId, documentId);
+  assert.deepEqual(serviceFields.filter((key) => Object.hasOwn(linked, key)), []);
+});
+
+test("the native relation picker returns only permitted order fields", async () => {
+  const { id } = await checkout();
+  const fields = ["orderStatus", "phoneNumber", "otherRecipient", "comment", "notifyDelivery"];
+  const query = fields.map((field, index) => "fields[" + index + "]=" + field).join("&");
+  const { results } = await request(clerk, "GET", "/content-manager/relations/" + ORDER_COMMENT_UID + "/order?" + query);
+  const row = results.find((row) => row.id === id);
+  assertStatusOnly(row, PROCESSING, undefined);
+});

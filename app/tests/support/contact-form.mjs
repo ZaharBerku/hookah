@@ -32,6 +32,7 @@ export const mountForm = ({
   const methods = [];
   const screen = { phone };
   const map = { status: "idle", opens: 0, cancels: 0 };
+  const submitButton = { current: {} };
   const estimate = {};
   const list = {
     data: [],
@@ -53,11 +54,8 @@ export const mountForm = ({
     setFieldValue: (field, value) => {
       formik.values[field] = value;
     },
-    setValues: (values) =>
-      Object.assign(
-        formik.values,
-        typeof values === "function" ? values(formik.values) : values
-      )
+    setFormikState: (update) =>
+      Object.assign(formik.values, update(formik).values)
   };
   const element = (type, props) => ({ type, props });
   const respond = async (method, params, signal) => {
@@ -142,7 +140,13 @@ export const mountForm = ({
     const fields = { pickers: {}, statuses: [], alerts: [] };
     walk(
       runner.render(() =>
-        ContactForm({ formik, onEdit, privateLookup, deliveryOnly })
+        ContactForm({
+          formik,
+          onEdit,
+          privateLookup,
+          deliveryOnly,
+          submitButton
+        })
       ),
       (node) => {
         if (node.type === "Autocomplete") fields[node.props.name] = node.props;
@@ -167,6 +171,11 @@ export const mountForm = ({
         if (node.props?.role === "alert") {
           fields.alerts.push(node.props.children);
         }
+        if (
+          node.type === "p" &&
+          node.props.children?.startsWith?.("branchMap.")
+        )
+          fields.mapStatus = node.props;
       }
     );
     return fields;
@@ -198,6 +207,7 @@ export const mountForm = ({
       formRunner.unmount();
     },
     map,
+    submitButton,
     screen,
     estimate,
     formik,

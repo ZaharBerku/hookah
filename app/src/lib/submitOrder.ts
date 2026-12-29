@@ -19,7 +19,7 @@ type Submission = {
   contact: ReturnType<typeof toOrderContact>;
   locale: string;
   pending: PendingOrder | null;
-  replayOnly: boolean;
+  mode: "submit" | "lookup" | "temporaryLookup";
   recoveryOnly?: boolean;
   portal?: { version: 2; contactMode: "call" } & (
     | { expectedTotal: number }
@@ -34,7 +34,7 @@ export async function submitOrder({
   contact,
   locale,
   pending,
-  replayOnly,
+  mode,
   recoveryOnly,
   portal,
   remember
@@ -53,11 +53,14 @@ export async function submitOrder({
     startedAt: Math.min(previousStart, sentAt),
     replayOnly: true
   });
-  const send = async (readOnly: boolean) => {
+  const send = async (action: Submission["mode"]) => {
     const sentAt = Date.now();
-    const attempt = readOnly
-      ? lookup(sentAt)
-      : { key, identity: order, startedAt: sentAt };
+    const attempt =
+      action === "submit"
+        ? { key, identity: order, startedAt: sentAt }
+        : action === "temporaryLookup" && pending
+          ? { ...pending, startedAt: previousStart }
+          : lookup(sentAt);
     save(
       portal && "pricingVersion" in portal
         ? { ...attempt, consent: portal }
@@ -79,7 +82,7 @@ export async function submitOrder({
           idempotencyKey: key,
           locale,
           ...order,
-          ...(readOnly && { replayOnly: true })
+          ...(action !== "submit" && { replayOnly: true })
         }),
         signal: controller.signal
       });
@@ -90,7 +93,7 @@ export async function submitOrder({
     }
   };
 
-  let reply = await send(replayOnly);
+  let reply = await send(mode);
   if (portal) {
     const { response, result } = reply;
     const finished =
@@ -109,10 +112,10 @@ export async function submitOrder({
   // A refusal rules out this write, but the earlier one may have committed during it.
   if (
     pending &&
-    !replayOnly &&
+    mode === "submit" &&
     isCreateRefusal(reply.response.status, reply.result.error)
   ) {
-    reply = await send(true);
+    reply = await send("lookup");
   }
   const { response, result, age } = reply;
   const keepKey = shouldKeepIdempotencyKey(

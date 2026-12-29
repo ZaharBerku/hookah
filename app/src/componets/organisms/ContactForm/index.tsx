@@ -4,12 +4,13 @@ import { Field, FieldFormat, Icon, Typography } from "@/componets/atoms";
 import { Autocomplete } from "@/componets/molecules";
 import axios from "axios";
 import clsx from "clsx";
-import type { FormikValues } from "formik";
+import type { FormikState, FormikValues } from "formik";
 import { useLocale, useTranslations } from "next-intl";
 import {
   type ChangeEvent,
   type Dispatch,
   type FC,
+  type RefObject,
   useEffect,
   useId,
   useRef,
@@ -54,6 +55,7 @@ import { type WarehouseQuery, useWarehouses } from "./useWarehouses";
 interface ContactFormProps {
   formik: FormikValues;
   sending?: boolean;
+  submitButton?: RefObject<HTMLButtonElement | null>;
   deliveryOnly?: boolean;
   privateLookup?: boolean;
   onEdit?: Dispatch<CheckoutField>;
@@ -92,6 +94,7 @@ const ADDRESS_AUTOCOMPLETE = {
 const ContactForm: FC<ContactFormProps> = ({
   formik,
   sending,
+  submitButton,
   deliveryOnly,
   privateLookup,
   onEdit
@@ -120,6 +123,8 @@ const ContactForm: FC<ContactFormProps> = ({
   const mapButton = useRef<HTMLButtonElement | null>(null);
   const cityField = useRef<HTMLButtonElement | null>(null);
   const branchField = useRef<HTMLButtonElement | null>(null);
+  const mapStatusId = useId();
+  const branchDescription = !deliveryOnly && mapCheck ? mapStatusId : undefined;
   const courierNoteId = useId();
   const isPhone = useMediaQuery(PHONE);
   const [sheet, setSheet] = useState<Sheet | null>(null);
@@ -285,6 +290,16 @@ const ContactForm: FC<ContactFormProps> = ({
     }
   };
 
+  const updateMapAddress = (patch: Partial<CheckoutFormValues>) => {
+    // Formik's setValues callback reads the last render, before batched edits.
+    let values: CheckoutFormValues | undefined;
+    formik.setFormikState((state: FormikState<CheckoutFormValues>) => {
+      values = { ...state.values, ...patch };
+      return { ...state, values };
+    });
+    if (formik.validateOnChange) void formik.validateForm(values);
+  };
+
   const checkMapBranch = async (ref: string, label: string) => {
     cityLookup.current?.abort();
     const lookup = new AbortController();
@@ -318,16 +333,15 @@ const ContactForm: FC<ContactFormProps> = ({
       if (signal.aborted) return;
       if (city) setMapCityText("");
       if (unavailable || option) setMapBranch("");
-      formik.setValues((values: CheckoutFormValues) => ({
-        ...values,
-        city: city?.label ?? values.city,
+      updateMapAddress({
+        ...(city && { city: city.label }),
         selectedCity: city ? { ...city, fromMap: true } : null,
         warehouses: unavailable ? "" : option?.label ?? label,
         selectedBranch: option,
         mapCheck: option
           ? null
           : { ref, status: unavailable ? "unavailable" : "offline" }
-      }));
+      });
     };
     if (mapLock.current) mapLock.current.apply = apply;
     else apply();
@@ -358,13 +372,12 @@ const ContactForm: FC<ContactFormProps> = ({
       warehouses.reset();
       setMapCityText(text);
       setMapBranch(label);
-      formik.setValues((values: CheckoutFormValues) => ({
-        ...values,
+      updateMapAddress({
         city: text,
         warehouses: label,
         selectedCity: null,
         selectedBranch: null
-      }));
+      });
       if (ref) void checkMapBranch(ref, label);
       else cancelMapCheck();
     },
@@ -392,6 +405,25 @@ const ContactForm: FC<ContactFormProps> = ({
       mapLock.current = null;
     }
   }, [locked]);
+
+  const { submitCount, isValid } = formik;
+  const handledSubmit = useRef(submitCount);
+  const reviewBranch =
+    mapCheck?.status === "unavailable" ||
+    (mapCheck?.status === "checking" && isValid);
+  useEffect(() => {
+    if (deliveryOnly || handledSubmit.current === submitCount) return;
+    if (locked && !sending) return;
+    handledSubmit.current = submitCount;
+    if (sending || !reviewBranch) return;
+    const control = branchField.current ?? mapButton.current;
+    if (!control) return;
+    const { activeElement, body } = control.ownerDocument;
+    if (activeElement !== body && activeElement !== submitButton?.current)
+      return;
+    control.focus({ preventScroll: true });
+    control.scrollIntoView({ block: "center" });
+  }, [deliveryOnly, locked, sending, submitCount, reviewBranch, submitButton]);
 
   useEffect(() => {
     const becamePhone = isPhone && !wasPhone.current;
@@ -740,6 +772,7 @@ const ContactForm: FC<ContactFormProps> = ({
             {isPhone ? (
               <PickerField
                 ref={branchField}
+                aria-describedby={branchDescription}
                 label={t("labels.warehouses")}
                 placeholder={t("placeholders.warehouses")}
                 value={formik.values.warehouses}
@@ -789,6 +822,7 @@ const ContactForm: FC<ContactFormProps> = ({
             ) : (
               <button
                 ref={mapButton}
+                aria-describedby={branchDescription}
                 type="button"
                 aria-haspopup="dialog"
                 disabled={branchMap.status === "loading"}
@@ -809,6 +843,7 @@ const ContactForm: FC<ContactFormProps> = ({
             )}
             {mapCheck && (
               <p
+                id={mapStatusId}
                 role={mapCheck.status === "unavailable" ? "alert" : "status"}
                 className="mt-2 text-sm md:mt-0"
               >

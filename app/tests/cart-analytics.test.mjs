@@ -1773,6 +1773,141 @@ async function quotedTimeout(storage) {
   return doc;
 }
 
+const checkingBranch = {
+  mapCheck: { ref: "branch-22", status: "checking" },
+  warehouses: "Map branch 22"
+};
+
+for (const [reason, reply] of [
+  ["not found", missingOrder],
+  ["unavailable", timedOut],
+  ["interrupted", new TypeError("Failed to fetch")]
+]) {
+  test(`a guest can explicitly retry the same order after a temporary map lookup (${reason})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const doc = await checkoutWithBasket();
+    doc.answers.push(timedOut, reply);
+    await doc.submit();
+    const original = pendingOrder();
+    t.mock.timers.tick(10_000);
+    await doc.submit(checkingBranch);
+    assert.equal(doc.requests.length, 2);
+    assert.deepEqual(doc.requests[1], {
+      ...doc.requests[0],
+      warehouses: checkingBranch.warehouses,
+      replayOnly: true
+    });
+    const afterLookup = pendingOrder();
+    assert.deepEqual(doc.events("purchase"), []);
+
+    doc.answers.push({ status: 200, body: { ok: true, receipt } });
+    await doc.submit({ warehouses: "Branch 22" });
+    assert.deepEqual(doc.requests[2], {
+      ...doc.requests[0],
+      warehouses: "Branch 22"
+    });
+    assert.deepEqual(afterLookup, original);
+    assert.equal(doc.events("purchase").length, 1);
+    assert.equal(pendingOrder(), null);
+  });
+}
+
+test("a temporary map lookup reports a prior sale at a different address and leaves the cart intact", async () => {
+  const doc = await checkoutWithBasket();
+  const items = doc.cart.orderItems;
+  doc.answers.push(timedOut, {
+    status: 409,
+    body: { error: "IDEMPOTENCY_CONFLICT", orderId: 74 }
+  });
+  await doc.submit();
+  await doc.submit(checkingBranch);
+  assert.equal(doc.requests.length, 2);
+  assert.equal(doc.requests[1].idempotencyKey, doc.requests[0].idempotencyKey);
+  assert.equal(doc.requests[1].replayOnly, true);
+  assert.equal(doc.toasts.at(-1), "CheckOut.alreadyAccepted");
+  assert.deepEqual(doc.cart.orderItems, items);
+  assert.deepEqual(doc.events("purchase"), []);
+  assert.equal(pendingOrder(), null);
+});
+
+test("a temporary map lookup preserves the original reservation window even while awaiting the response", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const doc = await quotedTimeout();
+  const original = pendingOrder();
+  const lookup = Promise.withResolvers();
+  doc.answers.push({ status: 409, body: lookup.promise }, missingOrder);
+  t.mock.timers.tick(120_000);
+  const checking = doc.submit(checkingBranch);
+  await setImmediate();
+  const inFlight = pendingOrder();
+  t.mock.timers.tick(1);
+  lookup.resolve(missingOrder.body);
+  await checking;
+  assert.deepEqual(inFlight, original);
+  assert.deepEqual(pendingOrder(), original);
+  await doc.submit(checkingBranch);
+  assert.equal(pendingOrder(), null);
+  assert.equal(doc.requests.length, 3);
+  for (const request of doc.requests.slice(1)) {
+    assert.equal(request.replayOnly, true);
+    assert.equal(request.idempotencyKey, original.key);
+    assert.equal(request.promoQuoteId, original.identity.promoQuoteId);
+  }
+});
+
+for (const reason of [
+  "quantity",
+  "code",
+  "stock",
+  "prior refusal",
+  "rate",
+  "pause"
+]) {
+  test(`map verification preserves a separate lookup requirement (${reason})`, async () => {
+    const products = structuredClone(catalog);
+    const doc = await checkoutWithBasket({ products });
+    doc.answers.push(timedOut);
+    await doc.submit();
+    const original = pendingOrder();
+    if (reason === "quantity")
+      doc.cart.decrementNumberOfProductInCart("101-blend");
+    if (reason === "code") doc.cart.promo.edit("UNCONFIRMED");
+    if (reason === "stock") {
+      products[0].attributes.numberOf = 0;
+      await doc.cart.refetchProductsInTheCart();
+    }
+    if (reason === "prior refusal") {
+      doc.answers.push(
+        { status: 409, body: { error: "OUT_OF_STOCK" } },
+        missingOrder
+      );
+      await doc.submit();
+    }
+    const reply =
+      reason === "rate"
+        ? { status: 429, body: { error: "RATE_LIMITED" } }
+        : reason === "pause"
+          ? { status: 503, body: { error: "ORDERS_PAUSED" } }
+          : missingOrder;
+    doc.answers.push(reply, missingOrder);
+    await doc.submit(checkingBranch);
+    assert.equal(doc.requests.at(-1).replayOnly, true);
+    assert.deepEqual(pendingOrder(), { ...original, replayOnly: true });
+    if (reason === "quantity")
+      doc.cart.incrementNumberOfProductInCart("101-blend");
+    if (reason === "code") doc.cart.promo.edit("");
+    if (reason === "stock") {
+      products[0].attributes.numberOf = 3;
+      await doc.cart.refetchProductsInTheCart();
+    }
+    await doc.submit();
+    assert.deepEqual(doc.requests.at(-1), {
+      ...doc.requests[0],
+      replayOnly: true
+    });
+  });
+}
+
 function delayedOrder(refusal, status) {
   const { placeOrder } = load(resolve(src, "lib/placeOrder.ts"));
   let first;
@@ -2190,9 +2325,12 @@ test("a legacy key-only entry stays lookup-only with a frozen basket across relo
   const session = window.sessionStorage;
   const key = "old-key-only";
   session.setItem("pendingOrderKey", JSON.stringify({ key }));
-  doc.answers.push(missingOrder);
+  doc.answers.push(missingOrder, missingOrder);
+  await doc.submit({ mapCheck: checkingBranch.mapCheck });
+  assert.equal(pendingOrder().replayOnly, true);
   await doc.submit();
   const first = doc.requests[0];
+  assert.deepEqual(doc.requests[1], first);
   assert.equal(first.idempotencyKey, key);
   assert.equal(first.replayOnly, true);
   assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");

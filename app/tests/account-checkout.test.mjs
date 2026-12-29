@@ -1260,6 +1260,24 @@ function mapCheckout(
   return { ...checkout, form, submit };
 }
 
+function branchFocus(form, phone) {
+  const body = {};
+  const ownerDocument = { body, activeElement: body };
+  const events = [];
+  const target = {
+    ownerDocument,
+    focus: ({ preventScroll }) => {
+      ownerDocument.activeElement = target;
+      events.push(preventScroll);
+    },
+    scrollIntoView: ({ block }) => events.push(block)
+  };
+  const control = () =>
+    phone ? form.view().pickers.warehouses : form.view().mapButton;
+  control().ref.current = target;
+  return { ownerDocument, control, events, target };
+}
+
 for (const phone of [false, true]) {
   const screen = phone ? "phone" : "desktop";
   for (const status of ["Closed", "Working"]) {
@@ -1301,18 +1319,54 @@ for (const phone of [false, true]) {
       phone,
       guest: phone
     });
+    const { ownerDocument, control, events, target } = branchFocus(form, phone);
+    if (phone) ownerDocument.activeElement = form.submitButton.current;
     await submit();
     assert.deepEqual(form.formik.errors, {});
     assert.equal(requests.length, 0);
     assert.equal(helpers.readPendingOrderKey(), null);
     assert.ok(form.view().statuses.includes("branchMap.checking"));
+    assert.equal(ownerDocument.activeElement, target);
+    assert.deepEqual(events, [true, "center"]);
+    assert.ok(form.view().mapStatus.id);
+    assert.equal(control()["aria-describedby"], form.view().mapStatus.id);
     await form.answerLookup({ ...branch, WarehouseStatus: "Closed" });
     assert.equal(form.formik.values.warehouses, "");
     assert.ok(form.view().alerts.includes("branchMap.unavailable"));
+    assert.deepEqual(events, [true, "center"]);
+    ownerDocument.activeElement = phone
+      ? ownerDocument.body
+      : form.submitButton.current;
     await submit();
     assert.ok(form.formik.errors.warehouses);
+    assert.equal(ownerDocument.activeElement, target);
+    assert.deepEqual(events, [true, "center", true, "center"]);
+    assert.equal(control()["aria-describedby"], form.view().mapStatus.id);
+    assert.equal(form.map.opens, 0);
+    assert.equal(form.view().sheet, undefined);
     assert.deepEqual(requests, []);
     assert.equal(helpers.readPendingOrderKey(), null);
+  });
+
+  test(`a delayed map outage respects a new focus after a blocked submit on ${screen}`, async (t) => {
+    const { form, submit, requests } = mapCheckout(t, { phone });
+    const { ownerDocument, events, target } = branchFocus(form, phone);
+    await submit();
+    const input = {};
+    ownerDocument.activeElement = input;
+    await form.failLookup();
+    assert.equal(ownerDocument.activeElement, input);
+    assert.ok(form.view().retry);
+    assert.deepEqual(events, [true, "center"]);
+    form.view().retry.onClick();
+    form.view();
+    await submit();
+    assert.equal(ownerDocument.activeElement, input);
+    ownerDocument.activeElement = ownerDocument.body;
+    await form.answerLookup(branch);
+    assert.deepEqual(events, [true, "center"]);
+    assert.notEqual(ownerDocument.activeElement, target);
+    assert.deepEqual(requests, []);
   });
 }
 
@@ -1333,6 +1387,43 @@ test("a checked map address requires a fresh press and sends the canonical addre
     assert.equal(body.warehouses, branch.Description);
     assert.ok(!JSON.stringify(body).includes(ref));
   }
+});
+
+test("a map reply merges contact edits batched before the next Formik render and validates the result", async (t) => {
+  const { form, submit, requests, answers } = mapCheckout(t);
+  form.formik.handleChange({ target: { name: "name", value: "Ada" } });
+  form.formik.handleChange({ target: { name: "lastName", value: "" } });
+  await form.answerLookup(branch);
+  assert.equal(form.formik.values.name, "Ada");
+  assert.equal(form.formik.values.lastName, "");
+  assert.ok(form.formik.errors.lastName);
+  assert.equal(
+    delivery().toDefaultDelivery(form.formik.values)?.warehouseRef,
+    ref
+  );
+  await submit();
+  assert.deepEqual(requests, []);
+  form.formik.handleChange({ target: { name: "lastName", value: "Green" } });
+  form.view();
+  answers.push(Response.json({ ok: true, receipt: {} }));
+  await submit();
+  assert.equal(requests[1].body.name, "Ada");
+  assert.equal(requests[1].body.lastName, "Green");
+  assert.equal(requests[1].body.warehouses, branch.Description);
+});
+
+test("a new map pick preserves a contact change batched before the next Formik render", async (t) => {
+  const { form } = mapCheckout(t, { phone: true, guest: true });
+  form.formik.handleChange({ target: { name: "name", value: "Ada" } });
+  form.map.options.onSelect({
+    ...mapPick,
+    externalId: undefined,
+    name: "Branch 7"
+  });
+  await form.answerLookup(branch);
+  assert.equal(form.formik.values.name, "Ada");
+  assert.equal(form.formik.values.warehouses, "Branch 7");
+  assert.equal(form.formik.values.mapCheck, null);
 });
 
 test("pending map verification only allows an immediate lookup of an earlier uncertain sale", async (t) => {
@@ -1369,6 +1460,26 @@ test("pending map verification forces lookup even if the previous basket still m
   assert.equal(requests.length, 3);
   assert.equal(requests[2].body.idempotencyKey, key);
   assert.equal(requests[2].body.replayOnly, true);
+  assert.equal(helpers.readPendingOrderKey(), null);
+});
+
+test("a map check keeps a protected checkout in recovery mode for a previous guest key", async (t) => {
+  const { submit, answers, requests, helpers, cart } = activeCheckout(t);
+  const key = "earlier-guest-order";
+  helpers.savePendingOrderKey(key, { items: cart.orderItems });
+  answers.push(
+    Response.json({ error: "ORDER_NOT_FOUND" }, { status: 409 }),
+    Response.json({ ok: true, receipt: {}, replayed: true })
+  );
+  await submit({ mapCheck: { ref, status: "checking" } });
+  assert.equal(helpers.readPendingOrder().replayOnly, true);
+  await submit();
+  assert.equal(requests.length, 2);
+  for (const { headers, body } of requests) {
+    assert.equal(headers["x-order-recovery"], "1");
+    assert.equal(body.idempotencyKey, key);
+    assert.equal(body.replayOnly, true);
+  }
   assert.equal(helpers.readPendingOrderKey(), null);
 });
 

@@ -414,9 +414,9 @@ function useOrder({
       });
       if (key === null || (session && !session.current())) return;
       const recoveryOnly = !versioned && protect;
-      const replayOnly =
+      const mustLookup =
         recoveryOnly ||
-        checkingBranch ||
+        (versioned && checkingBranch) ||
         !matches() ||
         cart.hasUnavailableItems ||
         Boolean(
@@ -426,7 +426,7 @@ function useOrder({
               pending.consent ||
               pricingVersion)
         );
-      if (!pending && replayOnly) {
+      if (!pending && mustLookup) {
         if (readPendingOrderKey() === key) clearPendingOrderKey();
         refuseRefresh();
         return;
@@ -439,14 +439,19 @@ function useOrder({
             }
           : confirmed;
       const input = promo.input;
-      if (!replayOnly) promo.acknowledge();
+      const mode = mustLookup
+        ? "lookup"
+        : checkingBranch
+          ? "temporaryLookup"
+          : "submit";
+      if (mode === "submit") promo.acknowledge();
       const { response, result, keepKey } = await submitOrder({
         key,
         order,
         contact,
         locale: language,
         pending,
-        replayOnly,
+        mode,
         recoveryOnly,
         portal: protection(),
         remember: (next) => {
@@ -704,6 +709,7 @@ function CheckoutForm({
   const locale = useLocale();
   const messagesForRead = useCheckoutReadMessages();
   const [save, setSave] = useState(false);
+  const submitButton = useRef<HTMLButtonElement>(null);
   const buyer = customer?.status === "ready" ? customer : null;
 
   const validationSchema = useMemo(
@@ -795,6 +801,7 @@ function CheckoutForm({
             key={defaults.generation}
             formik={formik}
             sending={sending}
+            submitButton={submitButton}
             privateLookup={Boolean(account)}
             onEdit={(field) => {
               defaults.edit(field);
@@ -818,6 +825,7 @@ function CheckoutForm({
         <OrderAmount
           showItems
           handleCheckout={formik.submitForm}
+          submitButton={submitButton}
           title={t("CheckOut.your-order")}
           textButton={t("Button.Order.text")}
           pendingText={t("Button.Order.pending")}

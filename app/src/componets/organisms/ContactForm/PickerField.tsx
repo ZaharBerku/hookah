@@ -10,6 +10,7 @@ interface PickerFieldProps {
   placeholder: string;
   value: string;
   helperText?: string | boolean;
+  "aria-describedby"?: string;
   isRequred?: boolean;
   expanded: boolean;
   onOpen: () => void;
@@ -23,6 +24,7 @@ const PickerField = forwardRef<HTMLButtonElement, PickerFieldProps>(
       placeholder,
       value,
       helperText,
+      "aria-describedby": describedBy,
       isRequred,
       expanded,
       onOpen,
@@ -55,7 +57,10 @@ const PickerField = forwardRef<HTMLButtonElement, PickerFieldProps>(
             aria-haspopup="dialog"
             aria-expanded={expanded}
             aria-labelledby={value ? `${labelId} ${valueId}` : labelId}
-            aria-describedby={helperText ? helperId : undefined}
+            aria-describedby={
+              [helperText && helperId, describedBy].filter(Boolean).join(" ") ||
+              undefined
+            }
             onClick={onOpen}
             className={cx(
               "flex h-12 w-full items-center gap-2 rounded-md border border-secondary bg-white pl-4 pr-3 text-left outline-none focus:ring-2 focus:ring-inset focus:ring-primary-text",

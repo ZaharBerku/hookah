@@ -5,7 +5,14 @@ import { CartRefreshNotice } from "@/componets/molecules/CartRefreshNotice";
 import { PromocodeField } from "@/componets/organisms";
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
-import { FC, PropsWithChildren, useEffect, useId, useRef } from "react";
+import {
+  FC,
+  PropsWithChildren,
+  type Ref,
+  useEffect,
+  useId,
+  useRef
+} from "react";
 
 import { useStores } from "@/hooks";
 import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
@@ -16,6 +23,7 @@ import { CustomerAmount } from "./CustomerAmount";
 interface OrderAmountProps extends PropsWithChildren {
   title: string;
   handleCheckout: () => void;
+  submitButton?: Ref<HTMLButtonElement>;
   textButton: string;
   pendingText?: string;
   isSubmitting?: boolean;
@@ -37,6 +45,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     children,
     title,
     handleCheckout,
+    submitButton,
     textButton,
     pendingText,
     isSubmitting,
@@ -246,6 +255,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
             </Button>
           )}
         <Button
+          ref={submitButton}
           className={"!min-h-11 md:!min-h-12"}
           type="button"
           onClick={handleCheckout}

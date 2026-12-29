@@ -1,0 +1,303 @@
+import { NextRequest } from "next/server.js";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+
+import { load, src } from "./helpers/load-ts.mjs";
+
+const route = resolve(src, "app/api/account/auth/[action]/route.ts");
+const origin = "https://shop.test";
+const session = "__Host-customer";
+const registration = "__Host-customer-registration";
+const input = { email: "buyer@example.test", password: "A long passphrase 77" };
+const challenge = { requestId: "a".repeat(64) };
+const activation = { ...challenge, code: "01234567" };
+const hash = (value) => createHash("sha256").update(value).digest("hex");
+const original = { ...process.env };
+const realFetch = globalThis.fetch;
+let calls;
+
+beforeEach(() => {
+  calls = [];
+  process.env.CUSTOMER_ACCOUNT_ENABLED = "true";
+  process.env.CUSTOMER_ACCOUNT_API_TOKEN = "dedicated";
+  process.env.API_TOKEN = "catalog";
+  process.env.STRAPI_URL = "http://127.0.0.1:1337";
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url, init, body: JSON.parse(init.body) });
+    const action = url.split("/").at(-1);
+    const payload = ["register", "forgot", "changeEmail", "resend"].includes(
+      action
+    )
+      ? challenge
+      : { authenticated: ["login", "confirm"].includes(action) };
+    return Response.json({
+      ...payload,
+      password: "internal only",
+      customerId: "private"
+    });
+  };
+});
+
+afterEach(() => {
+  for (const key of [
+    "CUSTOMER_ACCOUNT_ENABLED",
+    "CUSTOMER_ACCOUNT_API_TOKEN",
+    "STRAPI_URL",
+    "API_TOKEN"
+  ]) {
+    if (original[key] === undefined) delete process.env[key];
+    else process.env[key] = original[key];
+  }
+  globalThis.fetch = realFetch;
+});
+
+const submit = async (action, data, headers = {}, query = "") => {
+  const { POST } = load(route);
+  const request = new NextRequest(
+    origin + "/api/account/auth/" + action + query,
+    {
+      method: "POST",
+      headers: {
+        origin,
+        "content-type": "application/json",
+        "x-customer-action": "1",
+        "x-real-ip": "192.0.2.10",
+        ...headers
+      },
+      body: typeof data === "string" ? data : JSON.stringify(data)
+    }
+  );
+  const response = await POST(request, { params: Promise.resolve({ action }) });
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  return {
+    status: response.status,
+    body: await response.json(),
+    cookies: response.cookies
+  };
+};
+
+test("disabled accounts and missing credentials fail closed without falling back to the catalog token", async () => {
+  delete process.env.CUSTOMER_ACCOUNT_ENABLED;
+  assert.equal((await submit("login", input)).status, 404);
+  const { strapiAccount } = load(resolve(src, "lib/strapi.ts"));
+  assert.throws(() => strapiAccount("auth/login", input));
+  process.env.CUSTOMER_ACCOUNT_ENABLED = "true";
+  delete process.env.CUSTOMER_ACCOUNT_API_TOKEN;
+  assert.equal((await submit("login", input)).status, 404);
+  assert.equal(calls.length, 0);
+});
+
+test("auth mutations reject cross-site requests, overlong bodies, unexpected actions and identity fields", async () => {
+  for (const header of [
+    { origin: "" },
+    { origin: "https://shop.test.other" },
+    { "sec-fetch-site": "cross-site" },
+    { "content-type": "text/plain" },
+    { "x-customer-action": "" }
+  ]) {
+    assert.equal((await submit("login", input, header)).status, 403);
+  }
+  for (const data of [
+    null,
+    [],
+    "{",
+    { ...input, customerId: "other" },
+    { ...input, ip: "192.0.2.2" },
+    { ...input, role: "admin" },
+    { ...input, password: { customerId: "user" } }
+  ]) {
+    assert.equal((await submit("login", data)).status, 400);
+  }
+  assert.equal(
+    (await submit("login", input, {}, "?customerId=other")).status,
+    400
+  );
+  assert.equal((await submit("login", "x".repeat(10000))).status, 413);
+  assert.equal((await submit("constructor", {})).status, 404);
+  assert.equal((await submit("unsupported", {})).status, 404);
+  assert.equal(calls.length, 0);
+});
+
+const secureCookie = (cookies, name, seconds) => {
+  const cookie = cookies.get(name);
+  assert.equal(cookie.secure, true);
+  assert.equal(cookie.httpOnly, true);
+  assert.equal(cookie.sameSite, "lax");
+  assert.equal(cookie.path, "/");
+  assert.equal(cookie.domain, undefined);
+  assert.equal(cookie.maxAge, seconds);
+  if (seconds) assert.match(cookie.value, /^[A-Za-z0-9_-]{43}$/);
+  else assert.equal(cookie.value, "");
+  return cookie.value;
+};
+
+test("only the server sees registration proof and session secrets, and login rotates the current cookie", async () => {
+  const registered = await submit("register", input, {
+    "x-customer-locale": "ru"
+  });
+  assert.deepEqual(registered.body, challenge);
+  const proof = secureCookie(registered.cookies, registration, 900);
+  assert.equal(calls[0].body.registrationDigest, hash(proof));
+  assert.equal(calls[0].body.locale, "ru");
+  assert.equal(calls[0].body.ip, "192.0.2.10");
+  assert.equal(
+    calls[0].url,
+    "http://127.0.0.1:1337/api/customer/auth/register"
+  );
+  assert.equal(calls[0].init.headers.Authorization, "Bearer dedicated");
+  assert.equal(calls[0].init.cache, "no-store");
+  assert.equal(calls[0].init.redirect, "error");
+  assert.equal(calls[0].init.body.includes(proof), false);
+  const headers = { cookie: registration + "=" + proof };
+  const retry = await submit("resend", challenge, headers);
+  assert.equal(secureCookie(retry.cookies, registration, 900), proof);
+  const confirmed = await submit("confirm", activation, headers);
+  assert.deepEqual(confirmed.body, { authenticated: true });
+  secureCookie(confirmed.cookies, registration, 0);
+  const first = secureCookie(confirmed.cookies, session, 2592000);
+  assert.equal(calls[2].body.registrationDigest, hash(proof));
+  assert.equal(calls[2].body.newSessionDigest, hash(first));
+  const login = await submit("login", input, { cookie: session + "=" + first });
+  const second = secureCookie(login.cookies, session, 2592000);
+  assert.notEqual(first, second);
+  assert.equal(calls[3].body.sessionDigest, hash(first));
+  assert.equal(calls[3].body.newSessionDigest, hash(second));
+  assert.equal(calls[3].init.body.includes(first), false);
+  assert.equal(calls[3].init.body.includes(second), false);
+});
+
+test("recovery never issues a session and settings use only the HttpOnly cookie", async () => {
+  const value = "B".repeat(43);
+  const headers = { cookie: session + "=" + value };
+  for (const [action, body] of [
+    ["forgot", { email: input.email }],
+    ["changeEmail", input]
+  ]) {
+    const result = await submit(action, body, headers);
+    assert.deepEqual(result.body, challenge);
+    assert.equal(result.cookies.has(session), false);
+    assert.equal(calls.at(-1).body.sessionDigest, hash(value));
+  }
+  for (const [action, body] of [
+    ["reset", { ...activation, password: input.password }],
+    ["confirmEmailChange", activation],
+    ["logout", {}],
+    ["logoutAll", {}],
+    ["close", { password: input.password, consent: true }]
+  ]) {
+    const result = await submit(action, body, headers);
+    assert.deepEqual(result.body, { authenticated: false });
+    secureCookie(result.cookies, session, 0);
+    secureCookie(result.cookies, registration, 0);
+  }
+});
+
+test("malformed upstream data and network errors cannot disclose credentials or set a session", async () => {
+  for (const error of [
+    () => Response.json({ authenticated: false }),
+    () => Response.json({ error: "secret" }, { status: 400 }),
+    () => new Response("secret"),
+    () => {
+      throw new Error("secret");
+    }
+  ]) {
+    globalThis.fetch = error;
+    const result = await submit("login", input);
+    assert.deepEqual(result.body, { error: "UNAVAILABLE" });
+    assert.equal(result.cookies.has(session), false);
+  }
+  globalThis.fetch = () =>
+    Response.json({ error: "INVALID_CREDENTIALS" }, { status: 401 });
+  const result = await submit("login", input);
+  assert.deepEqual(result.body, { error: "INVALID_CREDENTIALS" });
+  assert.equal(result.status, 401);
+});
+
+test("cross-tab sign-out aborts outstanding requests and invalidates restored pages", () => {
+  const { subscribeAccountChange, notifyAccountChange, accountSignal } = load(
+    resolve(src, "lib/accountChanges.ts")
+  );
+  const page = new EventTarget();
+  const events = [];
+  const stop = subscribeAccountChange((value) => events.push(value), page);
+  const stale = accountSignal();
+  notifyAccountChange("logout", page);
+  assert.equal(stale.aborted, true);
+  assert.equal(accountSignal().aborted, false);
+  assert.deepEqual(events, ["logout"]);
+  const restored = accountSignal();
+  page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+  assert.equal(restored.aborted, true);
+  assert.deepEqual(events, ["logout", "refresh"]);
+  stop();
+});
+
+test("a remote session change invalidates all subscribers exactly once and leaves unrelated storage intact", () => {
+  const { subscribeAccountChange, accountSignal } = load(
+    resolve(src, "lib/accountChanges.ts")
+  );
+  const page = new EventTarget();
+  const events = [];
+  const stop = subscribeAccountChange((change) => events.push(change), page);
+  const second = subscribeAccountChange((change) => events.push(change), page);
+  const active = accountSignal();
+  const remote = (key) =>
+    page.dispatchEvent(
+      Object.assign(new Event("storage"), { key, newValue: "logout" })
+    );
+  remote("cart");
+  assert.equal(active.aborted, false);
+  remote("customer-session-change");
+  assert.equal(active.aborted, true);
+  assert.deepEqual(events, ["logout", "logout"]);
+  stop();
+  second();
+});
+
+test("the form uses a same-origin POST, rejects invalid submissions and ignores late responses", async () => {
+  const { submitAuth } = load(
+    resolve(src, "componets/organisms/AccountAuth/actions.ts")
+  );
+  const controller = new AbortController();
+  let request;
+  globalThis.fetch = async (url, init) => {
+    request = { url, init };
+    return Response.json(challenge);
+  };
+  const send = (body) => submitAuth("register", body, "uk", controller.signal);
+  assert.deepEqual(await send({ ...input, password: "short" }), {
+    error: "WEAK_PASSWORD"
+  });
+  assert.equal(request, undefined);
+  assert.deepEqual(await send(input), challenge);
+  assert.equal(request.url, "/api/account/auth/register");
+  assert.equal(request.init.method, "POST");
+  assert.equal(request.init.headers["x-customer-action"], "1");
+  assert.equal(request.init.headers["x-customer-locale"], "uk");
+  assert.deepEqual(JSON.parse(request.init.body), input);
+  const late = send(input);
+  controller.abort();
+  assert.equal(await late, null);
+});
+
+test("write checks use the actual Host even when Next normalizes a loopback URL", () => {
+  const { validAccountWrite } = load(resolve(src, "lib/accountApi.ts"));
+  const origin = "http://127.0.0.1:38765";
+  const valid = (source) =>
+    validAccountWrite(
+      new NextRequest(origin, {
+        method: "POST",
+        headers: {
+          origin: source,
+          host: "127.0.0.1:38765",
+          "x-customer-action": "1",
+          "content-type": "application/json"
+        }
+      })
+    );
+  assert.equal(valid(origin), true);
+  assert.equal(valid("http://localhost:38765"), false);
+  assert.equal(valid("http://127.0.0.1:38766"), false);
+});

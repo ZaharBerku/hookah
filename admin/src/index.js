@@ -1,4 +1,7 @@
 "use strict";
+const { PRIVATE_TYPES, guardCustomerData } = require("./customer-account/types");
+const { revokeBlockedSessions } = require("./customer-account/sessions");
+const { scheduleExpiry } = require("./customer-account/expiry");
 const { intArg, nonNull } = require("nexus");
 const {
   productDocumentMiddleware,
@@ -142,6 +145,8 @@ module.exports = {
 
     const extensionService = strapi.plugin("graphql").service("extension");
 
+    for (const uid of PRIVATE_TYPES) extensionService.shadowCRUD(uid).disable();
+    extensionService.shadowCRUD("plugin::users-permissions.user").disableQueries();
     extensionService.shadowCRUD(SET).disable();
     extensionService.shadowCRUD(COMPANIONS).disable();
     for (const uid of SUPPLIER_WATCH_UIDS) extensionService.shadowCRUD(uid).disable();
@@ -181,6 +186,8 @@ module.exports = {
     }));
   },
   async bootstrap({ strapi }) {
+    guardCustomerData(strapi);
+    revokeBlockedSessions(strapi);
     registerStorefrontRefreshRoute(strapi);
     registerOwnStockRoutes(strapi);
     registerPriceRuleRoutes(strapi);
@@ -206,6 +213,7 @@ module.exports = {
     await bootSupplierLinks(strapi);
     bootSupplierWatchWhenListening(strapi);
     if (process.env.NODE_ENV !== "test") {
+      scheduleExpiry(strapi);
       bootOrderTelegramWhenListening(strapi);
       startActiveIndex(strapi);
       startOrderPins(strapi);

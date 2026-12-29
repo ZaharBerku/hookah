@@ -1,0 +1,51 @@
+"use strict";
+
+const { AsyncLocalStorage } = require("node:async_hooks");
+const { errors } = require("@strapi/utils");
+
+const USER = "plugin::users-permissions.user";
+const PENDING = "customer-pending";
+const CUSTOMER = "api::customer.customer";
+const SESSION = "api::customer-session.customer-session";
+const CHALLENGE = "api::customer-email-challenge.customer-email-challenge";
+const LIMIT = "api::customer-auth-limit.customer-auth-limit";
+const PRIVATE_TYPES = [CUSTOMER, SESSION, CHALLENGE, LIMIT];
+
+const access = new AsyncLocalStorage();
+const withCustomerAccess = (action) => access.run(true, action);
+
+const guardCustomerData = (strapi) => {
+  const guard = () => {
+    if (strapi.requestContext.get() && !access.getStore()) throw new errors.ForbiddenError();
+  };
+  strapi.db.lifecycles.subscribe({
+    models: [...PRIVATE_TYPES, USER],
+    beforeFindOne: guard,
+    beforeFindMany: guard,
+    beforeCount: guard,
+    beforeCreate: guard,
+    beforeCreateMany: guard,
+    beforeUpdate: guard,
+    beforeUpdateMany: guard,
+    beforeDelete: guard,
+    beforeDeleteMany: guard,
+  });
+};
+
+class AccountError extends Error {
+  constructor(status, code) {
+    super(code);
+    this.status = status;
+  }
+}
+
+const enabled = (strapi) => {
+  const config = strapi.config.get("customer-account");
+  return Boolean(config?.enabled && config.secret.length >= 32 && config.from &&
+    strapi.config.get("plugin::email.provider") === "nodemailer");
+};
+
+module.exports = {
+  USER, CUSTOMER, SESSION, CHALLENGE, LIMIT, PENDING, PRIVATE_TYPES,
+  AccountError, enabled, guardCustomerData, withCustomerAccess,
+};

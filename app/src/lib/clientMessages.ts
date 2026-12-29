@@ -1,6 +1,8 @@
 import type { AbstractIntlMessages } from "next-intl";
 
-// Every namespace a `useTranslations` call reads; tests/client-messages.test.mjs keeps it in sync.
+export const ACCOUNT_MESSAGE_PATHS = ["AccountAuth"] as const;
+
+// Only shared namespaces belong in the locale layout.
 export const CLIENT_MESSAGE_PATHS = [
   "A11y",
   "Availability",

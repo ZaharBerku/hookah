@@ -16,10 +16,10 @@ export type StrapiGraphqlResponse<T = any> = {
 const strapiFetch = (
   path: string,
   init: NonNullable<Parameters<typeof fetch>[1]>,
-  timeoutMs: number
+  timeoutMs: number,
+  token = process.env.API_TOKEN
 ) => {
   const strapiUrl = process.env.STRAPI_URL || "http://127.0.0.1:1337";
-  const token = process.env.API_TOKEN;
   return fetch(`${strapiUrl}${path}`, {
     ...init,
     cache: "no-store",
@@ -29,6 +29,26 @@ const strapiFetch = (
       ...(token ? { Authorization: `Bearer ${token}` } : {})
     }
   });
+};
+
+const accountToken = () =>
+  process.env.CUSTOMER_ACCOUNT_ENABLED === "true"
+    ? process.env.CUSTOMER_ACCOUNT_API_TOKEN?.trim()
+    : undefined;
+
+export const accountEnabled = () => Boolean(accountToken());
+
+export const strapiAccount = (operation: string, body: unknown) => {
+  const token = accountToken();
+  if (!token || !/^[a-z]+(?:\/[a-zA-Z]+)*$/.test(operation)) {
+    throw new Error("Customer API unavailable");
+  }
+  return strapiFetch(
+    `/api/customer/${operation}`,
+    { method: "POST", body: JSON.stringify(body), redirect: "error" },
+    10_000,
+    token
+  );
 };
 
 const MAX_BUSY_RETRIES = 2;

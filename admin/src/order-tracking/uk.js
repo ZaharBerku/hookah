@@ -4,7 +4,14 @@ const ttnLabel = /^ТТН\s+/iu;
 const resumeLayout = /^ку[іы]гьу$/iu;
 const novaName = "Нова пошта";
 const cityPrefix = /^(?:м|місто|г|город|с|село|смт|с-ще|сел|селище)(?:\.\s*|\s+)/iu;
-const cityLabel = /^(?!невідомо$|немає даних$|unknown$|(?:вул(?:иця)?|провулок|проспект|будинок|street) )[а-яіїєґa-z]+(?:[’'ʼ -][а-яіїєґa-z]+)*$/iu;
+const cityLabel = /^(?!невідомо$|немає даних$|unknown$)[а-яіїєґa-z]+(?:[’'ʼ -][а-яіїєґa-z]+)*$/iu;
+const addressWords = [
+  /^(?:вул(?:иця)?|ул(?:ица)?|пров(?:улок)?|переулок|просп(?:ект)?|буд(?:инок)?|дом|кв(?:артира)?)$/iu,
+  /^(?:бульв(?:ар)?|площа|площадь|алея|аллея|набережна|набережная|шосе|шоссе|узвіз|спуск)$/iu,
+  /^(?:street|avenue|boulevard|square|alley|lane|road|embankment|prospect)$/iu,
+];
+const isCityLabel = (place) => cityLabel.test(place) && !/(?:^|\s)пр-т(?:\s|$)/iu.test(place) &&
+  !place.split(/[ -]/u).some((word) => addressWords.some((pattern) => pattern.test(word)));
 const regionName = /^[а-яіїєґ-]{2,24}[сцз]ька$/iu;
 const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|астю|\.)?(?=$|[\s,)])/giu;
 const regions = (value) => new Set(Array.from(value.matchAll(regionLabel), ([, name]) =>
@@ -257,10 +264,13 @@ const orderHeading = (description, isOrderCity) => {
 const warehouseLabel = /^(?:[\p{L}’'ʼ. -]+[,:]\s*)?(?:(?:нп|мобільне)\s+)?(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*:)?\s*/iu;
 const lockerLabel = /поштомат|почтомат/iu;
 const branchLabel = /відділення|отделение/iu;
+const brandedHeading = new RegExp(
+  String.raw`^((?:[\p{L}’'ʼ. -]+[,:]\s*)?(?:відділення|отделение|поштомат|почтомат))\s+` +
+  String.raw`(?:${orderBrand.source}|(["'])${orderBrand.source}\2|«${orderBrand.source}»|“${orderBrand.source}”)(?=$|[\s:№#])`, "iu");
 const warehousePoint = (value, ordered, isOrderCity) => {
   const normalized = value.replace(/(["'])нова пошта\1|«нова пошта»/giu, " ")
     .replace(/^(\d+)-ше\s+відділення(?=$|[\s:;,().])/iu, "Відділення №$1");
-  const parsed = ordered ? orderHeading(normalized, isOrderCity) : warehouseHeading(normalized);
+  const parsed = ordered ? orderHeading(normalized, isOrderCity) : warehouseHeading(normalized.replace(brandedHeading, "$1"));
   if (parsed.uncertain) return parsed;
   const { heading, numbers, first } = parsed;
   const [prefix = "", label] = warehouseLabel.exec(heading) ?? [];
@@ -386,7 +396,7 @@ const replies = {
 };
 
 module.exports = {
-  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, cityLabel, regionName, regions,
+  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, isCityLabel, regionName, regions,
   warehousePoint, spellingVariant,
   deliveryLabel, acceptanceLabel, consistentWithHandoff, isTransitCity, matchTransitLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
 };

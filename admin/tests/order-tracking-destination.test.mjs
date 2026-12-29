@@ -1191,3 +1191,50 @@ test("a slash or sentence boundary introduces only a competing numbered pickup",
   }
   checkDescribedPickup("5 відділення 9.00-18.00 / буд. №8", "5", "warehouse", "8", "9");
 });
+
+test("a branded carrier heading keeps its type without weakening the primary number checks", () => {
+  for (const brand of ["НП", "Нової Пошти", "«Новая почта»", "'Новой почты'", '"Нова Пошта"', "Нова пошта"]) {
+    for (const [name, kind, opposite] of [["Поштомат", "locker", "Відділення"], ["Отделение", "warehouse", "Поштомат"]]) {
+      const recipient = { ...order, department: opposite + " №1" };
+      const label = name + " " + brand;
+      const conflict = poll(initial, { WarehouseRecipient: label + " №1" }, recipient);
+      assert.equal(conflict.review?.summary?.carrier.kind, kind, label);
+      assert.deepEqual(conflict.review.disputed, ["kind"], label);
+      assert.equal(provenReceipt(conflict.shipment, recipientKey(recipient)), false);
+      const same = { ...order, department: name + " №1" };
+      for (const WarehouseRecipient of [label, label + " №1", label + " 1: вул. Соборна 22"]) {
+        assert.equal(provenReceipt(poll(initial, { WarehouseRecipient }, same).shipment, recipientKey(same)), true, label);
+      }
+      for (const suffix of [" №2", " №1b", " №1, інший №2", " №1 (" + opposite + " №1)"]) {
+        const invalid = poll(initial, { WarehouseRecipient: label + suffix }, same);
+        assert.equal(provenReceipt(invalid.shipment, recipientKey(same)), false, label + suffix);
+        assert.equal(invalid.review, null);
+      }
+    }
+  }
+  const old = approve(poll(initial, changed));
+  const next = poll(old, { ...changed, WarehouseRecipient: "Поштомат НП №5" });
+  assert.equal(next.review?.phase, "pending");
+  assert.equal(provenReceipt(next.shipment, key), false);
+});
+
+test("street markers anywhere in either city field stay out of stored decisions without dropping comparison", () => {
+  for (const address of [
+    "Київ вулиця Соборна, 22", "Бульвар Шевченка, 19", "Площа Ринок, 15", "Киев улица Соборная, 22",
+    "Набережна Перемоги, 12", "переулок Садовий, 12", "Київ провулок Садовий, 12",
+    "Київ проспект Миру, 14", "Київ пр-т Миру, 14", "Київ алея Соборна, 22", "Киев площадь Мира, 22",
+    "Central Street, 5", "Central Boulevard, 5", "Central Square, 5", "Central Avenue, 5", "Central Alley, 5",
+  ]) {
+    for (const [recipient, CityRecipient] of [[order, address], [{ ...order, address }, "Луцьк"]]) {
+      const values = destinationChecks(recipient, { ...row, CityRecipient, ...changed });
+      assert.equal(values.checks.city, "mismatch", address);
+      assert.equal(values.canAsk, false, address);
+      assert.equal(recipient === order ? values.destination.city : values.original.city, null, address);
+      const held = poll(initial, { ...changed, CityRecipient }, recipient);
+      assert.equal(provenReceipt(held.shipment, recipientKey(recipient)), false, address);
+      assert.notEqual(held.review?.phase, "pending");
+      assert.doesNotMatch(JSON.stringify(held), /Соборн|Шевченка|Ринок|Перемоги|Садовий|Мир[уа]|Central/iu);
+    }
+  }
+  assert.equal(poll(initial, { CityRecipient: "Біла Церква" }).review?.summary?.carrier.city, "Біла Церква");
+});

@@ -8,12 +8,13 @@ const answers = {
   stale: "Це запитання вже неактуальне.",
   failed: "Не вдалося підтвердити відповідь. Спробуйте ще раз.",
 };
+const redirectAdvice = "Перевірте актуальний номер ТТН і пункт отримання. За потреби змініть статус вручну.";
 const manualWarnings = {
   identity: "⚠️ Дані одержувача не збігаються. Перевірте ТТН.",
   deleted: "⚠️ Накладну видалено.",
   old: "⚠️ Накладну створено до замовлення.",
   mismatch: "⚠️ Дані доставки не збігаються. Перевірте ТТН.",
-  redirected: "⚠️ Нова пошта ще не підтвердила пункт отримання після переадресування.",
+  redirected: "⚠️ Після переадресування автоматичну зміну статусу призупинено. " + redirectAdvice,
   address: "⚠️ Зміну адреси ще не підтверджено.",
   replacement: "⚠️ Потрібна нова ТТН.",
 };
@@ -27,13 +28,14 @@ const point = ({ city, region, kind, branch }, showRegion) => {
 
 const question = ({ summary, disputed }) => {
   const { order, carrier, previous, verifyRecipient } = summary;
-  const showRegion = disputed.includes("region") || (previous?.destination.region && previous.destination.region !== carrier.region);
+  const showRegion = disputed.includes("region") || (previous && previous.destination.region !== carrier.region);
   const prior = previous?.phase === "approved" ? "Раніше погоджено" : "Попередній пункт у ТТН";
   return [
     "У замовленні — " + point(order, showRegion) + ".",
     previous && prior + " — " + point(previous.destination, showRegion) + ".",
     "У ТТН — " + point(carrier, showRegion) + ".",
-    verifyRecipient && "Нова пошта не надала всіх даних одержувача. Звірте їх із відправником.",
+    verifyRecipient ? "Нова пошта не надала всіх даних одержувача. Звірте їх із відправником." :
+      "Якщо дані одержувача приховані, звірте їх із відправником перед відповіддю.",
     "Це ТТН цього клієнта й він погодив нову адресу?",
   ].filter(Boolean).join("\n");
 };
@@ -49,7 +51,7 @@ const notice = ({ phase, disputed }, position) => {
       "Якщо помилка в замовленні, виправте дані в Strapi й дочекайтеся перевірки Нової пошти.\n" + replace;
   }
   if (phase === "redirected") {
-    return "Переадресовано. Нова пошта ще не підтвердила новий пункт отримання. Перевірте актуальний номер ТТН.";
+    return "Переадресовано. Автоматичну зміну статусу призупинено. " + redirectAdvice;
   }
   const reason = phase === "deleted" ? "Накладну видалено." : "Накладну створено до замовлення.";
   return reason + "\n" + replace;

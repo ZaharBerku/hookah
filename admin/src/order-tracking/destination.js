@@ -1,6 +1,6 @@
 "use strict";
 
-const { cityPrefix, cityLabel, regionName, regions, warehousePoint, spellingVariant } = require("./uk");
+const { cityPrefix, isCityLabel, regionName, regions, warehousePoint, spellingVariant } = require("./uk");
 
 const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
 const title = (value) => value.toLowerCase().replace(/(^|[ -])\p{L}/gu, (letter) => letter.toUpperCase());
@@ -34,7 +34,7 @@ const location = (address, point, contacts) => {
   const place = cityOf(text);
   const names = regions(text);
   const safe = (value) => !words(value).some((word) => contacts.has(word));
-  const city = place.length <= 80 && cityLabel.test(place) && safe(place) ? title(place) : null;
+  const city = place.length <= 80 && isCityLabel(place) && safe(place) ? title(place) : null;
   const [name] = names;
   const region = names.size === 1 && regionName.test(name) && safe(name) ? title(name) : null;
   if (address && !words(place).length) invalid.push("city");
@@ -86,7 +86,7 @@ const destinationChecks = (order, row, previous) => {
   const contacts = new Set([order.name, order.lastName, row.RecipientFullName, row.RecipientFullNameEW].flatMap(words));
   const isOrderCity = (prefix) => {
     const city = cityOf(typeof order.address === "string" ? order.address : "");
-    return cityLabel.test(city) && compareCity(city, cityOf(prefix.split(",").at(-1))) !== "mismatch";
+    return isCityLabel(city) && compareCity(city, cityOf(prefix.split(",").at(-1))) !== "mismatch";
   };
   const point = branchEvidence(order.department, { ordered: true, isOrderCity });
   const ordered = location(order.address, point, contacts);
@@ -99,7 +99,7 @@ const destinationChecks = (order, row, previous) => {
   const changes = differences(checks);
   const fromOriginal = differences(originalChecks);
   const disputed = fromOriginal.length ? fromOriginal : changes;
-  const cityKnown = !!destination.city || (checks.city === "matched" && cityLabel.test(values.city));
+  const cityKnown = !!destination.city || (checks.city === "matched" && isCityLabel(values.city));
   const visible = disputed.every((field) => destination[field] && (!ordered.values[field] || ordered.destination[field]));
   const complete = !invalid.length && visible && cityKnown && (!values.region || !!destination.region) &&
     (!!destination.branch || (!ordered.values.branch && order.deliveryType !== "warehouse"));

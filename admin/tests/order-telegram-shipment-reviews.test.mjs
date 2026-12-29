@@ -1077,3 +1077,55 @@ test("manual status and post refresh finish during a private reminder outage wit
   for (const value of ["private-text", phone, flow.ttn, config.botToken]) assert.ok(!JSON.stringify(logs).includes(value));
   assert.deepEqual(targets(), [flow.commentId, id]);
 });
+
+test("a new region is visible and a later masked identity needs no second keyboard", async () => {
+  const fields = { CityRecipient: "Іванівка", PhoneRecipient: phone, RecipientFullName: "Петренко Іван" };
+  carrier = ([ttn]) => [row(ttn, fields)];
+  const existing = await f.insertOrder({
+    status: PROCESSING, name: "Іван", last_name: "Петренко", phone_number: phone, created_at: new Date("2026-12-18T09:00:00Z"),
+    address: "Київ", department: "Відділення №1", delivery_type: "warehouse",
+  });
+  const first = await openReviewInDiscussion({ existing });
+  const { token } = await current(first);
+  Object.assign(fields, { PhoneRecipient: "", RecipientFullName: "" });
+  await refreshTracking(strapi, first.id);
+  await idle();
+  assert.equal((await current(first)).token, token);
+  assert.equal(buttons().length, 1);
+  assert.doesNotMatch(first.prompt.text, /не надала|Петренко/);
+  await click(first, "yes");
+  await terminal(first);
+  await refreshTracking(strapi, first.id);
+  fields.CityRecipient = "Іванівка (Одеська обл.)";
+  await refreshTracking(strapi, first.id);
+  const newer = await opened(first, 1);
+  assert.match(newer.prompt.text, /Раніше погоджено.*Іванівка.*область — немає даних/);
+  assert.match(newer.prompt.text, /У ТТН.*Іванівка.*Одеська обл/);
+  assert.match(first.prompt.text, /Якщо.*звірте/iu);
+  await click(first, "no");
+  assert.equal((await current(first)).decision, null);
+});
+
+test("after a redirect and approval an order edit keeps the hold and explains manual control", async () => {
+  carrier = ([ttn]) => [row(ttn, { StatusCode: 104, CityRecipient: "Луцьк" })];
+  const flow = await openReviewInDiscussion();
+  await click(flow, "yes");
+  await terminal(flow);
+  await refreshTracking(strapi, flow.id);
+  assert.equal((await current(flow)).decision.action, "yes");
+  await f.updateOrder(flow, { address: "Луцьк", department: "Відділення №5" });
+  carrier = ([ttn]) => [row(ttn, { StatusCode: 9, CityRecipient: "Луцьк", PhoneRecipient: phone,
+    RecipientDateTime: "20.12.2026 11:00:00" })];
+  await refreshTracking(strapi, flow.id);
+  await refreshTracking(strapi, flow.id);
+  const notice = await waitFor(() => warnings()[1], "redirect held after recipient edit");
+  assert.match(notice.text, /актуальний номер.*пункт.*вручну/su);
+  assert.doesNotMatch(notice.text, /не підтвердила/);
+  assert.equal(warnings().length, 2);
+  await click(flow, "no");
+  const { shipments } = await readTracking(f.db, flow.id);
+  assert.equal(shipments[0].carrier.stage, "redirected");
+  assert.equal(shipments[0].collectedFor, null);
+  assert.equal(await f.statusOf(flow), PROCESSING);
+  await manualStatus(flow, "✅", DONE, /переадресування.*ТТН.*пункт.*вручну/isu);
+});

@@ -378,6 +378,12 @@ ignored silently. Only a `creator`, an `administrator` or an anonymous administr
 group may use commands. `/command@<bot username>` works as well as `/command`. The bot registers the
 list with `setMyCommands` for that chat on the first poll.
 
+The poller checks the active group when it saves a batch and again before it changes data or
+starts each supplier check. Switching groups stops pending actions from the old group. Saved
+changes stand and checks already running continue. If you edited the reviews topic while a
+`/reviews` command was pending, check the saved topic and repeat the command in the intended
+topic if needed.
+
 Each new command or review decision by a named administrator costs one `getChatMember` call, even
 within the same poll. The result must include a recognized role and the requested `user.id`.
 A missing or mismatched ID or an invalid role leaves the command eligible for retry, up to three
@@ -753,6 +759,11 @@ Tracking comments use a placeholder in the order history.
   removes up to 100 expired markers. Older versions may already have discarded evidence of an edit.
   Recovery cannot reconstruct a missing event or guarantee a reply or reaction lost after commit.
 
+If the bot cannot confirm a status, item or payment change, it can warn once while the command
+is pending. Wait and check the order in Strapi. Do not resend the command. A new comment counts
+as a separate command, even with identical text. Once retries run out, the bot tries once to
+ask you to verify the order if the same discussion still links to it. Either reply can be lost.
+
 For an exhausted or expired event, compare the order, comments, stock history and shipment state
 before acting. Check the post registration for an unbound event. If the change is missing, use a
 fresh command after checking its prerequisites. A missing thumbs-up alone is insufficient evidence
@@ -919,8 +930,9 @@ Clearing the secret disables notifications and makes the route return HTTP 503. 
 
 The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.
 
-The storefront's Strapi token needs the Order `claimNotification` and `markNotified` permissions
-as well as order lookup. The scheduled `/api/cron/notify-orders` sweep runs at 06:00 UTC.
+The storefront's Strapi token needs order lookup and the Order `claimNotification` permission
+for both claims and receipts. Keep `markNotified` for older senders that still register batches.
+The scheduled `/api/cron/notify-orders` sweep runs at 06:00 UTC.
 Check its counts and storefront logs. A failed sweep returns HTTP 502. Check for missing credentials
 or a skipped sweep even if the request succeeded.
 
@@ -954,21 +966,39 @@ after a lost response. A stale attempt or conflicting message needs another chan
 
 ### Sender protocol and deployment
 
-The storefront calls `POST /api/orders/:id/claim-notification` with a version 1 `delivery` carrying
-an owner, the rendered parts when available, and optional `repost` and `resolve`. The owner starts
-with a 13-digit millisecond timestamp followed by a hyphen and UUID. For a `next` step the sender
-posts one part and calls `POST /api/orders/:id/mark-notified` with the version, owner, delivery ID,
-part, outcome (`sent` with a message ID or `unknown`) and `more`. A certain failure before sending
-uses `not-sent` with the version and owner. A lost claim and a lost release can leave an uncertain
-part. The automatic forward can confirm it. A legacy claim without parts and an old `{posts}`
-registration still work. A mark without posts silences the order and retains any started delivery.
+Use `POST /api/orders/:id/claim-notification` for the initial claim and every part outcome.
+Use the numeric order ID in the path. Each request has a top-level `delivery` object with
+`"version":1` and the same `owner` for that sender (13-digit millisecond timestamp, hyphen, UUID).
+The other fields inside `delivery` depend on what happened.
+
+| Request | Additional fields inside `delivery` |
+| --- | --- |
+| Claim | Supply `parts` to start a delivery. Each part has `text` and an optional `snapshot`. Omit `parts` to resume only. A repost sets `repost` to `true` and can include the verified `resolve` decision above. |
+| Telegram confirmed the message | Send `"outcome":"sent"`, the delivery `id` and `part` from the step, Telegram's `messageId` and the boolean `more`. |
+| The message may be in the channel | Send `"outcome":"unknown"`, `id`, `part` and `more`. Omit `messageId`. Use this for a timeout, an HTTP 5xx or an unreadable Telegram reply. |
+| The sender knows it did not post this part | Send only `"outcome":"not-sent"` alongside `version` and `owner` if the request never went out or Telegram returned `"ok":false` with a status below 500. This also releases a lost claim if the sender never tried to post. |
+
+Set `more` to `true` only if there is time for another part. Read `data.delivery.state` after
+each call. Only `next` authorizes sending the returned `text` for that `part` of `total`. Keep
+the `attempt` for verification. If a receipt response is lost, retry the receipt with the same
+owner. Do not post the message again.
+
+For `busy`, wait for the two-minute lease to expire. For `uncertain`, check the channel and
+follow the `UNCERTAIN` procedure above. A lost claim followed by a lost release can also leave
+a part uncertain. Its automatic forward can confirm it. Stop on `done` (registered) or `none`
+(nothing to send). A `paused` response gives the sender no further part. Earlier parts may
+already be in the channel.
+
+Legacy senders claim without a `delivery` object and register the entire batch at
+`POST /api/orders/:id/mark-notified` with `{"posts":[{"messageId":12345,"text":"<full post>"}]}`.
+An empty body or `{}` on that route silences the order and retains any started delivery.
+Never send versioned outcomes there. An older CMS can silence the order on any call to that route.
 
 Keep the private `notifyDelivery` state until registration. Empty parts can remember a cancelled
 claim without starting a delivery. The CMS remembers ten released senders individually in
 `released`, then summarizes earlier cancellations in `releasedThrough`, `releasedAhead` and
 `releasedUntimed`. Clock drift or old owners without a timestamp can pause an unrelated attempt
-on that order. Check clocks, use a current sender and retry later. A paused sender reports
-`INCOMPLETE` and sends nothing.
+on that order. If the sender reports `INCOMPLETE`, check clocks, use a current sender and retry later.
 
 Every original part must have the exact second line `№ <numeric order id>`, or
 `№ <numeric order id> (k/n)` for multiple parts. HTTP rejects malformed marks with 400. Stored

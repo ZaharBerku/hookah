@@ -743,6 +743,39 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
     );
   });
 
+  await t.test("a read without a colour choice lifts a known choice only when its run is confirmed", async () => {
+    const failed = await createSupplier("kalyanchik-opt", { lastRunAt: TARGETED, lastRunStatus: "failed" });
+    const partial = await createSupplier("kalyanchik-opt", { lastFullRunStatus: "partial", lastRunStatus: "partial" });
+    const lifting = { choice: false, choiceBefore: true };
+    const aheadOfCard = { runAt: TARGETED.toISOString(), priceCheckedAt: TARGETED_READ };
+    const held = {
+      unconfirmed: await linked(failed, { evidence: { ...lifting, ...aheadOfCard, runStatus: null } }),
+      unknownOutcome: await linked(failed, { evidence: { ...lifting, ...aheadOfCard, runStatus: "blocked" } }),
+    };
+    const lifted = {
+      confirmed: await linked(kalyanchik, { evidence: lifting }),
+      confirmedPartial: await linked(partial, { evidence: { ...lifting, runStatus: "partial" } }),
+      nothingKnown: await linked(failed, { evidence: { choice: false, ...aheadOfCard, runStatus: null } }),
+    };
+    const result = await resolveProducts([...Object.values(held), ...Object.values(lifted)].map((entry) => entry.product));
+
+    assert.deepEqual(
+      Object.values(held).map(({ product }) => [manualOf(result, product).reason, candidateOf(result, product).reason]),
+      [
+        ["no-eligible-source", "variant-required"],
+        ["no-eligible-source", "variant-required"],
+      ]
+    );
+    assert.deepEqual(
+      Object.values(lifted).map(({ product }) => [offerOf(result, product).option, offerOf(result, product).currentCostKop]),
+      [
+        [null, 13000],
+        [null, 13000],
+        [null, null],
+      ]
+    );
+  });
+
   await t.test("a colour needs one exact available option and keeps its own SKU", async () => {
     const table = { priceScope: "card", tableCheckedAt: READ, colors: hoseColors };
     const colour = (cardFields, option = "Синій") => linked(kalyanchik, { options: hoseOptions, evidence: table, ...cardFields }, option);
@@ -1599,6 +1632,67 @@ test("procurement offers keep a dealer colour choice that came without a price",
   );
 });
 
+test("procurement offers lift a dealer colour choice only after a confirmed dealer read without one", { skip: SKIP_REASON }, async () => {
+  const { watches, sections, cards, dealer, time, run, itemOf, setSupplier, order } = await liveDealer("procurement-choice-lift", { selector: "" });
+  const sectionA = [watches[0].documentId];
+  const card = ([url], inner) => `
+    <a href="/logout/">Logout</a>
+    <main class="catalog-block__right"><div id="catalog-list">
+      <div class="productions-slider__card">
+        <a href="${url}"><span class="prod-name">Шланг Hornet</span></a>
+        ${inner}
+      </div>
+    </div></main>`;
+  const price = 'РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 120 грн</span>';
+  const withChoice = (listed) => card(listed, `<div class="opt-cat"><span class="prod-price__opt">${price}
+    <div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div>
+    <a class="btn-buy">Купить</a></span></div>`);
+  const withoutChoice = card(cards[0], `<span class="prod-price__opt">${price}</span><a class="btn-buy">Купить</a>`);
+  const required = ["no-eligible-source", [["variant-required", null]]];
+  const failedRun = ["no-eligible-source", [["unknown", "run-failed"]]];
+  const choiceOf = async () => (await itemOf("10253")).dealerEvidence.choice;
+  const failAfterWrites = async (crawl) => {
+    assert.equal((await crawl()).status, "ok");
+    throw new Error("failed after the card write");
+  };
+  const guestOnly = async () => {
+    const result = await run({ watchDocumentIds: sectionA, loginFailed: true });
+    assert.deepEqual([result.status, result.crawl.warnings.map((warning) => warning.code)], ["ok", ["dealer-login-failed"]]);
+  };
+
+  dealer.set(sections[0], withChoice(cards[0]));
+  dealer.set(sections[1], withChoice(cards[1]));
+  const fullRun = await run();
+  assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+  const read = await order(null);
+  assert.deepEqual([(await itemOf("10253")).options, await choiceOf(), await read()], [[], true, [required, required]]);
+
+  dealer.set(sections[0], withoutChoice);
+  await assert.rejects(run({ watchDocumentIds: sectionA, within: failAfterWrites }), /failed after the card write/);
+  assert.deepEqual([await choiceOf(), await read()], [false, [failedRun, required]], "a failed run read the dealer card without the choice");
+  await guestOnly();
+  assert.deepEqual(await read(), [required, required], "a read of a run that failed does not lift the choice for the next visit");
+
+  await assert.rejects(run({ watchDocumentIds: sectionA, within: failAfterWrites }), /failed after the card write/);
+  const startedAt = new Date(time.clock + DAY + 1000);
+  await setSupplier({ lastRunAt: startedAt, lastRunStatus: "running" });
+  assert.equal((await run({ watchDocumentIds: sectionA, interrupted: startedAt })).status, "ok");
+  assert.ok((await resetInterruptedRuns(strapi)) >= 1);
+  const blocked = await run({ watchDocumentIds: sectionA, within: async (crawl) => ({ ...(await crawl()), status: "blocked" }) });
+  assert.equal(blocked.value.status, "blocked");
+  assert.deepEqual([await choiceOf(), await read()], [false, [failedRun, required]], "failed, interrupted and blocked reads in a row");
+  await guestOnly();
+  assert.deepEqual(await read(), [required, required], "no number of unconfirmed reads lifts it");
+  await guestOnly();
+  assert.deepEqual(await read(), [required, required]);
+
+  const lifted = await run({ watchDocumentIds: sectionA });
+  assert.equal(lifted.status, "ok", JSON.stringify(lifted.reason));
+  assert.deepEqual(await read(), [[12000, null, "variant", null, null], required], "a run that ends usable and read the card without the choice lifts it");
+  await guestOnly();
+  assert.deepEqual(await read(), [[null, 12000, "unknown", null, null], required], "and it stays lifted when the next visit has no dealer view");
+});
+
 const STORM_SITE = "https://www.stormhookah.com.ua";
 const STORM_LISTING = `${STORM_SITE}/kaliany-uk?page=2`;
 const swapOnce = (text, from, to) => {
@@ -1768,6 +1862,66 @@ test("procurement offers take no card whose check names another supplier or card
     assert.deepEqual(whileNextRuns, unconfirmed, "the start of another run revives nothing");
     assert.equal((await read())[0], "no-eligible-source", "a run that did not see the card under its new number confirms nothing");
   };
+
+  // A full run, then a Kalyanchik card gets another number while a run of its section reads it and fails.
+  const renumberedDealerCard = async (name, { unchecked = false } = {}) => {
+    const { watches, sections, cards, dealer, run, itemOf, supplierRow, order } = await liveDealer(name);
+    const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
+    dealer.set(sections[0], dealerSection(cards[0], 130, "817"));
+    dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
+    const fullRun = await run();
+    assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+    const read = await order();
+    const goodB = [17100, null, "card", "B-01", "verified"];
+    const checkedA = [13000, null, "card", "817", "verified"];
+    const uncheckedA = [null, 13000, "unknown", null, "review"];
+    assert.deepEqual(await read(), [checkedA, goodB]);
+
+    const card = await itemOf("10253");
+    const stored = () => strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { id: card.id } });
+    const renumber = (externalId) => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: card.documentId, data: { externalId } });
+    if (unchecked) {
+      await withoutCheck(card);
+      assert.deepEqual(await read(), [uncheckedA, goodB], "a card from before the checks keeps its stock and its earlier price");
+    }
+    dealer.set(sections[0], dealerSection(cards[0], 120, "00817-B"));
+    await assert.rejects(
+      run({ watchDocumentIds: sectionA, atFirstFetch: () => renumber("10255"), within: failAfterWrites }),
+      /failed after the card write/
+    );
+    const renumbered = await stored();
+    assert.deepEqual(
+      [renumbered.externalId, renumbered.inStock, Number(renumbered.costPrice), new Date(renumbered.lastSeenAt).getTime()],
+      ["10255", true, 130, new Date(card.lastSeenAt).getTime()],
+      "the run wrote nothing it read for the old number to the card"
+    );
+    assert.deepEqual(await read(), [unconfirmed, goodB], "the stock read for the old number is not the stock of the new one");
+
+    let whileNextRuns = null;
+    const next = await run({
+      watchDocumentIds: sectionB,
+      atFirstFetch: async () => {
+        assert.equal((await supplierRow()).lastRunStatus, "running");
+        whileNextRuns = await read();
+      },
+    });
+    assert.equal(next.status, "ok", JSON.stringify(next.reason));
+    assert.deepEqual(whileNextRuns, [unconfirmed, goodB], "the start of another run revives nothing");
+    assert.deepEqual(await read(), [unconfirmed, goodB], "nor does its good end");
+
+    await renumber("10254-other");
+    assert.deepEqual(await read(), [unconfirmed, goodB], "nor does yet another number");
+    await renumber("10253");
+    assert.deepEqual(
+      await read(),
+      [unchecked ? uncheckedA : checkedA, goodB],
+      "back under its own number the card is what the full run left, with nothing of the failed run"
+    );
+  };
+
+  await t.test("a Kalyanchik card renumbered while a failing run read it", () => renumberedDealerCard("procurement-renumbered-dealer"));
+
+  await t.test("a renumbered Kalyanchik card that never had a check", () => renumberedDealerCard("procurement-renumbered-dealer-unchecked", { unchecked: true }));
 
   await t.test("a Storm card renumbered while a failing run wrote it", () => renumberedDuringFailedRun("procurement-renumbered"));
 

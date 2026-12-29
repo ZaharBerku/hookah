@@ -771,12 +771,12 @@ const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
 
 // An item that changed its ID or supplier under the crawl gets no check, only the mark of this visit under the
 // ID and supplier the crawl saw: whatever was checked for it before no longer describes what is stored now.
-const uncheckedVisit = (ctx, obs, previous) =>
+const uncheckedVisit = (ctx, externalId, previous = null) =>
   buildDealerEvidence({
     supplier: ctx.supplier,
     runAt: ctx.supplierRunAt,
     checkedAt: null,
-    externalId: obs.externalId,
+    externalId,
     cost: null,
     variants: null,
     options: [],
@@ -890,7 +890,7 @@ const updateItem = async (ctx, run, owner, obs, cost, stored) => {
     : {
         dealerEvidence: stored.checkedItem
           ? dealerEvidenceOf(ctx, obs, storedCost, candidate.options, stored.dealerEvidence)
-          : uncheckedVisit(ctx, obs, stored.dealerEvidence),
+          : uncheckedVisit(ctx, obs.externalId, stored.dealerEvidence),
       };
 
   if (Object.keys(data).length === 0 && !ctx.wholesaleCards) {
@@ -936,6 +936,16 @@ const updateItem = async (ctx, run, owner, obs, cost, stored) => {
   if (page && !ctx.wholesaleCards && !obs.retailInvalid) ctx.pageRead.add(item.id);
 };
 
+// An item that changed its ID under the crawl and has no check gets the mark of this visit under the ID the
+// crawl loaded, so what is stored for that ID is not taken for the new one. A check it has names the old ID already.
+const markChangedIdentity = async (ctx, item, row) => {
+  if (!ctx.tracksDealerEvidence || (row.dealerEvidence ?? null) !== null) return;
+  await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({
+    where: { id: item.id, dealerEvidence: { $null: true } },
+    data: { dealerEvidence: uncheckedVisit(ctx, item.externalId) },
+  });
+};
+
 // A person may ignore or unignore an item while the crawl runs, so its state is read again right before
 // the crawl decides on it; `lock` holds the row as read until the transaction ends. Null when it was deleted.
 const rereadState = async (ctx, item, { lock = false } = {}) => {
@@ -946,6 +956,7 @@ const rereadState = async (ctx, item, { lock = false } = {}) => {
   const row = await query.first().execute();
   if (!row) return null;
   const sameItem = row.externalId === item.externalId && row.documentId === item.documentId;
+  if (!sameItem) await markChangedIdentity(ctx, item, row);
   if (ctx.wholesaleCards && !sameItem) {
     ctx.identityChanged.add(item.id);
     return null;

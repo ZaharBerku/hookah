@@ -274,10 +274,13 @@ const variantOf = (link, evidence) => {
     id: typeof option === "string" ? null : option?.id,
   }));
   if (!link.option) {
-    // The dealer's own word that the card has a choice holds whether or not its price or run was confirmed.
+    // The dealer's own word that the card has a choice holds whether or not its price or run was confirmed,
+    // and a dealer read that found none takes it back only once its run is confirmed.
+    const own = ownEvidence(link);
     const hasChoice =
       listed.some(({ key }) => key) ||
-      ownEvidence(link)?.choice === true ||
+      own?.choice === true ||
+      (own?.choiceBefore === true && !isRunFresh(own.runStatus)) ||
       (Array.isArray(evidence?.colors) && evidence.colors.length > 0) ||
       evidence?.priceScope === "card" ||
       evidence?.priceScope === "variantRequired";

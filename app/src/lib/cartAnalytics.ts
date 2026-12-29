@@ -248,7 +248,7 @@ const PURCHASE_MEMORY_MS = 2 * 24 * 60 * 60 * 1000;
 const PURCHASE_MEMORY_SIZE = 20;
 const sentPurchases = new Set<string>();
 
-function readReceipt(value: unknown): OrderReceipt | null {
+export function readReceipt(value: unknown): OrderReceipt | null {
   if (!value || typeof value !== "object") return null;
   const receipt = value as Record<string, unknown>;
   if (

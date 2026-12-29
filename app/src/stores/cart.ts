@@ -171,8 +171,8 @@ export class Cart {
     Date.now() - this.lastRefresh.at < maxAgeMs &&
     this.lastRefresh.ids === this.selectedIdsKey();
 
-  clearCart = () => {
-    this.promo.edit("");
+  clearCart = ({ keepPromo = false } = {}) => {
+    if (!keepPromo) this.promo.edit("");
     this.appliedRefetch = ++this.startedRefetch;
     this.loading = this.refreshing = false;
     this.lastRefresh = null;

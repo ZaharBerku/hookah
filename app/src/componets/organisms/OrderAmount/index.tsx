@@ -75,7 +75,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
             {messages.pendingCheck}
           </p>
         )}
-        {promo.changed && (
+        {promo.changed && showTotal && (
           <p role="alert" className="text-sm text-accent-content">
             {messages.promocodeChanged}
           </p>

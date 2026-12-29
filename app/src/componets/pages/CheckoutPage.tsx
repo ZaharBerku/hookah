@@ -4,7 +4,7 @@ import { Typography } from "@/componets/atoms";
 import { OrderLimitNotice } from "@/componets/molecules/OrderLimitNotice";
 import { ContactForm, OrderAmountSkeleton } from "@/componets/organisms";
 import { useFormik } from "formik";
-import { when } from "mobx";
+import { runInAction, when } from "mobx";
 import { observer } from "mobx-react-lite";
 import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
@@ -15,6 +15,7 @@ import { toFormikValidationSchema } from "zod-formik-adapter";
 import { useStores } from "@/hooks";
 import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import {
+  readReceipt,
   takeCheckoutEntry,
   trackCheckoutEntry,
   trackPurchase
@@ -25,6 +26,8 @@ import {
   initialCheckoutValues,
   toOrderContact
 } from "@/lib/checkoutForm";
+import { formatKop } from "@/lib/formatKop";
+import { isOrderId } from "@/lib/orderDiagnostics";
 import { formatRetryTime } from "@/lib/retryTime";
 import type { CheckoutEntry } from "@/lib/storefrontAnalytics";
 import { submitOrder } from "@/lib/submitOrder";
@@ -42,6 +45,7 @@ import {
 import { modalNames } from "@/utils/variables";
 
 const ALREADY_ACCEPTED_TOAST_MS = 10_000;
+const UNCERTAIN_TOAST = "checkout-uncertain";
 // The server checks stock again when it places the order.
 const FRESH_STOCK_MS = 5 * 60_000;
 
@@ -66,10 +70,14 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
     toast.error(t("CheckOut.unavailable", { names: names.join(", ") }));
   };
   const notifyUnconfirmed = () => {
-    if (promo.blocked && !promo.name && !promo.error)
+    if (cart.refreshFailed) toast.error(messages.cart);
+    else if (promo.error === "UNAVAILABLE") toast.error(messages.promocode);
+    else if (promo.blocked && !promo.name && !promo.error)
       toast(messages.applyOrRemove);
     else toast.error(messages.checkTotal);
   };
+  const notifyUncertain = () =>
+    toast.error(t("CheckOut.maybeAccepted"), { id: UNCERTAIN_TOAST });
 
   const attempt = useRef<PendingOrder | null>(null);
   const isSubmitting = useRef(false);
@@ -144,6 +152,8 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         pending && !pending.identity
           ? { items: cart.orderItems, promocode: promo.name || undefined }
           : confirmed;
+      const input = promo.input;
+      if (!replayOnly) promo.acknowledge();
       const { response, result, keepKey } = await submitOrder({
         key,
         order,
@@ -161,17 +171,40 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           ? formatRetryTime(result.retryAfterSeconds, locale)
           : null;
       setLimitedUntil(retryTime);
+      if (!keepKey) toast.dismiss?.(UNCERTAIN_TOAST);
       if (response.ok) {
         trackPurchase(result.receipt, cart);
-        if (JSON.stringify(cart.orderItems) !== JSON.stringify(order.items)) {
-          if (promo.name === order.promocode) promo.edit("");
-          toast.error(messages.previousBasketAccepted, {
-            duration: ALREADY_ACCEPTED_TOAST_MS
+        const basketChanged =
+          cart.orderItems.length !== order.items.length ||
+          order.items.some(
+            ({ compositeId, quantity }) =>
+              cart.selectedProducts[compositeId]?.quantity !== quantity
+          );
+        const keepPromo = promo.syncCookie() || promo.input !== input;
+        const name = modalNames.ModalCompletionOrder;
+        if (pending || basketChanged || keepPromo) {
+          const receipt = readReceipt(result.receipt);
+          const total = receipt && Math.round(receipt.value * 100);
+          const confirmation =
+            receipt &&
+            isOrderId(receipt.transaction_id) &&
+            total !== null &&
+            Number.isSafeInteger(total) &&
+            total / 100 === receipt.value
+              ? t("CheckOut.earlierOrder", {
+                  orderId: receipt.transaction_id,
+                  total: formatKop(total)
+                })
+              : messages.previousOrderAccepted;
+          runInAction(() => {
+            modal.data = {
+              ...modal.data,
+              [name]: { confirmation, basketChanged }
+            };
           });
-          return;
         }
-        cart.clearCart();
-        modal.openModal(modalNames.ModalCompletionOrder);
+        if (!basketChanged) cart.clearCart({ keepPromo });
+        modal.openModal(name);
         return;
       }
       if (result.error === "ORDERS_PAUSED") {
@@ -190,7 +223,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         await refetchProductsInTheCart();
       } else if (result.error === "PROMOCODE_CHANGED" && !keepKey) {
         const refresh = refetchProductsInTheCart();
-        promo.refreshChanged();
+        if (promo.name === order.promocode) promo.refreshChanged();
         await refresh;
       } else if (result.error === "PROMOCODE_INVALID" && !keepKey) {
         if (promo.name === order.promocode) promo.invalidate();
@@ -225,9 +258,8 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       } else if (result.error === "ORDER_FAILED") {
         toast.error(t("CheckOut.previousFailed"));
       } else if (result.error === "ORDER_NOT_FOUND") {
-        toast.error(
-          t(keepKey ? "CheckOut.maybeAccepted" : "CheckOut.previousFailed")
-        );
+        if (keepKey) notifyUncertain();
+        else toast.error(t("CheckOut.previousFailed"));
       } else if (result.error === "IDEMPOTENCY_CONFLICT") {
         toast.error(
           t("CheckOut.alreadyAccepted", { orderId: result.orderId }),
@@ -240,19 +272,11 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         result.error === "STOCK_BUSY"
       ) {
         toast.error(t("CheckOut.retryShortly"));
-      } else {
-        toast.error(
-          t(
-            pending || response.status >= 500
-              ? "CheckOut.maybeAccepted"
-              : "CheckOut.error"
-          )
-        );
-      }
+      } else if (pending || response.status >= 500) notifyUncertain();
+      else toast.error(t("CheckOut.error"));
     } catch {
-      toast.error(
-        t(attempt.current ? "CheckOut.maybeAccepted" : "CheckOut.error")
-      );
+      if (unresolvedOrder(attempt.current)) notifyUncertain();
+      else toast.error(t("CheckOut.error"));
     } finally {
       isSubmitting.current = false;
       setHasPendingOrder(unresolvedOrder(attempt.current) !== null);

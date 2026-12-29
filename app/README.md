@@ -36,7 +36,7 @@ An empty lookup can mean the first submission is still committing. Only a succes
 
 After five minutes, checkout refreshes stock before placing a new order. It waits up to seven seconds for the matching promo check and continues only if the cart, code and terms still match the buyer's confirmation. A failed or superseded check stops the submission.
 
-Only a purchase-price order sends `promoQuoteId` to `/api/sendOrder`. If the CMS reports `PROMOCODE_CHANGED`, review the refreshed amount and confirm again. The accepted receipt's `value` already includes packing. Analytics uses that value and the sold products, with no separate packing item. Keep the legacy `CheckPromocode` GraphQL document available to tabs opened before the rollout.
+Only a purchase-price order sends `promoQuoteId` to `/api/sendOrder`. If the first attempt returns `PROMOCODE_CHANGED`, review the refreshed amount and confirm again. A recovered order shows the original number and payable amount when a valid receipt is available. The same products and quantities clear regardless of order. A different basket stays on screen for separate confirmation. The accepted receipt's `value` already includes packing. Analytics uses that value and the sold products, with no separate packing item. Keep the legacy `CheckPromocode` GraphQL document available to tabs opened before the rollout.
 
 ## GraphQL documents from the previous deployment
 

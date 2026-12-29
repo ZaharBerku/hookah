@@ -91,6 +91,18 @@ test("a pending order can be retried without presenting a missing total as zero"
   assert.doesNotMatch(html, /₴/);
 });
 
+test("a failed refresh never asks for confirmation of an unavailable amount", () => {
+  cart = {
+    ...cartWith(false),
+    promo: { blocked: true, changed: true },
+    refreshFailed: true
+  };
+  const html = render();
+  assert.ok(html.includes(checkout.uk.cart));
+  assert.ok(!html.includes(checkout.uk.promocodeChanged));
+  assert.doesNotMatch(html, /₴/);
+});
+
 test("a submitted order shows a busy, disabled button until the answer comes", () => {
   cart = cartWith(false);
   const html = render({ isSubmitting: true, pendingText: "Placing" });

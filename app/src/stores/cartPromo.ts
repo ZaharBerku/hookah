@@ -110,6 +110,7 @@ export class CartPromo {
     this.name = current;
     this.input = current || this.input;
     this.error = null;
+    this.changed = false;
     this.stockIssue = "";
     this.revision++;
     return true;
@@ -143,6 +144,10 @@ export class CartPromo {
   refreshChanged() {
     this.changed = true;
     this.revision++;
+  }
+
+  acknowledge() {
+    this.changed = false;
   }
 
   private remember(value: string) {

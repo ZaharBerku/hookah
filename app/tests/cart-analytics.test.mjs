@@ -73,6 +73,7 @@ function openDocument({
   path = "/uk/tobacco",
   catalogAvailable = true,
   products = catalog,
+  locale = "uk",
   promoCookie = "",
   preview,
   place,
@@ -81,7 +82,11 @@ function openDocument({
   const sent = [];
   const effects = [];
   const toasts = [];
-  const notify = (message) => toasts.push(message);
+  const toastIds = [];
+  const notify = (message, options) => {
+    toastIds.push(options?.id);
+    toasts.push(message);
+  };
   const addedToasts = [];
   const pushes = [];
   const requests = [];
@@ -206,8 +211,13 @@ function openDocument({
     "mobx-react": { observer: (component) => component },
     "mobx-react-lite": { observer: (component) => component },
     "next-intl": {
-      useLocale: () => "uk",
-      useTranslations: () => (key) => key
+      useLocale: () => locale,
+      useTranslations: () => (key, params) => {
+        if (key !== "CheckOut.earlierOrder") return key;
+        return appRequire(`./messages/${locale}.json`)
+          .CheckOut.earlierOrder.replace("{orderId}", params.orderId)
+          .replace("{total}", params.total);
+      }
     },
     "next/dynamic": () => stubComponent(),
     "react-hot-toast": {
@@ -240,11 +250,28 @@ function openDocument({
     },
     sent,
     toasts,
+    toastIds,
     addedToasts,
     pushes,
     requests,
     answers,
     modal,
+    confirmation() {
+      assert.equal(modal.opened.at(-1), "completed");
+      const Completion = component(
+        "componets/molecules/Modals/ModalCompletionOrder/index.tsx",
+        "ModalCompletionOrder"
+      );
+      const tree = Completion({
+        open: true,
+        data: modal.data?.completed,
+        onClose() {}
+      });
+      return walk(tree)
+        .flatMap(({ props }) => React.Children.toArray(props.children))
+        .filter((child) => typeof child === "string")
+        .join(" ");
+    },
     events: (name) =>
       sent.filter(([event]) => event === name).map(([, data]) => data),
     buy(attributes, addSurface) {
@@ -717,6 +744,7 @@ test("an accepted order reports its server receipt once, before the cart clears,
   assert.deepEqual(linesWhenSent, [2]);
   assert.deepEqual(doc.cart.selectedProducts, {});
   assert.deepEqual(doc.modal.opened, ["added", "added", "completed"]);
+  assert.match(doc.confirmation(), /accepted .*managerContact/);
 });
 
 test("a lost response, a UI retry and a reload replay report one purchase", async () => {
@@ -1253,6 +1281,28 @@ test("quoted checkout changes require a second buyer action on the refreshed amo
   );
 });
 
+test("a changed quote notice survives automatic refresh until acknowledgement or a different code", async () => {
+  for (const replace of [false, true]) {
+    const doc = await checkoutWithBasket({
+      promoCookie: "WINTER",
+      preview: () => Response.json(offer())
+    });
+    doc.answers.push({ status: 409, body: { error: "PROMOCODE_CHANGED" } });
+    await doc.submit();
+    await doc.cart.refetchProductsInTheCart();
+    await setImmediate();
+    assert.equal(doc.cart.promo.changed, true);
+    if (replace) {
+      doc.expireCookie();
+      doc.cart.promo.syncCookie();
+    } else {
+      doc.answers.push({ status: 429, body: { error: "RATE_LIMITED" } });
+      await doc.submit();
+    }
+    assert.equal(doc.cart.promo.changed, false);
+  }
+});
+
 test("quoted checkout keeps the accepted identity on a lost response even after a reload, a changed quote or missing stock", async () => {
   const storage = memoryStorage();
   const doc = openDocument({
@@ -1488,6 +1538,8 @@ test("an early lookup miss after a refused retry allows a late commit to be reco
   );
   await doc.submit();
   assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+  assert.ok(doc.toastIds[0]);
+  assert.equal(doc.toastIds[0], doc.toastIds[1]);
   assert.equal(doc.cart.promo.changed, false);
   assert.equal(pendingOrder().replayOnly, true);
   doc.answers.push({ status: 200, body: { ok: true, receipt } });
@@ -1563,6 +1615,118 @@ test("a lookup miss after removing the code keeps the original order until its r
   );
   assert.equal(pendingOrder(), null);
   assert.equal(doc.modal.opened.at(-1), "completed");
+  assert.match(doc.confirmation(), /№74.*366,90/);
+  assert.deepEqual(doc.cart.selectedProducts, {});
+});
+
+for (const [locale, withCode] of [
+  ["uk", false],
+  ["ru", true]
+]) {
+  test(`a recovered order shows the accepted amount with packing only once (${locale})`, async () => {
+    const products = [
+      product("101-blend", "Atlas", "coal", 198, 0, 20),
+      product("202-coco", "Birch", "coal", 140, 0, 5)
+    ];
+    const quote = offer();
+    Object.assign(quote.lines[1], { unitKop: 14000, totalKop: 14000 });
+    Object.assign(quote, {
+      goodsKop: 38690,
+      regularKop: 53600,
+      totalKop: 40690
+    });
+    const doc = await checkoutWithBasket({
+      products,
+      locale,
+      promoCookie: withCode ? "WINTER" : "",
+      preview: () => Response.json(quote)
+    });
+    assert.equal(doc.cart.amountWithDiscount, withCode ? 406.9 : 536);
+    doc.answers.push(timedOut);
+    await doc.submit();
+    doc.cart.promo.edit(withCode ? "" : "WINTER");
+    if (!withCode) doc.cart.promo.apply();
+    await setImmediate();
+    assert.equal(doc.cart.amountWithDiscount, withCode ? 536 : 406.9);
+    const sold = {
+      ...receipt,
+      value: withCode ? 406.9 : 536,
+      ...(withCode && { packing: 20 }),
+      items: [
+        { ...receipt.items[0], price: withCode ? 123.45 : 198 },
+        { ...receipt.items[1], price: 140 }
+      ]
+    };
+    doc.answers.push({ status: 200, body: { ok: true, receipt: sold } });
+    await doc.submit();
+    assert.equal(doc.requests.at(-1).replayOnly, true);
+    assert.match(doc.confirmation(), withCode ? /№74.*406,90/ : /№74.*536/);
+    assert.doesNotMatch(doc.confirmation(), withCode ? /536|426,90/ : /406,90/);
+    assert.equal(doc.cart.totalProductsQuantity, 0);
+    assert.equal(doc.cookie(), "");
+  });
+}
+
+test("a matching basket in a different order clears without inventing a missing or invalid receipt", async () => {
+  for (const invalid of [
+    undefined,
+    { ...receipt, items: [] },
+    { ...receipt, transaction_id: "unknown" },
+    { ...receipt, currency: "USD" }
+  ]) {
+    const doc = await quotedTimeout();
+    doc.cart.promo.edit("");
+    doc.cart.removeProductFromCart("101-blend");
+    doc.buy(tobacco.attributes);
+    doc.cart.incrementNumberOfProductInCart("101-blend");
+    assert.notDeepEqual(doc.cart.orderItems, doc.requests[0].items);
+    doc.answers.push({ status: 200, body: { ok: true, receipt: invalid } });
+    await doc.submit();
+    assert.equal(doc.cart.totalProductsQuantity, 0);
+    assert.ok(
+      doc
+        .confirmation()
+        .includes(
+          appRequire("./messages/checkout-read.json").uk.previousOrderAccepted
+        )
+    );
+    assert.doesNotMatch(doc.confirmation(), /№|640|366|unknown/);
+  }
+});
+
+test("a delayed acceptance keeps a new basket and promo edits made while checking", async () => {
+  const doc = await quotedTimeout();
+  const response = Promise.withResolvers();
+  doc.answers.push({ status: 200, body: response.promise });
+  const submit = doc.submit();
+  await setImmediate();
+  doc.cart.decrementNumberOfProductInCart("101-blend");
+  doc.cart.promo.edit("SPRING");
+  response.resolve({ ok: true, receipt });
+  await submit;
+  assert.equal(doc.cart.promo.input, "SPRING");
+  assert.equal(doc.cart.totalProductsQuantity, 2);
+  assert.match(doc.confirmation(), /№74.*640/);
+  assert.ok(
+    doc
+      .confirmation()
+      .includes(
+        appRequire("./messages/checkout-read.json").uk.previousBasketAccepted
+      )
+  );
+});
+
+test("a code edited during a successful request survives clearing the purchased items", async () => {
+  const doc = await quotedTimeout();
+  const response = Promise.withResolvers();
+  doc.answers.push({ status: 200, body: response.promise });
+  const submit = doc.submit();
+  await setImmediate();
+  doc.cart.promo.edit("SPRING");
+  response.resolve({ ok: true, receipt });
+  await submit;
+  assert.equal(doc.cart.totalProductsQuantity, 0);
+  assert.equal(doc.cart.promo.input, "SPRING");
 });
 
 test("a lookup miss after reload releases a never-created order only after the last possible write and a fresh check", async (t) => {
@@ -1681,6 +1845,14 @@ test("a different basket remains intact after checking an accepted pending attem
   assert.equal(doc.cart.selectedProducts["202-coco"]?.quantity, 1);
   assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
   assert.equal(doc.events("purchase").length, 1);
+  assert.match(doc.confirmation(), /№74.*640/);
+  assert.ok(
+    doc
+      .confirmation()
+      .includes(
+        appRequire("./messages/checkout-read.json").uk.previousBasketAccepted
+      )
+  );
 });
 
 test("a changed basket during a delayed stock check cannot consume the previous confirmation", async () => {
@@ -1884,5 +2056,9 @@ test("a stale stock refresh stops waiting for a stalled check and ignores its la
   assert.equal(doc.cart.promo.blocked, true);
   assert.equal(doc.cart.promo.checking, false);
   assert.equal(doc.cart.promo.error, "UNAVAILABLE");
+  assert.equal(
+    doc.toasts.at(-1),
+    appRequire("./messages/checkout-read.json").uk.promocode
+  );
   assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
 });

@@ -226,6 +226,27 @@ html:not([data-adult]) body[data-age-gate] {
   content: var(--before-text-2);
 }
 
+@media (pointer: coarse) {
+  .rc-slider-handle {
+    width: 24px !important;
+    height: 24px !important;
+    margin-top: -10px !important;
+  }
+
+  .rc-slider-handle::after {
+    content: "";
+    position: absolute;
+    inset: -12px;
+    border-radius: 50%;
+  }
+
+  .rc-slider::after {
+    content: "";
+    position: absolute;
+    inset: -15px 0;
+  }
+}
+
 .disabled-touche {
   touch-action: none;
   -ms-touch-action: none;

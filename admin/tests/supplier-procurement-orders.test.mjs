@@ -490,10 +490,18 @@ const packingCases = () => {
   const sold = (price, packingKop, quantity = 1) => priced(price, { status: "cost", packingKop }, quantity);
   const facts = (order) => [order.disposition, order.reason, order.buyerPackingKop, order.lines.map((l) => [l.position, l.revenueKop])];
   const read = async (items, row = {}) => facts(await byId(await insert({ order: items, ...row })));
-  const edited = (pair, quantities) =>
-    read(pair.map((line, index) => ({ ...line, position: index + 1, quantity: quantities[index] })), { original_items: JSON.stringify(pair) });
+  const afterRemoval = (pair, quantities) => ({
+    order: pair.map((line, index) => ({ ...line, position: index + 1, quantity: quantities[index] })),
+    original_items: JSON.stringify(pair),
+  });
+  const edited = (pair, quantities) => {
+    const { order, ...row } = afterRemoval(pair, quantities);
+    return read(order, row);
+  };
   const draft = (buyerPackingKop, lines = [[1, 12000], [2, 18000]]) => [DISPOSITION.draft, null, buyerPackingKop, lines];
-  return { priced, sold, read, edited, draft, bad: [20.5, "2000", Number.MAX_SAFE_INTEGER + 1, 1e300] };
+  const unreadable = [DISPOSITION.review, ORDER_REASON.linesInvalid, null, []];
+  const shapes = [{ toString: "20" }, { valueOf: "20", toString: "20" }, [{ toString: "20" }], {}, { amount: 2000 }, [], [2000]];
+  return { priced, sold, facts, read, afterRemoval, edited, draft, unreadable, shapes, bad: [20.5, "2000", Number.MAX_SAFE_INTEGER + 1, 1e300] };
 };
 
 test("order snapshot rejects an unreadable packing payment on any line still sold at cost", { skip: SKIP_REASON }, async () => {
@@ -532,6 +540,57 @@ test("order snapshot keeps the packing payment where an unreadable one is on no 
   assert.deepEqual(await read([sold(120, 2000), sold(180, 2000)]), draft(2000));
   assert.deepEqual(await read([sold(120, 2000), item(1, { price: 300, discount: 10 })]), draft(2000, [[1, 12000], [2, 27000]]));
   assert.deepEqual(await read([item(1, { price: 300, discount: 10 }), sold(180, 2000)]), draft(2000, [[1, 27000], [2, 18000]]));
+});
+
+test("order snapshot rejects a packing payment stored as an object or a list on any line still sold at cost", { skip: SKIP_REASON }, async () => {
+  const { sold, read, edited, unreadable, shapes } = packingCases();
+  const seen = {};
+  const outcome = (reading) => reading.catch((error) => `threw ${error.name}`);
+  for (const value of shapes) {
+    const label = JSON.stringify(value);
+    seen[`alone: ${label}`] = await outcome(read([sold(120, value)]));
+    seen[`after a whole payment: ${label}`] = await outcome(read([sold(120, 2000), sold(180, value)]));
+    seen[`before a whole payment: ${label}`] = await outcome(read([sold(120, value), sold(180, 2000)]));
+    seen[`after a line with none and a whole payment: ${label}`] = await outcome(read([sold(120, 0), sold(180, 2000), sold(90, value)]));
+    seen[`between two whole payments: ${label}`] = await outcome(read([sold(120, 2000), sold(180, value), sold(90, 2000)]));
+    seen[`with a quantity stored as text: ${label}`] = await outcome(read([sold(120, 2000), sold(180, value, "2")]));
+    seen[`left alone by a removal: ${label}`] = await outcome(edited([sold(120, 2000), sold(180, value)], [0, 1]));
+  }
+  assert.deepEqual(seen, Object.fromEntries(Object.keys(seen).map((name) => [name, unreadable])));
+});
+
+test("order snapshot reads a whole page beside an order whose packing payment is an object or a list", { skip: SKIP_REASON }, async () => {
+  const { priced, sold, facts, read, afterRemoval, edited, draft, unreadable, shapes } = packingCases();
+  for (const value of shapes) {
+    const label = JSON.stringify(value);
+    await f.orders().delete();
+    const rows = [
+      { order: [sold(120, 2000), sold(180, 2000)] },
+      { order: [sold(120, 2000), sold(180, value)] },
+      { order: [sold(120, value), sold(180, 2000)] },
+      afterRemoval([sold(120, 2000), sold(180, value)], [1, 0]),
+      { order: [sold(120, 2000), priced(180, { status: "regular", packingKop: value })] },
+    ];
+    const placed = [];
+    for (const row of rows) placed.push(await insert(row));
+    const expected = [draft(2000), unreadable, unreadable, draft(2000, [[1, 12000]]), draft(2000)];
+
+    const page = await load({ confirmedToday: true });
+    assert.deepEqual(idsOf(page.orders), placed.map((order) => order.id), label);
+    assert.deepEqual(page.orders.map(facts), expected, label);
+    assert.equal(page.nextCursor, null, label);
+    for (const [index, order] of placed.entries()) assert.deepEqual(facts(await byId(order)), expected[index], `${label} alone, order ${index + 1}`);
+
+    assert.deepEqual(await edited([sold(120, value), sold(180, 2000)], [0, 1]), draft(2000, [[2, 18000]]), `removed first: ${label}`);
+    for (const promoPricing of [{ status: "regular", packingKop: value }, { status: "fallback", packingKop: value }, { packingKop: value }]) {
+      assert.deepEqual(await read([sold(120, 2000), priced(180, promoPricing)]), draft(2000), `${promoPricing.status}: ${label}`);
+      assert.deepEqual(await read([priced(120, promoPricing), sold(180, 2000)]), draft(2000), `${promoPricing.status} first: ${label}`);
+    }
+  }
+
+  // A line sold at cost with no payment written at all still leaves the payment of its neighbour.
+  assert.deepEqual(await read([sold(120, 2000), priced(180, { status: "cost" })]), draft(2000));
+  assert.deepEqual(await read([priced(120, { status: "cost" }), sold(180, 2000)]), draft(2000));
 });
 
 test("order snapshot classifies every status", { skip: SKIP_REASON }, async () => {

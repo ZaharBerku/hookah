@@ -223,7 +223,12 @@ const readLines = (row, { columns }) => {
     if (!isKop(revenueKop)) return invalid;
     // Only the first payment of the lines sold at cost is charged, yet a later one must be readable too.
     const promo = item.promoPricing;
-    if (promo?.status === "cost" && promo.packingKop > 0 && !isKop(promo.packingKop)) return invalid;
+    if (promo?.status === "cost") {
+      const packingKop = promo.packingKop;
+      // An object or a list is no amount and is refused before a comparison tries to convert it.
+      if (packingKop !== null && typeof packingKop === "object") return invalid;
+      if (packingKop > 0 && !isKop(packingKop)) return invalid;
+    }
     lines.push({
       position,
       ...readIdentity(item),

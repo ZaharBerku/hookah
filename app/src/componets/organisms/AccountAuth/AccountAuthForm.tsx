@@ -176,6 +176,7 @@ export function AccountAuthForm({
         result.error === "LOGOUT_UNCONFIRMED"
       )
         notifyAccountChange("logout");
+      if (result.error === "REGISTRATION_LOST") go("register");
       setError(
         t.has("errors." + result.error)
           ? t("errors." + result.error)

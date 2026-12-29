@@ -150,9 +150,15 @@ const bindingFor = (purpose, context) => {
   return null;
 };
 
+/** Without the proof of its browser a registration can only be started again, so no attempt is spent on it. */
+function checkRegistration({ purpose, binding }, { registrationDigest }) {
+  if (purpose === "register" && binding !== registrationDigest) throw new AccountError(409, "REGISTRATION_LOST");
+}
+
 async function resend(strapi, { requestId }, context) {
   const original = await challengeFor(strapi, requestId);
   if (!original) throw invalidCode();
+  checkRegistration(original, context);
   await limitAddress(strapi, "mail", original.email);
   return strapi.db.transaction(async ({ trx }) => {
     await lockEmail(trx, original.email);
@@ -173,6 +179,7 @@ async function complete(strapi, action, input, context) {
   if (action === "reset") checkPassword(input.password);
   const original = await challengeFor(strapi, input.requestId);
   if (!original || original.purpose !== purpose) throw invalidCode();
+  checkRegistration(original, context);
   await limitAddress(strapi, "code", original.email);
   const result = await strapi.db.transaction(async ({ trx }) => {
     await lockEmail(trx, original.email);

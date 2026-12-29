@@ -16,7 +16,7 @@ test("email only signup requires the original browser, creates one canonical acc
   const challenge = await strapi.db.query(CHALLENGE).findOne({ where: { requestId: input.requestId } });
   assert.equal(Object.values(challenge).includes(input.code), false);
   assert.equal((await post("login", credentials(email), { newSessionDigest: digest() })).status, 401);
-  assert.equal((await post("confirm", input, { registrationDigest: digest(), newSessionDigest: digest() })).status, 400);
+  assert.equal((await post("confirm", input, { registrationDigest: digest(), newSessionDigest: digest() })).status, 409);
   const context = { registrationDigest, newSessionDigest: digest() };
   assert.deepEqual(await ok("confirm", input, context), { authenticated: true });
   assert.equal((await post("confirm", input, context)).status, 400);
@@ -118,6 +118,32 @@ test("resend replaces the code, enforces the cooldown and the fifth failure cons
   assert.equal((await post("confirm", { ...retry, code: current }, context)).status, 400);
 });
 
+test("a browser without its registration proof is told to start again and spends no attempt", async () => {
+  const { strapi, register, ok, post, signup, messages } = app;
+  const { registrationDigest, ...input } = await register("lost@example.test");
+  await signup("taken@example.test");
+  const taken = await ok("register", credentials("taken@example.test"), { registrationDigest: digest() });
+  const sent = messages.length;
+  const lost = { status: 409, body: { error: "REGISTRATION_LOST" } };
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const proof = { newSessionDigest: digest(), ...(attempt % 2 && { registrationDigest: digest() }) };
+    for (const [action, data] of [
+      ["confirm", input],
+      ["confirm", { ...taken, code: input.code }],
+      ["resend", { requestId: input.requestId }],
+      ["resend", taken],
+    ]) {
+      const { status, body } = await post(action, data, proof);
+      assert.deepEqual({ status, body }, lost, action);
+    }
+  }
+  for (const { requestId } of [input, taken]) {
+    assert.equal((await strapi.db.query(CHALLENGE).findOne({ where: { requestId } })).attempts, 0);
+  }
+  assert.equal(messages.length, sent);
+  await ok("confirm", input, { registrationDigest, newSessionDigest: digest() });
+});
+
 test("expired, wrong purpose and superseded challenges cannot grant access", async () => {
   const { register, post, strapi } = app;
   const { registrationDigest, ...input } = await register("expired@example.test");
@@ -141,7 +167,7 @@ test("a restarted registration is bound to the latest browser and password", asy
   const input = { ...challenge, code: await code(email, offset) };
   const first = { registrationDigest, newSessionDigest: digest() };
   assert.equal((await post("confirm", original, first)).status, 400);
-  assert.equal((await post("confirm", input, first)).status, 400);
+  assert.equal((await post("confirm", input, first)).status, 409);
   await ok("confirm", input, next);
   assert.equal((await post("login", credentials(email), { newSessionDigest: digest() })).status, 401);
   await login(email, changed.password);

@@ -424,14 +424,147 @@ for (const [start, step] of [
   );
 }
 
+const signOut = () =>
+  window.dispatchEvent(
+    Object.assign(new Event("storage"), {
+      key: "customer-session-change",
+      newValue: "logout"
+    })
+  );
+
+/** One browser: its tabs share cookies and reach a small store of codes through the real route. */
+function openBrowser() {
+  const jar = new Map();
+  const codes = new Map();
+  const asked = [];
+  const answer = (action, { input, registrationDigest }) => {
+    if (action === "register" || action === "forgot") {
+      const requestId = hash(action + codes.size);
+      codes.set(requestId, action === "register" && registrationDigest);
+      return [{ requestId }];
+    }
+    const binding = codes.get(input.requestId);
+    if (binding && binding !== registrationDigest)
+      return [{ error: "REGISTRATION_LOST" }, 409];
+    if (input.code !== activation.code) return [{ error: "INVALID_CODE" }, 400];
+    return [{ authenticated: action === "confirm" }];
+  };
+  globalThis.fetch = async (url, init) => {
+    const action = url.split("/").at(-1);
+    if (url.startsWith("http")) {
+      asked.push(action);
+      const [body, status] = answer(action, JSON.parse(init.body));
+      return Response.json(body, { status });
+    }
+    const { body, cookies, status } = await submit(action, init.body, {
+      ...init.headers,
+      cookie: [...jar].map((pair) => pair.join("=")).join("; ")
+    });
+    for (const { name, value, maxAge } of cookies.getAll())
+      if (maxAge) jar.set(name, value);
+      else jar.delete(name);
+    return Response.json(body, { status });
+  };
+  const inOtherTab = async (action, data) => {
+    const response = await fetch("/api/account/auth/" + action, {
+      headers: {},
+      body: JSON.stringify(data)
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  return { asked, inOtherTab, jar };
+}
+
+const settle = async () => {
+  for (let turn = 0; turn < 5; turn++) await flush();
+};
+
+test("a registration that a reset in another tab ended starts again without spending a code", async (t) => {
+  const { asked, inOtherTab, jar } = openBrowser();
+  const { render, send, onSignedIn, labels } = mountAuth(t);
+  render().buttons.get(labels.register)();
+  await send(input);
+  await settle();
+  assert.equal(render().heading, labels.title.confirm);
+  assert.deepEqual([...jar.keys()], [registration]);
+  const recovery = await inOtherTab("forgot", { email: "other@example.test" });
+  await inOtherTab("reset", {
+    ...recovery,
+    code: activation.code,
+    password: input.password
+  });
+  assert.equal(jar.size, 0);
+  signOut();
+  assert.equal(render().heading, labels.title.confirm);
+  await send({ code: activation.code });
+  await settle();
+  const lost = render();
+  assert.equal(asked.includes("confirm"), false);
+  assert.equal(lost.heading, labels.title.register);
+  assert.ok(labels.errors.REGISTRATION_LOST);
+  assert.equal(lost.alert, labels.errors.REGISTRATION_LOST);
+  await send(input);
+  await settle();
+  const again = render();
+  assert.deepEqual(
+    [again.heading, again.alert],
+    [labels.title.confirm, undefined]
+  );
+  await send({ code: activation.code });
+  await settle();
+  assert.equal(render().heading, labels.title.settings);
+  assert.equal(onSignedIn.mock.callCount(), 1);
+  assert.deepEqual([...jar.keys()], [session]);
+});
+
+test("a registration that another tab replaced starts again from its code or a new letter and keeps the address", async (t) => {
+  for (const action of ["confirm", "resend"]) {
+    const { inOtherTab, jar } = openBrowser();
+    const { render, send, labels } = mountAuth(t);
+    render().buttons.get(labels.register)();
+    await send(input);
+    await settle();
+    await inOtherTab("register", { ...input, email: "other@example.test" });
+    const proof = jar.get(registration);
+    if (action === "confirm") await send({ code: activation.code });
+    else render().resend();
+    await settle();
+    const lost = render();
+    assert.equal(lost.heading, labels.title.register, action);
+    assert.equal(lost.alert, labels.errors.REGISTRATION_LOST, action);
+    assert.equal(lost.email.props.defaultValue, input.email);
+    assert.equal(jar.get(registration), proof);
+  }
+});
+
+test("a late sign-out signal leaves a valid registration and recovery usable", async (t) => {
+  for (const [start, step, done, cookies] of [
+    ["register", "confirm", "settings", [session]],
+    ["forgot", "reset", "login", []]
+  ]) {
+    const { jar } = openBrowser();
+    const { render, send, labels } = mountAuth(t);
+    render().buttons.get(labels[start])();
+    await send(start === "forgot" ? { email: input.email } : input);
+    await settle();
+    signOut();
+    const enter = (code) =>
+      send(step === "reset" ? { code, password: input.password } : { code });
+    assert.equal(render().heading, labels.title[step]);
+    await enter("00000000");
+    await settle();
+    const refused = render();
+    assert.equal(refused.heading, labels.title[step]);
+    assert.equal(refused.alert, labels.errors.INVALID_CODE);
+    await enter(activation.code);
+    await settle();
+    assert.equal(render().heading, labels.title[done]);
+    assert.deepEqual([...jar.keys()], cookies);
+  }
+});
+
 test("a sign-out in another tab leaves the code step only when it belonged to that session", async (t) => {
-  const signOut = () =>
-    window.dispatchEvent(
-      Object.assign(new Event("storage"), {
-        key: "customer-session-change",
-        newValue: "logout"
-      })
-    );
   for (const [start, step] of [
     ["register", "confirm"],
     ["forgot", "reset"]

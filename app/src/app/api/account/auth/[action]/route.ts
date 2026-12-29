@@ -32,6 +32,7 @@ const errors = new Set([
   "INVALID_CREDENTIALS",
   "CONSENT_REQUIRED",
   "SIGNED_OUT",
+  "REGISTRATION_LOST",
   "RATE_LIMITED"
 ]);
 
@@ -66,6 +67,8 @@ export async function POST(
     if (logout) auth.commit(response);
     return response;
   };
+  if (action === "confirm" && !auth.proof.registrationDigest)
+    return failure(409, "REGISTRATION_LOST");
   try {
     const result = await accountApi(
       request,

@@ -17,9 +17,12 @@ const editedBeforeClaim = (row, rows) => !row.is_edit && rows.some((other) => ot
   other.message_id === row.message_id && (other.id < row.id || PAYMENT_KINDS.includes(row.kind)));
 
 const commandFacts = ({ tracking, described, priorEdit }) => {
-  if (tracking) return { kind: tracking.kind, slot: tracking.slot, positions: tracking.positions };
+  if (tracking) return { kind: tracking.kind, slot: tracking.slot, positions: tracking.positions, token: tracking.token };
   const command = parseComment(described.text);
-  if (!priorEdit && command?.type === "items" && command.kind === "remove") return { removals: command.lines };
+  if (command?.type === "items") {
+    const changesItems = !priorEdit && command.lines.length > 0;
+    return { changesItems, removals: changesItems && command.kind === "remove" ? command.lines : undefined };
+  }
   return { status: command?.status, action: command?.action, shippingNote: isShippingNote(command, described.text) };
 };
 
@@ -57,10 +60,7 @@ const needsEarlierCommand = (row, command, pending, dependencies) => {
   const { order, positionCount, activePositions } = dependencies;
   if (row.denied) return false;
   const cancelled = order?.orderStatus === STATUS.cancelled;
-  if (row.kind === "partial-refund") {
-    if (pending.payment || (cancelled && pending.leavesCancellation)) return true;
-    return pending.completes && order?.orderStatus !== STATUS.done && !order?.paid && !order?.refund;
-  }
+  if (row.kind === "partial-refund") return pending.payment || pending.affectsRefund;
   // Refunds and their resets keep the paid flag. Only a new payment decision replaces it.
   if (command?.action === "refund" || command?.action === "unrefund") return pending.changesPaid;
   if (row.kind === "addition" && pending.addition) return true;
@@ -71,14 +71,24 @@ const needsEarlierCommand = (row, command, pending, dependencies) => {
   }
   return positionsOf(row, command).some((position) => {
     if (pending.addition && position > positionCount) return true;
-    if (row.kind === "tracking" && activePositions?.has(position)) return false;
+    if (row.kind === "tracking" && activePositions?.has(position)) {
+      const expands = pending.addition || pending.restoresPosition;
+      if (expands && pending.removesAll) return true;
+      if (!expands && activePositions.size === 1) return false;
+      return pending.remaining && !pending.remaining.has(position);
+    }
     return pending.positions.has(position);
   });
 };
 
 const recordRemovalsAndCheckEmpty = (removals, pending, activePositions) => {
   if (!activePositions?.size || !removals?.length) return false;
-  // Count possible removals together, keeping live positions available for new registrations.
+  // Removing all current lines cancels without deleting them, unless another position becomes active.
+  if (removals.length === activePositions.size && removals.every(({ position, quantity }) =>
+    activePositions.has(position) && (quantity === null || quantity === activePositions.get(position)))) {
+    pending.removesAll = true;
+    return true;
+  }
   pending.remaining ??= new Map(activePositions);
   for (const { position, quantity } of removals) {
     const left = pending.remaining.get(position);
@@ -89,13 +99,7 @@ const recordRemovalsAndCheckEmpty = (removals, pending, activePositions) => {
   return pending.remaining.size === 0;
 };
 
-const pendingStatus = (row, command, pending, { order, comments, activePositions }) => {
-  const saved = !row.is_edit && comments?.get(messageKey(row.message_id));
-  if (saved?.statusSet || saved?.commandState?.settled || saved?.commandState?.outcome) return;
-  if (row.kind === "items") {
-    if (saved?.editedAt || !recordRemovalsAndCheckEmpty(command?.removals, pending, activePositions)) return;
-    command = { status: STATUS.cancelled };
-  }
+const pendingStatus = (saved, command, { order, comments }) => {
   if (!saved) return command;
   const current = comments.get(messageKey(order?.statusCommentId));
   if (current && current !== saved && current.statusSet === order.orderStatus && current.commandState?.decision) {
@@ -111,31 +115,55 @@ const pendingStatus = (row, command, pending, { order, comments, activePositions
   return effective;
 };
 
+const rememberStatus = (saved, command, pending, dependencies) => {
+  const { order, trackingPaused } = dependencies;
+  const effective = pendingStatus(saved, command, dependencies);
+  if (!effective?.status || (effective.shippingNote && isClosed(order?.orderStatus))) return;
+  const current = pending.trackingStatus ?? order?.orderStatus;
+  const next = effective.status;
+  if (next !== current) {
+    const transition = [current, next];
+    if (transition.includes(STATUS.cancelled) || (transition.includes(STATUS.done) && !order?.paid && !order?.refund)) {
+      pending.affectsRefund = true;
+    }
+    pending.affectsProposal = true;
+    if (isClosed(next)) pending.closes = true;
+    if (trackingPaused || !advancesTracking(current, next)) pending.affectsResume = true;
+  }
+  pending.trackingStatus = next;
+  if (next !== STATUS.cancelled) pending.leavesCancellation = true;
+  if (ACTIVE.includes(next)) pending.activates = true;
+};
+
 const remember = (row, command, pending, dependencies) => {
   if (row.denied) return;
-  if (row.kind === "items") {
-    for (const position of positionsOf(row, command)) pending.positions.add(position);
-  }
-  if (row.kind === "status" || row.kind === "items") {
-    const effective = pendingStatus(row, command, pending, dependencies);
-    if (!effective?.status || (effective.shippingNote && isClosed(dependencies.order?.orderStatus))) return;
-    const current = pending.trackingStatus ?? dependencies.order?.orderStatus;
-    if (effective.status !== current) {
-      pending.affectsProposal = true;
-      if (isClosed(effective.status)) pending.closes = true;
-      if (dependencies.trackingPaused || !advancesTracking(current, effective.status)) pending.affectsResume = true;
+  const { comments, activePositions } = dependencies;
+  const saved = !row.is_edit && comments?.get(messageKey(row.message_id));
+  if (saved?.statusSet || saved?.commandState?.settled || saved?.commandState?.outcome) return;
+  if (row.kind === "status") return rememberStatus(saved, command, pending, dependencies);
+  if (row.kind === "items" || row.kind === "addition") {
+    if (saved?.editedAt || command?.changesItems === false) return;
+    pending.affectsRefund = true;
+    if (row.kind === "addition") {
+      pending.addition = true;
+      return;
     }
-    pending.trackingStatus = effective.status;
-    if (effective.status !== STATUS.cancelled) pending.leavesCancellation = true;
-    if (effective.status === STATUS.done) pending.completes = true;
-    if (ACTIVE.includes(effective.status)) pending.activates = true;
+    for (const position of positionsOf(row, command)) {
+      pending.positions.add(position);
+      if (command?.changesItems && !command.removals && position <= dependencies.positionCount && !activePositions.has(position)) {
+        pending.restoresPosition = true;
+      }
+    }
+    if (recordRemovalsAndCheckEmpty(command?.removals, pending, activePositions)) {
+      rememberStatus(saved, { status: STATUS.cancelled }, pending, dependencies);
+    }
+    return;
   }
   if (PAYMENT_KINDS.includes(row.kind)) {
     if (newerMessage(dependencies.latestPaymentId, row.message_id)) return;
     if (["paid", "unpaid"].includes(command?.action)) pending.changesPaid = true;
     if (pending.changesPaid || ["refund", "unrefund"].includes(command?.action)) pending.payment = true;
   }
-  if (row.kind === "addition") pending.addition = true;
   if (command?.kind === "add") pending.registrations.add(command.slot);
   const assignsPositions = command?.kind === "replace" && command.positions && !dependencies.shipments?.get(command.slot)?.positioned;
   if (command?.kind === "add" || command?.kind === "confirm" || assignsPositions) {

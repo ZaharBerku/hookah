@@ -5,7 +5,7 @@ const {
 } = require("node:crypto");
 const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
 const { messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("../api/order/utils/order-decisions");
-const { SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("../order-tracking/store");
+const { COMMANDS, SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("../order-tracking/store");
 const { ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { inPostChannel } = require("./post-tables");
 const { parseComment } = require("./commands");
@@ -69,6 +69,15 @@ class LostClaim extends Error {}
 class UnlinkedPost extends LostClaim {}
 
 const ingressError = () => new Error("Could not store or recover an incoming order comment");
+
+const loadConfirmationPositions = async (trx, orderId, commands) => {
+  const confirmations = [...commands.values()].filter(({ kind }) => kind === "confirm");
+  if (!confirmations.length) return;
+  const proposals = await trx(COMMANDS).where({ order_id: orderId })
+    .whereIn("token", confirmations.map(({ token }) => token)).select("token", "proposal");
+  const positions = new Map(proposals.map(({ token, proposal }) => [token, JSON.parse(proposal)?.command?.positions]));
+  for (const command of confirmations) command.positions = positions.get(command.token);
+};
 
 const createIncoming = (strapi, config, processComment) => {
   const db = strapi.db.connection;
@@ -163,9 +172,10 @@ const createIncoming = (strapi, config, processComment) => {
     const first = rows[0];
     if (!first.is_edit && first.ready_at <= now && !(first.kind === "status" && editedBeforeClaim(first, rows))) return {};
     const commands = new Map();
-    const needsPositions = rows.some((row) => row.kind === "items") && rows.some((row) => row.kind === "tracking");
+    const itemCommand = (row) => row.kind === "items" || row.kind === "addition";
+    const needsItems = rows.some(itemCommand) && rows.some((row) => row.kind === "tracking" || row.kind === "partial-refund");
     const needed = rows.filter((row) => row.kind === "status" || (!row.is_edit && (
-      row.kind === "tracking" || PAYMENT_KINDS.includes(row.kind) || (needsPositions && row.kind === "items")
+      row.kind === "tracking" || PAYMENT_KINDS.includes(row.kind) || (needsItems && itemCommand(row))
     )));
     if (needed.length) {
       const ids = needed.map((row) => row.id);
@@ -179,6 +189,7 @@ const createIncoming = (strapi, config, processComment) => {
       }
     }
     const dependencies = { commands };
+    if (needsItems) await loadConfirmationPositions(trx, orderId, commands);
     const slots = new Set();
     for (const { slot } of commands.values()) {
       if (slot) slots.add(slot);
@@ -197,7 +208,7 @@ const createIncoming = (strapi, config, processComment) => {
       if (latest) dependencies.latestPaymentId = latest.messageId;
     }
     const hasStatus = rows.some((row) => row.kind === "status");
-    if (!needsPositions && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
+    if (!needsItems && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
     const query = tableOf(trx, dependencyFields).where({ id: orderId });
     if (hasStatus && rows.some((row) => commands.get(row.id)?.kind === "resume")) {
       query.leftJoin(TRACKING, `${TRACKING}.order_id`, `${dependencyFields.name}.id`).select({
@@ -207,7 +218,7 @@ const createIncoming = (strapi, config, processComment) => {
     const order = await query.first(dependencyFields.columns);
     dependencies.trackingPaused = order?.trackingTotal > 0 && order.trackingStamp !== statusStamp(order);
     const waiting = rows.filter((row) => !row.is_edit && row.ready_at > now &&
-      (row.kind === "status" || commands.get(row.id)?.removals))
+      (row.kind === "status" || commands.get(row.id)?.changesItems))
       .map((row) => row.message_id);
     if (waiting.length) {
       if (order?.statusCommentId) waiting.push(order.statusCommentId);

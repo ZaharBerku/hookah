@@ -3251,6 +3251,241 @@ for (const timing of ["in order", "interrupted", "late", "independent", "fresh"]
   });
 }
 
+for (const [slot, removals] of [
+  ["occupied", ["➖ 2"]],
+  ["occupied", ["🚫 2"]],
+  ["positioned", ["➖ 2"]],
+  ["replace", ["➖ 2"]],
+  ["new number", ["🚫 2"]],
+  ["free", ["➖ 2"]],
+  ["free", ["🚫 2"]],
+  ["free", ["➖ 2 x1", "🚫 2 x1"]],
+  ["occupied", ["🚫 2 x1", "➖ 2 x1"]],
+  ["confirm", ["➖ 2"]],
+]) {
+  test(`parcel positions after ${removals.join(" then ")} agree on recovery (${slot})`, async () => {
+    const run = async (delayed) => {
+      const order = await itemOrder([2, 2]);
+      const { send, interrupt, recover, answers } = orderWebhook(order);
+      const number = String(20460000000000 + newId());
+      const positioned = slot === "positioned" || slot === "confirm";
+      if (slot !== "free") await send(say(order, `📦 ${number}${positioned ? ": 1" : ""}`));
+      let text = `📦 ${number}: 2`;
+      if (slot === "replace") text = `📦 replace 1/1 ${number}: 2`;
+      if (slot === "new number") text = `📦 replace 1/1 ${20460000000000 + newId()}: 2`;
+      if (slot === "confirm") {
+        const proposal = say(order, text);
+        await send(proposal);
+        const { token } = await f.db(COMMANDS).where({ message_id: proposal.message.message_id }).first();
+        assert.ok(token);
+        text = `📦 confirm ${token}`;
+      }
+      const before = removals.map((removal) => say(order, removal));
+      before[0].message.from.id = 503;
+      const parcel = say(order, text);
+      if (delayed) await interrupt(before[0]);
+      else await send(before[0]);
+      for (const update of before.slice(1)) await send(update);
+      await send(parcel);
+      if (delayed) {
+        assert.deepEqual(answers(parcel), []);
+        await recover(before[0]);
+      }
+      for (const update of [...before, parcel]) await send(update);
+      assert.deepEqual(answers(parcel), [trackingReplies.badPositions([2])]);
+      const { shipments, version } = await readTracking(f.db, order.id);
+      assert.deepEqual(shipments.map((shipment) => shipment.positions), slot === "free" ? [] : [positioned ? [1] : null]);
+      assert.ok(shipments.every((shipment) => shipment.ttn === number));
+      assert.equal(await f.db(COMMANDS).where({ order_id: order.id }).whereNotNull("token").first("message_id"), undefined);
+      assert.deepEqual((await f.storedItems(order)).map((line) => line.position), [1]);
+      return { version, stock: await f.stock(order.at(2)), status: await f.statusOf(order) };
+    };
+    const immediate = await run(false);
+    assert.deepEqual(await run(true), immediate);
+  });
+}
+
+for (const [slot, prior] of [
+  ["free", "❌"], ["free", "➖ 1, 2"], ["free", "➖ 1"], ["free", "🚫 2 x1"],
+  ["occupied", "➖ 1"], ["occupied", "➖ 2 x1"],
+]) {
+  test(`parcel assignment stays independent of ${prior} (${slot} slot)`, async () => {
+    const order = await itemOrder([2, 2]);
+    const { send, interrupt, recover, answers } = orderWebhook(order);
+    const number = String(20460000000000 + newId());
+    if (slot === "occupied") await send(say(order, `📦 ${number}`));
+    const before = say(order, prior);
+    const parcel = say(order, `📦 ${number}: 2`);
+    await interrupt(before);
+    await send(parcel);
+    assert.deepEqual(answers(parcel), [trackingReplies.progress(1, 1) + trackingReplies.withPositions([2])]);
+    await recover(before);
+    await send(parcel);
+    assert.equal(answers(parcel).length, 1);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual((await readTracking(f.db, order.id)).shipments[0].positions, [2]);
+    if (prior === "❌" || prior === "➖ 1, 2") assert.deepEqual(answers(before), [REPLIES.stale]);
+    else assert.equal((await commentRow(before.message.message_id)).commandState.outcome, "items");
+  });
+}
+
+for (const prior of ["addition", "restore"]) {
+  test(`a pending ${prior} can turn a last-line cancellation into removal of a parcel position`, async () => {
+    const order = await itemOrder(prior === "addition" ? [2] : [2, 2]);
+    const { send, interrupt, recover, answers } = orderWebhook(order);
+    if (prior === "restore") await send(say(order, "➖ 2"));
+    const add = say(order, prior === "addition" ? `➕ ${linkTo(order.at(1))}` : "➕ 2");
+    const remove = say(order, "➖ 1");
+    const parcel = say(order, `📦 ${20460000000000 + newId()}: 1`);
+    for (const update of [add, remove]) {
+      update.message.from.id = 503;
+      await interrupt(update);
+    }
+    await send(parcel);
+    await recover(add, remove);
+    assert.deepEqual((await f.storedItems(order)).map(({ position }) => position), [2]);
+    assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+    assert.deepEqual(answers(parcel), [trackingReplies.badPositions([1])]);
+  });
+}
+
+test("a free registration can supersede cumulative removals of the only position", async () => {
+  const order = await itemOrder([2]);
+  const { send, interrupt, recover, answers } = orderWebhook(order);
+  const first = say(order, "➖ 1 x1");
+  const last = say(order, "🚫 1 x1");
+  await interrupt(first);
+  await send(last);
+  await send(say(order, `📦 ${20460000000000 + newId()}: 1`));
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments.map(({ positions }) => positions), [[1]]);
+  await recover(first);
+  assert.deepEqual(answers(last), [REPLIES.stale]);
+  assert.deepEqual((await f.storedItems(order)).map(({ quantity }) => quantity), [1]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+});
+
+test("a denied removal leaves the position available for a parcel and a numeric refund", async () => {
+  const order = await itemOrder([2, 2]);
+  const { send, interrupt, recover, answers } = orderWebhook(order);
+  await send(say(order, "💳"));
+  const remove = say(order, "➖ 2");
+  remove.message.from.id = 502;
+  await interrupt(remove);
+  const parcel = say(order, `📦 ${20460000000000 + newId()}: 2`);
+  const refund = say(order, "💸 300");
+  await send(parcel);
+  await send(refund);
+  assert.deepEqual([answers(parcel), answers(refund)], [[], []]);
+  await recover(remove);
+  assert.deepEqual(answers(remove), [REPLIES.notAdmin]);
+  assert.deepEqual(answers(refund), [PAYMENT_REPLIES.partial(300, 420)]);
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments[0].positions, [2]);
+  assert.deepEqual(await paymentOf(order), { ...PAID, refund: "partial", refundAmount: 300 });
+});
+
+for (const [setup, prior, amount, expected, total, status] of [
+  [["✅"], "🔄", 10, "notPaid", 420, PROCESSING],
+  [["✅"], "👌", 10, "notPaid", 420, CONFIRMED],
+  [["✅"], "📦", 10, "notPaid", 420, SHIPPED],
+  [["✅"], "❌", 10, "cancelled", 420, CANCELLED],
+  [["✅"], "🚫", 10, "cancelled", 420, CANCELLED],
+  [["💳"], "❌", 10, "cancelled", 420, CANCELLED],
+  [["💳"], "➖ 1, 2", 10, "cancelled", 420, CANCELLED],
+  [["💳"], "🚫 1, 2", 10, "cancelled", 420, CANCELLED],
+  [["💳"], "➖ 1", 300, "tooMuch", 220, PROCESSING],
+  [["💳"], "🚫 1", 220, "full", 220, PROCESSING],
+  [["💳"], "➖ 1", 10, "partial", 220, PROCESSING],
+  [["✅"], "➖ 1 x1", 375, "tooMuch", 320, DONE],
+  [["✅"], "🚫 1 x1", 320, "full", 320, DONE],
+  [["💳", "➖ 1"], "➕ 1 x1", 320, "full", 320, PROCESSING],
+  [["💳", "➖ 1"], "➕ 1 x1", 220, "partial", 320, PROCESSING],
+  [["💳"], "link", 420, "partial", 520, PROCESSING],
+  [["💳"], "link", 520, "full", 520, PROCESSING],
+]) {
+  test(`numeric refund of ${amount} after ${setup.join(" ")} and ${prior} agrees on recovery`, async () => {
+    const run = async (delayed) => {
+      const order = await itemOrder([2, 2]);
+      const { send, interrupt, recover, answers } = orderWebhook(order);
+      for (const text of setup) await send(say(order, text));
+      const before = say(order, prior === "link" ? `➕ ${linkTo(order.at(1))}` : prior);
+      before.message.from.id = 503;
+      const refund = say(order, `💸 ${amount}`);
+      if (delayed) await interrupt(before);
+      else await send(before);
+      await send(refund);
+      if (delayed) {
+        assert.equal((await commentRows(refund.message.message_id)).length, 0);
+        await recover(before);
+      }
+      await send(before);
+      await send(refund);
+      const row = await orderRow(order);
+      const { incomeCells, paidDecision } = require("../src/order-report/model");
+      const cells = incomeCells(row);
+      const payment = await paymentOf(order);
+      const applied = expected === "full" || expected === "partial";
+      assert.equal(row.orderStatus, status);
+      assert.equal(cells.total, total);
+      assert.equal(cells.refunded, expected === "partial" ? amount : "");
+      assert.deepEqual(payment, {
+        paid: setup.includes("💳"), refund: applied ? expected : null, refundAmount: expected === "partial" ? amount : null,
+      });
+      const response = expected === "partial" ? [PAYMENT_REPLIES.partial(amount, total), PAYMENT_REPLIES.itemsChanged].join("\n")
+        : ["full", "tooMuch"].includes(expected) ? PAYMENT_REPLIES[expected](total) : PAYMENT_REPLIES[expected];
+      assert.deepEqual(answers(refund), [response]);
+      const decision = paidDecision({ status, ...payment });
+      if (expected === "notPaid") assert.equal(decision.value, "Перевірити");
+      return { decision, units: cells.units, stock: await f.stock(order.at(1)), changes: (await changesOf(order)).length };
+    };
+    const immediate = await run(false);
+    assert.deepEqual(await run(true), immediate);
+  });
+}
+
+for (const [setup, prior, next, result] of [
+  [["✅"], "🔄", "💸", { ...UNMARKED, refund: "full" }],
+  [["💳"], "➖ 1", "💸", { ...PAID, refund: "full" }],
+  [["✅"], "🔄", "💳", PAID],
+  [["💳", "✅"], "🔄", "💸 10", { ...PAID, refund: "partial", refundAmount: 10 }],
+  [["✅", "💸 25"], "👌", "💸 10", { ...UNMARKED, refund: "partial", refundAmount: 10 }],
+  [["💳", "💸 25"], "➖ 1", "💸 ні", PAID],
+  [["💳"], "➖ 1", "💳 ні", UNMARKED],
+]) {
+  test(`independent payment decision ${next} proceeds during ${prior} after ${setup.join(" ")}`, async () => {
+    const order = await itemOrder([2, 2]);
+    const { send, interrupt, recover } = orderWebhook(order);
+    for (const text of setup) await send(say(order, text));
+    const before = say(order, prior);
+    await interrupt(before);
+    await send(say(order, next));
+    assert.deepEqual(await paymentOf(order), result);
+    await recover(before);
+    assert.deepEqual(await paymentOf(order), result);
+  });
+}
+
+for (const denied of [false, true]) {
+  test(`a numeric refund skips an already ${denied ? "denied" : "applied"} item command awaiting redelivery`, async () => {
+    const order = await itemOrder([2, 2]);
+    const { send, recover } = orderWebhook(order);
+    await send(say(order, "💳"));
+    const remove = say(order, "➖ 1");
+    if (denied) remove.message.from.id = 502;
+    await send(remove);
+    const logs = captureErrorLogs(strapi);
+    try {
+      await failingReads(ORDER_UID, ({ select }) => select?.includes("statusCommentId"), () => send(remove, 500));
+    } finally {
+      logs.restore();
+    }
+    await send(say(order, "💸 220"));
+    const payment = denied ? { ...PAID, refund: "partial", refundAmount: 220 } : { ...PAID, refund: "full" };
+    assert.deepEqual(await paymentOf(order), payment);
+    await recover(remove);
+    assert.deepEqual(await paymentOf(order), payment);
+  });
+}
+
 test("the local webhook rejects a lost status receipt and preserves a later admin decision", async (t) => {
   const order = await itemOrder([1]);
   const update = say(order, "❌");

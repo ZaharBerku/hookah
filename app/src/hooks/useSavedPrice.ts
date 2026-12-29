@@ -21,7 +21,10 @@ interface SavedPriceOptions {
   fetchFilterProduct: (values: ListFilters) => unknown;
 }
 
-/** On phones, brings the price filter back when the shopper reopens a listing in the same tab. */
+/**
+ * On phones, brings the price filter back when the shopper reopens a listing in the same tab. The
+ * price is kept up to date on every screen, so a phone turned on its side changes nothing.
+ */
 export const useSavedPrice = ({
   enabled,
   filterReady,
@@ -32,7 +35,7 @@ export const useSavedPrice = ({
   const last = useRef<{ path: string; priced: boolean } | null>(null);
 
   useEffect(() => {
-    if (!enabled || !window.matchMedia(PHONE_QUERY).matches) return;
+    if (!enabled) return;
     const params = new URLSearchParams(search);
     const priced = Boolean(parseFilterParams(params).price);
     const opened = last.current?.path !== path;
@@ -41,7 +44,7 @@ export const useSavedPrice = ({
     last.current = { path, priced };
     if (priced) return savePrice(path, params);
     if (cleared) return forgetPrice(path);
-    if (!opened) return;
+    if (!opened || !window.matchMedia(PHONE_QUERY).matches) return;
     const saved = readSavedPrice(path);
     if (!saved || hasListingQuery(params)) return;
 

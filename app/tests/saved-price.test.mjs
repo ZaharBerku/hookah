@@ -8,6 +8,7 @@ const mount = (
   t,
   { search = "", saved, phone = true, blocked = false, enabled = true }
 ) => {
+  let narrow = phone;
   const store = new Map(saved ? [["listingPrice::/hookah", saved]] : []);
   const replaced = [];
   const fetched = [];
@@ -15,7 +16,7 @@ const mount = (
   const previous = globalThis.window;
   globalThis.window = {
     location,
-    matchMedia: () => ({ matches: phone }),
+    matchMedia: () => ({ matches: narrow }),
     history: {
       replaceState: (_state, _title, url) => {
         replaced.push(url);
@@ -57,7 +58,8 @@ const mount = (
     replaced,
     fetched,
     stored: () => store.get("listingPrice::/hookah"),
-    go: (next) => (location.search = next)
+    go: (next) => (location.search = next),
+    turn: (next) => (narrow = next)
   };
 };
 
@@ -128,7 +130,10 @@ test("a price the filter could not have written is neither saved nor restored", 
     "price.gte=2239%2C50",
     "price.gte=x%2C500",
     "price.gte=%2C1900",
-    "price.between=0%2C1933&price.gte=1500"
+    "price.between=0%2C1933&price.gte=1500",
+    "price.between=0%2C1933&price.gte=x%2C500",
+    "price.between=0%2C1933&price.gte=0",
+    "price.between=0%2Cx&price.gte=500"
   ]) {
     const opened = mount(t, { search: `?${price}` });
     opened.render();
@@ -145,7 +150,8 @@ test("an address with a price the filter could not have written keeps the saved 
   for (const search of [
     "?price.between=0%2C",
     "?price.gte=2239%2C50",
-    "?price.between=0%2C1933&price.gte=1500"
+    "?price.between=0%2C1933&price.gte=1500",
+    "?price.between=0%2C1933&price.gte=x%2C500"
   ]) {
     const { render, replaced, stored } = mount(t, {
       search,
@@ -185,6 +191,33 @@ test("other parameters survive and the saved value cannot add foreign ones", (t)
   });
   render();
   assert.deepEqual(replaced, [`/uk/hookah?utm_source=x&${PRICE}`]);
+});
+
+test("a price taken away after the screen got narrow stays away", (t) => {
+  const { render, replaced, stored, go, turn } = mount(t, {
+    search: "?price.gte=950",
+    saved: "price.gte=1234",
+    phone: false
+  });
+  render();
+  turn(true);
+  go("");
+  render();
+  assert.deepEqual(replaced, []);
+  assert.equal(stored(), undefined);
+});
+
+test("a wide screen saves and forgets the price too, and brings nothing back", (t) => {
+  const { render, replaced, stored, go } = mount(t, {
+    search: `?${PRICE}`,
+    phone: false
+  });
+  render();
+  assert.equal(stored(), PRICE);
+  go("?sort=cheap");
+  render();
+  assert.equal(stored(), undefined);
+  assert.deepEqual(replaced, []);
 });
 
 test("wide screens, fixed prices and blocked storage keep the listing as it opened", (t) => {

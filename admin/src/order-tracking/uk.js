@@ -20,6 +20,7 @@ const calendarStreet = new RegExp(
   "січня|лютого|березня|квітня|травня|червня|липня|серпня|вересня|жовтня|листопада|грудня|" +
   String.raw`января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?!\p{L})`, "iu");
 const conjunction = /(?:або|чи|та|і|й|или|и)/u;
+const alternativeMarker = `(?:${conjunction.source}|інший)`;
 const pickupNoun = /(?:відділення|отделение|відд\.?|отд\.?|поштомат|почтомат|пункт(?: видачі)?)/u;
 const orderNumber = /(?:(?:нп|нова пошта)(?:\s*:)?\s*)?(?:[№#]\s*)?[1-9]\d{0,5}(?:-(?:ше|ге|тє|те|ме|е|є|ий|ій|й|ое|ее))?/u;
 const alternatives = String.raw`(?:\s+${conjunction.source}\s+${orderNumber.source})*`;
@@ -29,11 +30,18 @@ const pickupLabel = (noun, numbers) => {
 };
 const accessUnit = /(?:поверх|[эе]таж|під[’'ʼ]?їзд|подъезд|вхід|вход|корпус)(?!\p{L})/u;
 const numberedAccess = new RegExp(String.raw`^\d+(?:-?(?:й|ій|ий|ой|го))?\s*${accessUnit.source}`, "iu");
-const accessClause = new RegExp(String.raw`^${accessUnit.source}\s+(?:[№#]?\s*\d|(?:з|із|зі|с|со)\s+\p{L})`, "iu");
-const pickupBeforeAccess = (text) => accessClause.test(text.replace(/^\d+\s+/u, ""));
-const secondaryNumber = (text, marked = false) => calendarStreet.test(text) || /^\d{1,2}[.:/]\d/u.test(text) ||
+const numberedComponent = new RegExp(String.raw`^${accessUnit.source}\s+([№#]?\s*\d.*)`, "iu");
+const accessDirection = /^(?:(?:вхід|вход)\s+(?:збоку(?!\p{L})|(?:з|із|зі|с|со|через|від|от)\s+\p{L})|корпус\s+\p{L}(?![\p{L}\d]))/iu;
+const dateOrMeasure = (text) => calendarStreet.test(text) || /^\d{1,2}[.:/]\d/u.test(text) ||
   /^\d+[- ](?:річчя|летия|років|лет)(?!\p{L})/iu.test(text) ||
-  /^\d+\s*(?:(?:кг|kg|хв)(?!\p{L})|м(?:\s*(?:$|[,;)])|\s+(?:від|до|от)\s+))/iu.test(text) ||
+  /^\d+\s*(?:(?:кг|kg|хв)(?!\p{L})|м(?:\s*(?:$|[,;)])|\s+(?:від|до|от)\s+))/iu.test(text);
+const accessClause = (text) => {
+  if (accessDirection.test(text)) return true;
+  const number = numberedComponent.exec(text)?.[1];
+  return !!number && !dateOrMeasure(number) && !numberedAccess.test(number);
+};
+const pickupBeforeAccess = (text) => accessClause(text.replace(/^\d+\s+/u, ""));
+const secondaryNumber = (text, marked = false) => dateOrMeasure(text) ||
   (!marked && numberedAccess.test(text) && !pickupBeforeAccess(text));
 const firstAlternative = new RegExp(String.raw`^${orderNumber.source}\s+${conjunction.source}\s+`, "iu");
 const awaitsHouse = (text) => {
@@ -64,13 +72,28 @@ const normalizeNumberedPickup = (value) => value.replace(numberedPickup, (raw, l
   return prefix + pickupLabel(noun, numbers);
 });
 const describedPoint = new RegExp(
-  String.raw`^([\p{L}’'ʼ. -]+?)\s+(${orderNumber.source}${alternatives})[,;]?\s+(${pickupNoun.source})` +
+  String.raw`^([\p{L}\d’'ʼ.,();:№# -]*?)(?:^|[\s,;:])(${orderNumber.source}${alternatives})([,;]?)\s+(${pickupNoun.source})` +
   String.raw`[\s,;:(–—-]+(?:${orderBrand.source}[\s,;:(–—-]+)?(?:до\s+)?`, "iu");
-const separateDescribedPoint = (value) => value.replace(describedPoint, (raw, place, numbers, noun) => {
+const priorPoint = new RegExp(
+  String.raw`(?:^|[\s,;(])(?:${pickupNoun.source}|${orderBrand.source}|${alternativeMarker})(?!\p{L})`, "iu");
+const competingPoint = new RegExp(
+  String.raw`(?:[,;(–—-]|\s${alternativeMarker}\s)\s*(?=[№#]|${orderBrand.source}|` +
+  String.raw`(?:${orderNumber.source}\s+)?${pickupNoun.source}(?!\p{L}))`, "iu");
+const separateDescribedPoint = (value) => {
+  const match = describedPoint.exec(value);
+  if (!match) return value;
+  const [raw, place, numbers, comma, noun] = match;
   const description = value.slice(raw.length);
-  if (!secondaryNumber(description) && !accessClause.test(description)) return raw;
-  return place + ", " + numbers + " " + noun + ", ";
-});
+  if (!secondaryNumber(description) && !accessClause(description)) return value;
+  if (place && (!/\p{L}/u.test(place) || priorPoint.test(place))) return value;
+  if (/^\d/u.test(place) && !datedStreet.test(place)) return value;
+  const street = orderStreet.test(place);
+  if (comma && street && numberedAccess.test(description)) return value;
+  const prefix = street || /[№#]/u.test(place) ? place.replace(/[),;:\s]+$/u, "") + ", " : "";
+  const next = competingPoint.exec(description);
+  const suffix = next ? ", " + description.slice(next.index + next[0].length) : "";
+  return prefix + numbers + " " + noun + suffix;
+};
 const reversedPoint = new RegExp(
   String.raw`(^|[,;:(]|\s${conjunction.source}\s)\s*(${orderNumber.source}${alternatives})\s+` +
   String.raw`(${pickupNoun.source})(?=$|[\s:;,().])`, "giu");
@@ -85,7 +108,7 @@ const normalizeOrderPoints = (value) => value.replace(reversedPoint, (raw, separ
   return separator + pickupLabel(noun, numbers);
 });
 const locationNumberPrefix = new RegExp(
-  String.raw`(?:^|[\s,;(])(?!(?:${conjunction.source}|інший)\s*$)\p{L}[\p{L}’'ʼ-]*\s*$`, "iu");
+  String.raw`(?:^|[\s,;(])(?!${alternativeMarker}\s*$)\p{L}[\p{L}’'ʼ-]*\s*$`, "iu");
 const houseBeforePoint = new RegExp(
   String.raw`^[№#]\s*\d+[,;\s]+${pickupNoun.source}(?:\s*:)?(?:\s*[№#])?\s*\d`, "iu");
 const branchNumber = /(?:^|[№#]|(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*:)?(?:\s*[№#])?)\s*((\d+)[^\s:;,().]*)/giu;
@@ -114,8 +137,8 @@ const warehouseHeading = (value, namedOrder = false) => {
 };
 const orderHeading = (description) => {
   const unquoted = description.replace(/(["'])новая почта\1|«новая почта»/giu, " ");
-  const numbered = normalizeNumberedPickup(unquoted);
-  const value = normalizeOrderPoints(separateDescribedPoint(numbered));
+  const numbered = normalizeNumberedPickup(separateDescribedPoint(unquoted));
+  const value = normalizeOrderPoints(numbered);
   let fallback = null;
   for (const { index, 1: label, 3: digits } of value.matchAll(branchNumber)) {
     const before = value.slice(0, index);

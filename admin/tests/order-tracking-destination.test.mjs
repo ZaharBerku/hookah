@@ -111,6 +111,7 @@ test("a street or a conflicting order label never authorizes a blind branch chan
   for (const department of [
     "вул. Соборна, 22 відділення Нової Пошти №1b",
     "вул. Соборна, 22 відділення (№1b, біля парку)",
+    "Київ (Оболонь) №1b відділення 2 поверх 24/7", "1b 8 відділення 2-й поверх",
     "Відділення номер 1b", "Поштомат Нової пошти 1a",
     "вул. Соборна 5, №1", "Відділення №1 або №2", "Відділення №1b",
     "вул. Соборна, буд. №5, відділення №1 або №2", "НП 5 Травня: відділення №1b",
@@ -266,6 +267,40 @@ test("a city prefix keeps the numbered pickup distinct from a parenthetical unit
   checkDescribedPickup("вул. Соборна, 22 відділення НП 5 м Київ", "5", "warehouse", "22");
 });
 
+test("consecutive descriptions cannot turn a floor or entrance into a pickup number", () => {
+  for (const detail of ["24/7", "9:00-18:00", "200 м від метро", "10 кг", "8 Березня 22", "2-й під'їзд"]) {
+    checkDescribedPickup("5 поштомат 1 поверх " + detail, "5", "locker", "1");
+    checkDescribedPickup("Київ №5 відділення НП 1 поверх " + detail, "5", "warehouse", "1");
+  }
+  checkDescribedPickup("вул. Соборна, 5 відділення 2 під'їзд 1 поверх", "5", "warehouse", "2", "1");
+  checkDescribedPickup("5 поштомат НП 1 поверх 200 м від метро", "5", "locker", "1", "200");
+});
+
+test("compound locations preserve the pickup number and type before a description", () => {
+  for (const place of ["Київ, Оболонь", "Київська обл., м. Бровари", "Київ (Оболонь)", "Київ, 3-й мікрорайон"]) {
+    checkDescribedPickup(place + " 5 відділення 2-й поверх", "5", "warehouse", "2", "77");
+    checkDescribedPickup(place + " 5 відділення 9:00-18:00", "5", "warehouse", "9", "77");
+    checkDescribedPickup(place + " НП №5 поштомат (1 поверх 24/7)", "5", "locker", "1", "77");
+  }
+  checkDescribedPickup("Київ (мікрорайон №3) 5 відділення 2-й поверх", "5", "warehouse", "3", "2");
+  checkDescribedPickup("Київ, Оболонь,5 відділення 2 поверх", "5", "warehouse", "2");
+});
+
+test("a location inside a pickup description cannot change the primary type or number", () => {
+  checkDescribedPickup("5 поштомат 2 поверх, всередині відділення №18", "5", "locker", "2", "18");
+  checkDescribedPickup("Київ (Оболонь) 5 поштомат НП 1 поверх 24/7, всередині відділення №18", "5", "locker", "18");
+  checkDescribedPickup("вул. Соборна №22, 5 поштомат 2 поверх, всередині відділення №18", "5", "locker", "22", "18");
+});
+
+test("a street number before a pickup cannot displace its number before an access direction", () => {
+  for (const prefix of ["вул. Соборна 22, ", "вул. Соборна 22 ", "вул. Соборна, 22 "]) {
+    for (const detail of ["вхід збоку", "вхід через арку", "вхід від парку", "вхід з двору", "корпус А", "корпус 2"]) {
+      checkDescribedPickup(prefix + "відділення 5 " + detail, "5", "warehouse", "22");
+      checkDescribedPickup(prefix + "поштомат НП 5 " + detail, "5", "locker", "22");
+    }
+  }
+});
+
 test("a marked pickup inside parentheses outranks the house and any following description", () => {
   checkDescribedPickup("вул. Соборна, 22 відділення (№5, біля парку)", "5", "warehouse", "22");
   checkDescribedPickup("вул. Соборна 22, відділення (№5, біля парку)", "5", "warehouse", "22");
@@ -338,6 +373,9 @@ test("competing order points keep the first number for comparison only", () => {
     "5 або 8 відділення - 2 поверх", "вул. Соборна 22, 5 або 8 відділення: 2 поверх",
     "5 або 8 відділення - 2-й поверх", "5 чи 8 поштомат 9.00-18.00",
     "Київ, 5 або 8 відділення (2-й поверх)", "Київ 5 або 8 відділення (2-й поверх)",
+    "Київ (Оболонь) 5 або 8 відділення 2 поверх 24/7", "5 або 8 відділення НП 2 поверх 24/7",
+    "5 відділення 2 поверх, або №8", "5 поштомат 2 поверх, поштомат №8", "5 відділення 1 поверх, інший №8",
+    "5 відділення 2 поверх (відділення №8)", "5 відділення 2 поверх - №8",
     "вул. Соборна, 22 відділення (№5 або №8, біля парку)",
     "Відділення 5 або 8 відділення",
     "Відділення номер 5 або 8", "Поштомат Нової пошти 5 або 8",

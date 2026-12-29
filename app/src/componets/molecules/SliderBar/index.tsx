@@ -3,7 +3,7 @@
 import { useFormikContext } from "formik";
 import { useTranslations } from "next-intl";
 import Slider from "rc-slider";
-import React, { FC, useRef, useState } from "react";
+import React, { FC, ReactElement, cloneElement, useRef, useState } from "react";
 
 import { useURLParams } from "@/hooks";
 import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
@@ -57,17 +57,37 @@ const SliderBar: FC<SliderBarProps> = ({
   const { setFieldValue, values }: any = useFormikContext();
   const currentValue = priceRangeValue(values?.price, max) ?? value;
   const isPrice = name === PRICE_BETWEEN;
-  const openTop = (price: number) => isPrice && price >= max;
-  const handleLabel = (price: number) =>
-    isPrice ? String(price) : formatPrice(price);
-  const topLabel = (price: number) =>
-    openTop(price) ? `${formatPrice(price)}+` : handleLabel(price);
   const moved = useRef<PriceRange | null>(null);
   const priceRange = shownPriceRange(currentValue, min, max);
   const shown = isPrice ? priceRange : currentValue;
   const marks = isPrice ? typedPriceMarks(priceRange, min, max) : undefined;
-  // rc-slider measures a drag from its start, so the start price stays a mark until the end.
-  const [dragMarks, setDragMarks] = useState<typeof marks>();
+  // Handles that share a price move apart freely. Otherwise one pushes the other on, with no gap
+  // that would shift a typed price.
+  const pushable = isPrice && priceRange[0] === priceRange[1] ? false : 1;
+  // rc-slider measures a drag from its start, so the marks and the pushing it began with stay to its end.
+  const [dragStart, setDragStart] = useState<{
+    marks: typeof marks;
+    pushable: typeof pushable;
+  }>();
+  const drag = dragStart ?? { marks, pushable };
+  // rc-slider keeps the order of the handles while one is dragged across the other, so each is
+  // labelled by the price it holds.
+  const renderHandle = (
+    node: ReactElement<any>,
+    { index, value }: { index: number; value: number }
+  ) => {
+    const upper =
+      value > priceRange[0] || (index === 1 && value === priceRange[1]);
+    const open = isPrice && upper && value >= max;
+    const label = isPrice && !open ? String(value) : formatPrice(value);
+    return cloneElement(node, {
+      "aria-valuetext": `${value}${open ? "+" : ""}`,
+      style: {
+        ...node.props.style,
+        [`--before-text-${index + 1}`]: `"${label}${open ? "+" : ""}"`
+      }
+    });
+  };
   const setPrice = (range: PriceRange) => {
     const { between, gte } = priceRangeFilter(range, min, max);
     setFieldValue(PRICE_BETWEEN, between);
@@ -84,7 +104,7 @@ const SliderBar: FC<SliderBarProps> = ({
     setPrice(moved.current);
   };
   const handleChangeComplete = (data: number | number[]) => {
-    setDragMarks(undefined);
+    setDragStart(undefined);
     if (!name || !syncUrl) return;
     if (!isPrice) return updateURLParams(name, data);
     // rc-slider ends a drag with the callback from its start, so only the ref knows the last range.
@@ -111,20 +131,16 @@ const SliderBar: FC<SliderBarProps> = ({
       <Slider
         range
         ariaLabelForHandle={[t("priceFrom"), t("priceTo")]}
-        ariaValueTextFormatterForHandle={[
-          () => String(priceRange[0]),
-          () => `${priceRange[1]}${openTop(priceRange[1]) ? "+" : ""}`
-        ]}
+        handleRender={renderHandle}
         tabIndex={tabIndex}
         onChange={handleChange}
         onChangeComplete={handleChangeComplete}
         value={shown}
         disabled={disabled}
-        // `true` keeps the handles a whole step apart, which pushes a typed price off its value.
-        pushable={1}
+        pushable={drag.pushable}
         step={isPrice ? priceStep(min, max) : undefined}
-        marks={dragMarks ?? marks}
-        onBeforeChange={() => setDragMarks(marks)}
+        marks={drag.marks}
+        onBeforeChange={() => setDragStart({ marks, pushable })}
         min={min}
         max={max}
         defaultValue={value}
@@ -139,12 +155,6 @@ const SliderBar: FC<SliderBarProps> = ({
           height: "3px",
           borderRadius: "0px"
         }}
-        handleStyle={
-          {
-            ["--before-text-1"]: `"${handleLabel(shown?.at(0) ?? min)}"`,
-            ["--before-text-2"]: `"${topLabel(shown?.at(1) ?? max)}"`
-          } as any
-        }
         dotStyle={{ border: "none", backgroundColor: "transparent" }}
       />
     </div>

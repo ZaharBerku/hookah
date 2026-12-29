@@ -7,6 +7,7 @@ import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 const RealSlider = appRequire("rc-slider").default;
+const useOffset = appRequire("rc-slider/lib/hooks/useOffset").default;
 const load = createLoader({});
 const {
   parsePriceText,
@@ -215,9 +216,10 @@ const mountBar = (price) => {
   const Slider = (props) =>
     React.createElement(RealSlider, {
       ...props,
-      handleRender: (node, { index }) => {
-        handles[index] = node.props;
-        return node;
+      handleRender: (node, info) => {
+        const handle = props.handleRender?.(node, info) ?? node;
+        handles[info.index] = handle.props;
+        return handle;
       }
     });
   const { SliderBar } = createLoader({
@@ -273,10 +275,152 @@ test("a handle moved next to a typed price leaves that price as typed", () => {
   );
 });
 
+// The bar with its state kept between renders, and a drag as rc-slider runs one: the dragged handle is
+// measured from where the drag began, the other one stays where the last move left it.
+const mountDrag = (price, width = 326) => {
+  const values = { price: { ...price } };
+  let state;
+  const ref = { current: null };
+  const { SliderBar } = createLoader({
+    react: {
+      ...React,
+      useState: () => [state, (next) => (state = next)],
+      useRef: () => ref
+    },
+    formik: {
+      useFormikContext: () => ({
+        values,
+        setFieldValue: (name, value) => {
+          values.price[name.split(".")[1]] = value;
+        }
+      })
+    },
+    "next-intl": { useTranslations: () => (key) => key },
+    "rc-slider": { __esModule: true, default: () => null },
+    "@/hooks": { useURLParams: () => ({ updateURLParamsMany: () => {} }) },
+    "@/hooks/useFilterUrlSync": { useFilterUrlSync: () => false }
+  })(resolve(src, "componets/molecules/SliderBar/index.tsx"));
+  const slider = () =>
+    SliderBar({ name: "price.between", min: MIN, max: MAX }).props.children[0]
+      .props.children.props;
+  const offsets = ({ min, max, step, marks, pushable }) => {
+    let offsetValues;
+    const Probe = () => {
+      [, offsetValues] = useOffset(
+        min,
+        max,
+        step,
+        Object.keys(marks ?? {}).map((mark) => ({ value: Number(mark) })),
+        true,
+        typeof pushable === "boolean" ? pushable && step : pushable
+      );
+      return null;
+    };
+    renderToStaticMarkup(React.createElement(Probe));
+    return offsetValues;
+  };
+  const grab = (index) => {
+    const origin = [...slider().value];
+    let kept = origin;
+    slider().onBeforeChange(origin);
+    return {
+      // One mouse or touch move, in pixels from where the handle was taken.
+      move: (px) => {
+        const props = slider();
+        const from = [...kept];
+        from[index] = origin[index];
+        const distance = (px / width) * (props.max - props.min);
+        kept = offsets(props)(from, distance, index, "dist").values;
+        const next = [...kept].sort((a, b) => a - b);
+        if (String(next) !== String(props.value)) props.onChange(next);
+      },
+      drop: () => slider().onChangeComplete()
+    };
+  };
+  const handle = (index, value) =>
+    slider().handleRender(
+      React.createElement("div", { style: { left: "18%" } }),
+      { index, value }
+    ).props;
+  return { values, slider, grab, handle };
+};
+
 test("a handle that reaches the other one still pushes it on", () => {
   const { values, stepUp } = mountBar({ between: [1900, 1933] });
   stepUp(0);
   assert.deepEqual(values.price.between, [1933, 2000]);
+
+  const dragged = mountDrag({ between: [1900, 1933] });
+  dragged.grab(0).move(1);
+  assert.deepEqual(dragged.values.price.between, [1933, 2000]);
+});
+
+test("a handle dragged off a price both limits share leaves the other limit on it", () => {
+  const { values, slider, grab } = mountDrag({ between: [1933, 1933] });
+  const upper = grab(1);
+  for (const [px, between] of [
+    [1, [1933, 1933]],
+    [2, [1933, 2000]],
+    [3, [1933, 2000]],
+    [1, [1933, 1933]],
+    [-3, [1800, 1933]],
+    [-1, [1900, 1933]],
+    [3, [1933, 2000]]
+  ]) {
+    upper.move(px);
+    assert.deepEqual(values.price.between, between, `${px} px`);
+  }
+  assert.equal(slider().pushable, false, "the drag goes on as it began");
+  upper.drop();
+  assert.equal(slider().pushable, 1);
+
+  const lower = mountDrag({ between: [1933, 1933] });
+  lower.grab(0).move(3);
+  assert.deepEqual(lower.values.price.between, [1933, 2000]);
+
+  const narrow = mountDrag({ between: [2200, 2200] }, 226);
+  const handle = narrow.grab(1);
+  handle.move(1);
+  assert.deepEqual(narrow.values.price.between, [2200, 2200]);
+  handle.move(2);
+  assert.deepEqual(narrow.values.price.between, [2200, 2300]);
+
+  const edge = mountDrag({ gte: 10000 });
+  edge.grab(1).move(5);
+  assert.deepEqual(edge.values.price, { gte: 10000 });
+  edge.grab(1).move(-33);
+  assert.deepEqual(edge.values.price, { between: undefined, gte: 9000 });
+});
+
+test("a key on limits that share a price moves that handle alone", () => {
+  const down = mountBar({ between: [1933, 1933] });
+  down.stepDown(1);
+  assert.deepEqual(down.values.price.between, [1900, 1933]);
+
+  const up = mountBar({ between: [1933, 1933] });
+  up.stepUp(0);
+  assert.deepEqual(up.values.price.between, [1933, 2000]);
+
+  const edge = mountBar({ gte: 10000 });
+  edge.stepDown(1);
+  assert.deepEqual(edge.values.price, { between: undefined, gte: 9900 });
+});
+
+test("a handle is labelled with the price it holds, also while dragged across the other", () => {
+  const { grab, handle } = mountDrag({ between: [1933, 1933] });
+  grab(1).move(-3);
+  assert.equal(handle(1, 1800).style["--before-text-2"], '"1800"');
+  assert.equal(handle(1, 1800)["aria-valuetext"], "1800");
+  assert.equal(handle(0, 1933).style["--before-text-1"], '"1933"');
+  assert.equal(handle(0, 1933).style.left, "18%");
+
+  const open = mountDrag({ gte: 10000 });
+  assert.equal(open.handle(0, 10000).style["--before-text-1"], '"10000"');
+  assert.equal(open.handle(1, 10000).style["--before-text-2"], '"10k+"');
+  open.grab(1).move(-33);
+  assert.equal(open.handle(1, 9000).style["--before-text-2"], '"9000"');
+  assert.equal(open.handle(0, 10000).style["--before-text-1"], '"10k+"');
+  assert.equal(open.handle(0, 10000)["aria-valuetext"], "10000+");
 });
 
 test("the slider stands where the fields say", () => {

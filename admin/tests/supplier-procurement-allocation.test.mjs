@@ -550,6 +550,60 @@ test("procurement allocation handles incomplete costs", async (suite) => {
     assert.deepEqual(overflow.comparison.reasons, ["primary-price-incomplete", "amount-out-of-range"]);
   });
 
+  await suite.test("known amounts are weighed exactly when their sum is beyond safe integers", () => {
+    const tip = (...offers) => [group("tip", [[1, 1, 120000]], offers)];
+    const feeUah = 90071992547409;
+    const dearPacking = run(tip(kalyanchik(1), storm(2)), { kalyanchik: feeUah, storm: 0 });
+    assert.deepEqual(
+      [placed(dearPacking.primary), dearPacking.primary.totals.purchaseKop, dearPacking.primary.totals.packingKop],
+      [{ tip: "storm" }, 200, 0],
+      "a known fee is counted even when goods with it are out of range"
+    );
+    assert.deepEqual(placed(run(tip(kalyanchik(1), storm(2)), { kalyanchik: feeUah - 1, storm: 0 }).primary), { tip: "storm" });
+    assert.deepEqual(placed(run(tip(storm(1), kalyanchik(2)), { kalyanchik: 0, storm: feeUah }).primary), { tip: "kalyanchik" });
+
+    const [dear, less] = [46000000000000, 45500000000000];
+    const pair = (first = dear, second = less) => [hose(kalyanchik(first), storm(second)), bowl(kalyanchik(first), storm(second))];
+    const both = run(pair(), { kalyanchik: 0, storm: 0 });
+    assert.deepEqual([both.primary.dispatches, placed(both.primary)], [1, { hose: "storm", bowl: "storm" }]);
+    assert.deepEqual(rowsOf(both.primary).map((row) => row.offer.purchaseKop), [less * 100, less * 100]);
+    assert.deepEqual(
+      [both.primary.totals.purchaseKop, both.primary.totals.afterPackingKop, both.primary.totals.details.purchaseKop.missing.map((entry) => entry.reason)],
+      [null, null, ["amount-out-of-range"]],
+      "the total stays unknown to the reader"
+    );
+    assert.deepEqual([both.alternative, both.comparison], [null, null]);
+    assert.doesNotThrow(() => JSON.stringify(both));
+
+    assert.deepEqual(placed(run(pair(), { kalyanchik: 20 }).primary), { hose: "storm", bowl: "storm" }, "an unknown fee leaves the goods, weighed exactly");
+    assert.deepEqual(placed(run(pair(dear, dear), { kalyanchik: 0, storm: 0 }).primary), { hose: "kalyanchik", bowl: "kalyanchik" });
+    assert.deepEqual(placed(run(pair(dear, dear), { kalyanchik: 1, storm: 0 }).primary), { hose: "storm", bowl: "storm" });
+
+    const needed = run([
+      group("grip", [[1, 1, 50000]], [kalyanchik(dear)]),
+      group("tube", [[2, 1, 50000]], [storm(dear)]),
+      group("cap", [[3, 1, 50000]], [kalyanchik(dear), storm(less)]),
+    ]);
+    assert.deepEqual(
+      [needed.primary.dispatches, placed(needed.primary).cap, needed.primary.totals.purchaseKop, needed.alternative],
+      [2, "storm", null, null]
+    );
+
+    const unit = Number.MAX_SAFE_INTEGER;
+    const rows = run([group("hose", [[1, 2, 120000]], [kalyanchik(null, { currentCostKop: unit }), storm(null, { currentCostKop: unit - 1 })])]);
+    assert.deepEqual(
+      [placed(rows.primary), ...rowsOf(rows.primary).map((row) => [row.offer.costKop, row.offer.reason])],
+      [{ hose: "storm" }, [null, "amount-out-of-range"]]
+    );
+
+    const unread = run([hose(kalyanchik(null, UNREAD), storm(dear)), bowl(kalyanchik(null, UNREAD), storm(dear))]);
+    assert.deepEqual(
+      [placed(unread.primary), unread.primary.totals.purchaseKop, unread.alternative, unread.comparison],
+      [{ hose: "storm", bowl: "storm" }, null, null, null],
+      "a price that was not read is unknown, a sum out of range is not"
+    );
+  });
+
   await suite.test("a group without an offer is refused", () => {
     assert.throws(() => run([hose(), { ...bowl(), offers: [] }]), TypeError);
   });

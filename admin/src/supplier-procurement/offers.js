@@ -334,7 +334,7 @@ const availability = (link, time) => {
   return null;
 };
 
-const judge = (link, time, catalog, purchase) => {
+const judge = (link, time) => {
   const refuse = (reason, detail) => ({ link, rejected: candidateOf(link, reason, detail) });
   const unavailable = availability(link, time);
   const adapter = link.supplier?.adapter;
@@ -348,7 +348,6 @@ const judge = (link, time, catalog, purchase) => {
   const { problem, ...variant } = variantOf(link, evidence);
   if (problem) return refuse(problem);
   const { item, supplier } = link;
-  const keepCost = Boolean(findBrand([item.brand, item.name].filter(Boolean), catalog.keepCostBrands));
   const { colorSku, skuStatus, tableCheckedAt, option } = variant;
   const offer = {
     source,
@@ -363,13 +362,10 @@ const judge = (link, time, catalog, purchase) => {
     checkedAt: isoOf(item.lastPageAt),
     tableCheckedAt,
     ...priceOf(link, evidence),
-    purchasePriceKop: keepCost ? purchase.kop : null,
-    keepCost,
   };
   const warnings = [
     ...(offer.url === null ? [WARNING.link] : []),
     ...(source === SOURCE.storm && offer.model === null ? [WARNING.stormSku] : []),
-    ...(keepCost && purchase.conflict ? [WARNING.purchasePrice] : []),
   ];
   return { link, offer, warnings, report: unusedReason(link, false) === REPORT_MODE };
 };
@@ -404,13 +400,31 @@ const ownOffer = (purchase) => ({
   keepCost: false,
 });
 
+// A kept-cost brand is named by the product or by a card it may be bought from, and then every card of the
+// product is costed by the one manual cost. A card that is only shown marks no card but itself.
+const costedBy = (rows, purchase, usable, brands) => {
+  const names = (texts) => Boolean(findBrand(texts.filter(Boolean), brands));
+  const marked = ({ link }) => names([link.item.brand, link.item.name]);
+  const kept = names(rows.map((row) => row.name)) || usable.some(marked);
+  return (entry) => {
+    const keepCost = kept || marked(entry);
+    return {
+      ...entry,
+      offer: { ...entry.offer, purchasePriceKop: keepCost ? purchase.kop : null, keepCost },
+      warnings: [...entry.warnings, ...(keepCost && purchase.conflict ? [WARNING.purchasePrice] : [])],
+    };
+  };
+};
+
 // Every card of a product, judged: `usable` may be bought from, `reports` and `candidates` are only shown.
 const judgeProduct = (documentId, catalog, time) => {
   const rows = catalog.rows.get(documentId);
   const purchase = purchasePriceOf(rows);
-  const judged = rankLinks(catalog.links.get(documentId) ?? []).map((link) => judge(link, time, catalog, purchase));
+  const judged = rankLinks(catalog.links.get(documentId) ?? []).map((link) => judge(link, time));
   const usable = singlePerSource(judged.filter((entry) => entry.offer && !entry.report));
   const reports = singlePerSource(judged.filter((entry) => entry.offer && entry.report));
+  const costed = costedBy(rows, purchase, usable.kept, catalog.keepCostBrands);
+  const [bought, shown] = [usable.kept.map(costed), reports.kept.map(costed)];
   const doubled = new Set([...usable.doubled, ...reports.doubled]);
   const candidates = judged.flatMap((entry) => {
     if (entry.rejected) return [entry.rejected];
@@ -421,11 +435,11 @@ const judgeProduct = (documentId, catalog, time) => {
     rows,
     purchase,
     linked: judged.length > 0,
-    usable: usable.kept,
-    available: usable.kept.map(({ link }) => candidateOf(link, null)),
+    usable: bought,
+    available: bought.map(({ link }) => candidateOf(link, null)),
     candidates,
-    ownReferences: usable.kept.map(referenceOf("own-stock")),
-    reportOffers: reports.kept.map(referenceOf(REPORT_MODE)),
+    ownReferences: bought.map(referenceOf("own-stock")),
+    reportOffers: shown.map(referenceOf(REPORT_MODE)),
   };
 };
 

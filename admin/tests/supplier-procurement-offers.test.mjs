@@ -13,6 +13,8 @@ const { READ_FIELDS, loadCatalog } = require("../src/supplier-procurement/catalo
 const stormAdapter = require("../src/supplier-watch/adapters/stormhookah.js");
 const { HttpError } = require("../src/supplier-watch/http.js");
 const { resolveOffers, sourceDemand } = require("../src/supplier-procurement/offers.js");
+const { packingFees } = require("../src/supplier-procurement/money.js");
+const { allocate } = require("../src/supplier-procurement/allocate.js");
 const { STALE_RUN_MS, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
 const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
@@ -1256,6 +1258,127 @@ test("procurement offers separate own stock references", { skip: SKIP_REASON }, 
         [false, null, 13000],
       ]
     );
+  });
+
+  await t.test("a kept-cost product is costed by its manual cost at every dealer", async () => {
+    const NO_COST = { published: null, drafts: { uk: null, ru: null } };
+    const twoCards = async ({ name = `Суміш ${(sequence += 1)}`, first = {}, second = {}, prices = { published: 600, drafts: { uk: 600, ru: 600 } } }) => {
+      const product = await f.createProduct({ name, ruName: name });
+      await link(product, await createCard(kalyanchik, { name: "Mango 50 г", brand: null, costPrice: 290, ...first }));
+      await link(product, await createCard(storm, { name: "Mango 50", brand: null, costPrice: 300, evidence: { stormSku: "MG-50" }, ...second }));
+      await setPrices(product, prices);
+      return product;
+    };
+    const planOf = async (product) => {
+      const result = await resolve(await insertOrder([lineOf(product, 1, { price: 800 })]));
+      const { primary, alternative } = allocate(result, packingFees(strapi, { kalyanchik: 0, storm: 0 }));
+      const [row] = primary.lists.flatMap((list) => list.rows);
+      return { group: groupOf(result, product), primary, alternative, row };
+    };
+    const marksOf = ({ group }) => group.offers.map((offer) => [offer.source, offer.keepCost, offer.purchasePriceKop, offer.currentCostKop]);
+    const paidOf = ({ row, primary }) => [
+      row.offer.source,
+      row.offer.purchaseKop,
+      row.offer.costKop,
+      row.offer.quality,
+      row.offer.reason,
+      primary.totals.purchaseKop,
+      primary.totals.marginKop,
+    ];
+    const keptAtBoth = (manualKop) => [
+      ["kalyanchik", true, manualKop, 29000],
+      ["storm", true, manualKop, 30000],
+    ];
+    const estimate = ["kalyanchik", null, 60000, "estimated", "accounting-estimate", null, 20000];
+
+    const oneDealer = await planOf(await twoCards({ first: { brand: "Swipe" } }));
+    assert.deepEqual(marksOf(oneDealer), keptAtBoth(60000));
+    assert.deepEqual(paidOf(oneDealer), estimate);
+    assert.deepEqual(oneDealer.primary.totals.details.purchaseKop.missing.map((entry) => entry.reason), ["kept-cost-payment-unknown"]);
+    const backup = oneDealer.row.backupOffer;
+    assert.deepEqual(
+      [backup.source, backup.keepCost, backup.unitCostKop, backup.purchaseKop, backup.quality, backup.currentCostKop, backup.priceCheckedAt],
+      ["storm", true, 60000, null, "estimated", 30000, READ],
+      "a fresh site price of the other dealer is shown and is not a payment"
+    );
+    assert.equal(oneDealer.alternative, null);
+
+    const promo = await planOf(await twoCards({ first: { costPrice: 1 }, second: { name: "Суміш SWIPE Mango 50" } }));
+    assert.deepEqual(marksOf(promo), [
+      ["kalyanchik", true, 60000, 100],
+      ["storm", true, 60000, 30000],
+    ]);
+    assert.deepEqual(paidOf(promo), estimate, "a promo price at the dealer without the brand mark is not a purchase");
+
+    const ours = await planOf(await twoCards({ name: `Безтютюнова суміш Swipe Mango ${(sequence += 1)}` }));
+    assert.deepEqual(marksOf(ours), keptAtBoth(60000));
+    assert.deepEqual(paidOf(ours), estimate);
+
+    const differingDrafts = { published: 600, drafts: { uk: 600, ru: 0 } };
+    const ordinary = await planOf(await twoCards({ name: `Чаша Swipeout ${(sequence += 1)}`, second: { name: "Чаша Swipeout" }, prices: differingDrafts }));
+    assert.deepEqual([marksOf(ordinary), ordinary.group.warnings], [
+      [
+        ["kalyanchik", false, null, 29000],
+        ["storm", false, null, 30000],
+      ],
+      [],
+    ]);
+    assert.deepEqual(paidOf(ordinary), ["kalyanchik", 29000, 29000, "confirmed", null, 29000, 51000]);
+
+    const unknown = await planOf(await twoCards({ second: { brand: "Swipe" }, prices: NO_COST }));
+    assert.deepEqual([marksOf(unknown), unknown.group.warnings], [keptAtBoth(null), []]);
+    assert.deepEqual(paidOf(unknown), ["kalyanchik", null, null, "unknown", "purchase-price-missing", null, null]);
+
+    const differing = await planOf(await twoCards({ first: { brand: "Swipe" }, prices: differingDrafts }));
+    assert.deepEqual([marksOf(differing), differing.group.warnings], [keptAtBoth(null), ["purchase-price-conflict"]]);
+    assert.deepEqual(paidOf(differing), ["kalyanchik", null, null, "unknown", "purchase-price-conflict", null, null]);
+
+    const free = await planOf(await twoCards({ first: { brand: "Swipe" }, prices: { published: 600, drafts: { uk: 0, ru: 0 } } }));
+    assert.deepEqual(marksOf(free), keptAtBoth(0));
+    assert.deepEqual(paidOf(free), ["kalyanchik", null, 0, "estimated", "accounting-estimate", null, 80000]);
+
+    const reported = await twoCards({ second: { inStock: false } });
+    await link(reported, await createCard(report, { name: "Swipe Mango 50 г", brand: "Swipe", costPrice: 280 }));
+    const reportOnly = await planOf(reported);
+    assert.deepEqual(marksOf(reportOnly), [["kalyanchik", false, null, 29000]]);
+    assert.deepEqual(reportOnly.group.referenceOffers.map((offer) => [offer.reason, offer.keepCost, offer.purchasePriceKop]), [
+      ["supplier-report-mode", true, 60000],
+    ]);
+    assert.deepEqual(paidOf(reportOnly), ["kalyanchik", 29000, 29000, "confirmed", null, 29000, 51000]);
+
+    const rejected = await planOf(await twoCards({ second: { brand: "Swipe", inStock: false } }));
+    assert.deepEqual([marksOf(rejected), rejected.group.rejected.map((entry) => entry.reason)], [[["kalyanchik", false, null, 29000]], ["out"]]);
+
+    const doubled = await twoCards({});
+    await link(doubled, await createCard(storm, { name: "Swipe Mango 50", brand: "Swipe", costPrice: 310, evidence: { stormSku: "SW-50" } }));
+    const severalCards = await planOf(doubled);
+    assert.deepEqual(
+      [marksOf(severalCards), severalCards.group.rejected.map((entry) => entry.reason)],
+      [[["kalyanchik", false, null, 29000]], ["several-cards", "several-cards"]],
+      "cards that are shown and never chosen name no brand for the product"
+    );
+
+    const stocked = await ownProduct();
+    await link(stocked, await createCard(kalyanchik, { name: "Swipe Mango 50 г", brand: null, costPrice: 290 }));
+    await link(stocked, await createCard(storm, { name: "Mango 50", brand: null, costPrice: 300, evidence: { stormSku: "MG-51" } }));
+    await setPrices(stocked, { published: 600, drafts: { uk: 600, ru: 600 } });
+    const own = groupOf(await resolveProducts([stocked]), stocked);
+    assert.deepEqual(
+      [own.offers, own.referenceOffers].map((offers) => offers.map((offer) => [offer.source, offer.keepCost, offer.purchasePriceKop])),
+      [
+        [["own", false, 60000]],
+        [
+          ["kalyanchik", true, 60000],
+          ["storm", true, 60000],
+        ],
+      ]
+    );
+
+    const together = await resolveProducts([await twoCards({ first: { brand: "Swipe" } }), await twoCards({})]);
+    assert.deepEqual(together.groups.map((entry) => entry.offers.map((offer) => offer.keepCost)), [
+      [true, true],
+      [false, false],
+    ]);
   });
 });
 

@@ -10,6 +10,7 @@ const NOTE = {
   packingEstimate: "packing-estimate",
   splitLoses: "split-loses-after-packing",
 };
+const MAX_KOP = BigInt(Number.MAX_SAFE_INTEGER);
 const nothing = () => ({ primary: null, alternative: null, comparison: null });
 
 const sum = (left, right) => {
@@ -20,9 +21,14 @@ const sum = (left, right) => {
 const total = (values) => values.reduce(sum, 0);
 const firstPosition = (group) => Math.min(...group.lines.map((line) => line.position));
 
-// What a variant is ranked by: the payment to the dealer, nothing for own stock, and the accounting
-// estimate of a kept-cost brand, whose payment is never known and is the same wherever it is bought.
-const rankedKop = (offer) => (offer.keepCost === true ? offer.costKop : offer.purchaseKop);
+// What a variant is ranked by, exactly: the payment to the dealer, nothing for own stock, and the accounting
+// estimate of a kept-cost brand, which every card of its product shares. Only an unread price has no amount.
+const rankedKop = (group, offer) => {
+  if (offer.source === SOURCE.own) return 0n;
+  return offer.unitCostKop === null ? null : BigInt(offer.unitCostKop) * BigInt(group.quantity);
+};
+const readable = (amount) => (amount !== null && amount <= MAX_KOP ? Number(amount) : null);
+const byAmount = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const byPlace = (a, b) => a.place - b.place;
 
@@ -34,9 +40,11 @@ const advance = (paths, group, offers, bitOf) => {
   for (const previous of paths) {
     for (const offer of offers) {
       const used = previous.used | bitOf(offer.source);
-      const step = { previous, group, offer, used, sumKop: sum(previous.sumKop, rankedKop(offer)), place };
+      const amount = rankedKop(group, offer);
+      const ranked = previous.ranked === null || amount === null ? null : previous.ranked + amount;
+      const step = { previous, group, offer, used, ranked, place };
       const kept = reached.get(used) ?? { priced: null, preferred: step };
-      if (step.sumKop !== null && (kept.priced === null || step.sumKop < kept.priced.sumKop)) kept.priced = step;
+      if (ranked !== null && (kept.priced === null || ranked < kept.priced.ranked)) kept.priced = step;
       reached.set(used, kept);
       place += 1;
     }
@@ -55,23 +63,23 @@ const variantOf = (step, fees, manual) => {
   assignments.reverse();
   const plan = summarizePlan(assignments, fees, manual);
   const packing = new Map(plan.lists.map((list) => [list.source, list.packing]));
-  return { assignments, plan, packing, goodsKop: step.sumKop, place: step.place };
+  return { assignments, plan, packing, ranked: step.ranked, goodsKop: readable(step.ranked), place: step.place };
 };
 
 // Variants are weighed on one basis: goods with packing when every fee that differs among them is known,
 // goods alone otherwise. Without a priced variant the supplier priority decides.
 const cheapestOf = (variants) => {
-  const priced = variants.filter((variant) => variant.goodsKop !== null);
+  const priced = variants.filter((variant) => variant.ranked !== null);
   if (priced.length === 0) return [...variants].sort(byPlace)[0];
   const everywhere = (source) => priced.every((variant) => variant.packing.has(source));
   const packed = priced.map((variant) => {
-    const differing = [...variant.packing].filter(([source]) => !everywhere(source));
-    return sum(variant.goodsKop, total(differing.map(([, fee]) => fee.amountKop)));
+    const differing = [...variant.packing].filter(([source]) => !everywhere(source)).map(([, fee]) => fee.amountKop);
+    return differing.includes(null) ? null : differing.reduce((amount, feeKop) => amount + BigInt(feeKop), variant.ranked);
   });
   const withPacking = packed.every((amount) => amount !== null);
   return priced
-    .map((variant, index) => ({ variant, amount: withPacking ? packed[index] : variant.goodsKop }))
-    .sort((a, b) => a.amount - b.amount || a.variant.plan.dispatches - b.variant.plan.dispatches || byPlace(a.variant, b.variant))[0]
+    .map((variant, index) => ({ variant, amount: withPacking ? packed[index] : variant.ranked }))
+    .sort((a, b) => byAmount(a.amount, b.amount) || a.variant.plan.dispatches - b.variant.plan.dispatches || byPlace(a.variant, b.variant))[0]
     .variant;
 };
 
@@ -176,7 +184,7 @@ const allocate = ({ groups, manual }, fees) => {
   if (groups.length === 0) return nothing();
   const bits = new Map();
   const bitOf = (source) => bits.get(source) ?? bits.set(source, 1 << bits.size).get(source);
-  let paths = [{ previous: null, used: 0, sumKop: 0 }];
+  let paths = [{ previous: null, used: 0, ranked: 0n }];
   let reached = null;
   for (const group of [...groups].sort((a, b) => firstPosition(a) - firstPosition(b))) {
     if (group.offers.length === 0) throw new TypeError("A group is allocated among its own offers");

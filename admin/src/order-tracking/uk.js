@@ -295,20 +295,28 @@ const inCity = /^відправлення у місті ([а-яіїєґ’'ʼ -]
 const conflictingHandoff = [
   /^(?:не$|ні$|нет$|невідом|неизвест|немає|очіку|ожида|створ|созда|оформ|надан|відсут|заборон|затрим)/iu,
   /^(?:частин|частич|пошкод|повреж|втрач|утер|видален|удален|отказ|возврат|отмен|анул|переадрес)/iu,
-  /^(?:пряму|шляху|дорозі|пути|дороге|приб|відділен|отделени|поштомат|почтомат|кур[’'ʼ]?єр|курьер|завантаж)/iu,
-  /^(?:отрим|одерж|получ|вручен|видан|доставл)/iu,
+  /^(?:пряму|шляху|дорозі|пути|дороге|приб(?:ув|ул|утт|уд|ыл|ыт)|завантаж)/iu,
+  /^(?:відділен|отделени|поштомат|почтомат|кур[’'ʼ]?єр|курьер)/iu,
+  /^(?:отрим|одерж|получ|вручен|видан|доставл|адресат|клієнтом|клиентом|відхилен|отклон)/iu,
+  /^не(?:прийнят|принят|переда|відправ|отправ|надан|достав|отрим|вручен)/iu,
   /^(?:not$|no$|never|unknown|unaccepted|missing|pend|await|wait|creat|part|damag|lost|cancel|reject|refus)/iu,
   /^(?:return|redirect|rerout|delivered|undeliver|receiv|collect|arriv|transit|courier|destination)/iu,
+  /^(?:recipient|consignee|addressee|denied|payment|paid)$/iu,
 ];
 const handoff = /^(?:прийнят[оеіа]|принят[оаы]?|прийняли|приняли|accepted)$/iu;
-const parcel = /^(?:відправлення|отправление|посилк[ау]|посылк[ау]|shipment|parcel|package)$/iu;
+const parcel = /^(?:відправлення|отправление|посилк[ау]|посылк[ау]|вантаж|груз|shipment|parcel|package|cargo)$/iu;
+const shipping = /^(?:перевез|перевоз|відправ|отправ|достав|перевіз|send|ship|deliver|carrier|dispatch)/iu;
 const consistentWithHandoff = (label) => {
   if (label.length > 256 || !/^\p{L}[\p{L}’'ʼ .,()-]*$/u.test(label)) return false;
+  if (/[.,]{2}|[,. -]$/u.test(label.replace(/\.$/u, "")) || /[()]/u.test(label.replace(/\([^()]+\)/gu, ""))) return false;
   const tokens = label.match(/[\p{L}’'ʼ]+/gu) ?? [];
   if (tokens.some((word) => conflictingHandoff.some((conflict) => conflict.test(word)))) return false;
-  if (tokens.some((word) => handoff.test(word))) return true;
+  const shipment = tokens.some((word) => parcel.test(word));
+  if (tokens.some((word) => handoff.test(word))) {
+    return tokens.length === 1 || shipment || tokens.some((word) => shipping.test(word));
+  }
   const last = tokens.at(-1);
-  return tokens.some((word) => parcel.test(word)) && tokens.some((word) => /^(?:у|в|на|in|at)$/iu.test(word)) &&
+  return shipment && tokens.some((word) => /^(?:у|в|на|in|at)$/iu.test(word)) &&
     last.length > 1 && !/^(?:місті|городе|селі|селе|селищі|місто|in|at)$/iu.test(last);
 };
 const transitLabels = {

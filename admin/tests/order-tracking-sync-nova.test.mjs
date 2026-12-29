@@ -556,7 +556,8 @@ test("code 4 accepts changing transit labels only on an eligible direct row", ()
   for (const Status of [
     transit.Status, "ВІДПРАВЛЕННЯ У М. ТЕРНОПІЛЬ.", "Відправлення у селищі Нове Село.",
     "Відправлення у с. новий старий майдан", "Посилку прийнято для подальшого перевезення",
-    "Accepted for sending", "Прийнято", "Прийнято для доставки", "Parcel accepted for delivery", "Відправлення знаходиться в іншому населеному пункті", undefined,
+    "Accepted for sending", "Прийнято", "Прийнято для доставки", "Parcel accepted for delivery",
+    "Відправлення знаходиться в іншому населеному пункті", "Відправлення у с. Прибузьке", undefined,
   ]) {
     for (const StatusCode of ["4", 4]) {
       assert.deepEqual(assessWith({ ...transit, StatusCode, Status }), { stage: "accepted", identity: "matched" }, Status);
@@ -570,7 +571,8 @@ test("code 4 accepts changing transit labels only on an eligible direct row", ()
     "Прийнято лише частину відправлення", "Відправлення прийнято частково", "Не принято к отправке",
     "Прибув на відділення", "Посилка в дорозі", "Відправлення повернуто", "Відмова від отримання",
     "Переадресовано", "Not yet accepted", "Accepted but damaged", "Shipment received by recipient",
-    "Accepted in part", "Shipment redirected", "Parcel awaiting handover", "Shipment was not handed over", "Прийнято, але накладну анульовано", "Пошкоджене відправлення прийнято",
+    "Accepted in part", "Shipment redirected", "Parcel awaiting handover", "Shipment was not handed over",
+    "Прийнято, але накладну анульовано", "Пошкоджене відправлення прийнято",
     "Відправлення у м. Київ, видано", "Прийнято до повернення", "Shipment accepted but undeliverable",
   ]) assert.notEqual(assessWith({ ...transit, Status }).stage, "accepted", JSON.stringify(Status));
   for (const fields of [
@@ -579,4 +581,16 @@ test("code 4 accepts changing transit labels only on an eligible direct row", ()
     { DateCreated: "22-12-2026 12:00:00" }, { RecipientDateTime: row.RecipientDateTime },
     { PhoneRecipient: "380500000009" }, { WarehouseRecipientNumber: "77" },
   ]) assert.notEqual(assessWith({ ...transit, ...fields }).stage, "accepted");
+});
+
+test("code 4 rejects non-shipment acceptance and conflicting handoff recipients", () => {
+  for (const Status of [
+    "Shipment accepted by recipient", "Parcel accepted by consignee", "Відправлення прийнято адресатом",
+    "Посылка принята клиентом", "Відправлення у місті Київ, неприйнято", "Відправлення у м. Київ, недоставлено",
+    "Відправлення у місті Київ, відхилено", "Платіж прийнято", "Накладну прийнято", "Payment accepted",
+    "Accepted (", "Accepted .....", "abc accepted xyz", "Відправлення у с. Зелене)",
+  ]) {
+    const stage = assessWith({ StatusCode: 4, Status, RecipientDateTime: "" }).stage;
+    assert.notEqual(stage, "accepted", Status);
+  }
 });

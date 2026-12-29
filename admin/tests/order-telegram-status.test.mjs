@@ -95,6 +95,18 @@ test("formatHeader shortens a long author, not the reason, within HEADER_MAX", (
   }
 });
 
+test("formatHeader keeps a proposal decision visible alongside payment and cancellation", () => {
+  const input = {
+    status: "Скасовано", reason: "supplier_out", by: "&".repeat(300), at: new Date("2026-12-15T08:20:00Z"),
+    payment: { paid: true, refund: "partial", refundAmount: 999999999.99 },
+  };
+  const header = formatHeader({ ...input, proposalState: "superseded" });
+  assert.match(header, /немає у постачальника.*оплачено.*999999999.99 грн.*Пропозиція застаріла/);
+  assert.ok(header.length <= HEADER_MAX, header);
+  assert.doesNotMatch(header, / ·  · /);
+  assert.equal(formatHeader({ ...input, proposalState: "<ignored>" }), formatHeader(input));
+});
+
 test("formatHeader shows the payment marks between the status and its author", () => {
   const at = new Date("2026-12-14T13:30:00Z");
   const header = (payment, extra = {}) => formatHeader({ status: "Підтверджено", by: "Олег", at, payment, ...extra });

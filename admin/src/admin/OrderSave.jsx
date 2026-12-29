@@ -22,10 +22,11 @@ OrderSave.position = ["header", "relation-modal"];
 
 function CheckoutDetails({ model, document }) {
   const { formatMessage } = useIntl();
-  if (model !== ORDER_UID || document?.checkoutVersion !== 2) return null;
-  const { otherRecipient, contactMode, paymentMethod, comment } = document;
+  if (model !== ORDER_UID || (document?.checkoutVersion !== 2 && !document?.proposalState)) return null;
+  const { otherRecipient, contactMode, paymentMethod, comment, proposalState } = document;
   const label = (key) => formatMessage(orderMessage(key));
   const details = [
+    ["proposal", proposalState && label("proposal." + proposalState)],
     ["recipient", otherRecipient && [otherRecipient.name, otherRecipient.lastName, otherRecipient.phone].join(" ")],
     ["payment", paymentMethod && label(paymentMethod)],
     ["contact", contactMode && label(contactMode)],

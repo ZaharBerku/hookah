@@ -378,7 +378,7 @@ const runLockedOrder = (strapi, orderId, action, shortageMessage) =>
   runWithStockLocks(strapi, async (context) => {
     const orders = getOrderTable(strapi);
     const row = await lockOrder(context.trx, orders, orderId);
-    return row ? action({ ...context, row, orders, products: getProductTable(strapi) }) : null;
+    return row ? action({ ...context, orderId, row, orders, products: getProductTable(strapi) }) : null;
   }, shortageMessage);
 
 // Hold the confirmed prices until the surrounding order transaction reserves stock.

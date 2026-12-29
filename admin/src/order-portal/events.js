@@ -1,7 +1,8 @@
 "use strict";
 
 const { isDeepStrictEqual } = require("node:util");
-const { withCustomerAccess } = require("../customer-account/types");
+const { isClosed } = require("../api/order/utils/order-domain");
+const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
 const { updateBuyerIndex } = require("../customer-account/order-index");
 const { readPricing, savePricing } = require("../customer-account/pricing-snapshot");
 const { EVENT } = require("./types");
@@ -20,7 +21,20 @@ const recordEvent = (strapi, { documentId, orderStatus, revision, contentRevisio
     },
   }));
 
-async function recordChange(strapi, { trx, row, orders }, kind, actor, { content = false, status } = {}) {
+async function advanceProposal(strapi, orderDocumentId, revision, retire) {
+  await withCustomerAccess(async () => {
+    const proposals = strapi.db.query(PROPOSAL);
+    const pending = await proposals.findOne({ where: { orderDocumentId, state: "pending" } });
+    if (!pending) return;
+    const { payload } = pending;
+    const data = retire || pending.revision !== revision - 1
+      ? { state: "superseded" }
+      : { revision, payload: { ...payload, proposal: { ...payload.proposal, revision } } };
+    await proposals.update({ where: { id: pending.id }, data });
+  });
+}
+
+async function recordChange(strapi, { trx, row, orders }, kind, actor, { content = false, status, accepting = false } = {}) {
   const c = orders.columns;
   if (row[c.checkoutVersion] !== 2) return;
   const revision = row[c.revision] + 1;
@@ -34,6 +48,9 @@ async function recordChange(strapi, { trx, row, orders }, kind, actor, { content
       ...(content && { [c.contentRevision]: contentRevision, [c.checkedAt]: null, [c.checkedBy]: null, [c.checkedRevision]: null }),
     });
   if (saved !== 1) throw new Error("The order revision was not saved");
+  if (kind !== "proposal" && kind !== "declined" && !accepting) {
+    await advanceProposal(strapi, documentId, revision, kind === "items" || isClosed(row[c.orderStatus]) || isClosed(status));
+  }
   await recordEvent(strapi, { documentId, orderStatus: status ?? row[c.orderStatus], revision, contentRevision }, kind, actor);
 }
 

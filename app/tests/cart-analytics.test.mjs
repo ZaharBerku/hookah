@@ -251,6 +251,9 @@ function openDocument({
   return {
     cart,
     cookie: () => promoCookie,
+    changeCookie(name) {
+      promoCookie = name;
+    },
     expireCookie() {
       promoCookie = "";
     },
@@ -1626,6 +1629,40 @@ const pendingOrder = () =>
   JSON.parse(window.sessionStorage.getItem("pendingOrderKey"));
 
 for (const portal of [false, true]) {
+  test(`a delayed acceptance keeps a different basket and code from another tab (${portal ? "V2" : "V1"})`, async () => {
+    const storage = memoryStorage();
+    const doc = openDocument({
+      storage,
+      preview: () => Response.json(ordinary())
+    });
+    addMixedBasket(doc);
+    await doc.openCheckout({ portal });
+    if (portal)
+      doc.answers.push({
+        status: 200,
+        body: { idempotencyKey: "v2." + "p".repeat(43) }
+      });
+    const reply = Promise.withResolvers();
+    doc.answers.push({ status: 200, body: reply.promise });
+    const submitting = doc.submit();
+    await setImmediate();
+    assert.equal(doc.requests.at(-1).items.length, 2);
+    const changed = { "202-coco": { ...coal, quantity: 3 } };
+    storage.setItem("cart", JSON.stringify(changed));
+    doc.changeCookie("WINTER");
+    await doc.cart.refetchProductsInTheCart();
+    reply.resolve({ ok: true, receipt });
+    await submitting;
+    assert.deepEqual(JSON.parse(storage.getItem("cart")), changed);
+    assert.deepEqual(doc.cart.orderItems, [
+      { compositeId: "202-coco", quantity: 3 }
+    ]);
+    assert.equal(doc.cookie(), "WINTER");
+    assert.equal(doc.modal.data.completed.basketChanged, true);
+    assert.equal(doc.events("purchase").length, 1);
+    assert.equal(pendingOrder(), null);
+  });
+
   for (const change of ["unchanged", "edited", "replaced"]) {
     test(`a delayed stock refusal removes all missing lines only from the submitted selection (${portal ? "V2" : "V1"}, ${change})`, async () => {
       const bowl = product("303-bowl", "Bowl", "accessory", 150, 0, 5);

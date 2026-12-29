@@ -4,6 +4,7 @@ const { contentTypes, traverseEntity } = require("@strapi/utils");
 const { ORDER_UID } = require("../../api/order/utils/order-domain");
 const { statusToken } = require("../../api/order/utils/order-status");
 const { protectedFields } = require("../../order-portal/events");
+const { staffProposalStates } = require("../../order-portal/changes");
 
 const internalFields = new Set([...protectedFields, "idempotencyKey", "requestHash", "notifyClaimedAt", "notifyDelivery"]);
 const hasOrder = (model) => model === ORDER_UID || strapi.contentTypes[model]?.attributes?.order?.target === ORDER_UID;
@@ -58,7 +59,12 @@ function installOrderOutput(plugin) {
         if (model !== ORDER_UID) return related(data);
         const params = strapi.requestContext.get()?.params;
         const editor = params?.model === ORDER_UID && params.id && params.id === document.documentId && !params.targetField;
-        return related(project(document, data, editor));
+        const result = project(document, data, editor);
+        if (editor && document.checkoutVersion === 2 && Object.hasOwn(result, "order") && Object.hasOwn(result, "orderStatus")) {
+          const state = (await staffProposalStates(strapi, [document])).get(document.documentId);
+          if (state) result.proposalState = state;
+        }
+        return related(result);
       };
       return checker;
     };

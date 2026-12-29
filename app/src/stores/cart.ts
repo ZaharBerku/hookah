@@ -37,6 +37,7 @@ export class Cart {
   store: RootStore;
   private startedRefetch = 0;
   private appliedRefetch = 0;
+  private persisted?: string;
   private lastRefresh: {
     at: number;
     ids: string;
@@ -73,31 +74,22 @@ export class Cart {
       clearCart: action
     });
 
-    this.init();
-
-    autorun(() => {
-      this.valuesCalculete();
-    });
+    this.selectedProducts = this.readSelection() ?? {};
+    autorun(this.setToLocalStorage);
   }
 
-  init = () => {
+  private readSelection() {
+    if (typeof window === "undefined") return;
     try {
-      if (typeof window !== "undefined") {
-        const value = localStorage?.getItem(localStorageKeys.cart);
-        if (value) {
-          this.selectedProducts = JSON.parse(value);
-        }
-      }
+      const value = localStorage?.getItem(localStorageKeys.cart);
+      if (!value || value === this.persisted) return;
+      const products = JSON.parse(value);
+      if (products && typeof products === "object" && !Array.isArray(products))
+        return products;
     } catch {
-      this.selectedProducts = {};
+      return;
     }
-  };
-
-  valuesCalculete = () => {
-    this.calculeteSumProductsWithDiscount();
-    this.calculeteTotalProductQuantity();
-    this.setToLocalStorage();
-  };
+  }
 
   refetchProductsInTheCart = async (
     options: { quiet?: boolean; locale?: LocalizationType } = {}
@@ -185,16 +177,21 @@ export class Cart {
     this.lastRefresh.ids === this.selectedIdsKey() &&
     this.coversSelection();
 
-  clearCart = ({ keepPromo = false } = {}) => {
+  clearCart = ({ keepPromo = false, afterOrder = false } = {}) => {
+    const replacement = afterOrder && this.readSelection();
     this.personal.reset();
-    if (!keepPromo) this.promo.edit("");
+    if (!keepPromo && !replacement) this.promo.edit("");
     this.appliedRefetch = ++this.startedRefetch;
     this.loading = this.refreshing = false;
     this.lastRefresh = null;
-    this.selectedProducts = {};
+    this.selectedProducts = replacement || {};
     this.cart = [];
     this.refreshFailed = false;
-    this.valuesCalculete();
+    if (replacement && this.orderItems.length) {
+      void this.refetchProductsInTheCart();
+      return false;
+    }
+    return true;
   };
 
   getProductByCompositeIdFromLocalStorage = (compositeId: string) => {
@@ -205,10 +202,9 @@ export class Cart {
   setToLocalStorage = () => {
     if (typeof window === "undefined") return;
     try {
-      localStorage?.setItem(
-        localStorageKeys.cart,
-        JSON.stringify(this.selectedProducts)
-      );
+      const value = JSON.stringify(this.selectedProducts);
+      localStorage?.setItem(localStorageKeys.cart, value);
+      this.persisted = value;
     } catch {
       // The in-memory cart remains usable when storage is blocked.
     }

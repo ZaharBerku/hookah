@@ -5,7 +5,7 @@ const { requireSession } = require("../customer-account/sessions");
 const { PROPOSAL, enabled: accountEnabled } = require("../customer-account/types");
 const { changeOrderItems } = require("../api/order/utils/order-item-changes");
 const { updateOrderStatus } = require("../api/order/utils/order-status");
-const { ORDER_UID, STATUS } = require("../api/order/utils/order-domain");
+const { ORDER_UID, ORDER_REFRESH_UID, STATUS, isClosed } = require("../api/order/utils/order-domain");
 const { withOrderRef, authorize, guestSession, orderView } = require("./access");
 const { recordChange } = require("./events");
 const { ACTION, ACCESS, hash, denied, enabled, PortalError } = require("./types");
@@ -25,18 +25,21 @@ async function decideProposal(strapi, session, command) {
       const accepted = decision === "accept";
       const state = accepted ? "accepted" : "declined";
       if (proposal?.state !== state) {
-        if (proposal?.state !== "pending" || order.revision !== expectedRevision || (accepted && proposal.payload.proposal.unavailable)) throw new PortalError(409, "STALE_ORDER");
+        if (proposal?.state !== "pending" || order.revision !== expectedRevision || isClosed(order.orderStatus) ||
+            (accepted && proposal.payload.proposal.unavailable)) throw new PortalError(409, "STALE_ORDER");
         const { command: change, author, next } = proposal.payload;
-        if (!accepted) {
-          await recordChange(strapi, context, "declined", "checkout");
-        } else if (!next.order.length) {
-          await updateOrderStatus(strapi, order, { orderStatus: STATUS.cancelled, cancelReason: change.reason }, { actor: "checkout" });
-        } else {
+        if (accepted && next.order.length) {
           const outcome = await changeOrderItems(strapi, order.id, change, { ...author, at: new Date(author.at) }, proposal);
           if (outcome.outcome === "proposed") return { stale: true };
           if (outcome.outcome !== "changed") throw new PortalError(409, "STALE_ORDER");
         }
         await proposals.update({ where: { id: proposal.id }, data: { state } });
+        if (!accepted) {
+          await recordChange(strapi, context, "declined", "checkout");
+          await strapi.service(ORDER_REFRESH_UID).schedule(context, order.id, { proposal: true });
+        } else if (!next.order.length) {
+          await updateOrderStatus(strapi, order, { orderStatus: STATUS.cancelled, cancelReason: change.reason }, { actor: "checkout" });
+        }
       }
       const current = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
       return { outcome: { accepted }, view: await orderView(strapi, trx, record, current) };

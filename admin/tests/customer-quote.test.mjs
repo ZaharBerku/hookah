@@ -65,6 +65,37 @@ test("maximum pricing cannot reserve until packing consent exists, code and ordi
   assert.equal((await (await attempt("ordinary")).submit()).receipt.value, 1493);
 });
 
+test("a cost-code preview reuses the pricing transaction and reserves only on locked confirmation", async (t) => {
+  const { buyer, quoteFor, cost, items, coal } = await priceFixture(app);
+  const { strapi, f } = app;
+  const queries = [];
+  const collect = ({ sql, __knexUid, __knexTxId }) => queries.push({ sql, connection: __knexUid, transaction: __knexTxId });
+  strapi.db.connection.on("query", collect);
+  t.after(() => strapi.db.connection.off("query", collect));
+  const checkPricing = (locked) => {
+    const supplier = queries.filter(({ sql }) => /"supplier_links"/i.test(sql));
+    const approval = queries.find(({ sql }) => /"customer_price_eligibilities"/i.test(sql));
+    assert.ok(approval?.transaction);
+    assert.equal(supplier.length, 1);
+    assert.equal(supplier[0].transaction, approval.transaction);
+    assert.equal(supplier[0].connection, approval.connection);
+    assert.equal(queries.some(({ sql }) => /"products".*for update/i.test(sql)), locked);
+    assert.equal(queries.some(({ sql }) => /"promocodes".*for update/i.test(sql)), locked);
+    assert.equal(queries.some(({ sql }) => /pg_advisory_xact_lock.*unnest/i.test(sql)), locked);
+  };
+  const quote = await quoteFor({ promocode: cost });
+  assert.equal(quote.totalKop, 132050);
+  assert.equal(quote.packingKop, 2000);
+  checkPricing(false);
+  assert.deepEqual(await f.stock(coal), Array(4).fill(20));
+  const draft = await app.prepare({ items, expectedTotal: undefined, ...consent(quote), promocode: cost }, undefined, buyer);
+  queries.length = 0;
+  const { receipt } = await draft.submit();
+  assert.equal(receipt.value, 1320.5);
+  checkPricing(true);
+  assert.deepEqual(await f.stock(coal), Array(4).fill(18));
+});
+
 test("draft terms reject mixed money, client prices and private line data", async () => {
   const { buyer, items, quoteFor } = await priceFixture(app);
   const form = { ...consent(await quoteFor()), expectedTotal: undefined, items };

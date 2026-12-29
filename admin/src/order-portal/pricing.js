@@ -17,8 +17,8 @@ function freezePromo(strapi, promo) {
   };
 }
 
-async function inputs(strapi, trx, items, rows, rule, promo) {
-  const reviews = rule ? await readProducts(strapi, items.map(({ product }) => product.documentId), trx) : [];
+async function inputs(strapi, { trx, lock }, items, rows, rule, promo) {
+  const reviews = rule ? await readProducts(strapi, items.map(({ product }) => product.documentId), lock ? trx : undefined) : [];
   const codes = promo?.terms && await costOrderItems(strapi, trx ?? strapi.db.connection, items, rows, buildOrderItems(items), promo.terms);
   return items.map(({ product }, i) => ({
     ...purchaseOf(product, rows), eligible: isEligible(reviews[i]?.product, rule, reviews[i]?.eligibility),
@@ -141,7 +141,7 @@ function selection(items, promo, rule, eligibility, requested) {
 
 async function addedPricing(strapi, trx, products, rows, sale) {
   const { rule, promo, lines } = sale.privateTerms;
-  const eligibility = await inputs(strapi, trx, products, rows, rule, promo);
+  const eligibility = await inputs(strapi, { trx, lock: true }, products, rows, rule, promo);
   const { order, decisions } = priceLines(products, promo, rule, eligibility, lines.length);
   return { items: order, decisions };
 }

@@ -2,6 +2,7 @@
 
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { orderViewOf } = require("../api/order/utils/order-item-changes");
+const { staffProposalStates } = require("../order-portal/changes");
 const { TelegramError } = require("../telegram/client");
 const {
   claimRefresh, finishRefresh, prepareRequest, recordOrderRefresh, saveEdit, Superseded, workers,
@@ -106,7 +107,8 @@ const readProjection = async (strapi, orderId, trx) => {
   if (strapi.db.dialect.client === "postgres") await trx.raw("set transaction isolation level repeatable read");
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
-    select: ["id", "order", "originalItems", "orderStatus", "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
+    select: ["id", "documentId", "checkoutVersion", "revision", "order", "originalItems", "orderStatus",
+      "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
   });
   if (!order) return "gone";
   if (!Object.hasOwn(EMOJI_BY_STATUS, order.orderStatus ?? "")) return "unchanged";
@@ -115,6 +117,7 @@ const readProjection = async (strapi, orderId, trx) => {
   if (posts.length === 0) return "no-post";
   const header = formatHeader({
     status: order.orderStatus,
+    proposalState: (await staffProposalStates(strapi, [order])).get(order.documentId),
     by: order.statusChangedBy,
     at: order.statusChangedAt ? new Date(order.statusChangedAt) : null,
     reason: order.cancelReason,

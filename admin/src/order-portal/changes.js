@@ -1,6 +1,8 @@
 "use strict";
 
 const { isDeepStrictEqual } = require("node:util");
+const { isClosed, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
+const { getTable, tableOf } = require("../api/order/utils/order-tables");
 const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
 const { savePricing } = require("../customer-account/pricing-snapshot");
 const { recordChange } = require("./events");
@@ -9,10 +11,34 @@ const { secret } = require("./types");
 const proposals = (strapi, work) => withCustomerAccess(() => work(strapi.db.query(PROPOSAL)));
 
 async function pendingProposal(strapi, order) {
+  if (isClosed(order.orderStatus)) return;
   const row = await proposals(strapi, (query) => query.findOne({
     where: { orderDocumentId: order.documentId, state: "pending", revision: order.revision },
   }));
   return row?.payload.proposal;
+}
+
+async function staffProposalStates(strapi, orders) {
+  const sales = new Map(orders.filter((order) => order.checkoutVersion === 2).map((order) => [order.documentId, order]));
+  const states = new Map();
+  if (!sales.size) return states;
+  const table = getTable(strapi, PROPOSAL, []);
+  const rows = await strapi.db.transaction(({ trx }) => {
+    const latest = tableOf(trx, table).select("order_document_id").max("revision")
+      .whereIn("order_document_id", [...sales.keys()]).groupBy("order_document_id");
+    return tableOf(trx, table).select("order_document_id", "revision", "state")
+      .jsonExtract("payload", "$.proposal.unavailable", "unavailable")
+      .whereIn(["order_document_id", "revision"], latest);
+  });
+  for (const { order_document_id: id, revision, state, unavailable } of rows) {
+    const order = sales.get(id);
+    if (state === "pending") {
+      const retired = revision < order.revision || isClosed(order.orderStatus);
+      const blocked = unavailable === true || unavailable === "true" || unavailable === 1;
+      states.set(id, retired ? "superseded" : blocked ? "unavailable" : "pending");
+    } else if (["accepted", "declined", "superseded"].includes(state)) states.set(id, state);
+  }
+  return states;
 }
 
 async function missingStock(strapi, orderDocumentId) {
@@ -67,6 +93,7 @@ async function proposeChange(strapi, context, sale, next, command, author, missi
     });
   });
   await recordChange(strapi, context, "proposal", "command");
+  await strapi.service(ORDER_REFRESH_UID).schedule(context, context.orderId, { proposal: true });
   return { outcome: "proposed", proposal };
 }
 
@@ -77,4 +104,4 @@ async function commitPricing(strapi, context, next) {
   await savePricing(strapi, row[c.documentId], row[c.contentRevision] + 1, next.quote, next.privateTerms);
 }
 
-module.exports = { pendingProposal, missingStock, clearMissingStock, saveMissingStock, applyShortages, proposeChange, sameOffer, commitPricing };
+module.exports = { pendingProposal, staffProposalStates, missingStock, clearMissingStock, saveMissingStock, applyShortages, proposeChange, sameOffer, commitPricing };

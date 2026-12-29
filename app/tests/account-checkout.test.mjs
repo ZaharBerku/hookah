@@ -988,7 +988,11 @@ function activeCheckout(t, loading = false) {
   const runner = createHookRunner();
   let formRunner = createHookRunner();
   let activeRunner = runner;
-  let generation = 0;
+  const hooks = createLoader({ react: runner.react });
+  const { useCheckoutSession } = hooks(
+    resolve(src, "hooks/useCheckoutDefaults.ts")
+  );
+  const { applyAccountChange } = hooks(resolve(src, "lib/accountChanges.ts"));
   let entries = 0;
   const { values } = mergeDefaults(
     initialCheckoutValues,
@@ -998,7 +1002,6 @@ function activeCheckout(t, loading = false) {
   );
   const events = [];
   const answers = [];
-  let active = true;
   let form;
   let completion;
   const customer = {
@@ -1032,7 +1035,10 @@ function activeCheckout(t, loading = false) {
     setItem: (key, value) => storage.set(key, value),
     removeItem: (key) => storage.delete(key)
   };
-  globalThis.window = { sessionStorage, crypto: globalThis.crypto };
+  globalThis.window = Object.assign(new EventTarget(), {
+    sessionStorage,
+    crypto: globalThis.crypto
+  });
   t.after(() => {
     runner.unmount();
     formRunner.unmount();
@@ -1062,7 +1068,7 @@ function activeCheckout(t, loading = false) {
     "@/hooks/useCustomer": { useCustomer: () => customer },
     "@/hooks/useCheckoutDefaults": {
       useCheckoutDefaults: () => ({}),
-      useCheckoutSession: () => ({ key: generation, current: () => active })
+      useCheckoutSession
     },
     "@/lib/cartAnalytics": {
       readReceipt: load(resolve(src, "lib/cartAnalytics.ts")).readReceipt,
@@ -1145,16 +1151,14 @@ function activeCheckout(t, loading = false) {
       return alert;
     },
     entries: () => entries,
-    switchBuyer: () => {
-      generation++;
+    switchBuyer: (event = "login") => {
+      applyAccountChange(event);
       formRunner.unmount();
       formRunner = createHookRunner();
       return render();
     },
     submit: (overrides) => form.onSubmit({ ...values, ...overrides }),
-    revoke: () => {
-      active = false;
-    },
+    revoke: () => applyAccountChange("logout"),
     completion: () => completion
   };
 }
@@ -1228,7 +1232,6 @@ test("a late accepted order never offers the previous buyer's details or updates
   assert.deepEqual(checkout.events, [
     "/api/orders/session",
     "/api/sendOrder",
-    "purchase",
     "clear",
     "accepted"
   ]);
@@ -1643,6 +1646,100 @@ function personalCheckout(t) {
   checkout.switchBuyer();
   return checkout;
 }
+
+const lateSale = {
+  ok: true,
+  ref: "r".repeat(43),
+  receipt: {
+    transaction_id: "77",
+    value: 194.05,
+    currency: "UAH",
+    items: [{ item_id: "sku", item_name: "Coal", quantity: 2, price: 97.025 }]
+  }
+};
+
+for (const event of ["refresh", "logout"]) {
+  test(`a late personal acceptance after ${event} confirms once without previous buyer data`, async (t) => {
+    const checkout = personalCheckout(t);
+    const { cart, answers, events, submit, customer, helpers } = checkout;
+    cart.clearCart = () => {
+      events.push("clear");
+      cart.orderItems = [];
+      cart.selectedProducts = {};
+    };
+    const response = deferred();
+    answers.push(response.promise);
+    const sending = submit({ deliveryType: "warehouse" });
+    await flush();
+    assert.equal(checkout.requests[1].body.expectedTotalKop, 19405);
+    if (event === "logout") customer.status = "signedOut";
+    checkout.switchBuyer(event);
+    response.resolve(Response.json(lateSale));
+    await sending;
+    assert.deepEqual(events, [
+      "/api/orders/session",
+      "/api/sendOrder",
+      "clear",
+      "accepted"
+    ]);
+    assert.equal(checkout.completion(), undefined);
+    assert.equal(helpers.readPendingOrderKey(), null);
+    await submit({ deliveryType: "warehouse" });
+    assert.equal(checkout.requests.length, 2);
+  });
+}
+
+test("a late personal acceptance keeps the new buyer's basket, code and pending attempt", async (t) => {
+  const checkout = personalCheckout(t);
+  const { cart, answers, events, submit, helpers } = checkout;
+  const response = deferred();
+  answers.push(response.promise);
+  const sending = submit({ deliveryType: "warehouse" });
+  await flush();
+  checkout.switchBuyer();
+  cart.selectedProducts = { sku: { quantity: 3 } };
+  cart.orderItems = [{ compositeId: "sku", quantity: 3 }];
+  cart.promo.edit("OTHER");
+  const key = "v2." + "n".repeat(43);
+  helpers.savePendingOrderKey(key);
+  response.resolve(Response.json(lateSale));
+  await sending;
+  assert.deepEqual(events, [
+    "/api/orders/session",
+    "/api/sendOrder",
+    "accepted"
+  ]);
+  assert.deepEqual(checkout.completion(), {
+    basketChanged: true,
+    confirmation: undefined
+  });
+  assert.equal(helpers.readPendingOrderKey(), key);
+  assert.equal(cart.promo.input, "OTHER");
+  assert.equal(cart.selectedProducts.sku.quantity, 3);
+});
+
+test("a late ambiguous personal attempt after refresh can only look up its key with current details", async (t) => {
+  const checkout = personalCheckout(t);
+  const { answers, submit, requests, events, helpers, cart } = checkout;
+  const response = deferred();
+  answers.push(response.promise);
+  const sending = submit({ deliveryType: "warehouse" });
+  await flush();
+  checkout.switchBuyer("refresh");
+  response.resolve(Response.json({ error: "UPSTREAM_ERROR" }, { status: 503 }));
+  await sending;
+  const key = requests[1].body.idempotencyKey;
+  assert.equal(helpers.readPendingOrderKey(), key);
+  assert.deepEqual(events, ["/api/orders/session", "/api/sendOrder"]);
+  cart.personal.quote = null;
+  answers.push(Response.json({ ...lateSale, replayed: true }));
+  await submit({ deliveryType: "warehouse", name: "New" });
+  assert.equal(requests[2].body.idempotencyKey, key);
+  assert.equal(requests[2].body.name, "New");
+  assert.equal(requests[2].body.quoteId, undefined);
+  assert.equal(requests[2].body.replayOnly, true);
+  assert.deepEqual(events.slice(2), ["/api/sendOrder", "clear", "accepted"]);
+});
 
 test("personal approval binds both writes, then recovers a lost reply without persisting the price", async (t) => {
   const { answers, submit, requests, cart, events } = personalCheckout(t);

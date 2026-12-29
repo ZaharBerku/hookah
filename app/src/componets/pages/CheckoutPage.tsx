@@ -211,6 +211,7 @@ function useOrder({
     try {
       let saved = attempt.current ?? readPendingOrder();
       const pending = unresolvedOrder(saved);
+      if (!pending && !cart.orderItems.length) return;
       const protect = Boolean(
         portal ||
           buyer ||
@@ -418,10 +419,10 @@ function useOrder({
             next && session && !session.current() ? { key: next.key } : next;
         }
       });
+      const currentSession = !session || session.current();
       if (
-        session &&
-        !session.current() &&
-        (consent || selection !== cart.selectedProducts)
+        !currentSession &&
+        (!response.ok || (versioned && result.ok !== true))
       )
         return;
       setPaused(result.error === "ORDERS_PAUSED");
@@ -441,14 +442,14 @@ function useOrder({
       if (!keepKey) toast.dismiss?.(UNCERTAIN_TOAST);
       if (response.ok) {
         setReview(null);
-        if (!result.replayed)
+        if (currentSession && !result.replayed)
           trackPurchase(
             versioned
               ? { ...result.receipt, transaction_id: createIdempotencyKey() }
               : result.receipt,
             cart
           );
-        const basketChanged =
+        let basketChanged =
           selection !== cart.selectedProducts ||
           cart.orderItems.length !== order.items.length ||
           order.items.some(
@@ -456,7 +457,9 @@ function useOrder({
               cart.selectedProducts[compositeId]?.quantity !== quantity
           );
         const keepPromo = promo.syncCookie() || promo.input !== input;
-        const currentSession = !session || session.current();
+        if (!basketChanged)
+          basketChanged =
+            cart.clearCart({ keepPromo, afterOrder: true }) === false;
         const orderRef = versioned && currentSession ? result.ref : undefined;
         const messages = account?.messages ?? orderMessages;
         const receipt = currentSession ? readReceipt(result.receipt) : null;
@@ -481,7 +484,6 @@ function useOrder({
           confirmation || basketChanged
             ? { confirmation, basketChanged }
             : undefined;
-        if (!basketChanged) cart.clearCart({ keepPromo });
         if (
           account &&
           !result.replayed &&
@@ -509,7 +511,6 @@ function useOrder({
         } else modal.openModal(modalNames.ModalCompletionOrder, summary);
         return;
       }
-      if (session && !session.current()) return;
       if (unused) {
         setReview("unused");
         await refetchProductsInTheCart();

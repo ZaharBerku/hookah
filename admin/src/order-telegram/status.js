@@ -1,6 +1,6 @@
 "use strict";
 
-const { EMOJI_BY_STATUS, PAYMENT_HEADER, REASON_HEADER, REFUND, STATUS } = require("./texts");
+const { EMOJI_BY_STATUS, PAYMENT_HEADER, REASON_HEADER, REFUND, STATUS, proposalLabel } = require("./texts");
 const { formatTime } = require("../api/order/utils/order-uk");
 
 const HEADER_MAX = 120;
@@ -30,15 +30,17 @@ function paymentLabels({ paid, refund, refundAmount } = {}) {
   ];
 }
 
-function formatHeader({ status, by = null, at = null, reason = null, payment }) {
-  const head = [`${EMOJI_BY_STATUS[status]} ${status}`, reasonLabel(status, reason), ...paymentLabels(payment)]
+function formatHeader({ status, by = null, at = null, reason = null, payment, proposalState }) {
+  const head = [`${EMOJI_BY_STATUS[status]} ${status}`, reasonLabel(status, reason), ...paymentLabels(payment), proposalLabel(proposalState)]
     .filter(Boolean)
     .join(SEPARATOR);
   if (!by && !at) return head;
   const time = at ? `${SEPARATOR}${formatTime(at)}` : "";
+  if (head.length + time.length > HEADER_MAX) return head;
   if (!by) return head + time;
   const room = HEADER_MAX - head.length - SEPARATOR.length - time.length;
-  return `${head}${SEPARATOR}${escapeWithin(by, Math.max(room, 0))}${time}`;
+  const author = escapeWithin(by, Math.max(room, 0));
+  return author ? `${head}${SEPARATOR}${author}${time}` : head + time;
 }
 
 function replaceHeader(text, header) {

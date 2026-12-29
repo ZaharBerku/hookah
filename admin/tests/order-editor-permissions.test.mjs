@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { orderPatch } from "../src/admin/order-form.mjs";
 import { ORDER_CHANGE_UID, ORDER_COMMENT_UID } from "../src/api/order/utils/order-domain.js";
 import { claimDelivery } from "../src/order-telegram/delivery.js";
-import { CONFIRMED, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
+import { CONFIRMED, DONE, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
 import { portalApp, SCOPES } from "./support/portal.mjs";
 import { adminClient } from "./support/strapi.mjs";
 
@@ -66,6 +66,26 @@ function assertStatusOnly(row, status, revision, editor = false) {
   assert.equal(row.revision, revision);
   assert.deepEqual(Object.keys(row).filter((key) => !statusFields.has(key) && !(editor && key === "statusToken")), []);
 }
+
+test("the order editor only projects the proposal state for staff with access to the items and status", async () => {
+  const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
+  const { priceFixture, consent } = await import("./support/customer-pricing.mjs");
+  const { buyer, items, quoteFor } = await priceFixture(app);
+  const draft = await app.prepare({ items, expectedTotal: undefined, ...consent(await quoteFor()) }, undefined, buyer);
+  const id = Number((await draft.submit()).receipt.transaction_id);
+  const row = await app.f.orderRow({ id });
+  const path = orders + "/" + row.document_id;
+  const { proposal } = await changeOrderItems(app.strapi, id, {
+    kind: "remove", lines: [{ position: 1, quantity: 1 }], reason: "client_refused",
+  });
+  const { data } = await request(manager, "GET", path);
+  assert.equal(data.proposalState, "pending");
+  assert.equal(JSON.stringify(data).includes(proposal.proposalId), false);
+  assert.doesNotMatch(JSON.stringify(data), /privateTerms|purchasePrice/);
+  assertStatusOnly((await request(clerk, "GET", path)).data, PROCESSING, 2, true);
+  await app.f.updateOrder({ id, documentId: row.document_id }, { orderStatus: DONE });
+  assert.equal((await request(manager, "GET", path)).data.proposalState, "superseded");
+});
 
 test("status-only staff can read, validate and save legacy and portal orders without private fields", async () => {
   const { f, strapi } = app;

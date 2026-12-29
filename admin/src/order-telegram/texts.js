@@ -53,6 +53,15 @@ const REPLIES = {
 };
 
 const PAYMENT_EMOJI = { paid: "💳", refund: "💸" };
+const PROPOSAL_LABELS = {
+  pending: "Чекаємо згоди",
+  declined: "Зміну відхилено",
+  accepted: "Зміну погоджено",
+  superseded: "Пропозиція застаріла",
+  unavailable: "Зміна недоступна",
+};
+const proposalLabel = (state) => Object.hasOwn(PROPOSAL_LABELS, state) ? PROPOSAL_LABELS[state] : null;
+
 const PAYMENT_HEADER = {
   paid: `${PAYMENT_EMOJI.paid} оплачено`,
   full: `${PAYMENT_EMOJI.refund} гроші повернуто`,
@@ -195,6 +204,7 @@ const ACTIVE_LIST = {
 };
 
 module.exports = {
+  proposalLabel,
   ACTIVE_LIST,
   TEXT_MAX,
   continuationTitle,

@@ -17,7 +17,7 @@ async function calculate(actor, { lines, promocode, delivery, choice }, rule, tr
   const result = await priceOrder(strapi, promocode, lines, { preview: true, personal: true, trx });
   const { items, rows } = result;
   const promo = freezePromo(strapi, result.promo);
-  const eligibility = await inputs(strapi, trx, items, rows, rule, promo);
+  const eligibility = await inputs(strapi, { trx: trx ?? actor.trx, lock: Boolean(trx) }, items, rows, rule, promo);
   const sale = selection(items, promo, rule, eligibility, choice);
   const fingerprint = hash(JSON.stringify([delivery?.deliveryType ?? null, rule, promo, sale]));
   return { ...sale, fingerprint };

@@ -10,13 +10,13 @@ const { recoverIncomingOrders } = require("../../../order-telegram/webhook");
 module.exports = ({ strapi }) => {
   const record = (trx, orderId) => recordOrderRefresh(strapi, trx, orderId);
 
-  const schedule = async (context, orderId, { registered = false, inReply = false } = {}) => {
+  const schedule = async (context, orderId, { registered = false, inReply = false, proposal = false } = {}) => {
     await record(context.trx, orderId);
     if (inReply || typeof context.onCommit !== "function") return;
     afterCommit(context, async () => {
       if (!strapi.server?.httpServer?.listening && !strapi.orderTelegramClient) return;
+      if (registered || proposal) queueActiveRefresh(strapi);
       if (!registered) return wakeOrderRefresh(strapi, orderId);
-      queueActiveRefresh(strapi);
       queueOrderPin(strapi, orderId);
       await Promise.all([
         wakeOrderRefresh(strapi, orderId),

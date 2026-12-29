@@ -1,5 +1,11 @@
 const en = {
   "order.title": "Checkout details",
+  "order.proposal": "Proposed change",
+  "order.proposal.pending": "Waiting for the buyer’s approval",
+  "order.proposal.accepted": "The buyer approved the change",
+  "order.proposal.declined": "The buyer declined the change",
+  "order.proposal.superseded": "This proposal is no longer valid",
+  "order.proposal.unavailable": "The change is no longer available",
   "order.recipient": "Other recipient",
   "order.payment": "Payment method",
   "order.cod": "Cash on delivery",
@@ -12,6 +18,12 @@ const en = {
 
 const uk = {
   "order.title": "Дані оформлення",
+  "order.proposal": "Зміна замовлення",
+  "order.proposal.pending": "Чекаємо згоди покупця",
+  "order.proposal.accepted": "Покупець погодив зміну",
+  "order.proposal.declined": "Покупець відхилив зміну",
+  "order.proposal.superseded": "Пропозиція застаріла",
+  "order.proposal.unavailable": "Зміна більше недоступна",
   "order.recipient": "Інший отримувач",
   "order.payment": "Спосіб оплати",
   "order.cod": "Післяплата",

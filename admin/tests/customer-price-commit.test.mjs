@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { ORDER_UID } from "./order-fixtures.mjs";
+import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
 import { portalApp, EVENT } from "./support/portal.mjs";
 import { consent, priceFixture } from "./support/customer-pricing.mjs";
 
@@ -169,6 +169,123 @@ async function changeFixture(promo = false) {
   return { ...fixture, propose, decide, read, accept, q, order, snapshot, draft };
 }
 
+async function markPaid(order) {
+  const { saveComment, describeMessage } = await import("../src/order-telegram/comments.js");
+  const { runOrderCommand } = await import("../src/api/order/utils/order-commands.js");
+  const message = { message_id: 9901, date: Math.floor(Date.now() / 1000), from: { id: 42, first_name: "Staff" }, text: "💳" };
+  const comment = await saveComment(app.strapi, order.id, describeMessage(message, -1009876543210));
+  const result = await runOrderCommand(app.strapi, order.id, {
+    comment, author: { commentMessageId: message.message_id }, admin: true, command: { type: "payment", action: "paid" },
+  });
+  assert.equal(result.outcome, "payment");
+}
+
+async function queueState(order) {
+  const { loadActiveOrders } = await import("../src/order-telegram/active-pages.js");
+  const active = await loadActiveOrders(app.strapi, new Date());
+  return active.find((entry) => entry.id === order.id)?.proposalState;
+}
+
+test("a pending proposal follows status, payment and contact revisions with explicit fresh consent", async () => {
+  const { f, strapi } = app;
+  const { order, propose, read, decide, snapshot, q, coal } = await changeFixture();
+  const position = q.lines.find((line) => line.compositeId === coal.compositeId).lineId;
+  const { proposal } = await propose("remove", [{ position, quantity: 1 }], "client_refused");
+  const original = (await read()).body.proposal;
+  let current = original;
+  for (const change of [
+    () => f.updateOrder(order, { orderStatus: CONFIRMED }),
+    () => markPaid(order),
+    () => f.updateOrder(order, { address: "Different city" }),
+  ]) {
+    await change();
+    assert.equal((await decide(current)).status, 409);
+    assert.equal((await decide(current, "decline")).status, 409);
+    const next = (await read()).body.proposal;
+    assert.deepEqual(next, { ...original, revision: current.revision + 1 });
+    current = next;
+  }
+  assert.equal((await snapshot(2)).quote.totalKop, q.totalKop);
+  assert.deepEqual(await f.stock(coal), Array(4).fill(18));
+  const events = await strapi.db.query(EVENT).count();
+  const replies = await Promise.all([decide(current), decide(current)]);
+  assert.deepEqual(replies.map((r) => r.status), [200, 200]);
+  assert.equal((await decide(current, "decline")).status, 409);
+  assert.equal(await strapi.db.query(EVENT).count(), events + 1);
+  assert.equal((await snapshot(3)).quote.totalKop, proposal.totalKop);
+  assert.deepEqual(await f.stock(coal), Array(4).fill(19));
+  assert.equal((await read()).body.proposal, undefined);
+  assert.equal(await queueState(order), "accepted");
+});
+
+test("a closed order retires its live proposal and cannot revive it by reopening", async () => {
+  const { PROPOSAL } = await import("../src/customer-account/types.js");
+  const { f, strapi } = app;
+  for (const orderStatus of [CANCELLED, DONE]) {
+    const { propose, decide, order, read } = await changeFixture();
+    const { proposal } = await propose("remove", [{ position: 1, quantity: 1 }], "client_refused");
+    await f.updateOrder(order, { orderStatus });
+    const stored = await strapi.db.query(PROPOSAL).findOne({ where: { proposalId: proposal.proposalId } });
+    assert.equal(stored.state, "superseded");
+    assert.equal((await read()).body.proposal, undefined);
+    assert.equal((await decide(proposal)).status, 409);
+    await f.updateOrder(order, { orderStatus: PROCESSING });
+    assert.equal((await read()).body.proposal, undefined);
+    assert.equal((await decide(proposal, "decline")).status, 409);
+  }
+});
+
+test("the staff queue and post distinguish pending, declined and retired changes without exposing the offer", async (t) => {
+  const { registerOrderPosts } = await import("../src/order-telegram/posts.js");
+  const { loadActiveOrders, buildActivePages } = await import("../src/order-telegram/active-pages.js");
+  const { f, strapi } = app;
+  const { propose, decide, order, q, other, read } = await changeFixture(true);
+  const channelId = -1001234567890;
+  const config = strapi.config.get("order-telegram");
+  const edits = [];
+  const client = strapi.orderTelegramClient;
+  t.after(async () => {
+    await strapi.db.settleTransactionHooks();
+    strapi.config.set("order-telegram", config);
+    strapi.orderTelegramClient = client;
+  });
+  strapi.orderTelegramClient = { async call(method, params) {
+    if (method === "editMessageText") edits.push(params.text);
+  } };
+  strapi.config.set("order-telegram", {
+    botToken: "test-token", webhookSecret: "test-secret", channelId: String(channelId),
+    groupId: "-1009876543210", publicUrl: "https://admin.example.test", timeoutMs: 1000,
+  });
+  await registerOrderPosts(strapi, order.id, [{ messageId: 5533, text: "🔄 " + PROCESSING + "\nOriginal" }]);
+  await strapi.db.settleTransactionHooks();
+  const lines = [{ position: q.lines.find((l) => l.compositeId === other.compositeId).lineId, quantity: 1 }];
+  const { proposal } = await propose("remove", lines, "supplier_out");
+  const check = async (label, closed = false) => {
+    await strapi.db.settleTransactionHooks();
+    const orders = (await loadActiveOrders(strapi, new Date())).filter((entry) => entry.id === order.id);
+    const page = buildActivePages(channelId, orders)[0]([]);
+    if (closed) assert.equal(orders.length, 0);
+    else assert.match(page, label);
+    assert.match(edits.at(-1) ?? "", label);
+    for (const text of [page, ...edits]) {
+      assert.equal(text.includes(proposal.proposalId), false);
+      assert.doesNotMatch(text, /purchasePrice|privateTerms|Buyer|\+380/);
+    }
+  };
+  await check(/Чекаємо згоди/);
+  assert.equal((await decide(proposal, "decline")).status, 200);
+  await check(/Зміну відхилено/);
+  await f.updateOrder(order, { orderStatus: CONFIRMED });
+  assert.equal((await read()).body.proposal, undefined);
+  await check(/Зміну відхилено/);
+  const replacement = await propose("remove", lines, "client_refused");
+  await check(/Чекаємо згоди/);
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  await check(/Пропозиція застаріла/, true);
+  assert.equal((await decide(replacement.proposal)).status, 409);
+  assert.deepEqual(await f.stock(other), Array(4).fill(0));
+});
+
 test("explicit changes use frozen prices for restored units and current approval for new ones", async () => {
   const { f } = app;
   const { propose, decide, read, accept, q, order, snapshot, draft, coal, rule, approve } = await changeFixture();
@@ -242,7 +359,6 @@ test("new sale keeps one cost-code fee through a revision and cancellation never
   await accept(shortage.proposal);
   const pending = await propose("remove", [line(other)], "supplier_out");
   assert.equal(pending.outcome, "proposed");
-  const { CANCELLED } = await import("./order-fixtures.mjs");
   await f.updateOrder(order, { orderStatus: CANCELLED });
   assert.deepEqual(await f.stock(other), Array(4).fill(0));
 });
@@ -263,6 +379,7 @@ test("lost availability retires acceptance once, keeps quantities and permits de
     assert.equal((await decide(proposal)).body.error, "STALE_ORDER");
     const blocked = (await read()).body.proposal;
     assert.equal(blocked.unavailable, true);
+    assert.equal(await queueState(order), "unavailable");
     assert.equal(blocked.revision, proposal.revision + 1);
     assert.notEqual(blocked.proposalId, proposal.proposalId);
     assert.equal((await decide(proposal)).status, 409);
@@ -274,7 +391,6 @@ test("lost availability retires acceptance once, keeps quantities and permits de
 });
 
 test("supplier shortages retire on a fresh reservation and follow the affected position", async () => {
-  const { CANCELLED, PROCESSING } = await import("./order-fixtures.mjs");
   const { f } = app;
   const { propose, accept, decide, q, coal, other, order } = await changeFixture(true);
   const line = (sku, quantity = 1) => ({ position: q.lines.find((l) => l.compositeId === sku.compositeId).lineId, quantity });
@@ -323,12 +439,12 @@ test("cards and detail read the same sale, including the fee and savings after c
 
 test("closed sales refuse additions and empty proposals cancel only on explicit agreement", async () => {
   const { f } = app;
-  const { CONFIRMED, DONE, CANCELLED } = await import("./order-fixtures.mjs");
   const { propose, accept, order, q, coal, read } = await changeFixture();
   const all = q.lines.map(({ lineId: position, quantity }) => ({ position, quantity }));
   const removed = await propose("remove", all, "client_refused");
   assert.equal(removed.outcome, "proposed");
   assert.equal((await read()).body.statusCode, "processing");
+  await accept(removed.proposal);
   await accept(removed.proposal);
   assert.equal((await read()).body.status, CANCELLED);
   assert.deepEqual(await f.stock(coal), Array(4).fill(20));

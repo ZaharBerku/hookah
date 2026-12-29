@@ -619,8 +619,10 @@ const changeOrderItems = async (
         });
       if (nextSale) await commitPricing(strapi, context, nextSale);
       await insertRecords(trx, changes, orderId, records, author);
-      await recordChange(strapi, context, "items", "command", { content: true });
-      await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
+      await recordChange(strapi, context, "items", "command", { content: true, accepting: Boolean(approval) });
+      const refresh = strapi.service(ORDER_REFRESH_UID);
+      if (approval) await refresh.schedule(context, orderId, { proposal: true });
+      else await refresh.record(trx, orderId);
       await publishStockMove(strapi, {
         trx, onCommit,
         reason: PUBLICATION_REASON,

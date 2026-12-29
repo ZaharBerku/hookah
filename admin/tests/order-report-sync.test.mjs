@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
-import { CANCELLED, DONE, ORDER_UID, createOrderFixtures } from "./order-fixtures.mjs";
+import { CANCELLED, DONE, ORDER_UID, PROCESSING, createOrderFixtures } from "./order-fixtures.mjs";
 import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { dialect, startStrapi } from "./support/strapi.mjs";
 
@@ -10,6 +10,7 @@ const { SHEET_LOCK_KEY, ensureLayout, syncOrderToSheet } = require("../src/order
 const { resetLayoutCache, writeRange } = require("../src/order-report/layout.js");
 const { dateSerial } = require("../src/order-report/model.js");
 const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
+const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
 const { TRACKING, SHIPMENTS, recipientKey } = require("../src/order-tracking/store");
 const { REASON } = require("../src/order-telegram/texts.js");
 
@@ -957,6 +958,48 @@ test("cost sales keep buyer packing separate from the effective expense through 
   assert.deepEqual(service().slice(5, 10), [0, 20, 0, undefined, 50]);
   assert.equal(packingOf(fake, order), 35);
   assert.equal(fake.cell(INCOME, "W2"), undefined);
+
+  await f.updateOrder(order, { orderStatus: PROCESSING });
+  await sync(fake, order);
+  assert.deepEqual(fake.rowValues(INCOME, 2).slice(5, 8), [5, 496.9, PROCESSING]);
+  assert.equal(packingOf(fake, order), 35);
+  assert.deepEqual(service().slice(5, 10), [1, 20, 0, undefined, 50]);
+  assert.equal(fake.cell(POSITIONS, "J" + row(costPosition)), 10);
+  assert.deepEqual(await sync(fake, order), { income: "unchanged", positions: 0, changes: 0 });
+  assert.equal(fake.rowsOf(POSITIONS).filter((cells) => cells[12] === key("packing")).length, 1);
+});
+
+test("adding the first qualifying item creates one packing row even after a failed sync and retry", async () => {
+  const { coal } = await f.sharedRecords();
+  const { name } = await f.createPromocode({ categories: [coal.documentId], usePurchasePrice: true });
+  const regular = await f.createProduct({ name: "Hose", category: "tobacco", price: 150 });
+  const line = { compositeId: regular.compositeId, quantity: 1 };
+  const { quoteId } = await quotePromocode(strapi, { name, items: [line] });
+  const order = await f.createOrder([{ ...line, promoQuoteId: quoteId }], { promocode: name });
+  const fake = createFakeSheet();
+  const packingRows = () => fake.rowsOf(POSITIONS).filter((cells) => cells[12] === order.documentId + ":packing");
+  await sync(fake, order);
+  assert.equal(fake.cell(INCOME, "G2"), 150);
+  assert.equal(packingOf(fake, order), "");
+  assert.deepEqual(packingRows(), []);
+
+  const cost = await f.createProduct({ name: "Coal", price: 200, purchasePrice: 123.45 });
+  await f.linkSupplier(cost);
+  await change(order, "add", null, [{ compositeId: cost.compositeId, odId: cost.odId, quantity: 2 }]);
+  fake.failNext("batchUpdate", new Error("HTTP 503"));
+  await assert.rejects(sync(fake, order), /HTTP 503/);
+  assert.deepEqual(packingRows(), []);
+  await sync(fake, order);
+  assert.deepEqual(fake.rowValues(INCOME, 2).slice(5, 7), [3, 416.9]);
+  assert.equal(packingOf(fake, order), 20);
+  const added = keyedRow(fake, order.documentId + ":2");
+  assert.deepEqual(fake.rowValues(POSITIONS, added).slice(5, 10), [2, 123.45, 0, undefined, 0]);
+  const packing = keyedRow(fake, order.documentId + ":packing");
+  assert.deepEqual(fake.rowValues(POSITIONS, packing).slice(5, 10), [1, 20, 0, undefined, 100]);
+  const writes = fake.writes().length;
+  assert.deepEqual(await sync(fake, order), { income: "unchanged", positions: 0, changes: 0 });
+  assert.equal(fake.writes().length, writes);
+  assert.equal(packingRows().length, 1);
 });
 
 test("partial cash uses new margins, then follows manual shares without changing status", async (t) => {

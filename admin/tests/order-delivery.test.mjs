@@ -253,6 +253,37 @@ const refuseCommit = async (t, table, condition = "true") => {
 };
 
 describe("a delivery over HTTP", () => {
+  test("a multipart cost delivery checks frozen packing before sending and on recovery", async () => {
+    const own = await f.createProduct({ name: "Own", price: 180, purchasePrice: 123.45 });
+    const { order } = await f.createCostOrder([...longItems, { compositeId: own.compositeId, quantity: 1 }], {
+      idempotencyKey: randomUUID(), address: "City", phoneNumber: "+380000000000",
+    });
+    const parts = await render(order);
+    assert.ok(parts.length > 1);
+    assert.ok(parts.every(({ snapshot }) => snapshot.version === 2));
+    assert.match(parts.at(-1).text, /До сплати:<\/b> 1930\.35 грн/);
+    const moved = structuredClone(parts);
+    const lines = moved.flatMap(({ snapshot }) => snapshot.lines);
+    lines.find(({ promoPricing }) => promoPricing.packingKop > 0).promoPricing.packingKop = 0;
+    lines.find(({ compositeId }) => compositeId === own.compositeId).promoPricing.packingKop = 2000;
+    const wrong = await call(order, "claim-notification", { delivery: { version: 1, owner: sender(), parts: moved } });
+    assert.equal(wrong.status, 409);
+    assert.deepEqual(await state(order), { ...PENDING, parts: null });
+    assert.equal((await sweep()).sent, 1);
+    const rows = await assertRegistered(order, parts);
+    assert.equal(await linesMatchPost(strapi, await read(order)), true);
+    const forget = () => f.orders().where("id", order.id).update({ notified_at: null, posted_at: null, notify_claimed_at: null });
+    await forget();
+    assert.equal((await repost(order)).outcome, "sent");
+    assert.equal(telegram.messages.length, parts.length);
+    await forget();
+    for (const [i, row] of rows.entries()) {
+      await f.db("order_posts").where({ id: row.id }).update({ snapshot: JSON.stringify(moved[i].snapshot) });
+    }
+    assert.equal((await deliver(order)).reason, "CONFLICT");
+    assert.equal(telegram.messages.length, parts.length);
+  });
+
   for (const [name, create, count] of [["short", shortOrder, 1], ["long", longOrder, 2]]) {
     test(`a ${name} order is sent in parts and registered exactly as rendered`, async () => {
       const order = await create();

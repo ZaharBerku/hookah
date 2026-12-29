@@ -419,9 +419,43 @@ test("an odId reused by another product moves no stock on cancel or restore", as
     error.message,
     new RegExp(`odId ${coal.odId} now belongs to a product not named "Coal"`)
   );
+  assert.match(error.message, /Set the compositeId/);
   assert.equal(await f.statusOf(order), CANCELLED);
   assert.deepEqual(await f.stock(mint), [5, 5, 5, 5]);
   assert.deepEqual(await f.stock(bamboo), [5, 5, 5, 5]);
+});
+
+test("restoring a confirmed promo order never suggests editing a frozen product id", async () => {
+  const { order, cost, fallback } = await f.createCostOrder();
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  const original = await f.storedItems(order);
+  const replacement = await f.catalog.ukOnly(5);
+  await f.products().where("document_id", cost.documentId).delete();
+  await f.products().where("document_id", replacement.documentId).update({ od_id: cost.odId });
+
+  const checkRestore = async (reason) => {
+    const error = await assertRejected(f.updateOrder(order, { orderStatus: PROCESSING }), "INVALID_ORDER");
+    assert.match(error.message, reason);
+    assert.match(error.message, /confirmed promo items cannot be edited/i);
+    assert.doesNotMatch(error.message, /Set the compositeId/);
+    assert.equal(await f.statusOf(order), CANCELLED);
+    assert.equal(await f.isReserved(order), false);
+    assert.deepEqual(await f.stock(replacement), [5, 5]);
+    assert.deepEqual(await f.stock(fallback), [2, 2]);
+  };
+  await checkRestore(/now belongs to a product not named/);
+  const twin = await f.catalog.bamboo();
+  await f.products().where("document_id", twin.documentId).update({ od_id: cost.odId });
+  await checkRestore(/matches several products/);
+  assert.deepEqual(await f.stock(twin), [5, 5, 5, 5]);
+  const edited = original.map((line) => line.compositeId === cost.compositeId
+    ? { ...line, compositeId: replacement.compositeId }
+    : line);
+  await assertRejected(f.updateOrder(order, { order: edited }), "INVALID_ORDER");
+  assert.deepEqual(await f.storedItems(order), original);
+
+  await f.orders().where("id", order.id).update({ order: JSON.stringify([]) });
+  await checkRestore(/items are empty or invalid/);
 });
 
 test("a legacy line whose odId matches several products moves no stock", async () => {

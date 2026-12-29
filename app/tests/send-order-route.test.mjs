@@ -968,3 +968,78 @@ test("the lookup after a create may be sent again until the end of the budget", 
   assert.equal(cms.orders.length, 1);
   assert.equal(sent.length, 1);
 });
+
+test("a lookup-only retry distinguishes a missing order from a failed order while a timed-out create commits", async (t) => {
+  let commit;
+  const cms = stubCms(t, {
+    ip: "21.1.0.43",
+    callMs: ({ kind }) => (kind === "CreateOrder" ? 20_000 : 0),
+    intercept: ({ kind, variables, store }) => {
+      if (kind !== "CreateOrder") return;
+      commit = () => store(variables.data);
+      return refuse();
+    }
+  });
+  const order = {
+    ...JSON.parse(validOrder(903)),
+    promocode: "WINTER",
+    promoQuoteId: "a".repeat(64)
+  };
+  const lookup = () => post(JSON.stringify({ ...order, replayOnly: true }));
+  const timedOut = await post(JSON.stringify(order));
+  assert.equal(timedOut.status, 502);
+  assert.deepEqual(cms.createTimeouts(), [3000]);
+  const missing = await lookup();
+  assert.equal(missing.status, 409);
+  assert.deepEqual(await missing.json(), { error: "ORDER_NOT_FOUND" });
+  assert.equal(cms.orders.length, 0);
+  assert.equal(sent.length, 0);
+  commit();
+  const replay = await lookup();
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).ok, true);
+  assert.equal(cms.count("CreateOrder"), 1);
+  assert.equal(cms.orders.length, 1);
+  assert.equal(sent.length, 1);
+});
+
+test("quoted orders cannot be cached, and a changed price creates nothing until a new confirmation", async (t) => {
+  const cms = stubCms(t, {
+    ip: "21.1.0.42",
+    intercept: ({ kind, attempt }) =>
+      kind === "CreateOrder" && attempt === 1
+        ? Response.json({
+            errors: [
+              {
+                extensions: {
+                  error: {
+                    details: { code: "PROMOCODE_CHANGED", purchasePrice: 25 }
+                  }
+                }
+              }
+            ]
+          })
+        : undefined
+  });
+  const checkout = (index, extra = {}) =>
+    JSON.stringify({
+      ...JSON.parse(validOrder(index)),
+      promocode: "WINTER",
+      promoQuoteId: "a".repeat(64),
+      ...extra
+    });
+  const changed = await post(checkout(901));
+  assert.equal(changed.status, 409);
+  assert.deepEqual(await changed.json(), { error: "PROMOCODE_CHANGED" });
+  assert.equal(cms.orders.length, 0);
+  assert.equal(sent.length, 0);
+  const next = { promoQuoteId: "b".repeat(64) };
+  const response = await post(checkout(902, next));
+  assert.equal(response.status, 200);
+  assert.equal(cms.orders[0].order[0].promoQuoteId, next.promoQuoteId);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const replay = await post(checkout(902, { ...next, replayOnly: true }));
+  assert.equal(replay.status, 200);
+  assert.equal(cms.count("CreateOrder"), 2);
+  assert.equal(cms.orders.length, 1);
+});

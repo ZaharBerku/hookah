@@ -1138,3 +1138,74 @@ test("the addition rejects a quantity above the order limit before moving stock"
   );
   assert.equal((await add(order, [addLine(at(1), 20)])).applied[0].quantity, 20);
 });
+
+test("only marked cost lines keep kopecks, and packing is included once in both totals", () => {
+  const item = { price: 123.45, quantity: 2, discount: 0 };
+  const cost = { ...item, promoPricing: { status: "cost", packingKop: 2000 } };
+  assert.deepEqual(orderAmounts([item]), { amount: 246, amountWithDiscount: 246 });
+  assert.deepEqual(orderAmounts([{ price: 399, quantity: 2, discount: 12 }]), { amount: 798, amountWithDiscount: 702 });
+  assert.deepEqual(orderAmounts([cost, { ...cost, quantity: 1 }]), { amount: 390.35, amountWithDiscount: 390.35 });
+  assert.deepEqual(orderAmounts([cost, { price: 100, quantity: 1, discount: 10 }, { price: 50, quantity: 1 }]), {
+    amount: 416.9, amountWithDiscount: 406.9,
+  });
+});
+
+test("removal, restore and additions preserve the agreed scope, original prices and one packing charge", async () => {
+  const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
+  const { coal, tobacco } = await f.sharedRecords();
+  const cost = await f.createProduct({ name: "Agreed", price: 200, purchasePrice: 123.45, stock: 10 });
+  const fallback = await f.createProduct({ name: "Exception", price: 100, discount: 10 });
+  const regular = await f.createProduct({ name: "Unselected", price: 50, category: "tobacco", purchasePrice: 30, stock: 4 });
+  for (const product of [cost, fallback, regular]) await f.linkSupplier(product);
+  const promo = await f.createPromocode({ usePurchasePrice: true, categories: [coal.documentId] });
+  const items = [addLine(cost, 2), addLine(fallback), addLine(regular)];
+  const { quoteId } = await quotePromocode(strapi, { name: promo.name, items });
+  const order = await f.createOrder([{ ...items[0], promoQuoteId: quoteId }, ...items.slice(1)], { promocode: promo.name });
+  const first = await f.storedItems(order);
+  const position = first.findIndex((item) => item.compositeId === cost.compositeId) + 1;
+  assert.deepEqual(orderAmounts(first), { amount: 416.9, amountWithDiscount: 406.9 });
+  assert.deepEqual(first.find((item) => item.compositeId === fallback.compositeId).promoPricing, { status: "fallback", packingKop: 0 });
+  assert.deepEqual(first.find((item) => item.compositeId === regular.compositeId).promoPricing, { status: "regular", packingKop: 0 });
+
+  const promos = strapi.documents("api::promocode.promocode");
+  await promos.update({ documentId: promo.documentId, status: "published", data: { usePurchasePrice: false, categories: [tobacco.documentId] } });
+  await f.products().where("document_id", cost.documentId).update({ purchase_price: 112.34 });
+  strapi.config.set("order-report.packingFee", 55);
+  try {
+    assert.equal((await remove(order, REASON.clientRefused, [line(position, 1)])).totals.amountWithDiscount, 283.45);
+    assert.equal((await remove(order, REASON.clientRefused, [line(position)])).totals.amountWithDiscount, 140);
+    assert.equal((await restore(order, [line(position)])).totals.amountWithDiscount, 406.9);
+    const added = await add(order, [addLine(cost, 2), addLine(regular)]);
+    assert.deepEqual(added.applied.map((item) => item.amount), [224.68, 50]);
+    assert.equal(added.totals.amountWithDiscount, 681.58);
+    await promos.delete({ documentId: promo.documentId });
+    const next = await add(order, [addLine(cost)]);
+    assert.equal(next.missingPromocode, undefined);
+    assert.equal(next.applied[0].amount, 112.34);
+    assert.equal(next.totals.amountWithDiscount, 793.92);
+    assert.equal((await remove(order, REASON.clientRefused, [line(position), line(4), line(6)])).totals.amountWithDiscount, 190);
+    assert.equal((await restore(order, [line(4)])).totals.amountWithDiscount, 434.68);
+    const view = await loadOrderView(strapi, order.id);
+    assert.equal(view.originalTotals.amountWithDiscount, 406.9);
+    assert.deepEqual(view.positions[3].promoPricing, { status: "cost", packingKop: 2000 });
+    assert.equal(view.totals.amountWithDiscount, 434.68);
+    const restored = (await f.storedItems(order)).find((item) => item.position === 4);
+    assert.equal(restored.price, 112.34);
+    assert.deepEqual(restored.promoPricing, { status: "cost", packingKop: 2000 });
+  } finally {
+    strapi.config.set("order-report.packingFee", 20);
+  }
+});
+
+test("turning an existing code into a cost code does not change percentage orders", async () => {
+  const { coal } = await f.sharedRecords();
+  const product = await f.createProduct({ name: "Old purchase", price: 399, purchasePrice: 123.45, stock: 3 });
+  const promo = await f.createPromocode({ categories: [coal.documentId], discount: 12 });
+  const order = await f.createOrder([addLine(product)], { promocode: promo.name });
+  await strapi.documents("api::promocode.promocode").update({
+    documentId: promo.documentId, status: "published", data: { usePurchasePrice: true },
+  });
+  const result = await add(order, [addLine(product)]);
+  assert.deepEqual(result.totals, { amount: 798, amountWithDiscount: 702 });
+  assert.equal((await f.storedItems(order))[1].promoPricing, undefined);
+});

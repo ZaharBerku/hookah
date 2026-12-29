@@ -4,7 +4,9 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { patchPostTexts, postMatchesItems } = require("../src/order-telegram/post-body");
+const { patchPostTexts, postMatchesItems, readTextDisplay } = require("../src/order-telegram/post-body");
+const { matchesDisplay } = require("../src/order-telegram/post-display");
+const { readOrderDisplay } = require("../src/order-telegram/post-reads");
 
 const fixtures = Object.fromEntries(
   JSON.parse(
@@ -16,6 +18,74 @@ const fixtures = Object.fromEntries(
 );
 
 const NONE = { client_refused: 0, supplier_out: 0 };
+
+const costCopy = () => {
+  const { messages, input } = fixtures["cost-and-packing"];
+  const lines = input.items.map((item, i) => ({
+    ...structuredClone(item), id: null, odId: null, position: i + 1, titleLine: 11 + i * 5,
+  }));
+  const summary = { startLine: 27, totalsLine: 29, packingKop: 2000 };
+  return [{ messageId: 1, text: messages[0], snapshot: { version: 2, part: 1, total: 1, lines, summary } }];
+};
+
+test("cost snapshots verify the displayed fee, line amount, both totals and each item's terms", () => {
+  const { input, messages } = fixtures["cost-and-packing"];
+  const display = readOrderDisplay(costCopy());
+  assert.deepEqual(display?.totals, [416.9, 406.9]);
+  assert.equal(matchesDisplay(display, input.items), true);
+  const changed = structuredClone(input.items);
+  changed[0].promoPricing.packingKop = 0;
+  assert.equal(matchesDisplay(display, changed), false);
+  assert.equal(readTextDisplay(messages), null);
+  assert.equal(postMatchesItems(messages, input.items), false);
+  for (const damage of [
+    (post) => { post.snapshot.version = 1; },
+    (post) => { post.snapshot.version = 3; },
+    (post) => { delete post.snapshot.lines[1].promoPricing; },
+    (post) => { post.snapshot.lines[0].promoPricing.extra = true; },
+    (post) => { post.snapshot.lines[0].promoPricing.packingKop = 0; },
+    (post) => { post.snapshot.lines[1].promoPricing.status = "other"; },
+    (post) => { post.snapshot.lines[1].promoPricing.packingKop = 2000; },
+    (post) => { post.snapshot.lines[2].promoPricing.packingKop = -1; },
+    (post) => { post.snapshot.summary.packingKop = 1000; },
+    (post) => { post.snapshot.summary.extra = true; },
+    (post) => { post.text = post.text.replace("20 грн", "22 грн"); },
+    (post) => { post.text = post.text.replace("246.90", "246.91"); },
+    (post) => { post.text = post.text.replace("416.90", "416.91"); },
+    (post) => { post.text = post.text.replace("406.90", "406.89"); },
+    (post) => { post.text = post.text.replace("406.90", "406.900"); },
+    (post) => { post.text = post.text.replace("406.90", "406.90.90"); },
+  ]) {
+    const posts = costCopy();
+    damage(posts[0]);
+    assert.equal(readOrderDisplay(posts), null, String(damage));
+  }
+});
+
+test("cost edits replace complete decimal values and move packing with overflowing totals", () => {
+  const { input, messages } = fixtures["cost-and-packing"];
+  const display = readOrderDisplay(costCopy());
+  const view = {
+    changed: true,
+    positions: input.items.map((item, i) => ({
+      ...item, position: i + 1, originalQuantity: item.quantity, quantity: 1, removed: NONE,
+    })),
+    totals: { amount: 293.45, amountWithDiscount: 283.45 },
+    originalTotals: { amount: 416.9, amountWithDiscount: 406.9 },
+  };
+  const edited = patchPostTexts(messages, view, { display });
+  assert.match(edited?.[0] ?? "", /Сума:<\/b> 123\.45 грн/);
+  assert.match(edited[0], /До сплати:<\/b> 283\.45 грн \(було 406\.90\)/);
+  assert.equal(patchPostTexts(messages, view), null);
+  const parts = patchPostTexts(messages, view, {
+    display, fits: (text, index) => index > 0 || !text.includes("До сплати:"),
+  });
+  assert.doesNotMatch(parts[0], /Пакування:|До сплати:/);
+  assert.match(parts[1], /Пакування:<\/b> 20 грн/);
+  assert.match(parts[1], /До сплати:<\/b> 283\.45 грн/);
+  view.positions[0].promoPricing = { status: "cost", packingKop: 0 };
+  assert.equal(patchPostTexts(messages, view, { display }), null);
+});
 
 const postedTotals = (name) => {
   const text = fixtures[name].messages.join("\n");

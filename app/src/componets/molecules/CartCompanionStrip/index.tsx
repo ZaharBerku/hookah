@@ -159,7 +159,7 @@ function useCompanionStrip({
         discount: item.discount
       }
     });
-    trackCompanionAdd(item, index, list);
+    trackCompanionAdd(cart, item, index, list);
     cart.refetchProductsInTheCart({ quiet: true });
     timers.current.push(
       window.setTimeout(() => {

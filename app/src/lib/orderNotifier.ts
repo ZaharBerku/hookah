@@ -48,7 +48,8 @@ const parseStoredItems = (order: unknown): StoredOrderItem[] => {
     name: typeof item?.name === "string" ? item.name : "",
     price: toNumber(item?.price),
     discount: item?.discount ? toNumber(item.discount) : 0,
-    quantity: toNumber(item?.quantity)
+    quantity: toNumber(item?.quantity),
+    promoPricing: item?.promoPricing
   }));
 };
 

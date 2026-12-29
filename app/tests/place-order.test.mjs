@@ -252,7 +252,7 @@ test("creates the order from database ids and notifies from the stored order", a
     /^🔄 В обробці\n\s+№ 7\n\s+🔔 <b>Нове замовлення<\/b>/
   );
   assert.match(messages[0], /<b>Назва:<\/b> Bamboo/);
-  assert.match(messages[0], /<b>Ціна:<\/b>  300грн/);
+  assert.match(messages[0], /<b>Ціна:<\/b> {2}300грн/);
   assert.match(messages[0], /<b>Знижка:<\/b> 10%/);
   assert.match(messages[0], /Загальна сума:<\/b> 600 грн/);
   assert.match(messages[0], /Загальна сума зі знижкою:<\/b> 540 грн/);
@@ -896,6 +896,10 @@ test("an unreserved order past the reservation window is reported as failed", as
     status: 409,
     body: { error: "ORDER_FAILED" }
   });
+  assert.deepEqual(await placeOrder(request({ replayOnly: true }), deps()), {
+    status: 409,
+    body: { error: "ORDER_FAILED" }
+  });
   lookupResponse = lookupWith("2026-01-02T03:03:35.000Z");
   assert.deepEqual(await placeOrder(request(), deps()), {
     status: 409,
@@ -1202,6 +1206,9 @@ test("a lookup forbidden for the token is logged and does not block the order", 
     logged.some(([text]) => /lacks the Order "find" permission/.test(text))
   );
   assert.doesNotMatch(inspect(logged, { depth: null }), /private-buyer/);
+  const lookup = await placeOrder(request({ replayOnly: true }), deps());
+  assert.deepEqual(lookup, { status: 502, body: { error: "UPSTREAM_ERROR" } });
+  assert.equal(created().length, 1);
 });
 
 test("rejected attempts that reach Strapi use a budget they never get back", async () => {
@@ -2347,6 +2354,31 @@ test("an accepted order returns a receipt of its recorded discounted lines", asy
   assert.match(messages[0], /Загальна сума зі знижкою:<\/b> 982 грн/);
 });
 
+test("a confirmed cost sale exposes only the sale receipt and its one packing charge", async () => {
+  createResponse = basketRecord({
+    order: basketLines.map((line) => ({
+      ...line,
+      price: 123.45,
+      discount: 0,
+      purchasePrice: 250,
+      promoPricing: { status: "cost", packingKop: 2000 }
+    })),
+    promocodeDiscount: 0
+  });
+  const result = await placeOrder(basketRequest(), deps());
+  assert.deepEqual(
+    result.body,
+    accepted(true, {
+      ...basketReceipt,
+      value: 637.25,
+      packing: 20,
+      items: basketReceipt.items.map((item) => ({ ...item, price: 123.45 }))
+    })
+  );
+  assert.match(messages[0], /До сплати:<\/b> 637\.25 грн/);
+  assert.doesNotMatch(JSON.stringify(cms.registered), /purchasePrice/);
+});
+
 test("the receipt comes from the recorded order, not the submitted cart", async () => {
   createResponse = storedOrder({
     order: [{ ...basketLines[0], quantity: 4, price: 310, discount: 0 }]
@@ -2762,4 +2794,104 @@ test("checkout registers the display snapshot with the stored product ids and pr
     ["Bamboo", 2, 300, 10]
   );
   assert.doesNotMatch(JSON.stringify(result.body), /snapshot|titleLine/);
+});
+
+test("quoted orders include only the confirmation in the hash and the first merged line", async () => {
+  const promoQuoteId = "a".repeat(64);
+  const promocode = "WINTER";
+  const items = [
+    { compositeId: "20-coal", quantity: 1, promoQuoteId: "forged" },
+    { compositeId: "10-bamboo", quantity: 2, purchasePrice: 1 },
+    { compositeId: "20-coal", quantity: 1 }
+  ];
+  await placeOrder(request({ items, promocode, promoQuoteId }), deps());
+  const { order, requestHash } = created()[0].variables.data;
+  assert.deepEqual(order, [
+    { compositeId: "20-coal", odId: 20, quantity: 2, promoQuoteId },
+    { compositeId: "10-bamboo", odId: 10, quantity: 2 }
+  ]);
+  assert.equal(
+    requestHash,
+    hashOf(
+      [
+        ["10-bamboo", 2],
+        ["20-coal", 2]
+      ],
+      { promocode, promoQuoteId }
+    )
+  );
+  lookupReturns(
+    existingOrder({ requestHash, notifiedAt: "2026-01-02T03:04:05.000Z" })
+  );
+  catalogue = { uk: [], ru: [] };
+  assert.equal(
+    (
+      await placeOrder(
+        request({ items, promocode, promoQuoteId, replayOnly: true }),
+        deps()
+      )
+    ).status,
+    200
+  );
+  for (const different of ["b".repeat(64), undefined]) {
+    const response = await placeOrder(
+      request({ items, promocode, promoQuoteId: different }),
+      deps()
+    );
+    assert.equal(response.body.error, "IDEMPOTENCY_CONFLICT");
+  }
+  assert.equal(created().length, 1);
+});
+
+test("quoted attempts need a code and a valid confirmation and never create during a lookup-only retry", async () => {
+  for (const promoQuoteId of [null, 123, "a", "G".repeat(64), "a".repeat(65)]) {
+    assert.equal(
+      (await placeOrder(request({ promocode: "WINTER", promoQuoteId }), deps()))
+        .status,
+      400
+    );
+  }
+  assert.equal(
+    (await placeOrder(request({ promoQuoteId: "a".repeat(64) }), deps()))
+      .status,
+    400
+  );
+  assert.deepEqual(calls, []);
+  const answer = await placeOrder(request({ replayOnly: true }), deps());
+  assert.deepEqual(answer, { status: 409, body: { error: "ORDER_NOT_FOUND" } });
+  assert.deepEqual(created(), []);
+  assert.equal(calls.length, 1);
+});
+
+test("quoted price changes are definitive and require a fresh order confirmation", async () => {
+  const { shouldKeepIdempotencyKey } = load(
+    resolve(src, "utils/helpers/shouldKeepIdempotencyKey.ts")
+  );
+  createResponse = {
+    errors: [
+      {
+        extensions: {
+          error: { details: { code: "PROMOCODE_CHANGED", purchasePrice: 200 } }
+        }
+      }
+    ]
+  };
+  const result = await placeOrder(
+    request({ promocode: "WINTER", promoQuoteId: "a".repeat(64) }),
+    deps()
+  );
+  assert.deepEqual(result, {
+    status: 409,
+    body: { error: "PROMOCODE_CHANGED" }
+  });
+  assert.equal(
+    shouldKeepIdempotencyKey(result.status, result.body.error),
+    false
+  );
+  assert.deepEqual(messages, []);
+  assert.equal(created().length, 1);
+  assert.equal(
+    calls.filter(({ text }) => text.includes("GetOrderByKey")).length,
+    1
+  );
 });

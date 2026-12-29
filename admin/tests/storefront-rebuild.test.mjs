@@ -448,7 +448,7 @@ describe("createPageRebuilder", () => {
     assert.deepEqual(h.warmed, [["/uk/hookah/alpha/1-item"], ["/uk/hookah/alpha/2-item"]]);
   });
 
-  test("a full refresh, alone or merged in, is left to the visitors", async () => {
+  test("a full refresh and a change that no longer fits the run are left to the visitors", async () => {
     const h = harness();
     h.rebuilder.request({ all: true });
     assert.deepEqual(h.pending(), []);
@@ -459,7 +459,8 @@ describe("createPageRebuilder", () => {
     assert.deepEqual(h.pending().length, 1);
     assert.match(h.logs.at(-1), /Too many products changed at once/);
     await h.fire();
-    assert.deepEqual(h.warmed, []);
+    assert.deepEqual(h.resolved, [{ products: many }], "the changes collected before it are still rebuilt");
+    assert.deepEqual(h.pending(), []);
   });
 
   test("a failed resolution is logged and the next change still runs", async () => {

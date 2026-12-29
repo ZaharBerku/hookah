@@ -2143,6 +2143,22 @@ describe("storefront refresh in a running Strapi", () => {
         assert.equal(state.revision, before.revision + 1, "the stock move has exactly one publication");
         const { products, ...listings } = stockMove("coal", coal);
         assert.deepEqual(covering, { epoch: state.epoch, revision: state.revision, ...listings });
+        const locked = new Client({ connectionString: process.env.DATABASE_URL });
+        await locked.connect();
+        const quiet = captureWarnings();
+        try {
+          await locked.query("begin");
+          await locked.query(`lock table ${strapi.db.metadata.get("api::type.type").tableName} in access exclusive mode`);
+          const startedAt = Date.now();
+          const unlisted = await orderPublication({ order: order.id });
+          assert.deepEqual(await unlisted.json(), { epoch: state.epoch, revision: state.revision });
+          assert.ok(Date.now() - startedAt < 1500, "listings that cannot be read do not hold the answer");
+          assert.match(quiet.warnings.at(-1), /listings of order \d+ could not be read: .*timeout/);
+        } finally {
+          await locked.query("rollback");
+          await locked.end();
+          quiet.restore();
+        }
         const again = await orderPublication({ order: order.id });
         assert.deepEqual(await again.json(), covering, "asking again publishes nothing more");
         await settled();

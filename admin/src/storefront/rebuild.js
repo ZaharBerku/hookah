@@ -22,7 +22,7 @@ const DELAY_MS = 6000;
 const QUIET_MS = 3 * 60 * 1000;
 // Changes that never pause still get their pages opened.
 const MAX_WAIT_MS = 15 * 60 * 1000;
-const RENDERED = ["MISS", "REVALIDATED", "EXPIRED"];
+const RENDERED = ["MISS", "REVALIDATED"];
 const CACHED = ["HIT", "STALE", "PRERENDER"];
 const SITEMAP_TTL_MS = 6 * 60 * 60 * 1000;
 const SITEMAP_RETRY_MS = 60_000;
@@ -46,11 +46,7 @@ const isHome = (path) => {
   return segments.length === 0 || (segments.length === 1 && LOCALES.includes(segments[0]));
 };
 
-/**
- * The key of the narrowest listing a path belongs to, as the storefront tags it: its brand, else its
- * type, else the section. Brands and types are the ones product addresses use, so a city or a
- * selection page counts as part of the listing above it.
- */
+/** The storefront's key of the listing a path belongs to; a city or a selection page has the key of the one above. */
 const listKeyOf = (path, slugs) => {
   const [section, ...rest] = segmentsOf(path);
   const brand = rest.findLast((segment) => slugs.has(`${section}:b:${segment}`));
@@ -81,10 +77,7 @@ const indexPaths = (paths, compositeIds) => {
   };
 };
 
-/**
- * The changed products' pages first, then the home pages and the listings the change is limited to,
- * or every listing of the products' sections when it is not limited.
- */
+/** Product pages first, then the home pages and the change's listings, or whole sections when it names none. */
 const pathsOf = ({ products, listings }, { compositeIds, sections, lists }) => {
   const pages = compositeIds.flatMap((id) => products.get(id) ?? []);
   const affected = listings
@@ -144,10 +137,8 @@ const createPathResolver = ({
 
 /**
  * Requests the pages of delivered changes one run at a time, so the storefront rebuilds them before
- * a visitor has to wait. A run starts once changes have paused for `quietMs`, or `maxWaitMs` after the
- * first of them, and never sooner than `delayMs` after the last deletion. A settle pass deletes pages
- * again without being a new change, so it does not prolong the pause. Changes that arrive during a run
- * merge into the next one; a full refresh is left to the visitors.
+ * a visitor has to wait. A settle pass deletes pages again without being a new change, so it does not
+ * prolong the pause a run waits for. A full refresh is left to the visitors.
  */
 const createPageRebuilder = ({
   resolve,
@@ -206,12 +197,9 @@ const createPageRebuilder = ({
     request(scope, { settle = false } = {}) {
       if (stopped || !scope || scope.all) return;
       const merged = mergeChanges(pending, scope);
-      if (merged.all) {
-        log("Too many products changed at once to rebuild their storefront pages");
-        take();
-        return;
-      }
-      pending = merged;
+      if (merged.all) log("Too many products changed at once to rebuild the storefront pages of the last change");
+      else pending = merged;
+      if (!pending) return;
       deletedAt = now();
       if (!settle) {
         firstChangeAt ??= deletedAt;

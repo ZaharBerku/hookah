@@ -7,6 +7,8 @@ const { readCatalogState, stockChangeOfProducts } = require("./catalog-state");
 const { publishOrderIntents } = require("./delivery");
 const { deliverStorefront } = require("./refresh");
 
+// The storefront waits for this answer, and it can do without the listings.
+const LISTINGS_TIMEOUT_MS = 300;
 const MAX_ORDER_ID = 2 ** 31 - 1;
 const BUSY_ERROR_CODES = new Set(["55P03", "57014", "40P01"]);
 
@@ -16,11 +18,17 @@ const readSecret = (strapi) =>
 // The listings the order's products appear in, so the storefront need not refresh every other one.
 const orderListings = async (strapi, orderId) => {
   try {
-    const order = await strapi.db.query(ORDER_UID).findOne({ select: ["order"], where: { id: orderId } });
-    const items = getStockItems(order?.order);
-    if (!items.length) return {};
-    const { lists, stockLists, stockProducts } = await stockChangeOfProducts(strapi, strapi.db.connection, items);
-    return lists?.length ? { lists, stockLists, stockProducts } : {};
+    return await strapi.db.transaction(async ({ trx }) => {
+      if (strapi.db.dialect.client === "postgres") {
+        await trx.raw(`set local lock_timeout = ${LISTINGS_TIMEOUT_MS}`);
+        await trx.raw(`set local statement_timeout = ${LISTINGS_TIMEOUT_MS}`);
+      }
+      const order = await strapi.db.query(ORDER_UID).findOne({ select: ["order"], where: { id: orderId } });
+      const items = getStockItems(order?.order);
+      if (!items.length) return {};
+      const { lists, stockLists, stockProducts } = await stockChangeOfProducts(strapi, trx, items);
+      return lists?.length ? { lists, stockLists, stockProducts } : {};
+    });
   } catch (error) {
     strapi.log.warn(`The listings of order ${orderId} could not be read: ${error?.message ?? error}`);
     return {};

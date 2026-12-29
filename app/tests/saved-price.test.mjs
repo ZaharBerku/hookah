@@ -181,6 +181,21 @@ test("the price saved is the one the listing reads, whatever else the address na
   }
 });
 
+test("an address that names a price the listing reads as none keeps the saved one", (t) => {
+  for (const search of [
+    "?price.between=0%2C1933&price=0",
+    "?price=false",
+    "?price="
+  ]) {
+    const { render, stored, go } = mount(t, { search: "?price.gte=950" });
+    render();
+    go(search);
+    render();
+    assert.equal(stored(), "price.gte=950", search);
+    t.mock.timers.reset();
+  }
+});
+
 test("of a repeated price the last one is saved, the one the listing shows", (t) => {
   const { render, stored } = mount(t, {
     search: "?price.between=0%2C2000&price.between=0%2C3500"

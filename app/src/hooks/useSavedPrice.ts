@@ -37,7 +37,7 @@ export const useSavedPrice = ({
   useEffect(() => {
     if (!enabled) return;
     const params = new URLSearchParams(search);
-    const priced = Boolean(parseFilterParams(params).price);
+    const priced = parseFilterParams(params).price !== undefined;
     const opened = last.current?.path !== path;
     // A saved price is forgotten only when the shopper had it here and took it away.
     const cleared = !opened && last.current?.priced && !priced;

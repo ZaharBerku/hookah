@@ -902,7 +902,7 @@ To list the order positions in a parcel, append a colon and the numbers from the
 
 #### Address checks in the order discussion
 
-`Зареєстровано ТТН` confirms that the number was saved. In live mode a new or replaced number gets a carrier check immediately after commit. Scheduled checks and carrier notifications also cover older numbers. The bot compares the recipient's town, region and branch or locker with the order. A transit location or a missing field alone cannot establish a change.
+`Зареєстровано ТТН` confirms that the number was saved. In live mode a new or replaced number gets a carrier check immediately after commit. Scheduled checks and carrier notifications also cover older numbers. The bot compares the recipient's town, region and branch or locker with the order. A transit location or a missing field alone cannot establish a change. If the carrier confirms a difference but the delivery point is incomplete, the bot sends one warning without buttons. It asks for a decision once it can show the disputed details.
 
 For a different delivery point, the bot replies to the tracking comment or replacement proposal. For an older number without a comment, or if Telegram reports the comment missing, it uses the verified root of the same order discussion. Without a verified discussion it waits. The question gives the order, parcel, last four digits of the waybill and the known delivery points. It omits street addresses, names and phone numbers. Check the recipient with the sender if Nova Poshta has hidden any details.
 

@@ -274,7 +274,10 @@ test("the pinned list keeps a separate incomplete mismatch beside a pending addr
   const incomplete = row(c, "", { CityRecipient: "Одеса", WarehouseRecipient: "" });
   assert.equal(await poll(order, [row(a, "1"), row(b), incomplete]), "problem");
   assert.equal((await read(order, 2)).evidence.phase, "pending");
-  assert.equal((await read(order, 3)).evidence, null);
+  const partial = await read(order, 3);
+  assert.equal(partial.evidence.phase, "mismatch");
+  assert.equal(partial.delivery, "notice");
+  assert.equal(partial.token, null);
   assert.deepEqual(await collected(order), [1]);
   const active = (await loadActiveOrders(strapi, at)).find(({ id }) => id === order.id);
   assert.equal(active.problem, "mismatch");

@@ -1129,3 +1129,32 @@ test("after a redirect and approval an order edit keeps the hold and explains ma
   assert.equal(await f.statusOf(flow), PROCESSING);
   await manualStatus(flow, "✅", DONE, /переадресування.*ТТН.*пункт.*вручну/isu);
 });
+
+test("a proven partial change gets one threaded notice before a complete question", async () => {
+  for (const fields of [
+    { CityRecipient: "Луцьк", WarehouseRecipientNumber: "", WarehouseRecipient: "" },
+    { CityRecipient: "" }, { CityRecipient: "Бульвар Шевченка, 19" },
+  ]) {
+    const count = warnings().length;
+    const index = buttons().length;
+    carrier = ([ttn]) => [row(ttn, fields)];
+    const flow = await register();
+    await refreshTracking(strapi, flow.id);
+    await idle();
+    assert.equal(warnings().length, count + 1);
+    const notice = warnings()[count];
+    assert.equal(notice.reply_parameters.message_id, flow.commentId);
+    assert.match(notice.text, /дані доставки.*не збігаються/iu);
+    assert.doesNotMatch(notice.text, /Шевченка|Галицька|до замовлення|Це ТТН/);
+    assert.equal(notice.reply_markup, undefined);
+    assert.equal(buttons().length, index);
+    const saved = await current(flow);
+    assert.equal(saved.token, null);
+    assert.equal(saved.evidence.summary, null);
+    carrier = ([ttn]) => [row(ttn)];
+    await refreshTracking(strapi, flow.id);
+    const complete = await opened(flow, index);
+    assert.match(complete.prompt.text, /Луцьк.*№5/);
+    assert.equal(warnings().length, count + 2);
+  }
+});

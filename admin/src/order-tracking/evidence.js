@@ -204,7 +204,10 @@ const evaluate = (order, row, now, previous, key, review) => {
     if (unresolved.length) carrier.conflicts = conflicts;
     if (!redirected || identity.length) carrier.identity = "mismatch";
     if (!next && previousPoint) carrier.previousPoint = scoped ? retiredPoint(scoped) : previousPoint;
-    return result(carrier, next ?? (redirected ? notice("redirected") : null));
+    if (next) return result(carrier, next);
+    if (redirected) return result(carrier, notice("redirected"));
+    const partial = direct && address.confirmedChange && !address.canAsk;
+    return result(carrier, partial || review?.phase === "mismatch" ? notice("mismatch") : null);
   };
   if (identity.length) return blocked(notice("identity", identity));
 

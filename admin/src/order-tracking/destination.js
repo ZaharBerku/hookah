@@ -97,6 +97,8 @@ const destinationChecks = (order, row, previous) => {
   const originalChecks = compare(ordered.values, actual);
   const checks = previous ? compare(ordered.values, actual, previous) : originalChecks;
   const changes = differences(checks);
+  const confirmedChange = changes.some((field) =>
+    !invalid.includes(field) && destination[field] && (previous?.[field] ?? ordered.destination[field]));
   const fromOriginal = differences(originalChecks);
   const disputed = fromOriginal.length ? fromOriginal : changes;
   const cityKnown = !!destination.city || (checks.city === "matched" && isCityLabel(values.city));
@@ -107,7 +109,7 @@ const destinationChecks = (order, row, previous) => {
   const branch = values.branch ?? previous?.branch ?? ordered.values.branch;
   return {
     original: ordered.destination, destination, checks, branch, disputed, changed: changes.length > 0,
-    canAsk: complete && disputed.length > 0 && (!omitted || changes.length > 0),
+    confirmedChange, canAsk: complete && disputed.length > 0 && (!omitted || changes.length > 0),
     exact: complete && !changes.length && !omitted && checks.city === "matched",
   };
 };

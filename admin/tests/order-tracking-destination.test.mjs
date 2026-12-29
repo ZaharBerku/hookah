@@ -803,7 +803,8 @@ test("a different point replaces the question even after approval, a partial cha
       assert.equal(provenReceipt(next.shipment, key), false);
     }
     const partial = poll(state, { CityRecipient: "", WarehouseRecipientNumber: "6" });
-    assert.equal(partial.review, null);
+    assert.equal(partial.review?.phase, "mismatch");
+    assert.equal(partial.review.summary, null);
     const later = poll(poll(partial, null), changed);
     assert.equal(later.review?.phase, "pending");
     assert.notEqual(later.review, state.review);
@@ -861,10 +862,11 @@ test("a contradictory partial row retires the question and carries safe context 
   const pending = poll(initial, fields);
   for (const prior of [pending, approve(pending)]) {
     const retired = poll(prior, { CityRecipient: "", WarehouseRecipientNumber: "6" });
-    assert.equal(retired.review, null);
+    assert.equal(retired.review?.phase, "mismatch");
+    assert.equal(retired.review.summary, null);
     assert.equal(provenReceipt(retired.shipment, key), false);
     const retry = poll(JSON.parse(JSON.stringify(retired)), null);
-    assert.equal(retry.review, null);
+    assert.deepEqual(retry.review, retired.review);
     assert.doesNotMatch(JSON.stringify(retry.shipment.carrier), /Соборна|Петренко|Іван|38050000000|99999999999991/);
     const back = poll(retry, {});
     assert.equal(back.review?.phase, "pending");
@@ -1237,4 +1239,31 @@ test("street markers anywhere in either city field stay out of stored decisions 
     }
   }
   assert.equal(poll(initial, { CityRecipient: "Біла Церква" }).review?.summary?.carrier.city, "Біла Церква");
+});
+
+test("only a proven direct difference can raise an incomplete destination notice", () => {
+  const otherCity = { CityRecipient: "Луцьк", WarehouseRecipientNumber: "" };
+  for (const fields of [
+    otherCity, { ...changed, CityRecipient: "" }, { ...changed, CityRecipient: "Площа Ринок, 15" },
+    { ...otherCity, WarehouseRecipientNumber: "5b" }, { ...otherCity, WarehouseRecipientNumber: "5", WarehouseRecipient: "Поштомат №6" },
+  ]) {
+    const partial = poll(initial, fields);
+    assert.equal(partial.review?.phase, "mismatch");
+    assert.equal(partial.review.summary, null);
+    assert.equal(partial.review.destination, null);
+    assert.equal(provenReceipt(partial.shipment, key), false);
+    const retry = poll(partial, null);
+    assert.equal(poll(retry, fields).review, partial.review);
+    assert.equal(poll(partial, { ...fields, PhoneRecipient: "380500000001" }).review?.phase, "identity");
+    assert.equal(poll(partial, { ...fields, StatusCode: "2" }).review?.phase, "deleted");
+    assert.equal(poll(partial, { ...fields, ...redirect }).review?.phase, "redirected");
+    const full = poll(partial, { ...changed, CityRecipient: "Луцьк" });
+    assert.equal(full.review?.phase, "pending");
+    assert.equal(provenReceipt(full.shipment, key), false);
+  }
+  for (const fields of [
+    { CityRecipient: "", WarehouseRecipientNumber: "" }, { CityRecipient: "Площа Ринок, 15" },
+    { WarehouseRecipientNumber: "5b" }, { WarehouseRecipient: "Поштомат №6" },
+    { ...otherCity, OwnerDocumentType: "MoneyTransfer" }, { ...otherCity, Number: "99999999999992" },
+  ]) assert.equal(poll(initial, fields).review, null);
 });

@@ -394,7 +394,7 @@ test("dealer evidence takes a shown colour choice and nothing else from a card t
   const read = ({ checkedCostKop, priceScope, tableCheckedAt, colors }) => [checkedCostKop, priceScope, tableCheckedAt, colors];
   const none = [null, "unknown", null, []];
 
-  const seen = checked({ choiceSeen: true });
+  const seen = checked({ parts: hoseSwitch() });
   assert.deepEqual([stored(seen), read(seen)], [[true, null, null], none], "a choice the part of a card showed is a choice, with no table or price");
   assert.deepEqual(stored(checked({})), [null, null, null], "a part without a choice says nothing");
 
@@ -402,18 +402,54 @@ test("dealer evidence takes a shown colour choice and nothing else from a card t
   const remembered = { ...checked({ checkedAt: null, previous: plainBefore }), runStatus: "ok" };
   for (const previous of [plainBefore, remembered]) {
     assert.deepEqual(stored(checked({ previous })), [null, null, true], "a part without a choice keeps what a whole read proved before");
-    assert.deepEqual(stored(checked({ choiceSeen: true, previous })), [true, null, null], "a choice on a part ends that memory");
+    assert.deepEqual(stored(checked({ parts: hoseSwitch(), previous })), [true, null, null], "a choice on a part ends that memory");
   }
   const known = { ...checked({ variants: hoseSwitch(), cost: 120 }), runStatus: "ok" };
   assert.deepEqual(stored(checked({ previous: known })), [true, null, null], "a part without a choice takes no known choice back");
 
-  const both = checked({ variants: plain, cost: 120, choiceSeen: true, previous: plainBefore });
+  const both = checked({ variants: plain, cost: 120, parts: hoseSwitch(), previous: plainBefore });
   assert.deepEqual(stored(both), [true, null, null], "a choice on a part stands beside a whole card without one");
   assert.deepEqual([both.checkedCostKop, both.priceScope], [12000, "card"], "and the price of that whole card is then a card price");
   assert.deepEqual(stored(checked({ variants: plain, cost: 120 })), [false, null, null]);
 
   const storm = { documentId: "supplier", adapter: "stormhookah" };
-  assert.equal(hoseEvidence({ supplier: storm, checked: true, choiceSeen: true, cost: 120 }).choice, null, "a supplier without colour cards has no choice to see");
+  assert.equal(hoseEvidence({ supplier: storm, checked: true, parts: hoseSwitch(), cost: 120 }).choice, null, "a supplier without colour cards has no choice to see");
+});
+
+test("dealer evidence lets a card that was not read whole dispute the SKU and the price of a whole card", () => {
+  const tableOf = (sku, note = "") => hoseVariants(`<div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 120 грн</span>
+    <div class="options-category">${note}<table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div></span></div>`);
+  const surcharge = "<span>Доплата +20 грн</span>";
+  const options = [{ id: "7", name: "Синий" }];
+  const checked = (fields) => hoseEvidence({ checked: true, cost: 120, options, ...fields });
+  const read = ({ checkedCostKop, priceScope, tableCheckedAt, colors, choice }) =>
+    [checkedCostKop, priceScope, tableCheckedAt !== null, colors.map(({ colorSku, skuStatus }) => [colorSku, skuStatus]), choice];
+  const whole = tableOf("817");
+  const verified = [12000, "card", true, [["817", "verified"]], true];
+
+  assert.deepEqual(read(checked({ variants: whole })), verified);
+  for (const parts of [null, [], tableOf("817"), [...tableOf("817"), ...tableOf("817")]]) {
+    assert.deepEqual(checked({ variants: whole, parts }), checked({ variants: whole }), "a part that shows the same leaves the whole card as it is");
+  }
+  assert.deepEqual(read(checked({ variants: whole, parts: tableOf("817", surcharge) })), [12000, "variantRequired", true, [["817", "verified"]], true], "a surcharge on a part takes the card price out of the sums, not the SKU");
+  assert.deepEqual(read(checked({ variants: whole, parts: tableOf("818") })), [12000, "card", true, [[null, "review"]], true], "another SKU on a part sends the SKU to a check, not the price");
+  assert.deepEqual(read(checked({ variants: whole, parts: tableOf("818", surcharge) })), [12000, "variantRequired", true, [[null, "review"]], true]);
+  assert.deepEqual(read(checked({ variants: tableOf("817", surcharge), parts: tableOf("817") })), [12000, "variantRequired", true, [["817", "verified"]], true], "a part without a price sign takes none off the whole card");
+
+  const unlabelled = [12000, "card", true, [[null, "missing"]], true];
+  assert.deepEqual(read(checked({ variants: tableOf("") })), unlabelled);
+  assert.deepEqual(read(checked({ variants: tableOf(""), parts: tableOf("817") })), unlabelled, "a part fills no SKU the whole card lacks");
+
+  const alone = [null, "unknown", false, [[null, "review"]], true];
+  assert.deepEqual(read(checked({ cost: null })), alone);
+  for (const parts of [tableOf("817"), tableOf("818", surcharge)]) {
+    assert.deepEqual(read(checked({ cost: null, parts })), alone, "parts alone give no SKU, no table check and no price scope");
+  }
+  assert.deepEqual(read(checked({ variants: hosePlain(), options: [], parts: hosePlain() })), [12000, "variant", true, [], false], "a part without a choice leaves a whole plain card plain");
+  assert.deepEqual(read(checked({ variants: hosePlain(), options: [], parts: tableOf("817") })), [12000, "card", true, [], true], "and a part with one adds the choice, never its colours");
+
+  const storm = { documentId: "supplier", adapter: "stormhookah" };
+  assert.deepEqual(read(hoseEvidence({ supplier: storm, checked: true, cost: 120, parts: tableOf("818", surcharge) })), [12000, "variant", false, [], null], "a supplier without colour cards has no parts to hear");
 });
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -2036,6 +2072,109 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await visit(plain(125)), [true, null, null, 12500, "card", true, [], 125], "and a choice the cut one shows is not lost beside it");
     const neighbour = (await itemOf(supplier, "10254")).dealerEvidence;
     assert.deepEqual([neighbour.choice, neighbour.checkedCostKop, neighbour.priceScope], [false, 17100, "variant"], "the whole card before a cut one keeps its own check");
+  });
+
+  // One dealer card as the listing gives it; `end` is its own closing tag as far as the response carried it.
+  const hoseCard = (cardUrl, inner, end = "</div>") => `
+        <div class="productions-slider__card">
+          <a href="${cardUrl}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          ${inner}
+          <a class="btn-buy">Купить</a>
+        ${end}`;
+  const hosePage = (...cardsOf) => `<a href="/logout/">Logout</a><main class="catalog-block__right"><div id="catalog-list">${cardsOf.join("")}`;
+  const hosePrice = (cost) => `<span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: ${cost} грн</span></span>`;
+  const hoseTable = (cost, sku, note = "") => `<div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: ${cost} грн</span>
+          <div class="options-category">${note}<table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div></span></div>`;
+  // The stored check and cost of the first card after a run on the given dealer pages that raised `warnings`.
+  const hoseVisits = async (name) => {
+    const { supplier, sections, cards, dealer, run } = await setupSectionRuns(name);
+    const stored = async (externalId = "10253") => {
+      const { costPrice, dealerEvidence: check } = await itemOf(supplier, externalId);
+      const colors = check.colors.map(({ colorSku, skuStatus }) => [colorSku, skuStatus]);
+      return [check.choice, check.noChoiceBefore ?? null, check.choiceBefore ?? null, check.checkedCostKop, check.priceScope, check.tableCheckedAt !== null, colors, costPrice];
+    };
+    const visit = async (first, second, warnings = []) => {
+      dealer.set(sections[0], first);
+      dealer.set(sections[1], second);
+      const result = await run({ clock: tickingClock });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      assert.deepEqual(result.crawl.warnings.map((warning) => warning.code), warnings);
+      return stored();
+    };
+    return { urls: cards.map(([url]) => url), stored, visit };
+  };
+
+  test("dealer evidence takes a card whose closing tag has no bracket for a card that was not read whole", async () => {
+    const { urls: [url, second], stored, visit } = await hoseVisits("evidence-open-tag");
+    const neighbour = hosePage(hoseCard(second, hosePrice(171)));
+    const withChoice = hosePage(hoseCard(url, hoseTable(130, "817")));
+    const chosen = [true, null, null, 13000, "card", true, [["817", "verified"]], 130];
+    const plainRead = [false, null, true, 13000, "variant", true, [], 130];
+
+    for (const end of ["</div", "</div ", "</div\n", "</div\t", '</div <a href="/next/">next</a>']) {
+      assert.deepEqual(await visit(withChoice, neighbour), chosen);
+      assert.deepEqual(
+        await visit(hosePage(hoseCard(url, hosePrice(130), end)), neighbour),
+        [true, null, null, null, "unknown", false, [], 130],
+        `no absence of a choice and no checked price after ${JSON.stringify(end)}`
+      );
+    }
+    for (const end of ["</div>", "</div >", "</div \n>"]) {
+      assert.deepEqual(await visit(withChoice, neighbour), chosen);
+      assert.deepEqual(await visit(hosePage(hoseCard(url, hosePrice(130), end)), neighbour), plainRead, `the card is whole with ${JSON.stringify(end)}`);
+    }
+    assert.deepEqual(
+      await visit(hosePage(hoseCard(url, hosePrice(125), "</div ")), neighbour),
+      [null, true, null, null, "unknown", false, [], 125],
+      "after a proven absence such a card keeps it and checks no price; the stored cost follows the listing as before"
+    );
+    assert.deepEqual(
+      await visit(hosePage(hoseCard(second, hosePrice(171)), hoseCard(url, hosePrice(125), "</div ")), neighbour),
+      [null, true, null, null, "unknown", false, [], 125],
+      "behind a whole card of the same listing too"
+    );
+    assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole cards beside it keep their own check");
+  });
+
+  test("dealer evidence lets a cut copy of a card dispute its whole copy and add nothing to it", async () => {
+    const { urls: [url, second], stored, visit } = await hoseVisits("evidence-cut-copy");
+    const surcharge = "<span>Доплата +20 грн</span>";
+    const whole = hosePage(hoseCard(url, hoseTable(130, "817")));
+    const neighbour = hoseCard(second, hosePrice(171));
+    // The second section: a whole card and the copy of the first card as far as `mark`.
+    const copy = (inner, mark = "</table></div>") => {
+      const card = hoseCard(url, inner);
+      assert.ok(card.includes(mark), mark);
+      return hosePage(neighbour, card.slice(0, card.indexOf(mark) + mark.length));
+    };
+    const read = (scope, colors, cost = 13000) => [true, null, null, cost, scope, true, colors, 130];
+    const verified = read("card", [["817", "verified"]]);
+    const review = [[null, "review"]];
+
+    assert.deepEqual(await visit(whole, hosePage(neighbour)), verified);
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "817"))), verified, "a cut copy that shows the same changes nothing");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "817", surcharge))), read("variantRequired", [["817", "verified"]]), "a surcharge on the cut copy takes the card price out, not the SKU");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"))), read("card", review), "another SKU on the cut copy sends the SKU to a check, not the price");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "818", surcharge))), read("variantRequired", review), "both at once do both");
+    assert.deepEqual(await visit(whole, hosePage(neighbour)), verified, "without the copy the whole card stands as before");
+
+    for (const mark of ["<td>Синий</td><td>", "<td>Синий</td><td>8", "<td>Синий</td><td>818", "<td>Синий</td><td>818</td>"]) {
+      assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"), mark)), verified, `a row cut after ${mark} is not read`);
+    }
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"), "<td>818</td></tr>")), read("card", review), "a row that ended is");
+
+    const unlabelled = hosePage(hoseCard(url, hoseTable(130, "")));
+    assert.deepEqual(await visit(unlabelled, hosePage(neighbour)), read("card", [[null, "missing"]]));
+    assert.deepEqual(await visit(unlabelled, copy(hoseTable(130, "817"))), read("card", [[null, "missing"]]), "the cut copy fills no SKU the whole card lacks");
+    assert.deepEqual(await visit(hosePage(hoseCard(url, hosePrice(130))), copy(hoseTable(130, "817"))), read("card", []), "of a choice it shows only that there is one");
+
+    assert.deepEqual(
+      await visit(whole, copy(hoseTable(125, "817")), ["kalyanchik-dealer-listing-incomplete"]),
+      read("unknown", [["817", "verified"]], null),
+      "two dealer prices of one card confirm none, as before, and leave the SKU"
+    );
+    assert.deepEqual(await visit(whole, hosePage(neighbour)), verified);
+    assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole card beside the cut copy keeps its own check");
   });
 
   test("dealer evidence marks a card without a check whose ID changed under the crawl", async (t) => {

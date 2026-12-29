@@ -2542,8 +2542,136 @@ test("procurement offers carry no absence of a choice over from a check without 
   assert.deepEqual(await read(), [[13000, null, "variant", null, null], bought], "a whole dealer read brings the card back");
 });
 
+test("procurement offers take a card whose closing tag has no bracket for a card that was not read whole", { skip: SKIP_REASON }, async (t) => {
+  const live = fixture("kalyanchik-dealer-listing-live.html").split("\n");
+  // The saved dealer page up to the closing tag of its third card, which the response carries as far as `end`.
+  const endingWith = (end) => `${live.slice(0, 50).join("\n")}\n      ${end}`;
+  assert.match(live[50], /^\s*<\/div>$/);
+  const open = ["</div", "</div ", "</div\n", "</div\t", '</div <a href="/next/">next</a>'];
+  const closed = ["</div>", "</div >", "</div \n>"];
+  const bought = [17100, null, "variant", null, null];
+  const setup = async (name) => {
+    const dealerRun = await liveDealer(name, { selector: "" });
+    const visit = async (warnings = [], options = {}) => {
+      const result = await dealerRun.run(options);
+      assert.deepEqual([result.status, result.crawl.warnings.map((warning) => warning.code)], ["ok", warnings]);
+    };
+    const memory = async () => {
+      const { costPrice, dealerEvidence: check } = await dealerRun.itemOf("10254");
+      return [check.choice, check.noChoiceBefore ?? null, check.checkedCostKop, costPrice];
+    };
+    return { ...dealerRun, visit, guestOnly: () => visit(["dealer-login-failed"], { loginFailed: true }), memory };
+  };
+
+  // The first card without a choice, with the RRP the saved page gives its copy.
+  const plainFirst = (cards) => plainDealerCard(cards[0], 130).replace("РРЦ: 999 грн", "РРЦ: 199 грн");
+
+  await t.test("a colour choice the dealer showed before", async () => {
+    const { sections, cards, dealer, visit, guestOnly, memory, order } = await setup("procurement-open-tag");
+    dealer.set(sections[0], plainFirst(cards));
+    dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
+    await guestOnly();
+    const read = await order(null);
+
+    for (const end of [...open, ...closed]) {
+      dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
+      await visit();
+      assert.deepEqual([await read(), await memory()], [[[13000, null, "variant", null, null], COLOUR_REQUIRED], [true, null, 17100, 171]]);
+      dealer.set(sections[1], endingWith(end));
+      await visit();
+      // The saved page also holds a whole copy of the first card with colours, which holds for that card as before.
+      assert.deepEqual(
+        [await read(), await memory()],
+        open.includes(end) ? [[COLOUR_REQUIRED, COLOUR_REQUIRED], [true, null, null, 171]] : [[COLOUR_REQUIRED, bought], [false, null, 17100, 171]],
+        `the closing tag of the card arrived as ${JSON.stringify(end)}`
+      );
+    }
+    dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
+    await visit();
+    dealer.set(sections[1], endingWith("</div "));
+    await visit();
+    await guestOnly();
+    assert.deepEqual(await read(), [COLOUR_REQUIRED, COLOUR_REQUIRED], "and a failed sign-in after such a card remembers no absence of the choice");
+  });
+
+  await t.test("a card no dealer view has shown yet", async () => {
+    const { sections, cards, dealer, visit, guestOnly, memory, order } = await setup("procurement-open-tag-first");
+    dealer.set(sections[0], plainFirst(cards));
+    dealer.set(sections[1], endingWith("</div "));
+    await guestOnly();
+    const read = await order(null);
+    assert.deepEqual(await read(), [UNSEEN_BY_DEALER, UNSEEN_BY_DEALER]);
+
+    for (const end of open) {
+      dealer.set(sections[1], endingWith(end));
+      await visit();
+      assert.deepEqual([await read(), await memory()], [[COLOUR_REQUIRED, UNSEEN_BY_DEALER], [null, null, null, 171]], `no first dealer view from ${JSON.stringify(end)}`);
+      await guestOnly();
+      assert.deepEqual((await read())[1], UNSEEN_BY_DEALER);
+    }
+    dealer.set(sections[1], endingWith("</div \n>"));
+    await visit();
+    assert.deepEqual([await read(), await memory()], [[COLOUR_REQUIRED, bought], [false, null, 17100, 171]], "the card with its closing tag whole is the dealer view");
+    dealer.set(sections[1], endingWith("</div\n"));
+    await visit();
+    assert.deepEqual([await read(), await memory()], [[COLOUR_REQUIRED, [null, 17100, "unknown", null, null]], [null, true, null, 171]], "and what it proved outlives a cut after it, with no price checked");
+  });
+});
+
+test("procurement offers let a cut copy of a dealer card dispute its SKU and its price and confirm neither", { skip: SKIP_REASON }, async () => {
+  const { sections, cards, dealer, run, itemOf, order } = await liveDealer("procurement-cut-copy");
+  const live = fixture("kalyanchik-dealer-listing-live.html").split("\n");
+  // The first section is the saved page as far as its second card; the copy is that card without its own closing tag.
+  const whole = `${live.slice(0, 38).join("\n")}\n</div></main></body></html>`;
+  const copy = live.slice(20, 37).join("\n");
+  assert.match(live[37], /^\s*<\/div>$/);
+  assert.match(copy, /^\s*<div class="productions-slider__card">[\s\S]*<table>[\s\S]*<td>817<\/td><\/tr>\s*<\/table>[\s\S]*<\/div>$/);
+  const other = dealerSection(cards[1], 171, "B-01");
+  const behind = (piece) => `${other.split("</div></main>")[0]}${piece}`;
+  const charged = (piece) => piece.replace("<table>", "<span>Доплата +20 грн</span><table>");
+  const renumbered = (piece) => piece.replace(">817<", ">818<");
+  const neighbour = [17100, null, "card", "B-01", "verified"];
+  const verified = [13000, null, "card", "817", "verified"];
+
+  dealer.set(sections[0], whole);
+  dealer.set(sections[1], other);
+  const first = await run();
+  assert.equal(first.status, "ok", JSON.stringify(first.reason));
+  const read = await order();
+  // What the purchase gets for the first card after a run with `piece` behind the whole card of the second section.
+  const after = async (piece, first = whole) => {
+    dealer.set(sections[0], first);
+    dealer.set(sections[1], piece === null ? other : behind(piece));
+    const result = await run();
+    assert.deepEqual([result.status, result.crawl.warnings], ["ok", []], "the run and its notices are what they were");
+    const [offer, second] = await read();
+    assert.deepEqual([second, (await itemOf("10253")).costPrice, (await itemOf("10254")).costPrice], [neighbour, 130, 171], "the whole card beside it and both stored costs are untouched");
+    return offer;
+  };
+
+  assert.deepEqual(await after(null), verified);
+  assert.deepEqual(await after(copy), verified, "a cut copy that shows the same leaves the SKU verified and the card price in the sums");
+  assert.deepEqual(await after(charged(copy)), [null, null, "variantRequired", "817", "verified"], "a surcharge on the cut copy takes the price out of the sums, not the SKU");
+  assert.deepEqual(await after(renumbered(copy)), [13000, null, "card", null, "review"], "another SKU on the cut copy sends the SKU to a check, not the price");
+  assert.deepEqual(await after(renumbered(charged(copy))), [null, null, "variantRequired", null, "review"], "both at once do both");
+  assert.deepEqual(await after(null), verified, "without the copy the whole card stands, with nothing left of the dispute");
+
+  for (const mark of ["<tr><td>", "<td>Синий</td><td>8", "<td>Синий</td><td>818", "<td>818</td>"]) {
+    assert.deepEqual(await after(cutAfter(renumbered(copy), mark)), verified, `a row of the copy cut after ${mark} is not read`);
+  }
+  assert.deepEqual(await after(cutAfter(renumbered(copy), "<td>818</td></tr>")), [13000, null, "card", null, "review"], "a row that ended is");
+  assert.deepEqual(await after(cutAfter(charged(copy), "+20 грн")), [null, null, "variantRequired", "817", "verified"], "a price sign counts as far as it arrived");
+
+  const unlabelled = whole.replace("<td>817</td>", "<td></td>");
+  assert.deepEqual(await after(null, unlabelled), [13000, null, "card", null, "missing"]);
+  assert.deepEqual(await after(copy, unlabelled), [13000, null, "card", null, "missing"], "the cut copy fills no SKU the whole card lacks");
+  const withoutCard = `${live.slice(0, 20).join("\n")}\n</div></main></body></html>`;
+  assert.deepEqual(await after(copy, withoutCard), [null, 13000, "unknown", null, "review"], "and alone it gives no SKU and no checked price");
+  assert.deepEqual(await after(null), verified);
+});
+
 const STORM_SITE = "https://www.stormhookah.com.ua";
-const STORM_LISTING =`${STORM_SITE}/kaliany-uk?page=2`;
+const STORM_LISTING = `${STORM_SITE}/kaliany-uk?page=2`;
 const swapOnce = (text, from, to) => {
   assert.ok(text.includes(from), `fixture contains ${from}`);
   return text.replace(from, to);

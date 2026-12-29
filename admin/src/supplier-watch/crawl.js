@@ -733,7 +733,7 @@ const observedCost = (ctx, obs) => {
 };
 
 // The dealer price counts as checked only when it was found under the item's own ID and is the price stored.
-// Of a listing card that was not read whole only a shown colour choice counts: no price, no table and no absence of a choice.
+// A listing card that was not read whole confirms nothing: it can only show a colour choice or dispute a whole card of the item.
 const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
   const dealerCost = (ctx.wholesaleCards ? ctx.verifiedDealerCosts.get(obs.externalId) : ctx.dealerCostsById.get(obs)) ?? null;
   const cards = ctx.dealerCards.get(obs.externalId) ?? [];
@@ -750,7 +750,7 @@ const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
     variants: whole.length > 0 ? whole.map(({ variants }) => variants) : null,
     options,
     stormSku: obs.page?.sku ?? null,
-    choiceSeen: cards.some(({ truncated, variants }) => truncated && variants.choice),
+    parts: cards.filter(({ truncated }) => truncated).map(({ variants }) => variants),
     previous,
     checked: true,
   });

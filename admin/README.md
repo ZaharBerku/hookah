@@ -785,9 +785,16 @@ What counts and what does not:
   are not a dealer view. A check stored for another supplier, adapter or card ID proves nothing either.
 - A dealer card whose own closing tag did not arrive (the response ended inside the card) is not a dealer
   view, even when its price arrived whole: it proves no absence of a choice, checks no price and no colour
-  SKU, and takes no known choice back. A choice it shows before the cut still counts. Other cards of the
-  same listing that arrived whole are read as usual; the stored cost and the listing warnings follow the
-  dealer listing as before.
+  SKU, and takes no known choice back. The closing tag counts when it arrived up to its `>`, with nothing
+  but spaces before it: `</div ` at the end of the response closes nothing. A choice the card shows before
+  the cut still counts. Other cards of the same listing that arrived whole are read as usual; the stored
+  cost and the listing warnings follow the dealer listing as before.
+- When the same card arrived whole in one place and cut in another, the cut copy can only dispute the whole
+  one. A price sign on it (a surcharge, a price per colour, an unclear amount) takes the card price out of
+  the sums (`variant-price-required`); another SKU for a colour, or rows the resolver cannot tell apart,
+  send that colour's SKU to a check (`color-sku-review`) and leave the price. A cut copy that shows the
+  same changes nothing, and it never fills a SKU the whole card lacks. Of its table only the rows that
+  ended before the cut are read.
 - A stored check whose run date cannot be read is refused (`identity-unconfirmed`) and carries no absence of
   a choice over to later visits; a choice it knows is kept.
 - Once a confirmed read found no choice, the supplier watch keeps that in the private `dealerEvidence`

@@ -33,6 +33,7 @@ const PRICE_NUMBER = /[+−-]?(?:\d{1,2}(?:[ \u00a0\u2009\u202f]\d{3}(?!\d))+|\d
 const DEALER_PRICE = new RegExp(`^Ваша\\s+ц[еі]на(?:\\s*:\\s*|\\s+)${PRICE_NUMBER.source}\\s*грн\\.?$`, "iu");
 const CARD_RRP_PRICE = new RegExp(`^Р[\\s\\u200b]*Р[\\s\\u200b]*Ц[\\s\\u200b]*:?[\\s\\u200b]*(${PRICE_NUMBER.source})\\s*грн\\.?$`, "iu");
 const STRUCK_PRICE = new RegExp(`^${PRICE_NUMBER.source}(?:\\s*грн\\.?)?$`, "iu");
+const CLOSING_TAG_END = /^[ \t\n\f\r]*>/;
 const MAX_PRICE = 200000;
 const MAX_DEALER_PAGES = 500;
 
@@ -366,22 +367,29 @@ const cardPrice = (card, { dealer = false } = {}) => {
   return { price, invalid: price === null && Boolean(hasPrice) };
 };
 
-// The parser closes whatever is still open when its input ends, so the card is asked for its own closing tag
-// before that end: a card the response cut short has none, whatever was closed inside it.
-const isWholeCard = (card) => {
-  let depth = 0;
-  let closed = false;
+// The parser closes what is still open when its input ends and reports a closing tag at the space after its name, so a
+// card is whole only when its own closing tag was written up to its bracket. `rowStart` is where a table row left open begins.
+const cardExtent = (card) => {
+  const open = [];
+  let whole = null;
   const parser = new Parser({
-    onopentag: () => {
-      depth += 1;
+    onopentag: (name) => {
+      open.push({ name, start: card.lastIndexOf("<", parser.endIndex) });
     },
     onclosetag: () => {
-      depth -= 1;
-      closed ||= depth === 0;
+      open.pop();
+      if (open.length === 0) whole ??= CLOSING_TAG_END.test(card.slice(parser.endIndex));
     },
   });
   parser.write(card);
-  return closed;
+  return { whole: whole === true, rowStart: open.find(({ name }) => name === "tr")?.start ?? null };
+};
+
+// Of a card cut short a table row counts when its end was read: the rows are read from what precedes the open one.
+const partVariants = (card, variants, rowStart) => {
+  if (rowStart === null) return variants;
+  const { status, rows } = readVariantTable(parseDOM(card.slice(0, rowStart))[0] ?? null);
+  return { ...variants, status, rows };
 };
 
 const readDealerListing = (html, pageUrl, listingUrl) => {
@@ -395,6 +403,7 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
     const product = readProductLink(card, current);
     const guestCard = openingTags(card, "a").some(([tag]) => hasClass(tag, GUEST_BUY_CLASS));
     const cost = guestCard ? null : price;
+    const { whole, rowStart } = cardExtent(card);
     if (!product || cost === null) incomplete = true;
     if (product) costs.push({
       externalId: product.externalId,
@@ -402,8 +411,8 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
       price: cost,
       rrp,
       listingUrl,
-      ...(guestCard ? {} : { variants }),
-      ...(isWholeCard(card) ? {} : { truncated: true }),
+      ...(guestCard ? {} : { variants: whole ? variants : partVariants(card, variants, rowStart) }),
+      ...(whole ? {} : { truncated: true }),
       ...(rrpInvalid ? { rrpInvalid } : {}),
     });
   }

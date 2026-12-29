@@ -314,8 +314,8 @@ const assign = (colors, rows) => {
   }
 };
 
-const resolveVariants = (tables, options) => {
-  const known = (Array.isArray(tables) ? tables : []).filter(Boolean);
+const resolveTables = (tables, options) => {
+  const known = tables.filter(Boolean);
   const colors = (Array.isArray(options) ? options : [])
     .map((option) => (typeof option === "string" ? colorOf(null, option, true) : colorOf(option?.id, option?.name, true)))
     .filter((color) => color.key || color.optionId !== null);
@@ -329,6 +329,27 @@ const resolveVariants = (tables, options) => {
       return { optionId, name, colorSku: skuStatus === "verified" ? [...skus][0] : null, skuStatus };
     }),
     choice: colors.length > 0 || known.some(({ choice }) => choice),
+  };
+};
+
+// Tables of cards that were not read whole (`parts`) dispute what the whole tables show and add nothing to it: a colour
+// loses its SKU when the parts disagree about it, a price sign or a choice on a part counts, a missing SKU stays missing.
+const resolveVariants = (tables, options, parts) => {
+  const read = Array.isArray(tables) ? tables : [];
+  const whole = resolveTables(read, options);
+  const seen = (Array.isArray(parts) ? parts : []).filter(Boolean);
+  if (seen.length === 0) return whole;
+  const all = resolveTables([...read, ...seen], options).colors;
+  const same = (color, other) => other !== undefined && other.optionId === color.optionId && other.name === color.name;
+  const colors = whole.colors.map((color, index) => {
+    const matches = same(color, all[index]) ? [all[index]] : all.filter((other) => same(color, other));
+    const agreed = matches.length === 1 && matches[0].skuStatus !== "review";
+    return agreed || color.skuStatus === "review" ? color : { ...color, colorSku: null, skuStatus: "review" };
+  });
+  return {
+    pricing: worst([whole.pricing, ...seen.map(({ pricing }) => pricing)]),
+    colors,
+    choice: whole.choice || seen.some(({ choice }) => choice === true),
   };
 };
 

@@ -1499,6 +1499,127 @@ test("procurement MCP takes no first dealer view from a card that was not read w
   assert.equal(JSON.stringify(kept.result).includes(supplier.documentId), false);
 });
 
+test("procurement MCP hides a SKU and a card price that a cut copy of the dealer card disputes", { skip: SKIP_REASON }, async () => {
+  const { runSupplier } = require("../src/supplier-watch/run.js");
+  const base = HOSTS["kalyanchik-opt"];
+  const cardUrl = `${base}10263_shlang_hornet_stone/`;
+  const sectionUrl = `${base}component/procurement-cut-copy/`;
+  const selector =
+    '<div class="one-card__color"><span>Вид</span><ul><li><a href="javascript:void(0);" title="Синий"><input type="radio" name="option[1]" value="7"/></a></li></ul></div>';
+  const productPage = fixture("product-no-options.html")
+    .replace(`href="${base}10238_kalyan_hornet_eco_01/" rel="canonical"`, `href="${cardUrl}" rel="canonical"`)
+    .replace('name="product_id" value="10238"', 'name="product_id" value="10263"')
+    .replace('<input type="hidden" name="product_id"', `${selector}<input type="hidden" name="product_id"`);
+  const guestListing = `<main class="catalog-block__right"><div id="catalog-list">
+    <div class="productions-slider__card"><a href="${cardUrl}"><span class="prod-name">Шланг Hornet</span></a><span class="prod-price__opt">1500 грн</span><a class="btn-buy">Купить</a></div></div></main>`;
+  // One dealer card with its colour table; `end` is its own closing tag as far as the response carried it.
+  const card = (sku, note = "", end = "</div>") => `
+    <div class="productions-slider__card"><a href="${cardUrl}"><span class="prod-name">Шланг Hornet</span></a>
+      <div class="opt-cat"><span class="prod-price__opt">РРЦ: 1500 грн <span class="opt-price--close">Ваша цена: 470 грн</span>
+        <div class="options-category">${note}<table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div>
+        <a class="btn-buy">Купить</a></span></div>
+    ${end}`;
+  const listing = (...cards) => `<a href="/logout/">Logout</a><main class="catalog-block__right"><div id="catalog-list">${cards.join("")}`;
+  const cut = (sku, note) => {
+    const copy = card(sku, note);
+    return copy.slice(0, copy.indexOf("</table></div>") + "</table></div>".length);
+  };
+  const surcharge = "<span>Доплата +20 грн</span>";
+  let dealerPage = listing(card("817"));
+
+  const supplier = await strapi.documents(SUPPLIER_UID).create({
+    data: { name: "Kalyanchik cut copy", baseUrl: base, adapter: "kalyanchik-opt", enabled: true, mode: "apply", priority: 10 },
+  });
+  await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Hoses", listingUrl: sectionUrl } });
+  const run = async () => {
+    const result = await runSupplier({
+      strapi,
+      supplier: supplier.documentId,
+      deps: {
+        fetchText: async (url) => ({ url, text: url === sectionUrl ? guestListing : productPage }),
+        sessionFetchText: async (url, options) => {
+          if (options?.form) return { url, text: "Account" };
+          if (url === `${base}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
+          return { url, text: dealerPage };
+        },
+        env: { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" },
+        refresh: async () => ({ ok: true }),
+      },
+    });
+    assert.deepEqual([result.status, result.crawl.warnings], ["ok", []], JSON.stringify(result.reason));
+  };
+
+  await run();
+  const item = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId: "10263" } });
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const hose = await createProduct("Шланг кам’яний");
+  const tongs = await createProduct("Щипці короткі");
+  await link(hose, item, "Синий");
+  await link(tongs, await createCard(storm, { model: "ST-64", costPrice: 90 }));
+  const order = await insertOrder([lineOf(hose, 900), lineOf(tongs, 200)]);
+  const { snapshot } = await databaseTables();
+
+  // What the draft says of the hose after a run on `page`: its dealer line, its price and the sum of the purchase.
+  const after = async (page) => {
+    dealerPage = page;
+    await run();
+    const before = await snapshot();
+    const { result, order: draft, text } = await draftOf(order);
+    assert.deepEqual(await snapshot(), before, "the draft writes nothing");
+    assert.deepEqual(draft.manual, []);
+    const [block] = draft.primary.dealerBlocks.filter(({ source }) => source === "kalyanchik");
+    const [row] = draft.primary.lists.flatMap((list) => list.rows).filter((entry) => entry.offer.source === "kalyanchik");
+    assert.deepEqual(block.items.map(({ name, color, quantity, url }) => [name, color, quantity, url]), [[hose.name, "Синий", 1, cardUrl]], "the line stays with its dealer");
+    assert.doesNotMatch(JSON.stringify(result), PROTECTED);
+    assert.doesNotMatch(text, UNTRANSLATED);
+    return {
+      text,
+      block: block.text,
+      seen: [block.items[0].sku, row.offer.colorSku, row.offer.skuStatus, row.offer.unitCostKop, row.offer.quality, row.offer.reason, draft.primary.totals.purchaseKop],
+    };
+  };
+  const verified = ["817", "817", "verified", 47000, "estimated", "card-price", 56000];
+  const disputedSku = [null, null, "review", 47000, "estimated", "card-price", 56000];
+  const REVIEW = "Артикул кольору потребує звірки";
+  const COLOUR_PRICE = "потрібна ціна конкретного кольору";
+
+  const whole = await after(listing(card("817")));
+  assert.deepEqual(whole.seen, verified);
+  assert.match(whole.block, /817/);
+  const same = await after(listing(card("817"), cut("817")));
+  assert.deepEqual([same.seen, same.block], [verified, whole.block], "a cut copy that shows the same changes nothing");
+
+  const charged = await after(listing(card("817"), cut("817", surcharge)));
+  assert.deepEqual(charged.seen, ["817", "817", "verified", null, "unknown", "variant-price-required", null], "a surcharge on the cut copy takes the card price out of the sums");
+  assert.equal(charged.block, whole.block, "and leaves the dealer line with its SKU");
+  assert.ok(charged.text.includes(COLOUR_PRICE), charged.text);
+  assert.doesNotMatch(charged.text, new RegExp(REVIEW));
+
+  const renumbered = await after(listing(card("817"), cut("818")));
+  assert.deepEqual(renumbered.seen, disputedSku, "another SKU on the cut copy leaves the card price and takes the SKU out");
+  assert.doesNotMatch(renumbered.block, /81[78]/, "neither SKU reaches the dealer");
+  assert.ok(renumbered.text.includes(REVIEW), renumbered.text);
+  assert.doesNotMatch(renumbered.text, new RegExp(COLOUR_PRICE));
+
+  const both = await after(listing(card("817"), cut("818", surcharge)));
+  assert.deepEqual(both.seen, [null, null, "review", null, "unknown", "variant-price-required", null], "both at once do both");
+  assert.equal(both.block, renumbered.block);
+  assert.ok(both.text.includes(REVIEW) && both.text.includes(COLOUR_PRICE), both.text);
+
+  const filled = await after(listing(card(""), cut("817")));
+  assert.deepEqual(filled.seen, [null, null, "missing", 47000, "estimated", "card-price", 56000], "the cut copy fills no SKU the whole card lacks");
+  assert.ok(filled.text.includes("Артикул кольору не вказано"), filled.text);
+  assert.doesNotMatch(filled.block, /817/);
+
+  const open = await after(listing(card("817", "", "</div ")));
+  assert.deepEqual(open.seen, [null, null, "review", null, "unknown", "price-unconfirmed", null], "a card whose closing tag has no bracket confirms no SKU and no price");
+  assert.ok(open.text.includes("попередня ціна 470 грн"), open.text);
+  assert.doesNotMatch(open.block, /817/);
+
+  const back = await after(listing(card("817", "", "</div >")));
+  assert.deepEqual([back.seen, back.block], [verified, whole.block], "the whole card alone stands as before, with nothing left of the disputes");
+});
+
 test("procurement MCP marks the estimates of a row whose total is out of range", { skip: SKIP_REASON }, async () => {
   const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
   const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });

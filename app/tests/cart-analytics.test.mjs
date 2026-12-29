@@ -801,14 +801,21 @@ test("without storage a document still remembers its purchases and completes the
   const doc = await checkoutWithBasket({ storage: memoryStorage() });
   globalThis.window.localStorage = blocked;
   for (let i = 0; i < 2; i++) {
+    if (i) {
+      addMixedBasket(doc);
+      await doc.cart.refetchProductsInTheCart();
+    }
     doc.answers.push({
       status: 200,
       body: { ok: true, notified: true, receipt }
     });
     await doc.submit();
+    assert.equal(doc.modal.opened.at(-1), "completed");
+    assert.deepEqual(doc.cart.selectedProducts, {});
   }
+  assert.equal(doc.requests.length, 2);
+  assert.deepEqual(doc.requests[1].items, doc.requests[0].items);
   assert.equal(doc.events("purchase").length, 1);
-  assert.deepEqual(doc.modal.opened.slice(-2), ["completed", "completed"]);
 });
 
 test("missing, legacy, malformed or unreadable receipts keep the success flow without a purchase", async () => {

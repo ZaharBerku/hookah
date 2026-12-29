@@ -408,6 +408,9 @@ test("a moved discussion blocks fallback and a changed channel or group cannot r
   await startOrderRefreshes(strapi).tick();
   assert.deepEqual(targets(), [flow.commentId]);
   assert.ok(logs.some((message) => message.includes("Order " + flow.id) && message.includes("prompt")));
+  for (let i = 0; i < 6; i++) await retryNow(flow);
+  assert.ok(logs.filter((message) => message.includes("no verified discussion")).length <= 3);
+  assert.ok((await current(flow)).readyAt > Date.now());
   await moveThread(flow, flow.thread);
   for (const change of [{ channelId: channelId - 10 }, { groupId: groupId - 10 }]) {
     strapi.config.set("order-telegram", { ...config, ...change });
@@ -1237,4 +1240,58 @@ test("a proven partial change gets one threaded notice before a complete questio
     assert.match(complete.prompt.text, /Луцьк.*№5/);
     assert.equal(warnings().length, count + 2);
   }
+});
+
+test("an explicit invalid message id replaces a keyboard once and retires an absent terminal target", async () => {
+  client.intercept = (method, params) => {
+    if (method === "editMessageText" && params.chat_id === groupId &&
+      (buttons().length === 1 || !params.reply_markup.inline_keyboard.length)) {
+      throw new TelegramError("Telegram answered HTTP 400: Bad Request: MESSAGE_ID_INVALID", 400);
+    }
+  };
+  const flow = await register();
+  await waitFor(() => buttons()[0], "first keyboard");
+  await idle();
+  assert.equal(warnings().length, 2);
+  const saved = await opened(flow, 1);
+  assert.notEqual(saved.prompt.message_id, buttons()[0].message_id);
+  await click({ ...flow, prompt: buttons()[0] }, "yes");
+  assert.equal((await current(flow)).decision, null);
+  await click(saved, "no");
+  await terminal(saved);
+  await idle();
+  for (let i = 0; i < 4; i++) await retryNow(flow);
+  const retired = await current(flow);
+  assert.equal(retired.decision.action, "no");
+  assert.equal(retired.delivery, null);
+  assert.equal(retired.messageId, null);
+  assert.equal(edits().length, 3);
+  assert.equal(warnings().length, 2);
+});
+
+test("repeated permission and rate limit errors back off with bounded private warnings then recover", async (t) => {
+  const logs = [];
+  t.mock.method(strapi.log, "warn", (message) => logs.push(message));
+  client.intercept = (method, params) => {
+    if (method === "editMessageText" && params.chat_id === groupId) {
+      throw new TelegramError("MESSAGE_ID_INVALID private-text " + phone, buttons().length < 5 ? 403 : 429, 120);
+    }
+  };
+  const flow = await register();
+  const first = await paused(flow);
+  const before = Date.now();
+  for (let i = 0; i < 7; i++) await retryNow(flow);
+  const saved = await paused(flow);
+  assert.ok(saved.readyAt >= before + 120000);
+  assert.equal(saved.messageId, first.messageId);
+  assert.equal(saved.scope.keyboardRepair, undefined);
+  const issues = logs.filter((message) => message.includes("shipment review buttons"));
+  assert.ok(issues.length >= 1 && issues.length <= 3);
+  assert.ok(issues[0].includes("HTTP 403"));
+  for (const secret of ["private-text", phone, flow.ttn, saved.token]) assert.ok(!JSON.stringify(issues).includes(secret));
+  client.intercept = undefined;
+  await retryNow(flow);
+  assert.equal((await current(flow)).delivery, null);
+  assert.ok(buttons().every((edit) => edit.message_id === first.messageId));
+  assert.equal(warnings().length, 1);
 });

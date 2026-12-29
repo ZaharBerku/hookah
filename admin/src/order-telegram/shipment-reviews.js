@@ -73,7 +73,7 @@ const edit = async (client, config, job) => {
     }
   } catch (error) {
     if (error instanceof TelegramError && error.status === 400 &&
-      /^(?:Telegram answered HTTP 400: )?(?:Bad Request: )?message to edit not found\.?$/i.test(error.message)) {
+      /^(?:Telegram answered HTTP 400: )?(?:Bad Request: )?(?:message to edit not found|MESSAGE_ID_INVALID)\.?$/i.test(error.message)) {
       return { missing: true };
     }
     if (error?.status !== 400 || !/message is not modified/i.test(error.message)) throw error;
@@ -98,9 +98,9 @@ const deliver = async (strapi, id, signal) => {
       if (!currentConfig(strapi, config)) result.failed = true;
       if (result.missing) warn("Telegram edit target missing (HTTP 400)");
       else if (result.invalidReceipt) warn("Inconsistent Telegram send receipt");
-      else if (result.failed) warn("Delivery could not be verified");
+      else if (result.failed && job.warnOnRetry) warn("Delivery could not be verified");
     } catch (error) {
-      warn(error instanceof TelegramError ? failureText(error) : "Telegram request failed");
+      if (job.warnOnRetry) warn(error instanceof TelegramError ? failureText(error) : "Telegram request failed");
       result = {
         failed: true, retryAfter: error?.retryAfter,
         uncertain: error instanceof TelegramError && isTransient(error) && error.status !== 429,

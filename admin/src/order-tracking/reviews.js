@@ -10,6 +10,7 @@ const { ACTIVE, RECIPIENT_FIELDS, SHIPMENTS, TRACKING, recipientKey, trackingCon
 
 const LEASE_MS = 60_000;
 const MAX_REPAIR_ATTEMPTS = 3;
+const MAX_WARNINGS = 3;
 const fields = [
   "activeKey", "orderId", "slot", "total", "ttnKey", "suffix", "origin", "evidence", "token", "scope",
   "messageId", "decision", "positions", "delivery", "owner", "leaseUntil", "readyAt", "attempts",
@@ -215,10 +216,11 @@ const claimReview = async (strapi, id, now = Date.now()) => {
     const active = ["prompt", "buttons", "notice"].includes(kind);
     const scope = await verifiedScope(strapi, trx, entry);
     const attempts = entry.attempts + 1;
+    const warnOnRetry = attempts <= MAX_WARNINGS;
     if (!scope || (active && !await matchesBinding(context, entry))) {
       await saveReview(strapi, trx, { id, attempts, ...retry({ attempts }, now) });
       const reason = scope ? "shipment changed" : "no verified discussion";
-      strapi.log.warn(`Order ${orderId} shipment review ${kind} deferred: ${reason}`);
+      if (warnOnRetry) strapi.log.warn(`Order ${orderId} shipment review ${kind} deferred: ${reason}`);
       return null;
     }
     const owner = randomUUID();
@@ -227,7 +229,7 @@ const claimReview = async (strapi, id, now = Date.now()) => {
     await saveReview(strapi, trx, { id, total, scope, attempts, owner, leaseUntil });
     const commentId = entry.origin?.threadId === scope.threadId ? entry.origin.commentId : null;
     return {
-      id, owner, leaseUntil, orderId, slot, total, suffix, kind, scope, messageId, commentId, current,
+      id, owner, leaseUntil, orderId, slot, total, suffix, kind, scope, messageId, commentId, current, warnOnRetry,
       phase: evidence.phase, summary: evidence.summary, disputed: evidence.disputed,
       token: kind === "buttons" ? entry.token : null,
     };
@@ -303,6 +305,7 @@ const finishReview = async (strapi, job, result = {}) => {
     } else if (!missing && !entry.token && repair === "needed") {
       changes = delayedRepair(entry.scope, job.kind, now);
     } else changes = schedule(null);
+    if (missing && !entry.token) changes.messageId = null;
     if (repair && !entry.token && changes.delivery === null) changes.scope = { ...entry.scope, keyboardRepair: null };
     await saveReview(strapi, trx, { id: entry.id, ...changes });
     return true;

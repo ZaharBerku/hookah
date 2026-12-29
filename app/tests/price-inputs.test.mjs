@@ -39,6 +39,11 @@ test("typed prices become a valid range", () => {
   assert.deepEqual(parse("", "0"), [0, 10000]);
   assert.equal(priceDigits("1 933 грн"), "1933");
   assert.equal(priceDigits("-5e3"), "53");
+  assert.equal(priceDigits("₴123,45"), "123");
+  assert.equal(priceDigits("1 933,50 грн"), "1933");
+  assert.equal(priceDigits("1933.5"), "1933");
+  assert.equal(priceDigits("1,933"), "1933");
+  assert.equal(priceDigits("2.239,50"), "2239");
 });
 
 test("a price at the edge of the range leaves its field empty", () => {
@@ -153,6 +158,13 @@ test("in the sidebar a price applies once, on Enter or on leaving the pair", () 
     [0, 1933],
     [500, 1933]
   ]);
+});
+
+test("a pasted price loses its kopecks and keeps its size", () => {
+  const { changes, text, type } = mountInputs(true);
+  type(1, "₴123,45");
+  assert.deepEqual(changes, [[0, 123]]);
+  assert.deepEqual(text(), ["", "123"]);
 });
 
 test("a sidebar draft is dropped when the price changes elsewhere", () => {

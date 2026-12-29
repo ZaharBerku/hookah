@@ -31,8 +31,12 @@ export const typedPriceMarks = (range: PriceRange, min: number, max: number) =>
       .map((price) => [price, { label: " ", style: { display: "none" } }])
   );
 
+// A pasted "₴123,45" is 123 hryvnias: one or two last digits after a comma or a dot are kopecks.
 export const priceDigits = (raw: string) =>
-  raw.replace(/\D/g, "").slice(0, MAX_DIGITS);
+  raw
+    .replace(/[.,]\d{1,2}(?=\D*$)/, "")
+    .replace(/\D/g, "")
+    .slice(0, MAX_DIGITS);
 
 export const parsePriceText = (
   { from, to }: PriceText,

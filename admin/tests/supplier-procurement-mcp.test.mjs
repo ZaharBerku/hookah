@@ -822,6 +822,233 @@ test("procurement MCP returns both color lists", { skip: SKIP_REASON }, async (t
   });
 });
 
+// Two products the shop sells at their purchase price through its own promo checkout, with a card at each dealer.
+const soldAtCost = async ([hosePrice, flaskPrice]) => {
+  const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
+  const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const hose = await createProduct("Шланг", { price: 1200, purchasePrice: hosePrice, stock: 5 });
+  const flask = await createProduct("Колба", { price: 800, purchasePrice: flaskPrice, stock: 5 });
+  const cards = {
+    kHose: await createCard(kalyanchik, {
+      model: "H-20",
+      costPrice: 900,
+      options: hoseOptions,
+      evidence: { tableCheckedAt: CHECKED, colors: hoseColors, choice: true },
+    }),
+    kFlask: await createCard(kalyanchik, { model: "KX-21", costPrice: 500 }),
+    sHose: await createCard(storm, { model: "ST-20", costPrice: 800 }),
+    sFlask: await createCard(storm, { model: "ST-21", costPrice: 700 }),
+  };
+  await link(hose, cards.kHose, "Синій");
+  await link(flask, cards.kFlask);
+  await link(hose, cards.sHose);
+  await link(flask, cards.sFlask);
+  const { coal } = await f.sharedRecords();
+  sequence += 1;
+  const promo = await f.createPromocode({ name: `PRIVATE-PROMOCODE-${sequence}`, categories: [coal.documentId], usePurchasePrice: true });
+  const items = [hose, flask].map(({ compositeId }) => ({ compositeId, quantity: 1 }));
+  const quote = await quotePromocode(strapi, { name: promo.name, items });
+  const order = await f.createOrder([{ ...items[0], promoQuoteId: quote.quoteId }, items[1]], {
+    name: PRIVATE.name,
+    phoneNumber: PRIVATE.phone_number,
+    department: PRIVATE.department,
+    promocode: promo.name,
+  });
+  return { hose, flask, cards, order, quote };
+};
+
+const setInStock = async (cards, inStock) => {
+  for (const card of cards) await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: card.id }, data: { inStock } });
+};
+const PACKING_WORDS = /грн|пакуван|покуп|виторг|марж|PROMO|promo|quote/;
+const paidLines = (text) => linesWith(text, /^Плата покупця за пакування: /);
+const sumsOf = ({ totals: t }) => [t.revenueKop, t.purchaseKop, t.marginKop, t.packingKop, t.afterPackingKop];
+
+test("procurement MCP shows the packing the buyer paid once for the order", { skip: SKIP_REASON }, async (t) => {
+  const { lineAmountsKop, orderAmounts, packingKopOf } = require("../src/api/order/utils/order-amounts.js");
+  const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
+  const { REASON: REMOVAL } = require("../src/order-telegram/texts.js");
+
+  for (const [prices, goods, shown] of [
+    [[120, 180], [12000, 18000], { revenue: "300 грн", margin: "−1 100 грн", split: "−1 015 грн", partial: "−340 грн" }],
+    [[50.1, 120.11], [5010, 12011], { revenue: "170,21 грн", margin: "−1 229,79 грн", split: "−1 144,79 грн", partial: "−399,89 грн" }],
+  ]) {
+    await t.test(`an order sold for ${prices.join(" and ")} UAH counts 20 UAH once`, async (sold) => {
+      const { hose, flask, cards, order, quote } = await soldAtCost(prices);
+      const [hoseKop, flaskKop] = goods;
+      const goodsKop = hoseKop + flaskKop;
+      const stored = await f.storedItems(order);
+      // The checkout stores lines by product code, so which of the two comes first differs from run to run.
+      const positionOf = (product) => stored.findIndex((line) => line.compositeId === product.compositeId) + 1;
+      const placed = (ofHose, ofFlask) => (positionOf(hose) < positionOf(flask) ? [ofHose, ofFlask] : [ofFlask, ofHose]);
+      assert.deepEqual([positionOf(hose), positionOf(flask)].sort(), [1, 2]);
+      assert.deepEqual(stored.map((line) => [line.price, line.promoPricing]), placed(...prices.map((price) => [price, { status: "cost", packingKop: 2000 }])));
+      assert.deepEqual([quote.goodsKop, quote.packingKop, quote.totalKop, packingKopOf(stored)], [goodsKop, 2000, goodsKop + 2000, 2000]);
+      assert.equal(Math.round(orderAmounts(stored).amountWithDiscount * 100), goodsKop + 2000);
+      assert.deepEqual(stored.map((line) => lineAmountsKop(line).totalKop), placed(...goods));
+
+      const { result, text, order: draft } = await draftOf(order);
+      const { primary, alternative, comparison } = draft;
+      assert.deepEqual([draft.disposition, draft.reason, draft.buyerPackingKop, draft.manual], ["draft", "processing", 2000, []]);
+      assert.deepEqual([primary.dispatches, primary.partial, ...sumsOf(primary)], [1, false, goodsKop, 140000, goodsKop - 140000, 2000, goodsKop - 140000]);
+      assert.deepEqual([alternative.dispatches, alternative.partial, ...sumsOf(alternative)], [2, false, goodsKop, 130000, goodsKop - 130000, 3500, goodsKop - 131500]);
+      assert.deepEqual(comparison, {
+        basis: "goodsAndPacking",
+        goodsDeltaKop: 10000,
+        packingDeltaKop: -1500,
+        savingsKop: 8500,
+        extraDispatches: 1,
+        quality: "confirmed",
+        reasons: [],
+      });
+      assert.equal(primary.totals.uncoveredRevenueKop, 0);
+      assert.deepEqual(primary.totals.details.afterPackingKop, { quality: "confirmed", knownKop: goodsKop - 140000, missing: [] });
+
+      // The payment is in no goods line, list or dealer text, and adds no row, unit or dispatch.
+      assert.deepEqual(primary.lists.map((list) => [list.source, list.packing, list.totals.revenueKop]), [
+        ["kalyanchik", { amountKop: 2000, origin: "input" }, goodsKop],
+      ]);
+      assert.deepEqual(
+        primary.lists[0].rows.map((row) => [row.name, row.quantity, row.revenueKop, row.lines.map((line) => line.revenueKop)]),
+        placed([hose.name, 1, hoseKop, [hoseKop]], [flask.name, 1, flaskKop, [flaskKop]])
+      );
+      assert.deepEqual(primary.lists[0].rows.map((row) => [row.offer.unitCostKop, row.backupOffer.unitCostKop]), placed([90000, 80000], [50000, 70000]));
+      assert.deepEqual(primary.lists[0].demand.map((entry) => entry.quantity), [1, 1]);
+      assert.deepEqual(
+        alternative.lists.map((list) => [list.source, list.rows.map((row) => [row.name, row.revenueKop])]),
+        placed(["storm", [[hose.name, hoseKop]]], ["kalyanchik", [[flask.name, flaskKop]]])
+      );
+      assert.deepEqual([primary.dealerBlocks.length, alternative.dealerBlocks.length], [1, 2]);
+      assert.deepEqual(
+        primary.dealerBlocks[0].text.split("\n"),
+        placed(
+          `${hose.name} · модель H-20 · Синій · артикул 00817-B · 1 шт. · ${cards.kHose.url}`,
+          `${flask.name} · модель KX-21 · 1 шт. · ${cards.kFlask.url}`
+        )
+      );
+      for (const block of [...primary.dealerBlocks, ...alternative.dealerBlocks]) {
+        for (const item of block.items) assert.deepEqual(Object.keys(item).sort(), ITEM_KEYS);
+        assert.doesNotMatch(JSON.stringify(block), PACKING_WORDS);
+      }
+      assert.doesNotMatch(JSON.stringify(result), /promo|quote|usePurchasePrice/i);
+
+      assert.deepEqual(paidLines(text), ["Плата покупця за пакування: 20 грн — одна на все замовлення, від джерела закупівлі не залежить."]);
+      const paidSums = linesWith(text, /плата покупця за пакування 20 грн/);
+      assert.equal(paidSums.length, 2, text);
+      assert.ok(paidSums[0].startsWith(`виторг ${shown.revenue} · закупівля 1 400 грн · собівартість 1 400 грн · валова маржа ${shown.margin} (`), paidSums[0]);
+      assert.ok(paidSums[0].endsWith(`· пакування 20 грн · плата покупця за пакування 20 грн · після пакування ${shown.margin}`), paidSums[0]);
+      assert.ok(paidSums[1].endsWith(`· пакування 35 грн · плата покупця за пакування 20 грн · після пакування ${shown.split}`), paidSums[1]);
+      assert.ok(text.includes("85 грн"), text);
+      assert.doesNotMatch(text, /не включено/);
+      assert.doesNotMatch(text, UNTRANSLATED);
+
+      await sold.test("another dealer and an unknown fee keep the payment", async () => {
+        await setInStock([cards.kHose, cards.kFlask], false);
+        const { order: storm, text: stormText } = await draftOf(order);
+        assert.deepEqual([storm.buyerPackingKop, storm.alternative, storm.comparison], [2000, null, null]);
+        assert.deepEqual(storm.primary.lists.map((list) => list.source), ["storm"]);
+        assert.deepEqual([storm.primary.dispatches, ...sumsOf(storm.primary)], [1, goodsKop, 150000, goodsKop - 150000, 1500, goodsKop - 149500]);
+        assert.deepEqual(paidLines(stormText).length, 1);
+        assert.equal(linesWith(stormText, /· пакування 15 грн · плата покупця за пакування 20 грн · після пакування /).length, 1, stormText);
+
+        const { order: unknown, text: unknownText } = await draftOf(order, { kalyanchik: 20 });
+        assert.deepEqual([unknown.buyerPackingKop, ...sumsOf(unknown.primary)], [2000, goodsKop, 150000, goodsKop - 150000, null, null]);
+        assert.deepEqual(unknown.primary.totals.details.afterPackingKop, {
+          quality: "unknown",
+          knownKop: goodsKop - 148000,
+          missing: [{ source: "storm", positions: [], reason: "packing-unknown" }],
+        });
+        assert.equal(linesWith(unknownText, /· пакування невідомо · плата покупця за пакування 20 грн · після пакування невідомо$/).length, 1, unknownText);
+        assert.deepEqual(paidLines(unknownText).length, 1);
+        await setInStock([cards.kHose, cards.kFlask], true);
+      });
+
+      await sold.test("a partial result leaves the payment out and shows it for the order", async () => {
+        await setInStock([cards.kHose, cards.sHose, cards.sFlask], false);
+        const { order: partial, text: partialText } = await draftOf(order);
+        assert.deepEqual([partial.buyerPackingKop, partial.manual.map((line) => [line.position, line.revenueKop, line.reason])], [
+          2000,
+          [[positionOf(hose), hoseKop, "no-eligible-source"]],
+        ]);
+        assert.deepEqual([partial.primary.partial, partial.primary.dispatches, ...sumsOf(partial.primary)], [true, 1, flaskKop, 50000, flaskKop - 50000, 2000, flaskKop - 52000]);
+        assert.deepEqual([partial.primary.totals.uncoveredRevenueKop, partial.alternative, partial.comparison], [hoseKop, null, null]);
+        assert.deepEqual(paidLines(partialText).length, 1);
+        assert.equal(linesWith(partialText, /плата покупця за пакування 20 грн/).length, 0, partialText);
+        assert.ok(linesWith(partialText, /· пакування 20 грн · після пакування /)[0].includes(`після пакування ${shown.partial}`), partialText);
+        assert.deepEqual(linesWith(partialText, /не включено/), [
+          "Плату покупця за пакування (20 грн) у цей проміжний результат не включено: вона одна на все замовлення.",
+        ]);
+        assert.equal(partial.primary.dealerBlocks.length, 1);
+        assert.doesNotMatch(JSON.stringify(partial.primary.dealerBlocks), PACKING_WORDS);
+
+        await setInStock([cards.kFlask], false);
+        await setInStock([cards.sFlask], true);
+        const other = (await draftOf(order)).order;
+        assert.deepEqual([other.buyerPackingKop, other.primary.partial, ...sumsOf(other.primary)], [2000, true, flaskKop, 70000, flaskKop - 70000, 1500, flaskKop - 71500]);
+
+        await setInStock([cards.sFlask], false);
+        const { order: none, text: noneText } = await draftOf(order);
+        assert.deepEqual([none.disposition, none.buyerPackingKop, none.primary, none.alternative, none.comparison], ["draft", 2000, null, null, null]);
+        assert.deepEqual(none.manual.map((line) => [line.position, line.revenueKop]), placed([positionOf(hose), hoseKop], [positionOf(flask), flaskKop]));
+        assert.deepEqual(paidLines(noneText).length, 1);
+        assert.match(noneText, /Автоматично розподілити нічого/);
+        assert.doesNotMatch(noneText, /плата покупця за пакування 20 грн|не включено/);
+        await setInStock(Object.values(cards), true);
+      });
+
+      await sold.test("a removed line leaves the payment of the line that is left", async () => {
+        const removal = await changeOrderItems(
+          strapi,
+          order.id,
+          { kind: "remove", reason: REMOVAL.clientRefused, lines: [{ position: positionOf(hose), quantity: null }] },
+          { authorName: "Operator", authorId: 42 }
+        );
+        assert.equal(removal.outcome, "changed");
+        assert.equal(packingKopOf(await f.storedItems(order)), 2000);
+        const left = (await draftOf(order)).order;
+        assert.deepEqual([left.buyerPackingKop, left.manual, left.primary.partial], [2000, [], false]);
+        assert.deepEqual(left.primary.lists.map((list) => [list.source, list.rows.map((row) => [row.name, row.revenueKop])]), [
+          ["kalyanchik", [[flask.name, flaskKop]]],
+        ]);
+        assert.deepEqual(sumsOf(left.primary), [flaskKop, 50000, flaskKop - 50000, 2000, flaskKop - 50000]);
+      });
+    });
+  }
+
+  await t.test("a repeated product and a line at the usual price share one payment", async () => {
+    const { hose, flask, order: plain } = await controlExample();
+    const atCost = { promoPricing: { status: "cost", packingKop: 2000 } };
+    const order = await insertOrder([lineOf(hose, 120, 1, atCost), lineOf(hose, 120, 1, atCost), lineOf(flask, 800, 2, { discount: 10 })]);
+    const { order: draft, text } = await draftOf(order);
+    const { primary } = draft;
+
+    assert.deepEqual([draft.disposition, draft.buyerPackingKop, primary.dispatches, primary.partial], ["draft", 2000, 1, false]);
+    assert.deepEqual(primary.lists[0].rows.map((row) => [row.name, row.quantity, row.revenueKop, row.lines.map((line) => [line.position, line.revenueKop])]), [
+      [hose.name, 2, 24000, [[1, 12000], [2, 12000]]],
+      [flask.name, 2, 144000, [[3, 144000]]],
+    ]);
+    assert.deepEqual(sumsOf(primary), [168000, 280000, -112000, 2000, -112000]);
+    assert.ok(primary.lists[0].rows[0].warnings.includes("check-quantity"));
+    assert.deepEqual(paidLines(text).length, 1);
+
+    const usual = await draftOf(plain);
+    assert.deepEqual([usual.order.buyerPackingKop, ...sumsOf(usual.order.primary)], [0, 200000, 140000, 60000, 2000, 58000]);
+    assert.deepEqual([usual.order.comparison.savingsKop, usual.order.alternative.totals.afterPackingKop], [8500, 66500]);
+    assert.doesNotMatch(usual.text, /[Пп]лат[аиу] покупця/);
+
+    const noPacking = { promoPricing: { status: "cost", packingKop: 0 } };
+    const free = await draftOf(await insertOrder([lineOf(hose, 120, 1, noPacking), lineOf(flask, 180, 1, noPacking)]));
+    assert.deepEqual([free.order.buyerPackingKop, ...sumsOf(free.order.primary)], [0, 30000, 140000, -110000, 2000, -112000]);
+    assert.doesNotMatch(free.text, /[Пп]лат[аиу] покупця/);
+
+    const cancelled = (await draftOf(await insertOrder([lineOf(hose, 120, 1, atCost)], { status: CANCELLED }))).order;
+    assert.deepEqual([cancelled.disposition, cancelled.buyerPackingKop, cancelled.primary], ["skip", null, null]);
+    const unreadable = (await draftOf(await insertOrder([lineOf(hose, 120, 1, { promoPricing: { status: "cost", packingKop: 20.5 } })]))).order;
+    assert.deepEqual([unreadable.disposition, unreadable.reason, unreadable.buyerPackingKop, unreadable.primary], ["review", "lines-invalid", null, null]);
+  });
+});
+
 test("procurement MCP separates copy blocks", { skip: SKIP_REASON }, async (t) => {
   const { hose, flask, cards, order } = await controlExample();
   const { order: draft, text } = await draftOf(order);

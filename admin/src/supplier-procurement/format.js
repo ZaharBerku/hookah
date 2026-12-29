@@ -204,13 +204,15 @@ const rowAmount = (kop, offer, share = null) => {
   return withShare(text, share);
 };
 
-const sumsLine = (totals) =>
+// `buyerPackingKop` is named in the sums of a plan it is counted in.
+const sumsLine = (totals, buyerPackingKop = 0) =>
   joined([
     fill(T.summary.revenue, { value: sumText(totals.revenueKop, totals.details.revenueKop) }),
     fill(T.summary.purchase, { value: sumText(totals.purchaseKop, totals.details.purchaseKop) }),
     fill(T.summary.cost, { value: sumText(totals.costKop, totals.details.costKop) }),
     fill(T.summary.margin, { value: marginText(totals.marginKop, totals.marginPercent, totals.details.marginKop) }),
     totals.details.packingKop && fill(T.summary.packing, { value: sumText(totals.packingKop, totals.details.packingKop) }),
+    buyerPackingKop > 0 && fill(T.summary.buyerPacking, { value: uah(buyerPackingKop) }),
     totals.details.afterPackingKop && fill(T.summary.afterPacking, { value: marginText(totals.afterPackingKop, null, totals.details.afterPackingKop) }),
     totals.uncoveredRevenueKop > 0 && fill(T.summary.uncovered, { value: uah(totals.uncoveredRevenueKop) }),
   ]);
@@ -222,11 +224,12 @@ const missingLine = (totals) => {
 
 const dispatchesText = (plan) => plural(T.plural.dispatches, plan.dispatches);
 
-const summaryLines = (label, plan) => [
+const summaryLines = (label, plan, buyerPackingKop) => [
   fill(T.summary.line, { label, dispatches: dispatchesText(plan), sources: plan.lists.map((list) => sourceLabel(list.source)).join(", ") }),
-  sumsLine(plan.totals),
+  sumsLine(plan.totals, plan.partial ? 0 : buyerPackingKop),
   missingLine(plan.totals),
   plan.partial && T.summary.partial,
+  plan.partial && buyerPackingKop > 0 && fill(T.summary.buyerPackingApart, { value: uah(buyerPackingKop) }),
 ];
 
 const packingChange = (deltaKop) => {
@@ -398,7 +401,10 @@ const orderLines = (draft) => {
     );
     return [header, fill(T.order.review, { reason }), ...(composition.length > 0 ? [T.order.composition, ...composition] : [])];
   }
-  const notices = draft.warnings.map((code) => labelOf(T.orderNotice, code));
+  const notices = [
+    ...draft.warnings.map((code) => labelOf(T.orderNotice, code)),
+    draft.buyerPackingKop > 0 && fill(T.order.buyerPacking, { value: uah(draft.buyerPackingKop) }),
+  ];
   if (!draft.primary) return [header, ...notices, T.order.nothing, ...manualLines(draft.manual)];
   const split = isProvenCheaper(draft.comparison) ? T.split.cheaper : T.split.neutral;
   return [
@@ -406,8 +412,8 @@ const orderLines = (draft) => {
     ...notices,
     "",
     T.summary.title,
-    ...summaryLines(T.summary.primary, draft.primary),
-    ...(draft.alternative ? summaryLines(split.summary, draft.alternative) : []),
+    ...summaryLines(T.summary.primary, draft.primary, draft.buyerPackingKop),
+    ...(draft.alternative ? summaryLines(split.summary, draft.alternative, draft.buyerPackingKop) : []),
     comparisonLine(draft),
     T.summary.dispatchNote,
     ...planLines(draft.primary, T.plan.primary, T.plan.copyPrimary),

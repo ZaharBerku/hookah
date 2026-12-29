@@ -786,6 +786,87 @@ test("procurement money marks estimates", async (suite) => {
   });
 });
 
+test("procurement money counts the packing the buyer paid once for the order", async (suite) => {
+  // Two lines sold at cost, 120 and 180, bought for 900 and 500: goods revenue 300, the buyer paid 20 for packing.
+  const hose = () => group("hose", [[1, 1, 12000]], [dealer("kalyanchik", 90000), dealer("storm", 80000)]);
+  const bowl = () => group("bowl", [[2, 1, 18000]], [dealer("kalyanchik", 50000), dealer("storm", 70000)]);
+  const fees = packingFees(strapiWith(), { kalyanchik: 20, storm: 15 });
+  const goodsOf = (plan) => {
+    const { afterPackingKop, details: { afterPackingKop: detail, ...details }, ...sums } = plan.totals;
+    return { ...plan, totals: { ...sums, details } };
+  };
+
+  await suite.test("a full plan adds it after packing and leaves the goods as they are", () => {
+    const [one, other] = [hose(), bowl()];
+    const assignments = () => [assign(one), assign(other)];
+    const plain = summarizePlan(assignments(), fees, []);
+    const paid = summarizePlan(assignments(), fees, [], 2000);
+    const t = paid.totals;
+
+    assert.deepEqual([t.revenueKop, t.purchaseKop, t.costKop, t.marginKop, t.marginPercent], [30000, 140000, 140000, -110000, -366.67]);
+    assert.deepEqual([t.packingKop, t.afterPackingKop, plain.totals.afterPackingKop], [2000, -110000, -112000]);
+    assert.deepEqual(t.details.afterPackingKop, { ...exact, knownKop: -110000 });
+    assert.deepEqual(goodsOf(paid), goodsOf(plain), "no row, list or goods sum knows of the payment");
+    assert.deepEqual(Object.keys(t), Object.keys(plain.totals));
+    assert.deepEqual(paid.lists.flatMap((list) => list.rows.map((row) => row.revenueKop)), [12000, 18000]);
+    assert.deepEqual(summarizePlan(assignments(), fees, [], 0), plain);
+  });
+
+  await suite.test("every dealer the order is bought from leaves the same payment", () => {
+    const [one, other] = [hose(), bowl()];
+    const split = summarizePlan([assign(one, 1), assign(other)], fees, [], 2000);
+    const storm = summarizePlan([assign(one, 1), assign(other, 1)], fees, [], 2000);
+
+    assert.deepEqual([split.dispatches, split.totals.marginKop, split.totals.packingKop, split.totals.afterPackingKop], [2, -100000, 3500, -101500]);
+    assert.deepEqual([storm.dispatches, storm.totals.marginKop, storm.totals.packingKop, storm.totals.afterPackingKop], [1, -120000, 1500, -119500]);
+  });
+
+  await suite.test("a partial plan leaves it out", () => {
+    const other = bowl();
+    const manual = [manualLine([1, 1, 12000])];
+    const plain = summarizePlan([assign(other)], fees, manual);
+    const paid = summarizePlan([assign(other)], fees, manual, 2000);
+
+    assert.deepEqual([paid.partial, paid.totals.revenueKop, paid.totals.marginKop, paid.totals.packingKop], [true, 18000, -32000, 2000]);
+    assert.deepEqual([paid.totals.afterPackingKop, paid.totals.uncoveredRevenueKop], [-34000, 12000]);
+    assert.deepEqual(paid, plain);
+  });
+
+  await suite.test("an unknown fee or cost stays unknown beside it", () => {
+    const [one, other] = [hose(), bowl()];
+    const noFee = summarizePlan([assign(one, 1), assign(other, 1)], packingFees(strapiWith(), {}), [], 2000);
+    assert.deepEqual([noFee.totals.marginKop, noFee.totals.packingKop, noFee.totals.afterPackingKop], [-120000, null, null]);
+    assert.deepEqual(noFee.totals.details.afterPackingKop, {
+      quality: "unknown",
+      knownKop: -118000,
+      missing: [{ source: "storm", key: null, positions: [], reason: "packing-unknown" }],
+    });
+
+    const unread = group("hose", [[1, 1, 12000]], [dealer("kalyanchik", null, { priceScope: "unknown" })]);
+    const noCost = summarizePlan([assign(unread), assign(other)], fees, [], 2000);
+    assert.deepEqual([noCost.totals.marginKop, noCost.totals.afterPackingKop], [null, null]);
+    assert.equal(noCost.totals.details.afterPackingKop.quality, "unknown");
+
+    const estimated = summarizePlan([assign(one), assign(other)], packingFees(strapiWith(), {}), [], 2000);
+    assert.deepEqual([estimated.totals.afterPackingKop, estimated.totals.details.afterPackingKop.quality], [-110000, "estimated"]);
+  });
+
+  await suite.test("a sum the payment takes out of range is not given", () => {
+    const top = Number.MAX_SAFE_INTEGER;
+    const rich = group("rich", [[1, 1, top]], [stock(0)]);
+    const plan = summarizePlan([assign(rich)], { own: fee(0) }, [], 2000);
+    assert.deepEqual([plan.totals.marginKop, plan.totals.afterPackingKop], [top, null]);
+    assert.deepEqual(plan.totals.details.afterPackingKop, beyond(null));
+  });
+
+  await suite.test("only whole kopecks from zero up are a payment", () => {
+    const [one, other] = [hose(), bowl()];
+    for (const amount of [-1, 0.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1, "2000", null]) {
+      assert.throws(() => summarizePlan([assign(one), assign(other)], fees, [], amount), TypeError, String(amount));
+    }
+  });
+});
+
 let app;
 let strapi;
 let f;

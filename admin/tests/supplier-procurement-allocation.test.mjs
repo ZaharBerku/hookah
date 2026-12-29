@@ -639,6 +639,69 @@ test("procurement allocation handles incomplete costs", async (suite) => {
   });
 });
 
+test("procurement allocation leaves the packing the buyer paid out of the choice", async (suite) => {
+  const sold = () => [group("hose", [[1, 1, 12000]], [kalyanchik(900), storm(800)]), group("bowl", [[2, 1, 18000]], [kalyanchik(500), storm(700)])];
+  const paid = (groups, packingUah = KNOWN_FEES, manual = [], buyerPackingKop = 2000) =>
+    allocate({ groups, manual, buyerPackingKop }, feesOf(packingUah));
+  const withoutAfter = (plan) => {
+    if (!plan) return plan;
+    const { afterPackingKop, details: { afterPackingKop: detail, ...details }, ...sums } = plan.totals;
+    return { ...plan, totals: { ...sums, details } };
+  };
+  const chosen = ({ primary, alternative, comparison }) => [withoutAfter(primary), withoutAfter(alternative), comparison];
+
+  await suite.test("both variants add it once and the saving of the split stays", () => {
+    const plain = run(sold());
+    const { primary, alternative, comparison } = paid(sold());
+
+    assert.deepEqual([primary.dispatches, primary.totals.revenueKop, primary.totals.purchaseKop, primary.totals.marginKop], [1, 30000, 140000, -110000]);
+    assert.deepEqual([primary.totals.packingKop, primary.totals.afterPackingKop], [2000, -110000]);
+    assert.deepEqual([alternative.dispatches, alternative.totals.marginKop, alternative.totals.packingKop, alternative.totals.afterPackingKop], [2, -100000, 3500, -101500]);
+    assert.deepEqual(comparison, exactly({ goodsDeltaKop: 10000, packingDeltaKop: -1500, savingsKop: 8500 }));
+    assert.deepEqual([plain.primary.totals.afterPackingKop, plain.alternative.totals.afterPackingKop], [-112000, -103500]);
+    assert.deepEqual(chosen(paid(sold())), chosen(plain), "sources, rows, demand, backups and the difference are the same");
+  });
+
+  await suite.test("no amount of it moves a row, adds a dispatch or changes a difference", () => {
+    const cases = [
+      [sold(), KNOWN_FEES, []],
+      [sold(), { kalyanchik: 20 }, []],
+      [sold(), { kalyanchik: 20, storm: 120 }, []],
+      [[group("hose", [[1, 1, 12000]], [storm(800)]), group("bowl", [[2, 1, 18000]], [kalyanchik(500)])], KNOWN_FEES, []],
+      [[group("bowl", [[2, 1, 18000]], [kalyanchik(500), storm(700)])], KNOWN_FEES, [manualLine([1, 1, 12000])]],
+      [[group("hose", [[1, 1, 12000]], [kalyanchik(900, UNREAD), storm(800)]), group("bowl", [[2, 1, 18000]], [kalyanchik(500), storm(700)])], KNOWN_FEES, []],
+    ];
+    for (const [index, [groups, packingUah, manual]] of cases.entries()) {
+      const plain = run(groups, packingUah, manual);
+      for (const amount of [0, 1, 2000, 100000000]) {
+        assert.deepEqual(chosen(paid(groups, packingUah, manual, amount)), chosen(plain), `case ${index}, ${amount}`);
+      }
+      assert.deepEqual(paid(groups, packingUah, manual, 0), plain, `case ${index}`);
+    }
+  });
+
+  await suite.test("another dealer and an unknown fee keep the same payment", () => {
+    const stormOnly = [group("hose", [[1, 1, 12000]], [storm(800)]), group("bowl", [[2, 1, 18000]], [storm(700)])];
+    const known = paid(stormOnly).primary;
+    const unknown = paid(stormOnly, { kalyanchik: 20 }).primary;
+
+    assert.deepEqual([known.dispatches, known.totals.marginKop, known.totals.packingKop, known.totals.afterPackingKop], [1, -120000, 1500, -119500]);
+    assert.deepEqual([unknown.totals.marginKop, unknown.totals.packingKop, unknown.totals.afterPackingKop], [-120000, null, null]);
+  });
+
+  await suite.test("a partial variant leaves it out and nothing to allocate has no variant", () => {
+    const manual = [manualLine([1, 1, 12000])];
+    const groups = [group("bowl", [[2, 1, 18000]], [kalyanchik(500)])];
+    const { primary, alternative, comparison } = paid(groups, KNOWN_FEES, manual);
+
+    assert.deepEqual([primary.partial, primary.totals.revenueKop, primary.totals.marginKop, primary.totals.packingKop], [true, 18000, -32000, 2000]);
+    assert.deepEqual([primary.totals.afterPackingKop, primary.totals.uncoveredRevenueKop], [-34000, 12000]);
+    assert.deepEqual([alternative, comparison], [null, null]);
+    assert.deepEqual(paid(groups, KNOWN_FEES, manual), run(groups, KNOWN_FEES, manual));
+    assert.deepEqual(paid([], KNOWN_FEES, [...manual, manualLine([2, 1, 18000])]), { primary: null, alternative: null, comparison: null });
+  });
+});
+
 test("procurement allocation keeps fallback offers out of totals", async (suite) => {
   await suite.test("each row of the primary purchase shows the offer of the second dealer", () => {
     const groups = control();

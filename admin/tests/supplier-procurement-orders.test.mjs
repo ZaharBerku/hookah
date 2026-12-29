@@ -19,6 +19,7 @@ const {
   loadOrderView,
   orderAmounts,
 } = require("../src/api/order/utils/order-item-changes.js");
+const { lineAmountsKop, packingKopOf } = require("../src/api/order/utils/order-amounts.js");
 const { TRACKING, SHIPMENTS } = require("../src/order-tracking/store.js");
 const { REASON: REMOVAL } = require("../src/order-telegram/texts.js");
 const {
@@ -37,6 +38,7 @@ const {
 const NOW = new Date("2026-12-28T10:00:00.000Z");
 const MAX_PRODUCT_ID = 2147483647;
 const ORDER_KEYS = [
+  "buyerPackingKop",
   "disposition",
   "lines",
   "orderId",
@@ -402,6 +404,87 @@ test("order snapshot keeps current positions", { skip: SKIP_REASON }, async () =
   assert.deepEqual([released.reserved, legacy.reserved, held.reserved], [false, true, true]);
 });
 
+test("order snapshot reads goods revenue apart from the packing the buyer paid", { skip: SKIP_REASON }, async () => {
+  const sold = (price, quantity = 1, packingKop = 2000, extra = {}) =>
+    item(quantity, { price, promoPricing: { status: "cost", packingKop }, ...extra });
+  const other = (status, quantity = 1, extra = {}) => item(quantity, { promoPricing: { status, packingKop: 0 }, ...extra });
+  const facts = (order) => [order.disposition, order.reason, order.buyerPackingKop, order.lines.map((l) => [l.position, l.quantity, l.revenueKop])];
+  const read = async (items, row = {}) => facts(await byId(await insert({ order: items, ...row })));
+  const draft = (buyerPackingKop, lines) => [DISPOSITION.draft, null, buyerPackingKop, lines];
+
+  assert.deepEqual(await read([sold(120), sold(180)]), draft(2000, [[1, 1, 12000], [2, 1, 18000]]));
+  assert.deepEqual(await read([sold(50.1), sold(120.11)]), draft(2000, [[1, 1, 5010], [2, 1, 12011]]));
+  assert.deepEqual(await read([sold(50.1, 3), sold(0.07, 2), sold(1.15, 1, 0)]), draft(2000, [[1, 3, 15030], [2, 2, 14], [3, 1, 115]]));
+  assert.deepEqual(await read([sold(120, 1, 0), sold(180, "2")]), draft(2000, [[1, 1, 12000], [2, 2, 36000]]));
+  assert.deepEqual(await read([sold(120, 1, 0), sold(180, 1, 0)]), draft(0, [[1, 1, 12000], [2, 1, 18000]]));
+  assert.deepEqual(await read([sold(120, 1, 2000), sold(180, 1, 1500)]), draft(2000, [[1, 1, 12000], [2, 1, 18000]]));
+
+  // Orders without a line sold at cost read as before and carry no payment.
+  const legacy = [item(2, { price: 300, discount: 10 }), item(3, { price: 99.5 }), item(1, { price: 100, discount: 33 })];
+  assert.deepEqual(await read(legacy), draft(0, [[1, 2, 54000], [2, 3, 29800], [3, 1, 6700]]));
+  const mixed = [sold(123.45, 2), other("fallback", 1, { price: 100, discount: 10 }), other("regular", 1, { price: 50 })];
+  assert.deepEqual(await read(mixed), draft(2000, [[1, 2, 24690], [2, 1, 9000], [3, 1, 5000]]));
+  assert.deepEqual(await read([other("fallback", 1, { promoPricing: { status: "fallback", packingKop: 2000 } })]), draft(0, [[1, 1, 10000]]));
+
+  // A removed line pays nothing: the payment follows the lines that are left.
+  const pair = [sold(120), sold(180)];
+  const kept = (quantities) => pair.map((line, index) => ({ ...line, position: index + 1, quantity: quantities[index] }));
+  const edited = (items) => read(items, { original_items: JSON.stringify(pair) });
+  assert.deepEqual(await edited(kept([0, 1])), draft(2000, [[2, 1, 18000]]));
+  assert.deepEqual(await edited(kept([1, 0])), draft(2000, [[1, 1, 12000]]));
+  assert.deepEqual(await edited(kept([0, 0])), [DISPOSITION.review, ORDER_REASON.noLines, null, []]);
+  const withPlain = [sold(120), other("regular", 1, { price: 50 })];
+  const lastSold = withPlain.map((line, index) => ({ ...line, position: index + 1, quantity: index }));
+  assert.deepEqual(await read(lastSold, { original_items: JSON.stringify(withPlain) }), draft(0, [[2, 1, 5000]]));
+
+  // A payment or a price that is no whole, safe amount leaves nothing to count.
+  const unreadable = [DISPOSITION.review, ORDER_REASON.linesInvalid, null, []];
+  for (const packingKop of ["2000", 2000.5, Number.MAX_SAFE_INTEGER + 1, 1e300]) {
+    assert.deepEqual(await read([sold(120, 1, packingKop), sold(180)]), unreadable, String(packingKop));
+  }
+  for (const price of [1e15, -1, 1e300]) {
+    assert.deepEqual(await read([sold(120), sold(price)]), unreadable, String(price));
+  }
+  assert.deepEqual(await read([sold(120, 1, -5), sold(180, 1, 0)]), draft(0, [[1, 1, 12000], [2, 1, 18000]]));
+  const skipped = await byId(await insert({ order: pair, status: CANCELLED }));
+  assert.deepEqual([skipped.disposition, skipped.buyerPackingKop, skipped.lines], [DISPOSITION.skip, null, []]);
+  const partlyRefunded = await byId(await insert({ order: pair, refund: "partial" }));
+  assert.deepEqual([partlyRefunded.disposition, partlyRefunded.buyerPackingKop], [DISPOSITION.review, 2000]);
+
+  // The order the shop itself stores for a purchase-price promo code: the same amounts as the buyer was charged.
+  const { order: created, cost, fallback, regular, positionOf } = await f.createCostOrder();
+  const stored = await f.storedItems(created);
+  const charged = await byId(created);
+  // The checkout stores lines by product code, so their places differ from run to run.
+  const charges = [
+    [cost, { status: "cost", packingKop: 2000 }, 2, 24690],
+    [fallback, { status: "fallback", packingKop: 0 }, 1, 9000],
+    [regular, { status: "regular", packingKop: 0 }, 1, 5000],
+  ].sort((a, b) => positionOf(a[0]) - positionOf(b[0]));
+  const placed = (rows) => rows.map(([product, , quantity, kop]) => [positionOf(product), quantity, kop]);
+  assert.deepEqual(stored.map((line) => line.promoPricing), charges.map(([, pricing]) => pricing));
+  assert.deepEqual(facts(charged), [DISPOSITION.draft, ORDER_REASON.processing, 2000, placed(charges)]);
+  assert.deepEqual(charged.lines.map((l) => l.revenueKop), stored.map((line) => lineAmountsKop(line).totalKop));
+  assert.equal(
+    charged.lines.reduce((sum, l) => sum + l.revenueKop, charged.buyerPackingKop),
+    Math.round(orderAmounts(stored).amountWithDiscount * 100)
+  );
+  assert.deepEqual(Object.keys(charged).sort(), ORDER_KEYS);
+  assert.deepEqual(Object.keys(charged.lines[0]).sort(), LINE_KEYS);
+
+  const removal = await changeOrderItems(
+    strapi,
+    created.id,
+    { kind: "remove", reason: REMOVAL.clientRefused, lines: [{ position: positionOf(cost), quantity: null }] },
+    { at: NOW }
+  );
+  assert.equal(removal.outcome, "changed");
+  const left = await f.storedItems(created);
+  const afterRemoval = await byId(created);
+  assert.equal(packingKopOf(left), 0);
+  assert.deepEqual(facts(afterRemoval), [DISPOSITION.draft, ORDER_REASON.processing, 0, placed(charges.filter(([product]) => product !== cost))]);
+});
+
 test("order snapshot classifies every status", { skip: SKIP_REASON }, async () => {
   const shipped = await insert();
   await registerShipment(shipped);
@@ -479,6 +562,7 @@ test("order snapshot classifies every status", { skip: SKIP_REASON }, async () =
         reason: ORDER_REASON.notFound,
         reserved: null,
         lines: [],
+        buyerPackingKop: null,
         revision: null,
       },
     ],

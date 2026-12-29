@@ -9,7 +9,7 @@ const {
   parseOrderItems,
   isStockReserved,
 } = require("../api/order/utils/order-stock");
-const { orderAmounts } = require("../api/order/utils/order-item-changes");
+const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
 const { STATUS, REFUND } = require("../order-telegram/texts");
 const { TRACKING, SHIPMENTS } = require("../order-tracking/store");
 
@@ -162,6 +162,7 @@ const readInteger = (value) => {
 };
 
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const isKop = (value) => Number.isSafeInteger(value) && value >= 0;
 
 const UNREADABLE = Symbol("unreadable");
 
@@ -218,8 +219,8 @@ const readLines = (row, { columns }) => {
     const quantity = readInteger(item.quantity);
     if (quantity === null || quantity < 0) return invalid;
     if (quantity === 0) continue;
-    const revenueKop = orderAmounts([item]).amountWithDiscount * 100;
-    if (!Number.isSafeInteger(revenueKop) || revenueKop < 0) return invalid;
+    const revenueKop = lineAmountsKop(item).totalKop;
+    if (!isKop(revenueKop)) return invalid;
     lines.push({
       position,
       ...readIdentity(item),
@@ -229,7 +230,10 @@ const readLines = (row, { columns }) => {
     });
   }
   if (!lines.length) return { problem: ORDER_REASON.noLines };
-  return { lines: lines.sort((a, b) => a.position - b.position) };
+  // What the buyer paid for packing is charged once for the order and is no revenue of a line.
+  const buyerPackingKop = packingKopOf(current);
+  if (!isKop(buyerPackingKop)) return invalid;
+  return { lines: lines.sort((a, b) => a.position - b.position), buyerPackingKop };
 };
 
 const decide = (row, { columns }, problem) => {
@@ -248,7 +252,7 @@ const decide = (row, { columns }, problem) => {
 
 const toOrder = (row, orders) => {
   const { columns } = orders;
-  const { lines = [], problem } = readLines(row, orders);
+  const { lines = [], problem, buyerPackingKop = null } = readLines(row, orders);
   const [disposition, reason] = decide(row, orders, problem);
   const changedAt = row[columns.statusChangedAt];
   return {
@@ -259,6 +263,7 @@ const toOrder = (row, orders) => {
     reason,
     reserved: isStockReserved(row, orders),
     lines: disposition === DISPOSITION.skip ? [] : lines,
+    buyerPackingKop: disposition === DISPOSITION.skip ? null : buyerPackingKop,
     revision: revisionOf(row, orders),
   };
 };
@@ -271,6 +276,7 @@ const missingOrder = (orderId) => ({
   reason: ORDER_REASON.notFound,
   reserved: null,
   lines: [],
+  buyerPackingKop: null,
   revision: null,
 });
 

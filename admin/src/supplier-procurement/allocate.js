@@ -68,11 +68,11 @@ const pathsOf = (reached) => {
   return [...new Set(kept)].sort(byPlace);
 };
 
-const variantOf = (step, fees, manual) => {
+const variantOf = (step, fees, manual, buyerPackingKop) => {
   const assignments = [];
   for (let at = step; at.previous; at = at.previous) assignments.push({ group: at.group, offer: at.offer });
   assignments.reverse();
-  const plan = summarizePlan(assignments, fees, manual);
+  const plan = summarizePlan(assignments, fees, manual, buyerPackingKop);
   const packing = new Map(plan.lists.map((list) => [list.source, list.packing]));
   return { assignments, plan, packing, ranked: step.ranked, goodsKop: readable(step.ranked), place: step.place };
 };
@@ -190,8 +190,9 @@ const present = (variant, backups) => {
   };
 };
 
-// `groups` and `manual` come from `resolveOffers` for one order, `fees` from `packingFees`.
-const allocate = ({ groups, manual }, fees) => {
+// `groups` and `manual` come from `resolveOffers` for one order, `fees` from `packingFees`. `buyerPackingKop` is what
+// the buyer paid for packing of that order: it is in the sums after packing and in no choice between the variants.
+const allocate = ({ groups, manual, buyerPackingKop = 0 }, fees) => {
   if (groups.length === 0) return nothing();
   const bits = new Map();
   const bitOf = (source) => bits.get(source) ?? bits.set(source, 1 << bits.size).get(source);
@@ -202,7 +203,7 @@ const allocate = ({ groups, manual }, fees) => {
     reached = advance(paths, group, group.offers.map((offer) => priceOffer(group, offer)), bitOf);
     paths = pathsOf(reached);
   }
-  const variants = [...reached.values()].map(({ priced, preferred }) => variantOf(priced ?? preferred, fees, manual));
+  const variants = [...reached.values()].map(({ priced, preferred }) => variantOf(priced ?? preferred, fees, manual, buyerPackingKop));
 
   const fewest = Math.min(...variants.map((variant) => variant.plan.dispatches));
   const primary = cheapestOf(variants.filter((variant) => variant.plan.dispatches === fewest));

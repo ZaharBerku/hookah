@@ -96,7 +96,7 @@ const unreadable = (order) => ({
 const draftOf = (order, catalog, fees, now) => {
   const resolved = resolveOffers(order, catalog, now);
   if (!resolved.groups.every((group) => unitsFit(group.lines))) return unreadable(order);
-  const plans = allocate(resolved, fees);
+  const plans = allocate({ ...resolved, buyerPackingKop: order.buyerPackingKop }, fees);
   const lines = new Map(order.lines.map((line) => [line.position, line]));
   const demandFits = (plan) =>
     !plan || plan.lists.every((list) => list.demand.every((entry) => unitsFit(entry.positions.map((position) => lines.get(position)))));
@@ -336,7 +336,7 @@ const orderView = ({ order, resolved, plans }, catalog) => {
   };
   if (!isDraft(order) || !resolved) {
     const manual = order.disposition === DISPOSITION.review ? order.lines.map(reviewLine) : [];
-    return { ...view, manual, primary: null, alternative: null, comparison: null, warnings: [] };
+    return { ...view, buyerPackingKop: null, manual, primary: null, alternative: null, comparison: null, warnings: [] };
   }
   const context = {
     catalog,
@@ -345,6 +345,7 @@ const orderView = ({ order, resolved, plans }, catalog) => {
   };
   return {
     ...view,
+    buyerPackingKop: countOf(order.buyerPackingKop),
     manual: resolved.manual.map((line) => manualView(line, context)),
     primary: planView(plans.primary, context),
     alternative: planView(plans.alternative, context),

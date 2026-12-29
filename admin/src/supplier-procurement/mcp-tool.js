@@ -155,6 +155,7 @@ const buildSchemas = (z) => {
     statusChangedAt: text,
     disposition: z.enum(["draft", "skip", "review"]),
     reason: code.nullable(),
+    buyerPackingKop: whole.min(0).nullable(),
     manual: z.array(manual),
     primary: plan.nullable(),
     alternative: plan.nullable(),
@@ -197,7 +198,7 @@ const buildProcurementTool = (z, now = () => new Date()) => {
     name: TOOL_NAME,
     title: "Prepare supplier order",
     description:
-      "Read-only purchase draft for one order (orderId), for the orders confirmed today in Kyiv time (confirmedToday: true) or the list of confirmed orders without a date (confirmedUndated: true). Per order it returns what to take from own stock and what to order from Storm and Kalyanchik, with models, colour SKUs, links, prices marked as confirmed, estimated or unknown, margin, packing and, when splitting between dealers is cheaper, the second variant with the difference. dealerBlocks hold the text to copy to each dealer; everything else is internal. Orders nothing, sends nothing and changes nothing; purchases already made by hand are not tracked. Requires unconditional read access to orders, products, own-stock marks, supplier links, supplier items, suppliers and supplier watch settings. The text answer is in Ukrainian.",
+      "Read-only purchase draft for one order (orderId), for the orders confirmed today in Kyiv time (confirmedToday: true) or the list of confirmed orders without a date (confirmedUndated: true). Per order it returns what to take from own stock and what to order from Storm and Kalyanchik, with models, colour SKUs, links, prices marked as confirmed, estimated or unknown, margin on the goods, packing and, when splitting between dealers is cheaper, the second variant with the difference. buyerPackingKop is what the buyer paid for packing of the whole order: a variant that covers every line adds it once after packing, a partial one leaves it out. dealerBlocks hold the text to copy to each dealer; everything else is internal. Orders nothing, sends nothing and changes nothing; purchases already made by hand are not tracked. Requires unconditional read access to orders, products, own-stock marks, supplier links, supplier items, suppliers and supplier watch settings. The text answer is in Ukrainian.",
     auth: { policies: [{ action: READ, subject: ORDER_UID }] },
     resolveInputSchema: () => schemas.input,
     resolveOutputSchema: () => schemas.output,

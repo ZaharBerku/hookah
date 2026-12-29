@@ -711,8 +711,8 @@ Exactly one of three selectors, and no other keys:
 
 `structuredContent` is `{ ok, calculatedAt, orders, undatedCount, undated, nextCursor, warnings }`. Every
 order has `orderId`, `status`, `statusChangedAt`, `disposition` (`draft`, `skip`, `review`), `reason`,
-`manual`, `primary`, `alternative`, `comparison` and `warnings`. `content[0].text` says the same in Ukrainian
-and is built from the structured answer alone.
+`buyerPackingKop`, `manual`, `primary`, `alternative`, `comparison` and `warnings`. `content[0].text` says the
+same in Ukrainian and is built from the structured answer alone.
 
 - `primary` is the variant with the fewest dispatches. `alternative` is the cheapest split when it costs
   less; `comparison` holds the difference in goods, in packing and after both. A split that is cheaper for
@@ -739,6 +739,37 @@ and is built from the structured answer alone.
   verified it; the Storm product code is `model`. A missing or disputed SKU leaves `sku: null` in the block
   and «Артикул кольору не вказано» or «Артикул кольору потребує звірки» in the internal part. Names, codes,
   SKUs and links are given whole, each on one line; nothing is shortened.
+
+### Packing the buyer paid
+
+An order sold at the purchase price (see «Purchase-price promo codes») charges the buyer for packing once.
+The draft keeps that payment apart from the goods:
+
+- Revenue and margin of a line, a row, a list and a plan are for the goods alone, after discounts, in the
+  exact kopecks the buyer agreed to: lines at 50.10 and 120.11 UAH give `revenueKop: 17021`. The payment is
+  in none of them.
+- `orders[].buyerPackingKop` is the payment for the whole order in kopecks: `2000` for 20 UAH, `0` when the
+  order has none, `null` for an order that is skipped or sent to review. It is read from the first line
+  still in the order that was sold at cost, as the receipt and the order report read it, so it stays while
+  one such line is left and goes with the last of them.
+- A plan that covers every line counts it once:
+  `afterPackingKop = marginKop + buyerPackingKop − packingKop`, where `packingKop` is what the shop pays for
+  the dispatches of that plan. With goods for 300 UAH bought for 1 400 UAH, one dispatch for 20 UAH and a
+  payment of 20 UAH, the margin is −1 100 UAH and the result after packing is −1 100 UAH; the split with two
+  dispatches for 35 UAH that buys for 1 300 UAH ends at −1 015 UAH.
+- A partial plan (`partial: true`, a line is left in `manual`) leaves the payment out of
+  `afterPackingKop`, because the payment is for the whole order and part of it is not bought yet. The order
+  still shows `buyerPackingKop`.
+- The payment changes no choice: dealers, the split, `comparison`, the lists, the number of dispatches and
+  `dealerBlocks` are the same with it and without it, since every variant of one order receives the same
+  amount.
+- The text names it once per order («Плата покупця за пакування: 20 грн — одна на все замовлення, від
+  джерела закупівлі не залежить.»), repeats the amount in the sums of each full variant between «пакування»
+  and «після пакування», and under a partial variant says that it is not included.
+- An unknown packing fee or purchase price still leaves `afterPackingKop: null`;
+  `totals.details.afterPackingKop.knownKop` then holds the known part with the payment in it.
+- An order whose stored payment or agreed price cannot be read as whole kopecks goes to review with
+  `lines-invalid` and gets no draft.
 
 ### Estimates and unknown amounts
 

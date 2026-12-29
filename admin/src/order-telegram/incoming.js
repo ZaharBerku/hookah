@@ -70,6 +70,8 @@ class UnlinkedPost extends LostClaim {}
 
 const ingressError = () => new Error("Could not store or recover an incoming order comment");
 
+const firstMessageId = (rows) => rows.map((row) => row.message_id).reduce((a, b) => newerMessage(a, b) ? b : a);
+
 const loadConfirmationPositions = async (trx, orderId, commands) => {
   const confirmations = [...commands.values()].filter(({ kind }) => kind === "confirm");
   if (!confirmations.length) return;
@@ -173,7 +175,9 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     if (!first.is_edit && first.ready_at <= now && !(first.kind === "status" && editedBeforeClaim(first, rows))) return {};
     const commands = new Map();
     const itemCommand = (row) => row.kind === "items" || row.kind === "addition";
-    const needsItems = rows.some(itemCommand) && rows.some((row) => row.kind === "tracking" || row.kind === "partial-refund");
+    const items = rows.filter((row) => !row.is_edit && itemCommand(row));
+    const needsItems = items.length > 1 ||
+      (items.length === 1 && rows.some((row) => row.kind === "tracking" || row.kind === "partial-refund"));
     const needed = rows.filter((row) => row.kind === "status" || (!row.is_edit && (
       row.kind === "tracking" || PAYMENT_KINDS.includes(row.kind) || (needsItems && itemCommand(row))
     )));
@@ -190,6 +194,13 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     }
     const dependencies = { commands };
     if (needsItems) await loadConfirmationPositions(trx, orderId, commands);
+    const changes = items.filter((row) => commands.get(row.id)?.changesItems);
+    const removals = changes.filter((row) => commands.get(row.id).removals);
+    if (removals.length && removals.length < changes.length) {
+      const recent = await comments(trx).where({ order: { id: orderId }, messageId: { $gt: firstMessageId(removals) } })
+        .select(["messageId", "sentAt", "commandState"]).execute();
+      dependencies.trackingDecisions = recent.filter((comment) => comment.commandState?.outcome === "tracking");
+    }
     const slots = new Set();
     for (const { slot } of commands.values()) {
       if (slot) slots.add(slot);
@@ -202,8 +213,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     }
     const payments = rows.filter((row) => !row.is_edit && PAYMENT_KINDS.includes(row.kind));
     if (payments.length > 1 && payments.some((row) => ["refund", "unrefund"].includes(commands.get(row.id)?.action))) {
-      const firstId = payments.map((row) => row.message_id).reduce((a, b) => newerMessage(a, b) ? b : a);
-      const latest = await comments(trx).where(newerPaymentWhere(orderId, firstId))
+      const latest = await comments(trx).where(newerPaymentWhere(orderId, firstMessageId(payments)))
         .select("messageId").orderBy({ messageId: "desc" }).first().execute();
       if (latest) dependencies.latestPaymentId = latest.messageId;
     }

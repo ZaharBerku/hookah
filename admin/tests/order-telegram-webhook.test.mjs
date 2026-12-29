@@ -12,7 +12,7 @@ const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
 const { pruneIncoming } = require("../src/order-telegram/incoming.js");
 const { registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { PAYMENT_HEADER, PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
-const { recipientKey } = require("../src/order-tracking/store.js");
+const { readTracking, recipientKey } = require("../src/order-tracking/store.js");
 const { replies: trackingReplies } = require("../src/order-tracking/uk.js");
 const {
   bootOrderTelegram,
@@ -622,6 +622,71 @@ for (const [action, command, quantities, stock] of [
       assert.equal(await f.statusOf(order), CANCELLED);
       assert.deepEqual(await f.stock(product), [6, 6, 6, 6]);
     }
+  });
+}
+
+for (const [removals, expansion, positions, quantities, stock] of [
+  [["➖ 1"], "another product", [1], [2, 1], [4, 5]],
+  [["🚫 1"], "another product", [1], [2, 1], [4, 5]],
+  [["➖ 1"], "the same product", [1], [2, 1], [3]],
+  [["🚫 1"], "the same product", [1], [2, 1], [3]],
+  [["➖ 1"], "a restoration", [1], [2, 2], [4, 4]],
+  [["🚫 1"], "a restoration", [1], [2, 2], [4, 4]],
+  [["➖ 1 x1", "➖ 1 x1"], "another product", [1], [1, 1], [5, 5]],
+  [["🚫 1 x1", "🚫 1 x1"], "another product", [1], [1, 1], [0, 5]],
+  [["➖ 1, 2"], "another product", [1, 2], [2, 2, 1], [4, 4, 5]],
+  [["🚫 1"], "another product", null, [2, 1], [4, 5]],
+]) {
+  const assignment = positions ? `position${positions.length > 1 ? "s" : ""} ${positions.join(", ")}` : "no positions";
+  test(`a parcel with ${assignment} supersedes ${removals.join(" then ")} before ${expansion}`, deferredWrites, async (t) => {
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    const run = async (retryFirst) => {
+      const restore = expansion === "a restoration";
+      const { order, bind, say } = await discussion({ twoLines: restore || positions?.length === 2 });
+      await bind();
+      const products = (await f.storedItems(order)).map(({ compositeId }) => compositeId);
+      if (restore) await delivered(say("➖ 2"));
+      if (expansion === "another product") products.push((await f.catalog.coal(6)).compositeId);
+      const updates = removals.map(say);
+      const parcel = say(`📦 ${20460000000000 + newId()}${positions ? ": " + positions.join(", ") : ""}`);
+      const add = say(restore ? "➕ 2" : `➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${products.at(-1)}`);
+      const assignments = async () => (await readTracking(f.db, order.id)).shipments.map((row) => row.positions);
+
+      await rejectOrderWrites(order, async () => assert.equal((await post(updates[0])).status, 500));
+      assert.equal(await forMessage(updates[0]).update({ ready_at: Date.now() + 60000 }), 1);
+      for (const update of updates.slice(1)) await delivered(update);
+      await delivered(parcel);
+      assert.deepEqual(await assignments(), [positions]);
+      assert.deepEqual(await forMessage(parcel), []);
+      assert.deepEqual(await f.stock(products[0]), [4, 4, 4, 4]);
+      if (retryFirst) await retryComment(order, updates[0]);
+      await delivered(add);
+      if (!retryFirst) await retryComment(order, updates[0]);
+
+      const state = async () => ({
+        lines: (await f.storedItems(order)).map(({ position, quantity }) => [position, quantity]),
+        stock: await Promise.all(products.map(f.stock)),
+        status: await f.statusOf(order),
+        assignments: await assignments(),
+        queued: await pending().where({ order_id: order.id }).pluck("id"),
+        removal: (await readComment(updates.at(-1))).commandState.outcome,
+        addition: (await readComment(add)).commandState.outcome,
+      });
+      const result = await state();
+      const answers = replies();
+      for (const update of [...updates, parcel, add]) await delivered(update);
+      assert.deepEqual(await state(), result);
+      assert.deepEqual(replies(), answers);
+      return result;
+    };
+    const immediate = await run(true);
+    assert.deepEqual(immediate, {
+      lines: quantities.map((quantity, index) => [index + 1, quantity]),
+      stock: stock.map((units) => Array(4).fill(units)),
+      status: PROCESSING, assignments: [positions], queued: [], removal: "stale", addition: "items",
+    });
+    assert.deepEqual(await run(false), immediate);
   });
 }
 
@@ -2097,6 +2162,31 @@ for (const action of ["remove", "replace"]) {
       assert.doesNotMatch(JSON.stringify([logs?.logged, replies(), await readComment(change)]), new RegExp(numbers.join("|")));
     });
   }
+}
+
+for (const timing of ["older parcel", "rejected parcel", "addition before parcel", "partial removal"]) {
+  test(`an independent addition still precedes recovery of a removal (${timing})`, async (t) => {
+    const { order, say, bind, product } = await discussion();
+    await bind();
+    const extra = await f.catalog.coal(6);
+    const partial = timing === "partial removal";
+    const register = () => delivered(say(`📦 ${20460000000000 + newId()}: ${timing === "rejected parcel" ? 2 : 1}`));
+    if (timing === "older parcel") await register();
+    const remove = say(partial ? "➖ 1 x1" : "➖ 1");
+    await interruptCommand(t, remove);
+    if (partial || timing === "rejected parcel") await register();
+    const add = say(`➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${extra.compositeId}`);
+    await delivered(add);
+    assert.equal((await readComment(add))?.commandState.outcome, "items");
+    assert.deepEqual(await f.stock(extra), [5, 5, 5, 5]);
+    if (timing === "addition before parcel") await register();
+    await retryComment(order, remove);
+    assert.deepEqual((await f.storedItems(order)).map(({ position, quantity }) => [position, quantity]),
+      partial ? [[1, 1], [2, 1]] : [[2, 1]]);
+    assert.deepEqual(await f.stock(product), Array(4).fill(partial ? 5 : 6));
+    assert.equal((await readTracking(f.db, order.id)).shipments.length, partial || timing === "older parcel" ? 1 : 0);
+    assert.deepEqual(await pending().where({ order_id: order.id }), []);
+  });
 }
 
 test("a new position waits for a failed addition while an existing position can change", async (t) => {

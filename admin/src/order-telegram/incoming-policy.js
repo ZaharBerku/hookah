@@ -16,12 +16,14 @@ const kindOf = (command) => {
 const editedBeforeClaim = (row, rows) => !row.is_edit && rows.some((other) => other.is_edit &&
   other.message_id === row.message_id && (other.id < row.id || PAYMENT_KINDS.includes(row.kind)));
 
-const commandFacts = ({ tracking, described, priorEdit }) => {
+const commandFacts = ({ tracking, described, priorEdit, updateId }) => {
   if (tracking) return { kind: tracking.kind, slot: tracking.slot, positions: tracking.positions, token: tracking.token };
   const command = parseComment(described.text);
   if (command?.type === "items") {
     const changesItems = !priorEdit && command.lines.length > 0;
-    return { changesItems, removals: changesItems && command.kind === "remove" ? command.lines : undefined };
+    if (!changesItems || command.kind !== "remove") return { changesItems };
+    const event = { messageId: described.messageId, at: new Date(described.sentAt).getTime(), updateId };
+    return { changesItems, removals: command.lines, event };
   }
   return { status: command?.status, action: command?.action, shippingNote: isShippingNote(command, described.text) };
 };
@@ -45,6 +47,9 @@ const positionsOf = (row, command) => {
   return typeof positions === "string" ? JSON.parse(positions) : positions ?? [];
 };
 
+const restoresPosition = (position, command, { positionCount, activePositions }) =>
+  command?.changesItems && !command.removals && position <= positionCount && !activePositions.has(position);
+
 const waitsForTracking = ({ kind, slot }, pending, { shipments, liveTracking }) => {
   if (pending.registrations.has(slot)) return true;
   if (kind === "resume") return pending.affectsResume;
@@ -63,7 +68,7 @@ const needsEarlierCommand = (row, command, pending, dependencies) => {
   if (row.kind === "partial-refund") return pending.payment || pending.affectsRefund;
   // Refunds and their resets keep the paid flag. Only a new payment decision replaces it.
   if (command?.action === "refund" || command?.action === "unrefund") return pending.changesPaid;
-  if (row.kind === "addition" && pending.addition) return true;
+  if (row.kind === "addition" && (pending.addition || (pending.supersededRemoval && command?.changesItems))) return true;
   if (cancelled && pending.leavesCancellation && ["items", "addition"].includes(row.kind)) return true;
   if (row.kind === "tracking" && command) {
     if (waitsForTracking(command, pending, dependencies)) return true;
@@ -71,6 +76,7 @@ const needsEarlierCommand = (row, command, pending, dependencies) => {
   }
   return positionsOf(row, command).some((position) => {
     if (pending.addition && position > positionCount) return true;
+    if (pending.supersededRemoval && restoresPosition(position, command, dependencies)) return true;
     if (row.kind === "tracking" && activePositions?.has(position)) {
       const expands = pending.addition || pending.restoresPosition;
       if (expands && pending.removesAll) return true;
@@ -150,11 +156,12 @@ const remember = (row, command, pending, dependencies) => {
     }
     for (const position of positionsOf(row, command)) {
       pending.positions.add(position);
-      if (command?.changesItems && !command.removals && position <= dependencies.positionCount && !activePositions.has(position)) {
-        pending.restoresPosition = true;
-      }
+      if (restoresPosition(position, command, dependencies)) pending.restoresPosition = true;
     }
     if (recordRemovalsAndCheckEmpty(command?.removals, pending, activePositions)) {
+      // Expanding first would turn a superseded cancellation into a partial stock change.
+      pending.supersededRemoval ||= dependencies.trackingDecisions?.some((comment) =>
+        newerMessage(comment.messageId, row.message_id) && laterThan(comment, command.event));
       rememberStatus(saved, { status: STATUS.cancelled }, pending, dependencies);
     }
     return;

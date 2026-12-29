@@ -16,7 +16,11 @@ type CustomerState =
   | { status: "loading" | "error" }
   | { status: "signedOut"; expired?: boolean }
   | ({ status: "ready" } & Customer);
-type SaveResult = Customer | (AccountFailure & { profile?: Profile }) | null;
+/** `written` is what the save stored, `profile` is what is stored now. */
+type SaveResult =
+  | (Customer & { written: Profile })
+  | (AccountFailure & { profile?: Profile })
+  | null;
 type PhotoResult = { avatarVersion: string | null } | AccountFailure | null;
 
 export type UseCustomer = ReturnType<typeof useCustomer>;
@@ -31,7 +35,7 @@ export function useCustomer(authenticated: boolean) {
   const session = useRef<string | undefined>(undefined);
   const scope = useRef<AbortController | null>(null);
   const clock = useRef(0);
-  const photoSeenAt = useRef(0);
+  const answeredAt = useRef(0);
 
   const show = useCallback((next: CustomerState) => {
     shown.current = next;
@@ -42,8 +46,7 @@ export function useCustomer(authenticated: boolean) {
   const begin = useCallback(
     () => ({
       signal: scope.current?.signal ?? AbortSignal.abort(),
-      sessionVersion: session.current,
-      startedAt: ++clock.current
+      sessionVersion: session.current
     }),
     []
   );
@@ -54,13 +57,16 @@ export function useCustomer(authenticated: boolean) {
     show({ status: "signedOut", expired });
   }, [show]);
 
-  /** Contacts and the photo are saved separately, so a late answer may hold an older version of either. */
+  /**
+   * Shows an answer and tells whether it settled the photo. Contacts have an ordered revision, photo versions do not,
+   * so when requests overlap and disagree about the photo, only a new read can tell which one is stored.
+   */
   const accept = useCallback(
-    ({ profile, sessionVersion }: Customer, startedAt: number) => {
+    ({ profile, sessionVersion }: Customer, sentAt: number) => {
       const current =
         shown.current.status === "ready" ? shown.current.profile : profile;
-      const photo = startedAt > photoSeenAt.current ? profile : current;
-      if (photo === profile) photoSeenAt.current = startedAt;
+      const { avatarVersion } = sentAt > answeredAt.current ? profile : current;
+      answeredAt.current = ++clock.current;
       show({
         status: "ready",
         sessionVersion,
@@ -68,32 +74,36 @@ export function useCustomer(authenticated: boolean) {
           ...(current.profileRevision > profile.profileRevision
             ? current
             : profile),
-          avatarVersion: photo.avatarVersion
+          avatarVersion
         }
       });
+      return avatarVersion === profile.avatarVersion;
     },
     [show]
   );
 
   const load = useCallback(async () => {
-    const { signal, startedAt } = begin();
+    const { signal } = begin();
     const guest = shown.current.status === "signedOut";
-    const result = await requestAccount<Customer>("profile", { signal });
-    if (!result || signal.aborted) return;
-    if ("error" in result) {
-      if (guest) return;
-      if (result.error === "SIGNED_OUT") expire();
-      else if (shown.current.status === "loading") show({ status: "error" });
-      return;
+    for (let settled = false; !settled; ) {
+      const sentAt = ++clock.current;
+      const result = await requestAccount<Customer>("profile", { signal });
+      if (!result || signal.aborted) return;
+      if ("error" in result) {
+        if (guest) return;
+        if (result.error === "SIGNED_OUT") expire();
+        else if (shown.current.status === "loading") show({ status: "error" });
+        return;
+      }
+      const known = session.current;
+      if (guest || (known && known !== result.sessionVersion)) {
+        applyAccountChange("login");
+        return;
+      }
+      session.current = result.sessionVersion;
+      settled = accept(result, sentAt);
     }
-    const known = session.current;
-    if (guest || (known && known !== result.sessionVersion)) {
-      applyAccountChange("login");
-      return;
-    }
-    session.current = result.sessionVersion;
-    accept(result, startedAt);
-    return result.profile;
+    return shown.current.status === "ready" ? shown.current.profile : undefined;
   }, [accept, begin, expire, show]);
 
   useEffect(() => {
@@ -146,18 +156,22 @@ export function useCustomer(authenticated: boolean) {
     patch: Record<string, unknown>
   ): Promise<SaveResult> => {
     const operation = begin();
+    const sentAt = ++clock.current;
     const result = await write<Customer>(operation, "profile", "PATCH", {
       expectedRevision,
       patch
     });
     if (!result) return null;
-    if (!("error" in result)) {
-      accept(result, operation.startedAt);
-      return result;
+    if ("error" in result) {
+      if (result.error !== "STALE_PROFILE") return result;
+      const profile = await load();
+      return operation.signal.aborted ? null : { ...result, profile };
     }
-    if (result.error !== "STALE_PROFILE") return result;
-    const profile = await load();
-    return operation.signal.aborted ? null : { ...result, profile };
+    if (!accept(result, sentAt)) await load();
+    if (operation.signal.aborted || shown.current.status !== "ready")
+      return null;
+    const { profile, sessionVersion } = shown.current;
+    return { profile, sessionVersion, written: result.profile };
   };
 
   /** Uploads the image that `prepare` makes from the chosen file, or removes the photo without it. */
@@ -175,6 +189,7 @@ export function useCustomer(authenticated: boolean) {
       return signal.aborted ? null : { error: (cause as Error).message };
     }
     if (signal.aborted) return null;
+    const sentAt = ++clock.current;
     const result = await write<{ avatarVersion: string | null }>(
       operation,
       "avatar",
@@ -187,12 +202,15 @@ export function useCustomer(authenticated: boolean) {
       return signal.aborted ? null : result;
     }
     if (shown.current.status !== "ready") return null;
-    photoSeenAt.current = ++clock.current;
-    show({
-      ...shown.current,
-      profile: { ...shown.current.profile, ...result }
-    });
-    return result;
+    const { profile, sessionVersion } = shown.current;
+    if (accept({ sessionVersion, profile: { ...profile, ...result } }, sentAt))
+      return result;
+    const latest = await load();
+    if (signal.aborted) return null;
+    if (!latest) return { error: "UNCONFIRMED" };
+    return latest.avatarVersion === result.avatarVersion
+      ? result
+      : { error: "STALE_AVATAR" };
   };
 
   const retry = () => {

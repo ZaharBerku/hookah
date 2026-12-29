@@ -7,11 +7,18 @@ import { useTranslations } from "next-intl";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import type { ReadyCustomer } from "@/hooks/useCustomer";
+import type { Profile } from "@/lib/accountClient";
 import { UA_PHONE_FORMAT, normalizeBuyerPhone } from "@/lib/phone";
 import {
+  type ProfileDraft,
+  type ProfileEdit,
   type ProfileField,
   changedFields,
-  mergeDraft,
+  finishEdit,
+  isStored,
+  pickFields,
+  rebaseEdit,
+  startEdit,
   toDraft
 } from "@/lib/profileDraft";
 
@@ -27,15 +34,19 @@ export function ProfileForm({
   customer: Pick<ReadyCustomer, "profile" | "save">;
 }) {
   const t = useTranslations("Account");
-  const [base, setBase] = useState(customer.profile);
-  const saved = toDraft(base);
-  const [draft, setDraft] = useState(saved);
-  const [contested, setContested] = useState<string[]>([]);
+  const [edit, setEdit] = useState(() => startEdit(customer.profile));
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<"" | "saved" | "unchanged">("");
+  const [notice, setNotice] = useState<{
+    text: "saved" | "unchanged";
+    sent: Partial<ProfileDraft>;
+  }>();
   const [error, setError] = useState("");
   const form = useRef<HTMLFormElement>(null);
   const invalid = fieldErrors[error];
+  const follow = (value: ProfileEdit) =>
+    busy ? value : rebaseEdit(value, customer.profile);
+  const { base, draft, contested } = follow(edit);
+  const saved = toDraft(base);
   const patch = changedFields(saved, draft);
   const unsaved = Object.keys(patch).length > 0;
 
@@ -49,17 +60,25 @@ export function ProfileForm({
   }, [invalid]);
 
   const change = (field: ProfileField, value: string) => {
-    setDraft((current) => ({ ...current, [field]: value }));
-    setNotice("");
+    setEdit((typed) => {
+      const next = follow(typed);
+      return { ...next, draft: { ...next.draft, [field]: value } };
+    });
+    setNotice(undefined);
+  };
+
+  const report = (stored: Profile, sent: Partial<ProfileDraft>) => {
+    if (isStored(toDraft(stored), sent)) setNotice({ text: "saved", sent });
+    else setError("STALE_PROFILE");
   };
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
     setError("");
-    setNotice("");
+    setNotice(undefined);
     if (!unsaved) {
-      setNotice("unchanged");
+      setNotice({ text: "unchanged", sent: {} });
       return;
     }
     if (patch.phone?.trim() && !normalizeBuyerPhone(patch.phone)) {
@@ -67,21 +86,16 @@ export function ProfileForm({
       focusField("phone");
       return;
     }
+    setEdit(follow);
     setBusy(true);
     const result = await customer.save(base.profileRevision, patch);
     setBusy(false);
     if (!result) return;
-    const stale = "error" in result;
-    if (stale) setError(result.error);
-    if (!result.profile) return;
-    const next = toDraft(result.profile);
-    const start = stale ? saved : draft;
-    setBase(result.profile);
-    setDraft((current) => mergeDraft(current, start, next));
-    setContested((current) =>
-      stale ? [...current, ...Object.keys(changedFields(saved, next))] : []
-    );
-    if (!stale) setNotice("saved");
+    if (!("error" in result)) {
+      setEdit((typed) => finishEdit(typed, draft, result));
+      report(result.profile, pickFields(toDraft(result.written), patch));
+    } else if (result.profile) report(result.profile, patch);
+    else setError(result.error);
   };
 
   const fieldProps = (field: ProfileField) => ({
@@ -156,7 +170,7 @@ export function ProfileForm({
         />
         {comparison("phone")}
       </div>
-      {error && !invalid && (
+      {error && !invalid && (error !== "STALE_PROFILE" || unsaved) && (
         <p role="alert" className="text-sm text-accent-content">
           {error === "STALE_PROFILE"
             ? t("profile.stale")
@@ -171,11 +185,11 @@ export function ProfileForm({
       >
         {busy ? t("profile.saving") : t("profile.save")}
       </Button>
-      {notice && (
+      {notice && isStored(saved, notice.sent) && (
         <p role="status" className="text-sm">
           {t(
             "profile." +
-              (notice === "saved" && unsaved ? "savedPartly" : notice)
+              (notice.text === "saved" && unsaved ? "savedPartly" : notice.text)
           )}
         </p>
       )}

@@ -1,6 +1,6 @@
 import { NextRequest } from "next/server.js";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
@@ -280,36 +280,44 @@ test("the first answer is dropped when the page is hidden before it arrives", as
   assert.equal(account.read().status, "ready");
 });
 
+const uploaded = "b".repeat(32);
+
 test("contacts and the photo saved at the same time never bring an older version of each other back", async (t) => {
-  const uploaded = "b".repeat(32);
   const contacts = { ...first.profile, name: "Ірина", profileRevision: 4 };
   for (const [prepare, avatarVersion] of [
     [undefined, null],
     [async () => "aGk=", uploaded]
   ])
-    for (const photoFirst of [true, false]) {
-      const account = openAccount(t);
-      await account.requests[0].reply(first);
-      const saving = account.read().save(3, { name: "Ірина" });
-      const changing = account.read().changePhoto(prepare);
-      await flush();
-      const [, patch, picture] = account.requests;
-      const answers = [
-        () => picture.reply({ avatarVersion }),
-        () =>
-          patch.reply({
-            ...first,
-            profile: photoFirst ? contacts : { ...contacts, avatarVersion }
-          })
-      ];
-      for (const answer of photoFirst ? answers : answers.reverse())
-        await answer();
-      await Promise.all([saving, changing]);
-      assert.deepEqual(account.read().profile, { ...contacts, avatarVersion });
-    }
+    for (const photoFirst of [true, false])
+      for (const photoCommitted of [true, false]) {
+        const account = openAccount(t);
+        await account.requests[0].reply(first);
+        const saving = account.read().save(3, { name: "Ірина" });
+        const changing = account.read().changePhoto(prepare);
+        await flush();
+        const [, patch, picture] = account.requests;
+        const latest = { ...contacts, avatarVersion };
+        const answers = [
+          () => picture.reply({ avatarVersion }),
+          () =>
+            patch.reply({
+              ...first,
+              profile: photoCommitted ? latest : contacts
+            })
+        ];
+        for (const answer of photoFirst ? answers : answers.reverse())
+          await answer();
+        await account.requests[3]?.reply({ ...first, profile: latest });
+        assert.equal(account.requests.length, photoCommitted ? 3 : 4);
+        const { profile, written } = await saving;
+        assert.deepEqual(written, photoCommitted ? latest : contacts);
+        assert.deepEqual(profile, photoFirst ? latest : written);
+        assert.deepEqual(await changing, { avatarVersion });
+        assert.deepEqual(account.read().profile, latest);
+      }
 });
 
-test("a late contact answer does not replace a photo and contacts read after it was sent", async (t) => {
+test("a contact save answered after a newer read returns both what it wrote and what is stored now", async (t) => {
   const account = openAccount(t);
   await account.requests[0].reply(first);
   const saving = account.read().save(3, { name: "Ірина" });
@@ -324,12 +332,28 @@ test("a late contact answer does not replace a photo and contacts read after it 
   };
   await account.requests[3].reply({ ...first, profile: newer });
   assert.deepEqual(await removal, { error: "STALE_AVATAR" });
-  await account.requests[1].reply({
-    ...first,
-    profile: { ...first.profile, name: "Ірина", profileRevision: 4 }
-  });
-  assert.equal((await saving).profile.profileRevision, 4);
+  const written = { ...first.profile, name: "Ірина", profileRevision: 4 };
+  await account.requests[1].reply({ ...first, profile: written });
+  await account.requests[4]?.reply({ ...first, profile: newer });
+  assert.deepEqual(await saving, { ...first, profile: newer, written });
   assert.deepEqual(account.read().profile, newer);
+});
+
+test("a read that overlaps another change is repeated until nothing contradicts it", async (t) => {
+  const account = openAccount(t);
+  await account.requests[0].reply(first);
+  const saving = account.read().save(3, { name: "Ірина" });
+  const removal = account.read().changePhoto();
+  await flush();
+  await account.requests[1].reply({ error: "STALE_PROFILE" }, 409);
+  await account.requests[2].reply({ avatarVersion: null });
+  const newer = { ...first.profile, name: "Оксана", profileRevision: 4 };
+  await account.requests[3].reply({ ...first, profile: newer });
+  const latest = { ...newer, avatarVersion: null };
+  await account.requests[4]?.reply({ ...first, profile: latest });
+  assert.deepEqual(await saving, { error: "STALE_PROFILE", profile: latest });
+  assert.deepEqual(await removal, { avatarVersion: null });
+  assert.deepEqual(account.read().profile, latest);
 });
 
 const routes = {
@@ -586,8 +610,8 @@ test("signing in returns only to a page of this store in the current language", 
     assert.equal(localReturnPath(value), undefined, String(value).slice(0, 40));
 });
 
-test("a refused draft keeps what the buyer typed and shows only the fields that differ", () => {
-  const { changedFields, mergeDraft, toDraft } = load(
+test("an edit moves to a newer profile without losing the buyer's changes", () => {
+  const { changedFields, finishEdit, rebaseEdit, startEdit, toDraft } = load(
     resolve(src, "lib/profileDraft.ts")
   );
   const base = toDraft(first.profile);
@@ -598,15 +622,36 @@ test("a refused draft keeps what the buyer typed and shows only the fields that 
   });
   assert.equal(toDraft({ ...first.profile, phoneE164: null }).phone, "");
   assert.deepEqual(changedFields(base, base), {});
+  assert.deepEqual(changedFields(base, { ...base, phone: "0671234567" }), {});
   const draft = { ...base, name: "Ірина", phone: "" };
   assert.deepEqual(changedFields(base, draft), { name: "Ірина", phone: "" });
-  const saved = { name: "Оксана", lastName: "Мельник", phone: base.phone };
-  assert.deepEqual(mergeDraft(draft, base, saved), {
-    name: "Ірина",
+
+  const edit = { ...startEdit(first.profile), draft };
+  assert.deepEqual(rebaseEdit(edit, first.profile), edit);
+  const newer = {
+    ...first.profile,
+    name: "Оксана",
     lastName: "Мельник",
-    phone: ""
+    profileRevision: 5
+  };
+  assert.deepEqual(rebaseEdit(edit, newer), {
+    base: newer,
+    draft: { name: "Ірина", lastName: "Мельник", phone: "" },
+    contested: ["name", "lastName"]
   });
-  assert.deepEqual(changedFields(base, { ...base, phone: "0671234567" }), {});
+
+  const written = { ...first.profile, name: "Ірина", profileRevision: 4 };
+  const typing = { ...edit, draft: { ...draft, phone: "050" } };
+  assert.deepEqual(finishEdit(typing, draft, { written, profile: written }), {
+    base: written,
+    draft: { ...base, name: "Ірина", phone: "050" },
+    contested: []
+  });
+  assert.deepEqual(finishEdit(typing, draft, { written, profile: newer }), {
+    base: newer,
+    draft: { name: "Ірина", lastName: "Мельник", phone: "050" },
+    contested: ["name", "lastName"]
+  });
 });
 
 const chunk = (type, data = "") => {
@@ -760,6 +805,7 @@ function mountPart(t, name, customer) {
         if (type === "input") view.fields[props.name] = props;
         if (type === "button") view.buttons.set(props.children, props);
         if (type === "form") view.form = node;
+        if (type === "img") view.avatar = props.profile.avatarVersion;
         if (props?.role) view[props.role] = props.children;
       }
     );
@@ -778,9 +824,7 @@ test("a photo prepared for one session is never sent for the next one", async (t
       ...first,
       ...account.read()
     }));
-    render().fields.undefined.onChange({
-      target: { files: [file(jpeg)], value: "photo" }
-    });
+    choosePhoto(render);
     await flush();
     await flush();
     assert.equal(render().status, labels.photo.pending);
@@ -810,9 +854,7 @@ test("a photo that cannot be prepared or sent is explained", async (t) => {
     changePhoto: async () => answers.shift()
   });
   const choose = async () => {
-    render().fields.undefined.onChange({
-      target: { files: [file(jpeg)], value: "photo" }
-    });
+    choosePhoto(render);
     await flush();
     return render();
   };
@@ -822,20 +864,29 @@ test("a photo that cannot be prepared or sent is explained", async (t) => {
   assert.deepEqual([saved.status, saved.alert], [labels.saved, undefined]);
 });
 
-function editProfile(t, answers) {
-  const saves = [];
-  const render = mountPart(t, "ProfileForm", {
-    profile: first.profile,
-    save: (...args) => {
-      saves.push(args);
-      const answer = deferred();
-      answers.push(answer);
-      return answer.promise;
-    }
+const labels = messages.Account;
+const until = async (ready) => {
+  for (let turn = 0; !ready() && turn < 50; turn++) await flush();
+  assert.ok(ready());
+};
+const choosePhoto = (render) =>
+  render().fields.undefined.onChange({
+    target: { files: [file(jpeg)], value: "photo" }
   });
+
+async function editProfile(t) {
+  const account = openAccount(t);
+  await account.requests[0].reply(first);
+  const customer = () => ({ ...first, ...account.read() });
+  const render = mountPart(t, "ProfileForm", customer);
   return {
+    account,
     render,
-    saves,
+    renderPhoto: mountPart(t, "ProfilePhoto", customer),
+    saves: () =>
+      account.requests
+        .filter(({ init }) => init.method === "PATCH")
+        .map(({ body }) => [body.expectedRevision, body.patch]),
     type: (name, value) =>
       render().fields[name].onChange({
         target: { value },
@@ -844,30 +895,354 @@ function editProfile(t, answers) {
     submit: async () => {
       render().form.props.onSubmit({ preventDefault() {} });
       await flush();
+      return render();
     },
-    answer: async (value) => {
-      answers.shift().resolve(value);
-      await flush();
+    save: async (profile) => {
+      await account.requests.at(-1).reply({ ...first, profile });
+      return render();
+    },
+    refuse: async (error, profile) => {
+      await account.requests.at(-1).reply({ error }, profile ? 409 : 400);
+      if (profile) await account.requests.at(-1).reply({ ...first, profile });
       return render();
     }
   };
 }
 
+const shows = ({ form }, stored) =>
+  JSON.stringify(form).includes(
+    messages.Account.profile.savedValue.replace("{value}", stored)
+  );
+
+async function overlapPhoto(t, removing) {
+  photoTools(t, { sizes: [8] });
+  const page = await editProfile(t);
+  const { account, renderPhoto, submit, type } = page;
+  type("name", "Ірина");
+  if (removing) renderPhoto().buttons.get(labels.photo.remove).onClick();
+  else choosePhoto(renderPhoto);
+  await until(() => account.requests.length === 2);
+  await submit();
+  const [, change, save] = account.requests;
+  await save.reply({ error: "STALE_PROFILE" }, 409);
+  return { ...page, change, read: account.requests[3] };
+}
+
+test("a photo answered after a newer read never comes back over the photo that is stored now", async (t) => {
+  const { remove } = labels.photo;
+  for (const [removing, stored] of [
+    [false, null],
+    [true, uploaded]
+  ]) {
+    const { account, change, read, renderPhoto } = await overlapPhoto(
+      t,
+      removing
+    );
+    const newer = {
+      ...first.profile,
+      name: "Оксана",
+      avatarVersion: stored,
+      profileRevision: 5
+    };
+    await read.reply({ ...first, profile: newer });
+    const written = removing ? null : "c".repeat(32);
+    await change.reply({ avatarVersion: written });
+    await account.requests[4]?.reply({ ...first, profile: newer });
+    const view = renderPhoto();
+    assert.equal(view.avatar, stored);
+    assert.equal(view.buttons.has(remove), stored !== null);
+    assert.equal(view.status, undefined);
+    assert.equal(view.alert, labels.errors.STALE_AVATAR);
+  }
+});
+
+test("a photo saved after an overlapping read is shown and confirmed once a new read finds it", async (t) => {
+  for (const removing of [false, true]) {
+    const { account, change, read, renderPhoto } = await overlapPhoto(
+      t,
+      removing
+    );
+    const newer = { ...first.profile, name: "Оксана", profileRevision: 5 };
+    await read.reply({ ...first, profile: newer });
+    const avatarVersion = removing ? null : uploaded;
+    await change.reply({ avatarVersion });
+    assert.equal(renderPhoto().status, labels.photo.pending);
+    await account.requests[4]?.reply({
+      ...first,
+      profile: { ...newer, avatarVersion }
+    });
+    const view = renderPhoto();
+    assert.equal(view.avatar, avatarVersion);
+    assert.equal(
+      view.status,
+      removing ? labels.photo.removed : labels.photo.saved
+    );
+    assert.equal(view.alert, undefined);
+  }
+});
+
+test("a photo that cannot be read back is neither confirmed nor called unsaved", async (t) => {
+  const { account, change, read, renderPhoto } = await overlapPhoto(t, false);
+  await read.reply({ ...first, profile: { ...first.profile, name: "Оксана" } });
+  await change.reply({ avatarVersion: uploaded });
+  await account.requests[4]?.reply({ error: "UNAVAILABLE" }, 503);
+  const view = renderPhoto();
+  assert.equal(view.status, undefined);
+  assert.ok(labels.errors.UNCONFIRMED);
+  assert.equal(view.alert, labels.errors.UNCONFIRMED);
+});
+
+async function overlapContacts(t) {
+  const page = await editProfile(t);
+  const { account, renderPhoto, submit, type } = page;
+  type("name", "Ірина");
+  await submit();
+  renderPhoto().buttons.get(labels.photo.remove).onClick();
+  await flush();
+  const [, change, removal] = account.requests;
+  await removal.reply({ error: "STALE_AVATAR" }, 409);
+  return { ...page, change, read: account.requests[3] };
+}
+
+test("a contact save that another device replaced keeps the buyer's text next to the stored one", async (t) => {
+  const { change, read, render, account, submit, saves, type } =
+    await overlapContacts(t);
+  const newer = {
+    ...first.profile,
+    name: "Оксана",
+    avatarVersion: null,
+    profileRevision: 5
+  };
+  await read.reply({ ...first, profile: newer });
+  type("lastName", "Чернетка");
+  await change.reply({
+    ...first,
+    profile: { ...first.profile, name: "Ірина", profileRevision: 4 }
+  });
+  await account.requests[4]?.reply({ ...first, profile: newer });
+  const view = render();
+  assert.equal(view.status, undefined);
+  assert.equal(view.alert, labels.profile.stale);
+  assert.equal(view.fields.name.value, "Ірина");
+  assert.ok(shows(view, "Оксана"));
+  assert.equal(view.fields.lastName.value, "Чернетка");
+  await submit();
+  assert.deepEqual(saves()[1], [5, { name: "Ірина", lastName: "Чернетка" }]);
+});
+
+test("a contact save stays confirmed when another device changed other fields after it", async (t) => {
+  const { change, read, render, account } = await overlapContacts(t);
+  const newer = {
+    ...first.profile,
+    name: "Ірина",
+    lastName: "Мельник",
+    avatarVersion: null,
+    profileRevision: 5
+  };
+  await read.reply({ ...first, profile: newer });
+  await change.reply({
+    ...first,
+    profile: { ...first.profile, name: "Ірина", profileRevision: 4 }
+  });
+  await account.requests[4]?.reply({ ...first, profile: newer });
+  const view = render();
+  assert.deepEqual(
+    [view.status, view.alert],
+    [labels.profile.saved, undefined]
+  );
+  assert.equal(view.fields.name.value, "Ірина");
+  assert.equal(view.fields.lastName.value, "Мельник");
+  assert.equal(view.buttons.has(labels.profile.useSaved), false);
+});
+
+test("the form follows a newer profile that another action brought and withdraws a confirmation it contradicts", async (t) => {
+  const { account, render, renderPhoto, save, submit, saves, type } =
+    await editProfile(t);
+  type("name", "Ірина");
+  await submit();
+  const contacts = { ...first.profile, name: "Ірина", profileRevision: 4 };
+  assert.equal((await save(contacts)).status, labels.profile.saved);
+  type("phone", "0501234567");
+  type("phone", contacts.phoneE164);
+  type("lastName", "Чернетка");
+  renderPhoto().buttons.get(labels.photo.remove).onClick();
+  await flush();
+  await account.requests.at(-1).reply({ error: "STALE_AVATAR" }, 409);
+  const newer = {
+    ...contacts,
+    name: "Оксана",
+    lastName: "Мельник",
+    avatarVersion: null,
+    profileRevision: 5
+  };
+  await account.requests.at(-1).reply({ ...first, profile: newer });
+  const view = render();
+  assert.equal(view.status, undefined);
+  assert.equal(view.fields.name.value, "Оксана");
+  assert.equal(view.fields.lastName.value, "Чернетка");
+  assert.ok(shows(view, "Мельник"));
+  assert.equal(renderPhoto().avatar, null);
+  await submit();
+  assert.deepEqual(saves()[1], [5, { lastName: "Чернетка" }]);
+});
+
+test("a refused save whose values are already stored is confirmed instead of blamed on another device", async (t) => {
+  const { refuse, submit, type } = await editProfile(t);
+  type("name", "Ірина");
+  await submit();
+  const stored = { ...first.profile, name: "Ірина", profileRevision: 4 };
+  const view = await refuse("STALE_PROFILE", stored);
+  assert.deepEqual(
+    [view.status, view.alert],
+    [labels.profile.saved, undefined]
+  );
+});
+
+async function everyOrder(run) {
+  const path = [];
+  let runs = 0;
+  do {
+    let depth = 0;
+    await run((steps) => {
+      path[depth] ??= { index: 0 };
+      path[depth].count = steps.length;
+      return steps[path[depth++].index];
+    });
+    runs += 1;
+    while (path.length && ++path.at(-1).index === path.at(-1).count) path.pop();
+  } while (path.length);
+  return runs;
+}
+
+/** A store that commits a request and answers it as two separate steps, so either may overtake the other. */
+function createStore() {
+  const profile = { ...first.profile };
+  const version = () => randomBytes(16).toString("hex");
+  const seen = { ...profile };
+  const answer = (status, body) => {
+    if (status === 200) seen.avatarVersion = profile.avatarVersion;
+    if (body.profile) Object.assign(seen, body.profile);
+    return [body, status];
+  };
+  const contacts = (patch) =>
+    Object.assign(profile, patch, {
+      profileRevision: profile.profileRevision + 1
+    });
+  return {
+    contacts,
+    seen,
+    replacePhoto: () => (profile.avatarVersion = version()),
+    removePhoto: () => (profile.avatarVersion = null),
+    commit: ({ init: { method }, body }) => {
+      if (method === "PATCH") {
+        if (body.expectedRevision !== profile.profileRevision)
+          return answer(409, { error: "STALE_PROFILE" });
+        contacts(body.patch);
+      } else if (method !== "GET") {
+        if (body.expectedRevision !== profile.avatarVersion)
+          return answer(409, { error: "STALE_AVATAR" });
+        profile.avatarVersion = method === "PUT" ? version() : null;
+        return answer(200, { avatarVersion: profile.avatarVersion });
+      }
+      return answer(200, { ...first, profile: { ...profile } });
+    }
+  };
+}
+
+test("every order of a save, a photo change, another device and their answers ends with what is stored", async (t) => {
+  photoTools(t, { sizes: Array(20000).fill(8) });
+  const { photo: photoLabels, profile: contactLabels } = labels;
+  let runs = 0;
+  for (const removing of [false, true])
+    for (const elsewhere of [
+      (store) => (store.contacts({ name: "Оксана" }), store.removePhoto()),
+      (store) => (store.contacts({ lastName: "Мельник" }), store.replacePhoto())
+    ])
+      runs += await everyOrder(async (choose) => {
+        const store = createStore();
+        const page = await editProfile(t);
+        const { account, render, renderPhoto, submit, type } = page;
+        const { requests } = account;
+        const answers = new Map();
+        const confirmed = {};
+        let changedElsewhere = false;
+        type("name", "Ірина");
+        await submit();
+        if (removing) renderPhoto().buttons.get(photoLabels.remove).onClick();
+        else choosePhoto(renderPhoto);
+        await until(() => requests.length === 3);
+        type("lastName", "Чернетка");
+        const steps = () => [
+          ...(changedElsewhere
+            ? []
+            : [() => ((changedElsewhere = true), elsewhere(store))]),
+          ...requests
+            .slice(1)
+            .filter((request) => answers.get(request) !== "done")
+            .map((request) => () => {
+              const answer = answers.get(request);
+              answers.set(request, answer ? "done" : store.commit(request));
+              if (answer) return request.reply(...answer);
+              const [body] = answers.get(request);
+              if ("avatarVersion" in body) confirmed.photo = body.avatarVersion;
+              if (request.init.method === "PATCH" && body.profile)
+                confirmed.name = body.profile.name;
+            })
+        ];
+        for (let next = steps(); next.length; next = steps()) {
+          await choose(next)();
+          await flush();
+          render();
+          renderPhoto();
+        }
+        const { seen } = store;
+        const image = renderPhoto();
+        assert.equal(image.avatar, seen.avatarVersion);
+        assert.equal(
+          image.status,
+          confirmed.photo === seen.avatarVersion
+            ? removing
+              ? photoLabels.removed
+              : photoLabels.saved
+            : undefined
+        );
+        const form = render();
+        const { name, lastName } = form.fields;
+        if (name.value !== seen.name)
+          assert.equal(shows(form, seen.name), seen.name === "Оксана");
+        assert.equal(
+          form.status,
+          confirmed.name === seen.name && !form.alert
+            ? contactLabels.savedPartly
+            : undefined
+        );
+        if (form.alert) assert.notEqual(name.value, seen.name);
+        assert.equal(lastName.value, "Чернетка");
+        assert.equal(shows(form, "Мельник"), seen.lastName === "Мельник");
+        await submit();
+        const { body } = requests.at(-1);
+        assert.equal(body.expectedRevision, seen.profileRevision);
+        assert.equal(body.patch.lastName, "Чернетка");
+        account.unmount();
+      });
+  assert.ok(runs > 200, String(runs));
+});
+
 test("a field edited while a refused save is pending is still compared with the saved one", async (t) => {
   const labels = messages.Account.profile;
   const newer = { ...first.profile, lastName: "Новіше", profileRevision: 4 };
-  const { answer, render, saves, submit, type } = editProfile(t, []);
+  const { refuse, render, save, saves, submit, type } = await editProfile(t);
   type("name", "Ірина");
   await submit();
   type("lastName", "Чернетка");
-  const refused = await answer({ error: "STALE_PROFILE", profile: newer });
+  const refused = await refuse("STALE_PROFILE", newer);
   assert.equal(refused.fields.lastName.value, "Чернетка");
   assert.ok(JSON.stringify(refused.form).includes("Новіше"));
   assert.ok(refused.buttons.has(labels.useSaved));
   await submit();
-  assert.deepEqual(saves[1], [4, { name: "Ірина", lastName: "Чернетка" }]);
+  assert.deepEqual(saves()[1], [4, { name: "Ірина", lastName: "Чернетка" }]);
   const again = { ...newer, name: "Оксана", profileRevision: 5 };
-  const twice = await answer({ error: "STALE_PROFILE", profile: again });
+  const twice = await refuse("STALE_PROFILE", again);
   const text = JSON.stringify(twice.form);
   assert.ok(text.includes("Новіше") && text.includes("Оксана"));
   const compared = () =>
@@ -878,14 +1253,11 @@ test("a field edited while a refused save is pending is still compared with the 
   type("lastName", "Чернетка");
   assert.equal(compared(), 2);
   await submit();
-  const saved = await answer({
-    ...first,
-    profile: {
-      ...again,
-      name: "Ірина",
-      lastName: "Чернетка",
-      profileRevision: 6
-    }
+  const saved = await save({
+    ...again,
+    name: "Ірина",
+    lastName: "Чернетка",
+    profileRevision: 6
   });
   assert.equal(saved.status, labels.saved);
   assert.equal(saved.buttons.has(labels.useSaved), false);
@@ -893,27 +1265,27 @@ test("a field edited while a refused save is pending is still compared with the 
 
 test("edits made while a save is pending are reported as not saved yet", async (t) => {
   const labels = messages.Account.profile;
-  const { answer, saves, submit, type } = editProfile(t, []);
+  const { save, saves, submit, type } = await editProfile(t);
   type("name", "Ірина");
   await submit();
   type("name", "Ірина Марія");
   type("lastName", "Мельник");
   const contacts = { ...first.profile, name: "Ірина", profileRevision: 4 };
-  const partly = await answer({ ...first, profile: contacts });
+  const partly = await save(contacts);
   assert.equal(partly.status, labels.savedPartly);
   assert.ok(labels.savedPartly);
   assert.equal(partly.fields.name.value, "Ірина Марія");
   assert.equal(partly.buttons.has(labels.useSaved), false);
   await submit();
-  assert.deepEqual(saves[1], [4, { name: "Ірина Марія", lastName: "Мельник" }]);
-  const saved = await answer({
-    ...first,
-    profile: {
-      ...contacts,
-      name: "Ірина Марія",
-      lastName: "Мельник",
-      profileRevision: 5
-    }
+  assert.deepEqual(saves()[1], [
+    4,
+    { name: "Ірина Марія", lastName: "Мельник" }
+  ]);
+  const saved = await save({
+    ...contacts,
+    name: "Ірина Марія",
+    lastName: "Мельник",
+    profileRevision: 5
   });
   assert.equal(saved.status, labels.saved);
 });
@@ -941,7 +1313,7 @@ test("a phone field never turns what was typed into another number", async (t) =
     "+",
     "٠٦٧١٢٣٤٥٦٧"
   ];
-  const { answer, render, saves, submit, type } = editProfile(t, []);
+  const { render, save, saves, submit, type } = await editProfile(t);
   for (const value of refused) {
     assert.equal(normalizeBuyerPhone(value), null, value);
     assert.equal(serverRule(value), null, value);
@@ -952,7 +1324,7 @@ test("a phone field never turns what was typed into another number", async (t) =
     assert.equal(phone.helperText, errors.INVALID_PHONE);
     assert.equal(phone.maxLength, undefined);
   }
-  assert.equal(saves.length, 0);
+  assert.equal(saves().length, 0);
   for (const value of [
     "+380671234567",
     "+380 67 123 45 67",
@@ -969,20 +1341,17 @@ test("a phone field never turns what was typed into another number", async (t) =
   }
   type("phone", "(050) 123-45-67");
   await submit();
-  assert.deepEqual(saves, [[3, { phone: "(050) 123-45-67" }]]);
-  const saved = await answer({
-    ...first,
-    profile: {
-      ...first.profile,
-      phoneE164: "+380501234567",
-      profileRevision: 4
-    }
+  assert.deepEqual(saves(), [[3, { phone: "(050) 123-45-67" }]]);
+  const saved = await save({
+    ...first.profile,
+    phoneE164: "+380501234567",
+    profileRevision: 4
   });
   assert.equal(saved.fields.phone.value, "+380 50 123 45 67");
   assert.equal(saved.status, labels.saved);
   type("phone", " ");
   await submit();
-  assert.deepEqual(saves[1], [4, { phone: " " }]);
+  assert.deepEqual(saves()[1], [4, { phone: " " }]);
 });
 
 test("a stale save keeps the buyer's text next to the saved one and sends only the chosen changes", async (t) => {
@@ -993,39 +1362,22 @@ test("a stale save keeps the buyer's text next to the saved one and sends only t
     lastName: "Мельник",
     profileRevision: 4
   };
-  const answers = [
-    { error: "STALE_PROFILE", profile: newer },
-    { ...first, profile: { ...newer, name: "Ірина", profileRevision: 5 } }
-  ];
-  const saves = [];
-  const customer = {
-    profile: first.profile,
-    save: async (...args) => (saves.push(args), answers.shift())
-  };
-  const render = mountPart(t, "ProfileForm", customer);
-  const type = (name, value) =>
-    render().fields[name].onChange({
-      target: { value },
-      currentTarget: { value }
-    });
-  const submit = async () => {
-    render().form.props.onSubmit({ preventDefault() {} });
-    await flush();
-    return render();
-  };
+  const { refuse, save, saves, submit, type } = await editProfile(t);
   assert.equal((await submit()).status, labels.unchanged);
-  assert.equal(saves.length, 0);
+  assert.equal(saves().length, 0);
   type("name", "Ірина");
-  const refused = await submit();
-  assert.deepEqual(saves[0], [3, { name: "Ірина" }]);
+  await submit();
+  const refused = await refuse("STALE_PROFILE", newer);
+  assert.deepEqual(saves()[0], [3, { name: "Ірина" }]);
   assert.equal(refused.alert, labels.stale);
   assert.equal(refused.fields.name.value, "Ірина");
   assert.equal(refused.fields.lastName.value, "Мельник");
   const comparison = JSON.stringify(refused.form);
   assert.ok(comparison.includes("Оксана"));
   assert.ok(refused.buttons.has(labels.useSaved));
-  const saved = await submit();
-  assert.deepEqual(saves[1], [4, { name: "Ірина" }]);
+  await submit();
+  assert.deepEqual(saves()[1], [4, { name: "Ірина" }]);
+  const saved = await save({ ...newer, name: "Ірина", profileRevision: 5 });
   assert.equal(saved.status, labels.saved);
   assert.equal(saved.buttons.has(labels.useSaved), false);
 });
@@ -1033,45 +1385,33 @@ test("a stale save keeps the buyer's text next to the saved one and sends only t
 test("the saved value can replace the draft, and a refused field shows its own error", async (t) => {
   const { errors, profile: labels } = messages.Account;
   const newer = { ...first.profile, name: "Оксана", profileRevision: 4 };
-  const answers = [
-    { error: "STALE_PROFILE", profile: newer },
-    { error: "INVALID_LAST_NAME" },
-    { error: "UNAVAILABLE" },
-    null
-  ];
-  const saves = [];
-  const customer = {
-    profile: first.profile,
-    save: async (...args) => (saves.push(args), answers.shift())
-  };
-  const render = mountPart(t, "ProfileForm", customer);
-  const type = (name, value) =>
-    render().fields[name].onChange({
-      target: { value },
-      currentTarget: { value }
-    });
-  const submit = async () => {
-    render().form.props.onSubmit({ preventDefault() {} });
-    await flush();
-    return render();
-  };
+  const { account, refuse, render, saves, submit, type } = await editProfile(t);
   type("name", "Ірина");
-  (await submit()).buttons.get(labels.useSaved).onClick();
+  await submit();
+  const compared = await refuse("STALE_PROFILE", newer);
+  compared.buttons.get(labels.useSaved).onClick();
+  assert.equal(compared.alert, labels.stale);
   assert.equal(render().fields.name.value, "Оксана");
+  assert.equal(render().alert, undefined);
   assert.equal((await submit()).status, labels.unchanged);
   type("phone", "+380 67 12");
   assert.equal((await submit()).fields.phone.helperText, errors.INVALID_PHONE);
-  assert.equal(saves.length, 1);
+  assert.equal(saves().length, 1);
   type("phone", "");
   type("lastName", "Мельник");
-  const refused = await submit();
-  assert.deepEqual(saves[1], [4, { lastName: "Мельник", phone: "" }]);
+  await submit();
+  const refused = await refuse("INVALID_LAST_NAME");
+  assert.deepEqual(saves()[1], [4, { lastName: "Мельник", phone: "" }]);
   assert.equal(refused.fields.lastName.helperText, errors.INVALID_LAST_NAME);
   assert.equal(refused.fields.phone.helperText, undefined);
-  const failed = await submit();
+  await submit();
+  const failed = await refuse("UNAVAILABLE");
   assert.equal(failed.alert, errors.UNAVAILABLE);
   assert.equal(failed.fields.lastName.value, "Мельник");
-  const dropped = await submit();
+  await submit();
+  account.notify("refresh");
+  await flush();
+  const dropped = render();
   assert.equal(dropped.alert, undefined);
   assert.equal(dropped.status, undefined);
 });

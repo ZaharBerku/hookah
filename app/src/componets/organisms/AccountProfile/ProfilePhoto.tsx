@@ -15,7 +15,10 @@ export function ProfilePhoto({
 }) {
   const t = useTranslations("Account");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{
+    text: string;
+    version: string | null;
+  }>();
   const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const choose = useRef<HTMLButtonElement>(null);
@@ -24,7 +27,7 @@ export function ProfilePhoto({
     if (busy) return;
     setBusy(true);
     setError("");
-    setNotice("");
+    setNotice(undefined);
     const result = await changePhoto(file && (() => compressPhoto(file)));
     setBusy(false);
     if (!result) return;
@@ -33,7 +36,10 @@ export function ProfilePhoto({
       setError(t.has(code) ? t(code) : t("errors.UNAVAILABLE"));
       return;
     }
-    setNotice(t(file ? "photo.saved" : "photo.removed"));
+    setNotice({
+      text: t(file ? "photo.saved" : "photo.removed"),
+      version: result.avatarVersion
+    });
     if (!file) choose.current?.focus();
   };
 
@@ -80,9 +86,9 @@ export function ProfilePhoto({
         </div>
       </div>
       <p className="text-sm">{t("photo.hint")}</p>
-      {(busy || notice) && (
+      {(busy || notice?.version === profile.avatarVersion) && (
         <p role="status" className="text-sm">
-          {busy ? t("photo.pending") : notice}
+          {busy ? t("photo.pending") : notice?.text}
         </p>
       )}
       {error && (

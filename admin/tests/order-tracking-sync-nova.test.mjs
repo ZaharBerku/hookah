@@ -150,6 +150,47 @@ test("legacy observers keep address conflicts and terminal redirections blocked 
   assert.equal(assessWith({ StatusCode: 104, DateCreated: "17-12-2026 11:00:00" }).stage, "old");
 });
 
+test("legacy checks compare explicit branch numbers independently of the warehouse label", () => {
+  for (const [department, number] of [
+    ["Пункт №955 (до 10 кг): вул. Хрещатик, 21А", "955"],
+    ["Мобільне відділення №6 (до 30 кг)", "6"],
+    ["Харьков, отделение №1", "1"], ["НП відділення №5", "5"],
+    ["м. Київ, відділення №5", "5"], ["Відділення №5.", "5"],
+  ]) {
+    const recipient = { ...order, department };
+    const same = { ...row, WarehouseRecipient: department, WarehouseRecipientNumber: number };
+    assert.equal(assess(recipient, same, at).stage, "delivered", department);
+    assert.equal(assess(recipient, { ...same, WarehouseRecipientNumber: "" }, at).stage, "delivered", department);
+    const wrong = observe({ ttn }, recipient, new Map([[ttn, row]]), "recipient", at);
+    assert.deepEqual(wrong.carrier.conflicts, { branch: "recipient" }, department);
+    assert.equal(progressOf({ total: 1, shipments: [{ ...wrong, slot: 1 }] }, "recipient", at).delivered, 0);
+    assert.equal(assess(order, same, at).stage, "mismatch", department);
+  }
+});
+
+test("an unstructured description alone is not a branch conflict", () => {
+  for (const WarehouseRecipient of ["вул. Соборна, 31", "Доставка кур’єром", "Пункт видачі"]) {
+    assert.equal(assessWith({ WarehouseRecipient }).stage, "delivered");
+    assert.equal(assess({ ...order, department: "", deliveryType: "courier" },
+      { ...row, WarehouseRecipient, WarehouseRecipientNumber: "" }, at).stage, "delivered");
+  }
+});
+
+test("city tokens remain evidence despite a contact name collision or punctuation", () => {
+  for (const [name, lastName, address, CityRecipient] of [
+    ["Володимир", "Мельник", "м. Володимир", "Володимир"],
+    ["Ольга", "Біла", "м. Біла Церква", "Біла Церква"],
+    ["Test", "User", "Київ.", "Київ"],
+  ]) {
+    const recipient = { ...order, name, lastName, address };
+    const parcel = { ...row, CityRecipient, RecipientFullName: name + " " + lastName };
+    assert.equal(assess(recipient, parcel, at).stage, "delivered");
+    const wrong = observe({ ttn }, recipient, new Map([[ttn, { ...parcel, CityRecipient: "Львів" }]]), "recipient", at);
+    assert.equal(wrong.carrier.stage, "mismatch");
+    assert.deepEqual(wrong.carrier.conflicts, { city: "recipient" });
+  }
+});
+
 test("dropping a trustee conflict preserves a disputed recipient phone even without a carrier row", () => {
   const key = "recipient";
   const previous = { stage: "mismatch", identity: "mismatch", conflicts: { trustee: key, phone: key }, recipientKey: key };

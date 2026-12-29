@@ -1,6 +1,6 @@
 "use strict";
 
-const { destinationChecks, words } = require("./destination");
+const { destinationChecks, retiredPoint, words } = require("./destination");
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
 const {
@@ -32,10 +32,11 @@ const returned = (row) =>
   [row.LightReturnNumber, row.ReturnNumber].some((value) => typeof value === "string" && /^[1-9]\d{13}$/.test(value)) ||
   [row.IsLightReturn, row.IsReturn, row.PartialReturnGoods].some(positive) ||
   (Array.isArray(row.PartialReturnGoods) && row.PartialReturnGoods.length > 0);
-const indirect = (row) => [
+const indirect = (row, redirectLink) => [
   row.LightReturnNumber, row.ReturnNumber, row.IsLightReturn, row.IsReturn,
   Array.isArray(row.PartialReturnGoods) ? row.PartialReturnGoods.length : row.PartialReturnGoods,
 ].some(filled) || Object.entries(row).some(([field, value]) => {
+  if (redirectLink && field === "LastCreatedOnTheBasisDocumentType") return false;
   if (field === "CreatedOnTheBasis") return !Array.isArray(value) || value.length !== 0;
   if (field === "UndeliveryReasons" && Array.isArray(value)) return value.length !== 0;
   return /^(?:OwnerDocument|CreatedOnTheBasis|LastCreatedOnTheBasis|Redelivery|UndeliveryReasons)/.test(field) && filled(value);
@@ -131,9 +132,10 @@ const stageOf = (order, row, now, branch, { code, label, redirect }) => {
   const created = carrierTime(row.DateCreated);
   const placed = order.createdAt ? new Date(order.createdAt).getTime() : NaN;
   if (created < Math.floor(placed / 1000) * 1000) return "old";
-  if (code === "106" || indirect(row) || (!redirect && problemLabel.test(label))) return "linked";
+  const redirectLink = redirect && row.LastCreatedOnTheBasisDocumentType === "Redirecting";
+  if (code === "106" || indirect(row, redirectLink) || (!redirect && problemLabel.test(label))) return "linked";
   if (!Number.isFinite(placed) || !Number.isFinite(created) || created > now ||
-    row.OwnerDocumentType !== "" || row.LastCreatedOnTheBasisDocumentType !== "" ||
+    row.OwnerDocumentType !== "" || (!redirectLink && row.LastCreatedOnTheBasisDocumentType !== "") ||
     (row.Status != null && typeof row.Status !== "string")) return "unknown";
   if (redirect) return "redirected";
   if (RECEIVED.has(code)) {
@@ -150,9 +152,18 @@ const stageOf = (order, row, now, branch, { code, label, redirect }) => {
     ? "accepted" : "unknown";
 };
 
+const question = (address, key, previousPoint, verifyRecipient) => {
+  const { original, destination, disputed, changed } = address;
+  const summary = { order: original, carrier: destination, verifyRecipient };
+  if (previousPoint && changed) summary.previous = previousPoint;
+  return { phase: "pending", recipientKey: key, destination, disputed, summary };
+};
+
 const evaluate = (order, row, now, previous, key, review) => {
-  const scoped = ["pending", "approved"].includes(review?.phase) && review.destination?.city && review.disputed?.length
-    ? review : null;
+  const scoped = ["pending", "approved"].includes(review?.phase) && Array.isArray(review.disputed) && review.disputed.length &&
+    review.disputed.every((field) => review.destination?.[field]) ? review : null;
+  const previousPoint = scoped ? { phase: scoped.phase, destination: scoped.destination } :
+    previous?.recipientKey === key ? previous.previousPoint : null;
   const notice = (phase, disputed = []) =>
     review?.phase === phase && review.disputed?.join() === disputed.join() ? review :
       { phase, recipientKey: key, disputed, destination: null, summary: null };
@@ -165,11 +176,9 @@ const evaluate = (order, row, now, previous, key, review) => {
     carrier: masked.size ? { ...carrier, masked: [...masked] } : carrier,
     review: next,
   });
-  const address = destinationChecks(order, row ?? {}, scoped);
-  const { original, destination } = address;
+  const address = destinationChecks(order, row ?? {}, previousPoint?.destination);
   const status = statusOf(row ?? {});
-  const branch = destination.branch ?? scoped?.destination.branch ?? original.branch;
-  const stage = TERMINAL.has(previous?.stage) ? previous.stage : row ? stageOf(order, row, now, branch, status) : "retry";
+  const stage = TERMINAL.has(previous?.stage) ? previous.stage : row ? stageOf(order, row, now, address.branch, status) : "retry";
   if (TERMINAL.has(stage)) return result({ stage }, ["old", "deleted"].includes(stage) ? notice(stage) : null);
 
   const direct = ["created", "accepted", "delivered"].includes(stage);
@@ -183,40 +192,36 @@ const evaluate = (order, row, now, previous, key, review) => {
     const compatible = check === "matched" || (check === "variant" && person.phone === "matched");
     if (direct && compatible && conflicts[field] !== key) delete conflicts[field];
   }
-  const disputed = Object.keys(conflicts);
+  const unresolved = Object.keys(conflicts);
   const identity = Object.keys(person).filter((field) => Object.hasOwn(conflicts, field));
   const redirected = status.redirect || (!scoped && previous?.stage === "redirected");
-  const mismatch = (next) =>
-    result({ stage: redirected ? "redirected" : "mismatch", identity: "mismatch", conflicts }, next);
-  if (identity.length) return mismatch(notice("identity", identity));
+  const blocked = (next) => {
+    const carrier = { stage: redirected ? "redirected" : "mismatch" };
+    if (unresolved.length) carrier.conflicts = conflicts;
+    if (!redirected || identity.length) carrier.identity = "mismatch";
+    if (!next && previousPoint) carrier.previousPoint = scoped ? retiredPoint(scoped) : previousPoint;
+    return result(carrier, next ?? (redirected ? notice("redirected") : null));
+  };
+  if (identity.length) return blocked(notice("identity", identity));
 
   const variant = Object.values(checks).includes("variant");
   const unknownName = Object.values(person).includes("unknown");
-  const uncertain = unknownName || (variant && person.phone !== "matched");
-  const changed = Object.values(address.checks).includes("mismatch");
-  const complete = address.complete && !uncertain && disputed.every((field) => destination[field]);
-  let next = !changed && !unknownName ? scoped : null;
-  if (changed && complete && (direct || stage === "redirected")) {
-    const verifyRecipient = person.phone !== "matched" || variant || masked.size > 0 ||
+  const incompleteLegacy = !previousPoint && unresolved.some((field) => !address.destination[field]) &&
+    address.disputed.every((field) => previous?.conflicts?.[field]);
+  let next = address.changed ? null : scoped;
+  if (!next && address.canAsk && !incompleteLegacy && (direct || stage === "redirected")) {
+    const verifyRecipient = person.phone !== "matched" || variant || unknownName || masked.size > 0 ||
       (person.name === "missing" && person.nameEW === "missing");
-    next = {
-      phase: "pending", recipientKey: key, destination, disputed,
-      summary: { order: original, carrier: destination, verifyRecipient },
-    };
-  }
-  if (redirected) {
-    const blocked = disputed.length ? { stage: "redirected", conflicts } : { stage: "redirected" };
-    return result(blocked, next ?? notice("redirected"));
+    next = question(address, key, previousPoint, verifyRecipient);
   }
   const approved = next?.phase === "approved";
-  const missingPoint = approved && Object.entries(next.destination).some(([field, value]) => value && !destination[field]);
-  if (approved && (!direct || !complete || missingPoint)) {
+  if (redirected || (unresolved.length && !approved)) return blocked(next);
+  if (approved && (!direct || !address.exact || unknownName)) {
     // A retry cannot establish a new receipt or revoke an independently proven one.
     return result({ stage: direct ? "unknown" : stage, conflicts }, next);
   }
-  if (disputed.length && !approved) return mismatch(next);
   if (!direct) return result({ stage });
-  if (uncertain) return result({ stage: "unknown" });
+  if (!approved && (unknownName || (variant && person.phone !== "matched"))) return result({ stage: "unknown" });
   const evidence = { stage, identity: variant || masked.size ? "missing" : person.phone };
   if (approved) evidence.destinationApproved = true;
   return result(evidence, next);

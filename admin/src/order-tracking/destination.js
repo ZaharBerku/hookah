@@ -1,33 +1,44 @@
 "use strict";
 
-const { cityPrefix, cityLabel, regionName, regions, warehousePoint, spellingVariant } = require("./uk");
+const { cityPrefix, cityLabel, regionName, regions, branchNumbers, warehousePoint, spellingVariant } = require("./uk");
 
 const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
 const title = (value) => value.toLowerCase().replace(/(^|[ -])\p{L}/gu, (letter) => letter.toUpperCase());
+const scalar = (value) => typeof value === "string" || Number.isInteger(value);
+
+const branchEvidence = (department, number) => {
+  const description = scalar(department) ? String(department).trim() : "";
+  const point = warehousePoint(description);
+  const supplied = number && number !== "0";
+  const numeric = supplied && scalar(number) ? String(number) : null;
+  const numbers = branchNumbers(description);
+  const branch = numeric ?? point?.branch ?? numbers[0] ?? null;
+  const malformed = (department && !scalar(department)) || (supplied && !numeric) ||
+    (branch && !/^[1-9]\d{0,5}$/.test(branch));
+  const contradictory = point?.ambiguous || (point?.branch && point.branch !== branch) ||
+    numbers.some((value) => value !== branch);
+  if (malformed || contradictory) return { invalid: true };
+  return { branch, display: numeric ?? point?.branch ?? null, kind: point?.kind ?? null };
+};
 
 const location = (address, department, number, contacts) => {
   const invalid = [];
   const text = typeof address === "string" ? address.trim() : "";
-  const place = text.split(/[,(]/)[0].trim().replace(cityPrefix, "").replace(/['ʼ]/gu, "’").replace(/\s+/gu, " ");
+  const place = text.split(/[,(]/)[0].trim().replace(cityPrefix, "").replace(/\.$/u, "")
+    .replace(/['ʼ]/gu, "’").replace(/\s+/gu, " ");
   const names = regions(text);
   const safe = (value) => !words(value).some((word) => contacts.has(word));
   const city = place.length <= 80 && cityLabel.test(place) && safe(place) ? title(place) : null;
   const [name] = names;
   const region = names.size === 1 && regionName.test(name) && safe(name) ? title(name) : null;
-  if (address && !city) invalid.push("city");
-  if (names.size && !region) invalid.push("region");
+  if (address && !words(place).length) invalid.push("city");
+  if (names.size > 1) invalid.push("region");
 
-  const point = typeof department === "string" ? warehousePoint(department.trim()) : null;
-  const supplied = number && number !== "0";
-  const branch = supplied && (typeof number === "string" || Number.isInteger(number)) ? String(number) : null;
-  if ((supplied && !/^[1-9]\d{0,5}$/.test(branch)) ||
-    (department && !point) || (point?.branch && branch && point.branch !== branch)) invalid.push("branch");
-  const destination = {
-    city, region,
-    branch: invalid.includes("branch") ? null : point?.branch ?? branch,
-    kind: point?.kind ?? null,
-  };
-  return { destination, invalid };
+  const point = branchEvidence(department, number);
+  if (point.invalid) invalid.push("branch");
+  const destination = { city, region, branch: point.display ?? null, kind: point.kind ?? null };
+  const values = { city: place || null, region: name ? title(name) : null, branch: point.branch ?? null, kind: destination.kind };
+  return { destination, values, invalid };
 };
 
 const compareCity = (left, right) => {
@@ -43,21 +54,48 @@ const compareCity = (left, right) => {
   return result;
 };
 
-const destinationChecks = (order, row, scoped) => {
-  const contacts = new Set([order.name, order.lastName, row.RecipientFullName, row.RecipientFullNameEW].flatMap(words));
-  const { destination: original } = location(order.address, order.department, null, contacts);
-  const { destination, invalid } = location(row.CityRecipient, row.WarehouseRecipient, row.WarehouseRecipientNumber, contacts);
+const compare = (original, { values, invalid = [] }, previous) => {
   const checks = {};
-  for (const [field, value] of Object.entries(destination)) {
-    const expected = scoped?.destination[field] ?? original[field];
-    if (invalid.includes(field) || (scoped && value && !expected)) checks[field] = "mismatch";
+  for (const [field, value] of Object.entries(values)) {
+    const expected = previous?.[field] ?? original[field];
+    if (invalid.includes(field) || (previous && value && !expected)) checks[field] = "mismatch";
     else if (!value || !expected) checks[field] = "missing";
     else if (field === "city") checks.city = compareCity(expected, value);
     else checks[field] = value === expected ? "matched" : "mismatch";
   }
-  const complete = !invalid.length && !!destination.city &&
-    (!!destination.branch || (!original.branch && order.deliveryType !== "warehouse"));
-  return { original, destination, checks, complete };
+  return checks;
 };
 
-module.exports = { destinationChecks, words };
+const differences = (checks) => Object.keys(checks).filter((field) => checks[field] === "mismatch");
+
+const retiredPoint = ({ phase, destination, summary }) => {
+  // A disrupted return to the order point still needs a distinct comparison for the next question.
+  if (summary?.previous && !differences(compare(summary.order, { values: destination })).length) return summary.previous;
+  return { phase, destination };
+};
+
+const destinationChecks = (order, row, previous) => {
+  const contacts = new Set([order.name, order.lastName, row.RecipientFullName, row.RecipientFullNameEW].flatMap(words));
+  const ordered = location(order.address, order.department, null, contacts);
+  const actual = location(row.CityRecipient, row.WarehouseRecipient, row.WarehouseRecipientNumber, contacts);
+  const { destination, values, invalid } = actual;
+  if (ordered.invalid.includes("branch")) invalid.push("branch");
+  const originalChecks = compare(ordered.values, actual);
+  const checks = previous ? compare(ordered.values, actual, previous) : originalChecks;
+  const changes = differences(checks);
+  const fromOriginal = differences(originalChecks);
+  const disputed = fromOriginal.length ? fromOriginal : changes;
+  const cityKnown = !!destination.city || (checks.city === "matched" && cityLabel.test(values.city));
+  const visible = disputed.every((field) => destination[field] && (!ordered.values[field] || ordered.destination[field]));
+  const complete = !invalid.length && visible && cityKnown && (!values.region || !!destination.region) &&
+    (!!destination.branch || (!ordered.values.branch && order.deliveryType !== "warehouse"));
+  const omitted = previous && Object.entries(previous).some(([field, value]) => value && !destination[field]);
+  const branch = values.branch ?? previous?.branch ?? ordered.values.branch;
+  return {
+    original: ordered.destination, destination, checks, branch, disputed, changed: changes.length > 0,
+    canAsk: complete && disputed.length > 0 && (!omitted || changes.length > 0),
+    exact: complete && !changes.length && !omitted && checks.city === "matched",
+  };
+};
+
+module.exports = { destinationChecks, retiredPoint, words };

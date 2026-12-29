@@ -79,6 +79,58 @@ test("an abbreviated order point and a separately supplied locker number remain 
   assert.equal(poll(approve(locker), { WarehouseRecipient: "Поштомат №1" }).shipment.carrier.stage, "delivered");
 });
 
+test("alternate pickup descriptions support a scoped decision without exposing address text", () => {
+  const description = "Пункт №955 (до 10 кг): вул. Хрещатик, 21А";
+  const fields = { WarehouseRecipientNumber: "955", WarehouseRecipient: description };
+  const pending = poll(initial, { ...fields, WarehouseRecipientNumber: "" });
+  assert.deepEqual(pending.review?.disputed, ["branch"]);
+  assert.equal(pending.review.destination.branch, "955");
+  assert.doesNotMatch(JSON.stringify(pending.review), /Хрещатик|21А/);
+  const yes = approve(poll(initial, { WarehouseRecipientNumber: 955 }));
+  for (const WarehouseRecipient of [
+    description, "Доставка кур’єром", "вул. Соборна, 31", "вул. Соборна, буд. №30",
+    "Відділення №955: вул. Соборна, магазин №8",
+  ]) {
+    const fresh = poll(yes, { ...fields, WarehouseRecipient });
+    assert.equal(fresh.review, yes.review);
+    assert.equal(provenReceipt(fresh.shipment, key), true);
+  }
+  for (const WarehouseRecipient of [
+    "Пункт №956", "Пункт №955, інший №956", "НП відділення №955b", ["Відділення №956"],
+    "Відділення №955 (поштомат №955)", "Відділення №955: вул. Соборна, поштомат №6",
+  ]) {
+    const contradictory = { ...fields, WarehouseRecipient };
+    assert.equal(poll(initial, contradictory).review, null);
+    assert.equal(provenReceipt(poll(yes, contradictory).shipment, key), false);
+  }
+});
+
+test("a pickup point with a longer label still supplies its explicit number", () => {
+  const fields = { WarehouseRecipient: "Пункт видачі №555, вул. Чорновола 41", WarehouseRecipientNumber: "" };
+  const pending = poll(initial, fields);
+  assert.equal(pending.review?.destination.branch, "555");
+  assert.equal(provenReceipt(poll(approve(pending), fields).shipment, key), true);
+  assert.doesNotMatch(JSON.stringify(pending.review), /Чорновола/);
+});
+
+test("a redacted matching city stays bound to the order and cannot hide a change", () => {
+  const recipient = { ...order, name: "Володимир", address: "м. Володимир" };
+  const fields = { ...hidden, CityRecipient: "Володимир" };
+  const pending = poll(initial, fields, recipient);
+  assert.deepEqual(pending.review?.disputed, ["branch"]);
+  assert.equal(pending.review.summary.order.city, null);
+  assert.equal(pending.review.summary.carrier.city, null);
+  assert.doesNotMatch(JSON.stringify(pending.review), /Володимир/);
+  const yes = approve(pending);
+  const currentKey = recipientKey(recipient);
+  assert.equal(provenReceipt(poll(yes, fields, recipient).shipment, currentKey), true);
+  for (const CityRecipient of ["", "Львів", "Петренко"]) {
+    const next = poll(yes, { ...fields, CityRecipient }, recipient);
+    assert.equal(provenReceipt(next.shipment, currentKey), false);
+    assert.notEqual(next.review?.phase, "pending");
+  }
+});
+
 test("the same question survives spelling, masks and outages without trusting transit or trustee fields", () => {
   const fields = {
     CityRecipient: "м. Кам’янець-Подільський", WarehouseRecipientNumber: null, WarehouseRecipient: "Відділення №5",
@@ -131,6 +183,39 @@ test("an outage after a proven receipt neither renews the proof nor revokes an e
   assert.equal(BLOCKED.has(conflict.shipment.carrier.stage), true);
 });
 
+test("compatible recipient variants with a hidden phone can use consent for the shown point only", () => {
+  for (const extra of [
+    { RecipientFullName: "Petrenko Ivan" }, { RecipientFullNameEW: "Петренко Иван" },
+    { RecipientFullName: "Петренко І." }, { CityRecipient: "Kyiv" },
+  ]) {
+    const fields = { ...hidden, PhoneRecipient: "38050*****00", ...extra };
+    const pending = poll(initial, fields);
+    assert.equal(pending.review?.phase, "pending");
+    assert.equal(pending.review.summary.verifyRecipient, true);
+    const yes = approve(pending);
+    assert.equal(provenReceipt(poll(yes, fields).shipment, key), true);
+    assert.equal(provenReceipt(poll(yes, { ...fields, WarehouseRecipientNumber: "" }).shipment, key), false);
+    assert.equal(poll(yes, { ...fields, RecipientFullNameEW: "Петренко Петро" }).review.phase, "identity");
+  }
+});
+
+test("unreadable name data leave approval dormant and preserve an earlier collection", () => {
+  const fresh = poll(approve(poll(initial, hidden)), hidden);
+  for (const RecipientFullName of ["Петренко Іван (ФОП)", "???", { name: "Petrenko" }]) {
+    const fields = { ...changed, RecipientFullName };
+    const waiting = poll(fresh, fields);
+    assert.equal(waiting.review, fresh.review);
+    assert.equal(waiting.shipment.carrier.stage, "unknown");
+    assert.equal(BLOCKED.has(waiting.shipment.carrier.stage), false);
+    assert.equal(provenReceipt(waiting.shipment, key), false);
+    assert.equal(provenReceipt(poll(waiting, hidden).shipment, key), true);
+    const pending = poll(initial, fields);
+    assert.equal(pending.review?.summary.verifyRecipient, true);
+    assert.equal(provenReceipt(poll(approve(pending), fields).shipment, key), false);
+    assert.equal(poll(fresh, { ...fields, PhoneRecipient: "380500000001" }).review.phase, "identity");
+  }
+});
+
 test("a different point replaces the question even after approval, a partial change or a return to the order point", () => {
   const first = poll(initial, changed);
   for (const state of [first, approve(first), poll(approve(first), changed)]) {
@@ -150,6 +235,85 @@ test("a different point replaces the question even after approval, a partial cha
   const edited = poll(approve(first), changed, { ...order, street: "New" });
   assert.equal(edited.review.phase, "pending");
   assert.notEqual(edited.review.recipientKey, key);
+});
+
+test("a new point replaces obsolete region and type disputes without weakening the current decision", () => {
+  for (const first of [{ CityRecipient: "Київ (Одеська обл.)" }, { WarehouseRecipient: "Поштомат №1" }]) {
+    const pending = poll(initial, first);
+    const yes = approve(pending);
+    for (const prior of [pending, yes, poll(yes, first)]) {
+      const omitted = poll(prior, {});
+      assert.equal(omitted.review, prior.review);
+      assert.equal(provenReceipt(omitted.shipment, key), false);
+      const fields = { ...changed, CityRecipient: "Луцьк" };
+      const next = poll(omitted, fields);
+      assert.equal(next.review?.phase, "pending");
+      assert.deepEqual(next.review.disputed, ["city", "branch"]);
+      assert.equal(provenReceipt(next.shipment, key), false);
+      const fresh = poll(approve(next), fields);
+      assert.equal(provenReceipt(fresh.shipment, key), true);
+      const back = poll(fresh, changed);
+      assert.deepEqual(back.review?.disputed, ["branch"]);
+      assert.equal(provenReceipt(back.shipment, key), false);
+      assert.equal(provenReceipt(poll(approve(back), changed).shipment, key), true);
+    }
+  }
+});
+
+test("returning to the order point requires a decision against the previous reported point", () => {
+  const fields = { ...changed, CityRecipient: "Луцьк" };
+  const pending = poll(initial, fields);
+  for (const prior of [pending, approve(pending), poll(approve(pending), fields)]) {
+    const back = poll(prior, {});
+    assert.equal(back.review?.phase, "pending");
+    assert.deepEqual(back.review.disputed, ["city", "branch"]);
+    assert.deepEqual(back.review.summary.previous, {
+      phase: prior.review.phase, destination: { city: "Луцьк", branch: "5", kind: null, region: null },
+    });
+    assert.equal(back.review.summary.carrier.city, "Київ");
+    assert.equal(back.review.summary.carrier.branch, "1");
+    assert.equal(poll(back, {}).review, back.review);
+    assert.equal(provenReceipt(back.shipment, key), false);
+    const approved = approve(back);
+    assert.equal(provenReceipt(poll(approved, {}).shipment, key), true);
+    assert.equal(poll(approved, fields).review?.phase, "pending");
+  }
+});
+
+test("a contradictory partial row retires the question and carries safe context across an outage", () => {
+  const fields = { ...changed, WarehouseRecipient: "Відділення №5: вул. Соборна, 23" };
+  const pending = poll(initial, fields);
+  for (const prior of [pending, approve(pending)]) {
+    const retired = poll(prior, { CityRecipient: "", WarehouseRecipientNumber: "6" });
+    assert.equal(retired.review, null);
+    assert.equal(provenReceipt(retired.shipment, key), false);
+    const retry = poll(JSON.parse(JSON.stringify(retired)), null);
+    assert.equal(retry.review, null);
+    assert.doesNotMatch(JSON.stringify(retry.shipment.carrier), /Соборна|Петренко|Іван|38050000000|99999999999991/);
+    const back = poll(retry, {});
+    assert.equal(back.review?.phase, "pending");
+    assert.deepEqual(back.review.disputed, ["branch"]);
+    assert.deepEqual(back.review.summary.previous, { phase: prior.review.phase, destination: prior.review.destination });
+    assert.equal(provenReceipt(back.shipment, key), false);
+    assert.equal(provenReceipt(poll(approve(back), {}).shipment, key), true);
+    const same = poll(retry, fields);
+    assert.equal(same.review?.phase, "pending");
+    assert.notEqual(same.review, prior.review);
+    assert.equal(provenReceipt(same.shipment, key), false);
+    assert.equal(poll(retry, {}, { ...order, street: "New" }).review, null);
+  }
+});
+
+test("an interrupted return can be asked again without comparing the original to itself", () => {
+  const previous = approve(poll(initial, changed));
+  const original = approve(poll(previous, {}));
+  const retired = poll(original, { CityRecipient: "", WarehouseRecipientNumber: "6" });
+  const back = poll(retired, {});
+  assert.equal(back.review?.phase, "pending");
+  assert.equal(back.review.summary.previous.destination.branch, "5");
+  assert.equal(back.review.summary.carrier.branch, "1");
+  assert.equal(provenReceipt(back.shipment, key), false);
+  assert.equal(provenReceipt(poll(approve(back), {}).shipment, key), true);
 });
 
 test("new location evidence cannot broaden an approval that never specified the region or type", () => {
@@ -195,6 +359,9 @@ test("a legacy conflict needs fresh evidence and a legacy trustee dispute is har
   assert.equal(waiting.review, null);
   assert.deepEqual(waiting.shipment.carrier.conflicts, { branch: key });
   assert.equal(poll(waiting, changed).review.phase, "pending");
+  const different = poll(legacy({ region: key }), { ...changed, CityRecipient: "Луцьк" });
+  assert.deepEqual(different.review?.disputed, ["city", "branch"]);
+  assert.equal(poll(legacy({ branch: key, region: key }), changed).review, null);
   assert.equal(provenReceipt(poll(legacy({ trustee: key }), {}).shipment, key), true);
 });
 
@@ -213,6 +380,38 @@ test("a redirect needs a known new point, then direct proof even after yes", () 
     const fresh = poll(waiting, changed);
     assert.equal(provenReceipt(fresh.shipment, key), true);
     assert.equal(poll(fresh, { ...signal, WarehouseRecipientNumber: "6" }).review.phase, "pending");
+  }
+});
+
+test("a redirect-specific link permits a question but never acceptance or collection", () => {
+  const link = { LastCreatedOnTheBasisDocumentType: "Redirecting" };
+  for (const signal of [redirect, { ...redirect, StatusCode: "7" }, { ...redirect, Status: undefined }]) {
+    const fields = { ...signal, ...changed, ...link };
+    const pending = poll(initial, fields);
+    assert.equal(pending.review?.phase, "pending");
+    assert.equal(pending.shipment.carrier.stage, "redirected");
+    assert.equal(poll(pending, fields).review, pending.review);
+    const yes = approve(pending);
+    const repeat = poll(yes, fields);
+    assert.equal(repeat.review, yes.review);
+    assert.equal(repeat.shipment.carrier.stage, "redirected");
+    for (const extra of [{}, { StatusCode: "7", Status: "Прибув на відділення", RecipientDateTime: "" }]) {
+      const linked = poll(repeat, { ...changed, ...link, ...extra });
+      assert.equal(linked.shipment.carrier.stage, "linked");
+      assert.equal(linked.review, yes.review);
+      assert.equal(provenReceipt(poll(linked, changed).shipment, key), true);
+    }
+    for (const extra of [
+      { Number: "99999999999992" }, { OwnerDocumentNumber: "99999999999992" },
+      { LastCreatedOnTheBasisNumber: "99999999999992" }, { CreatedOnTheBasis: [{}] },
+      { Redelivery: 1 }, { IsReturn: true }, { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" },
+      { PhoneRecipient: "380500000001" }, { DateCreated: "17-12-2026 11:00:00" },
+      { StatusCode: 2 }, { StatusCode: 102 }, { StatusCode: 106 }, { CityRecipient: "" },
+    ]) {
+      const response = { ...fields, ...extra };
+      assert.notEqual(poll(initial, response).review?.phase, "pending");
+      assert.equal(provenReceipt(poll(yes, response).shipment, key), false);
+    }
   }
 });
 
@@ -251,7 +450,7 @@ test("malformed, ambiguous and linked records cannot open or authorize an addres
     { WarehouseRecipientNumber: "5b" }, { WarehouseRecipientNumber: [5] }, { CityRecipient: {} },
     { CityRecipient: "Київ, Одеська обл., Київська обл." }, { CityRecipient: "Іван Петренко" },
     { CityRecipient: "вул. Соборна 5" }, { CityRecipient: "вулиця Соборна" }, { CityRecipient: "Київ, Петренко обл." },
-    { CityRecipient: "***" }, { RecipientFullName: "???" },
+    { CityRecipient: "***" },
     { Number: "99999999999992" }, { OwnerDocumentNumber: "99999999999992" }, { StatusCode: 106 },
     { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }, { CreatedOnTheBasis: ["99999999999992"] },
   ]) {
@@ -286,8 +485,11 @@ test("no known change leaves the existing missing-identity and spelling checks i
     assert.equal(result.shipment.carrier.identity, "missing");
     assert.equal(provenReceipt(result.shipment, key), false);
   }
-  const variant = poll(initial, { ...hidden, CityRecipient: "Kyiv" });
-  assert.equal(variant.review, null);
-  assert.equal(provenReceipt(variant.shipment, key), false);
+  for (const extra of [{ CityRecipient: "Kyiv" }, { RecipientFullName: "Petrenko Ivan" }]) {
+    const variant = poll(initial, { PhoneRecipient: "", ...extra });
+    assert.equal(variant.review, null);
+    assert.equal(variant.shipment.carrier.stage, "unknown");
+    assert.equal(provenReceipt(variant.shipment, key), false);
+  }
   assert.equal(poll(initial, { CityRecipient: "смт. Київ", WarehouseRecipientNumber: "" }).review, null);
 });

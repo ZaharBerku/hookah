@@ -9,15 +9,28 @@ const regionName = /^[а-яіїєґ-]{2,24}[сцз]ька$/iu;
 const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|астю|\.)?(?=$|[\s,)])/giu;
 const regions = (value) => new Set(Array.from(value.matchAll(regionLabel), ([, name]) =>
   name.toLowerCase().replace(/[’'ʼ]/gu, "").replace(/([сцз]ьк)(?:ій|ої|ою|у)$/u, "$1а")));
-const warehouseLabel = /^(?:[\p{L}’'ʼ -]+,\s*)?(відділення|поштомат|нп|нова пошта)(?:\s*["«]нова пошта["»])?\s*/iu;
+const streetLabel = /(?:^|[\s,:])(?:вул(?:иця)?|пров(?:улок)?|просп(?:ект)?|буд(?:инок)?|ул(?:ица)?|street)(?:\.|\s)/iu;
+const branchNumber = /(?:^|[№#]|(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?)\s*[№#]?)\s*(\d[^\s:,().]*)/giu;
+const branchNumbers = (value) => {
+  const street = value.search(streetLabel);
+  const numbers = [];
+  for (const match of value.matchAll(branchNumber)) {
+    if (match[1] || street < 0 || match.index < street) numbers.push(match[2]);
+  }
+  return numbers;
+};
+const warehouseLabel = /^(?:[\p{L}’'ʼ. -]+,\s*)?(?:(?:нп|мобільне)\s+)?(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*["«]нова пошта["»])?\s*/iu;
+const lockerLabel = /поштомат|почтомат/iu;
+const branchLabel = /відділення|отделение/iu;
 const warehousePoint = (value) => {
+  const [heading] = value.split(":", 1);
+  if (lockerLabel.test(heading) && branchLabel.test(heading)) return { ambiguous: true };
   const [prefix = "", label] = warehouseLabel.exec(value) ?? [];
-  const kind = /^поштомат$/iu.test(label) ? "locker" : /^відділення$/iu.test(label) ? "warehouse" : null;
+  const kind = lockerLabel.test(label) ? "locker" : branchLabel.test(label) ? "warehouse" : null;
   const text = value.slice(prefix.length);
   if (!text && kind) return { kind, branch: null };
-  const match = /^[№#]?\s*([1-9]\d{0,5})(?=$|[\s:,()])/u.exec(text);
-  if (!match || /[№#]|(?:відділення|поштомат)\s*\d/iu.test(text.slice(match[0].length).split(":")[0])) return null;
-  return { kind, branch: match[1] };
+  const match = /^[№#]?\s*([1-9]\d{0,5})(?=$|[\s:,.()])/u.exec(text);
+  return match ? { kind, branch: match[1] } : null;
 };
 const deliveryLabel = /^відправлення отримано(?: (\d{2}[.-]\d{2}[.-]\d{4}(?: \d{2}:\d{2}:\d{2})?))?\.?$/iu;
 const acceptanceLabel = /^(?:прибув на відділення|відправлення (?:прийнято|в дорозі|у відділенні|прибуло (?:до|у|на) відділення|передано кур’єру))\.?$/iu;
@@ -110,6 +123,7 @@ const replies = {
 };
 
 module.exports = {
-  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, cityLabel, regionName, regions, warehousePoint, spellingVariant,
+  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, cityLabel, regionName, regions, branchNumbers,
+  warehousePoint, spellingVariant,
   deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
 };

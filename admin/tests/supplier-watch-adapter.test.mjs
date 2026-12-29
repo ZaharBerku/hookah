@@ -1455,6 +1455,86 @@ describe("kalyanchik-opt dealer prices", () => {
     assert.deepEqual(againstWhole(cutHose(skuFirst, "<tr><td>817 UAH170")), ["ambiguous", ["817", "verified"]]);
   });
 
+  test("dealer variants keep an amount that is not rendered apart from the letters of the code beside it", () => {
+    const read = (headers, sku) => {
+      const variants = orderedTable(headers, [["Синий", sku], ["Красный", "900"]]);
+      return [variants.status, variants.pricing, statuses(resolveVariants([variants], [blue, red]))];
+    };
+    const gone = [
+      (text) => `<span hidden>${text}</span>`,
+      (text) => `<span style="display:none">${text}</span>`,
+      (text) => `<span style="visibility:hidden">${text}</span>`,
+      (text) => `<b hidden><i>${text}</i></b>`,
+    ];
+    const apart = [
+      [(hide) => `${hide("+20 грн")}AB-817`, "AB-817", "variant"],
+      [(hide) => `817-AB${hide("UAH170")}`, "817-AB", "ambiguous"],
+      [(hide) => `${hide("170 грн")}AB-817`, "AB-817", "ambiguous"],
+      [(hide) => `817-AB${hide("грн170")}`, "817-AB", "ambiguous"],
+      [(hide) => `AB${hide("+20 uah")}cd-817`, "ABcd-817", "variant"],
+      [(hide) => `<b>${hide("+20 грн")}AB</b>-817`, "AB-817", "variant"],
+      [(hide) => `${hide("+20 <u>гр</u>н")}<i>AB</i>-817`, "AB-817", "variant"],
+      [(hide) => `170${hide("грн")}AB`, "170AB", "ambiguous"],
+      [(hide) => `AB${hide("UAH")}170`, "AB170", "ambiguous"],
+    ];
+    const doubtful = [
+      ['<span style="display:none;display:inline">+20 грн</span>AB-817', "variant"],
+      ['817-AB<span hidden style="display:inline">UAH170</span>', "ambiguous"],
+      ['817-AB<span style="visibility:hidden">UAH170<b style="visibility:visible">x</b></span>', "ambiguous"],
+    ];
+    // Text across the inline tags a cell shows stays one code, and a fragment that names no amount takes no price out.
+    const codes = [
+      ["AQ<b>UAH</b>2O-817", "AQUAH2O-817"],
+      ["817UAH<span>test</span>", "817UAHtest"],
+      ["<span>817</span>UAH<i>te</i>st", "817UAHtest"],
+      ["AB-<span hidden>old</span>817", "AB-817"],
+      ["<span hidden>UAH</span>AB-817", "AB-817"],
+      ["817-AB<span hidden>грн</span>", "817-AB"],
+      ["AB-817<span hidden>20</span>", "AB-817"],
+      ['AB<span style="display:none">+20</span>-817', "AB-817"],
+    ];
+    for (const headers of columnOrders) {
+      for (const [cell, code, pricing] of apart) {
+        for (const hide of gone) {
+          const sku = cell(hide);
+          assert.deepEqual(read(headers, sku), ["read", pricing, [[code, "verified"], ["900", "verified"]]], sku);
+        }
+      }
+      for (const [sku, pricing] of doubtful) {
+        assert.deepEqual(read(headers, sku), ["read", pricing, [[null, "review"], ["900", "verified"]]], sku);
+      }
+      for (const [sku, code] of codes) {
+        assert.deepEqual(read(headers, sku), ["read", "card", [[code, "verified"], ["900", "verified"]]], sku);
+      }
+    }
+
+    const [, skuFirst] = columnOrders;
+    const charge = "<span hidden>+20 грн</span>AB-817";
+    const amount = "817-AB<span hidden>UAH170</span>";
+    for (const [cells, pricing] of [
+      [`<tr><td>${charge}</td>`, "variant"],
+      [`<tr><td>${charge}`, "variant"],
+      ["<tr><td><span hidden>+20 грн</span>AB-8", "variant"],
+      [`<tr><td>${amount}</td>`, "ambiguous"],
+      [`<tr><td>${amount}`, "ambiguous"],
+      ["<tr><td>817-AB<span hidden>UAH170", "ambiguous"],
+      ["<tr><td>817-AB<span hidden>UAH", "card"],
+      ["<tr><td><span hidden>+20 гр", "card"],
+      ["<tr><td>AQ<b>UAH</b>2O-817</td>", "card"],
+    ]) {
+      const part = cutHose(skuFirst, cells);
+      assert.deepEqual([part.pricing, part.rows], [pricing, []], cells);
+      assert.deepEqual(againstWhole(part), [pricing, ["817", "verified"]], `a cell without its colour leaves the SKU of the whole card: ${cells}`);
+    }
+    for (const [cells, pricing, code] of [[`<tr><td>${charge}</td><td>Синий</td>`, "variant", "AB-817"], [`<tr><td>${amount}</td><td>Синий</td></tr>`, "ambiguous", "817-AB"]]) {
+      const part = cutHose(skuFirst, cells);
+      assert.deepEqual([part.pricing, part.rows], [pricing, [{ optionId: null, name: "Синий", colorSku: code }]], cells);
+      assert.deepEqual(againstWhole(part), [pricing, [null, "review"]], `beside its colour the other code disputes the SKU and the amount takes the price out: ${cells}`);
+    }
+    const same = cutHose(skuFirst, "<tr><td>817<span hidden>UAH170</span></td><td>Синий</td>");
+    assert.deepEqual(againstWhole(same), ["ambiguous", ["817", "verified"]], "the same code beside its colour stays and the price is out");
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

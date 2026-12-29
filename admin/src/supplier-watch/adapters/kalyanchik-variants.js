@@ -155,13 +155,14 @@ const rendering = (node) => {
   return (node.children ?? []).some(reveals) ? "unclear" : "hidden";
 };
 
-const textRuns = (node, runs, skip, omit) => {
+// The text of a node standing `apart` joins nothing beside it, whatever its tag.
+const textRuns = (node, runs, skip, omit, apart) => {
   if (node.type === "text") runs[runs.length - 1] += node.data;
   if (node.type !== "tag") return runs;
   const skipped = Boolean(skip?.has(node));
-  const inline = !skipped && INLINE.test(node.name);
+  const inline = !skipped && !apart?.(node) && INLINE.test(node.name);
   if (!inline) runs.push("");
-  if (!skipped) for (const child of node.children ?? []) if (!omit?.(child)) textRuns(child, runs, skip, omit);
+  if (!skipped) for (const child of node.children ?? []) if (!omit?.(child)) textRuns(child, runs, skip, omit, apart);
   if (!inline) runs.push("");
   return runs;
 };
@@ -197,10 +198,13 @@ const shownRuns = (cell, doubtful = false) => {
   return { runs: textRuns(cell, [""], null, omit), unclear };
 };
 
-// A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, and as written.
+// A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, and as written:
+// there once as one text and once with every fragment that may not show apart from the code it stands against.
 const skuLevel = (cell) => {
   const { runs, unclear } = shownRuns(cell);
-  const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), textRuns(cell, [""])].map((read) => read.join(" "));
+  const apart = (node) => node !== cell && rendering(node) !== "shown";
+  const written = [textRuns(cell, [""]), textRuns(cell, [""], null, null, apart)];
+  const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), ...written].map((read) => read.join(" "));
   const level = worst([...texts, ...hintTexts(cell)].map((text) => moneyLevel(clean(text), true)));
   return level === "card" ? moneyLevel(clean(flatText(cell, null, true)), true) : level;
 };

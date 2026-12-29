@@ -517,6 +517,73 @@ test("procurement money keeps costs and fees separate", async (suite) => {
     assert.deepEqual([halfRow.offer.costKop, halfRow.lines[0].costKop], [null, null], "a quantity that is not a whole number has no cost");
   });
 
+  await suite.test("a group with revenue out of range and no cost names both gaps", () => {
+    const fees = { own: fee(0), storm: fee(0), kalyanchik: fee(0) };
+    const half = 4600000000000000;
+    const gap = (source, key, positions, reason) => ({ source, key, positions, reason });
+    const shelfGap = (reason) => gap("own", "shelf", [1, 3], reason);
+    const both = [shelfGap("amount-out-of-range"), shelfGap("purchase-price-missing")];
+    const shelf = () => group("shelf", [[1, 1, half], [3, 1, half]], [stock(null)]);
+    const crate = () => group("crate", [[2, 1, 10000]], [stock(2300)]);
+
+    const plan = summarizePlan([assign(shelf()), assign(crate())], fees, []);
+    const t = plan.totals;
+    assert.deepEqual(
+      [t.revenueKop, t.purchaseKop, t.costKop, t.marginKop, t.marginPercent, t.packingKop, t.afterPackingKop],
+      [null, 0, null, null, null, 0, null]
+    );
+    assert.deepEqual(t.details, {
+      revenueKop: beyond(10000, [shelfGap("amount-out-of-range")]),
+      purchaseKop: { ...exact, knownKop: 0 },
+      costKop: beyond(2300, [shelfGap("purchase-price-missing")]),
+      marginKop: beyond(7700, both),
+      marginPercent: { quality: "unknown", missing: both },
+      packingKop: { ...exact, knownKop: 0 },
+      afterPackingKop: beyond(7700, both),
+    });
+    const [list] = plan.lists;
+    assert.deepEqual([plan.lists.length, list.source], [1, "own"]);
+    assert.deepEqual(list.totals.details, {
+      revenueKop: beyond(10000, [shelfGap("amount-out-of-range")]),
+      purchaseKop: { ...exact, knownKop: 0 },
+      costKop: beyond(2300, [shelfGap("purchase-price-missing")]),
+      marginKop: beyond(7700, both),
+      marginPercent: { quality: "unknown", missing: both },
+    });
+    assert.deepEqual(
+      list.rows.map((row) => [row.key, row.revenueKop, row.offer.costKop, row.marginKop, row.marginPercent, row.lines.map((line) => line.position)]),
+      [["shelf", null, null, null, null, [1, 3]], ["crate", 10000, 2300, 7700, 77, [2]]]
+    );
+    assert.deepEqual(plan.warnings, ["revenue-unknown", "cost-unknown"]);
+    const named = Object.values(t.details).flatMap((detail) => detail.missing);
+    assert.ok(named.every((entry) => entry.key === "shelf"), "no mark for the whole plan and none for the other row");
+    assert.notEqual(t.details.marginKop.missing[0].positions, t.details.marginKop.missing[1].positions, "each entry holds its own positions");
+
+    const alone = summarizePlan([assign(shelf())], fees, []).totals.details;
+    assert.deepEqual([alone.marginKop, alone.marginPercent, alone.afterPackingKop], [beyond(0, both), { quality: "unknown", missing: both }, beyond(0, both)]);
+
+    const stale = group("stale", [[1, 1, half], [2, 1, half]], [dealer("storm", null, { priceScope: "unknown" })]);
+    const staleGaps = ["amount-out-of-range", "price-unconfirmed"].map((reason) => gap("storm", "stale", [1, 2], reason));
+    assert.deepEqual(summarizePlan([assign(stale)], fees, []).totals.details.marginKop, beyond(0, staleGaps));
+
+    const wide = group("wide", [[1, 1, half], [2, 1, half]], [dealer("storm", half)]);
+    const wideGap = [gap("storm", "wide", [1, 2], "amount-out-of-range")];
+    const twice = summarizePlan([assign(wide)], fees, []).totals.details;
+    assert.deepEqual([twice.marginKop, twice.marginPercent, twice.afterPackingKop], [beyond(0, wideGap), { quality: "unknown", missing: wideGap }, beyond(0, wideGap)], "one cause is named once");
+
+    const free = group("free", [[1, 1, half], [2, 1, half]], [stock(0)]);
+    assert.deepEqual(summarizePlan([assign(free)], fees, []).totals.details.marginKop, beyond(0, [gap("own", "free", [1, 2], "amount-out-of-range")]));
+    const unpriced = group("unpriced", [[1, 1, 30000]], [stock(null)]);
+    assert.deepEqual(summarizePlan([assign(unpriced)], fees, []).totals.details.marginKop, beyond(0, [gap("own", "unpriced", [1], "purchase-price-missing")]));
+
+    const heavy = (key, position) => group(key, [[position, 1, 100000000000000]], [dealer("storm", half)]);
+    const mixed = summarizePlan([assign(shelf()), assign(heavy("a", 2)), assign(heavy("b", 4))], fees, []).totals.details;
+    assert.deepEqual(mixed.costKop, beyond(null, [shelfGap("purchase-price-missing"), RANGE]));
+    assert.deepEqual(mixed.marginKop, beyond(-9000000000000000, [...both, RANGE]));
+    assert.deepEqual(mixed.marginPercent, { quality: "unknown", missing: [...both, RANGE] });
+    assert.deepEqual(mixed.afterPackingKop, beyond(-9000000000000000, [...both, RANGE]), "the mark of a sum that does not fit stays single beside them");
+  });
+
   await suite.test("an empty plan adds up to nothing", () => {
     const plan = summarizePlan([], { own: UNKNOWN_FEE, storm: UNKNOWN_FEE, kalyanchik: UNKNOWN_FEE }, [manualLine([1, 1, 5000])]);
     const t = plan.totals;
@@ -1018,4 +1085,62 @@ test("procurement money follows resolved offers and report settings", { skip: SK
   } finally {
     strapi.config.set("order-report.packingFee", previous);
   }
+});
+
+test("procurement money names both gaps of a stock group read from the database", { skip: SKIP_REASON }, async () => {
+  const shelf = await createProduct({ stock: 5 });
+  await setOwnStock(strapi, { product: shelf.documentId, ownStock: true });
+  await setPurchasePrice(shelf, null);
+  const crate = await createProduct({ stock: 5 });
+  await setOwnStock(strapi, { product: crate.documentId, ownStock: true });
+  await setPurchasePrice(crate, 23);
+
+  const { groups, manual } = await resolve([itemOf(shelf, 1, 46000000000000), itemOf(crate), itemOf(shelf, 1, 46000000000000)]);
+  assert.deepEqual(manual, []);
+  const groupOf = (product) => groups.find((entry) => entry.key === product.documentId);
+  assert.deepEqual(
+    [shelf, crate].map((product) => [
+      groupOf(product).lines.map((line) => [line.position, line.revenueKop]),
+      groupOf(product).offers.map((offer) => [offer.source, offer.purchasePriceKop]),
+    ]),
+    [
+      [[[1, 4600000000000000], [3, 4600000000000000]], [["own", null]]],
+      [[[2, 10000]], [["own", 2300]]],
+    ],
+    "each line is safe on its own"
+  );
+
+  const fees = packingFees(strapi, { own: 0 });
+  const plan = summarizePlan(groups.map((entry) => ({ group: entry, offer: priceOffer(entry, entry.offers[0]) })), fees, manual);
+  const t = plan.totals;
+  const gap = (reason) => ({ source: "own", key: shelf.documentId, positions: [1, 3], reason });
+  const both = [gap("amount-out-of-range"), gap("purchase-price-missing")];
+
+  assert.deepEqual(
+    [t.revenueKop, t.purchaseKop, t.costKop, t.marginKop, t.marginPercent, t.packingKop, t.afterPackingKop],
+    [null, 0, null, null, null, 0, null]
+  );
+  assert.deepEqual(t.details, {
+    revenueKop: beyond(10000, [gap("amount-out-of-range")]),
+    purchaseKop: { ...exact, knownKop: 0 },
+    costKop: beyond(2300, [gap("purchase-price-missing")]),
+    marginKop: beyond(7700, both),
+    marginPercent: { quality: "unknown", missing: both },
+    packingKop: { ...exact, knownKop: 0 },
+    afterPackingKop: beyond(7700, both),
+  });
+  assert.deepEqual(plan.lists.map((list) => [list.source, list.packing, list.rows.map((row) => row.lines.map((line) => line.position))]), [
+    ["own", fee(0), [[1, 3], [2]]],
+  ]);
+  const own = plan.lists[0].totals;
+  assert.deepEqual([own.revenueKop, own.costKop, own.marginKop, own.marginPercent], [null, null, null, null]);
+  assert.deepEqual(
+    [own.details.revenueKop, own.details.costKop, own.details.marginKop, own.details.marginPercent],
+    [beyond(10000, [gap("amount-out-of-range")]), beyond(2300, [gap("purchase-price-missing")]), beyond(7700, both), { quality: "unknown", missing: both }]
+  );
+  assert.deepEqual(
+    plan.lists[0].rows.map((row) => [row.revenueKop, row.offer.costKop, row.offer.reason, row.marginKop]),
+    [[null, null, "purchase-price-missing", null], [10000, 2300, null, 7700]]
+  );
+  assert.deepEqual([plan.partial, plan.warnings], [false, ["revenue-unknown", "cost-unknown"]]);
 });

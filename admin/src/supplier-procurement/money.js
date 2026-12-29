@@ -159,7 +159,7 @@ const tally = (parts) => {
   const missing = [];
   for (const part of parts) {
     if (part.kop === null) {
-      missing.push(part.missing);
+      missing.push(...part.missing);
     } else {
       knownKop = knownKop === null ? null : safe(knownKop + part.kop);
       quality = worst(quality, part.quality);
@@ -192,13 +192,19 @@ const subtract = (left, right) => {
   };
 };
 
+// What the margin of a row lacks: its revenue, its cost, or with both known a difference that does not fit.
+const marginGaps = ({ revenueKop, offer }) => {
+  const gaps = [...(revenueKop === null ? [REASON.outOfRange] : []), ...(offer.costKop === null ? [offer.reason] : [])];
+  return gaps.length > 0 ? gaps : [REASON.outOfRange];
+};
+
 const goodsOf = (rows) => {
   const sumOf = (read) =>
     tally(
       rows.map((row) => {
-        const [kop, quality, reason] = read(row);
-        const positions = row.lines.map((line) => line.position);
-        return { kop, quality, missing: { source: row.offer.source, key: row.key, positions, reason } };
+        const [kop, quality, ...reasons] = read(row);
+        const gap = (reason) => ({ source: row.offer.source, key: row.key, positions: row.lines.map((line) => line.position), reason });
+        return { kop, quality, missing: [...new Set(reasons)].map(gap) };
       })
     );
   const revenue = sumOf((row) => [row.revenueKop, QUALITY.confirmed, REASON.outOfRange]);
@@ -208,7 +214,7 @@ const goodsOf = (rows) => {
     offer.keepCost === true ? REASON.keptCostPayment : offer.reason,
   ]);
   const cost = sumOf(({ offer }) => [offer.costKop, offer.quality, offer.reason]);
-  const margin = sumOf((row) => [row.marginKop, row.offer.quality, row.offer.costKop === null ? row.offer.reason : REASON.outOfRange]);
+  const margin = sumOf((row) => [row.marginKop, row.offer.quality, ...marginGaps(row)]);
   const fits = revenue.knownKop !== null && cost.knownKop !== null;
   return { revenue, purchase, cost, margin: fits ? margin : beyond(margin) };
 };
@@ -260,7 +266,7 @@ const summarizePlan = (assignments, fees, manual) => {
     lists.map(({ source, packing: fee }) => ({
       kop: fee.amountKop,
       quality: fee.origin === ORIGIN.input ? QUALITY.confirmed : QUALITY.estimated,
-      missing: { source, key: null, positions: [], reason: REASON.packingUnknown },
+      missing: [{ source, key: null, positions: [], reason: REASON.packingUnknown }],
     }))
   );
   const afterPacking = subtract(goods.margin, packing);

@@ -317,6 +317,22 @@ test("a marked pickup after a parenthesized floor retains its number and type", 
   checkDescribedPickup("вул. Соборна 22, відділення (2 поверх) №5", "5", "warehouse", "2", "22", "77");
 });
 
+test("a marked pickup after a separated description still identifies the ordered point", () => {
+  for (const detail of ["(2 поверх),", "(2 поверх) -", "2 поверх,", "(вхід збоку)", "(9.00-18.00)"]) {
+    checkDescribedPickup("вул. Соборна 22, відділення " + detail + " №5", "5", "warehouse", "2", "22", "77");
+  }
+  checkDescribedPickup("вул. Соборна 22, поштомат (2 поверх), №5", "5", "locker", "2", "77");
+});
+
+test("a marked pickup separated by a comma after the city or street address precedes the entrance number", () => {
+  for (const place of ["Київ", "вул. Соборна 22,"]) {
+    checkDescribedPickup(place + " №5, відділення 2 вхід збоку", "5", "warehouse", "2", "22");
+  }
+  for (const place of ["вул. Соборна №22", "вул. Соборна 22, кв. №3", "Соборна №22"]) {
+    checkDescribedPickup(place + ", відділення 5 вхід збоку", "5", "warehouse", "22", "3");
+  }
+});
+
 test("a marked pickup after a district survives a comma and opening hours", () => {
   checkDescribedPickup("Київ, Оболонь №5, відділення 9.00-18.00", "5", "warehouse", "9", "77");
 });
@@ -363,6 +379,8 @@ test("a house before an unnumbered pickup supplies neither a house nor a floor f
     ["вул. Соборна 22, відділення 2 поверх", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна №22, відділення 2 поверх", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення (2 поверх) буд. №7", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення (2 поверх), буд. №7", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення (2 поверх): магазин №7", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення (2 поверх): поштомат №8", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна №22, поштомат 2 поверх", "locker", "Поштомат", "Відділення"],
   ]) {
@@ -521,6 +539,7 @@ test("competing order points keep the first number for comparison only", () => {
     "5 відділення 2 поверх (відділення №8)", "5 відділення 2 поверх - №8",
     "вул. Соборна 22, відділення (2 поверх) №5 або №8", "Київ, Оболонь №5, відділення 9.00-18.00, або №8",
     "Київ, Оболонь №5, відділення (2 поверх) №8",
+    "вул. Соборна 22, відділення (2 поверх), №5 або №8",
     "вул. Соборна, 22 відділення (№5 або №8, біля парку)",
     "Відділення 5 або 8 відділення",
     "Відділення номер 5 або 8", "Поштомат Нової пошти 5 або 8",

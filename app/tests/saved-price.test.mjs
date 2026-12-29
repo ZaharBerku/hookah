@@ -115,6 +115,48 @@ test("a broken price is neither saved nor restored", (t) => {
   assert.deepEqual(replaced, []);
 });
 
+test("a price the filter could not have written is neither saved nor restored", (t) => {
+  for (const price of [
+    "price.between=0%2C",
+    "price.between=3000%2C1000",
+    "price.between=-5%2C1933",
+    "price.between=0%2C1000%2C1933",
+    "price.between=0%2Ctrue",
+    "price.gte=false",
+    "price.gte=-5",
+    "price.gte=0"
+  ]) {
+    const opened = mount(t, { search: `?${price}` });
+    opened.render();
+    assert.equal(opened.stored(), undefined, price);
+    t.mock.timers.reset();
+    const reopened = mount(t, { saved: price });
+    reopened.render();
+    assert.deepEqual(reopened.replaced, [], price);
+    t.mock.timers.reset();
+  }
+});
+
+test("of a repeated price the last one is saved, the one the listing shows", (t) => {
+  const { render, stored } = mount(t, {
+    search: "?price.between=0%2C2000&price.between=0%2C3500"
+  });
+  render();
+  assert.equal(stored(), "price.between=0%2C3500");
+});
+
+test("a saved price outlives a listing opened with parameters of its own", (t) => {
+  const { render, replaced, stored, go } = mount(t, {
+    search: "?sort=cheap",
+    saved: PRICE
+  });
+  render();
+  go("?sort=expensive");
+  render();
+  assert.equal(stored(), PRICE);
+  assert.deepEqual(replaced, []);
+});
+
 test("other parameters survive and the saved value cannot add foreign ones", (t) => {
   const { render, replaced } = mount(t, {
     search: "?utm_source=x",

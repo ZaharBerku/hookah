@@ -29,17 +29,21 @@ export const useSavedPrice = ({
 }: SavedPriceOptions) => {
   const path = usePathname();
   const search = useSearchParams().toString();
-  const openedPath = useRef<string | null>(null);
+  const last = useRef<{ path: string; priced: boolean } | null>(null);
 
   useEffect(() => {
     if (!enabled || !window.matchMedia(PHONE_QUERY).matches) return;
     const params = new URLSearchParams(search);
-    const opened = openedPath.current !== path;
-    openedPath.current = path;
-    if (!opened || parseFilterParams(params).price) {
+    const priced = Boolean(parseFilterParams(params).price);
+    const opened = last.current?.path !== path;
+    // A saved price is forgotten only when the shopper had it here and took it away.
+    const cleared = !opened && last.current?.priced && !priced;
+    last.current = { path, priced };
+    if (priced || cleared) {
       savePrice(path, params);
       return;
     }
+    if (!opened) return;
     const saved = readSavedPrice(path);
     if (!saved || hasListingQuery(params)) return;
 

@@ -242,6 +242,26 @@ const canRetryReply = (strapi, job) => runLockedOrder(strapi, job.orderId, async
     await matchesBinding(context, entry) && !!await verifiedScope(strapi, trx, entry) && entry.leaseUntil > Date.now();
 });
 
+const delayedRepair = (scope, kind, now) => ({
+  ...schedule(kind), readyAt: now + LEASE_MS, scope: { ...scope, keyboardRepair: "scheduled" },
+});
+
+const reconcileLateEdit = async (strapi, trx, entry, job, { failed, uncertain, now }) => {
+  if (!entry.messageId || entry.messageId !== job.messageId ||
+    !["groupId", "channelId", "threadId", "postId", "channelMessageId"].every((key) => entry.scope?.[key] === job.scope[key]) ||
+    !await verifiedScope(strapi, trx, entry)) return;
+  const kind = entry.decision ? reserved(entry) ? "rejected" : "approved" : "retired";
+  if (uncertain && job.kind === "buttons" && !entry.scope.keyboardRepair) {
+    const changes = entry.token || entry.delivery
+      ? { scope: { ...entry.scope, keyboardRepair: "needed" } }
+      : delayedRepair(entry.scope, kind, now);
+    await saveReview(strapi, trx, { id: entry.id, ...changes });
+  } else if (!failed && !entry.token && (!entry.delivery || (entry.delivery === kind && entry.owner))) {
+    // A late edit can overwrite a newer one before its acknowledgment. Fence that owner too.
+    await saveReview(strapi, trx, { id: entry.id, ...schedule(kind) });
+  }
+};
+
 const finishReview = async (strapi, job, result = {}) => {
   const { messageId, failed, retryAfter, missing, invalidReceipt, uncertain, now = Date.now() } = result;
   if (trackingConfig(strapi).mode !== "live") return false;
@@ -257,12 +277,8 @@ const finishReview = async (strapi, job, result = {}) => {
     const position = !failed && !missing && job.kind === "rejected" && await reviewPosition(context, entry);
     const obsolete = position && (position.current !== job.current || position.total !== job.total);
     if (obsolete || entry.owner !== job.owner || entry.leaseUntil <= now || entry.delivery !== job.kind) {
-      // A late edit can overwrite a newer one before its acknowledgment. Fence that owner too.
-      if (!missing && (job.kind === "buttons" || obsolete) && job.messageId === entry.messageId && !entry.token) {
-        const kind = entry.decision ? reserved(entry) ? "rejected" : "approved" : "retired";
-        if (!entry.delivery || (entry.delivery === kind && entry.owner)) {
-          await saveReview(strapi, trx, { id: entry.id, ...schedule(kind) });
-        }
+      if (!missing && (job.kind === "buttons" || obsolete)) {
+        await reconcileLateEdit(strapi, trx, entry, job, { failed, uncertain, now });
       }
       return false;
     }
@@ -285,8 +301,7 @@ const finishReview = async (strapi, job, result = {}) => {
       const scope = { ...entry.scope, missingMessageId: entry.messageId, keyboardRepair: null };
       changes = { scope, messageId: null, ...schedule(entry.scope.missingMessageId ? null : "prompt") };
     } else if (!missing && !entry.token && repair === "needed") {
-      // A timed-out keyboard can still arrive after the final edit. Replay that edit once.
-      changes = { ...schedule(job.kind), readyAt: now + LEASE_MS, scope: { ...entry.scope, keyboardRepair: "scheduled" } };
+      changes = delayedRepair(entry.scope, job.kind, now);
     } else changes = schedule(null);
     if (repair && !entry.token && changes.delivery === null) changes.scope = { ...entry.scope, keyboardRepair: null };
     await saveReview(strapi, trx, { id: entry.id, ...changes });

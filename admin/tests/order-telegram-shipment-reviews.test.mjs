@@ -685,44 +685,86 @@ test("a late missing keyboard cannot disturb a decision or replace its final edi
   assert.equal(edits().length, 2);
 });
 
-test("a timed-out keyboard applied after a decision is repaired once across a restart without a new vote", async () => {
+for (const [failure, error] of [
+  ["timed-out", new TelegramError(TIMED_OUT)],
+  ["gateway-failed", new TelegramError("Telegram answered HTTP 504", 504)],
+]) {
+  test("a " + failure + " keyboard applied after a decision is repaired once across a restart without a new vote", async () => {
+    let late, visible;
+    client.intercept = (method, params) => {
+      if (method !== "editMessageText" || params.chat_id !== groupId) return;
+      if (!late) {
+        late = params;
+        throw error;
+      }
+      visible = params;
+    };
+    const flow = await register();
+    await paused(flow);
+    await retryNow(flow);
+    const saved = await opened(flow, 1);
+    await click(saved, "no");
+    await terminal(saved);
+    await idle();
+    const final = visible;
+    const { decision, readyAt } = await current(flow);
+    assert.equal(decision.action, "no");
+    assert.deepEqual(final.reply_markup.inline_keyboard, []);
+    visible = late;
+    await click(saved, "yes");
+    await recover(flow);
+    assert.equal(edits().length, 3);
+    await stopOrderRefreshes(strapi);
+    await dueNow(flow);
+    await startOrderRefreshes(strapi).tick();
+    assert.equal(visible.reply_markup.inline_keyboard.length, 0);
+    assert.deepEqual(visible, final);
+    assert.ok(readyAt > Date.now());
+    await retryNow(flow);
+    assert.equal(edits().length, 4);
+    assert.equal(warnings().length, 1);
+    assert.equal(answers().length, 2);
+    assert.deepEqual((await current(flow)).decision, decision);
+    assert.equal((await current(flow)).delivery, null);
+    assert.deepEqual((await readTracking(f.db, flow.id)).shipments, []);
+  });
+}
+
+test("a revoked keyboard timing out after retirement gets one delayed edit of the old message", async () => {
   let late, visible;
-  client.intercept = (method, params) => {
+  const pending = Promise.withResolvers();
+  client.intercept = async (method, params) => {
     if (method !== "editMessageText" || params.chat_id !== groupId) return;
     if (!late) {
       late = params;
+      await pending.promise;
       throw new TelegramError(TIMED_OUT);
     }
     visible = params;
   };
   const flow = await register();
-  await paused(flow);
-  await retryNow(flow);
-  const saved = await opened(flow, 1);
-  await click(saved, "no");
-  await terminal(saved);
+  try {
+    await waitFor(() => late, "keyboard edit");
+    await f.updateOrder(flow, { phoneNumber: "380500000009" });
+    await waitFor(() => visible && !visible.reply_markup.inline_keyboard.length, "retirement");
+    await waitFor(async () => !(await reviews().where("message_id", late.message_id).first()).delivery, "acknowledgment");
+  } finally {
+    pending.resolve();
+  }
   await idle();
   const final = visible;
-  const { decision, readyAt } = await current(flow);
-  assert.equal(decision.action, "no");
-  assert.deepEqual(final.reply_markup.inline_keyboard, []);
+  assert.match(final.text, /неактуальне/);
   visible = late;
-  await click(saved, "yes");
+  await click({ ...flow, prompt: late }, "yes");
   await recover(flow);
-  assert.equal(edits().length, 3);
-  await stopOrderRefreshes(strapi);
-  await dueNow(flow);
-  await startOrderRefreshes(strapi).tick();
-  assert.equal(visible.reply_markup.inline_keyboard.length, 0);
-  assert.deepEqual(visible, final);
-  assert.ok(readyAt > Date.now());
+  assert.equal(visible, late);
   await retryNow(flow);
-  assert.equal(edits().length, 4);
+  assert.deepEqual(visible, final);
+  await retryNow(flow);
+  assert.equal(edits().length, 3);
   assert.equal(warnings().length, 1);
-  assert.equal(answers().length, 2);
-  assert.deepEqual((await current(flow)).decision, decision);
-  assert.equal((await current(flow)).delivery, null);
-  assert.deepEqual((await readTracking(f.db, flow.id)).shipments, []);
+  assert.equal((await current(flow)).decision, null);
+  assert.equal(await f.statusOf(flow), PROCESSING);
 });
 
 test("a late keyboard during a terminal edit triggers another edit without a second decision", async () => {

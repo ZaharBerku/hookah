@@ -762,3 +762,30 @@ test("a forward manual shipment keeps an actionable question and discards the ov
   assert.equal(await warning(order), "replacement");
   assert.deepEqual(await collected(order), []);
 });
+
+test("an expired uncertain keyboard preserves the next owner and repairs only the verified message", async () => {
+  const { order } = await pending();
+  const [id] = await due();
+  const messageId = ++sequence;
+  await finish(await claim(id), { messageId });
+  const expired = await claim(id);
+  const now = expired.leaseUntil + 1;
+  const newer = await claim(id, now);
+  assert.equal(await finish({ ...expired, messageId: ++sequence }, { failed: true, uncertain: true, now }), false);
+  assert.equal((await read(order)).scope.keyboardRepair, undefined);
+  assert.equal(await finish(expired, { failed: true, uncertain: true, now }), false);
+  assert.equal((await read(order)).owner, newer.owner);
+  assert.equal(await finish(newer, { now }), true);
+  const args = { ...chat, threadId: order.threadId, messageId, actorId: 501, action: "no", token: newer.token, now };
+  assert.equal((await decide(args)).outcome, "rejected");
+  const final = await claim(id, now);
+  assert.equal(await finish(final, { now }), true);
+  assert.deepEqual(await due(now), []);
+  const later = now + 60001;
+  const repair = await claim(id, later);
+  assert.equal(repair?.kind, "rejected");
+  assert.equal(repair.messageId, messageId);
+  assert.equal(await finish(repair, { now: later }), true);
+  assert.deepEqual(await due(later + 60001), []);
+  assert.equal((await decide(args, { action: "yes" })).outcome, "stale");
+});

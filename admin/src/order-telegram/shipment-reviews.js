@@ -1,6 +1,6 @@
 "use strict";
 
-const { botIdOf, TelegramError } = require("../telegram/client");
+const { botIdOf, isTransient, TelegramError } = require("../telegram/client");
 const { failureText } = require("../telegram/failure");
 const { canRetryReply, claimReview, dueReviews, finishReview } = require("../order-tracking/reviews");
 const { trackingConfig } = require("../order-tracking/store");
@@ -102,7 +102,8 @@ const deliver = async (strapi, id, signal) => {
     } catch (error) {
       warn(error instanceof TelegramError ? failureText(error) : "Telegram request failed");
       result = {
-        failed: true, retryAfter: error?.retryAfter, uncertain: error instanceof TelegramError && error.status == null,
+        failed: true, retryAfter: error?.retryAfter,
+        uncertain: error instanceof TelegramError && isTransient(error) && error.status !== 429,
       };
     }
     const saved = await finishReview(strapi, job, result);

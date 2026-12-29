@@ -27,7 +27,6 @@ interface BranchMapSdk {
 
 interface BranchMapOptions {
   enabled: boolean;
-  locale?: string;
   city: BranchMapCity | null;
   onSelect: (division: MapDivision) => void;
   onClear: () => void;
@@ -95,6 +94,7 @@ const useBranchMap = (options: BranchMapOptions) => {
 
   const discard = useCallback(() => {
     attempt.current += 1;
+    loading.current = false;
     stopWaiting();
     widget.current?.hide();
     widget.current?.destroy();
@@ -110,7 +110,15 @@ const useBranchMap = (options: BranchMapOptions) => {
   }, [discard]);
 
   const present = useCallback(() => {
-    widget.current?.show();
+    const current = widget.current;
+    if (!current) return;
+    try {
+      current.show();
+    } catch {
+      if (widget.current === current) fail();
+      return;
+    }
+    if (widget.current !== current) return;
     setStatus("ready");
     if (ready.current || readyTimer.current) return;
     readyTimer.current = setTimeout(fail, BRANCH_MAP_READY_TIMEOUT);
@@ -160,12 +168,12 @@ const useBranchMap = (options: BranchMapOptions) => {
       const active = () => mounted.current && started === attempt.current;
       const container = document.createElement("div");
       container.className = "ph-no-capture";
-      widget.current = new NovaPostWidget({
+      const created = new NovaPostWidget({
         container,
         variant: "widget",
         viewMode: "popup",
         country: "UA",
-        locale: latest.current.locale ?? "uk",
+        locale: "uk",
         theme: "light",
         ...(city && { city: city.name }),
         onReady: () => {
@@ -190,6 +198,11 @@ const useBranchMap = (options: BranchMapOptions) => {
           if (active()) fail();
         }
       });
+      if (!active()) {
+        created.destroy();
+        return;
+      }
+      widget.current = created;
       shownCity.current = city?.key ?? null;
       present();
     } catch {

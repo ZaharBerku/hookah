@@ -2,41 +2,40 @@ import type { AbstractIntlMessages } from "next-intl";
 
 import type { ReadyCustomer } from "@/hooks/useCustomer";
 import type { Customer, Profile } from "@/lib/accountClient";
+import { type City, type Settlement, cityOf } from "@/lib/branchMap";
 import {
-  type City,
-  type Settlement,
-  cityOf,
-  settlementCity
-} from "@/lib/branchMap";
-import { LOOKUP_TEXT_LIMIT } from "@/lib/carrierLookup";
+  LOOKUP_LAST_PAGE,
+  LOOKUP_PAGE_SIZE,
+  LOOKUP_TEXT_LIMIT
+} from "@/lib/carrierLookup";
 import type { CheckoutFormValues } from "@/lib/checkoutForm";
 import type { DeliveryType } from "@/lib/delivery";
 import { isStored, toDraft } from "@/lib/profileDraft";
-import type { OptionsType } from "@/utils/types";
 
 export type ResolvedDelivery = {
   deliveryType: DeliveryType;
   selectedCity: City;
-  selectedBranch: OptionsType | null;
+  selectedBranch: CheckoutFormValues["selectedBranch"];
   street?: string;
   house?: string;
   apartment?: string;
 };
 
 type Warehouse = Record<string, string>;
+type SettlementPage = { Addresses: Settlement[]; TotalCount?: number | string };
+
+export const warehouseUnavailable = (record: Warehouse) =>
+  (record.WarehouseStatus && record.WarehouseStatus !== "Working") ||
+  String(record.DenyToSelect) === "1";
 
 export function warehouseOption(
   record: Warehouse,
   locale: string
-): OptionsType | null {
-  const label = (locale === "ru" && record.DescriptionRu) || record.Description;
-  if (
-    !record.Ref ||
-    !label ||
-    (record.WarehouseStatus && record.WarehouseStatus !== "Working")
-  )
+): CheckoutFormValues["selectedBranch"] {
+  if (!record.Ref || !record.Description || warehouseUnavailable(record))
     return null;
-  return { label, value: record.Ref };
+  const label = (locale === "ru" && record.DescriptionRu) || record.Description;
+  return { label, value: record.Ref, orderLabel: record.Description };
 }
 
 export async function resolveDefaultDelivery(
@@ -50,6 +49,7 @@ export async function resolveDefaultDelivery(
   const lookup = async <T>(
     query: Record<string, string | undefined>
   ): Promise<T[]> => {
+    if (signal?.aborted) return [];
     const response = await fetch("/api/novaposhta", {
       method: "POST",
       signal,
@@ -77,52 +77,64 @@ export async function resolveDefaultDelivery(
         item.CityRef === deliveryCityRef
     );
   };
-  const warehouseCity = (record: Warehouse) =>
-    settlementCity(
-      locale === "ru" && record.SettlementDescriptionRu
-        ? {
-            ...record,
-            SettlementDescription: record.SettlementDescriptionRu,
-            SettlementAreaDescription:
-              record.SettlementAreaDescriptionRu ||
-              record.SettlementAreaDescription
-          }
-        : record
-    );
-
-  if (deliveryType === "warehouse" && warehouseRef) {
-    const records = await warehouses(warehouseRef);
-    const match = records.find((item) => item.Ref === warehouseRef);
-    if (match) {
-      const selectedCity = warehouseCity(match);
-      if (selectedCity)
-        return {
-          deliveryType,
-          selectedCity,
-          selectedBranch: warehouseOption(match, locale)
-        };
-    }
-  }
-  let selectedCity = (await warehouses()).map(warehouseCity).find(Boolean);
-  if (!selectedCity && saved.cityLabel) {
-    const cityName = saved.cityLabel
-      .split(",")[0]
-      .replace(/^\S+\.\s+/u, "")
+  const branch =
+    deliveryType === "warehouse" && warehouseRef
+      ? (await warehouses(warehouseRef)).find(
+          (item) => item.Ref === warehouseRef
+        )
+      : undefined;
+  const cityName = (
+    branch?.SettlementDescription ||
+    (await warehouses()).find((item) => item.SettlementDescription)
+      ?.SettlementDescription ||
+    saved.cityLabel
+      ?.split(",")[0]
       .trim()
-      .slice(0, LOOKUP_TEXT_LIMIT);
-    const [area] = await lookup<{ Addresses: Settlement[] }>({
+      .replace(/^(?:\S+\.\s*|[\p{Ll}-]+\s+(?=\p{Lu}))/u, "")
+  )
+    ?.trim()
+    .slice(0, LOOKUP_TEXT_LIMIT);
+  if (!cityName) return null;
+
+  // Tracking needs the full region in Present. Warehouse descriptions can omit it.
+  const seen = new Set<string>();
+  let selectedCity: City | undefined;
+  for (let page = 1; page <= LOOKUP_LAST_PAGE; page++) {
+    const [area] = await lookup<SettlementPage>({
       method: "searchSettlements",
+      location: "uk",
+      page: String(page),
       cityName
     });
-    const match = area?.Addresses?.find(
+    const addresses = area?.Addresses;
+    if (!addresses?.length) break;
+    const match = addresses.find(
       (city) =>
         city.Ref === settlementRef && city.DeliveryCity === deliveryCityRef
     );
-    if (match?.Present && match.MainDescription) selectedCity = cityOf(match);
+    if (match?.Present?.trim() && match.MainDescription) {
+      selectedCity = cityOf(match);
+      break;
+    }
+    const before = seen.size;
+    for (const city of addresses) seen.add(city.Ref);
+    const total = Number(area.TotalCount);
+    if (
+      seen.size === before ||
+      (total > 0 ? seen.size >= total : addresses.length < LOOKUP_PAGE_SIZE)
+    )
+      break;
   }
   if (!selectedCity) return null;
   if (deliveryType === "warehouse")
-    return { deliveryType, selectedCity, selectedBranch: null };
+    return {
+      deliveryType,
+      selectedCity,
+      selectedBranch:
+        branch?.WarehouseStatus === "Working"
+          ? warehouseOption(branch, locale)
+          : null
+    };
   return {
     deliveryType,
     selectedCity,

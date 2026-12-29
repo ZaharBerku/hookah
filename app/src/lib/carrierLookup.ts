@@ -3,13 +3,14 @@ export const CARRIER_METHODS: readonly string[] = [
   "getWarehouses"
 ];
 export const LOOKUP_TEXT_LIMIT = 100;
+export const LOOKUP_PAGE_SIZE = 15;
+export const LOOKUP_LAST_PAGE = 50;
 
 export const LOOKUP_CACHE =
   "public, s-maxage=3600, stale-while-revalidate=3600";
 
 const DEFAULT_METHOD = "searchSettlements";
 const PAGE = /^[1-9]\d?$/;
-const LAST_PAGE = 50;
 const LOOKUP_PARAMS = new Set([
   "method",
   "location",
@@ -58,7 +59,7 @@ export const parseCarrierLookup = (
     !CARRIER_METHODS.includes(method) ||
     !isLanguage(language) ||
     !PAGE.test(page) ||
-    Number(page) > LAST_PAGE ||
+    Number(page) > LOOKUP_LAST_PAGE ||
     Object.values(texts).some((text) => text.length > LOOKUP_TEXT_LIMIT)
   ) {
     return { ok: false };
@@ -86,7 +87,7 @@ export const carrierBody = (
     SettlementRef: request.settlementRef,
     TypeOfWarehouseRef: request.typeOfWarehouseRef,
     CityName: request.cityName,
-    Limit: "15",
+    Limit: String(LOOKUP_PAGE_SIZE),
     Page: String(request.page),
     Language: request.language,
     ...(request.warehouseRef && { Ref: request.warehouseRef })

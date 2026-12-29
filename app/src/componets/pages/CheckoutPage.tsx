@@ -356,6 +356,7 @@ function CheckoutForm({
           <ContactForm
             key={defaults.generation}
             formik={formik}
+            privateLookup={Boolean(account)}
             onEdit={(field) => {
               defaults.edit(field);
               setSave(false);

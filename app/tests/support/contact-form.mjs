@@ -10,12 +10,19 @@ export const walk = (node, visit) => {
   walk(node.props?.children, visit);
 };
 
-export const mountForm = ({ phone = false, onEdit } = {}) => {
+export const mountForm = ({
+  phone = false,
+  onEdit,
+  locale = "uk",
+  privateLookup = false,
+  deliveryOnly = false
+} = {}) => {
   const runner = createHookRunner();
   const branchLookups = [];
   const settlementBranches = {};
   const settlements = [];
   const requests = [];
+  const methods = [];
   const screen = { phone };
   const map = { status: "idle", opens: 0, cancels: 0 };
   const estimate = {};
@@ -41,35 +48,38 @@ export const mountForm = ({ phone = false, onEdit } = {}) => {
     }
   };
   const element = (type, props) => ({ type, props });
+  const respond = async (method, params) => {
+    methods.push(method);
+    requests.push(params);
+    if (params.warehouseRef) {
+      const lookup = deferred();
+      branchLookups.push({ ref: params.warehouseRef, ...lookup });
+      return { data: await lookup.promise };
+    }
+    if (params.cityName) {
+      return {
+        data: { success: true, data: [{ Addresses: settlements }] }
+      };
+    }
+    return {
+      data: {
+        success: true,
+        data: settlementBranches[params.settlementRef] ?? []
+      }
+    };
+  };
   const { ContactForm } = createLoader({
     react: runner.react,
     "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "Fragment" },
     axios: {
       __esModule: true,
       default: {
-        post: async (url, params) => {
-          requests.push(params);
-          if (params.warehouseRef) {
-            const lookup = deferred();
-            branchLookups.push({ ref: params.warehouseRef, ...lookup });
-            return { data: await lookup.promise };
-          }
-          if (params.cityName) {
-            return {
-              data: { success: true, data: [{ Addresses: settlements }] }
-            };
-          }
-          return {
-            data: {
-              success: true,
-              data: settlementBranches[params.settlementRef] ?? []
-            }
-          };
-        }
+        post: (url, params) => respond("POST", params),
+        get: (url, { params }) => respond("GET", params)
       }
     },
     "next-intl": {
-      useLocale: () => "uk",
+      useLocale: () => locale,
       useTranslations: () => (key) => key
     },
     "@/componets/atoms": {
@@ -80,7 +90,10 @@ export const mountForm = ({ phone = false, onEdit } = {}) => {
     },
     "@/componets/molecules": { Autocomplete: "Autocomplete" },
     "@/hooks/index": {
-      useAsyncList: () => list,
+      useAsyncList: ({ asyncFunction }) => {
+        list.search = asyncFunction;
+        return list;
+      },
       useMediaQuery: () => screen.phone
     },
     "@/lib/storefrontAnalytics": { trackBranchMap: () => {} },
@@ -111,7 +124,9 @@ export const mountForm = ({ phone = false, onEdit } = {}) => {
   const view = () => {
     const fields = { pickers: {}, statuses: [], alerts: [] };
     walk(
-      runner.render(() => ContactForm({ formik, onEdit })),
+      runner.render(() =>
+        ContactForm({ formik, onEdit, privateLookup, deliveryOnly })
+      ),
       (node) => {
         if (node.type === "Autocomplete") fields[node.props.name] = node.props;
         if (node.type === "PickerField") {
@@ -162,6 +177,7 @@ export const mountForm = ({ phone = false, onEdit } = {}) => {
     formik,
     list,
     requests,
+    methods,
     branchLookups,
     settlementBranches,
     settlements,

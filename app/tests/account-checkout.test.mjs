@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { afterEach, test } from "node:test";
 
+import { mountForm } from "./support/contact-form.mjs";
 import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
@@ -45,6 +46,83 @@ const branch = {
   DescriptionRu: "Отделение №24",
   WarehouseStatus: "Working"
 };
+const address = {
+  Ref: kyiv.value,
+  DeliveryCity: kyiv.deliveryCity,
+  Present: kyiv.label,
+  MainDescription: kyiv.name,
+  Area: kyiv.area
+};
+const directory = ({ method }) =>
+  method === "searchSettlements" ? [{ Addresses: [address] }] : [branch];
+
+test("ordinary guest searches use public GET and account delivery lookups stay private", async () => {
+  for (const props of [{}, { privateLookup: true }, { deliveryOnly: true }]) {
+    const form = mountForm(props);
+    form.settlements.push(address);
+    form.settlementBranches[kyiv.value] = [branch];
+    const [city] = await form.list.search({
+      cityName: kyiv.name,
+      location: "uk"
+    });
+    await form.chooseCity(city);
+    assert.equal(form.view().warehouses.options[0].value, ref);
+    const method = props.privateLookup || props.deliveryOnly ? "POST" : "GET";
+    assert.deepEqual(form.methods, [method, method]);
+  }
+});
+
+test("a localized branch choice submits the canonical department and omits hidden courier fields", async () => {
+  const form = mountForm({ locale: "ru" });
+  const values = form.formik.values;
+  await form.chooseCity(kyiv);
+  form.view().courier.onChange();
+  Object.assign(values, { street: "Elm", house: "4", apartment: "12" });
+  form.view().warehouse.onChange();
+  form.settlementBranches[kyiv.value] = [branch];
+  form.view().warehouses.setOpen(true);
+  await flush();
+  const field = form.view().warehouses;
+  field.handleOptionClick(field.options[0]);
+  const request = toOrderContact(values);
+  assert.equal(request.warehouses, "Branch 24");
+  assert.equal(request.street, undefined);
+  assert.equal(delivery().toDefaultDelivery(values).street, undefined);
+});
+
+test("switching back to courier restores the guest street, house and apartment", async () => {
+  const form = mountForm();
+  await form.chooseCity(kyiv);
+  form.view().courier.onChange();
+  const values = form.formik.values;
+  Object.assign(values, { street: "Elm", house: "4", apartment: "12" });
+  form.view().warehouse.onChange();
+  form.view().courier.onChange();
+  const stored = delivery().toDefaultDelivery(values);
+  assert.deepEqual(stored, {
+    deliveryType: "courier",
+    settlementRef: kyiv.value,
+    deliveryCityRef: kyiv.deliveryCity,
+    cityLabel: kyiv.label,
+    street: "Elm",
+    house: "4",
+    apartment: "12"
+  });
+  assert.equal(toOrderContact(values).warehouses, undefined);
+});
+
+test("neither map nor list can select a denied branch", async () => {
+  const form = mountForm();
+  const denied = { ...branch, DenyToSelect: "1" };
+  form.settlementBranches[kyiv.value] = [denied];
+  await form.chooseCity(kyiv);
+  assert.deepEqual(form.view().warehouses.options, []);
+  form.map.options.onSelect({ externalId: ref, name: "Branch 24" });
+  await form.answerLookup(denied);
+  assert.equal(form.formik.values.selectedBranch, null);
+  assert.equal(form.formik.values.warehouses, "");
+  assert.equal(form.formik.values.selectedCity.value, kyiv.value);
+});
 
 test("typed city wins even when defaults arrive after the whole address", () => {
   const typed = {
@@ -132,7 +210,10 @@ afterEach(() => {
 function carrier(answer) {
   const queries = [];
   globalThis.fetch = async (url, init) => {
-    queries.push({ url, method: init.method, ...JSON.parse(init.body) });
+    assert.equal(init.method, "POST");
+    assert.equal(init.cache, "no-store");
+    assert.equal(url, "/api/novaposhta");
+    queries.push({ url, ...JSON.parse(init.body) });
     const data = answer(queries.at(-1));
     return Response.json(
       { success: !!data, data },
@@ -142,9 +223,179 @@ function carrier(answer) {
   return queries;
 }
 
+test("profile orders keep the full listed settlement and canonical department in both locales", async () => {
+  const city = {
+    ...address,
+    MainDescription: "Іванівка",
+    Present: "с. Іванівка, Харківська обл.",
+    Area: "Харківська"
+  };
+  const record = {
+    ...branch,
+    SettlementDescription: "Іванівка",
+    SettlementAreaDescription: "Харківська",
+    SettlementDescriptionRu: "Ивановка",
+    SettlementTypeDescription: "с.",
+    Description: "Відділення №24"
+  };
+  const other = {
+    ...city,
+    DeliveryCity: kharkiv.deliveryCity,
+    Present: "Wrong city"
+  };
+  for (const locale of ["uk", "ru"]) {
+    for (const deliveryType of ["warehouse", "courier"]) {
+      const calls = carrier(({ method }) =>
+        method === "searchSettlements"
+          ? [{ Addresses: [other, city] }]
+          : [record]
+      );
+      const selected = await delivery().resolveDefaultDelivery(
+        { ...saved, deliveryType, street: "Elm", house: "4" },
+        locale
+      );
+      const { values } = mergeDefaults(
+        initialCheckoutValues,
+        new Set(),
+        profile,
+        selected
+      );
+      const contact = toOrderContact(values);
+      assert.equal(contact.city, "с. Іванівка, Харківська обл.");
+      assert.equal(calls.at(-1).cityName, "Іванівка");
+      assert.equal(calls.at(-1).location, "uk");
+      if (deliveryType === "warehouse") {
+        assert.equal(contact.warehouses, "Відділення №24");
+        assert.equal(
+          values.warehouses,
+          locale === "ru" ? "Отделение №24" : "Відділення №24"
+        );
+        assert.equal(
+          toOrderContact({ ...values, warehouses: "Typed" }).warehouses,
+          "Typed"
+        );
+      } else assert.equal(contact.street, "Elm");
+    }
+  }
+});
+
+test("a branch cannot supply a shortened city when the listed identifiers disagree", async () => {
+  for (const mismatch of [
+    { Ref: kharkiv.value },
+    { DeliveryCity: kharkiv.deliveryCity },
+    { Present: "" }
+  ]) {
+    carrier(({ method }) =>
+      method === "searchSettlements"
+        ? [{ Addresses: [{ ...address, ...mismatch }] }]
+        : [branch]
+    );
+    assert.equal(await delivery().resolveDefaultDelivery(saved, "uk"), null);
+  }
+});
+
+test("a working but denied or unconfirmed branch never fills the checkout", async () => {
+  for (const restriction of [
+    { DenyToSelect: "1" },
+    { DenyToSelect: 1 },
+    { WarehouseStatus: undefined }
+  ]) {
+    carrier((query) =>
+      query.method === "getWarehouses"
+        ? [
+            { ...branch, ...restriction },
+            { ...branch, Ref: "other" }
+          ]
+        : directory(query)
+    );
+    const result = await delivery().resolveDefaultDelivery(saved, "uk");
+    assert.equal(result?.selectedBranch, null);
+    assert.equal(result.selectedCity.label, kyiv.label);
+  }
+});
+
+const namesakes = Array.from({ length: 15 }, (_, i) => ({
+  ...address,
+  Ref: "other-" + i,
+  MainDescription: "Нове",
+  Present: "с. Нове"
+}));
+test("courier finds a namesake beyond page one without a branch or a dotted prefix", async () => {
+  for (const prefix of ["смт", "селище", "с-ще", "с.", "місто", "село"]) {
+    const listed = {
+      ...address,
+      MainDescription: "Нове",
+      Present: "селище Нове, Київська обл."
+    };
+    const calls = carrier(({ method, cityName, page }) => {
+      if (method !== "searchSettlements" || cityName !== "Нове") return [];
+      return [
+        { Addresses: page === "2" ? [listed] : namesakes, TotalCount: 16 }
+      ];
+    });
+    const result = await delivery().resolveDefaultDelivery(
+      {
+        ...saved,
+        cityLabel: prefix + " Нове, old",
+        deliveryType: "courier",
+        street: "Elm",
+        house: "5"
+      },
+      "ru"
+    );
+    assert.equal(result?.selectedCity.label, listed.Present);
+    assert.equal(result.street, "Elm");
+    assert.equal(calls.length, 3);
+    assert.equal(JSON.stringify(calls).includes("Elm"), false);
+  }
+});
+
+test("courier stops on exhausted or repeated settlements and at the carrier page cap", async () => {
+  for (const [kind, expected] of [
+    ["total", 1],
+    ["short", 1],
+    ["repeat", 2],
+    ["cap", 50]
+  ]) {
+    const calls = carrier(({ method, page = "1" }) => {
+      if (method === "getWarehouses") return [];
+      if (Number(page) > 50) throw new Error("invalid carrier page");
+      if (kind === "total") return [{ Addresses: namesakes, TotalCount: "15" }];
+      if (kind === "short") return [{ Addresses: namesakes.slice(1) }];
+      if (kind === "repeat") return [{ Addresses: namesakes }];
+      return [
+        {
+          Addresses: namesakes.map((row) => ({
+            ...row,
+            Ref: row.Ref + "-" + page
+          }))
+        }
+      ];
+    });
+    const result = await delivery().resolveDefaultDelivery(
+      {
+        ...saved,
+        cityLabel: "с. Нове",
+        deliveryType: "courier",
+        street: "Elm",
+        house: "5"
+      },
+      "uk"
+    );
+    assert.equal(result, null);
+    assert.equal(
+      calls.filter((query) => query.method === "searchSettlements").length,
+      expected,
+      kind
+    );
+  }
+});
+
 test("valid branch outside page one is checked directly and localized", async () => {
-  const requests = carrier(({ warehouseRef }) =>
-    warehouseRef === ref ? [branch] : []
+  const requests = carrier((query) =>
+    query.method === "searchSettlements" || query.warehouseRef === ref
+      ? directory(query)
+      : []
   );
   const result = await delivery().resolveDefaultDelivery(saved, "ru");
   assert.deepEqual(requests, [
@@ -154,6 +405,13 @@ test("valid branch outside page one is checked directly and localized", async ()
       location: "ru",
       settlementRef: kyiv.value,
       warehouseRef: ref
+    },
+    {
+      url: "/api/novaposhta",
+      method: "searchSettlements",
+      location: "uk",
+      cityName: kyiv.name,
+      page: "1"
     }
   ]);
   assert.equal(result.selectedCity.value, kyiv.value);
@@ -163,13 +421,14 @@ test("valid branch outside page one is checked directly and localized", async ()
 });
 
 test("courier without branch uses the settlement and forgets any incompatible fields", async () => {
-  const calls = carrier(() => [branch]);
+  const calls = carrier(directory);
   const result = await delivery().resolveDefaultDelivery(
     { ...saved, deliveryType: "courier", street: "Elm", house: "17" },
     "uk"
   );
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].warehouseRef, undefined);
+  assert.equal(calls[1].method, "searchSettlements");
   const { values, selectedBranch } = mergeDefaults(
     { ...initialCheckoutValues, warehouses: "Branch 1" },
     new Set(),
@@ -199,9 +458,10 @@ test("closed, moved or mismatched branch retains a verified city and asks for an
     [{ ...branch, SettlementRef: kharkiv.value }],
     [{ ...branch, CityRef: kharkiv.deliveryCity }]
   ]) {
-    carrier(({ warehouseRef }) =>
-      warehouseRef ? records : [{ ...branch, Ref: "another" }]
-    );
+    carrier((query) => {
+      if (query.method === "searchSettlements") return directory(query);
+      return query.warehouseRef ? records : [{ ...branch, Ref: "another" }];
+    });
     const result = await delivery().resolveDefaultDelivery(saved, "uk");
     const { values } = mergeDefaults(
       initialCheckoutValues,
@@ -257,7 +517,7 @@ test("an offline directory can be retried and legacy text cannot select a branch
   );
   assert.equal(calls.length, 0);
   await assert.rejects(resolveDefaultDelivery(saved, "uk"));
-  carrier(() => [branch]);
+  carrier(directory);
   assert.equal(
     (await resolveDefaultDelivery(saved, "uk")).selectedBranch.value,
     ref
@@ -390,6 +650,7 @@ test("late defaults preserve an erased contact and the edited delivery until exp
   assert.equal(form.values.name, "Alice");
   form.edit("name", "");
   form.edit("city", "Typing");
+  carrier(directory);
   response.resolve(Response.json({ success: true, data: [branch] }));
   await flush();
   assert.equal(form.values.name, "");
@@ -408,7 +669,7 @@ test("retrying after a directory outage keeps a manual draft pending explicit re
   assert.equal(form.view().status, "offline");
   form.edit("city", "New");
   assert.equal(form.view().status, "offline");
-  carrier(() => [branch]);
+  carrier(directory);
   form.view().retry();
   form.view();
   await flush();
@@ -438,11 +699,13 @@ test("abandoned defaults cannot overwrite a newer delivery even if the carrier i
     }
   });
   assert.equal(requests[0].signal.aborted, true);
+  const lookups = carrier(directory);
   for (const index of [1, 0]) {
     requests[index].resolve(Response.json({ success: true, data: [branch] }));
     await flush();
   }
   assert.equal(form.values.name, "Ben");
+  assert.equal(lookups.length, 1);
   assert.equal(form.values.deliveryType, "courier");
   assert.equal(form.values.street, "Elm");
   assert.equal(form.values.warehouses, "");

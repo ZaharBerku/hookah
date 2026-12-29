@@ -15,7 +15,7 @@ afterEach(() => {
   delete globalThis.window;
 });
 
-const mountMap = () => {
+const mountMap = (failFirst) => {
   const scripts = [];
   const widgets = [];
   class FakeWidget {
@@ -23,9 +23,11 @@ const mountMap = () => {
       this.config = config;
       this.calls = [];
       widgets.push(this);
+      if (failFirst === "constructor" && widgets.length === 1) config.onError();
     }
     show() {
       this.calls.push("show");
+      if (failFirst === "show" && widgets.length === 1) this.config.onError();
     }
     hide() {
       this.calls.push("hide");
@@ -73,6 +75,39 @@ const mountMap = () => {
     timeout: BRANCH_MAP_READY_TIMEOUT
   };
 };
+
+test("the widget opens in its supported language on both storefronts", async () => {
+  for (const locale of ["uk", "ru"]) {
+    const map = mountMap();
+    map.render({ locale }).open();
+    await map.sdkArrives();
+    map.unmount();
+    assert.equal(map.widgets[0].config.locale, "uk");
+  }
+});
+
+for (const phase of ["show", "constructor"]) {
+  test(
+    "a synchronous widget error during " + phase + " allows a fresh retry",
+    async (t) => {
+      const map = mountMap(phase);
+      t.after(map.unmount);
+      map.render().open();
+      await map.sdkArrives();
+      assert.equal(map.render().status, "error");
+      assert.equal(map.widgets[0].calls.at(-1), "destroy");
+      await map.render().open();
+      assert.equal(map.render().status, "ready");
+      assert.deepEqual(map.widgets[1].calls, ["show"]);
+      map.widgets[0].config.onError();
+      map.widgets[1].config.onSelect({ name: "Branch 1" });
+      assert.deepEqual(map.events, [
+        ["close"],
+        ["select", { name: "Branch 1" }]
+      ]);
+    }
+  );
+}
 
 test("the map opens on the form's city and hands over the picked branch", async () => {
   const map = mountMap();

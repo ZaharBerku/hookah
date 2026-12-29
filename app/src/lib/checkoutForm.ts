@@ -13,7 +13,7 @@ export type CheckoutFormValues = {
   lastName: string;
   city: string;
   selectedCity: (City & { fromMap?: boolean }) | null;
-  selectedBranch: OptionsType | null;
+  selectedBranch: (OptionsType & { orderLabel?: string }) | null;
   phone: string | null;
   deliveryType: DeliveryType;
   warehouses: string;
@@ -140,6 +140,9 @@ export const toOrderContact = (values: CheckoutFormValues) => {
   return {
     ...contact,
     deliveryType: values.deliveryType,
-    warehouses: values.warehouses
+    warehouses:
+      values.selectedBranch?.label === values.warehouses
+        ? values.selectedBranch.orderLabel ?? values.warehouses
+        : values.warehouses
   };
 };

@@ -29,7 +29,7 @@ import {
 } from "@/lib/branchMap";
 import { LOOKUP_TEXT_LIMIT } from "@/lib/carrierLookup";
 import type { CheckoutField } from "@/lib/checkoutForm";
-import { warehouseOption } from "@/lib/customerDelivery";
+import { warehouseOption, warehouseUnavailable } from "@/lib/customerDelivery";
 import {
   ADDRESS_LIMITS,
   DELIVERY_TYPES,
@@ -54,6 +54,7 @@ import { type WarehouseQuery, useWarehouses } from "./useWarehouses";
 interface ContactFormProps {
   formik: FormikValues;
   deliveryOnly?: boolean;
+  privateLookup?: boolean;
   onEdit?: Dispatch<CheckoutField>;
 }
 
@@ -89,6 +90,7 @@ const ADDRESS_AUTOCOMPLETE = {
 const ContactForm: FC<ContactFormProps> = ({
   formik,
   deliveryOnly,
+  privateLookup,
   onEdit
 }) => {
   const currentLocation = useLocale();
@@ -129,7 +131,10 @@ const ContactForm: FC<ContactFormProps> = ({
         value?.slice(0, LOOKUP_TEXT_LIMIT)
       ])
     );
-    const { data } = await axios.post("/api/novaposhta", params, { signal });
+    const { data } =
+      deliveryOnly || privateLookup
+        ? await axios.post("/api/novaposhta", params, { signal })
+        : await axios.get("/api/novaposhta", { params, signal });
     return data;
   };
 
@@ -239,8 +244,6 @@ const ContactForm: FC<ContactFormProps> = ({
     setMapBranch("");
     setSelectedBranch(null);
     formik.setFieldValue("warehouses", "");
-    for (const key of ["street", "house", "apartment"])
-      formik.setFieldValue(key, "", false);
     formik.setFieldValue("deliveryType", type);
   };
 
@@ -260,7 +263,11 @@ const ContactForm: FC<ContactFormProps> = ({
         cityName: city.name
       });
       const addresses: Settlement[] | undefined = data?.[0]?.Addresses;
-      const listed = addresses?.find((address) => address.Ref === city.value);
+      const listed = addresses?.find(
+        (address) =>
+          address.Ref === city.value &&
+          address.DeliveryCity === city.deliveryCity
+      );
       return listed?.Present ? { ...city, label: listed.Present } : city;
     } catch {
       return city;
@@ -291,13 +298,16 @@ const ContactForm: FC<ContactFormProps> = ({
         (record.Ref && record.Ref !== ref)
       )
         return;
-      if (
-        record.Ref === ref &&
-        (!record.WarehouseStatus || record.WarehouseStatus === "Working")
-      ) {
+      if (warehouseUnavailable(record)) {
+        setMapBranch("");
+        formik.setFieldValue("warehouses", "");
+      } else if (record.Ref === ref) {
         setSelectedBranch({ label: branchLabel(division), value: ref });
       }
-      if (found.value === before?.value) {
+      if (
+        found.value === before?.value &&
+        found.deliveryCity === before.deliveryCity
+      ) {
         moveToMapCity(before);
         return;
       }
@@ -317,7 +327,6 @@ const ContactForm: FC<ContactFormProps> = ({
 
   const branchMap = useBranchMap({
     enabled: !isCourier,
-    locale: currentLocation,
     city: selectedCity && {
       key: selectedCity.value,
       name: selectedCity.name,

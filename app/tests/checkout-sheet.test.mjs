@@ -352,6 +352,14 @@ test("a branch and a city that were picked stay when the screen becomes a phone"
   assert.equal(view.pickers.warehouses.value, LVIV_DIVISION.name);
   assert.equal(view.pickers.city.value, mapped.formik.values.city);
   assert.notEqual(view.pickers.city.value, "");
+  await mapped.answerLookup({
+    ...LVIV_RECORD,
+    Ref: LVIV_DIVISION.externalId,
+    WarehouseStatus: "Working",
+    Description: LVIV_DIVISION.name
+  });
+  assert.equal(mapped.view().pickers.warehouses.value, LVIV_DIVISION.name);
+  assert.equal(mapped.estimate.cityRef, LVIV.deliveryCity);
 });
 
 test("a chosen branch outlives a search the buyer gave up", async (t) => {

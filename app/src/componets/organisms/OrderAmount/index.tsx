@@ -124,7 +124,11 @@ const OrderAmount: FC<OrderAmountProps> = observer(
           </p>
         )}
         {personal && !checkingAccount && (
-          <CustomerAmount showItems={showItems} disabled={isSubmitting} />
+          <CustomerAmount
+            showItems={showItems}
+            disabled={isSubmitting}
+            retryRef={personal.error === "UNAVAILABLE" ? retry : undefined}
+          />
         )}
         {showTotal && !personal && (
           <ul className="flex flex-col w-full gap-4 border-b border-black border-opacity-10 pb-5">

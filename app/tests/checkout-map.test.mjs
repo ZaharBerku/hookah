@@ -313,6 +313,66 @@ test("a map lookup cannot restore a cleared branch or an abandoned address", asy
   assert.equal(form.formik.values.warehouses, "");
 });
 
+test("an offline map lookup can be retried without treating its text as a verified branch", async () => {
+  const form = mountForm({ privateLookup: true });
+  form.map.options.onSelect(noveDivision);
+  await form.failLookup();
+  const fields = form.view();
+  assert.equal(fields.warehouses.currentValue, noveDivision.name);
+  assert.equal(form.formik.values.selectedBranch, null);
+  assert.ok(fields.retry);
+  fields.retry.onClick();
+  assert.deepEqual(form.methods, ["POST", "POST"]);
+  assert.equal(form.branchLookups.at(-1).ref, NOVE_BRANCH);
+  await form.answerLookup({
+    ...noveRecord,
+    Ref: NOVE_BRANCH,
+    WarehouseStatus: "Working"
+  });
+  assert.equal(form.view().retry, undefined);
+  assert.equal(form.formik.values.selectedBranch.value, NOVE_BRANCH);
+  assert.equal(form.estimate.cityRef, NOVE_KYIV.deliveryCity);
+});
+
+test("a stale map reference or a closed branch without settlement data cannot be used as a manual fallback", async () => {
+  for (const record of [
+    null,
+    { ...noveRecord, Ref: NOVE_LVIV_BRANCH },
+    { Ref: NOVE_BRANCH, WarehouseStatus: "Closed" }
+  ]) {
+    const form = mountForm();
+    form.map.options.onSelect(noveDivision);
+    await form.answerLookup(record);
+    assert.equal(form.view().warehouses.currentValue, "");
+    assert.equal(form.formik.values.selectedBranch, null);
+    assert.equal(form.view().retry, undefined);
+    assert.ok(form.view().alerts.includes("branchMap.unavailable"));
+  }
+});
+
+test("replacing a map selection or leaving the form cancels the previous verification", async () => {
+  for (const action of ["city", "branch", "courier", "unmount"]) {
+    const form = mountForm();
+    form.map.options.onSelect(noveDivision);
+    const fields = form.view();
+    const [request] = form.branchLookups;
+    if (action === "city") await form.chooseCity(LVIV);
+    if (action === "branch")
+      fields.warehouses.onChange({ target: { value: "New" } });
+    if (action === "courier") fields.courier.onChange();
+    if (action === "unmount") form.unmount();
+    const expected = structuredClone(form.formik.values);
+    assert.equal(request.signal?.aborted, true);
+    request.resolve({
+      success: true,
+      data: [{ ...noveRecord, Ref: NOVE_BRANCH }]
+    });
+    await flush();
+    assert.deepEqual(form.formik.values, expected);
+    if (action !== "unmount") assert.deepEqual(form.view().statuses, []);
+  }
+});
+
 test("map and dropdown picks retain their real refs until the label is edited", async () => {
   const form = mountForm();
   form.map.options.onSelect(noveDivision);

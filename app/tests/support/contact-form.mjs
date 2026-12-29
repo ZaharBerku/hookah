@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 
 import { createHookRunner, deferred, flush } from "./hook-runner.mjs";
-import { createLoader, src } from "./load-tsx.mjs";
+import { appRequire, createLoader, src } from "./load-tsx.mjs";
 
 export const walk = (node, visit) => {
   if (Array.isArray(node)) return node.forEach((child) => walk(child, visit));
@@ -13,11 +13,18 @@ export const walk = (node, visit) => {
 export const mountForm = ({
   phone = false,
   onEdit,
+  checkout,
   locale = "uk",
   privateLookup = false,
   deliveryOnly = false
 } = {}) => {
   const runner = createHookRunner();
+  const formRunner = createHookRunner();
+  const useFormik =
+    checkout &&
+    createLoader({
+      react: { ...appRequire("react"), ...formRunner.react }
+    })(appRequire.resolve("formik/dist/formik.cjs.development.js")).useFormik;
   const branchLookups = [];
   const settlementBranches = {};
   const settlements = [];
@@ -45,15 +52,20 @@ export const mountForm = ({
     handleChange: () => {},
     setFieldValue: (field, value) => {
       formik.values[field] = value;
-    }
+    },
+    setValues: (values) =>
+      Object.assign(
+        formik.values,
+        typeof values === "function" ? values(formik.values) : values
+      )
   };
   const element = (type, props) => ({ type, props });
-  const respond = async (method, params) => {
+  const respond = async (method, params, signal) => {
     methods.push(method);
     requests.push(params);
     if (params.warehouseRef) {
       const lookup = deferred();
-      branchLookups.push({ ref: params.warehouseRef, ...lookup });
+      branchLookups.push({ ref: params.warehouseRef, signal, ...lookup });
       return { data: await lookup.promise };
     }
     if (params.cityName) {
@@ -74,8 +86,8 @@ export const mountForm = ({
     axios: {
       __esModule: true,
       default: {
-        post: (url, params) => respond("POST", params),
-        get: (url, { params }) => respond("GET", params)
+        post: (url, params, { signal }) => respond("POST", params, signal),
+        get: (url, { params, signal }) => respond("GET", params, signal)
       }
     },
     "next-intl": {
@@ -122,6 +134,11 @@ export const mountForm = ({
   })(resolve(src, "componets/organisms/ContactForm/index.tsx"));
 
   const view = () => {
+    if (checkout)
+      Object.assign(
+        formik,
+        formRunner.render(() => useFormik(checkout))
+      );
     const fields = { pickers: {}, statuses: [], alerts: [] };
     walk(
       runner.render(() =>
@@ -139,6 +156,11 @@ export const mountForm = ({
         if (node.type === "button" && node.props["aria-haspopup"]) {
           fields.mapButton = node.props;
         }
+        if (
+          node.type === "button" &&
+          node.props.children === "warehouseStatus.retry"
+        )
+          fields.retry = node.props;
         if (node.props?.role === "status") {
           fields.statuses.push(node.props.children);
         }
@@ -171,6 +193,10 @@ export const mountForm = ({
   view();
   return {
     view,
+    unmount: () => {
+      runner.unmount();
+      formRunner.unmount();
+    },
     map,
     screen,
     estimate,

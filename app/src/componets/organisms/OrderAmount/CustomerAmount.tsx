@@ -1,6 +1,6 @@
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
-import { useId } from "react";
+import { type Ref, useId } from "react";
 
 import { useStores } from "@/hooks";
 import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
@@ -24,10 +24,12 @@ export const CustomerAmount = observer(
   ({
     showItems,
     disabled,
+    retryRef,
     compact
   }: {
     showItems?: boolean;
     disabled?: boolean;
+    retryRef?: Ref<HTMLButtonElement>;
     compact?: boolean;
   }) => {
     const { cart } = useStores();
@@ -36,6 +38,7 @@ export const CustomerAmount = observer(
     const m = useCheckoutReadMessages();
     const t = useTranslations("OrderAmount");
     const name = useId();
+    const errorId = useId();
     if (
       cart.refreshing ||
       cart.refreshFailed ||
@@ -46,10 +49,12 @@ export const CustomerAmount = observer(
     if (!quote)
       return personal.error ? (
         <div className="flex flex-col items-start text-sm">
-          <p role="alert">
+          <p id={errorId} role="alert">
             {personal.error === "OUT_OF_STOCK" ? m.cart : m.pricingError}
           </p>
           <button
+            ref={retryRef}
+            aria-describedby={errorId}
             type="button"
             disabled={disabled}
             className="min-h-11 font-medium underline"
@@ -122,7 +127,13 @@ export const CustomerAmount = observer(
             role="status"
             tabIndex={-1}
             ref={(element) => {
-              if (!element || !showItems || !personal.takeReviewFocus()) return;
+              if (
+                !element ||
+                !showItems ||
+                !personal.takeReviewFocus() ||
+                document.activeElement !== document.body
+              )
+                return;
               element.focus({ preventScroll: true });
               element.scrollIntoView({ block: "center" });
             }}

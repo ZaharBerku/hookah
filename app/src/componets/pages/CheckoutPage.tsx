@@ -146,6 +146,8 @@ function useOrder({
   const notifyUnconfirmed = () => {
     if (cart.refreshFailed) notify(messagesForRead.cart);
     else if (promo.error === "UNAVAILABLE") notify(messagesForRead.promocode);
+    else if (cart.personal?.error === "UNAVAILABLE")
+      notify(messagesForRead.pricingError);
     else if (promo.blocked && !promo.name && !promo.error)
       toast(messagesForRead.applyOrRemove, { className: "ph-no-capture" });
     else notify(messagesForRead.checkTotal);
@@ -207,11 +209,18 @@ function useOrder({
 
   const handleSubmit = async (values: CheckoutFormValues, save: boolean) => {
     if (isSubmitting.current || (session && !session.current())) return;
+    let saved = attempt.current ?? readPendingOrder();
+    const pending = unresolvedOrder(saved);
+    const checkingBranch = values.mapCheck?.status === "checking";
+    if (!pending && checkingBranch) {
+      notify(t("ContactForm.branchMap.confirmAfterCheck"), {
+        id: "checkout-branch-check"
+      });
+      return;
+    }
     isSubmitting.current = true;
     setSending(true);
     try {
-      let saved = attempt.current ?? readPendingOrder();
-      const pending = unresolvedOrder(saved);
       if (!pending && !cart.orderItems.length) return;
       const protect = Boolean(
         portal ||
@@ -407,6 +416,7 @@ function useOrder({
       const recoveryOnly = !versioned && protect;
       const replayOnly =
         recoveryOnly ||
+        checkingBranch ||
         !matches() ||
         cart.hasUnavailableItems ||
         Boolean(
@@ -714,6 +724,9 @@ function CheckoutForm({
     validationSchema
   });
   const locked = sending || formik.isSubmitting;
+  const lookupOnly =
+    order.lookupOnly ||
+    (hasPendingOrder && formik.values?.mapCheck?.status === "checking");
 
   const { cart } = useStores();
   const delivery = order.pricingVersion ? formik.values.deliveryType : null;
@@ -737,7 +750,7 @@ function CheckoutForm({
         className="sr-only"
       >
         {locked &&
-          (order.lookupOnly
+          (lookupOnly
             ? messagesForRead.checkingOrder
             : t("Button.Order.pending"))}
       </span>
@@ -781,6 +794,7 @@ function CheckoutForm({
           <ContactForm
             key={defaults.generation}
             formik={formik}
+            sending={sending}
             privateLookup={Boolean(account)}
             onEdit={(field) => {
               defaults.edit(field);
@@ -809,7 +823,7 @@ function CheckoutForm({
           pendingText={t("Button.Order.pending")}
           isSubmitting={locked}
           hasPendingOrder={hasPendingOrder}
-          lookupOnly={order.lookupOnly}
+          lookupOnly={lookupOnly}
           checkingAccount={customer?.status === "loading"}
         >
           {limitedUntil && <OrderLimitNotice time={limitedUntil} />}

@@ -14,6 +14,10 @@ export type CheckoutFormValues = {
   city: string;
   selectedCity: (City & { fromMap?: boolean }) | null;
   selectedBranch: (OptionsType & { orderLabel?: string }) | null;
+  mapCheck: {
+    ref: string;
+    status: "checking" | "offline" | "unavailable";
+  } | null;
   phone: string | null;
   deliveryType: DeliveryType;
   warehouses: string;
@@ -28,6 +32,7 @@ export const initialCheckoutValues: CheckoutFormValues = {
   city: "",
   selectedCity: null,
   selectedBranch: null,
+  mapCheck: null,
   phone: "",
   deliveryType: "warehouse",
   warehouses: "",
@@ -69,6 +74,7 @@ export function mergeDefaults(
         deliveryType,
         selectedCity,
         selectedBranch,
+        mapCheck: null,
         city: selectedCity.label,
         warehouses: selectedBranch?.label ?? "",
         street: street ?? "",

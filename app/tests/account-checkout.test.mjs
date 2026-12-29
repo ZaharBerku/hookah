@@ -5,7 +5,7 @@ import { afterEach, test } from "node:test";
 import { load as loadTs } from "./helpers/load-ts.mjs";
 import { mountForm, walk } from "./support/contact-form.mjs";
 import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
-import { createLoader, src } from "./support/load-tsx.mjs";
+import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
 const { mergeDefaults, initialCheckoutValues, toOrderContact } = load(
@@ -685,15 +685,18 @@ test("late defaults preserve an erased contact and the edited delivery until exp
   assert.equal(form.values.name, "Alice");
   form.edit("name", "");
   form.edit("city", "Typing");
+  form.edit("mapCheck", { ref, status: "checking" });
   carrier(directory);
   response.resolve(Response.json({ success: true, data: [branch] }));
   await flush();
   assert.equal(form.values.name, "");
   assert.equal(form.values.city, "Typing");
   assert.equal(form.values.warehouses, "");
+  assert.equal(form.values.mapCheck.status, "checking");
   form.view().replace();
   assert.equal(form.values.name, "Alice");
   assert.equal(form.values.selectedBranch.value, ref);
+  assert.equal(form.values.mapCheck, null);
 });
 
 test("retrying after a directory outage keeps a manual draft pending explicit replacement", async (t) => {
@@ -1187,6 +1190,9 @@ function activeCheckout(t, loading = false, basket) {
       return alert;
     },
     entries: () => entries,
+    get form() {
+      return form;
+    },
     switchBuyer: (event = "login") => {
       applyAccountChange(event);
       formRunner.unmount();
@@ -1198,6 +1204,215 @@ function activeCheckout(t, loading = false, basket) {
     completion: () => completion
   };
 }
+
+const mapPick = {
+  externalId: ref,
+  name: "Map branch 24",
+  addressParts: { city: "Kyiv" }
+};
+
+function mapCheckout(
+  t,
+  { phone = false, guest = false, lastName = "Winter", pick = mapPick } = {}
+) {
+  const checkout = activeCheckout(t);
+  if (guest) {
+    checkout.customer.status = "signedOut";
+    checkout.view();
+  }
+  const { values, onSubmit, validationSchema } = checkout.form;
+  const form = mountForm({
+    phone,
+    privateLookup: !guest,
+    locale: phone ? "ru" : "uk",
+    checkout: {
+      initialValues: {
+        ...values,
+        lastName,
+        ...(guest
+          ? {
+              city: "",
+              warehouses: "",
+              selectedCity: null,
+              selectedBranch: null
+            }
+          : {
+              warehouses: "Branch 7",
+              selectedBranch: { label: "Branch 7", value: "old" }
+            })
+      },
+      validationSchema,
+      onSubmit
+    }
+  });
+  t.after(form.unmount);
+  form.settlements.push(address);
+  form.map.options.onSelect(pick);
+  form.view();
+  const submit = async () => {
+    const submitted = form.formik.submitForm();
+    form.view();
+    assert.equal(form.formik.isSubmitting, true);
+    await submitted;
+    form.view();
+    assert.equal(form.formik.isSubmitting, false);
+  };
+  return { ...checkout, form, submit };
+}
+
+for (const phone of [false, true]) {
+  const screen = phone ? "phone" : "desktop";
+  for (const status of ["Closed", "Working"]) {
+    test(`invalid surname submit preserves a delayed ${status} map result on ${screen}`, async (t) => {
+      const { form, requests, submit } = mapCheckout(t, {
+        phone,
+        lastName: "   "
+      });
+      await submit();
+      assert.ok(form.formik.errors.lastName);
+      await form.answerLookup({ ...branch, WarehouseStatus: status });
+      const { values } = form.formik;
+      const fields = form.view();
+      const expected =
+        status === "Closed"
+          ? ""
+          : phone
+            ? branch.DescriptionRu
+            : branch.Description;
+      assert.equal(
+        phone
+          ? fields.pickers.warehouses.value
+          : fields.warehouses.currentValue,
+        expected
+      );
+      assert.equal(values.city, kyiv.label);
+      assert.equal(form.estimate.cityRef, kyiv.deliveryCity);
+      assert.equal(
+        delivery().toDefaultDelivery(values)?.warehouseRef,
+        status === "Closed" ? undefined : ref
+      );
+      assert.ok(form.formik.errors.lastName);
+      assert.deepEqual(requests, []);
+    });
+  }
+
+  test(`valid submit cannot order a pending or closed map branch on ${screen}`, async (t) => {
+    const { form, submit, requests, helpers } = mapCheckout(t, {
+      phone,
+      guest: phone
+    });
+    await submit();
+    assert.deepEqual(form.formik.errors, {});
+    assert.equal(requests.length, 0);
+    assert.equal(helpers.readPendingOrderKey(), null);
+    assert.ok(form.view().statuses.includes("branchMap.checking"));
+    await form.answerLookup({ ...branch, WarehouseStatus: "Closed" });
+    assert.equal(form.formik.values.warehouses, "");
+    assert.ok(form.view().alerts.includes("branchMap.unavailable"));
+    await submit();
+    assert.ok(form.formik.errors.warehouses);
+    assert.deepEqual(requests, []);
+    assert.equal(helpers.readPendingOrderKey(), null);
+  });
+}
+
+test("a checked map address requires a fresh press and sends the canonical address only", async (t) => {
+  const { form, submit, requests, answers, helpers } = mapCheckout(t, {
+    phone: true
+  });
+  await submit();
+  await form.answerLookup(branch);
+  assert.equal(requests.length, 0);
+  assert.equal(helpers.readPendingOrderKey(), null);
+  assert.equal(form.view().pickers.warehouses.value, branch.DescriptionRu);
+  answers.push(Response.json({ ok: true, receipt: {} }));
+  await submit();
+  assert.equal(requests.length, 2);
+  for (const body of [requests[0].body.checkout, requests[1].body]) {
+    assert.equal(body.city, kyiv.label);
+    assert.equal(body.warehouses, branch.Description);
+    assert.ok(!JSON.stringify(body).includes(ref));
+  }
+});
+
+test("pending map verification only allows an immediate lookup of an earlier uncertain sale", async (t) => {
+  const { form, submit, requests, answers, helpers } = mapCheckout(t);
+  const key = "v2." + "u".repeat(43);
+  helpers.savePendingOrderKey(key);
+  const withheld = deferred();
+  answers.push(withheld.promise);
+  const checking = submit();
+  await flush();
+  assert.equal(requests[1]?.body.idempotencyKey, key);
+  assert.equal(requests[1].body.replayOnly, true);
+  const snapshot = structuredClone(form.formik.values);
+  await form.answerLookup({ ...branch, WarehouseStatus: "Closed" });
+  assert.deepEqual(form.formik.values, snapshot);
+  withheld.resolve(
+    Response.json({ error: "ATTEMPT_CHANGED" }, { status: 409 })
+  );
+  await checking;
+  form.view();
+  assert.equal(form.formik.values.warehouses, "");
+  assert.equal(form.estimate.cityRef, kyiv.deliveryCity);
+  assert.equal(helpers.readPendingOrderKey(), key);
+});
+
+test("pending map verification forces lookup even if the previous basket still matches", async (t) => {
+  const { submit, answers, requests, helpers } = activeCheckout(t);
+  answers.push(Response.json({ error: "UPSTREAM_ERROR" }, { status: 503 }));
+  await submit();
+  const key = helpers.readPendingOrderKey();
+  assert.ok(key);
+  answers.push(Response.json({ ok: true, receipt: {}, replayed: true }));
+  await submit({ mapCheck: { ref, status: "checking" } });
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].body.idempotencyKey, key);
+  assert.equal(requests[2].body.replayOnly, true);
+  assert.equal(helpers.readPendingOrderKey(), null);
+});
+
+test("a map pick without a branch reference remains a text-only guest address", async (t) => {
+  const { form, submit, requests, answers } = mapCheckout(t, {
+    guest: true,
+    pick: { ...mapPick, externalId: undefined }
+  });
+  assert.deepEqual(form.branchLookups, []);
+  assert.deepEqual(form.view().statuses, []);
+  assert.equal(delivery().toDefaultDelivery(form.formik.values), null);
+  answers.push(Response.json({ ok: true, receipt: {} }));
+  await submit();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.warehouses, mapPick.name);
+  assert.equal(requests[1].body.city, "Kyiv");
+});
+
+test("a timed out map check leaves a guest text address available only for manual confirmation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { form, submit, requests, answers } = mapCheckout(t, {
+    guest: true,
+    phone: true
+  });
+  await submit();
+  assert.equal(requests.length, 0);
+  t.mock.timers.tick(7_999);
+  await flush();
+  assert.ok(form.view().statuses.includes("branchMap.checking"));
+  t.mock.timers.tick(1);
+  await flush();
+  assert.ok(form.view().retry);
+  assert.ok(form.view().statuses.includes("branchMap.offline"));
+  assert.equal(form.branchLookups[0].signal.aborted, true);
+  assert.equal(delivery().toDefaultDelivery(form.formik.values), null);
+  await form.answerLookup({ ...branch, WarehouseStatus: "Closed" });
+  assert.equal(form.formik.values.warehouses, mapPick.name);
+  assert.deepEqual(requests, []);
+  answers.push(Response.json({ ok: true, receipt: {} }));
+  await submit();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.warehouses, mapPick.name);
+  assert.equal(requests[1].body.city, "Kyiv");
+});
 
 test("checkout locks details, replacement and saving during prepare and send, then unlocks on refusal", async (t) => {
   const checkout = activeCheckout(t);
@@ -1212,6 +1427,7 @@ test("checkout locks details, replacement and saving during prepare and send, th
     const controls = [];
     let status;
     walk(checkout.view(), (node) => {
+      if (node.type === "contact") assert.equal(node.props.sending, locked);
       if (node.type === "fieldset" && node.props.disabled && node.props.inert) {
         walk(node, (child) => {
           if (["account", "contact", "save"].includes(child.type))
@@ -1285,6 +1501,10 @@ test("submitting closes the delivery picker and stops a late map lookup from edi
   const frozen = structuredClone(form.formik.values);
   await form.answerLookup(branch);
   assert.deepEqual(form.formik.values, frozen);
+  form.formik.isSubmitting = false;
+  form.view();
+  assert.equal(form.formik.values.selectedBranch.value, ref);
+  assert.equal(form.formik.values.mapCheck, null);
 });
 
 test("a different buyer gets a fresh form without a second checkout entry", async (t) => {
@@ -1898,6 +2118,43 @@ async function agedCheckout(t, choice = "personal", promocode) {
     stallStock: () => (stalled = deferred())
   };
 }
+
+test("an aged checkout quote outage keeps the basket and requires a fresh confirmation after retry", async (t) => {
+  const {
+    refresh,
+    refreshed,
+    cart,
+    requests,
+    helpers,
+    next,
+    submit,
+    answers,
+    events
+  } = await agedCheckout(t);
+  const { sending } = await refresh();
+  refreshed.resolve(Response.json({ error: "UNAVAILABLE" }, { status: 503 }));
+  await sending;
+  assert.equal(cart.personal.error, "UNAVAILABLE");
+  assert.equal(cart.personal.blocked, true);
+  assert.equal(cart.orderItems.length, 2);
+  assert.equal(helpers.readPendingOrderKey(), null);
+  assert.deepEqual(requests, []);
+  assert.equal(
+    events.at(-1),
+    appRequire("./messages/checkout-read.json").uk.pricingError
+  );
+  const orderFetch = globalThis.fetch;
+  globalThis.fetch = (url, init) =>
+    url === "/api/account/quote" ? Response.json(next) : orderFetch(url, init);
+  cart.personal.retry();
+  await flush();
+  assert.equal(cart.personal.quote?.quoteId, next.quoteId);
+  assert.deepEqual(requests, []);
+  answers.push(Response.json({ ok: true, receipt: {} }));
+  await submit();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.quoteId, next.quoteId);
+});
 
 test("a stalled stock refresh releases the form and blocks a late quote or new order", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

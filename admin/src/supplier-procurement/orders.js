@@ -167,9 +167,11 @@ const UNREADABLE = Symbol("unreadable");
 
 const readOdId = (value) => {
   if (value === undefined || value === null) return null;
-  if (typeof value === "string" && !value.trim()) return null;
-  const number = toInteger(value);
-  return Number.isSafeInteger(number) ? number : UNREADABLE;
+  if (typeof value !== "string") return isId(value) ? value : UNREADABLE;
+  const digits = value.trim();
+  if (!digits) return null;
+  const number = DIGITS.test(digits) ? Number(digits) : null;
+  return isId(number) ? number : UNREADABLE;
 };
 
 const readCompositeId = (value) => {

@@ -35,6 +35,7 @@ const {
 } = require("../src/supplier-procurement/snapshot.js");
 
 const NOW = new Date("2026-12-28T10:00:00.000Z");
+const MAX_PRODUCT_ID = 2147483647;
 const ORDER_KEYS = [
   "disposition",
   "lines",
@@ -271,6 +272,11 @@ test("order snapshot keeps current positions", { skip: SKIP_REASON }, async () =
     item(1, { odId: null }),
     item(1, { odId: undefined }),
     item(1, { compositeId: null }),
+    item(1, { odId: "0077", compositeId: other.compositeId }),
+    item(1, { odId: 1 }),
+    item(1, { odId: "1" }),
+    item(1, { odId: MAX_PRODUCT_ID }),
+    item(1, { odId: ` ${MAX_PRODUCT_ID} ` }),
   ];
   const fromKeys = await byId(await insert({ order: keyed }));
   assert.deepEqual(
@@ -285,6 +291,11 @@ test("order snapshot keeps current positions", { skip: SKIP_REASON }, async () =
         [4, null, keyed[3].compositeId],
         [5, null, keyed[4].compositeId],
         [6, keyed[5].odId, null],
+        [7, 77, other.compositeId],
+        [8, 1, keyed[7].compositeId],
+        [9, 1, keyed[8].compositeId],
+        [10, MAX_PRODUCT_ID, keyed[9].compositeId],
+        [11, MAX_PRODUCT_ID, keyed[10].compositeId],
       ],
     ]
   );
@@ -295,6 +306,21 @@ test("order snapshot keeps current positions", { skip: SKIP_REASON }, async () =
     "fractional odId text": { odId: " 7.5 " },
     "unsafe odId text": { odId: "9007199254740993" },
     "unsafe odId number": { odId: 2 ** 53 },
+    "odId text that rounds to an integer": { odId: "77.000000000000001" },
+    "odId text that rounds to an integer without compositeId": { odId: "77.000000000000001", compositeId: null },
+    "padded odId text that rounds to an integer": { odId: " 77.000000000000001 ", compositeId: other.compositeId },
+    "odId text with a zero fraction": { odId: "77.0" },
+    "exponent odId text": { odId: "1e2" },
+    "odId text that underflows to zero": { odId: "1e-9999" },
+    "hexadecimal odId text": { odId: "0x4D" },
+    "signed odId text": { odId: "+77" },
+    "odId text with a gap": { odId: "7 7" },
+    "zero odId": { odId: 0 },
+    "zero odId text": { odId: "000" },
+    "negative odId": { odId: -77 },
+    "negative odId text": { odId: "-77" },
+    "odId above the product id range": { odId: MAX_PRODUCT_ID + 1 },
+    "odId text above the product id range": { odId: String(MAX_PRODUCT_ID + 1) },
     "odId that is a flag": { odId: true },
     "odId that is an object": { odId: { value: 77 } },
     "compositeId that is a number": { compositeId: 77 },

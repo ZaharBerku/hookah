@@ -3,7 +3,7 @@
 const { STATUS } = require("../order-telegram/texts");
 const { allocate } = require("./allocate");
 const { loadCatalog } = require("./catalog");
-const { buildDealerBlocks } = require("./format");
+const { buildDealerBlocks, codeLine } = require("./format");
 const { packingFees } = require("./money");
 const { SOURCE, WARNING, resolveOffers } = require("./offers");
 const { DISPOSITION, ORDER_REASON, SelectionError, loadOrders } = require("./orders");
@@ -135,7 +135,7 @@ const cardView = (offer) => ({
   source: codeOf(offer.source),
   model: textOf(offer.model),
   option: textOf(offer.option),
-  colorSku: skuStatusOf(offer.skuStatus) === "verified" ? textOf(offer.colorSku) : null,
+  colorSku: skuStatusOf(offer.skuStatus) === "verified" ? codeLine(offer.colorSku) : null,
   skuStatus: skuStatusOf(offer.skuStatus),
   url: textOf(offer.url),
   checkedAt: timeOf(offer.checkedAt),
@@ -266,7 +266,7 @@ const listView = (list, context) => ({
   demand: list.demand.map((entry) => ({
     model: textOf(entry.model),
     option: textOf(entry.option),
-    colorSku: textOf(entry.colorSku),
+    colorSku: codeLine(entry.colorSku),
     quantity: entry.quantity,
     positions: positionsOf(entry.positions),
     warnings: codesOf(entry.warnings),

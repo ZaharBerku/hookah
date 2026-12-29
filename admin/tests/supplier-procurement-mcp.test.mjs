@@ -1068,6 +1068,63 @@ test("procurement MCP calls a split cheaper only for a confirmed saving", { skip
   });
 });
 
+test("procurement MCP marks the estimates of a row whose total is out of range", { skip: SKIP_REASON }, async () => {
+  const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
+  const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+  const grn = (uah) => `${String(uah).replace(/\B(?=(\d{3})+$)/g, " ")} грн`;
+  // Two lines of one product: the cost of each fits the numbers, the cost of both together does not.
+  const overflowing = async (product, unitUah) => {
+    const count = Math.floor(Number.MAX_SAFE_INTEGER / (unitUah * 100));
+    const { order: draft, text } = await draftOf(await insertOrder([lineOf(product, 1200), lineOf(product, 0, count)]));
+    const [row] = draft.primary.lists[0].rows;
+    const { totals } = draft.primary;
+    assert.deepEqual(
+      [row.offer.unitCostKop, row.offer.costKop, row.offer.quality, row.offer.reason, row.marginKop],
+      [unitUah * 100, null, "unknown", "amount-out-of-range", null]
+    );
+    assert.deepEqual(row.lines.map((line) => [line.quantity, line.costKop, line.marginKop]), [
+      [1, unitUah * 100, (1200 - unitUah) * 100],
+      [count, unitUah * 100 * count, -unitUah * 100 * count],
+    ]);
+    assert.deepEqual(
+      [totals.costKop, totals.marginKop, totals.details.costKop.quality, totals.details.costKop.missing.map((entry) => entry.reason)],
+      [null, null, "unknown", ["amount-out-of-range"]]
+    );
+    assert.ok(draft.primary.warnings.includes("cost-unknown"));
+    assert.ok(text.includes("виторг 1 200 грн · валова маржа невідомо"), text);
+    assert.ok(text.includes("собівартість невідомо"), text);
+    return { count, lines: linesWith(text, /^\s*рядок \d+: /).map((line) => line.trim()) };
+  };
+  const expected = (unitUah, count, mark) => [
+    `рядок 1: 1 шт. · виторг 1 200 грн · собівартість ${grn(unitUah)}${mark} · маржа ${grn(1200 - unitUah)}${mark} (${((1200 - unitUah) / 12).toFixed(0)}%)`,
+    `рядок 2: ${count} шт. · виторг 0 грн · собівартість ${grn(unitUah * count)}${mark} · маржа −${grn(unitUah * count)}${mark}`,
+  ];
+
+  const shared = await createProduct("Шланг зі спільною ціною");
+  await link(shared, await createCard(kalyanchik, { costPrice: 900, options: hoseOptions, evidence: { choice: true, priceScope: "card" } }), "Синій");
+  const card = await overflowing(shared, 900);
+  assert.deepEqual(card.lines, expected(900, card.count, " (оцінка за ціною картки)"));
+
+  // The accounting price of a kept-cost brand is the estimate even when the card shows one price for every colour.
+  const swipe = await createProduct("Суміш Swipe Lime");
+  await f.products().where("document_id", swipe.documentId).update({ purchase_price: 600 });
+  const swipeCard = await createCard(kalyanchik, { costPrice: 300, brand: "Swipe", options: hoseOptions, evidence: { choice: true, priceScope: "card" } });
+  await link(swipe, swipeCard, "Синій");
+  const kept = await overflowing(swipe, 600);
+  assert.deepEqual(kept.lines, expected(600, kept.count, " (облікова оцінка)"));
+
+  const exact = await createProduct("Колба з підтвердженою ціною");
+  await link(exact, await createCard(kalyanchik, { costPrice: 900 }));
+  const confirmed = await overflowing(exact, 900);
+  assert.deepEqual(confirmed.lines, expected(900, confirmed.count, ""));
+
+  const stocked = await createProduct("Чаша зі складу", { stock: 5 });
+  await setOwnStock(strapi, { product: stocked.documentId, ownStock: true });
+  await f.products().where("document_id", stocked.documentId).update({ purchase_price: 900 });
+  const own = await overflowing(stocked, 900);
+  assert.deepEqual(own.lines, expected(900, own.count, ""));
+});
+
 test("procurement MCP shows SKU warnings on reference offers", { skip: SKIP_REASON }, async () => {
   const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
   const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
@@ -1169,7 +1226,7 @@ test("procurement MCP says every reason in Ukrainian", { skip: SKIP_REASON }, as
 test("procurement MCP keeps identifiers, names and links whole", { skip: SKIP_REASON }, async () => {
   const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
   const product = await createProduct("Шланг довгий");
-  const longSku = `${"001-B-".padEnd(503, "6")}-X`;
+  const longSku = `${"001-B  01-".padEnd(503, "6")}-X`;
   const card = await createCard(kalyanchik, {
     model: "H-77",
     options: hoseOptions,
@@ -1179,19 +1236,39 @@ test("procurement MCP keeps identifiers, names and links whole", { skip: SKIP_RE
   const cardUrl = new URL(rawUrl).href;
   await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: card.id }, data: { url: rawUrl } });
   await link(product, card, "Синій");
+  // A code broken by a tab, a line break or a control character still takes one line; its plain spaces stay as they are.
+  const broken = await createProduct("Шланг із перенесенням");
+  const brokenCard = await createCard(kalyanchik, {
+    model: "H-78",
+    options: hoseOptions,
+    evidence: { tableCheckedAt: CHECKED, choice: true, colors: [{ optionId: "8", name: "Червоний", colorSku: " \tR-1\t\n 2  3\u0007 ", skuStatus: "verified" }] },
+  });
+  await link(broken, brokenCard, "Червоний");
   const longName = `Мундштук ${"дуже довгий ".repeat(60)}кінець`;
-  const order = await insertOrder([lineOf(product, 1200), { name: longName, price: 50, discount: 0, quantity: 1 }]);
+  const order = await insertOrder([lineOf(product, 1200), lineOf(broken, 900, 2), { name: longName, price: 50, discount: 0, quantity: 1 }]);
   const { order: draft, text } = await draftOf(order);
 
-  assert.deepEqual([longSku.length, rawUrl.length < 255, cardUrl.length > 500, longName.length > 500], [505, true, true, true]);
-  const [row] = draft.primary.lists[0].rows;
+  assert.deepEqual([longSku.length, longSku.includes("001-B  01-"), rawUrl.length < 255, cardUrl.length > 500, longName.length > 500], [505, true, true, true, true]);
+  const [row, brokenRow] = draft.primary.lists[0].rows;
   assert.deepEqual([row.offer.skuStatus, row.offer.colorSku, row.offer.url], ["verified", longSku, cardUrl]);
-  assert.deepEqual(draft.primary.lists[0].demand.map((entry) => entry.colorSku), [longSku]);
+  assert.deepEqual([brokenRow.offer.skuStatus, brokenRow.offer.colorSku], ["verified", "R-1 2  3"]);
+  assert.deepEqual(draft.primary.lists[0].demand.map((entry) => [entry.colorSku, entry.quantity]), [[longSku, 1], ["R-1 2  3", 2]]);
   const [block] = draft.primary.dealerBlocks;
-  assert.deepEqual(block.items, [{ name: product.name, model: "H-77", color: "Синій", sku: longSku, quantity: 1, url: cardUrl }]);
-  assert.equal(block.text, `${product.name} · модель H-77 · Синій · артикул ${longSku} · 1 шт. · ${cardUrl}`);
+  assert.deepEqual(block.items, [
+    { name: product.name, model: "H-77", color: "Синій", sku: longSku, quantity: 1, url: cardUrl },
+    { name: broken.name, model: "H-78", color: "Червоний", sku: "R-1 2  3", quantity: 2, url: brokenCard.url },
+  ]);
+  assert.equal(
+    block.text,
+    [
+      `${product.name} · модель H-77 · Синій · артикул ${longSku} · 1 шт. · ${cardUrl}`,
+      `${broken.name} · модель H-78 · Червоний · артикул R-1 2  3 · 2 шт. · ${brokenCard.url}`,
+    ].join("\n")
+  );
   assert.ok(text.includes(block.text));
-  assert.deepEqual(draft.manual.map((line) => [line.position, line.name, line.reason]), [[2, longName, "no-identity"]]);
+  assert.ok(text.includes(`артикул кольору ${longSku}\n`), "the internal calculation names the same code");
+  assert.ok(text.includes("артикул кольору R-1 2  3 × 2 шт."), "the repeated article is asked about by the same code");
+  assert.deepEqual(draft.manual.map((line) => [line.position, line.name, line.reason]), [[3, longName, "no-identity"]]);
   assert.ok(text.includes(longName));
 });
 
@@ -1446,11 +1523,18 @@ test("procurement MCP does not write", { skip: SKIP_REASON }, async () => {
   ];
   const beforeCalls = await businessSnapshot();
   const answers = [];
-  for (const args of requests) answers.push(await prepared(args));
-  for (const [index, args] of requests.entries()) {
-    const repeated = await prepared(args);
-    const strip = (value) => ({ ...value.structuredContent, calculatedAt: null });
-    assert.deepEqual(strip(repeated), strip(answers[index]), "a repeated request recalculates the same draft");
+  // The day list depends on the Kyiv date, so both rounds are asked at one instant of the process clock.
+  const instant = Date.now();
+  mock.timers.enable({ apis: ["Date"], now: instant });
+  try {
+    for (const args of requests) answers.push(await prepared(args));
+    for (const [index, args] of requests.entries()) {
+      const repeated = await prepared(args);
+      assert.equal(new Date(repeated.structuredContent.calculatedAt).getTime(), instant);
+      assert.deepEqual(repeated.structuredContent, answers[index].structuredContent, "a repeated request recalculates the same draft");
+    }
+  } finally {
+    mock.timers.reset();
   }
   assert.deepEqual(await businessSnapshot(), beforeCalls);
   assert.deepEqual(outsideRequests, []);

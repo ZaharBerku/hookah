@@ -24,6 +24,10 @@ const labelOf = (table, code) =>
 
 const oneLine = (value) => (typeof value === "string" ? value.replace(BREAKS, " ").trim() || null : null);
 
+// A dealer's code keeps its own plain spaces, however many: only a break inside it becomes one space.
+const codeLine = (value) =>
+  typeof value === "string" ? value.replace(BREAKS, (run) => (/^ +$/.test(run) ? run : " ")).trim() || null : null;
+
 const joined = (parts, separator = SEP) => parts.filter(Boolean).join(separator);
 
 // A dealer gets the lines assigned to it and nothing else: name, model, colour, verified colour SKU, quantity, link.
@@ -33,7 +37,7 @@ const blockItem = (row) => {
     name: oneLine(row.name),
     model: oneLine(offer.model),
     color: oneLine(offer.option),
-    sku: offer.skuStatus === "verified" ? oneLine(offer.colorSku) : null,
+    sku: offer.skuStatus === "verified" ? codeLine(offer.colorSku) : null,
     quantity: row.quantity,
     url: oneLine(offer.url),
   };
@@ -45,7 +49,7 @@ const blockLine = (source, item) =>
       item.name,
       item.model && fill(T.block.model[source] ?? T.block.model.other, { value: item.model }),
       item.color,
-      item.sku && item.sku !== item.model && fill(T.block.sku, { value: item.sku }),
+      item.sku && oneLine(item.sku) !== item.model && fill(T.block.sku, { value: item.sku }),
       fill(T.block.quantity, { value: item.quantity }),
       item.url,
     ],
@@ -175,12 +179,23 @@ const withShare = (text, share) => (share === null ? text : `${text} (${percent(
 // The known part of a margin leaves out the rows with no cost, so an unknown margin shows no part at all.
 const marginText = (kop, share, detail) => (kop === null ? T.common.unknown : withShare(sumText(kop, detail), share));
 
+// The kind of estimate a unit price is. A row total out of range hides it behind an unknown quality,
+// so the facts of the price name it for the amounts that are still known.
+const estimateOf = (offer) => {
+  if (offer.quality === "estimated") return offer.reason ?? "";
+  const hidden = offer.quality === "unknown" && offer.reason === "amount-out-of-range" && offer.unitCostKop !== null;
+  if (!hidden || offer.source === OWN) return null;
+  if (offer.keepCost) return "accounting-estimate";
+  return offer.priceScope === "card" ? "card-price" : null;
+};
+
 // An amount of one row rests on the price of its offer: an estimated price makes it an estimate of the same kind.
 const rowAmount = (kop, offer, share = null) => {
   if (kop === null) return T.common.unknown;
-  if (offer.quality !== "estimated") return withShare(uah(kop), share);
-  const named = Object.hasOwn(T.reason, offer.reason ?? "");
-  const text = named ? fill(T.plan.estimatedBy, { value: uah(kop), reason: T.reason[offer.reason] }) : fill(T.summary.estimated, { value: uah(kop) });
+  const estimate = estimateOf(offer);
+  if (estimate === null) return withShare(uah(kop), share);
+  const named = Object.hasOwn(T.reason, estimate);
+  const text = named ? fill(T.plan.estimatedBy, { value: uah(kop), reason: T.reason[estimate] }) : fill(T.summary.estimated, { value: uah(kop) });
   return withShare(text, share);
 };
 
@@ -425,4 +440,4 @@ const formatProcurement = (result) =>
     .filter((line) => line !== null && line !== undefined && line !== false)
     .join("\n");
 
-module.exports = { buildDealerBlocks, formatProcurement };
+module.exports = { buildDealerBlocks, codeLine, formatProcurement };

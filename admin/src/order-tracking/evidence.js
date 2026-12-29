@@ -4,7 +4,7 @@ const { destinationChecks, retiredPoint, words } = require("./destination");
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
 const {
-  spellingVariant, deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel,
+  spellingVariant, deliveryLabel, acceptanceLabel, consistentWithHandoff, isTransitCity, matchTransitLabel,
   returnLabel, refusalLabel, redirectLabel, problemLabel,
 } = require("./uk");
 
@@ -113,6 +113,7 @@ const recipientChecks = (order, row) => {
 };
 
 const corroboratesAcceptance = (branch, code, label) => {
+  if (code === "4") return consistentWithHandoff(label);
   if (acceptanceLabel.test(label)) return true;
   const match = matchTransitLabel(code, label);
   if (!match) return false;

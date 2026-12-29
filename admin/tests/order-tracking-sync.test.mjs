@@ -1194,3 +1194,21 @@ test("a rejected tracking commit does not announce a delivery", { skip: dialect 
     await f.db.raw("drop function reject_tracking()");
   }
 });
+
+test("code 4 ships a direct parcel in a transit village without crediting collection", async () => {
+  const { order, ttn } = await tracked();
+  await f.updateOrder(order, { address: "Київ", department: "Поштомат №12345" });
+  await settle();
+  const destination = { CityRecipient: "Київ", WarehouseRecipientNumber: "12345", WarehouseRecipient: "Поштомат №12345" };
+  await poll([row(ttn, 1, destination)]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  next();
+  await poll([row(ttn, 4, { ...destination, Status: "Відправлення у с. Зелене" })]);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.deepEqual(await progress(order), { total: 1, registered: 1, accepted: 1, delivered: 0, problem: null });
+  assert.equal((await state(order)).shipments[0].collectedFor, null);
+  assert.ok(!(await f.orderRow(order)).paid);
+  next();
+  await poll([row(ttn, 9, destination)]);
+  assert.equal(await f.statusOf(order), DONE);
+});

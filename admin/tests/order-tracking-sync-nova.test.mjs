@@ -550,3 +550,33 @@ test("problem priority is stable across slots, missing parcels and manual holds"
     }
   }
 });
+
+test("code 4 accepts changing transit labels only on an eligible direct row", () => {
+  const transit = { StatusCode: 4, RecipientDateTime: "", Status: "Відправлення у с. Зелене" };
+  for (const Status of [
+    transit.Status, "ВІДПРАВЛЕННЯ У М. ТЕРНОПІЛЬ.", "Відправлення у селищі Нове Село.",
+    "Відправлення у с. новий старий майдан", "Посилку прийнято для подальшого перевезення",
+    "Accepted for sending", "Прийнято", "Прийнято для доставки", "Parcel accepted for delivery", "Відправлення знаходиться в іншому населеному пункті", undefined,
+  ]) {
+    for (const StatusCode of ["4", 4]) {
+      assert.deepEqual(assessWith({ ...transit, StatusCode, Status }), { stage: "accepted", identity: "matched" }, Status);
+    }
+  }
+  for (const Status of [
+    {}, 4, "", "?", "nonsense", "Unknown", "Відправлення у с. Невідомо", "Відправлення у місті.",
+    "Відправлення у с. Зелене пошкоджено", "Відправлення у с. Зелене не передано",
+    "Оформлено накладну, очікуємо передачі відправлення", "Відправник створив накладну, але ще не надав до відправки",
+    "Відправлення отримано", "Відправлення передано кур’єру", "Відправлення у відділенні",
+    "Прийнято лише частину відправлення", "Відправлення прийнято частково", "Не принято к отправке",
+    "Прибув на відділення", "Посилка в дорозі", "Відправлення повернуто", "Відмова від отримання",
+    "Переадресовано", "Not yet accepted", "Accepted but damaged", "Shipment received by recipient",
+    "Accepted in part", "Shipment redirected", "Parcel awaiting handover", "Shipment was not handed over", "Прийнято, але накладну анульовано", "Пошкоджене відправлення прийнято",
+    "Відправлення у м. Київ, видано", "Прийнято до повернення", "Shipment accepted but undeliverable",
+  ]) assert.notEqual(assessWith({ ...transit, Status }).stage, "accepted", JSON.stringify(Status));
+  for (const fields of [
+    { StatusCode: "4x" }, { StatusCode: "04" }, { StatusCode: undefined }, { StatusCode: 1 },
+    { OwnerDocumentType: "Return" }, { DateCreated: "01-12-2026 12:00:00" },
+    { DateCreated: "22-12-2026 12:00:00" }, { RecipientDateTime: row.RecipientDateTime },
+    { PhoneRecipient: "380500000009" }, { WarehouseRecipientNumber: "77" },
+  ]) assert.notEqual(assessWith({ ...transit, ...fields }).stage, "accepted");
+});

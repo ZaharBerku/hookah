@@ -32,7 +32,7 @@ async function requireOwner(strapi, record, customerSessionDigest) {
   if (!record?.customerId || !["view", "manage"].includes(record.access)) throw denied();
   const owner = await resolveCustomer(strapi, customerSessionDigest);
   if (!owner || owner.customerId !== record.customerId) throw denied();
-  return { customerId: owner.customerId, access: record.access, source: record.source, ref: record.ref };
+  return { customerId: owner.customerId, sessionVersion: owner.sessionVersion, access: record.access, source: record.source, ref: record.ref };
 }
 
 const ordersWithRights = (trx) => trx({ r: "customer_orders" })

@@ -6,6 +6,7 @@ import { useTranslations } from "next-intl";
 import { FC, ReactNode } from "react";
 
 import { useStores } from "@/hooks";
+import type { CustomerLine } from "@/lib/customerQuote";
 import { formatKop } from "@/lib/formatKop";
 import type { PromoLine } from "@/lib/promoQuote";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
@@ -15,13 +16,15 @@ import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
 import { Link } from "@/utils/navigation";
 
+import { LineTerms } from "../OrderAmount/LineTerms";
+
 interface CartCardProps {
   compositeId: string;
   image: { cmsImage?: CmsImage; alt?: string };
   name: string;
   discount: number;
   price: number;
-  line?: PromoLine;
+  line?: PromoLine | CustomerLine;
   hidePrice?: boolean;
   quantity: number;
   availabilityQuantity: number;
@@ -63,7 +66,7 @@ const CartCard: FC<CartCardProps> = ({
   const handleDelete = () => cart.openRemoveModal(compositeId);
 
   return (
-    <article className="w-full py-6 flex gap-4">
+    <article className="ph-no-capture w-full py-6 flex gap-4">
       <MaybeLink href={href}>
         <div className="relative rounded-lg min-w-16 h-16 md:min-w-32 md:h-32 shadow-3xl shadow-card-shadow-color">
           <picture className="contents">
@@ -107,7 +110,10 @@ const CartCard: FC<CartCardProps> = ({
             <Icon type="BasketIcon" className="stroke-accent-content w-6 h-6" />
           </Button>
         </div>
-        {line?.status === "fallback" && (
+        {line && "benefitLabel" in line && !hidePrice && (
+          <LineTerms line={line} />
+        )}
+        {line && "status" in line && line.status === "fallback" && (
           <p className="pb-2 text-sm text-accent-content">
             {tAmount("fallback")}
           </p>
@@ -121,7 +127,7 @@ const CartCard: FC<CartCardProps> = ({
                 {quantity} × ₴{formatKop(line.unitKop)}
               </span>
               <span className="text-xl font-bold">
-                ₴{formatKop(line.totalKop)}
+                ₴{formatKop("lineKop" in line ? line.lineKop : line.totalKop)}
               </span>
             </div>
           ) : (

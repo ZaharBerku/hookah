@@ -147,7 +147,7 @@ test("account closure removes the rule without transferring it or erasing decisi
   assert.equal(audits[1].reason, "account_closed");
 });
 
-test("the price editor allows scope-only changes with the same rights as the server", async () => {
+test("the shared price permission helper allows scope-only changes with the required rights", async () => {
   const { canChangePrice } = await import("../src/customer-account/price-permissions.mjs");
   const price = { canPercent: true, canAtCost: false };
   const maximum = { canPercent: false, canAtCost: true };

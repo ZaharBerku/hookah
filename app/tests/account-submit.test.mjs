@@ -327,3 +327,60 @@ test("protected cost checkout passes exact amounts, separate packing and actiona
     assert.equal((await post({ ...order, ...patch })).status, 400);
   }
 });
+
+test("personal consent is exclusive and a replacement shows only confirmed public price fields", async () => {
+  const quoted = {
+    ...checkout,
+    expectedTotal: undefined,
+    pricingVersion: 1,
+    quoteId: "Q".repeat(43),
+    packingState: "none",
+    expectedGoodsKop: 10000,
+    expectedTotalKop: 10000
+  };
+  for (const conflict of [
+    { expectedTotal: 100 },
+    { promoQuoteId: "a".repeat(64) },
+    { expectedTotalKop: null },
+    { pricingVersion: undefined },
+    { packingState: "unknown" },
+    { packingKop: 9 }
+  ])
+    assert.equal((await post({ ...quoted, ...conflict })).status, 400);
+  assert.equal(calls.length, 0);
+  assert.equal((await post(quoted)).status, 200);
+  assert.equal(calls[0].body.checkout.quoteId, quoted.quoteId);
+  const quote = {
+    pricingVersion: 1,
+    quoteId: "N".repeat(43),
+    expiresAt: Date.now() + 60000,
+    choice: "personal",
+    lines: [
+      {
+        ...checkout.items[0],
+        lineId: 1,
+        unitKop: 9000,
+        lineKop: 9000,
+        benefitLabel: "personal",
+        notice: null
+      }
+    ],
+    goodsKop: 9000,
+    savingsKop: 1000,
+    personalSavingsKop: 1000,
+    regularKop: 10000,
+    packingKop: 0,
+    totalKop: 9000,
+    packingState: "none",
+    canSubmit: true,
+    alternatives: []
+  };
+  globalThis.fetch = async () =>
+    Response.json(
+      { error: "TOTAL_CHANGED", quote: { ...quote, rule: "secret" } },
+      { status: 409 }
+    );
+  const result = await post(quoted);
+  assert.equal(result.status, 409);
+  assert.deepEqual(await result.json(), { error: "TOTAL_CHANGED", quote });
+});

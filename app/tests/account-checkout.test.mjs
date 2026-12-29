@@ -984,7 +984,7 @@ test("a late newer profile supersedes the written order defaults, without false 
   assert.equal(await saveOrderDefaults(intent, customer), "stale");
 });
 
-function activeCheckout(t) {
+function activeCheckout(t, loading = false) {
   const runner = createHookRunner();
   let formRunner = createHookRunner();
   let activeRunner = runner;
@@ -1124,6 +1124,12 @@ function activeCheckout(t) {
       alert = find(view, (node) => node?.props?.role === "alert");
       return find(view, (node) => node?.type === "save");
     });
+  if (loading) {
+    customer.status = "loading";
+    render();
+    assert.equal(entries, 0);
+    customer.status = "ready";
+  }
   assert.equal(render().checked, false);
   render().onChange(true);
   assert.equal(render().checked, true);
@@ -1337,7 +1343,8 @@ test("opening support in an order dismisses the global completion without redire
       Modal: Object.assign(() => null, { Header: "header" })
     },
     "../OrderHistory/OrderFacts": {},
-    "./OrderActions": {}
+    "./OrderActions": {},
+    "./OrderProposal": {}
   })(resolve(src, "componets/organisms/OrderDialog/index.tsx"));
   const props = receiptModal.view().review;
   const dialog = runner.render(() => OrderDialog(props));
@@ -1604,4 +1611,116 @@ test("a changed basket while opening a protected session cannot reserve the earl
   await submitting;
   assert.equal(helpers.readPendingOrderKey(), null);
   assert.equal(events.includes("/api/sendOrder"), false);
+});
+
+function personalCheckout(t) {
+  const checkout = activeCheckout(t);
+  const { customer, cart } = checkout;
+  customer.profile = {
+    ...customer.profile,
+    benefit: { mode: "percent", percent: 10 }
+  };
+  const quote = {
+    pricingVersion: 1,
+    quoteId: "Q".repeat(43),
+    canSubmit: true,
+    goodsKop: 19405,
+    expiresAt: Date.now() + 60000,
+    packingState: "none",
+    totalKop: 19405
+  };
+  cart.personal = {
+    active: true,
+    connect() {},
+    quote,
+    current: (session, delivery) =>
+      session === "one" && delivery === "warehouse"
+        ? cart.personal.quote
+        : null,
+    review: () => checkout.events.push("review")
+  };
+  cart.amountWithDiscount = 194.05;
+  checkout.switchBuyer();
+  return checkout;
+}
+
+test("personal approval binds both writes, then recovers a lost reply without persisting the price", async (t) => {
+  const { answers, submit, requests, cart, events } = personalCheckout(t);
+  answers.push(Response.json({ error: "UPSTREAM_ERROR" }, { status: 503 }));
+  await submit({ deliveryType: "warehouse" });
+  const draft = requests[0].body.checkout;
+  assert.equal(draft.quoteId, cart.personal.quote.quoteId);
+  assert.equal(draft.expectedGoodsKop, 19405);
+  assert.equal(draft.expectedTotalKop, 19405);
+  assert.equal(draft.expectedTotal, undefined);
+  const key = requests[1].body.idempotencyKey;
+  assert.deepEqual(requests[1].body, { ...draft, idempotencyKey: key });
+  assert.deepEqual(
+    JSON.parse(window.sessionStorage.getItem("pendingOrderKey")),
+    { key }
+  );
+  cart.personal.quote = null;
+  cart.hasUnavailableItems = true;
+  answers.push(Response.json({ ok: true, replayed: true, receipt: {} }));
+  await submit({ deliveryType: "warehouse" });
+  assert.deepEqual(requests.at(-1).body, {
+    ...draft,
+    idempotencyKey: key,
+    replayOnly: true
+  });
+  assert.ok(!events.includes("purchase"));
+});
+
+test("a changed personal price needs a new confirmation and a pending sale cannot clear a replacement basket", async (t) => {
+  const { answers, submit, requests, cart, events, helpers } =
+    personalCheckout(t);
+  answers.push(
+    Response.json(
+      { error: "TOTAL_CHANGED", quote: cart.personal.quote },
+      { status: 409 }
+    )
+  );
+  await submit({ deliveryType: "warehouse" });
+  assert.ok(events.includes("review"));
+  assert.equal(helpers.readPendingOrderKey(), null);
+  assert.equal(requests.length, 2);
+  const response = deferred();
+  answers.push(response.promise);
+  const sending = submit({ deliveryType: "warehouse" });
+  await flush();
+  cart.selectedProducts = { ...cart.selectedProducts };
+  response.resolve(Response.json({ ok: true, receipt: {} }));
+  await sending;
+  assert.equal(requests.length, 4);
+  assert.ok(!events.includes("clear"));
+});
+
+test("a typed code can correct a read-only lookup when the previous order exhausted stock", async (t) => {
+  const { cart, helpers, answers, submit, requests } = activeCheckout(t);
+  const key = "v2." + "k".repeat(43);
+  helpers.savePendingOrderKey(key);
+  cart.hasUnavailableItems = true;
+  cart.promo.edit(" WINTER ");
+  answers.push(
+    Response.json({
+      ok: true,
+      ref: "r".repeat(43),
+      replayed: true,
+      receipt: {}
+    })
+  );
+  await submit();
+  assert.equal(requests.at(-1).body.idempotencyKey, key);
+  assert.equal(requests.at(-1).body.replayOnly, true);
+  assert.equal(requests.at(-1).body.promocode, "WINTER");
+  assert.equal(
+    requests.some(({ body }) => body.checkout),
+    false
+  );
+});
+
+test("checkout waits for the buyer check before reporting the basket once", async (t) => {
+  const checkout = activeCheckout(t, true);
+  await flush();
+  assert.equal(checkout.entries(), 1);
 });

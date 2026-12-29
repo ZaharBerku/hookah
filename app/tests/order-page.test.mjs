@@ -355,3 +355,175 @@ test("delivery preview moves keyboard focus through review, cancel and save with
   ]);
   runner.unmount();
 });
+
+test("a proposal decision sends only the reviewed version, stale availability allows only decline", async (t) => {
+  const { walk } = await import("./support/contact-form.mjs");
+  const runner = createHookRunner();
+  const requests = [];
+  let refreshed = 0;
+  const answers = [
+    { error: "changed" },
+    { data: { outcome: { accepted: false } } }
+  ];
+  t.after(() => runner.unmount());
+  const { OrderProposal } = createLoader({
+    react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key, useLocale: () => "uk" },
+    "@/lib/orderClient": {
+      requestOrder: async (op, body) => {
+        requests.push([op, body]);
+        return answers.shift();
+      }
+    },
+    "@/componets/atoms/Button": { Button: "button" }
+  })(resolve(src, "componets/organisms/OrderDialog/OrderProposal.tsx"));
+  const proposal = {
+    proposalId: "P".repeat(43),
+    revision: 3,
+    lines: [
+      {
+        lineId: 1,
+        quantity: 2,
+        name: "Product",
+        unitKop: 19405,
+        lineKop: 38810
+      }
+    ],
+    previousTotalKop: 30000,
+    goodsKop: 38810,
+    packingKop: 0,
+    totalKop: 38810,
+    minimumLost: true
+  };
+  const render = () => {
+    const buttons = {};
+    const notices = [];
+    walk(
+      runner.render(() =>
+        OrderProposal({
+          order: { ...view, revision: proposal.revision, proposal },
+          sessionVersion: "v",
+          reload: () => refreshed++
+        })
+      ),
+      ({ type, props }) => {
+        if (type === "button" && !props.disabled)
+          buttons[props.children] = props.onClick;
+        if (typeof props.children === "string") notices.push(props.children);
+      }
+    );
+    return { buttons, notices };
+  };
+  const first = render();
+  assert.ok(first.notices.includes("minimumLost"));
+  await first.buttons.acceptChanges();
+  assert.equal(refreshed, 1);
+  assert.deepEqual(requests[0], [
+    "action",
+    {
+      command: {
+        kind: "decideProposal",
+        sessionVersion: "v",
+        ref,
+        expectedRevision: 3,
+        proposalId: proposal.proposalId,
+        decision: "accept"
+      }
+    }
+  ]);
+  assert.equal(render().buttons.acceptChanges, undefined);
+  Object.assign(proposal, {
+    revision: 4,
+    proposalId: "N".repeat(43),
+    unavailable: true
+  });
+  const blocked = render();
+  assert.ok(blocked.notices.includes("offerUnavailable"));
+  assert.equal(blocked.buttons.acceptChanges, undefined);
+  await blocked.buttons.declineChanges();
+  assert.equal(requests[1][1].command.decision, "decline");
+  assert.equal(refreshed, 2);
+});
+
+test("a proposal answer returns keyboard focus once, notices expire and background updates never take focus", async (t) => {
+  const { walk } = await import("./support/contact-form.mjs");
+  const runner = createHookRunner();
+  const previous = globalThis.document;
+  globalThis.document = { activeElement: null };
+  t.after(() => {
+    runner.unmount();
+    if (previous) globalThis.document = previous;
+    else delete globalThis.document;
+  });
+  let answer;
+  const { OrderProposal } = createLoader({
+    react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/lib/orderClient": { requestOrder: () => (answer = deferred()).promise },
+    "@/componets/atoms/Button": { Button: "button" }
+  })(resolve(src, "componets/organisms/OrderDialog/OrderProposal.tsx"));
+  const focus = [];
+  const order = { ...view };
+  function render() {
+    const page = {};
+    walk(
+      runner.render(() =>
+        OrderProposal({ order, sessionVersion: "v", reload: () => {} })
+      ),
+      ({ type, props }) => {
+        const node = {
+          focus: () => {
+            document.activeElement = node;
+            focus.push(props.children);
+          },
+          scrollIntoView() {}
+        };
+        if (type === "button")
+          page[props.children] = () => {
+            document.activeElement = node;
+            return props.onClick({ currentTarget: node });
+          };
+        if (props.role === "status") {
+          page.notice = props.children;
+          if (typeof props.ref === "function") props.ref(node);
+        }
+      }
+    );
+    return page;
+  }
+  const offer = () => {
+    order.revision++;
+    order.proposal = {
+      proposalId: String(order.revision),
+      revision: order.revision,
+      lines: [{ name: "Coal" }],
+      totalKop: 10
+    };
+  };
+  offer();
+  const first = render().acceptChanges();
+  render();
+  answer.resolve({ error: "changed" });
+  await first;
+  render();
+  offer();
+  assert.equal(render().notice, "offerChanged");
+  assert.deepEqual(focus, ["offerChanged"]);
+  offer();
+  assert.equal(render().notice, undefined);
+  const second = render().declineChanges();
+  answer.resolve({ data: { outcome: { accepted: false } } });
+  await second;
+  render();
+  delete order.proposal;
+  order.revision++;
+  render();
+  assert.deepEqual(focus, ["offerChanged", "offerDeclined"]);
+  offer();
+  const third = render().acceptChanges();
+  document.activeElement = {};
+  answer.resolve({ data: { outcome: { accepted: true } } });
+  await third;
+  render();
+  assert.deepEqual(focus, ["offerChanged", "offerDeclined"]);
+});

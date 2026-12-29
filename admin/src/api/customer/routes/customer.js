@@ -10,6 +10,7 @@ const route = (path, action) => ({
 module.exports = {
   routes: [
     route("auth/:action", "authenticate"),
+    route("quote", "quoteCart"),
     route("profile/read", "readProfile"),
     route("profile/update", "updateProfile"),
     route("history/read", "readHistory"),

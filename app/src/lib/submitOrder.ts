@@ -1,4 +1,5 @@
 import type { toOrderContact } from "@/lib/checkoutForm";
+import type { PricingConsent } from "@/lib/customerQuote";
 import {
   type OrderIdentity,
   type PendingOrder,
@@ -20,7 +21,10 @@ type Submission = {
   pending: PendingOrder | null;
   replayOnly: boolean;
   recoveryOnly?: boolean;
-  portal?: { version: 2; expectedTotal: number; contactMode: "call" };
+  portal?: { version: 2; contactMode: "call" } & (
+    | { expectedTotal: number }
+    | PricingConsent
+  );
   remember: (attempt: PendingOrder | null) => void;
 };
 
@@ -54,7 +58,11 @@ export async function submitOrder({
     const attempt = readOnly
       ? lookup(sentAt)
       : { key, identity: order, startedAt: sentAt };
-    save(attempt);
+    save(
+      portal && "pricingVersion" in portal
+        ? { ...attempt, consent: portal }
+        : attempt
+    );
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 25_000);
     try {

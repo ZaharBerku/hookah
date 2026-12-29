@@ -4,7 +4,6 @@ import { z } from "zod";
 import { accountError, privateJson, validAccountWrite } from "@/lib/accountApi";
 import { createOrderNotifier } from "@/lib/orderNotifier";
 import {
-  attemptKey,
   orderAmount,
   orderCustomer,
   orderError,
@@ -15,10 +14,7 @@ import { ordersPaused } from "@/lib/ordersPaused";
 import { acceptedProducts, type OrderDeps } from "@/lib/placeOrder";
 import { orderPortalEnabled, strapiOrderPortal } from "@/lib/strapi";
 
-const requestSchema = protectedCheckout.extend({
-  idempotencyKey: attemptKey,
-  replayOnly: z.boolean().optional()
-});
+const requestSchema = protectedCheckout(true);
 const accepted = z.object({
   ok: z.literal(true),
   receipt: z.object({

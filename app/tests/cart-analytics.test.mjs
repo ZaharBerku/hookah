@@ -2419,3 +2419,43 @@ test("a stale stock refresh stops waiting for a stalled check and ignores its la
   );
   assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
 });
+
+test("confirmed customer lines use actual UAH once without sending private terms or approximating unknown packing", () => {
+  const events = [];
+  const { trackCheckoutEntry } = createLoader({
+    "@/lib/storefrontAnalytics": {
+      trackCommerceEvent: (type, fields) => events.push({ type, fields })
+    }
+  })(resolve(src, "lib/cartAnalytics.ts"));
+  const cart = {
+    selectedProducts: { "202-coco": { quantity: 2 } },
+    cart: [coal],
+    personal: { active: true, blocked: true, quote: null }
+  };
+  trackCheckoutEntry(cart, "direct");
+  assert.equal(events.length, 0);
+  cart.personal.quote = {
+    lines: [
+      {
+        compositeId: "202-coco",
+        unitKop: 9005,
+        lineKop: 18010,
+        quantity: 2,
+        benefitLabel: "personal"
+      }
+    ],
+    totalKop: null,
+    quoteId: "secret"
+  };
+  trackCheckoutEntry(cart, "direct");
+  assert.equal(events.length, 0);
+  cart.personal.blocked = false;
+  cart.personal.quote.totalKop = 20010;
+  trackCheckoutEntry(cart, "direct");
+  assert.equal(events[0].fields.value, 200.1);
+  assert.equal(events[0].fields.items[0].price, 90.05);
+  assert.doesNotMatch(
+    JSON.stringify(events[0]),
+    /secret|benefit|personal|quote/
+  );
+});

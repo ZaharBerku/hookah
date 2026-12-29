@@ -1,0 +1,174 @@
+"use strict";
+
+const { buildOrderItems, NO_PROMO_CATEGORIES } = require("../api/order/utils/order-pricing");
+const { costTerms, costOrderItems } = require("../api/order/utils/order-cost");
+const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
+const { readProducts, isEligible } = require("../customer-account/eligibility");
+const { purchaseOf, costIssue } = require("../customer-account/purchase");
+
+function freezePromo(strapi, promo) {
+  if (!promo) return null;
+  return {
+    name: promo.name, documentId: promo.documentId, dateStart: promo.dateStart, dateEnd: promo.dateEnd,
+    minAmount: Number(promo.minAmount || 0), discount: promo.usePurchasePrice ? 0 : Number(promo.discount) || 0,
+    categories: promo.categories.map(({ documentId, name }) => ({ documentId, name }))
+      .sort((a, b) => a.documentId.localeCompare(b.documentId)),
+    terms: promo.usePurchasePrice ? costTerms(strapi, promo) : null,
+  };
+}
+
+async function inputs(strapi, trx, items, rows, rule, promo) {
+  const reviews = rule ? await readProducts(strapi, items.map(({ product }) => product.documentId), trx) : [];
+  const codes = promo?.terms && await costOrderItems(strapi, trx ?? strapi.db.connection, items, rows, buildOrderItems(items), promo.terms);
+  return items.map(({ product }, i) => ({
+    ...purchaseOf(product, rows), eligible: isEligible(reviews[i]?.product, rule, reviews[i]?.eligibility),
+    eligibilityVersion: reviews[i]?.eligibility?.version ?? null, code: codes?.[i] ?? null,
+  }));
+}
+
+const priceOf = (line) => lineAmountsKop(line).totalKop;
+
+function selectLine(regular, discounted, rule, state) {
+  const { purchaseKop, code, eligible } = state;
+  if (code?.promoPricing.status === "cost") return { line: code, source: "code" };
+  const standard = discounted ?? regular;
+  const fallback = {
+    line: standard, source: discounted ? "promo" : regular.discount ? "product" : "base",
+    notice: code?.promoPricing.status === "fallback" ? "ordinary" : null,
+  };
+  if (!rule || !eligible) return fallback;
+  if (rule.mode === "at_cost") {
+    const exception = costIssue(state, standard);
+    if (exception) return { ...fallback, notice: "ordinary", exception };
+    return { line: { ...standard, price: purchaseKop / 100, discount: 0 }, source: "at_cost", exact: true };
+  }
+  const best = priceOf(regular) < priceOf(standard)
+    ? { ...fallback, line: regular, source: regular.discount ? "product" : "base" } : fallback;
+  const personal = { ...regular, discount: rule.percent };
+  const limited = purchaseKop && lineAmountsKop(personal).unitKop < purchaseKop;
+  const unitKop = limited ? purchaseKop : lineAmountsKop(personal).unitKop;
+  if (unitKop * regular.quantity >= priceOf(best.line)) return best;
+  return {
+    line: limited ? { ...regular, price: unitKop / 100, discount: 0 } : personal,
+    exact: Boolean(limited), source: "personal", notice: limited ? "adjusted" : null,
+    comparisonUnitKop: lineAmountsKop(best.line).unitKop,
+  };
+}
+
+function priceLines(items, promo, rule, eligibility, offset = 0) {
+  const regular = buildOrderItems(items);
+  const costs = promo?.terms;
+  const decisions = [];
+  const order = regular.map((base, i) => {
+    const { product } = items[i];
+    const state = eligibility[i];
+    const lineId = offset + i + 1;
+    const applies = promo && !costs && !NO_PROMO_CATEGORIES.has(base.category) &&
+      promo.categories.some(({ name, documentId }) => name === base.category && product.category?.documentId === documentId);
+    const discounted = applies ? buildOrderItems([items[i]], { discount: promo.discount, categories: new Set([base.category]) })[0] : null;
+    const selected = selectLine(base, discounted, rule, { ...state, code: costs ? state.code : null });
+    const exact = Boolean(selected.exact || selected.source === "code");
+    const unitKop = Math.round(selected.line.price * 100);
+    const agreed = exact ? unitKop : lineAmountsKop(selected.line).unitKop;
+    decisions.push({
+      lineId, compositeId: base.compositeId, productDocumentId: product.documentId,
+      category: { documentId: product.category?.documentId ?? null, name: base.category },
+      purchaseKop: state.purchaseKop, eligible: state.eligible, eligibilityVersion: state.eligibilityVersion,
+      exception: selected.exception ?? state.exception, source: selected.source,
+      notice: selected.notice ?? null, comparisonUnitKop: selected.comparisonUnitKop ?? null,
+      originalPrice: base.price, productDiscount: base.discount,
+    });
+    return {
+      ...selected.line, lineId, salePricing: { exact, unitKop: agreed, baseKop: Math.round(base.price * 100) },
+      ...(costs && { promoPricing: state.code.promoPricing }),
+    };
+  });
+  if (promo) {
+    const plain = priceLines(items, null, rule, eligibility, offset);
+    for (const [i, decision] of decisions.entries()) {
+      const money = ({ price, discount, salePricing, promoPricing }) =>
+        ({ price, discount, salePricing, ...(promoPricing && { promoPricing }) });
+      decision.withCode = money(order[i]);
+      decision.withoutCode = { ...money(plain.order[i]), source: plain.decisions[i].source,
+        notice: plain.decisions[i].notice, comparisonUnitKop: plain.decisions[i].comparisonUnitKop };
+    }
+  }
+  return { order, decisions };
+}
+
+function summarize(order, decisions) {
+  let goodsKop = 0, savingsKop = 0, personalSavingsKop = 0;
+  const lines = order.map((item) => {
+    const { lineId, compositeId, quantity } = item;
+    const decision = decisions.find((entry) => entry.lineId === lineId);
+    const { unitKop, totalKop: lineKop, grossKop } = lineAmountsKop(item);
+    goodsKop += lineKop;
+    savingsKop += grossKop - lineKop;
+    if (decision.comparisonUnitKop != null) {
+      const comparison = Math.floor((decision.comparisonUnitKop / 100) * quantity) * 100;
+      personalSavingsKop += Math.max(0, comparison - lineKop);
+    }
+    return { lineId, compositeId, quantity, unitKop, lineKop, benefitLabel: decision.source, notice: decision.notice };
+  });
+  const unknown = lines.some(({ benefitLabel }) => benefitLabel === "at_cost");
+  const packingKop = unknown ? null : packingKopOf(order);
+  return {
+    lines, goodsKop, savingsKop, personalSavingsKop,
+    packingState: unknown ? "unknown" : packingKop ? "fixed" : "none",
+    packingKop, totalKop: unknown ? null : goodsKop + packingKop,
+  };
+}
+
+function selection(items, promo, rule, eligibility, requested) {
+  const conflict = promo?.terms && rule?.mode === "at_cost";
+  const choices = [...(rule ? ["personal"] : []), ...(promo?.terms ? ["code"] : []), "ordinary"];
+  const choice = choices.includes(requested) ? requested : choices[0];
+  const options = choices.map((kind) => {
+    const appliedRule = kind === "personal" ? rule : null;
+    const appliedPromo = promo?.terms && (kind === "ordinary" || (conflict && appliedRule)) ? null : promo;
+    const { order, decisions } = priceLines(items, appliedPromo, appliedRule, eligibility);
+    const value = { choice: kind, canSubmit: appliedRule?.mode !== "at_cost", ...summarize(order, decisions) };
+    return { value, order, decisions, appliedPromo, appliedRule };
+  });
+  const { value, order, decisions, appliedPromo, appliedRule } = options.find((entry) => entry.value.choice === choice);
+  const regular = priceLines(items, null, appliedRule, eligibility);
+  const quote = {
+    pricingVersion: 1, ...value, regularKop: summarize(regular.order, regular.decisions).totalKop,
+    alternatives: options.filter((entry) => entry.value !== value).map((entry) => entry.value),
+  };
+  return { quote, order, privateTerms: { rule: appliedRule, promo: appliedPromo, lines: decisions } };
+}
+
+async function addedPricing(strapi, trx, products, rows, sale) {
+  const { rule, promo, lines } = sale.privateTerms;
+  const eligibility = await inputs(strapi, trx, products, rows, rule, promo);
+  const { order, decisions } = priceLines(products, promo, rule, eligibility, lines.length);
+  return { items: order, decisions };
+}
+
+function revisedPricing(sale, nextLines, additions, reason) {
+  const { privateTerms, quote } = sale;
+  const lines = privateTerms.lines.concat(additions);
+  const applicable = nextLines.reduce((total, line) => {
+    const terms = lines[line.lineId - 1];
+    return NO_PROMO_CATEGORIES.has(terms.category.name) ? total : total + Math.floor(terms.originalPrice * line.quantity);
+  }, 0);
+  const minimumLost = Boolean(privateTerms.promo && applicable < privateTerms.promo.minAmount &&
+    (privateTerms.minimumLost || reason === "client_refused"));
+  const order = nextLines.map((line) => {
+    if (!privateTerms.promo) return line;
+    const terms = lines[line.lineId - 1];
+    const { price, discount, salePricing, promoPricing } = minimumLost ? terms.withoutCode : terms.withCode;
+    const current = { ...line, price, discount, salePricing };
+    if (promoPricing) current.promoPricing = promoPricing;
+    else delete current.promoPricing;
+    return current;
+  });
+  const prices = minimumLost ? lines.map((line) => ({ ...line, ...line.withoutCode })) : lines;
+  return {
+    order, quote: { pricingVersion: 1, choice: quote.choice, minimumLost, ...summarize(order, prices) },
+    privateTerms: { ...privateTerms, lines, minimumLost },
+  };
+}
+
+module.exports = { inputs, freezePromo, priceLines, summarize, selection, addedPricing, revisedPricing };

@@ -3,6 +3,11 @@
 const lineAmountsKop = (item) => {
   const price = Number(item?.price) || 0;
   const quantity = Number(item?.quantity) || 0;
+  if (item?.salePricing) {
+    const { unitKop, baseKop, exact } = item.salePricing;
+    const totalKop = exact ? unitKop * quantity : Math.floor((unitKop / 100) * quantity) * 100;
+    return { unitKop, totalKop, grossKop: Math.floor((baseKop / 100) * quantity) * 100 };
+  }
   if (item?.promoPricing?.status === "cost") {
     const unitKop = Math.round(price * 100);
     const totalKop = unitKop * quantity;

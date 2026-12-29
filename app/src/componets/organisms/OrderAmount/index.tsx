@@ -11,6 +11,8 @@ import { useStores } from "@/hooks";
 import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import { formatKop } from "@/lib/formatKop";
 
+import { CustomerAmount } from "./CustomerAmount";
+
 interface OrderAmountProps extends PropsWithChildren {
   title: string;
   handleCheckout: () => void;
@@ -18,6 +20,8 @@ interface OrderAmountProps extends PropsWithChildren {
   pendingText?: string;
   isSubmitting?: boolean;
   hasPendingOrder?: boolean;
+  lookupOnly?: boolean;
+  checkingAccount?: boolean;
   showItems?: boolean;
 }
 
@@ -37,15 +41,26 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     pendingText,
     isSubmitting,
     hasPendingOrder,
+    lookupOnly,
+    checkingAccount,
     showItems
   }) => {
     const { cart } = useStores();
     const { promo } = cart;
-    const quote = promo.cost;
-    const stockBlocked = cart.hasUnavailableItems && !hasPendingOrder;
+    const lookup = Boolean(showItems && hasPendingOrder && lookupOnly);
+    const personal = !lookup && cart.personal?.active ? cart.personal : null;
+    const quote = personal ? null : promo.cost;
+    const stockBlocked =
+      !hasPendingOrder &&
+      (cart.hasUnavailableItems || personal?.error === "OUT_OF_STOCK");
     const isBlocked =
       !hasPendingOrder &&
-      (stockBlocked || promo.blocked || cart.refreshing || cart.refreshFailed);
+      (stockBlocked ||
+        personal?.blocked ||
+        checkingAccount ||
+        promo.blocked ||
+        cart.refreshing ||
+        cart.refreshFailed);
     const messages = useCheckoutReadMessages();
     const t = useTranslations("OrderAmount");
     const tCart = useTranslations("Cart");
@@ -54,6 +69,9 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     const hasPrices = cart.cart.length > 0;
     const showTotal =
       hasPrices &&
+      !lookup &&
+      !checkingAccount &&
+      (!personal || personal.quote?.totalKop != null) &&
       !promo.blocked &&
       !cart.refreshing &&
       !cart.refreshFailed &&
@@ -66,7 +84,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     }
 
     return (
-      <div className="px-6 py-5 border-black border w-full border-opacity-10 flex flex-col gap-6 justify-between rounded-3xl flex-[40%]">
+      <div className="ph-no-capture min-w-0 px-6 py-5 border-black border w-full border-opacity-10 flex flex-col gap-6 justify-between rounded-3xl flex-[40%]">
         <Typography tag="h3" text={title} />
         {cart.refreshFailed && <CartRefreshNotice />}
         {children}
@@ -80,7 +98,15 @@ const OrderAmount: FC<OrderAmountProps> = observer(
             {messages.promocodeChanged}
           </p>
         )}
-        {showTotal && (
+        {checkingAccount && !lookup && (
+          <p role="status" className="text-sm">
+            {messages.checkingPrice}
+          </p>
+        )}
+        {personal && !checkingAccount && (
+          <CustomerAmount showItems={showItems} disabled={isSubmitting} />
+        )}
+        {showTotal && !personal && (
           <ul className="flex flex-col w-full gap-4 border-b border-black border-opacity-10 pb-5">
             {quote ? (
               <>
@@ -150,13 +176,13 @@ const OrderAmount: FC<OrderAmountProps> = observer(
             />
           </ul>
         )}
-        {quote && quote.totalKop >= quote.regularKop && (
+        {!lookup && quote && quote.totalKop >= quote.regularKop && (
           <p role="status" className="text-sm text-accent-content">
             {quote.packingKop ? messages.packingOffset : messages.noReduction}
           </p>
         )}
         {(hasPrices || promo.input) && (
-          <PromocodeField disabled={isSubmitting} />
+          <PromocodeField disabled={isSubmitting} lookup={lookup} />
         )}
         {showTotal && (
           <div
@@ -167,7 +193,12 @@ const OrderAmount: FC<OrderAmountProps> = observer(
               {quote ? t("labels.withCode") : t("labels.totalSum")}
             </span>
             <span className="text-xl font-bold text-black">
-              ₴{quote ? formatKop(quote.totalKop) : amountWithDiscount}
+              ₴
+              {personal?.quote?.totalKop != null
+                ? formatKop(personal.quote.totalKop)
+                : quote
+                  ? formatKop(quote.totalKop)
+                  : amountWithDiscount}
             </span>
           </div>
         )}
@@ -176,11 +207,13 @@ const OrderAmount: FC<OrderAmountProps> = observer(
             {tCart("checkoutBlocked")}
           </p>
         )}
-        {showItems && (stockBlocked || promo.error === "OUT_OF_STOCK") && (
-          <Button as="link" href="/cart" color="second" full>
-            {tCart("adjust")}
-          </Button>
-        )}
+        {showItems &&
+          !hasPendingOrder &&
+          (stockBlocked || promo.error === "OUT_OF_STOCK") && (
+            <Button as="link" href="/cart" color="second" full>
+              {tCart("adjust")}
+            </Button>
+          )}
         <Button
           className={"!min-h-11 md:!min-h-12"}
           type="button"
@@ -195,8 +228,10 @@ const OrderAmount: FC<OrderAmountProps> = observer(
                 aria-hidden="true"
                 className="w-4 h-4 rounded-full border-2 border-current border-t-transparent animate-spin motion-reduce:animate-none"
               />
-              {pendingText}
+              {lookup ? messages.checkingOrder : pendingText}
             </span>
+          ) : lookup ? (
+            messages.checkOrder
           ) : (
             textButton
           )}

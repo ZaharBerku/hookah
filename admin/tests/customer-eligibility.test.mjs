@@ -30,11 +30,12 @@ const model = async () => {
   return documentId;
 };
 const component = (accessory) => [{ __component: "products.accessory", accessory }];
-const accessory = async (category, target) => {
+const accessory = async (category, target, current = false) => {
   const { image } = await app.f.sharedRecords();
   const data = (locale) => ({
     name: "Variant " + locale, slug: randomUUID(), numberOf: 12, price: 600, purchasePrice: 357.83,
     category, previewImage: image.id, product: component(target),
+    ...(current && { currentProduct: { accessory: target } }),
   });
   const sku = await documents().create({ data: data("uk"), status: "published", locale: "uk" });
   await documents().update({ documentId: sku.documentId, data: data("ru"), status: "published", locale: "ru" });
@@ -132,6 +133,30 @@ test("published model and category identity survive drafts but never transfer to
   assert.equal(await allowed(sku, rule), false);
 });
 
+test("both model references must agree after a change to the product component alone", async () => {
+  const { documentId } = await app.strapi.documents(CATEGORY_UID).findFirst({ filters: { name: "accessory" }, status: "published" }) ??
+    await app.strapi.documents(CATEGORY_UID).create({ data: { name: "accessory" }, status: "published" });
+  const sku = await accessory(documentId, await model(), true);
+  await approve(sku);
+  assert.equal(await allowed(sku), true);
+  const replacement = await model();
+  for (const locale of locales) {
+    await documents().update({ documentId: sku.documentId, locale, status: "published", data: { product: component(replacement) } });
+  }
+  assert.equal(await allowed(sku), false);
+  assert.equal((await search(sku)).canApprove, false);
+  for (const locale of locales) {
+    await documents().update({ documentId: sku.documentId, locale, status: "published", data: { currentProduct: { accessory: replacement } } });
+  }
+  assert.equal(await allowed(sku), false);
+  await approve(sku);
+  assert.equal(await allowed(sku), true);
+});
+
+test("eligibility reads every variant component allowed by the product schema", () => {
+  assert.deepEqual(app.strapi.contentType(PRODUCT_UID).attributes.additionalInfo.components, ["additional.color"]);
+});
+
 test("pending first model link in a draft does not change the reviewed publication", async () => {
   const sku = await app.f.catalog.coal();
   await approve(sku);
@@ -200,4 +225,29 @@ test("an ambiguous composite ID in the same transaction excludes both products",
     await f.products().transacting(trx).where({ document_id: other.documentId }).update({ composite_id: other.compositeId });
   });
   assert.equal(await allowed(item), true);
+});
+
+test("maximum price exceptions are visible only to authorized reviewers and never expose amounts", async () => {
+  const { findProducts } = await import("../src/customer-account/eligibility.js");
+  const { translations } = await import("../src/admin/customers/translations.mjs");
+  const manager = { strapi: app.strapi, staffId: 1, canRead: true, canReviewProducts: true, canAtCost: false };
+  const sku = await app.f.createProduct({ name: "Reviewed", ruName: "Reviewed", price: 150, discount: 10, purchasePrice: 110.05 });
+  const approved = await approve(sku);
+  assert.equal(approved.eligible, true);
+  for (const [first, second, issue] of [
+    [null, null, "missing"], [0, 0, "missing"], [110, 111, "conflict"], [139.95, 139.95, "higher"], [135, 135, undefined]
+  ]) {
+    for (const [locale, purchase_price] of [["uk", first], ["ru", second]]) {
+      await app.f.products().where({ document_id: sku.documentId, locale }).update({ purchase_price });
+    }
+    const review = await search(sku);
+    assert.equal(review.eligible, true);
+    assert.equal(review.costIssue, issue);
+    assert.doesNotMatch(JSON.stringify(review), /purchasePrice|139\.95|unitKop|purchaseKop/);
+    if (issue) {
+      for (const messages of Object.values(translations)) assert.ok(messages["customers.cost_" + issue]);
+      const result = await findProducts(manager, { query: sku.compositeId });
+      assert.equal(result.products[0].costIssue, undefined);
+    }
+  }
 });

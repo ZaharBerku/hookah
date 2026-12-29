@@ -11,6 +11,8 @@ const { deliverStorefront } = require("../../../storefront/refresh");
 
 const { ORDER_UID, STATUS } = require("./order-domain");
 const { statusIntent, statusActor } = require("./order-status");
+const { missingStock, clearMissingStock } = require("../../../order-portal/changes");
+const { readPricing } = require("../../../customer-account/pricing-snapshot");
 const { recordEdit, contactFields } = require("../../../order-portal/events");
 const { getTable, tableOf } = require("./order-tables");
 const {
@@ -297,6 +299,7 @@ const isStockReserved = (row, orders) => {
 };
 
 const moveStock = async (
+  strapi,
   trx,
   products,
   row,
@@ -309,10 +312,17 @@ const moveStock = async (
   }
   const { items, complete } = readStockItems(row[orders.columns.order]);
   if (!shouldHold) {
+    if (row[orders.columns.checkoutVersion] === 2 && items.length) {
+      const missing = await missingStock(strapi, row[orders.columns.documentId]);
+      for (const { compositeId, quantity } of missing) {
+        const item = items.find((entry) => entry.compositeId === compositeId);
+        if (item) item.quantity = Math.max(0, item.quantity - quantity);
+      }
+    }
     const { unreleased, moved } = await releaseInTransaction(
       trx,
       products,
-      items,
+      items.filter((item) => item.quantity > 0),
       limitLockWait
     );
     return { shortages: [], unreleased, moved };
@@ -331,6 +341,9 @@ const moveStock = async (
     limitLockWait,
     hasTerms
   );
+  if (!shortages.length && row[orders.columns.checkoutVersion] === 2) {
+    await clearMissingStock(strapi, row[orders.columns.documentId]);
+  }
   return { shortages, unreleased: [], moved };
 };
 
@@ -369,9 +382,9 @@ const runLockedOrder = (strapi, orderId, action, shortageMessage) =>
   }, shortageMessage);
 
 // Hold the confirmed prices until the surrounding order transaction reserves stock.
-const prepareOrderData = (strapi, data) => data.order?.[0]?.promoQuoteId === undefined
+const prepareOrderData = (strapi, data, pricing) => !pricing && data.order?.[0]?.promoQuoteId === undefined
   ? priceOrderData(strapi, data)
-  : runWithStockLocks(strapi, ({ trx }) => priceOrderData(strapi, data, trx));
+  : runWithStockLocks(strapi, ({ trx }) => priceOrderData(strapi, data, trx, pricing));
 
 // A stock move commits only with a durable record of its publication: the publication itself or,
 // while the catalog state is busy, an intent published after the commit. Without either it fails.
@@ -411,7 +424,7 @@ const reserveStockForOrder = async (strapi, orderId) => {
         return { shortages: [] };
       const movesStock = !isStockReserved(row, orders);
       const { shortages, moved } = await moveStock(
-        trx,
+        strapi, trx,
         products,
         row,
         orders,
@@ -467,7 +480,9 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
     orderId,
     async ({ trx, row, orders, products, limitLockWait, onCommit }) => {
       const currentStatus = row[orders.columns.orderStatus];
-      const hasTerms = row[orders.columns.promoTerms] != null;
+      const hasSale = row[orders.columns.checkoutVersion] === 2 && (hasItems || hasPromo) &&
+        await readPricing(strapi, row[orders.columns.documentId], row[orders.columns.contentRevision]);
+      const hasTerms = hasSale || row[orders.columns.promoTerms] != null;
       if (hasTerms) {
         delete data.promocode;
         delete data.promocodeDiscount;
@@ -504,7 +519,7 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
         if (!Array.isArray(nextItems)) {
           throw invalidOrder("Order items must be a list");
         }
-        if (hasTerms || nextItems.some((item) => item?.promoPricing !== undefined || item?.promoQuoteId !== undefined)) {
+        if (hasTerms || nextItems.some((item) => item?.promoPricing !== undefined || item?.promoQuoteId !== undefined || item?.salePricing !== undefined)) {
           throw invalidOrder("Confirmed promo prices cannot be edited");
         }
         changes[orders.columns.order] = JSON.stringify(nextItems);
@@ -513,7 +528,7 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
         const shouldHold = nextStatus !== CANCELLED_STATUS;
         const movesStock = isStockReserved(row, orders) !== shouldHold;
         const moved = await moveStock(
-          trx,
+          strapi, trx,
           products,
           row,
           orders,

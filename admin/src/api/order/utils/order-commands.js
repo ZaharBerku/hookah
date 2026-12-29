@@ -52,6 +52,7 @@ const applyItems = async (strapi, order, command, author, matchesPost) => {
       outcome: "rejected", refusal: "orderCancelled", recovered: Number(order.statusCommentId) === author.commentMessageId,
     };
     case "edited": return { outcome: "rejected", refusal: "itemsEdited" };
+    case "proposed": return { outcome: "proposed" };
     case "stale":
     case "empties":
     case "rejected": return result;

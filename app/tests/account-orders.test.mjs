@@ -541,3 +541,32 @@ test("a paused checkout still reads history while a disabled portal hides the ne
     else process.env.ORDERS_PAUSED = previous;
   }
 });
+
+test("an authenticated decision needs no guest cookie and rejects injected terms", async () => {
+  const command = {
+    kind: "decideProposal",
+    ref,
+    sessionVersion,
+    expectedRevision: 2,
+    proposalId: "P".repeat(43),
+    decision: "accept"
+  };
+  globalThis.fetch = async (url, init) => {
+    assert.deepEqual(JSON.parse(init.body).command, command);
+    return Response.json({
+      outcome: { accepted: true },
+      view: {
+        ...record,
+        revision: 3,
+        contentRevision: 2
+      }
+    });
+  };
+  assert.equal((await call({ command }, cookie, "action")).status, 200);
+  assert.equal(
+    (await call({ command: { ...command, goodsKop: 1 } }, cookie, "action"))
+      .status,
+    400
+  );
+  assert.equal((await call({ command }, "", "action")).status, 403);
+});

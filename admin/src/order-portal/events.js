@@ -3,6 +3,7 @@
 const { isDeepStrictEqual } = require("node:util");
 const { withCustomerAccess } = require("../customer-account/types");
 const { updateBuyerIndex } = require("../customer-account/order-index");
+const { readPricing, savePricing } = require("../customer-account/pricing-snapshot");
 const { EVENT } = require("./types");
 
 const contactFields = ["name", "lastName", "phoneNumber", "deliveryType", "address", "department", "street", "house", "apartment"];
@@ -48,6 +49,10 @@ async function recordEdit(strapi, context, data, { status, statusChanged, reason
   }
   if (!touched.length && !statusChanged && !reasonChanged && !itemsChanged) return;
   const kind = statusChanged ? "status" : itemsChanged ? "items" : reasonChanged ? "reason" : "contact";
+  if (touched.length && !itemsChanged) {
+    const previous = await readPricing(strapi, row[c.documentId], row[c.contentRevision]);
+    if (previous) await savePricing(strapi, row[c.documentId], row[c.contentRevision] + 1, previous.quote, previous.privateTerms);
+  }
   await recordChange(strapi, context, kind, actor, {
     status, content: itemsChanged || touched.length > 0,
   });

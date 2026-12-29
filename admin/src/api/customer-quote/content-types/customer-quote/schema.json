@@ -1,0 +1,19 @@
+{
+  "kind": "collectionType",
+  "collectionName": "customer_quotes",
+  "info": { "singularName": "customer-quote", "pluralName": "customer-quotes", "displayName": "Customer Quote" },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "indexes": [{ "name": "customer_quotes_expires_at_idx", "columns": ["expires_at"] }],
+  "attributes": {
+    "quoteId": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "customerId": {"type": "string", "required": true, "private": true},
+    "sessionVersion": {"type": "string", "required": true, "private": true},
+    "choice": {"type": "string", "required": true, "private": true},
+    "fingerprint": {"type": "string", "required": true, "private": true},
+    "expiresAt": {"type": "biginteger", "required": true, "private": true}
+  }
+}

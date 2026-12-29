@@ -47,15 +47,16 @@ module.exports = {
       delete data.cancelReason;
       dropPaymentMarks(data);
     }
-    await prepareOrderData(strapi, data);
-    const checkout = submission.getStore();
-    if (checkout) {
+    await portalCall.run(true, () => enforceOrderLimit(strapi, data));
+    const context = submission.getStore();
+    await prepareOrderData(strapi, data, context?.pricing);
+    const checkout = context?.checkout;
+    if (checkout && !context.pricing) {
       const { amountWithDiscount } = orderAmounts(data.order);
       if (amountWithDiscount !== checkout.expectedTotal) {
         throw new PortalError(409, "TOTAL_CHANGED", { expectedTotal: amountWithDiscount });
       }
     }
-    await portalCall.run(true, () => enforceOrderLimit(strapi, data));
   },
   async afterCreate(event) {
     const { result } = event;

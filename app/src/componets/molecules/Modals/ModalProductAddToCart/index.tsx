@@ -17,19 +17,35 @@ import { formatKop } from "@/lib/formatKop";
 import { dismissMiniCart } from "@/lib/miniCartPrompt";
 import { modalNames } from "@/utils/variables";
 
+const CartAccount = dynamic(
+  () =>
+    import("../../../organisms/OrderAmount/CartAccount").then(
+      (module) => module.CartAccount
+    ),
+  { ssr: false }
+);
+const CustomerAmount = dynamic(
+  () =>
+    import("../../../organisms/OrderAmount/CustomerAmount").then(
+      (module) => module.CustomerAmount
+    ),
+  { ssr: false }
+);
+
 const ListCartCard = dynamic(() => import("../../../organisms/ListCartCard"), {
   ssr: false,
   loading: () => <ListCartCardSkeleton />
 });
 
 export interface ModalProductAddToCartProps {
+  account?: boolean;
   onClose: () => void;
   open: boolean;
   data: { compositeId: string };
 }
 
 const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
-  ({ open, onClose: closeModal, data }) => {
+  ({ open, onClose: closeModal, data, account }) => {
     const titleId = useId();
     const t = useTranslations();
     const messages = useCheckoutReadMessages();
@@ -37,7 +53,8 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
     const locale = useLocale() as "uk" | "ru";
     const { loading, refetchProductsInTheCart } = cart;
     const { promo } = cart;
-    const quote = promo.cost;
+    const personal = cart.personal?.active ? cart.personal : null;
+    const quote = personal ? null : promo.cost;
     const numberOfProductsInCart = cart.calculeteTotalProductQuantity();
     const onClose = () => {
       dismissMiniCart();
@@ -70,7 +87,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
         labelledBy={titleId}
         classes={{
           container:
-            "flex flex-col w-full gap-4 max-w-2xl !max-h-[90dvh] !overflow-hidden md:gap-6 [@media(max-height:500px)]:!overflow-auto"
+            "ph-no-capture flex flex-col w-full gap-4 max-w-2xl !max-h-[90dvh] !overflow-hidden md:gap-6 [@media(max-height:500px)]:!overflow-auto"
         }}
         open={open}
         onClose={onClose}
@@ -104,6 +121,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
           </h2>
         </Modal.Header>
         <Modal.Body className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 [@media(max-height:500px)]:flex-none [@media(max-height:500px)]:overflow-visible">
+          {account && open && <CartAccount />}
           {cart.refreshFailed && <CartRefreshNotice />}
           <span>
             {t("ModalProductAddToCart.product-in-cart")}:{" "}
@@ -125,6 +143,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
               />
             )}
           </div>
+          {personal && <CustomerAmount compact />}
           {promo.input && (
             <div className="flex flex-col items-end text-sm">
               {quote && quote.totalKop >= quote.regularKop && (
@@ -166,6 +185,7 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
           )}
         </Modal.Body>
         {!promo.blocked &&
+          (!personal || personal.quote?.totalKop != null) &&
           !cart.refreshing &&
           !cart.refreshFailed &&
           !cart.missingItems.length && (
@@ -184,7 +204,12 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
                   :
                 </span>{" "}
                 <span className="text-primary-text font-bold text-base-xl-serif">
-                  ₴{quote ? formatKop(quote.totalKop) : cart.amountWithDiscount}
+                  ₴
+                  {personal?.quote?.totalKop != null
+                    ? formatKop(personal.quote.totalKop)
+                    : quote
+                      ? formatKop(quote.totalKop)
+                      : cart.amountWithDiscount}
                 </span>
               </div>
             </>

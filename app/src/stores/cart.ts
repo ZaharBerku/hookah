@@ -21,6 +21,7 @@ import {
 import type { LocalizationType } from "@/utils/types";
 import { localStorageKeys, modalNames } from "@/utils/variables";
 
+import { CartPricing } from "./cartPricing";
 import { CartPromo } from "./cartPromo";
 import type { RootStore } from "./index";
 
@@ -31,6 +32,7 @@ export class Cart {
   refreshing = false;
   refreshFailed = false;
   readonly promo: CartPromo;
+  readonly personal: CartPricing;
   private locale: LocalizationType | null = null;
   store: RootStore;
   private startedRefetch = 0;
@@ -44,6 +46,7 @@ export class Cart {
   constructor(store: RootStore) {
     this.store = store;
     this.promo = new CartPromo(this);
+    this.personal = new CartPricing(this);
     makeObservable(this, {
       selectedProducts: observable,
       cart: observable,
@@ -183,6 +186,7 @@ export class Cart {
     this.coversSelection();
 
   clearCart = ({ keepPromo = false } = {}) => {
+    this.personal.reset();
     if (!keepPromo) this.promo.edit("");
     this.appliedRefetch = ++this.startedRefetch;
     this.loading = this.refreshing = false;
@@ -249,6 +253,13 @@ export class Cart {
   }
 
   calculeteSumProductsWithDiscount = () => {
+    const personal = this.personal.quote;
+    if (personal) {
+      return {
+        amount: (personal.goodsKop + personal.savingsKop) / 100,
+        amountWithDiscount: (personal.totalKop ?? personal.goodsKop) / 100
+      };
+    }
     const quote = this.promo.cost;
     if (quote) {
       return {

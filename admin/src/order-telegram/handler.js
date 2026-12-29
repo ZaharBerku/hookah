@@ -205,7 +205,9 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const { outcome, repeated, refusal, problems, productProblems } = result;
     if (payment && refusal === "edited") await reply(messageId, PAYMENT_REPLIES.edited);
     if (outcome === "ignored" || outcome === "note") return outcome;
-    if (outcome === "stale") {
+    if (outcome === "proposed") {
+      await reply(messageId, REPLIES.proposed);
+    } else if (outcome === "stale") {
       await reply(messageId, REPLIES.stale, { privateReply: shippingNote });
     } else if (outcome === "failed") {
       const shortage = items

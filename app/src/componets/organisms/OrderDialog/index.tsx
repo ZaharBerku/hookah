@@ -16,6 +16,7 @@ import {
   linkClass
 } from "../OrderHistory/OrderFacts";
 import { OrderActions } from "./OrderActions";
+import { OrderProposal } from "./OrderProposal";
 
 const sectionClass = "flex flex-col gap-3 border-t border-secondary pt-5";
 const headingClass = "text-base-lg font-bold";
@@ -279,6 +280,13 @@ export function OrderDialog({
                 </details>
               )}
             </section>
+            <OrderProposal
+              key={order.ref}
+              order={order}
+              sessionVersion={sessionVersion}
+              reload={reload}
+              deny={deny}
+            />
             <Timeline events={order.timeline} />
             <OrderActions
               key={order.contentRevision}

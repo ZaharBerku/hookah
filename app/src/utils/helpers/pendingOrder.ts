@@ -1,3 +1,4 @@
+import type { PricingConsent } from "@/lib/customerQuote";
 import type { PromoItem } from "@/lib/promoQuote";
 
 import { createIdempotencyKey } from "./createIdempotencyKey";
@@ -21,6 +22,7 @@ export type OrderIdentity = {
 export type PendingOrder = {
   key: string;
   identity?: OrderIdentity;
+  consent?: PricingConsent;
   startedAt?: number;
   replayOnly?: boolean;
   refused?: boolean;

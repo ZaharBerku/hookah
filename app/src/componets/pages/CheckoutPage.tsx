@@ -45,6 +45,7 @@ import {
   saveOrderDefaults,
   toDefaultDelivery
 } from "@/lib/customerDelivery";
+import type { PricingConsent } from "@/lib/customerQuote";
 import { formatKop } from "@/lib/formatKop";
 import { isOrderId } from "@/lib/orderDiagnostics";
 import { formatRetryTime } from "@/lib/retryTime";
@@ -113,6 +114,15 @@ const Checkout = observer((props: CheckoutProps) => {
   return <CheckoutForm key={props.session?.key} {...props} order={order} />;
 });
 
+function pendingAction(saved: PendingOrder | null, sessionKey?: number) {
+  if (!saved) return null;
+  return {
+    lookup: Boolean(saved.consent || saved.replayOnly || !saved.identity),
+    versioned: saved.key.startsWith("v2."),
+    sessionKey
+  };
+}
+
 function useOrder({
   notices,
   ordersPaused = false,
@@ -136,7 +146,7 @@ function useOrder({
     if (cart.refreshFailed) notify(messagesForRead.cart);
     else if (promo.error === "UNAVAILABLE") notify(messagesForRead.promocode);
     else if (promo.blocked && !promo.name && !promo.error)
-      notify(messagesForRead.applyOrRemove);
+      toast(messagesForRead.applyOrRemove, { className: "ph-no-capture" });
     else notify(messagesForRead.checkTotal);
   };
   const notifyUncertain = () =>
@@ -151,8 +161,8 @@ function useOrder({
   const attempt = useRef<PendingOrder | null>(null);
   const isSubmitting = useRef(false);
   const checkoutEntry = useRef<CheckoutEntry | null>(null);
-  const [hasPendingOrder, setHasPendingOrder] = useState(
-    () => unresolvedOrder() !== null
+  const [pendingState, setPendingState] = useState(() =>
+    pendingAction(unresolvedOrder(), session?.key)
   );
   const [paused, setPaused] = useState(ordersPaused);
   const [limitedUntil, setLimitedUntil] = useState<string | null>(null);
@@ -166,11 +176,29 @@ function useOrder({
   const asGuest =
     !buyer && guestReview !== null && guestReview === (session?.key ?? 0);
 
+  const pricingVersion =
+    buyer?.profile.benefit && portal ? buyer.sessionVersion : undefined;
+  const lookupOnly = Boolean(
+    pendingState &&
+      (pendingState.lookup ||
+        cart.hasUnavailableItems ||
+        promo.blocked ||
+        pricingVersion ||
+        (pendingState.versioned
+          ? pendingState.sessionKey !== session?.key
+          : portal || buyer))
+  );
+
+  useEffect(() => {
+    if (attempt.current?.key.startsWith("v2."))
+      attempt.current = { key: attempt.current.key };
+  }, [session?.key]);
+
   const startNew = () => {
     if (isSubmitting.current) return;
     if (readPendingOrderKey() === attempt.current?.key) clearPendingOrderKey();
     attempt.current = null;
-    setHasPendingOrder(false);
+    setPendingState(null);
     setReview(null);
     setGuestReview(buyer ? null : session?.key ?? 0);
     void refetchProductsInTheCart();
@@ -204,10 +232,26 @@ function useOrder({
         return;
       }
       if (review === "unused") setReview(null);
+      const currentPrice = () =>
+        pricingVersion
+          ? cart.personal.current(pricingVersion, values.deliveryType)
+          : null;
+      const quote = currentPrice();
+      const consent: PricingConsent | undefined = pending
+        ? pending.consent
+        : quote
+          ? {
+              pricingVersion: 1,
+              quoteId: quote.quoteId,
+              expectedGoodsKop: quote.goodsKop,
+              expectedTotalKop: quote.totalKop,
+              packingState: quote.packingState
+            }
+          : undefined;
       const identity = (): OrderIdentity => ({
         items: cart.orderItems,
         promocode: promo.name || undefined,
-        promoQuoteId: promo.cost?.quoteId
+        promoQuoteId: consent ? undefined : promo.cost?.quoteId
       });
       const confirmed = pending?.identity ?? identity();
       const context = cart.pricingContext;
@@ -215,6 +259,8 @@ function useOrder({
       const selection = cart.selectedProducts;
       let refreshId = cart.refreshId;
       const matches = () =>
+        (!pricingVersion || Boolean(quote && currentPrice() === quote)) &&
+        customer?.status !== "loading" &&
         !promo.syncCookie() &&
         !promo.blocked &&
         !cart.refreshing &&
@@ -230,7 +276,11 @@ function useOrder({
       }
       const expectedTotal = cart.amountWithDiscount;
       const protection = versioned
-        ? ({ version: 2, expectedTotal, contactMode: "call" } as const)
+        ? ({
+            version: 2,
+            contactMode: "call",
+            ...(consent ?? { expectedTotal })
+          } as const)
         : undefined;
       const contact = toOrderContact(values);
       const checkout = {
@@ -308,7 +358,11 @@ function useOrder({
             notifyUnavailable(cart.unavailableItems.map(({ name }) => name));
             return false;
           }
-          if (versioned && cart.amountWithDiscount !== expectedTotal) {
+          if (
+            versioned &&
+            !consent &&
+            cart.amountWithDiscount !== expectedTotal
+          ) {
             notify(
               t("CheckOut.totalChanged", {
                 total: formatKop(Math.round(cart.amountWithDiscount * 100))
@@ -329,7 +383,13 @@ function useOrder({
         recoveryOnly ||
         !matches() ||
         cart.hasUnavailableItems ||
-        Boolean(pending && (!pending.identity || pending.replayOnly));
+        Boolean(
+          pending &&
+            (!pending.identity ||
+              pending.replayOnly ||
+              pending.consent ||
+              pricingVersion)
+        );
       if (!pending && replayOnly) {
         if (readPendingOrderKey() === key) clearPendingOrderKey();
         notifyUnconfirmed();
@@ -337,7 +397,10 @@ function useOrder({
       }
       const order =
         pending && !pending.identity
-          ? { items: cart.orderItems, promocode: promo.name || undefined }
+          ? {
+              items: cart.orderItems,
+              promocode: promo.name || promo.input.trim() || undefined
+            }
           : confirmed;
       const input = promo.input;
       if (!replayOnly) promo.acknowledge();
@@ -351,9 +414,16 @@ function useOrder({
         recoveryOnly,
         portal: protection,
         remember: (next) => {
-          attempt.current = next;
+          attempt.current =
+            next && session && !session.current() ? { key: next.key } : next;
         }
       });
+      if (
+        session &&
+        !session.current() &&
+        (consent || selection !== cart.selectedProducts)
+      )
+        return;
       setPaused(result.error === "ORDERS_PAUSED");
       const retryTime =
         result.error === "ORDER_LIMIT"
@@ -379,6 +449,7 @@ function useOrder({
             cart
           );
         const basketChanged =
+          selection !== cart.selectedProducts ||
           cart.orderItems.length !== order.items.length ||
           order.items.some(
             ({ compositeId, quantity }) =>
@@ -455,11 +526,21 @@ function useOrder({
         setReview("access");
         notify(notices.cookiesRequired);
       } else if (result.error === "TOTAL_CHANGED") {
-        notify(
-          t("CheckOut.totalChanged", {
-            total: formatKop(Math.round(result.expectedTotal * 100))
-          })
-        );
+        if (selection !== cart.selectedProducts || terms !== promo.confirmation)
+          return;
+        if (result.quote || consent) {
+          if (pricingVersion) cart.personal.review();
+          else customer?.retry();
+          toast(messagesForRead.checkTotal, { className: "ph-no-capture" });
+        } else {
+          notify(
+            typeof result.expectedTotal === "number"
+              ? t("CheckOut.totalChanged", {
+                  total: formatKop(Math.round(result.expectedTotal * 100))
+                })
+              : messagesForRead.checkTotal
+          );
+        }
         await refetchProductsInTheCart();
       } else if (result.error === "ORDERS_PAUSED") {
         notify(t("CheckOut.ordersPaused"), {
@@ -523,8 +604,11 @@ function useOrder({
     } finally {
       isSubmitting.current = false;
       setSending(false);
-      setHasPendingOrder(
-        unresolvedOrder(attempt.current ?? readPendingOrder()) !== null
+      setPendingState(
+        pendingAction(
+          unresolvedOrder(attempt.current ?? readPendingOrder()),
+          session?.key
+        )
       );
     }
   };
@@ -532,24 +616,30 @@ function useOrder({
   useEffect(() => {
     checkoutEntry.current ??= takeCheckoutEntry();
     void refetchProductsInTheCart({ locale: language });
-    const disconnect = promo.connect();
-    const stop = when(
-      () => !cart.refreshing && !promo.blocked,
+    return promo.connect();
+  }, [cart, language, promo, refetchProductsInTheCart]);
+
+  useEffect(() => {
+    if (!checkoutEntry.current || customer?.status === "loading") return;
+    return when(
+      () =>
+        !cart.refreshing &&
+        !promo.blocked &&
+        !cart.personal?.blocked &&
+        (!pricingVersion || cart.personal.active),
       () => {
         if (checkoutEntry.current)
           trackCheckoutEntry(cart, checkoutEntry.current);
         checkoutEntry.current = null;
       }
     );
-    return () => {
-      stop();
-      disconnect();
-    };
-  }, [cart, language, promo, refetchProductsInTheCart]);
+  }, [cart, customer?.status, pricingVersion, promo]);
 
   return {
     handleSubmit,
-    hasPendingOrder,
+    hasPendingOrder: pendingState !== null,
+    lookupOnly,
+    pricingVersion,
     paused,
     limitedUntil,
     sending,
@@ -595,6 +685,13 @@ function CheckoutForm({
     onSubmit: (values) => handleSubmit(values, save),
     validationSchema
   });
+
+  const { cart } = useStores();
+  const delivery = order.pricingVersion ? formik.values.deliveryType : null;
+  useEffect(() => {
+    if (order.pricingVersion && delivery)
+      return cart.personal.connect(order.pricingVersion, delivery);
+  }, [cart, delivery, order.pricingVersion]);
 
   const defaults = useCheckoutDefaults(
     buyer?.profile ?? null,
@@ -666,6 +763,8 @@ function CheckoutForm({
           pendingText={t("Button.Order.pending")}
           isSubmitting={sending || formik.isSubmitting}
           hasPendingOrder={hasPendingOrder}
+          lookupOnly={order.lookupOnly}
+          checkingAccount={customer?.status === "loading"}
         >
           {limitedUntil && <OrderLimitNotice time={limitedUntil} />}
           {order.review && (

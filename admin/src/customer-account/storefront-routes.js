@@ -5,7 +5,8 @@ const { isApiToken } = require("../net/request-gate");
 const { AccountError, AVATAR, CUSTOMER, enabled, withCustomerAccess } = require("./types");
 const { isDigest, readSession, requireSession } = require("./sessions");
 const { runAuth } = require("./auth");
-const { limitIp, limitAddress } = require("./limits");
+const { quoteCart } = require("./quote");
+const { limitIp, limitAddress, limitOrderReadIp, limitOrderReader } = require("./limits");
 const { enabled: portalEnabled } = require("../order-portal/types");
 const { runTransaction } = require("../database/transaction");
 const { attachGuestOrders, closeHistory, readHistory, requestHistoryReview } = require("./claims");
@@ -91,6 +92,16 @@ const operations = {
   readHistory: history(readHistory, ["eligibleOnly"]),
   requestHistory: history(requestHistoryReview),
   attachHistory: history(attachGuestOrders, ["refs", "phoneRevision"]),
+  quoteCart: {
+    fields: ["sessionVersion", "lines", "promocode", "delivery", "choice"],
+    proofs: ["sessionDigest"],
+    run: async (strapi, body) => {
+      await limitOrderReadIp(strapi, body.ip);
+      const actor = await reader(strapi, body);
+      await limitOrderReader(strapi, "quote", actor.sessionVersion);
+      return change(strapi, body, (current) => quoteCart(current, body.input));
+    },
+  },
   readProfile: {
     fields: [],
     run: async (strapi, body) => {

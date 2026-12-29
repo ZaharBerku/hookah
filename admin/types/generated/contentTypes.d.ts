@@ -1591,6 +1591,61 @@ export interface ApiCustomerPriceRuleCustomerPriceRule
   };
 }
 
+export interface ApiCustomerQuoteCustomerQuote
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'customer_quotes';
+  info: {
+    displayName: 'Customer Quote';
+    pluralName: 'customer-quotes';
+    singularName: 'customer-quote';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    choice: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    customerId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    expiresAt: Schema.Attribute.BigInteger &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    fingerprint: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::customer-quote.customer-quote'
+    > &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    quoteId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    sessionVersion: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiCustomerSessionCustomerSession
   extends Struct.CollectionTypeSchema {
   collectionName: 'customer_sessions';
@@ -2377,6 +2432,110 @@ export interface ApiOrderPostOrderPost extends Struct.CollectionTypeSchema {
       }>;
     text: Schema.Attribute.Text;
     threadMessageId: Schema.Attribute.BigInteger;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiOrderPricingOrderPricing
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'order_pricings';
+  info: {
+    displayName: 'Order Pricing';
+    pluralName: 'order-pricings';
+    singularName: 'order-pricing';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    contentRevision: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-pricing.order-pricing'
+    > &
+      Schema.Attribute.Private;
+    orderDocumentId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    privateTerms: Schema.Attribute.JSON &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    quote: Schema.Attribute.JSON &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    saleKey: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiOrderProposalOrderProposal
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'order_proposals';
+  info: {
+    displayName: 'Order Proposal';
+    pluralName: 'order-proposals';
+    singularName: 'order-proposal';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-proposal.order-proposal'
+    > &
+      Schema.Attribute.Private;
+    orderDocumentId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    payload: Schema.Attribute.JSON &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    proposalId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    publishedAt: Schema.Attribute.DateTime;
+    revision: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    state: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -4418,6 +4577,7 @@ declare module '@strapi/strapi' {
       'api::customer-order.customer-order': ApiCustomerOrderCustomerOrder;
       'api::customer-price-eligibility.customer-price-eligibility': ApiCustomerPriceEligibilityCustomerPriceEligibility;
       'api::customer-price-rule.customer-price-rule': ApiCustomerPriceRuleCustomerPriceRule;
+      'api::customer-quote.customer-quote': ApiCustomerQuoteCustomerQuote;
       'api::customer-session.customer-session': ApiCustomerSessionCustomerSession;
       'api::customer.customer': ApiCustomerCustomer;
       'api::filter.filter': ApiFilterFilter;
@@ -4434,6 +4594,8 @@ declare module '@strapi/strapi' {
       'api::order-event.order-event': ApiOrderEventOrderEvent;
       'api::order-incoming.order-incoming': ApiOrderIncomingOrderIncoming;
       'api::order-post.order-post': ApiOrderPostOrderPost;
+      'api::order-pricing.order-pricing': ApiOrderPricingOrderPricing;
+      'api::order-proposal.order-proposal': ApiOrderProposalOrderProposal;
       'api::order-refresh.order-refresh': ApiOrderRefreshOrderRefresh;
       'api::order-session.order-session': ApiOrderSessionOrderSession;
       'api::order.order': ApiOrderOrder;

@@ -3,6 +3,7 @@
 const { isDeepStrictEqual } = require("node:util");
 const { runTransaction } = require("../database/transaction");
 const { auditPrice } = require("./audit");
+const { purchaseOf, costIssue } = require("./purchase");
 const { fingerprint } = require("./email");
 const { AccountError, ELIGIBILITY } = require("./types");
 
@@ -88,11 +89,19 @@ function identity(rows) {
   return { ...item, names: { uk: uk.name, ru: ru.name } };
 }
 
-async function readProducts(strapi, ids) {
+async function lockDecisions(trx, ids) {
+  if (trx?.client.dialect !== "postgresql" || !ids.length) return;
+  await trx.raw("select pg_advisory_xact_lock(?, hashtext(id)) from (select unnest(?::text[]) as id order by id) ids",
+    [815_200_520, ids]);
+}
+
+async function readProducts(strapi, ids, trx, includeCosts = false) {
   if (!ids.length) return [];
+  await lockDecisions(trx, ids);
   const [rows, decisions] = await Promise.all([
     strapi.db.query(PRODUCT).findMany({
-      select: ["id", "documentId", "name", "locale", "odId", "compositeId"],
+      select: ["id", "documentId", "name", "locale", "odId", "compositeId",
+        ...(includeCosts ? ["publishedAt", "price", "discount", "purchasePrice"] : [])],
       where: { ...published, documentId: { $in: ids } }, populate,
     }),
     strapi.db.query(ELIGIBILITY).findMany({
@@ -109,7 +118,9 @@ async function readProducts(strapi, ids) {
     const item = identity(versions);
     const ambiguous = item && owners.some((row) => row.compositeId === item.compositeId && row.documentId !== productDocumentId);
     const product = ambiguous ? null : item;
-    return { productDocumentId, product, eligibility, row: versions[0] };
+    const row = versions.find((item) => item.locale === "uk") ?? versions[0];
+    const issue = product && includeCosts && costIssue(purchaseOf(row, versions), { ...row, quantity: 1 });
+    return { productDocumentId, product, eligibility, row, issue };
   });
 }
 
@@ -118,11 +129,11 @@ async function readEligibility(strapi, productDocumentId) {
   return { product, eligibility };
 }
 
-function productCard(strapi, { productDocumentId, product, eligibility, row }) {
+function productCard(strapi, { productDocumentId, product, eligibility, row, issue }) {
   const version = eligibility?.version ?? 0;
   const decision = eligibility?.decision ?? "unreviewed";
   return {
-    productDocumentId, version, decision,
+    productDocumentId, version, decision, ...(issue && { costIssue: issue }),
     name: product?.names.uk ?? row?.name ?? eligibility?.identity.names.uk,
     nameRu: product?.names.ru,
     modelDocumentId: product?.modelDocumentId,
@@ -158,7 +169,7 @@ async function findProducts(manager, { query, reviewed = false, page = 1 }) {
       }).distinct({ id: "document_id" }).orderBy("id");
   }
   const rows = await request.offset((page - 1) * 20).limit(21);
-  const items = await readProducts(strapi, rows.slice(0, 20).map(({ id }) => id));
+  const items = await readProducts(strapi, rows.slice(0, 20).map(({ id }) => id), null, manager.canAtCost);
   return { products: items.map((item) => productCard(strapi, item)), more: rows.length > 20 };
 }
 
@@ -169,10 +180,8 @@ async function setEligibility(manager, { productDocumentId, expectedVersion, rev
     !Number.isSafeInteger(expectedVersion) || expectedVersion < 0 || typeof reviewKey !== "string" ||
     !["approved", "restricted", "revoked"].includes(decision)) throw invalid();
   return runTransaction(strapi, async (trx) => {
-    if (trx.client.dialect === "postgresql") {
-      await trx.raw("select pg_advisory_xact_lock(?, hashtext(?))", [815_200_520, productDocumentId]);
-    }
-    const [state] = await readProducts(strapi, [productDocumentId]);
+    await lockDecisions(trx, [productDocumentId]);
+    const [state] = await readProducts(strapi, [productDocumentId], null, manager.canAtCost);
     const card = productCard(strapi, state);
     const previous = state.eligibility;
     if (expectedVersion !== card.version || reviewKey !== card.reviewKey) throw changed();
@@ -189,4 +198,4 @@ async function setEligibility(manager, { productDocumentId, expectedVersion, rev
   });
 }
 
-module.exports = { isEligible, readEligibility, allowedCategories, matchesCategory, validRule, findProducts, setEligibility };
+module.exports = { isEligible, readProducts, readEligibility, allowedCategories, matchesCategory, validRule, findProducts, setEligibility };

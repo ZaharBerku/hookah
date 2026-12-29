@@ -91,9 +91,10 @@ function portalHandlers(strapi) {
     try {
       const { auth } = ctx.state;
       const body = ctx.request.body;
-      const accountRead = name === "portalQuery" && body?.sessionDigest === undefined && isDigest(body?.customerSessionDigest);
+      const accountOnly = (name === "portalQuery" || (name === "portalAction" && body?.command?.kind === "decideProposal")) &&
+        body?.sessionDigest === undefined && isDigest(body?.customerSessionDigest);
       if (!isApiToken(auth) || auth.credentials?.type !== "custom" || !isIP(body?.ip)) throw denied();
-      if ((!accountRead && !isDigest(body.sessionDigest)) ||
+      if ((!accountOnly && !isDigest(body.sessionDigest)) ||
           (body.customerSessionDigest !== undefined && !isDigest(body.customerSessionDigest))) {
         if (name === "portalQuery") await limitIp(strapi, name, body.ip);
         throw denied();

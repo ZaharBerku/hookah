@@ -1,6 +1,7 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { CartPage } from "@/componets/pages/CartPage";
 
+import { accountEnabled, orderPortalEnabled } from "@/lib/strapi";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
 export const dynamic = "force-dynamic";
@@ -16,7 +17,7 @@ export default async function Cart(props: {
       <Breadcrumb
         {...await getBreadcrumbProps(params.locale, [{ slug: "cart" }])}
       />
-      <CartPage />
+      <CartPage account={accountEnabled() && orderPortalEnabled()} />
     </>
   );
 }

@@ -27,6 +27,7 @@ function ProductDecision({ product, busy, save }) {
         </Typography>
       )}
       <Typography textColor={eligible ? "success700" : "neutral700"}>{t(stale ? "staleProduct" : "decision_" + decision)}</Typography>
+      {product.costIssue && <Typography textColor="warning700">{t("cost_" + product.costIssue)}</Typography>}
       {!canApprove && <Typography textColor="warning700">{t("cannotApprove")}</Typography>}
       {choice ? (
         <Flex direction="column" alignItems="flex-start" gap={3}>

@@ -4,6 +4,8 @@ const { runTransaction } = require("../database/transaction");
 const { isDigest, resolveCustomer } = require("../customer-account/sessions");
 const { requireOwner } = require("../customer-account/ownership");
 const { runLockedOrder, ORDER_UID } = require("../api/order/utils/order-stock");
+const { pendingProposal } = require("./changes");
+const { readPricing } = require("../customer-account/pricing-snapshot");
 const { orderAccess, presentOrder } = require("./presentation");
 const { getChangeTables, readChanges } = require("../api/order/utils/order-change-log");
 const { loadTracking } = require("./parcels");
@@ -91,7 +93,12 @@ async function orderView(strapi, trx, actor, order) {
   });
   const changes = await readChanges(trx, getChangeTables(strapi), order.id, { timeline: true });
   const tracking = await loadTracking(strapi, trx, order);
-  return presentOrder(actor, { ...order, events, changes, tracking });
+  const snapshot = order.contentRevision && await readPricing(strapi, order.documentId, order.contentRevision);
+  const proposal = snapshot && actor.source === "checkout" && actor.access === "manage" && await pendingProposal(strapi, order);
+  return {
+    ...presentOrder(actor, { ...order, events, changes, tracking, pricing: snapshot?.quote }),
+    ...(proposal && { proposal: { ...proposal, sessionVersion: actor.sessionVersion } }),
+  };
 }
 
 const readOrder = (strapi, session, ref, { minimal = false } = {}) =>

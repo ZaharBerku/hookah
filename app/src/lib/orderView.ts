@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { proposal } from "@/lib/customerQuote";
+
 export const reference = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 const count = z.number().int().nonnegative();
 const positive = z.number().int().positive();
@@ -93,6 +95,7 @@ export const orderList = z.object({
   sessionVersion: sessionVersion.nullable()
 });
 export const orderDetail = summary.extend({
+  proposal: proposal.optional(),
   originalItems: z.array(line),
   trackingCheckedAt: instant,
   trackingVersion: count,

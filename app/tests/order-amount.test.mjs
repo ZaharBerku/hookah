@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const React = appRequire("react");
@@ -165,6 +166,7 @@ function localizedPages(locale) {
           .reduce((value, k) => value[k], messages)
     },
     "next/dynamic": React.lazy,
+    "react-hot-toast": { toast: () => {} },
     "@/utils/navigation": {
       locales: ["uk", "ru"],
       useRouter: () => ({}),
@@ -275,7 +277,13 @@ test("checkout explains a pending lookup even with unavailable stock in both loc
     const pending = await renderPage("CheckoutPage");
     assert.match(pending, /<p role="status"/);
     assert.ok(pending.includes(checkout[locale].pendingCheck));
-    assert.ok(pending.includes(messages.Button.Order.text));
+    assert.ok(pending.includes(checkout[locale].checkOrder));
+    assert.ok(!pending.includes(messages.Button.Order.text));
+    cart.promo = { error: "OUT_OF_STOCK", input: "LAST", blocked: true };
+    const withPromo = await renderPage("CheckoutPage");
+    assert.ok(withPromo.includes(checkout[locale].checkOrder));
+    assert.ok(!withPromo.includes(messages.Cart.adjust));
+    cart.promo = { blocked: false };
     assert.ok(!pending.includes(messages.Cart.checkoutBlocked));
     assert.doesNotMatch(pending, /<button[^>]* disabled=""/);
   }
@@ -325,4 +333,195 @@ test("fallback-only quotes show no reduction, discount or packing", () => {
     html.replace(/<[^>]+>/g, ""),
     /labels.packing|discount|savings|0%/
   );
+});
+
+test("actual customer prices replace public totals in cart and checkout in both locales", async () => {
+  const lines = [
+    {
+      compositeId: "X",
+      lineId: 1,
+      quantity: 2,
+      unitKop: 30025,
+      lineKop: 60050,
+      benefitLabel: "code",
+      notice: null
+    },
+    {
+      compositeId: "Y",
+      lineId: 2,
+      quantity: 1,
+      unitKop: 19405,
+      lineKop: 19405,
+      benefitLabel: "personal",
+      notice: "adjusted"
+    }
+  ];
+  const ordinary = {
+    choice: "ordinary",
+    goodsKop: 96000,
+    packingKop: 0,
+    totalKop: 96000,
+    lines
+  };
+  const quote = {
+    lines,
+    choice: "personal",
+    goodsKop: 79455,
+    savingsKop: 20345,
+    personalSavingsKop: 595,
+    packingKop: 2000,
+    totalKop: 81455,
+    canSubmit: true,
+    regularKop: 95405,
+    alternatives: [ordinary]
+  };
+  for (const locale of ["uk", "ru"]) {
+    const { renderPage } = localizedPages(locale);
+    cart = quoted(
+      lines.map((line) => ({ ...line, totalKop: 999 })),
+      96000,
+      2000
+    );
+    cart.personal = { active: true, quote };
+    for (const page of ["CartPage", "CheckoutPage"]) {
+      const html = await renderPage(page);
+      for (const amount of [
+        "300,25",
+        "600,50",
+        "194,05",
+        "794,55",
+        "814,55",
+        "5,95"
+      ])
+        assert.ok(html.includes("₴" + amount), html);
+      assert.ok(html.includes(checkout[locale].adjusted));
+      assert.doesNotMatch(html, /₴9,99/);
+    }
+    cart.personal = {
+      active: true,
+      blocked: true,
+      quote: {
+        ...quote,
+        packingState: "unknown",
+        packingKop: null,
+        totalKop: null,
+        canSubmit: false,
+        lines: [
+          { ...lines[0], benefitLabel: "at_cost" },
+          { ...lines[1], notice: "ordinary" }
+        ],
+        alternatives: [{ ...quote, choice: "code" }, ordinary]
+      }
+    };
+    const html = await renderPage("CheckoutPage");
+    for (const key of [
+      "unknownPacking",
+      "ordinaryLine",
+      "codePrice",
+      "personalPrice",
+      "chooseOther"
+    ])
+      assert.ok(html.includes(checkout[locale][key]), key);
+    assert.match(html, /<button[^>]* disabled=""/);
+    assert.doesNotMatch(html, /₴0\b|NaN/);
+  }
+});
+
+test("opening the cart checks the active buyer without emitting login or reviving a late profile", async () => {
+  const runner = createHookRunner();
+  const events = [];
+  let update;
+  const late = deferred();
+  const buyer = {
+    sessionVersion: "A",
+    profile: { benefit: { mode: "percent" } }
+  };
+  let answer = buyer;
+  const local = createLoader({
+    react: runner.react,
+    "@/hooks": { useStores: () => ({ cart }) },
+    "@/lib/accountChanges": {
+      subscribeAccountChange: (listener) => {
+        update = listener;
+        return () => {};
+      },
+      applyAccountChange: (type) => events.push(type)
+    },
+    "@/lib/accountClient": { requestAccount: async () => answer }
+  });
+  cart = {
+    personal: {
+      connect: (session, delivery) => {
+        events.push([session, delivery]);
+        return () => events.push("released");
+      }
+    }
+  };
+  const { CartAccount } = local(
+    resolve(src, "componets/organisms/OrderAmount/CartAccount.tsx")
+  );
+  runner.render(CartAccount);
+  await flush();
+  runner.render(CartAccount);
+  assert.deepEqual(events, [["A", null]]);
+  answer = late.promise;
+  update("refresh");
+  update("logout");
+  late.resolve(buyer);
+  await flush();
+  runner.unmount();
+  assert.deepEqual(events, [["A", null], "released"]);
+});
+
+test("checkout brings a changed price into view once after a submit, never on background updates", () => {
+  const runner = createHookRunner();
+  const events = [];
+  const local = createLoader({
+    react: runner.react,
+    "mobx-react-lite": { observer: (component) => component },
+    "@/hooks": { useStores: () => ({ cart }) },
+    "next-intl": { useTranslations: () => (key) => key, useLocale: () => "uk" }
+  });
+  const { CustomerAmount } = local(
+    resolve(src, "componets/organisms/OrderAmount/CustomerAmount.tsx")
+  );
+  const quote = {
+    lines: [],
+    choice: "ordinary",
+    goodsKop: 122200,
+    canSubmit: true,
+    alternatives: [],
+    packingKop: 0
+  };
+  let submitted = false;
+  cart = {
+    ...cartWith(false),
+    personal: {
+      quote,
+      changed: true,
+      takeReviewFocus() {
+        const focus = submitted;
+        submitted = false;
+        return focus;
+      }
+    }
+  };
+  const update = (showItems) => {
+    const output = runner.render(() => CustomerAmount({ showItems }));
+    const status = output.props.children.find(
+      (node) => node?.props?.role === "status"
+    );
+    assert.equal(status.props.tabIndex, -1);
+    status.props.ref?.({
+      focus: ({ preventScroll }) => events.push(preventScroll),
+      scrollIntoView: ({ block }) => events.push(block)
+    });
+  };
+  update(true);
+  submitted = true;
+  update(false);
+  assert.deepEqual(events, []);
+  update(true);
+  update(true);
+  assert.deepEqual(events, [true, "center"]);
 });

@@ -91,18 +91,27 @@ async function removePriceRule(actor) {
   await auditPrice(actor, { customerId }, previous, null, "account_closed");
 }
 
-async function readBenefit(strapi, customerId) {
+async function activeRule({ strapi, customerId }) {
+  if (!customerId) return null;
   const { percentEnabled, atCostEnabled } = strapi.config.get("customer-account");
   if ((!percentEnabled && !atCostEnabled) || !enabled(strapi) || !portalEnabled(strapi)) return null;
   const rule = await getPriceRule(strapi, customerId);
   if (!validRule(rule) || !(rule.mode === "percent" ? percentEnabled : atCostEnabled)) return null;
   const { scope } = rule;
   const categories = scope === "all" ? [] : (await allowedCategories(strapi))
-    .filter((category) => rule.categories.some((item) => matchesCategory(category, item))).map((item) => item.name);
+    .filter((category) => rule.categories.some((item) => matchesCategory(category, item)));
   if (scope === "categories" && !categories.length) return null;
+  return { ...rule, categories };
+}
+
+async function readBenefit(strapi, customerId) {
+  const rule = await activeRule({ strapi, customerId });
+  if (!rule) return null;
+  const { scope } = rule;
+  const categories = rule.categories.map((item) => item.name);
   return rule.mode === "percent"
     ? { mode: "percent", percent: rule.percent, scope, categories }
     : { mode: "personal", scope, categories };
 }
 
-module.exports = { getPriceRule, setPriceRule, priceCard, removePriceRule, readBenefit };
+module.exports = { activeRule, getPriceRule, setPriceRule, priceCard, removePriceRule, readBenefit };

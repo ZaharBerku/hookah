@@ -71,7 +71,7 @@ export default async function RootLayout(
               <RootFooter params={params} />
               <BottomNav />
               <SearchSheet />
-              <Modals />
+              <Modals account={accountEnabled() && orderPortalEnabled()} />
               <Toaster />
             </div>
           </ApolloWrapper>

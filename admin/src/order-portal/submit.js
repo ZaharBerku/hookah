@@ -6,6 +6,8 @@ const { isDigest } = require("../customer-account/sessions");
 const { checkoutCustomer, recordOwner } = require("../customer-account/ownership");
 const { authorize, guestSession, grantGuest } = require("./access");
 const { matchesAccepted, normalizeCheckout, orderData, requestHash } = require("./checkout");
+const { pricingContext } = require("../customer-account/quote");
+const { readPricing, savePricing } = require("../customer-account/pricing-snapshot");
 const { recordEvent } = require("./events");
 const { orderReceipt } = require("./presentation");
 const { ATTEMPT, EVENT, INDEX, PortalError, changed, denied, enabled, secret, submission } = require("./types");
@@ -41,7 +43,9 @@ async function verifyAccepted(strapi, order, actor, checkout) {
   const event = await strapi.db.query(EVENT).findOne({ where: { orderDocumentId, revision: 1, kind: "created" } });
   if (!event?.receipt || event.receipt.transaction_id !== String(order.id)) throw unavailable();
   const originalCustomer = access.source === "checkout" ? access.customerId : null;
-  if (!matchesAccepted(order.requestHash, checkout, originalCustomer, event.receipt, order.promocodeSnapshot?.quoteId)) throw conflict();
+  const initial = originalCustomer && await readPricing(strapi, orderDocumentId, 1);
+  if (!matchesAccepted(order.requestHash, checkout, originalCustomer, event.receipt,
+    order.promocodeSnapshot?.quoteId, initial?.privateTerms.consent)) throw conflict();
   return { ok: true, ref: access.ref, status: order.orderStatus, revision: order.revision, receipt: event.receipt };
 }
 
@@ -82,18 +86,23 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
     }
     if (options.paused) throw new PortalError(503, "ORDERS_PAUSED");
     if (options.rateLimited) throw new PortalError(429, "RATE_LIMITED");
-    let order;
+    let order, context;
     try {
-      order = await strapi.db.savepoint(() => submission.run(checkout, () => strapi.documents(ORDER_UID).create({
+      context = await pricingContext({ strapi, customerId, sessionVersion: attempt.session_version }, checkout);
+      order = await strapi.db.savepoint(() => submission.run(context, () => strapi.documents(ORDER_UID).create({
         data: orderData(checkout, idempotencyKey, customerId),
       })));
     } catch (error) {
-      if ((error instanceof PortalError && error.message === "TOTAL_CHANGED") ||
+      if (error instanceof PortalError && error.message === "TOTAL_CHANGED" && context?.replacement) {
+        error.details = { quote: await context.replacement() };
+      }
+      if ((error instanceof PortalError && ["TOTAL_CHANGED", "PROMOCODE_CHANGED"].includes(error.message)) ||
           ["OUT_OF_STOCK", "PROMOCODE_INVALID", "PROMOCODE_CHANGED"].includes(error.details?.code)) return retire(error);
       throw error;
     }
     const stored = await orderByKey(strapi, idempotencyKey);
     if (stored?.id !== order.id || !stored.stockReserved) throw unavailable();
+    if (context.sale) await savePricing(strapi, stored.documentId, 1, context.sale.quote, context.sale.privateTerms);
     const owner = await recordOwner(strapi, stored, customerId);
     if (!customerId) await grantGuest(strapi, stored.documentId, sessionDigest, expiresAt);
     await recordEvent(strapi, stored, "created", checkout.contactMode === "noCall" ? "system" : owner.source, orderReceipt(stored));

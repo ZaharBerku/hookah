@@ -10,6 +10,11 @@ import {
   validAccountWrite
 } from "@/lib/accountApi";
 import { sessionDigest } from "@/lib/accountSession";
+import {
+  customerQuote,
+  pricingConsent,
+  validConsent
+} from "@/lib/customerQuote";
 import { clearOrderSession, orderSession } from "@/lib/orderSession";
 import {
   orderDetail,
@@ -18,7 +23,7 @@ import {
   reference as secret
 } from "@/lib/orderView";
 import { ordersPaused } from "@/lib/ordersPaused";
-import { promoQuoteId } from "@/lib/promoQuote";
+import { promoQuoteId, promoRequest } from "@/lib/promoQuote";
 import { orderPortalEnabled, strapiOrderPortal } from "@/lib/strapi";
 
 export const attemptKey = z.string().regex(/^v2\.[A-Za-z0-9_-]{43}$/);
@@ -29,11 +34,21 @@ export const orderAmount = z
     const kop = Math.round(amount * 100);
     return Number.isSafeInteger(kop) && kop / 100 === amount;
   });
-export const protectedCheckout = z
+const common = z
   .object({
     version: z.literal(2),
-    expectedTotal: orderAmount,
-    promoQuoteId: promoQuoteId.optional(),
+    name: z.string().optional(),
+    lastName: z.string().optional(),
+    city: z.string().optional(),
+    phone: z.string().optional(),
+    locale: z.string().optional(),
+    deliveryType: z.string().optional(),
+    warehouses: z.string().nullish(),
+    street: z.string().nullish(),
+    house: z.string().nullish(),
+    apartment: z.string().nullish(),
+    items: promoRequest.shape.items.optional(),
+    promocode: z.string().nullish(),
     contactMode: z.literal("call"),
     otherRecipient: z.null().optional(),
     telegramIntent: z.null().optional(),
@@ -41,14 +56,28 @@ export const protectedCheckout = z
     terms: z.null().optional(),
     comment: z.null().optional()
   })
-  .passthrough();
+  .strict();
+
+export const protectedCheckout = (submit: boolean) => {
+  const base = common.extend({
+    idempotencyKey: submit ? attemptKey : z.undefined(),
+    replayOnly: submit ? z.boolean().optional() : z.undefined()
+  });
+  return z.union([
+    base.extend({
+      expectedTotal: orderAmount,
+      promoQuoteId: promoQuoteId.optional()
+    }),
+    base.extend(pricingConsent.shape).refine(validConsent)
+  ]);
+};
 
 const inputSchemas = {
   session: z.union([
     z.object({}).strict(),
     z
       .object({
-        checkout: protectedCheckout.extend({ idempotencyKey: z.undefined() }),
+        checkout: protectedCheckout(false),
         sessionVersion: z.string().min(1).max(100).optional(),
         asGuest: z.boolean().optional()
       })
@@ -59,6 +88,16 @@ const inputSchemas = {
   action: z
     .object({
       command: z.union([
+        z
+          .object({
+            kind: z.literal("decideProposal"),
+            ref: secret,
+            expectedRevision: z.number().int().positive(),
+            sessionVersion: z.string().min(1).max(100),
+            proposalId: secret,
+            decision: z.enum(["accept", "decline"])
+          })
+          .strict(),
         z
           .object({ kind: z.literal("issueTransferCode"), ref: secret })
           .strict(),
@@ -122,6 +161,7 @@ const errorSchema = z.object({
   ]),
   fields: z.array(z.string()).optional(),
   expectedTotal: orderAmount.optional(),
+  quote: customerQuote.optional(),
   retryAfterSeconds: z.number().int().positive().optional(),
   items: z
     .array(
@@ -184,7 +224,17 @@ export const orderOperation =
     }
     const guest = orderSession(request, establishing);
     const customer = orderCustomer(request);
-    if (!guest && !(operation === "query" && customer.customerSessionDigest)) {
+    const customerAction =
+      operation === "action" &&
+      (raw.command as { kind: string }).kind === "decideProposal";
+    if (customerAction && !orderPortalEnabled()) return accountError(404);
+    if (
+      !guest &&
+      !(
+        (operation === "query" || customerAction) &&
+        customer.customerSessionDigest
+      )
+    ) {
       if (
         operation === "query" &&
         raw.kind === "list" &&

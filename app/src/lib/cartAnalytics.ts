@@ -1,3 +1,4 @@
+import type { CartPricing } from "@/stores/cartPricing";
 import type { CartPromo } from "@/stores/cartPromo";
 
 import type { Companion } from "@/lib/companionProducts";
@@ -19,6 +20,7 @@ export type CartFacts = {
   cart: { attributes?: any }[];
   selectedProducts: Record<string, { quantity?: unknown; attributes?: any }>;
   promocode?: unknown;
+  personal?: Pick<CartPricing, "active" | "blocked" | "quote">;
   promo?: Pick<CartPromo, "blocked" | "cost" | "withCheckedAddition">;
 };
 
@@ -102,7 +104,8 @@ function lineOf(
   ) {
     return null;
   }
-  const quoted = cart.promo?.cost?.lines.find(
+  if (cart.personal?.blocked) return null;
+  const quoted = (cart.personal?.quote ?? cart.promo?.cost)?.lines.find(
     (line) => line.compositeId === compositeId
   );
   const price = quoted
@@ -122,8 +125,8 @@ function lineOf(
     },
     total:
       quoted?.quantity === quantity
-        ? quoted.totalKop / 100
-        : quoted?.status === "cost"
+        ? ("lineKop" in quoted ? quoted.lineKop : quoted.totalKop) / 100
+        : quoted && ("lineKop" in quoted || quoted.status === "cost")
           ? (quoted.unitKop * quantity) / 100
           : Math.floor(price * quantity)
   };
@@ -243,7 +246,9 @@ export function takeCheckoutEntry(): CheckoutEntry {
 
 export function trackCheckoutEntry(cart: CartFacts, entry: CheckoutEntry) {
   try {
-    if (cart.promo?.blocked) return;
+    if (cart.promo?.blocked || cart.personal?.blocked) return;
+    const quote = cart.personal?.quote ?? cart.promo?.cost;
+    if (quote?.totalKop === null) return;
     const lines = Object.keys(cart.selectedProducts)
       .map((compositeId) =>
         lineOf(cart, compositeId, quantityOf(cart, compositeId))
@@ -252,7 +257,7 @@ export function trackCheckoutEntry(cart: CartFacts, entry: CheckoutEntry) {
     if (lines.length) {
       trackCommerceEvent("begin_checkout", {
         ...basketOf(lines),
-        ...(cart.promo?.cost && { value: cart.promo.cost.totalKop / 100 }),
+        ...(quote && { value: quote.totalKop / 100 }),
         checkout_entry: entry
       });
     }

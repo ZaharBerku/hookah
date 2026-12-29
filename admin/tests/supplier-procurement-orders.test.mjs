@@ -261,6 +261,68 @@ test("order snapshot keeps current positions", { skip: SKIP_REASON }, async () =
     [DISPOSITION.draft, [[2, 2, 60000, textual[1].odId], [3, 1, 10000, null]]]
   );
 
+  const [other, owner] = products;
+  assert.notEqual(other.odId, 77);
+  assert.notEqual(other.odId, owner.odId);
+  const keyed = [
+    item(1, { odId: " 77 ", compositeId: other.compositeId }),
+    item(1, { odId: `\t${owner.odId}\n`, compositeId: other.compositeId }),
+    item(1, { odId: "" }),
+    item(1, { odId: null }),
+    item(1, { odId: undefined }),
+    item(1, { compositeId: null }),
+  ];
+  const fromKeys = await byId(await insert({ order: keyed }));
+  assert.deepEqual(
+    [fromKeys.disposition, fromKeys.reason, fromKeys.lines.map((l) => [l.position, l.odId, l.compositeId])],
+    [
+      DISPOSITION.draft,
+      null,
+      [
+        [1, 77, other.compositeId],
+        [2, owner.odId, other.compositeId],
+        [3, null, keyed[2].compositeId],
+        [4, null, keyed[3].compositeId],
+        [5, null, keyed[4].compositeId],
+        [6, keyed[5].odId, null],
+      ],
+    ]
+  );
+
+  const unreadableKeys = {
+    "text odId": { odId: "seventy" },
+    "fractional odId": { odId: 7.5 },
+    "fractional odId text": { odId: " 7.5 " },
+    "unsafe odId text": { odId: "9007199254740993" },
+    "unsafe odId number": { odId: 2 ** 53 },
+    "odId that is a flag": { odId: true },
+    "odId that is an object": { odId: { value: 77 } },
+    "compositeId that is a number": { compositeId: 77 },
+    "compositeId that is a flag": { compositeId: true },
+    "compositeId that is a list": { compositeId: [other.compositeId] },
+  };
+  const doubtful = Object.values(unreadableKeys).map((keys) => item(2, { ...keys, price: 50 }));
+  const trusted = item(1);
+  const mixed = await byId(await insert({ order: [...doubtful, trusted] }));
+  assert.deepEqual([mixed.disposition, mixed.reason], [DISPOSITION.draft, null]);
+  assert.deepEqual(
+    Object.fromEntries(Object.keys(unreadableKeys).map((label, index) => [label, mixed.lines[index]])),
+    Object.fromEntries(
+      Object.keys(unreadableKeys).map((label, index) => [
+        label,
+        { position: index + 1, odId: null, compositeId: null, name: doubtful[index].name, quantity: 2, revenueKop: 10000 },
+      ])
+    )
+  );
+  assert.deepEqual(mixed.lines.at(-1), {
+    position: doubtful.length + 1,
+    odId: trusted.odId,
+    compositeId: trusted.compositeId,
+    name: trusted.name,
+    quantity: 1,
+    revenueKop: 10000,
+  });
+
   const original = [item(1), item(1), item(1)];
   const edited = (lines) => insert({ original_items: JSON.stringify(original), order: lines });
   const numberedBy = (damaged, lines = [{ ...original[0], position: 1 }]) =>

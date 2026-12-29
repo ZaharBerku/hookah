@@ -163,6 +163,28 @@ const readInteger = (value) => {
 
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 
+const UNREADABLE = Symbol("unreadable");
+
+const readOdId = (value) => {
+  if (value === undefined || value === null) return null;
+  if (typeof value === "string" && !value.trim()) return null;
+  const number = toInteger(value);
+  return Number.isSafeInteger(number) ? number : UNREADABLE;
+};
+
+const readCompositeId = (value) => {
+  if (value === undefined || value === null || value === "") return null;
+  return typeof value === "string" ? value : UNREADABLE;
+};
+
+const readIdentity = (item) => {
+  const odId = readOdId(item.odId);
+  const compositeId = readCompositeId(item.compositeId);
+  // One readable key must not identify a line whose other supplied key is unreadable.
+  if (odId === UNREADABLE || compositeId === UNREADABLE) return { odId: null, compositeId: null };
+  return { odId, compositeId };
+};
+
 const listOf = (value) => {
   const parsed = parseOrderItems(value);
   return Array.isArray(parsed) ? parsed : null;
@@ -198,8 +220,7 @@ const readLines = (row, { columns }) => {
     if (!Number.isSafeInteger(revenueKop) || revenueKop < 0) return invalid;
     lines.push({
       position,
-      odId: readInteger(item.odId),
-      compositeId: typeof item.compositeId === "string" && item.compositeId ? item.compositeId : null,
+      ...readIdentity(item),
       name: typeof item.name === "string" ? item.name : null,
       quantity,
       revenueKop,

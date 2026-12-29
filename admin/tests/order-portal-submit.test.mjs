@@ -354,6 +354,35 @@ async function quotedCart() {
   return { coal, quote, checkout: { items: items.reverse(), promocode: name, promoQuoteId: quoteId, expectedTotal: 1355.5 } };
 }
 
+test("a valid cost receipt lookup without its code conflicts while malformed pairs stay invalid", async () => {
+  const { SCOPES } = await import("./support/portal.mjs");
+  const { checkout, coal } = await quotedCart();
+  const token = await app.makeToken(SCOPES);
+  const draft = await app.prepare({ ...checkout, terms: { accepted: true, revision: "one", locale: "uk" } });
+  const { receipt } = await draft.submit();
+  const lookup = (extra, sessionDigest = draft.guest) => app.post("submit", {
+    sessionDigest, replayOnly: true,
+    checkout: { ...draft.checkout, promoQuoteId: undefined, expectedTotal: 0, ...extra },
+  }, token);
+  const translated = { locale: "ru", terms: { accepted: true, locale: "ru", revision: "one" } };
+  assert.deepEqual((await lookup(translated)).body.receipt, receipt);
+  assert.equal((await lookup({ promocode: null }, digest())).status, 403);
+  const invalid = await lookup({ promocode: null, promoQuoteId: checkout.promoQuoteId });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.error, "INVALID_ORDER");
+  for (const changes of [
+    { promocode: null }, { promocode: "Different" }, { items: checkout.items.slice(1) },
+    { ...translated, terms: { ...translated.terms, revision: "two" } },
+    { pricingVersion: 1, quoteId: "a".repeat(43), expectedGoodsKop: 135550, expectedTotalKop: 135550,
+      packingState: "none", expectedTotal: undefined },
+  ]) {
+    const result = await lookup(changes);
+    assert.equal(result.status, 409);
+    assert.equal(result.body.error, "ATTEMPT_CHANGED");
+  }
+  assert.deepEqual(await app.f.stock(coal), [6, 6]);
+});
+
 test("both owners recover their accepted cost receipt after price and order edits without reserving again", async () => {
   const { SCOPES } = await import("./support/portal.mjs");
   const { REASON } = await import("../src/order-telegram/texts.js");

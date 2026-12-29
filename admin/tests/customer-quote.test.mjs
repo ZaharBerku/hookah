@@ -25,6 +25,22 @@ test("quotes require the current session and only take public line and delivery 
   assert.equal((await request({})).body.error, "OUT_OF_STOCK");
 });
 
+test("the agreement version is stable per session and changes with scope or delivery at the same total", async () => {
+  const { buyer, quoteFor, category, accessory, rule } = await priceFixture(app);
+  const first = await quoteFor();
+  assert.match(first.termsVersion, /^[a-f0-9]{64}$/);
+  assert.equal((await quoteFor()).termsVersion, first.termsVersion);
+  const { resolveCustomer } = await import("../src/customer-account/sessions.js");
+  const sessionDigest = await app.login(buyer.email);
+  const other = { sessionDigest, ...await resolveCustomer(app.strapi, sessionDigest) };
+  assert.notEqual((await quoteFor({}, other)).termsVersion, first.termsVersion);
+  assert.notEqual((await quoteFor({ delivery: { deliveryType: "courier" } })).termsVersion, first.termsVersion);
+  await rule(10, [category, accessory]);
+  const scoped = await quoteFor();
+  assert.deepEqual(scoped.lines, first.lines);
+  assert.notEqual(scoped.termsVersion, first.termsVersion);
+});
+
 test("another session, a changed delivery, expiry and an inactive rule force review", async () => {
   const { quoteFor, buyer, items, rule } = await priceFixture(app);
   const { strapi, f } = app;
@@ -33,6 +49,7 @@ test("another session, a changed delivery, expiry and an inactive rule force rev
   const second = await app.login(buyer.email);
   const user = { sessionDigest: second, ...await resolveCustomer(strapi, second) };
   const q = await quoteFor();
+  assert.equal(q.expiresAt - q.issuedAt, 600_000);
   const form = { ...consent(q), items, expectedTotal: undefined };
   const before = await f.orderCount();
   await assert.rejects(app.prepare({ ...form, expectedTotal: 1418 }, undefined, buyer), /INVALID_ORDER/);
@@ -43,8 +60,14 @@ test("another session, a changed delivery, expiry and an inactive rule force rev
   }
   const table = strapi.db.query("api::customer-quote.customer-quote");
   await table.updateMany({ where: {}, data: { expiresAt: Date.now() - 1000 } });
+  let replacement;
+  await assert.rejects((await app.prepare(form, undefined, buyer)).submit(), (e) => {
+    replacement = e.details?.quote;
+    return e.message === "TOTAL_CHANGED" && replacement?.expiresAt > Date.now();
+  });
+  assert.equal(await f.orderCount(), before);
   await purgeExpired(strapi);
-  assert.equal(await table.count(), 0);
+  assert.deepEqual((await table.findMany({})).map((row) => row.quoteId), [replacement.quoteId]);
   await assert.rejects((await app.prepare(form, undefined, buyer)).submit(), /TOTAL_CHANGED/);
   const valid = await quoteFor();
   await rule(0);

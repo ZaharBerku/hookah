@@ -98,7 +98,9 @@ export const proposal = totals
 export const customerQuote = option
   .extend({
     quoteId: id,
+    termsVersion: z.string().regex(/^[a-f0-9]{64}$/),
     pricingVersion: z.literal(1),
+    issuedAt: z.number().int().positive(),
     expiresAt: z.number().int().positive(),
     regularKop: kop.nullable(),
     alternatives: z.array(option).max(2)
@@ -106,6 +108,8 @@ export const customerQuote = option
   .refine((quote) => {
     const options = [quote, ...quote.alternatives];
     return (
+      quote.expiresAt > quote.issuedAt &&
+      quote.expiresAt - quote.issuedAt <= 600_000 &&
       new Set(options.map((item) => item.choice)).size === options.length &&
       options.every(consistent)
     );

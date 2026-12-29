@@ -95,6 +95,7 @@ const ContactForm: FC<ContactFormProps> = ({
 }) => {
   const currentLocation = useLocale();
   const t = useTranslations("ContactForm");
+  const locked = !deliveryOnly && formik.isSubmitting;
   const selectedCity: CityOption | null = formik.values.selectedCity ?? null;
   const setSelectedCity = (city: CityOption | null) =>
     formik.setFieldValue("selectedCity", city, false);
@@ -326,7 +327,7 @@ const ContactForm: FC<ContactFormProps> = ({
   );
 
   const branchMap = useBranchMap({
-    enabled: !isCourier,
+    enabled: !isCourier && !locked,
     city: selectedCity && {
       key: selectedCity.value,
       name: selectedCity.name,
@@ -354,13 +355,20 @@ const ContactForm: FC<ContactFormProps> = ({
   const openBranchMap = branchMap.open;
   const { status: branchesStatus, load: loadBranches } = warehouses;
 
-  if (!isPhone && sheet) setSheet(null);
-  const shownSheet = isPhone ? sheet : null;
+  if ((!isPhone || locked) && sheet) setSheet(null);
+  const shownSheet = isPhone && !locked ? sheet : null;
+
+  useEffect(() => {
+    if (locked) {
+      cityLookup.current += 1;
+      afterSheet.current = null;
+    }
+  }, [locked]);
 
   useEffect(() => {
     const becamePhone = isPhone && !wasPhone.current;
     wasPhone.current = isPhone;
-    if (!becamePhone) return;
+    if (!becamePhone || locked) return;
     const { city, warehouses: branch } = formik.values;
     if (city && !selectedCity && city !== mapCityText) {
       formik.setFieldValue("city", "");

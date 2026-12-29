@@ -35,7 +35,9 @@ const quote = {
   alternatives: [],
   pricingVersion: 1,
   quoteId: "A".repeat(43),
+  termsVersion: "c".repeat(64),
   regularKop: 65050,
+  issuedAt: Date.now(),
   expiresAt: Date.now() + 60_000
 };
 const env = {
@@ -119,6 +121,9 @@ test("private quote accepts only cart input, checks the session and projects exa
   assert.equal(calls[0].init.headers.Authorization, "Bearer account");
   assert.match(calls[0].url, /\/api\/customer\/quote$/);
   for (const invalid of [
+    { expiresAt: quote.issuedAt },
+    { expiresAt: quote.issuedAt + 600_001 },
+    { termsVersion: "" },
     { goodsKop: 60000 },
     { packingState: "unknown" },
     { lines: [] },
@@ -130,6 +135,71 @@ test("private quote accepts only cart input, checks the session and projects exa
   }
   process.env.ORDER_PORTAL_ENABLED = "false";
   assert.equal((await post()).status, 404);
+});
+
+for (const skew of [-900_000, 900_000]) {
+  for (const choice of ["personal", "ordinary"]) {
+    test(`${choice} prices use elapsed lifetime with a device clock offset of ${skew} ms`, async (t) => {
+      const { CartPricing } = load(resolve(src, "stores/cartPricing.ts"));
+      const store = new CartPricing({
+        promo: { confirmation: "1", name: "" },
+        pricingContext: "cart",
+        orderItems: lines
+      });
+      const issuedAt = Date.now();
+      let elapsed = 0;
+      t.mock.method(Date, "now", () => issuedAt + skew + elapsed);
+      t.mock.method(performance, "now", () => elapsed);
+      globalThis.fetch = async (_url, init) => {
+        elapsed += 500;
+        return Response.json({
+          ...quote,
+          choice: JSON.parse(init.body).choice ?? "personal",
+          issuedAt,
+          expiresAt: issuedAt + 600_000
+        });
+      };
+      const release = store.connect("A", "warehouse");
+      try {
+        await delay(0);
+        if (choice === "ordinary") {
+          elapsed = 0;
+          store.choose(choice);
+          await delay(0);
+        }
+        assert.equal(store.current("A", "warehouse")?.choice, choice);
+        elapsed = 599_999;
+        assert.equal(store.current("A", "warehouse")?.choice, choice);
+        elapsed = 600_000;
+        assert.equal(store.current("A", "warehouse"), null);
+      } finally {
+        release();
+      }
+    });
+  }
+}
+
+test("a late response cannot restart the issued lifetime", async (t) => {
+  const { CartPricing } = load(resolve(src, "stores/cartPricing.ts"));
+  const store = new CartPricing({
+    promo: { confirmation: "1", name: "" },
+    pricingContext: "cart",
+    orderItems: lines
+  });
+  let elapsed = 0;
+  t.mock.method(performance, "now", () => elapsed);
+  globalThis.fetch = async () => {
+    elapsed = 500;
+    return Response.json({ ...quote, expiresAt: quote.issuedAt + 500 });
+  };
+  const release = store.connect("A", "warehouse");
+  try {
+    await delay(0);
+    assert.equal(store.quote, null);
+    assert.equal(store.error, "UNAVAILABLE");
+  } finally {
+    release();
+  }
 });
 
 test("late quote after logout or a cart change cannot publish another price", async () => {

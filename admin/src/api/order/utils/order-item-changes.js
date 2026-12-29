@@ -3,7 +3,7 @@
 const { readPricing } = require("../../../customer-account/pricing-snapshot");
 const { availableItems } = require("./order-pricing");
 const { proposeChange, commitPricing, sameOffer, missingStock, saveMissingStock, applyShortages } = require("../../../order-portal/changes");
-const { revisedPricing } = require("../../../order-portal/pricing");
+const { revisedPricing, variants } = require("../../../order-portal/pricing");
 const { recordChange } = require("../../../order-portal/events");
 const { isDeepStrictEqual } = require("node:util");
 const { lineAmountsKop, orderAmounts } = require("./order-amounts");
@@ -566,8 +566,15 @@ const changeOrderItems = async (
       if (sale) {
         if (kind === "restore") {
           const requested = records.map(({ line, quantity }) => stockItemOf(line, quantity));
-          const { productProblems } = await availableItems(strapi, requested, row, orders, sale);
+          const { productProblems, products, rows } = await availableItems(strapi, requested, row, orders, sale);
           if (productProblems) return unavailable(productProblems);
+          const current = await variants(strapi, products, rows, trx);
+          const replaced = current.flatMap(({ productDocumentId, variantKey }, i) => {
+            const original = sale.privateTerms.lines[records[i].position - 1];
+            return original?.productDocumentId === productDocumentId && original.variantKey === variantKey
+              ? [] : [{ compositeId: requested[i].compositeId, code: "missing" }];
+          });
+          if (replaced.length) return unavailable(replaced);
           if (reserved) for (const record of records) Object.assign(record, { stockEffect: "reserved", move: "reserve" });
         }
         const shortage = reason === REASON.supplierOut && kind === "remove";
@@ -583,7 +590,7 @@ const changeOrderItems = async (
         const removedByBuyer = effective.some((entry) => entry.action === "removed" && entry.reason === REASON.clientRefused);
         nextSale = revisedPricing(sale, nextLines, additions, removedByBuyer ? REASON.clientRefused : undefined);
         nextLines = nextSale.order;
-        if (!approval || !sameOffer(approval, nextSale)) {
+        if (!approval || !sameOffer(approval, nextSale, sale.privateTerms.lines.length)) {
           if (shortage && !approval) {
             const { moved } = await moveRecordStock(moves ?? stockMoves(records), context, hold);
             await publishStockMove(strapi, { trx, onCommit, reason: PUBLICATION_REASON, products: moved, limitLockWait, orderId });

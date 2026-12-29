@@ -6,6 +6,7 @@ const { getTable, tableOf } = require("../api/order/utils/order-tables");
 const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
 const { savePricing } = require("../customer-account/pricing-snapshot");
 const { recordChange } = require("./events");
+const { agreement } = require("./pricing");
 const { secret } = require("./types");
 
 const proposals = (strapi, work) => withCustomerAccess(() => work(strapi.db.query(PROPOSAL)));
@@ -97,7 +98,9 @@ async function proposeChange(strapi, context, sale, next, command, author, missi
   return { outcome: "proposed", proposal };
 }
 
-const sameOffer = (proposal, next) => isDeepStrictEqual(proposal.payload.next, JSON.parse(JSON.stringify(next)));
+const sameOffer = (proposal, next, frozenLines) => isDeepStrictEqual(
+  agreement(proposal.payload.next, frozenLines), JSON.parse(JSON.stringify(agreement(next, frozenLines))),
+);
 
 async function commitPricing(strapi, context, next) {
   const { row, orders: { columns: c } } = context;

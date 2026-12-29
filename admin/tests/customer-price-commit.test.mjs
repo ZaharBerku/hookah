@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
-import { portalApp, EVENT } from "./support/portal.mjs";
+import { portalApp, EVENT, INDEX } from "./support/portal.mjs";
 import { consent, priceFixture } from "./support/customer-pricing.mjs";
 
 let app;
@@ -61,6 +61,91 @@ const priced = (fixture, q, extra = {}) => app.prepare({
   items: fixture.items, expectedTotal: undefined, ...consent(q), ...extra,
 }, undefined, fixture.buyer);
 
+test("a private cost update preserves consent and freezes procurement once at the sale", async () => {
+  const { f, strapi } = app;
+  const { readPricing } = await import("../src/customer-account/pricing-snapshot.js");
+  const fixture = await priceFixture(app);
+  const { coal, quoteFor } = fixture;
+  const q = await quoteFor();
+  const attempt = await priced(fixture, q);
+  const update = (purchase_price) => f.products().where({ document_id: coal.documentId }).update({ purchase_price });
+  await update(311.35);
+  const fresh = await quoteFor();
+  assert.deepEqual(fresh.lines, q.lines);
+  assert.equal(fresh.termsVersion, q.termsVersion);
+  const { receipt } = await attempt.submit();
+  assert.equal(receipt.value, 1418);
+  const { document_id } = await f.orderRow({ id: receipt.transaction_id });
+  const snapshot = () => readPricing(strapi, document_id, 1);
+  const first = await snapshot();
+  assert.equal(first.privateTerms.lines.find((line) => line.compositeId === coal.compositeId).purchaseKop, 31135);
+  await update(333);
+  assert.deepEqual((await attempt.submit()).receipt, receipt);
+  assert.deepEqual(await snapshot(), first);
+  assert.deepEqual(await f.stock(coal), Array(4).fill(18));
+});
+
+test("a republished SKU and repeated identical approvals retain the agreement but use current rows", async () => {
+  const { strapi, f } = app;
+  const fixture = await priceFixture(app);
+  const { quoteFor, rule, approve, coal } = fixture;
+  const q = await quoteFor();
+  const activeId = async () => (await f.rowsOf(coal.documentId)).find((row) => row.published_at && row.locale === "uk").id;
+  const previous = await activeId();
+  await strapi.documents("api::product.product").publish({ documentId: coal.documentId, locale: "uk" });
+  assert.notEqual(await activeId(), previous);
+  await approve(coal);
+  await rule(10);
+  assert.equal((await quoteFor()).termsVersion, q.termsVersion);
+  const sale = await (await priced(fixture, q)).submit();
+  const order = await strapi.db.query(ORDER_UID).findOne({ where: { id: Number(sale.receipt.transaction_id) } });
+  assert.equal(order.order.find((l) => l.compositeId === coal.compositeId).id, await activeId());
+  const { readPricing } = await import("../src/customer-account/pricing-snapshot.js");
+  const { privateTerms } = await readPricing(strapi, order.documentId, 1);
+  assert.equal(privateTerms.rule.version, 2);
+  assert.equal(privateTerms.lines.find((l) => l.compositeId === coal.compositeId).eligibilityVersion, 2);
+});
+
+test("changes in eligibility, rule scope or an alternative still block a sale at the same total", async () => {
+  const fixture = await priceFixture(app);
+  const { f } = app;
+  const { category, accessory, quoteFor, rule, coal, approve, cost } = fixture;
+  const before = await f.orderCount();
+  await rule(1);
+  for (const [input, change] of [
+    [{}, () => rule(1, [category, accessory])],
+    [{}, () => approve(coal, "revoked")],
+    [{ choice: "ordinary", promocode: cost }, () => f.products().where({ document_id: coal.documentId }).update({ purchase_price: 322 })],
+  ]) {
+    const quote = await quoteFor(input);
+    const draft = await priced(fixture, quote, { promocode: input.promocode });
+    await change();
+    const next = await quoteFor(input);
+    assert.equal(next.totalKop, quote.totalKop);
+    assert.notEqual(next.termsVersion, quote.termsVersion);
+    await assert.rejects(draft.submit(), /TOTAL_CHANGED/);
+  }
+  assert.equal(await f.orderCount(), before);
+  assert.deepEqual(await f.stock(coal), Array(4).fill(20));
+});
+
+test("offsetting changes in unit costs cannot pass as the same code agreement", async () => {
+  const fixture = await priceFixture(app);
+  const { coal, other, quoteFor, category, accessory } = fixture;
+  const { f } = app;
+  const promo = await f.createPromocode({ categories: [category.documentId, accessory.documentId], usePurchasePrice: true });
+  const input = { promocode: promo.name, choice: "code" };
+  const q = await quoteFor(input);
+  const draft = await priced(fixture, q, { promocode: promo.name });
+  await f.products().where({ document_id: coal.documentId }).update({ purchase_price: 301.25 });
+  await f.products().where({ document_id: other.documentId }).update({ purchase_price: 369.50 });
+  const fresh = await quoteFor(input);
+  assert.equal(fresh.totalKop, q.totalKop);
+  assert.notDeepEqual(fresh.lines, q.lines);
+  await assert.rejects(draft.submit(), /TOTAL_CHANGED/);
+  assert.deepEqual(await f.stock(coal), Array(4).fill(20));
+});
+
 test("stale quote no reserve, explicit new consent and retirement", async () => {
   const { f, strapi } = app;
   const fixture = await priceFixture(app);
@@ -115,6 +200,9 @@ test("timeout after commit returns the exact receipt with no live quote or activ
   assert.equal(replay.status, 200, JSON.stringify(replay.body));
   assert.equal(replay.body.replayed, true);
   assert.deepEqual(replay.body.receipt, receipt);
+  const mixed = await app.post("submit", { ...body, checkout: { ...reconstructed, promoQuoteId: "a".repeat(64) }, replayOnly: true }, token);
+  assert.equal(mixed.status, 409);
+  assert.equal(mixed.body.error, "ATTEMPT_CHANGED");
   await assert.rejects(draft.submit(undefined, undefined, { city: "Wrong" }), /ATTEMPT_CHANGED/);
   await assert.rejects(draft.submit(undefined, (await app.account()).sessionDigest), /ORDER_ACCESS/);
   assert.equal(await strapi.db.query(EVENT).count({ where: { orderDocumentId: sale.documentId } }), 1);
@@ -178,6 +266,75 @@ async function markPaid(order) {
     comment, author: { commentMessageId: message.message_id }, admin: true, command: { type: "payment", action: "paid" },
   });
   assert.equal(result.outcome, "payment");
+}
+
+test("added units freeze current cost only on acceptance and retain the existing sale facts", async () => {
+  const { f, strapi } = app;
+  const { other, propose, accept, snapshot, order, approve } = await changeFixture();
+  const original = await snapshot(1);
+  const { proposal } = await propose("add", [{ compositeId: other.compositeId, odId: other.odId, quantity: 1 }]);
+  assert.equal(proposal.totalKop, 186800);
+  await f.products().where({ document_id: other.documentId }).update({ purchase_price: 382.43 });
+  await strapi.documents("api::product.product").publish({ documentId: other.documentId, locale: "uk" });
+  await approve(other);
+  await accept(proposal);
+  await accept(proposal);
+  assert.deepEqual(await snapshot(1), original);
+  const accepted = await snapshot(2);
+  const lines = accepted.privateTerms.lines.filter((line) => line.compositeId === other.compositeId);
+  assert.deepEqual(lines.map(({ purchaseKop, eligibilityVersion }) => [purchaseKop, eligibilityVersion]), [[37150, 1], [38243, 2]]);
+  assert.equal(accepted.quote.totalKop, 186800);
+  assert.equal((await f.storedItems(order)).length, 4);
+  assert.deepEqual(await f.stock(other), Array(4).fill(18));
+  assert.equal(await snapshot(3), null);
+});
+
+test("reapproving a different variant at the same price requires fresh consent on an addition", async () => {
+  const { f } = app;
+  const { coal, propose, decide, approve, read, snapshot } = await changeFixture();
+  const { proposal } = await propose("add", [{ compositeId: coal.compositeId, odId: coal.odId, quantity: 1 }]);
+  await f.products().where({ document_id: coal.documentId, locale: "ru" }).update({ name: "New variant name" });
+  await approve(coal);
+  assert.equal((await decide(proposal)).status, 409);
+  assert.equal((await read()).body.proposal.totalKop, proposal.totalKop);
+  assert.equal(await snapshot(2), null);
+  assert.deepEqual(await f.stock(coal), Array(4).fill(18));
+});
+
+test("a different index holder cannot accept the original buyer's offer", async () => {
+  const { f, strapi } = app;
+  const { coal, order, propose, decide, snapshot } = await changeFixture();
+  const { proposal } = await propose("add", [{ compositeId: coal.compositeId, odId: coal.odId, quantity: 1 }]);
+  const { resolveCustomer } = await import("../src/customer-account/sessions.js");
+  const other = await app.account();
+  const { customerId } = await resolveCustomer(strapi, other.sessionDigest);
+  await strapi.db.query(INDEX).update({ where: { orderDocumentId: order.documentId }, data: { customerId } });
+  assert.equal((await decide(proposal)).status, 403);
+  assert.equal((await decide(proposal, "accept", other)).status, 403);
+  assert.equal(await snapshot(2), null);
+  assert.deepEqual(await f.stock(coal), Array(4).fill(18));
+});
+
+for (const replaced of ["document", "variant"]) {
+  test(`a restoration cannot reserve another ${replaced} with the same stock identifiers`, async () => {
+    const { f } = app;
+    const { coal, q, propose, accept, decide, read, snapshot, approve } = await changeFixture();
+    const position = q.lines.find((line) => line.compositeId === coal.compositeId).lineId;
+    const change = [{ position, quantity: 1 }];
+    await accept((await propose("remove", change, "client_refused")).proposal);
+    const { proposal } = await propose("restore", change);
+    const rows = f.products().where({ document_id: coal.documentId });
+    if (replaced === "document") await rows.update({ document_id: "replacementdocument" });
+    else {
+      await rows.where({ locale: "ru" }).update({ name: "Another variant" });
+      await approve(coal);
+    }
+    assert.equal((await decide(proposal)).status, 409);
+    assert.equal((await read()).body.proposal.unavailable, true);
+    assert.equal((await propose("restore", change)).outcome, "rejected");
+    assert.equal(await snapshot(3), null);
+    assert.deepEqual(await f.stock(coal.compositeId), Array(4).fill(19));
+  });
 }
 
 async function queueState(order) {

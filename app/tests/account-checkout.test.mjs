@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { afterEach, test } from "node:test";
 
+import { load as loadTs } from "./helpers/load-ts.mjs";
 import { mountForm, walk } from "./support/contact-form.mjs";
 import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
@@ -650,12 +651,30 @@ function checkout(t) {
     get values() {
       return state.values;
     },
+    submitting(value) {
+      state.isSubmitting = value;
+    },
     edit(key, value) {
       view().edit(key);
       state.values = { ...state.values, [key]: value };
     }
   };
 }
+
+test("late profile delivery stays available for explicit use without rewriting a submitting form", async (t) => {
+  const response = deferred();
+  globalThis.fetch = () => response.promise;
+  const form = checkout(t);
+  form.view();
+  form.submitting(true);
+  carrier(directory);
+  response.resolve(Response.json({ success: true, data: [branch] }));
+  await flush();
+  assert.equal(form.values.warehouses, "");
+  form.submitting(false);
+  form.view().replace();
+  assert.equal(form.values.selectedBranch.value, ref);
+});
 
 test("late defaults preserve an erased contact and the edited delivery until explicit replacement", async (t) => {
   const response = deferred();
@@ -984,15 +1003,19 @@ test("a late newer profile supersedes the written order defaults, without false 
   assert.equal(await saveOrderDefaults(intent, customer), "stale");
 });
 
-function activeCheckout(t, loading = false) {
+function activeCheckout(t, loading = false, basket) {
   const runner = createHookRunner();
   let formRunner = createHookRunner();
   let activeRunner = runner;
-  const hooks = createLoader({ react: runner.react });
+  const changes = loadTs(resolve(src, "lib/accountChanges.ts"));
+  const hooks = createLoader({
+    react: runner.react,
+    "@/lib/accountChanges": changes
+  });
   const { useCheckoutSession } = hooks(
     resolve(src, "hooks/useCheckoutDefaults.ts")
   );
-  const { applyAccountChange } = hooks(resolve(src, "lib/accountChanges.ts"));
+  const { applyAccountChange } = changes;
   let entries = 0;
   const { values } = mergeDefaults(
     initialCheckoutValues,
@@ -1013,7 +1036,7 @@ function activeCheckout(t, loading = false) {
       return { error: "UNAVAILABLE" };
     }
   };
-  const cart = {
+  const cart = basket ?? {
     amountWithDiscount: 200,
     orderItems: [{ compositeId: "sku", quantity: 2 }],
     selectedProducts: {
@@ -1052,7 +1075,7 @@ function activeCheckout(t, loading = false) {
   const { CartPromo } = createLoader({
     "cookies-next": { getCookie: () => null, deleteCookie: () => {} }
   })(resolve(src, "stores/cartPromo.ts"));
-  cart.promo = new CartPromo(cart);
+  if (!basket) cart.promo = new CartPromo(cart);
   const jsx = (type, props, key) => ({ type, props, key });
   const { CheckoutPage } = createLoader({
     react: Object.fromEntries(
@@ -1063,7 +1086,11 @@ function activeCheckout(t, loading = false) {
     ),
     "react/jsx-runtime": { jsx, jsxs: jsx },
     "@/componets/atoms": {},
-    "@/componets/organisms": { SaveDefault: "save" },
+    "@/componets/organisms": {
+      SaveDefault: "save",
+      ContactForm: "contact",
+      AccountCheckout: "account"
+    },
     "@/hooks": { useStores: () => ({ cart, modal }) },
     "@/hooks/useCustomer": { useCustomer: () => customer },
     "@/hooks/useCheckoutDefaults": {
@@ -1086,7 +1113,10 @@ function activeCheckout(t, loading = false) {
     "mobx-react-lite": { observer: (component) => component },
     "next/dynamic": () => () => null,
     "react-hot-toast": { toast: { error: (message) => events.push(message) } },
-    formik: { useFormik: (options) => (form = { ...options, values }) }
+    formik: {
+      useFormik: (options) =>
+        (form = { ...options, values, isSubmitting: false })
+    }
   })(resolve(src, "componets/pages/CheckoutPage.tsx"));
   const requests = [];
   globalThis.fetch = async (url, init) => {
@@ -1100,6 +1130,7 @@ function activeCheckout(t, loading = false) {
     return answers.shift();
   };
   let alert;
+  let tree;
   const render = () =>
     runner.render(() => {
       let view = CheckoutPage({
@@ -1127,6 +1158,7 @@ function activeCheckout(t, loading = false) {
               .flat()
               .map((child) => find(child, match))
               .find(Boolean);
+      tree = view;
       alert = find(view, (node) => node?.props?.role === "alert");
       return find(view, (node) => node?.type === "save");
     });
@@ -1146,6 +1178,10 @@ function activeCheckout(t, loading = false) {
     requests,
     customer,
     helpers,
+    view: () => {
+      render();
+      return tree;
+    },
     alert: () => {
       render();
       return alert;
@@ -1162,6 +1198,94 @@ function activeCheckout(t, loading = false) {
     completion: () => completion
   };
 }
+
+test("checkout locks details, replacement and saving during prepare and send, then unlocks on refusal", async (t) => {
+  const checkout = activeCheckout(t);
+  const prepare = deferred();
+  const send = deferred();
+  const calls = [];
+  globalThis.fetch = (url) => {
+    calls.push(url);
+    return url === "/api/orders/session" ? prepare.promise : send.promise;
+  };
+  const check = (locked) => {
+    const controls = [];
+    let status;
+    walk(checkout.view(), (node) => {
+      if (node.type === "fieldset" && node.props.disabled && node.props.inert) {
+        walk(node, (child) => {
+          if (["account", "contact", "save"].includes(child.type))
+            controls.push(child.type);
+        });
+      }
+      if (node.props?.role === "status") status = node.props.children;
+    });
+    assert.deepEqual(controls, locked ? ["account", "contact", "save"] : []);
+    if (locked) assert.equal(status, "Button.Order.pending");
+  };
+  check(false);
+  const sending = checkout.submit();
+  await flush();
+  assert.deepEqual(calls, ["/api/orders/session"]);
+  check(true);
+  prepare.resolve(Response.json({ idempotencyKey: "v2." + "k".repeat(43) }));
+  await flush();
+  assert.deepEqual(calls, ["/api/orders/session", "/api/sendOrder"]);
+  check(true);
+  send.resolve(Response.json({ error: "INVALID_ORDER" }, { status: 400 }));
+  await sending;
+  check(false);
+});
+
+test("a stalled session preparation unlocks the current form and cannot send late", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const checkout = activeCheckout(t);
+  const slow = deferred();
+  const requests = [];
+  globalThis.fetch = (url, { signal }) => {
+    requests.push({ url, signal });
+    return slow.promise;
+  };
+  const sending = checkout.submit();
+  await flush();
+  t.mock.timers.tick(25_000);
+  await flush();
+  assert.equal(requests[0].signal?.aborted, true);
+  await sending;
+  assert.equal(checkout.helpers.readPendingOrderKey(), null);
+  walk(checkout.view(), (node) => {
+    if (node.type === "form") assert.equal(node.props["aria-busy"], false);
+  });
+  slow.resolve(Response.json({ idempotencyKey: "v2." + "k".repeat(43) }));
+  await flush();
+  assert.deepEqual(
+    requests.map((request) => request.url),
+    ["/api/orders/session"]
+  );
+});
+
+test("submitting closes the delivery picker and stops a late map lookup from editing the order", async () => {
+  const form = mountForm({ phone: true });
+  form.view().pickers.city.onOpen();
+  assert.ok(form.view().sheet);
+  form.formik.isSubmitting = true;
+  assert.equal(form.view().sheet, undefined);
+  assert.equal(form.map.options.enabled, false);
+  form.formik.isSubmitting = false;
+  assert.equal(form.view().sheet, undefined);
+  assert.equal(form.map.options.enabled, true);
+  form.map.options.onSelect({
+    externalId: ref,
+    name: "Branch 24",
+    addressParts: { city: "Kyiv" }
+  });
+  assert.equal(form.branchLookups.length, 1);
+  form.formik.isSubmitting = true;
+  form.view();
+  const frozen = structuredClone(form.formik.values);
+  await form.answerLookup(branch);
+  assert.deepEqual(form.formik.values, frozen);
+});
 
 test("a different buyer gets a fresh form without a second checkout entry", async (t) => {
   const checkout = activeCheckout(t);
@@ -1646,6 +1770,313 @@ function personalCheckout(t) {
   checkout.switchBuyer();
   return checkout;
 }
+
+async function agedCheckout(t, choice = "personal", promocode) {
+  const issuedAt = Date.now();
+  const storage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    value: { getItem: () => null, setItem: () => {} }
+  });
+  t.after(() => {
+    if (storage) Object.defineProperty(globalThis, "localStorage", storage);
+    else delete globalThis.localStorage;
+  });
+  const products = ["first", "second"].map((compositeId) => ({
+    attributes: {
+      compositeId,
+      name: compositeId,
+      price: 100,
+      discount: 0,
+      numberOf: 5
+    }
+  }));
+  let stalled;
+  const { Cart } = createLoader({
+    "./cartPricing": loadTs(resolve(src, "stores/cartPricing.ts")),
+    "@/lib/publicGraphql": {
+      queryPublicGraphql: async () =>
+        stalled?.promise ?? { products: { data: structuredClone(products) } }
+    },
+    "@/query/schema": { GET_PRODUCTS_BY_COMPOSITE_ID_QUERY: "query" },
+    "@/utils/helpers": {
+      ...load(resolve(src, "utils/helpers/calculeteAmountWithDiscount.ts")),
+      ...load(resolve(src, "utils/helpers/stock.ts")),
+      getLocale: ({ locale }) => locale
+    },
+    "@/utils/variables": {
+      cookiesKeys: { promocode: "promo" },
+      localStorageKeys: { cart: "cart" }
+    },
+    "cookies-next": { getCookie: () => null, setCookie: () => {} }
+  })(resolve(src, "stores/cart.ts"));
+  const cart = new Cart({ localization: { locale: "uk" } });
+  for (const product of products) cart.addProductToCart(product);
+  const checkout = activeCheckout(t, false, cart);
+  await flush();
+  const option = (choice, unitKop) => ({
+    choice,
+    canSubmit: true,
+    lines: products.map(({ attributes }, i) => ({
+      compositeId: attributes.compositeId,
+      lineId: i + 1,
+      quantity: 1,
+      unitKop,
+      lineKop: unitKop,
+      benefitLabel: choice === "personal" ? "personal" : "base",
+      notice: null
+    })),
+    goodsKop: unitKop * 2,
+    totalKop: unitKop * 2,
+    packingState: "none",
+    packingKop: 0,
+    savingsKop: 20000 - unitKop * 2,
+    personalSavingsKop: 20000 - unitKop * 2
+  });
+  const personal = option("personal", 9000);
+  const ordinary = option("ordinary", 10000);
+  const prices = {
+    ...(choice === "personal" ? personal : ordinary),
+    alternatives: [choice === "personal" ? ordinary : personal],
+    regularKop: choice === "personal" ? 18000 : 20000,
+    pricingVersion: 1,
+    quoteId: "a".repeat(43),
+    termsVersion: "c".repeat(64),
+    issuedAt,
+    expiresAt: issuedAt + 600_000
+  };
+  const refreshed = deferred();
+  const submitRequest = globalThis.fetch;
+  let checks = 0;
+  globalThis.fetch = (url, init) => {
+    if (url === "/api/promocode")
+      return Response.json({ mode: "percent", promocode });
+    if (url !== "/api/account/quote") return submitRequest(url, init);
+    checks++;
+    return checks === 1 ? Response.json(prices) : refreshed.promise;
+  };
+  if (promocode) {
+    cart.promo.edit(promocode.name);
+    cart.promo.apply();
+    await flush();
+    assert.equal(cart.promo.blocked, false);
+  }
+  checkout.customer.profile = {
+    ...profile,
+    benefit: { mode: "percent", percent: 10 }
+  };
+  checkout.switchBuyer();
+  await flush();
+  assert.equal(
+    cart.personal.current("one", "warehouse")?.quoteId,
+    prices.quoteId
+  );
+  assert.equal(cart.refreshedWithin(300_000), true);
+  t.mock.method(Date, "now", () => issuedAt + 320_000);
+  assert.equal(cart.refreshedWithin(300_000), false);
+  const next = {
+    ...structuredClone(prices),
+    quoteId: "b".repeat(43),
+    issuedAt: issuedAt + 320_000,
+    expiresAt: issuedAt + 920_000
+  };
+  const refresh = async () => {
+    const sending = checkout.submit();
+    await flush();
+    assert.equal(checks, 2);
+    assert.equal(cart.personal.quote, null);
+    assert.equal(checkout.requests.length, 0);
+    return { sending };
+  };
+  return {
+    ...checkout,
+    refresh,
+    products,
+    next,
+    refreshed,
+    checks: () => checks,
+    stallStock: () => (stalled = deferred())
+  };
+}
+
+test("a stalled stock refresh releases the form and blocks a late quote or new order", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const checkout = await agedCheckout(t);
+  const stock = checkout.stallStock();
+  const sending = checkout.submit();
+  await flush();
+  assert.equal(checkout.cart.refreshing, true);
+  t.mock.timers.tick(25_000);
+  await flush();
+  assert.equal(checkout.cart.refreshing, false);
+  assert.equal(checkout.cart.refreshFailed, true);
+  await sending;
+  walk(checkout.view(), (node) => {
+    if (node.type === "form") assert.equal(node.props["aria-busy"], false);
+  });
+  stock.resolve({ products: { data: checkout.products } });
+  await flush();
+  assert.equal(checkout.checks(), 1);
+  assert.deepEqual(checkout.requests, []);
+});
+
+for (const choice of ["personal", "ordinary"]) {
+  test(`one press confirms unchanged ${choice} terms after five minutes with the new quote on both requests`, async (t) => {
+    const { refresh, next, refreshed, requests, answers, events, checks } =
+      await agedCheckout(t, choice);
+    answers.push(Response.json({ ok: true, receipt: {} }));
+    const { sending } = await refresh();
+    refreshed.resolve(Response.json(next));
+    await sending;
+    assert.equal(checks(), 2);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].body.checkout.quoteId, next.quoteId);
+    assert.equal(requests[1].body.quoteId, next.quoteId);
+    assert.equal(requests[1].body.expectedTotalKop, next.totalKop);
+    assert.ok(events.includes("accepted"));
+  });
+}
+
+test("republishing products in a different catalog row order preserves the same checkout lines", async (t) => {
+  const { refresh, products, next, refreshed, requests, answers } =
+    await agedCheckout(t);
+  products.reverse();
+  answers.push(Response.json({ ok: true, receipt: {} }));
+  const { sending } = await refresh();
+  refreshed.resolve(Response.json(next));
+  await sending;
+  assert.equal(requests.length, 2);
+});
+
+for (const changed of [false, true]) {
+  test(`a refreshed personal offer ${changed ? "requires review for a changed discount" : "survives another use of the same valid code"}`, async (t) => {
+    const promo = {
+      name: "WINTER",
+      discount: 5,
+      minAmount: 1,
+      numberOfUses: 5,
+      dateStart: "2026-11-01",
+      dateEnd: "2027-01-31",
+      categories: { data: [{ attributes: { name: "coal" } }] }
+    };
+    const { refresh, next, refreshed, requests, answers } = await agedCheckout(
+      t,
+      "personal",
+      promo
+    );
+    promo.numberOfUses--;
+    if (changed) promo.discount++;
+    answers.push(Response.json({ ok: true, receipt: {} }));
+    const { sending } = await refresh();
+    refreshed.resolve(Response.json(next));
+    await sending;
+    assert.equal(requests.length, changed ? 0 : 2);
+    if (!changed) assert.equal(requests[1].body.promocode, "WINTER");
+  });
+}
+
+for (const [change, mutate] of [
+  [
+    "expired consent",
+    (q) => {
+      q.issuedAt += 280_000;
+      q.expiresAt += 280_000;
+    }
+  ],
+  [
+    "line amounts",
+    (q) => {
+      q.lines[0].unitKop = q.lines[0].lineKop = 9100;
+      q.lines[1].unitKop = q.lines[1].lineKop = 8900;
+    }
+  ],
+  [
+    "label",
+    (q) => {
+      q.lines[0].benefitLabel = "promo";
+    }
+  ],
+  [
+    "notice",
+    (q) => {
+      q.lines[0].notice = "adjusted";
+    }
+  ],
+  [
+    "other offer",
+    (q) => {
+      q.alternatives[0].lines[0].notice = "ordinary";
+    }
+  ],
+  [
+    "packing",
+    (q) => {
+      q.packingState = "fixed";
+    }
+  ],
+  [
+    "discount",
+    (q) => {
+      q.personalSavingsKop = 1000;
+    }
+  ],
+  [
+    "eligibility or policy",
+    (q) => {
+      q.termsVersion = "d".repeat(64);
+    }
+  ],
+  [
+    "fallback",
+    (q) => {
+      q.choice = "ordinary";
+      q.alternatives = [];
+    }
+  ],
+  [
+    "product name",
+    (_q, products) => {
+      products[0].attributes.name = "Renamed";
+    }
+  ]
+]) {
+  test(`checkout requires review after five minutes for changed ${change} even at the same total`, async (t) => {
+    const { refresh, next, refreshed, products, requests, cart, helpers } =
+      await agedCheckout(t);
+    mutate(next, products);
+    const { sending } = await refresh();
+    refreshed.resolve(Response.json(next));
+    await sending;
+    await flush();
+    assert.equal(requests.length, 0);
+    assert.equal(helpers.readPendingOrderKey(), null);
+    assert.equal(cart.personal.quote?.quoteId, next.quoteId);
+    assert.equal(cart.personal.takeReviewFocus(), true);
+    assert.equal(cart.personal.takeReviewFocus(), false);
+  });
+}
+
+test("a cancelled price check cannot submit after another buyer arrives", async (t) => {
+  const { refresh, next, refreshed, requests, revoke, helpers } =
+    await agedCheckout(t);
+  const { sending } = await refresh();
+  revoke();
+  refreshed.resolve(Response.json(next));
+  await sending;
+  assert.equal(requests.length, 0);
+  assert.equal(helpers.readPendingOrderKey(), null);
+});
+
+test("replacing the price request while waiting does not restart approval", async (t) => {
+  const { refresh, next, refreshed, requests, cart, helpers } =
+    await agedCheckout(t);
+  const { sending } = await refresh();
+  cart.personal.retry();
+  refreshed.resolve(Response.json(next));
+  await sending;
+  assert.equal(requests.length, 0);
+  assert.equal(helpers.readPendingOrderKey(), null);
+});
 
 const lateSale = {
   ok: true,

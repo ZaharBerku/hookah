@@ -5,6 +5,7 @@ const { costTerms, costOrderItems } = require("../api/order/utils/order-cost");
 const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
 const { readProducts, isEligible } = require("../customer-account/eligibility");
 const { purchaseOf, costIssue } = require("../customer-account/purchase");
+const { hash } = require("./types");
 
 function freezePromo(strapi, promo) {
   if (!promo) return null;
@@ -17,12 +18,22 @@ function freezePromo(strapi, promo) {
   };
 }
 
+async function variants(strapi, items, rows, trx) {
+  const reviews = await readProducts(strapi, items.map(({ product }) => product.documentId), trx);
+  return reviews.map(({ product, productDocumentId, eligibility }) => {
+    const identity = product ?? rows.filter((row) => row.publishedAt && row.documentId === productDocumentId)
+      .map((row) => [row.locale, row.name, row.compositeId, row.odId, row.category?.documentId]).sort();
+    return { product, productDocumentId, eligibility, variantKey: hash(JSON.stringify(identity)) };
+  });
+}
+
 async function inputs(strapi, { trx, lock }, items, rows, rule, promo) {
-  const reviews = rule ? await readProducts(strapi, items.map(({ product }) => product.documentId), lock ? trx : undefined) : [];
+  const reviews = await variants(strapi, items, rows, lock ? trx : undefined);
   const codes = promo?.terms && await costOrderItems(strapi, trx ?? strapi.db.connection, items, rows, buildOrderItems(items), promo.terms);
   return items.map(({ product }, i) => ({
-    ...purchaseOf(product, rows), eligible: isEligible(reviews[i]?.product, rule, reviews[i]?.eligibility),
-    eligibilityVersion: reviews[i]?.eligibility?.version ?? null, code: codes?.[i] ?? null,
+    ...purchaseOf(product, rows), eligible: isEligible(reviews[i].product, rule, reviews[i].eligibility),
+    variantKey: reviews[i].variantKey, eligibilityVersion: reviews[i].eligibility?.version ?? null,
+    code: codes?.[i] ?? null,
   }));
 }
 
@@ -71,7 +82,7 @@ function priceLines(items, promo, rule, eligibility, offset = 0) {
     const unitKop = Math.round(selected.line.price * 100);
     const agreed = exact ? unitKop : lineAmountsKop(selected.line).unitKop;
     decisions.push({
-      lineId, compositeId: base.compositeId, productDocumentId: product.documentId,
+      lineId, compositeId: base.compositeId, productDocumentId: product.documentId, variantKey: state.variantKey,
       category: { documentId: product.category?.documentId ?? null, name: base.category },
       purchaseKop: state.purchaseKop, eligible: state.eligible, eligibilityVersion: state.eligibilityVersion,
       exception: selected.exception ?? state.exception, source: selected.source,
@@ -139,6 +150,32 @@ function selection(items, promo, rule, eligibility, requested) {
   return { quote, order, privateTerms: { rule: appliedRule, promo: appliedPromo, lines: decisions } };
 }
 
+function ruleTerms(rule) {
+  if (!rule) return null;
+  const { version, ...terms } = rule;
+  return terms;
+}
+
+function agreement({ quote, order, privateTerms }, frozenLines = 0) {
+  return {
+    quote,
+    order: order.map((line) => {
+      if (line.lineId <= frozenLines) return line;
+      const { id, ...item } = line;
+      return item;
+    }),
+    privateTerms: {
+      ...privateTerms,
+      rule: frozenLines ? privateTerms.rule : ruleTerms(privateTerms.rule),
+      lines: privateTerms.lines.map((line) => {
+        if (line.lineId <= frozenLines) return line;
+        const { purchaseKop, eligibilityVersion, exception, ...terms } = line;
+        return terms;
+      }),
+    },
+  };
+}
+
 async function addedPricing(strapi, trx, products, rows, sale) {
   const { rule, promo, lines } = sale.privateTerms;
   const eligibility = await inputs(strapi, { trx, lock: true }, products, rows, rule, promo);
@@ -171,4 +208,4 @@ function revisedPricing(sale, nextLines, additions, reason) {
   };
 }
 
-module.exports = { inputs, freezePromo, priceLines, summarize, selection, addedPricing, revisedPricing };
+module.exports = { inputs, variants, freezePromo, priceLines, summarize, selection, ruleTerms, agreement, addedPricing, revisedPricing };

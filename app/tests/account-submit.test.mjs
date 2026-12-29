@@ -353,6 +353,8 @@ test("personal consent is exclusive and a replacement shows only confirmed publi
   const quote = {
     pricingVersion: 1,
     quoteId: "N".repeat(43),
+    termsVersion: "c".repeat(64),
+    issuedAt: Date.now(),
     expiresAt: Date.now() + 60000,
     choice: "personal",
     lines: [

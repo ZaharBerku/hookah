@@ -49,7 +49,18 @@ export class CartPromo {
   }
 
   get confirmation() {
-    return JSON.stringify([this.revision, this.input, this.quote]);
+    const promo = this.percent;
+    const terms =
+      promo && this.cart.personal?.active
+        ? {
+            ...promo,
+            numberOfUses: undefined,
+            categories: promo.categories.data
+              .map(({ attributes }) => attributes.name)
+              .sort()
+          }
+        : this.quote;
+    return JSON.stringify([this.revision, this.input, terms]);
   }
 
   async waitForCheck() {

@@ -2,9 +2,10 @@
 
 const { AccountError, QUOTE } = require("./types");
 const { activeRule } = require("./price-rules");
+const { fingerprint: sessionFingerprint } = require("./email");
 const { priceOrder } = require("../api/order/utils/order-pricing");
-const { inputs, freezePromo, selection } = require("../order-portal/pricing");
-const { pricingFields } = require("../order-portal/checkout");
+const { inputs, freezePromo, selection, ruleTerms, agreement } = require("../order-portal/pricing");
+const { pricingFields, checkoutOwnerKey } = require("../order-portal/checkout");
 const { secret, hash, PortalError, enabled } = require("../order-portal/types");
 
 const LIFETIME = 10 * 60_000;
@@ -19,17 +20,22 @@ async function calculate(actor, { lines, promocode, delivery, choice }, rule, tr
   const promo = freezePromo(strapi, result.promo);
   const eligibility = await inputs(strapi, { trx: trx ?? actor.trx, lock: Boolean(trx) }, items, rows, rule, promo);
   const sale = selection(items, promo, rule, eligibility, choice);
-  const fingerprint = hash(JSON.stringify([delivery?.deliveryType ?? null, rule, promo, sale]));
+  const fingerprint = hash(JSON.stringify([
+    delivery?.deliveryType ?? null, ruleTerms(rule), promo, agreement(sale),
+    eligibility.map(({ code }) => code?.promoPricing),
+  ]));
   return { ...sale, fingerprint };
 }
 
 async function remember({ strapi, customerId, sessionVersion }, { quote, fingerprint }) {
   const quoteId = secret();
-  const expiresAt = Date.now() + LIFETIME;
+  const issuedAt = Date.now();
+  const expiresAt = issuedAt + LIFETIME;
   await strapi.db.query(QUOTE).create({
     data: { quoteId, expiresAt, customerId, sessionVersion, choice: quote.choice, fingerprint },
   });
-  return { ...quote, quoteId, expiresAt };
+  const termsVersion = sessionFingerprint(strapi, "quote", customerId, sessionVersion, fingerprint);
+  return { ...quote, quoteId, issuedAt, expiresAt, termsVersion };
 }
 
 async function quoteCart(actor, input) {
@@ -87,7 +93,7 @@ async function pricingContext(actor, checkout) {
     data.stockReserved = false;
     context.sale = {
       quote: { ...quote, quoteId: stored.quoteId, expiresAt: Number(stored.expiresAt) },
-      privateTerms: { ...privateTerms, consent: pricingFields(checkout) },
+      privateTerms: { ...privateTerms, consent: pricingFields(checkout), ownerKey: checkoutOwnerKey(data, customerId) },
     };
   };
   return context;

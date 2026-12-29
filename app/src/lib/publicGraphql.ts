@@ -5,13 +5,16 @@ export const PUBLIC_GRAPHQL_PATH = "/api/graphql";
 
 export const queryPublicGraphql = async ({
   query,
-  variables
+  variables,
+  signal
 }: {
   query: DocumentNode;
   variables?: Record<string, unknown>;
+  signal?: AbortSignal;
 }) => {
   const response = await fetch(PUBLIC_GRAPHQL_PATH, {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ query: print(query), variables })
   });

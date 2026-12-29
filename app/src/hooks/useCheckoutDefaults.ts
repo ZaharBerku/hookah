@@ -45,6 +45,7 @@ export function useCheckoutDefaults(
       if (!profile) return;
       const fields = force ? new Set<CheckoutField>() : dirty.current;
       update((state) => {
+        if (state.isSubmitting) return state;
         const { values } = mergeDefaults(
           state.values,
           fields,

@@ -51,6 +51,7 @@ import { isOrderId } from "@/lib/orderDiagnostics";
 import { formatRetryTime } from "@/lib/retryTime";
 import type { CheckoutEntry } from "@/lib/storefrontAnalytics";
 import { submitOrder } from "@/lib/submitOrder";
+import { withReadDeadline } from "@/lib/withTimeout";
 import {
   clearPendingOrderKey,
   getLocale,
@@ -237,22 +238,23 @@ function useOrder({
         pricingVersion
           ? cart.personal.current(pricingVersion, values.deliveryType)
           : null;
-      const quote = currentPrice();
-      const consent: PricingConsent | undefined = pending
-        ? pending.consent
-        : quote
-          ? {
-              pricingVersion: 1,
-              quoteId: quote.quoteId,
-              expectedGoodsKop: quote.goodsKop,
-              expectedTotalKop: quote.totalKop,
-              packingState: quote.packingState
-            }
-          : undefined;
+      let quote = currentPrice();
+      const consent = (): PricingConsent | undefined =>
+        pending
+          ? pending.consent
+          : quote
+            ? {
+                pricingVersion: 1,
+                quoteId: quote.quoteId,
+                expectedGoodsKop: quote.goodsKop,
+                expectedTotalKop: quote.totalKop,
+                packingState: quote.packingState
+              }
+            : undefined;
       const identity = (): OrderIdentity => ({
         items: cart.orderItems,
         promocode: promo.name || undefined,
-        promoQuoteId: consent ? undefined : promo.cost?.quoteId
+        promoQuoteId: consent() ? undefined : promo.cost?.quoteId
       });
       const confirmed = pending?.identity ?? identity();
       const context = cart.pricingContext;
@@ -276,35 +278,47 @@ function useOrder({
         return;
       }
       const expectedTotal = cart.amountWithDiscount;
-      const protection = versioned
-        ? ({
-            version: 2,
-            contactMode: "call",
-            ...(consent ?? { expectedTotal })
-          } as const)
-        : undefined;
+      const protection = () =>
+        versioned
+          ? ({
+              version: 2,
+              contactMode: "call",
+              ...(consent() ?? { expectedTotal })
+            } as const)
+          : undefined;
       const contact = toOrderContact(values);
-      const checkout = {
+      const checkout = () => ({
         ...contact,
         locale: language,
         ...confirmed,
-        ...protection
-      };
+        ...protection()
+      });
       const open = async (renew: boolean) => {
-        const response = await fetch("/api/orders/session", {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "x-customer-action": "1"
+        const { response, data } = await withReadDeadline(
+          async (signal) => {
+            const response = await fetch("/api/orders/session", {
+              signal,
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "x-customer-action": "1"
+              },
+              cache: "no-store",
+              body: JSON.stringify(
+                renew
+                  ? {}
+                  : {
+                      checkout: checkout(),
+                      sessionVersion: buyer?.sessionVersion,
+                      asGuest
+                    }
+              )
+            });
+            return { response, data: await response.json() };
           },
-          cache: "no-store",
-          body: JSON.stringify(
-            renew
-              ? {}
-              : { checkout, sessionVersion: buyer?.sessionVersion, asGuest }
-          )
-        });
-        const data = await response.json();
+          25_000,
+          "Order preparation timed out"
+        );
         if (session && !session.current()) return null;
         if (
           response.ok &&
@@ -338,6 +352,12 @@ function useOrder({
         !(await open(true))
       )
         return;
+      const refuseRefresh = () => {
+        if (session && !session.current()) return false;
+        if (pricingVersion) cart.personal.review(false);
+        notifyUnconfirmed();
+        return false;
+      };
       const key = await prepareOrderAttempt({
         current: saved,
         createKey: versioned ? () => open(false) : undefined,
@@ -350,8 +370,16 @@ function useOrder({
               refreshId !== cart.refreshId ||
               !(await promo.waitForCheck())
             ) {
-              notifyUnconfirmed();
-              return false;
+              return refuseRefresh();
+            }
+            if (
+              quote &&
+              currentPrice() !== quote &&
+              !cart.hasUnavailableItems
+            ) {
+              const refreshed = await cart.personal.confirmRefresh(quote);
+              if (!refreshed) return refuseRefresh();
+              quote = refreshed;
             }
           }
           if (session && !session.current()) return false;
@@ -361,7 +389,7 @@ function useOrder({
           }
           if (
             versioned &&
-            !consent &&
+            !consent() &&
             cart.amountWithDiscount !== expectedTotal
           ) {
             notify(
@@ -371,10 +399,7 @@ function useOrder({
             );
             return false;
           }
-          if (!matches()) {
-            notifyUnconfirmed();
-            return false;
-          }
+          if (!matches()) return refuseRefresh();
           return true;
         }
       });
@@ -393,7 +418,7 @@ function useOrder({
         );
       if (!pending && replayOnly) {
         if (readPendingOrderKey() === key) clearPendingOrderKey();
-        notifyUnconfirmed();
+        refuseRefresh();
         return;
       }
       const order =
@@ -413,7 +438,7 @@ function useOrder({
         pending,
         replayOnly,
         recoveryOnly,
-        portal: protection,
+        portal: protection(),
         remember: (next) => {
           attempt.current =
             next && session && !session.current() ? { key: next.key } : next;
@@ -456,7 +481,8 @@ function useOrder({
             ({ compositeId, quantity }) =>
               cart.selectedProducts[compositeId]?.quantity !== quantity
           );
-        const keepPromo = promo.syncCookie() || promo.input !== input;
+        const keepPromo =
+          (promo.syncCookie() && Boolean(promo.name)) || promo.input !== input;
         if (!basketChanged)
           basketChanged =
             cart.clearCart({ keepPromo, afterOrder: true }) === false;
@@ -529,7 +555,7 @@ function useOrder({
       } else if (result.error === "TOTAL_CHANGED") {
         if (selection !== cart.selectedProducts || terms !== promo.confirmation)
           return;
-        if (result.quote || consent) {
+        if (result.quote || consent()) {
           if (pricingVersion) cart.personal.review();
           else customer?.retry();
           toast(messagesForRead.checkTotal, { className: "ph-no-capture" });
@@ -666,6 +692,7 @@ function CheckoutForm({
     order;
   const t = useTranslations();
   const locale = useLocale();
+  const messagesForRead = useCheckoutReadMessages();
   const [save, setSave] = useState(false);
   const buyer = customer?.status === "ready" ? customer : null;
 
@@ -686,6 +713,7 @@ function CheckoutForm({
     onSubmit: (values) => handleSubmit(values, save),
     validationSchema
   });
+  const locked = sending || formik.isSubmitting;
 
   const { cart } = useStores();
   const delivery = order.pricingVersion ? formik.values.deliveryType : null;
@@ -703,22 +731,34 @@ function CheckoutForm({
   return (
     <section className="ph-no-capture flex flex-col gap-6 w-full">
       <Typography tag="h1" text={t("CheckOut.contact")} />
+      <span
+        role={locked ? "status" : undefined}
+        aria-live="polite"
+        className="sr-only"
+      >
+        {locked &&
+          (order.lookupOnly
+            ? messagesForRead.checkingOrder
+            : t("Button.Order.pending"))}
+      </span>
       {account && session && customer && (
-        <NextIntlClientProvider
-          locale={locale}
-          timeZone="Europe/Kyiv"
-          messages={account.messages}
-        >
-          <AccountCheckout
-            customer={customer}
-            defaults={defaults}
-            signingIn={session.signingIn}
-            onReplace={() => {
-              setSave(false);
-              defaults.replace();
-            }}
-          />
-        </NextIntlClientProvider>
+        <fieldset disabled={locked} inert={locked} className="min-w-0">
+          <NextIntlClientProvider
+            locale={locale}
+            timeZone="Europe/Kyiv"
+            messages={account.messages}
+          >
+            <AccountCheckout
+              customer={customer}
+              defaults={defaults}
+              signingIn={session.signingIn}
+              onReplace={() => {
+                setSave(false);
+                defaults.replace();
+              }}
+            />
+          </NextIntlClientProvider>
+        </fieldset>
       )}
       {paused && (
         <p
@@ -730,9 +770,14 @@ function CheckoutForm({
       )}
       <form
         onSubmit={formik.handleSubmit}
+        aria-busy={locked}
         className="flex gap-6 items-start flex-col lg:flex-row"
       >
-        <div className="flex min-w-0 w-full flex-[60%] flex-col gap-4">
+        <fieldset
+          disabled={locked}
+          inert={locked}
+          className="flex min-w-0 w-full flex-[60%] flex-col gap-4"
+        >
           <ContactForm
             key={defaults.generation}
             formik={formik}
@@ -755,14 +800,14 @@ function CheckoutForm({
               />
             </NextIntlClientProvider>
           )}
-        </div>
+        </fieldset>
         <OrderAmount
           showItems
           handleCheckout={formik.submitForm}
           title={t("CheckOut.your-order")}
           textButton={t("Button.Order.text")}
           pendingText={t("Button.Order.pending")}
-          isSubmitting={sending || formik.isSubmitting}
+          isSubmitting={locked}
           hasPendingOrder={hasPendingOrder}
           lookupOnly={order.lookupOnly}
           checkingAccount={customer?.status === "loading"}

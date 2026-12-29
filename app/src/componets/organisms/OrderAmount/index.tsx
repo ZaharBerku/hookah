@@ -5,7 +5,7 @@ import { CartRefreshNotice } from "@/componets/molecules/CartRefreshNotice";
 import { PromocodeField } from "@/componets/organisms";
 import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
-import { FC, PropsWithChildren } from "react";
+import { FC, PropsWithChildren, useEffect, useId, useRef } from "react";
 
 import { useStores } from "@/hooks";
 import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
@@ -53,6 +53,25 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     const stockBlocked =
       !hasPendingOrder &&
       (cart.hasUnavailableItems || personal?.error === "OUT_OF_STOCK");
+    const stockMessage = useId();
+    const adjust = useRef<HTMLAnchorElement>(null);
+    const retry = useRef<HTMLButtonElement>(null);
+    const wasSubmitting = useRef(false);
+    useEffect(() => {
+      const correction = retry.current ?? adjust.current;
+      if (
+        wasSubmitting.current &&
+        !isSubmitting &&
+        showItems &&
+        !hasPendingOrder &&
+        correction &&
+        document.activeElement === document.body
+      ) {
+        correction.focus({ preventScroll: true });
+        correction.scrollIntoView({ block: "center" });
+      }
+      wasSubmitting.current = Boolean(isSubmitting);
+    }, [isSubmitting, showItems, hasPendingOrder]);
     const isBlocked =
       !hasPendingOrder &&
       (stockBlocked ||
@@ -79,14 +98,15 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     if (!Object.keys(cart?.selectedProducts)?.length) {
       return null;
     }
-    if (cart.refreshFailed && !hasPrices && !hasPendingOrder) {
-      return <CartRefreshNotice />;
-    }
+    const failure = cart.refreshFailed && (
+      <CartRefreshNotice retryRef={retry} disabled={isSubmitting} />
+    );
+    if (failure && !hasPrices && !hasPendingOrder) return failure;
 
     return (
       <div className="ph-no-capture min-w-0 px-6 py-5 border-black border w-full border-opacity-10 flex flex-col gap-6 justify-between rounded-3xl flex-[40%]">
         <Typography tag="h3" text={title} />
-        {cart.refreshFailed && <CartRefreshNotice />}
+        {failure}
         {children}
         {hasPendingOrder && showItems && (
           <p role="status" className="text-sm">
@@ -203,14 +223,21 @@ const OrderAmount: FC<OrderAmountProps> = observer(
           </div>
         )}
         {stockBlocked && (
-          <p className="text-sm text-accent-content">
+          <p id={stockMessage} className="text-sm text-accent-content">
             {tCart("checkoutBlocked")}
           </p>
         )}
         {showItems &&
           !hasPendingOrder &&
           (stockBlocked || promo.error === "OUT_OF_STOCK") && (
-            <Button as="link" href="/cart" color="second" full>
+            <Button
+              as="link"
+              href="/cart"
+              ref={adjust}
+              aria-describedby={stockBlocked ? stockMessage : undefined}
+              color="second"
+              full
+            >
               {tCart("adjust")}
             </Button>
           )}

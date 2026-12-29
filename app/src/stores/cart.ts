@@ -10,6 +10,7 @@ import {
 
 import type { PromoItem } from "@/lib/promoQuote";
 import { queryPublicGraphql } from "@/lib/publicGraphql";
+import { withReadDeadline } from "@/lib/withTimeout";
 import {
   calculeteAmountWithDiscount,
   cartLineDiscount,
@@ -106,13 +107,19 @@ export class Cart {
         language: LocalizationType,
         compositeIds: string[]
       ) => {
-        const data = await queryPublicGraphql({
-          query: GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
-          variables: {
-            locale: getLocale({ locale: language }),
-            compositeIds
-          }
-        });
+        const data = await withReadDeadline(
+          (signal) =>
+            queryPublicGraphql({
+              query: GET_PRODUCTS_BY_COMPOSITE_ID_QUERY,
+              variables: {
+                locale: getLocale({ locale: language }),
+                compositeIds
+              },
+              signal
+            }),
+          25_000,
+          "Cart refresh timed out"
+        );
         return data.products.data;
       };
       const selected = Object.keys(this.selectedProducts);
@@ -180,7 +187,8 @@ export class Cart {
   clearCart = ({ keepPromo = false, afterOrder = false } = {}) => {
     const replacement = afterOrder && this.readSelection();
     this.personal.reset();
-    if (!keepPromo && !replacement) this.promo.edit("");
+    if (!keepPromo && (!replacement || !Object.keys(replacement).length))
+      this.promo.edit("");
     this.appliedRefetch = ++this.startedRefetch;
     this.loading = this.refreshing = false;
     this.lastRefresh = null;
@@ -235,12 +243,14 @@ export class Cart {
     return JSON.stringify([
       this.locale,
       this.orderItems,
-      this.cart.map(({ attributes: a }: any) => [
+      Array.from(this.cart, ({ attributes: a }: any) => [
         a.compositeId,
+        a.odId,
+        a.name,
         a.price,
         a.discount,
         a.category?.data?.attributes?.name
-      ])
+      ]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
     ]);
   }
 

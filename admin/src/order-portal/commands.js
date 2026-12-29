@@ -8,6 +8,7 @@ const { updateOrderStatus } = require("../api/order/utils/order-status");
 const { ORDER_UID, ORDER_REFRESH_UID, STATUS, isClosed } = require("../api/order/utils/order-domain");
 const { withOrderRef, authorize, guestSession, orderView } = require("./access");
 const { recordChange } = require("./events");
+const { checkoutOwnerKey } = require("./checkout");
 const { ACTION, ACCESS, hash, denied, enabled, PortalError } = require("./types");
 
 async function decideProposal(strapi, session, command) {
@@ -22,6 +23,7 @@ async function decideProposal(strapi, session, command) {
       if (record.source !== "checkout" || record.access !== "manage" || record.customerId !== buyer.customerId) throw denied();
       const proposals = strapi.db.query(PROPOSAL);
       const proposal = await proposals.findOne({ where: { orderDocumentId: order.documentId, proposalId, revision: expectedRevision } });
+      if (proposal && proposal.payload.next.privateTerms.ownerKey !== checkoutOwnerKey(order, buyer.customerId)) throw denied();
       const accepted = decision === "accept";
       const state = accepted ? "accepted" : "declined";
       if (proposal?.state !== state) {

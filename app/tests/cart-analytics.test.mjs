@@ -1629,6 +1629,38 @@ const pendingOrder = () =>
   JSON.parse(window.sessionStorage.getItem("pendingOrderKey"));
 
 for (const portal of [false, true]) {
+  for (const cookie of ["WINTER", "", "FRESH"]) {
+    test(`a delayed acceptance with an emptied basket keeps only a new code (${portal ? "V2" : "V1"}, ${cookie || "removed"})`, async () => {
+      const storage = memoryStorage();
+      const doc = openDocument({
+        storage,
+        promoCookie: "WINTER",
+        preview: () => Response.json(ordinary())
+      });
+      addMixedBasket(doc);
+      await doc.openCheckout({ portal });
+      if (portal)
+        doc.answers.push({
+          status: 200,
+          body: { idempotencyKey: "v2." + "p".repeat(43) }
+        });
+      const reply = Promise.withResolvers();
+      doc.answers.push({ status: 200, body: reply.promise });
+      const submitting = doc.submit();
+      await setImmediate();
+      assert.equal(doc.requests.at(-1).promocode, "WINTER");
+      storage.setItem("cart", "{}");
+      doc.changeCookie(cookie);
+      reply.resolve({ ok: true, receipt });
+      await submitting;
+      assert.deepEqual(doc.cart.orderItems, []);
+      const expected = cookie === "FRESH" ? cookie : "";
+      assert.equal(doc.cookie(), expected);
+      assert.equal(doc.cart.promo.input, expected);
+      assert.equal(pendingOrder(), null);
+    });
+  }
+
   test(`a delayed acceptance keeps a different basket and code from another tab (${portal ? "V2" : "V1"})`, async () => {
     const storage = memoryStorage();
     const doc = openDocument({

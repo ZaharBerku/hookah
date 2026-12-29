@@ -96,9 +96,12 @@ function normalizeCheckout(input) {
 }
 
 const requestHash = (checkout, customerId = null) => "v2." + hash(JSON.stringify([customerId, checkout]));
+const checkoutOwnerKey = (order, customerId) => hash(JSON.stringify([order.requestHash, customerId]));
 
 // Recover the original full hash with the accepted quote and either supported display locale.
 function matchesAccepted(acceptedHash, checkout, customerId, receipt, promoQuoteId, consent) {
+  if ((checkout.pricingVersion && !consent) || (checkout.promoQuoteId && (!promoQuoteId || consent)) ||
+      (promoQuoteId && !checkout.promocode)) return false;
   const original = consent ?? { expectedTotal: receipt.value, promoQuoteId };
   const { terms } = checkout;
   return locales.some((locale) => requestHash(normalizeCheckout({
@@ -125,4 +128,4 @@ function orderData(checkout, idempotencyKey, customerId) {
   };
 }
 
-module.exports = { pricingFields, matchesAccepted, normalizeCheckout, orderData, requestHash };
+module.exports = { pricingFields, matchesAccepted, normalizeCheckout, orderData, requestHash, checkoutOwnerKey };

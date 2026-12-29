@@ -112,6 +112,87 @@ test("a submitted order shows a busy, disabled button until the answer comes", (
   assert.doesNotMatch(html, />Order</);
 });
 
+function checkoutStockFocus(t) {
+  const runner = createHookRunner();
+  const local = createLoader({
+    react: runner.react,
+    "mobx-react-lite": { observer: (component) => component },
+    "@/hooks": { useStores: () => ({ cart }) },
+    "next-intl": { useTranslations: () => (key) => key, useLocale: () => "uk" },
+    "@/componets/organisms": { PromocodeField: () => null },
+    "@/componets/atoms": { Typography: "h3", Button: "button" }
+  });
+  const amount = local(
+    resolve(src, "componets/organisms/OrderAmount/index.tsx")
+  ).default;
+  const { CartRefreshNotice } = local(
+    resolve(src, "componets/molecules/CartRefreshNotice.tsx")
+  );
+  const body = {};
+  globalThis.document = { body, activeElement: body };
+  t.after(() => {
+    delete globalThis.document;
+  });
+  const events = [];
+  const target = {
+    focus: ({ preventScroll }) => events.push(preventScroll),
+    scrollIntoView: ({ block }) => events.push(block)
+  };
+  const update = (isSubmitting) => {
+    const view = runner.render(() => amount({ showItems: true, isSubmitting }));
+    const notice = view.props.children.find(
+      (node) => node?.type === CartRefreshNotice
+    );
+    const correction = notice
+      ? CartRefreshNotice(notice.props).props.children.at(-1)
+      : view.props.children.find((node) => node?.props?.href === "/cart");
+    if (correction?.props.ref) correction.props.ref.current = target;
+    return correction?.props;
+  };
+  return { update, events };
+}
+
+test("a checkout stock refusal focuses the cart correction once without stealing another focus", (t) => {
+  const { update, events } = checkoutStockFocus(t);
+  cart = cartWith(true);
+  update(false);
+  update(false);
+  cart = cartWith(false);
+  update(true);
+  cart = cartWith(true);
+  update(true);
+  assert.deepEqual(events, []);
+  update(false);
+  update(false);
+  assert.deepEqual(events, [true, "center"]);
+  update(true);
+  document.activeElement = {};
+  update(false);
+  assert.deepEqual(events, [true, "center"]);
+});
+
+test("a failed checkout refresh moves lost focus to the enabled retry after submission", (t) => {
+  const { update, events } = checkoutStockFocus(t);
+  cart = {
+    ...cartWith(false),
+    loading: false,
+    refetchProductsInTheCart: () => events.push("retry")
+  };
+  update(true);
+  cart.refreshFailed = true;
+  assert.equal(update(true).disabled, true);
+  assert.deepEqual(events, []);
+  const ready = update(false);
+  assert.equal(ready.disabled, false);
+  ready.onClick();
+  update(false);
+  assert.deepEqual(events, [true, "center", "retry"]);
+  update(true);
+  document.activeElement = {};
+  update(false);
+  assert.deepEqual(events, [true, "center", "retry"]);
+});
+
 test("unconfirmed prices are hidden and blocked except when checking a pending order", () => {
   cart = { ...cartWith(false), promo: { blocked: true } };
   assert.doesNotMatch(render(), /₴/);

@@ -8,6 +8,7 @@ const { subtypeSlugMiddleware } = require("./api/subtype/utils/document-middlewa
 const { bongHeightMiddleware } = require("./api/bong/utils/document-middleware");
 const { podBucketMiddleware } = require("./api/pod/utils/document-middleware");
 const { promocodeCategoryMiddleware } = require("./api/promocode/utils/document-middleware");
+const { configurePromocodeEditor } = require("./api/promocode/utils/editor");
 const {
   supplierItemIgnoredByMiddleware,
   supplierItemUniqueMiddleware,
@@ -192,6 +193,7 @@ module.exports = {
     registerEditorRoutes(strapi);
     registerCompanionRoutes(strapi);
     await configureCompanionEditor(strapi);
+    await configurePromocodeEditor(strapi);
     registerStorefrontCatalogRoutes(strapi);
     registerStorefrontOrderRoutes(strapi);
     registerReviewRoutes(strapi);

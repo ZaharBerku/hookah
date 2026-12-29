@@ -136,7 +136,7 @@ test("incomeCells total matches the total in the storefront Telegram post", asyn
   for (const fixture of fixtures) {
     await t.test(fixture.name, () => {
       const text = fixture.messages.join("\n");
-      const posted = Number(text.match(/Загальна сума зі знижкою:<\/b> (\d+) грн/)[1]);
+      const posted = Number(text.match(/(?:Загальна сума зі знижкою|До сплати):<\/b> (\d+(?:\.\d+)?) грн/)[1]);
       const cells = incomeCells(
         baseOrder({
           order: fixture.input.items,
@@ -536,6 +536,26 @@ test("partial payments respect manual edits and freeze outside live mode", () =>
     { write: true, value: "Перевірити" });
   assert.deepEqual(paidDecision({ status: "Виконано", cell: "Частково", lastWritten: "Частково", partial: false, live: false }),
     { write: true, value: "Так" });
+});
+
+test("cost compensation follows collected qualifying lines once and keeps fractional manual shares", () => {
+  const { input } = fixtures.find(({ name }) => name === "cost-and-packing");
+  const order = baseOrder({ order: [...input.items, { ...input.items[0], quantity: 1 }] });
+  const rows = positionRows(order, viewFrom(order));
+  assert.equal(rows.length, 5);
+  const packing = rows.at(-1);
+  assert.equal(packing.key, "doc194:packing");
+  assert.deepEqual([packing.quantity, packing.productId, packing.price, packing.discount], [1, "", 20, 0]);
+  [10, 100, 0, 0, 100].forEach((share, i) => { rows[i].share = share; });
+  const cash = (collected, packing) => partialCash({ rows, collected, packing });
+  assert.equal(cash([2], 20), 70);
+  assert.equal(cash([1], 20), 24.69);
+  assert.equal(cash([1, 4, 4], 0), 44.69);
+  assert.equal(cash([1, 2, 4], 35), 99.69);
+  packing.share = 50;
+  assert.equal(cash([1, 4], 35), -0.31);
+  const free = baseOrder({ order: input.items.slice(1) });
+  assert.equal(positionRows(free, viewFrom(free)).length, 2);
 });
 
 test("partial cash counts collected quantities and subtracts packing once", () => {

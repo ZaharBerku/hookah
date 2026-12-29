@@ -34,7 +34,10 @@ export type AnalyticsItem = OrderReceiptItem & {
   item_brand?: string;
   item_variant?: string;
 };
-export type AnalyticsBasket = Omit<OrderReceipt, "transaction_id" | "items"> & {
+export type AnalyticsBasket = Omit<
+  OrderReceipt,
+  "transaction_id" | "items" | "packing"
+> & {
   items: AnalyticsItem[];
 };
 type ListedItem = AnalyticsItem & { index?: number };

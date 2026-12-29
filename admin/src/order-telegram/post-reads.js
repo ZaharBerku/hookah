@@ -1,7 +1,7 @@
 "use strict";
 
 const { isDeepStrictEqual } = require("node:util");
-const { orderAmounts } = require("../api/order/utils/order-item-changes");
+const { orderAmounts } = require("../api/order/utils/order-amounts");
 const { ORDER_POST_UID } = require("./content-types");
 const { postMatchesItems, readTextDisplay } = require("./post-body");
 const { matchesDisplay, readPostDisplay } = require("./post-display");
@@ -17,6 +17,20 @@ const withRightTotals = (display) => {
 };
 
 const readOrderDisplay = (posts, firstPart = 1) => withRightTotals(readPostDisplay(posts, firstPart));
+
+const hasPricing = (items) => Array.isArray(items) && items.some((item) => item?.promoPricing !== undefined);
+
+const matchesOrderPricing = (display, baseItems) => {
+  if (display === null) return false;
+  if (!hasPricing(baseItems) && !hasPricing(display?.lines)) return true;
+  return matchesDisplay(display, baseItems);
+};
+
+const checkPostPricing = (parts, baseItems) => {
+  if (!hasPricing(baseItems) && !parts.some((part) => part.snapshot?.version === 2)) return true;
+  const posts = parts.map((part, index) => ({ ...part, messageId: part.messageId ?? index + 1 }));
+  return matchesOrderPricing(readOrderDisplay(posts), baseItems);
+};
 
 const baseTextOf = (post) => post.baseText ?? post.text ?? "";
 
@@ -166,11 +180,11 @@ const readCopies = (rows, orderId, { recovery = false } = {}) => {
 };
 
 /** Returns the first copy's size, 0 for no posts or null for damaged, ambiguous or conflicting copies. */
-const countPostedParts = async (trx, t, orderId) => {
+const countPostedParts = async (trx, t, orderId, baseItems) => {
   const originals = await readOriginals(trx, t, orderId);
   if (originals.length === 0) return 0;
   const { posts, reference } = readCopies(originals, orderId, { recovery: true });
-  return reference === null ? null : posts.length;
+  return matchesOrderPricing(reference, baseItems) ? posts.length : null;
 };
 
 const readPostedOrder = async (strapi, orderId) => {
@@ -194,8 +208,10 @@ const postsOf = async (strapi, orderId) => (await readPostedOrder(strapi, orderI
 
 module.exports = {
   areAllParts,
+  checkPostPricing,
   countPostedParts,
   findPostByThread,
+  hasPricing,
   postsOf,
   readOrderDisplay,
   readOriginals,

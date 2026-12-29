@@ -1,6 +1,6 @@
 "use strict";
 
-const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
 const { ORDER_POST_UID } = require("./content-types");
 const { readOrderTelegramConfig } = require("./settings");
 
@@ -40,7 +40,7 @@ const getPostTables = (strapi) => {
       position: link.inverseOrderColumnName,
     },
     order: Object.fromEntries(
-      ["orderStatus", "stockReserved", "notifiedAt", "notifyClaimedAt", "postedAt", "notifyDelivery"].map(
+      ["orderStatus", "stockReserved", "notifiedAt", "notifyClaimedAt", "postedAt", "notifyDelivery", "order", "originalItems"].map(
         (attribute) => [attribute, orderMeta.attributes[attribute].columnName]
       )
     ),
@@ -61,4 +61,6 @@ const registeredChannel = async (trx, t, orderId) => {
 const inPostChannel = (query, column, channelId) =>
   query.where((q) => q.whereNull(column).orWhere(column, channelId));
 
-module.exports = { getPostTables, inPostChannel, parseJson, registeredChannel };
+const baseItemsOf = (t, row) => parseOrderItems(row?.[t.order.originalItems] ?? row?.[t.order.order]);
+
+module.exports = { baseItemsOf, getPostTables, inPostChannel, parseJson, registeredChannel };

@@ -13,7 +13,7 @@ import {
 const previousDocuments = JSON.parse(
   readFileSync(resolve(src, "lib/previousGraphqlDocuments.json"), "utf8")
 );
-const { isAllowedGraphqlRequest } = load(
+const { findAllowedGraphqlOperation, isAllowedGraphqlRequest } = load(
   resolve(src, "lib/graphqlAllowlist.ts")
 );
 const schema = load(resolve(src, "query/schema.ts"));
@@ -39,6 +39,24 @@ test("the proxy accepts the Strapi 5 documents the browser sends", () => {
         pageSize: 48
       }),
       true
+    );
+  }
+});
+
+test("the cart requests all 20 lines and the proxy still accepts the previous checkout document", () => {
+  const current = print(schema.GET_PRODUCTS_BY_COMPOSITE_ID_QUERY);
+  assert.match(current, /pagination: \{limit: 20\}/);
+  const compositeIds = Array.from({ length: 20 }, (_, i) => `${i}-cup`);
+  const variables = { locale: "uk", compositeIds };
+  for (const query of [current, previousDocuments.GetProductsByCompositeId]) {
+    const operation = findAllowedGraphqlOperation(query, variables);
+    assert.equal(operation?.checkoutRead(variables), true);
+    assert.equal(
+      operation.checkoutRead({
+        ...variables,
+        compositeIds: [...compositeIds, "extra"]
+      }),
+      false
     );
   }
 });

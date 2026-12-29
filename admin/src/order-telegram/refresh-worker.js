@@ -48,13 +48,16 @@ const startOrderRefreshes = (strapi, { intervalMs = 30_000 } = {}) => {
   if (existing && !existing.signal.aborted) return existing;
   const controller = new AbortController();
   const server = strapi.server?.httpServer;
-  let timer, running;
+  let timer, headers, reviews;
   const tick = () => {
     if (controller.signal.aborted) return;
-    running ??= Promise.all([recoverOrderRefreshes(strapi), recoverShipmentReviews(strapi, { signal: controller.signal })])
+    headers ??= recoverOrderRefreshes(strapi)
       .catch(() => strapi.log.error("Order post recovery deferred"))
-      .finally(() => { running = null; });
-    return running;
+      .finally(() => { headers = null; });
+    reviews ??= recoverShipmentReviews(strapi, { signal: controller.signal })
+      .catch(() => strapi.log.error("Shipment review recovery deferred"))
+      .finally(() => { reviews = null; });
+    return Promise.all([headers, reviews]);
   };
   const listen = () => {
     timer = setInterval(tick, intervalMs);
@@ -69,7 +72,8 @@ const startOrderRefreshes = (strapi, { intervalMs = 30_000 } = {}) => {
       controller.abort();
       server?.off("listening", listen);
       clearInterval(timer);
-      await waitForWork([running, ...worker.active], () => strapi.log.warn("Order post recovery still running at shutdown"));
+      await waitForWork([headers, reviews, ...worker.active], () =>
+        strapi.log.warn("Order post recovery still running at shutdown"));
     },
   };
   workers.set(strapi, worker);

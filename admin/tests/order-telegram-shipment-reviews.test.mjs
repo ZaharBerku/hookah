@@ -1387,3 +1387,53 @@ for (const status of [DONE, CANCELLED]) {
     assert.equal(requests.length, 1);
   });
 }
+
+for (const slow of ["review", "header"]) {
+  test("a slow " + slow + " recovery does not block or duplicate the other periodic sweep", async () => {
+    const { recordOrderRefresh } = require("../src/order-telegram/refresh-queue");
+    const worker = startOrderRefreshes(strapi);
+    const order = await discussion();
+    const queued = () => f.db("order_refreshes").where("order_id", order.id).first();
+    const enqueue = (status) => f.db.transaction(async (trx) => {
+      await trx("orders").where({ id: order.id }).update({ status });
+      await recordOrderRefresh(strapi, trx, order.id);
+    });
+    const hold = Promise.withResolvers();
+    let blocked = false;
+    client.intercept = async (method, params) => {
+      if (method !== "editMessageText") return;
+      const keyboard = params.reply_markup?.inline_keyboard.length;
+      if (keyboard && buttons().length === 1) throw new TelegramError("Rate limited", 429, 60);
+      if (slow === "review" ? keyboard : params.message_id === order.channelMessageId) {
+        blocked = true;
+        await hold.promise;
+      }
+    };
+    const flow = await register();
+    await paused(flow);
+    await idle();
+    await enqueue(SHIPPED);
+    if (slow === "review") await dueNow(flow);
+    const first = worker.tick();
+    let second;
+    try {
+      await waitFor(() => blocked && worker.active.size === 1, "only the slow recovery in progress");
+      if (slow === "review") {
+        await waitFor(async () => !await queued(), "first header completed");
+        await enqueue(DONE);
+      } else await dueNow(flow);
+      second = worker.tick();
+      if (slow === "review") await waitFor(async () => !await queued(), "independent header recovery");
+      else await waitFor(async () => (await current(flow)).delivery === null, "independent keyboard recovery");
+    } finally {
+      hold.resolve();
+      await Promise.all([first, second]);
+    }
+    assert.equal(worker.active.size, 0);
+    assert.equal(buttons().length, 2);
+    assert.equal(buttons()[0].message_id, buttons()[1].message_id);
+    assert.equal(warnings().length, 1);
+    const header = calls("editMessageText").filter(({ message_id }) => message_id === order.channelMessageId);
+    assert.equal(header.length, slow === "review" ? 2 : 1);
+  });
+}

@@ -152,6 +152,19 @@ test("a named pickup before or after an address supplies both the comparison and
     ["НП: 5 відділення 8 березня", "5", "warehouse"],
     ["5-те відділення", "5", "warehouse"],
     ["5 відд., бульвар Шевченка №8", "5", "warehouse"],
+    ["5 відд, бульвар Шевченка №8", "5", "warehouse", "8", "Київ"],
+    ["5 відділення 40-річчя Перемоги 8", "5", "warehouse", "40", "Київ"],
+    ["Соборна, 22 відділення НП №5", "5", "warehouse", "22", "Київ"],
+    ["Соборна, 22 відділення: №5", "5", "warehouse", "22", "Київ"],
+    ["бульвар Шевченка, 22 відділення НП №5", "5", "warehouse", "22", "Київ"],
+    ["бульвар Шевченка №8, 5 відділення", "5", "warehouse", "8", "Київ"],
+    ["бульвар Шевченка №8, відділення №5", "5", "warehouse", "8", "Київ"],
+    ["площа Незалежності №8, відділення №5", "5", "warehouse", "8", "Київ"],
+    ["пр-т Миру №8, відділення №5", "5", "warehouse", "8", "Київ"],
+    ["вулиця Соборна №8, відділення №5", "5", "warehouse", "8", "Київ"],
+    ["вул. Соборна, 22 або №5 відділення", "5", "warehouse", "22", "Київ"],
+    ["вул. Соборна, 22 або НП 5 відділення", "5", "warehouse", "22", "Київ"],
+    ["вул. Соборна, 22 або 5 відділення", "5", "warehouse", "22", "Київ"],
     ["вул. Соборна №8, 5 відділення", "5", "warehouse", "8", "Київ"],
     ["Нова Пошта 5 поштомат, ТЦ №8", "5", "locker", "8", "Київ"],
     ["Поштомат №5, ТЦ №8", "5", "locker"],
@@ -171,6 +184,35 @@ test("a named pickup before or after an address supplies both the comparison and
     const wrongKind = poll(initial, { WarehouseRecipientNumber: branch, WarehouseRecipient: opposite + branch }, recipient);
     assert.deepEqual(wrongKind.review?.disputed, ["kind"], department);
     assert.equal(provenReceipt(wrongKind.shipment, recipientKey(recipient)), false);
+  }
+});
+
+test("units and opening hours after a numbered pickup cannot replace its number or type", () => {
+  for (const prefix of ["вул. Соборна, 5 відділення", "вул. Соборна 22, №5 відділення"]) {
+    for (const separator of [" ", " - ", ": ", " НП "]) {
+      for (const tail of ["8 поверх", "8 під'їзд", "24/7", "9:00-18:00", "8 кг", "8 Березня 22"]) {
+        const department = prefix + separator + tail;
+        const recipient = { ...order, department };
+        assert.equal(provenReceipt(poll(initial, changed, recipient).shipment, recipientKey(recipient)), true, department);
+        const other = poll(initial, { ...hidden, ...redirect, WarehouseRecipientNumber: tail.match(/^\d+/)[0] }, recipient);
+        assert.equal(other.review?.summary?.order.branch, "5", department);
+        assert.equal(other.review.summary.order.kind, "warehouse", department);
+      }
+    }
+  }
+});
+
+test("both checkout locker labels retain their type and a safe display across hidden redirects", () => {
+  for (const department of ["Поштомат 'Нова Пошта' №35035", "Почтомат 'Новая Почта' №35035"]) {
+    const recipient = { ...order, department };
+    const fields = { WarehouseRecipientNumber: "35035", WarehouseRecipient: "Поштомат №35035" };
+    assert.equal(provenReceipt(poll(initial, fields, recipient).shipment, recipientKey(recipient)), true);
+    const other = poll(initial, { ...fields, WarehouseRecipient: "Відділення №35035" }, recipient);
+    assert.deepEqual(other.review?.disputed, ["kind"], department);
+    const pending = poll(initial, { ...hidden, ...redirect, WarehouseRecipientNumber: "35036" }, recipient);
+    assert.deepEqual(pending.review?.summary.order, { city: "Київ", region: "Київська", branch: "35035", kind: "locker" });
+    assert.equal(pending.review.summary.verifyRecipient, true);
+    assert.doesNotMatch(JSON.stringify(pending.review), /Пошта|Почта/);
   }
 });
 
@@ -199,6 +241,7 @@ test("a numbered locker needs a fresh direct receipt after a hidden recipient re
 test("competing order points keep the first number for comparison only", () => {
   for (const department of [
     "5 або 8 відділення", "НП 5 або 8 відділення", "5 чи 8 поштомат", "5 і 8 відділення",
+    "5 або 8 відділення - 2 поверх", "вул. Соборна 22, 5 або 8 відділення: 2 поверх",
     "Нова Пошта: 5 та 8 відділення", "НП №5 й №8 відділення", "5 или 8 отделение", "НП 5 и НП 8 почтомат",
     "вул. Соборна, 22 відділення НП №5 або №8", "вул. Соборна, 22 відділення НП №5 або 8",
     "5 відділення або №8", "5 відділення, №8", "5 відділення, або №8",

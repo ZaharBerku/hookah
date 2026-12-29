@@ -419,7 +419,8 @@ test("settlement prefixes normalize safely and only known spelling variants with
       { ...parcel, CityRecipient: "Козин" }, at).identity, "matched", prefix);
   }
   for (const fields of [
-    { address: "Киев" }, { address: "Kyiv" }, { name: "Ivan", lastName: "Petrenko" }, { name: "Иван" },
+    { address: "Киев" }, { address: "г. Киев, Киевская обл." }, { address: "Kyiv" },
+    { name: "Ivan", lastName: "Petrenko" }, { name: "Иван" },
   ]) {
     const variant = { ...recipient, ...fields };
     assert.equal(assess(variant, parcel, at).identity, "missing");

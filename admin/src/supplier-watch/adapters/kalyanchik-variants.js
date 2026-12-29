@@ -52,10 +52,23 @@ const worst = (levels) => {
   return PRICING_ORDER[Math.max(0, ...ranks)];
 };
 
+const within = (node, ancestor) => {
+  let current = node;
+  while (current && current !== ancestor) current = current.parent;
+  return Boolean(current);
+};
+
+// The table row left open where a card was cut short: the first row on the way down to the last node read.
+const lastRow = (root) => {
+  let node = root;
+  while (node && node.name !== "tr") node = node.lastChild;
+  return node ?? null;
+};
+
 const rowsOf = (table) =>
   DomUtils.findAll((node) => node.name === "tr" && closest(node, "table") === table, table.children ?? [])
-    .map((row) => (row.children ?? []).filter((cell) => cell.name === "td" || cell.name === "th"))
-    .filter((cells) => cells.length > 0);
+    .map((node) => ({ node, cells: (node.children ?? []).filter((cell) => cell.name === "td" || cell.name === "th") }))
+    .filter(({ cells }) => cells.length > 0);
 
 const spans = (cell) => ["colspan", "rowspan"].some((name) => Number(cell.attribs?.[name] ?? 1) !== 1);
 
@@ -70,9 +83,17 @@ const moneyKind = (cell) => {
 };
 
 const readColumns = (table) => {
-  const [header = [], ...rows] = rowsOf(table);
+  const [head, ...body] = rowsOf(table);
+  const header = head?.cells ?? [];
   const exact = header.map(exactKind);
-  return { header, rows, exact, kinds: header.map((cell, index) => exact[index] ?? moneyKind(cell)) };
+  return {
+    top: head?.node ?? null,
+    header,
+    nodes: body.map(({ node }) => node),
+    rows: body.map(({ cells }) => cells),
+    exact,
+    kinds: header.map((cell, index) => exact[index] ?? moneyKind(cell)),
+  };
 };
 
 const moneyLevel = (text) => {
@@ -151,12 +172,15 @@ const cellLevel = (kind, cell) => {
   return kind === null && level === "card" && AMOUNT.test(text) ? "ambiguous" : level;
 };
 
-const tablePricing = ({ header, kinds, rows }) => {
+const tablePricing = ({ header, kinds, rows, nodes }, open) => {
   const levels = header.map((cell) => signalLevel([cell]));
-  for (const cells of rows) {
-    const aligned = cells.length === kinds.length && !cells.some(spans);
+  const plain = ![header, ...rows].flat().some(spans);
+  rows.forEach((cells, row) => {
+    // The cells of a row left open stand under the first columns when no cell of the table spans.
+    const leading = nodes[row] === open?.row && plain && cells.length < kinds.length;
+    const aligned = (cells.length === kinds.length || leading) && !cells.some(spans);
     cells.forEach((cell, index) => levels.push(cellLevel(aligned ? kinds[index] : null, cell)));
-  }
+  });
   kinds.forEach((kind, index) => {
     if (kind !== "price" && kind !== "surcharge") return;
     const amounts = rows.map((cells) => (cells[index] ? cleanText(cells[index]) : ""));
@@ -196,12 +220,15 @@ const skuValues = (cell) => {
   return unclear ? null : [...new Set(values)];
 };
 
-const tableRows = ({ header, exact: kinds, rows }) => {
+const tableRows = ({ header, exact: kinds, rows, nodes }, open) => {
   const column = (kind) => kinds.flatMap((value, index) => (value === kind ? [index] : []));
   const [colors, skus] = [column("color"), column("sku")];
   if (colors.length > 1 || skus.length > 1 || header.some(spans)) return null;
   const read = [];
-  for (const cells of rows) {
+  for (const [index, cells] of rows.entries()) {
+    // A row left open is a row of the table once its own tags closed a cell for each column; nothing inside it is one.
+    const left = nodes[index] === open?.row;
+    if (left ? open.closed === null || open.closed < kinds.length : open && within(nodes[index], open.row)) continue;
     if (cells.length !== kinds.length || cells.some(spans)) return null;
     const optionId = rowOptionId(cells);
     const names = colors.length === 1 ? cellNames(cells[colors[0]]) : [];
@@ -216,8 +243,11 @@ const tableRows = ({ header, exact: kinds, rows }) => {
   return read;
 };
 
-const readTable = (root) => {
+// `cut` tells that the card ended inside a table row, with the number of that row's cells closed by their own tags.
+const readTable = (root, cut) => {
   const nodes = root ? [root] : [];
+  const row = cut ? lastRow(root) : null;
+  const open = row ? { row, closed: cut.closed } : null;
   const blocks = DomUtils.findAll((node) => hasClass(node, OPTIONS_CLASS), nodes);
   const tables = new Map();
   for (const table of DomUtils.findAll((node) => node.name === "table", blocks)) {
@@ -225,13 +255,13 @@ const readTable = (root) => {
     if (columns.kinds.some(Boolean)) tables.set(table, columns);
   }
   const labelled = [...tables.values()];
-  const found = labelled.filter(({ exact }) => exact.some(Boolean));
-  const rows = found.length === 1 ? tableRows(found[0]) : null;
+  const found = labelled.filter(({ exact, top }) => exact.some(Boolean) && !(open && within(top, open.row)));
+  const rows = found.length === 1 ? tableRows(found[0], open) : null;
   const status = found.length === 0 ? "absent" : rows ? "read" : "unreadable";
   return {
     status,
     rows: rows ?? [],
-    pricing: worst([signalLevel(blocks, tables), ...labelled.map(tablePricing)]),
+    pricing: worst([signalLevel(blocks, tables), ...labelled.map((table) => tablePricing(table, open))]),
     choice:
       labelled.some((table) => table.rows.length > 0) ||
       DomUtils.existsOne(isSwitch, blocks) ||
@@ -239,9 +269,9 @@ const readTable = (root) => {
   };
 };
 
-const readVariantTable = (root) => {
+const readVariantTable = (root, cut = null) => {
   try {
-    return readTable(root);
+    return readTable(root, cut);
   } catch {
     return { status: "unreadable", rows: [], pricing: "ambiguous", choice: true };
   }

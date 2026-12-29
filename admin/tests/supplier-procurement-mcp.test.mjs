@@ -1525,6 +1525,13 @@ test("procurement MCP hides a SKU and a card price that a cut copy of the dealer
     return copy.slice(0, copy.indexOf("</table></div>") + "</table></div>".length);
   };
   const surcharge = "<span>Доплата +20 грн</span>";
+  // The copy as far as `mark`, inside its colour table; `turn` puts the SKU column first.
+  const cutAt = (copy, mark) => {
+    assert.ok(copy.includes(mark), mark);
+    return copy.slice(0, copy.indexOf(mark) + mark.length);
+  };
+  const turn = (copy) =>
+    copy.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>Синий<\/td><td>(\d*)<\/td>/, "<td>$1</td><td>Синий</td>");
   let dealerPage = listing(card("817"));
 
   const supplier = await strapi.documents(SUPPLIER_UID).create({
@@ -1605,6 +1612,29 @@ test("procurement MCP hides a SKU and a card price that a cut copy of the dealer
   assert.deepEqual(both.seen, [null, null, "review", null, "unknown", "variant-price-required", null], "both at once do both");
   assert.equal(both.block, renumbered.block);
   assert.ok(both.text.includes(REVIEW) && both.text.includes(COLOUR_PRICE), both.text);
+
+  const UNCONFIRMED = "ціну не підтверджено останньою перевіркою";
+  for (const first of [card("817"), turn(card("817"))]) {
+    const openSku = await after(listing(first, cutAt(card("818"), "<td>Синий</td><td>818")));
+    assert.deepEqual([openSku.seen, openSku.block], [verified, whole.block], "a SKU cell of the copy that was not closed disputes nothing");
+    for (const piece of [cutAt(card("818"), "<td>818</td>"), cutAt(turn(card("818")), "<td>818</td><td>Синий</td>")]) {
+      const closed = await after(listing(first, piece));
+      assert.deepEqual(closed.seen, disputedSku, "another SKU with both cells closed takes the SKU out before the row ends");
+      assert.doesNotMatch(closed.block, /81[78]/, "neither SKU reaches the dealer");
+      assert.ok(closed.text.includes(REVIEW) && !closed.text.includes(COLOUR_PRICE) && !closed.text.includes(UNCONFIRMED), closed.text);
+    }
+    for (const piece of [cutAt(turn(card("817")), "<td>817</td>"), cutAt(turn(card("817")), "<td>81"), cutAt(turn(card("818")), "<td>818</td>")]) {
+      const alone = await after(listing(first, piece));
+      assert.deepEqual([alone.seen, alone.block], [verified, whole.block], "a SKU of a row left open is no amount and names no colour");
+    }
+    const chargedOpen = await after(listing(first, cutAt(turn(card("817", surcharge)), "<td>817</td>")));
+    assert.deepEqual(chargedOpen.seen, ["817", "817", "verified", null, "unknown", "variant-price-required", null], "a surcharge before such a row asks for the price of the colour");
+    assert.ok(chargedOpen.text.includes(COLOUR_PRICE) && !chargedOpen.text.includes(UNCONFIRMED), chargedOpen.text);
+    const unclearOpen = await after(listing(first, cutAt(turn(card("817", "<span>170 грн</span>")), "<td>817</td>")));
+    assert.deepEqual(unclearOpen.seen, ["817", "817", "verified", null, "unknown", "price-unconfirmed", null], "an unclear amount before it leaves the price unconfirmed");
+    assert.ok(unclearOpen.text.includes(UNCONFIRMED) && !unclearOpen.text.includes(COLOUR_PRICE), unclearOpen.text);
+    assert.equal(unclearOpen.block, whole.block);
+  }
 
   const filled = await after(listing(card(""), cut("817")));
   assert.deepEqual(filled.seen, [null, null, "missing", 47000, "estimated", "card-price", 56000], "the cut copy fills no SKU the whole card lacks");

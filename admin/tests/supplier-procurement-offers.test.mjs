@@ -2656,17 +2656,49 @@ test("procurement offers let a cut copy of a dealer card dispute its SKU and its
   assert.deepEqual(await after(renumbered(charged(copy))), [null, null, "variantRequired", null, "review"], "both at once do both");
   assert.deepEqual(await after(null), verified, "without the copy the whole card stands, with nothing left of the dispute");
 
-  for (const mark of ["<tr><td>", "<td>Синий</td><td>8", "<td>Синий</td><td>818", "<td>818</td>"]) {
-    assert.deepEqual(await after(cutAfter(renumbered(copy), mark)), verified, `a row of the copy cut after ${mark} is not read`);
+  const disputed = [13000, null, "card", null, "review"];
+  for (const mark of ["<tr><td>", "<td>Синий</td><td>8", "<td>Синий</td><td>818", "<td>818</td"]) {
+    assert.deepEqual(await after(cutAfter(renumbered(copy), mark)), verified, `a SKU cell of the copy cut after ${mark} is not read`);
   }
-  assert.deepEqual(await after(cutAfter(renumbered(copy), "<td>818</td></tr>")), [13000, null, "card", null, "review"], "a row that ended is");
+  assert.deepEqual(await after(`${cutAfter(renumbered(copy), "<td>818</td")} `), verified, "nor is a cell whose closing tag has no bracket");
+  for (const mark of ["<td>818</td>", "<td>818</td></tr>"]) {
+    assert.deepEqual(await after(cutAfter(renumbered(copy), mark)), disputed, `a row with both cells closed is, with or without its end: ${mark}`);
+  }
+  assert.deepEqual(await after(cutAfter(copy, "<td>817</td>")), verified, "the same SKU in such a row disputes nothing");
+  assert.deepEqual(await after(cutAfter(renumbered(copy).replace(">Синий<", ">Красный<"), "<td>818</td>")), verified, "nor does a SKU of another colour");
   assert.deepEqual(await after(cutAfter(charged(copy), "+20 грн")), [null, null, "variantRequired", "817", "verified"], "a price sign counts as far as it arrived");
 
   const unlabelled = whole.replace("<td>817</td>", "<td></td>");
   assert.deepEqual(await after(null, unlabelled), [13000, null, "card", null, "missing"]);
   assert.deepEqual(await after(copy, unlabelled), [13000, null, "card", null, "missing"], "the cut copy fills no SKU the whole card lacks");
+  assert.deepEqual(await after(cutAfter(copy, "<td>817</td>"), unlabelled), [13000, null, "card", null, "missing"], "nor does a row of it left open");
   const withoutCard = `${live.slice(0, 20).join("\n")}\n</div></main></body></html>`;
   assert.deepEqual(await after(copy, withoutCard), [null, 13000, "unknown", null, "review"], "and alone it gives no SKU and no checked price");
+
+  // With the SKU column first a SKU alone names no colour and is no amount: the card price stays in the sums.
+  const turned = (piece) =>
+    piece.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>Синий<\/td><td>(\d*)<\/td>/, "<td>$1</td><td>Синий</td>");
+  const unclear = (piece) => piece.replace("<table>", "<span>170 грн</span><table>");
+  assert.match(turned(copy), /<th>Артикул<\/th><th>Цвет<\/th><\/tr>\s*<tr><td>817<\/td><td>Синий<\/td><\/tr>/);
+  for (const first of [whole, turned(whole)]) {
+    assert.deepEqual(await after(null, first), verified);
+    assert.deepEqual(await after(cutAfter(turned(copy), "<td>817</td>"), first), verified, "the SKU of a row left open is no amount");
+    assert.deepEqual(await after(cutAfter(turned(copy), "<td>81"), first), verified);
+    assert.deepEqual(await after(cutAfter(turned(renumbered(copy)), "<td>818</td>"), first), verified, "another SKU without its colour disputes nothing");
+    assert.deepEqual(await after(cutAfter(turned(renumbered(copy)), "<td>818</td><td>Синий</td>"), first), disputed, "beside its colour it does, before the row ends");
+    assert.deepEqual(await after(cutAfter(turned(renumbered(copy)), "<td>Синий</td></tr>"), first), disputed);
+    assert.deepEqual(
+      await after(cutAfter(charged(turned(copy)), "<td>817</td>"), first),
+      [null, null, "variantRequired", "817", "verified"],
+      "a surcharge before the table still asks for the price of the colour"
+    );
+    assert.deepEqual(
+      await after(cutAfter(unclear(turned(copy)), "<td>817</td>"), first),
+      [null, null, "unknown", "817", "verified"],
+      "an unclear amount before the table still leaves the price unconfirmed"
+    );
+    assert.deepEqual(await after(cutAfter(turned(renumbered(copy)).replace(">Синий<", ">Красный<"), "<td>Красный</td>"), first), verified, "a SKU of another colour disputes nothing");
+  }
   assert.deepEqual(await after(null), verified);
 });
 

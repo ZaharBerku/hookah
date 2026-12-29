@@ -2158,10 +2158,38 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await visit(whole, copy(hoseTable(130, "818", surcharge))), read("variantRequired", review), "both at once do both");
     assert.deepEqual(await visit(whole, hosePage(neighbour)), verified, "without the copy the whole card stands as before");
 
-    for (const mark of ["<td>Синий</td><td>", "<td>Синий</td><td>8", "<td>Синий</td><td>818", "<td>Синий</td><td>818</td>"]) {
-      assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"), mark)), verified, `a row cut after ${mark} is not read`);
+    for (const mark of ["<td>Синий</td><td>", "<td>Синий</td><td>8", "<td>Синий</td><td>818", "<td>Синий</td><td>818</td"]) {
+      assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"), mark)), verified, `a SKU cell cut after ${mark} is not read`);
     }
-    assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"), "<td>818</td></tr>")), read("card", review), "a row that ended is");
+    for (const mark of ["<td>Синий</td><td>818</td>", "<td>818</td></tr>"]) {
+      assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"), mark)), read("card", review), `a row with both cells closed is: ${mark}`);
+    }
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "817"), "<td>Синий</td><td>817</td>")), verified, "the same SKU in such a row disputes nothing");
+
+    // With the SKU column first a SKU alone names no colour and is no amount.
+    const turn = (html) =>
+      html.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>Синий<\/td><td>(\d*)<\/td>/, "<td>$1</td><td>Синий</td>");
+    const unclear = "<span>170 грн</span>";
+    for (const first of [whole, turn(whole)]) {
+      assert.deepEqual(await visit(first, hosePage(neighbour)), verified);
+      for (const [sku, mark] of [["817", "<td>817</td>"], ["817", "<td>81"], ["818", "<td>818</td>"], ["818", "<td>818</td><td>Син"]]) {
+        assert.deepEqual(await visit(first, copy(turn(hoseTable(130, sku)), mark)), verified, `a SKU without its colour changes nothing: ${mark}`);
+      }
+      for (const mark of ["<td>818</td><td>Синий</td>", "<td>Синий</td></tr>"]) {
+        assert.deepEqual(await visit(first, copy(turn(hoseTable(130, "818")), mark)), read("card", review), `another SKU beside its colour is a dispute: ${mark}`);
+      }
+      assert.deepEqual(
+        await visit(first, copy(turn(hoseTable(130, "817", surcharge)), "<td>817</td>")),
+        read("variantRequired", [["817", "verified"]]),
+        "a surcharge before the table asks for the price of the colour"
+      );
+      assert.deepEqual(
+        await visit(first, copy(turn(hoseTable(130, "817", unclear)), "<td>817</td>")),
+        read("unknown", [["817", "verified"]]),
+        "an unclear amount before the table leaves the price unconfirmed"
+      );
+    }
+    assert.deepEqual(await visit(whole, hosePage(neighbour)), verified);
 
     const unlabelled = hosePage(hoseCard(url, hoseTable(130, "")));
     assert.deepEqual(await visit(unlabelled, hosePage(neighbour)), read("card", [[null, "missing"]]));

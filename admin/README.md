@@ -790,11 +790,18 @@ What counts and what does not:
   the cut still counts. Other cards of the same listing that arrived whole are read as usual; the stored
   cost and the listing warnings follow the dealer listing as before.
 - When the same card arrived whole in one place and cut in another, the cut copy can only dispute the whole
-  one. A price sign on it (a surcharge, a price per colour, an unclear amount) takes the card price out of
-  the sums (`variant-price-required`); another SKU for a colour, or rows the resolver cannot tell apart,
-  send that colour's SKU to a check (`color-sku-review`) and leave the price. A cut copy that shows the
-  same changes nothing, and it never fills a SKU the whole card lacks. Of its table only the rows that
-  ended before the cut are read.
+  one. A surcharge or a price per colour on it takes the card price out of the sums with
+  `variant-price-required`; an amount that cannot be told apart takes it out with `price-unconfirmed`.
+  Another SKU for a colour, or rows the resolver cannot tell apart, send that colour's SKU to a check
+  (`color-sku-review`) and leave the price. A cut copy that shows the same changes nothing, and it never
+  fills a SKU the whole card lacks.
+- Of the table of a cut card the rows that ended are read, and the row left open is read with them once a
+  cell of each column was closed by its own `</td>` up to the `>`, in either column order: a copy that ends
+  with `<td>Синий</td><td>818</td>` disputes a whole `817` before `</tr>` arrives. A cell cut inside its
+  text (`81`), inside its closing tag (`</td`, `</td `) or ended by another tag gives no row, and neither
+  does a SKU whose colour cell has not arrived. A number in the open row is a SKU, not an amount, when it
+  stands under the SKU column of a table without spanning cells; under a column without a name, in a
+  spanning cell or beyond the columns it is an unclear amount as before.
 - A stored check whose run date cannot be read is refused (`identity-unconfirmed`) and carries no absence of
   a choice over to later visits; a choice it knows is kept.
 - Once a confirmed read found no choice, the supplier watch keeps that in the private `dealerEvidence`

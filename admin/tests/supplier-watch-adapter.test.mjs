@@ -295,7 +295,7 @@ describe("kalyanchik-opt dealer prices", () => {
     assert.deepEqual(openInside.costs[2], read(liveDealer).costs[2], "and the whole card after it is read as before");
   });
 
-  test("dealer variants read no table row from a card cut short before the end of that row", () => {
+  test("dealer variants read a table row of a card cut short once a cell of each column was closed", () => {
     const lines = liveDealer.split("\n");
     const read = (html) => adapter.readDealerListing(html, liveListingUrl, liveListingUrl).costs[1];
     const head = `${lines.slice(0, 30).join("\n")}\n`;
@@ -303,22 +303,99 @@ describe("kalyanchik-opt dealer prices", () => {
     assert.match(lines[29], /<tr><th>Цвет<\/th><th>Артикул<\/th><\/tr>$/);
     assert.match(row, /^\s*<tr><td>Синий<\/td><td>817<\/td><\/tr>$/);
     const blue = { optionId: null, name: "Синий", colorSku: "817" };
+    const red = { optionId: null, name: "Красный", colorSku: "900" };
+    const turned = head.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>");
+    assert.notEqual(turned, head);
 
-    for (let length = 0; length <= row.length; length += 1) {
-      const card = read(head + row.slice(0, length));
-      const rows = length === row.length ? [blue] : [];
-      assert.deepEqual([card.truncated, card.price, card.rrp], [true, 130, 199]);
-      assert.deepEqual(card.variants, { status: "read", rows, pricing: "card", choice: true }, `cut after ${JSON.stringify(row.slice(0, length))}`);
+    // The row counts from the bracket that closes its last cell, whether the end of the row arrived or not.
+    for (const [start, cut] of [[head, row], [turned, row.replace("<td>Синий</td><td>817</td>", "<td>817</td><td>Синий</td>")]]) {
+      const closed = cut.indexOf("</tr>");
+      assert.ok(closed > 0);
+      for (let length = 0; length <= cut.length; length += 1) {
+        const card = read(start + cut.slice(0, length));
+        const rows = length >= closed ? [blue] : [];
+        assert.deepEqual([card.truncated, card.price, card.rrp], [true, 130, 199]);
+        assert.deepEqual(card.variants, { status: "read", rows, pricing: "card", choice: true }, `cut after ${JSON.stringify(cut.slice(0, length))}`);
+      }
     }
+
     const rest = (cells) => read(`${head}<tr><td>Синий</td><td>817</td></tr>${cells}`).variants;
     assert.deepEqual(rest("<tr><td>Красный</td><td>90<b>").rows, [blue], "the rows that ended before the cut are read");
-    assert.deepEqual(rest("<tr><td>Красный</td><td>90<b>0</b></td></tr>").rows, [blue, { optionId: null, name: "Красный", colorSku: "900" }]);
+    assert.deepEqual(rest("<tr><td>Красный</td><td>90<b>0</b></td></tr>").rows, [blue, red]);
+    for (const end of ["</td>", "</td >", "</td\n>", "</TD>", "</td> \n\t ", "</td></t", "</td></tr", "</td><td", "</td><!-- x", "</td>x"]) {
+      assert.deepEqual(rest(`<tr><td>Красный</td><td>90<b>0</b>${end}`).rows, [blue, red], `both cells were closed: ${JSON.stringify(end)}`);
+    }
+    for (const end of ["", "</b>", "</td", "</td ", "</td\n", "</td x>", '</td title=">">', "</td <td>x</td>"]) {
+      assert.deepEqual(rest(`<tr><td>Красный</td><td>90<b>0${end}`).rows, [blue], `the SKU cell was not closed by its own tag: ${JSON.stringify(end)}`);
+    }
+    const open = [
+      "<tr><td>Красный</td>",
+      '<tr><td>Красный</td><td title="900</td>',
+      '<tr><td>Красный</td><td title="</td>">900',
+      "<tr><td>Красный</td><td><table><tr><td>900</td></tr></table>",
+      "<tr><td>Красный</td><td><table><tr><td>900</td></tr></table></td",
+      "<tr><td>Красный<td>900</td>",
+      "<tr><td>Красный</td ><td>900</td x>",
+      "<tr><td><span>Красный</td><td>900",
+      "<tr><td>Красный</td><td><span><tr><td>Белый</td><td>5</td></tr>",
+      "<tr><td>Красный</td><td><table><tr><td>900</td><td>x</td>",
+    ];
+    for (const cells of open) assert.deepEqual([rest(cells).status, rest(cells).rows], ["read", [blue]], `no cell for each column yet: ${cells}`);
+    assert.deepEqual(rest("<tr><td>Красный</td><td><table><tr><td>900</td></tr></table></td>").rows, [blue, red], "a cell is closed by its own tag, not by one inside it");
+    assert.deepEqual(read(`${turned}<tr><td>817</td><td>Синий</td></tr><tr><td>900</td><td>Красный</td>`).variants.rows, [blue, red], "in either column order");
+    assert.deepEqual(read(`${turned}<tr><td>817</td><td>Синий</td></tr><tr><td>900</td>`).variants.rows, [blue], "a SKU without its colour is no row");
+
+    // Once a cell of each column was closed the row is a row of the table, with the rules of any other row.
+    const further = rest("<tr><td>Красный</td><td>900</td><td>x");
+    assert.deepEqual([further.status, further.rows], ["unreadable", []], "a cell beyond the columns leaves the table unreadable, as in a whole card");
+    assert.deepEqual(rest('<tr><td>Красный</td><td colspan="2">900</td>').status, "unreadable");
+    assert.deepEqual(rest("<tr><td></td><td>900</td>").status, "unreadable", "a SKU without a colour");
+    assert.deepEqual(rest("<tr><td></td><td></td>").rows, [blue], "an empty row is skipped");
+    assert.deepEqual(rest("<tr><td>Синий</td><td>818</td>").rows, [blue, { ...blue, colorSku: "818" }], "another SKU of a colour is read for the resolver to dispute");
 
     const charged = rest("<tr><td>Красный (+50 грн)</td><td>9");
     assert.deepEqual([charged.rows, charged.pricing, charged.choice], [[blue], "variant", true], "a price sign and a choice count as far as they arrived");
     const nested = read(`${head}<tr><td>Синий</td><td><table><tr><td>817</td></tr></table>`).variants;
     assert.deepEqual([nested.rows, nested.choice], [[], true], "a row is cut with everything inside it");
     assert.deepEqual(read(`${head}<tr><td>Синий</td><td><table><tr><td>8`).variants.rows, [], "from where the outer row began");
+    const inner = '<table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Белый</td><td>5</td></tr></table>';
+    assert.deepEqual([rest(`<tr><td>Красный</td><td>${inner}`).status, rest(`<tr><td>Красный</td><td>${inner}`).rows], ["read", [blue]], "a table inside the open row is not read");
+    const ended = `${head}<tr><td>Синий</td><td>817</td></tr></table></div></span></div></div></div <i>`;
+    assert.deepEqual([read(ended).truncated, read(`${ended}<table><tr><td>818`).variants], [true, read(ended).variants], "a row left open behind the card is no row of the card");
+    assert.deepEqual(read(ended).variants.rows, [blue]);
+    const headCut = read(`${lines.slice(0, 29).join("\n")}\n<tr><th>Цвет</th><th>Артикул</th>`).variants;
+    assert.deepEqual(headCut, { status: "absent", rows: [], pricing: "card", choice: true }, "a head row left open names no columns yet");
+  });
+
+  test("dealer variants take a number in a row left open for a SKU when it stands under the SKU column", () => {
+    const lines = liveDealer.split("\n");
+    const before = lines.slice(0, 29).join("\n");
+    assert.match(lines[29], /<tr><th>Цвет<\/th><th>Артикул<\/th><\/tr>$/);
+    const variants = (headers, cells) =>
+      adapter.readDealerListing(`${before}\n<tr>${headers.map((header) => `<th>${header}</th>`).join("")}</tr>${cells}`, liveListingUrl, liveListingUrl).costs[1].variants;
+    const pricing = (headers, cells) => variants(headers, cells).pricing;
+    const skuFirst = ["Артикул", "Цвет"];
+
+    for (const cells of ["<tr><td>817</td>", "<tr><td>81", "<tr><td>818</td>", "<tr><td>818</td><td>Син", "<tr><td>818</td><td>Синий</td>", "<tr><td>817</td> \n", "<tr><td>817</td><td"]) {
+      assert.deepEqual([pricing(skuFirst, cells), variants(skuFirst, cells).rows.length], ["card", cells.includes("Синий</td>") ? 1 : 0], cells);
+    }
+    assert.equal(pricing(["Цвет", "Артикул", "Материал"], "<tr><td>Синий</td><td>817</td>"), "card", "a row short of a column that names no amount");
+    assert.equal(pricing(["Цвет", "Артикул", "Материал"], "<tr><td>Синий</td><td>81"), "card");
+    assert.equal(pricing(skuFirst, "<tr><td>817</td><td>Синий</td></tr><tr><td>900</td>"), "card", "after rows that ended");
+
+    assert.equal(pricing(skuFirst, "<tr><td>817</td><td>Синий +20 грн"), "variant", "an amount that arrived is read as before");
+    assert.equal(pricing(skuFirst, "<tr><td>817</td><td>Синий 150 грн"), "ambiguous");
+    assert.equal(pricing(["Артикул", "Доплата", "Цвет"], "<tr><td>817</td><td>+20"), "variant");
+    assert.equal(pricing(["", "Артикул", "Цвет"], "<tr><td>150</td>"), "ambiguous", "a number under a column without a name may be an amount");
+    assert.equal(pricing(["Цвет", "", "Артикул"], "<tr><td>Синий</td><td>150</td>"), "ambiguous");
+    assert.equal(pricing(skuFirst, '<tr><td colspan="2">817</td>'), "ambiguous", "a spanning cell stands under no one column");
+    assert.equal(pricing(skuFirst, '<tr><td rowspan="2">817'), "ambiguous");
+    assert.equal(pricing(['Артикул</th><th rowspan="2">Материал', "Цвет"], "<tr><td>817</td>"), "ambiguous", "nor does a cell of a table with a span elsewhere");
+    assert.equal(pricing(skuFirst, '<tr><td rowspan="2">816</td><td>Красный</td></tr><tr><td>817</td>'), "ambiguous");
+    assert.equal(pricing(skuFirst, "<tr><td>817</td><td>Синий</td><td>818"), "ambiguous", "a cell beyond the columns");
+    assert.equal(pricing(skuFirst, "<tr><td>817</td></tr><tr><td>818</td>"), "ambiguous", "a row that ended short of a column is read as before");
+    assert.equal(pricing(skuFirst, "<tr><td>817</td></tr>"), "ambiguous");
+    assert.equal(skuTable(skuFirst, [["817"]]).pricing, "ambiguous", "and so is a short row of a whole card");
   });
 
   const variantTable = (headers, rows) => {
@@ -549,11 +626,30 @@ describe("kalyanchik-opt dealer prices", () => {
 
     for (const piece of cuts(copy)) assert.deepEqual(resolved(piece), base, `the same copy cut after ${JSON.stringify(piece.slice(-30))}`);
 
+    // Another SKU of the colour counts from the bracket that closes the last cell of its row, before the row itself ends.
     const renumbered = copy.replace(">817<", ">818<");
-    const rowEnd = renumbered.indexOf("</tr>", renumbered.indexOf("818")) + "</tr>".length;
+    const closedAt = (piece, last) => piece.indexOf("</td>", piece.indexOf(last)) + "</td>".length;
+    const pairEnd = closedAt(renumbered, "818");
+    assert.equal(renumbered.slice(pairEnd, pairEnd + 5), "</tr>");
     for (const piece of cuts(renumbered)) {
-      assert.deepEqual(resolved(piece), piece.length < rowEnd ? base : review, `another SKU counts once its row ended: ${JSON.stringify(piece.slice(-30))}`);
+      assert.deepEqual(resolved(piece), piece.length < pairEnd ? base : review, `another SKU counts once both cells were closed: ${JSON.stringify(piece.slice(-30))}`);
     }
+
+    // With the SKU column first a SKU alone names no colour and is no amount: the card price stays at every cut.
+    const turn = (html) =>
+      html.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>Синий<\/td><td>(\d*)<\/td>/, "<td>$1</td><td>Синий</td>");
+    assert.match(turn(copy), /<th>Артикул<\/th><th>Цвет<\/th><\/tr>\s*<tr><td>817<\/td><td>Синий<\/td><\/tr>/);
+    for (const first of [page, turn(page)]) {
+      assert.deepEqual(resolveVariants([cardsOf(first)[0].variants], options), base);
+      for (const piece of cuts(turn(copy))) assert.deepEqual(resolved(piece, first), base, `the same copy, SKU first, cut after ${JSON.stringify(piece.slice(-30))}`);
+      const other = turn(renumbered);
+      const end = closedAt(other, "Синий");
+      for (const piece of cuts(other)) {
+        assert.deepEqual(resolved(piece, first), piece.length < end ? base : review, `another SKU, SKU first, cut after ${JSON.stringify(piece.slice(-30))}`);
+      }
+    }
+    const otherColour = turn(renumbered).replace("Синий", "Красный");
+    for (const piece of cuts(otherColour)) assert.deepEqual(resolved(piece), base, "a SKU of another colour disputes nothing");
 
     const note = "<span>Доплата +20 грн</span>";
     const charged = copy.replace("<table>", `${note}<table>`);
@@ -567,11 +663,20 @@ describe("kalyanchik-opt dealer prices", () => {
       signs.add(pricing);
     }
     assert.deepEqual([...signs].sort(), ["card", "variant"]);
+    for (const [sign, level] of [[note, "variant"], ["<span>170 грн</span>", "ambiguous"]]) {
+      const noted = turn(copy).replace("<table>", `${sign}<table>`);
+      const levels = cuts(noted).map((piece) => {
+        const { pricing, colors, choice } = resolved(piece);
+        assert.deepEqual([colors, choice], [base.colors, base.choice], "a price sign leaves the SKU and the choice, SKU first too");
+        return pricing;
+      });
+      assert.deepEqual([[...new Set(levels)].sort(), levels[levels.length - 1]], [["card", level].sort(), level], "the SKU of the row left open adds no sign of its own");
+    }
 
     const unlabelled = page.replace("<td>817</td>", "<td></td>");
     const missing = resolveVariants([cardsOf(unlabelled)[0].variants], options);
     assert.deepEqual(missing.colors, [{ optionId: "7", name: "Синий", colorSku: null, skuStatus: "missing" }]);
-    for (const piece of cuts(copy)) assert.deepEqual(resolved(piece, unlabelled), missing, "no cut of the copy fills the missing SKU");
+    for (const piece of [...cuts(copy), ...cuts(turn(copy))]) assert.deepEqual(resolved(piece, unlabelled), missing, "no cut of the copy fills the missing SKU");
   });
 
   test("dealer variants distinguish layout tables", () => {

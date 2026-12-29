@@ -746,6 +746,16 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
 
 - A Kalyanchik card with a colour choice has one dealer price for all colours: «оцінка за ціною картки»
   (`card-price`). The margin and the difference that rest on it are estimates as well.
+- A surcharge or a price per colour shown on that card takes the card price out of the sums with
+  `variant-price-required`, an amount that cannot be told apart with `price-unconfirmed`. A number alone
+  under the SKU column is a SKU and no amount.
+- A SKU cell that also shows a surcharge or an amount (`817 Доплата +20 грн`, or the amount in a block of its
+  own inside the cell) gives no SKU at all, by the owner's decision of 29 December 2026: no part of the cell
+  is taken for the code, the SKU of that colour asks for a check (`color-sku-review`) and the card price
+  leaves the sums as above. The line stays with its dealer, with the product, the model, the colour, the
+  quantity and the link; neither the warning nor the amount is copied to the dealer. The other colours of
+  the card keep their SKUs. A code with no currency, percent sign or word for a price or a surcharge beside
+  it (`817`, `00817-Z`, `+50`) is a SKU as written.
 - A brand from `keepCostBrands` is costed by the manual `purchasePrice`: «облікова оцінка»
   (`accounting-estimate`). The dealer's site price is shown as `referencePriceKop` with
   `referenceKind: "site-price"` and is never our purchase, so `purchaseKop` stays `null`.
@@ -801,7 +811,9 @@ What counts and what does not:
   text (`81`), inside its closing tag (`</td`, `</td `) or ended by another tag gives no row, and neither
   does a SKU whose colour cell has not arrived. A number in the open row is a SKU, not an amount, when it
   stands under the SKU column of a table without spanning cells; under a column without a name, in a
-  spanning cell or beyond the columns it is an unclear amount as before.
+  spanning cell or beyond the columns it is an unclear amount as before. A surcharge or an amount that
+  arrived in the SKU cell of the open row takes the card price out like one anywhere else on the copy;
+  it takes the SKU of the whole card out only once the row counts, so not without its colour.
 - A stored check whose run date cannot be read is refused (`identity-unconfirmed`) and carries no absence of
   a choice over to later visits; a choice it knows is kept.
 - Once a confirmed read found no choice, the supplier watch keeps that in the private `dealerEvidence`

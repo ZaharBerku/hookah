@@ -2618,8 +2618,9 @@ test("procurement offers take a card whose closing tag has no bracket for a card
   });
 });
 
-test("procurement offers let a cut copy of a dealer card dispute its SKU and its price and confirm neither", { skip: SKIP_REASON }, async () => {
-  const { sections, cards, dealer, run, itemOf, order } = await liveDealer("procurement-cut-copy");
+// The saved dealer page as far as its second card, crawled by the real supplier watch beside a section with one whole card.
+const savedHose = async (name) => {
+  const { sections, cards, dealer, run, itemOf, order } = await liveDealer(name);
   const live = fixture("kalyanchik-dealer-listing-live.html").split("\n");
   // The first section is the saved page as far as its second card; the copy is that card without its own closing tag.
   const whole = `${live.slice(0, 38).join("\n")}\n</div></main></body></html>`;
@@ -2628,10 +2629,7 @@ test("procurement offers let a cut copy of a dealer card dispute its SKU and its
   assert.match(copy, /^\s*<div class="productions-slider__card">[\s\S]*<table>[\s\S]*<td>817<\/td><\/tr>\s*<\/table>[\s\S]*<\/div>$/);
   const other = dealerSection(cards[1], 171, "B-01");
   const behind = (piece) => `${other.split("</div></main>")[0]}${piece}`;
-  const charged = (piece) => piece.replace("<table>", "<span>Доплата +20 грн</span><table>");
-  const renumbered = (piece) => piece.replace(">817<", ">818<");
   const neighbour = [17100, null, "card", "B-01", "verified"];
-  const verified = [13000, null, "card", "817", "verified"];
 
   dealer.set(sections[0], whole);
   dealer.set(sections[1], other);
@@ -2648,6 +2646,14 @@ test("procurement offers let a cut copy of a dealer card dispute its SKU and its
     assert.deepEqual([second, (await itemOf("10253")).costPrice, (await itemOf("10254")).costPrice], [neighbour, 130, 171], "the whole card beside it and both stored costs are untouched");
     return offer;
   };
+  return { live, whole, copy, after };
+};
+
+test("procurement offers let a cut copy of a dealer card dispute its SKU and its price and confirm neither", { skip: SKIP_REASON }, async () => {
+  const { live, whole, copy, after } = await savedHose("procurement-cut-copy");
+  const charged = (piece) => piece.replace("<table>", "<span>Доплата +20 грн</span><table>");
+  const renumbered = (piece) => piece.replace(">817<", ">818<");
+  const verified = [13000, null, "card", "817", "verified"];
 
   assert.deepEqual(await after(null), verified);
   assert.deepEqual(await after(copy), verified, "a cut copy that shows the same leaves the SKU verified and the card price in the sums");
@@ -2700,6 +2706,48 @@ test("procurement offers let a cut copy of a dealer card dispute its SKU and its
     assert.deepEqual(await after(cutAfter(turned(renumbered(copy)).replace(">Синий<", ">Красный<"), "<td>Красный</td>"), first), verified, "a SKU of another colour disputes nothing");
   }
   assert.deepEqual(await after(null), verified);
+});
+
+test("procurement offers leave out a SKU that shares its cell with an amount and take the card price out of the sums", { skip: SKIP_REASON }, async () => {
+  const { whole, copy, after } = await savedHose("procurement-mixed-sku");
+  const verified = [13000, null, "card", "817", "verified"];
+  const charge = "<b>817</b><div>Доплата +20 грн</div>";
+  const amount = "<b>817</b><div>170 грн</div>";
+  const withSku = (piece, sku) => piece.replace("<td>817</td>", `<td>${sku}</td>`);
+  const turned = (piece) =>
+    piece.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>Синий<\/td><td>(.*?)<\/td>/, "<td>$1</td><td>Синий</td>");
+  const noPrice = (scope, sku = [null, "review"]) => [null, null, scope, ...sku];
+  const kept = ["817", "verified"];
+
+  for (const order of [(piece) => piece, turned]) {
+    assert.deepEqual(await after(null, order(whole)), verified);
+    assert.deepEqual(await after(null, order(withSku(whole, "817 Доплата +20 грн"))), noPrice("variantRequired"), "a surcharge written beside the SKU");
+    assert.deepEqual(await after(null, order(withSku(whole, charge))), noPrice("variantRequired"), "a surcharge in a block of its own in the SKU cell");
+    assert.deepEqual(await after(null, order(withSku(whole, "817 170 грн"))), noPrice("unknown"), "an amount written beside the SKU");
+    assert.deepEqual(await after(null, order(withSku(whole, amount))), noPrice("unknown"), "an amount in a block of its own in the SKU cell");
+    assert.deepEqual(await after(null, order(withSku(whole, "00817-Z"))), [13000, null, "card", "00817-Z", "verified"], "a code without an amount is a SKU");
+    assert.deepEqual(await after(null, order(withSku(whole, "+50"))), [13000, null, "card", "+50", "verified"]);
+  }
+
+  // A copy of the card cut inside its table, behind the whole card that shows 817.
+  for (const first of [whole, turned(whole)]) {
+    assert.deepEqual(await after(cutAfter(turned(copy), "<td>817</td>"), first), verified);
+    assert.deepEqual(
+      await after(cutAfter(turned(withSku(copy, charge)), `<td>${charge}</td>`), first),
+      noPrice("variantRequired", kept),
+      "a surcharge in the SKU cell of a row left open takes the price out and, without its colour, no SKU"
+    );
+    assert.deepEqual(await after(cutAfter(turned(withSku(copy, amount)), `<td>${amount}</td>`), first), noPrice("unknown", kept), "an amount there leaves the price unconfirmed");
+    assert.deepEqual(await after(cutAfter(withSku(copy, charge), `<td>Синий</td><td>${charge}`), first), noPrice("variantRequired", kept), "a SKU cell that was not closed disputes no SKU");
+    assert.deepEqual(await after(cutAfter(turned(withSku(copy, charge)), `<td>${charge}</td><td>Синий</td>`), first), noPrice("variantRequired"), "beside its colour it takes the SKU out too");
+    assert.deepEqual(await after(cutAfter(withSku(copy, "817 170 грн"), "<td>817 170 грн</td>"), first), noPrice("unknown"));
+    assert.deepEqual(
+      await after(cutAfter(turned(withSku(copy, charge)).replace(">Синий<", ">Красный<"), "<td>Красный</td>"), first),
+      noPrice("variantRequired", kept),
+      "such a cell of another colour leaves the SKU"
+    );
+  }
+  assert.deepEqual(await after(null), verified, "without the copy the whole card stands, with nothing left of it");
 });
 
 const STORM_SITE = "https://www.stormhookah.com.ua";

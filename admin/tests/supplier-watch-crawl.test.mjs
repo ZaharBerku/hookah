@@ -2205,6 +2205,51 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole card beside the cut copy keeps its own check");
   });
 
+  test("dealer evidence leaves out a SKU that shares its cell with an amount and keeps the card price out of the check", async () => {
+    const { urls: [url, second], stored, visit } = await hoseVisits("evidence-mixed-sku");
+    const neighbour = hosePage(hoseCard(second, hosePrice(171)));
+    const twoColours = (html) => html.replace("</tr></table>", "</tr><tr><td>Красный</td><td>900</td></tr></table>");
+    const turn = (html) =>
+      html.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>(Синий|Красный)<\/td><td>(.*?)<\/td>/g, "<td>$2</td><td>$1</td>");
+    const asIs = (html) => html;
+    const page = (sku, order = asIs) => hosePage(hoseCard(url, order(twoColours(hoseTable(130, sku)))));
+    const read = (scope, colors) => [true, null, null, 13000, scope, true, colors, 130];
+    const both = [["817", "verified"], ["900", "verified"]];
+    const left = [[null, "review"], ["900", "verified"]];
+    const charge = "<b>817</b><div>Доплата +20 грн</div>";
+    const amount = "<b>817</b><div>170 грн</div>";
+
+    for (const order of [asIs, turn]) {
+      assert.deepEqual(await visit(page("817", order), neighbour), read("card", both));
+      for (const [sku, scope] of [["817 Доплата +20 грн", "variantRequired"], [charge, "variantRequired"], ["817 170 грн", "unknown"], [amount, "unknown"]]) {
+        assert.deepEqual(await visit(page(sku, order), neighbour), read(scope, left), `the SKU of that colour alone is left out: ${sku}`);
+      }
+      for (const sku of ["00817-Z", "+50"]) {
+        assert.deepEqual(await visit(page(sku, order), neighbour), read("card", [[sku, "verified"], ["900", "verified"]]), `a code without an amount is a SKU: ${sku}`);
+      }
+    }
+
+    // The second section: the whole neighbour and a copy of the first card as far as `mark`.
+    const whole = page("817");
+    const copy = (inner, mark) => {
+      const card = hoseCard(url, inner);
+      assert.ok(card.includes(mark), mark);
+      return hosePage(hoseCard(second, hosePrice(171)), card.slice(0, card.indexOf(mark) + mark.length));
+    };
+    assert.deepEqual(await visit(whole, copy(turn(hoseTable(130, "817")), "<td>817</td>")), read("card", both));
+    assert.deepEqual(
+      await visit(whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td>`)),
+      read("variantRequired", both),
+      "a surcharge in the SKU cell of a row left open takes the card price out and, without its colour, no SKU"
+    );
+    assert.deepEqual(await visit(whole, copy(turn(hoseTable(130, amount)), `<td>${amount}</td>`)), read("unknown", both), "an amount there leaves the price unconfirmed");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, charge), `<td>Синий</td><td>${charge}`)), read("variantRequired", both), "a SKU cell that was not closed disputes no SKU");
+    assert.deepEqual(await visit(whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td><td>Синий</td>`)), read("variantRequired", left), "beside its colour it takes the SKU out too");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "817 170 грн"), "<td>817 170 грн</td>")), read("unknown", left));
+    assert.deepEqual(await visit(whole, neighbour), read("card", both), "without the copy the whole card stands as before");
+    assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole card beside it keeps its own check");
+  });
+
   test("dealer evidence marks a card without a check whose ID changed under the crawl", async (t) => {
     const hoses = [[`${dealerBase}10253_shlang_hornet_silikon/`, 220], [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350]];
     const idOf = (url) => new URL(url).pathname.slice(1).split("_")[0];

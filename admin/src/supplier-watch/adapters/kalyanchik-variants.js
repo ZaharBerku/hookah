@@ -96,7 +96,8 @@ const readColumns = (table) => {
   };
 };
 
-const moneyLevel = (text) => {
+// In the text of a SKU cell (`code`) a number with a plus and nothing that names an amount is a code.
+const moneyLevel = (text, code = false) => {
   const amounts = [...text.matchAll(MONEY)];
   const levels = [];
   if (amounts.length > 0) levels.push(amounts.some(([, sign]) => !sign) ? "ambiguous" : "variant");
@@ -104,7 +105,7 @@ const moneyLevel = (text) => {
   const rest = optionKey(text.replace(MONEY, " ").replace(SIGNED_PERCENT, " "));
   const surcharge = (rest.match(WORD) ?? []).some((word) => SURCHARGE_WORDS.has(word));
   if (surcharge) levels.push("variant");
-  if (PRICED_NUMBER.test(rest) || (!surcharge && PLUS_NUMBER.test(rest))) levels.push("ambiguous");
+  if (PRICED_NUMBER.test(rest) || (!code && !surcharge && PLUS_NUMBER.test(rest))) levels.push("ambiguous");
   return worst(levels);
 };
 
@@ -156,15 +157,15 @@ const flatText = (node, skip) => {
   return [...hintsOf(node), ...(node.children ?? []).map((child) => flatText(child, skip))].join(" ");
 };
 
-const signalLevel = (nodes, skip) => {
+const signalLevel = (nodes, skip, code) => {
   const visible = nodes.reduce((runs, node) => textRuns(node, runs, skip), [""]).join(" ");
   const hints = nodes.flatMap((node) => hintTexts(node, skip));
-  const level = worst([visible, ...hints].map((text) => moneyLevel(clean(text))));
-  return level === "card" ? moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" "))) : level;
+  const level = worst([visible, ...hints].map((text) => moneyLevel(clean(text), code)));
+  return level === "card" ? moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" ")), code) : level;
 };
 
 const cellLevel = (kind, cell) => {
-  if (kind === "sku") return "card";
+  if (kind === "sku") return signalLevel([cell], null, true);
   if (kind === "price" || kind === "surcharge") return "variant";
   const text = cleanText(cell);
   if (kind === "money") return text ? "ambiguous" : "card";
@@ -214,10 +215,10 @@ const skuValues = (cell) => {
     unclear ||= state === "unclear";
     return state !== "shown";
   };
-  const values = textRuns(cell, [""], null, omit)
-    .map((text) => text.replace(SKU_EDGES, ""))
-    .filter(Boolean);
-  return unclear ? null : [...new Set(values)];
+  const runs = textRuns(cell, [""], null, omit);
+  // A cell that shows an amount beside its SKU gives no SKU: where the code ends there is a guess.
+  if (unclear || moneyLevel(clean(runs.join(" ")), true) !== "card") return null;
+  return [...new Set(runs.map((text) => text.replace(SKU_EDGES, "")).filter(Boolean))];
 };
 
 const tableRows = ({ header, exact: kinds, rows, nodes }, open) => {

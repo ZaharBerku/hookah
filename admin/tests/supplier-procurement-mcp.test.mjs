@@ -671,6 +671,95 @@ test("procurement MCP returns both color lists", { skip: SKIP_REASON }, async (t
       assert.deepEqual(kalyanchikBlock(next.primary).items[0], itemOf(blue, "Синий", null));
     });
 
+    await crawl.test("a SKU that shares its cell with an amount is left out and the card price leaves the sums", async () => {
+      const REVIEW = "Артикул кольору потребує звірки";
+      const COLOUR_PRICE = "потрібна ціна конкретного кольору";
+      const UNCONFIRMED = "ціну не підтверджено останньою перевіркою";
+      const charge = "<b>817</b><div>Доплата +20 грн</div>";
+      const amount = "<b>817</b><div>170 грн</div>";
+      const turn = (page) =>
+        page.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>(Синий|Красный)<\/td><td>(.*?)<\/td>/g, "<td>$2</td><td>$1</td>");
+      // The page with a copy of its card behind the whole one, as far as `mark`.
+      const withCopy = (page, copy, mark) => {
+        const end = page.lastIndexOf("</div></main>");
+        const card = copy.slice(copy.indexOf('<div class="productions-slider__card">'));
+        assert.ok(end > 0 && card.includes(mark), mark);
+        return `${page.slice(0, end)}${card.slice(0, card.indexOf(mark) + mark.length)}`;
+      };
+      // What the draft says of both colours after a run on `page`.
+      const after = async (page) => {
+        dealerPage = page;
+        const ran = await run();
+        assert.deepEqual([ran.status, ran.crawl.warnings], ["ok", []], JSON.stringify(ran.reason));
+        const { order: next, text: nextText, result: nextResult } = await draftOf(order);
+        assert.deepEqual(next.manual, [], "both colours stay with their dealer");
+        const rows = next.primary.lists.flatMap((list) => list.rows).filter((row) => row.offer.source === "kalyanchik");
+        const blocks = [...next.primary.dealerBlocks, ...(next.alternative?.dealerBlocks ?? [])];
+        for (const block of blocks) {
+          assert.doesNotMatch(block.text, /звірки|Артикул кольору|Доплата|\+20|грн/);
+          assert.doesNotMatch(JSON.stringify(block.items), /review|warning|Доплата|\+20|грн/);
+        }
+        assert.doesNotMatch(JSON.stringify(nextResult), /Доплата|\+20 грн|170 грн|00817-B/, "nothing of the mixed cell is in the answer");
+        assert.doesNotMatch(nextText, UNTRANSLATED);
+        return {
+          text: nextText,
+          block: kalyanchikBlock(next.primary),
+          seen: rows.map(({ offer }) => [offer.colorSku, offer.skuStatus, offer.unitCostKop, offer.quality, offer.reason]),
+          warned: rows.map(({ offer }) => offer.warnings.includes("color-sku-review")),
+          purchaseKop: next.primary.totals.purchaseKop,
+        };
+      };
+      const blueLine = (sku) => `${blue.name} · модель ${card.model} · Синий${sku ? ` · артикул ${sku}` : ""} · 1 шт. · ${cardUrl}`;
+      const redLine = `${red.name} · модель ${card.model} · Красный · артикул R-0817 · 1 шт. · ${cardUrl}`;
+      const priced = (sku) => [[sku, "verified", 90000, "estimated", "card-price"], ["R-0817", "verified", 90000, "estimated", "card-price"]];
+      const unpriced = (blueSku, reason) => [[...blueSku, null, "unknown", reason], ["R-0817", "verified", null, "unknown", reason]];
+      const leftOut = [null, "review"];
+      const kept = ["817", "verified"];
+
+      for (const columns of [(page) => page, turn]) {
+        const clean = await after(columns(dealerListing("817", "R-0817")));
+        assert.deepEqual([clean.seen, clean.warned, clean.purchaseKop], [priced("817"), [false, false], 180000], "a number alone is a SKU and no amount");
+        assert.deepEqual([clean.block.items, clean.block.text], [[itemOf(blue, "Синий", "817"), itemOf(red, "Красный", "R-0817")], [blueLine("817"), redLine].join("\n")]);
+
+        for (const [sku, reason, words, others] of [
+          ["817 Доплата +20 грн", "variant-price-required", COLOUR_PRICE, UNCONFIRMED],
+          [charge, "variant-price-required", COLOUR_PRICE, UNCONFIRMED],
+          ["817 170 грн", "price-unconfirmed", UNCONFIRMED, COLOUR_PRICE],
+          [amount, "price-unconfirmed", UNCONFIRMED, COLOUR_PRICE],
+        ]) {
+          const mixed = await after(columns(dealerListing(sku, "R-0817")));
+          assert.deepEqual([mixed.seen, mixed.warned, mixed.purchaseKop], [unpriced(leftOut, reason), [true, false], null], sku);
+          assert.deepEqual(mixed.block.items, [itemOf(blue, "Синий", null), itemOf(red, "Красный", "R-0817")], sku);
+          assert.equal(mixed.block.text, [blueLine(null), redLine].join("\n"), "the dealer line keeps the product, the model, the colour, the quantity and the link");
+          assert.doesNotMatch(mixed.text, /(?<![\d-])817(?!\d)/, "no part of the cell is taken for a SKU");
+          assert.ok(mixed.text.includes(REVIEW) && mixed.text.includes(words) && !mixed.text.includes(others), mixed.text);
+        }
+      }
+
+      const whole = dealerListing("817", "R-0817");
+      for (const first of [whole, turn(whole)]) {
+        const alone = await after(withCopy(first, turn(dealerListing(charge, "R-0817")), `<td>${charge}</td>`));
+        assert.deepEqual([alone.seen, alone.warned], [unpriced(kept, "variant-price-required"), [false, false]], "a surcharge in the SKU cell of a row left open takes the price out and, without its colour, no SKU");
+        assert.equal(alone.block.text, [blueLine("817"), redLine].join("\n"));
+        assert.ok(alone.text.includes(COLOUR_PRICE) && !alone.text.includes(REVIEW), alone.text);
+
+        const unclear = await after(withCopy(first, turn(dealerListing(amount, "R-0817")), `<td>${amount}</td>`));
+        assert.deepEqual([unclear.seen, unclear.block.text], [unpriced(kept, "price-unconfirmed"), [blueLine("817"), redLine].join("\n")], "an amount there leaves the price unconfirmed");
+        assert.ok(unclear.text.includes(UNCONFIRMED) && !unclear.text.includes(REVIEW), unclear.text);
+
+        const open = await after(withCopy(first, dealerListing(charge, "R-0817"), `<td>Синий</td><td>${charge}`));
+        assert.deepEqual(open.seen, unpriced(kept, "variant-price-required"), "a SKU cell that was not closed disputes no SKU");
+
+        const paired = await after(withCopy(first, turn(dealerListing(charge, "R-0817")), `<td>${charge}</td><td>Синий</td>`));
+        assert.deepEqual([paired.seen, paired.warned], [unpriced(leftOut, "variant-price-required"), [true, false]], "beside its colour it takes the SKU of that colour out too");
+        assert.equal(paired.block.text, [blueLine(null), redLine].join("\n"));
+        assert.ok(paired.text.includes(REVIEW) && paired.text.includes(COLOUR_PRICE), paired.text);
+      }
+
+      const back = await after(dealerListing("00817-B", "R-0817").replace("00817-B", "00817-Z"));
+      assert.deepEqual([back.seen, back.block.text], [priced("00817-Z"), [blueLine("00817-Z"), redLine].join("\n")], "the whole card alone stands as before");
+    });
+
     await crawl.test("a check without the dealer read keeps no SKU and no price of the earlier one", async () => {
       dealerPage = dealerListing("00817-B", "R-0817");
       const failed = await run({ loginFailed: true, watchDocumentIds: [watch.documentId] });

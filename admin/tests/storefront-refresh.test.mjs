@@ -280,10 +280,14 @@ describe("createStorefrontNotifier", () => {
     const timers = [];
     const logs = [];
     const rebuilt = [];
+    const rebuildOptions = [];
     let gate = null;
     let onDeliver = () => {};
     const notifier = createStorefrontNotifier({
-      rebuild: (scope) => rebuilt.push(scope),
+      rebuild: (scope, options) => {
+        rebuilt.push(scope);
+        rebuildOptions.push(options);
+      },
       publish: async (change) => {
         if (publishWith) await publishWith(change);
         const result = store.record(change);
@@ -322,6 +326,7 @@ describe("createStorefrontNotifier", () => {
       delivered,
       logs,
       rebuilt,
+      rebuildOptions,
       timers,
       duringDelivery(callback) {
         onDeliver = callback;
@@ -808,6 +813,7 @@ describe("createStorefrontNotifier", () => {
     await h.fire(50);
     assert.equal(h.rebuilt.length, 3);
     assert.deepEqual(h.rebuilt.at(-1), { all: true });
+    assert.deepEqual(h.rebuildOptions, [undefined, undefined, { settle: true }]);
   });
 
   test("a delivery or settle pass the storefront refused rebuilds nothing", async () => {
@@ -1323,6 +1329,16 @@ describe("storefront refresh in a running Strapi", () => {
     return { warnings, restore: () => (strapi.log.warn = warn) };
   };
 
+  const postgresOnly = { skip: dialect !== "postgres" && "table locks need PostgreSQL" };
+
+  // What an order publishes for a product without a type and a brand.
+  const stockMove = (list, { odId, compositeId }) => ({
+    products: [{ odId, compositeId }],
+    lists: [list],
+    stockLists: [list],
+    stockProducts: [odId],
+  });
+
   describe("order creation", () => {
     test("a committed create refreshes once, after the order and its stock are saved", async () => {
       const coal = await f.catalog.coal();
@@ -1346,7 +1362,7 @@ describe("storefront refresh in a running Strapi", () => {
       assert.deepEqual(stub.requests[0].body, {
         revision: state.revision,
         epoch: state.epoch,
-        products: [{ odId: coal.odId, compositeId: coal.compositeId }],
+        ...stockMove("coal", coal),
       });
       const entry = [state.revision, Date.parse(state.publishedAt)];
       assert.deepEqual(state.lists, entry);
@@ -1433,7 +1449,7 @@ describe("storefront refresh in a running Strapi", () => {
           assert.deepEqual(others, []);
           assert.equal(intent.revision, null, "the move is kept as an intent");
           assert.equal(intent.order_id, order.id, "the intent names its order");
-          assert.deepEqual(JSON.parse(intent.scope), { products: [{ odId: coal.odId, compositeId: coal.compositeId }] });
+          assert.deepEqual(JSON.parse(intent.scope), stockMove("coal", coal));
           await sleep(300);
           assert.equal(stub.requests.length, 0);
           await holder.query("commit");
@@ -1451,7 +1467,7 @@ describe("storefront refresh in a running Strapi", () => {
           {
             revision: state.revision,
             epoch: state.epoch,
-            products: [{ odId: coal.odId, compositeId: coal.compositeId }],
+            ...stockMove("coal", coal),
           },
         ]);
         assert.equal(await loadPending(strapi), null);
@@ -1511,6 +1527,34 @@ describe("storefront refresh in a running Strapi", () => {
       assert.equal(await loadPending(strapi), null);
     });
 
+    test("an order whose listings cannot be read is kept and refreshes every listing", postgresOnly, async () => {
+      const { Client } = require("pg");
+      const coal = await f.catalog.coal();
+      await settled();
+      stub.reset();
+      const holder = new Client({ connectionString: process.env.DATABASE_URL });
+      await holder.connect();
+      const { warnings, restore } = captureWarnings();
+      let order;
+      try {
+        await holder.query("begin");
+        await holder.query(`lock table ${strapi.db.metadata.get("api::type.type").tableName} in access exclusive mode`);
+        order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }]);
+      } finally {
+        await holder.query("rollback");
+        await holder.end();
+        restore();
+      }
+      assert.equal(await f.isReserved(order), true);
+      assert.equal(warnings.length, 1);
+      assert.match(warnings[0], /listings of a new order could not be read, so every listing is refreshed: .*timeout/);
+      await settled();
+      const { revision, epoch } = await readCatalogState(strapi);
+      assert.deepEqual(stub.requests.map(({ body }) => body), [
+        { revision, epoch, products: [{ odId: coal.odId, compositeId: coal.compositeId }] },
+      ]);
+    });
+
     test("stock moves the storefront missed go out together with the latest revision", async () => {
       const coal = await f.catalog.coal();
       const bamboo = await f.catalog.bamboo();
@@ -1534,11 +1578,11 @@ describe("storefront refresh in a running Strapi", () => {
         "Storefront refresh after a new order failed: BAD_STATUS (HTTP 503)",
       ]);
       const state = await readCatalogState(strapi);
-      const coalLine = { odId: coal.odId, compositeId: coal.compositeId };
-      const bambooLine = { odId: bamboo.odId, compositeId: bamboo.compositeId };
+      const coalMove = stockMove("coal", coal);
+      const bothMoves = mergeChanges(coalMove, stockMove("tobacco", bamboo));
       assert.deepEqual(stub.requests.map(({ body }) => body), [
-        { revision: state.revision - 1, epoch: state.epoch, products: [coalLine] },
-        { revision: state.revision, epoch: state.epoch, products: [coalLine, bambooLine] },
+        { revision: state.revision - 1, epoch: state.epoch, ...coalMove },
+        { revision: state.revision, epoch: state.epoch, ...bothMoves },
       ]);
 
       // A new notifier, as after a restart, finds the refresh in the database.
@@ -1546,14 +1590,14 @@ describe("storefront refresh in a running Strapi", () => {
       stub.reset();
       assert.equal((await deliverStorefront(strapi, { reason: "a restart" })).ok, true);
       assert.deepEqual(stub.requests.map(({ body }) => body), [
-        { revision: state.revision, epoch: state.epoch, products: [coalLine, bambooLine] },
+        { revision: state.revision, epoch: state.epoch, ...bothMoves },
       ]);
       assert.equal(await loadPending(strapi), null);
       assert.equal((await readCatalogState(strapi)).revision, state.revision);
 
       await f.createOrder([{ compositeId: bamboo.compositeId, quantity: 1 }]);
       await settled();
-      assert.deepEqual(stub.requests.at(-1).body.products, [bambooLine]);
+      assert.deepEqual(stub.requests.at(-1).body.products, stockMove("tobacco", bamboo).products);
     });
 
     test("a failing or hanging refresh neither delays nor changes the create", async () => {
@@ -1615,7 +1659,6 @@ describe("storefront refresh in a running Strapi", () => {
 
   describe("durable stock moves", () => {
     const { Client } = require("pg");
-    const postgresOnly = { skip: dialect !== "postgres" && "table locks need PostgreSQL" };
 
     const lockDeliveries = async () => {
       const holder = new Client({ connectionString: process.env.DATABASE_URL });
@@ -1680,7 +1723,7 @@ describe("storefront refresh in a running Strapi", () => {
         {
           revision: state.revision,
           epoch: state.epoch,
-          products: [{ odId: coal.odId, compositeId: coal.compositeId }],
+          ...stockMove("coal", coal),
         },
       ]);
       assert.deepEqual(await strapi.db.connection(DELIVERY_TABLE).select(), []);
@@ -2098,14 +2141,15 @@ describe("storefront refresh in a running Strapi", () => {
         const covering = await answer.json();
         const state = await readCatalogState(strapi);
         assert.equal(state.revision, before.revision + 1, "the stock move has exactly one publication");
-        assert.deepEqual(covering, { epoch: state.epoch, revision: state.revision });
+        const { products, ...listings } = stockMove("coal", coal);
+        assert.deepEqual(covering, { epoch: state.epoch, revision: state.revision, ...listings });
         const again = await orderPublication({ order: order.id });
         assert.deepEqual(await again.json(), covering, "asking again publishes nothing more");
         await settled();
         assert.equal((await readCatalogState(strapi)).revision, before.revision + 1);
         assert.deepEqual(
           stub.requests.map(({ body }) => body),
-          [{ revision: state.revision, epoch: state.epoch, products: [{ odId: coal.odId, compositeId: coal.compositeId }] }],
+          [{ revision: state.revision, epoch: state.epoch, ...stockMove("coal", coal) }],
           "the configured storefront gets the same revision"
         );
         assert.equal(await loadPending(strapi), null);

@@ -15,6 +15,8 @@ const {
 const {
   DELAY_MS,
   MAX_PATHS,
+  MAX_WAIT_MS,
+  QUIET_MS,
   createPageRebuilder,
   createPathResolver,
   indexPaths,
@@ -82,6 +84,54 @@ describe("paths of a change", () => {
     ]);
   });
 
+  test("a limited change opens only the listings it names, with the pages that belong to them", () => {
+    const site = indexPaths(
+      [
+        "/uk",
+        "/uk/accessory",
+        "/uk/accessory/bowls",
+        "/uk/accessory/bowls/clay",
+        "/uk/accessory/bowls/clay/gamma",
+        "/uk/accessory/bowls/gamma",
+        "/uk/accessory/bowls/delta",
+        "/uk/accessory/hoses",
+        "/uk/accessory/hoses/gamma",
+        "/uk/accessory/bowls/gamma/AC-3",
+        "/uk/accessory/hoses/gamma/AC-4",
+        "/uk/accessory/bowls/delta/AC-5",
+        "/uk/tobacco",
+        "/uk/tobacco/beta",
+        "/uk/tobacco/beta/kyiv",
+        "/uk/tobacco/other",
+        "/uk/tobacco/beta/TB%207",
+        "/uk/tobacco/other/TB-8",
+        "/uk/coal/kyiv",
+      ],
+      new Set([...IDS, "AC-4", "AC-5", "TB-8"]),
+    );
+    const paths = (compositeIds, lists) =>
+      pathsOf(site, { compositeIds, sections: new Set(["accessory", "tobacco"]), lists: new Set(lists) });
+    assert.deepEqual(paths(["AC-3"], ["accessory", "accessory:t:bowls", "accessory:b:gamma"]), [
+      "/uk/accessory/bowls/gamma/AC-3",
+      "/uk",
+      "/uk/accessory",
+      "/uk/accessory/bowls",
+      "/uk/accessory/bowls/clay",
+      "/uk/accessory/bowls/gamma",
+      "/uk/accessory/hoses/gamma",
+      "/uk/accessory/bowls/clay/gamma",
+    ]);
+    assert.deepEqual(paths(["TB 7"], ["tobacco", "tobacco:b:beta"]), [
+      "/uk/tobacco/beta/TB%207",
+      "/uk",
+      "/uk/tobacco",
+      "/uk/tobacco/beta",
+      "/uk/tobacco/beta/kyiv",
+    ]);
+    assert.deepEqual(paths([], ["coal"]), ["/uk", "/uk/coal/kyiv"]);
+    assert.deepEqual(paths(["AC-3"], []), ["/uk/accessory/bowls/gamma/AC-3", "/uk"]);
+  });
+
   test("the list is bounded", () => {
     const many = Array.from({ length: MAX_PATHS + 50 }, (_, number) => `/uk/hookah/brand-${number}`);
     const paths = pathsOf(indexPaths(many, IDS), { compositeIds: [], sections: new Set(["hookah"]) });
@@ -101,7 +151,7 @@ describe("readChanged", () => {
     },
   });
 
-  test("names the published products and the sections of their categories and listings", async () => {
+  test("names the published products, the sections of their categories and the listings of a limited change", async () => {
     const seen = [];
     const strapi = strapiWith(
       [
@@ -116,7 +166,8 @@ describe("readChanged", () => {
       lists: ["bong", "bong:b:acme"],
     });
     assert.deepEqual(changed.compositeIds, ["HK-1", "7-coal"]);
-    assert.deepEqual([...changed.sections].sort(), ["bong", "coal", "hookah"]);
+    assert.deepEqual([...changed.sections].sort(), ["coal", "hookah"]);
+    assert.deepEqual([...changed.lists], ["bong", "bong:b:acme"]);
     assert.deepEqual(seen[0].where.$or, [{ compositeId: { $in: ["HK-1"] } }, { odId: { $in: [1, 7] } }]);
     assert.deepEqual(seen[0].where.publishedAt, { $notNull: true });
   });
@@ -125,6 +176,7 @@ describe("readChanged", () => {
     const changed = await readChanged(strapiWith([]), { products: [{ compositeId: "HK-9" }] });
     assert.deepEqual(changed.compositeIds, ["HK-9"]);
     assert.equal(changed.sections.size, 0);
+    assert.equal(changed.lists, null);
   });
 });
 
@@ -229,6 +281,30 @@ describe("warmPaths", () => {
   });
 });
 
+describe("the run's log line", () => {
+  test("counts pages rendered after a deletion as rebuilt, and those answered from the cache apart", async () => {
+    const states = { "/a": "REVALIDATED", "/b": "MISS", "/c": "HIT", "/d": "REVALIDATED", "/e": "STALE" };
+    const site = createServer((request, response) => {
+      response.writeHead(200, { "x-vercel-cache": states[request.url] });
+      response.end("ok");
+    });
+    await new Promise((done) => site.listen(0, "127.0.0.1", done));
+    const logs = [];
+    try {
+      await warmPaths(
+        { log: { info: (message) => logs.push(message) } },
+        `http://127.0.0.1:${site.address().port}`,
+      )(Object.keys(states), new AbortController().signal);
+      assert.deepEqual(logs, [
+        "Storefront pages after a catalog change: 5 of 5 requested, 3 rebuilt, 2 already cached, 0 failed",
+      ]);
+    } finally {
+      site.closeAllConnections();
+      await new Promise((done) => site.close(done));
+    }
+  });
+});
+
 describe("createPageRebuilder", () => {
   const product = (odId) => ({ odId, compositeId: `${odId}-item` });
 
@@ -237,8 +313,10 @@ describe("createPageRebuilder", () => {
     const resolved = [];
     const warmed = [];
     const logs = [];
+    const clock = { now: 1_000_000 };
     let gate = null;
     const rebuilder = createPageRebuilder({
+      now: () => clock.now,
       resolve: async (scope, signal) => {
         resolved.push(scope);
         if (resolveWith) return resolveWith(scope, signal);
@@ -251,7 +329,7 @@ describe("createPageRebuilder", () => {
       },
       log: (message) => logs.push(message),
       setTimer: (callback, delay) => {
-        const timer = { callback, delay, cleared: false, fired: false };
+        const timer = { callback, delay, at: clock.now + delay, cleared: false, fired: false };
         timers.push(timer);
         return timer;
       },
@@ -265,6 +343,7 @@ describe("createPageRebuilder", () => {
       warmed,
       logs,
       timers,
+      clock,
       hold() {
         gate = Promise.withResolvers();
       },
@@ -277,21 +356,27 @@ describe("createPageRebuilder", () => {
         const [timer] = this.pending();
         assert.ok(timer, "no pending timer");
         timer.fired = true;
+        clock.now = Math.max(clock.now, timer.at);
         timer.callback();
         await sleep(5);
+      },
+      async until(time) {
+        while (this.pending().some(({ at }) => at <= time)) await this.fire();
+        clock.now = time;
       },
     };
   };
 
-  test("a change is rebuilt once the storefront's second deletion has passed", async () => {
+  test("a change is rebuilt once no other has followed it for the quiet time", async () => {
     const h = harness();
     h.rebuilder.request({ products: [product(1)] });
     assert.deepEqual(h.warmed, []);
     assert.deepEqual(
       h.pending().map(({ delay }) => delay),
-      [DELAY_MS],
+      [QUIET_MS],
     );
     assert.ok(DELAY_MS > 3000);
+    assert.ok(QUIET_MS > 90_000 + DELAY_MS, "the settle pass of a change falls into its quiet time");
     await h.fire();
     assert.deepEqual(h.warmed, [["/uk/hookah/alpha/1-item"]]);
     assert.deepEqual(h.pending(), []);
@@ -305,6 +390,47 @@ describe("createPageRebuilder", () => {
     assert.equal(h.timers.length, 2);
     await h.fire();
     assert.deepEqual(h.resolved, [{ products: [product(1), product(2)] }]);
+  });
+
+  test("a series of changes is one run, and its settle passes do not prolong it", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    const change = async (seconds, odId, options) => {
+      await h.until(start + seconds * 1000);
+      h.rebuilder.request({ products: [product(odId)] }, options);
+    };
+    await change(0, 1);
+    await change(54, 2);
+    await change(90, 1, { settle: true });
+    await change(105, 3);
+    await change(195, 3, { settle: true });
+    assert.deepEqual(h.warmed, []);
+    await h.until(start + 600_000);
+    assert.equal(h.warmed.length, 1);
+    assert.deepEqual(h.resolved[0].products, [1, 2, 3].map(product));
+    assert.equal(h.timers.findLast(({ fired }) => fired).at, start + 105_000 + QUIET_MS);
+  });
+
+  test("changes that never pause are rebuilt after the longest wait", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    for (let at = 0; at <= MAX_WAIT_MS; at += 60_000) {
+      await h.until(start + at);
+      h.rebuilder.request({ products: [product(1 + at / 60_000)] });
+    }
+    assert.equal(h.warmed.length, 1);
+    assert.equal(h.timers.find(({ fired }) => fired).at, start + MAX_WAIT_MS);
+  });
+
+  test("no run starts right before the storefront's second deletion", async () => {
+    const h = harness();
+    h.rebuilder.request({ products: [product(1)] });
+    h.clock.now += QUIET_MS - 1000;
+    h.rebuilder.request({ products: [product(1)] }, { settle: true });
+    assert.deepEqual(h.pending().map(({ delay }) => delay), [DELAY_MS]);
+    await h.fire();
+    h.rebuilder.request({ products: [product(2)] }, { settle: true });
+    assert.deepEqual(h.pending().map(({ delay }) => delay), [DELAY_MS], "a settle pass alone needs no quiet time");
   });
 
   test("a change during a run waits for it and then gets a run of its own", async () => {
@@ -427,6 +553,7 @@ describe("a delivered change on a running CMS", () => {
       },
     });
     strapi = app.strapi;
+    strapi.config.set("storefront.rebuildQuietMs", 500);
     product = await createOrderFixtures(strapi).createProduct({ name: `Rebuild ${randomUUID()}` });
     // Creating the product refreshes everything; that delivery must not merge with the test's own.
     assert.equal(await strapi.db.settleTransactionHooks(5000), true);

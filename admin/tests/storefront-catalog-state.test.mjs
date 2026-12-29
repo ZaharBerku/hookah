@@ -18,6 +18,7 @@ const {
   mergeChanges,
   normalizeChange,
   priceChangeOfDocuments,
+  stockChangeOfProducts,
   productNumbers,
   publishCatalog,
   readCatalogState,
@@ -349,6 +350,18 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
       ),
       { all: true }
     );
+
+    const moved = (products) => stockChangeOfProducts(strapi, strapi.db.connection, products);
+    const sold = await moved([{ odId: placed.odId }, { compositeId: plain.compositeId }]);
+    assert.deepEqual(sold.products, [{ odId: placed.odId }, { compositeId: plain.compositeId }]);
+    assert.deepEqual(sold.lists, change.lists);
+    assert.deepEqual(sold.stockLists, change.lists);
+    assert.deepEqual(sold.stockProducts, [placed.odId, Number(plain.odId)].sort((a, b) => a - b));
+    assert.deepEqual(await moved([{ compositeId: draft.compositeId }]), {
+      products: [{ compositeId: draft.compositeId }],
+      lists: [],
+    });
+    assert.equal((await moved([identity(placed), identity(unplaced)])).lists, undefined);
 
     const { scope } = await publishCatalog(strapi, restocked);
     assert.deepEqual(scope.lists, restocked.lists);

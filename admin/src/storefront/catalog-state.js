@@ -253,60 +253,85 @@ const brandSlugsOfTobacco = (strapi, db, products) => {
     .distinct({ slug: `b.${column(brand, "slug")}` });
 };
 
+const LISTING_RELATIONS = { category: "name", type: "slugType", brand: "slug" };
+
+// Published rows with the category, type and brand their listings are keyed by.
+const publishedPlacements = (strapi, db, narrow) => {
+  const product = strapi.db.metadata.get(PRODUCT_UID);
+  const column = (name) => `p.${product.attributes[name].columnName}`;
+  const query = db(`${product.tableName} as p`);
+  const columns = {
+    document_id: column("documentId"),
+    od_id: column("odId"),
+    composite_id: column("compositeId"),
+  };
+  for (const [name, attribute] of Object.entries(LISTING_RELATIONS)) {
+    const link = product.attributes[name].joinTable;
+    const meta = strapi.db.metadata.get(product.attributes[name].target);
+    query
+      .leftJoin(`${link.name} as ${name}_link`, `${name}_link.${link.joinColumn.name}`, "p.id")
+      .leftJoin(`${meta.tableName} as ${name}_row`, `${name}_row.id`, `${name}_link.${link.inverseJoinColumn.name}`);
+    columns[name] = `${name}_row.${meta.attributes[attribute].columnName}`;
+  }
+  return query
+    .where((where) => narrow(where, column))
+    .whereNotNull(column("publishedAt"))
+    .distinct(columns);
+};
+
+/** Listings a placed row appears in; `null` when it cannot be placed. */
+const listKeysOf = ({ composite_id: compositeId, category, type, brand }) => {
+  const known = [type, brand].every((value) => value == null || LIST_PART.test(value));
+  if (!compositeId || !LIST_PART.test(category ?? "") || !known) return null;
+  return [
+    category,
+    ...(type != null ? [`${category}:t:${type}`] : []),
+    ...(brand != null ? [`${category}:b:${brand}`] : []),
+  ];
+};
+
+// A change limited to the rows' listings, and unlimited when a row cannot be placed.
+const changeOfPlacements = (products, rows, isStockMoved) => {
+  const lists = [];
+  const stockLists = [];
+  const stockProducts = new Set();
+  for (const row of rows) {
+    const keys = listKeysOf(row);
+    if (!keys) return normalizeChange({ products });
+    lists.push(...keys);
+    if (!isStockMoved(row)) continue;
+    stockLists.push(...keys);
+    if (row.od_id != null) stockProducts.add(Number(row.od_id));
+  }
+  return normalizeChange({ products, lists, stockLists, stockProducts: [...stockProducts] });
+};
+
 // The documents' published rows as a change limited to their listings, naming those whose stock
 // moved; `null` when none is published, and unlimited when a row cannot be placed.
 const priceChangeOfDocuments = async (strapi, documentIds, { stockDocumentIds = [] } = {}) => {
   if (documentIds.length > MAX_PRODUCTS) return { all: true };
-  const product = strapi.db.metadata.get(PRODUCT_UID);
-  const column = (meta, name) => meta.attributes[name].columnName;
-  const query = strapi.db.connection(`${product.tableName} as p`);
-  const related = (name, alias, attribute) => {
-    const link = product.attributes[name].joinTable;
-    const meta = strapi.db.metadata.get(product.attributes[name].target);
-    query
-      .leftJoin(`${link.name} as ${alias}l`, `${alias}l.${link.joinColumn.name}`, "p.id")
-      .leftJoin(`${meta.tableName} as ${alias}`, `${alias}.id`, `${alias}l.${link.inverseJoinColumn.name}`);
-    return `${alias}.${column(meta, attribute)}`;
-  };
-  const columns = {
-    document_id: `p.${column(product, "documentId")}`,
-    od_id: `p.${column(product, "odId")}`,
-    composite_id: `p.${column(product, "compositeId")}`,
-    category: related("category", "c", "name"),
-    type: related("type", "t", "slugType"),
-    brand: related("brand", "b", "slug"),
-  };
-  const rows = await query
-    .whereIn(`p.${column(product, "documentId")}`, documentIds)
-    .whereNotNull(`p.${column(product, "publishedAt")}`)
-    .distinct(columns);
+  const rows = await publishedPlacements(strapi, strapi.db.connection, (where, column) =>
+    where.whereIn(column("documentId"), documentIds)
+  );
   if (rows.length === 0) return null;
   const products = rows.map((row) => ({
     ...(row.od_id != null && { odId: Number(row.od_id) }),
     ...(row.composite_id && { compositeId: row.composite_id }),
   }));
   const restocked = new Set(stockDocumentIds);
-  const lists = new Set();
-  const stockLists = new Set();
-  const stockProducts = new Set();
-  for (const { document_id: documentId, od_id: odId, composite_id: compositeId, category, type, brand } of rows) {
-    const known = [type, brand].every((value) => value == null || LIST_PART.test(value));
-    if (!compositeId || !LIST_PART.test(category ?? "") || !known) return normalizeChange({ products });
-    const keys = [category];
-    if (type != null) keys.push(`${category}:t:${type}`);
-    if (brand != null) keys.push(`${category}:b:${brand}`);
-    for (const key of keys) {
-      lists.add(key);
-      if (restocked.has(documentId)) stockLists.add(key);
-    }
-    if (restocked.has(documentId) && odId != null) stockProducts.add(Number(odId));
-  }
-  return normalizeChange({
-    products,
-    lists: [...lists],
-    stockLists: [...stockLists],
-    stockProducts: [...stockProducts],
-  });
+  return changeOfPlacements(products, rows, (row) => restocked.has(row.document_id));
+};
+
+/** A stock move of the named products, limited to the listings of their published rows. */
+const stockChangeOfProducts = async (strapi, db, products) => {
+  const change = normalizeChange({ products });
+  if (change.all) return change;
+  const ids = change.products.map(({ compositeId }) => compositeId).filter(Boolean);
+  const numbers = change.products.map(({ odId }) => odId).filter((odId) => odId !== undefined);
+  const rows = await publishedPlacements(strapi, db, (where, column) =>
+    where.whereIn(column("compositeId"), ids).orWhereIn(column("odId"), numbers)
+  );
+  return changeOfPlacements(change.products, rows, () => true);
 };
 
 // Pages of a tobacco brand show weights derived from all its products. On PostgreSQL the brands are
@@ -562,4 +587,5 @@ module.exports = {
   readCatalogState,
   readCatalogStateVersion,
   scopeKeys,
+  stockChangeOfProducts,
 };

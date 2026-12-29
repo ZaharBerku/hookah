@@ -663,6 +663,40 @@ test("the storefront that took an order confirms the revision the CMS gives for 
   assert.deepEqual(logged, []);
 });
 
+test("an accepted order refreshes only the listings the CMS names for it", async () => {
+  const world = setUp({
+    purge: async () => {},
+    strapi: async (input, init, wrapped) => {
+      if (!String(input).endsWith(ORDER_PUBLICATIONS_PATH)) {
+        return wrapped(input, init);
+      }
+      const state = world.catalog.publish({ products: [{ odId: 443 }] });
+      return Response.json({
+        epoch: state.epoch,
+        revision: state.revision,
+        lists: ["coal", "coal:b:ember"],
+        stockLists: ["coal", "coal:b:ember"],
+        stockProducts: [443]
+      });
+    }
+  });
+  await world.run(() =>
+    world.publishAfterOrder([{ compositeId: "443-cola", odId: 443 }], "9")
+  );
+  assert.equal(world.purged.length, 1);
+  assert.deepEqual([...world.purged[0]].sort(), [
+    "catalog:c:443-cola",
+    "catalog:l:coal",
+    "catalog:l:coal:b:ember",
+    "catalog:lists:any",
+    "catalog:lists:promo",
+    "catalog:lists:stock",
+    "catalog:n:443",
+    "catalog:s:coal",
+    "catalog:s:coal:b:ember"
+  ]);
+});
+
 test("without an answer for the order the storefront confirms the CMS's current state", async () => {
   const logged = [];
   console.error = (...args) => logged.push(args);

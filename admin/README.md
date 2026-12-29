@@ -654,15 +654,20 @@ To add it in the admin: create a `supplier` with name `Kalyanchik retail`, `base
 
 Every catalog change is published under a revision and delivered to the storefront at `STOREFRONT_REVALIDATE_URL`. The storefront deletes the pages the change names: the changed products' pages and their listings, or every catalog page when the change cannot be limited. A deleted page is rendered again on its next request, so nobody is served a copy older than the change. The storefront deletes the same pages once more a few seconds later, and Strapi sends one settle pass after 90 seconds, for pages a render stored while the change was being published. Code lives in `src/storefront/`.
 
-After each delivery and settle pass the storefront accepted, Strapi requests the affected pages itself (`rebuild.js`), so they are rendered before a visitor has to wait:
+A change of price or stock names the listings its products appear in: the category, the type and the brand (`lists`, `stockLists`, `stockProducts`). Supplier runs and stock moves of orders do so, and `POST /api/storefront/order-publications` names them to the storefront that took the order, which deletes the same pages. Without those fields the storefront deletes every listing of the shop; that still happens when a product cannot be placed (a slug that cannot name a listing, no composite ID), when the listings could not be read in time, and for changes of reviews and images.
 
-- it starts 6 seconds after the last delivery, two requests at a time, with the same pauses as the manual warm-up;
-- it requests the changed products' pages, the home pages and every listing of the sections those products belong to, read from the storefront sitemap (kept for 6 hours, read again when a changed product is not in it). A page that was not deleted answers from the cache and is not rendered;
+After the storefront accepted a delivery or a settle pass, Strapi requests the affected pages itself (`rebuild.js`), so they are rendered before a visitor has to wait. Only this opening of pages waits; pages are deleted at once, so a visitor who comes first gets the new price or stock from a fresh render:
+
+- a run starts once no change has followed for 3 minutes, and at the latest 15 minutes after the first change. Orders handled one after another are seconds to two minutes apart (25 to 115 seconds on 28.12.2026), and the settle pass of a change comes within 90 seconds, so one run usually covers the whole series and opens pages that are not deleted again. A settle pass does not prolong the pause. A run never starts sooner than 6 seconds after a delivery, when the storefront has deleted the pages for the second time. It sends two requests at a time, with the same pauses as the manual warm-up;
+- it requests the changed products' pages, the home pages and the listings the change names, read from the storefront sitemap (kept for 6 hours, read again when a changed product is not in it). City and selection pages count as part of the listing above them; those that were not deleted answer from the cache and are not rendered. A change that names no listings opens every listing of its products' sections;
 - at most 2000 addresses per run; changes that arrive during a run are merged into the next one;
+- waiting changes are kept in memory: after a restart their pages are rendered by the first visitor;
 - it runs only when `STOREFRONT_SITE_URL` and `STOREFRONT_REVALIDATE_URL` name the same site;
 - a change that refreshes the whole catalog is not rebuilt this way: those pages are rendered as visitors open them, or by the manual warm-up on the Strapi home page.
 
-The log line `Storefront pages after a catalog change: … requested, … rebuilt, … failed` reports each run; `rebuilt` counts the pages the storefront had to render.
+The log line `Storefront pages after a catalog change: … requested, … rebuilt, … already cached, … failed` reports each run. `rebuilt` counts the pages the storefront had to render: `x-vercel-cache` is `REVALIDATED` for a page deleted by its tag and `MISS` for one that was not stored at all.
+
+Deploy the CMS before the storefront. An older CMS names no listings for an order, and the storefront then deletes every listing as before.
 
 ## Reviews
 

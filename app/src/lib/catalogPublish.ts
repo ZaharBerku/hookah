@@ -279,7 +279,7 @@ export const publishCatalogChange = async (request: PublishRequest) => {
 // Without the CMS's revision for the order, its current state is confirmed; that can predate a deferred stock move.
 const CURRENT_STATE = 0;
 
-/** The publication the CMS made, or makes now, for an accepted order's stock moves. */
+/** The publication the CMS made, or makes now, for an accepted order's stock moves, with the listings they are limited to when it names them. */
 const orderPublication = async (orderId: number) => {
   const response = await fetchCatalog(
     `${STRAPI_URL}${ORDER_PUBLICATION_PATH}`,
@@ -299,15 +299,20 @@ const orderPublication = async (orderId: number) => {
     await response.body?.cancel().catch(() => {});
     return undefined;
   }
-  const { epoch, revision } = (await response.json()) as {
-    epoch?: unknown;
-    revision?: unknown;
-  };
+  const { epoch, revision, lists, stockLists, stockProducts } =
+    (await response.json()) as CatalogChange & {
+      epoch?: unknown;
+      revision?: unknown;
+    };
   return typeof epoch === "string" &&
     typeof revision === "number" &&
     Number.isInteger(revision) &&
     revision > 0
-    ? { epoch, revision }
+    ? {
+        epoch,
+        revision,
+        ...(lists && { lists, stockLists, stockProducts })
+      }
     : undefined;
 };
 

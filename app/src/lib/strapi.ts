@@ -31,15 +31,17 @@ const strapiFetch = (
   });
 };
 
-const accountToken = () =>
-  process.env.CUSTOMER_ACCOUNT_ENABLED === "true"
+const accountToken = (operation?: string) =>
+  process.env.CUSTOMER_ACCOUNT_ENABLED === "true" ||
+  operation === "auth/logout" ||
+  operation === "auth/logoutAll"
     ? process.env.CUSTOMER_ACCOUNT_API_TOKEN?.trim()
     : undefined;
 
 export const accountEnabled = () => Boolean(accountToken());
 
 export const strapiAccount = (operation: string, body: unknown) => {
-  const token = accountToken();
+  const token = accountToken(operation);
   if (!token || !/^[a-z]+(?:\/[a-zA-Z]+)*$/.test(operation)) {
     throw new Error("Customer API unavailable");
   }

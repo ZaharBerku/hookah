@@ -5,6 +5,9 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 
 import { load, src } from "./helpers/load-ts.mjs";
+import { walk } from "./support/contact-form.mjs";
+import { createHookRunner, flush } from "./support/hook-runner.mjs";
+import { appRequire, createLoader } from "./support/load-tsx.mjs";
 
 const route = resolve(src, "app/api/account/auth/[action]/route.ts");
 const origin = "https://shop.test";
@@ -191,7 +194,77 @@ test("recovery never issues a session and settings use only the HttpOnly cookie"
     assert.deepEqual(result.body, { authenticated: false });
     secureCookie(result.cookies, session, 0);
     secureCookie(result.cookies, registration, 0);
+    if (["close", "reset", "confirmEmailChange"].includes(action)) {
+      assert.deepEqual(
+        result.cookies.getAll().map(({ name }) => name),
+        [session, registration]
+      );
+    }
   }
+});
+
+test("disabled accounts forward only explicit logout actions with the dedicated token", async () => {
+  process.env.CUSTOMER_ACCOUNT_ENABLED = "false";
+  const secret = "B".repeat(43);
+  const headers = { cookie: session + "=" + secret };
+  for (const action of ["logout", "logoutAll"]) {
+    const result = await submit(action, {}, headers);
+    assert.deepEqual(result.body, { authenticated: false });
+    secureCookie(result.cookies, session, 0);
+    secureCookie(result.cookies, registration, 0);
+    assert.equal(calls.at(-1).init.headers.Authorization, "Bearer dedicated");
+    assert.equal(calls.at(-1).body.sessionDigest, hash(secret));
+  }
+  for (const action of ["close", "reset", "login", "logoutExtra"]) {
+    assert.equal((await submit(action, {}, headers)).status, 404);
+  }
+  const invalid = await submit("logout", { unexpected: 1 }, headers);
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.cookies.has(session), false);
+  const forged = await submit("logoutAll", {}, { ...headers, origin: "" });
+  assert.equal(forged.status, 403);
+  assert.equal(forged.cookies.has(session), false);
+  assert.equal(calls.length, 2);
+  delete process.env.CUSTOMER_ACCOUNT_API_TOKEN;
+  const local = await submit("logoutAll", {}, headers);
+  assert.equal(calls.length, 2);
+  assert.equal(local.status, 503);
+  assert.deepEqual(local.body, { error: "LOGOUT_UNCONFIRMED" });
+  secureCookie(local.cookies, session, 0);
+  secureCookie(local.cookies, registration, 0);
+});
+
+test("a valid logout clears device credentials on failure without claiming server revocation", async () => {
+  const headers = { cookie: session + "=" + "C".repeat(43) };
+  for (const respond of [
+    () => Promise.reject(new Error("offline")),
+    () => new Response("bad gateway", { status: 502 }),
+    () => Response.json({ error: "UNAVAILABLE" }, { status: 503 }),
+    () => Response.json({ authenticated: true })
+  ]) {
+    globalThis.fetch = respond;
+    for (const action of ["logout", "logoutAll"]) {
+      const result = await submit(action, {}, headers);
+      assert.equal(result.status, 503);
+      assert.deepEqual(result.body, { error: "LOGOUT_UNCONFIRMED" });
+      secureCookie(result.cookies, session, 0);
+      secureCookie(result.cookies, registration, 0);
+    }
+    const close = await submit(
+      "close",
+      { password: input.password, consent: true },
+      headers
+    );
+    assert.equal(close.status, 503);
+    assert.equal(close.cookies.has(session), false);
+  }
+  globalThis.fetch = () =>
+    Response.json({ error: "SIGNED_OUT" }, { status: 401 });
+  const rejected = await submit("logoutAll", {}, headers);
+  assert.deepEqual(rejected.body, { error: "SIGNED_OUT" });
+  assert.equal(rejected.status, 401);
+  secureCookie(rejected.cookies, session, 0);
+  secureCookie(rejected.cookies, registration, 0);
 });
 
 test("malformed upstream data and network errors cannot disclose credentials or set a session", async () => {
@@ -232,6 +305,124 @@ test("cross-tab sign-out aborts outstanding requests and invalidates restored pa
   assert.equal(restored.aborted, true);
   assert.deepEqual(events, ["logout", "refresh"]);
   stop();
+});
+
+function mountAuth(t, authenticated) {
+  const runner = createHookRunner();
+  const native = globalThis.FormData;
+  globalThis.window = new EventTarget();
+  globalThis.FormData = class extends Map {
+    constructor(values) {
+      super(Object.entries(values));
+    }
+  };
+  t.after(() => {
+    runner.unmount();
+    delete globalThis.window;
+    globalThis.FormData = native;
+  });
+  const messages = appRequire("./messages/uk.json");
+  const translate = appRequire("next-intl").createTranslator({
+    locale: "uk",
+    messages,
+    namespace: "AccountAuth"
+  });
+  const router = { refresh: t.mock.fn() };
+  const { AccountAuthForm } = createLoader({
+    react: runner.react,
+    "./actions": load(
+      resolve(src, "componets/organisms/AccountAuth/actions.ts")
+    ),
+    "next-intl": { useLocale: () => "uk", useTranslations: () => translate },
+    "@/utils/navigation": { useRouter: () => router },
+    "@/componets/atoms": { Button: "button", Field: "input" }
+  })(resolve(src, "componets/organisms/AccountAuth/AccountAuthForm.tsx"));
+  const render = () => {
+    const view = { buttons: new Map() };
+    walk(
+      runner.render(() => AccountAuthForm({ authenticated })),
+      (node) => {
+        if (node.type === "button")
+          view.buttons.set(node.props.children, node.props.onClick);
+        if (node.type === "form") view.form = node;
+        if (node.props?.name === "code") view.code = node;
+        if (node.type === "h2") view.heading = node.props.children;
+        if (node.props?.role === "status") view.status = node.props.children;
+        if (node.props?.role === "alert") view.alert = node.props.children;
+      }
+    );
+    return view;
+  };
+  const send = async (values) => {
+    render().form.props.onSubmit({
+      preventDefault() {},
+      currentTarget: values
+    });
+    await flush();
+  };
+  const restore = () => {
+    window.dispatchEvent(
+      Object.assign(new Event("pageshow"), { persisted: true })
+    );
+    return render();
+  };
+  return { render, restore, send, router, labels: messages.AccountAuth };
+}
+
+test("restoring a signed-in form keeps settings and asks the server to revalidate", (t) => {
+  const { render, restore, router, labels } = mountAuth(t, true);
+  assert.equal(render().heading, labels.title.settings);
+  const restored = restore();
+  assert.equal(restored.heading, labels.title.settings);
+  assert.ok(restored.buttons.has(labels.logout));
+  assert.equal(router.refresh.mock.callCount(), 1);
+});
+
+for (const [start, step] of [
+  ["register", "confirm"],
+  ["forgot", "reset"],
+  ["changeEmail", "confirmEmailChange"]
+]) {
+  test(
+    "restoring the " +
+      step +
+      " form clears private inputs and keeps the current challenge",
+    async (t) => {
+      const { render, restore, send, router, labels } = mountAuth(
+        t,
+        start === "changeEmail"
+      );
+      render().buttons.get(labels[start])();
+      await send(start === "forgot" ? { email: input.email } : input);
+      const active = render();
+      assert.equal(active.heading, labels.title[step]);
+      assert.ok(active.status.join("").includes(input.email));
+      const restored = restore();
+      assert.equal(restored.heading, active.heading);
+      assert.equal(restored.form.key, active.form.key);
+      assert.notEqual(restored.code.key, active.code.key);
+      assert.equal(restored.status.join("").includes(input.email), false);
+      assert.equal(router.refresh.mock.callCount(), 1);
+      await send({
+        code: activation.code,
+        ...(step === "reset" && { password: input.password })
+      });
+      assert.equal(calls.at(-1).url, "/api/account/auth/" + step);
+      assert.equal(calls.at(-1).body.requestId, challenge.requestId);
+    }
+  );
+}
+
+test("unconfirmed global logout clears the form and warns about remaining sessions", async (t) => {
+  const { render, labels } = mountAuth(t, true);
+  globalThis.fetch = () =>
+    Response.json({ error: "LOGOUT_UNCONFIRMED" }, { status: 503 });
+  await render().buttons.get(labels.logoutAll)();
+  const view = render();
+  assert.equal(view.heading, labels.title.login);
+  assert.ok(view.alert);
+  assert.equal(view.alert, labels.errors.LOGOUT_UNCONFIRMED);
+  assert.equal(view.status, undefined);
 });
 
 test("a remote session change invalidates all subscribers exactly once and leaves unrelated storage intact", () => {

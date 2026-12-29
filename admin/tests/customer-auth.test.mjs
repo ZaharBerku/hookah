@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
-import { after, before, test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
 import { CUSTOMER, CHALLENGE, USER, credentials, customerApp, digest, password } from "./support/customer.mjs";
 
 let app;
 before(async () => { app = await customerApp("customer_auth"); });
+beforeEach(async () => {
+  await app.strapi.db.query("api::customer-auth-limit.customer-auth-limit").deleteMany({ where: {} });
+});
 after(async () => app?.stop());
 
 test("email only signup requires the original browser, creates one canonical account and accepts Unicode", async () => {
@@ -23,6 +26,7 @@ test("email only signup requires the original browser, creates one canonical acc
   assert.equal(registeredUsers.length, 1);
   const [user] = registeredUsers;
   assert.equal(user.username, email);
+  assert.equal(user.customerLogin, email);
   assert.equal(user.role.type, "authenticated");
   assert.equal(user.confirmed, true);
   assert.equal(user.blocked, false);
@@ -74,6 +78,24 @@ test("password policy applies to registration and reset without truncation", asy
   await ok("reset", { ...input, password: "🐟🍋".repeat(8) + "12345678" });
   const login = await post("login", { email, password: "🐟🍋".repeat(8) + "12345678a" }, { newSessionDigest: digest() });
   assert.equal(login.status, 401);
+});
+
+test("local keyboard runs, common stems with digits and near-repeats are weak without rejecting passphrases", async () => {
+  const { post, ok, code, login } = app;
+  const weak = [
+    "пароль123456789", "йцукенгшщзхїфівап", "парольпароль123", "dragon123456789",
+    "111111111111112", "hookahstore.com.ua", "йцукенгшщзхъфывап", "HookahStore2026",
+  ];
+  const context = { registrationDigest: digest() };
+  const responses = await Promise.all(weak.map((password, index) =>
+    post("register", { email: "weak" + index + "@example.test", password }, context)));
+  assert.deepEqual(responses.map(({ body }) => body.error), weak.map(() => "WEAK_PASSWORD"));
+  for (const [index, phrase] of ["Пароль від моєї старої скрині", "🐉 dragon літає вночі 27"].entries()) {
+    const email = "phrase" + index + "@example.test";
+    const request = await ok("register", { email, password: phrase }, context);
+    await ok("confirm", { ...request, code: await code(email) }, { ...context, newSessionDigest: digest() });
+    await login(email, phrase);
+  }
 });
 
 test("resend replaces the code, enforces the cooldown and the fifth failure consumes the request", async () => {
@@ -163,13 +185,47 @@ test("case insensitive legacy records are not adopted, and email and IP limits a
   assert.equal((await post("forgot", { email: "other@example.test" }, { ip: "192.0.2.88" })).status, 429);
 });
 
-test("concurrent registrations share a single unique username, challenge and profile", async () => {
+test("legacy matches cannot be adopted or make an ambiguous address usable", async () => {
+  const { strapi, register, ok, post, signup } = app;
+  const users = strapi.db.query(USER);
+  const context = { registrationDigest: digest() };
+  const legacy = "legacy-pending@example.test";
+  await users.create({ data: {
+    username: legacy, email: legacy, provider: "customer-pending", confirmed: false, blocked: false,
+  } });
+  const ignored = await ok("register", credentials(legacy), context);
+  const challenges = strapi.db.query(CHALLENGE);
+  assert.equal((await challenges.findOne({ where: ignored })).userId, null);
+  assert.equal((await users.findOne({ where: { email: legacy } })).password, null);
+
+  const alias = (email, id) => users.create({ data: { username: email.toUpperCase(), email: id + "@example.test" } });
+  const pending = "ambiguous-pending@example.test";
+  const { registrationDigest, ...input } = await register(pending);
+  await alias(pending, "other-pending");
+  assert.equal((await post("confirm", input, { registrationDigest, newSessionDigest: digest() })).status, 400);
+
+  const existing = "ambiguous-existing@example.test";
+  await signup(existing);
+  await alias(" " + existing + " ", "other-existing");
+  assert.equal((await post("login", credentials(existing), { newSessionDigest: digest() })).status, 401);
+  const recovery = await ok("forgot", { email: existing }, context);
+  assert.equal((await challenges.findOne({ where: recovery })).userId, null);
+});
+
+test("concurrent registrations share a single unique customer login, challenge and profile", async () => {
   const { strapi, post, code } = app;
   const email = "race@example.test";
   const registrationDigest = digest();
   const attempts = await Promise.all([email, email.toUpperCase()].map((address) =>
     post("register", credentials(address), { registrationDigest })));
   assert.deepEqual(attempts.map((result) => result.status).sort(), [200, 429]);
+  const pending = await strapi.db.query(USER).findOne({ where: { email } });
+  assert.equal(pending.customerLogin, email);
+  const db = strapi.db.connection;
+  const table = strapi.db.metadata.get(USER).tableName;
+  await assert.rejects(db(table).insert({
+    username: "different", email: "different@example.test", customer_login: email,
+  }), /unique/i);
   const challenge = attempts.find((result) => result.status === 200).body;
   const first = await code(email);
   const confirmations = await Promise.all([1, 2].map(() =>
@@ -177,7 +233,7 @@ test("concurrent registrations share a single unique username, challenge and pro
   assert.deepEqual(confirmations.map((result) => result.status).sort(), [200, 400]);
   const user = await strapi.db.query(USER).findOne({ where: { email } });
   assert.equal(await strapi.db.query(CUSTOMER).count({ where: { userId: user.id } }), 1);
-  await assert.rejects(strapi.db.query(USER).create({ data: { username: email, email: "different@example.test" } }));
+  assert.equal(user.customerLogin, email);
 });
 
 test("expired codes, provisional credentials, sessions and rate keys are purged without changing active accounts", async () => {

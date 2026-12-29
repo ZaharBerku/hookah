@@ -32,8 +32,9 @@ async function issueChallenge(strapi, { email, purpose, userId, binding }, previ
     codeDigest: fingerprint(strapi, email, purpose, requestId, code), attempts: 0, sentAt, expiresAt: sentAt + TTL,
   };
   const challenges = strapi.db.query(CHALLENGE);
-  if (previous) await challenges.update({ where: { id: previous.id }, data });
-  else await challenges.create({ data });
+  // Revocation can delete the previous slot while issuance waits for the user lock.
+  const updated = previous && await challenges.updateMany({ where: { slot: data.slot }, data });
+  if (!updated?.count) await challenges.create({ data });
   return { requestId, email, purpose, code: userId ? code : null };
 }
 

@@ -6,6 +6,7 @@ const { AccountError, CHALLENGE, CUSTOMER, USER, PENDING } = require("./types");
 const { challengeFor, checkCooldown, consumeChallenge, issueChallenge, requestSlot, sendMail } = require("./email");
 const { limitAddress, limitIp, lockEmail } = require("./limits");
 const { isDigest, issueSession, lockUser, readSession, requireSession, revokeAll, revokeSession } = require("./sessions");
+const passwords = require("./translations/passwords.json");
 
 const invalidCode = () => new AccountError(400, "INVALID_CODE");
 const invalidLogin = () => new AccountError(401, "INVALID_CREDENTIALS");
@@ -23,26 +24,36 @@ function normalizeEmail(value) {
 const fitsBcrypt = (value) => typeof value === "string" && value.isWellFormed() &&
   !value.includes("\0") && Buffer.byteLength(value) <= 72;
 
+const sequences = [...passwords.sequences, "1234567890".repeat(8)];
+
 function checkPassword(value) {
   if (!fitsBcrypt(value) || [...value].length < 15) throw new AccountError(400, "WEAK_PASSWORD");
   const plain = value.normalize("NFKC").toLowerCase().replace(/\s/gu, "");
-  const words = plain.replace(/@/g, "a").replace(/[^a-z0-9]/g, "");
-  const sequences = ["abcdefghijklmnopqrstuvwxyz", "qwertyuiopasdfghjklzxcvbnm", "1234567890".repeat(8)];
-  if (!plain || /^(.{1,12})\1+$/u.test(plain) ||
-    sequences.some((sequence) => sequence.includes(plain) || sequence.includes([...plain].reverse().join(""))) ||
-    /^(?:password|passw0rd|qwerty(?:uiop)?|letmein|iloveyou|welcome|administrator|admin|changeme|abc|hookahstore)\d*$/.test(words)) {
+  const stem = plain.replace(/@/g, "a").replace(/[^\p{L}\p{N}]/gu, "").replace(/\p{N}+$/u, "");
+  const chars = [...plain];
+  const reversed = [...chars].reverse().join("");
+  const nearRepeat = chars.slice(0, 2).some((char) => chars.filter((other) => other !== char).length <= 1);
+  if (!plain || nearRepeat || /^(.{1,12})\1+$/u.test(plain) ||
+    sequences.some((sequence) => sequence.includes(plain) || sequence.includes(reversed)) ||
+    passwords.words.some((word) => stem === word || stem === word + word)) {
     throw new AccountError(400, "WEAK_PASSWORD");
   }
 }
 
 const findUser = async (strapi, email) => {
+  const matches = strapi.db.getConnection(strapi.db.metadata.get(USER).tableName)
+    .select("id")
+    .where({ customer_login: email })
+    .orWhereRaw("lower(trim(email)) = ? or lower(trim(username)) = ?", [email, email]);
   const users = await strapi.db.query(USER).findMany({
-    where: { $or: [{ email: { $eqi: email } }, { username: { $eqi: email } }] }, limit: 2,
+    where: { id: { $in: matches } }, limit: 2,
   });
   return users.length === 0 ? null : users.length === 1 ? users[0] : false;
 };
 
-const active = (user, email) => user && user.email === email && user.username === email &&
+const loginFields = (email) => ({ email, username: email, customerLogin: email });
+const managed = (user, email) => user && user.customerLogin === email && user.email === email && user.username === email;
+const active = (user, email) => managed(user, email) &&
   user.provider === "local" && user.confirmed && !user.blocked;
 
 async function verifyPassword(strapi, user, password) {
@@ -84,11 +95,12 @@ async function pendingUser(strapi, current, email, password) {
   if (current === null) {
     const role = await strapi.db.query("plugin::users-permissions.role").findOne({ where: { type: "authenticated" } });
     return service.add({
-      email, username: email, password, role: role.id, provider: PENDING, blocked: false, confirmed: false,
+      ...loginFields(email), password, role: role.id, provider: PENDING, blocked: false, confirmed: false,
     });
   }
-  if (current && current.provider === PENDING && !current.blocked && !current.confirmed &&
-    current.email === email && current.username === email) return service.edit(current.id, { password });
+  if (managed(current, email) && current.provider === PENDING && !current.blocked && !current.confirmed) {
+    return service.edit(current.id, { password });
+  }
   // A duplicate signup costs a password check too, without changing the existing account.
   await verifyPassword(strapi, current, password).catch((error) => {
     if (!(error instanceof AccountError)) throw error;
@@ -173,18 +185,19 @@ async function complete(strapi, action, input, context) {
     if (!user || user.blocked) return null;
     const service = userService(strapi);
     if (action === "confirm") {
-      if (user.provider !== PENDING || user.confirmed || user.email !== original.email) return null;
+      if (user.provider !== PENDING || user.confirmed || !managed(user, original.email) ||
+        (await findUser(strapi, original.email))?.id !== user.id) return null;
       await service.edit(user.id, { confirmed: true, provider: "local" });
       await strapi.db.query(CUSTOMER).create({ data: { userId: user.id, customerId: randomUUID() } });
       return issueSession(strapi, user.id, context);
     }
     if (!active(user, user.email)) return null;
     if (action === "reset") {
-      if (user.email !== original.email) return null;
+      if (user.email !== original.email || (await findUser(strapi, original.email))?.id !== user.id) return null;
       await service.edit(user.id, { password: input.password, resetPasswordToken: null });
     } else {
       if (!actor || actor.user.id !== user.id || await findUser(strapi, original.email) !== null) return null;
-      await service.edit(user.id, { email: original.email, username: original.email });
+      await service.edit(user.id, loginFields(original.email));
     }
     await revokeAll(strapi, user.id);
     return { previous: user.email };

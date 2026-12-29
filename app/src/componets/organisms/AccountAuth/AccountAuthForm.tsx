@@ -9,6 +9,7 @@ import {
   notifyAccountChange,
   subscribeAccountChange
 } from "@/lib/accountChanges";
+import { useRouter } from "@/utils/navigation";
 
 import { type AuthAction, submitAuth } from "./actions";
 
@@ -97,6 +98,7 @@ export function AccountAuthForm({
 }) {
   const t = useTranslations("AccountAuth");
   const locale = useLocale();
+  const router = useRouter();
   const [view, setView] = useState<View>(authenticated ? "settings" : "login");
   const [email, setEmail] = useState("");
   const [revision, setRevision] = useState(0);
@@ -132,13 +134,19 @@ export function AccountAuthForm({
       setBusy(false);
       setEmail("");
       setRevision((value) => value + 1);
+      if (change === "refresh") {
+        setError("");
+        setNotice("");
+        router.refresh();
+        return;
+      }
       go(change === "login" ? "settings" : "login");
     });
     return () => {
       stop();
       pending.current?.abort();
     };
-  }, []);
+  }, [router]);
 
   const perform = async (
     action: AuthAction,
@@ -156,7 +164,11 @@ export function AccountAuthForm({
     pending.current = null;
     setBusy(false);
     if ("error" in result) {
-      if (result.error === "SIGNED_OUT") notifyAccountChange("logout");
+      if (
+        result.error === "SIGNED_OUT" ||
+        result.error === "LOGOUT_UNCONFIRMED"
+      )
+        notifyAccountChange("logout");
       setError(
         t.has("errors." + result.error)
           ? t("errors." + result.error)
@@ -269,7 +281,7 @@ export function AccountAuthForm({
         </div>
       ) : (
         <form
-          key={view + requestId + revision}
+          key={codeStep ? requestId : view + revision}
           action={"/api/account/auth/" + view}
           method="post"
           onSubmit={submit}
@@ -299,10 +311,11 @@ export function AccountAuthForm({
           {codeStep && (
             <>
               <p role="status" className="break-words text-sm">
-                {t("checkMail", { email })}{" "}
+                {email ? t("checkMail", { email }) : t("checkMailAgain")}{" "}
                 {view === "confirm" && t("sameBrowser")}
               </p>
               <Field
+                key={revision}
                 full
                 required
                 name="code"
@@ -316,7 +329,7 @@ export function AccountAuthForm({
           )}
           {["login", "register", "changeEmail", "close", "reset"].includes(
             view
-          ) && <Password view={view} />}
+          ) && <Password key={revision} view={view} />}
           {view === "close" && (
             <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm">
               <input

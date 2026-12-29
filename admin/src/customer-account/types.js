@@ -10,16 +10,18 @@ const SESSION = "api::customer-session.customer-session";
 const CHALLENGE = "api::customer-email-challenge.customer-email-challenge";
 const LIMIT = "api::customer-auth-limit.customer-auth-limit";
 const PRIVATE_TYPES = [CUSTOMER, SESSION, CHALLENGE, LIMIT];
+const guardedTypes = [...PRIVATE_TYPES, USER];
 
 const access = new AsyncLocalStorage();
-const withCustomerAccess = (action) => access.run(true, action);
+const withCustomerAccess = (action) => access.run(guardedTypes, action);
+const roleMemberAccess = (_ctx, next) => access.run([USER], next);
 
 const guardCustomerData = (strapi) => {
-  const guard = () => {
-    if (strapi.requestContext.get() && !access.getStore()) throw new errors.ForbiddenError();
+  const guard = ({ model }) => {
+    if (strapi.requestContext.get() && !access.getStore()?.includes(model.uid)) throw new errors.ForbiddenError();
   };
   strapi.db.lifecycles.subscribe({
-    models: [...PRIVATE_TYPES, USER],
+    models: guardedTypes,
     beforeFindOne: guard,
     beforeFindMany: guard,
     beforeCount: guard,
@@ -47,5 +49,5 @@ const enabled = (strapi) => {
 
 module.exports = {
   USER, CUSTOMER, SESSION, CHALLENGE, LIMIT, PENDING, PRIVATE_TYPES,
-  AccountError, enabled, guardCustomerData, withCustomerAccess,
+  AccountError, enabled, guardCustomerData, roleMemberAccess, withCustomerAccess,
 };

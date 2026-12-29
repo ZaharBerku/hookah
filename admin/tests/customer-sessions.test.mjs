@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { adminClient } from "./support/strapi.mjs";
+import { setTimeout as delay } from "node:timers/promises";
+import { adminClient, SKIP_REASON } from "./support/strapi.mjs";
 import { CUSTOMER, USER, SESSION, CHALLENGE, credentials, customerApp, digest, password } from "./support/customer.mjs";
 
 let app;
@@ -65,7 +66,7 @@ test("a validated write holds its session until commit so logout cannot race pas
 });
 
 test("change of email requires a fresh password and the initiating session, notifies the previous address", async () => {
-  const { signup, login, post, ok, mail, messages, code } = app;
+  const { signup, login, post, ok, mail, messages, code, strapi } = app;
   const email = "change@example.test";
   const target = "changed@example.test";
   const sessionDigest = await signup(email);
@@ -81,7 +82,11 @@ test("change of email requires a fresh password and the initiating session, noti
   assert.equal(await resolve(sessionDigest), null);
   assert.equal(await resolve(other), null);
   assert.equal((await post("login", credentials(email), { newSessionDigest: digest() })).status, 401);
-  await login(target);
+  const changed = await resolve(await login(target));
+  const user = await strapi.db.query(USER).findOne({ where: { email: target } });
+  assert.equal(user.customerLogin, target);
+  assert.equal(user.username, target);
+  assert.notEqual((await resolve(await signup(email))).customerId, changed.customerId);
 });
 
 test("close requires consent and password, deletes private state and never reuses identity", async () => {
@@ -98,6 +103,7 @@ test("close requires consent and password, deletes private state and never reuse
   assert.equal(await resolve(other), null);
   assert.equal(await strapi.db.query(CHALLENGE).count({ where: pending }), 0);
   assert.equal(await strapi.db.query(CUSTOMER).count({ where: { customerId } }), 0);
+  assert.equal(await strapi.db.query(USER).count({ where: { customerLogin: email } }), 0);
   assert.notEqual((await resolve(await signup(email))).customerId, customerId);
 });
 
@@ -150,6 +156,91 @@ test("disabled accounts cannot register or resolve and full-access catalog token
   } finally {
     strapi.config.set("customer-account.enabled", true);
   }
+});
+
+test("disabled accounts still allow scoped logout and authenticated logoutAll without reviving sessions", async () => {
+  const { signup, login, ok, post, strapi } = app;
+  const email = "revocation@example.test";
+  const first = await signup(email);
+  const second = await login(email);
+  const third = await login(email);
+  const unrelated = await signup("unrelated@example.test");
+  const config = strapi.config.get("customer-account");
+  strapi.config.set("customer-account", { enabled: false, from: "", secret: "" });
+  try {
+    assert.equal((await post("logout", {}, { sessionDigest: first }, null)).status, 401);
+    assert.equal((await post("logoutAll", {}, { sessionDigest: digest() })).status, 401);
+    assert.equal((await post("close", { password, consent: true }, { sessionDigest: first })).status, 404);
+    await ok("logout", {}, { sessionDigest: first });
+    assert.equal((await post("logoutAll", {}, { sessionDigest: first })).status, 401);
+    await ok("logoutAll", {}, { sessionDigest: second });
+  } finally {
+    strapi.config.set("customer-account", config);
+  }
+  for (const value of [first, second, third]) assert.equal(await resolve(value), null);
+  assert.ok(await resolve(unrelated));
+});
+
+test("disabled expiry job still purges abandoned registrations and expired sessions", async () => {
+  const { strapi, register, signup } = app;
+  const { scheduleExpiry } = await import("../src/customer-account/expiry.js");
+  const email = "expired-pending@example.test";
+  const { requestId } = await register(email);
+  const sessionDigest = await signup("expired-session@example.test");
+  const data = { expiresAt: Date.now() - 1 };
+  await strapi.db.query(CHALLENGE).update({ where: { requestId }, data });
+  await strapi.db.query(SESSION).update({ where: { sessionDigest }, data });
+  strapi.config.set("customer-account.enabled", false);
+  try {
+    scheduleExpiry(strapi);
+    const scheduled = strapi.cron.jobs.find(({ name }) => name === "customerAuthExpiry");
+    assert.ok(scheduled?.job.nextInvocation());
+    await scheduled.job.invoke();
+    assert.equal(await strapi.db.query(CHALLENGE).count({ where: { requestId } }), 0);
+    assert.equal(await strapi.db.query(USER).count({ where: { email } }), 0);
+    assert.equal(await strapi.db.query(SESSION).count({ where: { sessionDigest } }), 0);
+  } finally {
+    strapi.cron.remove("customerAuthExpiry");
+    strapi.config.set("customer-account.enabled", true);
+  }
+});
+
+test("recovery queued behind logoutAll delivers a usable new code", { skip: SKIP_REASON }, async () => {
+  const { strapi, signup, ok, code, messages, post, login } = app;
+  const email = "renew@example.test";
+  const sessionDigest = await signup(email);
+  const firstOffset = messages.length;
+  const initial = await ok("forgot", { email });
+  await code(email, firstOffset);
+  await strapi.db.query(CHALLENGE).update({ where: initial, data: { sentAt: Date.now() - 61_000 } });
+  const offset = messages.length;
+  const db = strapi.db.connection;
+  const waitForUserLocks = async (count) => {
+    const deadline = Date.now() + 5000;
+    do {
+      const result = await db("pg_stat_activity").whereRaw("datname = current_database()")
+        .where("wait_event_type", "Lock").whereILike("query", "%up_users%for update%").select("pid");
+      if (result.length === count) return;
+      await delay(10);
+    } while (Date.now() < deadline);
+    assert.fail("Expected " + count + " requests waiting on the account lock");
+  };
+  let logout, recovery;
+  await db.transaction(async (trx) => {
+    await trx("up_users").where({ email }).forUpdate().first("id");
+    logout = post("logoutAll", {}, { sessionDigest });
+    await waitForUserLocks(1);
+    recovery = post("forgot", { email });
+    await waitForUserLocks(2);
+  });
+  assert.equal((await logout).status, 200);
+  assert.equal(await resolve(sessionDigest), null);
+  const next = await recovery;
+  assert.equal(next.status, 200);
+  const password = "A new password after logout";
+  const input = { ...next.body, code: await code(email, offset), password };
+  assert.deepEqual(await ok("reset", input), { authenticated: false });
+  await login(email, password);
 });
 
 test("MCP cannot read customer records even with content manager permissions", async () => {

@@ -30,10 +30,15 @@ const setCookie = (
   });
 };
 
-export const clearDeviceCookies = (response: NextResponse) => {
+export const isLogout = (action: string) =>
+  action === "logout" || action === "logoutAll";
+
+const clearAccountCookies = (response: NextResponse) => {
   setCookie(response, SESSION, "", 0);
   setCookie(response, REGISTRATION, "", 0);
 };
+
+export const clearDeviceCookies = clearAccountCookies;
 
 export function prepareAuth(request: NextRequest, action: string) {
   const session =
@@ -53,16 +58,10 @@ export function prepareAuth(request: NextRequest, action: string) {
         registrationDigest
       ) {
         setCookie(response, REGISTRATION, registration, CHALLENGE_TTL);
-      } else if (
-        [
-          "logout",
-          "logoutAll",
-          "close",
-          "reset",
-          "confirmEmailChange"
-        ].includes(action)
-      ) {
+      } else if (isLogout(action)) {
         clearDeviceCookies(response);
+      } else if (["close", "reset", "confirmEmailChange"].includes(action)) {
+        clearAccountCookies(response);
       }
     }
   };

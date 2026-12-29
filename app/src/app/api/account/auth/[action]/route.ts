@@ -8,7 +8,7 @@ import {
   readAccountInput,
   validAccountWrite
 } from "@/lib/accountApi";
-import { prepareAuth } from "@/lib/accountSession";
+import { isLogout, prepareAuth } from "@/lib/accountSession";
 
 const actions: Record<string, string[]> = {
   register: ["email", "password"],
@@ -40,7 +40,8 @@ export async function POST(
   props: { params: Promise<{ action: string }> }
 ) {
   const { action } = await props.params;
-  if (!accountEnabled() || !Object.hasOwn(actions, action))
+  const logout = isLogout(action);
+  if ((!logout && !accountEnabled()) || !Object.hasOwn(actions, action))
     return accountError(404);
   if (!validAccountWrite(request)) return accountError(403, "FORBIDDEN");
   const input = await readAccountInput(request, 4096).catch(() =>
@@ -57,6 +58,14 @@ export async function POST(
   }
 
   const auth = prepareAuth(request, action);
+  const failure = (status = 503, error = "UNAVAILABLE") => {
+    const response = accountError(
+      status,
+      logout && error !== "SIGNED_OUT" ? "LOGOUT_UNCONFIRMED" : error
+    );
+    if (logout) auth.commit(response);
+    return response;
+  };
   try {
     const result = await accountApi(
       request,
@@ -67,8 +76,8 @@ export async function POST(
     const body = await result.json();
     if (!result.ok) {
       return errors.has(body?.error)
-        ? accountError(result.status, body.error)
-        : accountError(503);
+        ? failure(result.status, body.error)
+        : failure();
     }
     const challenge = ["register", "resend", "forgot", "changeEmail"].includes(
       action
@@ -80,13 +89,13 @@ export async function POST(
           !/^[a-f0-9]{64}$/.test(body.requestId)
         : body?.authenticated !== authenticated
     )
-      return accountError(503);
+      return failure();
     const response = privateJson(
       challenge ? { requestId: body.requestId } : { authenticated }
     );
     auth.commit(response);
     return response;
   } catch {
-    return accountError(503);
+    return failure();
   }
 }

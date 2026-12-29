@@ -1,6 +1,6 @@
 "use strict";
 
-const { CHALLENGE, LIMIT, PENDING, SESSION, USER, enabled } = require("./types");
+const { CHALLENGE, LIMIT, PENDING, SESSION, USER } = require("./types");
 const { lockEmail } = require("./limits");
 
 async function purgeExpired(strapi) {
@@ -15,7 +15,7 @@ async function purgeExpired(strapi) {
       await lockEmail(trx, email);
       const old = await challenges.delete({ where: { requestId, ...expired } });
       if (old?.purpose !== "register" || !old.userId) return;
-      const pending = { id: old.userId, confirmed: false, provider: PENDING, email };
+      const pending = { id: old.userId, confirmed: false, provider: PENDING, email, customerLogin: email };
       if (!await challenges.count({ where: { userId: old.userId, purpose: "register" } })) {
         await strapi.db.query(USER).delete({ where: pending });
       }
@@ -24,7 +24,6 @@ async function purgeExpired(strapi) {
 }
 
 function scheduleExpiry(strapi) {
-  if (!enabled(strapi)) return;
   strapi.cron.add({
     customerAuthExpiry: {
       task: () => purgeExpired(strapi).catch(() => strapi.log.warn("Customer credential cleanup deferred")),

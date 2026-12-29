@@ -45,7 +45,7 @@ async function authenticate(strapi, ctx) {
   const { action } = ctx.params;
   try {
     if (!isApiToken(ctx.state.auth) || ctx.state.auth.credentials?.type !== "custom") throw new AccountError(403, "FORBIDDEN");
-    if (!enabled(strapi)) throw new AccountError(404, "UNAVAILABLE");
+    if (action !== "logout" && action !== "logoutAll" && !enabled(strapi)) throw new AccountError(404, "UNAVAILABLE");
     validateAction(action, ctx.request.body);
     ctx.body = await withCustomerAccess(() => runAuth(strapi, action, ctx.request.body, closeCustomer));
   } catch (error) {

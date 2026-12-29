@@ -208,6 +208,13 @@ test("legacy verification compares the named pickup point on either side of a st
     ["5 поштомат, ТЦ №8", "5", "8"],
     ["вул. Соборна №8, 5 відділення", "5", "8"],
     ["вул. Соборна, 22 відділення 5", "5", "22"],
+    ["вул. Соборна, 22 відділення Нової Пошти №5", "5", "22"],
+    ["вул. Соборна, 22 відділення НП №5", "5", "22"],
+    ["вул. Соборна, 22 поштомат Нова Пошта №31", "31", "22"],
+    ["вул. Соборна, 22 відділення: №5", "5", "22"],
+    ["вул. Соборна, 22 відділення (№5)", "5", "22"],
+    ["вул. Соборна, 22 відділення — №5", "5", "22"],
+    ["вул. Соборна, 22 відділення номер 5", "5", "22"],
     ["вул. Соборна, 8 відділення 5 біля парку", "5", "8"],
   ]) {
     const recipient = { ...order, department };
@@ -223,7 +230,10 @@ test("legacy verification compares the named pickup point on either side of a st
 
 test("status six falls back to the ordered pickup number when the carrier only supplies a transit label", () => {
   const transit = { ...row, StatusCode: 6, RecipientDateTime: "", WarehouseRecipientNumber: "" };
-  for (const department of ["НП: 8 Березня, буд. №16: відділення: №42", "42 відділення, біля школи №8"]) {
+  for (const department of [
+    "НП: 8 Березня, буд. №16: відділення: №42", "42 відділення, біля школи №8",
+    "вул. Соборна, 16 відділення НП №42", "НП 42 або 8 відділення",
+  ]) {
     const recipient = { ...order, department };
     assert.equal(assess(recipient, { ...transit, Status: arrival }, at).stage, "accepted", department);
     for (const other of ["8", "16"]) {

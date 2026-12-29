@@ -30,6 +30,7 @@ import { FilterUrlSyncContext } from "@/hooks/useFilterUrlSync";
 import { useMediaQuery } from "@/hooks/useMediaQuery";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
 import type { FacetRequest } from "@/lib/filterFacets";
+import { forgetPrice } from "@/lib/savedPrice";
 import {
   type InitialFilter,
   brandFiltersForPage,
@@ -334,7 +335,11 @@ const Filter: FC<FilterProps> = ({
     if (!landing) return false;
     debouncedFetch.clear();
     onClose && onClose();
-    const sort = new URLSearchParams(window.location.search).get(SORT_PARAM);
+    const address = new URLSearchParams(window.location.search);
+    // A landing is one choice alone, so a price of this address was taken away, and the address
+    // never shows this listing without it.
+    if (parseFilterParams(address).price !== undefined) forgetPrice(pathname);
+    const sort = address.get(SORT_PARAM);
     router.push(
       sort
         ? `${landing}?${new URLSearchParams({ [SORT_PARAM]: sort })}`

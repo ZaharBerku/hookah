@@ -750,6 +750,10 @@ Tracking comments use a placeholder in the order history.
   confirmation window can expire while an earlier command waits for a retry. When tracking is active,
   a resume request can still proceed during a forward status change. A new shipment on a live line
   can register in a free slot and invalidate a pending confirmation.
+- If a newer decision overrides a pending removal of the last item, the bot may wait for that
+  removal to finish before adding a product by link or restoring a position with `➕`.
+  Check the order in Strapi and wait for recovery. Do not resend `➕`. Each comment counts as a
+  separate command and can add the product twice.
 - Telegram timestamps and update IDs distinguish status corrections, including edits in the same
   second. Without IDs some same-second edits are indistinguishable. An edit cannot apply a new
   payment, item or tracking command. If the bot refuses an edited command, check the order and

@@ -10536,6 +10536,14 @@
       "submit": "Застосувати"
     },
     "brand": "Виробник",
+    "price": {
+      "from": "Від, грн",
+      "to": "До, грн",
+      "above": "Ціна від {from} грн",
+      "below": "Ціна до {to} грн",
+      "between": "Ціна {from}–{to} грн",
+      "reset": "Скинути фільтр ціни"
+    },
     "count": "{count, plural, one {# товар} few {# товари} many {# товарів} other {# товару}}",
     "toggles": {
       "inStock": "В наявності",

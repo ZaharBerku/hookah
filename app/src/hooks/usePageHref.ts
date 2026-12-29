@@ -9,12 +9,12 @@ export const usePageHref = () => {
   const pathname = usePublicPathname();
   const searchParams = useSearchParams();
   return useCallback(
-    (page: number) => {
-      const params = new URLSearchParams(searchParams.toString());
+    (page: number, search: string = searchParams.toString()) => {
+      const params = new URLSearchParams(search);
       params.delete("page");
       if (page > 1) params.set("page", String(page));
-      const search = params.toString();
-      return search ? `${pathname}?${search}` : pathname;
+      const query = params.toString();
+      return query ? `${pathname}?${query}` : pathname;
     },
     [pathname, searchParams]
   );

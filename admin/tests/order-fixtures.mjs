@@ -69,6 +69,7 @@ export const createOrderFixtures = (strapi) => {
     name,
     ruName,
     price = 100,
+    purchasePrice,
     discount = 0,
     stock = 2,
     category = "coal",
@@ -79,6 +80,7 @@ export const createOrderFixtures = (strapi) => {
       name: localName,
       slug: nextSlug(name),
       price,
+      purchasePrice,
       discount: String(discount),
       numberOf: stock,
       likes: 0,
@@ -105,6 +107,18 @@ export const createOrderFixtures = (strapi) => {
       odId: row.od_id,
       name,
     };
+  };
+
+  const linkSupplier = async (product, adapter = "kalyanchik-opt", priority = 100) => {
+    const supplier = await strapi.documents("api::supplier.supplier").create({
+      data: { name: nextSlug(adapter), baseUrl: `https://${adapter}.example`, adapter, priority },
+    });
+    const item = await strapi.documents("api::supplier-item.supplier-item").create({
+      data: { supplier: supplier.documentId, externalId: randomUUID(), name: product.name },
+    });
+    await strapi.documents("api::supplier-link.supplier-link").create({
+      data: { product: product.documentId, supplierItem: item.documentId },
+    });
   };
 
   const catalog = {
@@ -193,6 +207,7 @@ export const createOrderFixtures = (strapi) => {
     sharedRecords,
     rowsOf,
     createProduct,
+    linkSupplier,
     catalog,
     stock,
     setStock,

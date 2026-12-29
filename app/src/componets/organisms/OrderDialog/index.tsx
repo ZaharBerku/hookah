@@ -12,6 +12,8 @@ import {
   Money,
   OrderStatus,
   OrderTime,
+  pricePending,
+  Settlement,
   ReadError,
   linkClass
 } from "../OrderHistory/OrderFacts";
@@ -72,7 +74,7 @@ function Totals({ order }: { order: OrderView }) {
           <Money value={money.goodsKop} />
         </dd>
       </div>
-      {money.packingKop !== null && (
+      {money.packingKop !== null && !pricePending(money) && (
         <div className={row}>
           <dt>{t("packing")}</dt>
           <dd>
@@ -80,14 +82,15 @@ function Totals({ order }: { order: OrderView }) {
           </dd>
         </div>
       )}
-      {(money.totalKop !== money.goodsKop || money.packingKop !== null) && (
-        <div className={row + " font-bold"}>
-          <dt>{t("total")}</dt>
-          <dd>
-            <Money value={money.totalKop} />
-          </dd>
-        </div>
-      )}
+      {!pricePending(money) &&
+        (money.totalKop !== money.goodsKop || money.packingKop !== null) && (
+          <div className={row + " font-bold"}>
+            <dt>{t("total")}</dt>
+            <dd>
+              <Money value={money.totalKop} />
+            </dd>
+          </div>
+        )}
       {paymentMethod && (
         <div className={row}>
           <dt>{t("method")}</dt>
@@ -97,10 +100,14 @@ function Totals({ order }: { order: OrderView }) {
       <div className={row}>
         <dt>{t("payment")}</dt>
         <dd>
-          {t(money.paid === null ? "unknown" : money.paid ? "paid" : "unpaid")}
+          {money.paidKop != null || pricePending(money) ? (
+            <Settlement money={money} />
+          ) : (
+            t(money.paid === null ? "unknown" : money.paid ? "paid" : "unpaid")
+          )}
         </dd>
       </div>
-      {money.refund && (
+      {money.refundedKop == null && money.refund && (
         <div className={row}>
           <dt>{t("refund")}</dt>
           <dd>

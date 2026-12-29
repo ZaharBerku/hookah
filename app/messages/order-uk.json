@@ -2,6 +2,7 @@
   "processing": "В обробці",
   "costMode": "за закупівельною ціною",
   "packing": "Пакування",
+  "price": "Ціна",
   "lineTotal": "Сума",
   "payable": "До сплати",
   "currency": "грн",

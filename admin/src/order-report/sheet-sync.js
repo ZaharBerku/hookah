@@ -12,7 +12,8 @@ const {
 } = require("./model");
 const { readOrderReportConfig } = require("./settings");
 const { shipsFromKalyanchik } = require("./suppliers");
-const { SHEET, columnIndex, ensureLayout, ensureRows, forgetLayout, quoteSheet, writeRange } = require("./layout");
+const { reportSale, positionValues, salePayment, saleValues } = require("./priced-sale");
+const { SHEET, pricingLayout, columnIndex, ensureLayout, ensureRows, forgetLayout, quoteSheet, writeRange } = require("./layout");
 
 const ORDER_UID = "api::order.order";
 const PRODUCT_UID = "api::product.product";
@@ -20,6 +21,7 @@ const LOCK_KEY = 815_200_517;
 const ORDER_FIELDS = [
   "documentId",
   "createdAt",
+  "checkoutVersion", "contentRevision", "revision",
   ...SHIPPING_FIELDS,
   "order",
   "originalItems",
@@ -111,12 +113,12 @@ const blockWrites = (sheet, row, current, blocks) =>
     .filter(({ offset, values }) => !sameCells(current.slice(offset), values))
     .map(({ column, values }) => ({ range: writeRange(sheet, column, row, values.length), values: [values] }));
 
-const incomeBlocks = (cells) => [
+const incomeBlocks = (cells, sale) => [
   { column: "A", offset: 0, values: [cells.date, cells.id] },
   { column: "D", offset: 3, values: [cells.client, cells.items, cells.units, cells.total, cells.status] },
   { column: "P", offset: 15, values: [cells.documentId] },
   { column: "S", offset: 18, values: [cells.cancelReason] },
-  { column: "X", offset: 23, values: [cells.refunded] },
+  ...(!sale ? [{ column: "X", offset: 23, values: [cells.refunded] }] : []),
 ];
 
 const positionBlocks = (entry) => [
@@ -149,11 +151,12 @@ const SCANNED_BLOCKS = {
 };
 
 // Reads every column people or the sync fill (never the array-formula ones) and rebuilds rows from row 2 on.
-const readSheets = async (client, grids) => {
+const readSheets = async (client, grids, sale) => {
   const requests = [];
   for (const [sheet, blocks] of Object.entries(SCANNED_BLOCKS)) {
     if (grids.get(sheet).rowCount < 2) continue;
-    for (const [start, end] of blocks) {
+    const extra = sale && sheet === SHEET.income ? [["Y", "AF"]] : sale && sheet === SHEET.positions ? [["N", "P"]] : [];
+    for (const [start, end] of [...blocks, ...extra]) {
       requests.push({ sheet, start: columnIndex(start), range: `${quoteSheet(sheet)}!${start}2:${end}` });
     }
   }
@@ -267,19 +270,20 @@ const locatePositions = (strapi, order, positions, rows) => {
 };
 
 const syncLocked = async (strapi, client, {
-  order, entries, changes, purchasePrices, packingFee, live, collected, chargePacking,
+  order, entries, changes, sale, purchasePrices, packingFee, live, collected, chargePacking,
 }) => {
-  const grids = await ensureLayout(client);
-  const sheets = await readSheets(client, grids);
+  const grids = sale ? await pricingLayout(client, strapi.config.get("order-report.pricingLayout")) : await ensureLayout(client);
+  const sheets = await readSheets(client, grids, sale);
 
   const cells = incomeCells(order);
+  if (sale) cells.total = sale.quote.totalKop / 100;
   const income = locateIncome(order, sheets[SHEET.income]);
   const positions = locatePositions(strapi, order, entries, sheets[SHEET.positions]);
 
-  const incomeWrites = blockWrites(SHEET.income, income.row, income.current, incomeBlocks(cells));
+  const incomeWrites = blockWrites(SHEET.income, income.row, income.current, incomeBlocks(cells, sale));
   const payment = { status: cells.status, paid: Boolean(order.paid), refund: order.refund };
-  const partial = collected.length > 0 && !markedPaid(payment);
-  const paid = paidDecision({ ...payment, cell: income.paid, lastWritten: income.lastPaid, partial, live });
+  const partial = collected.length > 0 && (sale ? !sale.money.paid && sale.money.netReceivedKop > 0 : !markedPaid(payment));
+  const paid = sale ? salePayment(order, sale, income, partial) : paidDecision({ ...payment, cell: income.paid, lastWritten: income.lastPaid, partial, live });
   if (paid.write) {
     incomeWrites.push({ range: writeRange(SHEET.income, "I", income.row, 1), values: [[paid.value]] });
     if (income.lastPaid !== paid.value) {
@@ -297,22 +301,28 @@ const syncLocked = async (strapi, client, {
   const positionWrites = positions.flatMap((place) => {
     const writes = blockWrites(SHEET.positions, place.row, place.current, positionBlocks(place.entry));
     let share = cellValue(place.current[POSITION.share]);
-    if (share === "") {
+    if (sale) {
+      const exact = positionValues(sale, place.entry, share, cellValue(place.current[columnIndex("P")]));
+      writes.push(...blockWrites(SHEET.positions, place.row, place.current, [
+        { column: "J", offset: POSITION.share, values: [exact.share] },
+        { column: "N", offset: columnIndex("N"), values: exact.values },
+      ]));
+    } else if (share === "") {
       share = marginPercent({ ...place.entry, purchasePrice: purchasePrices.get(Number(place.entry.productId)) });
       if (share !== null) writes.push({ range: writeRange(SHEET.positions, "J", place.row, 1), values: [[share]] });
     }
-    if (partial) cashRows.push({ ...place.entry, share });
+    if (partial && !sale) cashRows.push({ ...place.entry, share });
     if (writes.length) positionCount += 1;
     return writes;
   });
 
   if (!paid.frozen) {
     const fee = Number(packing.write ? packing.value : income.packing);
-    const cash = partial ? partialCash({
+    const cash = partial && !sale ? partialCash({
       rows: cashRows, collected, packing: chargePacking && Number.isFinite(fee) ? fee : 0,
     }) : "";
     incomeWrites.push(...blockWrites(SHEET.income, income.row, income.current, [
-      { column: "W", offset: columnIndex("W"), values: [cash] },
+      { column: "W", offset: columnIndex("W"), values: sale ? saleValues(order, sale, partial ? collected : [], fee) : [cash] },
     ]));
   }
 
@@ -346,22 +356,28 @@ const syncOrderToSheet = (strapi, client, orderId) =>
   withSheetLock(strapi, async (db) => {
     const order = await loadOrder(strapi, db, orderId);
     if (!order) return { income: "missing" };
+    const sale = await reportSale(strapi, db, order);
     const view = await loadOrderView(strapi, order.id, db);
     const changes = await loadChanges(strapi, db, order.id);
     const entries = positionRows(order, view);
     const products = entries.filter((entry) => entry.position !== "packing");
     const productIds = products.filter((entry) => entry.promoPricing?.status !== "cost").map((entry) => Number(entry.productId));
-    const purchasePrices = await loadPurchasePrices(strapi, db, productIds);
+    const purchasePrices = sale ? null : await loadPurchasePrices(strapi, db, productIds);
     const { packingFee: fee } = readOrderReportConfig(strapi);
-    const packingFee = fee > 0 && (await shipsFromKalyanchik(strapi, db, shippedProductIds(order))) ? fee : 0;
+    const packingFee = sale ? sale.portion.storePackingKop / 100 : fee > 0 && (await shipsFromKalyanchik(strapi, db, shippedProductIds(order))) ? fee : 0;
     const { live, positions } = await collectedPositions(strapi, db, order);
-    const received = live && ACTIVE.includes(order.orderStatus)
-      ? products.filter((entry) => entry.quantity > 0 && positions.includes(entry.position)) : [];
+    const confirmed = new Set(live ? positions : []);
+    for (const entry of sale?.payments ?? []) {
+      if (entry.kind === "undoPayment") confirmed.clear();
+      if (entry.kind === "collection") for (const position of entry.details.positions) confirmed.add(position);
+    }
+    const received = ACTIVE.includes(order.orderStatus)
+      ? products.filter((entry) => entry.quantity > 0 && confirmed.has(entry.position)) : [];
     const collected = received.map((entry) => entry.position);
-    const chargePacking = await shipsFromKalyanchik(strapi, db, received.map((entry) => entry.productId));
+    const chargePacking = !sale && await shipsFromKalyanchik(strapi, db, received.map((entry) => entry.productId));
     try {
       return await syncLocked(strapi, client, {
-        order, entries, changes, purchasePrices, packingFee, live, collected, chargePacking,
+        order, entries, changes, sale, purchasePrices, packingFee, live, collected, chargePacking,
       });
     } catch (error) {
       forgetLayout(client);

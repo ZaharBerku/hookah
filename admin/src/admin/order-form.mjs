@@ -18,3 +18,17 @@ export function orderPatch(initial, data, document) {
   }
   return patch;
 }
+
+export function orderAmountKop(input) {
+  const parts = /^(0|[1-9]\d*)(?:[,.](\d{1,2}))?$/.exec(input.trim());
+  if (!parts) return null;
+  const value = Number(parts[1] + (parts[2] ?? "").padEnd(2, "0"));
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+export function paymentIssue(error) {
+  const status = error?.status ?? error?.response?.status;
+  if (status === 403 || status === 404) return "hidden";
+  if (status === 409) return "stale";
+  return status === 400 ? "invalid" : "error";
+}

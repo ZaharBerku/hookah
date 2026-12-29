@@ -7,6 +7,9 @@ const { changeOrderItems } = require("../api/order/utils/order-item-changes");
 const { updateOrderStatus } = require("../api/order/utils/order-status");
 const { ORDER_UID, ORDER_REFRESH_UID, STATUS } = require("../api/order/utils/order-domain");
 const { withOrderRef, authorize, guestSession, orderView } = require("./access");
+const { originalReceipt } = require("./commerce");
+const { readPricing } = require("../customer-account/pricing-snapshot");
+const { finalPrice } = require("./settlement");
 const { basketRefusal } = require("./fulfillment");
 const { recordChange } = require("./events");
 const { checkoutOwnerKey } = require("./checkout");
@@ -52,7 +55,38 @@ async function decideProposal(strapi, session, command) {
   return result;
 }
 
+async function claimPurchase(strapi, session, command) {
+  const { actionId, ref, purchaseId, sessionVersion } = command;
+  if (!enabled(strapi) || typeof actionId !== "string" || !/^[A-Za-z0-9_-]{8,100}$/.test(actionId) ||
+      typeof purchaseId !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(purchaseId)) throw denied();
+  return withOrderRef(strapi, ref, async (_context, record, order) => {
+    const actor = await authorize(strapi, record, session);
+    if (actor.access !== "manage" || !["checkout", "guest"].includes(actor.source) ||
+        actor.sessionVersion !== sessionVersion || (actor.source === "guest" && session.customerSessionDigest)) throw denied();
+    const orderDocumentId = order.documentId;
+    const receipt = await originalReceipt(strapi, orderDocumentId);
+    if (!receipt || receipt.purchaseId !== purchaseId || !Number.isFinite(receipt.value)) throw denied();
+    if (receipt.contentRevision) {
+      const initial = await readPricing(strapi, orderDocumentId, receipt.contentRevision);
+      if (!finalPrice(receipt) || !finalPrice(initial?.quote) || initial.quote.totalKop !== receipt.totalKop) throw denied();
+      if (order.contentRevision !== receipt.contentRevision) {
+        const current = await readPricing(strapi, orderDocumentId, order.contentRevision);
+        if (!finalPrice(current?.quote)) throw denied();
+      }
+    }
+    const actions = strapi.db.query(ACTION);
+    const actionKey = hash(JSON.stringify(["purchase", orderDocumentId]));
+    const fingerprint = hash(JSON.stringify([actionId, sessionVersion, session.sessionDigest]));
+    const prior = await actions.findOne({ where: { actionKey } });
+    if (prior) return { purchase: prior.fingerprint === fingerprint };
+    const outcome = { event: "purchase", transaction_id: purchaseId, currency: "UAH", value: receipt.value };
+    await actions.create({ data: { orderDocumentId, actionKey, fingerprint, outcome } });
+    return { purchase: true };
+  });
+}
+
 async function executeOrderAction(strapi, session, command) {
+  if (command?.kind === "claimPurchase") return claimPurchase(strapi, session, command);
   if (command?.kind === "decideProposal") return decideProposal(strapi, session, command);
   const { ref, kind, actionId, expectedRevision, payload } = command ?? {};
   if (typeof actionId !== "string" || !/^[A-Za-z0-9_-]{8,100}$/.test(actionId) || !Number.isSafeInteger(expectedRevision)) {

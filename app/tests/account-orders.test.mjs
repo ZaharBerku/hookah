@@ -570,3 +570,54 @@ test("an authenticated decision needs no guest cookie and rejects injected terms
   );
   assert.equal((await call({ command }, "", "action")).status, 403);
 });
+
+test("customer settlement shows exact money without requesting a returned amount again", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { createLoader } = await import("./support/load-tsx.mjs");
+  const { orderDetail } = load(resolve(src, "lib/orderView.ts"));
+  for (const locale of ["uk", "ru"]) {
+    const { Settlement } = createLoader({
+      "next-intl": {
+        useLocale: () => locale,
+        useTranslations: () => (key) => key
+      },
+      "@/utils/navigation": { Link: ({ children }) => children }
+    })(resolve(src, "componets/organisms/OrderHistory/OrderFacts.tsx"));
+    const info = {
+      ...detail.money,
+      totalKop: 19405,
+      goodsKop: 19405,
+      packingKop: 0,
+      packingState: "none",
+      paidKop: 19405,
+      refundedKop: 5100,
+      dueKop: 5100,
+      collectibleKop: 0,
+      refundDueKop: 0,
+      packingCostKop: 1450
+    };
+    const render = (data) => {
+      const { money } = orderDetail.parse({
+        ...detail,
+        money: { ...info, ...data }
+      });
+      assert.equal(money.packingCostKop, undefined);
+      return renderToStaticMarkup(createElement(Settlement, { money })).replace(
+        /<[^>]*>/g,
+        ""
+      );
+    };
+    assert.match(
+      render({}),
+      /paymentReceived\s*194,05 ₴.*paymentReturned\s*51 ₴/
+    );
+    assert.doesNotMatch(render({}), /balanceDue|overpayment|14,50/);
+    assert.match(render({ collectibleKop: 4505 }), /balanceDue\s*45,05 ₴/);
+    assert.match(render({ refundDueKop: 120 }), /overpayment\s*1,20 ₴/);
+    assert.match(
+      render({ packingState: "estimated", collectibleKop: null }),
+      /pendingAmount/
+    );
+  }
+});

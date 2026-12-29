@@ -6,6 +6,7 @@ const { normalizeBuyerPhone } = require("./phone");
 const { readClaim, decideClaim, revokeClaim, lookupLegacyOrder } = require("./claims");
 
 const { priceCard, setPriceRule } = require("./price-rules");
+const { managePayment } = require("../order-portal/manage-payments");
 const { findProducts, setEligibility } = require("./eligibility");
 
 const READ = "admin::customer-account.read";
@@ -16,6 +17,7 @@ const ELIGIBILITY = "admin::customer-account.eligibility";
 
 function registerCustomerPermissions(strapi) {
   return strapi.service("admin::permission").actionProvider.registerMany([
+    { uid: "customer-account.payments", displayName: "Record order payments, returns and packing expenses" },
     { uid: "customer-account.read", displayName: "Find customers" },
     { uid: "customer-account.percent", displayName: "Change percentage discounts" },
     { uid: "customer-account.at-cost", displayName: "Change maximum discounts" },
@@ -51,6 +53,7 @@ async function customers({ strapi, canReview }, { query, page = 1 }, queue) {
 
 function registerCustomerRoutes(strapi) {
   const permissions = {
+    "order-money": ["admin::customer-account.payments"],
     search: [READ],
     "price-rule": [READ],
     "set-price-rule": [READ],
@@ -58,6 +61,7 @@ function registerCustomerRoutes(strapi) {
     "set-eligibility": [READ, ELIGIBILITY],
   };
   const operations = {
+    "order-money": managePayment,
     "price-rule": (manager, { customerId }) => priceCard(manager, customerId),
     "set-price-rule": (manager, input) => setPriceRule(manager, input.customerId, input.expectedVersion, input),
     eligibility: findProducts,
@@ -91,7 +95,7 @@ function registerCustomerRoutes(strapi) {
         if (!enabled(strapi) || !portalEnabled(strapi)) return ctx.notFound();
         const ability = ctx.state.userAbility;
         const manager = {
-          strapi, staffId, canRead: ability.can(READ), canReview: ability.can(ARCHIVE),
+          strapi, staffId, ability, canRead: ability.can(READ), canReview: ability.can(ARCHIVE),
           canPercent: ability.can(PERCENT), canAtCost: ability.can(AT_COST), canReviewProducts: ability.can(ELIGIBILITY),
         };
         try {

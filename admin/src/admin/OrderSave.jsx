@@ -3,6 +3,7 @@ import { Flex, Typography } from "@strapi/design-system";
 import { useIntl } from "react-intl";
 import { orderMessage } from "./order-translations";
 import { adminApi, useForm } from "@strapi/strapi/admin";
+import { OrderMoney } from "./OrderMoney";
 import { orderPatch } from "./order-form.mjs";
 
 const ORDER_UID = "api::order.order";
@@ -32,17 +33,21 @@ function CheckoutDetails({ model, document }) {
     ["contact", contactMode && label(contactMode)],
     ["comment", comment],
   ].filter(([, value]) => value);
-  if (!details.length) return null;
+  const priced = Array.isArray(document.order) && document.order.some((item) => item?.salePricing);
+  if (!details.length && !priced) return null;
   return {
     title: label("title"),
     content: (
-      <Flex tag="dl" direction="column" alignItems="stretch" gap={3}>
-        {details.map(([key, value]) => (
-          <div key={key}>
-            <Typography tag="dt" variant="pi" textColor="neutral600">{label(key)}</Typography>
-            <Typography tag="dd" style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{value}</Typography>
-          </div>
-        ))}
+      <Flex direction="column" alignItems="stretch" gap={5}>
+        <Flex tag="dl" direction="column" alignItems="stretch" gap={3}>
+          {details.map(([key, value]) => (
+            <div key={key}>
+              <Typography tag="dt" variant="pi" textColor="neutral600">{label(key)}</Typography>
+              <Typography tag="dd" style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{value}</Typography>
+            </div>
+          ))}
+        </Flex>
+        {priced && <OrderMoney key={document.documentId} documentId={document.documentId} revision={document.revision} />}
       </Flex>
     ),
   };

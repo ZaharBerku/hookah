@@ -1,5 +1,7 @@
 "use strict";
 
+const { readPricing } = require("../customer-account/pricing-snapshot");
+const { agreedMoney, readPayments } = require("../order-portal/settlement");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { orderViewOf } = require("../api/order/utils/order-item-changes");
 const { staffProposalStates } = require("../order-portal/changes");
@@ -107,7 +109,7 @@ const readProjection = async (strapi, orderId, trx) => {
   if (strapi.db.dialect.client === "postgres") await trx.raw("set transaction isolation level repeatable read");
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
-    select: ["id", "documentId", "checkoutVersion", "revision", "order", "originalItems", "orderStatus",
+    select: ["id", "documentId", "checkoutVersion", "revision", "contentRevision", "order", "originalItems", "orderStatus",
       "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
   });
   if (!order) return "gone";
@@ -115,13 +117,15 @@ const readProjection = async (strapi, orderId, trx) => {
   const posted = await readPostedOrder(strapi, order.id);
   const { posts } = posted;
   if (posts.length === 0) return "no-post";
+  const sale = order.checkoutVersion === 2 && await readPricing(strapi, order.documentId, order.contentRevision);
+  const payment = sale ? agreedMoney(order, sale.quote, (await readPayments(strapi, [order])).get(order.documentId)) : order;
   const header = formatHeader({
     status: order.orderStatus,
     proposalState: (await staffProposalStates(strapi, [order])).get(order.documentId),
     by: order.statusChangedBy,
     at: order.statusChangedAt ? new Date(order.statusChangedAt) : null,
     reason: order.cancelReason,
-    payment: order,
+    payment,
   });
   const plan = await planTexts(strapi, posted, header, order, trx);
   return { posts, header, plan };

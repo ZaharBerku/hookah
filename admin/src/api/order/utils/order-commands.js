@@ -73,7 +73,7 @@ const applyCommand = async (strapi, context, order, input, state, event) => {
   if (closed) return { outcome: "rejected", refusal: "closedNote", statusSet: "rejected" };
   if (command.type === "payment") {
     if (await newerPayment(strapi, order, messageId)) return { outcome: "stale" };
-    return applyPayment(context, order, command);
+    return applyPayment(strapi, context, order, command, messageId);
   }
   const items = command.type === "items";
   if (items) {

@@ -90,6 +90,15 @@ const inputSchemas = {
       command: z.union([
         z
           .object({
+            kind: z.literal("claimPurchase"),
+            ref: secret,
+            purchaseId: secret,
+            actionId: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/),
+            sessionVersion: z.string().min(1).max(100).optional()
+          })
+          .strict(),
+        z
+          .object({
             kind: z.literal("decideProposal"),
             ref: secret,
             expectedRevision: z.number().int().positive(),
@@ -134,6 +143,7 @@ const outputs = {
   restore: z.object({ ref: secret, expiresAt }),
   action: z.union([
     z.object({ code: secret, expiresAt }),
+    z.object({ purchase: z.boolean() }),
     z.object({ outcome: z.object({ accepted: z.boolean() }), view })
   ])
 };
@@ -226,7 +236,9 @@ export const orderOperation =
     const customer = orderCustomer(request);
     const customerAction =
       operation === "action" &&
-      (raw.command as { kind: string }).kind === "decideProposal";
+      ["decideProposal", "claimPurchase"].includes(
+        (raw.command as { kind: string }).kind
+      );
     if (customerAction && !orderPortalEnabled()) return accountError(404);
     if (
       !guest &&

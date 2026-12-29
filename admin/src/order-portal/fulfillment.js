@@ -1,15 +1,24 @@
 "use strict";
 
+const { errors } = require("@strapi/utils");
+const { parseOrderItems } = require("../api/order/utils/order-pricing");
 const { ORDER_REFRESH_UID, STATUS, isDispatched } = require("../api/order/utils/order-domain");
 const { readPricing } = require("../customer-account/pricing-snapshot");
 const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
 const { verifiedRecipient } = require("../order-tracking/evidence");
 const { SHIPMENTS } = require("../order-tracking/store");
+const { finalPrice } = require("./settlement");
 const { recordChange } = require("./events");
 const { EVENT } = require("./types");
 
-const currentSale = (strapi, { row, orders: { columns: c } }) =>
-  row[c.checkoutVersion] === 2 && readPricing(strapi, row[c.documentId], row[c.contentRevision]);
+async function currentSale(strapi, { row, orders: { columns: c } }) {
+  if (row[c.checkoutVersion] !== 2) return null;
+  const snapshot = await readPricing(strapi, row[c.documentId], row[c.contentRevision]);
+  if (!snapshot && parseOrderItems(row[c.order])?.some((line) => line?.salePricing)) {
+    throw new errors.ValidationError("Missing agreed order price");
+  }
+  return snapshot;
+}
 
 const latestProposal = (strapi, orderDocumentId) => withCustomerAccess(() => strapi.db.query(PROPOSAL).findOne({
   where: { orderDocumentId }, orderBy: { revision: "desc" }, select: ["id", "state", "payload"],
@@ -18,8 +27,11 @@ const latestProposal = (strapi, orderDocumentId) => withCustomerAccess(() => str
 const blocksDispatch = (proposal) => proposal?.state === "pending" ||
   (!!proposal?.payload.missing?.length && proposal.payload.reconcile !== true);
 
-async function dispatchHeld(strapi, { row, orders: { columns: c } }) {
-  return row[c.checkoutVersion] === 2 && blocksDispatch(await latestProposal(strapi, row[c.documentId]));
+async function dispatchHeld(strapi, context) {
+  const { row, orders: { columns: c } } = context;
+  if (row[c.checkoutVersion] !== 2) return false;
+  const sale = await currentSale(strapi, context);
+  return (sale && !finalPrice(sale.quote)) || blocksDispatch(await latestProposal(strapi, row[c.documentId]));
 }
 
 const handoff = (event) => event.kind === "handoff" ||

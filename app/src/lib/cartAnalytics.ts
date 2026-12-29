@@ -275,6 +275,18 @@ export function readReceipt(value: unknown): OrderReceipt | null {
   if (!value || typeof value !== "object") return null;
   const receipt = value as Record<string, unknown>;
   if (
+    (receipt.packingState !== undefined &&
+      (!["none", "fixed", "final"].includes(String(receipt.packingState)) ||
+        typeof receipt.goodsKop !== "number" ||
+        !Number.isSafeInteger(receipt.goodsKop) ||
+        receipt.goodsKop < 0 ||
+        typeof receipt.packingKop !== "number" ||
+        !Number.isSafeInteger(receipt.packingKop) ||
+        receipt.packingKop < 0 ||
+        (receipt.packingState === "none" && receipt.packingKop !== 0) ||
+        !Number.isSafeInteger(receipt.totalKop) ||
+        receipt.totalKop !== receipt.goodsKop + receipt.packingKop ||
+        receipt.totalKop / 100 !== receipt.value)) ||
     !nonEmpty(receipt.transaction_id) ||
     receipt.currency !== "UAH" ||
     typeof receipt.value !== "number" ||

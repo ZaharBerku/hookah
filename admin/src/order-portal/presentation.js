@@ -7,14 +7,19 @@ const { parcelView } = require("./parcels");
 const { deliveryTypeOf, ownDelivery } = require("./recipient");
 const { lineAmountsKop, orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
 
-function orderReceipt(order) {
-  const packingKop = packingKopOf(order.order);
+function orderReceipt(order, pricing) {
+  const packingKop = pricing ? pricing.packingKop : packingKopOf(order.order);
   return {
-    transaction_id: String(order.id), currency: "UAH", value: orderAmounts(order.order).amountWithDiscount,
+    transaction_id: String(order.id), currency: "UAH", value: pricing ? (pricing.totalKop === null ? null : pricing.totalKop / 100) : orderAmounts(order.order).amountWithDiscount,
+    ...(pricing && {
+      contentRevision: order.contentRevision, goodsKop: pricing.goodsKop, totalKop: pricing.totalKop,
+      packingKop, packingState: pricing.packingState,
+    }),
     ...(packingKop > 0 && { packing: packingKop / 100 }),
     items: order.order.map((line) => ({
       item_id: line.compositeId, item_name: line.name, ...(line.category && { item_category: line.category }),
-      price: lineAmountsKop(line).unitKop / 100, quantity: line.quantity,
+      price: (pricing ? pricing.lines.find((item) => item.lineId === line.lineId).unitKop : lineAmountsKop(line).unitKop) / 100,
+      quantity: line.quantity,
     })),
   };
 }

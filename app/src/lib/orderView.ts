@@ -83,6 +83,18 @@ const summary = access.extend({
     savingsKop: count.nullable(),
     packingKop: count.nullable(),
     totalKop: count.nullable(),
+    packingState: z
+      .enum(["none", "fixed", "final", "estimated", "unknown"])
+      .optional(),
+    paidKop: count.nullish(),
+    refundedKop: count.nullish(),
+    refundedGoodsKop: count.nullish(),
+    refundedPackingKop: count.nullish(),
+    netReceivedKop: count.nullish(),
+    balanceKop: z.number().int().nullish(),
+    dueKop: count.nullish(),
+    collectibleKop: count.nullish(),
+    refundDueKop: count.nullish(),
     paid: z.boolean().nullable(),
     refund: z.enum(["partial", "full"]).nullable(),
     refundKop: count.nullable()

@@ -9,7 +9,8 @@ const SESSION = "api::order-session.order-session";
 const ATTEMPT = "api::order-attempt.order-attempt";
 const EVENT = "api::order-event.order-event";
 const ACTION = "api::order-action.order-action";
-const PRIVATE_TYPES = [INDEX, ACCESS, SESSION, ATTEMPT, EVENT, ACTION];
+const PAYMENT = "api::order-payment-entry.order-payment-entry";
+const PRIVATE_TYPES = [INDEX, ACCESS, SESSION, ATTEMPT, EVENT, ACTION, PAYMENT];
 const portalCall = new AsyncLocalStorage();
 const withOrderAccess = (work) => portalCall.run(true, work);
 const submission = new AsyncLocalStorage();
@@ -35,6 +36,6 @@ const denied = () => new PortalError(403, "ORDER_ACCESS");
 const changed = () => new PortalError(409, "SESSION_CHANGED");
 
 module.exports = {
-  INDEX, ACCESS, SESSION, ATTEMPT, EVENT, ACTION, PRIVATE_TYPES,
+  INDEX, ACCESS, SESSION, ATTEMPT, EVENT, ACTION, PAYMENT, PRIVATE_TYPES,
   portalCall, withOrderAccess, submission, secret, hash, enabled, indexReady, PortalError, denied, changed,
 };

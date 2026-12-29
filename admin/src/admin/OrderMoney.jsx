@@ -1,0 +1,148 @@
+import { useEffect, useState } from "react";
+import { useIntl } from "react-intl";
+import { useDispatch } from "react-redux";
+import { Button, Field, Flex, SingleSelect, SingleSelectOption, TextInput, Typography } from "@strapi/design-system";
+import { adminApi, useFetchClient, useForm, useRBAC } from "@strapi/strapi/admin";
+import { orderAmountKop, paymentIssue } from "./order-form.mjs";
+import { orderMessage } from "./order-translations";
+
+const permissions = [{ action: "admin::customer-account.payments" }];
+const operations = ["payment", "refund", "packingCost", "undoRefund", "undoPayment"];
+const endpoint = "/customers/order-money";
+
+function Settlement({ documentId, revision }) {
+  const { formatMessage, formatNumber } = useIntl();
+  const t = (key) => formatMessage(orderMessage("money." + key));
+  const { post } = useFetchClient();
+  const dispatch = useDispatch();
+  const modified = useForm("Settlement", (state) => state.modified);
+  const [view, setView] = useState();
+  const [refresh, setRefresh] = useState(0);
+  const [kind, setKind] = useState("payment");
+  const [amount, setAmount] = useState("");
+  const [packing, setPacking] = useState("");
+  const [notice, setNotice] = useState();
+  const [busy, setBusy] = useState(false);
+  const [review, setReview] = useState(null);
+  const print = (kop) => kop == null ? t("unknown") : formatNumber(kop / 100, { style: "currency", currency: "UAH" });
+
+  useEffect(() => {
+    let active = true;
+    setReview(null);
+    post(endpoint, { documentId }).then(
+      ({ data }) => { if (active) setView(data.data); },
+      (error) => {
+        if (!active) return;
+        const issue = paymentIssue(error);
+        setView(issue === "hidden" ? null : undefined);
+        setNotice(issue);
+      }
+    );
+    return () => { active = false; };
+  }, [post, documentId, revision, refresh]);
+
+  if (view === null) return null;
+  const reload = () => {
+    setNotice(null);
+    setView(undefined);
+    setRefresh((count) => count + 1);
+  };
+  if (!view && !notice) return <Typography role="status">{t("loading")}</Typography>;
+  if (!view) return (
+    <Flex direction="column" alignItems="stretch" gap={2}>
+      <Typography role="alert" textColor="danger600">{t(notice)}</Typography>
+      <Button variant="secondary" type="button" onClick={reload}>{t("reload")}</Button>
+    </Flex>
+  );
+  const { money } = view;
+  const undo = kind.startsWith("undo");
+  const amountKop = orderAmountKop(amount);
+  const packingKop = packing.trim() ? orderAmountKop(packing) : undefined;
+  const valid = undo ? kind === "undoRefund" ? money.refundedKop > 0 : money.paidKop > 0 && !money.refundedKop
+    : amountKop !== null && (kind === "packingCost" || (amountKop > 0 &&
+      (kind === "payment" ? amountKop <= money.collectibleKop : amountKop <= money.netReceivedKop &&
+        (packingKop === undefined || (packingKop !== null && packingKop <= amountKop)))));
+  const select = (next) => {
+    setKind(next);
+    setAmount("");
+    setPacking("");
+    setNotice(null);
+  };
+  const save = async () => {
+    if (!valid || busy || modified || !review) return;
+    setBusy(true);
+    try {
+      const { data } = await post(endpoint, review);
+      setView(data.data);
+      select("payment");
+      setNotice("saved");
+      dispatch(adminApi.util.invalidateTags([{ type: "Document", id: "api::order.order_" + documentId }]));
+    } catch (error) {
+      const issue = paymentIssue(error);
+      if (issue !== "invalid") {
+        select("payment");
+        setView(issue === "hidden" ? null : undefined);
+      }
+      setNotice(issue);
+    } finally {
+      setReview(null);
+      setBusy(false);
+    }
+  };
+  const numbers = [
+    ["agreed", money.collectibleKop === null ? null : money.totalKop],
+    ["received", money.paidKop], ["returned", money.refundedKop],
+    ["held", money.netReceivedKop], ["due", money.collectibleKop],
+    ["refundDue", money.refundDueKop], ["cost", view.packingCostKop],
+  ];
+  const field = (key, value, update) => (
+    <Field.Root name={"orderMoney-" + key}>
+      <Field.Label>{t(key)}</Field.Label>
+      <TextInput inputMode="decimal" autoComplete="off" value={value} disabled={busy || !!review}
+        onKeyDown={(event) => { if (event.key === "Enter") event.preventDefault(); }}
+        onChange={(event) => { update(event.target.value); setNotice(null); }} />
+    </Field.Root>
+  );
+  return (
+    <Flex direction="column" alignItems="stretch" gap={3}>
+      <Typography tag="h3" variant="delta">{t("title")}</Typography>
+      <Flex tag="dl" direction="column" alignItems="stretch" gap={1}>
+        {numbers.map(([label, value]) => (
+          <Flex tag="div" key={label} justifyContent="space-between" gap={1} wrap="wrap">
+            <Typography tag="dt" textColor="neutral700">{t(label)}</Typography>
+            <Typography tag="dd" fontWeight="bold">{print(value)}</Typography>
+          </Flex>
+        ))}
+      </Flex>
+      {notice && <Typography role="status" textColor={notice === "saved" ? "success700" : "danger600"}>{t(notice)}</Typography>}
+      <Field.Root name="paymentOperation">
+        <Field.Label>{t("operation")}</Field.Label>
+        <SingleSelect value={kind} onChange={select} disabled={busy || !!review}>
+          {operations.map((value) => <SingleSelectOption key={value} value={value}>{t(value)}</SingleSelectOption>)}
+        </SingleSelect>
+      </Field.Root>
+      {!undo && field(kind === "packingCost" ? "totalCost" : "amount", amount, setAmount)}
+      {kind === "refund" && field("packing", packing, setPacking)}
+      {undo && <Typography>{t("correction")}</Typography>}
+      {modified && <Typography role="status">{t("unsaved")}</Typography>}
+      {!valid && (amount || undo) && <Typography role="alert" textColor="danger600">{t("invalid")}</Typography>}
+      {review ? (
+        <>
+          <Typography role="status">{t(kind)} · {print(undo ? money[kind === "undoRefund" ? "refundedKop" : "paidKop"] : amountKop)}</Typography>
+          <Button type="button" onClick={save} loading={busy} disabled={modified || !valid}>{t("confirm")}</Button>
+          <Button type="button" variant="tertiary" onClick={() => setReview(null)} disabled={busy}>{t("cancel")}</Button>
+        </>
+      ) : (
+        <Button type="button" variant="secondary" disabled={modified || !valid} onClick={() => setReview({
+          documentId, kind, expectedRevision: view.revision, actionId: crypto.randomUUID(),
+          ...(!undo && { amountKop }), ...(kind === "refund" && { packingKop }),
+        })}>{t("review")}</Button>
+      )}
+    </Flex>
+  );
+}
+
+export function OrderMoney(props) {
+  const { allowedActions, isLoading } = useRBAC(permissions);
+  return !isLoading && allowedActions.canPayments ? <Settlement {...props} /> : null;
+}

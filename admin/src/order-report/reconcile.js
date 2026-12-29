@@ -83,7 +83,7 @@ const reconcileOrders = async (
       failedInRow = 0;
     } catch (error) {
       summary.failed += 1;
-      failedInRow += 1;
+      if (error?.code !== "REPORT_LAYOUT") failedInRow += 1;
       strapi.log.error(`Order report reconcile: order ${id} failed: ${errorMessage(error)}`);
       if (failedInRow >= MAX_CONSECUTIVE_FAILURES) {
         strapi.log.error(`Order report reconcile stopped after ${failedInRow} failed orders in a row`);

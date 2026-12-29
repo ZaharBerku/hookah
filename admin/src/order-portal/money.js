@@ -2,6 +2,7 @@
 
 const { parseOrderItems } = require("../api/order/utils/order-pricing");
 const { lineAmountsKop, orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
+const { agreedMoney } = require("./settlement");
 const { REFUND } = require("../api/order/utils/order-domain");
 
 function number(value) {
@@ -35,6 +36,7 @@ function soldLine(row, quote) {
 function saleOf(order) {
   const quote = order.pricing;
   const rows = asList(order.order);
+  if (!quote && rows.some((row) => row?.salePricing)) throw new Error("Missing agreed order price");
   const items = rows.map((row, index) => {
     const id = row?.lineId ?? row?.position ?? index + 1;
     const quoted = quote?.lines?.find((line) => line.lineId === id && line.quantity === row?.quantity);
@@ -50,7 +52,7 @@ function saleOf(order) {
     : totals && retailOnly ? kop(totals.amount - totals.amountWithDiscount) : null;
   const payment = order.payment ?? order;
   const refund = Object.values(REFUND).includes(payment.refund) ? payment.refund : null;
-  const money = {
+  const money = quote ? readOrderMoney(order, order.contentRevision) : {
     goodsKop, savingsKop, totalKop, packingKop,
     paid: typeof payment.paid === "boolean" ? payment.paid : null, refund,
     refundKop: refund === REFUND.partial ? kop(number(payment.refundAmount)) : null,
@@ -62,4 +64,13 @@ function originalLines(order) {
   return asList(order.originalItems).filter((row) => !row?.added).map((row) => soldLine(row));
 }
 
-module.exports = { saleOf, originalLines };
+function readOrderMoney(order, contentRevision) {
+  if (order.contentRevision !== contentRevision) throw new Error("Mismatched sale revision");
+  if (!order.pricing) return {
+    ...saleOf(order).money, paidKop: null, refundedKop: null, balanceKop: null,
+    dueKop: null, refundDueKop: null, netReceivedKop: null,
+  };
+  return agreedMoney(order, order.pricing, order.payments ?? []);
+}
+
+module.exports = { saleOf, originalLines, readOrderMoney };

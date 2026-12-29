@@ -589,3 +589,71 @@ test("staff HTTP explains a completed sale without suggesting tracking correctio
     assert.equal(await app.f.statusOf(order), DONE);
   }
 });
+
+async function payPart({ order, read }) {
+  const { adminClient } = await import("./support/strapi.mjs");
+  const manager = await adminClient(app.strapi, app.url);
+  const result = await manager("POST", "/customers/order-money", {
+    documentId: order.documentId, expectedRevision: (await read()).body.revision,
+    actionId: "first-payment", kind: "payment", amountKop: 5105,
+  });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.data.money.paidKop, 5105);
+}
+
+test("cancelling after a partial payment warns staff about the precise amount still held", async (t) => {
+  const sale = await confirmed();
+  const send = await staffInbox(t, sale.order);
+  await payPart(sale);
+  assert.match(await send("❌"), /51\.05 грн/);
+  assert.match(await send("💳", { rejected: true }), /скасован/iu);
+  assert.match(await send("💸 52", { rejected: true }), /51\.05 грн/);
+  assert.match(await send("💸"), /51\.05 грн/);
+  assert.equal((await sale.read()).body.money.netReceivedKop, 0);
+});
+
+test("confirmed COD positions count once on repeat and completion, without charging an earlier payment twice", async () => {
+  const sale = await confirmed();
+  const { id, position, numbers, track, read, coal, other, pod, draft } = sale;
+  await payPart(sale);
+  assert.equal((await track("1/2 " + numbers[0] + ":" + position(other))).outcome, "tracking");
+  assert.equal((await track("2/2 " + numbers[1] + ":" + [position(coal), position(pod)].join(","))).outcome, "tracking");
+  await observe(id, [9, 5]);
+  await observe(id, [9, 5]);
+  const first = (await read()).body.money;
+  assert.equal(first.paidKop, 45000);
+  assert.equal(first.dueKop, 95200);
+  assert.equal(await observe(id, [9, 9]), "done");
+  const final = (await read()).body.money;
+  assert.equal(final.paidKop, 140200);
+  assert.equal(final.dueKop, 0);
+  assert.equal((await draft.submit()).receipt.totalKop, 140200);
+});
+
+test("a confirmed COD collection survives rollback of shipping and a later reporting run while tracking is off", async () => {
+  const { id, order, position, numbers, track, read, coal, other, pod } = await confirmed();
+  const { strapi, f } = app;
+  const { createPricedSheet } = await import("./support/priced-sheet.mjs");
+  const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+  const { SHEET } = await import("../src/order-report/layout.js");
+  assert.equal((await track("1/2 " + numbers[0] + ":" + position(other))).outcome, "tracking");
+  assert.equal((await track("2/2 " + numbers[1] + ":" + [position(coal), position(pod)].join(","))).outcome, "tracking");
+  await f.orders().where({ id }).update({ stock_reserved: false });
+  await f.setStock(coal, 0);
+  assert.equal(await observe(id, [9, 5]), "failed");
+  assert.equal((await read()).body.money.paidKop, 45000);
+  await f.setStock(coal, 2);
+  assert.equal(await observe(id, [9, 5]), "shipped");
+  assert.equal((await read()).body.money.paidKop, 45000);
+  const { documentId } = order;
+  assert.equal(await strapi.db.query("api::order-payment-entry.order-payment-entry").count({
+    where: { orderDocumentId: documentId, kind: "collection" },
+  }), 1);
+  const sheet = createPricedSheet(strapi);
+  await syncOrderToSheet(strapi, sheet.client, id);
+  assert.equal(sheet.cell(SHEET.income, "W2"), 78.5);
+  await observe(id, [9, 9]);
+  await syncOrderToSheet(strapi, sheet.client, id);
+  assert.equal(sheet.cell(SHEET.income, "W2"), undefined);
+  assert.equal((await read()).body.money.paidKop, 140200);
+});

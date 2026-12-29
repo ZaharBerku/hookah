@@ -122,3 +122,14 @@ test("formatHeader shows the payment marks between the status and its author", (
   );
   assert.equal(header({ paid: false, refund: null, refundAmount: null }), "👌 Підтверджено · Олег · 14.12 15:30");
 });
+
+test("an exact refund and an outstanding balance leave room for a shortage status", () => {
+  const header = formatHeader({
+    status: "Підтверджено", proposalState: "acceptedShortage",
+    payment: { paidKop: 110000000001, refundedKop: 2000000001, refundDueKop: 98000000001 },
+    by: "A".repeat(100), at: new Date(),
+  });
+  assert.ok(header.length <= HEADER_MAX);
+  assert.match(header, /бракує товару/);
+  assert.match(header, /980000000\.01/);
+});

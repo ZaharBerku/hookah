@@ -22,7 +22,16 @@ function reasonLabel(status, reason) {
   return REASON_HEADER[reason];
 }
 
-function paymentLabels({ paid, refund, refundAmount } = {}) {
+const uah = (kop) => kop % 100 ? (kop / 100).toFixed(2) : String(kop / 100);
+
+function paymentLabels({ paid, refund, refundAmount, paidKop, refundedKop, collectibleKop, refundDueKop } = {}) {
+  if (paidKop != null) return [
+    paidKop > 0 && PAYMENT_HEADER.received(uah(paidKop)),
+    refundedKop > 0 && PAYMENT_HEADER.partial(uah(refundedKop)),
+    refundDueKop > 0 && PAYMENT_HEADER.refundDue(uah(refundDueKop)),
+    paidKop > 0 && collectibleKop > 0 && PAYMENT_HEADER.due(uah(collectibleKop)),
+    collectibleKop === null && PAYMENT_HEADER.pending,
+  ];
   if (refund === REFUND.full) return [PAYMENT_HEADER.full];
   return [
     paid ? PAYMENT_HEADER.paid : null,
@@ -31,9 +40,15 @@ function paymentLabels({ paid, refund, refundAmount } = {}) {
 }
 
 function formatHeader({ status, by = null, at = null, reason = null, payment, proposalState }) {
-  const head = [`${EMOJI_BY_STATUS[status]} ${status}`, reasonLabel(status, reason), ...paymentLabels(payment), proposalLabel(proposalState)]
+  const labels = paymentLabels(payment).filter(Boolean);
+  const compose = () => [`${EMOJI_BY_STATUS[status]} ${status}`, reasonLabel(status, reason), ...labels, proposalLabel(proposalState)]
     .filter(Boolean)
     .join(SEPARATOR);
+  let head = compose();
+  while (head.length > HEADER_MAX && labels.length > 1) {
+    labels.shift();
+    head = compose();
+  }
   if (!by && !at) return head;
   const time = at ? `${SEPARATOR}${formatTime(at)}` : "";
   if (head.length + time.length > HEADER_MAX) return head;

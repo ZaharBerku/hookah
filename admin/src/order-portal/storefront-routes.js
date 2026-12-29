@@ -50,7 +50,7 @@ const operations = {
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: Number(saved.receipt.transaction_id), ...(saved.replayed && { notifiedAt: { $null: true } }) },
       select: ["documentId", "name", "lastName", "phoneNumber", "address", "department", "deliveryType", "street",
-        "house", "apartment", "order", "promocode", "promocodeDiscount", "notifiedAt"],
+        "house", "apartment", "order", "originalItems", "promocode", "promocodeDiscount", "notifiedAt"],
     });
     return order ? { ...saved, notification: order } : saved;
   },
@@ -91,7 +91,7 @@ function portalHandlers(strapi) {
     try {
       const { auth } = ctx.state;
       const body = ctx.request.body;
-      const accountOnly = (name === "portalQuery" || (name === "portalAction" && body?.command?.kind === "decideProposal")) &&
+      const accountOnly = (name === "portalQuery" || (name === "portalAction" && ["decideProposal", "claimPurchase"].includes(body?.command?.kind))) &&
         body?.sessionDigest === undefined && isDigest(body?.customerSessionDigest);
       if (!isApiToken(auth) || auth.credentials?.type !== "custom" || !isIP(body?.ip)) throw denied();
       if ((!accountOnly && !isDigest(body.sessionDigest)) ||

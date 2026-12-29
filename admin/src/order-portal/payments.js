@@ -1,0 +1,82 @@
+"use strict";
+
+const { tableOf } = require("../api/order/utils/order-tables");
+const { withCustomerAccess } = require("../customer-account/types");
+const { refundEvent } = require("./commerce");
+const { PAYMENT, hash, secret } = require("./types");
+const { agreedMoney, paymentTotals, readPayments, finalPrice, kop } = require("./settlement");
+
+const paymentStore = (strapi, work) => withCustomerAccess(() => work(strapi.db.query(PAYMENT)));
+
+function lockedOrder({ row, orders: { columns: c } }) {
+  return Object.fromEntries(Object.entries(c).map(([field, column]) => [field, row[column]]));
+}
+
+async function paymentState(strapi, context, quote) {
+  const order = lockedOrder(context);
+  const entries = (await readPayments(strapi, [order])).get(order.documentId);
+  return { order, quote, entries, totals: paymentTotals(entries), money: agreedMoney(order, quote, entries) };
+}
+
+async function projectFlags({ trx, orders, orderId }, { paid, refund }) {
+  const c = orders.columns;
+  const updated = await tableOf(trx, orders).where("id", orderId)
+    .update({ [c.paid]: paid, [c.refund]: refund, [c.refundAmount]: null });
+  if (updated !== 1) throw new Error("The order payment was not saved");
+}
+
+function movement({ money, quote, totals }, { kind, amountKop, packingKop }) {
+  const { netReceivedKop, paidKop, refundedKop } = money;
+  if (kind === "packingCost") {
+    if (!kop(amountKop)) return { refusal: "invalidPaid" };
+    return amountKop === totals.packingCostKop ? null : { kind, amountKop };
+  }
+  if (kind === "undoRefund") {
+    const { adjustmentKop, refundedPackingKop } = totals;
+    return refundedKop ? { kind, amountKop: refundedKop, adjustmentKop, packingKop: refundedPackingKop } : null;
+  }
+  if (kind === "undoPayment") {
+    if (refundedKop) return { refusal: "undoRefundFirst" };
+    return paidKop ? { kind, amountKop: paidKop } : null;
+  }
+  if (kind === "payment" || kind === "collection") {
+    if (!finalPrice(quote)) return { refusal: "pricePending" };
+    // A paid marker confirms the agreed price. An actual return is not a request to collect it again.
+    const outstanding = money.collectibleKop;
+    if (amountKop === undefined && outstanding <= 0) return null;
+    const amount = amountKop ?? outstanding;
+    if (!kop(amount) || !amount || amount > outstanding || !kop(paidKop + amount)) return { refusal: "invalidPaid" };
+    return { kind, amountKop: amount };
+  }
+  if (kind !== "refund") throw new TypeError("Invalid order payment action");
+  if (!paidKop) return { refusal: "notPaid" };
+  if (!kop(amountKop) || amountKop > netReceivedKop) return { refusal: "tooMuch" };
+  if (!amountKop) return null;
+  const adjustmentKop = Math.min(amountKop, finalPrice(quote) ? Math.max(0, paidKop - totals.adjustmentKop - quote.totalKop) : 0);
+  const returned = amountKop - adjustmentKop;
+  const remainingPacking = Math.max(0, (quote.packingKop ?? 0) - totals.refundedPackingKop);
+  const remainingGoods = Math.max(0, quote.goodsKop - totals.refundedGoodsKop);
+  const packing = packingKop ?? Math.max(0, returned - remainingGoods);
+  if (!kop(packing) || packing > returned || packing > remainingPacking || returned - packing > remainingGoods) {
+    return { refusal: "invalidRefund" };
+  }
+  return { kind, amountKop, adjustmentKop, packingKop: packing };
+}
+
+async function appendPayment(strapi, context, state, change, { actor, key, ...details }) {
+  const { order, entries, quote } = state;
+  const { kind, amountKop, ...allocation } = change;
+  if (kind === "refund") details.commerce = await refundEvent(strapi, order.documentId, amountKop);
+  const data = {
+    orderDocumentId: order.documentId, operationKey: hash(JSON.stringify([order.documentId, actor, key])),
+    eventId: secret(), actor, kind, amountKop, contentRevision: order.contentRevision, revision: order.revision + 1,
+    details: { ...details, ...allocation },
+  };
+  await paymentStore(strapi, (store) => store.create({ data }));
+  const next = [...entries, data];
+  const money = agreedMoney(order, quote, next);
+  await projectFlags(context, money);
+  return { money, packingCostKop: paymentTotals(next).packingCostKop };
+}
+
+module.exports = { paymentState, projectFlags, movement, appendPayment };

@@ -1,5 +1,7 @@
 "use strict";
 
+const { currentSale } = require("../../../order-portal/fulfillment");
+const { paymentState, movement, appendPayment } = require("../../../order-portal/payments");
 const { REFUND, STATUS } = require("./order-domain");
 const { PAYMENT_SET } = require("./order-uk");
 const { tableOf, parseOrderItems } = require("./order-stock");
@@ -24,7 +26,33 @@ const paymentChange = ({ action, amount }, order, total) => {
   return { data: { refund: REFUND.partial, refundAmount: amount }, notice: "partial" };
 };
 
-const applyPayment = async ({ trx, orders }, order, command) => {
+async function applyMarker(strapi, context, quote, { action, amount }, messageId) {
+  const state = await paymentState(strapi, context, quote);
+  const { paidKop, refundedKop } = state.money;
+  const total = paidKop / 100;
+  const reject = (refusal) => ({ outcome: "rejected", statusSet: "rejected", refusal, total });
+  if (action === "invalid-paid") return reject("invalidPaid");
+  if (action === "invalid-refund") return reject("invalidRefund");
+  const kind = { paid: "payment", unpaid: "undoPayment", refund: "refund", unrefund: "undoRefund" }[action];
+  const targetKop = amount == null ? paidKop : amount * 100;
+  if (kind === "payment" && state.order.orderStatus === STATUS.cancelled) return reject("cancelledPayment");
+  if (kind === "refund" && !paidKop) return reject("noPayment");
+  if (kind === "refund" && targetKop > paidKop) return reject("abovePayment");
+  if (kind === "refund" && targetKop < refundedKop) return reject("undoRefundFirst");
+  const change = movement(state, { kind, amountKop: kind === "refund" ? targetKop - refundedKop : undefined });
+  if (change?.refusal) return reject(change.refusal);
+  if (!change) return { outcome: "same", statusSet: PAYMENT_SET[action] };
+  const { money } = await appendPayment(strapi, context, state, change, { actor: "command", key: messageId, messageId });
+  return {
+    outcome: "payment", statusSet: PAYMENT_SET[action], total, money,
+    ...(kind === "refund" && { returnedKop: change.amountKop }),
+  };
+}
+
+const applyPayment = async (strapi, context, order, command, messageId) => {
+  const sale = await currentSale(strapi, context);
+  if (sale) return applyMarker(strapi, context, sale.quote, command, messageId);
+  const { trx, orders } = context;
   const total = orderAmounts(parseOrderItems(order.order)).amountWithDiscount;
   const { data, notice, refusal } = paymentChange(command, order, total);
   if (refusal) return { outcome: "rejected", statusSet: "rejected", refusal, total };

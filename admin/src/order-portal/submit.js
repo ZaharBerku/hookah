@@ -105,7 +105,9 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
     if (context.sale) await savePricing(strapi, stored.documentId, 1, context.sale.quote, context.sale.privateTerms);
     const owner = await recordOwner(strapi, stored, customerId);
     if (!customerId) await grantGuest(strapi, stored.documentId, sessionDigest, expiresAt);
-    await recordEvent(strapi, stored, "created", checkout.contactMode === "noCall" ? "system" : owner.source, orderReceipt(stored));
+    await recordEvent(strapi, stored, "created", checkout.contactMode === "noCall" ? "system" : owner.source, {
+      ...orderReceipt(stored, context.sale?.quote), purchaseId: secret(),
+    });
     await strapi.db.query(ATTEMPT).delete({ where: { id: attempt.id } });
     created = { documentId: stored.documentId, ref: owner.ref };
     return { replayed: false };

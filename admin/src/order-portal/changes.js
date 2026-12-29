@@ -4,6 +4,7 @@ const { isDeepStrictEqual } = require("node:util");
 const { isClosed, isDispatched, isBasketClosed, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
 const { getTable, tableOf } = require("../api/order/utils/order-tables");
 const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
+const { paymentState, projectFlags } = require("./payments");
 const { savePricing } = require("../customer-account/pricing-snapshot");
 const { recordChange } = require("./events");
 const { agreement } = require("./pricing");
@@ -111,6 +112,8 @@ const sameOffer = (proposal, next, frozenLines) => isDeepStrictEqual(
 async function commitPricing(strapi, context, next) {
   const { row, orders: { columns: c } } = context;
   await savePricing(strapi, row[c.documentId], row[c.contentRevision] + 1, next.quote, next.privateTerms);
+  const { money } = await paymentState(strapi, context, next.quote);
+  await projectFlags(context, money);
 }
 
 module.exports = { pendingProposal, staffProposalStates, missingStock, clearMissingStock, saveMissingStock, applyShortages, proposeChange, sameOffer, commitPricing };

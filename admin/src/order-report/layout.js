@@ -1,14 +1,19 @@
 "use strict";
 
+const { createHash } = require("node:crypto");
+const pricingHeaders = require("./pricing-uk");
+
 const SHEET = {
   income: "Доходи",
   positions: "Позиції",
   changes: "Зміни складу",
 };
 
+const PRICING_HEADERS = { [SHEET.income]: pricingHeaders.income, [SHEET.positions]: pricingHeaders.positions };
+
 const OWNED_COLUMNS = {
-  [SHEET.income]: new Set(["A", "B", "D", "E", "F", "G", "H", "I", "P", "S", "T", "U", "V", "W", "X"]),
-  [SHEET.positions]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "J", "M"]),
+  [SHEET.income]: new Set(["A", "B", "D", "E", "F", "G", "H", "I", "P", "S", "T", "U", "V", "W", "X", ...Object.keys(PRICING_HEADERS[SHEET.income])]),
+  [SHEET.positions]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "J", "M", ...Object.keys(PRICING_HEADERS[SHEET.positions])]),
   [SHEET.changes]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]),
 };
 
@@ -92,6 +97,35 @@ const forgetLayout = (client) => {
 
 const readGrids = async (client) =>
   new Map((await client.sheetGrids()).map((grid) => [grid.title, { ...grid }]));
+
+const layoutFingerprint = (headers, raw) =>
+  createHash("sha256").update(JSON.stringify([headers, raw])).digest("hex");
+
+const layoutError = () => Object.assign(new Error("The priced order report layout has not been approved"), { code: "REPORT_LAYOUT" });
+
+async function pricingLayout(client, approval) {
+  if (!approval) throw layoutError();
+  const grids = await readGrids(client);
+  const ranges = Object.values(SHEET).map((tab, index) => {
+    const end = ["AF", "P", "K"][index];
+    if (!(grids.get(tab)?.columnCount > columnIndex(end))) throw layoutError();
+    return quoteSheet(tab) + "!A1:" + end + "1";
+  });
+  const headers = await client.batchGet(ranges);
+  const raw = await client.batchGet(ranges, { render: "FORMULA" });
+  if (layoutFingerprint(headers, raw) !== approval) throw layoutError();
+  for (const [i, tab] of [SHEET.income, SHEET.positions].entries()) {
+    const titles = { ...EXPECTED_HEADERS[tab], ...ADDED_HEADERS[tab], ...PRICING_HEADERS[tab] };
+    for (const [column, title] of Object.entries(titles)) {
+      if (headers[i]?.[0]?.[columnIndex(column)] !== title) throw layoutError();
+    }
+    for (const column of i === 0 ? ["N", "Q"] : ["I", "K", "L"]) {
+      if (!cellText(raw[i]?.[0]?.[columnIndex(column)]).startsWith("=")) throw layoutError();
+    }
+  }
+  if (CHANGE_HEADERS.some((title, i) => headers[2]?.[0]?.[i] !== title)) throw layoutError();
+  return grids;
+}
 
 const headerRange = (sheet, grid) =>
   `${quoteSheet(sheet)}!A1:${columnLetter(Math.min(REQUIRED_COLUMNS[sheet], grid.columnCount) - 1)}1`;
@@ -182,6 +216,10 @@ const ensureRows = async (client, grids, sheet, lastRow) => {
 module.exports = {
   SHEET,
   OWNED_COLUMNS,
+  ADDED_HEADERS,
+  PRICING_HEADERS,
+  layoutFingerprint,
+  pricingLayout,
   CHANGE_HEADERS,
   columnIndex,
   columnLetter,

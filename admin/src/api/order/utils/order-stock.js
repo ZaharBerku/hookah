@@ -47,6 +47,7 @@ const getOrderTable = (strapi) =>
     "statusChangedBy",
     "statusCommentId",
     "cancelReason",
+    "paymentMethod",
     "paid",
     "refund",
     "refundAmount",

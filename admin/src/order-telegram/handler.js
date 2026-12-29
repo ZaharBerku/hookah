@@ -2,6 +2,7 @@
 
 const { ORDER_UID, REFUND, STATUS } = require("../api/order/utils/order-domain");
 const { runOrderCommand, verifyCommand } = require("../api/order/utils/order-commands");
+const { readPayments, paymentTotals } = require("../order-portal/settlement");
 const { queueOrderReport } = require("../order-report/events");
 const { applyTracking } = require("../order-tracking/operations");
 const { refreshTracking } = require("../order-tracking/scheduler");
@@ -78,10 +79,19 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       ?.statusSet ?? null;
 
   // Runs after a committed change, so a failed read must not cost the report about that change.
-  const paymentWarning = async (orderId, applies, text) => {
+  const paymentWarning = async (orderId, cancelled) => {
     try {
-      const payment = await strapi.db.query(ORDER_UID).findOne({ where: { id: orderId }, select: ["paid", "refund"] });
-      return applies(payment) ? text : null;
+      const payment = await strapi.db.query(ORDER_UID).findOne({
+        where: { id: orderId }, select: ["paid", "refund", "checkoutVersion", "documentId", "revision", "order"],
+      });
+      if (payment?.checkoutVersion === 2 && payment.order?.some((line) => line.salePricing)) {
+        if (!cancelled) return null;
+        const entries = (await readPayments(strapi, [payment])).get(payment.documentId);
+        const { paidKop, refundedKop } = paymentTotals(entries);
+        return paidKop > refundedKop ? PAYMENT_REPLIES.returnBalance((paidKop - refundedKop) / 100) : null;
+      }
+      if (cancelled) return holdsMoney(payment) ? PAYMENT_REPLIES.returnMoney : null;
+      return payment?.refund === REFUND.partial ? PAYMENT_REPLIES.itemsChanged : null;
     } catch (error) {
       strapi.log.error(`Order ${orderId} payment could not be read: ${errorText(error)}`);
       return PAYMENT_REPLIES.unknown;
@@ -119,7 +129,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       : reasonOnly ? REPLIES.reasonOnly : zeroedText;
     if (summary) await reply(messageId, summary);
     if (statusSet === STATUS.cancelled && !reasonOnly) {
-      const warning = await paymentWarning(orderId, holdsMoney, PAYMENT_REPLIES.returnMoney);
+      const warning = await paymentWarning(orderId, true);
       if (warning) await reply(messageId, warning);
     }
     if (unmatched.length) await reply(messageId, describeUnmatched(unmatched));
@@ -130,13 +140,14 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     const { outcome, refusal, notice, total, itemsChanged, noStatus } = result;
     if (outcome === "denied") return reply(messageId, PAYMENT_REPLIES.notAdmin);
     if (refusal) {
-      const text = refusal === "tooMuch" ? PAYMENT_REPLIES.tooMuch(total) : PAYMENT_REPLIES[refusal];
+      const text = ["tooMuch", "abovePayment"].includes(refusal) ? PAYMENT_REPLIES[refusal](total) : PAYMENT_REPLIES[refusal];
       return reply(messageId, text);
     }
     queueOrderReport(strapi, orderId);
     if (outcome === "payment") {
       await thumbsUp(messageId);
-      const answer = notice === "partial" ? PAYMENT_REPLIES.partial(command.amount, total)
+      const answer = result.returnedKop ? PAYMENT_REPLIES.returned(result.returnedKop / 100, result.money.refundedKop / 100)
+        : notice === "partial" ? PAYMENT_REPLIES.partial(command.amount, total)
         : notice === "full" ? PAYMENT_REPLIES.full(total) : PAYMENT_REPLIES[notice];
       const lines = [answer, itemsChanged && PAYMENT_REPLIES.itemsChanged, noStatus && PAYMENT_REPLIES.noStatus];
       if (lines.some(Boolean)) await reply(messageId, lines.filter(Boolean).join("\n"));
@@ -149,7 +160,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     await thumbsUp(messageId);
     const summary = describeChange({ ...result, kind: command.kind, reason: command.reason });
     const warning = command.kind === "remove"
-      ? await paymentWarning(orderId, (payment) => payment?.refund === REFUND.partial, PAYMENT_REPLIES.itemsChanged)
+      ? await paymentWarning(orderId, false)
       : null;
     await reply(messageId, [summary, warning].filter(Boolean).join("\n"));
     if (await refreshPosts(orderId)) await reply(messageId, REPLIES.postFailed);

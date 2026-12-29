@@ -20,7 +20,18 @@ const accepted = z.object({
   receipt: z.object({
     transaction_id: z.string().regex(/^[1-9]\d*$/),
     currency: z.literal("UAH"),
-    value: orderAmount,
+    value: orderAmount.nullable(),
+    purchaseId: z
+      .string()
+      .regex(/^[A-Za-z0-9_-]{43}$/)
+      .optional(),
+    contentRevision: z.number().int().positive().optional(),
+    goodsKop: z.number().int().nonnegative().optional(),
+    packingKop: z.number().int().nonnegative().nullish(),
+    packingState: z
+      .enum(["none", "fixed", "final", "estimated", "unknown"])
+      .optional(),
+    totalKop: z.number().int().nonnegative().nullish(),
     packing: orderAmount.optional(),
     items: z
       .array(

@@ -6,6 +6,7 @@ const { requireOwner } = require("../customer-account/ownership");
 const { runLockedOrder, ORDER_UID } = require("../api/order/utils/order-stock");
 const { pendingProposal } = require("./changes");
 const { checkoutOwnerKey } = require("./checkout");
+const { readPayments } = require("./settlement");
 const { readPricing } = require("../customer-account/pricing-snapshot");
 const { orderAccess, presentOrder } = require("./presentation");
 const { getChangeTables, readChanges } = require("../api/order/utils/order-change-log");
@@ -95,10 +96,11 @@ async function orderView(strapi, trx, actor, order) {
   const changes = await readChanges(trx, getChangeTables(strapi), order.id, { timeline: true });
   const tracking = await loadTracking(strapi, trx, order);
   const snapshot = order.contentRevision && await readPricing(strapi, order.documentId, order.contentRevision);
+  const payments = snapshot && (await readPayments(strapi, [order])).get(order.documentId);
   const proposal = snapshot && actor.source === "checkout" && actor.access === "manage" &&
     snapshot.privateTerms.ownerKey === checkoutOwnerKey(order, actor.customerId) && await pendingProposal(strapi, order, tracking, events);
   return {
-    ...presentOrder(actor, { ...order, events, changes, tracking, pricing: snapshot?.quote }),
+    ...presentOrder(actor, { ...order, events, changes, tracking, payments, pricing: snapshot?.quote }),
     ...(proposal && { proposal: { ...proposal, sessionVersion: actor.sessionVersion } }),
   };
 }

@@ -2138,7 +2138,7 @@ test("a saved payment edited before the next delivery still reaches the post", a
 
 test("a cancellation is still reported when the payment cannot be read", async () => {
   const order = await postedOrder();
-  const paymentRead = ({ select }) => select?.includes("paid") && select.length === 2;
+  const paymentRead = ({ select }) => select?.includes("paid") && select.includes("refund") && !select.includes("orderStatus");
   const outcome = await failingReads(ORDER_UID, paymentRead, () => handle(say(order, "🚫")));
   assert.equal(outcome, "changed");
   assert.ok(replies().some(({ text }) => text.startsWith("Залишок на сайті обнулено")));

@@ -1,5 +1,6 @@
 "use strict";
 
+const { collectCOD } = require("./collection");
 const { recordHandoff, verifiedHandoff } = require("../order-portal/fulfillment");
 const { SHIPPING_FIELDS, deliveryRecipient } = require("../order-portal/recipient");
 
@@ -122,6 +123,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     if (done || ship) transitionShipments = shipments;
     const collectionChanged = await saveShipments(trx, id, shipments, key);
     await recordHandoff(strapi, context, accepted > 0 || verifiedHandoff(state.shipments, key, checkedAt));
+    if (collectionChanged || done) await collectCOD(strapi, context, order, done);
     if (done || ship) {
       const orderStatus = done ? STATUS.done : STATUS.shipped;
       const saved = await updateOrderStatus(strapi, order, {
@@ -147,6 +149,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     await withCurrentPoll(strapi, snapshot, options, async ({ context, trx, tracking }) => {
       const collectionChanged = await saveShipments(trx, id, transitionShipments, key, state.shipments);
       await recordHandoff(strapi, context, true);
+      if (collectionChanged) await collectCOD(strapi, context, order, false);
       await tracking.update({ failed_for: key });
       if (collectionChanged) queueOrderReport(strapi, id);
       queueActiveRefresh(strapi);

@@ -2,7 +2,7 @@
 
 const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
 const { PRICE_LABELS } = require("../api/order/utils/order-uk");
-const { ACTION_LABELS, ITEM_LABELS, REASON, REASON_LABEL } = require("./texts");
+const { ACTION_LABELS, AMOUNT_LINE, DISCOUNTED_AMOUNT_LINE, ITEM_LABELS, REASON, REASON_LABEL } = require("./texts");
 const { escapeName, exactAmount, formatAmount, keycap, MONEY_VALUE, samePricing, TOTAL_VALUE } = require("./post-display");
 
 const REASON_ORDER = [REASON.clientRefused, REASON.supplierOut];
@@ -18,9 +18,6 @@ const ITEM_BLOCK = new RegExp(
 const printedDecimal = (value) => /^\d+(?:\.\d+)?$/.test(value) ||
   (/^\d(?:\.\d+)?e-\d+$/.test(value) && String(Number(value)) === value);
 
-const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+) грн/g;
-const DISCOUNTED_AMOUNT_LINE =
-  /💵 <b>Загальна сума зі знижкою:<\/b> (\d+) грн/g;
 const SUMMARY_START = /^ *<b>Промокод:<\/b>|^ *💵 <b>Загальна сума:<\/b>/m;
 const TOTAL_LINE = /^ *💵 <b>Загальна сума(?: зі знижкою)?:<\/b> [^\n]+\n?/gm;
 const ADDED_LABEL = `➕ ${ACTION_LABELS.added}`;
@@ -33,7 +30,7 @@ const reasonLabels = (removed) =>
 const lineTotal = (position) => formatAmount(lineAmountsKop(position).totalKop / 100);
 
 const patchBlock = (block, position, annotations) => {
-  if (position.quantity === position.originalQuantity) return block;
+  if (!position.salePricing && position.quantity === position.originalQuantity) return block;
   const rows = block.split("\n");
   const quantityIndex = rows.length - 3;
   const quantity = rows[quantityIndex];
@@ -48,11 +45,17 @@ const patchBlock = (block, position, annotations) => {
       ? `${title}\n${quantityIndent}${labels.join(`\n${quantityIndent}`)}`
       : title;
   }
+  if (position.salePricing) {
+    rows[quantityIndex + 1] = rows[quantityIndex + 1].replace(MONEY_VALUE, (text, value) =>
+      text.replace(value, formatAmount(position.salePricing.unitKop / 100)));
+    rows[quantityIndex + 2] = rows[quantityIndex + 2].replace(/ [\d.]+%/, " " + position.discount + "%")
+      .replace(MONEY_VALUE, (text, value) => text.replace(value, lineTotal(position)));
+  }
   if (position.quantity < position.originalQuantity) {
     const note = [...(annotations ? [`було ${position.originalQuantity}`] : []), ...labels].join(", ");
     const prefix = quantity.slice(0, quantity.lastIndexOf(" ") + 1);
     rows[quantityIndex] = prefix + position.quantity + (note ? ` (${note})` : "");
-    if (position.promoPricing?.status === "cost") {
+    if (!position.salePricing && position.promoPricing?.status === "cost") {
       rows[quantityIndex + 2] = rows[quantityIndex + 2].replace(MONEY_VALUE, (text, value) =>
         text.replace(value, lineTotal(position)));
     }
@@ -78,12 +81,12 @@ const addedBlock = (position, annotations = true) => {
   const title = keycap(position.position) + " ";
   const labels = reasonLabels(removed);
   const quantityLine = (count) => "<b>Кількість:</b> " + count;
-  const cost = position.promoPricing?.status === "cost";
+  const cost = position.salePricing || position.promoPricing?.status === "cost";
   const subtotal = cost ? lineTotal(position) : "";
   const detail = cost
     ? `<b>${PRICE_LABELS.total}:</b> ${subtotal} ${PRICE_LABELS.currency}`
     : `<b>${PRICE_LABELS.discount}:</b> ${discount}%`;
-  const priceLines = `\n<b>${PRICE_LABELS.price}:</b> ${price} ${PRICE_LABELS.currency}\n${detail}`;
+  const priceLines = `\n<b>${PRICE_LABELS.price}:</b> ${position.salePricing ? formatAmount(position.salePricing.unitKop / 100) : price} ${PRICE_LABELS.currency}\n${detail}`;
   const note = quantity < originalQuantity
     ? [...(annotations ? [`було ${originalQuantity}`] : []), ...labels].join(", ")
     : "";
@@ -207,10 +210,11 @@ const patchPostTexts = (baseTexts, view, {
     view.originalTotals.amount,
     view.originalTotals.amountWithDiscount,
   ];
-  const costMode = view.positions.some((position) => position.promoPricing !== undefined);
+  const costMode = view.positions.some((position) => position.promoPricing !== undefined || position.salePricing !== undefined);
   if ((costMode && !display) || !sums.every(costMode ? exactAmount : Number.isInteger)) return null;
   const originals = view.positions.filter((position) => !position.added);
-  const additions = view.positions.filter((position) => position.added);
+  const current = view.positions.map((position) => position.currentPricing ? { ...position, ...position.currentPricing } : position);
+  const additions = current.filter((position) => position.added);
   const firstContinuation = baseTexts.indexOf("");
   const bases = firstContinuation === -1 ? baseTexts : baseTexts.slice(0, firstContinuation);
   if (display && (display.parts.length !== bases.length || display.lines.length !== originals.length ||
@@ -220,6 +224,7 @@ const patchPostTexts = (baseTexts, view, {
           position.name !== line.name || !samePricing(position, line);
       }))) return null;
 
+  view = { ...view, positions: current };
   const render = (annotations) => display
     ? display.parts.map((part) => patchDisplayPart(part, view, annotations))
     : patchOriginals(bases, originals, view, annotations);
@@ -300,7 +305,9 @@ const readTextDisplay = (baseTexts) => {
   const whole = lines.length > 0 && !lines.includes(null) &&
     ITEM_LABELS.every((label) => text.split(label).length === lines.length + 1) &&
     amounts.length === 1 && discounted.length === 1;
-  return whole ? { lines, totals: [Number(amounts[0][1]), Number(discounted[0][1])] } : null;
+  if (!whole) return null;
+  const totals = [Number(amounts[0][1]), Number(discounted[0][1])];
+  return totals.every(exactAmount) ? { lines, totals } : null;
 };
 
 module.exports = { patchPostTexts, postMatchesItems, readTextDisplay };

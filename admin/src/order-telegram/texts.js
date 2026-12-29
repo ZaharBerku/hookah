@@ -73,13 +73,28 @@ for (const [state, label] of Object.entries(PROPOSAL_LABELS)) {
 }
 const proposalLabel = (state) => Object.hasOwn(PROPOSAL_LABELS, state) ? PROPOSAL_LABELS[state] : null;
 
+const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+(?:\.\d{1,2})?) грн/g;
+const DISCOUNTED_AMOUNT_LINE =
+  /💵 <b>Загальна сума зі знижкою:<\/b> (\d+(?:\.\d{1,2})?) грн/g;
+
 const PAYMENT_HEADER = {
+  received: (amount) => `💳 ${amount} грн`,
+  refundDue: (amount) => `повернути ${amount} грн`,
+  due: (amount) => `доплата ${amount} грн`,
+  pending: "суму не погоджено",
   paid: `${PAYMENT_EMOJI.paid} оплачено`,
   full: `${PAYMENT_EMOJI.refund} гроші повернуто`,
   partial: (amount) => `${PAYMENT_EMOJI.refund} повернено ${amount} грн`,
 };
 
 const PAYMENT_REPLIES = {
+  cancelledPayment: "Замовлення скасоване. Оплату не записано.",
+  noPayment: "Для цього замовлення немає запису про оплату. Перевір надходження в картці замовлення.",
+  abovePayment: (total) => `Отримано ${total} грн. Загальна сума повернень не може бути більшою.`,
+  returnBalance: (amount) => `Поверни клієнту решту ${amount} грн. Після повернення напиши 💸.`,
+  pricePending: "Суму ще не погоджено. Оплату не записано.",
+  undoRefundFirst: "Перевір повернення у картці замовлення. Щоб виправити помилкову позначку повернення, напиши 💸 ні.",
+  returned: (amount, total) => `Повернено ${amount} грн. Загалом повернено ${total} грн.`,
   edited: "Оплату й повернення не змінено, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
   notAdmin: "Оплату можуть відмічати лише адміни групи.",
   invalidPaid: "Не зрозумів команду. Оплачено повністю: 💳. Зняти позначку: 💳 ні. Часткової передоплати бот не веде. Примітка не може починатися з числа чи містити «не», «немає».",
@@ -231,6 +246,7 @@ module.exports = {
   ITEM_LABELS,
   REPLIES,
   PAYMENT_EMOJI,
+  AMOUNT_LINE, DISCOUNTED_AMOUNT_LINE,
   PAYMENT_HEADER,
   PAYMENT_REPLIES,
   PAYMENT_SET,

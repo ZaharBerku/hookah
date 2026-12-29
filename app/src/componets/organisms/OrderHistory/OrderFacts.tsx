@@ -30,6 +30,39 @@ export function Money({ value }: { value: number | null }) {
   return <span className="whitespace-nowrap tabular-nums">{text} ₴</span>;
 }
 
+export const pricePending = ({ packingState }: OrderSummary["money"]) =>
+  packingState === "estimated" || packingState === "unknown";
+
+export function Settlement({ money }: { money: OrderSummary["money"] }) {
+  const t = useTranslations("Orders");
+  const pending = pricePending(money);
+  return (
+    <span className="flex flex-wrap gap-x-4 gap-y-1">
+      {pending && <span>{t("pendingAmount")}</span>}
+      {money.paidKop != null && (
+        <span>
+          {t("paymentReceived")} <Money value={money.paidKop} />
+        </span>
+      )}
+      {!!money.refundedKop && (
+        <span>
+          {t("paymentReturned")} <Money value={money.refundedKop} />
+        </span>
+      )}
+      {!pending && !!money.collectibleKop && (
+        <span>
+          {t("balanceDue")} <Money value={money.collectibleKop} />
+        </span>
+      )}
+      {!pending && !!money.refundDueKop && (
+        <span>
+          {t("overpayment")} <Money value={money.refundDueKop} />
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function OrderStatus({ order }: { order: OrderSummary }) {
   const t = useTranslations("Orders");
   const { progress } = order;
@@ -41,6 +74,7 @@ export function OrderStatus({ order }: { order: OrderSummary }) {
       </span>
       {order.statusCode === "confirmed" &&
         order.paymentMethod === "transfer" &&
+        order.money.paidKop == null &&
         order.money.paid === false && (
           <span>
             {t("bankTransfer")} · {t("unpaid")}

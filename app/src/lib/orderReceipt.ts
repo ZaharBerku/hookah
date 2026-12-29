@@ -1,4 +1,4 @@
-import { readOrderSummary } from "@/lib/orderMessage";
+import { readOrderSummary, type SalePricing } from "@/lib/orderMessage";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { parseOdId } from "@/utils/seo/productRoute";
 
@@ -21,6 +21,7 @@ export type OrderReceipt = {
 type ReceiptLine = OrderReceiptItem & {
   discount: number;
   promoPricing?: unknown;
+  salePricing?: SalePricing;
 };
 
 const nonEmptyString = (value: unknown): value is string =>
@@ -71,6 +72,7 @@ const readLine = (item: unknown): ReceiptLine | null => {
     price: listPrice,
     quantity,
     discount,
+    salePricing: line.salePricing as SalePricing | undefined,
     promoPricing: line.promoPricing
   };
 };
@@ -116,11 +118,21 @@ export const buildOrderReceipt = (
     value: amounts.amountWithDiscount,
     ...(packingKop > 0 && { packing: packingKop / 100 }),
     items: valid.map(
-      ({ item_id, item_name, item_category, price, discount, quantity }) => ({
+      ({
+        item_id,
+        item_name,
+        item_category,
+        price,
+        discount,
+        quantity,
+        salePricing
+      }) => ({
         item_id,
         item_name,
         ...(item_category !== undefined && { item_category }),
-        price: calculeteAmountWithDiscount(price, discount),
+        price: salePricing
+          ? salePricing.unitKop / 100
+          : calculeteAmountWithDiscount(price, discount),
         quantity
       })
     )

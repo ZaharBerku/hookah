@@ -1053,6 +1053,54 @@ historical text-only format. A rollback must preserve stored pricing and snapsho
 compatible readers for orders already placed. Refund rules and whole-UAH partial refund input
 are unchanged.
 
+## Orders with an agreed price snapshot
+
+The order sidebar shows the settlement to staff with `admin::customer-account.payments`
+and permission to read the order, status, payment and refund fields. Both customer account
+and order portal must be enabled. Save other edits first. The sidebar confirms a payment,
+refund or expense already made outside Strapi. It never moves funds.
+
+- Enter a payment or refund as the **new amount** in UAH. The optional packing portion is
+  part of the refund. An excess payment after a price cut is returned first. The packing
+  expense field replaces the actual total paid by the shop, including zero.
+- The staff commands have cumulative semantics. 💳 confirms the unpaid part of an agreed
+  sale, 💸 with a whole-UAH amount marks the cumulative refund, and 💸 alone returns the
+  remaining money held. Repeating a mark leaves the ledger unchanged. A return does not
+  authorize another collection. A confirmed price increase can create a new balance.
+- To correct a mistaken entry, reverse the recorded refunds first, then payments if needed,
+  and enter the right amounts. Reversals remain in the audit trail. After a lost response
+  or a conflicting edit, reload and check the latest totals before entering another amount.
+- Estimated or unknown prices block payment and manual dispatch. A retry returns the
+  original checkout receipt even after an amendment. The storefront claims the purchase
+  once by its opaque transaction ID. Refunds have their own internal event IDs.
+  No customer, staff or procurement data belongs in these events.
+
+### Approving a report layout for agreed prices
+
+Leave `ORDER_REPORT_PRICING_LAYOUT` unset until the owner has reviewed a separate copy.
+The sync refuses to write a priced order without approval. It never installs a new tab,
+header or formula for that order. Existing orders without snapshots keep the rules below.
+
+1. Verify that the new columns are free, including rows below the headers. Compare the
+   headers to `src/order-report/pricing-uk.js`. Keep the income, position and change tabs
+   in the structure defined in `src/order-report/layout.js`.
+2. Income G already includes the buyer's packing charge. Y is that charge, Z the actual
+   shop expense when recorded, AA the `sale-v1` revision, AB the net margin, AC and AD
+   returned goods and packing amounts, AE gross receipts and AF the returned price
+   difference. X includes all returns. I/T and U/V track the last automatic status and
+   fee so manual overrides survive. Z takes priority over U. W uses the collected part only.
+3. Position N and O hold the exact unit and line amounts. P tracks the last automatic
+   share in J. Check position formulas I, K and L against O and the manual share. Check
+   income formulas Q and N against AB for priced rows and W for partial collections.
+   Keep manual cash overrides, the legacy formula branches and blank margins for unknown
+   costs. AB and W already account for returns and expense. Never subtract X or U again.
+4. Read the three header ranges in order (income A1:AF1, positions A1:P1, changes A1:K1)
+   with `client.batchGet`, first with default rendering, then with `{ render: "FORMULA" }`.
+   Review both results and use `layoutFingerprint(headers, raw)` from the layout module
+   for the approved environment value. Each sync checks both results afresh. A mismatch
+   requires inspection and repair or another review before retrying reconciliation.
+   The in-memory fixture in `tests/support/priced-sheet.mjs` is for tests only.
+
 ## Order report in Google Sheets
 
 Every order is mirrored into the shop's report spreadsheet. Strapi writes only its own cells; everything else in the spreadsheet belongs to people and formulas. Code lives in `src/order-report/`.

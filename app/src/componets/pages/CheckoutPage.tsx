@@ -48,6 +48,7 @@ import {
 import type { PricingConsent } from "@/lib/customerQuote";
 import { formatKop } from "@/lib/formatKop";
 import { isOrderId } from "@/lib/orderDiagnostics";
+import { claimCheckoutPurchase } from "@/lib/purchaseClaim";
 import { formatRetryTime } from "@/lib/retryTime";
 import type { CheckoutEntry } from "@/lib/storefrontAnalytics";
 import { submitOrder } from "@/lib/submitOrder";
@@ -482,7 +483,22 @@ function useOrder({
       if (!keepKey) toast.dismiss?.(UNCERTAIN_TOAST);
       if (response.ok) {
         setReview(null);
-        if (currentSession && !result.replayed)
+        const receipt = currentSession ? readReceipt(result.receipt) : null;
+        const purchaseId = versioned && result.receipt?.purchaseId;
+        if (receipt && purchaseId) {
+          const current = () => !session || session.current();
+          void claimCheckoutPurchase(
+            result.ref,
+            purchaseId,
+            buyer?.sessionVersion,
+            current
+          )
+            .then((claimed) => {
+              if (claimed && current())
+                trackPurchase({ ...receipt, transaction_id: purchaseId }, cart);
+            })
+            .catch(() => {});
+        } else if (currentSession && !purchaseId && !result.replayed)
           trackPurchase(
             versioned
               ? { ...result.receipt, transaction_id: createIdempotencyKey() }
@@ -503,7 +519,6 @@ function useOrder({
             cart.clearCart({ keepPromo, afterOrder: true }) === false;
         const orderRef = versioned && currentSession ? result.ref : undefined;
         const messages = account?.messages ?? orderMessages;
-        const receipt = currentSession ? readReceipt(result.receipt) : null;
         const total = receipt && Math.round(receipt.value * 100);
         const showReceipt =
           pending || basketChanged || keepPromo || result.replayed;

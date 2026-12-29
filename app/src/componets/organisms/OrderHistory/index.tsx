@@ -16,6 +16,8 @@ import {
   Money,
   OrderStatus,
   OrderTime,
+  pricePending,
+  Settlement,
   ReadError
 } from "./OrderFacts";
 import { RestoreAccess } from "./RestoreAccess";
@@ -55,7 +57,7 @@ function Summary({ order }: { order: Item }) {
             · {t("moreItems", { count: order.itemCount - order.items.length })}
           </>
         )}
-        {packingKop !== null && (
+        {packingKop !== null && !pricePending(order.money) && (
           <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
             <span>
               {t("goods")} <Money value={goodsKop} />
@@ -65,12 +67,17 @@ function Summary({ order }: { order: Item }) {
             </span>
           </span>
         )}
+        {order.money.paidKop != null && <Settlement money={order.money} />}
       </span>
       <span className="col-span-2 flex items-center gap-3 font-bold md:col-span-1 md:justify-end">
         <span className="sr-only">
-          {t(totalKop === null ? "goods" : "total")}
+          {t(
+            totalKop === null || pricePending(order.money) ? "goods" : "total"
+          )}
         </span>
-        <Money value={totalKop ?? goodsKop} />
+        <Money
+          value={pricePending(order.money) ? goodsKop : totalKop ?? goodsKop}
+        />
         <Icon
           type="ChevronRightIcon"
           className="h-5 w-5 shrink-0 stroke-black stroke-2"

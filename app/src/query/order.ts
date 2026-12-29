@@ -111,6 +111,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
           house
           apartment
           order
+          originalItems
           promocode
           promocodeDiscount
           stockReserved
@@ -143,6 +144,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
           house
           apartment
           order
+          originalItems
           promocode
           promocodeDiscount
           stockReserved
@@ -175,6 +177,7 @@ export const GET_ORDER_BY_DOCUMENT_ID_QUERY = gql`
           house
           apartment
           order
+          originalItems
           promocode
           promocodeDiscount
           stockReserved

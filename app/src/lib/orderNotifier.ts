@@ -31,7 +31,7 @@ const toNumber = (value: unknown) =>
     ? Number(value)
     : NaN;
 
-const parseStoredItems = (order: unknown): StoredOrderItem[] => {
+const readStoredItems = (order: unknown): any[] => {
   let items = order;
   if (typeof order === "string") {
     try {
@@ -41,6 +41,18 @@ const parseStoredItems = (order: unknown): StoredOrderItem[] => {
     }
   }
   if (!Array.isArray(items)) throw new Error("The stored items are not a list");
+  return items;
+};
+
+const parseStoredItems = (
+  order: unknown,
+  originalItems: unknown
+): StoredOrderItem[] => {
+  const current = readStoredItems(order);
+  const items =
+    originalItems != null && current.some((item) => item?.salePricing)
+      ? readStoredItems(originalItems).filter((item) => !item?.added)
+      : current;
   return items.map((item: any) => ({
     id: item?.id == null ? null : Number(item.id),
     compositeId: item?.compositeId || null,
@@ -49,6 +61,7 @@ const parseStoredItems = (order: unknown): StoredOrderItem[] => {
     price: toNumber(item?.price),
     discount: item?.discount ? toNumber(item.discount) : 0,
     quantity: toNumber(item?.quantity),
+    salePricing: item?.salePricing,
     promoPricing: item?.promoPricing
   }));
 };
@@ -82,7 +95,7 @@ export const buildStoredOrderPosts = (
     street: stored.street,
     house: stored.house,
     apartment: stored.apartment,
-    items: parseStoredItems(stored.order),
+    items: parseStoredItems(stored.order, stored.originalItems),
     promocode: stored.promocode,
     promocodeDiscount: stored.promocodeDiscount,
     adminUrl: adminOrderUrl(stored.documentId),

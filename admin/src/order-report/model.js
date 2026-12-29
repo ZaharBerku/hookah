@@ -1,5 +1,7 @@
 "use strict";
 
+const { paymentTotals, kop } = require("../order-portal/settlement");
+const { salePortion } = require("../order-portal/portion");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
 const { lineAmountsKop, orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
 const { ACTIVE, STATUS, REFUND } = require("../api/order/utils/order-domain");
@@ -125,8 +127,8 @@ const positionRows = (order, view) => {
       productId: odId ?? "",
       category: categoryLabel(baseLine?.category),
       quantity: entry.quantity,
-      price: entry.price,
-      discount: entry.discount,
+      price: now?.salePricing ? now.price : entry.price,
+      discount: now?.salePricing ? now.discount : entry.discount,
       ...(baseLine?.promoPricing && { promoPricing: baseLine.promoPricing }),
     };
   });
@@ -243,7 +245,40 @@ const packingDecision = ({ status, fee, cell, lastWritten }) => {
   return { write: owned && (current !== textOf(value) || last !== textOf(value)), value };
 };
 
+function buildReportAmounts(order, snapshot, received, payments = [], overrides = {}) {
+  const part = salePortion(snapshot, received);
+  const paid = paymentTotals(payments);
+  const pending = { revenueKop: null, goodsCostKop: null, packingCostKop: paid.packingCostKop, netKop: null };
+  if (!part) return pending;
+  const cancelled = order.orderStatus === STATUS.cancelled;
+  const goodsCostKop = cancelled ? 0 : part.lines.reduce((sum, line) =>
+    sum === null || !kop(line.purchaseKop) || !line.purchaseKop ? null : sum + line.purchaseKop * line.quantity, 0);
+  const charged = received == null || part.storePackingKop || part.packingKop;
+  const packingCostKop = charged ? paid.packingCostKop ?? (cancelled ? 0 : overrides.packingKop ?? part.storePackingKop) : 0;
+  // A return made before a price cut can already cover part of the difference.
+  const creditKop = Math.max(paid.adjustmentKop, paid.paidKop - snapshot.quote.totalKop);
+  const returnsKop = Math.max(0, paid.refundedKop - creditKop);
+  const revenueKop = cancelled ? 0 : part.totalKop - returnsKop;
+  let netKop = goodsCostKop === null ? null : revenueKop - goodsCostKop - packingCostKop;
+  if (!cancelled && overrides.shares?.size) {
+    const margin = part.lines.reduce((sum, line) => {
+      if (sum === null) return null;
+      if (overrides.shares.has(line.lineId)) {
+        const manual = overrides.shares.get(line.lineId);
+        return manual === null ? null : sum + Math.round(line.lineKop * manual / 100);
+      }
+      return line.purchaseKop > 0 ? sum + line.lineKop - line.quantity * line.purchaseKop : null;
+    }, 0);
+    const packing = overrides.shares.has("packing") ? overrides.shares.get("packing") : 100;
+    netKop = margin === null || packing === null ? null
+      : margin + Math.round(part.packingKop * packing / 100) - returnsKop - packingCostKop;
+  }
+  return { revenueKop, goodsCostKop, packingCostKop, netKop };
+}
+
 module.exports = {
+  PAID,
+  buildReportAmounts,
   marginPercent,
   CATEGORY_LABELS,
   dateSerial,

@@ -2620,3 +2620,51 @@ test("checkout waits for the buyer check before reporting the basket once", asyn
   await flush();
   assert.equal(checkout.entries(), 1);
 });
+
+test("a recovered signed checkout claims its opaque purchase once and retries a dropped claim answer", async (t) => {
+  const checkout = personalCheckout(t);
+  const { answers, submit, requests, events } = checkout;
+  const purchaseId = "p".repeat(43);
+  const receipt = {
+    ...lateSale.receipt,
+    purchaseId,
+    totalKop: 19405,
+    goodsKop: 19405,
+    packingKop: 0,
+    packingState: "none"
+  };
+  answers.push(
+    Response.json({ ...lateSale, receipt, replayed: true }),
+    Response.json({}, { status: 503 }),
+    Response.json({ purchase: true })
+  );
+  await submit({ deliveryType: "warehouse" });
+  await flush();
+  const claims = requests.filter(
+    (request) => request.body.command?.kind === "claimPurchase"
+  );
+  assert.equal(claims.length, 2);
+  assert.deepEqual(claims[0], claims[1]);
+  assert.equal(claims[0].body.command.purchaseId, purchaseId);
+  assert.equal(claims[0].body.command.sessionVersion, "one");
+  assert.equal(events.filter((event) => event === "purchase").length, 1);
+});
+
+test("a sign out while claiming a recovered purchase suppresses analytics", async (t) => {
+  const checkout = personalCheckout(t);
+  const { answers, submit, requests, events } = checkout;
+  const response = deferred();
+  const receipt = { ...lateSale.receipt, purchaseId: "p".repeat(43) };
+  answers.push(
+    Response.json({ ...lateSale, receipt, replayed: true }),
+    response.promise
+  );
+  const sending = submit({ deliveryType: "warehouse" });
+  await flush();
+  assert.equal(requests.at(-1).body.command?.kind, "claimPurchase");
+  checkout.switchBuyer("logout");
+  response.resolve(Response.json({ purchase: true }));
+  await sending;
+  await flush();
+  assert.ok(!events.includes("purchase"));
+});

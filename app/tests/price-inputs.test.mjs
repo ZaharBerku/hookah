@@ -302,9 +302,8 @@ test("a handle moved next to a typed price leaves that price as typed", () => {
   );
 });
 
-// The bar with its state kept between renders, and a drag as rc-slider runs one: the dragged handle is
-// measured from where the drag began, the other one stays where the last move left it. With `sync`
-// the bar writes the price to the address, as in the sidebar.
+// The bar with its state kept between renders, and a drag as rc-slider runs one: measured from where it
+// began for the dragged handle, from the last move for the other. `sync` writes to the address.
 const mountDrag = (price, width = 326, sync = false) => {
   const values = { price: { ...price } };
   const written = [];
@@ -366,9 +365,10 @@ const mountDrag = (price, width = 326, sync = false) => {
   };
   const grab = (index) => {
     pointerDown();
-    const origin = [...slider().value];
+    const start = slider();
+    const origin = [...start.value];
     let kept = origin;
-    slider().onBeforeChange(origin);
+    start.onBeforeChange(origin);
     return {
       // One mouse or touch move, in pixels from where the handle was taken.
       move: (px) => {
@@ -380,20 +380,36 @@ const mountDrag = (price, width = 326, sync = false) => {
         const next = [...kept].sort((a, b) => a - b);
         if (String(next) !== String(props.value)) props.onChange(next);
       },
-      drop: () => slider().onChangeComplete()
+      // rc-slider ends a drag with the callback it had when the drag began.
+      drop: () => start.onChangeComplete()
     };
+  };
+  // A key event on a handle as the browser hands it on: to the element around the slider on its way
+  // down, then to what the bar left on the handle, where rc-slider acts on it.
+  const keyEvent = (type, index, act = () => {}) => {
+    around()[`${type}Capture`]?.({});
+    const props = slider();
+    const node = React.createElement("div", { [type]: () => act(props) });
+    const handle = props.handleRender(node, {
+      index,
+      value: props.value[index]
+    });
+    handle.props[type]({});
   };
   // One arrow key on a handle, by so many steps. rc-slider ends the change when the key is released
   // on a handle.
   const key = (index, steps) => {
-    around().onKeyDownCapture?.();
-    const props = slider();
-    const [formatValue, offsetValues] = offsets(props);
-    const raw = [...props.value].sort((a, b) => a - b).map(formatValue);
-    const next = offsetValues(raw, steps, index).values.sort((a, b) => a - b);
-    props.onBeforeChange(raw);
-    if (String(next) !== String(raw)) props.onChange(next);
-    return { release: () => slider().onChangeComplete() };
+    keyEvent("onKeyDown", index, (props) => {
+      const [formatValue, offsetValues] = offsets(props);
+      const raw = [...props.value].sort((a, b) => a - b).map(formatValue);
+      const next = offsetValues(raw, steps, index).values.sort((a, b) => a - b);
+      props.onBeforeChange(raw);
+      if (String(next) !== String(raw)) props.onChange(next);
+    });
+    return {
+      release: () =>
+        keyEvent("onKeyUp", index, (props) => props.onChangeComplete())
+    };
   };
   // Focus leaves a handle: for another part of the slider, or for anything outside it.
   const leave = (inside = false) =>
@@ -401,13 +417,31 @@ const mountDrag = (price, width = 326, sync = false) => {
       currentTarget: { contains: () => inside },
       relatedTarget: null
     });
+  // Tab on a handle: rc-slider does nothing with the key, and focus leaves the slider.
+  const tab = (index) => {
+    keyEvent("onKeyDown", index);
+    leave();
+  };
+  const cancel = () => around().onTouchCancel?.({});
   const type = (range) => bar()[1].props.onChange(range);
   const handle = (index, value) =>
     slider().handleRender(
       React.createElement("div", { style: { left: "18%" } }),
       { index, value }
     ).props;
-  return { values, written, slider, grab, key, leave, type, handle };
+  return {
+    values,
+    written,
+    slider,
+    press: pointerDown,
+    grab,
+    key,
+    leave,
+    tab,
+    cancel,
+    type,
+    handle
+  };
 };
 
 test("a handle that reaches the other one still pushes it on", () => {
@@ -530,11 +564,79 @@ test("a drag goes on as it began when the slider takes focus off a handle", () =
   ]);
 });
 
+test("a drag goes on as it began when Tab takes focus off the slider", () => {
+  const typed = mountDrag({ between: [0, 9999] }, 226, true);
+  const upper = typed.grab(1);
+  upper.move(-6);
+  typed.tab(1);
+  upper.move(-1);
+  upper.drop();
+  assert.deepEqual(typed.values.price.between, [0, 9999]);
+  assert.deepEqual(typed.written, [
+    { "price.between": [0, 9999], "price.gte": undefined }
+  ]);
+
+  const shared = mountDrag({ between: [1933, 1933] }, 226);
+  const handle = shared.grab(1);
+  handle.move(-3);
+  shared.tab(1);
+  handle.move(-4);
+  assert.deepEqual(shared.values.price.between, [1800, 1933]);
+});
+
+test("a key that comes during a drag neither restarts nor ends it", () => {
+  const { values, written, slider, grab, key } = mountDrag(
+    { between: [0, 9999] },
+    226,
+    true
+  );
+  const upper = grab(1);
+  upper.move(-6);
+  key(1, -1).release();
+  assert.deepEqual(values.price.between, [0, 9600]);
+  assert.deepEqual(written, []);
+  assert.deepEqual(Object.keys(slider().marks), ["9999"]);
+  upper.move(-1);
+  upper.drop();
+  assert.deepEqual(written, [
+    { "price.between": [0, 9999], "price.gte": undefined }
+  ]);
+});
+
+test("a press beside the handles leaves a key change to end when focus goes", () => {
+  const { written, key, press, leave } = mountDrag({}, 326, true);
+  key(1, -1);
+  press();
+  leave();
+  assert.deepEqual(written, [
+    { "price.between": [0, 9900], "price.gte": undefined }
+  ]);
+});
+
+test("a cancelled touch ends its drag, and a key after it changes the price as usual", () => {
+  const { written, grab, key, cancel } = mountDrag({}, 326, true);
+  grab(1).move(-33);
+  cancel();
+  assert.deepEqual(written, [
+    { "price.between": [0, 9000], "price.gte": undefined }
+  ]);
+  key(0, 1).release();
+  assert.deepEqual(written.at(-1), {
+    "price.between": [100, 9000],
+    "price.gte": undefined
+  });
+});
+
 test("a typed price is shown as typed after a drag the slider never ended", () => {
-  const { values, written, slider, grab, type } = mountDrag({}, 326, true);
+  const { values, written, slider, grab, key, type } = mountDrag({}, 326, true);
   grab(1).move(-33);
   type([0, 9999]);
   assert.deepEqual(Object.keys(slider().marks), ["9999"]);
+  written.length = 0;
+  key(1, -1).release();
+  const keyed = [{ "price.between": [0, 9900], "price.gte": undefined }];
+  assert.deepEqual(written, keyed, "a key after it ends as usual");
+  type([0, 9999]);
   written.length = 0;
   grab(0).drop();
   assert.deepEqual(values.price.between, [0, 9999]);

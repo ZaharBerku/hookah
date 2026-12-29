@@ -6,6 +6,8 @@ import Slider from "rc-slider";
 import React, {
   FC,
   FocusEvent,
+  KeyboardEvent,
+  KeyboardEventHandler,
   ReactElement,
   cloneElement,
   useRef,
@@ -65,7 +67,10 @@ const SliderBar: FC<SliderBarProps> = ({
   const currentValue = priceRangeValue(values?.price, max) ?? value;
   const isPrice = name === PRICE_BETWEEN;
   const moved = useRef<PriceRange | null>(null);
-  const keyed = useRef(false);
+  // What began the change still going on. rc-slider reports a key and a drag alike, and a key can
+  // come in the middle of a drag.
+  const began = useRef<"key" | "drag" | null>(null);
+  const keying = useRef(false);
   const priceRange = shownPriceRange(currentValue, min, max);
   const shown = isPrice ? priceRange : currentValue;
   const marks = isPrice ? typedPriceMarks(priceRange, min, max) : undefined;
@@ -78,6 +83,14 @@ const SliderBar: FC<SliderBarProps> = ({
     pushable: typeof pushable;
   }>();
   const drag = dragStart ?? { marks, pushable };
+  const byKey = (handle?: KeyboardEventHandler) => (event: KeyboardEvent) => {
+    keying.current = true;
+    try {
+      handle?.(event);
+    } finally {
+      keying.current = false;
+    }
+  };
   // rc-slider keeps the order of the handles while one is dragged across the other, so each is
   // labelled by the price it holds.
   const renderHandle = (
@@ -89,7 +102,11 @@ const SliderBar: FC<SliderBarProps> = ({
     const open = isPrice && upper && value >= max;
     const label = isPrice && !open ? String(value) : formatPrice(value);
     return cloneElement(node, {
-      ...(isPrice && { "aria-label": t(upper ? "priceTo" : "priceFrom") }),
+      ...(isPrice && {
+        "aria-label": t(upper ? "priceTo" : "priceFrom"),
+        onKeyDown: byKey(node.props.onKeyDown),
+        onKeyUp: byKey(node.props.onKeyUp)
+      }),
       "aria-valuetext": `${value}${open ? "+" : ""}`,
       style: {
         ...node.props.style,
@@ -112,13 +129,22 @@ const SliderBar: FC<SliderBarProps> = ({
     moved.current = shownPriceRange(data, min, max);
     setPrice(moved.current);
   };
+  // A drag keeps the marks and the pushing it began with, whatever keys come before it ends.
+  const keyInDrag = () => began.current === "drag" && keying.current;
+  const handleBeforeChange = () => {
+    if (keyInDrag()) return;
+    began.current = keying.current ? "key" : "drag";
+    setDragStart({ marks, pushable });
+  };
   const finishPrice = () => {
+    began.current = null;
     setDragStart(undefined);
     // rc-slider ends a drag with the callback from its start, so only the ref knows the last range.
     if (syncUrl && moved.current) setPriceInUrl(moved.current);
     moved.current = null;
   };
   const handleChangeComplete = (data: number | number[]) => {
+    if (keyInDrag()) return;
     if (isPrice) return finishPrice();
     setDragStart(undefined);
     if (name && syncUrl) updateURLParams(name, data);
@@ -126,10 +152,15 @@ const SliderBar: FC<SliderBarProps> = ({
   // rc-slider ends a change made with a key only when the key is released on a handle.
   const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
     const left = !event.currentTarget.contains(event.relatedTarget);
-    if (isPrice && keyed.current && left) finishPrice();
+    if (began.current === "key" && left) finishPrice();
+  };
+  // Nor does rc-slider end a drag whose touch is cancelled.
+  const handleTouchCancel = () => {
+    if (isPrice && began.current === "drag") finishPrice();
   };
   const handleTyped = (range: PriceRange) => {
     // A change the slider never ended does not outlive a typed price.
+    began.current = null;
     setDragStart(undefined);
     moved.current = null;
     setPrice(range);
@@ -145,14 +176,9 @@ const SliderBar: FC<SliderBarProps> = ({
 
   const slider = (
     <div
-      onKeyDownCapture={() => {
-        keyed.current = true;
-      }}
-      onPointerDownCapture={() => {
-        keyed.current = false;
-        finishTyping();
-      }}
+      onPointerDownCapture={finishTyping}
       onBlur={handleBlur}
+      onTouchCancel={handleTouchCancel}
       className="flex pt-12 pb-1 px-2 justify-start items-center"
     >
       <Slider
@@ -167,7 +193,7 @@ const SliderBar: FC<SliderBarProps> = ({
         pushable={drag.pushable}
         step={isPrice ? priceStep(min, max) : undefined}
         marks={drag.marks}
-        onBeforeChange={() => setDragStart({ marks, pushable })}
+        onBeforeChange={handleBeforeChange}
         min={min}
         max={max}
         defaultValue={value}

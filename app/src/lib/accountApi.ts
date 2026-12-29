@@ -3,9 +3,9 @@ import { type NextRequest, NextResponse } from "next/server";
 
 import { sessionDigest } from "@/lib/accountSession";
 import { readLimitedBody } from "@/lib/readLimitedBody";
-import { strapiAccount } from "@/lib/strapi";
+import { accountEnabled, strapiAccount } from "@/lib/strapi";
 
-export { accountEnabled } from "@/lib/strapi";
+export { accountEnabled };
 
 export const privateJson = (body: unknown, status = 200) =>
   NextResponse.json(body, {
@@ -58,3 +58,60 @@ export const accountApi = (
     input,
     ...proof
   });
+
+const validAccountRead = ({ headers }: NextRequest) =>
+  ["same-origin", "none", null].includes(headers.get("sec-fetch-site"));
+
+type Input = Record<string, unknown> | NextResponse;
+
+/** Reads a JSON body that has exactly these fields. */
+export const accountFields =
+  (fields: string[], maxBytes: number) =>
+  async (request: NextRequest): Promise<Input> => {
+    const input = await readAccountInput(request, maxBytes);
+    if (input instanceof NextResponse) return input;
+    const keys = Object.keys(input);
+    return keys.length === fields.length &&
+      keys.every((key) => fields.includes(key))
+      ? input
+      : accountError(400, "INVALID_INPUT");
+  };
+
+/** Runs one operation of the signed-in customer. `present` returns nothing for an answer it does not know. */
+export async function accountOperation(
+  request: NextRequest,
+  operation: string,
+  {
+    input: readInput,
+    errors,
+    present
+  }: {
+    input: (request: NextRequest) => Input | Promise<Input>;
+    errors: string[];
+    present: (body: any) => NextResponse | undefined;
+  }
+) {
+  if (!accountEnabled()) return accountError(404);
+  const allowed =
+    request.method === "GET" ? validAccountRead : validAccountWrite;
+  if (!allowed(request)) return accountError(403, "FORBIDDEN");
+  if (!sessionDigest(request)) return accountError(401, "SIGNED_OUT");
+  let input: Input;
+  try {
+    input = await readInput(request);
+  } catch {
+    return accountError(400, "INVALID_INPUT");
+  }
+  if (input instanceof NextResponse) return input;
+  try {
+    const result = await accountApi(request, operation, input);
+    const body = await result.json();
+    if (!result.ok)
+      return ["SIGNED_OUT", ...errors].includes(body?.error)
+        ? accountError(result.status, body.error)
+        : accountError(503);
+    return present(body) ?? accountError(503);
+  } catch {
+    return accountError(503);
+  }
+}

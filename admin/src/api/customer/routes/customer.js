@@ -1,12 +1,19 @@
 "use strict";
 
+const route = (path, action) => ({
+  method: "POST",
+  path: "/customer/" + path,
+  handler: "customer." + action,
+  config: { auth: { scope: ["api::customer.customer." + action] } },
+});
+
 module.exports = {
   routes: [
-    {
-      method: "POST",
-      path: "/customer/auth/:action",
-      handler: "customer.authenticate",
-      config: { auth: { scope: ["api::customer.customer.authenticate"] } },
-    },
+    route("auth/:action", "authenticate"),
+    route("profile/read", "readProfile"),
+    route("profile/update", "updateProfile"),
+    route("avatar/read", "readAvatar"),
+    route("avatar/put", "putAvatar"),
+    route("avatar/remove", "removeAvatar"),
   ],
 };

@@ -1,6 +1,6 @@
 import type { AbstractIntlMessages } from "next-intl";
 
-export const ACCOUNT_MESSAGE_PATHS = ["AccountAuth"] as const;
+export const ACCOUNT_MESSAGE_PATHS = ["Account", "AccountAuth"] as const;
 
 // Only shared namespaces belong in the locale layout.
 export const CLIENT_MESSAGE_PATHS = [

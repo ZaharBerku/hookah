@@ -2,9 +2,12 @@
 
 const { isIP } = require("node:net");
 const { isApiToken } = require("../net/request-gate");
-const { AccountError, CUSTOMER, enabled, withCustomerAccess } = require("./types");
-const { isDigest } = require("./sessions");
+const { AccountError, AVATAR, CUSTOMER, enabled, withCustomerAccess } = require("./types");
+const { isDigest, readSession, requireSession } = require("./sessions");
 const { runAuth } = require("./auth");
+const { limitIp } = require("./limits");
+const { prepareAvatar, putAvatar, readAvatar, removeAvatar } = require("./avatar");
+const { readProfile, updateProfile } = require("./profile");
 
 const fields = {
   register: ["email", "password"],
@@ -23,11 +26,17 @@ const digests = ["sessionDigest", "registrationDigest", "newSessionDigest"];
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const only = (value, names) => record(value) && Object.keys(value).every((key) => names.includes(key));
 
+function validateBody(body, names = []) {
+  if (!only(body, ["ip", "locale", "input", ...digests]) || !isIP(body.ip) || !["uk", "ru"].includes(body.locale) ||
+    digests.some((key) => body[key] !== undefined && !isDigest(body[key])) || !only(body.input, names)) {
+    throw new AccountError(400, "INVALID_INPUT");
+  }
+}
+
 function validateAction(action, body) {
   if (!Object.hasOwn(fields, action)) throw new AccountError(404, "UNAVAILABLE");
-  if (!only(body, ["ip", "locale", "input", ...digests]) || !isIP(body.ip) || !["uk", "ru"].includes(body.locale) ||
-    digests.some((key) => body[key] !== undefined && !isDigest(body[key])) || !only(body.input, fields[action]) ||
-    !fields[action].every((key) => key === "consent" || typeof body.input[key] === "string")) {
+  validateBody(body, fields[action]);
+  if (!fields[action].every((key) => key === "consent" || typeof body.input[key] === "string")) {
     throw new AccountError(400, "INVALID_INPUT");
   }
   const { requestId, code } = body.input;
@@ -37,17 +46,63 @@ function validateAction(action, body) {
 }
 
 async function closeCustomer({ strapi, customerId }) {
+  await strapi.db.query(AVATAR).deleteMany({ where: { customerId } });
   await strapi.db.query(CUSTOMER).delete({ where: { customerId } });
 }
 
-async function authenticate(strapi, ctx) {
+async function reader(strapi, { sessionDigest }) {
+  const session = isDigest(sessionDigest) && await readSession(strapi, sessionDigest);
+  if (!session) throw new AccountError(401, "SIGNED_OUT");
+  return { strapi, ...session };
+}
+
+const change = (strapi, { sessionDigest, input }, action) => strapi.db.transaction(async ({ trx }) => {
+  const { user, customerId, sessionVersion } = await requireSession(strapi, trx, sessionDigest);
+  // The browser may have changed accounts since this form was filled in.
+  if (input.sessionVersion !== sessionVersion) throw new AccountError(409, "SESSION_CHANGED");
+  return action({ strapi, customerId, sessionVersion, userId: user.id });
+});
+
+const withSession = async (actor, profile) => ({ profile: await profile, sessionVersion: actor.sessionVersion });
+
+const operations = {
+  readProfile: {
+    fields: [],
+    run: async (strapi, body) => {
+      const actor = await reader(strapi, body);
+      return withSession(actor, readProfile(actor));
+    },
+  },
+  updateProfile: {
+    fields: ["sessionVersion", "expectedRevision", "patch"],
+    run: (strapi, body) => change(strapi, body, (actor) =>
+      withSession(actor, updateProfile(actor, body.input.expectedRevision, body.input.patch))),
+  },
+  readAvatar: {
+    fields: ["version"],
+    run: async (strapi, body) => readAvatar(await reader(strapi, body), body.input.version),
+  },
+  putAvatar: {
+    fields: ["sessionVersion", "expectedRevision", "image"],
+    run: async (strapi, body) => {
+      await reader(strapi, body);
+      await limitIp(strapi, "avatar", body.ip);
+      const image = await prepareAvatar(body.input.image);
+      return change(strapi, body, (actor) => putAvatar(actor, body.input.expectedRevision, image));
+    },
+  },
+  removeAvatar: {
+    fields: ["sessionVersion", "expectedRevision"],
+    run: (strapi, body) => change(strapi, body, (actor) => removeAvatar(actor, body.input.expectedRevision)),
+  },
+};
+
+async function respond(strapi, ctx, available, action) {
   ctx.set("Cache-Control", "private, no-store");
-  const { action } = ctx.params;
   try {
     if (!isApiToken(ctx.state.auth) || ctx.state.auth.credentials?.type !== "custom") throw new AccountError(403, "FORBIDDEN");
-    if (action !== "logout" && action !== "logoutAll" && !enabled(strapi)) throw new AccountError(404, "UNAVAILABLE");
-    validateAction(action, ctx.request.body);
-    ctx.body = await withCustomerAccess(() => runAuth(strapi, action, ctx.request.body, closeCustomer));
+    if (!available && !enabled(strapi)) throw new AccountError(404, "UNAVAILABLE");
+    ctx.body = await withCustomerAccess(action);
   } catch (error) {
     const known = error instanceof AccountError;
     if (!known) strapi.log.error("Customer account operation failed");
@@ -56,4 +111,21 @@ async function authenticate(strapi, ctx) {
   }
 }
 
-module.exports = { authenticate };
+function authenticate(strapi, ctx) {
+  const { action } = ctx.params;
+  const { body } = ctx.request;
+  return respond(strapi, ctx, action === "logout" || action === "logoutAll", async () => {
+    validateAction(action, body);
+    return runAuth(strapi, action, body, closeCustomer);
+  });
+}
+
+const accountHandlers = (strapi) => Object.fromEntries(Object.entries(operations).map(([name, { fields: names, run }]) => [
+  name,
+  (ctx) => respond(strapi, ctx, false, async () => {
+    validateBody(ctx.request.body, names);
+    return run(strapi, ctx.request.body);
+  }),
+]));
+
+module.exports = { accountHandlers, authenticate };

@@ -1189,6 +1189,52 @@ export interface ApiCustomerAuthLimitCustomerAuthLimit
   };
 }
 
+export interface ApiCustomerAvatarCustomerAvatar
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'customer_avatars';
+  info: {
+    displayName: 'Customer Avatar';
+    pluralName: 'customer-avatars';
+    singularName: 'customer-avatar';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    customerId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    image: Schema.Attribute.Text &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::customer-avatar.customer-avatar'
+    > &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    version: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiCustomerEmailChallengeCustomerEmailChallenge
   extends Struct.CollectionTypeSchema {
   collectionName: 'customer_email_challenges';
@@ -3808,6 +3854,7 @@ declare module '@strapi/strapi' {
       'api::companion-products.companion-products': ApiCompanionProductsCompanionProducts;
       'api::compatibility-set.compatibility-set': ApiCompatibilitySetCompatibilitySet;
       'api::customer-auth-limit.customer-auth-limit': ApiCustomerAuthLimitCustomerAuthLimit;
+      'api::customer-avatar.customer-avatar': ApiCustomerAvatarCustomerAvatar;
       'api::customer-email-challenge.customer-email-challenge': ApiCustomerEmailChallengeCustomerEmailChallenge;
       'api::customer-session.customer-session': ApiCustomerSessionCustomerSession;
       'api::customer.customer': ApiCustomerCustomer;

@@ -25,7 +25,7 @@ const picked = Object.fromEntries(
   LOCALES.map((l) => [l, pickClientMessages(messages[l])])
 );
 const messagesFor = (locale, where = "") =>
-  where.startsWith("componets/organisms/AccountAuth/")
+  /^componets\/(organisms|pages)\/Account/.test(where)
     ? pickClientMessages(messages[locale], ACCOUNT_MESSAGE_PATHS)
     : picked[locale];
 
@@ -409,6 +409,7 @@ test("client messages leave the server-only texts out", () => {
       "Bong",
       "Pod",
       "Metadata",
+      "Account",
       "AccountAuth",
       "AgeGate"
     ]) {

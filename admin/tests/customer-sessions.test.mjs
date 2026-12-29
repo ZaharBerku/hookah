@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { adminClient, SKIP_REASON } from "./support/strapi.mjs";
-import { CUSTOMER, USER, SESSION, CHALLENGE, credentials, customerApp, digest, password } from "./support/customer.mjs";
+import { AVATAR, CUSTOMER, USER, SESSION, CHALLENGE, credentials, customerApp, digest, password } from "./support/customer.mjs";
 
 let app;
 before(async () => { app = await customerApp("customer_sessions"); });
@@ -121,7 +121,7 @@ test("only the scoped API token may submit auth actions and private data is unav
   await signup(input.email);
   const admin = await adminClient(strapi, url);
   assert.equal((await admin("GET", "/admin/users/me")).status, 200);
-  for (const uid of [CUSTOMER, USER, SESSION, CHALLENGE, "api::customer-auth-limit.customer-auth-limit"]) {
+  for (const uid of [CUSTOMER, USER, SESSION, CHALLENGE, AVATAR, "api::customer-auth-limit.customer-auth-limit"]) {
     const result = await admin("GET", "/content-manager/collection-types/" + uid);
     assert.ok([403, 404].includes(result.status), uid + " " + result.status);
   }
@@ -133,7 +133,7 @@ test("only the scoped API token may submit auth actions and private data is unav
   const graph = async (query) => (await fetch(url + "/graphql", {
     method: "POST", headers, body: JSON.stringify({ query }),
   })).json();
-  assert.ok((await graph("query { customers { documentId } }")).errors);
+  for (const type of ["customers", "customerAvatars"]) assert.ok((await graph(`query { ${type} { documentId } }`)).errors);
   const general = await graph('mutation { register(input:{username:"other",email:"other@example.test",password:"test passphrase 222"}){jwt} }');
   assert.ok(general.errors);
   assert.equal(await strapi.db.query(USER).count({ where: { username: { $in: ["bypass", "other"] } } }), 0);
@@ -250,7 +250,7 @@ test("MCP cannot read customer records even with content manager permissions", a
   const user = await strapi.db.query("admin::user").findOne({ populate: ["roles"] });
   const token = await strapi.service("admin::api-token-admin").create({
     name: digest(), description: "", lifespan: null,
-    adminPermissions: ["api::order.order", CUSTOMER, SESSION, CHALLENGE, USER].map((subject) => ({
+    adminPermissions: ["api::order.order", CUSTOMER, SESSION, CHALLENGE, AVATAR, USER].map((subject) => ({
       action: "plugin::content-manager.explorer.read", subject, properties: {}, conditions: [],
     })),
   }, user);
@@ -271,7 +271,7 @@ test("MCP cannot read customer records even with content manager permissions", a
   await rpc("initialize", { protocolVersion, capabilities: {}, clientInfo: { name: "privacy-tests", version: "1" } });
   const list = (name) => rpc("tools/call", { name, arguments: {} });
   assert.ok((await list("list_order")).result.structuredContent.results);
-  for (const name of ["list_customer", "list_customer_session", "list_customer_email_challenge", "list_user"]) {
+  for (const name of ["list_customer", "list_customer-session", "list_customer-email-challenge", "list_customer-avatar", "list_user"]) {
     const result = await list(name);
     assert.ok(result.error || result.result?.isError, name);
   }

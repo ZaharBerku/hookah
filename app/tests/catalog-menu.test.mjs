@@ -91,7 +91,7 @@ const hrefs = (html) =>
 
 const sorted = (links) => [...new Set(links)].sort();
 
-test("the header controls both menus and their links render once after main", async () => {
+async function renderLayout() {
   const empty = () => null;
   const pass = ({ children }) => children;
   const layoutStubs = {
@@ -138,6 +138,9 @@ test("the header controls both menus and their links render once after main", as
     resolve(src, "componets/molecules/Sidebar/index.tsx")
   );
   layoutStubs["@/componets/molecules/Sidebar"] = sidebar;
+  layoutStubs["@/componets/molecules/AccountLink"] = loadLayout(
+    resolve(src, "componets/molecules/AccountLink/index.tsx")
+  );
   const { default: Layout } = loadLayout(
     resolve(src, "app/[locale]/layout.tsx")
   );
@@ -145,6 +148,11 @@ test("the header controls both menus and their links render once after main", as
     await Layout({ params: { locale: "uk" }, children: "Listing" })
   );
   const header = html.match(/<header[^>]*>(.*?)<\/header>/s)[1];
+  return { catalog, header, html, loadLayout, sidebar };
+}
+
+test("the header controls both menus and their links render once after main", async () => {
+  const { catalog, header, html, loadLayout, sidebar } = await renderLayout();
   const controls = [
     ...header.matchAll(
       /<button[^>]*aria-expanded="false"[^>]*aria-controls="([^"]+)"/g
@@ -166,6 +174,28 @@ test("the header controls both menus and their links render once after main", as
     )
   );
   assert.deepEqual(hrefs(header), []);
+  assert.equal(html.includes('href="/account"'), false);
+});
+
+test("the account opens from the header and the mobile menu only while accounts are enabled", async (t) => {
+  const environment = { ...process.env };
+  t.after(() => {
+    process.env = environment;
+  });
+  process.env = {
+    ...environment,
+    CUSTOMER_ACCOUNT_ENABLED: "true",
+    CUSTOMER_ACCOUNT_API_TOKEN: "dedicated"
+  };
+  const { header, html } = await renderLayout();
+  assert.deepEqual(hrefs(header), ["/account"]);
+  assert.match(header, /<a href="\/account"[^>]*aria-label="account"/);
+  const menu = html.slice(html.indexOf('id="mobile-menu"'));
+  assert.equal(hrefs(menu).filter((link) => link === "/account").length, 1);
+  assert.equal(html.includes("dedicated"), false);
+  process.env.CUSTOMER_ACCOUNT_ENABLED = "false";
+  const { html: closed } = await renderLayout();
+  assert.equal(closed.includes('href="/account"'), false);
 });
 
 test("the menu links every category, type and subtype and the first children of each type", () => {

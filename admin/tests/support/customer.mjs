@@ -10,6 +10,9 @@ export const CUSTOMER = "api::customer.customer";
 export const CHALLENGE = "api::customer-email-challenge.customer-email-challenge";
 export const SESSION = "api::customer-session.customer-session";
 export const USER = "plugin::users-permissions.user";
+export const AVATAR = "api::customer-avatar.customer-avatar";
+export const SCOPES = ["authenticate", "readProfile", "updateProfile", "readAvatar", "putAvatar", "removeAvatar"]
+  .map((action) => "api::customer.customer." + action);
 export const digest = () => randomBytes(32).toString("hex");
 export const password = "  Світанок на озері 🛶 ";
 export const credentials = (email) => ({ email, password });
@@ -72,9 +75,9 @@ export async function customerApp(name, enabled = true) {
     const makeToken = async (permissions) => (await strapi.service("admin::api-token-content-api").create({
       name: digest(), description: "", type: "custom", lifespan: null, permissions,
     })).accessKey;
-    const token = await makeToken(["api::customer.customer.authenticate"]);
-    const post = async (action, input, context = {}, bearer = token) => {
-      const response = await fetch(url + "/api/customer/auth/" + action, {
+    const token = await makeToken(SCOPES);
+    const request = async (operation, input, context = {}, bearer = token) => {
+      const response = await fetch(url + "/api/customer/" + operation, {
         method: "POST",
         headers: { "content-type": "application/json", ...(bearer && { authorization: "Bearer " + bearer }) },
         body: JSON.stringify({ input, ip: "192.0.2.1", locale: "uk", ...context }),
@@ -82,6 +85,7 @@ export async function customerApp(name, enabled = true) {
       const body = await response.json();
       return { status: response.status, cache: response.headers.get("cache-control"), body };
     };
+    const post = (action, ...args) => request("auth/" + action, ...args);
     const ok = async (...args) => {
       const { status, body, cache } = await post(...args);
       assert.equal(status, 200, JSON.stringify(body));
@@ -121,8 +125,16 @@ export async function customerApp(name, enabled = true) {
       await ok("login", { email, password: secret }, { sessionDigest: previous, newSessionDigest });
       return newSessionDigest;
     };
+    const customer = async (email) => {
+      const sessionDigest = await signup(email);
+      const context = { sessionDigest };
+      const read = async () => (await request("profile/read", {}, context)).body;
+      const { sessionVersion } = await read();
+      const act = (operation, input) => request(operation, { sessionVersion, ...input }, context);
+      return { sessionDigest, sessionVersion, read, act };
+    };
     return {
-      strapi, url, appEnv, messages, rejectNext, post, ok, mail, code, signup, register, login, makeToken, token,
+      strapi, url, appEnv, messages, rejectNext, request, customer, post, ok, mail, code, signup, register, login, makeToken, token,
       stop: async () => {
         server.close();
         await instance.stop();

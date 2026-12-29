@@ -101,7 +101,7 @@ const openTab = ({
   const session = {};
   const historyConfig = [];
   const imports = [];
-  const recordings = { started: 0 };
+  const recordings = { started: 0, active: false };
   const posthogFailures = { count: posthogFailCount };
   const context = createContext({
     ...(ssr ? {} : { window: win, document }),
@@ -159,17 +159,23 @@ const openTab = ({
             set_config: (config) => historyConfig.push(structuredClone(config)),
             capture: (event, properties, options) => {
               if (event === "$pageview") properties.title = document.title;
-              posthog.inits.at(-1).config.before_send?.({ event, properties });
+              const { before_send: beforeSend } = posthog.inits.at(-1).config;
+              const sent = beforeSend({ event, properties });
+              if (!sent) return;
               posthog.captured.push([
                 event,
-                structuredClone(properties),
+                structuredClone(sent.properties),
                 options?.timestamp,
                 options?.skip_client_rate_limiting
               ]);
             },
             startSessionRecording: () => {
               recordings.started++;
+              recordings.active = true;
               if (recorderFails) throw new Error("recorder failed");
+            },
+            stopSessionRecording: () => {
+              recordings.active = false;
             }
           }
         };
@@ -1629,4 +1635,147 @@ test("an early interaction can load the SDK while hidden but the landing waits f
     ),
     false
   );
+});
+
+const shop = "https://hookahstore.com.ua";
+const privatePages = [
+  "/uk/account",
+  "/ru/account/profile",
+  "/uk/orders",
+  "/ru/cart/checkout"
+];
+
+test("private pages are never recorded, whichever way the visitor reaches them", async () => {
+  for (const path of privatePages) {
+    const direct = openTab({ env: posthogEnv });
+    direct.win.location.href = shop + path;
+    await direct.mountPostHog();
+    await direct.interact();
+    assert.equal(direct.recordings.started, 0, path);
+    direct.win.history.pushState({}, "", "/uk/hookah");
+    assert.equal(direct.recordings.active, true);
+    direct.win.history.pushState({}, "", path + "?step=2");
+    assert.equal(direct.recordings.active, false, path);
+    direct.win.location.href = shop + "/uk/hookah";
+    direct.win.dispatchEvent(new Event("popstate"));
+    assert.equal(direct.recordings.active, true);
+    direct.win.location.href = shop + path;
+    direct.win.dispatchEvent(new Event("popstate"));
+    assert.equal(direct.recordings.active, false, path);
+
+    const early = openTab({ env: posthogEnv });
+    await early.mountPostHog();
+    early.win.history.pushState({}, "", path);
+    await early.interact();
+    assert.equal(early.recordings.started, 0, path);
+  }
+  for (const path of ["/uk/cart", "/uk/hookah/account", "/uk/accounting"]) {
+    const open = openTab({ env: posthogEnv });
+    open.win.location.href = shop + path;
+    await open.mountPostHog();
+    await open.interact();
+    assert.equal(open.recordings.active, true, path);
+  }
+});
+
+test("private pages keep their purchases and views but drop addresses, details and captured elements", async () => {
+  for (const realSdk of [false, true]) {
+    const tab = openTab({ env: posthogEnv, realSdk });
+    tab.document.referrer = shop + "/uk/orders/1842?key=secret";
+    tab.win.location.href =
+      shop + "/uk/account/profile/secret?mail=secret#secret";
+    await tab.mountPostHog();
+    tab.trackCommerceEvent("purchase", receipt);
+    await tab.interact();
+    tab.win.history.pushState({}, "", shop + "/uk/orders/1842?key=secret");
+    tab.trackCommerceEvent("purchase", receipt);
+    tab.win.history.pushState({}, "", shop + "/uk");
+    tab.trackSearch("mint");
+    const names = tab.posthog.captured.map(([name]) => name);
+    assert.deepEqual(
+      names.filter((name) => name !== "$pageview"),
+      ["purchase", "purchase", "search"]
+    );
+    const sent = JSON.stringify([
+      tab.posthog.captured,
+      tab.registered,
+      tab.sessionProps
+    ]);
+    assert.doesNotMatch(sent, /secret|1842/);
+    assert.equal(
+      tab.posthog.captured[0][1].$current_url,
+      shop + "/uk/account/profile"
+    );
+  }
+  const tab = openTab({ env: posthogEnv });
+  tab.win.location.href = shop + "/uk/cart/checkout";
+  await tab.mountPostHog();
+  await tab.interact();
+  const send = tab.posthog.inits[0].config.before_send;
+  const captured = (event, url) =>
+    send({ event, properties: { $current_url: url, $el_text: "secret" } });
+  for (const event of [
+    "$autocapture",
+    "$rageclick",
+    "$$heatmap",
+    "$web_vitals"
+  ])
+    assert.equal(captured(event, shop + "/uk/cart/checkout"), null, event);
+  const flushed = { event: "$snapshot", properties: { $snapshot_data: [] } };
+  assert.equal(send(flushed), flushed);
+  tab.win.history.pushState({}, "", "/uk");
+  assert.equal(captured("$autocapture", shop + "/uk/account?x=secret"), null);
+  assert.ok(captured("$autocapture", shop + "/uk"));
+  const heatmap = send({
+    event: "$$heatmap",
+    properties: { $heatmap_data: { [shop + "/uk/orders/1842"]: [{ x: 1 }] } }
+  });
+  assert.doesNotMatch(JSON.stringify(heatmap), /1842/);
+  const entry = send({
+    event: "$pageview",
+    properties: {
+      $referrer: shop + "/ru/orders/1842",
+      $prev_pageview_pathname: "/ru/orders/1842",
+      $current_url: shop + "/uk?utm_source=lab"
+    },
+    $set_once: { $initial_current_url: shop + "/uk/account?mail=secret" }
+  });
+  assert.deepEqual(structuredClone(entry), {
+    event: "$pageview",
+    properties: {
+      $referrer: shop + "/ru/orders",
+      $prev_pageview_pathname: "/ru/orders",
+      $current_url: shop + "/uk?utm_source=lab"
+    },
+    $set_once: { $initial_current_url: shop + "/uk/account" }
+  });
+});
+
+test("Google receives a clean address and referrer for private pages before and after its script loads", async () => {
+  const tab = openTab();
+  tab.document.referrer = shop + "/uk/orders/1842?key=secret";
+  tab.win.location.href = shop + "/uk/account?mail=secret";
+  tab.mountTag();
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.win.history.pushState({}, "", "/uk/hookah?sort=cheap");
+  await tab.interact();
+  tab.ready();
+  tab.trackSearch("mint");
+  tab.win.history.pushState({}, "", "/uk/orders/1842?key=secret");
+  tab.trackCommerceEvent("purchase", receipt);
+  assert.doesNotMatch(JSON.stringify(tab.calls()), /secret|1842/);
+  assert.deepEqual(
+    tab
+      .events("page_view")
+      .map((view) => [view.page_location, view.page_referrer]),
+    [
+      [shop + "/uk/account", shop + "/uk/orders"],
+      [shop + "/uk/hookah?sort=cheap", shop + "/uk/account"]
+    ]
+  );
+  assert.deepEqual(
+    tab.events("purchase").map((sale) => sale.page_location),
+    [shop + "/uk/account", shop + "/uk/orders"]
+  );
+  assert.equal("page_location" in tab.events("search")[0], false);
 });

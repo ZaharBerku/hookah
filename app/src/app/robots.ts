@@ -1,6 +1,13 @@
 import { MetadataRoute } from "next";
 
-const noindexPaths = ["cart", "cart/checkout", "search", "favorites"];
+const noindexPaths = [
+  "cart",
+  "cart/checkout",
+  "search",
+  "favorites",
+  "account",
+  "account/profile"
+];
 const queryExceptions = ["uk", "ru"].flatMap((locale) =>
   noindexPaths.flatMap((path) => [
     `/${locale}/${path}?`,

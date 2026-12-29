@@ -327,27 +327,31 @@ function mountAuth(t, authenticated) {
     messages,
     namespace: "AccountAuth"
   });
-  const router = { refresh: t.mock.fn() };
+  const onSignedIn = t.mock.fn();
   const { AccountAuthForm } = createLoader({
     react: runner.react,
     "./actions": load(
       resolve(src, "componets/organisms/AccountAuth/actions.ts")
     ),
     "next-intl": { useLocale: () => "uk", useTranslations: () => translate },
-    "@/utils/navigation": { useRouter: () => router },
     "@/componets/atoms": { Button: "button", Field: "input" }
   })(resolve(src, "componets/organisms/AccountAuth/AccountAuthForm.tsx"));
   const render = () => {
     const view = { buttons: new Map() };
     walk(
-      runner.render(() => AccountAuthForm({ authenticated })),
+      runner.render(() => AccountAuthForm({ authenticated, onSignedIn })),
       (node) => {
         if (node.type === "button")
           view.buttons.set(node.props.children, node.props.onClick);
         if (node.type === "form") view.form = node;
-        if (node.props?.name === "code") view.code = node;
+        if (node.props?.name) view[node.props.name] = node;
+        if (node.type?.name === "Password") view.password = node;
+        if (node.type?.name === "Resend") view.resend = node.props.onClick;
         if (node.type === "h2") view.heading = node.props.children;
-        if (node.props?.role === "status") view.status = node.props.children;
+        if (node.props?.role === "status") {
+          view.notice ??= node.props.children;
+          view.status = node.props.children;
+        }
         if (node.props?.role === "alert") view.alert = node.props.children;
       }
     );
@@ -366,16 +370,15 @@ function mountAuth(t, authenticated) {
     );
     return render();
   };
-  return { render, restore, send, router, labels: messages.AccountAuth };
+  return { render, restore, send, onSignedIn, labels: messages.AccountAuth };
 }
 
-test("restoring a signed-in form keeps settings and asks the server to revalidate", (t) => {
-  const { render, restore, router, labels } = mountAuth(t, true);
+test("restoring a signed-in form keeps settings", (t) => {
+  const { render, restore, labels } = mountAuth(t, true);
   assert.equal(render().heading, labels.title.settings);
   const restored = restore();
   assert.equal(restored.heading, labels.title.settings);
   assert.ok(restored.buttons.has(labels.logout));
-  assert.equal(router.refresh.mock.callCount(), 1);
 });
 
 for (const [start, step] of [
@@ -388,7 +391,7 @@ for (const [start, step] of [
       step +
       " form clears private inputs and keeps the current challenge",
     async (t) => {
-      const { render, restore, send, router, labels } = mountAuth(
+      const { render, restore, send, labels } = mountAuth(
         t,
         start === "changeEmail"
       );
@@ -402,7 +405,6 @@ for (const [start, step] of [
       assert.equal(restored.form.key, active.form.key);
       assert.notEqual(restored.code.key, active.code.key);
       assert.equal(restored.status.join("").includes(input.email), false);
-      assert.equal(router.refresh.mock.callCount(), 1);
       await send({
         code: activation.code,
         ...(step === "reset" && { password: input.password })
@@ -412,6 +414,105 @@ for (const [start, step] of [
     }
   );
 }
+
+test("restoring a page replaces every typed password", async (t) => {
+  const identity = ({ form, password }) => form.key + "/" + password.key;
+  for (const [step, authenticated] of [
+    ["login", false],
+    ["register", false],
+    ["forgot", false],
+    ["changeEmail", true],
+    ["close", true]
+  ]) {
+    const { render, restore, send, labels } = mountAuth(t, authenticated);
+    if (step !== "login") render().buttons.get(labels[step])();
+    if (step === "forgot") await send({ email: input.email });
+    const typed = identity(render());
+    assert.notEqual(identity(restore()), typed, step);
+  }
+});
+
+test("a code pasted with spaces is accepted and sent without them", async (t) => {
+  const { render, send, labels } = mountAuth(t);
+  render().buttons.get(labels.register)();
+  await send(input);
+  const pattern = new RegExp(`^(?:${render().code.props.pattern})$`, "v");
+  for (const code of ["01234567", "0123 4567", " 01 23 45 67 "])
+    assert.match(code, pattern);
+  for (const code of ["0123456", "012345678", "0123-456", "0123 456a"])
+    assert.doesNotMatch(code, pattern);
+  await send({ code: " 0123 4567" });
+  assert.deepEqual(calls.at(-1).body, activation);
+});
+
+test("a new code is confirmed and focused without losing the new password", async (t) => {
+  const { render, send, labels } = mountAuth(t);
+  render().buttons.get(labels.forgot)();
+  await send({ email: input.email });
+  const before = render();
+  assert.equal(before.username.props.autoComplete, "username");
+  assert.equal(before.username.props.value, input.email);
+  const focus = t.mock.fn();
+  before.code.props.ref.current = { focus };
+  const requestId = "b".repeat(64);
+  globalThis.fetch = async () => Response.json({ requestId });
+  before.resend();
+  await flush();
+  render();
+  const after = render();
+  assert.equal(after.form.key, before.form.key);
+  assert.equal(after.password.key, before.password.key);
+  assert.notEqual(after.code.key, before.code.key);
+  assert.equal(after.notice, labels.resent);
+  assert.equal(focus.mock.callCount(), 1);
+});
+
+test("a buyer who already has an account gets the same help as anyone else", async (t) => {
+  const { render, send, labels } = mountAuth(t);
+  for (const step of ["login", "forgot"]) {
+    if (step === "login") render().buttons.get(labels.register)();
+    await send(input);
+    const { buttons, form } = render();
+    assert.ok(JSON.stringify(form).includes(labels.noCode));
+    const sent = calls.length;
+    buttons.get(step === "login" ? labels.action.login : labels.title.forgot)();
+    const next = render();
+    assert.equal(next.heading, labels.title[step]);
+    assert.equal(next.email.props.defaultValue, input.email);
+    assert.equal(calls.length, sent);
+    if (step === "login") next.buttons.get(labels.register)();
+  }
+});
+
+test("only a sign-in made in this form reports its success", async (t) => {
+  const { render, send, onSignedIn, labels } = mountAuth(t);
+  render();
+  window.dispatchEvent(
+    Object.assign(new Event("storage"), {
+      key: "customer-session-change",
+      newValue: "login"
+    })
+  );
+  assert.equal(render().heading, labels.title.settings);
+  assert.equal(onSignedIn.mock.callCount(), 0);
+  await render().buttons.get(labels.logout)();
+  await send(input);
+  assert.equal(onSignedIn.mock.callCount(), 1);
+});
+
+test("the password switch changes its label and does not claim a pressed state", () => {
+  const { AccountAuthForm } = createLoader({
+    "next-intl": {
+      useLocale: () => "uk",
+      useTranslations: () => Object.assign((key) => key, { has: () => true })
+    }
+  })(resolve(src, "componets/organisms/AccountAuth/AccountAuthForm.tsx"));
+  const html = appRequire("react-dom/server").renderToStaticMarkup(
+    appRequire("react").createElement(AccountAuthForm)
+  );
+  assert.match(html, /<button[^>]*>show<\/button>/);
+  assert.doesNotMatch(html, /aria-pressed/);
+});
 
 test("unconfirmed global logout clears the form and warns about remaining sessions", async (t) => {
   const { render, labels } = mountAuth(t, true);

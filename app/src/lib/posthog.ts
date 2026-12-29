@@ -1,4 +1,4 @@
-import type { PostHog } from "posthog-js";
+import type { CaptureResult, PostHog } from "posthog-js";
 
 import {
   type AnalyticsPage,
@@ -8,6 +8,7 @@ import {
   tryBrowser
 } from "@/lib/analyticsStartup";
 import { isAnalyticsHost } from "@/lib/googleTag";
+import { isPrivatePage, publicAddress } from "@/lib/privatePages";
 
 const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim() || "";
 const campaignKeys = [
@@ -124,6 +125,62 @@ function restoreEntry(posthog: PostHog, landing: AnalyticsPage) {
   if (params) posthog.sessionPersistence?.register(params);
 }
 
+type Properties = CaptureResult["properties"];
+
+const cleanValue = (value: unknown): unknown => {
+  if (typeof value === "string") return publicAddress(value);
+  if (Array.isArray(value)) return value.map(cleanValue);
+  return value && typeof value === "object"
+    ? cleanAddresses(value as Properties)
+    : value;
+};
+
+const cleanAddresses = (properties: Properties): Properties =>
+  Object.fromEntries(
+    Object.entries(properties).map(([key, value]) => [
+      publicAddress(key),
+      cleanValue(value)
+    ])
+  );
+
+const pageEvents = ["$pageview", "$pageleave"];
+
+function withoutPrivateData(event: CaptureResult): CaptureResult | null {
+  // The recorder never runs on a private page, so its last batch belongs to the public one before it.
+  if (event.event === "$snapshot") return event;
+  const automatic =
+    event.event.startsWith("$") && !pageEvents.includes(event.event);
+  if (
+    automatic &&
+    [event.properties.$current_url, window.location.href].some(
+      (address) => typeof address === "string" && isPrivatePage(address)
+    )
+  )
+    return null;
+  const { properties, $set, $set_once: $setOnce } = event;
+  return {
+    ...event,
+    properties: cleanAddresses(properties),
+    ...($set && { $set: cleanAddresses($set) }),
+    ...($setOnce && { $set_once: cleanAddresses($setOnce) })
+  };
+}
+
+function recordPublicPages(posthog: PostHog) {
+  let recording = false;
+  observeEarlyPages(({ href }) => {
+    const allowed = !isPrivatePage(href);
+    if (recording === allowed) return;
+    recording = allowed;
+    try {
+      if (recording) posthog.startSessionRecording();
+      else posthog.stopSessionRecording();
+    } catch {
+      // A recorder that fails must not drop the events behind it.
+    }
+  });
+}
+
 function loadPostHog(failed: () => void) {
   if (!isPostHogEnabled()) return;
   import("posthog-js")
@@ -148,7 +205,7 @@ function loadPostHog(failed: () => void) {
                 replay.referrer
               ).pathname;
           }
-          return event;
+          return event && withoutPrivateData(event);
         }
       });
       client = posthog;
@@ -158,11 +215,7 @@ function loadPostHog(failed: () => void) {
       } catch {
         // Storage can be blocked even when capture is available.
       }
-      try {
-        posthog.startSessionRecording();
-      } catch {
-        // A recorder that fails to start must not drop the events behind it.
-      }
+      recordPublicPages(posthog);
       for (const [event, properties, page, timestamp] of pending.splice(0)) {
         const url = new URL(page.href);
         replay = page;

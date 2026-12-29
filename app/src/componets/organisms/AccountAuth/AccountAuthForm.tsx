@@ -9,7 +9,6 @@ import {
   notifyAccountChange,
   subscribeAccountChange
 } from "@/lib/accountChanges";
-import { useRouter } from "@/utils/navigation";
 
 import { type AuthAction, submitAuth } from "./actions";
 
@@ -59,7 +58,7 @@ function Password({ view }: { view: View }) {
         required
         name="password"
         type={visible ? "text" : "password"}
-        className="min-w-0 text-base"
+        className="min-w-0 bg-transparent text-base"
         autoComplete={fresh ? "new-password" : "current-password"}
         label={
           view === "reset"
@@ -74,7 +73,6 @@ function Password({ view }: { view: View }) {
             <button
               type="button"
               className="min-h-11 pl-2 text-sm font-medium"
-              aria-pressed={visible}
               onClick={() => setVisible(!visible)}
             >
               {visible ? t("hide") : t("show")}
@@ -92,13 +90,14 @@ function Password({ view }: { view: View }) {
 }
 
 export function AccountAuthForm({
-  authenticated = false
+  authenticated = false,
+  onSignedIn
 }: {
   authenticated?: boolean;
+  onSignedIn?: () => void;
 }) {
   const t = useTranslations("AccountAuth");
   const locale = useLocale();
-  const router = useRouter();
   const [view, setView] = useState<View>(authenticated ? "settings" : "login");
   const [email, setEmail] = useState("");
   const [revision, setRevision] = useState(0);
@@ -108,6 +107,8 @@ export function AccountAuthForm({
   const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const focusHeading = useRef(false);
+  const codeField = useRef<HTMLInputElement>(null);
+  const focusCode = useRef(false);
   const pending = useRef<AbortController | null>(null);
   const codeStep = ["confirm", "reset", "confirmEmailChange"].includes(view);
   const settingsStep = ["changeEmail", "confirmEmailChange", "close"].includes(
@@ -128,6 +129,11 @@ export function AccountAuthForm({
   }, [view]);
 
   useEffect(() => {
+    if (focusCode.current) codeField.current?.focus();
+    focusCode.current = false;
+  }, [requestId]);
+
+  useEffect(() => {
     const stop = subscribeAccountChange((change) => {
       pending.current?.abort();
       pending.current = null;
@@ -137,7 +143,6 @@ export function AccountAuthForm({
       if (change === "refresh") {
         setError("");
         setNotice("");
-        router.refresh();
         return;
       }
       go(change === "login" ? "settings" : "login");
@@ -146,7 +151,7 @@ export function AccountAuthForm({
       stop();
       pending.current?.abort();
     };
-  }, [router]);
+  }, []);
 
   const perform = async (
     action: AuthAction,
@@ -175,7 +180,10 @@ export function AccountAuthForm({
           : t("errors.UNAVAILABLE")
       );
     } else if ("requestId" in result) {
-      if (action !== "resend") {
+      if (action === "resend") {
+        focusCode.current = true;
+        setNotice(t("resent"));
+      } else {
         go(
           action === "register"
             ? "confirm"
@@ -187,7 +195,8 @@ export function AccountAuthForm({
       setRequestId(result.requestId);
     } else {
       notifyAccountChange(result.authenticated ? "login" : "logout");
-      if (!result.authenticated) {
+      if (result.authenticated) onSignedIn?.();
+      else {
         setNotice(
           action === "reset"
             ? t("resetDone")
@@ -213,7 +222,7 @@ export function AccountAuthForm({
     if (form.has("password")) input.password = String(form.get("password"));
     if (codeStep) {
       input.requestId = requestId;
-      input.code = String(form.get("code"));
+      input.code = String(form.get("code")).replace(/\s/g, "");
     }
     if (view === "close") input.consent = form.has("consent");
     void perform(view, input);
@@ -224,7 +233,7 @@ export function AccountAuthForm({
       <h2
         ref={heading}
         tabIndex={-1}
-        className="scroll-mt-24 text-base-xl outline-none"
+        className="scroll-mt-24 text-base-lg outline-none"
       >
         {t("title." + view)}
       </h2>
@@ -248,6 +257,7 @@ export function AccountAuthForm({
             <p className="text-sm">{t("logoutHint")}</p>
             <Button
               full
+              color="second"
               disabled={busy}
               className="!text-base"
               onClick={() => perform("logout", {})}
@@ -281,7 +291,7 @@ export function AccountAuthForm({
         </div>
       ) : (
         <form
-          key={codeStep ? requestId : view + revision}
+          key={codeStep ? view : view + revision}
           action={"/api/account/auth/" + view}
           method="post"
           onSubmit={submit}
@@ -299,7 +309,7 @@ export function AccountAuthForm({
               required
               name="email"
               type="email"
-              className="text-base"
+              className="bg-transparent text-base"
               label={view === "changeEmail" ? t("newEmail") : t("email")}
               defaultValue={email}
               onChange={(event) => setEmail(event.currentTarget.value)}
@@ -314,15 +324,25 @@ export function AccountAuthForm({
                 {email ? t("checkMail", { email }) : t("checkMailAgain")}{" "}
                 {view === "confirm" && t("sameBrowser")}
               </p>
+              {view === "reset" && (
+                <input
+                  hidden
+                  readOnly
+                  name="username"
+                  autoComplete="username"
+                  value={email}
+                />
+              )}
               <Field
-                key={revision}
+                key={requestId + revision}
+                ref={codeField}
                 full
                 required
                 name="code"
                 inputMode="numeric"
                 autoComplete="one-time-code"
-                className="text-base tabular-nums tracking-widest"
-                pattern="[0-9]{8}"
+                className="bg-transparent text-base tabular-nums tracking-widest"
+                pattern="(?:\s*[0-9]){8}\s*"
                 label={t("code")}
               />
             </>
@@ -346,12 +366,18 @@ export function AccountAuthForm({
               {error}
             </p>
           )}
-          <Button full type="submit" className="!text-base" disabled={busy}>
+          <Button
+            full
+            type="submit"
+            className="!text-base aria-disabled:opacity-60"
+            aria-disabled={busy}
+          >
             {busy ? t("pending") : t("action." + view)}
           </Button>
           <div className="flex flex-wrap items-center justify-between gap-x-4">
             {codeStep && (
               <Resend
+                key={requestId}
                 disabled={busy}
                 onClick={() => perform("resend", { requestId })}
               />
@@ -400,6 +426,29 @@ export function AccountAuthForm({
               </button>
             )}
           </div>
+          {view === "confirm" && (
+            <div className="border-t border-secondary pt-4 text-sm">
+              <p>{t("noCode")}</p>
+              <div className="flex flex-wrap gap-x-6">
+                <button
+                  type="button"
+                  className={link}
+                  disabled={busy}
+                  onClick={() => go("login")}
+                >
+                  {t("action.login")}
+                </button>
+                <button
+                  type="button"
+                  className={link}
+                  disabled={busy}
+                  onClick={() => go("forgot")}
+                >
+                  {t("title.forgot")}
+                </button>
+              </div>
+            </div>
+          )}
         </form>
       )}
     </section>

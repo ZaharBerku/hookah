@@ -9,7 +9,11 @@ const pages = new WeakMap<Page, ReturnType<typeof observe>>();
 let current = new AbortController();
 export const accountSignal = () => current.signal;
 
-const invalidate = (page: Page, change: AccountChange) => {
+/** Drops private requests and screens in this tab only. */
+export const applyAccountChange = (
+  change: AccountChange,
+  page: Page = window
+) => {
   current.abort();
   current = new AbortController();
   pages.get(page)?.listeners.forEach((listener) => listener(change));
@@ -18,11 +22,11 @@ const invalidate = (page: Page, change: AccountChange) => {
 function observe(page: Page) {
   const listeners = new Set<Listener>();
   const restored = (event: PageTransitionEvent) => {
-    if (event.persisted) invalidate(page, "refresh");
+    if (event.persisted) applyAccountChange("refresh", page);
   };
   const receive = (value: unknown) => {
     if (value === "logout" || value === "login" || value === "refresh")
-      invalidate(page, value);
+      applyAccountChange(value, page);
   };
   const stored = (event: StorageEvent) => {
     if (event.key === channel) receive(event.newValue);
@@ -60,7 +64,7 @@ export function notifyAccountChange(
       // Storage may be blocked by the browser.
     }
   }
-  invalidate(page, change);
+  applyAccountChange(change, page);
 }
 
 export function subscribeAccountChange(

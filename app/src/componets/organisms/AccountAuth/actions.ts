@@ -1,3 +1,5 @@
+import { requestAccount } from "@/lib/accountClient";
+
 export type AuthAction =
   | "register"
   | "confirm"
@@ -31,23 +33,10 @@ export async function submitAuth(
       return { error: "WEAK_PASSWORD" };
     }
   }
-  try {
-    const result = await fetch("/api/account/auth/" + action, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-customer-action": "1",
-        "x-customer-locale": locale
-      },
-      cache: "no-store",
-      redirect: "error",
-      body: JSON.stringify(data),
-      signal
-    });
-    const body = await result.json();
-    if (signal.aborted) return null;
-    return result.ok ? body : { error: body?.error || "UNAVAILABLE" };
-  } catch {
-    return signal.aborted ? null : { error: "UNAVAILABLE" };
-  }
+  return requestAccount("auth/" + action, {
+    method: "POST",
+    body: data,
+    locale,
+    signal
+  });
 }

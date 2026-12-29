@@ -1,0 +1,83 @@
+"use client";
+
+import { CustomerAvatar } from "@/componets/molecules/CustomerAvatar";
+import { AccountGate } from "@/componets/organisms/AccountGate";
+import { useTranslations } from "next-intl";
+import type { ReactNode } from "react";
+
+import { toDraft } from "@/lib/profileDraft";
+import { Link } from "@/utils/navigation";
+
+interface AccountPageProps {
+  authenticated: boolean;
+  returnTo?: string;
+}
+
+const linkClass =
+  "inline-flex min-h-11 items-center font-medium text-primary-text underline underline-offset-4";
+
+const Section = ({
+  title,
+  children
+}: {
+  title: string;
+  children: ReactNode;
+}) => (
+  <section className="flex flex-col gap-2 border-t border-secondary py-6">
+    <h2 className="text-base-lg">{title}</h2>
+    {children}
+  </section>
+);
+
+export function AccountPage({ authenticated, returnTo }: AccountPageProps) {
+  const t = useTranslations("Account");
+  return (
+    <AccountGate
+      authenticated={authenticated}
+      title={t("title")}
+      returnTo={returnTo}
+      settings
+    >
+      {({ profile }) => {
+        const { phone } = toDraft(profile);
+        const name = [profile.name, profile.lastName].filter(Boolean).join(" ");
+        return (
+          <div>
+            <div className="flex items-center gap-4 pb-6">
+              <CustomerAvatar profile={profile} className="h-16 w-16" />
+              <div className="min-w-0">
+                {name && <p className="break-words text-base-lg">{name}</p>}
+                <p className="break-words">{profile.email}</p>
+              </div>
+            </div>
+            <Section title={t("active.title")}>
+              <p>{t("active.empty")}</p>
+              <Link href="/contacts" className={linkClass}>
+                {t("active.contacts")}
+              </Link>
+            </Section>
+            <div className="grid md:grid-cols-2 md:gap-x-10">
+              <Section title={t("profile.title")}>
+                <p>{phone || t("profile.noPhone")}</p>
+                <Link
+                  href="/account/profile"
+                  prefetch={false}
+                  className={linkClass}
+                >
+                  {t("profile.edit")}
+                </Link>
+              </Section>
+              <Section title={t("discount.title")}>
+                <p>{t("discount.empty")}</p>
+              </Section>
+            </div>
+            <Section title={t("history.title")}>
+              <p>{t("history.empty")}</p>
+            </Section>
+            <div className="border-t border-secondary" />
+          </div>
+        );
+      }}
+    </AccountGate>
+  );
+}

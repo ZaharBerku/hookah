@@ -9,7 +9,8 @@ const CUSTOMER = "api::customer.customer";
 const SESSION = "api::customer-session.customer-session";
 const CHALLENGE = "api::customer-email-challenge.customer-email-challenge";
 const LIMIT = "api::customer-auth-limit.customer-auth-limit";
-const PRIVATE_TYPES = [CUSTOMER, SESSION, CHALLENGE, LIMIT];
+const AVATAR = "api::customer-avatar.customer-avatar";
+const PRIVATE_TYPES = [CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR];
 const guardedTypes = [...PRIVATE_TYPES, USER];
 
 const access = new AsyncLocalStorage();
@@ -48,6 +49,6 @@ const enabled = (strapi) => {
 };
 
 module.exports = {
-  USER, CUSTOMER, SESSION, CHALLENGE, LIMIT, PENDING, PRIVATE_TYPES,
+  USER, CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR, PENDING, PRIVATE_TYPES,
   AccountError, enabled, guardCustomerData, roleMemberAccess, withCustomerAccess,
 };

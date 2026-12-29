@@ -37,6 +37,7 @@ import { CategoryIcon } from "../CategoryIcon";
 
 interface SidebarPanelProps {
   isCloseBanner?: boolean;
+  account?: boolean;
 }
 
 const focusRing =
@@ -180,7 +181,8 @@ const Sidebar = () => {
   );
 };
 
-const SidebarPanel: FC<SidebarPanelProps> = observer(({ isCloseBanner }) => {
+const SidebarPanel: FC<SidebarPanelProps> = observer((props) => {
+  const { isCloseBanner, account } = props;
   const t = useTranslations();
   const tA11y = useTranslations("A11y");
   const tCatalog = useTranslations("Nav.catalog");
@@ -381,6 +383,23 @@ const SidebarPanel: FC<SidebarPanelProps> = observer(({ isCloseBanner }) => {
                 </li>
               ))}
             </ul>
+
+            {account && (
+              <Link
+                href="/account"
+                prefetch={false}
+                onClick={handleClose}
+                className={cx(
+                  "flex min-h-[52px] items-center gap-3 rounded-sm text-base font-bold text-black",
+                  focusRing
+                )}
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-custom-accent-base">
+                  <Icon type="UserIcon" className="h-6 w-6" />
+                </span>
+                {tA11y("account")}
+              </Link>
+            )}
 
             <SwitchLanguage variant="segmented" />
           </div>

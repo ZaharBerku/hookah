@@ -12,8 +12,12 @@ const digest = (value?: string) =>
     ? createHash("sha256").update(value).digest("hex")
     : undefined;
 
-export const sessionDigest = (request: NextRequest) =>
-  digest(request.cookies.get(SESSION)?.value);
+type CookieSource = {
+  cookies: { get: (name: string) => { value: string } | undefined };
+};
+
+export const sessionDigest = ({ cookies }: CookieSource) =>
+  digest(cookies.get(SESSION)?.value);
 
 const setCookie = (
   response: NextResponse,

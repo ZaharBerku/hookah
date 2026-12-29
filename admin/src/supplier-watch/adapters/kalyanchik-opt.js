@@ -1,6 +1,6 @@
 "use strict";
 
-const { DomUtils, parseDOM } = require("htmlparser2");
+const { DomUtils, Parser, parseDOM } = require("htmlparser2");
 const { ParseError, attribute, hasClass, openingTags, stripNonContent, textOf } = require("../html");
 const { fieldValue, productImages, sectionBetween, variantOptions } = require("./kalyanchik-page");
 const { readVariantTable } = require("./kalyanchik-variants");
@@ -366,6 +366,24 @@ const cardPrice = (card, { dealer = false } = {}) => {
   return { price, invalid: price === null && Boolean(hasPrice) };
 };
 
+// The parser closes whatever is still open when its input ends, so the card is asked for its own closing tag
+// before that end: a card the response cut short has none, whatever was closed inside it.
+const isWholeCard = (card) => {
+  let depth = 0;
+  let closed = false;
+  const parser = new Parser({
+    onopentag: () => {
+      depth += 1;
+    },
+    onclosetag: () => {
+      depth -= 1;
+      closed ||= depth === 0;
+    },
+  });
+  parser.write(card);
+  return closed;
+};
+
 const readDealerListing = (html, pageUrl, listingUrl) => {
   const page = stripNonContent(html, "\n");
   if (!hasDealerSession(page, pageUrl)) return null;
@@ -385,6 +403,7 @@ const readDealerListing = (html, pageUrl, listingUrl) => {
       rrp,
       listingUrl,
       ...(guestCard ? {} : { variants }),
+      ...(isWholeCard(card) ? {} : { truncated: true }),
       ...(rrpInvalid ? { rrpInvalid } : {}),
     });
   }

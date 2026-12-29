@@ -1396,6 +1396,109 @@ test("procurement MCP waits for a first dealer view of a card without a linked c
   assert.ok(fetched.length > 0 && fetched.every((url) => url.startsWith(base)));
 });
 
+test("procurement MCP takes no first dealer view from a card that was not read whole", { skip: SKIP_REASON }, async () => {
+  const { runSupplier } = require("../src/supplier-watch/run.js");
+  const base = HOSTS["kalyanchik-opt"];
+  const cardUrl = `${base}10262_chasha_hornet_stone/`;
+  const sectionUrl = `${base}component/procurement-cut-card/`;
+  const productPage = fixture("product-no-options.html")
+    .replace(`href="${base}10238_kalyan_hornet_eco_01/" rel="canonical"`, `href="${cardUrl}" rel="canonical"`)
+    .replace('name="product_id" value="10238"', 'name="product_id" value="10262"');
+  const listing = (signedIn, inner) => `${signedIn ? '<a href="/logout/">Logout</a>' : ""}<main class="catalog-block__right"><div id="catalog-list">
+    <div class="productions-slider__card"><a href="${cardUrl}"><span class="prod-name">Чаша Hornet</span></a>${inner}<a class="btn-buy">Купить</a></div></div></main>`;
+  const guestListing = listing(false, '<span class="prod-price__opt">1500 грн</span>');
+  const priced = (cost) => `<span class="prod-price__opt">РРЦ: 1500 грн <span class="opt-price--close">Ваша цена: ${cost} грн</span></span>`;
+  const plain = (cost) => listing(true, priced(cost));
+  const withChoice = listing(true, `<div class="opt-cat"><span class="prod-price__opt">РРЦ: 1500 грн <span class="opt-price--close">Ваша цена: 470 грн</span>
+    <div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div></span></div>`);
+  // The page as far as the dealer price of the card: the response ended before the card did.
+  const cut = (cost) => {
+    const page = plain(cost);
+    return page.slice(0, page.indexOf('<a class="btn-buy">'));
+  };
+  let dealerPage = cut(470);
+
+  const supplier = await strapi.documents(SUPPLIER_UID).create({
+    data: { name: "Kalyanchik cut card", baseUrl: base, adapter: "kalyanchik-opt", enabled: true, mode: "apply", priority: 10 },
+  });
+  await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Bowls", listingUrl: sectionUrl } });
+  const run = async ({ loginFailed = false } = {}) => {
+    const result = await runSupplier({
+      strapi,
+      supplier: supplier.documentId,
+      deps: {
+        fetchText: async (url) => ({ url, text: url === sectionUrl ? guestListing : productPage }),
+        sessionFetchText: async (url, options) => {
+          if (options?.form && !loginFailed) return { url, text: "Account" };
+          if (options?.form || url === `${base}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
+          return { url, text: dealerPage };
+        },
+        env: { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" },
+        refresh: async () => ({ ok: true }),
+      },
+    });
+    assert.equal(result.status, "ok", JSON.stringify(result.reason));
+    assert.deepEqual(result.crawl.warnings.map((warning) => warning.code), loginFailed ? ["dealer-login-failed"] : []);
+  };
+  const UNSEEN = "картку ще жодного разу не перевірено після дилерського входу: вибір кольору може бути видно лише дилеру — звірте картку вручну";
+  const REQUIRED = "на картці є варіанти, а точної прив’язки до кольору немає";
+
+  await run({ loginFailed: true });
+  const card = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId: "10262" } });
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const bowl = await createProduct("Чаша кам’яна");
+  const tongs = await createProduct("Щипці довгі");
+  await link(bowl, card);
+  await link(tongs, await createCard(storm, { model: "ST-63", costPrice: 90 }));
+  const order = await insertOrder([lineOf(bowl, 900), lineOf(tongs, 200)]);
+
+  const blocksOf = (plan) => Object.fromEntries(plan.dealerBlocks.map((block) => [block.source, block.items.map((item) => item.name)]));
+  const candidates = (draft) => draft.manual.map((line) => [line.name, line.reason, line.candidates.map((candidate) => [candidate.source, candidate.reason, candidate.url])]);
+  // The card waits for a manual check with its link; nothing of it is bought, costed or copied.
+  const waiting = async (reason, words, label) => {
+    const { order: draft, text } = await draftOf(order);
+    assert.deepEqual(candidates(draft), [[bowl.name, "no-eligible-source", [["kalyanchik", reason, cardUrl]]]], label);
+    assert.deepEqual([blocksOf(draft.primary), draft.primary.totals.purchaseKop, draft.primary.totals.uncoveredRevenueKop], [{ storm: [tongs.name] }, 9000, 90000], label);
+    assert.equal(linesWith(text, /Кандидат/).filter((line) => line.includes(` · ${words} · ${cardUrl}`)).length, 1, text);
+    assert.doesNotMatch(text, /470 грн|1 500 грн|заощад/, "no price of the card is shown");
+    assert.doesNotMatch(text, UNTRANSLATED);
+  };
+
+  await run();
+  await waiting("dealer-card-unchecked", UNSEEN, "a card cut after its dealer price is no dealer view");
+  await run({ loginFailed: true });
+  await waiting("dealer-card-unchecked", UNSEEN, "nor is it one for the failed sign-in after it");
+
+  dealerPage = withChoice;
+  await run();
+  await waiting("variant-required", REQUIRED, "the whole card shows a choice");
+  dealerPage = cut(470);
+  await run();
+  await waiting("variant-required", REQUIRED, "a cut card without the choice takes it back for nobody");
+  await run({ loginFailed: true });
+  await waiting("variant-required", REQUIRED, "and neither does the failed sign-in after it");
+
+  dealerPage = plain(470);
+  await run();
+  const seen = await draftOf(order);
+  assert.deepEqual(candidates(seen.order), [], "the whole card without a choice is the dealer view");
+  assert.deepEqual([blocksOf(seen.order.primary), seen.order.primary.totals.purchaseKop], [{ kalyanchik: [bowl.name], storm: [tongs.name] }, 56000]);
+
+  dealerPage = cut(450);
+  await run();
+  const kept = await draftOf(order);
+  assert.deepEqual(candidates(kept.order), [], "a cut card after it keeps the card usable");
+  const [row] = kept.order.primary.lists.flatMap((list) => list.rows).filter((entry) => entry.offer.source === "kalyanchik");
+  assert.deepEqual(
+    [row.name, row.offer.unitCostKop, row.offer.quality, row.offer.reason, row.offer.referencePriceKop, row.offer.referenceKind, row.offer.url],
+    [bowl.name, null, "unknown", "price-unconfirmed", 45000, "previous-price", cardUrl],
+    "the price of the cut card is not a checked price"
+  );
+  assert.equal(kept.order.primary.totals.purchaseKop, null);
+  assert.ok(kept.text.includes("ціна невідома: ціну не підтверджено останньою перевіркою · попередня ціна 450 грн"), kept.text);
+  assert.equal(JSON.stringify(kept.result).includes(supplier.documentId), false);
+});
+
 test("procurement MCP marks the estimates of a row whose total is out of range", { skip: SKIP_REASON }, async () => {
   const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
   const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });

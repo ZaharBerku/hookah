@@ -2,12 +2,15 @@
 
 const { adapterHasOptions } = require("./adapters");
 const { resolveVariants } = require("./adapters/kalyanchik-variants");
-const { FRESH_RUN_STATUSES } = require("./freshness");
+const { FRESH_RUN_STATUSES, toTime } = require("./freshness");
 
 const isoTime = (value) => {
   const time = value instanceof Date ? value.getTime() : Date.parse(value ?? "");
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 };
+
+// The time of a stored date; a check whose run date has none is refused by its reader.
+const stampOf = (value) => (typeof value === "string" ? toTime(value) : null);
 
 const kopOf = (cost) => {
   const kop = typeof cost === "number" ? Math.round(cost * 100) : NaN;
@@ -27,9 +30,10 @@ const knownChoice = (previous) =>
   previous.choice === true || (previous.choiceBefore === true && !FRESH_RUN_STATUSES.has(previous.runStatus));
 
 // A dealer read of the card that found no choice in a run that ended usable is the proof that the card has none:
-// `noChoiceBefore` carries it through the visits that had no dealer view of the card.
+// `noChoiceBefore` carries it through the visits without a dealer view. A check its reader refuses carries nothing.
 const knownNoChoice = (previous) =>
-  previous.noChoiceBefore === true || (previous.choice === false && FRESH_RUN_STATUSES.has(previous.runStatus));
+  stampOf(previous.runAt) !== null &&
+  (previous.noChoiceBefore === true || (previous.choice === false && FRESH_RUN_STATUSES.has(previous.runStatus)));
 
 const isSameCard = (supplier, externalId, previous) =>
   previous !== null &&
@@ -39,9 +43,8 @@ const isSameCard = (supplier, externalId, previous) =>
   previous.adapter === supplier.adapter &&
   previous.externalId === String(externalId);
 
-// What one visit confirmed for an item; of the same card's check stored before (`previous`) a known colour choice is kept, and
-// for a visit that `checked` the item the full run it counted for and a confirmed read without a choice.
-// `runOwner` names the visiting run, and `runStatus` stays null, until that run ends usable.
+// What one visit confirmed for an item. Of the same card's stored check (`previous`) it keeps a known colour choice and,
+// for a visit that `checked` the item, its full run and a confirmed read without a choice. `variants` come from cards read whole.
 const buildDealerEvidence = ({
   supplier,
   runAt,
@@ -52,6 +55,7 @@ const buildDealerEvidence = ({
   variants,
   options,
   stormSku,
+  choiceSeen = false,
   previous = null,
   checked = false,
 }) => {
@@ -64,7 +68,9 @@ const buildDealerEvidence = ({
   const listedChoice = resolved && resolved.colors.length > 0 ? true : null;
   const sameCard = isSameCard(supplier, externalId, previous);
   const known = sharedCards && sameCard && knownChoice(previous);
-  const choice = tables ? resolved.choice : listedChoice ?? (known ? true : null);
+  // A card that was not read whole can show a choice, never the absence of one.
+  const shown = sharedCards && choiceSeen === true;
+  const choice = shown ? true : tables ? resolved.choice : listedChoice ?? (known ? true : null);
   const sameItem = checked && sameCard;
   const knownPlain = sameItem && sharedCards && !known && choice !== true && knownNoChoice(previous);
   return {
@@ -74,7 +80,7 @@ const buildDealerEvidence = ({
     runAt: isoTime(runAt),
     priceCheckedAt: checkedCostKop === null ? null : readAt,
     checkedCostKop,
-    priceScope: checkedCostKop === null ? "unknown" : resolved ? cardScope(resolved) : "variant",
+    priceScope: checkedCostKop === null ? "unknown" : resolved ? cardScope({ pricing: resolved.pricing, choice }) : "variant",
     tableCheckedAt: tables ? readAt : null,
     colors: resolved ? resolved.colors : [],
     stormSku: sku || null,
@@ -87,4 +93,4 @@ const buildDealerEvidence = ({
   };
 };
 
-module.exports = { buildDealerEvidence };
+module.exports = { buildDealerEvidence, stampOf };

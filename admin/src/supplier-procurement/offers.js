@@ -1,6 +1,7 @@
 "use strict";
 
 const { ADAPTER_NAMES, getAdapter } = require("../supplier-watch/adapters");
+const { stampOf } = require("../supplier-watch/dealer-evidence");
 const { DEFAULT_PRIORITY, linkVerdict, optionKey, rankLinks } = require("../supplier-watch/diff");
 const { FRESH_RUN_STATUSES, otherSupplierStaleReason, toTime, unusedReason } = require("../supplier-watch/freshness");
 const { findBrand } = require("../supplier-watch/rules");
@@ -49,8 +50,6 @@ const isoOf = (value) => {
   const time = toTime(value);
   return time === null ? null : new Date(time).toISOString();
 };
-
-const stampOf = (value) => (typeof value === "string" ? toTime(value) : null);
 
 const kopOf = (value) => {
   if (value === null || value === undefined || value === "") return null;

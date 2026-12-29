@@ -263,7 +263,7 @@ const createCrawlContext = async ({
     tracksDealerEvidence: typeof adapter.loadCosts === "function",
     dealerCheckedAt: null,
     dealerCostsById: new Map(),
-    dealerTables: new Map(),
+    dealerCards: new Map(),
     minListingShare,
     maxListingPages,
     items,
@@ -721,7 +721,7 @@ const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
     });
   }
   ctx.verifiedDealerCosts = verified;
-  ctx.dealerTables = new Map([...groupDealerCards(evidence, costs)].map(([id, cards]) => [id, cards.map(({ variants }) => variants)]));
+  ctx.dealerCards = groupDealerCards(evidence, costs);
   ctx.rejectedRetailCosts = rejectedRetailCosts;
   ctx.dealerCostsRead = true;
 };
@@ -733,9 +733,13 @@ const observedCost = (ctx, obs) => {
 };
 
 // The dealer price counts as checked only when it was found under the item's own ID and is the price stored.
+// Of a listing card that was not read whole only a shown colour choice counts: no price, no table and no absence of a choice.
 const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
   const dealerCost = (ctx.wholesaleCards ? ctx.verifiedDealerCosts.get(obs.externalId) : ctx.dealerCostsById.get(obs)) ?? null;
-  const confirmed = dealerCost !== null && storedCost !== null && sameValue("price", cents(dealerCost), storedCost);
+  const cards = ctx.dealerCards.get(obs.externalId) ?? [];
+  const whole = cards.filter((card) => !card.truncated);
+  const readWhole = !ctx.wholesaleCards || whole.some(({ price }) => price === dealerCost);
+  const confirmed = readWhole && dealerCost !== null && storedCost !== null && sameValue("price", cents(dealerCost), storedCost);
   return buildDealerEvidence({
     supplier: ctx.supplier,
     runAt: ctx.supplierRunAt,
@@ -743,9 +747,10 @@ const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
     checkedAt: ctx.dealerCheckedAt,
     externalId: obs.externalId,
     cost: confirmed ? storedCost : null,
-    variants: ctx.dealerTables.get(obs.externalId) ?? null,
+    variants: whole.length > 0 ? whole.map(({ variants }) => variants) : null,
     options,
     stormSku: obs.page?.sku ?? null,
+    choiceSeen: cards.some(({ truncated, variants }) => truncated && variants.choice),
     previous,
     checked: true,
   });

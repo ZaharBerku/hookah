@@ -360,11 +360,66 @@ test("dealer evidence remembers a dealer read without a colour choice only from 
   assert.equal("noChoiceBefore" in hoseEvidence({ supplier: storm, checked: true, ...unread, previous: stormCheck }), false, "a supplier without colour cards has nothing to remember");
 });
 
-const UUID =/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+test("dealer evidence carries no read without a colour choice from a check whose run date cannot be read", () => {
+  const plain = hosePlain();
+  const unread = { checkedAt: null };
+  const checked = (fields) => hoseEvidence({ checked: true, ...fields });
+  const stored = ({ choice, choiceBefore = null, noChoiceBefore = null }) => [choice, choiceBefore, noChoiceBefore];
+  const read = { ...checked({ variants: plain, cost: 120 }), runStatus: "ok" };
+  const remembered = { ...checked({ ...unread, previous: read }), runStatus: "ok" };
+  assert.deepEqual([stored(read), stored(remembered)], [[false, null, null], [null, null, true]]);
 
-// The release of a run on a real SQLite database behind the few calls the supplier lock makes. A row given as
-// a function gets the mark of the run that holds the supplier. `fullRunId` is the ID the supplier row holds at the
-// start, `refuseItems` makes the database refuse every write of a card.
+  for (const runAt of [null, undefined, "", "not-a-date", 1670000000000, new Date("2026-12-27T03:00:00.000Z"), {}, true]) {
+    for (const proof of [read, remembered]) {
+      const previous = { ...proof, runAt };
+      for (const visit of [unread, {}]) {
+        assert.deepEqual(stored(checked({ ...visit, previous })), [null, null, null], `a check dated ${String(runAt)} proves nothing to the visit after it`);
+      }
+      assert.deepEqual(stored(checked({ variants: plain, previous })), [false, null, null], "and a read after it starts from nothing");
+    }
+  }
+  assert.deepEqual(stored(checked({ ...unread, previous: { ...remembered, runStatus: "failed" } })), [null, null, true], "a dated memory outlives a failed run");
+
+  const known = { ...checked({ variants: hoseSwitch(), cost: 120 }), runStatus: "ok" };
+  for (const runAt of [null, "not-a-date", 1670000000000]) {
+    assert.deepEqual(stored(checked({ ...unread, previous: { ...known, runAt } })), [true, null, null], "a known choice is kept whatever the date of its check");
+    assert.deepEqual(stored(checked({ variants: plain, previous: { ...known, runAt } })), [false, true, null]);
+  }
+});
+
+test("dealer evidence takes a shown colour choice and nothing else from a card that was not read whole", () => {
+  const plain = hosePlain();
+  const checked = (fields) => hoseEvidence({ checked: true, ...fields });
+  const stored = ({ choice, choiceBefore = null, noChoiceBefore = null }) => [choice, choiceBefore, noChoiceBefore];
+  const read = ({ checkedCostKop, priceScope, tableCheckedAt, colors }) => [checkedCostKop, priceScope, tableCheckedAt, colors];
+  const none = [null, "unknown", null, []];
+
+  const seen = checked({ choiceSeen: true });
+  assert.deepEqual([stored(seen), read(seen)], [[true, null, null], none], "a choice the part of a card showed is a choice, with no table or price");
+  assert.deepEqual(stored(checked({})), [null, null, null], "a part without a choice says nothing");
+
+  const plainBefore = { ...checked({ variants: plain, cost: 120 }), runStatus: "ok" };
+  const remembered = { ...checked({ checkedAt: null, previous: plainBefore }), runStatus: "ok" };
+  for (const previous of [plainBefore, remembered]) {
+    assert.deepEqual(stored(checked({ previous })), [null, null, true], "a part without a choice keeps what a whole read proved before");
+    assert.deepEqual(stored(checked({ choiceSeen: true, previous })), [true, null, null], "a choice on a part ends that memory");
+  }
+  const known = { ...checked({ variants: hoseSwitch(), cost: 120 }), runStatus: "ok" };
+  assert.deepEqual(stored(checked({ previous: known })), [true, null, null], "a part without a choice takes no known choice back");
+
+  const both = checked({ variants: plain, cost: 120, choiceSeen: true, previous: plainBefore });
+  assert.deepEqual(stored(both), [true, null, null], "a choice on a part stands beside a whole card without one");
+  assert.deepEqual([both.checkedCostKop, both.priceScope], [12000, "card"], "and the price of that whole card is then a card price");
+  assert.deepEqual(stored(checked({ variants: plain, cost: 120 })), [false, null, null]);
+
+  const storm = { documentId: "supplier", adapter: "stormhookah" };
+  assert.equal(hoseEvidence({ supplier: storm, checked: true, choiceSeen: true, cost: 120 }).choice, null, "a supplier without colour cards has no choice to see");
+});
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// The release of a run on a real SQLite database; a row given as a function gets the mark of the run that holds the supplier.
+// `fullRunId` is the ID the supplier row holds at the start, `refuseItems` makes the database refuse every write of a card.
 const sqliteRelease = async (
   adapter,
   {
@@ -1903,6 +1958,84 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await guestOnly(), [[], true, null, null, "ok", null]);
     assert.deepEqual(await visit(plain), [[], false, null, true, "ok", 13000], "a confirmed one does");
     assert.deepEqual(await guestOnly(), [[], null, true, null, "ok", null], "and is remembered from then on");
+  });
+
+  test("dealer evidence takes no price, SKU or absence of a choice from a dealer card that was not read whole", async () => {
+    const { supplier, sections, cards, dealer, run } = await setupSectionRuns("evidence-cut-card");
+    const [url] = cards[0];
+    const page = (...cardsOf) => `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">${cardsOf.join("")}
+      </div></main>`;
+    const card = (cardUrl, inner) => `
+        <div class="productions-slider__card">
+          <a href="${cardUrl}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          <div class="prod-name--wrap"><span>Hornet</span></div>
+          ${inner}
+          <a class="btn-buy">Купить</a>
+        </div>`;
+    const priced = (cost) => `<span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: ${cost} грн</span></span>`;
+    const withTable = (cost, sku) => `<div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: ${cost} грн</span>
+          <div class="options-category"><table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div></span></div>`;
+    // What is left of a page when the response ends right after `mark`.
+    const cutAfter = (html, mark) => {
+      assert.ok(html.includes(mark), mark);
+      return html.slice(0, html.indexOf(mark) + mark.length);
+    };
+    const plain = (cost) => page(card(url, priced(cost)));
+    const afterName = cutAfter(plain(130), "<span>Hornet</span></div>");
+    const afterPrice = (cost) => cutAfter(plain(cost), "грн</span></span>");
+    const afterChoice = cutAfter(page(card(url, withTable(130, "817"))), '<div class="opt-cat">');
+    const insideTable = cutAfter(page(card(url, withTable(130, "817"))), "<th>Артикул</th></tr>");
+    const stored = async () => {
+      const { costPrice, dealerEvidence: check } = await itemOf(supplier, "10253");
+      const colors = check.colors.map(({ colorSku, skuStatus }) => [colorSku, skuStatus]);
+      return [check.choice, check.noChoiceBefore ?? null, check.choiceBefore ?? null, check.checkedCostKop, check.priceScope, check.tableCheckedAt !== null, colors, costPrice];
+    };
+    const visit = async (html, { warnings = [], ...options } = {}) => {
+      dealer.set(sections[0], html);
+      const result = await run({ clock: tickingClock, ...options });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      assert.deepEqual(result.crawl.warnings.map((warning) => warning.code), warnings);
+      return stored();
+    };
+    const guestOnly = () => visit(plain(130), { loginFailed: true, warnings: ["dealer-login-failed"] });
+    const incomplete = { warnings: ["kalyanchik-dealer-listing-incomplete"] };
+
+    dealer.set(sections[0], plain(130));
+    const firstRun = await run({ clock: tickingClock, loginFailed: true });
+    assert.equal(firstRun.status, "ok", JSON.stringify(firstRun.reason));
+    assert.deepEqual(await stored(), [null, null, null, null, "unknown", false, [], null]);
+
+    assert.deepEqual(await visit(afterName, incomplete), [null, null, null, null, "unknown", false, [], null], "a card cut after its name shows no absence of a choice");
+    assert.deepEqual(await guestOnly(), [null, null, null, null, "unknown", false, [], null], "and the visit after it has nothing to remember");
+    assert.deepEqual(
+      await visit(afterPrice(130)),
+      [null, null, null, null, "unknown", false, [], 130],
+      "a card cut after its price gives the stored cost as before, but no check of it and no absence of a choice"
+    );
+    assert.deepEqual(await guestOnly(), [null, null, null, null, "unknown", false, [], 130]);
+
+    assert.deepEqual(await visit(afterChoice, incomplete), [true, null, null, null, "unknown", false, [], 130], "a choice shown before the cut is a choice");
+    assert.deepEqual(await visit(insideTable), [true, null, null, null, "unknown", false, [], 130], "a table cut short gives no SKU and no table check");
+    assert.deepEqual(await visit(afterPrice(130)), [true, null, null, null, "unknown", false, [], 130], "a cut card without the choice takes no known choice back");
+    assert.deepEqual(await guestOnly(), [true, null, null, null, "unknown", false, [], 130]);
+
+    assert.deepEqual(await visit(page(card(url, withTable(130, "817")))), [true, null, null, 13000, "card", true, [["817", "verified"]], 130], "the whole card with the table");
+    assert.deepEqual(await visit(plain(130)), [false, null, true, 13000, "variant", true, [], 130], "the whole card without a choice lifts it");
+    assert.deepEqual(await visit(afterPrice(125)), [null, true, null, null, "unknown", false, [], 125], "a cut card after that keeps the proven absence and checks no price");
+    assert.deepEqual(await guestOnly(), [null, true, null, null, "unknown", false, [], 125]);
+    assert.deepEqual(await visit(afterChoice, incomplete), [true, null, null, null, "unknown", false, [], 125], "a choice on a cut card ends the proven absence");
+    assert.deepEqual(await guestOnly(), [true, null, null, null, "unknown", false, [], 125]);
+
+    assert.deepEqual(await visit(plain(125)), [false, null, true, 12500, "variant", true, [], 125]);
+    const second = cards[1][0];
+    dealer.set(sections[1], page(card(second, priced(171)), cutAfter(card(url, priced(125)), "грн</span></span>")));
+    assert.deepEqual(await visit(plain(125)), [false, true, null, 12500, "variant", true, [], 125], "a whole card in one section counts beside a cut one in another");
+    dealer.set(sections[1], page(card(second, priced(171)), cutAfter(card(url, withTable(125, "817")), "<th>Артикул</th></tr>")));
+    assert.deepEqual(await visit(plain(125)), [true, null, null, 12500, "card", true, [], 125], "and a choice the cut one shows is not lost beside it");
+    const neighbour = (await itemOf(supplier, "10254")).dealerEvidence;
+    assert.deepEqual([neighbour.choice, neighbour.checkedCostKop, neighbour.priceScope], [false, 17100, "variant"], "the whole card before a cut one keeps its own check");
   });
 
   test("dealer evidence marks a card without a check whose ID changed under the crawl", async (t) => {

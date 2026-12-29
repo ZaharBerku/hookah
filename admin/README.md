@@ -783,6 +783,13 @@ What counts and what does not:
 - A failed dealer sign-in, a dealer listing that left the card out, a guest read of the page, a card that
   has no stored check, and a read by a run that failed, was blocked, was interrupted or lost the supplier
   are not a dealer view. A check stored for another supplier, adapter or card ID proves nothing either.
+- A dealer card whose own closing tag did not arrive (the response ended inside the card) is not a dealer
+  view, even when its price arrived whole: it proves no absence of a choice, checks no price and no colour
+  SKU, and takes no known choice back. A choice it shows before the cut still counts. Other cards of the
+  same listing that arrived whole are read as usual; the stored cost and the listing warnings follow the
+  dealer listing as before.
+- A stored check whose run date cannot be read is refused (`identity-unconfirmed`) and carries no absence of
+  a choice over to later visits; a choice it knows is kept.
 - Once a confirmed read found no choice, the supplier watch keeps that in the private `dealerEvidence`
   (`noChoiceBefore`) through later visits without a dealer view, so a failed sign-in does not send the card
   back to a manual check: it stays eligible with an unknown price, the stored one shown apart.

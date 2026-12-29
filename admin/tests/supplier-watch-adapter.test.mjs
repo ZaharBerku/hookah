@@ -215,6 +215,43 @@ describe("kalyanchik-opt dealer prices", () => {
     });
   }
 
+  for (const name of ["kalyanchik-dealer-listing-live.html", "kalyanchik-dealer-listing-live-raw.html"]) {
+    test(`dealer variants mark a card whose own closing tag was not read in ${name}`, () => {
+      const lines = fixture(name).split("\n");
+      const read = (html) => adapter.readDealerListing(html, liveListingUrl, liveListingUrl);
+      const marks = ({ costs }) => costs.map((cost) => [cost.externalId, cost.truncated ?? null]);
+
+      const whole = read(lines.join("\n"));
+      assert.deepEqual(marks(whole), [["10252", null], ["10253", null], ["10254", null]]);
+      assert.equal(whole.costs.some((cost) => "truncated" in cost), false, "a whole card carries no mark at all");
+
+      const afterName = read(lines.slice(0, 24).join("\n"));
+      assert.match(lines[23], /prod-name--wrap.*<\/div>$/, "the page ends with the closed name block of the second card");
+      assert.deepEqual(marks(afterName), [["10252", null], ["10253", true]], "a closed block inside the card does not close the card");
+      assert.deepEqual([afterName.costs[1].price, afterName.incomplete], [null, true]);
+
+      // Lines 25 to 37 are the price block of the second card; line 38 is the closing tag of the card itself.
+      for (let end = 25; end < 38; end += 1) {
+        const cut = read(lines.slice(0, end).join("\n"));
+        assert.deepEqual(marks(cut), [["10252", null], ["10253", true]], `cut after line ${end}`);
+      }
+      const afterPrice = read(lines.slice(0, 27).join("\n"));
+      assert.deepEqual(
+        [afterPrice.costs[1].price, afterPrice.costs[1].rrp, afterPrice.incomplete],
+        [130, 199, false],
+        "the price of a cut card is still read as before and the listing is not called incomplete for it"
+      );
+      assert.deepEqual(marks(read(lines.slice(0, 38).join("\n"))), [["10252", null], ["10253", null]], "the card is whole once its own closing tag is read");
+      assert.deepEqual(marks(read(`${lines.slice(0, 37).join("\n")}\n      </div`)), [["10252", null], ["10253", true]], "a closing tag cut in the middle closes nothing");
+
+      const unclosedBeforeNext = read([...lines.slice(0, 37), ...lines.slice(38)].join("\n"));
+      assert.deepEqual(marks(unclosedBeforeNext), [["10252", null], ["10253", true], ["10254", null]], "a card left open before the next one marks itself only");
+      const withoutPrice = read(lines.join("\n").replace('<span class="opt-price--close">Ваша цена: 171 грн</span>', ""));
+      assert.deepEqual(marks(withoutPrice), [["10252", null], ["10253", null], ["10254", null]], "a whole card without a dealer price is whole");
+      assert.deepEqual([withoutPrice.costs[2].price, withoutPrice.costs[2].variants.choice], [null, false]);
+    });
+  }
+
   const variantTable = (headers, rows) => {
     const cells = (tag, values) => `<tr>${values.map((value) => `<${tag}>${value}</${tag}>`).join("")}</tr>`;
     return `<table>${cells("th", headers)}${rows.map((row) => cells("td", row)).join("")}</table>`;

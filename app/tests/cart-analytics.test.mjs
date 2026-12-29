@@ -452,6 +452,34 @@ test("list, search, product page and both cart counters report only the units ac
   assert.equal(doc.cart.selectedProducts["202-coco"].quantity, 4);
 });
 
+test("a saved code keeps catalog, product and search additions at the displayed card price", async () => {
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => Response.json(pricedLine(1))
+  });
+  doc.buy(tobacco.attributes);
+  await doc.cart.refetchProductsInTheCart();
+  const disconnect = doc.cart.promo.connect();
+  await setImmediate();
+  assert.equal(doc.cart.promo.cost?.goodsKop, 12345);
+  disconnect();
+
+  doc.buy(tobacco.attributes, "product_page");
+  globalThis.window.location.pathname = "/uk/search";
+  doc.buy(coal.attributes);
+  assert.deepEqual(
+    doc
+      .events("add_to_cart")
+      .map(({ add_surface, value }) => [add_surface, value]),
+    [
+      ["catalog_list", 270],
+      ["product_page", 270],
+      ["search_results", 100]
+    ]
+  );
+  assert.equal(doc.cookie(), "WINTER");
+});
+
 test("the quantity cap, an unchanged quantity and a decrease to the removal prompt add nothing", async () => {
   const doc = openDocument();
   for (let i = 0; i < 22; i++) doc.buy(coal.attributes);

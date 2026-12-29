@@ -110,7 +110,7 @@ const BREAKS = /[\s\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
 
 const codeOf = (value) => (typeof value === "string" && CODE.test(value) ? value : null);
 const codesOf = (values) => (Array.isArray(values) ? values.map(codeOf).filter((code) => code !== null) : []);
-const textOf = (value) => (typeof value === "string" ? value.replace(BREAKS, " ").trim().slice(0, 500) || null : null);
+const textOf = (value) => (typeof value === "string" ? value.replace(BREAKS, " ").trim() || null : null);
 const kopOf = (value) => (Number.isSafeInteger(value) ? value : null);
 const countOf = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
 const percentOf = (value) => (typeof value === "number" && Number.isFinite(value) ? value : null);
@@ -188,15 +188,18 @@ const namedBy = (entry, catalog) => ({
   matchedBy: Array.isArray(entry.matchedBy) ? entry.matchedBy.filter((key) => IDENTITY_KEYS.includes(key)) : null,
 });
 
-const referenceView = (offer, catalog) => ({
-  ...cardView(offer),
-  priceKop: kopOf(offer.currentCostKop),
-  previousPriceKop: kopOf(offer.previousCostKop),
-  keepCost: offer.keepCost === true,
-  reason: codeOf(offer.reason),
-  warnings: codesOf(offer.warnings),
-  ...namedBy(offer, catalog),
-});
+const referenceView = (offer, catalog) => {
+  const card = cardView(offer);
+  return {
+    ...card,
+    priceKop: kopOf(offer.currentCostKop),
+    previousPriceKop: kopOf(offer.previousCostKop),
+    keepCost: offer.keepCost === true,
+    reason: codeOf(offer.reason),
+    warnings: [...new Set([...codesOf(offer.warnings), ...cardNotices(card, true)])],
+    ...namedBy(offer, catalog),
+  };
+};
 
 const candidateView = (candidate) => ({
   source: codeOf(candidate.source),
@@ -357,8 +360,9 @@ const cursorView = (cursor) => {
     : { kind: "undated", afterId: cursor.afterId };
 };
 
+// The day list always says that purchases made by hand are not tracked, with or without a draft on the page.
 const noticesOf = (mode, orders, undatedCount) => [
-  ...(orders.some((order) => order.disposition === DISPOSITION.draft) ? [NOTICE.manualUntracked] : []),
+  ...(mode === "confirmedToday" || orders.some((order) => order.disposition === DISPOSITION.draft) ? [NOTICE.manualUntracked] : []),
   ...(mode === "confirmedToday" && undatedCount > 0 ? [NOTICE.undated] : []),
 ];
 

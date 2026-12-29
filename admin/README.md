@@ -698,7 +698,8 @@ Exactly one of three selectors, and no other keys:
   `disposition: "review"` with the lines for a manual check and no plan, sum or dealer text.
 - `confirmedToday` lists the orders that are «Підтверджено» now and got that status today by Kyiv time, oldest
   confirmation first, five per page. Each order is its own draft. `nextCursor` goes back unchanged as
-  `cursor`; after Kyiv midnight an old cursor is refused. The page always carries `undatedCount`.
+  `cursor`; after Kyiv midnight an old cursor is refused. The page always carries `undatedCount` and the
+  `manual-purchases-untracked` warning, also when it holds no draft.
 - `confirmedUndated` lists the numbers of confirmed orders without a reliable confirmation date, five per
   page, with its own cursor. No draft is made for them.
 - `packingUah` gives the packing the shop pays per dispatch, per source (`own`, `storm`, `kalyanchik`), in
@@ -721,7 +722,8 @@ and is built from the structured answer alone.
   `dealerBlocks`. A row keeps the internal part: internal SKU, lines, revenue, cost, margin, the chosen
   `offer` with its link, model, colour, colour SKU and check times, `backupOffer` (the other dealer's price
   for the same line, in no sum), `referenceOffers` (report-only suppliers and dealer prices of own-stock
-  products, in no sum), `rejected` cards with the reason, and `warnings`.
+  products, in no sum, each with its own link and SKU warnings), `rejected` cards with the reason, and
+  `warnings`.
 - `manual` lists the lines nothing is chosen for, with the reason and the cards a person can pick from. A
   product on a restock hold says «Уточнити наявність» with the end of the hold.
 - `dealerBlocks[]` is `{ source, items, text }`, one block per dealer and none for own stock. An item has
@@ -735,7 +737,8 @@ and is built from the structured answer alone.
   The block has no order number, price, margin, stock, internal SKU, warning, customer data or link of the
   other dealer. `sku` is the colour SKU of the ordered colour and is filled only when the last dealer check
   verified it; the Storm product code is `model`. A missing or disputed SKU leaves `sku: null` in the block
-  and «Артикул кольору не вказано» or «Артикул кольору потребує звірки» in the internal part.
+  and «Артикул кольору не вказано» or «Артикул кольору потребує звірки» in the internal part. Names, codes,
+  SKUs and links are given whole, each on one line; nothing is shortened.
 
 ### Estimates and unknown amounts
 
@@ -752,6 +755,9 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
 - A sum with an unknown part is `null`; `totals.details` names the known part and what is missing.
 - A saving is stated only when it is positive and confirmed. An estimated difference is called an estimate,
   a difference without a known packing fee is given for the goods alone, and an unknown one is not given.
+  The text titles the second variant «Дешевший поділ» only for a positive saving confirmed for goods and
+  packing together; in every other case it is «Варіант із поділом». The margin and cost of a row or a line
+  that rest on an estimated price carry the name of that estimate.
 - Two or more units of one article ask «Уточнити кількість»: a page shows availability, not the quantity.
 
 ### Before the first dealer crawl

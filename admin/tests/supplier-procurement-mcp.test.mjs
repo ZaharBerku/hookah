@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { after, before, test } from "node:test";
+import { after, before, mock, test } from "node:test";
 
 import { CANCELLED, CONFIRMED, ORDER_UID, PROCESSING, PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
@@ -212,21 +212,24 @@ const hoseOptions = [
 ];
 
 // The control example of the specification: 900 + 500 at Kalyanchik, 800 + 700 at Storm, revenue 2 000, all confirmed.
-const controlExample = async () => {
+// `changed` overrides the stored fields of a card, and `changed.<card>.evidence` those of its dealer check.
+const controlExample = async (changed = {}) => {
   const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
   const storm = await createSupplier("stormhookah", { priority: 20 });
   const hose = await createProduct("Шланг");
   const flask = await createProduct("Колба");
+  const card = (supplier, name, { evidence = {}, ...fields }) =>
+    createCard(supplier, { ...fields, ...changed[name], evidence: { ...evidence, ...changed[name]?.evidence } });
   const cards = {
-    kHose: await createCard(kalyanchik, {
+    kHose: await card(kalyanchik, "kHose", {
       model: "H-20",
       costPrice: 900,
       options: hoseOptions,
       evidence: { tableCheckedAt: CHECKED, colors: hoseColors, choice: true },
     }),
-    kFlask: await createCard(kalyanchik, { model: "KX-21", costPrice: 500 }),
-    sHose: await createCard(storm, { model: "ST-20", costPrice: 800 }),
-    sFlask: await createCard(storm, { model: "ST-21", costPrice: 700 }),
+    kFlask: await card(kalyanchik, "kFlask", { model: "KX-21", costPrice: 500 }),
+    sHose: await card(storm, "sHose", { model: "ST-20", costPrice: 800 }),
+    sFlask: await card(storm, "sFlask", { model: "ST-21", costPrice: 700 }),
   };
   await link(hose, cards.kHose, "Синій");
   await link(flask, cards.kFlask);
@@ -250,6 +253,10 @@ const queriesDuring = async (work) => {
 };
 
 const refused = (result) => result?.isError === true || typeof result?.code === "number";
+
+const linesWith = (text, pattern) => text.split("\n").filter((line) => pattern.test(line));
+const lossLine = (text) => linesWith(text, /не вигідний/)[0] ?? "";
+const UNTRANSLATED = /перевірка \(/;
 
 test("procurement MCP returns the same denial", { skip: SKIP_REASON }, async (t) => {
   const { order } = await controlExample();
@@ -516,6 +523,7 @@ test("procurement MCP returns both color lists", { skip: SKIP_REASON }, async (t
       assert.equal(loss.primary.dealerBlocks.length, 1);
       assert.ok(lossText.includes("100 грн") && lossText.includes("20 грн"), lossText);
       assert.doesNotMatch(lossText, /заощад/i);
+      assert.match(lossLine(lossText), /Першим лишається основний варіант: 1 відправка\.$/);
     });
 
     await control.test("the fee from the report setting is an estimate and zero is a real fee", async () => {
@@ -822,6 +830,7 @@ test("procurement MCP separates copy blocks", { skip: SKIP_REASON }, async (t) =
     assert.equal(kept.primary.totals.costKop, 75000);
     assert.equal(kept.primary.totals.details.costKop.quality, "estimated");
     assert.ok(keptText.includes("облікова оцінка"));
+    assert.ok(keptText.includes("виторг 1 000 грн · валова маржа 400 грн (облікова оцінка) (40%)"), keptText);
     assert.match(keptText, /акці/i);
     assert.equal(kept.comparison?.savingsKop ?? null, null);
     assert.doesNotMatch(keptText, /заощад|дешевший на/i);
@@ -949,25 +958,279 @@ test("procurement MCP excludes report-only rows from dealer blocks", { skip: SKI
   assert.match(text, /лише звіт/);
 });
 
-const kyivClock = () =>
-  new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Kyiv", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false })
-    .format(new Date())
-    .split(":")
-    .reduce((seconds, part) => seconds * 60 + Number(part), 0);
+test("procurement MCP calls a split cheaper only for a confirmed saving", { skip: SKIP_REASON }, async (t) => {
+  const CHEAPER = /дешевший поділ/i;
+  const NEUTRAL = /варіант із поділом/i;
+  const neutral = (sources) => [
+    `Варіант із поділом · 2 відправки (${sources.join(", ")})`,
+    "Варіант із поділом — внутрішній розрахунок",
+    ...sources.map((source) => `${source} — список для копіювання (варіант із поділом):`),
+  ];
+  const neutralOnly = (text, sources) => {
+    assert.deepEqual(linesWith(text, CHEAPER), []);
+    assert.doesNotMatch(text, /заощад/i);
+    assert.deepEqual(linesWith(text, NEUTRAL), neutral(sources));
+  };
 
-// The day list is read at the server's own time, so the test stays clear of the Kyiv midnight.
-const awayFromMidnight = async () => {
-  const day = 24 * 60 * 60;
-  while (kyivClock() < 30 || kyivClock() > day - 120) await new Promise((resume) => setTimeout(resume, 5000));
+  await t.test("a confirmed saving after packing is named, a goods difference alone is not", async () => {
+    const { order } = await controlExample();
+    const confirmed = await draftOf(order);
+    assert.deepEqual(
+      [confirmed.order.comparison.basis, confirmed.order.comparison.quality, confirmed.order.comparison.savingsKop],
+      ["goodsAndPacking", "confirmed", 8500]
+    );
+    assert.deepEqual(linesWith(confirmed.text, CHEAPER), [
+      "Дешевший поділ · 2 відправки (Storm, Кальянчик)",
+      "Дешевший поділ — внутрішній розрахунок",
+      "Storm — список для копіювання (дешевший поділ):",
+      "Кальянчик — список для копіювання (дешевший поділ):",
+    ]);
+    assert.match(confirmed.text, /заощадить магазину 85 грн/);
+    assert.deepEqual(linesWith(confirmed.text, NEUTRAL), []);
+
+    const goodsOnly = await draftOf(order, { kalyanchik: 20 });
+    assert.deepEqual([goodsOnly.order.comparison.basis, goodsOnly.order.comparison.savingsKop], ["goodsOnly", null]);
+    neutralOnly(goodsOnly.text, ["Storm", "Кальянчик"]);
+    assert.match(goodsOnly.text, /Порівняно лише товари/);
+    assert.deepEqual(goodsOnly.order.alternative.dealerBlocks, confirmed.order.alternative.dealerBlocks);
+    for (const block of goodsOnly.order.alternative.dealerBlocks) {
+      assert.deepEqual(Object.keys(block.items[0]).sort(), ITEM_KEYS);
+      assert.ok(goodsOnly.text.includes(`(варіант із поділом):\n${block.text}`), "the label stands above the block, not in it");
+      assert.doesNotMatch(block.text, /поділ|варіант/i);
+    }
+  });
+
+  await t.test("an estimated saving is not named cheaper and every margin that rests on it says so", async () => {
+    const { kalyanchik, order } = await controlExample({ kHose: { evidence: { priceScope: "card" } } });
+    const { order: draft, text } = await draftOf(order);
+    assert.deepEqual([draft.comparison.basis, draft.comparison.quality, draft.comparison.savingsKop], ["goodsAndPacking", "estimated", 8500]);
+    neutralOnly(text, ["Storm", "Кальянчик"]);
+    assert.match(text, /оцінка, а не підтверджена економія/);
+
+    const [hoseRow, flaskRow] = draft.primary.lists[0].rows;
+    assert.deepEqual([hoseRow.offer.quality, hoseRow.offer.reason, hoseRow.marginKop, flaskRow.offer.quality], ["estimated", "card-price", 30000, "confirmed"]);
+    assert.ok(text.includes("виторг 1 200 грн · валова маржа 300 грн (оцінка за ціною картки) (25%)"), text);
+    assert.ok(text.includes("виторг 800 грн · валова маржа 300 грн (37,5%)"), text);
+    assert.ok(text.includes("валова маржа 600 грн (оцінка) (30%)"), "the total of the variant stays an estimate");
+
+    const shared = await createProduct("Шланг зі спільною ціною");
+    await link(shared, await createCard(kalyanchik, { costPrice: 900, options: hoseOptions, evidence: { choice: true, priceScope: "card" } }), "Синій");
+    const twoLines = await draftOf(await insertOrder([lineOf(shared, 1200), lineOf(shared, 1000, 2)]));
+    const [row] = twoLines.order.primary.lists[0].rows;
+    assert.deepEqual([row.quantity, row.lines.map((line) => [line.position, line.marginKop]), row.offer.quality], [3, [[1, 30000], [2, 20000]], "estimated"]);
+    for (const expected of [
+      "виторг 3 200 грн · валова маржа 500 грн (оцінка за ціною картки) (15,63%)",
+      "рядок 1: 1 шт. · виторг 1 200 грн · собівартість 900 грн (оцінка за ціною картки) · маржа 300 грн (оцінка за ціною картки) (25%)",
+      "рядок 2: 2 шт. · виторг 2 000 грн · собівартість 1 800 грн (оцінка за ціною картки) · маржа 200 грн (оцінка за ціною картки) (10%)",
+    ]) {
+      assert.ok(twoLines.text.includes(expected), `${expected}\n${twoLines.text}`);
+    }
+  });
+
+  await t.test("a split shown without a full difference promises nothing", async () => {
+    const unread = { evidence: { priceScope: "unknown", checkedCostKop: null, priceCheckedAt: null } };
+    const unknown = await controlExample({ kHose: unread, sFlask: { inStock: false } });
+    const { order: draft, text } = await draftOf(unknown.order);
+    assert.deepEqual([draft.primary.dispatches, draft.primary.totals.purchaseKop, draft.alternative.dispatches], [1, null, 2]);
+    assert.equal(draft.comparison.savingsKop, null);
+    assert.notEqual(draft.comparison.basis, "goodsAndPacking");
+    neutralOnly(text, ["Storm", "Кальянчик"]);
+
+    // The bowl is sold by one dealer only, so one dispatch stays first; its hose has no price there and the flask is cheaper elsewhere.
+    const { kalyanchik, hose, flask } = await controlExample({ kHose: unread, sFlask: { costPrice: 400 } });
+    const bowl = await createProduct("Чаша");
+    await link(bowl, await createCard(kalyanchik, { costPrice: 300 }));
+    const part = await draftOf(await insertOrder([lineOf(hose, 1200), lineOf(flask, 800), lineOf(bowl, 500)]));
+    assert.deepEqual(
+      [part.order.primary.dispatches, part.order.alternative.dispatches, part.order.comparison.basis, part.order.comparison.goodsDeltaKop, part.order.comparison.savingsKop],
+      [1, 2, "partial", 10000, null]
+    );
+    neutralOnly(part.text, ["Storm", "Кальянчик"]);
+    assert.match(part.text, /Різницю за всім замовленням не підтверджено.*Часткова різниця за рештою позицій: товари дешевші на 100 грн\./);
+  });
+
+  await t.test("a split that loses beside own stock names the dispatches of the first variant", async () => {
+    const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
+    const { hose, flask } = await controlExample();
+    const stocked = await createProduct("Вугілля", { stock: 5 });
+    await setOwnStock(strapi, { product: stocked.documentId, ownStock: true });
+    await f.products().where("document_id", stocked.documentId).update({ purchase_price: 50 });
+    const order = await insertOrder([lineOf(stocked, 100), lineOf(hose, 1200), lineOf(flask, 800)]);
+    const { order: loss, text } = await draftOf(order, { kalyanchik: 20, storm: 120 });
+    assert.deepEqual([loss.primary.dispatches, loss.primary.lists.map((list) => list.source), loss.alternative], [2, ["own", "kalyanchik"], null]);
+    assert.deepEqual([loss.comparison.goodsDeltaKop, loss.comparison.packingDeltaKop, loss.comparison.savingsKop], [10000, -12000, -2000]);
+    assert.equal(
+      lossLine(text),
+      "Поділ на більше відправок не вигідний: товари були б дешевші на 100 грн, але додаткове пакування коштує 120 грн — разом дорожче на 20 грн. Першим лишається основний варіант: 2 відправки."
+    );
+    assert.deepEqual(linesWith(text, /одна відправка\.|поділ ·|із поділом/i), []);
+    assert.equal(loss.primary.dealerBlocks.length, 1);
+  });
+});
+
+test("procurement MCP shows SKU warnings on reference offers", { skip: SKIP_REASON }, async () => {
+  const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
+  const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const reporting = await createSupplier("kalyanchik-opt", { priority: 5, mode: "report" });
+  const blue = (skuStatus) => [{ optionId: "7", name: "Синій", colorSku: null, skuStatus }];
+  const coloured = (supplier, evidence) => createCard(supplier, { options: hoseOptions, evidence: { choice: true, ...evidence } });
+
+  const stocked = await createProduct("Шланг складський", { stock: 5 });
+  const noSku = await coloured(kalyanchik, { tableCheckedAt: CHECKED, colors: blue("missing") });
+  const noCode = await createCard(storm, { evidence: { stormSku: null } });
+  await link(stocked, noSku, "Синій");
+  await link(stocked, noCode);
+  await setOwnStock(strapi, { product: stocked.documentId, ownStock: true });
+
+  const bought = await createProduct("Шланг дилерський");
+  const unread = await coloured(reporting, {});
+  await link(bought, await createCard(storm, { model: "ST-55" }));
+  await link(bought, unread, "Синій");
+
+  const shownOnly = await createProduct("Шланг довідковий");
+  const disputed = await coloured(reporting, { tableCheckedAt: CHECKED, colors: blue("review") });
+  await link(shownOnly, disputed, "Синій");
+
+  const { order: draft, text } = await draftOf(await insertOrder([lineOf(stocked, 500), lineOf(bought, 700), lineOf(shownOnly, 300)]));
+  const rows = draft.primary.lists.flatMap((list) => list.rows);
+  const references = (name) => rows.find((row) => row.name === name).referenceOffers.map((offer) => [offer.url, offer.skuStatus, offer.warnings]);
+  assert.deepEqual(references(stocked.name), [
+    [noSku.url, "missing", ["color-sku-missing"]],
+    [noCode.url, null, ["storm-sku-missing"]],
+  ]);
+  assert.deepEqual(references(bought.name), [[unread.url, "review", ["color-sku-review"]]]);
+  assert.deepEqual(draft.manual.map((line) => [line.name, line.referenceOffers.map((offer) => [offer.url, offer.warnings])]), [
+    [shownOnly.name, [[disputed.url, ["color-sku-review"]]]],
+  ]);
+  const referenceLine = (card) => linesWith(text, /Довідка/).find((line) => line.includes(card.url));
+  assert.match(referenceLine(noSku), /Артикул кольору не вказано/);
+  assert.match(referenceLine(unread), /Артикул кольору потребує звірки/);
+  assert.match(referenceLine(disputed), /Артикул кольору потребує звірки/);
+  assert.equal(referenceLine(noCode).split("Артикул Storm не вказано").length - 1, 1, "a warning is said once");
+  assert.doesNotMatch(JSON.stringify(draft.primary.dealerBlocks), /Артикул|sku-/);
+});
+
+test("procurement MCP says every reason in Ukrainian", { skip: SKIP_REASON }, async () => {
+  const DAY = 24 * HOUR;
+  const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+  const before = new Date(FULL.getTime() - DAY);
+  const of = async (fields = {}, option = null, supplier = kalyanchik) => {
+    const product = await createProduct("Товар");
+    const card = await createCard(supplier, fields);
+    await link(product, card, option);
+    return product;
+  };
+  const cases = [
+    [await of({ state: "gone", stateBeforeGone: "linked" }), "out", "supplier-gone", "картка зникла з каталогу постачальника"],
+    [await of({ inStock: false }), "out", "supplier-out-of-stock", "картка постачальника показує, що товару немає"],
+    [await of({ options: hoseOptions }, "Зелений"), "out", "option-not-listed", "цього кольору немає серед варіантів картки"],
+    [await of({}, "Синій"), "unknown", "options-missing", "картка не показує варіантів, тож наявність кольору невідома"],
+    [await of({ inStock: null }), "unknown", "stock-unknown", "наявність невідома"],
+    [await of({ lastPageError: { at: SEEN.toISOString(), status: 500 } }), "unknown", "page-error", "сторінку картки не вдалося прочитати"],
+    [await of({ lastPageAt: before }), "unknown", "page-not-read-this-run", "останній повний обхід не прочитав сторінку картки"],
+    [await of({ lastSeenAt: before, lastPageAt: before }), "unknown", "not-seen-this-run", "останній повний обхід картку не перевірив"],
+    [await of({ state: "ignored", ignoredBy: "person" }), "item-ignored", null, "картку ігноруємо за ручною позначкою"],
+    [await of({}, null, await createSupplier("kalyanchik-opt", { enabled: false })), "supplier-disabled", null, "постачальника вимкнено"],
+    [
+      await of({}, null, await createSupplier("kalyanchik-opt", { lastFullRunAt: new Date(Date.now() - 16 * DAY), lastRunAt: new Date(Date.now() - 16 * DAY) })),
+      "unknown",
+      "full-run-too-old",
+      "останній повний обхід застарів",
+    ],
+    [
+      await of({}, null, await createSupplier("kalyanchik-opt", { lastFullRunStatus: "failed", lastRunStatus: "failed" })),
+      "unknown",
+      "no-successful-full-run",
+      "немає успішного повного обходу",
+    ],
+  ];
+  const { order: draft, text } = await draftOf(await insertOrder(cases.map(([product]) => lineOf(product, 100))));
+  assert.deepEqual(
+    draft.manual.map((line) => [line.reason, ...line.candidates.map((candidate) => [candidate.reason, candidate.detail])]),
+    cases.map(([, reason, detail]) => ["no-eligible-source", [reason, detail]])
+  );
+  for (const [, , , label] of cases) assert.equal(linesWith(text, /^\s+Кандидат/).filter((line) => line.includes(` · ${label} · `)).length, 1, label);
+  assert.doesNotMatch(text, UNTRANSLATED);
+
+  // Every code the answer may carry has its own words: the fallback names a code no reader knows.
+  const T = require("../src/supplier-procurement/translations.uk.json");
+  const { MANUAL, REJECTED, WARNING } = require("../src/supplier-procurement/offers.js");
+  const { REASON, UNCOVERED } = require("../src/supplier-procurement/money.js");
+  const { NOTE } = require("../src/supplier-procurement/allocate.js");
+  const { ORDER_REASON } = require("../src/supplier-procurement/orders.js");
+  const missing = (table, codes) => codes.filter((code) => !Object.hasOwn(table, code));
+  assert.deepEqual(missing(T.reason, [...Object.values(REJECTED), ...Object.values(REASON), ...Object.values(NOTE)]), []);
+  assert.deepEqual(missing(T.manualReason, Object.values(MANUAL)), []);
+  assert.deepEqual(missing(T.warning, [...Object.values(WARNING), UNCOVERED]), []);
+  assert.deepEqual(missing(T.orderReason, Object.values(ORDER_REASON)), []);
+});
+
+test("procurement MCP keeps identifiers, names and links whole", { skip: SKIP_REASON }, async () => {
+  const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+  const product = await createProduct("Шланг довгий");
+  const longSku = `${"001-B-".padEnd(503, "6")}-X`;
+  const card = await createCard(kalyanchik, {
+    model: "H-77",
+    options: hoseOptions,
+    evidence: { tableCheckedAt: CHECKED, choice: true, colors: [{ optionId: "7", name: "Синій", colorSku: longSku, skuStatus: "verified" }] },
+  });
+  const rawUrl = `${HOSTS["kalyanchik-opt"]}${card.externalId}_${"синій-шланг-".repeat(10)}886/`;
+  const cardUrl = new URL(rawUrl).href;
+  await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: card.id }, data: { url: rawUrl } });
+  await link(product, card, "Синій");
+  const longName = `Мундштук ${"дуже довгий ".repeat(60)}кінець`;
+  const order = await insertOrder([lineOf(product, 1200), { name: longName, price: 50, discount: 0, quantity: 1 }]);
+  const { order: draft, text } = await draftOf(order);
+
+  assert.deepEqual([longSku.length, rawUrl.length < 255, cardUrl.length > 500, longName.length > 500], [505, true, true, true]);
+  const [row] = draft.primary.lists[0].rows;
+  assert.deepEqual([row.offer.skuStatus, row.offer.colorSku, row.offer.url], ["verified", longSku, cardUrl]);
+  assert.deepEqual(draft.primary.lists[0].demand.map((entry) => entry.colorSku), [longSku]);
+  const [block] = draft.primary.dealerBlocks;
+  assert.deepEqual(block.items, [{ name: product.name, model: "H-77", color: "Синій", sku: longSku, quantity: 1, url: cardUrl }]);
+  assert.equal(block.text, `${product.name} · модель H-77 · Синій · артикул ${longSku} · 1 шт. · ${cardUrl}`);
+  assert.ok(text.includes(block.text));
+  assert.deepEqual(draft.manual.map((line) => [line.position, line.name, line.reason]), [[2, longName, "no-identity"]]);
+  assert.ok(text.includes(longName));
+});
+
+// Midday of a Kyiv day, today's or an earlier one: 10:00 UTC is 12:00 or 13:00 there.
+const kyivMidday = (daysBack = 0) => {
+  const [year, month, day] = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Kyiv" }).format(new Date()).split("-").map(Number);
+  return Date.UTC(year, month - 1, day - daysBack, 10);
 };
 
-test("procurement MCP paginates confirmations", { skip: SKIP_REASON }, async () => {
-  await awayFromMidnight();
+test("procurement MCP paginates confirmations", { skip: SKIP_REASON }, async (t) => {
+  // The tool reads the day at the clock of the process, so the clock stands at midday and never crosses the Kyiv midnight.
+  const midday = kyivMidday();
+  const quietDay = kyivMidday(10);
+  mock.timers.enable({ apis: ["Date"], now: quietDay });
+  t.after(() => mock.timers.reset());
   const { hose, flask, cards } = await controlExample();
   const undatedOrder = () => insertOrder([lineOf(hose, 1200)], { status_changed_at: null });
   const firstUndated = await undatedOrder();
+  const withoutDraft = (answer) => {
+    assert.deepEqual(answer.structuredContent.warnings, ["manual-purchases-untracked", "undated-confirmations"]);
+    assert.equal(linesWith(answer.content[0].text, /Закупівлі, вже зроблені вручну, я не відстежую/).length, 1);
+    assert.doesNotMatch(JSON.stringify(answer), /Kop":\d|dealerBlocks|opt\.kalyanchik/);
+    assert.doesNotMatch(answer.content[0].text, /грн|список для копіювання/);
+  };
 
-  const today = (await prepared({ confirmedToday: true })).structuredContent;
+  // A day when the only confirmed order waits for a manual check still says that hand-made purchases are not tracked.
+  const reviewed = await insertOrder([lineOf(hose, 1200)], { refund: "partial", status_changed_at: new Date(quietDay - 60_000) });
+  const reviewDay = await prepared({ confirmedToday: true, packingUah: PACKING });
+  assert.deepEqual(reviewDay.structuredContent.orders.map((draft) => [draft.orderId, draft.disposition, draft.reason, draft.primary]), [
+    [reviewed.id, "review", "refund-partial", null],
+  ]);
+  assert.equal(new Date(reviewDay.structuredContent.calculatedAt).getTime(), quietDay);
+  withoutDraft(reviewDay);
+
+  mock.timers.setTime(midday);
+  const emptyDay = await prepared({ confirmedToday: true });
+  withoutDraft(emptyDay);
+  assert.match(emptyDay.content[0].text, /На цій сторінці замовлень немає/);
+  const today = emptyDay.structuredContent;
   assert.deepEqual(today.orders, []);
   assert.equal(today.undatedCount, 1);
   assert.deepEqual(today.undated, []);
@@ -977,7 +1240,7 @@ test("procurement MCP paginates confirmations", { skip: SKIP_REASON }, async () 
   assert.deepEqual(undated.undated, [{ orderId: firstUndated.id, status: CONFIRMED, reason: "confirmation-undated" }]);
   assert.deepEqual([undated.undatedCount, undated.nextCursor, undated.warnings], [1, null, []]);
 
-  const now = Date.now();
+  const now = midday;
   const offsets = [5000, 1000, 4000, 2000, 3000, 3000];
   const created = [];
   for (const [index, offset] of offsets.entries()) {

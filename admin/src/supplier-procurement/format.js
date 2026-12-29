@@ -170,9 +170,19 @@ const sumText = (kop, detail) => {
   return detail?.knownKop ? fill(T.summary.partlyKnown, { value: uah(detail.knownKop) }) : T.common.unknown;
 };
 
+const withShare = (text, share) => (share === null ? text : `${text} (${percent(share)})`);
+
 // The known part of a margin leaves out the rows with no cost, so an unknown margin shows no part at all.
-const marginText = (kop, share, detail) =>
-  kop === null ? T.common.unknown : `${sumText(kop, detail)}${share === null ? "" : ` (${percent(share)})`}`;
+const marginText = (kop, share, detail) => (kop === null ? T.common.unknown : withShare(sumText(kop, detail), share));
+
+// An amount of one row rests on the price of its offer: an estimated price makes it an estimate of the same kind.
+const rowAmount = (kop, offer, share = null) => {
+  if (kop === null) return T.common.unknown;
+  if (offer.quality !== "estimated") return withShare(uah(kop), share);
+  const named = Object.hasOwn(T.reason, offer.reason ?? "");
+  const text = named ? fill(T.plan.estimatedBy, { value: uah(kop), reason: T.reason[offer.reason] }) : fill(T.summary.estimated, { value: uah(kop) });
+  return withShare(text, share);
+};
 
 const sumsLine = (totals) =>
   joined([
@@ -211,14 +221,19 @@ const goodsChange = (deltaKop) => {
   return fill(deltaKop > 0 ? T.comparison.goodsLess : T.comparison.goodsMore, { value: uah(Math.abs(deltaKop)) });
 };
 
+// Only a positive saving confirmed for goods and packing together lets the second variant be called cheaper.
+const isProvenCheaper = (comparison) =>
+  comparison?.basis === "goodsAndPacking" && comparison.quality === "confirmed" && comparison.savingsKop > 0;
+
 // A saving is promised only when it is positive and confirmed; an estimate, a part and a loss are called that.
-const comparisonLine = ({ alternative, comparison }) => {
+const comparisonLine = ({ primary, alternative, comparison }) => {
   if (!comparison) return null;
   const { goodsDeltaKop, packingDeltaKop, savingsKop } = comparison;
   const estimated = comparison.quality !== "confirmed";
   const named = comparison.reasons.filter((code) => code !== "split-loses-after-packing").map(reasonLabel);
   const values = {
     dispatches: alternative ? dispatchesText(alternative) : "",
+    primaryDispatches: dispatchesText(primary),
     goods: uah(goodsDeltaKop === null ? null : Math.abs(goodsDeltaKop)),
     goodsChange: goodsChange(goodsDeltaKop),
     packing: uah(packingDeltaKop === null ? null : Math.abs(packingDeltaKop)),
@@ -262,8 +277,8 @@ const rowLines = (row, index) => {
           position: line.position,
           quantity: line.quantity,
           revenue: uah(line.revenueKop),
-          cost: uah(line.costKop),
-          margin: marginText(line.marginKop, line.marginPercent),
+          cost: rowAmount(line.costKop, offer),
+          margin: rowAmount(line.marginKop, offer, line.marginPercent),
         })
       )
     : [];
@@ -278,7 +293,7 @@ const rowLines = (row, index) => {
     ...indent([
       joined(articleParts(offer)),
       joined([...priceParts(offer), offer.costKop !== null && fill(T.offer.total, { value: uah(offer.costKop) }), ...checkParts(offer)]),
-      fill(T.plan.rowSums, { revenue: uah(row.revenueKop), margin: marginText(row.marginKop, row.marginPercent) }),
+      fill(T.plan.rowSums, { revenue: uah(row.revenueKop), margin: rowAmount(row.marginKop, offer, row.marginPercent) }),
       ...perLine,
       stockText(row.stock),
       offer.url,
@@ -365,17 +380,18 @@ const orderLines = (draft) => {
   }
   const notices = draft.warnings.map((code) => labelOf(T.orderNotice, code));
   if (!draft.primary) return [header, ...notices, T.order.nothing, ...manualLines(draft.manual)];
+  const split = isProvenCheaper(draft.comparison) ? T.split.cheaper : T.split.neutral;
   return [
     header,
     ...notices,
     "",
     T.summary.title,
     ...summaryLines(T.summary.primary, draft.primary),
-    ...(draft.alternative ? summaryLines(T.summary.alternative, draft.alternative) : []),
+    ...(draft.alternative ? summaryLines(split.summary, draft.alternative) : []),
     comparisonLine(draft),
     T.summary.dispatchNote,
     ...planLines(draft.primary, T.plan.primary, T.plan.copyPrimary),
-    ...(draft.alternative ? planLines(draft.alternative, T.plan.alternative, T.plan.copyAlternative) : []),
+    ...(draft.alternative ? planLines(draft.alternative, split.plan, split.copy) : []),
     ...manualLines(draft.manual),
   ];
 };

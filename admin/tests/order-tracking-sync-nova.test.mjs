@@ -192,6 +192,37 @@ test("legacy verification keeps the first order number even after a street or in
   }
 });
 
+test("legacy verification compares the named pickup point after a street or building number", () => {
+  for (const [department, branch, street] of [
+    ["Нова Пошта 1 Травня 22, відділення 5", "5", "1"],
+    ["Нова Пошта 1 Травня 22: відділення №7", "7", "1"],
+    ["вул. Соборна, буд. №5, відділення №1", "1", "5"],
+    ["проспект Героїв, будинок №16, відділення №4", "4", "16"],
+    ["НП 8 Березня, відділення №24", "24", "8"],
+    ["вул. 1 Травня №5: відділення: 7", "7", "5"],
+    ["вул. Свободи, будинок: №5, відділення №7", "7", "5"],
+    ["просп. Героїв, буд.: #5, відділення 7", "7", "5"],
+  ]) {
+    const recipient = { ...order, department };
+    const check = (WarehouseRecipientNumber) => assess(recipient, { ...row, WarehouseRecipientNumber }, at);
+    assert.equal(check(street).stage, "mismatch", department);
+    assert.equal(check(branch).stage, "delivered", department);
+    const wrong = { ...row, PhoneRecipient: "", WarehouseRecipientNumber: street };
+    const observed = observe({ ttn, confirmedFor: "recipient" }, recipient, new Map([[ttn, wrong]]), "recipient", at);
+    assert.equal(observed.confirmedFor, null, department);
+    assert.deepEqual(observed.carrier.conflicts, { branch: "recipient" }, department);
+  }
+});
+
+test("status six falls back to the ordered pickup number when the carrier only supplies a transit label", () => {
+  const recipient = { ...order, department: "НП: 8 Березня, буд. №16: відділення: №42" };
+  const transit = { ...row, StatusCode: 6, RecipientDateTime: "", WarehouseRecipientNumber: "" };
+  assert.equal(assess(recipient, { ...transit, Status: arrival }, at).stage, "accepted");
+  for (const other of ["8", "16"]) {
+    assert.equal(assess(recipient, { ...transit, Status: arrival.replace("-42", "-" + other) }, at).stage, "unknown");
+  }
+});
+
 test("an unstructured description alone is not a branch conflict", () => {
   for (const WarehouseRecipient of ["вул. Соборна, 31", "Доставка кур’єром", "Пункт видачі"]) {
     assert.equal(assessWith({ WarehouseRecipient }).stage, "delivered");

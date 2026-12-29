@@ -8,7 +8,7 @@ const scalar = (value) => typeof value === "string" || Number.isInteger(value);
 
 const branchEvidence = (department, { number, ordered }) => {
   const description = scalar(department) ? String(department).trim() : "";
-  const point = warehousePoint(description);
+  const point = warehousePoint(description, ordered);
   const supplied = number && number !== "0";
   const numeric = supplied && scalar(number) ? String(number) : null;
   const branch = numeric ?? point.branch ?? point.numbers[0] ?? null;

@@ -9,7 +9,10 @@ const regionName = /^[а-яіїєґ-]{2,24}[сцз]ька$/iu;
 const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|астю|\.)?(?=$|[\s,)])/giu;
 const regions = (value) => new Set(Array.from(value.matchAll(regionLabel), ([, name]) =>
   name.toLowerCase().replace(/[’'ʼ]/gu, "").replace(/([сцз]ьк)(?:ій|ої|ою|у)$/u, "$1а")));
-const streetLabel = /(?:^|[\s,:])(?:вул(?:иця)?|пров(?:улок)?|просп(?:ект)?|буд(?:инок)?|ул(?:ица)?|street)(?:\.|\s)/iu;
+const streetType = /(?:^|[\s,:])(?:вул(?:иця)?|пров(?:улок)?|просп(?:ект)?|буд(?:инок)?|ул(?:ица)?|street)/iu;
+const streetLabel = new RegExp(streetType.source + String.raw`[.\s]`, "iu");
+const houseNumberPrefix = new RegExp(streetType.source + String.raw`(?:[.:\s](?:\s*\d+[- ])?[\p{L}’'ʼ.:\s-]*)?$`, "iu");
+const datedStreet = /^(?:(?:нп|нова пошта)(?:\s*:)?\s*)?\d+(?:-|\s+)\p{L}/iu;
 const branchNumber = /(?:^|[№#]|(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*:)?(?:\s*[№#])?)\s*((\d+)[^\s:;,().]*)/giu;
 const warehouseHeading = (value) => {
   const street = value.search(streetLabel);
@@ -29,13 +32,29 @@ const warehouseHeading = (value) => {
   }
   return { heading, numbers, first };
 };
+const orderHeading = (value) => {
+  let fallback = null;
+  for (const { index, 1: label, 3: digits } of value.matchAll(branchNumber)) {
+    const before = value.slice(0, index);
+    const [intro] = value.slice(index).split(streetLabel, 1);
+    if (datedStreet.test(intro) || (!label && houseNumberPrefix.test(before))) {
+      fallback ??= digits;
+      continue;
+    }
+    if (!fallback && !streetLabel.test(before)) break;
+    if (label) return warehouseHeading(value.slice(index));
+    fallback = digits;
+    break;
+  }
+  return fallback ? { heading: "", numbers: [], first: fallback } : warehouseHeading(value);
+};
 const warehouseLabel = /^(?:[\p{L}’'ʼ. -]+[,:]\s*)?(?:(?:нп|мобільне)\s+)?(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*:)?\s*/iu;
 const lockerLabel = /поштомат|почтомат/iu;
 const branchLabel = /відділення|отделение/iu;
-const warehousePoint = (value) => {
+const warehousePoint = (value, ordered) => {
   const normalized = value.replace(/(["'])нова пошта\1|«нова пошта»/giu, " ")
     .replace(/^(\d+)-ше\s+відділення(?=$|[\s:;,().])/iu, "Відділення №$1");
-  const { heading, numbers, first } = warehouseHeading(normalized);
+  const { heading, numbers, first } = ordered ? orderHeading(normalized) : warehouseHeading(normalized);
   if (lockerLabel.test(heading) && branchLabel.test(heading)) return { first, numbers, ambiguous: true };
   const [prefix = "", label] = warehouseLabel.exec(heading) ?? [];
   const kind = lockerLabel.test(label) ? "locker" : branchLabel.test(label) ? "warehouse" : null;

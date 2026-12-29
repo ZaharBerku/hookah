@@ -1206,6 +1206,9 @@ test("a lookup forbidden for the token is logged and does not block the order", 
     logged.some(([text]) => /lacks the Order "find" permission/.test(text))
   );
   assert.doesNotMatch(inspect(logged, { depth: null }), /private-buyer/);
+  const lookup = await placeOrder(request({ replayOnly: true }), deps());
+  assert.deepEqual(lookup, { status: 502, body: { error: "UPSTREAM_ERROR" } });
+  assert.equal(created().length, 1);
 });
 
 test("rejected attempts that reach Strapi use a budget they never get back", async () => {

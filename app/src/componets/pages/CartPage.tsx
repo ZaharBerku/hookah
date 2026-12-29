@@ -13,7 +13,7 @@ import { useEffect, useState } from "react";
 
 import { useStores } from "@/hooks";
 import { markCheckoutEntry } from "@/lib/cartAnalytics";
-import { readPendingOrderKey } from "@/utils/helpers";
+import { unresolvedOrder } from "@/utils/helpers/pendingOrder";
 import { useRouter } from "@/utils/navigation";
 
 const ListCartCard = dynamic(() => import("../organisms/ListCartCard"), {
@@ -45,7 +45,7 @@ const CartPage = observer(() => {
   };
 
   useEffect(() => {
-    setHasPendingOrder(readPendingOrderKey() !== null);
+    setHasPendingOrder(unresolvedOrder() !== null);
     void refetchProductsInTheCart({ locale });
     return cart.promo.connect();
   }, [cart.promo, locale, refetchProductsInTheCart]);

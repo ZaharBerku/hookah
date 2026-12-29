@@ -4,6 +4,7 @@ import { afterEach, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createContext, runInContext } from "node:vm";
 
+import { load } from "./helpers/load-ts.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const React = appRequire("react");
@@ -74,6 +75,7 @@ function openDocument({
   products = catalog,
   promoCookie = "",
   preview,
+  place,
   send
 } = {}) {
   const sent = [];
@@ -97,7 +99,7 @@ function openDocument({
   globalThis.fetch = async (url, init) => {
     if (url === "/api/promocode") return preview(JSON.parse(init.body));
     requests.push(JSON.parse(init.body));
-    const answer = answers.shift();
+    const answer = place ? await place(requests.at(-1)) : answers.shift();
     if (answer instanceof Error) throw answer;
     return {
       ok: answer.status >= 200 && answer.status < 300,
@@ -312,7 +314,7 @@ function openDocument({
       if (strictMode) for (const effect of mounted) effect();
       await setImmediate();
     },
-    submit: () => formik.onSubmit(values),
+    submit: (overrides) => formik.onSubmit({ ...values, ...overrides }),
     /** One mounted product page; each render runs its effects like React does on changed deps. */
     productPage() {
       const { WrapperProduct } = load(
@@ -1310,6 +1312,229 @@ async function quotedTimeout(storage) {
   return doc;
 }
 
+function delayedOrder(refusal, status) {
+  const { placeOrder } = load(resolve(src, "lib/placeOrder.ts"));
+  let first;
+  let committed;
+  let slots = 0;
+  const calls = [];
+  const deps = {
+    rateLimit: () => {
+      slots++;
+      return { allowed: true, release: () => slots-- };
+    },
+    graphql: async (query, variables) => {
+      const op = query.definitions[0].name.value;
+      calls.push(op);
+      if (op === "GetOrderByKey")
+        return { data: { orders: { data: committed ? [committed] : [] } } };
+      if (op === "GetOrderProducts" && (!first || refusal !== "MISSING"))
+        return { data: { products: { data: catalog } } };
+      if (!first) {
+        first = variables.data;
+        throw new Error("Timed out during reservation");
+      }
+      committed = {
+        id: "74",
+        attributes: {
+          ...first,
+          createdAt: first.publishedAt,
+          notifiedAt: first.publishedAt,
+          stockReserved: true,
+          status,
+          order: [
+            {
+              ...tobacco.attributes,
+              price: 123.45,
+              quantity: 2,
+              discount: 0,
+              promoPricing: { status: "cost", packingKop: 2000 }
+            },
+            {
+              ...coal.attributes,
+              quantity: 1,
+              promoPricing: { status: "fallback", packingKop: 0 }
+            }
+          ]
+        }
+      };
+      if (op === "GetOrderProducts")
+        return { data: { products: { data: [] } } };
+      const details = {
+        code: refusal,
+        items: [{ compositeId: "101-blend", missing: true }]
+      };
+      return { errors: [{ extensions: { error: { details } } }] };
+    }
+  };
+  return {
+    place: (input) => placeOrder(input, deps),
+    slots: () => slots,
+    calls
+  };
+}
+
+for (const refusal of [
+  "PROMOCODE_CHANGED",
+  "PROMOCODE_INVALID",
+  "OUT_OF_STOCK",
+  "MISSING",
+  "INVALID_ORDER"
+]) {
+  test(`a refused retry recovers the original receipt without another reservation (${refusal})`, async () => {
+    const cms = delayedOrder(refusal);
+    const doc = await checkoutWithBasket({
+      promoCookie: "WINTER",
+      preview: () => Response.json(offer()),
+      place: cms.place
+    });
+    await doc.submit();
+    assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+    await doc.submit();
+    const [original] = doc.requests;
+    assert.deepEqual(doc.requests, [
+      original,
+      original,
+      { ...original, replayOnly: true }
+    ]);
+    assert.equal(
+      cms.calls.filter((op) => op === "CreateOrder").length,
+      refusal === "MISSING" ? 1 : 2
+    );
+    assert.equal(cms.calls.at(-1), "GetOrderByKey");
+    assert.equal(cms.slots(), 0);
+    assert.deepEqual(
+      doc
+        .events("purchase")
+        .map(({ transaction_id, value }) => [transaction_id, value]),
+      [["74", 366.9]]
+    );
+    assert.equal(doc.modal.opened.at(-1), "completed");
+    assert.equal(pendingOrder(), null);
+  });
+}
+
+test("a refused retry checks the prior status and changed contact before returning a receipt", async () => {
+  for (const [status, expected] of [
+    ["Skasovano", "previousCancelled"],
+    ["Vikonano", "previousCompleted"],
+    [undefined, "alreadyAccepted"]
+  ]) {
+    const doc = await checkoutWithBasket({
+      place: delayedOrder("MISSING", status).place
+    });
+    await doc.submit();
+    await doc.submit({ name: "Alex" });
+    assert.equal(doc.requests[2]?.replayOnly, true);
+    assert.equal(doc.toasts.at(-1), "CheckOut." + expected);
+    assert.deepEqual(doc.events("purchase"), []);
+    assert.equal(doc.cart.totalProductsQuantity, 3);
+    assert.equal(pendingOrder(), null);
+  }
+});
+
+test("a refused retry persists lookup-only before sending and keeps the original deadline through errors and reload", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const storage = memoryStorage();
+  const doc = await quotedTimeout(storage);
+  const original = pendingOrder();
+  const session = window.sessionStorage;
+  t.mock.timers.tick(110_000);
+  const lookup = Promise.withResolvers();
+  doc.answers.push(
+    {
+      status: 409,
+      body: {
+        error: "OUT_OF_STOCK",
+        items: [{ compositeId: "101-blend", missing: true }]
+      }
+    },
+    { status: 502, body: lookup.promise }
+  );
+  const attempt = doc.submit();
+  await setImmediate();
+  assert.deepEqual(pendingOrder(), { ...original, replayOnly: true });
+  lookup.resolve({ error: "UPSTREAM_ERROR" });
+  await attempt;
+  assert.equal(doc.cart.totalProductsQuantity, 3);
+  assert.equal(doc.cookie(), "WINTER");
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+  const reloaded = openDocument({
+    storage,
+    promoCookie: "WINTER",
+    preview: () => Response.json(offer())
+  });
+  window.sessionStorage = session;
+  await reloaded.openCheckout();
+  reloaded.answers.push(missingOrder, timedOut, missingOrder);
+  t.mock.timers.tick(10_000);
+  await reloaded.submit();
+  assert.equal(pendingOrder().key, original.key);
+  t.mock.timers.tick(1);
+  await reloaded.submit();
+  assert.equal(pendingOrder().key, original.key);
+  await reloaded.submit();
+  assert.equal(pendingOrder(), null);
+  assert.equal(reloaded.toasts.at(-1), "CheckOut.previousFailed");
+  assert.equal(reloaded.requests.length, 3);
+  assert.ok(reloaded.requests.every(({ replayOnly }) => replayOnly));
+});
+
+test("an early lookup miss after a refused retry allows a late commit to be recovered", async () => {
+  const doc = await quotedTimeout();
+  doc.answers.push(
+    { status: 409, body: { error: "PROMOCODE_CHANGED" } },
+    missingOrder
+  );
+  await doc.submit();
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+  assert.equal(doc.cart.promo.changed, false);
+  assert.equal(pendingOrder().replayOnly, true);
+  doc.answers.push({ status: 200, body: { ok: true, receipt } });
+  await doc.submit();
+  assert.deepEqual(doc.requests[3], { ...doc.requests[0], replayOnly: true });
+  assert.equal(doc.events("purchase").length, 1);
+  assert.equal(pendingOrder(), null);
+});
+
+for (const [status, error] of [
+  [429, "RATE_LIMITED"],
+  [429, "ORDER_LIMIT"],
+  [503, "ORDERS_PAUSED"]
+]) {
+  test(`a known refusal allows edits after a first attempt but preserves earlier uncertainty (${error})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const refusal = { status, body: { error, retryAfterSeconds: 60 } };
+    const doc = await checkoutWithBasket({
+      promoCookie: "WINTER",
+      preview: () => Response.json(offer())
+    });
+    doc.answers.push(refusal, timedOut);
+    await doc.submit();
+    doc.cart.promo.edit("");
+    await doc.submit();
+    assert.equal(doc.requests[1].replayOnly, undefined);
+    assert.equal(doc.requests[1].promocode, undefined);
+    assert.equal(
+      doc.requests[1].idempotencyKey,
+      doc.requests[0].idempotencyKey
+    );
+    const original = pendingOrder();
+    t.mock.timers.tick(90_000);
+    doc.answers.push(refusal);
+    await doc.submit();
+    assert.equal(pendingOrder().startedAt, original.startedAt);
+    doc.cart.decrementNumberOfProductInCart("101-blend");
+    doc.answers.push(missingOrder);
+    await doc.submit();
+    assert.deepEqual(doc.requests.at(-1), {
+      ...doc.requests[1],
+      replayOnly: true
+    });
+    assert.equal(pendingOrder().key, original.key);
+  });
+}
+
 test("a lookup miss after removing the code keeps the original order until its receipt arrives", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const doc = await quotedTimeout();
@@ -1320,7 +1545,7 @@ test("a lookup miss after removing the code keeps the original order until its r
   doc.answers.push(missingOrder);
   await doc.submit();
   assert.deepEqual(doc.requests[1], { ...original, replayOnly: true });
-  assert.equal(doc.toasts.at(-1), "CheckOut.retryShortly");
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
   assert.equal(pendingOrder().key, original.idempotencyKey);
   assert.equal(doc.events("purchase").length, 0);
   const sold = {
@@ -1353,7 +1578,7 @@ test("a lookup miss after reload releases a never-created order only after the l
   t.mock.timers.tick(15_000);
   doc.answers.push(missingOrder);
   await doc.submit();
-  assert.equal(doc.toasts.at(-1), "CheckOut.retryShortly");
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
   const session = window.sessionStorage;
   const reloaded = openDocument({ storage });
   window.sessionStorage = session;
@@ -1366,7 +1591,7 @@ test("a lookup miss after reload releases a never-created order only after the l
   t.mock.timers.tick(1);
   delayed.resolve(missingOrder.body);
   await check;
-  assert.equal(reloaded.toasts.at(-1), "CheckOut.retryShortly");
+  assert.equal(reloaded.toasts.at(-1), "CheckOut.maybeAccepted");
   assert.equal(pendingOrder().key, original.idempotencyKey);
   await reloaded.submit();
   assert.deepEqual(reloaded.requests, [
@@ -1395,7 +1620,7 @@ test("a legacy key-only entry stays lookup-only with a frozen basket across relo
   const first = doc.requests[0];
   assert.equal(first.idempotencyKey, key);
   assert.equal(first.replayOnly, true);
-  assert.equal(doc.toasts.at(-1), "CheckOut.retryShortly");
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
   const reloaded = openDocument({ storage });
   window.sessionStorage = session;
   await reloaded.openCheckout();

@@ -23,6 +23,7 @@ export type PendingOrder = {
   identity?: OrderIdentity;
   startedAt?: number;
   replayOnly?: boolean;
+  refused?: boolean;
 };
 
 const orderIdentity = (value?: OrderIdentity): OrderIdentity | undefined => {
@@ -41,14 +42,16 @@ const pendingOrder = ({
   key,
   identity,
   startedAt,
-  replayOnly
+  replayOnly,
+  refused
 }: PendingOrder): PendingOrder => ({
   key,
   identity: orderIdentity(identity),
   ...(typeof startedAt === "number" &&
     Number.isSafeInteger(startedAt) &&
     startedAt >= 0 && { startedAt }),
-  ...(replayOnly === true && { replayOnly })
+  ...(replayOnly === true && { replayOnly }),
+  ...(refused === true && { refused })
 });
 
 export const readPendingOrder = (): PendingOrder | null =>
@@ -62,6 +65,9 @@ export const readPendingOrder = (): PendingOrder | null =>
   }, null);
 
 export const readPendingOrderKey = () => readPendingOrder()?.key ?? null;
+
+export const unresolvedOrder = (saved = readPendingOrder()) =>
+  saved?.refused ? null : saved;
 
 export const savePendingOrder = (attempt: PendingOrder) =>
   withStorage(
@@ -84,13 +90,16 @@ export const prepareOrderAttempt = async ({
   checkStock,
   createKey = createIdempotencyKey
 }: {
-  current: string | null;
+  current: string | PendingOrder | null;
   checkStock: () => Promise<boolean>;
   createKey?: () => string;
 }): Promise<string | null> => {
-  const pending = current ?? readPendingOrderKey();
-  if (pending === null && !(await checkStock())) return null;
-  const key = pending ?? createKey();
+  const saved =
+    typeof current === "string"
+      ? { key: current }
+      : current ?? readPendingOrder();
+  if (!unresolvedOrder(saved) && !(await checkStock())) return null;
+  const key = saved?.key ?? createKey();
   if (readPendingOrderKey() !== key) savePendingOrderKey(key);
   return key;
 };

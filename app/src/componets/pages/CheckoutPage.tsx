@@ -27,18 +27,17 @@ import {
 } from "@/lib/checkoutForm";
 import { formatRetryTime } from "@/lib/retryTime";
 import type { CheckoutEntry } from "@/lib/storefrontAnalytics";
+import { submitOrder } from "@/lib/submitOrder";
 import {
   clearPendingOrderKey,
   getLocale,
-  prepareOrderAttempt,
-  readPendingOrderKey,
-  shouldKeepIdempotencyKey
+  prepareOrderAttempt
 } from "@/utils/helpers";
 import {
   type OrderIdentity,
   type PendingOrder,
   readPendingOrder,
-  savePendingOrder
+  unresolvedOrder
 } from "@/utils/helpers/pendingOrder";
 import { modalNames } from "@/utils/variables";
 
@@ -83,7 +82,8 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
     if (isSubmitting.current) return;
     isSubmitting.current = true;
     try {
-      const pending = attempt.current ?? readPendingOrder();
+      const saved = attempt.current ?? readPendingOrder();
+      const pending = unresolvedOrder(saved);
       const identity = (): OrderIdentity => ({
         items: cart.orderItems,
         promocode: promo.name || undefined,
@@ -109,7 +109,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         return;
       }
       const key = await prepareOrderAttempt({
-        current: pending?.key ?? null,
+        current: saved,
         checkStock: async () => {
           if (!cart.refreshedWithin(FRESH_STOCK_MS)) {
             const refresh = refetchProductsInTheCart({ locale: language });
@@ -144,39 +144,23 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         pending && !pending.identity
           ? { items: cart.orderItems, promocode: promo.name || undefined }
           : confirmed;
-      const sentAt = Date.now();
-      const startedAt = replayOnly
-        ? Math.min(pending?.startedAt ?? sentAt, sentAt)
-        : sentAt;
-      attempt.current = { key, identity: order, startedAt, replayOnly };
-      savePendingOrder(attempt.current);
-      const response = await fetch("/api/sendOrder", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...toOrderContact(values),
-          idempotencyKey: key,
-          locale: language,
-          ...order,
-          ...(replayOnly && { replayOnly: true })
-        })
+      const { response, result, keepKey } = await submitOrder({
+        key,
+        order,
+        contact: toOrderContact(values),
+        locale: language,
+        pending,
+        replayOnly,
+        remember: (next) => {
+          attempt.current = next;
+        }
       });
-      const result = (await response.json().catch(() => null)) ?? {};
       setPaused(result.error === "ORDERS_PAUSED");
       const retryTime =
         result.error === "ORDER_LIMIT"
           ? formatRetryTime(result.retryAfterSeconds, locale)
           : null;
       setLimitedUntil(retryTime);
-      const keepKey = shouldKeepIdempotencyKey(
-        response.status,
-        result.error,
-        sentAt - startedAt
-      );
-      if (!keepKey) {
-        attempt.current = null;
-        clearPendingOrderKey();
-      }
       if (response.ok) {
         trackPurchase(result.receipt, cart);
         if (JSON.stringify(cart.orderItems) !== JSON.stringify(order.items)) {
@@ -194,7 +178,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         toast.error(t("CheckOut.ordersPaused"), {
           duration: ALREADY_ACCEPTED_TOAST_MS
         });
-      } else if (result.error === "OUT_OF_STOCK") {
+      } else if (result.error === "OUT_OF_STOCK" && !keepKey) {
         const names = (result.items || []).map((item: any) => {
           const name =
             item.name ||
@@ -204,11 +188,11 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         });
         notifyUnavailable(names.filter(Boolean));
         await refetchProductsInTheCart();
-      } else if (result.error === "PROMOCODE_CHANGED") {
+      } else if (result.error === "PROMOCODE_CHANGED" && !keepKey) {
         const refresh = refetchProductsInTheCart();
         promo.refreshChanged();
         await refresh;
-      } else if (result.error === "PROMOCODE_INVALID") {
+      } else if (result.error === "PROMOCODE_INVALID" && !keepKey) {
         if (promo.name === order.promocode) promo.invalidate();
         toast.error(t("CheckOut.promocodeInvalid"));
       } else if (result.error === "INVALID_ORDER") {
@@ -242,7 +226,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         toast.error(t("CheckOut.previousFailed"));
       } else if (result.error === "ORDER_NOT_FOUND") {
         toast.error(
-          t(keepKey ? "CheckOut.retryShortly" : "CheckOut.previousFailed")
+          t(keepKey ? "CheckOut.maybeAccepted" : "CheckOut.previousFailed")
         );
       } else if (result.error === "IDEMPOTENCY_CONFLICT") {
         toast.error(
@@ -259,7 +243,9 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       } else {
         toast.error(
           t(
-            response.status >= 500 ? "CheckOut.maybeAccepted" : "CheckOut.error"
+            pending || response.status >= 500
+              ? "CheckOut.maybeAccepted"
+              : "CheckOut.error"
           )
         );
       }
@@ -269,7 +255,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       );
     } finally {
       isSubmitting.current = false;
-      setHasPendingOrder(attempt.current !== null);
+      setHasPendingOrder(unresolvedOrder(attempt.current) !== null);
     }
   };
 
@@ -292,7 +278,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   });
 
   useEffect(() => {
-    setHasPendingOrder(readPendingOrderKey() !== null);
+    setHasPendingOrder(unresolvedOrder() !== null);
     checkoutEntry.current ??= takeCheckoutEntry();
     void refetchProductsInTheCart({ locale: language });
     const disconnect = promo.connect();

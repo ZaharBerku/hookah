@@ -118,6 +118,15 @@ function restoreEntry(posthog: PostHog, landing: AnalyticsPage) {
     r: (landing.referrer || "$direct").slice(0, 1000)
   };
   posthog.register_once({ $initial_person_info: props });
+  posthog.sessionPersistence?.register_once(
+    {
+      $referrer: props.r,
+      $referring_domain: landing.referrer
+        ? new URL(landing.referrer).host
+        : "$direct"
+    },
+    undefined
+  );
   const session = posthog.sessionManager?.checkAndGetSessionAndWindowId(
     false,
     landing.at.getTime()
@@ -148,6 +157,24 @@ const cleanAddresses = (properties: Properties): Properties =>
       cleanValue(value)
     ])
   );
+
+const storedAddresses = [
+  "$initial_person_info",
+  "$client_session_props",
+  "$referrer"
+];
+
+/** The SDK stores the raw address of the page on which it starts a session. This cleans it before it reaches the disk. */
+function cleanStorage(posthog: PostHog) {
+  posthog.onSessionId(() => {
+    for (const storage of [posthog.persistence, posthog.sessionPersistence]) {
+      const addresses = Object.entries(storage?.props ?? {}).filter(([key]) =>
+        storedAddresses.includes(key)
+      );
+      storage?.register(cleanAddresses(Object.fromEntries(addresses)));
+    }
+  });
+}
 
 // The SDK derives these from the address on which the session or the visitor was first seen.
 const entries = [
@@ -243,8 +270,9 @@ function loadPostHog(failed: () => void) {
             name: publicRequest(request.name)
           })
         },
-        // The SDK would read them from the raw address of a private page.
+        // The SDK would take them from the raw addresses of private pages.
         save_campaign_params: false,
+        save_referrer: false,
         capture_pageview: false,
         before_send(event) {
           if (replay && event?.event === "$pageview") {
@@ -264,6 +292,7 @@ function loadPostHog(failed: () => void) {
       } catch {
         // Storage can be blocked even when capture is available.
       }
+      tryBrowser(() => cleanStorage(posthog));
       followPages(posthog);
       for (const [event, properties, page, timestamp] of pending.splice(0)) {
         const url = new URL(page.href);

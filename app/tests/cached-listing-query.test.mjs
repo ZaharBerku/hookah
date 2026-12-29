@@ -258,6 +258,10 @@ const LITERAL = /^(?:"([^"]*)"|'([^']*)'|`([^`$]*)`)$/;
 const CONSTANTS = { PAGE_PARAM, SORT_PARAM };
 // Reads that never change a listing's server HTML, or that the scan cannot name.
 const ALLOWED_READS = new Map([
+  [
+    "lib/accountReturn.ts returnTo",
+    "address of the account page, read when the language is switched"
+  ],
   ["lib/posthog.ts ScCid", "ad click id, read by analytics in the browser"],
   ["lib/posthog.ts SsCid", "ad click id, read by analytics in the browser"],
   ["lib/posthog.ts key", "campaign names, read by analytics in the browser"],

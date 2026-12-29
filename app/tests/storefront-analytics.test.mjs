@@ -47,6 +47,7 @@ const openTab = ({
   persistenceFails = false,
   sessionStarted,
   realSdk = false,
+  disk,
   recorderFails = false
 } = {}) => {
   const win = Object.assign(new EventTarget(), {
@@ -86,7 +87,10 @@ const openTab = ({
   };
   const storage = {
     getItem: (key) => shared.data.get(key) ?? null,
-    setItem: (key, value) => change(key, String(value)),
+    setItem: (key, value) => {
+      disk?.writes.push(value);
+      change(key, String(value));
+    },
     removeItem: (key) => change(key, null)
   };
   Object.defineProperty(win, "localStorage", {
@@ -125,7 +129,7 @@ const openTab = ({
       },
       get "posthog-js"() {
         imports.push("posthog-js");
-        if (realSdk) return loadPostHogSdk(win, document, posthog);
+        if (realSdk) return loadPostHogSdk(win, document, posthog, disk);
         if (importFails && imports.length === 1)
           throw new Error("Chunk failed");
         return {
@@ -147,8 +151,12 @@ const openTab = ({
               Object.assign(registered, structuredClone(props)),
             sessionPersistence: {
               register: (props) =>
-                Object.assign(session, structuredClone(props))
+                Object.assign(session, structuredClone(props)),
+              register_once: (props) => {
+                for (const key in props) registered[key] ??= props[key];
+              }
             },
+            onSessionId: (changed) => changed("current"),
             register_for_session: (props) =>
               Object.assign(session, structuredClone(props)),
             sessionManager: {
@@ -1124,10 +1132,35 @@ test("companion list events also reach PostHog when asked, other part lists stay
   assert.equal(tab.events("view_item_list").length, 2);
 });
 
-function loadPostHogSdk(win, document, result) {
+/** What a browser keeps for the SDK between two pages, with every value that was ever written. */
+const openDisk = () => ({ cookies: new Map(), session: new Map(), writes: [] });
+
+function connectDisk(win, document, { cookies, session, writes }) {
+  Object.defineProperty(document, "cookie", {
+    get: () => [...cookies].map((pair) => pair.join("=")).join("; "),
+    set(text) {
+      writes.push(text);
+      const [name, value] = text.split(";")[0].split(/=(.*)/);
+      const expires = text.match(/expires=([^;]+)/i)?.[1];
+      if (expires && Date.parse(expires) <= Date.now()) cookies.delete(name);
+      else cookies.set(name, value);
+    }
+  });
+  win.sessionStorage = {
+    getItem: (key) => session.get(key) ?? null,
+    setItem: (key, value) => {
+      writes.push(value);
+      session.set(key, String(value));
+    },
+    removeItem: (key) => session.delete(key)
+  };
+}
+
+function loadPostHogSdk(win, document, result, disk) {
   Object.defineProperty(document, "URL", { get: () => win.location.href });
+  if (disk) connectDisk(win, document, disk);
+  else document.cookie = "";
   Object.assign(document, {
-    cookie: "",
     documentElement: {},
     body: {},
     location: win.location,
@@ -1136,12 +1169,19 @@ function loadPostHogSdk(win, document, result) {
   });
   const navigator = { userAgent: "Mozilla/5.0 Chrome/130.0", language: "en" };
   const idle = () => 0;
+  const timers = disk
+    ? { setTimeout, clearTimeout, setInterval, clearInterval }
+    : {
+        setTimeout: idle,
+        clearTimeout: idle,
+        setInterval: idle,
+        clearInterval: idle
+      };
   Object.assign(win, {
     document,
     navigator,
     screen: { width: 390, height: 844 },
-    setTimeout: idle,
-    setInterval: idle
+    ...timers
   });
   const exports = {};
   const sandbox = createContext({
@@ -1160,10 +1200,7 @@ function loadPostHogSdk(win, document, result) {
     crypto: globalThis.crypto,
     TextEncoder,
     exports,
-    setTimeout: idle,
-    clearTimeout: idle,
-    setInterval: idle,
-    clearInterval: idle,
+    ...timers,
     fetch: async () => ({ ok: true, status: 200, json: async () => ({}) })
   });
   runInContext(readFileSync(appRequire.resolve("posthog-js"), "utf8"), sandbox);
@@ -1172,7 +1209,7 @@ function loadPostHogSdk(win, document, result) {
   sdk.init = (key, config) =>
     init(key, {
       ...config,
-      persistence: "memory",
+      ...(!disk && { persistence: "memory" }),
       disable_external_dependency_loading: true,
       advanced_disable_flags: true,
       remote_config_refresh_interval_ms: 0,
@@ -1773,6 +1810,135 @@ test("campaign values of a private address never reach the installed SDK's event
   assert.equal(search.$session_entry_url, shop + "/uk/account");
   assert.equal(search.utm_source, "lab");
   assert.doesNotMatch(JSON.stringify(captured), /secret|fixture|returnTo/);
+});
+
+const secrets = /secret|fixture|example\.test|returnTo|orders(?:\/|%2F)\d/;
+const sdkKey = "ph_phc_test_posthog";
+const stored = ({ shared, disk }) => ({
+  local: JSON.parse(shared.data.get(sdkKey)),
+  session: JSON.parse(disk.session.get(sdkKey)),
+  cookie: JSON.parse(decodeURIComponent(disk.cookies.get(sdkKey)))
+});
+
+async function browse(t, { address, referrer, shared = origin() }) {
+  const disk = openDisk();
+  const tab = openTab({ env: posthogEnv, realSdk: true, shared, disk });
+  tab.win.location.href = shop + address;
+  if (referrer) tab.document.referrer = shop + referrer;
+  await tab.mountPostHog();
+  await tab.interact();
+  t.mock.timers.tick(1000);
+  return {
+    ...tab,
+    go: (path) => {
+      tab.win.history.pushState({}, "", shop + path);
+      t.mock.timers.tick(1000);
+    },
+    read: () => stored({ shared, disk }),
+    writes: () => disk.writes.join("\n")
+  };
+}
+
+test("a session renewed on a private page leaves only its clean address in the installed SDK's storage", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout", "setInterval"],
+    now: 1700000000000
+  });
+  for (const path of privatePages)
+    for (const minutes of [31, 45, 24 * 60]) {
+      const visit = await browse(t, { address: "/uk?utm_source=lab&gclid=ad" });
+      const { sessionId } = visit.read().local.$client_session_props;
+      visit.go(path + secretCampaign);
+      t.mock.timers.tick(minutes * 60 * 1000);
+      visit.trackCommerceEvent("purchase", receipt);
+      t.mock.timers.tick(1000);
+      const renewed = visit.read().local.$client_session_props;
+      assert.notEqual(renewed.sessionId, sessionId);
+      assert.deepEqual(renewed.props, {
+        u: shop + path,
+        r: "https://search.example/"
+      });
+      visit.go("/uk/hookah");
+      visit.trackSearch("mint");
+      t.mock.timers.tick(1000);
+      const [, search] = visit.posthog.captured.at(-1);
+      assert.equal(search.$session_id, renewed.sessionId);
+      assert.equal(search.$session_entry_url, shop + path);
+      assert.deepEqual([search.utm_source, search.gclid], ["lab", "ad"]);
+      const { local, session, cookie } = visit.read();
+      assert.equal(session.utm_source, "lab");
+      for (const kept of [local, cookie])
+        assert.equal(
+          kept.$initial_person_info.u,
+          shop + "/uk?utm_source=lab&gclid=ad"
+        );
+      assert.doesNotMatch(visit.writes(), secrets, path + minutes);
+    }
+});
+
+test("a private entry and a private referrer stay clean in the installed SDK's storage across sessions", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout", "setInterval"],
+    now: 1700000000000
+  });
+  for (const path of privatePages) {
+    const visit = await browse(t, {
+      address: path + secretCampaign,
+      referrer: "/uk/orders/1842?key=secret"
+    });
+    const entry = { u: shop + path, r: shop + "/uk/orders" };
+    const check = () => {
+      const { local, session, cookie } = visit.read();
+      assert.deepEqual(local.$client_session_props.props, entry);
+      assert.deepEqual(local.$initial_person_info, entry);
+      assert.deepEqual(cookie.$initial_person_info, entry);
+      assert.equal(session.$referrer, entry.r);
+      assert.equal(session.$referring_domain, "hookahstore.com.ua");
+      assert.doesNotMatch(visit.writes(), secrets, path);
+    };
+    check();
+    t.mock.timers.tick(31 * 60 * 1000);
+    visit.trackCommerceEvent("purchase", receipt);
+    t.mock.timers.tick(1000);
+    check();
+    visit.go("/uk/hookah?utm_source=second");
+    visit.trackSearch("mint");
+    t.mock.timers.tick(1000);
+    check();
+    const [, search] = visit.posthog.captured.at(-1);
+    assert.equal(search.utm_source, "second");
+    assert.equal(visit.read().session.utm_source, "second");
+  }
+});
+
+test("private addresses that an earlier visit left in the SDK's storage are cleaned when it starts", async (t) => {
+  t.mock.timers.enable({
+    apis: ["Date", "setTimeout", "setInterval"],
+    now: 1700000000000
+  });
+  const props = {
+    u: shop + "/uk/cart/checkout" + secretCampaign,
+    r: shop + "/uk/orders/1842?key=secret"
+  };
+  const shared = origin();
+  shared.data.set(
+    sdkKey,
+    JSON.stringify({
+      distinct_id: "visitor",
+      $sesid: [Date.now(), "earlier", Date.now() - 60_000],
+      $initial_person_info: props,
+      $client_session_props: { sessionId: "earlier", props }
+    })
+  );
+  const visit = await browse(t, { address: "/uk/hookah", shared });
+  const { local } = visit.read();
+  const clean = { u: shop + "/uk/cart/checkout", r: shop + "/uk/orders" };
+  assert.equal(local.distinct_id, "visitor");
+  assert.deepEqual(local.$initial_person_info, clean);
+  assert.deepEqual(local.$client_session_props, {
+    sessionId: "earlier",
+    props: clean
+  });
 });
 
 test("campaigns of public pages stay with the visit and its private pages", async () => {

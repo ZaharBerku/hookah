@@ -16,8 +16,10 @@ const branchEvidence = (department, { number, ordered }) => {
     (branch && !/^[1-9]\d{0,5}$/.test(branch));
   const contradictory = point.ambiguous || (point.branch && point.branch !== branch) ||
     point.numbers.some((value) => value !== branch);
-  // The first number in a free-form order can constrain the match without being safe to display.
-  if (ordered && point.first && (!point.branch || malformed || contradictory)) return { branch: point.first };
+  // Competing numbers can still share a known type. Keep both checks out of the displayed point.
+  if (ordered && point.first && (!point.branch || malformed || contradictory)) {
+    return { branch: point.first, comparisonKind: point.kind };
+  }
   if (malformed || contradictory) return { invalid: true };
   return { branch, display: numeric ?? point.branch ?? null, kind: point.kind ?? null };
 };
@@ -37,7 +39,10 @@ const location = (address, point, contacts) => {
 
   if (point.invalid) invalid.push("branch");
   const destination = { city, region, branch: point.display ?? null, kind: point.kind ?? null };
-  const values = { city: place || null, region: name ? title(name) : null, branch: point.branch ?? null, kind: destination.kind };
+  const values = {
+    city: place || null, region: name ? title(name) : null, branch: point.branch ?? null,
+    kind: point.comparisonKind ?? destination.kind,
+  };
   return { destination, values, invalid };
 };
 

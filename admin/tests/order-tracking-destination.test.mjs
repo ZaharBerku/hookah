@@ -120,25 +120,85 @@ test("a street or a conflicting order label never authorizes a blind branch chan
   }
 });
 
-test("a named pickup after an address supplies both the comparison and the displayed order point", () => {
-  for (const [department, branch, kind] of [
+test("a named pickup before or after an address supplies both the comparison and the displayed order point", () => {
+  for (const [department, branch, kind, otherBranch = "99", city = "Луцьк"] of [
     ["Нова Пошта 1 Травня 22: відділення №7", "7", "warehouse"],
     ["НП 8 Березня, відділення 24", "24", "warehouse"],
     ["1-го Травня 22, буд. #16; відділення: №4", "4", "warehouse"],
     ["вул. Соборна, буд. №5, поштомат №31: всередині відділення №18", "31", "locker"],
     ["Поштомат №31: вул. Соборна, буд. №5, відділення №18", "31", "locker"],
+    ["5 відділення", "5", "warehouse", "7", "Київ"],
+    ["НП 5 відділення", "5", "warehouse", "7", "Київ"],
+    ["1 відділення", "1", "warehouse", "5"],
+    ["5 відділення, бульвар Шевченка №8", "5", "warehouse", "8", "Київ"],
+    ["5 відділення: 8 Березня 22", "5", "warehouse", "8", "Київ"],
+    ["5 відділення 8 Березня 22", "5", "warehouse", "8", "Київ"],
+    ["НП: 5 відділення 8 березня", "5", "warehouse"],
+    ["5-те відділення", "5", "warehouse"],
+    ["5 відд., бульвар Шевченка №8", "5", "warehouse"],
+    ["вул. Соборна №8, 5 відділення", "5", "warehouse", "8", "Київ"],
+    ["Нова Пошта 5 поштомат, ТЦ №8", "5", "locker", "8", "Київ"],
+    ["Поштомат №5, ТЦ №8", "5", "locker"],
+    ["5 поштомат: всередині відділення №8", "5", "locker"],
+    ["Відділення №5, 2 відділення банку", "5", "warehouse"],
   ]) {
     const recipient = { ...order, department };
     const same = poll(initial, { WarehouseRecipientNumber: branch }, recipient);
     assert.equal(provenReceipt(same.shipment, recipientKey(recipient)), true, department);
-    const other = poll(initial, { CityRecipient: "Луцьк", WarehouseRecipientNumber: "99" }, recipient);
-    assert.deepEqual(other.review?.disputed, ["city", "branch"], department);
+    const other = poll(initial, { CityRecipient: city, WarehouseRecipientNumber: otherBranch }, recipient);
+    assert.equal(other.shipment.carrier.stage, "mismatch", department);
+    assert.equal(other.review?.phase, "pending", department);
+    assert.deepEqual(other.review.disputed, city === "Київ" ? ["branch"] : ["city", "branch"], department);
     assert.deepEqual(other.review.summary.order, { city: "Київ", region: "Київська", branch, kind }, department);
-    assert.doesNotMatch(JSON.stringify(other.review), /Травня|Березня|Соборна/);
+    assert.doesNotMatch(JSON.stringify(other.review), /Травня|Березня|Соборна|Шевченка|ТЦ|всередині/);
     const opposite = kind === "locker" ? "Відділення №" : "Поштомат №";
     const wrongKind = poll(initial, { WarehouseRecipientNumber: branch, WarehouseRecipient: opposite + branch }, recipient);
     assert.deepEqual(wrongKind.review?.disputed, ["kind"], department);
     assert.equal(provenReceipt(wrongKind.shipment, recipientKey(recipient)), false);
+  }
+});
+
+test("a number-first locker needs a fresh direct receipt after a hidden recipient redirect", () => {
+  const recipient = { ...order, department: "5 поштомат, ТЦ №8" };
+  const fields = { ...hidden, WarehouseRecipientNumber: "8" };
+  const pending = poll(initial, { ...fields, ...redirect }, recipient);
+  assert.deepEqual(pending.review?.summary, {
+    order: { city: "Київ", region: "Київська", branch: "5", kind: "locker" },
+    carrier: { city: "Київ", region: null, branch: "8", kind: null },
+    verifyRecipient: true,
+  });
+  const yes = approve(pending);
+  const repeated = poll(yes, { ...fields, ...redirect }, recipient);
+  assert.equal(repeated.review, yes.review);
+  assert.equal(repeated.shipment.carrier.stage, "redirected");
+  assert.equal(provenReceipt(repeated.shipment, recipientKey(recipient)), false);
+  assert.equal(provenReceipt(poll(repeated, fields, recipient).shipment, recipientKey(recipient)), true);
+});
+
+test("competing order points keep the first number for comparison only", () => {
+  for (const department of [
+    "5 відділення або №8", "5 відділення, №8", "5 відділення, або №8",
+    "5 відділення або 8 відділення", "5 відділення, поштомат №8", "Відділення №5 чи відділення №8",
+    "5 відділення й №8", "5 відділення, відд. №8", "5 відділення, ТЦ №9, або №8",
+  ]) {
+    const recipient = { ...order, department };
+    assert.equal(provenReceipt(poll(initial, changed, recipient).shipment, recipientKey(recipient)), true, department);
+    const wrong = poll(initial, { WarehouseRecipientNumber: "8" }, recipient);
+    assert.equal(wrong.shipment.carrier.stage, "mismatch", department);
+    assert.equal(wrong.review, null, department);
+  }
+});
+
+test("competing numbers of one pickup type cannot prove receipt at the opposite type", () => {
+  for (const [department, WarehouseRecipient] of [
+    ["Відділення №5 або 8 відділення", "Поштомат №5"],
+    ["Поштомат №5, 8 поштомат", "Відділення №5"],
+  ]) {
+    const recipient = { ...order, department };
+    const wrong = poll(initial, { ...changed, WarehouseRecipient }, recipient);
+    assert.equal(wrong.shipment.carrier.stage, "mismatch", department);
+    assert.equal(wrong.review, null, department);
+    assert.equal(provenReceipt(poll(initial, changed, recipient).shipment, recipientKey(recipient)), true, department);
   }
 });
 
@@ -157,6 +217,7 @@ test("competing carrier numbers cannot be resolved by preferring the named picku
 test("only the primary pickup heading identifies the branch, including after a label colon", () => {
   for (const WarehouseRecipient of [
     "1-ше відділення", "Відділення №1; вул. Соборна, 33", "Відділення: №1",
+    "Відділення №1, 2 відділення банку",
     "Відділення: 1: бульв. Шевченка, 5, під'їзд №2", "Пункт видачі: Відділення №1: вул. Соборна",
     "Відділення №1: вул. Київська, 24 (Відділення №12)", "Відділення №1: бульв. Шевченка, 5, під'їзд №2",
   ]) {

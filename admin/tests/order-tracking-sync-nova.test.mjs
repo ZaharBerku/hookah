@@ -192,8 +192,8 @@ test("legacy verification keeps the first order number even after a street or in
   }
 });
 
-test("legacy verification compares the named pickup point after a street or building number", () => {
-  for (const [department, branch, street] of [
+test("legacy verification compares the named pickup point on either side of a street or building number", () => {
+  for (const [department, branch, other] of [
     ["Нова Пошта 1 Травня 22, відділення 5", "5", "1"],
     ["Нова Пошта 1 Травня 22: відділення №7", "7", "1"],
     ["вул. Соборна, буд. №5, відділення №1", "1", "5"],
@@ -202,12 +202,19 @@ test("legacy verification compares the named pickup point after a street or buil
     ["вул. 1 Травня №5: відділення: 7", "7", "5"],
     ["вул. Свободи, будинок: №5, відділення №7", "7", "5"],
     ["просп. Героїв, буд.: #5, відділення 7", "7", "5"],
+    ["5 відділення, бульвар Шевченка №8", "5", "8"],
+    ["5 відділення: 8 Березня 22", "5", "8"],
+    ["5 відділення 8 Березня 22", "5", "8"],
+    ["5 поштомат, ТЦ №8", "5", "8"],
+    ["вул. Соборна №8, 5 відділення", "5", "8"],
+    ["вул. Соборна, 22 відділення 5", "5", "22"],
+    ["вул. Соборна, 8 відділення 5 біля парку", "5", "8"],
   ]) {
     const recipient = { ...order, department };
     const check = (WarehouseRecipientNumber) => assess(recipient, { ...row, WarehouseRecipientNumber }, at);
-    assert.equal(check(street).stage, "mismatch", department);
+    assert.equal(check(other).stage, "mismatch", department);
     assert.equal(check(branch).stage, "delivered", department);
-    const wrong = { ...row, PhoneRecipient: "", WarehouseRecipientNumber: street };
+    const wrong = { ...row, PhoneRecipient: "", WarehouseRecipientNumber: other };
     const observed = observe({ ttn, confirmedFor: "recipient" }, recipient, new Map([[ttn, wrong]]), "recipient", at);
     assert.equal(observed.confirmedFor, null, department);
     assert.deepEqual(observed.carrier.conflicts, { branch: "recipient" }, department);
@@ -215,11 +222,14 @@ test("legacy verification compares the named pickup point after a street or buil
 });
 
 test("status six falls back to the ordered pickup number when the carrier only supplies a transit label", () => {
-  const recipient = { ...order, department: "НП: 8 Березня, буд. №16: відділення: №42" };
   const transit = { ...row, StatusCode: 6, RecipientDateTime: "", WarehouseRecipientNumber: "" };
-  assert.equal(assess(recipient, { ...transit, Status: arrival }, at).stage, "accepted");
-  for (const other of ["8", "16"]) {
-    assert.equal(assess(recipient, { ...transit, Status: arrival.replace("-42", "-" + other) }, at).stage, "unknown");
+  for (const department of ["НП: 8 Березня, буд. №16: відділення: №42", "42 відділення, біля школи №8"]) {
+    const recipient = { ...order, department };
+    assert.equal(assess(recipient, { ...transit, Status: arrival }, at).stage, "accepted", department);
+    for (const other of ["8", "16"]) {
+      const status = arrival.replace("-42", "-" + other);
+      assert.equal(assess(recipient, { ...transit, Status: status }, at).stage, "unknown", department);
+    }
   }
 });
 

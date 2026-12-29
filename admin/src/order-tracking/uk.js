@@ -13,8 +13,27 @@ const streetType = /(?:^|[\s,:])(?:вул(?:иця)?|пров(?:улок)?|пр�
 const streetLabel = new RegExp(streetType.source + String.raw`[.\s]`, "iu");
 const houseNumberPrefix = new RegExp(streetType.source + String.raw`(?:[.:\s](?:\s*\d+[- ])?[\p{L}’'ʼ.:\s-]*)?$`, "iu");
 const datedStreet = /^(?:(?:нп|нова пошта)(?:\s*:)?\s*)?\d+(?:-|\s+)\p{L}/iu;
+const calendarStreet = new RegExp(
+  String.raw`^(?:[1-9]|[12]\d|3[01])(?:-го)?\s+(?:` +
+  "січня|лютого|березня|квітня|травня|червня|липня|серпня|вересня|жовтня|листопада|грудня|" +
+  String.raw`января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)(?!\p{L})`, "iu");
+const conjunction = /(?:або|чи|та|і|й|или|и)/u;
+const reversedPoint = new RegExp(
+  String.raw`(^|[,;:(]|\s${conjunction.source}\s)\s*(?:(?:нп|нова пошта)(?:\s*:)?\s*)?(?:[№#]\s*)?` +
+  String.raw`([1-9]\d{0,5})(?:-(?:ше|ге|тє|те|ме|е|є|ий|ій|й|ое|ее))?\s+` +
+  String.raw`(відділення|отделение|відд\.|отд\.|поштомат|почтомат|пункт(?: видачі)?)(?=$|[\s:;,().])`, "giu");
+const normalizeOrderPoints = (value) => value.replace(reversedPoint, (raw, separator, number, noun, index) => {
+  const tail = value.slice(index + raw.length).trimStart();
+  if (/^банк[уа](?!\p{L})/iu.test(tail)) return raw;
+  // Between two numbers, the noun names the following one unless that number starts a calendar date.
+  if (/^[№#\d]/u.test(tail) && !calendarStreet.test(tail)) return raw;
+  const label = /^(?:відд|отд)\.$/iu.test(noun) ? "відділення" : noun;
+  return separator + label + " №" + number;
+});
+const locationNumberPrefix = new RegExp(
+  String.raw`(?:^|[\s,;(])(?!(?:${conjunction.source}|інший)\s*$)\p{L}[\p{L}’'ʼ-]*\s*$`, "iu");
 const branchNumber = /(?:^|[№#]|(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*:)?(?:\s*[№#])?)\s*((\d+)[^\s:;,().]*)/giu;
-const warehouseHeading = (value) => {
+const warehouseHeading = (value, namedOrder = false) => {
   const street = value.search(streetLabel);
   let heading = value;
   let first = null;
@@ -24,6 +43,7 @@ const warehouseHeading = (value) => {
     const [raw, label, token, digits] = match;
     first ??= digits;
     if (!label && street >= 0 && match.index >= street) continue;
+    if (namedOrder && !label && numbers.length && locationNumberPrefix.test(value.slice(0, match.index))) continue;
     if (!numbers.length) {
       const end = value.indexOf(":", match.index + raw.length);
       if (end >= 0) heading = value.slice(0, end);
@@ -32,7 +52,8 @@ const warehouseHeading = (value) => {
   }
   return { heading, numbers, first };
 };
-const orderHeading = (value) => {
+const orderHeading = (description) => {
+  const value = normalizeOrderPoints(description);
   let fallback = null;
   for (const { index, 1: label, 3: digits } of value.matchAll(branchNumber)) {
     const before = value.slice(0, index);
@@ -41,8 +62,9 @@ const orderHeading = (value) => {
       fallback ??= digits;
       continue;
     }
-    if (!fallback && !streetLabel.test(before)) break;
-    if (label) return warehouseHeading(value.slice(index));
+    const afterAddress = fallback || streetLabel.test(before);
+    if (label) return warehouseHeading(afterAddress ? value.slice(index) : value, true);
+    if (!afterAddress) break;
     fallback = digits;
     break;
   }

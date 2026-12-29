@@ -1805,7 +1805,7 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
     const items = [await itemOf("10253"), await itemOf("10254")];
     for (const [index, product] of products.entries()) await link(product, items[index], option);
     const saved = await insertOrder(products.map((product) => lineOf(product)));
-    return async () => {
+    const read = async () => {
       const result = await resolve(saved, new Date(time.clock + 1000));
       return products.map((product) => {
         const entry = manualOf(result, product);
@@ -1814,6 +1814,9 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
         return [offer.currentCostKop, offer.previousCostKop, offer.priceScope, offer.colorSku, offer.skuStatus];
       });
     };
+    // The first variant of the draft of that order: its lists, its sums and what each dealer gets.
+    read.draft = async () => (await prepareSupplierOrder(strapi, { orderId: saved.id }, new Date(time.clock + 1000))).orders[0].primary;
+    return read;
   };
 
   return { supplier, watches, sections, cards, guest, dealer, run, interrupted, itemOf, supplierRow, setSupplier, order };
@@ -2909,7 +2912,7 @@ const savedHose = async (name) => {
     assert.deepEqual([second, (await itemOf("10253")).costPrice, (await itemOf("10254")).costPrice], [neighbour, 130, 171], "the whole card beside it and both stored costs are untouched");
     return offer;
   };
-  return { live, whole, copy, after };
+  return { live, whole, copy, after, draft: read.draft };
 };
 
 test("procurement offers let a cut copy of a dealer card dispute its SKU and its price and confirm neither", { skip: SKIP_REASON }, async () => {
@@ -3180,6 +3183,71 @@ test("procurement offers read a hidden fragment line by line, keep an amount of 
   };
   const seen = {};
   for (const [label, [page]] of Object.entries(expected)) seen[label] = [page, await after(null, page)];
+  assert.deepEqual(seen, expected);
+});
+
+test("procurement offers send the dealer no SKU where a price mark that is not rendered makes an amount with the digits its cell shows", { skip: SKIP_REASON }, async () => {
+  const { whole, copy, after, draft } = await savedHose("procurement-hidden-mark");
+  const withSku = (piece, sku) => piece.replace("<td>817</td>", `<td>${sku}</td>`);
+  const turned = (piece) =>
+    piece.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>Синий<\/td><td>(.*?)<\/td>/, "<td>$1</td><td>Синий</td>");
+  const url = `${dealerBase}10253_shlang_hornet_silikon/`;
+  // What the purchase gets for the first card, what its dealer is sent, what the operator is told of it and the purchase sum.
+  const drafted = async (piece, first) => {
+    const offer = await after(piece, first);
+    const plan = await draft();
+    const [row, beside] = plan.lists[0].rows;
+    const [block] = plan.dealerBlocks;
+    const [item, other] = block.items;
+    assert.deepEqual([plan.lists.length, plan.dealerBlocks.length, block.items.length], [1, 1, 2]);
+    assert.deepEqual([other.sku, beside.offer.warnings, beside.offer.purchaseKop], ["B-01", [], 17100], "the other card is sent and priced as before");
+    assert.doesNotMatch(JSON.stringify(block), /грн|UAH|ціна|РРЦ|hidden|review|звірк|(?<!\d)170(?!\d)/i, "the dealer copy holds no amount and no notice");
+    if (item.sku === null) assert.doesNotMatch(block.text, /(?<![\d-])817(?!\d)/, "no part of the cell is sent for a SKU");
+    return [offer, [item.model, item.color, item.sku, item.quantity, item.url], row.offer.warnings, row.offer.reason, plan.totals.purchaseKop];
+  };
+  const sent = (sku) => ["21653", "Синий", sku, 1, url];
+  const clean = [[13000, null, "card", "817", "verified"], sent("817"), [], "card-price", 30100];
+  const review = (scope = "unknown", reason = "price-unconfirmed") => [[null, null, scope, null, "review"], sent(null), ["color-sku-review"], reason, null];
+  const kept = [[null, null, "unknown", "817", "verified"], sent("817"), [], "price-unconfirmed", null];
+  const marks = {
+    "a hidden currency between the digits": "817,<span hidden>грн</span>170",
+    "a hidden currency code between the digits": "817.<span hidden>UAH</span>170",
+    "a hidden price word before the digits": "817, <span hidden>ціна:</span> 170",
+    "a hidden recommended price label before the digits": "817. <span hidden>РРЦ:</span> 170",
+    "a hidden currency split between fragments": "817,<span hidden>гр</span><i hidden>н</i>170",
+    "a hidden price word split between fragments": "817, <span hidden>ці</span><i hidden>на:</i> 170",
+    "a hidden currency between digits and the letters of a code": "170<span hidden>грн</span>AB",
+  };
+  const amount = "817<span hidden>170 грн</span>";
+  const expected = {};
+  const seen = {};
+  const check = async (label, piece, first, result) => {
+    seen[label] = await drafted(piece, first);
+    expected[label] = result;
+  };
+  for (const [name, order] of [["colour first", (piece) => piece], ["SKU first", turned]]) {
+    const first = order(whole);
+    await check(`${name}: the row whole`, null, first, clean);
+    for (const [label, mark] of Object.entries(marks)) await check(`${name}: ${label}`, null, order(withSku(whole, mark)), review());
+    await check(`${name}: a hidden currency after a shown surcharge`, null, order(withSku(whole, "817 +20<span hidden>грн</span>")), review("variantRequired", "variant-price-required"));
+    await check(`${name}: an amount that is hidden whole`, null, order(withSku(whole, amount)), kept);
+    await check(`${name}: an amount hidden whole inside the code`, null, order(withSku(whole, "8<span hidden>170 грн<br>опт</span>17")), kept);
+    await check(`${name}: hidden words that name no price`, null, order(withSku(whole, "817<span hidden>оп</span><i hidden>ис</i>")), clean);
+
+    // A copy of the card cut inside its table, behind the whole card that shows 817.
+    const [mark] = Object.values(marks);
+    await check(`${name}: a cut row with the mark beside its colour`, cutAfter(withSku(copy, mark), `<td>${mark}</td>`), first, review());
+    await check(`${name}: a cut row with the colour after the mark`, cutAfter(turned(withSku(copy, mark)), `<td>${mark}</td><td>Синий</td>`), first, review());
+    await check(`${name}: a cut SKU cell with the mark, without its colour`, cutAfter(turned(withSku(copy, mark)), `<td>${mark}</td>`), first, kept);
+    await check(
+      `${name}: a cut row with the mark beside another colour`,
+      cutAfter(turned(withSku(copy, mark)).replace(">Синий<", ">Красный<"), "<td>Красный</td>"),
+      first,
+      kept
+    );
+    await check(`${name}: a cut row with an amount hidden whole`, cutAfter(withSku(copy, amount), `<td>${amount}</td>`), first, kept);
+  }
+  await check("the whole card alone again", null, whole, clean);
   assert.deepEqual(seen, expected);
 });
 

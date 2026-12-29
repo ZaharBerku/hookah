@@ -2742,6 +2742,7 @@ export interface ApiSupplierSupplier extends Struct.CollectionTypeSchema {
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    dealerFullRunId: Schema.Attribute.String & Schema.Attribute.Private;
     enabled: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
     intervalDays: Schema.Attribute.Integer &
       Schema.Attribute.SetMinMax<

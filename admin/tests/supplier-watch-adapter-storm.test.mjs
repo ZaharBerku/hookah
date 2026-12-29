@@ -778,6 +778,9 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     return { ...site, first: item, reread, update };
   };
 
+  const fullRunIdOf = async ({ documentId }) =>
+    (await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { documentId } })).dealerFullRunId;
+
   // Commits a person's edit at the moment the crawl waits for the row that edit still holds.
   const commitWhileCrawlWaits = async (edit, startCrawl) => {
     const edited = Promise.withResolvers();
@@ -820,7 +823,9 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       stormSku: "ST-07",
       choice: null,
       runStatus: "ok",
+      fullRunId: await fullRunIdOf(supplier),
     });
+    assert.match(firstStorm.dealerEvidence.fullRunId, /^[0-9a-f-]{36}$/);
 
     const { item: nextStorm } = await run(skuPage(""));
     assert.equal(nextStorm.dealerEvidence.stormSku, null);
@@ -847,7 +852,7 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
   });
 
   test("dealer evidence drops a Storm price check that a concurrent cost edit made stale", async () => {
-    const { first, edit, skuPage, run, update } = await linkedSkuItem("Storm cost edit");
+    const { supplier, first, edit, skuPage, run, update } = await linkedSkuItem("Storm cost edit");
     assert.deepEqual([Number(first.costPrice), first.dealerEvidence.checkedCostKop], [4830, 483000]);
 
     edit.next = () => update({ costPrice: 4000 });
@@ -860,7 +865,9 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       priceCheckedAt: null,
       checkedCostKop: null,
       priceScope: "unknown",
+      fullRunId: await fullRunIdOf(supplier),
     }, "the dealer price of 4830 is not a check of the stored 4000, the SKU read stands");
+    assert.notEqual(item.dealerEvidence.fullRunId, first.dealerEvidence.fullRunId, "each full run names its own checks");
     assert.deepEqual([watch.counts.updated, watch.changedItems, watch.counts.writeErrors], [0, [], 0]);
   });
 
@@ -906,7 +913,11 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       const renumbered = await reread();
       assert.equal(result.status, "ok", JSON.stringify(result.reason));
       assert.equal(renumbered.externalId, "1641-renumbered");
-      assert.deepEqual(renumbered.dealerEvidence, visit(site, result.startedAt, "ok"), "the visit names the ID that was read, not the new one");
+      assert.deepEqual(
+        renumbered.dealerEvidence,
+        { ...visit(site, result.startedAt, "ok"), fullRunId: await fullRunIdOf(site.supplier) },
+        "the visit names the ID that was read, not the new one"
+      );
       assert.deepEqual([result.crawl.watches[0].counts.updated, result.crawl.watches[0].counts.writeErrors], [0, 0]);
     });
 
@@ -917,7 +928,11 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       const { result } = await run(skuPage('"sku": "ST-09",'));
       const changed = await reread();
       assert.deepEqual([changed.externalId, changed.model], ["1641-changed", "ST-09"]);
-      assert.deepEqual(changed.dealerEvidence, visit(site, result.startedAt, "ok"), "the code read from the page is not kept as a check");
+      assert.deepEqual(
+        changed.dealerEvidence,
+        { ...visit(site, result.startedAt, "ok"), fullRunId: await fullRunIdOf(site.supplier) },
+        "the code read from the page is not kept as a check"
+      );
       assert.deepEqual(result.crawl.watches[0].changedItems.map(({ changes }) => changes), [{ model: { from: "ST-07", to: "ST-09" } }]);
     });
   });

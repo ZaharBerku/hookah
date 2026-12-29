@@ -54,6 +54,7 @@ const SUPPLIER_FIELDS = [
   "lastFullRunStatus",
   "lastRunAt",
   "lastRunStatus",
+  "dealerFullRunId",
 ];
 
 const OWN_STOCK_FIELDS = ["product"];

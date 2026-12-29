@@ -75,7 +75,7 @@ const setup = ({
         }),
       },
       transaction: (work) => work({ trx: Object.assign(() => statement, { raw: () => null }) }),
-      query: () => ({ updateMany: async () => ({ count: 1 }) }),
+      query: () => ({ updateMany: async () => ({ count: 1 }), findOne: async () => null }),
     },
     ai: { mcp: { registerTool: (tool) => tools.set(tool.name, tool) } },
     documents(uid) {

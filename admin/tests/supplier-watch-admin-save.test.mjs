@@ -24,6 +24,7 @@ const RUN_FIELDS = [
   "lastFullRunStatus",
   "lastScheduledRunAt",
   "lastScheduledRunStatus",
+  "dealerFullRunId",
 ];
 
 describe("saving a supplier in the Content Manager", { skip: SKIP_REASON }, () => {
@@ -178,6 +179,8 @@ describe("saving a supplier in the Content Manager", { skip: SKIP_REASON }, () =
       [before.lastRunStatus, before.lastFullRunStatus, before.lastScheduledRunStatus, before.lastRunSummary],
       ["partial", "partial", "partial", { run: "this one" }]
     );
+    assert.match(before.dealerFullRunId, /^[0-9a-f-]{36}$/, "the full run stored its ID");
+    assert.equal(form().dealerFullRunId ?? null, null, "the form was opened before that ID");
 
     const shown = await save(supplier, form({ name: "Renamed", enabled: false }));
 

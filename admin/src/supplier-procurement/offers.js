@@ -193,10 +193,20 @@ const foreignCheck = (link) => {
   return stored !== null && stored !== undefined && ownEvidence(link) === null ? "identity-unconfirmed" : null;
 };
 
-// A usable full run marks every card of its supplier it did not check, and the mark stays until a run checks
-// the card: start times can repeat or go back, so they alone do not say the latest full run saw it.
-const missedFullRun = (link) =>
-  link.item.state !== "gone" && link.item.dealerEvidence?.missedFullRun === true ? "not-seen-this-run" : null;
+// A usable full run of a dealer supplier stores its ID on the supplier, and a confirmed check carries the ID stored then.
+// Start times can repeat or go back, so only a check with the supplier's ID says the latest such run counts the card.
+const outsideFullRun = (link) => {
+  const fullRunId = link.supplier.dealerFullRunId;
+  if (typeof fullRunId !== "string" || fullRunId === "" || link.item.state === "gone") return false;
+  return link.item.dealerEvidence?.fullRunId !== fullRunId;
+};
+
+// An unconfirmed visit keeps the reason of its own run, so only a confirmed check or none is refused here.
+const missedFullRun = (link) => {
+  const stored = link.item.dealerEvidence;
+  const visited = stored !== null && typeof stored === "object" && !Array.isArray(stored) && !isRunFresh(stored.runStatus);
+  return !visited && outsideFullRun(link) ? "not-seen-this-run" : null;
+};
 
 const observedAt = (item) => Math.max(toTime(item.lastSeenAt) ?? 0, toTime(item.lastPageAt) ?? 0);
 
@@ -332,7 +342,12 @@ const availability = (link, time) => {
   const unused = unusedReason(link, false);
   if (unused && unused !== REPORT_MODE) return [unused, null];
   const stale =
-    otherSupplierStaleReason(link, time) ?? missedFullRun(link) ?? foreignCheck(link) ?? unconfirmedRun(link) ?? unfinishedRun(link);
+    otherSupplierStaleReason(link, time) ??
+    missedFullRun(link) ??
+    foreignCheck(link) ??
+    unconfirmedRun(link) ??
+    unfinishedRun(link) ??
+    (outsideFullRun(link) ? "not-seen-this-run" : null);
   const verdict = linkVerdict({ ...link, fresh: stale === null });
   if (verdict.state === "stale") return [REJECTED.unknown, stale];
   if (verdict.state === "out") return [REJECTED.out, verdict.reason];

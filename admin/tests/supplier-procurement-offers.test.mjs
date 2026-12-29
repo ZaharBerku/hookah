@@ -60,6 +60,7 @@ const OFFER_KEYS = [
   "tableCheckedAt",
   "url",
 ];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const CUSTOMER_COLUMNS = /phone_number|last_name|address|department|street|promocode|ttn/i;
 const fixture = (name) => readFileSync(new URL(`./fixtures/supplier-watch/${name}`, import.meta.url), "utf8");
 
@@ -95,6 +96,13 @@ const createSupplier = (adapter, fields = {}) => {
       ...fields,
     },
   });
+};
+
+// A dealer supplier whose latest usable full run stored this ID; the documents API takes no such field.
+const identified = async (fullRunId, fields = {}) => {
+  const supplier = await createSupplier("kalyanchik-opt", fields);
+  await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { dealerFullRunId: fullRunId } });
+  return supplier;
 };
 
 const createCard = (supplier, { evidence = {}, ...fields } = {}) => {
@@ -518,6 +526,7 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
   const storm = await createSupplier("stormhookah", { priority: 20 });
 
   await t.test("absent and unknown sources keep their reasons", async () => {
+    const named = await identified("full-run-2");
     const cases = {
       gone: await linked(kalyanchik, { state: "gone", stateBeforeGone: "linked" }),
       stale: await linked(kalyanchik, { lastSeenAt: new Date(FULL.getTime() - DAY), lastPageAt: new Date(FULL.getTime() - DAY) }),
@@ -525,9 +534,15 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       noStockData: await linked(kalyanchik, { inStock: null }),
       pageError: await linked(kalyanchik, { lastPageError: { at: SEEN.toISOString(), status: 500 } }),
       pageNotRead: await linked(kalyanchik, { lastPageAt: new Date(FULL.getTime() - DAY) }),
-      missedByFullRun: await linked(kalyanchik, { evidence: { missedFullRun: true } }),
-      missedUnderAnotherId: await linked(kalyanchik, { evidence: { missedFullRun: true, externalId: "another" } }),
-      goneAndMissed: await linked(kalyanchik, { state: "gone", stateBeforeGone: "linked", evidence: { missedFullRun: true } }),
+      missedByFullRun: await linked(named, { evidence: { fullRunId: "full-run-1" } }),
+      missedBeforeIds: await linked(named),
+      missedWithoutCheck: await linked(named, { evidence: null }),
+      missedUnderAnotherId: await linked(named, { evidence: { fullRunId: "full-run-1", externalId: "another" } }),
+      missedThenVisited: await linked(named, {
+        evidence: { fullRunId: "full-run-1", runAt: new Date(SEEN.getTime() + 1000).toISOString(), runStatus: null },
+      }),
+      goneAndMissed: await linked(named, { state: "gone", stateBeforeGone: "linked", evidence: { fullRunId: "full-run-1" } }),
+      goneWithoutCheck: await linked(named, { state: "gone", stateBeforeGone: "linked", evidence: null }),
       ignored: await linked(kalyanchik, { state: "ignored", ignoredBy: "person" }),
       unlistedColour: await linked(kalyanchik, { options: hoseOptions }, "Зелений"),
       colourNotLinked: await linked(kalyanchik, { options: hoseOptions }),
@@ -564,8 +579,12 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       pageError: ["no-eligible-source", "unknown", "page-error"],
       pageNotRead: ["no-eligible-source", "unknown", "page-not-read-this-run"],
       missedByFullRun: ["no-eligible-source", "unknown", "not-seen-this-run"],
+      missedBeforeIds: ["no-eligible-source", "unknown", "not-seen-this-run"],
+      missedWithoutCheck: ["no-eligible-source", "unknown", "not-seen-this-run"],
       missedUnderAnotherId: ["no-eligible-source", "unknown", "not-seen-this-run"],
+      missedThenVisited: ["no-eligible-source", "unknown", "not-seen-this-run"],
       goneAndMissed: ["no-eligible-source", "out", "supplier-gone"],
+      goneWithoutCheck: ["no-eligible-source", "out", "supplier-gone"],
       ignored: ["no-eligible-source", "item-ignored", null],
       unlistedColour: ["no-eligible-source", "out", "option-not-listed"],
       colourNotLinked: ["no-eligible-source", "variant-required", null],
@@ -626,8 +645,12 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
     const failed = await createSupplier("kalyanchik-opt", { lastRunAt: TARGETED, lastRunStatus: "failed" });
     const blocked = await createSupplier("kalyanchik-opt", { lastRunAt: TARGETED, lastRunStatus: "blocked" });
     const other = await createSupplier("kalyanchik-opt");
+    const named = await identified("full-run-2", targeted);
+    const ofFullRun = { fullRunId: "full-run-2" };
     const current = {
       confirmed: await linked(kalyanchik),
+      ofNamedFullRun: await linked(named, { evidence: ofFullRun }),
+      targetedAfterNamedFullRun: await linked(named, { ...touched, evidence: { ...targetedEvidence, ...ofFullRun } }),
       targetedCheck: await linked(await createSupplier("kalyanchik-opt", targeted), { ...touched, evidence: targetedEvidence }),
       earlierSection: await linked(sections, { ...touched, evidence: targetedEvidence }),
       laterSection: await linked(sections, {
@@ -653,6 +676,7 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       writtenByRunning: await linked(running, { evidence: unconfirmed }),
       writtenByFailed: await linked(failed, { evidence: unconfirmed }),
       writtenByBlocked: await linked(blocked, { evidence: unconfirmed }),
+      writtenAfterNamedFullRun: await linked(named, { evidence: { ...unconfirmed, ...ofFullRun } }),
       aheadOfCard: await linked(sections, { options: hoseOptions, evidence: { ...targetedEvidence, ...colourTable } }, "Синій"),
       partialAheadOfCard: await linked(
         partialLater,
@@ -677,6 +701,11 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       otherCardUnconfirmed: await linked(kalyanchik, { evidence: { externalId: "1", runStatus: null } }),
       otherSupplierLaterRun: await linked(sections, { ...touched, evidence: { ...targetedEvidence, supplierDocumentId: other.documentId } }),
       undated: await linked(kalyanchik, { evidence: { runAt: null } }),
+      failedAfterNamedFullRun: await linked(named, { ...touched, evidence: { ...unconfirmed, ...ofFullRun } }),
+      failedOutsideNamedFullRun: await linked(named, { ...touched, evidence: { ...unconfirmed, fullRunId: "full-run-1" } }),
+      writtenOutsideNamedFullRun: await linked(named, { evidence: { ...unconfirmed, fullRunId: "full-run-1" } }),
+      writtenWithoutFullRun: await linked(named, { evidence: unconfirmed }),
+      otherCardOfNamedFullRun: await linked(named, { evidence: { ...ofFullRun, externalId: "1" } }),
     };
     const all = [...Object.values(current), ...Object.values(historical), ...Object.values(unfinished)];
     const result = await resolveProducts(all.map((entry) => entry.product));
@@ -701,6 +730,8 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       besideRunning: [13000, null, READ, "variant"],
       besideFailed: [13000, null, READ, "variant"],
       besideBlocked: [13000, null, READ, "variant"],
+      ofNamedFullRun: [13000, null, READ, "variant"],
+      targetedAfterNamedFullRun: [13000, null, TARGETED_READ, "variant"],
     });
     assert.deepEqual(prices(historical), {
       skipped: [null, 13000, null, "unknown"],
@@ -713,6 +744,7 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       writtenByRunning: [null, 13000, null, "unknown"],
       writtenByFailed: [null, 13000, null, "unknown"],
       writtenByBlocked: [null, 13000, null, "unknown"],
+      writtenAfterNamedFullRun: [null, 13000, null, "unknown"],
       aheadOfCard: [null, 13000, null, "unknown"],
       partialAheadOfCard: [null, 13000, null, "unknown"],
       aheadOfSighting: [null, 13000, null, "unknown"],
@@ -748,6 +780,11 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
         otherCardUnconfirmed: ["unknown", "identity-unconfirmed"],
         otherSupplierLaterRun: ["unknown", "identity-unconfirmed"],
         undated: ["unknown", "identity-unconfirmed"],
+        failedAfterNamedFullRun: ["unknown", "run-failed"],
+        failedOutsideNamedFullRun: ["unknown", "run-failed"],
+        writtenOutsideNamedFullRun: ["unknown", "not-seen-this-run"],
+        writtenWithoutFullRun: ["unknown", "not-seen-this-run"],
+        otherCardOfNamedFullRun: ["unknown", "identity-unconfirmed"],
       }
     );
   });
@@ -1507,7 +1544,7 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
     };
   };
 
-  return { supplier, watches, sections, cards, guest, dealer, run, interrupted, itemOf, supplierRow, order };
+  return { supplier, watches, sections, cards, guest, dealer, run, interrupted, itemOf, supplierRow, setSupplier, order };
 };
 
 test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, async () => {
@@ -1693,7 +1730,7 @@ test("procurement offers never take a check from a run that did not finish", { s
 });
 
 test("procurement offers take no card that the latest usable full run did not check", { skip: SKIP_REASON }, async (t) => {
-  const { watches, sections, cards, guest, dealer, run, itemOf, supplierRow, order } = await liveDealer("procurement-membership");
+  const { watches, sections, cards, guest, dealer, run, itemOf, supplierRow, setSupplier, order } = await liveDealer("procurement-membership");
   const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
   const unseenA = ["no-eligible-source", [["unknown", "not-seen-this-run"]]];
   const prices = (a, b) => {
@@ -1775,10 +1812,182 @@ test("procurement offers take no card that the latest usable full run did not ch
     assert.deepEqual(await read(), [[13000, null, "card", "817", "verified"], goodB]);
     const { id } = await itemOf("10253");
     await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id }, data: { dealerEvidence: null } });
-    assert.deepEqual(await read(), [[null, 13000, "unknown", null, "review"], goodB], "a card seen before the checks were kept shows its stored cost");
+    assert.deepEqual(await read(), [unseenA, goodB], "no full run of this supplier checked the card");
+    await setSupplier({ dealerFullRunId: null });
+    assert.deepEqual(
+      await read(),
+      [[null, 13000, "unknown", null, "review"], goodB],
+      "before the first full run that names its checks, a card seen before the checks were kept shows its stored cost"
+    );
 
     await fullRunWithoutA(full.startedAt);
     assert.deepEqual(await read(), [unseenA, goodB]);
+  });
+
+  await t.test("a gone card that never had a check stays out for its own reason after a full run that did not see it", async () => {
+    const { id } = await itemOf("10253");
+    const gone = { state: "gone", stateBeforeGone: "linked", dealerEvidence: null };
+    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id }, data: gone });
+    const goneA = ["no-eligible-source", [["out", "supplier-gone"]]];
+    const goodB = [17100, null, "card", "B-01", "verified"];
+    assert.deepEqual(await read(), [goneA, goodB]);
+
+    const partial = await fullRunWithoutA(hourFrom(checkedA.startedAt, 72));
+    const stored = await itemOf("10253");
+    assert.deepEqual([stored.state, stored.stateBeforeGone, stored.dealerEvidence], ["gone", "linked", null], "the run writes nothing to the card");
+    assert.deepEqual(await read(), [goneA, goodB]);
+    assert.equal((await run({ watchDocumentIds: sectionB, startAt: partial.startedAt })).status, "ok");
+    assert.deepEqual(await read(), [goneA, goodB]);
+  });
+});
+
+// The database refuses the statement that confirms the checks of a run for one card, and the errors logged meanwhile are kept.
+const refusingConfirmation = async (externalId, work) => {
+  const knex = strapi.db.connection;
+  const items = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+  const column = items.attributes.dealerEvidence.columnName;
+  await knex.raw(`create function refuse_confirmation() returns trigger language plpgsql as $$ begin
+    if new."${column}"->>'runStatus' is not null and new."${column}"->>'externalId' = '${externalId}' then
+      raise exception 'confirmation refused';
+    end if;
+    return new;
+  end $$`);
+  await knex.raw("create trigger refuse_confirmation before update on ?? for each row execute function refuse_confirmation()", [items.tableName]);
+  const errors = [];
+  const logError = strapi.log.error;
+  strapi.log.error = (message) => errors.push(String(message));
+  try {
+    return { result: await work(), errors };
+  } finally {
+    strapi.log.error = logError;
+    await knex.raw("drop trigger if exists refuse_confirmation on ??", [items.tableName]);
+    await knex.raw("drop function if exists refuse_confirmation()");
+  }
+};
+
+test("procurement offers take no card of a full run whose confirmation the database refused", { skip: SKIP_REASON }, async (t) => {
+  const { watches, sections, cards, guest, dealer, run, itemOf, supplierRow, order } = await liveDealer("procurement-refused-confirmation");
+  const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
+  const unseenA = ["no-eligible-source", [["unknown", "not-seen-this-run"]]];
+  const failed = ["no-eligible-source", [["unknown", "run-failed"]]];
+  const prices = (a, b) => {
+    dealer.set(sections[0], dealerSection(cards[0], a[0], a[1]));
+    dealer.set(sections[1], dealerSection(cards[1], b[0], b[1]));
+  };
+  const listingA = guest.get(sections[0]);
+  const fullRunId = async () => (await supplierRow()).dealerFullRunId;
+  const stampOf = async (externalId) => (await itemOf(externalId)).dealerEvidence.fullRunId;
+  // A full run that does not see card A and whose confirming statement is refused for card B: only its status is saved.
+  const refusedFullRunWithoutA = async (startAt) => {
+    const [cardBefore, stampBefore, idBefore] = [await itemOf("10253"), await stampOf("10254"), await fullRunId()];
+    guest.set(sections[0], "not a listing");
+    try {
+      const { result, errors } = await refusingConfirmation("10254", () => run({ startAt }));
+      assert.deepEqual([result.status, result.startedAt, result.crawl.partialRun], ["partial", startAt, false], JSON.stringify(result.reason));
+      assert.equal(errors.filter((message) => /were not confirmed/.test(message)).length, 1, JSON.stringify(errors));
+    } finally {
+      guest.set(sections[0], listingA);
+    }
+    const saved = await supplierRow();
+    assert.deepEqual(
+      [saved.lastRunStatus, saved.lastFullRunStatus, new Date(saved.lastFullRunAt).toISOString(), new Date(saved.lastRunAt).toISOString()],
+      ["partial", "partial", startAt, startAt],
+      "the run status is saved as before"
+    );
+    assert.deepEqual(await itemOf("10253"), cardBefore, "nothing of the card the run did not see is rewritten");
+    return async () => {
+      assert.match(saved.dealerFullRunId, UUID);
+      assert.notEqual(saved.dealerFullRunId, idBefore, "the status write names a new full run");
+      assert.deepEqual([(await itemOf("10254")).dealerEvidence.runStatus, await stampOf("10254")], [null, stampBefore], "no check is named after it");
+    };
+  };
+  const full = async (a, b, startAt = null) => {
+    prices(a, b);
+    const result = await run({ startAt });
+    assert.equal(result.status, "ok", JSON.stringify(result.reason));
+    assert.deepEqual(await read(), [[a[0] * 100, null, "card", a[1], "verified"], [b[0] * 100, null, "card", b[1], "verified"]]);
+    const id = await fullRunId();
+    assert.match(id, UUID);
+    assert.deepEqual([await stampOf("10253"), await stampOf("10254")], [id, id], "a full run names the checks it confirms");
+    return result;
+  };
+  const checkB = async (b, startAt = null) => {
+    prices([130, "817"], b);
+    const idBefore = await fullRunId();
+    const targeted = await run({ watchDocumentIds: sectionB, startAt });
+    assert.deepEqual([targeted.status, targeted.crawl.partialRun], ["ok", true], JSON.stringify(targeted.reason));
+    assert.deepEqual(await read(), [unseenA, [b[0] * 100, null, "card", b[1], "verified"]]);
+    assert.deepEqual([await fullRunId(), await stampOf("10254")], [idBefore, idBefore], "a check of one section takes the full run stored now and leaves it");
+  };
+  const hourFrom = (time, hours) => new Date(Date.parse(time) + hours * 60 * 60 * 1000).toISOString();
+
+  prices([130, "817"], [171, "B-01"]);
+  const first = await run();
+  assert.equal(first.status, "ok", JSON.stringify(first.reason));
+  const read = await order();
+  assert.deepEqual(await read(), [[13000, null, "card", "817", "verified"], [17100, null, "card", "B-01", "verified"]]);
+
+  await t.test("a refused full run at the very same time leaves neither the card it missed nor the one it could not confirm", async () => {
+    prices([130, "817"], [160, "B-02"]);
+    const renamed = await refusedFullRunWithoutA(first.startedAt);
+    assert.deepEqual(await read(), [unseenA, failed]);
+    await renamed();
+  });
+
+  await t.test("a later check of the other section at that time brings back that section only", async () => {
+    await checkB([150, "B-03"], first.startedAt);
+  });
+
+  await t.test("a failed check of the missed card leaves it out, whatever follows in the other section", async () => {
+    prices([125, "818"], [150, "B-03"]);
+    await assert.rejects(
+      run({
+        watchDocumentIds: sectionA,
+        startAt: first.startedAt,
+        within: async (crawl) => {
+          assert.equal((await crawl()).status, "ok");
+          throw new Error("failed after the card write");
+        },
+      }),
+      /failed after the card write/
+    );
+    assert.equal((await itemOf("10253")).dealerEvidence.checkedCostKop, 12500, "the failed run did write the card");
+    assert.deepEqual(await read(), [failed, [15000, null, "card", "B-03", "verified"]]);
+    prices([125, "818"], [145, "B-04"]);
+    assert.equal((await run({ watchDocumentIds: sectionB, startAt: first.startedAt })).status, "ok");
+    assert.deepEqual(await read(), [failed, [14500, null, "card", "B-04", "verified"]]);
+  });
+
+  let clean = null;
+  await t.test("a complete full run brings both cards back", async () => {
+    clean = await full([130, "817"], [171, "B-01"]);
+  });
+
+  await t.test("a refused full run a millisecond later, before the card was last seen, leaves it out", async () => {
+    const startAt = new Date(Date.parse(clean.startedAt) + 1).toISOString();
+    assert.ok(new Date((await itemOf("10253")).lastSeenAt).toISOString() > startAt);
+    prices([130, "817"], [160, "B-02"]);
+    const renamed = await refusedFullRunWithoutA(startAt);
+    assert.deepEqual(await read(), [unseenA, failed]);
+    await renamed();
+    await checkB([150, "B-03"]);
+  });
+
+  await t.test("a refused full run whose clock went back leaves it out", async () => {
+    clean = await full([130, "817"], [171, "B-01"]);
+    prices([130, "817"], [160, "B-02"]);
+    const renamed = await refusedFullRunWithoutA(hourFrom(clean.startedAt, -1));
+    assert.deepEqual(await read(), [unseenA, failed]);
+    await renamed();
+    await checkB([140, "B-04"], hourFrom(clean.startedAt, 1));
+  });
+
+  await t.test("a check of the missed card by a run that ends well brings it back", async () => {
+    prices([120, "819"], [140, "B-04"]);
+    const targeted = await run({ watchDocumentIds: sectionA });
+    assert.equal(targeted.status, "ok", JSON.stringify(targeted.reason));
+    assert.deepEqual(await read(), [[12000, null, "card", "819", "verified"], [14000, null, "card", "B-04", "verified"]]);
+    await full([130, "817"], [171, "B-01"]);
   });
 });
 
@@ -2005,7 +2214,11 @@ test("procurement offers take no card whose check names another supplier or card
     assert.equal((await crawl()).status, "ok");
     throw new Error("failed after the card write");
   };
-  const withoutCheck = (card) => strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: card.id }, data: { dealerEvidence: null } });
+  // A card from before the checks were kept: it has none, and its supplier has stored no full-run ID yet.
+  const withoutCheck = async (card, supplier) => {
+    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: card.id }, data: { dealerEvidence: null } });
+    await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { dealerFullRunId: null } });
+  };
 
   // A full run, then card A moves to another fresh dealer while a run of its section writes it and fails.
   const movedDuringFailedRun = async (name, { unchecked = false, movedBack = false } = {}) => {
@@ -2022,7 +2235,7 @@ test("procurement offers take no card whose check names another supplier or card
     const card = await itemOf("10253");
     const other = await createSupplier("kalyanchik-opt", { lastFullRunAt: new Date(fullRun.startedAt), lastRunAt: new Date(fullRun.startedAt) });
     const moveTo = (target) => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: card.documentId, data: { supplier: target.documentId } });
-    if (unchecked) await withoutCheck(card);
+    if (unchecked) await withoutCheck(card, supplier);
     dealer.set(sections[0], dealerSection(cards[0], 120, "00817-B"));
     await assert.rejects(
       run({ watchDocumentIds: sectionA, atFirstFetch: () => moveTo(other), within: failAfterWrites }),
@@ -2065,9 +2278,9 @@ test("procurement offers take no card whose check names another supplier or card
 
   // A full run, then the card gets another number while a run writes it and fails.
   const renumberedDuringFailedRun = async (name, { unchecked = false } = {}) => {
-    const { card, run, stored, update, supplierRow, read } = await liveStorm(name);
+    const { supplier, card, run, stored, update, supplierRow, read } = await liveStorm(name);
     assert.deepEqual(await read(), [483000, null, "ST-07"]);
-    if (unchecked) await withoutCheck(card);
+    if (unchecked) await withoutCheck(card, supplier);
     await assert.rejects(
       run({ duringDealerRead: () => update({ externalId: "1641-renumbered" }), within: failAfterWrites }),
       /failed after the card write/
@@ -2094,7 +2307,7 @@ test("procurement offers take no card whose check names another supplier or card
 
   // A full run, then a Kalyanchik card gets another number while a run of its section reads it and fails.
   const renumberedDealerCard = async (name, { unchecked = false } = {}) => {
-    const { watches, sections, cards, dealer, run, itemOf, supplierRow, order } = await liveDealer(name);
+    const { supplier, watches, sections, cards, dealer, run, itemOf, supplierRow, order } = await liveDealer(name);
     const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
     dealer.set(sections[0], dealerSection(cards[0], 130, "817"));
     dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
@@ -2110,7 +2323,7 @@ test("procurement offers take no card whose check names another supplier or card
     const stored = () => strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { id: card.id } });
     const renumber = (externalId) => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: card.documentId, data: { externalId } });
     if (unchecked) {
-      await withoutCheck(card);
+      await withoutCheck(card, supplier);
       assert.deepEqual(await read(), [uncheckedA, goodB], "a card from before the checks keeps its stock and its earlier price");
     }
     dealer.set(sections[0], dealerSection(cards[0], 120, "00817-B"));

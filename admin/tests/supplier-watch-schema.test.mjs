@@ -66,6 +66,7 @@ describe("supplier watch content types", () => {
       "lastScheduledRunAt",
       "lastScheduledRunStatus",
       "watches",
+      "dealerFullRunId",
     ]);
     assert.deepEqual(Object.keys(schemaOf("supplier-watch").attributes), [
       "supplier",
@@ -163,6 +164,18 @@ describe("supplier watch content types", () => {
     const types = readFileSync(join(APP_DIR, "types/generated/contentTypes.d.ts"), "utf8");
     const item = types.slice(types.indexOf("export interface ApiSupplierItemSupplierItem"), types.indexOf("export interface ApiSupplierLinkSupplierLink"));
     assert.match(item, /dealerEvidence: Schema\.Attribute\.JSON & Schema\.Attribute\.Private;/);
+  });
+
+  test("full-run ID schema", () => {
+    const schema = schemaOf("supplier");
+    assert.deepEqual(schema.attributes.dealerFullRunId, { type: "string", private: true });
+    assert.deepEqual(schema.config.metadatas.dealerFullRunId, {
+      edit: { visible: false, editable: false },
+      list: { searchable: false, sortable: false },
+    });
+    const types = readFileSync(join(APP_DIR, "types/generated/contentTypes.d.ts"), "utf8");
+    const supplier = types.slice(types.indexOf("export interface ApiSupplierSupplier "), types.indexOf("export interface ApiTasteTaste"));
+    assert.match(supplier, /dealerFullRunId: Schema\.Attribute\.String & Schema\.Attribute\.Private;/);
   });
 
   test("a supplier link is unique per product and supplier item and names the product by documentId", () => {

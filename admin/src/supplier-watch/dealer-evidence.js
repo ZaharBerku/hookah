@@ -23,19 +23,32 @@ const cardScope = ({ pricing, choice }) => {
 
 // A choice the dealer card showed holds for that very card until a dealer read of the card finds none in a run
 // that ends usable: `choiceBefore` on a read that found none keeps the choice in force until then.
-const knownChoice = (supplier, externalId, previous) => {
-  if (previous === null || typeof previous !== "object" || Array.isArray(previous)) return false;
-  const sameCard =
-    previous.supplierDocumentId === supplier.documentId &&
-    previous.adapter === supplier.adapter &&
-    previous.externalId === String(externalId);
-  if (!sameCard) return false;
-  return previous.choice === true || (previous.choiceBefore === true && !FRESH_RUN_STATUSES.has(previous.runStatus));
-};
+const knownChoice = (previous) =>
+  previous.choice === true || (previous.choiceBefore === true && !FRESH_RUN_STATUSES.has(previous.runStatus));
 
-// What one visit confirmed for an item; of the check stored before (`previous`) only a known colour choice is kept.
-// `runOwner` names the run that made the visit, and `runStatus` stays null, until that run ends usable while it holds the supplier.
-const buildDealerEvidence = ({ supplier, runAt, runOwner = null, checkedAt, externalId, cost, variants, options, stormSku, previous = null }) => {
+const isSameCard = (supplier, externalId, previous) =>
+  previous !== null &&
+  typeof previous === "object" &&
+  !Array.isArray(previous) &&
+  previous.supplierDocumentId === supplier.documentId &&
+  previous.adapter === supplier.adapter &&
+  previous.externalId === String(externalId);
+
+// What one visit confirmed for an item; of the same card's check stored before (`previous`) a known colour choice is kept, and
+// with `keepFullRun` the full run it counted for. `runOwner` names the visiting run, and `runStatus` stays null, until that run ends usable.
+const buildDealerEvidence = ({
+  supplier,
+  runAt,
+  runOwner = null,
+  checkedAt,
+  externalId,
+  cost,
+  variants,
+  options,
+  stormSku,
+  previous = null,
+  keepFullRun = false,
+}) => {
   const readAt = isoTime(checkedAt);
   const checkedCostKop = readAt === null ? null : kopOf(cost);
   const sharedCards = adapterHasOptions(supplier.adapter);
@@ -43,7 +56,8 @@ const buildDealerEvidence = ({ supplier, runAt, runOwner = null, checkedAt, exte
   const resolved = sharedCards ? resolveVariants(tables ?? [], options) : null;
   const sku = typeof stormSku === "string" ? stormSku.trim() : "";
   const listedChoice = resolved && resolved.colors.length > 0 ? true : null;
-  const known = sharedCards && knownChoice(supplier, externalId, previous);
+  const sameCard = isSameCard(supplier, externalId, previous);
+  const known = sharedCards && sameCard && knownChoice(previous);
   const choice = tables ? resolved.choice : listedChoice ?? (known ? true : null);
   return {
     supplierDocumentId: supplier.documentId,
@@ -58,6 +72,7 @@ const buildDealerEvidence = ({ supplier, runAt, runOwner = null, checkedAt, exte
     stormSku: sku || null,
     choice,
     ...(known && choice === false ? { choiceBefore: true } : {}),
+    ...(keepFullRun && sameCard && typeof previous.fullRunId === "string" ? { fullRunId: previous.fullRunId } : {}),
     ...(typeof runOwner === "string" && runOwner !== "" ? { runOwner } : {}),
     runStatus: null,
   };

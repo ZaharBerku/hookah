@@ -299,15 +299,30 @@ test("dealer evidence lifts a known colour choice only through a confirmed read 
   }
 });
 
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 // The release of a run on a real SQLite database behind the few calls the supplier lock makes. A row given as
-// a function gets the mark of the run that holds the supplier.
+// a function gets the mark of the run that holds the supplier. `fullRunId` is the ID the supplier row holds at the
+// start, `refuseItems` makes the database refuse every write of a card.
 const sqliteRelease = async (
   adapter,
-  { rows = [], breakItems = false, statusFails = false, client = "sqlite", full = false, status = "ok", lost = false } = {}
+  {
+    rows = [],
+    breakItems = false,
+    refuseItems = false,
+    statusFails = false,
+    client = "sqlite",
+    full = false,
+    status = "ok",
+    lost = false,
+    fullRunId = null,
+  } = {}
 ) => {
   const db = require("knex")({ client: "better-sqlite3", connection: { filename: ":memory:" }, useNullAsDefault: true });
   const supplier = { id: 1, documentId: `confirm-${adapter}`, adapter };
   const writes = [];
+  const writtenIds = [];
+  let storedId = fullRunId;
   const errors = [];
   const statements = [];
   let transactions = 0;
@@ -329,6 +344,7 @@ const sqliteRelease = async (
       }
     };
     if (breakItems) await db.schema.renameTable("items", "items_gone");
+    if (refuseItems) await db.raw("create trigger refuse_items before update on items begin select raise(abort, 'refused'); end");
     db.on("query", ({ sql }) => /^update/i.test(sql) && statements.push(sql));
     const strapi = {
       log: { error: (message) => errors.push(message) },
@@ -350,9 +366,13 @@ const sqliteRelease = async (
         query: () => ({
           updateMany: async ({ data }) => {
             writes.push(data.lastRunStatus);
+            writtenIds.push(data.dealerFullRunId ?? null);
             if (statusFails && data.lastRunStatus !== "running") throw new Error("database went away");
-            return { count: lost && data.lastRunStatus !== "running" ? 0 : 1 };
+            if (lost && data.lastRunStatus !== "running") return { count: 0 };
+            if (Object.hasOwn(data, "dealerFullRunId")) storedId = data.dealerFullRunId;
+            return { count: 1 };
           },
+          findOne: async () => ({ dealerFullRunId: storedId }),
         }),
       },
     };
@@ -368,7 +388,20 @@ const sqliteRelease = async (
     const checks = stored.map((row) => [row.id, row.dealer_evidence === null ? null : JSON.parse(row.dealer_evidence)]);
     const statuses = Object.fromEntries(checks.map(([id, check]) => [id, check === null ? null : check.runStatus]));
     const marked = checks.filter(([, check]) => check !== null && Object.hasOwn(check, "runOwner")).map(([id]) => id);
-    return { writes, errors, statements, transactions, statuses, marked, checks: Object.fromEntries(checks), supplier, runOwner, runAt: startedAt.toISOString() };
+    return {
+      writes,
+      writtenIds,
+      fullRunId: storedId,
+      errors,
+      statements,
+      transactions,
+      statuses,
+      marked,
+      checks: Object.fromEntries(checks),
+      supplier,
+      runOwner,
+      runAt: startedAt.toISOString(),
+    };
   } finally {
     await db.destroy();
   }
@@ -396,23 +429,23 @@ test("dealer evidence of a run is confirmed in one statement on SQLite", async (
   assert.match(statements[0], /json_set/);
 });
 
-test("a usable full run marks the cards of its supplier it did not check, in the statement that confirms its own", async () => {
+test("a usable full run of a dealer supplier stores a new full-run ID and puts it only on the checks it confirms", async () => {
   const runAt = "2026-12-27T03:00:00.000Z";
+  const before = "11111111-1111-4111-8111-111111111111";
   const named = { supplierDocumentId: "confirm-kalyanchik-opt", adapter: "kalyanchik-opt", externalId: "1", runAt, colors: [] };
   const check = (fields = {}) => (runOwner) => ({ ...named, runOwner, runStatus: null, ...fields });
-  const earlier = { ...named, runAt: "2026-12-20T03:00:00.000Z", runStatus: "ok", checkedCostKop: 13000 };
-  const sameTime = { ...named, runStatus: "partial" };
-  const unfinished = { ...named, runStatus: null };
-  const marked = { ...earlier, missedFullRun: true };
+  const earlier = { ...named, runAt: "2026-12-20T03:00:00.000Z", runStatus: "ok", checkedCostKop: 13000, fullRunId: before };
+  const sameTime = { ...named, runStatus: "partial", fullRunId: before };
+  const unfinished = { ...named, runStatus: null, fullRunId: before };
   const rows = [
-    [1, 1, check()],
+    [1, 1, check({ fullRunId: before })],
     [2, 1, earlier],
     [3, 1, sameTime],
     [4, 1, null],
     [5, 1, "null"],
-    [6, 1, check({ runOwner: "another run of the same time" })],
+    [6, 1, check({ runOwner: "another run of the same time", fullRunId: before })],
     [7, 1, unfinished],
-    [8, 1, marked],
+    [8, 1, check()],
     [9, 1, "[]"],
     [10, 2, earlier],
     [11, 2, null],
@@ -422,43 +455,84 @@ test("a usable full run marks the cards of its supplier it did not check, in the
     3: sameTime,
     4: null,
     5: null,
-    6: { ...named, runOwner: "another run of the same time", runStatus: null },
+    6: { ...named, runOwner: "another run of the same time", runStatus: null, fullRunId: before },
     7: unfinished,
-    8: marked,
     9: [],
     10: earlier,
     11: null,
   };
-
-  const full = await sqliteRelease("kalyanchik-opt", { rows, full: true });
-  assert.deepEqual(full.checks, {
+  const unconfirmed = (run) => ({
     ...untouched,
-    1: { ...named, runStatus: "ok" },
-    2: { ...earlier, missedFullRun: true },
-    3: { ...sameTime, missedFullRun: true },
-    4: { missedFullRun: true },
-    5: { missedFullRun: true },
+    1: { ...named, runOwner: run.runOwner, runStatus: null, fullRunId: before },
+    8: { ...named, runOwner: run.runOwner, runStatus: null },
   });
-  assert.deepEqual([full.statements.length, full.errors, full.writes, full.transactions], [1, [], ["running", "ok"], 1]);
+  const confirmed = (runStatus, fullRunId) => {
+    const stamp = fullRunId === null ? {} : { fullRunId };
+    return { ...untouched, 1: { ...named, runStatus, ...stamp }, 8: { ...named, runStatus, ...stamp } };
+  };
 
-  const partial = await sqliteRelease("kalyanchik-opt", { rows, full: true, status: "partial" });
-  assert.deepEqual([partial.checks[1].runStatus, partial.checks[2], partial.checks[4]], ["partial", { ...earlier, missedFullRun: true }, { missedFullRun: true }]);
+  const full = await sqliteRelease("kalyanchik-opt", { rows, full: true, fullRunId: before });
+  assert.match(full.fullRunId, UUID);
+  assert.ok(full.fullRunId !== before && full.fullRunId !== full.runOwner, "the ID is new and is not the mark of the run");
+  assert.deepEqual(full.checks, confirmed("ok", full.fullRunId), "no card the run did not check is rewritten");
+  assert.deepEqual(
+    [full.statements.length, full.errors, full.writes, full.writtenIds, full.transactions],
+    [1, [], ["running", "ok"], [null, full.fullRunId], 1],
+    "the status write carries the ID, one statement confirms"
+  );
 
-  const selective = await sqliteRelease("kalyanchik-opt", { rows });
-  assert.deepEqual(selective.checks, { ...untouched, 1: { ...named, runStatus: "ok" } }, "a run of some watches marks no card");
+  const partial = await sqliteRelease("kalyanchik-opt", { rows, full: true, status: "partial", fullRunId: before });
+  assert.match(partial.fullRunId, UUID);
+  assert.notEqual(partial.fullRunId, full.fullRunId);
+  assert.deepEqual([partial.checks, partial.writtenIds], [confirmed("partial", partial.fullRunId), [null, partial.fullRunId]]);
+
+  const first = await sqliteRelease("kalyanchik-opt", { rows, full: true });
+  assert.match(first.fullRunId, UUID);
+  assert.deepEqual(first.checks, confirmed("ok", first.fullRunId), "the first full run that stores an ID");
+
+  const selective = await sqliteRelease("kalyanchik-opt", { rows, fullRunId: before });
+  assert.deepEqual(
+    [selective.checks, selective.writtenIds, selective.fullRunId, selective.statements.length],
+    [confirmed("ok", before), [null, null], before, 1],
+    "a run of some watches takes the ID the supplier holds and leaves it"
+  );
+
+  const legacy = await sqliteRelease("kalyanchik-opt", { rows });
+  assert.deepEqual([legacy.checks, legacy.writtenIds, legacy.fullRunId], [confirmed("ok", null), [null, null], null], "without a stored ID a confirmed check carries none");
+
+  const refused = await sqliteRelease("kalyanchik-opt", { rows, full: true, fullRunId: before, refuseItems: true });
+  assert.match(refused.fullRunId, UUID);
+  assert.notEqual(refused.fullRunId, before);
+  assert.deepEqual(
+    [refused.writes, refused.writtenIds, refused.transactions],
+    [["running", "ok", "ok"], [null, refused.fullRunId, refused.fullRunId], 1],
+    "the status saved alone carries the same new ID"
+  );
+  assert.deepEqual(refused.checks, unconfirmed(refused), "no check carries the ID of a run that could not confirm");
+  assert.deepEqual(refused.errors, ["Supplier watch: the dealer checks of confirm-kalyanchik-opt were not confirmed: the write to the database failed (SQLITE_CONSTRAINT_TRIGGER)"]);
+
+  const refusedSelective = await sqliteRelease("kalyanchik-opt", { rows, fullRunId: before, refuseItems: true });
+  assert.deepEqual(
+    [refusedSelective.checks, refusedSelective.writes, refusedSelective.writtenIds, refusedSelective.fullRunId],
+    [unconfirmed(refusedSelective), ["running", "ok", "ok"], [null, null, null], before]
+  );
 
   for (const status of ["failed", "blocked"]) {
-    const unusable = await sqliteRelease("kalyanchik-opt", { rows, full: true, status });
-    assert.deepEqual(unusable.checks, { ...untouched, 1: { ...named, runOwner: unusable.checks[1].runOwner, runStatus: null } }, status);
-    assert.deepEqual([unusable.statements, unusable.transactions], [[], 0]);
+    const unusable = await sqliteRelease("kalyanchik-opt", { rows, full: true, status, fullRunId: before });
+    assert.deepEqual(unusable.checks, unconfirmed(unusable), status);
+    assert.deepEqual([unusable.statements, unusable.transactions, unusable.writtenIds, unusable.fullRunId], [[], 0, [null, null], before], status);
   }
 
-  const lost = await sqliteRelease("kalyanchik-opt", { rows, full: true, lost: true });
-  assert.deepEqual(lost.checks, { ...untouched, 1: { ...named, runOwner: lost.checks[1].runOwner, runStatus: null } }, "a run that lost the supplier marks no card");
-  assert.deepEqual([lost.statements, lost.errors], [[], []]);
+  const lost = await sqliteRelease("kalyanchik-opt", { rows, full: true, lost: true, fullRunId: before });
+  assert.deepEqual(lost.checks, unconfirmed(lost), "a run that lost the supplier confirms nothing");
+  assert.deepEqual([lost.statements, lost.errors, lost.fullRunId], [[], [], before], "and the supplier keeps its ID");
 
-  const retail = await sqliteRelease("kalyanchik-retail", { rows: rows.slice(1), full: true });
-  assert.deepEqual([retail.checks[2], retail.checks[4], retail.statements], [earlier, null, []], "a supplier without dealer checks marks none");
+  const retail = await sqliteRelease("kalyanchik-retail", { rows: rows.slice(1), full: true, fullRunId: before });
+  assert.deepEqual(
+    [retail.checks[2], retail.checks[4], retail.statements, retail.writtenIds, retail.fullRunId],
+    [earlier, null, [], [null, null], before],
+    "a supplier without dealer checks stores no ID"
+  );
 });
 
 test("dealer evidence that cannot be confirmed leaves the run status saved", async () => {
@@ -1350,6 +1424,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const { result: firstRun, hose: first, spring: firstSpring } = await monitor(live);
     assert.equal(firstRun.status, "ok", JSON.stringify(firstRun.reason));
     assert.notEqual(firstRun.crawl.startedAt, firstRun.startedAt, "the crawl clock is later than the lock");
+    const fullRunId = await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { id: supplier.id } });
     assert.deepEqual(first.dealerEvidence, {
       supplierDocumentId: supplier.documentId,
       adapter: "kalyanchik-opt",
@@ -1362,8 +1437,10 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       colors: [{ optionId: "7", name: "Синий", colorSku: "817", skuStatus: "verified" }],
       stormSku: null,
       choice: true,
+      fullRunId: fullRunId.dealerFullRunId,
       runStatus: "ok",
     });
+    assert.match(fullRunId.dealerFullRunId, UUID, "the full run stored its ID and put it on the check it confirmed");
     assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) > Date.parse(firstRun.crawl.startedAt), "the dealer read is timed on its own");
     assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) < Date.parse(firstRun.finishedAt));
     assert.equal(first.costChangedAt, firstRun.crawl.startedAt, "the cost change keeps the crawl clock");
@@ -1448,6 +1525,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       colors: [{ optionId: "7", name: "Синий", colorSku: null, skuStatus: "review" }],
       stormSku: null,
       choice: true,
+      fullRunId: (await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { id: supplier.id } })).dealerFullRunId,
       runStatus: "ok",
     });
     assert.deepEqual([failedSpring.dealerEvidence.choice, failedSpring.dealerEvidence.runStatus], [null, "ok"], "no dealer read, no choice signal");
@@ -1729,20 +1807,26 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       };
       return { supplier, edit, list, rowOf, renumber, withoutCheck, crawled };
     };
-    const visitOf = (supplier, externalId, runAt, runStatus = "ok") => ({
-      supplierDocumentId: supplier.documentId,
-      adapter: "kalyanchik-opt",
-      externalId,
-      runAt,
-      priceCheckedAt: null,
-      checkedCostKop: null,
-      priceScope: "unknown",
-      tableCheckedAt: null,
-      colors: [],
-      stormSku: null,
-      choice: null,
-      runStatus,
-    });
+    // The visit of a full run that ended usable: confirmed with the ID that run stored on its supplier.
+    const visitOf = async (supplier, externalId, runAt) => {
+      const { dealerFullRunId } = await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { id: supplier.id } });
+      assert.match(dealerFullRunId, UUID);
+      return {
+        supplierDocumentId: supplier.documentId,
+        adapter: "kalyanchik-opt",
+        externalId,
+        runAt,
+        priceCheckedAt: null,
+        checkedCostKop: null,
+        priceScope: "unknown",
+        tableCheckedAt: null,
+        colors: [],
+        stormSku: null,
+        choice: null,
+        fullRunId: dealerFullRunId,
+        runStatus: "ok",
+      };
+    };
     const kept = ({ costPrice, inStock, lastSeenAt, lastPageAt, missedRuns, state, url }) =>
       [Number(costPrice), inStock, new Date(lastSeenAt).toISOString(), lastPageAt && new Date(lastPageAt).toISOString(), missedRuns, state, url];
 
@@ -1757,7 +1841,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       const run = await crawled();
       const renumbered = await rowOf(first.id);
       assert.equal(renumbered.externalId, "10255");
-      assert.deepEqual(renumbered.dealerEvidence, visitOf(supplier, "10253", run.startedAt), "the visit names the ID the run read, not the new one");
+      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run.startedAt), "the visit names the ID the run read, not the new one");
       assert.deepEqual(kept(renumbered), kept(first), "nothing else of the card is written");
       assert.equal(run.crawl.watches[0].counts.writeErrors, 0);
 
@@ -1769,8 +1853,8 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       assert.equal(checked.externalId, "10256");
       assert.deepEqual(
         checked.dealerEvidence,
-        { ...before.dealerEvidence, missedFullRun: true },
-        "a card that has a check keeps it, marked as not checked by this full run: it already names the old ID"
+        before.dealerEvidence,
+        "a card that has a check keeps it unchanged: it already names the old ID"
       );
     });
 
@@ -1783,7 +1867,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       edit.next = renumber(first, "10255");
       const run = await crawled();
       const renumbered = await rowOf(first.id);
-      assert.deepEqual(renumbered.dealerEvidence, visitOf(supplier, "10253", run.startedAt));
+      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run.startedAt));
       assert.deepEqual(kept(renumbered), kept(first), "the miss is still not counted for a card under another ID");
     });
 
@@ -1798,13 +1882,13 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       edit.next = renumber(first, "10255");
       const run = await crawled({ useDealer: false });
       const renumbered = await rowOf(first.id);
-      assert.deepEqual(renumbered.dealerEvidence, visitOf(supplier, "10253", run.startedAt));
+      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run.startedAt));
       assert.equal(renumbered.missedRuns, 1, "the miss of such a crawl is counted as before");
     });
   });
 
   test("dealer evidence accepts a newer targeted check", async () => {
-    const { supplier, watches, sections, cards, dealer, run, dealerSection, supplierRow } = await setupSectionRuns("evidence-section");
+    const { supplier, watches, sections, cards, dealer, edit, run, dealerSection, supplierRow } = await setupSectionRuns("evidence-section");
 
     const fullRun = await run({ clock: tickingClock });
     assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
@@ -1828,6 +1912,12 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(new Date(afterTargeted.lastFullRunAt).getTime(), new Date(beforeTargeted.lastFullRunAt).getTime());
     assert.equal(new Date(afterTargeted.lastRunAt).toISOString(), targetedRun.startedAt);
     assert.deepEqual(untouchedAfter.dealerEvidence, untouchedBefore.dealerEvidence);
+    assert.match(beforeTargeted.dealerFullRunId, UUID);
+    assert.deepEqual(
+      [checkedBefore.dealerEvidence.fullRunId, untouchedBefore.dealerEvidence.fullRunId, targeted.dealerEvidence.fullRunId, afterTargeted.dealerFullRunId],
+      Array(4).fill(beforeTargeted.dealerFullRunId),
+      "the full run puts its ID on its checks, the targeted check takes the same one and the supplier keeps it"
+    );
     assert.deepEqual([untouchedAfter.costPrice, untouchedAfter.costChangedAt], [untouchedBefore.costPrice, untouchedBefore.costChangedAt]);
     assert.deepEqual(
       [targeted.costPrice, targeted.dealerEvidence.checkedCostKop, targeted.dealerEvidence.colors[0].colorSku],
@@ -1835,6 +1925,20 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     );
     assert.ok(Date.parse(targeted.dealerEvidence.priceCheckedAt) > Date.parse(untouchedAfter.dealerEvidence.priceCheckedAt));
     assert.ok(Date.parse(targeted.dealerEvidence.runAt) > Date.parse(new Date(afterTargeted.lastFullRunAt).toISOString()));
+
+    const storedMeanwhile = "5d0c9a4e-7b1f-4c62-8a3d-2e9f6b1c0d47";
+    edit.next = () => strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { dealerFullRunId: storedMeanwhile } });
+    const laterRun = await run({ clock: tickingClock, watchDocumentIds: [watches[0].documentId] });
+    assert.equal(laterRun.status, "ok", JSON.stringify(laterRun.reason));
+    assert.deepEqual(
+      [
+        (await evidenceOf(supplier, "10253")).dealerEvidence.fullRunId,
+        (await evidenceOf(supplier, "10254")).dealerEvidence.fullRunId,
+        (await supplierRow()).dealerFullRunId,
+      ],
+      [storedMeanwhile, beforeTargeted.dealerFullRunId, storedMeanwhile],
+      "a targeted check takes the ID stored when its run ends, not the one the run started with"
+    );
   });
 
   test("dealer evidence is confirmed only by the finished run that wrote it", async (t) => {
@@ -1891,7 +1995,10 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       );
       assert.deepEqual(await state(), { a: [failedAt, null], b: confirmed.b });
       assert.deepEqual(await marks(), ["string", "undefined"], "the check of the failed run still names it");
-      assert.equal((await supplierRow()).lastRunStatus, "failed");
+      const afterFailure = await supplierRow();
+      assert.equal(afterFailure.lastRunStatus, "failed");
+      assert.match(afterFailure.dealerFullRunId, UUID);
+      assert.equal(written.dealerEvidence.fullRunId, afterFailure.dealerFullRunId, "the visit keeps the full run the card counted for");
 
       let whileNextRuns = null;
       edit.next = async () => {
@@ -2038,9 +2145,16 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       const rows = await Promise.all(["10253", "10254"].map((externalId) => itemOf(supplier, externalId)));
       return rows.map(({ dealerEvidence }) => [dealerEvidence.runAt, dealerEvidence.runStatus]);
     };
+    const stamps = async () => {
+      const rows = await Promise.all(["10253", "10254"].map((externalId) => itemOf(supplier, externalId)));
+      return rows.map(({ dealerEvidence }) => dealerEvidence.fullRunId);
+    };
     const first = await run({ clock: tickingClock });
     assert.equal(first.status, "ok", JSON.stringify(first.reason));
     assert.deepEqual(await state(), [[first.startedAt, "ok"], [first.startedAt, "ok"]]);
+    const firstId = (await supplierRow()).dealerFullRunId;
+    assert.match(firstId, UUID);
+    assert.deepEqual(await stamps(), [firstId, firstId]);
 
     const knex = strapi.db.connection;
     const items = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
@@ -2112,13 +2226,20 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
         [`Supplier watch: the dealer checks of ${supplier.documentId} were not confirmed: the write to the database failed (P0001)`],
         "the log names the failure by its code, not by the statement that carries the run's mark"
       );
+      assert.match(saved.dealerFullRunId, UUID);
+      assert.notEqual(saved.dealerFullRunId, firstId, "the status saved alone carries the ID of the full run that could not confirm");
+      assert.deepEqual(await stamps(), [firstId, firstId], "and no check carries that ID");
     } finally {
       await dropProbes();
     }
+    const refusedId = (await supplierRow()).dealerFullRunId;
 
     const recovered = await run({ clock: tickingClock });
     assert.equal(recovered.status, "ok", JSON.stringify(recovered.reason));
     assert.deepEqual(await state(), [[recovered.startedAt, "ok"], [recovered.startedAt, "ok"]], "the next run confirms its own checks as usual");
+    const recoveredId = (await supplierRow()).dealerFullRunId;
+    assert.ok(recoveredId !== refusedId && recoveredId !== firstId);
+    assert.deepEqual(await stamps(), [recoveredId, recoveredId]);
   });
 
   test("rejects dealer costs at or above the same card's RRP and keeps previous costs", async () => {

@@ -161,6 +161,97 @@ describe("supplier item dealer evidence", () => {
   });
 });
 
+describe("supplier full-run ID", () => {
+  const fullRunId = "3f0c2a52-7d1b-4a58-9f2e-6f0f6d0a9b11";
+  const row = (documentId) => ({ documentId, name: "Dealer", runOwner: "kept", dealerFullRunId: fullRunId });
+  const wrap = (name, body) => {
+    let registered;
+    const strapi = { ai: { mcp: { isEnabled: () => true, registerTool: (tool) => { registered = tool; } } } };
+    restrictSupplierItemMcpCosts(strapi);
+    const calls = [];
+    strapi.ai.mcp.registerTool({
+      name,
+      createHandler: () => async (request) => {
+        calls.push(request);
+        return { structuredContent: body, content: [{ type: "text", text: JSON.stringify(body) }] };
+      },
+    });
+    const handlerFor = (canReadCost) => registered.createHandler(strapi, { userAbility: { can: () => canReadCost } });
+    return { calls, handlerFor };
+  };
+  const leaks = (result) => /dealer_?full_?run_?id|3f0c2a52/i.test(JSON.stringify(result));
+
+  test("the full-run ID stays internal in generic supplier results for every role", async () => {
+    const bodies = {
+      get_supplier: { data: row("a"), meta: {} },
+      list_supplier: { results: [row("a"), row("b")], pagination: { page: 1, pageSize: 25, pageCount: 1, total: 2 } },
+      create_supplier: { data: row("a") },
+      update_supplier: { data: row("a") },
+      delete_supplier: { data: row("a") },
+    };
+    for (const [name, body] of Object.entries(bodies)) {
+      const { handlerFor } = wrap(name, body);
+      for (const canReadCost of [true, false]) {
+        const shown = await handlerFor(canReadCost)({ args: {} });
+        assert.equal(leaks(shown), false, name);
+        assert.deepEqual(shown.structuredContent.data ?? shown.structuredContent.results[0], { documentId: "a", name: "Dealer", runOwner: "kept" }, name);
+        assert.equal(shown.content[0].text, JSON.stringify(shown.structuredContent), name);
+      }
+    }
+
+    const plain = { data: { documentId: "a", name: "Dealer" } };
+    const untouched = wrap("get_supplier", plain);
+    const passed = await untouched.handlerFor(false)({ args: {} });
+    assert.deepEqual([passed.structuredContent, passed.content[0].text], [plain, JSON.stringify(plain)], "a result without the ID passes as it is");
+
+    let registered;
+    const strapi = { ai: { mcp: { isEnabled: () => true, registerTool: (tool) => { registered = tool; } } } };
+    restrictSupplierItemMcpCosts(strapi);
+    strapi.ai.mcp.registerTool({ name: "get_supplier", createHandler: () => async () => ({ content: [{ type: "text", text: JSON.stringify({ data: row("a") }) }] }) });
+    const hidden = await registered.createHandler(strapi, { userAbility: { can: () => true } })({ args: {} });
+    assert.equal(hidden.isError, true);
+    assert.equal(leaks(hidden), false);
+  });
+
+  test("the full-run ID stays internal in filters, sorts and written data before the generic handler runs", async () => {
+    const requests = [
+      ["list_supplier", { filters: { dealerFullRunId: { $notNull: true } } }],
+      ["list_supplier", { filters: { dealerFullRunId: fullRunId } }],
+      ["list_supplier", { filters: { $or: [{ name: "x" }, { $not: { dealerFullRunId: { $startsWith: "3" } } }] } }],
+      ["list_supplier", { filters: { $and: [{ dealer_full_run_id: { $null: true } }] } }],
+      ["list_supplier", { sort: "dealerFullRunId:desc" }],
+      ["list_supplier", { sort: "name:asc, dealerFullRunId :desc" }],
+      ["list_supplier", { sort: "DealerFullRunId" }],
+      ["list_supplier", { sort: ["name:asc", "dealer_full_run_id:asc"] }],
+      ["list_supplier", { sort: { dealerFullRunId: "asc" } }],
+      ["list_supplier", { sort: [{ name: "asc" }, { dealerFullRunId: "desc" }] }],
+      ["create_supplier", { data: { name: "x", dealerFullRunId: fullRunId } }],
+      ["update_supplier", { documentId: "a", data: { name: "x", dealerFullRunId: null } }],
+    ];
+    for (const [name, args] of requests) {
+      const { calls, handlerFor } = wrap(name, { data: row("a") });
+      for (const canReadCost of [true, false]) {
+        const refused = await handlerFor(canReadCost)({ args });
+        assert.equal(refused.isError, true, JSON.stringify(args));
+        assert.equal(leaks(refused), false);
+      }
+      assert.deepEqual(calls, [], JSON.stringify(args));
+    }
+
+    const { calls, handlerFor } = wrap("update_supplier", { data: { documentId: "a" } });
+    const args = { documentId: "a", data: { name: "dealerFullRunId" }, filters: { name: "dealerFullRunId" }, sort: "name:asc,runHour:desc" };
+    assert.equal((await handlerFor(false)({ args })).isError, undefined);
+    assert.equal(calls.length, 1, "a value that only spells the field name is not a reference to it");
+
+    const watch = wrap("list_supplier-watch", { results: [{ documentId: "w", dealerFullRunId: "kept" }] });
+    assert.deepEqual(
+      (await watch.handlerFor(false)({ args: { sort: "dealerFullRunId:asc" } })).structuredContent,
+      { results: [{ documentId: "w", dealerFullRunId: "kept" }] },
+      "the tools of other content types are left as they are"
+    );
+  });
+});
+
 describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
   let app;
   let strapi;
@@ -400,6 +491,57 @@ describe("supplier watch MCP tools", { skip: SKIP_REASON }, () => {
       assert.equal(renamed.structuredContent.data.name, `Renamed ${readsCost}`);
       assert.equal(leaks(renamed), false);
       assert.deepEqual(await stored(), evidence, "an ordinary write keeps the stored evidence");
+    }
+  });
+
+  test("the full-run ID of a supplier stays internal through the generic supplier tools", async () => {
+    const fullRunId = randomUUID();
+    const supplier = await strapi.documents(SUPPLIER_UID).create({ data: { name: "Mcp full run", dealerFullRunId: "sent-at-creation" } });
+    const stored = async () => (await strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } })).dealerFullRunId;
+    assert.equal(await stored(), null, "a supplier is created without the ID, whatever was sent");
+    await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { dealerFullRunId: fullRunId } });
+    await strapi.documents(SUPPLIER_UID).update({ documentId: supplier.documentId, data: { priority: 7, dealerFullRunId: "sent-in-an-update" } });
+    assert.equal(await stored(), fullRunId, "an update through the documents keeps the ID the watch stored");
+    const leaks = (result) => new RegExp(`dealer_?full_?run_?id|${fullRunId}`, "i").test(JSON.stringify(result));
+
+    for (const token of [fullToken, supplierOnlyToken]) {
+      const read = await callTool("get_supplier", { documentId: supplier.documentId }, token);
+      assert.equal(read.isError, undefined, JSON.stringify(read));
+      assert.deepEqual([read.structuredContent.data.documentId, read.structuredContent.data.priority], [supplier.documentId, 7]);
+      assert.equal(leaks(read), false);
+      assert.equal(read.content[0].text, JSON.stringify(read.structuredContent));
+
+      const listed = await callTool("list_supplier", { filters: { name: "Mcp full run" } }, token);
+      assert.equal(listed.isError, undefined, JSON.stringify(listed));
+      assert.deepEqual(listed.structuredContent.results.map(({ documentId }) => documentId), [supplier.documentId]);
+      assert.equal(leaks(listed), false);
+
+      for (const query of [
+        { filters: { dealerFullRunId: fullRunId } },
+        { filters: { dealerFullRunId: { $notNull: true } } },
+        { filters: { $or: [{ name: "Mcp full run" }, { $not: { dealerFullRunId: { $null: true } } }] } },
+        { sort: "dealerFullRunId:desc" },
+        { sort: "name:asc,dealerFullRunId:desc" },
+        { sort: { dealerFullRunId: "asc" } },
+      ]) {
+        const refused = await callTool("list_supplier", query, token);
+        assert.ok(refused.isError || refused.code, JSON.stringify(query));
+        assert.equal(JSON.stringify(refused).includes(fullRunId), false);
+      }
+
+      const forged = await callTool("update_supplier", { documentId: supplier.documentId, data: { name: "Forged", dealerFullRunId: randomUUID() } }, token);
+      assert.ok(forged.isError || forged.code, JSON.stringify(forged));
+      const created = await callTool("create_supplier", { data: { name: "Mcp forged full run", dealerFullRunId: randomUUID() } }, token);
+      assert.ok(created.isError || created.code, JSON.stringify(created));
+      assert.equal(await stored(), fullRunId);
+      assert.equal(await strapi.db.query(SUPPLIER_UID).count({ where: { name: "Mcp forged full run" } }), 0);
+
+      const changed = await callTool("update_supplier", { documentId: supplier.documentId, data: { priority: 8 } }, token);
+      assert.equal(changed.isError, undefined, JSON.stringify(changed));
+      assert.equal(changed.structuredContent.data.priority, 8);
+      assert.equal(leaks(changed), false);
+      assert.equal(await stored(), fullRunId, "an ordinary write keeps the stored ID");
+      await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { priority: 7 } });
     }
   });
 

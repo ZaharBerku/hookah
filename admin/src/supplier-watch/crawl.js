@@ -1,5 +1,6 @@
 "use strict";
 
+const { randomUUID } = require("node:crypto");
 const { adapterHasDealerCosts, getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
 const { scrubCredentials } = require("./html");
@@ -746,6 +747,7 @@ const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
     options,
     stormSku: obs.page?.sku ?? null,
     previous,
+    keepFullRun: true,
   });
 };
 
@@ -1233,28 +1235,23 @@ const renewSupplierLock = (strapi, supplier, ownership) => {
   return timer;
 };
 
-const FRESH_STATUS_MARKS = [...FRESH_RUN_STATUSES].map(() => "?").join(", ");
-
-// One statement ends the stored checks of a supplier: `confirm` sets the run status of a run's `own` checks and takes
-// its mark off, `mark` flags the `unseen` cards, those a full run did not check that have a confirmed check or none.
+// `confirm` sets the run status of a run's `own` checks, takes the run's mark off and stores the ID of the full run the
+// check counts for; `unnamed` does the same while the supplier has no such ID.
 const EVIDENCE_SQL = {
   postgres: {
     own: "??->>'runOwner' = ? and ??->>'runAt' = ? and ??->>'supplierDocumentId' = ?",
-    confirm: "jsonb_set(??, '{runStatus}', to_jsonb(?::text)) - 'runOwner'",
-    unseen: `(?? is null or jsonb_typeof(??) = 'null' or ??->>'runStatus' in (${FRESH_STATUS_MARKS})) and coalesce(??->>'missedFullRun', '') <> 'true'`,
-    mark: "jsonb_set(case when jsonb_typeof(??) = 'object' then ?? else '{}'::jsonb end, '{missedFullRun}', 'true'::jsonb)",
+    confirm: "jsonb_set(jsonb_set(??, '{runStatus}', to_jsonb(?::text)), '{fullRunId}', to_jsonb(?::text)) - 'runOwner'",
+    unnamed: "jsonb_set(??, '{runStatus}', to_jsonb(?::text)) - 'runOwner' - 'fullRunId'",
   },
   sqlite: {
     own: "json_extract(??, '$.runOwner') = ? and json_extract(??, '$.runAt') = ? and json_extract(??, '$.supplierDocumentId') = ?",
-    confirm: "json_remove(json_set(??, '$.runStatus', ?), '$.runOwner')",
-    unseen: `(?? is null or json_type(??) = 'null' or json_extract(??, '$.runStatus') in (${FRESH_STATUS_MARKS})) and coalesce(json_extract(??, '$.missedFullRun'), 0) <> 1`,
-    mark: "json_set(case when json_type(??) = 'object' then ?? else '{}' end, '$.missedFullRun', json('true'))",
+    confirm: "json_remove(json_set(??, '$.runStatus', ?, '$.fullRunId', ?), '$.runOwner')",
+    unnamed: "json_remove(json_set(??, '$.runStatus', ?), '$.runOwner', '$.fullRunId')",
   },
 };
 
 // Confirms the dealer checks this very run wrote while it held the supplier, and only on items of this supplier.
-// A full run also marks the supplier's other cards: start times can repeat, so they cannot tell what a run saw.
-const confirmDealerEvidence = async (strapi, trx, supplier, ownership, startedAt, status, full) => {
+const confirmDealerEvidence = async (strapi, trx, supplier, ownership, startedAt, status, fullRunId) => {
   const { client } = strapi.db.dialect;
   const sql = EVIDENCE_SQL[client];
   if (!sql) throw new Error(`dealer checks cannot be confirmed on a ${client} database`);
@@ -1263,23 +1260,24 @@ const confirmDealerEvidence = async (strapi, trx, supplier, ownership, startedAt
   const link = meta.attributes.supplier.joinTable;
   const schema = strapi.db.getSchemaName?.();
   const from = (table) => (schema ? trx(table).withSchema(schema) : trx(table));
-  const items = from(meta.tableName)
-    .whereIn("id", from(link.name).where(link.inverseJoinColumn.name, supplier.id).select(link.joinColumn.name));
-  const own = [column, ownership.token, column, startedAt.toISOString(), column, supplier.documentId];
-  const confirm = [column, status];
-  if (!full) {
-    await items.whereRaw(sql.own, own).update({ [column]: trx.raw(sql.confirm, confirm) });
-    return;
-  }
-  const unseen = [column, column, column, ...FRESH_RUN_STATUSES, column];
-  await items
-    .whereRaw(`((${sql.own}) or (${sql.unseen}))`, [...own, ...unseen])
-    .update({ [column]: trx.raw(`case when ${sql.own} then ${sql.confirm} else ${sql.mark} end`, [...own, ...confirm, column, column]) });
+  const confirmed = fullRunId === null ? trx.raw(sql.unnamed, [column, status]) : trx.raw(sql.confirm, [column, status, fullRunId]);
+  await from(meta.tableName)
+    .whereIn("id", from(link.name).where(link.inverseJoinColumn.name, supplier.id).select(link.joinColumn.name))
+    .whereRaw(sql.own, [column, ownership.token, column, startedAt.toISOString(), column, supplier.documentId])
+    .update({ [column]: confirmed });
 };
 
-// A run that lost the lock does not overwrite the status of the run that took it. A usable run of a dealer supplier
-// confirms its checks in the transaction that gives the supplier back; if only that fails, the status is still saved.
+// Read after the run's own status write locked the supplier row, so no other run can change it before the COMMIT.
+const storedFullRunId = async (strapi, supplier) => {
+  const row = await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { id: supplier.id } });
+  return typeof row?.dealerFullRunId === "string" && row.dealerFullRunId !== "" ? row.dealerFullRunId : null;
+};
+
+// A run that lost the lock does not overwrite the status of the run that took it. A usable run of a dealer supplier confirms
+// its checks in the transaction that gives the supplier back; if only that fails, the status and a full run's ID are still saved.
 const releaseSupplierLock = async (strapi, supplier, ownership, startedAt, status, { full, scheduled }) => {
+  const confirms = FRESH_RUN_STATUSES.has(status) && adapterHasDealerCosts(supplier.adapter);
+  const ownFullRunId = confirms && full ? randomUUID() : null;
   const finish = () =>
     ownership.update({
       lastRunStatus: status,
@@ -1287,9 +1285,10 @@ const releaseSupplierLock = async (strapi, supplier, ownership, startedAt, statu
       runOwner: null,
       ...(full ? { lastFullRunAt: startedAt, lastFullRunStatus: status } : {}),
       ...(full && scheduled ? { lastScheduledRunAt: startedAt, lastScheduledRunStatus: status } : {}),
+      ...(ownFullRunId ? { dealerFullRunId: ownFullRunId } : {}),
     });
   try {
-    if (!FRESH_RUN_STATUSES.has(status) || !adapterHasDealerCosts(supplier.adapter)) {
+    if (!confirms) {
       await finish();
       return;
     }
@@ -1298,7 +1297,9 @@ const releaseSupplierLock = async (strapi, supplier, ownership, startedAt, statu
       await runTransaction(strapi, async (trx) => {
         const held = await finish();
         statusWritten = true;
-        if (held) await confirmDealerEvidence(strapi, trx, supplier, ownership, startedAt, status, full);
+        if (!held) return;
+        const fullRunId = ownFullRunId ?? (await storedFullRunId(strapi, supplier));
+        await confirmDealerEvidence(strapi, trx, supplier, ownership, startedAt, status, fullRunId);
       });
     } catch (error) {
       if (!statusWritten) throw error;

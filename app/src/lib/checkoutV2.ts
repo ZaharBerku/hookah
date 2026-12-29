@@ -5,6 +5,7 @@ import { accountError, privateJson, validAccountWrite } from "@/lib/accountApi";
 import { createOrderNotifier } from "@/lib/orderNotifier";
 import {
   attemptKey,
+  orderAmount,
   orderCustomer,
   orderError,
   protectedCheckout
@@ -14,13 +15,17 @@ import { ordersPaused } from "@/lib/ordersPaused";
 import { acceptedProducts, type OrderDeps } from "@/lib/placeOrder";
 import { orderPortalEnabled, strapiOrderPortal } from "@/lib/strapi";
 
-const requestSchema = protectedCheckout.extend({ idempotencyKey: attemptKey });
+const requestSchema = protectedCheckout.extend({
+  idempotencyKey: attemptKey,
+  replayOnly: z.boolean().optional()
+});
 const accepted = z.object({
   ok: z.literal(true),
   receipt: z.object({
     transaction_id: z.string().regex(/^[1-9]\d*$/),
     currency: z.literal("UAH"),
-    value: z.number().int().nonnegative(),
+    value: orderAmount,
+    packing: orderAmount.optional(),
     items: z
       .array(
         z.object({
@@ -60,9 +65,11 @@ export async function submitCheckout(
     );
   const slot = deps.rateLimit?.();
   try {
+    const { replayOnly, ...data } = checkout.data;
     const result = await strapiOrderPortal("submit", {
       ip,
-      checkout: checkout.data,
+      checkout: data,
+      replayOnly,
       sessionDigest: guest.sessionDigest,
       ...orderCustomer(request),
       paused: ordersPaused() || !orderPortalEnabled(),

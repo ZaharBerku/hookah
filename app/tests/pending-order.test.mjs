@@ -7,6 +7,7 @@ import { load, src } from "./helpers/load-ts.mjs";
 const {
   clearPendingOrderKey,
   prepareOrderAttempt,
+  readPendingOrder,
   readPendingOrderKey,
   savePendingOrderKey
 } = load(resolve(src, "utils/helpers/pendingOrder.ts"));
@@ -47,6 +48,24 @@ test("a pending key does not expire before the server gives a final answer", (t)
     JSON.stringify({ key: "saved-with-time", savedAt: 1 })
   );
   assert.equal(readPendingOrderKey(), "saved-with-time");
+});
+
+test("lookup-only recovery retains the start time across reloads and ignores invalid timestamps", () => {
+  const saved = {
+    key: "old-attempt",
+    identity: { items: [{ compositeId: "10-bamboo", quantity: 2 }] },
+    startedAt: 1000,
+    replayOnly: true
+  };
+  storage.setItem("pendingOrderKey", JSON.stringify(saved));
+  const pending = readPendingOrder();
+  assert.equal(pending.startedAt, 1000);
+  assert.equal(pending.replayOnly, true);
+  for (const startedAt of [null, -1, "1000", 1.5, { phone: "private" }]) {
+    storage.setItem("pendingOrderKey", JSON.stringify({ ...saved, startedAt }));
+    assert.equal(readPendingOrder().startedAt, undefined);
+    assert.equal(readPendingOrderKey(), saved.key);
+  }
 });
 
 test("a corrupt entry is ignored", () => {
@@ -150,4 +169,48 @@ test("private preflight stores only an opaque attempt after confirmation and nev
     null
   );
   assert.equal(storage.values.size, 0);
+});
+
+test("pending retries preserve only the original items, code and opaque confirmation with the key", async () => {
+  const key = "pending-order-123";
+  const identity = {
+    items: [{ compositeId: "101-blend", quantity: 2 }],
+    promocode: "WINTER",
+    promoQuoteId: "a".repeat(64)
+  };
+  savePendingOrderKey(key, {
+    ...identity,
+    items: [{ ...identity.items[0], quantity: 2, unitKop: 12345, price: 299 }],
+    quote: { packingKop: 2000 },
+    name: "private",
+    purchasePrice: 123.45
+  });
+  assert.deepEqual(JSON.parse(storage.getItem("pendingOrderKey")), {
+    key,
+    identity
+  });
+  await prepareOrderAttempt({
+    current: key,
+    checkStock: () => assert.fail("no stock check on a retry")
+  });
+  assert.deepEqual(JSON.parse(storage.getItem("pendingOrderKey")), {
+    key,
+    identity
+  });
+});
+
+test("private keys never persist or restore the previous customer's basket or quote", () => {
+  const key = "v2." + "q".repeat(43);
+  const identity = {
+    items: [{ compositeId: "coal", quantity: 2 }],
+    promocode: "WINTER",
+    promoQuoteId: "a".repeat(64)
+  };
+  savePendingOrderKey(key, identity);
+  assert.deepEqual(JSON.parse(storage.getItem("pendingOrderKey")), { key });
+  storage.setItem(
+    "pendingOrderKey",
+    JSON.stringify({ key, identity, refused: true })
+  );
+  assert.deepEqual(readPendingOrder(), { key });
 });

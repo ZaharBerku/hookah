@@ -108,6 +108,15 @@
       "type": "integer",
       "default": 0
     },
+    "promoTerms": {
+      "type": "json",
+      "private": true,
+      "configurable": false,
+      "visible": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
     "idempotencyKey": {
       "type": "string",
       "unique": true,

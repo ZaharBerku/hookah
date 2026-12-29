@@ -1,6 +1,8 @@
 "use strict";
 
 const { recordChange } = require("../../../order-portal/events");
+const { isDeepStrictEqual } = require("node:util");
+const { lineAmountsKop, orderAmounts } = require("./order-amounts");
 const {
   ORDER_UID,
   CANCELLED_STATUS,
@@ -45,22 +47,6 @@ const quantityOf = (line) => Math.max(toInteger(line?.quantity) ?? 0, 0);
 const listOf = (value) => {
   const parsed = parseOrderItems(value);
   return Array.isArray(parsed) ? parsed : null;
-};
-
-const orderAmounts = (items) => {
-  let amount = 0;
-  let amountWithDiscount = 0;
-  for (const item of items ?? []) {
-    const price = Number(item?.price) || 0;
-    const discount = Number(item?.discount) || 0;
-    const quantity = Number(item?.quantity) || 0;
-    amount += Math.floor(price * quantity);
-    amountWithDiscount += Math.floor(
-      (discount ? Math.floor(price - price * (discount / 100)) : price) *
-        quantity
-    );
-  }
-  return { amount, amountWithDiscount };
 };
 
 const stockItemOf = (line, quantity) => {
@@ -141,7 +127,7 @@ const readPositions = async (context, stacks, log) => {
     const expected = quantityOf(source) - removedTotal(stacks.get(position));
     if (quantityOf(line) !== expected) return { edited: true };
     if (!line) continue;
-    if (!samePricing(line, source)) return { edited: true };
+    if (!samePricing(line, source) || !isDeepStrictEqual(line.promoPricing, source.promoPricing)) return { edited: true };
     if (!sameIdentity(line, source) && (addition || !(await matchesStockProduct(line, source, context, true)))) {
       return { edited: true };
     }
@@ -385,7 +371,8 @@ const moveRecordStock = async (moves, context, hold) => {
         trx,
         products,
         [item],
-        limitLockWait
+        limitLockWait,
+        context.row[context.orders.columns.promoTerms] != null
       );
       shortages.push(...reservedNow.shortages);
       moved.push(...reservedNow.moved);
@@ -534,7 +521,7 @@ const changeOrderItems = async (
         )) {
           throw new TypeError("Invalid product or quantity for an order addition");
         }
-        const priced = await priceAddedItems(strapi, lines, row, orders);
+        const priced = await priceAddedItems(strapi, lines, row, orders, trx);
         if (priced.productProblems) return done({ outcome: "rejected", productProblems: priced.productProblems });
         const { items } = priced;
         missingPromocode = priced.missingPromocode;
@@ -592,7 +579,7 @@ const changeOrderItems = async (
           left: quantityOf(lineAt(nextLines, record.position)),
           stockEffect: record.stockEffect,
           stockBefore: record.stockBefore ?? null,
-          ...(kind === "add" && { amount: orderAmounts([record.line]).amountWithDiscount }),
+          ...(kind === "add" && { amount: lineAmountsKop(record.line).totalKop / 100 }),
         })),
         totals: orderAmounts(nextLines),
         ...(missingPromocode && { missingPromocode }),
@@ -692,6 +679,7 @@ const orderViewOf = async (strapi, { id, order, originalItems }, db) => {
       name: line?.name ?? null,
       price: Number(line?.price) || 0,
       discount: Number(line?.discount) || 0,
+      ...(line?.promoPricing && { promoPricing: line.promoPricing }),
       originalQuantity: quantityOf(line),
       quantity: quantityOf(now),
       removed,

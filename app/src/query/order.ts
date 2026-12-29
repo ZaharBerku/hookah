@@ -68,6 +68,7 @@ export const GET_ORDER_BY_KEY_QUERY = gql`
           house
           apartment
           order
+          originalItems
           promocode
           promocodeDiscount
           requestHash

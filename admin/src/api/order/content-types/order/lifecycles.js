@@ -5,7 +5,7 @@ const {
   syncOrderUpdate,
 } = require("../../utils/order-stock");
 const { protectedFields } = require("../../../../order-portal/events");
-const { orderAmounts } = require("../../utils/order-item-changes");
+const { orderAmounts } = require("../../utils/order-amounts");
 const { indexOrder } = require("../../../../customer-account/order-index");
 const { enabled, portalCall, submission, PortalError } = require("../../../../order-portal/types");
 const { invalidOrder } = require("../../utils/order-pricing");

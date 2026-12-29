@@ -285,3 +285,45 @@ test("a retired attempt reaches the form without private order data", async () =
   assert.equal(response.status, 409);
   assert.deepEqual(await response.json(), { error: "ATTEMPT_UNUSED" });
 });
+
+test("protected cost checkout passes exact amounts, separate packing and actionable quote errors", async () => {
+  const order = {
+    ...checkout,
+    expectedTotal: 143.45,
+    promocode: "WINTER",
+    promoQuoteId: "a".repeat(64)
+  };
+  const paid = {
+    ...receipt,
+    value: 143.45,
+    packing: 20,
+    items: [{ ...receipt.items[0], price: 123.45 }]
+  };
+  globalThis.fetch = async (_, init) => {
+    calls.push(JSON.parse(init.body));
+    return Response.json({
+      ...accepted,
+      receipt: { ...paid, promoTerms: "private" }
+    });
+  };
+  const response = await post(order);
+  assert.equal(response.status, 200);
+  assert.deepEqual(calls[0].checkout, order);
+  assert.deepEqual(await response.json(), { ...accepted, receipt: paid });
+  for (const failure of [
+    { error: "PROMOCODE_CHANGED" },
+    { error: "TOTAL_CHANGED", expectedTotal: 144.45 }
+  ]) {
+    globalThis.fetch = async () =>
+      Response.json({ ...failure, promoTerms: "private" }, { status: 409 });
+    const refused = await post(order);
+    assert.equal(refused.status, 409);
+    assert.deepEqual(await refused.json(), failure);
+  }
+  for (const patch of [
+    { expectedTotal: 143.451 },
+    { promoQuoteId: "invalid" }
+  ]) {
+    assert.equal((await post({ ...order, ...patch })).status, 400);
+  }
+});

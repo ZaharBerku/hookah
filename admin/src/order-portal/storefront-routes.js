@@ -45,7 +45,7 @@ const operations = {
     const { checkout, sessionDigest, customerSessionDigest } = body;
     const saved = await submitOrder(strapi, checkout, sessionDigest, customerSessionDigest, {
       accountCookiePresent: body.accountCookiePresent === true,
-      paused: body.paused === true, rateLimited: body.rateLimited === true,
+      paused: body.paused === true, rateLimited: body.rateLimited === true, replayOnly: body.replayOnly === true,
     });
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: Number(saved.receipt.transaction_id), ...(saved.replayed && { notifiedAt: { $null: true } }) },
@@ -77,6 +77,7 @@ function failure(error) {
   }
   const { code, items, retryAfterSeconds } = error.details ?? {};
   if (code === "OUT_OF_STOCK") return [409, { error: code, items }];
+  if (code === "PROMOCODE_CHANGED") return [409, { error: code }];
   if (code === "ORDER_LIMIT") return [429, { error: code, retryAfterSeconds }];
   if (code === "STOCK_BUSY") return [503, { error: code }];
   if (code === "PROMOCODE_INVALID") return [422, { error: code }];

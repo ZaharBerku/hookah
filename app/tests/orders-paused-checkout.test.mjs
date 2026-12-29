@@ -98,6 +98,7 @@ beforeEach(() => {
   toasts = [];
   cart = {
     cleared: 0,
+    orderItems: [{ compositeId: "10-bamboo", quantity: 2 }],
     promocode: null,
     hasUnavailableItems: false,
     unavailableItems: [],
@@ -111,6 +112,8 @@ beforeEach(() => {
       this.selectedProducts = {};
     }
   };
+  const { CartPromo } = load(resolve(src, "stores/cartPromo.ts"));
+  cart.promo = new CartPromo(cart);
   modal = {
     opened: [],
     showSpinner: () => {},
@@ -126,12 +129,15 @@ afterEach(() => {
 const render = (props) =>
   renderToStaticMarkup(React.createElement(CheckoutPage, props));
 
-test("checkout sends the remembered discount for authoritative validation before a browser read succeeds", async () => {
+test("checkout waits for a remembered promo to be priced before sending an order", async () => {
   savedCode = "SPRING";
   render({});
   answers.push({ status: 200, body: {} });
   await formik.onSubmit(values);
-  assert.equal(requests[0].body.promocode, "SPRING");
+  assert.equal(requests.length, 0);
+  assert.equal(helpers.readPendingOrderKey(), null);
+  assert.equal(cart.promo.input, "SPRING");
+  assert.equal(cart.promo.blocked, true);
 });
 
 test("the checkout warns up front only while orders are paused", () => {
@@ -272,4 +278,33 @@ test("the checkout and every message above it stay out of session recordings", a
   };
   await formik.onSubmit(values);
   assert.equal(toasts[0].options.className, "ph-no-capture");
+});
+
+test("a stock check cannot submit a quantity that changed after confirmation", async () => {
+  let finish;
+  cart.refetchProductsInTheCart = () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    });
+  render({});
+  const pending = formik.onSubmit(values);
+  cart.orderItems = [{ compositeId: "10-bamboo", quantity: 3 }];
+  cart.selectedProducts["10-bamboo"].quantity = 3;
+  finish(true);
+  await pending;
+  assert.equal(requests.length, 0);
+  assert.equal(helpers.readPendingOrderKey(), null);
+});
+
+test("an older pending key survives a remembered code check even before stock or a preview is ready", async () => {
+  helpers.savePendingOrderKey("old-tab-123");
+  savedCode = "SPRING";
+  cart.hasUnavailableItems = true;
+  render({});
+  answers.push({ status: 200, body: { ok: true } });
+  await formik.onSubmit(values);
+  assert.equal(requests[0].body.idempotencyKey, "old-tab-123");
+  assert.equal(requests[0].body.promocode, "SPRING");
+  assert.equal(requests[0].body.replayOnly, true);
+  assert.equal(helpers.readPendingOrderKey(), null);
 });

@@ -41,7 +41,7 @@ async function verifyAccepted(strapi, order, actor, checkout) {
   const event = await strapi.db.query(EVENT).findOne({ where: { orderDocumentId, revision: 1, kind: "created" } });
   if (!event?.receipt || event.receipt.transaction_id !== String(order.id)) throw unavailable();
   const originalCustomer = access.source === "checkout" ? access.customerId : null;
-  if (!matchesAccepted(order.requestHash, checkout, originalCustomer, event.receipt)) throw conflict();
+  if (!matchesAccepted(order.requestHash, checkout, originalCustomer, event.receipt, order.promocodeSnapshot?.quoteId)) throw conflict();
   return { ok: true, ref: access.ref, status: order.orderStatus, revision: order.revision, receipt: event.receipt };
 }
 
@@ -77,7 +77,7 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
       if (count !== 1) throw unavailable();
       return { failure };
     };
-    if (Number(attempt.expires_at) <= Date.now() || attempt.request_hash !== requestHash(checkout, customerId)) {
+    if (options.replayOnly || Number(attempt.expires_at) <= Date.now() || attempt.request_hash !== requestHash(checkout, customerId)) {
       return retire(new PortalError(409, "ATTEMPT_UNUSED"));
     }
     if (options.paused) throw new PortalError(503, "ORDERS_PAUSED");
@@ -89,7 +89,7 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
       })));
     } catch (error) {
       if ((error instanceof PortalError && error.message === "TOTAL_CHANGED") ||
-          ["OUT_OF_STOCK", "PROMOCODE_INVALID"].includes(error.details?.code)) return retire(error);
+          ["OUT_OF_STOCK", "PROMOCODE_INVALID", "PROMOCODE_CHANGED"].includes(error.details?.code)) return retire(error);
       throw error;
     }
     const stored = await orderByKey(strapi, idempotencyKey);

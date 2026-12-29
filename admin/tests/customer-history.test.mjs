@@ -351,3 +351,28 @@ test("overview prioritizes confirmed unpaid transfers and respects the portal sw
   assert.equal((await query({ref:recent.ref})).status,200);
   assert.equal((await attempt.submit()).replayed,true);
 });
+
+test("two cost positions preserve exact line amounts and one separate packing charge in both formats", () => {
+  const first = { ...line, price: 123.45, promoPricing: { status: "cost", packingKop: 2000 } };
+  const second = { ...first, name: "Other", quantity: 1 };
+  const fallback = { ...line, price: 123.45, promoPricing: { status: "fallback", packingKop: 0 } };
+  const rows = [first, second, fallback];
+  for (const stored of [rows, JSON.stringify(rows)]) {
+    const view = presentOrder(archived, { ...order, order: stored, originalItems: stored });
+    assert.deepEqual(view.items.map((item) => item.lineKop), [24690, 12345, 24600]);
+    assert.deepEqual(view.originalItems, view.items);
+    assert.deepEqual(view.money, {
+      goodsKop: 61635, packingKop: 2000, totalKop: 63635, savingsKop: null,
+      paid: null, refund: null, refundKop: null,
+    });
+    assert.doesNotMatch(JSON.stringify(view), /promoPricing|purchasePrice/);
+  }
+  const retail = presentOrder(archived, { ...order, order: [fallback] });
+  assert.equal(retail.money.packingKop, 0);
+  assert.equal(retail.money.totalKop, 24600);
+  const discounted = { ...fallback, price: 500, quantity: 1, discount: 3 };
+  const mixed = presentOrder(archived, { ...order, order: [first, discounted] });
+  assert.equal(mixed.money.savingsKop, null);
+  assert.equal(mixed.items[1].discount, 3);
+  assert.equal(presentOrder(archived, { ...order, order: [discounted] }).money.savingsKop, 1500);
+});

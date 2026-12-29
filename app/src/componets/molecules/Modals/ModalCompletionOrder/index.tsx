@@ -4,6 +4,7 @@ import { NextIntlClientProvider, useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { FC, useEffect, useId, useState } from "react";
 
+import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import type { OrderConfirmation } from "@/lib/customerDelivery";
 import { useRouter } from "@/utils/navigation";
 
@@ -33,6 +34,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
   const titleId = useId();
   const locale = useLocale();
   const t = useTranslations("CheckOut");
+  const messages = useCheckoutReadMessages();
   const router = useRouter();
   const [pending, setPending] = useState(data?.result);
   const [showOrder, setShowOrder] = useState(false);
@@ -48,7 +50,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
     };
   }, [pending]);
   const handleReturnToShopping = () => {
-    router.replace("/");
+    if (!data?.basketChanged) router.replace("/");
     onClose();
   };
   const dismiss = data && pending ? undefined : handleReturnToShopping;
@@ -100,7 +102,10 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
       </Modal.Header>
       <Modal.Body>
         <h2 id={titleId} className="text-black text-xl text-center font-bold">
-          {t("accepted")} <br /> {t("managerContact")}
+          {data?.confirmation ?? t("accepted")} <br />
+          {data?.basketChanged
+            ? messages.previousBasketAccepted
+            : t("managerContact")}
         </h2>
       </Modal.Body>
       {data?.details && (
@@ -127,7 +132,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
       )}
       <Modal.Footer className="flex gap-2.5 w-full">
         <Button onClick={dismiss} disabled={!dismiss} full>
-          {t("backToShopping")}
+          {data?.basketChanged ? messages.backToCheckout : t("backToShopping")}
         </Button>
       </Modal.Footer>
     </Modal>

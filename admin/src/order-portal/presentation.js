@@ -5,11 +5,13 @@ const { instant, timelineOf } = require("./conversation");
 const { saleOf, originalLines } = require("./money");
 const { parcelView } = require("./parcels");
 const { deliveryTypeOf, ownDelivery } = require("./recipient");
-const { orderAmounts } = require("../api/order/utils/order-item-changes");
+const { orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
 
 function orderReceipt(order) {
+  const packingKop = packingKopOf(order.order);
   return {
     transaction_id: String(order.id), currency: "UAH", value: orderAmounts(order.order).amountWithDiscount,
+    ...(packingKop > 0 && { packing: packingKop / 100 }),
     items: order.order.map(({ compositeId, name, category, price, discount, quantity }) => ({
       item_id: compositeId, item_name: name, ...(category && { item_category: category }),
       price: discount ? Math.floor(price - price * (discount / 100)) : price, quantity,

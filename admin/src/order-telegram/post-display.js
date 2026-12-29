@@ -1,10 +1,19 @@
 "use strict";
 
+const { isDeepStrictEqual } = require("node:util");
+const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
 const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("../api/order/utils/order-limits");
 const { TEXT_MAX } = require("./texts");
 
 const MAX_SNAPSHOT_POSTS = MAX_ORDER_ITEMS + 2;
 const TOTAL_VALUE = / (\d+) \D+$/;
+const MONEY_VALUE = / (\d+(?:\.\d{1,2})?) \D+$/;
+const exactAmount = (value) => {
+  const kop = Math.round(value * 100);
+  return Number.isSafeInteger(kop) && kop >= 0 && kop / 100 === value;
+};
+const formatAmount = (value) => Number.isInteger(value) ? String(value) : value.toFixed(2);
+const readAmount = (row, pattern) => Number(row?.match(pattern)?.[1]);
 
 const keycap = (number) =>
   String(number)
@@ -21,8 +30,14 @@ const record = (value, size) => value !== null && typeof value === "object" &&
   !Array.isArray(value) && Object.keys(value).length === size;
 const positive = (value) => Number.isSafeInteger(value) && value > 0;
 const productId = (value) => value === null || (positive(value) && value <= 2147483647);
-const validLine = (line, position) =>
-  record(line, 9) && line.position === position && positive(line.titleLine) &&
+const validPromo = ({ promoPricing: promo, price, discount }) => {
+  if (!record(promo, 2)) return false;
+  const { status, packingKop } = promo;
+  if (status !== "cost") return (status === "regular" || status === "fallback") && packingKop === 0;
+  return discount === 0 && price > 0 && exactAmount(price) && Number.isSafeInteger(packingKop) && packingKop >= 0;
+};
+const validLine = (line, position, costMode) =>
+  record(line, costMode ? 10 : 9) && line.position === position && positive(line.titleLine) &&
   productId(line.id) && (productId(line.odId) || (line.odId === 0 && line.compositeId !== null)) &&
   (line.compositeId === null || (typeof line.compositeId === "string" &&
     line.compositeId.length <= MAX_COMPOSITE_ID_LENGTH && line.compositeId.trim() !== "")) &&
@@ -30,7 +45,8 @@ const validLine = (line, position) =>
   typeof line.name === "string" && line.name.length <= TEXT_MAX && line.name.trim() !== "" &&
   positive(line.quantity) && line.quantity <= MAX_ITEM_QUANTITY &&
   Number.isFinite(line.price) && line.price >= 0 && line.price <= Number.MAX_SAFE_INTEGER &&
-  Number.isFinite(line.discount) && line.discount >= 0 && line.discount <= 100;
+  Number.isFinite(line.discount) && line.discount >= 0 && line.discount <= 100 &&
+  (!costMode || validPromo(line));
 
 const hasValue = (row, value) => row?.replace(/[^0-9]+$/, "").endsWith(" " + value);
 
@@ -38,9 +54,13 @@ const checkLayout = (rows, line) => {
   const { titleLine, name, position, quantity, price, discount } = line;
   const quantityLine = titleLine + name.split("\n").length;
   const title = rows.slice(titleLine, quantityLine).join("\n");
+  const detail = rows[quantityLine + 2];
+  const validDetail = line.promoPricing?.status === "cost"
+    ? readAmount(detail, MONEY_VALUE) === lineAmountsKop(line).totalKop / 100
+    : hasValue(detail, discount);
   if (!title.trimStart().startsWith(keycap(position) + " ") || !title.endsWith("</b> " + escapeName(name)) ||
       !rows[quantityLine]?.endsWith(" " + quantity) || !hasValue(rows[quantityLine + 1], price) ||
-      !hasValue(rows[quantityLine + 2], discount)) return null;
+      !validDetail) return null;
   return { ...line, quantityLine };
 };
 
@@ -49,6 +69,9 @@ const readPostDisplay = (posts, firstPart = 1) => {
   if (posts.some((post) => post.snapshotConflict)) return null;
   if (!posts.some((post) => Object.hasOwn(post, "snapshot"))) return undefined;
   if (firstPart !== 1) return null;
+  const version = posts[0].snapshot?.version;
+  if (version !== 1 && version !== 2) return null;
+  const costMode = version === 2;
   const parts = [];
   const lines = [];
   let messageId = 0;
@@ -59,7 +82,7 @@ const readPostDisplay = (posts, firstPart = 1) => {
     if (post.channelMessageId && post.baseText === "" && !Object.hasOwn(post, "snapshot")) continue;
     const { snapshot } = post;
     const text = post.channelMessageId ? post.baseText ?? post.text : post.text;
-    if (index !== parts.length || !record(snapshot, 5) || snapshot.version !== 1 ||
+    if (index !== parts.length || !record(snapshot, 5) || snapshot.version !== version ||
         snapshot.part !== index + 1 || !positive(snapshot.total) || snapshot.total > MAX_SNAPSHOT_POSTS ||
         snapshot.total !== posts[0].snapshot?.total || !Array.isArray(snapshot.lines) ||
         snapshot.lines.length + lines.length > MAX_ORDER_ITEMS || typeof text !== "string" ||
@@ -67,7 +90,7 @@ const readPostDisplay = (posts, firstPart = 1) => {
     const rows = text.split("\n");
     const items = [];
     for (const line of snapshot.lines) {
-      if (!validLine(line, lines.length + 1)) return null;
+      if (!validLine(line, lines.length + 1, costMode)) return null;
       const item = checkLayout(rows, line);
       if (!item || (items.length && item.titleLine !== items.at(-1).quantityLine + 4)) return null;
       items.push(item);
@@ -75,7 +98,7 @@ const readPostDisplay = (posts, firstPart = 1) => {
     }
     const { summary } = snapshot;
     if (snapshot.part === snapshot.total) {
-      if (!record(summary, 2) || !positive(summary.startLine) || summary.totalsLine !== rows.length - 3 ||
+      if (!record(summary, costMode ? 3 : 2) || !positive(summary.startLine) || summary.totalsLine !== rows.length - 3 ||
           summary.totalsLine < summary.startLine + 2 ||
           (items.length && summary.startLine !== items.at(-1).quantityLine + 5)) return null;
     } else if (summary !== null || (items.length ? items.at(-1).quantityLine + 4 !== rows.length : index !== 0)) {
@@ -85,8 +108,13 @@ const readPostDisplay = (posts, firstPart = 1) => {
   }
   if (!lines.length || parts.length !== posts[0].snapshot?.total) return null;
   const { rows, summary } = parts.at(-1);
-  const totals = [0, 1].map((offset) => Number(rows[summary.totalsLine + offset].match(TOTAL_VALUE)?.[1]));
-  return totals.every(Number.isSafeInteger) ? { parts, lines, totals } : null;
+  if (costMode) {
+    const packing = packingKopOf(lines);
+    if (summary.packingKop !== packing || readAmount(rows[summary.totalsLine - 1], MONEY_VALUE) !== packing / 100 ||
+        lines.some(({ promoPricing }) => promoPricing.packingKop && promoPricing.packingKop !== packing)) return null;
+  }
+  const totals = [0, 1].map((offset) => readAmount(rows[summary.totalsLine + offset], costMode ? MONEY_VALUE : TOTAL_VALUE));
+  return totals.every(costMode ? exactAmount : Number.isSafeInteger) ? { parts, lines, totals } : null;
 };
 
 const numeric = (value) => typeof value === "number" ||
@@ -94,7 +122,8 @@ const numeric = (value) => typeof value === "number" ||
 const idOf = (value) => value == null ? null : numeric(value);
 
 const samePricing = (line, item) =>
-  numeric(line.price) === numeric(item.price) && numeric(line.discount ?? 0) === numeric(item.discount ?? 0);
+  numeric(line.price) === numeric(item.price) && numeric(line.discount ?? 0) === numeric(item.discount ?? 0) &&
+  isDeepStrictEqual(line.promoPricing, item.promoPricing);
 
 const sameIdentifiers = (line, item) => item != null &&
   (line.compositeId || null) === (item.compositeId || null) &&
@@ -112,4 +141,7 @@ const matchesDisplay = (display, items) => {
   });
 };
 
-module.exports = { MAX_SNAPSHOT_POSTS, TOTAL_VALUE, keycap, escapeName, readPostDisplay, matchesDisplay, sameIdentifiers, samePricing };
+module.exports = {
+  MAX_SNAPSHOT_POSTS, TOTAL_VALUE, MONEY_VALUE, exactAmount, formatAmount, keycap, escapeName,
+  readPostDisplay, matchesDisplay, sameIdentifiers, samePricing,
+};

@@ -44,6 +44,8 @@ export default async function Checkout(props: {
       />
       <CheckoutPage
         notices={{
+          invalidContact: review("invalidContact"),
+          rateLimited: review("rateLimited"),
           cookiesRequired: review("cookiesRequired"),
           portalUnavailable: review("portalUnavailable"),
           reviewSession: review("reviewSession"),

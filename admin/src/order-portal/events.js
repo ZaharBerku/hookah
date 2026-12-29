@@ -8,7 +8,7 @@ const { EVENT } = require("./types");
 const contactFields = ["name", "lastName", "phoneNumber", "deliveryType", "address", "department", "street", "house", "apartment"];
 const protectedFields = [
   "checkoutVersion", "revision", "contentRevision", "otherRecipient", "contactMode", "paymentMethod", "comment",
-  "termsSnapshot", "promocodeSnapshot", "takenAt", "takenBy", "checkedRevision", "checkedAt", "checkedBy",
+  "termsSnapshot", "promocodeSnapshot", "promoTerms", "takenAt", "takenBy", "checkedRevision", "checkedAt", "checkedBy",
 ];
 
 const recordEvent = (strapi, { documentId, orderStatus, revision, contentRevision }, kind, actor, receipt) =>

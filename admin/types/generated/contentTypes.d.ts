@@ -2420,6 +2420,13 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     promocode: Schema.Attribute.String;
     promocodeDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
     promocodeSnapshot: Schema.Attribute.JSON & Schema.Attribute.Private;
+    promoTerms: Schema.Attribute.JSON &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
     publishedAt: Schema.Attribute.DateTime;
     refund: Schema.Attribute.Enumeration<['full', 'partial']>;
     refundAmount: Schema.Attribute.Integer;
@@ -2926,6 +2933,9 @@ export interface ApiPromocodePromocode extends Struct.CollectionTypeSchema {
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    usePurchasePrice: Schema.Attribute.Boolean &
+      Schema.Attribute.Private &
+      Schema.Attribute.DefaultTo<false>;
   };
 }
 

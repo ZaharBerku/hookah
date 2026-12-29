@@ -26,6 +26,7 @@ type Selected = { ref: string; sessionVersion?: string };
 
 function Summary({ order }: { order: Item }) {
   const t = useTranslations("Orders");
+  const { goodsKop, packingKop, totalKop } = order.money;
   return (
     <>
       <span className="flex flex-col items-start gap-1">
@@ -54,9 +55,22 @@ function Summary({ order }: { order: Item }) {
             · {t("moreItems", { count: order.itemCount - order.items.length })}
           </>
         )}
+        {packingKop !== null && (
+          <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+            <span>
+              {t("goods")} <Money value={goodsKop} />
+            </span>
+            <span>
+              {t("packing")} <Money value={packingKop} />
+            </span>
+          </span>
+        )}
       </span>
-      <span className="flex items-center gap-3 font-bold md:justify-end">
-        <Money value={order.money.goodsKop} />
+      <span className="col-span-2 flex items-center gap-3 font-bold md:col-span-1 md:justify-end">
+        <span className="sr-only">
+          {t(totalKop === null ? "goods" : "total")}
+        </span>
+        <Money value={totalKop ?? goodsKop} />
         <Icon
           type="ChevronRightIcon"
           className="h-5 w-5 shrink-0 stroke-black stroke-2"

@@ -13,7 +13,7 @@ const recipient = { name: "Other", lastName: "Recipient", phone: "+380 96 123 45
 const comment = "Call the recipient at the side entrance";
 const serviceFields = [
   "notifyDelivery", "notifyClaimedAt", "termsSnapshot", "promocodeSnapshot", "contentRevision", "idempotencyKey", "requestHash",
-  "takenAt", "takenBy", "checkedRevision", "checkedBy", "checkedAt",
+  "takenAt", "takenBy", "checkedRevision", "checkedBy", "checkedAt", "promoTerms",
 ];
 const statusFields = new Set([
   "id", "documentId", "orderStatus", "revision", "status", "createdAt", "updatedAt", "publishedAt",

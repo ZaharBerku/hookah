@@ -6,6 +6,7 @@
 
 const { portalHandlers } = require('../../../order-portal/storefront-routes');
 const { createCoreController } = require('@strapi/strapi').factories;
+const { quotePromocode } = require('../utils/order-pricing');
 const {
   claimOrderNotification,
   markOrderNotified,
@@ -102,6 +103,10 @@ const orConflict = async (ctx, work) => {
 
 module.exports = createCoreController('api::order.order', ({ strapi }) => ({
   ...portalHandlers(strapi),
+  async promoQuote(ctx) {
+    ctx.set('Cache-Control', 'no-store');
+    return quotePromocode(strapi, ctx.request.body);
+  },
   async markNotified(ctx) {
     const orderId = parseOrderId(ctx);
     if (orderId === null) return ctx.badRequest('Order id is invalid');

@@ -256,14 +256,24 @@ export type OrderCompletion = {
   result?: ReturnType<typeof saveOrderDefaults>;
 };
 
-export type OrderConfirmation =
+export type OrderConfirmation = {
+  confirmation?: string;
+  basketChanged?: boolean;
+} & (
   | OrderCompletion
   | {
       orderRef: string;
       messages: AbstractIntlMessages;
       details?: undefined;
       result?: undefined;
-    };
+    }
+  | {
+      orderRef?: undefined;
+      messages?: undefined;
+      details?: undefined;
+      result?: undefined;
+    }
+);
 
 export function deliveryErrors(
   values: CheckoutFormValues,

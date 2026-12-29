@@ -23,6 +23,8 @@ const PAYMENT_SET = {
 };
 
 const ADMIN_PANEL = "адмінка";
+const PACKING = "Пакування";
+const PRICE_LABELS = { price: "Ціна", discount: "Знижка", total: "Сума", currency: "грн", before: "було" };
 
 const timeFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/Kyiv",
@@ -38,4 +40,4 @@ function formatTime(at) {
   return `${parts.day}.${parts.month} ${parts.hour}:${parts.minute}`;
 }
 
-module.exports = { STATUS, REASON_HEADER, ACTION_LABELS, PAYMENT_SET, ADMIN_PANEL, formatTime };
+module.exports = { STATUS, REASON_HEADER, ACTION_LABELS, PAYMENT_SET, ADMIN_PANEL, PACKING, PRICE_LABELS, formatTime };

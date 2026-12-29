@@ -335,3 +335,130 @@ test("a rejected retirement commit cannot grant permission to start over", async
   assert.equal(await f.orderCount(), before);
   assert.equal((await submit()).replayed, false);
 });
+
+async function quotedCart() {
+  const { quotePromocode } = await import("../src/api/order/utils/order-pricing.js");
+  const { f, strapi } = app;
+  const coal = await f.createProduct({ name: "Coal", price: 399, discount: 5, purchasePrice: 300.25, stock: 8 });
+  const other = await f.createProduct({ name: "Other", price: 500, discount: 3, stock: 8 });
+  const restricted = await f.createProduct({ name: "Pod", category: "pod", price: 250, purchasePrice: 12, stock: 8 });
+  await f.linkSupplier(coal);
+  const { name } = await f.createPromocode({
+    categories: [(await f.sharedRecords()).coal.documentId], usePurchasePrice: true, minAmount: 1298,
+  });
+  const unit = (product) => ({ compositeId: product.compositeId, quantity: 1 });
+  const items = [unit(restricted), unit(other), unit(coal), unit(coal)];
+  const quote = () => quotePromocode(strapi, { name, items });
+  const { quoteId, totalKop } = await quote();
+  assert.equal(totalKop, 135550);
+  return { coal, quote, checkout: { items: items.reverse(), promocode: name, promoQuoteId: quoteId, expectedTotal: 1355.5 } };
+}
+
+test("both owners recover their accepted cost receipt after price and order edits without reserving again", async () => {
+  const { SCOPES } = await import("./support/portal.mjs");
+  const { REASON } = await import("../src/order-telegram/texts.js");
+  const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
+  const { f, strapi } = app;
+  const token = await app.makeToken(SCOPES);
+  const stranger = await app.account();
+  for (const buyer of [undefined, await app.account()]) {
+    const { checkout, coal, quote } = await quotedCart();
+    const guest = digest();
+    const actor = { sessionDigest: guest, customerSessionDigest: buyer?.sessionDigest, sessionVersion: buyer?.sessionVersion };
+    const body = await app.form(checkout);
+    const session = await app.post("session", { ...actor, checkout: body, create: true }, token);
+    assert.equal(session.status, 200, JSON.stringify(session.body));
+    const { idempotencyKey } = session.body;
+    const submit = (updates, credentials = actor) => app.post("submit", {
+      ...credentials, checkout: { ...body, idempotencyKey, ...updates },
+    }, token);
+    const before = await f.orderCount();
+    const replies = await Promise.all([submit(), submit({ items: [...body.items].reverse() })]);
+    assert.deepEqual(replies.map((r) => r.status), [200, 200], JSON.stringify(replies.map((r) => r.body.error)));
+    assert.equal(replies.filter((r) => r.body.replayed).length, 1);
+    const { receipt, ref, notification } = replies[0].body;
+    assert.equal(receipt.packing, 20);
+    assert.equal(receipt.value, 1355.5);
+    assert.equal(receipt.items.length, 3);
+    assert.equal(receipt.items.find((item) => item.item_id === coal.compositeId).price, 300.25);
+    assert.equal(notification.order.find((item) => item.compositeId === coal.compositeId).promoPricing.packingKop, 2000);
+    assert.doesNotMatch(JSON.stringify(receipt), /promoPricing|quoteId|purchasePrice/i);
+    assert.deepEqual(await f.stock(coal), [6, 6]);
+    const detail = async () => (await app.post("query", { ...actor, kind: "detail", ref }, token)).body;
+    const view = await detail();
+    assert.equal(view.money.goodsKop, 133550);
+    assert.equal(view.money.totalKop, 135550);
+    assert.equal(view.money.packingKop, 2000);
+    assert.equal(view.money.savingsKop, null);
+    const list = await app.post("query", { ...actor, kind: "list" }, token);
+    assert.deepEqual(list.body.items.find((item) => item.ref === ref).money, view.money);
+    assert.doesNotMatch(JSON.stringify(view), /promoTerms|promoPricing|promocodeSnapshot|purchasePrice|quoteId/i);
+    const id = Number(receipt.transaction_id);
+    const position = receipt.items.findIndex((item) => item.item_id === coal.compositeId) + 1;
+    const change = await changeOrderItems(strapi, id, {
+      kind: "remove", reason: REASON.clientRefused, lines: [{ position, quantity: 1 }],
+    });
+    assert.equal(change.outcome, "changed");
+    await f.products().where({ document_id: coal.documentId }).update({ purchase_price: 200 });
+    const updated = await quote();
+    const replay = await submit({ promoQuoteId: updated.quoteId, expectedTotal: updated.totalKop / 100, locale: "ru" });
+    assert.equal(replay.body.replayed, true);
+    assert.deepEqual(replay.body.receipt, receipt);
+    assert.deepEqual((await submit({ promoQuoteId: undefined, expectedTotal: 0 })).body.receipt, receipt);
+    assert.equal((await submit({ name: "Changed" })).body.error, "ATTEMPT_CHANGED");
+    assert.equal((await submit({}, { sessionDigest: digest(), customerSessionDigest: stranger.sessionDigest })).status, 403);
+    const edited = await detail();
+    assert.equal(edited.money.totalKop, 105525);
+    assert.equal(edited.originalItems[position - 1].lineKop, 60050);
+    assert.equal(edited.items[position - 1].lineKop, 30025);
+    assert.equal(await f.orderCount(), before + 1);
+    assert.deepEqual(await f.stock(coal), [7, 7]);
+    const row = await f.orderRow({ id });
+    assert.equal(await strapi.db.query(EVENT).count({ where: { orderDocumentId: row.document_id, kind: "created" } }), 1);
+  }
+});
+
+test("a changed cost quote retires the attempt even when the replacement total is identical", async () => {
+  const { SCOPES } = await import("./support/portal.mjs");
+  const { checkout, coal, quote } = await quotedCart();
+  const { f } = app;
+  const token = await app.makeToken(SCOPES);
+  const stale = await app.prepare(checkout);
+  const before = await f.orderCount();
+  await f.products().where({ document_id: coal.documentId }).update({ price: 400 });
+  const current = await quote();
+  assert.notEqual(current.quoteId, checkout.promoQuoteId);
+  assert.equal(current.totalKop, 135550);
+  const response = await app.post("submit", { sessionDigest: stale.guest, checkout: stale.checkout }, token);
+  assert.equal(response.status, 409);
+  assert.deepEqual(response.body, { error: "PROMOCODE_CHANGED" });
+  await assert.rejects(stale.submit(), /ATTEMPT_UNUSED/);
+  const rechecked = { ...checkout, promoQuoteId: current.quoteId };
+  const tampered = await app.prepare({ ...rechecked, expectedTotal: 1355.49 });
+  await assert.rejects(tampered.submit(), (error) => error.message === "TOTAL_CHANGED" && error.details.expectedTotal === 1355.5);
+  await assert.rejects(tampered.submit(), /ATTEMPT_UNUSED/);
+  const swapped = await app.prepare(rechecked);
+  await assert.rejects(swapped.submit(undefined, undefined, { promoQuoteId: checkout.promoQuoteId }), /ATTEMPT_UNUSED/);
+  await assert.rejects(swapped.submit(), /ATTEMPT_UNUSED/);
+  assert.equal(await f.orderCount(), before);
+  assert.deepEqual(await f.stock(coal), [8, 8]);
+  const fresh = await app.prepare(rechecked);
+  assert.equal((await fresh.submit()).receipt.value, 1355.5);
+  assert.equal(await f.orderCount(), before + 1);
+});
+
+test("protected cost totals must be numbers in exact kopecks", async () => {
+  for (const expectedTotal of ["12.34", 12.349, -0.01, { toString: null }]) {
+    await assert.rejects(app.prepare({ expectedTotal }), (error) =>
+      error.message === "INVALID_ORDER" && error.details.fields[0] === "expectedTotal");
+  }
+});
+
+test("a protected lookup can retire its own unused attempt but cannot create or retire another owner's", async () => {
+  const { submit } = await app.prepare();
+  const count = await app.f.orderCount();
+  await assert.rejects(submit(digest(), undefined, {}, { replayOnly: true }), /ORDER_ACCESS/);
+  await assert.rejects(submit(undefined, undefined, {}, { replayOnly: true }), /ATTEMPT_UNUSED/);
+  await assert.rejects(submit(), /ATTEMPT_UNUSED/);
+  assert.equal(await app.f.orderCount(), count);
+});

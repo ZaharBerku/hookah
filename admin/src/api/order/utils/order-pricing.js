@@ -2,10 +2,10 @@
 
 const { errors } = require("@strapi/utils");
 const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("./order-limits");
+const { NO_PROMO_CATEGORIES, costTerms, costOrderItems, costQuote } = require("./order-cost");
 
 const PRODUCT_UID = "api::product.product";
 const PROMOCODE_UID = "api::promocode.promocode";
-const NO_PROMO_CATEGORIES = new Set(["pod"]);
 
 const STRING_FIELD_LIMITS = {
   name: 255,
@@ -24,6 +24,8 @@ const ERROR_CODES = {
   invalidOrder: "INVALID_ORDER",
   outOfStock: "OUT_OF_STOCK",
   promocodeInvalid: "PROMOCODE_INVALID",
+  promocodeMinimum: "PROMOCODE_MIN_AMOUNT",
+  promocodeChanged: "PROMOCODE_CHANGED",
   stockBusy: "STOCK_BUSY",
   orderLimit: "ORDER_LIMIT",
 };
@@ -70,7 +72,7 @@ const validateColumnLimits = (data) => {
   }
 };
 
-const normalizeItems = (rawItems) => {
+const normalizeItems = (rawItems, requireCompositeId = false) => {
   if (
     !Array.isArray(rawItems) ||
     rawItems.length === 0 ||
@@ -86,12 +88,13 @@ const normalizeItems = (rawItems) => {
     if (
       typeof compositeId === "string" &&
       compositeId.length > 0 &&
+      !compositeId.includes("\0") &&
       compositeId.length <= MAX_COMPOSITE_ID_LENGTH
     ) {
       return { compositeId, quantity: item.quantity };
     }
     const odId = toInteger(item.odId);
-    if (compositeId === undefined && odId !== null) {
+    if (!requireCompositeId && compositeId === undefined && odId !== null) {
       return { odId, quantity: item.quantity };
     }
     throw invalidOrder("Order items are invalid");
@@ -112,7 +115,15 @@ const pickCanonicalRows = (rows) => {
   return byCompositeId;
 };
 
-const loadProductRows = async (strapi, items) => {
+const pricingRows = async (strapi, uid, params, lock) => {
+  if (lock) {
+    // A publish can replace a row while the lock waits. Read prices in a fresh statement after the wait.
+    await strapi.db.queryBuilder(uid).select("id").where(params.where).orderBy(params.orderBy).forUpdate().execute();
+  }
+  return strapi.db.query(uid).findMany(params);
+};
+
+const loadProductRows = async (strapi, items, lock) => {
   const compositeIds = items.flatMap((item) => item.compositeId ?? []);
   const odIds = items.flatMap((item) => item.odId ?? []);
   const conditions = [];
@@ -120,14 +131,15 @@ const loadProductRows = async (strapi, items) => {
     conditions.push({ compositeId: { $in: compositeIds } });
   }
   if (odIds.length) conditions.push({ odId: { $in: odIds } });
-  return strapi.db.query(PRODUCT_UID).findMany({
+  return pricingRows(strapi, PRODUCT_UID, {
     where: { $or: conditions },
     populate: { category: true },
-  });
+    ...(lock && { orderBy: [{ compositeId: "asc" }, { id: "asc" }] }),
+  }, lock);
 };
 
-const matchItems = async (strapi, requested, canUseOdId = () => true) => {
-  const rows = await loadProductRows(strapi, requested);
+const matchItems = async (strapi, requested, { lock, canUseOdId = () => true } = {}) => {
+  const rows = await loadProductRows(strapi, requested, lock);
   const byCompositeId = pickCanonicalRows(rows);
   const knownCompositeIds = new Set(rows.map(({ compositeId }) => compositeId));
   const byOdId = new Map();
@@ -152,8 +164,8 @@ const matchItems = async (strapi, requested, canUseOdId = () => true) => {
   return { rows, matches };
 };
 
-const resolveItems = async (strapi, rawItems) => {
-  const { rows, matches } = await matchItems(strapi, normalizeItems(rawItems));
+const resolveItems = async (strapi, rawItems, { preview, lock }) => {
+  const { rows, matches } = await matchItems(strapi, normalizeItems(rawItems, preview), { lock });
   const merged = new Map();
   const missing = [];
   for (const { item, product, ambiguous } of matches) {
@@ -175,6 +187,12 @@ const resolveItems = async (strapi, rawItems) => {
   const items = [...merged.values()].sort((a, b) =>
     a.product.compositeId < b.product.compositeId ? -1 : 1
   );
+  if (items.some((item) => item.quantity > MAX_ITEM_QUANTITY)) {
+    throw invalidOrder("Order items are invalid");
+  }
+  if (preview && (missing.length || findShortItems(rows, items).length)) {
+    throw new errors.ApplicationError("Product is unavailable", { code: ERROR_CODES.outOfStock });
+  }
   if (missing.length) {
     throw outOfStockError([
       ...findShortItems(rows, items),
@@ -184,10 +202,7 @@ const resolveItems = async (strapi, rawItems) => {
       })),
     ]);
   }
-  if (items.some((item) => item.quantity > MAX_ITEM_QUANTITY)) {
-    throw invalidOrder("Order items are invalid");
-  }
-  return items;
+  return { items, rows };
 };
 
 const findShortItems = (rows, items) => {
@@ -237,39 +252,55 @@ const outOfStockError = (items, message = "Not enough stock for") =>
     items,
   });
 
-const findPromocode = (strapi, name) =>
-  strapi.db.query(PROMOCODE_UID).findOne({
-    where: { name, publishedAt: { $notNull: true } },
-    populate: { categories: true },
-  });
-
 const promocodeCategories = (promocode) =>
   new Set((promocode.categories || []).map((item) => item.name));
 
-const resolvePromocode = async (strapi, name, amount) => {
-  if (name === undefined || name === null || name === "") return null;
-  const fail = () => {
-    throw new errors.ApplicationError("Promocode is not valid", {
-      code: ERROR_CODES.promocodeInvalid,
-    });
-  };
-  if (typeof name !== "string") fail();
-  const promocode = await findPromocode(strapi, name);
+const invalidPromocode = () =>
+  new errors.ApplicationError("Promocode is not valid", { code: ERROR_CODES.promocodeInvalid });
+
+const changedPromocode = () =>
+  new errors.ApplicationError("Promocode terms have changed", { code: ERROR_CODES.promocodeChanged });
+
+const resolvePromocode = async (strapi, name, amount, { preview, lock, confirming }) => {
+  if (!preview && (name === undefined || name === null || name === "")) return null;
+  if (typeof name !== "string" || !name.trim() || name.length > 100 || name.includes("\0")) {
+    throw invalidPromocode();
+  }
+  const matches = await pricingRows(strapi, PROMOCODE_UID, {
+    where: { name, publishedAt: { $notNull: true } },
+    populate: { categories: true },
+    orderBy: { id: "asc" },
+  }, lock);
+  const [promo] = matches;
   const now = Date.now();
-  const isActive =
-    promocode &&
-    promocode.numberOfUses > 0 &&
-    now >= new Date(promocode.dateStart).getTime() &&
-    now <= new Date(promocode.dateEnd).getTime() &&
-    Number(promocode.minAmount || 0) <= amount;
-  if (!isActive) fail();
-  return {
-    name: promocode.name,
-    minAmount: Number(promocode.minAmount || 0),
-    discount: Number(promocode.discount) || 0,
-    categories: promocodeCategories(promocode),
-  };
+  if (!promo || promo.name !== name || !(promo.numberOfUses > 0) ||
+      !(Date.parse(promo.dateStart) <= now && now <= Date.parse(promo.dateEnd)) ||
+      (matches.length > 1 && matches.some((row) => row.usePurchasePrice))) {
+    throw invalidPromocode();
+  }
+  if (!preview && Boolean(promo.usePurchasePrice) !== confirming) throw changedPromocode();
+  const minAmount = Number(promo.minAmount || 0);
+  if (!Number.isFinite(minAmount)) throw invalidPromocode();
+  if (amount < minAmount) {
+    if (confirming) throw changedPromocode();
+    if (!preview) throw invalidPromocode();
+    throw new errors.ApplicationError("Promocode minimum not reached", { code: ERROR_CODES.promocodeMinimum, minAmount });
+  }
+  return promo;
 };
+
+const percentQuote = (promo) => ({
+  mode: "percent",
+  promocode: {
+    name: promo.name,
+    discount: Number(promo.discount) || 0,
+    dateStart: promo.dateStart,
+    dateEnd: promo.dateEnd,
+    minAmount: Number(promo.minAmount) || 0,
+    numberOfUses: promo.numberOfUses,
+    categories: { data: promo.categories.map(({ name }) => ({ attributes: { name } })) },
+  },
+});
 
 const buildOrderItems = (items, promocode) =>
   items.map(({ product, quantity }) => {
@@ -289,8 +320,12 @@ const buildOrderItems = (items, promocode) =>
     };
   });
 
-const priceAddedItems = async (strapi, requested, row, orders) => {
-  const { matches } = await matchItems(strapi, requested, ({ compositeId }) => !/x\d+$/i.test(compositeId));
+const priceAddedItems = async (strapi, requested, row, orders, trx) => {
+  const terms = parseOrderItems(row[orders.columns.promoTerms]);
+  const { rows, matches } = await matchItems(strapi, requested, {
+    canUseOdId: ({ compositeId }) => !/x\d+$/i.test(compositeId),
+    lock: Boolean(terms),
+  });
   const productProblems = matches
     .filter(({ product }) => !product)
     .map(({ item, unpublished, ambiguous }) => ({
@@ -299,6 +334,11 @@ const priceAddedItems = async (strapi, requested, row, orders) => {
     }));
   if (productProblems.length) return { productProblems };
 
+  const products = matches.map(({ product, item }) => ({ product, quantity: item.quantity }));
+  if (terms) {
+    const items = await costOrderItems(strapi, trx, products, rows, buildOrderItems(products), terms);
+    return { items };
+  }
   const name = row[orders.columns.promocode];
   const discount = Number(row[orders.columns.promocodeDiscount]) || 0;
   const promos = name ? await strapi.db.query(PROMOCODE_UID).findMany({
@@ -308,7 +348,7 @@ const priceAddedItems = async (strapi, requested, row, orders) => {
   }) : [];
   const promo = promos.find(({ publishedAt }) => publishedAt) ?? promos[0];
   const items = buildOrderItems(
-    matches.map(({ product, item }) => ({ product, quantity: item.quantity })),
+    products,
     promo && { discount, categories: promocodeCategories(promo) }
   );
   return { items, missingPromocode: name && !promo ? name : null };
@@ -329,9 +369,9 @@ const shortageError = (shortages, message) =>
     message
   );
 
-const prepareOrderData = async (strapi, data) => {
-  validateFields(data);
-  const items = await resolveItems(strapi, data.order);
+const priceOrder = async (strapi, name, rawItems, { preview = false, trx } = {}) => {
+  const options = { preview, lock: Boolean(trx), confirming: !preview && rawItems?.[0]?.promoQuoteId !== undefined };
+  const { items, rows } = await resolveItems(strapi, rawItems, options);
   const amount = items.reduce(
     (sum, { product, quantity }) =>
       NO_PROMO_CATEGORIES.has(product.category?.name)
@@ -339,12 +379,36 @@ const prepareOrderData = async (strapi, data) => {
         : sum + Math.floor(Number(product.price) * quantity),
     0
   );
-  const promocode = await resolvePromocode(strapi, data.promocode, amount);
-  data.order = buildOrderItems(items, promocode);
-  data.promocode = promocode ? promocode.name : null;
-  data.promocodeDiscount = promocode ? promocode.discount : 0;
-  if (data.checkoutVersion === 2 && promocode) {
-    data.promocodeSnapshot = { ...promocode, categories: [...promocode.categories] };
+  const promo = await resolvePromocode(strapi, name, amount, options);
+  if (!promo?.usePurchasePrice) {
+    const discount = Number(promo?.discount) || 0;
+    const order = buildOrderItems(items, promo && { discount, categories: promocodeCategories(promo) });
+    return { order, discount, promo, quote: promo ? percentQuote(promo) : null };
+  }
+  const regular = buildOrderItems(items);
+  const terms = costTerms(strapi, promo);
+  const order = await costOrderItems(strapi, trx ?? strapi.db.connection, items, rows, regular, terms);
+  return { order, terms, promo, discount: 0, quote: costQuote(promo, terms, items, regular, order) };
+};
+
+const quotePromocode = async (strapi, input) =>
+  (await priceOrder(strapi, input?.name, input?.items, { preview: true })).quote;
+
+const prepareOrderData = async (strapi, data, trx) => {
+  validateFields(data);
+  const { quote, order, terms, discount, promo } = await priceOrder(strapi, data.promocode, data.order, { trx });
+  if (data.order[0].promoQuoteId !== quote?.quoteId || data.order.slice(1).some((item) => item.promoQuoteId !== undefined)) {
+    throw changedPromocode();
+  }
+  data.order = order;
+  data.promocode = data.promocode || null;
+  data.promocodeDiscount = discount;
+  data.promoTerms = terms ?? null;
+  if (data.checkoutVersion === 2 && promo) {
+    data.promocodeSnapshot = {
+      name: promo.name, minAmount: Number(promo.minAmount || 0), discount,
+      categories: [...promocodeCategories(promo)], ...(terms && { quoteId: quote.quoteId }),
+    };
   }
   data.stockReserved = false;
 };
@@ -352,5 +416,5 @@ const prepareOrderData = async (strapi, data) => {
 module.exports = {
   PRODUCT_UID, NO_PROMO_CATEGORIES, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
   toInteger, invalidOrder, validateColumnLimits, normalizeItems, parseOrderItems, describeItems, shortageError,
-  priceAddedItems, prepareOrderData,
+  priceAddedItems, prepareOrderData, quotePromocode,
 };

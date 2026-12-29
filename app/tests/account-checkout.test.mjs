@@ -1012,6 +1012,7 @@ function activeCheckout(t) {
   };
   const cart = {
     amountWithDiscount: 200,
+    orderItems: [{ compositeId: "sku", quantity: 2 }],
     selectedProducts: {
       sku: { attributes: { compositeId: "sku" }, quantity: 2 }
     },
@@ -1042,6 +1043,10 @@ function activeCheckout(t) {
     ...load(resolve(src, "utils/helpers/shouldKeepIdempotencyKey.ts")),
     getLocale: ({ locale }) => locale
   };
+  const { CartPromo } = createLoader({
+    "cookies-next": { getCookie: () => null, deleteCookie: () => {} }
+  })(resolve(src, "stores/cartPromo.ts"));
+  cart.promo = new CartPromo(cart);
   const jsx = (type, props, key) => ({ type, props, key });
   const { CheckoutPage } = createLoader({
     react: Object.fromEntries(
@@ -1060,6 +1065,7 @@ function activeCheckout(t) {
       useCheckoutSession: () => ({ key: generation, current: () => active })
     },
     "@/lib/cartAnalytics": {
+      readReceipt: load(resolve(src, "lib/cartAnalytics.ts")).readReceipt,
       takeCheckoutEntry: () => "direct",
       trackCheckoutEntry: () => entries++,
       trackPurchase: () => events.push("purchase")
@@ -1431,4 +1437,100 @@ test("completion keeps the exact accepted reference for the dialog and no profil
     checkout.events.filter((value) => value === "purchase").length,
     1
   );
+});
+
+test("protected checkout binds both requests to the reviewed cost quote and keeps the pending key private", async (t) => {
+  const checkout = activeCheckout(t);
+  const { cart, answers, requests, submit, helpers, events } = checkout;
+  const promoQuoteId = "a".repeat(64);
+  cart.amountWithDiscount = 266.9;
+  Object.assign(cart.promo, {
+    input: "WINTER",
+    name: "WINTER",
+    quote: {
+      mode: "cost",
+      name: "WINTER",
+      quoteId: promoQuoteId,
+      totalKop: 26690
+    }
+  });
+  answers.push(Response.json({ error: "UPSTREAM_ERROR" }, { status: 503 }));
+  await submit();
+  const draft = requests[0].body.checkout;
+  assert.equal(draft.promoQuoteId, promoQuoteId);
+  assert.equal(draft.expectedTotal, 266.9);
+  assert.equal(draft.promocode, "WINTER");
+  const key = requests[1].body.idempotencyKey;
+  assert.deepEqual(requests[1].body, { ...draft, idempotencyKey: key });
+  assert.deepEqual(
+    JSON.parse(window.sessionStorage.getItem("pendingOrderKey")),
+    { key }
+  );
+  assert.equal(requests[1].headers["x-customer-action"], "1");
+  cart.promo.edit("");
+  cart.orderItems = [{ compositeId: "sku", quantity: 3 }];
+  cart.selectedProducts.sku.quantity = 3;
+  cart.amountWithDiscount = 300;
+  const ref = "x".repeat(43);
+  const receipt = {
+    transaction_id: "77",
+    currency: "UAH",
+    value: 266.9,
+    packing: 20,
+    items: [{ item_id: "sku", item_name: "Coal", price: 123.45, quantity: 2 }]
+  };
+  answers.push(Response.json({ ok: true, receipt, ref, replayed: true }));
+  await submit();
+  assert.equal(requests.at(-1).body.idempotencyKey, key);
+  assert.equal(requests.at(-1).body.replayOnly, true);
+  assert.deepEqual(requests.at(-1).body.items, draft.items);
+  assert.equal(requests.at(-1).body.promoQuoteId, promoQuoteId);
+  assert.equal(checkout.completion().orderRef, ref);
+  assert.equal(checkout.completion().basketChanged, true);
+  assert.equal(checkout.completion().confirmation, "CheckOut.earlierOrder");
+  assert.equal(helpers.readPendingOrderKey(), null);
+  assert.deepEqual(
+    events.filter((event) => ["save", "purchase", "clear"].includes(event)),
+    []
+  );
+});
+
+test("a retired cost quote prompts a fresh review and does not start a legacy retry", async (t) => {
+  const { cart, answers, requests, submit, helpers } = activeCheckout(t);
+  Object.assign(cart.promo, {
+    input: "WINTER",
+    name: "WINTER",
+    quote: {
+      mode: "cost",
+      name: "WINTER",
+      quoteId: "a".repeat(64),
+      totalKop: 20000
+    }
+  });
+  answers.push(Response.json({ error: "PROMOCODE_CHANGED" }, { status: 409 }));
+  await submit();
+  assert.equal(helpers.readPendingOrderKey(), null);
+  assert.equal(cart.promo.changed, true);
+  assert.deepEqual(requests[2].body, {
+    name: "WINTER",
+    items: cart.orderItems
+  });
+  assert.equal(requests.length, 3);
+});
+
+test("a changed basket while opening a protected session cannot reserve the earlier selection", async (t) => {
+  const { cart, submit, helpers, events } = activeCheckout(t);
+  const response = deferred();
+  globalThis.fetch = (url) => {
+    events.push(url);
+    return response.promise;
+  };
+  const submitting = submit();
+  await flush();
+  cart.orderItems = [{ compositeId: "sku", quantity: 3 }];
+  cart.selectedProducts.sku.quantity = 3;
+  response.resolve(Response.json({ idempotencyKey: "v2." + "a".repeat(43) }));
+  await submitting;
+  assert.equal(helpers.readPendingOrderKey(), null);
+  assert.equal(events.includes("/api/sendOrder"), false);
 });

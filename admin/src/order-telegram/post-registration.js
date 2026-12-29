@@ -4,8 +4,8 @@ const { randomBytes } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { withTransaction } = require("../database/transaction");
 const { ORDER_REFRESH_UID } = require("./content-types");
-const { readOrderDisplay, readOriginals, splitCopies } = require("./post-reads");
-const { getPostTables, inPostChannel, registeredChannel } = require("./post-tables");
+const { checkPostPricing, readOrderDisplay, readOriginals, splitCopies } = require("./post-reads");
+const { baseItemsOf, getPostTables, inPostChannel, registeredChannel } = require("./post-tables");
 
 /** The posts cannot be stored without changing a post that is already registered. */
 class PostConflictError extends Error {
@@ -58,6 +58,7 @@ const storedCopy = async (trx, t, orderId, batch, messageId) => {
 // A retry must match one complete registered copy. Never mix new and registered parts or rewrite a post.
 const registerInTransaction = async (context, orderId, posts, { firstPart = 1, deliveryId = null, now = new Date() } = {}) => {
   const { strapi, trx, t } = context;
+  if (!checkPostPricing(posts, context.baseItems)) throw new PostConflictError();
   const c = t.columns;
   const bound = await registeredChannel(trx, t, orderId);
   if (bound !== null && bound !== t.channelId) throw new PostConflictError();
@@ -110,8 +111,9 @@ const registerOrderPosts = async (strapi, orderId, posts, { firstPart = 1 } = {}
   const t = getPostTables(strapi);
   const now = new Date();
   return withTransaction(strapi, async (trx, onCommit) => {
-    await t.orders(trx).where("id", orderId).forUpdate().first("id");
-    const registered = await registerInTransaction({ strapi, trx, onCommit, t }, orderId, posts, { firstPart, now });
+    const row = await t.orders(trx).where("id", orderId).forUpdate().first(t.order.order, t.order.originalItems);
+    const context = { strapi, trx, onCommit, t, baseItems: baseItemsOf(t, row) };
+    const registered = await registerInTransaction(context, orderId, posts, { firstPart, now });
     await t.orders(trx).where("id", orderId).whereNull(t.order.postedAt).update({ [t.order.postedAt]: now });
     return registered;
   });

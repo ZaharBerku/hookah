@@ -1,4 +1,4 @@
-import { calculateOrderAmounts } from "@/lib/orderMessage";
+import { readOrderSummary } from "@/lib/orderMessage";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { parseOdId } from "@/utils/seo/productRoute";
 
@@ -14,10 +14,14 @@ export type OrderReceipt = {
   transaction_id: string;
   currency: "UAH";
   value: number;
+  packing?: number;
   items: OrderReceiptItem[];
 };
 
-type ReceiptLine = OrderReceiptItem & { listPrice: number; discount: number };
+type ReceiptLine = OrderReceiptItem & {
+  discount: number;
+  promoPricing?: unknown;
+};
 
 const nonEmptyString = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
@@ -64,10 +68,10 @@ const readLine = (item: unknown): ReceiptLine | null => {
     item_id: itemId,
     item_name: line.name,
     ...(nonEmptyString(line.category) && { item_category: line.category }),
-    price: calculeteAmountWithDiscount(listPrice, discount),
+    price: listPrice,
     quantity,
-    listPrice,
-    discount
+    discount,
+    promoPricing: line.promoPricing
   };
 };
 
@@ -82,7 +86,8 @@ const parseOrder = (order: unknown): unknown => {
 
 export const buildOrderReceipt = (
   orderId: unknown,
-  storedOrder: unknown
+  storedOrder: unknown,
+  originalItems?: unknown
 ): OrderReceipt | null => {
   const transactionId =
     typeof orderId === "number" && Number.isFinite(orderId)
@@ -90,32 +95,32 @@ export const buildOrderReceipt = (
       : nonEmptyString(orderId)
         ? orderId
         : null;
-  const parsed = parseOrder(storedOrder);
+  const original = parseOrder(originalItems);
+  const parsed =
+    Array.isArray(original) && original.length
+      ? original.filter((item) => item?.added !== true)
+      : parseOrder(storedOrder);
   if (transactionId === null || !Array.isArray(parsed) || !parsed.length) {
     return null;
   }
   const lines = parsed.map(readLine);
   if (lines.some((line) => line === null)) return null;
   const valid = lines as ReceiptLine[];
-  const { amountWithDiscount } = calculateOrderAmounts(
-    valid.map(({ item_name, listPrice, discount, quantity }) => ({
-      name: item_name,
-      price: listPrice,
-      discount,
-      quantity
-    }))
-  );
-  if (!Number.isFinite(amountWithDiscount)) return null;
+  const summary = readOrderSummary(valid);
+  if (!summary || !Number.isFinite(summary.amounts.amountWithDiscount))
+    return null;
+  const { amounts, packingKop } = summary;
   return {
     transaction_id: transactionId,
     currency: "UAH",
-    value: amountWithDiscount,
+    value: amounts.amountWithDiscount,
+    ...(packingKop > 0 && { packing: packingKop / 100 }),
     items: valid.map(
-      ({ item_id, item_name, item_category, price, quantity }) => ({
+      ({ item_id, item_name, item_category, price, discount, quantity }) => ({
         item_id,
         item_name,
         ...(item_category !== undefined && { item_category }),
-        price,
+        price: calculeteAmountWithDiscount(price, discount),
         quantity
       })
     )

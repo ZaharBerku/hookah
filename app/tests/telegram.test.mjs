@@ -223,6 +223,46 @@ test("telegramConfigured needs both variables", () => {
   assert.equal(telegram.telegramConfigured(), false);
 });
 
+test("a stored cost order keeps its packing terms only in the immutable snapshot", async () => {
+  const { buildStoredOrderPosts } = load(resolve(src, "lib/orderNotifier.ts"));
+  const item = {
+    compositeId: "private-id",
+    name: "Coal",
+    price: "123.45",
+    quantity: "2",
+    discount: "0",
+    promoPricing: { status: "cost", packingKop: 2000 }
+  };
+  const stored = {
+    name: "Buyer",
+    phoneNumber: "+380000000000",
+    address: "City",
+    promocode: "COST & <pack>",
+    order: [item]
+  };
+  const [post] = buildStoredOrderPosts(stored, "15");
+  assert.deepEqual(
+    buildStoredOrderPosts({ ...stored, order: JSON.stringify([item]) }, "15"),
+    [post]
+  );
+  assert.equal(post.snapshot.version, 2);
+  assert.deepEqual(post.snapshot.lines[0].promoPricing, item.promoPricing);
+  item.promoPricing.packingKop = 0;
+  assert.equal(post.snapshot.lines[0].promoPricing.packingKop, 2000);
+  assert.ok(Object.isFrozen(post.snapshot.lines[0].promoPricing));
+  await telegram.sendTelegramMessage(post.text);
+  assert.match(
+    calls[0].body.text,
+    /COST &amp; &lt;pack&gt; \(за закупівельною ціною\)/
+  );
+  assert.match(calls[0].body.text, /Пакування:<\/b> 20 грн/);
+  assert.match(calls[0].body.text, /До сплати:<\/b> 266\.90 грн/);
+  assert.doesNotMatch(
+    calls[0].body.text,
+    /0%|private-id|promoPricing|packingKop/
+  );
+});
+
 test("the product ids of a post stay out of the message to Telegram", async () => {
   const { buildStoredOrderPosts } = load(resolve(src, "lib/orderNotifier.ts"));
   const order = Array.from({ length: 20 }, (_, index) => ({

@@ -21,12 +21,14 @@ import {
 } from "@/lib/orderNotifier";
 import { buildOrderReceipt } from "@/lib/orderReceipt";
 import { UA_PHONE_REGEX } from "@/lib/phone";
+import { promoQuoteId } from "@/lib/promoQuote";
 import type { RateLimitResult } from "@/lib/rateLimit";
 import type { StrapiGraphqlError, StrapiGraphqlResponse } from "@/lib/strapi";
 import {
   getAvailableQuantity,
   MAX_ITEM_QUANTITY,
-  MAX_ORDER_ITEMS
+  MAX_ORDER_ITEMS,
+  RESERVATION_WINDOW_MS
 } from "@/utils/helpers/stock";
 
 export { MAX_ORDER_ITEMS };
@@ -40,7 +42,6 @@ const COMPLETED_STATUSES = new Set([
   "Відправлено",
   "Vidpravleno"
 ]);
-const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const LOOKUP_FAILED = Symbol("LOOKUP_FAILED");
 
@@ -70,6 +71,8 @@ const OrderBaseSchema = z.object({
     .max(100)
     .regex(/^[A-Za-z0-9_-]+$/),
   promocode: z.string().trim().max(100).nullish(),
+  promoQuoteId: promoQuoteId.optional(),
+  replayOnly: z.boolean().optional(),
   items: z
     .array(
       z.object({
@@ -144,12 +147,19 @@ const isForbidden = (error: StrapiGraphqlError) =>
 
 const accepted = (
   notified: boolean,
-  order?: { id: unknown; attributes: { order?: unknown } }
+  order?: {
+    id: unknown;
+    attributes: { order?: unknown; originalItems?: unknown };
+  }
 ): PlaceOrderResult => {
   let receipt = null;
   if (order) {
     try {
-      receipt = buildOrderReceipt(order.id, order.attributes.order);
+      receipt = buildOrderReceipt(
+        order.id,
+        order.attributes.order,
+        order.attributes.originalItems
+      );
     } catch (error) {
       console.error(
         `Order ${order.id}: receipt could not be built`,
@@ -227,6 +237,11 @@ export const placeOrder = async (
     return invalidOrder(Array.from(new Set(fields)));
   }
   const request = parsed.data;
+  if (request.promoQuoteId && !request.promocode)
+    return invalidOrder(["promocode"]);
+  const confirmation = request.promoQuoteId
+    ? { promoQuoteId: request.promoQuoteId }
+    : {};
 
   const quantities = new Map<string, number>();
   for (const { compositeId, quantity } of request.items) {
@@ -256,7 +271,8 @@ export const placeOrder = async (
         city: request.city,
         phone: request.phone,
         ...delivery,
-        promocode: request.promocode || null
+        promocode: request.promocode || null,
+        ...confirmation
       })
     )
     .digest("hex");
@@ -283,7 +299,7 @@ export const placeOrder = async (
           'Order lookup by idempotency key is forbidden: the Strapi API token lacks the Order "find" permission, so a retried checkout can create a second order',
           describeAnswer(response, "orders")
         );
-        return null;
+        return request.replayOnly ? LOOKUP_FAILED : null;
       }
       const found = response.data?.orders?.data;
       if (
@@ -412,9 +428,14 @@ export const placeOrder = async (
     }
 
     const order = Array.from(quantities.entries()).map(
-      ([compositeId, quantity]) => {
+      ([compositeId, quantity], index) => {
         const { attributes } = byCompositeId.get(compositeId);
-        return { compositeId, odId: attributes.odId ?? null, quantity };
+        return {
+          compositeId,
+          odId: attributes.odId ?? null,
+          quantity,
+          ...(index === 0 && confirmation)
+        };
       }
     );
 
@@ -459,6 +480,9 @@ export const placeOrder = async (
       if (details?.code === "PROMOCODE_INVALID") {
         return fail(422, "PROMOCODE_INVALID");
       }
+      if (details?.code === "PROMOCODE_CHANGED") {
+        return fail(409, "PROMOCODE_CHANGED");
+      }
       if (details?.code === "INVALID_ORDER") {
         return invalidOrder(["items"]);
       }
@@ -493,6 +517,7 @@ export const placeOrder = async (
   try {
     const existing = await findExistingOrder();
     if (existing === null) {
+      if (request.replayOnly) return fail(409, "ORDER_NOT_FOUND");
       if (deps.recoveryOnly) return fail(409, "ATTEMPT_CHANGED");
       slot = deps.rateLimit?.();
       if (slot && !slot.allowed) return rateLimited(slot);

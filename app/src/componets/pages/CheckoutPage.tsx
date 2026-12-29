@@ -7,8 +7,8 @@ import {
   AccountCheckout,
   SaveDefault
 } from "@/componets/organisms/AccountCheckout";
-import { deleteCookie, getCookie } from "cookies-next";
 import { useFormik } from "formik";
+import { when } from "mobx";
 import { observer } from "mobx-react-lite";
 import {
   type AbstractIntlMessages,
@@ -26,8 +26,10 @@ import {
   useCheckoutDefaults,
   useCheckoutSession
 } from "@/hooks/useCheckoutDefaults";
+import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import { type UseCustomer, useCustomer } from "@/hooks/useCustomer";
 import {
+  readReceipt,
   takeCheckoutEntry,
   trackCheckoutEntry,
   trackPurchase
@@ -43,19 +45,28 @@ import {
   saveOrderDefaults,
   toDefaultDelivery
 } from "@/lib/customerDelivery";
+import { formatKop } from "@/lib/formatKop";
+import { isOrderId } from "@/lib/orderDiagnostics";
 import { formatRetryTime } from "@/lib/retryTime";
 import type { CheckoutEntry } from "@/lib/storefrontAnalytics";
+import { submitOrder } from "@/lib/submitOrder";
 import {
   clearPendingOrderKey,
   getLocale,
   prepareOrderAttempt,
-  readPendingOrderKey,
-  shouldKeepIdempotencyKey
+  readPendingOrderKey
 } from "@/utils/helpers";
 import { createIdempotencyKey } from "@/utils/helpers/createIdempotencyKey";
-import { modalNames, cookiesKeys } from "@/utils/variables";
+import {
+  type OrderIdentity,
+  type PendingOrder,
+  readPendingOrder,
+  unresolvedOrder
+} from "@/utils/helpers/pendingOrder";
+import { modalNames } from "@/utils/variables";
 
 const ALREADY_ACCEPTED_TOAST_MS = 10_000;
+const UNCERTAIN_TOAST = "checkout-uncertain";
 // The server checks stock again when it places the order.
 const FRESH_STOCK_MS = 5 * 60_000;
 
@@ -65,8 +76,10 @@ const OrderAmount = dynamic(() => import("../organisms/OrderAmount"), {
 });
 
 // Messages live outside the page and stay after it, so each one is kept out of recordings itself.
-const notify = (message: string, options?: { duration: number }) =>
-  toast.error(message, { ...options, className: "ph-no-capture" });
+const notify = (
+  message: string,
+  options?: { duration?: number; id?: string }
+) => toast.error(message, { ...options, className: "ph-no-capture" });
 
 type Account = { authenticated: boolean; messages: AbstractIntlMessages };
 interface CheckoutPageProps {
@@ -110,19 +123,36 @@ function useOrder({
   session
 }: CheckoutProps) {
   const t = useTranslations();
+  const messagesForRead = useCheckoutReadMessages();
   const locale = useLocale();
   const { cart, modal } = useStores();
-  const { promocode } = cart;
+  const { promo } = cart;
+  const language = getLocale({ locale: locale as "uk" | "ru" });
   const { refetchProductsInTheCart } = cart;
   const notifyUnavailable = (names: string[]) => {
     notify(t("CheckOut.unavailable", { names: names.join(", ") }));
   };
+  const notifyUnconfirmed = () => {
+    if (cart.refreshFailed) notify(messagesForRead.cart);
+    else if (promo.error === "UNAVAILABLE") notify(messagesForRead.promocode);
+    else if (promo.blocked && !promo.name && !promo.error)
+      notify(messagesForRead.applyOrRemove);
+    else notify(messagesForRead.checkTotal);
+  };
+  const notifyUncertain = () =>
+    notify(t("CheckOut.maybeAccepted"), { id: UNCERTAIN_TOAST });
+  const notifyInvalid = (fields?: string[]) =>
+    notify(
+      fields?.includes("items")
+        ? t("CheckOut.invalidCart")
+        : notices.invalidContact
+    );
 
-  const idempotencyKey = useRef<string | null>(null);
+  const attempt = useRef<PendingOrder | null>(null);
   const isSubmitting = useRef(false);
   const checkoutEntry = useRef<CheckoutEntry | null>(null);
   const [hasPendingOrder, setHasPendingOrder] = useState(
-    () => readPendingOrderKey() !== null
+    () => unresolvedOrder() !== null
   );
   const [paused, setPaused] = useState(ordersPaused);
   const [limitedUntil, setLimitedUntil] = useState<string | null>(null);
@@ -138,9 +168,8 @@ function useOrder({
 
   const startNew = () => {
     if (isSubmitting.current) return;
-    if (readPendingOrderKey() === idempotencyKey.current)
-      clearPendingOrderKey();
-    idempotencyKey.current = null;
+    if (readPendingOrderKey() === attempt.current?.key) clearPendingOrderKey();
+    attempt.current = null;
     setHasPendingOrder(false);
     setReview(null);
     setGuestReview(buyer ? null : session?.key ?? 0);
@@ -152,13 +181,18 @@ function useOrder({
     isSubmitting.current = true;
     setSending(true);
     try {
-      const pending = idempotencyKey.current ?? readPendingOrderKey();
+      let saved = attempt.current ?? readPendingOrder();
+      const pending = unresolvedOrder(saved);
       const protect = Boolean(
         portal ||
           buyer ||
           (account?.authenticated && customer?.status !== "signedOut")
       );
-      const versioned = pending === null ? protect : pending.startsWith("v2.");
+      const versioned = pending ? pending.key.startsWith("v2.") : protect;
+      if (versioned && saved?.refused) {
+        if (readPendingOrderKey() === saved.key) clearPendingOrderKey();
+        attempt.current = saved = null;
+      }
       if (
         !pending &&
         !buyer &&
@@ -170,26 +204,48 @@ function useOrder({
         return;
       }
       if (review === "unused") setReview(null);
+      const identity = (): OrderIdentity => ({
+        items: cart.orderItems,
+        promocode: promo.name || undefined,
+        promoQuoteId: promo.cost?.quoteId
+      });
+      const confirmed = pending?.identity ?? identity();
+      const context = cart.pricingContext;
+      const terms = promo.confirmation;
+      const selection = cart.selectedProducts;
+      let refreshId = cart.refreshId;
+      const matches = () =>
+        !promo.syncCookie() &&
+        !promo.blocked &&
+        !cart.refreshing &&
+        !cart.refreshFailed &&
+        refreshId === cart.refreshId &&
+        selection === cart.selectedProducts &&
+        terms === promo.confirmation &&
+        context === cart.pricingContext &&
+        JSON.stringify(confirmed) === JSON.stringify(identity());
+      if (!pending && !matches()) {
+        notifyUnconfirmed();
+        return;
+      }
       const expectedTotal = cart.amountWithDiscount;
+      const protection = versioned
+        ? ({ version: 2, expectedTotal, contactMode: "call" } as const)
+        : undefined;
+      const contact = toOrderContact(values);
       const checkout = {
-        ...toOrderContact(values),
-        locale: getLocale({ locale: locale as "uk" | "ru" }),
-        promocode: promocode?.name ?? getCookie(cookiesKeys.promocode),
-        items: Object.values(cart.selectedProducts).map((product: any) => ({
-          compositeId: product.attributes.compositeId,
-          quantity: product.quantity
-        })),
-        ...(versioned && { version: 2, expectedTotal, contactMode: "call" })
-      };
-      const headers = {
-        "Content-Type": "application/json",
-        ...(versioned && { "x-customer-action": "1" }),
-        ...(!versioned && protect && { "x-order-recovery": "1" })
+        ...contact,
+        locale: language,
+        ...confirmed,
+        ...protection
       };
       const open = async (renew: boolean) => {
         const response = await fetch("/api/orders/session", {
           method: "POST",
-          headers,
+          headers: {
+            "Content-Type": "application/json",
+            "x-customer-action": "1"
+          },
           cache: "no-store",
           body: JSON.stringify(
             renew
@@ -203,9 +259,9 @@ function useOrder({
           response.ok &&
           (renew || /^v2\.[A-Za-z0-9_-]{43}$/.test(data.idempotencyKey))
         )
-          return renew ? pending : (data.idempotencyKey as string);
+          return renew ? pending?.key ?? null : (data.idempotencyKey as string);
         if (data.error === "ORDER_ACCESS") {
-          idempotencyKey.current = pending;
+          attempt.current = pending;
           setReview(pending ? "access" : "session");
         } else if (data.error === "SESSION_CHANGED") {
           setReview("session");
@@ -214,15 +270,9 @@ function useOrder({
           setPaused(true);
           notify(t("CheckOut.ordersPaused"));
         } else if (data.error === "INVALID_ORDER") {
-          notify(
-            t(
-              data.fields?.includes("items")
-                ? "CheckOut.invalidCart"
-                : "CheckOut.invalidContact"
-            )
-          );
+          notifyInvalid(data.fields);
         } else if (data.error === "RATE_LIMITED") {
-          notify(t("CheckOut.rateLimited"));
+          notify(notices.rateLimited);
         } else {
           notify(
             renew ? t("CheckOut.maybeAccepted") : notices.portalUnavailable
@@ -233,16 +283,25 @@ function useOrder({
       if (
         versioned &&
         pending &&
-        (!idempotencyKey.current || review) &&
+        (!attempt.current || review) &&
         !(await open(true))
       )
         return;
       const key = await prepareOrderAttempt({
-        current: pending,
+        current: saved,
         createKey: versioned ? () => open(false) : undefined,
         checkStock: async () => {
           if (!cart.refreshedWithin(FRESH_STOCK_MS)) {
-            await cart.refetchProductsInTheCart();
+            const refresh = cart.refetchProductsInTheCart({ locale: language });
+            refreshId = cart.refreshId;
+            if (
+              (await refresh) === false ||
+              refreshId !== cart.refreshId ||
+              !(await promo.waitForCheck())
+            ) {
+              notifyUnconfirmed();
+              return false;
+            }
           }
           if (session && !session.current()) return false;
           if (cart.hasUnavailableItems) {
@@ -251,21 +310,50 @@ function useOrder({
           }
           if (versioned && cart.amountWithDiscount !== expectedTotal) {
             notify(
-              t("CheckOut.totalChanged", { total: cart.amountWithDiscount })
+              t("CheckOut.totalChanged", {
+                total: formatKop(Math.round(cart.amountWithDiscount * 100))
+              })
             );
+            return false;
+          }
+          if (!matches()) {
+            notifyUnconfirmed();
             return false;
           }
           return true;
         }
       });
       if (key === null || (session && !session.current())) return;
-      idempotencyKey.current = key;
-      const response = await fetch("/api/sendOrder", {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ ...checkout, idempotencyKey: key })
+      const recoveryOnly = !versioned && protect;
+      const replayOnly =
+        recoveryOnly ||
+        !matches() ||
+        cart.hasUnavailableItems ||
+        Boolean(pending && (!pending.identity || pending.replayOnly));
+      if (!pending && replayOnly) {
+        if (readPendingOrderKey() === key) clearPendingOrderKey();
+        notifyUnconfirmed();
+        return;
+      }
+      const order =
+        pending && !pending.identity
+          ? { items: cart.orderItems, promocode: promo.name || undefined }
+          : confirmed;
+      const input = promo.input;
+      if (!replayOnly) promo.acknowledge();
+      const { response, result, keepKey } = await submitOrder({
+        key,
+        order,
+        contact,
+        locale: language,
+        pending,
+        replayOnly,
+        recoveryOnly,
+        portal: protection,
+        remember: (next) => {
+          attempt.current = next;
+        }
       });
-      const result = (await response.json().catch(() => null)) ?? {};
       setPaused(result.error === "ORDERS_PAUSED");
       const retryTime =
         result.error === "ORDER_LIMIT"
@@ -280,17 +368,7 @@ function useOrder({
         versioned &&
         response.status === 409 &&
         result.error === "ATTEMPT_UNUSED";
-      const finished = versioned
-        ? response.ok ||
-          unused ||
-          (response.status === 409 &&
-            ["TOTAL_CHANGED", "OUT_OF_STOCK"].includes(result.error)) ||
-          (response.status === 422 && result.error === "PROMOCODE_INVALID")
-        : !shouldKeepIdempotencyKey(response.status, result.error);
-      if (finished) {
-        idempotencyKey.current = null;
-        if (readPendingOrderKey() === key) clearPendingOrderKey();
-      }
+      if (!keepKey) toast.dismiss?.(UNCERTAIN_TOAST);
       if (response.ok) {
         setReview(null);
         if (!result.replayed)
@@ -300,11 +378,39 @@ function useOrder({
               : result.receipt,
             cart
           );
-        deleteCookie(cookiesKeys.promocode);
-        cart.clearCart();
-        const orderRef =
-          versioned && (!session || session.current()) ? result.ref : undefined;
+        const basketChanged =
+          cart.orderItems.length !== order.items.length ||
+          order.items.some(
+            ({ compositeId, quantity }) =>
+              cart.selectedProducts[compositeId]?.quantity !== quantity
+          );
+        const keepPromo = promo.syncCookie() || promo.input !== input;
+        const currentSession = !session || session.current();
+        const orderRef = versioned && currentSession ? result.ref : undefined;
         const messages = account?.messages ?? orderMessages;
+        const receipt = currentSession ? readReceipt(result.receipt) : null;
+        const total = receipt && Math.round(receipt.value * 100);
+        const showReceipt =
+          pending || basketChanged || keepPromo || result.replayed;
+        const confirmation =
+          showReceipt &&
+          receipt &&
+          isOrderId(receipt.transaction_id) &&
+          total !== null &&
+          Number.isSafeInteger(total) &&
+          total / 100 === receipt.value
+            ? t("CheckOut.earlierOrder", {
+                orderId: receipt.transaction_id,
+                total: formatKop(total)
+              })
+            : showReceipt && !versioned
+              ? messagesForRead.previousOrderAccepted
+              : undefined;
+        const summary =
+          confirmation || basketChanged
+            ? { confirmation, basketChanged }
+            : undefined;
+        if (!basketChanged) cart.clearCart({ keepPromo });
         if (
           account &&
           !result.replayed &&
@@ -314,6 +420,7 @@ function useOrder({
         ) {
           const details = orderDefaults(values, buyer, save);
           modal.openModal(modalNames.ModalCompletionOrder, {
+            ...summary,
             messages: account.messages,
             orderRef,
             details,
@@ -324,10 +431,11 @@ function useOrder({
           });
         } else if (orderRef && messages) {
           modal.openModal(modalNames.ModalCompletionOrder, {
+            ...summary,
             messages,
             orderRef
           });
-        } else modal.openModal(modalNames.ModalCompletionOrder);
+        } else modal.openModal(modalNames.ModalCompletionOrder, summary);
         return;
       }
       if (session && !session.current()) return;
@@ -347,40 +455,42 @@ function useOrder({
         setReview("access");
         notify(notices.cookiesRequired);
       } else if (result.error === "TOTAL_CHANGED") {
-        notify(t("CheckOut.totalChanged", { total: result.expectedTotal }));
+        notify(
+          t("CheckOut.totalChanged", {
+            total: formatKop(Math.round(result.expectedTotal * 100))
+          })
+        );
         await refetchProductsInTheCart();
       } else if (result.error === "ORDERS_PAUSED") {
         notify(t("CheckOut.ordersPaused"), {
           duration: ALREADY_ACCEPTED_TOAST_MS
         });
-      } else if (result.error === "OUT_OF_STOCK") {
+      } else if (result.error === "OUT_OF_STOCK" && !keepKey) {
         const names = (result.items || []).map((item: any) => {
           const name =
             item.name ||
             cart.selectedProducts[item.compositeId]?.attributes.name;
-          if (item.missing) cart.removeProductFromCart(item.compositeId);
+          if (item.missing && selection === cart.selectedProducts)
+            cart.removeProductFromCart(item.compositeId);
           return name;
         });
         notifyUnavailable(names.filter(Boolean));
         await refetchProductsInTheCart();
-      } else if (result.error === "PROMOCODE_INVALID") {
-        cart.setPromocode(null);
-        deleteCookie(cookiesKeys.promocode);
+      } else if (result.error === "PROMOCODE_CHANGED" && !keepKey) {
+        const refresh = refetchProductsInTheCart();
+        if (promo.name === order.promocode) promo.refreshChanged();
+        await refresh;
+      } else if (result.error === "PROMOCODE_INVALID" && !keepKey) {
+        if (promo.name === order.promocode) promo.invalidate();
         notify(t("CheckOut.promocodeInvalid"));
       } else if (result.error === "INVALID_ORDER") {
-        notify(
-          t(
-            result.fields?.includes("items")
-              ? "CheckOut.invalidCart"
-              : "CheckOut.invalidContact"
-          )
-        );
+        notifyInvalid(result.fields);
       } else if (retryTime) {
         notify(t("CheckOut.orderLimit", { time: retryTime }), {
           duration: ALREADY_ACCEPTED_TOAST_MS
         });
       } else if (result.error === "RATE_LIMITED") {
-        notify(t("CheckOut.rateLimited"));
+        notify(notices.rateLimited);
       } else if (result.error === "ORDER_CANCELLED") {
         notify(t("CheckOut.previousCancelled"));
       } else if (result.error === "ORDER_COMPLETED") {
@@ -391,6 +501,9 @@ function useOrder({
         });
       } else if (result.error === "ORDER_FAILED") {
         notify(t("CheckOut.previousFailed"));
+      } else if (result.error === "ORDER_NOT_FOUND") {
+        if (keepKey) notifyUncertain();
+        else notify(t("CheckOut.previousFailed"));
       } else if (result.error === "IDEMPOTENCY_CONFLICT") {
         notify(t("CheckOut.alreadyAccepted", { orderId: result.orderId }), {
           duration: ALREADY_ACCEPTED_TOAST_MS
@@ -400,34 +513,39 @@ function useOrder({
         result.error === "STOCK_BUSY"
       ) {
         notify(t("CheckOut.retryShortly"));
-      } else {
-        notify(
-          t(
-            response.status >= 500 ? "CheckOut.maybeAccepted" : "CheckOut.error"
-          )
-        );
-      }
+      } else if (pending || response.status >= 500) notifyUncertain();
+      else notify(t("CheckOut.error"));
     } catch {
       if (session && !session.current()) return;
-      notify(
-        t(idempotencyKey.current ? "CheckOut.maybeAccepted" : "CheckOut.error")
-      );
+      if (unresolvedOrder(attempt.current ?? readPendingOrder()))
+        notifyUncertain();
+      else notify(t("CheckOut.error"));
     } finally {
       isSubmitting.current = false;
       setSending(false);
       setHasPendingOrder(
-        (idempotencyKey.current ?? readPendingOrderKey()) !== null
+        unresolvedOrder(attempt.current ?? readPendingOrder()) !== null
       );
     }
   };
 
   useEffect(() => {
-    const entry = checkoutEntry.current === null ? takeCheckoutEntry() : null;
-    if (entry) checkoutEntry.current = entry;
-    refetchProductsInTheCart().then(() => {
-      if (entry) trackCheckoutEntry(cart, entry);
-    });
-  }, [cart, refetchProductsInTheCart]);
+    checkoutEntry.current ??= takeCheckoutEntry();
+    void refetchProductsInTheCart({ locale: language });
+    const disconnect = promo.connect();
+    const stop = when(
+      () => !cart.refreshing && !promo.blocked,
+      () => {
+        if (checkoutEntry.current)
+          trackCheckoutEntry(cart, checkoutEntry.current);
+        checkoutEntry.current = null;
+      }
+    );
+    return () => {
+      stop();
+      disconnect();
+    };
+  }, [cart, language, promo, refetchProductsInTheCart]);
 
   return {
     handleSubmit,

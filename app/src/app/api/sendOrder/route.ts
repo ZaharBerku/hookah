@@ -115,5 +115,8 @@ export async function POST(request: NextRequest) {
     onOrderAccepted: (products, orderId) =>
       createAttempted ? publishAfterOrder(products, orderId) : Promise.resolve()
   });
-  return NextResponse.json(result, { status, headers });
+  return NextResponse.json(result, {
+    status,
+    headers: { ...headers, "Cache-Control": "no-store" }
+  });
 }

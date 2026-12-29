@@ -1,7 +1,7 @@
 "use strict";
 
 const { parseOrderItems } = require("../api/order/utils/order-pricing");
-const { orderAmounts } = require("../api/order/utils/order-item-changes");
+const { lineAmountsKop, orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
 const { REFUND } = require("../api/order/utils/order-domain");
 
 function number(value) {
@@ -23,12 +23,12 @@ function soldLine(row, quote) {
   const rate = row?.discount == null ? 0 : number(row.discount);
   const discount = rate !== null && rate <= 100 ? rate : null;
   const valid = price !== null && discount !== null;
-  const unit = valid ? (discount ? Math.floor(price - price * (discount / 100)) : price) : null;
+  const line = valid && !quote ? lineAmountsKop(row) : null;
   return {
     name: typeof row?.name === "string" && row.name.trim() ? row.name : null,
     quantity, price: quote ? null : price, discount: quote ? null : discount,
-    unitKop: quote ? amount(quote.unitKop) : kop(unit),
-    lineKop: quote ? amount(quote.lineKop) : valid && quantity ? kop(orderAmounts([row]).amountWithDiscount) : null,
+    unitKop: amount(quote ? quote.unitKop : line?.unitKop),
+    lineKop: quote ? amount(quote.lineKop) : quantity && amount(line?.totalKop),
   };
 }
 
@@ -41,13 +41,18 @@ function saleOf(order) {
     return soldLine(row, quote ? quoted ?? {} : null);
   });
   const totals = rows.length && items.every((item) => item.lineKop !== null) ? orderAmounts(rows) : null;
-  const goodsKop = quote ? amount(quote.goodsKop) : kop(totals?.amountWithDiscount);
-  const savingsKop = quote ? amount(quote.savingsKop) : totals ? kop(totals.amount - totals.amountWithDiscount) : null;
+  const packingKop = quote ? amount(quote.packingKop)
+    : rows.some((row) => row?.promoPricing) ? amount(packingKopOf(rows)) : null;
+  const totalKop = quote ? amount(quote.totalKop) : kop(totals?.amountWithDiscount);
+  const goodsKop = quote ? amount(quote.goodsKop) : totalKop === null ? null : amount(totalKop - (packingKop ?? 0));
+  const retailOnly = !rows.some((row) => row?.promoPricing?.status === "cost");
+  const savingsKop = quote ? amount(quote.savingsKop)
+    : totals && retailOnly ? kop(totals.amount - totals.amountWithDiscount) : null;
   const payment = order.payment ?? order;
   const refund = Object.values(REFUND).includes(payment.refund) ? payment.refund : null;
   const money = {
-    goodsKop, savingsKop, totalKop: quote ? amount(quote.totalKop) : goodsKop,
-    packingKop: amount(quote?.packingKop), paid: typeof payment.paid === "boolean" ? payment.paid : null, refund,
+    goodsKop, savingsKop, totalKop, packingKop,
+    paid: typeof payment.paid === "boolean" ? payment.paid : null, refund,
     refundKop: refund === REFUND.partial ? kop(number(payment.refundAmount)) : null,
   };
   return { items, money };

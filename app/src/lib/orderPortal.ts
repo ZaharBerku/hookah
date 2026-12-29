@@ -18,13 +18,22 @@ import {
   reference as secret
 } from "@/lib/orderView";
 import { ordersPaused } from "@/lib/ordersPaused";
+import { promoQuoteId } from "@/lib/promoQuote";
 import { orderPortalEnabled, strapiOrderPortal } from "@/lib/strapi";
 
 export const attemptKey = z.string().regex(/^v2\.[A-Za-z0-9_-]{43}$/);
+export const orderAmount = z
+  .number()
+  .nonnegative()
+  .refine((amount) => {
+    const kop = Math.round(amount * 100);
+    return Number.isSafeInteger(kop) && kop / 100 === amount;
+  });
 export const protectedCheckout = z
   .object({
     version: z.literal(2),
-    expectedTotal: z.number().int().nonnegative(),
+    expectedTotal: orderAmount,
+    promoQuoteId: promoQuoteId.optional(),
     contactMode: z.literal("call"),
     otherRecipient: z.null().optional(),
     telegramIntent: z.null().optional(),
@@ -106,12 +115,13 @@ const errorSchema = z.object({
     "RATE_LIMITED",
     "OUT_OF_STOCK",
     "PROMOCODE_INVALID",
+    "PROMOCODE_CHANGED",
     "TOTAL_CHANGED",
     "PORTAL_UNAVAILABLE",
     "UPSTREAM_ERROR"
   ]),
   fields: z.array(z.string()).optional(),
-  expectedTotal: z.number().int().optional(),
+  expectedTotal: orderAmount.optional(),
   retryAfterSeconds: z.number().int().positive().optional(),
   items: z
     .array(

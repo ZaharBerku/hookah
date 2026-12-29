@@ -135,6 +135,41 @@ test("a new device reads a list and detail with only an account cookie and versi
   }
 });
 
+test("order lists show the goods, one packing charge and the accepted cost total in either locale", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { createLoader } = await import("./support/load-tsx.mjs");
+  const money = {
+    ...record.money,
+    goodsKop: 24690,
+    packingKop: 2000,
+    totalKop: 26690
+  };
+  const data = { ...list, items: [{ ...list.items[0], money }] };
+  for (const locale of ["uk", "ru"]) {
+    const { OrderHistory } = createLoader({
+      "next-intl": {
+        useLocale: () => locale,
+        useTranslations: () => (key) => key
+      },
+      "@/hooks/useOrderView": { useOrderList: () => ({ data }) },
+      "@/utils/navigation": { Link: ({ children }) => children },
+      "@/componets/atoms/Button": { Button: "button" },
+      "@/componets/atoms/Icon": { Icon: "i" },
+      "../OrderDialog": { OrderDialog: "dialog" },
+      "./RestoreAccess": { RestoreAccess: () => null }
+    })(resolve(src, "componets/organisms/OrderHistory/index.tsx"));
+    for (const props of [{}, { sessionVersion }]) {
+      const html = renderToStaticMarkup(createElement(OrderHistory, props));
+      const text = html.replace(/<[^>]*>/g, "");
+      assert.match(text, /goods\s*246,90 ₴/);
+      assert.match(text, /packing\s*20 ₴/);
+      assert.match(text, /total\s*266,90 ₴/);
+      assert.equal(text.match(/20 ₴/g).length, 1);
+    }
+  }
+});
+
 test("private views retain carrier dates and show a missing receipt without a zero count", async () => {
   const { createElement } = await import("react");
   const { renderToStaticMarkup } = await import("react-dom/server");

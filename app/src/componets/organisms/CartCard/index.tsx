@@ -6,13 +6,14 @@ import { useTranslations } from "next-intl";
 import { FC, ReactNode } from "react";
 
 import { useStores } from "@/hooks";
+import { formatKop } from "@/lib/formatKop";
+import type { PromoLine } from "@/lib/promoQuote";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { calculeteAmountWithDiscount } from "@/utils/helpers";
 import { type CmsImage, cmsImageSources } from "@/utils/helpers/cmsImage";
 import { PRODUCT_IMAGE_PLACEHOLDER } from "@/utils/helpers/productImage";
 import { IMAGE_SIZES } from "@/utils/imageSizes";
 import { Link } from "@/utils/navigation";
-import { modalNames } from "@/utils/variables";
 
 interface CartCardProps {
   compositeId: string;
@@ -20,6 +21,8 @@ interface CartCardProps {
   name: string;
   discount: number;
   price: number;
+  line?: PromoLine;
+  hidePrice?: boolean;
   quantity: number;
   availabilityQuantity: number;
   href?: string;
@@ -43,6 +46,8 @@ const CartCard: FC<CartCardProps> = ({
   image,
   name,
   price,
+  line,
+  hidePrice,
   discount,
   quantity,
   availabilityQuantity,
@@ -51,16 +56,11 @@ const CartCard: FC<CartCardProps> = ({
 }) => {
   const priceWithDiscount = calculeteAmountWithDiscount(price, discount);
   const sources = image.cmsImage ? cmsImageSources(image.cmsImage) : null;
-  const { modal } = useStores();
+  const { cart } = useStores();
   const t = useTranslations("A11y");
+  const tAmount = useTranslations("OrderAmount");
 
-  const handleDelete = () => {
-    modal.data = {
-      ...modal.data,
-      [modalNames.ModalDeleteProductFromCart]: { compositeId }
-    };
-    modal.openModal(modalNames.ModalDeleteProductFromCart);
-  };
+  const handleDelete = () => cart.openRemoveModal(compositeId);
 
   return (
     <article className="w-full py-6 flex gap-4">
@@ -107,15 +107,33 @@ const CartCard: FC<CartCardProps> = ({
             <Icon type="BasketIcon" className="stroke-accent-content w-6 h-6" />
           </Button>
         </div>
-        <div className="w-full flex items-center justify-between">
-          <div className="flex gap-4">
-            <span className="text-xl font-bold">₴{priceWithDiscount}</span>
-            {Boolean(discount) && (
-              <span className="text-lg font-bold text-muted line-through">
-                ₴{price}
+        {line?.status === "fallback" && (
+          <p className="pb-2 text-sm text-accent-content">
+            {tAmount("fallback")}
+          </p>
+        )}
+        <div className="w-full flex flex-wrap items-center justify-between gap-2">
+          {hidePrice ? (
+            <span />
+          ) : line ? (
+            <div className="flex flex-col">
+              <span className="text-sm">
+                {quantity} × ₴{formatKop(line.unitKop)}
               </span>
-            )}
-          </div>
+              <span className="text-xl font-bold">
+                ₴{formatKop(line.totalKop)}
+              </span>
+            </div>
+          ) : (
+            <div className="flex flex-wrap gap-x-4">
+              <span className="text-xl font-bold">₴{priceWithDiscount}</span>
+              {Boolean(discount) && (
+                <span className="text-lg font-bold text-muted line-through">
+                  ₴{price}
+                </span>
+              )}
+            </div>
+          )}
           <Counter
             initialValue={quantity}
             compositeId={compositeId}

@@ -145,8 +145,10 @@ test("the cart store exposes the eligible amount without pod lines", () => {
     }
   })(resolve(src, "stores/cart.ts"));
   const cart = new Cart({ localization: { locale: "uk" }, modal: {} });
-  cart.cart = [line("hookah", 600), line("pod", 900)];
-  cart.selectedProducts = { hookah: { quantity: 1 }, pod: { quantity: 1 } };
+  appRequire("mobx").runInAction(() => {
+    cart.cart = [line("hookah", 600), line("pod", 900)];
+    cart.selectedProducts = { hookah: { quantity: 1 }, pod: { quantity: 1 } };
+  });
   assert.equal(cart.amount, 1500);
   assert.equal(cart.promocodeAmount, 600);
 });

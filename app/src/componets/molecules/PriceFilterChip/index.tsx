@@ -40,9 +40,14 @@ const PriceFilterChip: FC<PriceFilterChipProps> = ({
       : t(from > 0 ? "between" : "below", values);
 
   const handleReset = () => {
+    // Every price condition of the address goes, also one the filter did not write.
+    const conditions = Array.from(searchParams.keys()).filter(
+      (key) => key.split(".")[0] === "price"
+    );
     updateURLParamsMany({
       [PRICE_BETWEEN]: undefined,
-      [PRICE_FROM]: undefined
+      [PRICE_FROM]: undefined,
+      ...Object.fromEntries(conditions.map((key) => [key, undefined]))
     });
     if (!filterReady) {
       fetchFilterProduct(

@@ -133,7 +133,10 @@ test("a price the filter could not have written is neither saved nor restored", 
     "price.between=0%2C1933&price.gte=1500",
     "price.between=0%2C1933&price.gte=x%2C500",
     "price.between=0%2C1933&price.gte=0",
-    "price.between=0%2Cx&price.gte=500"
+    "price.between=0%2Cx&price.gte=500",
+    "price.gte=500&price.lte=1933",
+    "price.between=0%2C1933&price.lt=5000",
+    "price.lte=1933"
   ]) {
     const opened = mount(t, { search: `?${price}` });
     opened.render();
@@ -151,7 +154,8 @@ test("an address with a price the filter could not have written keeps the saved 
     "?price.between=0%2C",
     "?price.gte=2239%2C50",
     "?price.between=0%2C1933&price.gte=1500",
-    "?price.between=0%2C1933&price.gte=x%2C500"
+    "?price.between=0%2C1933&price.gte=x%2C500",
+    "?price.gte=500&price.lte=1933"
   ]) {
     const { render, replaced, stored } = mount(t, {
       search,

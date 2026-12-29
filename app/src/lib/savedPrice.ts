@@ -30,14 +30,12 @@ const validPrice = (name: string, value: string | undefined) => {
 
 const isNumber = (value: unknown) => typeof value === "number";
 
-// The listing reads the last of a repeated parameter. The filter writes one of the two, so an
-// address where the listing reads a number from both is not saved.
+// The listing reads the last of a repeated parameter. The filter writes one price condition, so an
+// address where the listing reads a number from more than one is not saved.
 export const pricePart = (search: URLSearchParams) => {
-  const { between, gte } = (parseFilterParams(search).price ?? {}) as {
-    between?: unknown;
-    gte?: unknown;
-  };
-  if (isNumber(gte) && [between].flat().some(isNumber)) return "";
+  const conditions = Object.values(parseFilterParams(search).price ?? {});
+  const read = conditions.filter((value) => [value].flat().some(isNumber));
+  if (read.length > 1) return "";
   return (
     validPrice(PRICE_BETWEEN, search.getAll(PRICE_BETWEEN).at(-1)) ||
     validPrice(PRICE_FROM, search.getAll(PRICE_FROM).at(-1))

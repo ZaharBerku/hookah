@@ -714,6 +714,20 @@ test("the price chip names the limit and resets only the price", (t) => {
     { "price.between": undefined, "price.gte": undefined }
   ]);
   assert.deepEqual(fetched, []);
+  const foreign = chip("price=7&price.gte=500&price.lte=1933&sort=cheap");
+  foreign.button.onClick();
+  assert.deepEqual(
+    foreign.updates,
+    [
+      {
+        "price.between": undefined,
+        "price.gte": undefined,
+        "price.lte": undefined,
+        price: undefined
+      }
+    ],
+    "a price condition the filter did not write goes too"
+  );
 
   const previous = globalThis.window;
   globalThis.window = { location: { search: "?brand.slug.in=hornet" } };

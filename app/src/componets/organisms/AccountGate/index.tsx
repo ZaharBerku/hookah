@@ -4,17 +4,16 @@ import { Button } from "@/componets/atoms/Button";
 import { Skeleton } from "@/componets/atoms/Skeleton";
 import { AccountAuth } from "@/componets/organisms/AccountAuth";
 import { useTranslations } from "next-intl";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ConsumerProps, useEffect, useRef } from "react";
 
 import { type ReadyCustomer, useCustomer } from "@/hooks/useCustomer";
 import { useRouter } from "@/utils/navigation";
 
-interface AccountGateProps {
+interface AccountGateProps extends ConsumerProps<ReadyCustomer> {
   authenticated: boolean;
   title: string;
   returnTo?: string;
   settings?: boolean;
-  children: (customer: ReadyCustomer) => ReactNode;
 }
 
 /** Shows private content only for a checked session and the sign-in form without one. */

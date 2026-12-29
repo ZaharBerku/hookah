@@ -6,7 +6,7 @@ import { afterEach, beforeEach, test } from "node:test";
 
 import { load, src } from "./helpers/load-ts.mjs";
 import { walk } from "./support/contact-form.mjs";
-import { createHookRunner, flush } from "./support/hook-runner.mjs";
+import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
 import { appRequire, createLoader } from "./support/load-tsx.mjs";
 
 const route = resolve(src, "app/api/account/auth/[action]/route.ts");
@@ -288,23 +288,24 @@ test("malformed upstream data and network errors cannot disclose credentials or 
   assert.equal(result.status, 401);
 });
 
-test("cross-tab sign-out aborts outstanding requests and invalidates restored pages", () => {
-  const { subscribeAccountChange, notifyAccountChange, accountSignal } = load(
+test("a sign-out, a hidden page and a restored one reach every private screen", () => {
+  const { subscribeAccountChange, notifyAccountChange } = load(
     resolve(src, "lib/accountChanges.ts")
   );
   const page = new EventTarget();
   const events = [];
   const stop = subscribeAccountChange((value) => events.push(value), page);
-  const stale = accountSignal();
   notifyAccountChange("logout", page);
-  assert.equal(stale.aborted, true);
-  assert.equal(accountSignal().aborted, false);
+  const move = (type, persisted) =>
+    page.dispatchEvent(Object.assign(new Event(type), { persisted }));
+  move("pageshow", false);
   assert.deepEqual(events, ["logout"]);
-  const restored = accountSignal();
-  page.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
-  assert.equal(restored.aborted, true);
-  assert.deepEqual(events, ["logout", "refresh"]);
+  move("pagehide", true);
+  move("pageshow", true);
+  assert.deepEqual(events, ["logout", "hide", "refresh"]);
   stop();
+  move("pagehide", true);
+  assert.equal(events.length, 3);
 });
 
 function mountAuth(t, authenticated) {
@@ -364,13 +365,18 @@ function mountAuth(t, authenticated) {
     });
     await flush();
   };
-  const restore = () => {
-    window.dispatchEvent(
-      Object.assign(new Event("pageshow"), { persisted: true })
-    );
+  const move = (type) => () => {
+    window.dispatchEvent(Object.assign(new Event(type), { persisted: true }));
     return render();
   };
-  return { render, restore, send, onSignedIn, labels: messages.AccountAuth };
+  return {
+    render,
+    hide: move("pagehide"),
+    restore: move("pageshow"),
+    send,
+    onSignedIn,
+    labels: messages.AccountAuth
+  };
 }
 
 test("restoring a signed-in form keeps settings", (t) => {
@@ -389,9 +395,9 @@ for (const [start, step] of [
   test(
     "restoring the " +
       step +
-      " form clears private inputs and keeps the current challenge",
+      " form clears private inputs before it is hidden and keeps the current challenge",
     async (t) => {
-      const { render, restore, send, labels } = mountAuth(
+      const { hide, render, restore, send, labels } = mountAuth(
         t,
         start === "changeEmail"
       );
@@ -400,11 +406,14 @@ for (const [start, step] of [
       const active = render();
       assert.equal(active.heading, labels.title[step]);
       assert.ok(active.status.join("").includes(input.email));
-      const restored = restore();
-      assert.equal(restored.heading, active.heading);
-      assert.equal(restored.form.key, active.form.key);
-      assert.notEqual(restored.code.key, active.code.key);
-      assert.equal(restored.status.join("").includes(input.email), false);
+      let shown = active;
+      for (const next of [hide(), restore()]) {
+        assert.equal(next.heading, active.heading);
+        assert.equal(next.form.key, active.form.key);
+        assert.notEqual(next.code.key, shown.code.key);
+        assert.equal(next.status.join("").includes(input.email), false);
+        shown = next;
+      }
       await send({
         code: activation.code,
         ...(step === "reset" && { password: input.password })
@@ -415,6 +424,63 @@ for (const [start, step] of [
   );
 }
 
+test("a sign-out in another tab leaves the code step only when it belonged to that session", async (t) => {
+  const signOut = () =>
+    window.dispatchEvent(
+      Object.assign(new Event("storage"), {
+        key: "customer-session-change",
+        newValue: "logout"
+      })
+    );
+  for (const [start, step] of [
+    ["register", "confirm"],
+    ["forgot", "reset"]
+  ]) {
+    const { render, send, labels } = mountAuth(t);
+    render().buttons.get(labels[start])();
+    await send(input);
+    const typed = render().code.key;
+    signOut();
+    const kept = render();
+    assert.equal(kept.heading, labels.title[step]);
+    assert.notEqual(kept.code.key, typed);
+    assert.equal(kept.status.join("").includes(input.email), false);
+    await send({ code: activation.code, password: input.password });
+    const done = render();
+    assert.equal(calls.at(-1).body.code, activation.code);
+    assert.equal(
+      done.heading,
+      labels.title[step === "reset" ? "login" : "settings"]
+    );
+    if (step === "reset") assert.equal(done.notice, labels.resetDone);
+  }
+  const settings = mountAuth(t, true);
+  settings.render().buttons.get(settings.labels.changeEmail)();
+  signOut();
+  assert.equal(settings.render().heading, settings.labels.title.login);
+});
+
+test("a sign-in that is still pending when the page is hidden never completes in it", async (t) => {
+  const { hide, render, send, onSignedIn, labels } = mountAuth(t);
+  const answer = deferred();
+  let signal;
+  globalThis.fetch = (url, init) => {
+    signal = init.signal;
+    return answer.promise;
+  };
+  const typed = render().form.key;
+  await send(input);
+  assert.equal(render().form.props["aria-busy"], true);
+  const hidden = hide();
+  assert.equal(signal.aborted, true);
+  assert.equal(hidden.form.props["aria-busy"], false);
+  assert.notEqual(hidden.form.key, typed);
+  answer.resolve(Response.json({ authenticated: true }));
+  await flush();
+  assert.equal(render().heading, labels.title.login);
+  assert.equal(onSignedIn.mock.callCount(), 0);
+});
+
 test("restoring a page replaces every typed password", async (t) => {
   const identity = ({ form, password }) => form.key + "/" + password.key;
   for (const [step, authenticated] of [
@@ -424,11 +490,13 @@ test("restoring a page replaces every typed password", async (t) => {
     ["changeEmail", true],
     ["close", true]
   ]) {
-    const { render, restore, send, labels } = mountAuth(t, authenticated);
+    const { hide, render, restore, send, labels } = mountAuth(t, authenticated);
     if (step !== "login") render().buttons.get(labels[step])();
     if (step === "forgot") await send({ email: input.email });
     const typed = identity(render());
-    assert.notEqual(identity(restore()), typed, step);
+    const hidden = identity(hide());
+    assert.notEqual(hidden, typed, step);
+    assert.notEqual(identity(restore()), hidden, step);
   }
 });
 
@@ -527,22 +595,19 @@ test("unconfirmed global logout clears the form and warns about remaining sessio
 });
 
 test("a remote session change invalidates all subscribers exactly once and leaves unrelated storage intact", () => {
-  const { subscribeAccountChange, accountSignal } = load(
+  const { subscribeAccountChange } = load(
     resolve(src, "lib/accountChanges.ts")
   );
   const page = new EventTarget();
   const events = [];
   const stop = subscribeAccountChange((change) => events.push(change), page);
   const second = subscribeAccountChange((change) => events.push(change), page);
-  const active = accountSignal();
-  const remote = (key) =>
-    page.dispatchEvent(
-      Object.assign(new Event("storage"), { key, newValue: "logout" })
-    );
+  const remote = (key, newValue = "logout") =>
+    page.dispatchEvent(Object.assign(new Event("storage"), { key, newValue }));
   remote("cart");
-  assert.equal(active.aborted, false);
+  remote("customer-session-change", "hide");
+  assert.deepEqual(events, []);
   remote("customer-session-change");
-  assert.equal(active.aborted, true);
   assert.deepEqual(events, ["logout", "logout"]);
   stop();
   second();

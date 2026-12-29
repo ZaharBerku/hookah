@@ -77,7 +77,7 @@ export const accountFields =
       : accountError(400, "INVALID_INPUT");
   };
 
-/** Runs one operation of the signed-in customer. `present` returns nothing for an answer it does not know. */
+/** Runs one operation of the signed-in customer. `present` picks what the browser may see of the answer. */
 export async function accountOperation(
   request: NextRequest,
   operation: string,
@@ -86,9 +86,9 @@ export async function accountOperation(
     errors,
     present
   }: {
-    input: (request: NextRequest) => Input | Promise<Input>;
+    input: ReturnType<typeof accountFields>;
     errors: string[];
-    present: (body: any) => NextResponse | undefined;
+    present: typeof privateJson;
   }
 ) {
   if (!accountEnabled()) return accountError(404);
@@ -110,7 +110,7 @@ export async function accountOperation(
       return ["SIGNED_OUT", ...errors].includes(body?.error)
         ? accountError(result.status, body.error)
         : accountError(503);
-    return present(body) ?? accountError(503);
+    return present(body);
   } catch {
     return accountError(503);
   }

@@ -1,4 +1,5 @@
 import type { Profile } from "@/lib/accountClient";
+import { normalizeBuyerPhone } from "@/lib/phone";
 
 export type ProfileDraft = { name: string; lastName: string; phone: string };
 export type ProfileField = keyof ProfileDraft;
@@ -18,27 +19,23 @@ export const toDraft = ({
   )
 });
 
+const canonicalPhone = (value: string) => normalizeBuyerPhone(value) ?? value;
+
 export const changedFields = (
   base: ProfileDraft,
   draft: ProfileDraft
 ): Partial<ProfileDraft> =>
   Object.fromEntries(
-    PROFILE_FIELDS.filter((field) => draft[field] !== base[field]).map(
-      (field) => [field, draft[field]]
-    )
+    PROFILE_FIELDS.filter((field) =>
+      field === "phone"
+        ? canonicalPhone(draft.phone) !== canonicalPhone(base.phone)
+        : draft[field] !== base[field]
+    ).map((field) => [field, draft[field]])
   );
 
 /** Moves a draft from the values it started with to newer ones without losing the buyer's own edits. */
-export function mergeDraft(
+export const mergeDraft = (
   draft: ProfileDraft,
   base: ProfileDraft,
   saved: ProfileDraft
-) {
-  const merged = { ...saved, ...changedFields(base, draft) };
-  return {
-    draft: merged,
-    conflicts: PROFILE_FIELDS.filter(
-      (field) => saved[field] !== base[field] && merged[field] !== saved[field]
-    )
-  };
-}
+): ProfileDraft => ({ ...saved, ...changedFields(base, draft) });

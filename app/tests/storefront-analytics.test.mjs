@@ -118,6 +118,7 @@ const openTab = ({
   const load = createLoader(
     {
       react: { ...react, useEffect: (effect) => effects.push(effect) },
+      "next/navigation": { usePathname: () => win.location.pathname },
       "next/script": (props) => {
         scripts.push(props);
         return null;
@@ -1645,29 +1646,52 @@ const privatePages = [
   "/ru/cart/checkout"
 ];
 
-test("private pages are never recorded, whichever way the visitor reaches them", async () => {
+test("private pages are never recorded, and public ones only after the private page left the screen", async () => {
   for (const path of privatePages) {
-    const direct = openTab({ env: posthogEnv });
-    direct.win.location.href = shop + path;
-    await direct.mountPostHog();
-    await direct.interact();
-    assert.equal(direct.recordings.started, 0, path);
-    direct.win.history.pushState({}, "", "/uk/hookah");
-    assert.equal(direct.recordings.active, true);
-    direct.win.history.pushState({}, "", path + "?step=2");
-    assert.equal(direct.recordings.active, false, path);
-    direct.win.location.href = shop + "/uk/hookah";
-    direct.win.dispatchEvent(new Event("popstate"));
-    assert.equal(direct.recordings.active, true);
-    direct.win.location.href = shop + path;
-    direct.win.dispatchEvent(new Event("popstate"));
-    assert.equal(direct.recordings.active, false, path);
+    const tab = openTab({ env: posthogEnv });
+    const push = (address) => tab.win.history.pushState({}, "", address);
+    const back = (address) => {
+      tab.win.location.href = shop + address;
+      tab.win.dispatchEvent(new Event("popstate"));
+    };
+    tab.win.location.href = shop + path;
+    await tab.mountPostHog();
+    await tab.interact();
+    assert.equal(tab.recordings.started, 0, path);
+    const send = tab.posthog.inits[0].config.before_send;
+    const click = () =>
+      send({
+        event: "$autocapture",
+        properties: { $current_url: tab.win.location.href, $el_text: "secret" }
+      });
+    for (const leave of [push, back]) {
+      leave("/uk/hookah");
+      assert.equal(tab.recordings.active, false, path);
+      assert.equal(click(), null);
+      await tab.mountPostHog();
+      assert.equal(tab.recordings.active, true, path);
+      assert.ok(click());
+      leave(path + "?step=2");
+      assert.equal(tab.recordings.active, false, path);
+      await tab.mountPostHog();
+      assert.equal(tab.recordings.active, false, path);
+    }
 
     const early = openTab({ env: posthogEnv });
     await early.mountPostHog();
     early.win.history.pushState({}, "", path);
     await early.interact();
     assert.equal(early.recordings.started, 0, path);
+
+    const late = openTab({ env: posthogEnv });
+    late.win.location.href = shop + path;
+    await late.mountPostHog();
+    late.win.location.href = shop + "/uk/cart";
+    late.win.dispatchEvent(new Event("popstate"));
+    await late.interact();
+    assert.equal(late.recordings.started, 0, path);
+    await late.mountPostHog();
+    assert.equal(late.recordings.active, true, path);
   }
   for (const path of ["/uk/cart", "/uk/hookah/account", "/uk/accounting"]) {
     const open = openTab({ env: posthogEnv });
@@ -1675,6 +1699,103 @@ test("private pages are never recorded, whichever way the visitor reaches them",
     await open.mountPostHog();
     await open.interact();
     assert.equal(open.recordings.active, true, path);
+  }
+});
+
+test("a recording that starts after a private page has no private address or request of it", async () => {
+  const tab = openTab({ env: posthogEnv });
+  await tab.mountPostHog();
+  await tab.interact();
+  const { session_recording: recorder } = tab.posthog.inits[0].config;
+  assert.equal(recorder.recordBody, false);
+  for (const [name, expected] of [
+    ["/uk/account?utm_term=secret&_rsc=1", "/uk/account"],
+    ["/api/novaposhta?findByString=secret", "/api/novaposhta"],
+    ["/api/account/avatar?v=secret", "/api/account/avatar"],
+    ["/uk/hookah?sort=cheap&_rsc=1", "/uk/hookah?sort=cheap&_rsc=1"]
+  ])
+    for (const host of ["", shop])
+      assert.deepEqual(
+        structuredClone(
+          recorder.maskCapturedNetworkRequestFn({
+            name: host + name,
+            duration: 7
+          })
+        ),
+        { name: host + expected, duration: 7 }
+      );
+});
+
+const secretCampaign =
+  "?utm_term=fixture%40example.test&utm_source=secret&gclid=secret&returnTo=%2Fuk";
+
+test("campaign values of a private address never reach the installed SDK's events", async (t) => {
+  for (const path of privatePages)
+    for (const moment of ["before", "after"]) {
+      const tab = openTab({ env: posthogEnv, realSdk: true });
+      tab.win.location.href = shop + path + secretCampaign;
+      await tab.mountPostHog();
+      if (moment === "before") await tab.interact();
+      tab.trackCommerceEvent("purchase", receipt);
+      tab.win.history.pushState({}, "", shop + "/uk/hookah");
+      if (moment === "after") await tab.interact();
+      tab.trackSearch("mint");
+      tab.win.history.pushState({}, "", shop + path + secretCampaign);
+      tab.trackCommerceEvent("purchase", receipt);
+      tab.win.history.pushState({}, "", shop + "/uk");
+      tab.trackSearch("ice");
+      const { captured } = tab.posthog;
+      assert.deepEqual(
+        captured.map(([name]) => name).filter((name) => name[0] !== "$"),
+        ["purchase", "search", "purchase", "search"]
+      );
+      assert.doesNotMatch(
+        JSON.stringify(captured),
+        /secret|fixture|example\.test|returnTo/,
+        path + moment
+      );
+      assert.equal(captured[0][1].$session_entry_url, shop + path);
+      assert.equal(captured.at(-1)[1].utm_source, undefined);
+    }
+  t.mock.timers.enable({ apis: ["Date"], now: 1700000000000 });
+  const tab = openTab({ env: posthogEnv, realSdk: true });
+  tab.win.location.href = shop + "/uk?utm_source=lab";
+  await tab.mountPostHog();
+  await tab.interact();
+  tab.win.history.pushState({}, "", shop + "/uk/account" + secretCampaign);
+  t.mock.timers.tick(31 * 60 * 1000);
+  tab.trackCommerceEvent("purchase", receipt);
+  tab.win.history.pushState({}, "", shop + "/uk/hookah");
+  tab.trackSearch("mint");
+  const { captured } = tab.posthog;
+  const [, search] = captured.at(-1);
+  assert.notEqual(search.$session_id, captured[0][1].$session_id);
+  assert.equal(search.$session_entry_url, shop + "/uk/account");
+  assert.equal(search.utm_source, "lab");
+  assert.doesNotMatch(JSON.stringify(captured), /secret|fixture|returnTo/);
+});
+
+test("campaigns of public pages stay with the visit and its private pages", async () => {
+  for (const moment of ["before", "after"]) {
+    const tab = openTab({ env: posthogEnv, realSdk: true });
+    tab.win.location.href = shop + "/uk?utm_source=lab&gclid=abc";
+    await tab.mountPostHog();
+    if (moment === "before") await tab.interact();
+    tab.win.history.pushState(
+      {},
+      "",
+      shop + "/uk/cart/checkout" + secretCampaign
+    );
+    if (moment === "after") await tab.interact();
+    tab.trackCommerceEvent("purchase", receipt);
+    const [, sale] = tab.posthog.captured.at(-1);
+    assert.deepEqual([sale.utm_source, sale.gclid], ["lab", "abc"], moment);
+    assert.equal(sale.$session_entry_utm_source, "lab");
+    tab.win.history.pushState({}, "", shop + "/uk/hookah?utm_source=second");
+    tab.trackSearch("mint");
+    const [, search] = tab.posthog.captured.at(-1);
+    assert.deepEqual([search.utm_source, search.gclid], ["second", null]);
+    assert.equal(search.$session_entry_utm_source, "lab");
   }
 });
 
@@ -1724,6 +1845,7 @@ test("private pages keep their purchases and views but drop addresses, details a
   const flushed = { event: "$snapshot", properties: { $snapshot_data: [] } };
   assert.equal(send(flushed), flushed);
   tab.win.history.pushState({}, "", "/uk");
+  await tab.mountPostHog();
   assert.equal(captured("$autocapture", shop + "/uk/account?x=secret"), null);
   assert.ok(captured("$autocapture", shop + "/uk"));
   const heatmap = send({
@@ -1738,7 +1860,10 @@ test("private pages keep their purchases and views but drop addresses, details a
       $prev_pageview_pathname: "/ru/orders/1842",
       $current_url: shop + "/uk?utm_source=lab"
     },
-    $set_once: { $initial_current_url: shop + "/uk/account?mail=secret" }
+    $set_once: {
+      $initial_current_url: shop + "/uk/account?utm_term=secret",
+      $initial_utm_term: "secret"
+    }
   });
   assert.deepEqual(structuredClone(entry), {
     event: "$pageview",

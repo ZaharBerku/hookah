@@ -21,7 +21,13 @@ function imageFormat(data) {
 }
 
 // Sharp reads an animated PNG as its first frame and does not report the rest.
-const animatedPng = (data) => data.subarray(0, Math.max(0, data.indexOf("IDAT"))).includes("acTL");
+function animatedPng(data) {
+  for (let at = PNG.length; at + 8 <= data.length; at += 12 + data.readUInt32BE(at)) {
+    const type = data.toString("latin1", at + 4, at + 8);
+    if (type === "acTL" || type === "IDAT") return type === "acTL";
+  }
+  return false;
+}
 
 async function prepareAvatar(image) {
   const invalid = () => new AccountError(400, "INVALID_IMAGE");

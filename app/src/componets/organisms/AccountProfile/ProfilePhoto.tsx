@@ -25,18 +25,16 @@ export function ProfilePhoto({
     setBusy(true);
     setError("");
     setNotice("");
-    try {
-      const result = await changePhoto(file ? await compressPhoto(file) : null);
-      if (!result) return;
-      if ("error" in result) throw new Error(result.error);
-      setNotice(t(file ? "photo.saved" : "photo.removed"));
-      if (!file) choose.current?.focus();
-    } catch (cause) {
-      const code = "errors." + (cause as Error).message;
+    const result = await changePhoto(file && (() => compressPhoto(file)));
+    setBusy(false);
+    if (!result) return;
+    if ("error" in result) {
+      const code = "errors." + result.error;
       setError(t.has(code) ? t(code) : t("errors.UNAVAILABLE"));
-    } finally {
-      setBusy(false);
+      return;
     }
+    setNotice(t(file ? "photo.saved" : "photo.removed"));
+    if (!file) choose.current?.focus();
   };
 
   return (

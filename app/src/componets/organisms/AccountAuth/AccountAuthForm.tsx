@@ -110,6 +110,7 @@ export function AccountAuthForm({
   const codeField = useRef<HTMLInputElement>(null);
   const focusCode = useRef(false);
   const pending = useRef<AbortController | null>(null);
+  const signedIn = useRef(authenticated);
   const codeStep = ["confirm", "reset", "confirmEmailChange"].includes(view);
   const settingsStep = ["changeEmail", "confirmEmailChange", "close"].includes(
     view
@@ -124,9 +125,10 @@ export function AccountAuthForm({
   }
 
   useEffect(() => {
+    signedIn.current = view === "settings" || settingsStep;
     if (focusHeading.current) heading.current?.focus();
     focusHeading.current = false;
-  }, [view]);
+  }, [view, settingsStep]);
 
   useEffect(() => {
     if (focusCode.current) codeField.current?.focus();
@@ -140,7 +142,7 @@ export function AccountAuthForm({
       setBusy(false);
       setEmail("");
       setRevision((value) => value + 1);
-      if (change === "refresh") {
+      if (change !== "login" && (change !== "logout" || !signedIn.current)) {
         setError("");
         setNotice("");
         return;
@@ -197,6 +199,7 @@ export function AccountAuthForm({
       notifyAccountChange(result.authenticated ? "login" : "logout");
       if (result.authenticated) onSignedIn?.();
       else {
+        go("login");
         setNotice(
           action === "reset"
             ? t("resetDone")

@@ -1,26 +1,23 @@
 import type { Dispatch } from "react";
+import { flushSync } from "react-dom";
 
-export type AccountChange = "login" | "logout" | "refresh";
+export type AccountChange = "login" | "logout" | "refresh" | "hide";
 type Page = Window & typeof globalThis;
 type Listener = Dispatch<AccountChange>;
 
 const channel = "customer-session-change";
 const pages = new WeakMap<Page, ReturnType<typeof observe>>();
-let current = new AbortController();
-export const accountSignal = () => current.signal;
 
 /** Drops private requests and screens in this tab only. */
 export const applyAccountChange = (
   change: AccountChange,
   page: Page = window
-) => {
-  current.abort();
-  current = new AbortController();
-  pages.get(page)?.listeners.forEach((listener) => listener(change));
-};
+) => pages.get(page)?.listeners.forEach((listener) => listener(change));
 
 function observe(page: Page) {
   const listeners = new Set<Listener>();
+  // A page kept for the Back button is painted before its scripts can check the session.
+  const hidden = () => flushSync(() => applyAccountChange("hide", page));
   const restored = (event: PageTransitionEvent) => {
     if (event.persisted) applyAccountChange("refresh", page);
   };
@@ -34,6 +31,7 @@ function observe(page: Page) {
   const receiver = page.BroadcastChannel && new page.BroadcastChannel(channel);
   if (receiver) receiver.onmessage = (event) => receive(event.data);
   else page.addEventListener("storage", stored);
+  page.addEventListener("pagehide", hidden);
   page.addEventListener("pageshow", restored);
   return {
     listeners,
@@ -41,6 +39,7 @@ function observe(page: Page) {
     dispose() {
       receiver?.close();
       page.removeEventListener("storage", stored);
+      page.removeEventListener("pagehide", hidden);
       page.removeEventListener("pageshow", restored);
       pages.delete(page);
     }

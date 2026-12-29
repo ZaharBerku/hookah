@@ -44,6 +44,10 @@ const OrderAmount = dynamic(() => import("../organisms/OrderAmount"), {
   loading: () => <OrderAmountSkeleton />
 });
 
+// Messages live outside the page and stay after it, so each one is kept out of recordings itself.
+const notify = (message: string, options?: { duration: number }) =>
+  toast.error(message, { ...options, className: "ph-no-capture" });
+
 interface CheckoutPageProps {
   ordersPaused?: boolean;
 }
@@ -55,7 +59,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   const { promocode } = cart;
   const { refetchProductsInTheCart } = cart;
   const notifyUnavailable = (names: string[]) => {
-    toast.error(t("CheckOut.unavailable", { names: names.join(", ") }));
+    notify(t("CheckOut.unavailable", { names: names.join(", ") }));
   };
 
   const idempotencyKey = useRef<string | null>(null);
@@ -115,7 +119,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         return;
       }
       if (result.error === "ORDERS_PAUSED") {
-        toast.error(t("CheckOut.ordersPaused"), {
+        notify(t("CheckOut.ordersPaused"), {
           duration: ALREADY_ACCEPTED_TOAST_MS
         });
       } else if (result.error === "OUT_OF_STOCK") {
@@ -131,9 +135,9 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       } else if (result.error === "PROMOCODE_INVALID") {
         cart.setPromocode(null);
         deleteCookie(cookiesKeys.promocode);
-        toast.error(t("CheckOut.promocodeInvalid"));
+        notify(t("CheckOut.promocodeInvalid"));
       } else if (result.error === "INVALID_ORDER") {
-        toast.error(
+        notify(
           t(
             result.fields?.includes("items")
               ? "CheckOut.invalidCart"
@@ -141,40 +145,32 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           )
         );
       } else if (retryTime) {
-        toast.error(t("CheckOut.orderLimit", { time: retryTime }), {
+        notify(t("CheckOut.orderLimit", { time: retryTime }), {
           duration: ALREADY_ACCEPTED_TOAST_MS
         });
       } else if (result.error === "RATE_LIMITED") {
-        toast.error(t("CheckOut.rateLimited"));
+        notify(t("CheckOut.rateLimited"));
       } else if (result.error === "ORDER_CANCELLED") {
-        toast.error(t("CheckOut.previousCancelled"));
+        notify(t("CheckOut.previousCancelled"));
       } else if (result.error === "ORDER_COMPLETED") {
-        toast.error(
-          t("CheckOut.previousCompleted", { orderId: result.orderId })
-        );
+        notify(t("CheckOut.previousCompleted", { orderId: result.orderId }));
       } else if (result.error === "ORDER_ALREADY_ACCEPTED") {
-        toast.error(
-          t("CheckOut.previousAccepted", { orderId: result.orderId }),
-          {
-            duration: ALREADY_ACCEPTED_TOAST_MS
-          }
-        );
+        notify(t("CheckOut.previousAccepted", { orderId: result.orderId }), {
+          duration: ALREADY_ACCEPTED_TOAST_MS
+        });
       } else if (result.error === "ORDER_FAILED") {
-        toast.error(t("CheckOut.previousFailed"));
+        notify(t("CheckOut.previousFailed"));
       } else if (result.error === "IDEMPOTENCY_CONFLICT") {
-        toast.error(
-          t("CheckOut.alreadyAccepted", { orderId: result.orderId }),
-          {
-            duration: ALREADY_ACCEPTED_TOAST_MS
-          }
-        );
+        notify(t("CheckOut.alreadyAccepted", { orderId: result.orderId }), {
+          duration: ALREADY_ACCEPTED_TOAST_MS
+        });
       } else if (
         result.error === "ORDER_IN_PROGRESS" ||
         result.error === "STOCK_BUSY"
       ) {
-        toast.error(t("CheckOut.retryShortly"));
+        notify(t("CheckOut.retryShortly"));
       } else {
-        toast.error(
+        notify(
           t(
             response.status >= 500 ? "CheckOut.maybeAccepted" : "CheckOut.error"
           )
@@ -182,7 +178,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       }
     } catch (error) {
       console.log(error);
-      toast.error(
+      notify(
         t(idempotencyKey.current ? "CheckOut.maybeAccepted" : "CheckOut.error")
       );
     } finally {
@@ -219,7 +215,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   }, []);
 
   return (
-    <section className="flex flex-col gap-6 w-full">
+    <section className="ph-no-capture flex flex-col gap-6 w-full">
       <Typography tag="h1" text={t("CheckOut.contact")} />
       {paused && (
         <p

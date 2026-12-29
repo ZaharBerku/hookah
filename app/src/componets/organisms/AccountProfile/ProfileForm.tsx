@@ -2,17 +2,12 @@
 
 import { Button } from "@/componets/atoms/Button";
 import { Field } from "@/componets/atoms/Field";
-import { FieldFormat } from "@/componets/atoms/FieldFormat";
 import cx from "clsx";
 import { useTranslations } from "next-intl";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import type { ReadyCustomer } from "@/hooks/useCustomer";
-import {
-  UA_PHONE_FORMAT,
-  UA_PHONE_REGEX,
-  normalizeUaPhoneDigits
-} from "@/lib/phone";
+import { UA_PHONE_FORMAT, normalizeBuyerPhone } from "@/lib/phone";
 import {
   type ProfileField,
   changedFields,
@@ -35,12 +30,14 @@ export function ProfileForm({
   const [base, setBase] = useState(customer.profile);
   const saved = toDraft(base);
   const [draft, setDraft] = useState(saved);
-  const [conflicts, setConflicts] = useState<ProfileField[]>([]);
+  const [contested, setContested] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<"" | "saved" | "unchanged">("");
   const [error, setError] = useState("");
   const form = useRef<HTMLFormElement>(null);
   const invalid = fieldErrors[error];
+  const patch = changedFields(saved, draft);
+  const unsaved = Object.keys(patch).length > 0;
 
   const focusField = (field: ProfileField) =>
     (
@@ -56,20 +53,16 @@ export function ProfileForm({
     setNotice("");
   };
 
-  const settle = (field: ProfileField) =>
-    setConflicts((current) => current.filter((item) => item !== field));
-
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (busy) return;
     setError("");
     setNotice("");
-    const patch = changedFields(saved, draft);
-    if (!Object.keys(patch).length) {
-      setNotice(t("profile.unchanged"));
+    if (!unsaved) {
+      setNotice("unchanged");
       return;
     }
-    if (patch.phone && !UA_PHONE_REGEX.test(patch.phone)) {
+    if (patch.phone?.trim() && !normalizeBuyerPhone(patch.phone)) {
       setError("INVALID_PHONE");
       focusField("phone");
       return;
@@ -84,9 +77,11 @@ export function ProfileForm({
     const next = toDraft(result.profile);
     const start = stale ? saved : draft;
     setBase(result.profile);
-    setConflicts(mergeDraft(draft, start, next).conflicts);
-    setDraft((current) => mergeDraft(current, start, next).draft);
-    if (!stale) setNotice(t("profile.saved"));
+    setDraft((current) => mergeDraft(current, start, next));
+    setContested((current) =>
+      stale ? [...current, ...Object.keys(changedFields(saved, next))] : []
+    );
+    if (!stale) setNotice("saved");
   };
 
   const fieldProps = (field: ProfileField) => ({
@@ -101,7 +96,8 @@ export function ProfileForm({
   });
 
   const comparison = (field: ProfileField) =>
-    conflicts.includes(field) && (
+    contested.includes(field) &&
+    field in patch && (
       <div
         className={cx(
           "flex flex-wrap items-center gap-x-4 text-sm",
@@ -118,7 +114,6 @@ export function ProfileForm({
           className="min-h-11 font-medium underline underline-offset-4"
           onClick={() => {
             change(field, saved[field]);
-            settle(field);
             focusField(field);
           }}
         >
@@ -153,13 +148,11 @@ export function ProfileForm({
         {comparison("lastName")}
       </div>
       <div>
-        <FieldFormat
+        <Field
           {...fieldProps("phone")}
           type="tel"
           autoComplete="tel"
-          format={UA_PHONE_FORMAT}
-          normalizeDigits={normalizeUaPhoneDigits}
-          mask="_"
+          placeholder={UA_PHONE_FORMAT.replace(/#/g, "_")}
         />
         {comparison("phone")}
       </div>
@@ -180,7 +173,10 @@ export function ProfileForm({
       </Button>
       {notice && (
         <p role="status" className="text-sm">
-          {notice}
+          {t(
+            "profile." +
+              (notice === "saved" && unsaved ? "savedPartly" : notice)
+          )}
         </p>
       )}
     </form>

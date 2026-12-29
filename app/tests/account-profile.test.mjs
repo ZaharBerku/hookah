@@ -82,6 +82,7 @@ function openAccount(t, authenticated = true) {
     requests,
     notify: (change) => changes.notifyAccountChange(change),
     unmount: runner.unmount,
+    count: (url) => requests.filter((request) => request.url === url).length,
     leave: () =>
       page.dispatchEvent(
         Object.assign(new Event("pagehide"), { persisted: true })
@@ -121,16 +122,20 @@ test("another buyer signing in hides the first profile at once and ignores its l
 test("a page kept for the Back button drops private data before it is frozen and checks the session again", async (t) => {
   const account = openAccount(t);
   await account.requests[0].reply(first);
+  const saving = account.read().save(3, { name: "Ірина" });
   account.leave();
+  assert.equal(account.requests[1].init.signal.aborted, true);
+  await account.requests[1].reply(first);
+  assert.equal(await saving, null);
   assert.deepEqual(account.read().status, "loading");
   assert.equal(account.read().profile, undefined);
   account.restore();
   assert.equal(account.read().status, "loading");
-  assert.equal(account.requests.length, 2);
-  await account.requests[1].reply(first);
+  assert.equal(account.requests.length, 3);
+  await account.requests[2].reply(first);
   assert.equal(account.read().profile.email, "first@example.test");
   account.restore();
-  await account.requests[2].reply({ error: "SIGNED_OUT" }, 401);
+  await account.requests[3].reply({ error: "SIGNED_OUT" }, 401);
   assert.equal(account.read().status, "signedOut");
   assert.equal(account.read().profile, undefined);
 });
@@ -219,7 +224,8 @@ test("a write prepared for another session is dropped and the new session is loa
 test("changing the photo leaves the contacts alone and a stale photo is loaded again", async (t) => {
   const account = openAccount(t);
   await account.requests[0].reply(first);
-  const upload = account.read().changePhoto("aGk=");
+  const upload = account.read().changePhoto(async () => "aGk=");
+  await flush();
   assert.equal(account.requests[1].url, "/api/account/avatar");
   assert.deepEqual(account.requests[1].body, {
     expectedRevision: photo,
@@ -232,7 +238,8 @@ test("changing the photo leaves the contacts alone and a stale photo is loaded a
     ...first.profile,
     avatarVersion: "b".repeat(32)
   });
-  const removal = account.read().changePhoto(null);
+  const removal = account.read().changePhoto();
+  await flush();
   assert.equal(account.requests[2].init.method, "DELETE");
   await account.requests[2].reply({ error: "STALE_AVATAR" }, 409);
   await account.requests[3].reply({
@@ -243,11 +250,86 @@ test("changing the photo leaves the contacts alone and a stale photo is loaded a
   assert.equal(account.read().profile.avatarVersion, null);
 });
 
-test("a closed page ignores an answer that arrives later", async (t) => {
+test("answers that arrive after the page was hidden or closed change nothing and sign nobody out", async (t) => {
+  for (const end of ["leave", "unmount"]) {
+    const account = openAccount(t);
+    await account.requests[0].reply(first);
+    const saving = account.read().save(3, { name: "Ірина" });
+    const removal = account.read().changePhoto();
+    await flush();
+    account[end]();
+    const changes = [...account.changes];
+    for (const { init, reply } of account.requests.slice(1)) {
+      assert.equal(init.signal.aborted, true, end);
+      await reply({ error: "SIGNED_OUT" }, 401);
+    }
+    assert.deepEqual([await saving, await removal], [null, null]);
+    assert.deepEqual(account.changes, changes, end);
+    assert.equal(account.requests.length, 3);
+  }
+});
+
+test("the first answer is dropped when the page is hidden before it arrives", async (t) => {
   const account = openAccount(t);
-  account.unmount();
+  account.leave();
   await account.requests[0].reply(first);
   assert.equal(account.read().status, "loading");
+  assert.equal(account.read().profile, undefined);
+  account.restore();
+  await account.requests[1].reply(first);
+  assert.equal(account.read().status, "ready");
+});
+
+test("contacts and the photo saved at the same time never bring an older version of each other back", async (t) => {
+  const uploaded = "b".repeat(32);
+  const contacts = { ...first.profile, name: "Ірина", profileRevision: 4 };
+  for (const [prepare, avatarVersion] of [
+    [undefined, null],
+    [async () => "aGk=", uploaded]
+  ])
+    for (const photoFirst of [true, false]) {
+      const account = openAccount(t);
+      await account.requests[0].reply(first);
+      const saving = account.read().save(3, { name: "Ірина" });
+      const changing = account.read().changePhoto(prepare);
+      await flush();
+      const [, patch, picture] = account.requests;
+      const answers = [
+        () => picture.reply({ avatarVersion }),
+        () =>
+          patch.reply({
+            ...first,
+            profile: photoFirst ? contacts : { ...contacts, avatarVersion }
+          })
+      ];
+      for (const answer of photoFirst ? answers : answers.reverse())
+        await answer();
+      await Promise.all([saving, changing]);
+      assert.deepEqual(account.read().profile, { ...contacts, avatarVersion });
+    }
+});
+
+test("a late contact answer does not replace a photo and contacts read after it was sent", async (t) => {
+  const account = openAccount(t);
+  await account.requests[0].reply(first);
+  const saving = account.read().save(3, { name: "Ірина" });
+  const removal = account.read().changePhoto();
+  await flush();
+  await account.requests[2].reply({ error: "STALE_AVATAR" }, 409);
+  const newer = {
+    ...first.profile,
+    name: "Оксана",
+    avatarVersion: null,
+    profileRevision: 5
+  };
+  await account.requests[3].reply({ ...first, profile: newer });
+  assert.deepEqual(await removal, { error: "STALE_AVATAR" });
+  await account.requests[1].reply({
+    ...first,
+    profile: { ...first.profile, name: "Ірина", profileRevision: 4 }
+  });
+  assert.equal((await saving).profile.profileRevision, 4);
+  assert.deepEqual(account.read().profile, newer);
 });
 
 const routes = {
@@ -336,7 +418,8 @@ test("profile and photo requests carry only the session digest and never a custo
     const calls = cms(answer);
     const response = await ask(name, method, options);
     assert.equal(response.status, 200, operation);
-    const { internal, ...visible } = answer;
+    const visible = { ...answer };
+    delete visible.internal;
     assert.deepEqual(await response.json(), visible);
     assert.equal(calls.length, 1);
     assert.equal(
@@ -469,7 +552,8 @@ test("signing in returns only to a page of this store in the current language", 
     ["/uk/cart/checkout", "/cart/checkout"],
     ["/ru/cart?from=account#total", "/cart?from=account#total"],
     ["/hookah", "/hookah"],
-    ["/uk", "/"]
+    ["/uk", "/"],
+    ["/uk/hookah?filter[brand]=x", "/hookah?filter%5Bbrand%5D=x"]
   ])
     assert.equal(localReturnPath(value), expected, value);
   for (const value of [
@@ -479,6 +563,12 @@ test("signing in returns only to a page of this store in the current language", 
     "cart",
     "https://evil.test/uk",
     "//evil.test",
+    "//",
+    "///",
+    "//[",
+    "//store.invalid/cart",
+    "/uk/%E0%A4%A",
+    "/%",
     "/\\evil.test",
     "/\t/evil.test",
     "/uk//evil.test",
@@ -512,13 +602,32 @@ test("a refused draft keeps what the buyer typed and shows only the fields that 
   assert.deepEqual(changedFields(base, draft), { name: "Ірина", phone: "" });
   const saved = { name: "Оксана", lastName: "Мельник", phone: base.phone };
   assert.deepEqual(mergeDraft(draft, base, saved), {
-    draft: { name: "Ірина", lastName: "Мельник", phone: "" },
-    conflicts: ["name"]
+    name: "Ірина",
+    lastName: "Мельник",
+    phone: ""
   });
-  assert.deepEqual(mergeDraft(saved, base, saved).conflicts, []);
+  assert.deepEqual(changedFields(base, { ...base, phone: "0671234567" }), {});
 });
 
-function photoTools(t, { sizes, broken = false }) {
+const chunk = (type, data = "") => {
+  const size = Buffer.alloc(4);
+  size.writeUInt32BE(data.length);
+  return Buffer.concat([size, Buffer.from(type + data + "crc!", "latin1")]);
+};
+const png = (...chunks) =>
+  Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), ...chunks]);
+const riff = (type, data) => {
+  const size = Buffer.alloc(4);
+  size.writeUInt32LE(data.length);
+  const padding = Buffer.alloc(data.length % 2);
+  return Buffer.concat([Buffer.from(type), size, Buffer.from(data), padding]);
+};
+const webp = (...chunks) =>
+  riff("RIFF", Buffer.concat([Buffer.from("WEBP"), ...chunks]));
+const jpeg = Buffer.from("ffd8ffe000104a464946", "hex");
+const file = (data, type = "image/jpeg") => new File([data], "photo", { type });
+
+function photoTools(t, { sizes, broken = false, hold }) {
   const drawn = [];
   const attempts = [];
   const revoked = [];
@@ -529,8 +638,9 @@ function photoTools(t, { sizes, broken = false }) {
         fillRect() {},
         drawImage: (...args) => drawn.push(args.slice(1))
       }),
-      toBlob: (done, type, quality) => {
+      toBlob: async (done, type, quality) => {
         attempts.push([type, quality]);
+        await hold;
         done(new Blob([new Uint8Array(sizes[attempts.length - 1])], { type }));
       }
     })
@@ -563,8 +673,9 @@ function photoTools(t, { sizes, broken = false }) {
 test("a photo is cropped and compressed on the device before it is sent", async (t) => {
   const limit = 160 * 1024;
   const tools = photoTools(t, { sizes: [limit + 1, limit] });
-  const file = { type: "image/png", size: 5 * 1024 * 1024 };
-  const image = await tools.compressPhoto(file);
+  const source = Buffer.alloc(5 * 1024 * 1024);
+  png(chunk("IHDR"), chunk("IDAT")).copy(source);
+  const image = await tools.compressPhoto(file(source, "image/png"));
   assert.equal(Buffer.from(image, "base64").length, limit);
   assert.equal(tools.attempts.length, 2);
   assert.ok(tools.attempts[0][1] > tools.attempts[1][1]);
@@ -574,14 +685,48 @@ test("a photo is cropped and compressed on the device before it is sent", async 
 
 test("a wrong, oversized or damaged photo never leaves the device", async (t) => {
   const tools = photoTools(t, { sizes: [1], broken: true });
-  for (const [file, message] of [
-    [{ type: "image/svg+xml", size: 10 }, "INVALID_IMAGE"],
-    [{ type: "image/gif", size: 10 }, "INVALID_IMAGE"],
-    [{ type: "image/jpeg", size: 5 * 1024 * 1024 + 1 }, "IMAGE_TOO_LARGE"],
-    [{ type: "image/jpeg", size: 10 }, "INVALID_IMAGE"]
+  for (const [source, message] of [
+    [file("<svg/>", "image/svg+xml"), "INVALID_IMAGE"],
+    [file("GIF89a", "image/gif"), "INVALID_IMAGE"],
+    [file(Buffer.alloc(5 * 1024 * 1024 + 1)), "IMAGE_TOO_LARGE"],
+    [file(jpeg), "INVALID_IMAGE"]
   ])
-    await assert.rejects(tools.compressPhoto(file), { message });
+    await assert.rejects(tools.compressPhoto(source), { message });
   assert.equal(tools.attempts.length, 0);
+});
+
+test("an animated photo is refused before the canvas flattens it, and a still one with the same words is not", async (t) => {
+  const tools = photoTools(t, { sizes: Array(9).fill(1) });
+  const header = chunk("IHDR", "\0".repeat(13));
+  const control = chunk("acTL", "\0".repeat(8));
+  const flags = (value) =>
+    riff("VP8X", Buffer.concat([Buffer.from([value]), Buffer.alloc(9)]));
+  const frame = riff("VP8 ", "still");
+  const animation = riff("ANIM", Buffer.alloc(6));
+  for (const [data, type] of [
+    [png(header, control, chunk("IDAT")), "image/png"],
+    [png(header, chunk("tEXt", "odd"), control, chunk("IDAT")), "image/png"],
+    [png(header, control, chunk("IDAT")), "image/jpeg"],
+    [webp(flags(2), animation, riff("ANMF", frame)), "image/webp"],
+    [webp(flags(0), animation, riff("ANMF", frame)), "image/webp"],
+    [webp(flags(2), riff("ICCP", "odd"), frame), "image/png"],
+    [Buffer.from("GIF89a"), "image/png"],
+    [png(header, chunk("tEXt", "cut")).subarray(0, -9), "image/png"]
+  ])
+    await assert.rejects(tools.compressPhoto(file(data, type)), {
+      message: "INVALID_IMAGE"
+    });
+  assert.equal(tools.drawn.length, 0);
+  const still = [
+    [png(header, chunk("tEXt", "Comment\0acTL"), chunk("IDAT")), "image/png"],
+    [png(header, chunk("IDAT", "acTL"), control), "image/png"],
+    [webp(flags(8), frame, riff("EXIF", "ANMF ANIM")), "image/webp"],
+    [webp(frame), "image/webp"],
+    [jpeg, "image/jpeg"]
+  ];
+  for (const [data, type] of still)
+    assert.ok(await tools.compressPhoto(file(data, type)));
+  assert.equal(tools.drawn.length, still.length);
 });
 
 const messages = appRequire("./messages/uk.json");
@@ -600,15 +745,16 @@ function mountPart(t, name, customer) {
     "@/componets/atoms": {
       Button: "button",
       Field: "input",
-      FieldFormat: "input"
+      FieldFormat: "masked-input"
     },
     "@/componets/molecules": { CustomerAvatar: "img" },
     "@/utils/navigation": { Link: "a" }
   })(resolve(src, `componets/organisms/AccountProfile/${name}.tsx`))[name];
   return () => {
     const view = { fields: {}, buttons: new Map() };
+    const props = typeof customer === "function" ? customer() : { ...customer };
     walk(
-      runner.render(() => part({ customer })),
+      runner.render(() => part({ customer: props })),
       (node) => {
         const { props, type } = node;
         if (type === "input") view.fields[props.name] = props;
@@ -620,6 +766,224 @@ function mountPart(t, name, customer) {
     return view;
   };
 }
+
+test("a photo prepared for one session is never sent for the next one", async (t) => {
+  const labels = messages.Account;
+  for (const end of ["login", "refresh", "leave", "unmount"]) {
+    const ready = deferred();
+    photoTools(t, { sizes: [8], hold: ready.promise });
+    const account = openAccount(t);
+    await account.requests[0].reply(first);
+    const render = mountPart(t, "ProfilePhoto", () => ({
+      ...first,
+      ...account.read()
+    }));
+    render().fields.undefined.onChange({
+      target: { files: [file(jpeg)], value: "photo" }
+    });
+    await flush();
+    await flush();
+    assert.equal(render().status, labels.photo.pending);
+    if (end === "leave" || end === "unmount") account[end]();
+    else account.notify(end);
+    if (end === "leave") account.restore();
+    if (end !== "unmount") await account.requests.at(-1).reply(second);
+    if (end !== "unmount" && end !== "login")
+      await account.requests.at(-1).reply(second);
+    ready.resolve();
+    for (let turn = 0; turn < 5; turn++) await flush();
+    assert.equal(account.count("/api/account/avatar"), 0, end);
+    const view = render();
+    assert.deepEqual([view.status, view.alert], [undefined, undefined], end);
+  }
+});
+
+test("a photo that cannot be prepared or sent is explained", async (t) => {
+  const { errors, photo: labels } = messages.Account;
+  const answers = [
+    { error: "INVALID_IMAGE" },
+    { error: "canvas is broken" },
+    { avatarVersion: photo }
+  ];
+  const render = mountPart(t, "ProfilePhoto", {
+    profile: first.profile,
+    changePhoto: async () => answers.shift()
+  });
+  const choose = async () => {
+    render().fields.undefined.onChange({
+      target: { files: [file(jpeg)], value: "photo" }
+    });
+    await flush();
+    return render();
+  };
+  assert.equal((await choose()).alert, errors.INVALID_IMAGE);
+  assert.equal((await choose()).alert, errors.UNAVAILABLE);
+  const saved = await choose();
+  assert.deepEqual([saved.status, saved.alert], [labels.saved, undefined]);
+});
+
+function editProfile(t, answers) {
+  const saves = [];
+  const render = mountPart(t, "ProfileForm", {
+    profile: first.profile,
+    save: (...args) => {
+      saves.push(args);
+      const answer = deferred();
+      answers.push(answer);
+      return answer.promise;
+    }
+  });
+  return {
+    render,
+    saves,
+    type: (name, value) =>
+      render().fields[name].onChange({
+        target: { value },
+        currentTarget: { value }
+      }),
+    submit: async () => {
+      render().form.props.onSubmit({ preventDefault() {} });
+      await flush();
+    },
+    answer: async (value) => {
+      answers.shift().resolve(value);
+      await flush();
+      return render();
+    }
+  };
+}
+
+test("a field edited while a refused save is pending is still compared with the saved one", async (t) => {
+  const labels = messages.Account.profile;
+  const newer = { ...first.profile, lastName: "Новіше", profileRevision: 4 };
+  const { answer, render, saves, submit, type } = editProfile(t, []);
+  type("name", "Ірина");
+  await submit();
+  type("lastName", "Чернетка");
+  const refused = await answer({ error: "STALE_PROFILE", profile: newer });
+  assert.equal(refused.fields.lastName.value, "Чернетка");
+  assert.ok(JSON.stringify(refused.form).includes("Новіше"));
+  assert.ok(refused.buttons.has(labels.useSaved));
+  await submit();
+  assert.deepEqual(saves[1], [4, { name: "Ірина", lastName: "Чернетка" }]);
+  const again = { ...newer, name: "Оксана", profileRevision: 5 };
+  const twice = await answer({ error: "STALE_PROFILE", profile: again });
+  const text = JSON.stringify(twice.form);
+  assert.ok(text.includes("Новіше") && text.includes("Оксана"));
+  const compared = () =>
+    JSON.stringify(render().form).split(labels.useSaved).length - 1;
+  assert.equal(compared(), 2);
+  type("lastName", "Новіше");
+  assert.equal(compared(), 1);
+  type("lastName", "Чернетка");
+  assert.equal(compared(), 2);
+  await submit();
+  const saved = await answer({
+    ...first,
+    profile: {
+      ...again,
+      name: "Ірина",
+      lastName: "Чернетка",
+      profileRevision: 6
+    }
+  });
+  assert.equal(saved.status, labels.saved);
+  assert.equal(saved.buttons.has(labels.useSaved), false);
+});
+
+test("edits made while a save is pending are reported as not saved yet", async (t) => {
+  const labels = messages.Account.profile;
+  const { answer, saves, submit, type } = editProfile(t, []);
+  type("name", "Ірина");
+  await submit();
+  type("name", "Ірина Марія");
+  type("lastName", "Мельник");
+  const contacts = { ...first.profile, name: "Ірина", profileRevision: 4 };
+  const partly = await answer({ ...first, profile: contacts });
+  assert.equal(partly.status, labels.savedPartly);
+  assert.ok(labels.savedPartly);
+  assert.equal(partly.fields.name.value, "Ірина Марія");
+  assert.equal(partly.buttons.has(labels.useSaved), false);
+  await submit();
+  assert.deepEqual(saves[1], [4, { name: "Ірина Марія", lastName: "Мельник" }]);
+  const saved = await answer({
+    ...first,
+    profile: {
+      ...contacts,
+      name: "Ірина Марія",
+      lastName: "Мельник",
+      profileRevision: 5
+    }
+  });
+  assert.equal(saved.status, labels.saved);
+});
+
+test("a phone field never turns what was typed into another number", async (t) => {
+  const { normalizeBuyerPhone } = load(resolve(src, "lib/phone.ts"));
+  const { normalizeBuyerPhone: serverRule } = appRequire(
+    "../admin/src/customer-account/phone.js"
+  );
+  const { errors, profile: labels } = messages.Account;
+  const refused = [
+    "0671234567 0501234567",
+    "0671234567, 0501234567",
+    "3800671234567",
+    "+3806712345678",
+    "06712345678",
+    "0671234567x",
+    "тел. 0671234567",
+    "+48 67 123 45 67",
+    "80671234567",
+    "00380671234567",
+    "0071234567",
+    "+380 67 12",
+    "671234567",
+    "+",
+    "٠٦٧١٢٣٤٥٦٧"
+  ];
+  const { answer, render, saves, submit, type } = editProfile(t, []);
+  for (const value of refused) {
+    assert.equal(normalizeBuyerPhone(value), null, value);
+    assert.equal(serverRule(value), null, value);
+    type("phone", value);
+    await submit();
+    const { phone } = render().fields;
+    assert.equal(phone.value, value);
+    assert.equal(phone.helperText, errors.INVALID_PHONE);
+    assert.equal(phone.maxLength, undefined);
+  }
+  assert.equal(saves.length, 0);
+  for (const value of [
+    "+380671234567",
+    "+380 67 123 45 67",
+    "380671234567",
+    "0671234567",
+    "(067) 123-45-67",
+    "067\u00a0123\u00a045\u00a067"
+  ]) {
+    assert.equal(normalizeBuyerPhone(value), "+380671234567", value);
+    assert.equal(serverRule(value), "+380671234567", value);
+    type("phone", value);
+    await submit();
+    assert.equal(render().status, labels.unchanged, value);
+  }
+  type("phone", "(050) 123-45-67");
+  await submit();
+  assert.deepEqual(saves, [[3, { phone: "(050) 123-45-67" }]]);
+  const saved = await answer({
+    ...first,
+    profile: {
+      ...first.profile,
+      phoneE164: "+380501234567",
+      profileRevision: 4
+    }
+  });
+  assert.equal(saved.fields.phone.value, "+380 50 123 45 67");
+  assert.equal(saved.status, labels.saved);
+  type("phone", " ");
+  await submit();
+  assert.deepEqual(saves[1], [4, { phone: " " }]);
+});
 
 test("a stale save keeps the buyer's text next to the saved one and sends only the chosen changes", async (t) => {
   const labels = messages.Account.profile;

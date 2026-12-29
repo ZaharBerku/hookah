@@ -66,6 +66,7 @@ test("the sheet is a labelled dialog with the leading row above the options", ()
   const [title] = of(nodes, "h2");
   assert.equal(modal.props.open, true);
   assert.equal(modal.props.labelledBy, title.props.id);
+  assert.match(modal.props.classes.wrapper, /\bph-no-capture\b/);
 
   const rows = of(nodes, "button").filter(
     (button) => !button.props["aria-label"]

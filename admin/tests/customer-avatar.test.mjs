@@ -105,7 +105,8 @@ test("only still JPEG, PNG and WebP photos of a safe size are accepted", async (
   const png = await canvas(40, 40).png().toBuffer();
   const animation = Buffer.alloc(8);
   animation.writeUInt32BE(2);
-  const animatedPng = Buffer.concat([png.subarray(0, 33), chunk("acTL", animation), png.subarray(33)]);
+  const withChunks = (...chunks) => Buffer.concat([png.subarray(0, 33), ...chunks, png.subarray(33)]);
+  const animatedPng = withChunks(chunk("acTL", animation));
   assert.equal((await sharp(animatedPng).metadata()).format, "png");
   const pixels = Buffer.concat([Buffer.alloc(40 * 40 * 3, 40), Buffer.alloc(40 * 40 * 3, 200)]);
   const frames = sharp(pixels, { raw: { width: 40, height: 80, channels: 3, pageHeight: 40 } });
@@ -120,6 +121,7 @@ test("only still JPEG, PNG and WebP photos of a safe size are accepted", async (
     avif: await canvas(40, 40).avif().toBuffer(),
     tiff: await canvas(40, 40).tiff().toBuffer(),
     animatedPng,
+    hiddenAnimation: withChunks(chunk("tEXt", Buffer.from("Comment\0IDAT")), chunk("acTL", animation)),
     animatedWebp,
     pixels: await canvas(3000, 3000).png().toBuffer(),
     truncated: jpeg.subarray(0, jpeg.length / 2),
@@ -129,6 +131,9 @@ test("only still JPEG, PNG and WebP photos of a safe size are accepted", async (
     const { status, body } = await put(owner, image.toString("base64"));
     assert.deepEqual([status, body], [400, { error: "INVALID_IMAGE" }], name);
   }
+  const mentioned = withChunks(chunk("tEXt", Buffer.from("Comment\0about acTL")));
+  assert.equal((await put(owner, mentioned.toString("base64"))).status, 200);
+  await owner.act("avatar/remove", { expectedRevision: (await owner.read()).profile.avatarVersion });
   const heavy = Buffer.concat([await canvas(40, 40).jpeg().toBuffer(), Buffer.alloc(160 * KIB)]);
   for (const image of [undefined, null, "", "not base64!", 7, ["aa"], "data:image/png;base64," + png.toString("base64"),
     heavy.toString("base64")]) {

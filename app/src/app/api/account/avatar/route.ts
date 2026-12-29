@@ -22,14 +22,14 @@ const isVersion = (value: unknown) =>
 
 export const GET = (request: NextRequest) =>
   accountOperation(request, "avatar/read", {
-    input: ({ nextUrl: { searchParams } }) => {
+    input: async ({ nextUrl: { searchParams } }) => {
       const version = searchParams.get("v");
       return searchParams.size === 1 && isVersion(version)
         ? { version }
         : accountError(400, "INVALID_INPUT");
     },
     errors: ["NO_AVATAR"],
-    present: (body) =>
+    present: (body: any) =>
       typeof body?.image === "string"
         ? new NextResponse(Buffer.from(body.image, "base64"), {
             headers: {
@@ -39,7 +39,7 @@ export const GET = (request: NextRequest) =>
               "Cross-Origin-Resource-Policy": "same-origin"
             }
           })
-        : undefined
+        : accountError(503)
   });
 
 export const PUT = (request: NextRequest) =>
@@ -49,18 +49,18 @@ export const PUT = (request: NextRequest) =>
       MAX_UPLOAD
     ),
     errors,
-    present: (body) =>
+    present: (body: any) =>
       isVersion(body?.avatarVersion)
         ? privateJson({ avatarVersion: body.avatarVersion })
-        : undefined
+        : accountError(503)
   });
 
 export const DELETE = (request: NextRequest) =>
   accountOperation(request, "avatar/remove", {
     input: accountFields(["sessionVersion", "expectedRevision"], 1024),
     errors,
-    present: (body) =>
+    present: (body: any) =>
       body?.avatarVersion === null
         ? privateJson({ avatarVersion: null })
-        : undefined
+        : accountError(503)
   });

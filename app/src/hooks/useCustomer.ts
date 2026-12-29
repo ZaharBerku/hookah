@@ -1,8 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import { flushSync } from "react-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  accountSignal,
   applyAccountChange,
   notifyAccountChange,
   subscribeAccountChange
@@ -24,38 +22,68 @@ type PhotoResult = { avatarVersion: string | null } | AccountFailure | null;
 export type UseCustomer = ReturnType<typeof useCustomer>;
 export type ReadyCustomer = Extract<UseCustomer, { status: "ready" }>;
 
-/** Private data of the current session. A write resolves to null when the session changed under it. */
+/** Private data of the current session. A write resolves to null when the session changed or the page was left under it. */
 export function useCustomer(authenticated: boolean) {
   const [state, setState] = useState<CustomerState>({
     status: authenticated ? "loading" : "signedOut"
   });
   const shown = useRef(state);
   const session = useRef<string | undefined>(undefined);
-  const latest = useRef(0);
+  const scope = useRef<AbortController | null>(null);
+  const clock = useRef(0);
+  const photoSeenAt = useRef(0);
 
-  const show = (next: CustomerState) => {
+  const show = useCallback((next: CustomerState) => {
     shown.current = next;
     setState(next);
-  };
+  }, []);
 
-  const expire = () => {
+  /** Ties an operation to the session and the page it was started on. */
+  const begin = useCallback(
+    () => ({
+      signal: scope.current?.signal ?? AbortSignal.abort(),
+      sessionVersion: session.current,
+      startedAt: ++clock.current
+    }),
+    []
+  );
+
+  const expire = useCallback(() => {
     const expired = session.current !== undefined;
     notifyAccountChange("logout");
     show({ status: "signedOut", expired });
-  };
+  }, [show]);
 
-  const load = async (keepScreen = false) => {
-    const attempt = ++latest.current;
+  /** Contacts and the photo are saved separately, so a late answer may hold an older version of either. */
+  const accept = useCallback(
+    ({ profile, sessionVersion }: Customer, startedAt: number) => {
+      const current =
+        shown.current.status === "ready" ? shown.current.profile : profile;
+      const photo = startedAt > photoSeenAt.current ? profile : current;
+      if (photo === profile) photoSeenAt.current = startedAt;
+      show({
+        status: "ready",
+        sessionVersion,
+        profile: {
+          ...(current.profileRevision > profile.profileRevision
+            ? current
+            : profile),
+          avatarVersion: photo.avatarVersion
+        }
+      });
+    },
+    [show]
+  );
+
+  const load = useCallback(async () => {
+    const { signal, startedAt } = begin();
     const guest = shown.current.status === "signedOut";
-    if (!guest && !keepScreen) show({ status: "loading" });
-    const result = await requestAccount<Customer>("profile", {
-      signal: accountSignal()
-    });
-    if (!result || attempt !== latest.current) return;
+    const result = await requestAccount<Customer>("profile", { signal });
+    if (!result || signal.aborted) return;
     if ("error" in result) {
       if (guest) return;
       if (result.error === "SIGNED_OUT") expire();
-      else if (!keepScreen) show({ status: "error" });
+      else if (shown.current.status === "loading") show({ status: "error" });
       return;
     }
     const known = session.current;
@@ -64,45 +92,47 @@ export function useCustomer(authenticated: boolean) {
       return;
     }
     session.current = result.sessionVersion;
-    show({ status: "ready", ...result });
+    accept(result, startedAt);
     return result.profile;
-  };
+  }, [accept, begin, expire, show]);
 
   useEffect(() => {
+    const renew = () => {
+      scope.current?.abort();
+      scope.current = new AbortController();
+    };
+    renew();
     const stop = subscribeAccountChange((change) => {
-      if (change !== "refresh") session.current = undefined;
+      renew();
+      if (change === "login" || change === "logout")
+        session.current = undefined;
       if (change === "logout") {
-        latest.current++;
         show({ status: "signedOut" });
         return;
       }
-      if (change === "login") show({ status: "loading" });
-      void load();
+      if (change === "login" || shown.current.status !== "signedOut")
+        show({ status: "loading" });
+      if (change !== "hide") void load();
     });
-    // A page kept for the Back button is painted before its scripts can check the session.
-    const leave = ({ persisted }: PageTransitionEvent) => {
-      if (persisted && shown.current.status !== "signedOut")
-        flushSync(() => show({ status: "loading" }));
-    };
-    window.addEventListener("pagehide", leave);
     void load();
     return () => {
-      latest.current++;
       stop();
-      window.removeEventListener("pagehide", leave);
+      scope.current?.abort();
     };
-  }, []);
+  }, [load, show]);
 
   const write = async <T>(
+    { signal, sessionVersion }: ReturnType<typeof begin>,
     path: string,
     method: "PATCH" | "PUT" | "DELETE",
     body: Record<string, unknown>
   ) => {
     const result = await requestAccount<T>(path, {
       method,
-      body: { ...body, sessionVersion: session.current },
-      signal: accountSignal()
+      body: { ...body, sessionVersion },
+      signal
     });
+    if (signal.aborted) return null;
     if (!result || !("error" in (result as object))) return result;
     const { error } = result as AccountFailure;
     if (error === "SIGNED_OUT") expire();
@@ -115,38 +145,60 @@ export function useCustomer(authenticated: boolean) {
     expectedRevision: number,
     patch: Record<string, unknown>
   ): Promise<SaveResult> => {
-    const result = await write<Customer>("profile", "PATCH", {
+    const operation = begin();
+    const result = await write<Customer>(operation, "profile", "PATCH", {
       expectedRevision,
       patch
     });
     if (!result) return null;
-    if ("error" in result)
-      return result.error === "STALE_PROFILE"
-        ? { ...result, profile: await load(true) }
-        : result;
-    latest.current++;
-    show({ status: "ready", ...result });
-    return result;
+    if (!("error" in result)) {
+      accept(result, operation.startedAt);
+      return result;
+    }
+    if (result.error !== "STALE_PROFILE") return result;
+    const profile = await load();
+    return operation.signal.aborted ? null : { ...result, profile };
   };
 
-  const changePhoto = async (image: string | null): Promise<PhotoResult> => {
+  /** Uploads the image that `prepare` makes from the chosen file, or removes the photo without it. */
+  const changePhoto = async (
+    prepare?: () => Promise<string>
+  ): Promise<PhotoResult> => {
     if (shown.current.status !== "ready") return null;
+    const operation = begin();
+    const { signal } = operation;
     const expectedRevision = shown.current.profile.avatarVersion;
+    let image: string | undefined;
+    try {
+      image = await prepare?.();
+    } catch (cause) {
+      return signal.aborted ? null : { error: (cause as Error).message };
+    }
+    if (signal.aborted) return null;
     const result = await write<{ avatarVersion: string | null }>(
+      operation,
       "avatar",
-      image ? "PUT" : "DELETE",
-      { expectedRevision, ...(image && { image }) }
+      prepare ? "PUT" : "DELETE",
+      { expectedRevision, ...(prepare && { image }) }
     );
     if (!result) return null;
     if ("error" in result) {
-      if (result.error === "STALE_AVATAR") await load(true);
-      return result;
+      if (result.error === "STALE_AVATAR") await load();
+      return signal.aborted ? null : result;
     }
-    const current = shown.current;
-    if (current.status === "ready")
-      show({ ...current, profile: { ...current.profile, ...result } });
+    if (shown.current.status !== "ready") return null;
+    photoSeenAt.current = ++clock.current;
+    show({
+      ...shown.current,
+      profile: { ...shown.current.profile, ...result }
+    });
     return result;
   };
 
-  return { ...state, retry: () => load(), save, changePhoto };
+  const retry = () => {
+    show({ status: "loading" });
+    void load();
+  };
+
+  return { ...state, retry, save, changePhoto };
 }

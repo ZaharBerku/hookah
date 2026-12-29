@@ -14,11 +14,11 @@ const present = (body: any) =>
         profile: body.profile,
         sessionVersion: body.sessionVersion
       })
-    : undefined;
+    : accountError(503);
 
 export const GET = (request: NextRequest) =>
   accountOperation(request, "profile/read", {
-    input: ({ nextUrl }) =>
+    input: async ({ nextUrl }) =>
       nextUrl.search ? accountError(400, "INVALID_INPUT") : {},
     errors: [],
     present

@@ -19,30 +19,38 @@ const REASON = {
 };
 const UNCOVERED = "uncovered-lines";
 const FEE_SOURCES = [SOURCE.own, SOURCE.storm, SOURCE.kalyanchik];
+const MAX_KOP = BigInt(Number.MAX_SAFE_INTEGER);
 
 // A plan counts only offers priced here, each for the group it was priced for.
 const pricedFor = new WeakMap();
 
 const isKop = (value) => Number.isSafeInteger(value) && value >= 0;
+const isCount = (value) => Number.isSafeInteger(value) && value > 0;
 const safe = (value) => (Number.isSafeInteger(value) ? value : null);
 const difference = (left, right) => (left === null || right === null ? null : safe(left - right));
+const times = (unitKop, quantity) => (unitKop === null || !isCount(quantity) ? null : safe(unitKop * quantity));
 const total = (values) => values.reduce((sum, value) => (sum === null || value === null ? null : safe(sum + value)), 0);
 const worst = (...qualities) => QUALITY_ORDER[Math.max(...qualities.map((quality) => QUALITY_ORDER.indexOf(quality)))];
 const outOfRange = () => ({ source: null, key: null, positions: [], reason: REASON.outOfRange });
+const isRangeMark = (entry) => entry.reason === REASON.outOfRange && entry.key === null;
 
-// Hryvnias become whole kopecks once, here; a sum that is not a whole number of kopecks is not taken.
-const kopOfUah = (uah) => {
-  if (!(uah >= 0)) return null;
-  const kop = Math.round(uah * 100);
-  return Number.isSafeInteger(kop) && kop / 100 === uah ? kop + 0 : null;
+// Whole hundredths of an amount, taken from the digits of its shortest decimal form: hryvnias become kopecks
+// here, once, with no float arithmetic. An amount with a finer fraction or outside safe integers has none.
+const hundredthsOf = (amount) => {
+  const digits = Number.isFinite(amount) ? /^(\d+)(?:\.(\d{1,2}))?$/.exec(String(amount)) : null;
+  if (!digits) return null;
+  const count = BigInt(digits[1]) * 100n + BigInt((digits[2] ?? "").padEnd(2, "0"));
+  return count <= MAX_KOP ? Number(count) : null;
 };
 
 // Share of the whole in percent with two decimals, rounded once at the end, a half away from zero.
+// A share the number cannot carry to two decimals is not given.
 const percentOf = (partKop, wholeKop) => {
   if (partKop === null || wholeKop === null || wholeKop <= 0) return null;
   const hundredths = Number(((BigInt(Math.abs(partKop)) * 20000n) / BigInt(wholeKop) + 1n) / 2n);
-  if (!Number.isSafeInteger(hundredths)) return null;
-  return partKop < 0 && hundredths !== 0 ? -hundredths / 100 : hundredths / 100;
+  const percent = hundredths / 100;
+  if (hundredthsOf(percent) !== hundredths) return null;
+  return partKop < 0 && hundredths !== 0 ? -percent : percent;
 };
 
 const accountingCost = (group, offer) => {
@@ -79,8 +87,7 @@ const unitCost = (group, offer) => {
 const priceOffer = (group, offer) => {
   if (!group.offers.includes(offer)) throw new TypeError("Only an offer the group may be bought from can be priced");
   const unit = unitCost(group, offer);
-  const countable = Number.isSafeInteger(group.quantity) && group.quantity > 0;
-  const costKop = unit.unitCostKop === null || !countable ? null : safe(unit.unitCostKop * group.quantity);
+  const costKop = times(unit.unitCostKop, group.quantity);
   const overflow = unit.unitCostKop !== null && costKop === null;
   const dealerPayment = offer.keepCost === true ? null : costKop;
   const priced = Object.freeze({
@@ -104,7 +111,7 @@ const packingFees = (strapi, packingUah) => {
     const uah = input[source];
     if (uah !== null && uah !== undefined) {
       if (typeof uah !== "number") throw new TypeError("A packing amount is a number of hryvnias");
-      const amountKop = kopOfUah(uah);
+      const amountKop = hundredthsOf(uah);
       if (amountKop === null) throw new RangeError("A packing amount is zero or more, in whole kopecks");
       fees[source] = { amountKop, origin: ORIGIN.input };
     } else if (source === SOURCE.kalyanchik) {
@@ -127,7 +134,7 @@ const firstPosition = (row) => Math.min(...row.lines.map((line) => line.position
 const rowOf = (group, offer) => {
   const lines = group.lines.map((line) => {
     const revenueKop = isKop(line.revenueKop) ? line.revenueKop : null;
-    const costKop = offer.costKop === null ? null : safe(offer.unitCostKop * line.quantity);
+    const costKop = times(offer.unitCostKop, line.quantity);
     const marginKop = difference(revenueKop, costKop);
     return { position: line.position, quantity: line.quantity, revenueKop, costKop, marginKop, marginPercent: percentOf(marginKop, revenueKop) };
   });
@@ -163,14 +170,25 @@ const tally = (parts) => {
   return { kop: complete ? knownKop : null, quality: complete ? quality : QUALITY.unknown, knownKop, missing };
 };
 
+// A sum that rests on one out of range is unknown as well; what is known of it stays.
+const beyond = (sum) => ({
+  kop: null,
+  quality: QUALITY.unknown,
+  knownKop: sum.knownKop,
+  missing: sum.missing.some(isRangeMark) ? sum.missing : [...sum.missing, outOfRange()],
+});
+
 const subtract = (left, right) => {
-  const kop = difference(left.kop, right.kop);
-  const overflow = left.kop !== null && right.kop !== null && kop === null;
+  const knownKop = difference(left.knownKop, right.knownKop);
+  const overflow = left.knownKop !== null && right.knownKop !== null && knownKop === null;
+  const kop = overflow ? null : difference(left.kop, right.kop);
+  const parts = [...left.missing, ...right.missing];
+  const named = parts.filter((entry) => !isRangeMark(entry));
   return {
     kop,
-    quality: overflow ? QUALITY.unknown : worst(left.quality, right.quality),
-    knownKop: difference(left.knownKop, right.knownKop),
-    missing: [...left.missing, ...right.missing, ...(overflow ? [outOfRange()] : [])],
+    quality: kop === null ? QUALITY.unknown : worst(left.quality, right.quality),
+    knownKop,
+    missing: overflow || named.length < parts.length ? [...named, outOfRange()] : named,
   };
 };
 
@@ -183,36 +201,35 @@ const goodsOf = (rows) => {
         return { kop, quality, missing: { source: row.offer.source, key: row.key, positions, reason } };
       })
     );
-  return {
-    revenue: sumOf((row) => [row.revenueKop, QUALITY.confirmed, REASON.outOfRange]),
-    purchase: sumOf(({ offer }) => [
-      offer.purchaseKop,
-      offer.source === SOURCE.own ? QUALITY.confirmed : offer.quality,
-      offer.keepCost === true ? REASON.keptCostPayment : offer.reason,
-    ]),
-    cost: sumOf(({ offer }) => [offer.costKop, offer.quality, offer.reason]),
-    margin: sumOf((row) => [row.marginKop, row.offer.quality, row.offer.costKop === null ? row.offer.reason : REASON.outOfRange]),
-  };
+  const revenue = sumOf((row) => [row.revenueKop, QUALITY.confirmed, REASON.outOfRange]);
+  const purchase = sumOf(({ offer }) => [
+    offer.purchaseKop,
+    offer.source === SOURCE.own ? QUALITY.confirmed : offer.quality,
+    offer.keepCost === true ? REASON.keptCostPayment : offer.reason,
+  ]);
+  const cost = sumOf(({ offer }) => [offer.costKop, offer.quality, offer.reason]);
+  const margin = sumOf((row) => [row.marginKop, row.offer.quality, row.offer.costKop === null ? row.offer.reason : REASON.outOfRange]);
+  const fits = revenue.knownKop !== null && cost.knownKop !== null;
+  return { revenue, purchase, cost, margin: fits ? margin : beyond(margin) };
 };
 
 const detailOf = ({ quality, knownKop, missing }) => ({ quality, knownKop, missing });
 
-const goodsTotals = ({ revenue, purchase, cost, margin }) => ({
-  sums: {
-    revenueKop: revenue.kop,
-    purchaseKop: purchase.kop,
-    costKop: cost.kop,
-    marginKop: margin.kop,
-    marginPercent: percentOf(margin.kop, revenue.kop),
-  },
-  details: {
-    revenueKop: detailOf(revenue),
-    purchaseKop: detailOf(purchase),
-    costKop: detailOf(cost),
-    marginKop: detailOf(margin),
-    marginPercent: { quality: margin.quality, missing: [...margin.missing] },
-  },
-});
+// Without revenue there is no percent and nothing is missing; a percent out of range is named as such.
+const goodsTotals = ({ revenue, purchase, cost, margin }) => {
+  const marginPercent = percentOf(margin.kop, revenue.kop);
+  const share = margin.kop !== null && revenue.kop > 0 && marginPercent === null ? beyond(margin) : margin;
+  return {
+    sums: { revenueKop: revenue.kop, purchaseKop: purchase.kop, costKop: cost.kop, marginKop: margin.kop, marginPercent },
+    details: {
+      revenueKop: detailOf(revenue),
+      purchaseKop: detailOf(purchase),
+      costKop: detailOf(cost),
+      marginKop: detailOf(margin),
+      marginPercent: { quality: share.quality, missing: [...share.missing] },
+    },
+  };
+};
 
 // `assignments` are `{ group, offer }` with the offer priced by `priceOffer`; `manual` lines are only set apart.
 const summarizePlan = (assignments, fees, manual) => {
@@ -225,7 +242,8 @@ const summarizePlan = (assignments, fees, manual) => {
   for (const { group, offer } of assignments) {
     if (pricedFor.get(offer) !== group) throw new TypeError("An assignment takes an offer priced for its own group");
     group.lines.forEach(count);
-    rowsBySource.set(offer.source, [...(rowsBySource.get(offer.source) ?? []), rowOf(group, offer)]);
+    if (!rowsBySource.has(offer.source)) rowsBySource.set(offer.source, []);
+    rowsBySource.get(offer.source).push(rowOf(group, offer));
   }
   manual.forEach(count);
 

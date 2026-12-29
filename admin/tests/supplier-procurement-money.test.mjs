@@ -97,6 +97,8 @@ const strapiWith = (values = {}) => ({
 const UNKNOWN_FEE = { amountKop: null, origin: "unknown" };
 const fee = (amountKop, origin = "input") => ({ amountKop, origin });
 const exact = { quality: "confirmed", missing: [] };
+const RANGE = { source: null, key: null, positions: [], reason: "amount-out-of-range" };
+const beyond = (knownKop, missing = [RANGE]) => ({ quality: "unknown", knownKop, missing });
 
 test("procurement money keeps costs and fees separate", async (suite) => {
   const hose = group("hose", [[1, 1, 120000]], [dealer("kalyanchik", 90000), dealer("storm", 80000)]);
@@ -298,6 +300,221 @@ test("procurement money keeps costs and fees separate", async (suite) => {
       knownKop: null,
       missing: [{ source: null, key: null, positions: [], reason: "amount-out-of-range" }],
     });
+  });
+
+  await suite.test("a packing amount of any size becomes exact kopecks", () => {
+    const kopOf = (uah) => packingFees(strapiWith(), { storm: uah }).storm.amountKop;
+
+    assert.deepEqual(
+      [kopOf(70368744177664.1), kopOf(35184372088832.02), kopOf(90071992547409.9)],
+      [7036874417766410, 3518437208883202, 9007199254740990]
+    );
+    assert.deepEqual(
+      [0, 0.01, 0.07, 0.29, 0.57, 1.15, 4.35, 8.2, 12.35, 1005, 1e6].map(kopOf),
+      [0, 1, 7, 29, 57, 115, 435, 820, 1235, 100500, 100000000]
+    );
+    for (const bad of [90071992547409.92, 2 ** 53, 1e21, 1e300, 0.001, 0.015, 1e-7, 5e-324, -0.01, -Infinity]) {
+      assert.throws(() => kopOf(bad), RangeError, String(bad));
+    }
+
+    // Below 2 ** 46 hryvnias a number tells every kopeck from its neighbours.
+    const limit = 2n ** 46n * 100n;
+    let seed = 20261229n;
+    for (let index = 0; index < 5000; index += 1) {
+      seed = (seed * 6364136223846793005n + 1442695040888963407n) % 2n ** 64n;
+      const kop = seed % (limit >> BigInt(index % 50));
+      const text = `${kop / 100n}.${String(kop % 100n).padStart(2, "0")}`;
+      assert.equal(kopOf(Number(text)), Number(kop), text);
+    }
+  });
+
+  await suite.test("a sum out of range leaves what rests on it unknown and the rest as it was", () => {
+    const fees = { own: fee(2), storm: fee(1500), kalyanchik: fee(2000) };
+    const heavy = (key, position, source) => group(key, [[position, 1, 100000000000000]], [dealer(source, 4600000000000000)]);
+    const line = (position) => ({
+      position,
+      quantity: 1,
+      revenueKop: 100000000000000,
+      costKop: 4600000000000000,
+      marginKop: -4500000000000000,
+      marginPercent: -4500,
+    });
+
+    const plan = summarizePlan([assign(heavy("a", 1, "storm")), assign(heavy("b", 2, "storm"))], fees, []);
+    const t = plan.totals;
+    assert.deepEqual([t.revenueKop, t.purchaseKop, t.costKop, t.marginKop, t.marginPercent], [200000000000000, null, null, null, null]);
+    assert.deepEqual([t.packingKop, t.afterPackingKop], [1500, null]);
+    assert.deepEqual(t.details, {
+      revenueKop: { ...exact, knownKop: 200000000000000 },
+      purchaseKop: beyond(null),
+      costKop: beyond(null),
+      marginKop: beyond(-9000000000000000),
+      marginPercent: { quality: "unknown", missing: [RANGE] },
+      packingKop: { ...exact, knownKop: 1500 },
+      afterPackingKop: beyond(-9000000000001500),
+    });
+    const [list] = plan.lists;
+    assert.deepEqual(
+      [list.totals.revenueKop, list.totals.costKop, list.totals.marginKop, list.totals.marginPercent],
+      [200000000000000, null, null, null]
+    );
+    assert.deepEqual(
+      [list.totals.details.marginKop, list.totals.details.marginPercent],
+      [beyond(-9000000000000000), { quality: "unknown", missing: [RANGE] }]
+    );
+    assert.deepEqual(
+      list.rows.map((row) => [row.offer.costKop, row.marginKop, row.marginPercent, row.lines]),
+      [1, 2].map((position) => [4600000000000000, -4500000000000000, -4500, [line(position)]])
+    );
+    assert.deepEqual(plan.warnings, ["purchase-unknown", "cost-unknown"]);
+
+    const split = summarizePlan([assign(heavy("a", 1, "storm")), assign(heavy("b", 2, "kalyanchik"))], fees, []);
+    assert.deepEqual(
+      split.lists.map(({ source, totals }) => [source, totals.costKop, totals.marginKop, totals.marginPercent, totals.details.marginKop]),
+      ["storm", "kalyanchik"].map((source) => [
+        source,
+        4600000000000000,
+        -4500000000000000,
+        -4500,
+        { ...exact, knownKop: -4500000000000000 },
+      ]),
+      "a list whose own sums fit stays known"
+    );
+    assert.deepEqual(
+      [split.totals.costKop, split.totals.marginKop, split.totals.marginPercent, split.totals.packingKop, split.totals.afterPackingKop],
+      [null, null, null, 3500, null]
+    );
+    assert.deepEqual(split.totals.details.afterPackingKop, beyond(-9000000000003500));
+
+    const stale = group("stale", [[3, 1, 120000]], [dealer("storm", null, { priceScope: "unknown" })]);
+    const shared = group("shared", [[4, 1, 20000]], [dealer("kalyanchik", 13000, { priceScope: "card" })]);
+    const unconfirmed = { source: "storm", key: "stale", positions: [3], reason: "price-unconfirmed" };
+    const mixed = summarizePlan(
+      [assign(heavy("a", 1, "storm")), assign(heavy("b", 2, "storm")), assign(stale), assign(shared)],
+      fees,
+      []
+    ).totals;
+    assert.deepEqual(mixed.details.costKop, beyond(null, [unconfirmed, RANGE]));
+    assert.deepEqual(mixed.details.marginKop, beyond(-8999999999993000, [unconfirmed, RANGE]));
+    assert.deepEqual(mixed.details.marginPercent, { quality: "unknown", missing: [unconfirmed, RANGE] });
+    assert.deepEqual(mixed.details.afterPackingKop, beyond(-8999999999996500, [unconfirmed, RANGE]));
+    assert.deepEqual(mixed.details.revenueKop, { ...exact, knownKop: 200000000140000 });
+
+    const big = Number.MAX_SAFE_INTEGER;
+    const wide = summarizePlan(
+      [assign(group("a", [[1, 1, big]], [stock(0)])), assign(group("b", [[2, 1, big]], [stock(0)]))],
+      fees,
+      []
+    ).totals;
+    assert.deepEqual([wide.revenueKop, wide.costKop, wide.marginKop, wide.marginPercent, wide.afterPackingKop], [null, 0, null, null, null]);
+    assert.deepEqual([wide.details.marginKop, wide.details.afterPackingKop], [beyond(null), beyond(null)]);
+    assert.deepEqual([wide.details.marginPercent, wide.details.costKop], [{ quality: "unknown", missing: [RANGE] }, { ...exact, knownKop: 0 }]);
+
+    const rich = (key, position) => group(key, [[position, 1, 5000000000000000]], [dealer("storm", 4000000000000000)]);
+    const earned = summarizePlan([assign(rich("a", 1)), assign(rich("b", 2))], fees, []).totals;
+    assert.deepEqual([earned.revenueKop, earned.costKop, earned.marginKop, earned.marginPercent], [null, 8000000000000000, null, null]);
+    assert.deepEqual(
+      [earned.details.revenueKop, earned.details.costKop, earned.details.marginKop],
+      [beyond(null), { ...exact, knownKop: 8000000000000000 }, beyond(2000000000000000)]
+    );
+    assert.deepEqual(earned.details.afterPackingKop, beyond(1999999999998500));
+
+    const dear = summarizePlan(
+      [assign(heavy("a", 1, "storm")), assign(heavy("b", 2, "kalyanchik"))],
+      { storm: fee(big), kalyanchik: fee(big) },
+      []
+    ).totals;
+    assert.deepEqual([dear.details.packingKop, dear.details.afterPackingKop], [beyond(null), beyond(null)], "one mark for both sides");
+
+    const unpriced = group("shelf", [[2, 1, 30000]], [stock(null)]);
+    const noCost = { source: "own", key: "shelf", positions: [2], reason: "purchase-price-missing" };
+    const deep = summarizePlan([assign(group("c", [[1, 1, 0]], [stock(big)])), assign(unpriced)], fees, []).totals;
+    assert.deepEqual([deep.marginKop, deep.packingKop, deep.afterPackingKop], [null, 2, null]);
+    assert.deepEqual(deep.details.marginKop, beyond(-big, [noCost]));
+    assert.deepEqual(deep.details.afterPackingKop, beyond(null, [noCost, RANGE]), "a known part that does not fit is named");
+  });
+
+  await suite.test("a percent out of range is told apart from zero revenue", () => {
+    const fees = { own: fee(0), storm: fee(0), kalyanchik: fee(0) };
+    const planOf = (revenueKop, offer) => summarizePlan([assign(group("p", [[1, 1, revenueKop]], [offer]))], fees, []);
+    const unknown = { quality: "unknown", missing: [RANGE] };
+
+    const plan = planOf(100, dealer("storm", 100000000000000));
+    const t = plan.totals;
+    assert.deepEqual(
+      [t.revenueKop, t.costKop, t.marginKop, t.afterPackingKop, t.marginPercent],
+      [100, 100000000000000, -99999999999900, -99999999999900, null]
+    );
+    assert.deepEqual(t.details.marginPercent, unknown);
+    assert.deepEqual(
+      [t.details.costKop, t.details.marginKop, t.details.afterPackingKop],
+      [100000000000000, -99999999999900, -99999999999900].map((knownKop) => ({ ...exact, knownKop }))
+    );
+    assert.deepEqual(plan.lists[0].totals.details.marginPercent, unknown);
+    const [row] = plan.lists[0].rows;
+    assert.deepEqual(
+      [row.marginKop, row.marginPercent, row.lines[0].marginKop, row.lines[0].marginPercent],
+      [-99999999999900, null, -99999999999900, null]
+    );
+    assert.deepEqual(plan.warnings, []);
+
+    const free = planOf(0, dealer("storm", 15000)).totals;
+    assert.deepEqual([free.marginPercent, free.details.marginPercent], [null, exact]);
+    const freeShared = planOf(0, dealer("kalyanchik", 13000, { priceScope: "card" })).totals;
+    assert.deepEqual([freeShared.marginPercent, freeShared.details.marginPercent], [null, { quality: "estimated", missing: [] }]);
+    const sharedBeyond = planOf(100, dealer("kalyanchik", 100000000000000, { priceScope: "card" })).totals;
+    assert.deepEqual([sharedBeyond.details.marginKop.quality, sharedBeyond.details.marginPercent], ["estimated", unknown]);
+
+    const percentOf = (costKop) => planOf(10000, dealer("storm", costKop)).totals;
+    assert.deepEqual(
+      [percentOf(7036874417776399).marginPercent, percentOf(7036874417776490).marginPercent, percentOf(7036874417776491).marginPercent],
+      [-70368744177663.99, -70368744177664.9, null],
+      "a percent is given only when the number carries its two decimals"
+    );
+    assert.deepEqual(percentOf(7036874417776491).details.marginPercent, unknown);
+    assert.deepEqual(percentOf(7036874417776490).details.marginPercent, exact);
+  });
+
+  await suite.test("lines keep a cost their group total cannot hold", () => {
+    const fees = { own: fee(0), storm: fee(0), kalyanchik: fee(0) };
+    const pair = group("q", [[1, 1, 100000000000000], [2, 1, 100000000000000]], [dealer("storm", 4600000000000000)]);
+    const priced = priceOffer(pair, pair.offers[0]);
+    assert.deepEqual(
+      [priced.unitCostKop, priced.purchaseKop, priced.costKop, priced.quality, priced.reason],
+      [4600000000000000, null, null, "unknown", "amount-out-of-range"]
+    );
+
+    const plan = summarizePlan([{ group: pair, offer: priced }], fees, []);
+    const t = plan.totals;
+    const [row] = plan.lists[0].rows;
+    assert.deepEqual([row.revenueKop, row.marginKop, row.marginPercent], [200000000000000, null, null]);
+    assert.deepEqual(
+      row.lines,
+      [1, 2].map((position) => ({
+        position,
+        quantity: 1,
+        revenueKop: 100000000000000,
+        costKop: 4600000000000000,
+        marginKop: -4500000000000000,
+        marginPercent: -4500,
+      }))
+    );
+    const missing = [{ source: "storm", key: "q", positions: [1, 2], reason: "amount-out-of-range" }];
+    assert.deepEqual([t.costKop, t.marginKop, t.marginPercent, t.afterPackingKop], [null, null, null, null]);
+    assert.deepEqual([t.details.costKop, t.details.marginKop], [beyond(0, missing), beyond(0, missing)], "a line is not added to the known part of its group");
+    assert.deepEqual(t.details.marginPercent, { quality: "unknown", missing });
+
+    const bulk = group("bulk", [[1, 2 ** 50, 100], [2, 3, 100]], [dealer("storm", 10000)]);
+    const bulkLines = summarizePlan([assign(bulk)], fees, []).lists[0].rows[0].lines;
+    assert.deepEqual(bulkLines.map((entry) => [entry.costKop, entry.marginKop, entry.marginPercent]), [[null, null, null], [30000, -29900, -29900]]);
+
+    const stale = group("stale", [[1, 1, 120000]], [dealer("storm", null, { priceScope: "unknown", previousCostKop: 90000 })]);
+    const [staleLine] = summarizePlan([assign(stale)], fees, []).lists[0].rows[0].lines;
+    assert.deepEqual([staleLine.costKop, staleLine.marginKop], [null, null]);
+
+    const half = group("half", [[1, 0.5, 100]], [dealer("storm", 10000)]);
+    const [halfRow] = summarizePlan([assign(half)], fees, []).lists[0].rows;
+    assert.deepEqual([halfRow.offer.costKop, halfRow.lines[0].costKop], [null, null], "a quantity that is not a whole number has no cost");
   });
 
   await suite.test("an empty plan adds up to nothing", () => {

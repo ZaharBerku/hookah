@@ -18,21 +18,29 @@ const currentConfig = (strapi, config) => {
 const botAuthor = (from, config) => from?.is_bot === true &&
   positiveId(from.id) && String(from.id) === botIdOf(config.botToken);
 
-const inDiscussion = (message, job) => positiveId(message?.message_id) &&
-  (!message.chat || message.chat.id === job.scope.groupId) &&
-  (message.message_thread_id == null || message.message_thread_id === job.scope.threadId);
+const groupChat = (chat, groupId) => chat?.id === groupId &&
+  (chat.type === undefined || ["group", "supergroup"].includes(chat.type));
 
-const botMessage = (message, job, config) => inDiscussion(message, job) &&
-  !message.sender_chat && (!message.from || botAuthor(message.from, config));
+const inDiscussion = (message, job) => positiveId(message?.message_id) &&
+  (message.chat === undefined || groupChat(message.chat, job.scope.groupId)) &&
+  (message.message_thread_id === undefined || message.message_thread_id === job.scope.threadId);
+
+const originalMessage = (message) => message.sender_chat === undefined && message.via_bot === undefined &&
+  !message.is_automatic_forward && !Object.keys(message).some((field) => field.startsWith("forward_"));
+
+const botMessage = (message, job, config) => inDiscussion(message, job) && originalMessage(message) &&
+  (message.from === undefined || botAuthor(message.from, config));
 
 const send = async (client, config, job, replyTo) => {
   const sent = await client.call("sendMessage", {
     chat_id: job.scope.groupId, text: reviewText(job), reply_parameters: { message_id: replyTo },
   });
   const target = sent?.reply_to_message;
-  if (!botMessage(sent, job, config) || sent.message_id === job.scope.missingMessageId ||
+  if (!inDiscussion(sent, job) || !originalMessage(sent) || !botAuthor(sent.from, config) ||
+    !groupChat(sent.chat, job.scope.groupId) || sent.message_id === job.scope.missingMessageId ||
     sent.message_id === job.scope.threadId || sent.message_id === job.commentId ||
-    (target && (!inDiscussion(target, job) || target.message_id !== replyTo))) {
+    (target === undefined ? sent.message_thread_id !== job.scope.threadId :
+      !inDiscussion(target, job) || target.message_id !== replyTo)) {
     return { invalidReceipt: true };
   }
   return { messageId: sent.message_id };
@@ -133,10 +141,8 @@ const wakeShipmentReviews = (strapi, orderId) => {
 const trustedCallback = ({ from, message, inline_message_id, game_short_name }, config) =>
   inline_message_id == null && game_short_name == null && from?.is_bot === false && positiveId(from.id) &&
   positiveId(message?.date) && positiveId(message.message_id) && positiveId(message.message_thread_id) &&
-  message.chat?.id === config.groupId && (message.chat.type == null || ["group", "supergroup"].includes(message.chat.type)) &&
-  botAuthor(message.from, config) && from.id !== message.from.id &&
-  !message.sender_chat && !message.via_bot && !message.is_automatic_forward &&
-  !Object.keys(message).some((field) => field.startsWith("forward_"));
+  groupChat(message.chat, config.groupId) && originalMessage(message) &&
+  botAuthor(message.from, config) && from.id !== message.from.id;
 
 const decide = async (strapi, query, config, checkAdmin) => {
   const data = typeof query.data === "string" && /^(yes|no):([a-f0-9]{32})$/.exec(query.data);

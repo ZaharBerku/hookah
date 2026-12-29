@@ -52,13 +52,19 @@ const waitFor = async (read, description) => {
 
 const fakeClient = () => ({
   calls: [],
+  messages: new Map(),
+  callbacks: [],
   member: (id) => ({ user: user(id), status: "administrator" }),
   async call(method, params) {
-    const result = method === "sendMessage"
-      ? { message_id: next(), from: bot, chat, date, text: params.text, reply_to_message: params.reply_parameters }
-      : method === "getChatMember" ? this.member(params.user_id) : true;
-    this.calls.push({ method, params, result, locked: strapi.db.inTransaction() });
-    return await this.intercept?.(method, params, result) ?? result;
+    const reply = this.messages.get(params.reply_parameters?.message_id);
+    const result = method === "sendMessage" ? {
+      message_id: next(), from: bot, chat: { ...chat, id: params.chat_id }, date, text: params.text,
+      ...(reply && { message_thread_id: reply.message_thread_id ?? reply.message_id, reply_to_message: reply }),
+    } : method === "getChatMember" ? this.member(params.user_id) : true;
+    const call = { method, params, result, locked: strapi.db.inTransaction() };
+    this.calls.push(call);
+    call.result = await this.intercept?.(method, params, result) ?? result;
+    return call.result;
   },
 });
 const row = (ttn, fields = {}) => ({
@@ -101,6 +107,8 @@ afterEach(async () => {
 after(() => app?.stop());
 
 const post = async (body, status = 200, secret = config.webhookSecret) => {
+  if (body.message) client.messages.set(body.message.message_id, body.message);
+  if (body.callback_query) client.callbacks.push(body.callback_query);
   const response = await fetch(app.url + "/api/order-telegram/webhook", {
     method: "POST",
     headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
@@ -801,7 +809,37 @@ test("an in-flight rejection uses the corrected shipment count in the replacemen
   assert.match(edits().at(-1).text, /📦 2\/2 номер/);
 });
 
+test("the receipt and callback use the same verified message with either discussion proof", async () => {
+  for (const omitted of ["reply_to_message", "message_thread_id"]) {
+    client.intercept = (method, params, result) => {
+      if (sending(method, params)) delete result[omitted];
+    };
+    const index = buttons().length;
+    const flow = await opened(await register(), index);
+    const sent = client.calls.find((call) => call.result?.message_id === flow.prompt.message_id).result;
+    assert.equal(Object.hasOwn(sent, omitted), false);
+    assert.equal(sent.reply_to_message?.message_id ?? sent.message_thread_id,
+      omitted === "message_thread_id" ? flow.commentId : flow.thread);
+    const callback = query(flow, "no");
+    callback.message = { ...sent, message_thread_id: flow.thread, reply_markup: flow.prompt.reply_markup };
+    await post({ callback_query: callback });
+    assert.equal(client.callbacks.at(-1).message.message_id, sent.message_id);
+    assert.equal((await current(flow)).decision.action, "no");
+    assert.match(await terminal(flow), /відхилено/);
+  }
+});
+
 for (const [field, change] of [
+  ["missing author", () => ({ from: undefined })],
+  ["missing group", () => ({ chat: undefined })],
+  ["missing discussion", () => ({ message_thread_id: undefined, reply_to_message: undefined })],
+  ["invalid author", () => ({ from: { ...bot, is_bot: false } })],
+  ["indirect bot", () => ({ via_bot: bot })],
+  ["forward", () => ({ forward_origin: { type: "user" } })],
+  ["channel", () => ({ chat: { ...chat, type: "channel" } })],
+  ["invalid target", () => ({ reply_to_message: null })],
+  ["invalid thread", () => ({ message_thread_id: null })],
+  ["target thread", (params) => ({ reply_to_message: { ...params.reply_parameters, message_thread_id: next() } })],
   ["sender", () => ({ from: { ...bot, id: bot.id + 1 } })],
   ["anonymous sender", () => ({ sender_chat: chat })],
   ["thread", () => ({ message_thread_id: next() })],
@@ -814,7 +852,7 @@ for (const [field, change] of [
     const logs = [];
     t.mock.method(strapi.log, "warn", (...args) => logs.push(args));
     client.intercept = (method, params, result) => {
-      if (sending(method, params)) return { ...result, ...change(params), text: "private-text " + phone };
+      if (sending(method, params)) return JSON.parse(JSON.stringify({ ...result, ...change(params), text: "private-text " + phone }));
     };
     const flow = await register();
     await waitFor(() => warnings()[0], "Telegram receipt");

@@ -747,7 +747,7 @@ const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
     options,
     stormSku: obs.page?.sku ?? null,
     previous,
-    keepFullRun: true,
+    checked: true,
   });
 };
 

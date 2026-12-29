@@ -33,6 +33,7 @@ const REJECTED = {
   unsupportedSource: "unsupported-source",
   variantRequired: "variant-required",
   variantAmbiguous: "variant-ambiguous",
+  dealerUnchecked: "dealer-card-unchecked",
   severalCards: "several-cards",
 };
 
@@ -299,7 +300,10 @@ const variantOf = (link, evidence) => {
       (Array.isArray(evidence?.colors) && evidence.colors.length > 0) ||
       evidence?.priceScope === "card" ||
       evidence?.priceScope === "variantRequired";
-    return hasChoice ? { problem: REJECTED.variantRequired } : none;
+    if (hasChoice) return { problem: REJECTED.variantRequired };
+    // Only the dealer card can show that it has no choice, so a card no confirmed dealer read ever saw proves nothing.
+    const seenWithout = own?.noChoiceBefore === true || (own?.choice === false && isRunFresh(own.runStatus));
+    return seenWithout ? none : { problem: REJECTED.dealerUnchecked };
   }
   const key = optionKey(link.option);
   const exact = listed.filter((option) => option.key === key);

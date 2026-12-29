@@ -753,6 +753,14 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   `referenceKind: "previous-price"` and enters no sum.
 - Packing has `origin`: `input`, `reportEstimate` or `unknown`.
 - A sum with an unknown part is `null`; `totals.details` names the known part and what is missing.
+- A row with one eligible offer is bought from it in every variant. When its price is unknown, that same
+  unknown amount is left out of the ranking and of the difference between the variants, as a packing fee
+  every variant pays is: the other rows are placed and compared as if the row had any known price, so a
+  confirmed saving of a split stays confirmed. The row still counts as a dispatch of its dealer and stays
+  in the dealer block, and every sum it enters (`purchaseKop`, `costKop`, the margins, `afterPackingKop`)
+  stays `null` with the row named in `totals.details`. This holds only while the row has one offer: a
+  price missing at one of two dealers can change with the dealer, so it leaves no saving
+  (`primary-price-incomplete`), and a known amount is never dropped, also when it is out of range.
 - A saving is stated only when it is positive and confirmed. An estimated difference is called an estimate,
   a difference without a known packing fee is given for the goods alone, and an unknown one is not given.
   The text titles the second variant «Дешевший поділ» only for a positive saving confirmed for goods and
@@ -760,11 +768,33 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   that rest on an estimated price carry the name of that estimate.
 - Two or more units of one article ask «Уточнити кількість»: a page shows availability, not the quantity.
 
+### A Kalyanchik card without a linked colour
+
+Only the dealer view of a Kalyanchik card shows whether it offers a colour choice: the guest page may show
+none. A link without `supplierOption` is therefore bought from only after a dealer read of that very card,
+made by a run that ended usable, found no choice. Until then the card is not chosen and not a backup, none
+of its prices enters a sum, and the draft shows it with its link and the reason `dealer-card-unchecked`:
+«картку ще жодного разу не перевірено після дилерського входу…». The line goes to `manual` when no other
+source is eligible; another dealer or own stock is used as usual and the card is listed in `rejected`. A
+link with an exact colour, a Storm card and own stock do not depend on this.
+
+What counts and what does not:
+
+- A failed dealer sign-in, a dealer listing that left the card out, a guest read of the page, a card that
+  has no stored check, and a read by a run that failed, was blocked, was interrupted or lost the supplier
+  are not a dealer view. A check stored for another supplier, adapter or card ID proves nothing either.
+- Once a confirmed read found no choice, the supplier watch keeps that in the private `dealerEvidence`
+  (`noChoiceBefore`) through later visits without a dealer view, so a failed sign-in does not send the card
+  back to a manual check: it stays eligible with an unknown price, the stored one shown apart.
+- A choice the dealer card showed stays required (`variant-required`) until a confirmed dealer read finds
+  none; a read by a run that did not end usable takes nothing back. A choice seen later ends the memory.
+
 ### Before the first dealer crawl
 
 The draft trusts only what the supplier watch stored in a finished, usable run. Until the first full dealer
 run after this version is deployed, the cards have no dealer check: prices are unknown (the stored price is
-shown apart), Kalyanchik colour SKUs ask for a check, and Storm cards have no product code. After a full
+shown apart), Kalyanchik colour SKUs ask for a check, a Kalyanchik card without a linked colour waits for a
+manual check (`dealer-card-unchecked`), and Storm cards have no product code. After a full
 run, a card that run did not check is not offered (`not-seen-this-run`), and a card of a failed or unfinished
 run stays unknown until a later run checks it. Run the suppliers once after the deploy (see "Runs, modes and
 safety") before relying on a draft.

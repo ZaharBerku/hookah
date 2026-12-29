@@ -718,6 +718,138 @@ test("procurement allocation keeps fallback offers out of totals", async (suite)
   });
 });
 
+test("procurement allocation ranks without a price that no assignment can avoid", async (suite) => {
+  const cap = (...offers) => group("cap", [[3, 1, 40000]], offers);
+  const unread = () => cap(kalyanchik(null, UNREAD));
+  const SUMS = ["purchaseKop", "costKop", "marginKop", "marginPercent", "afterPackingKop"];
+  const sums = (plan) => SUMS.map((name) => plan.totals[name]);
+  const missing = (plan, name = "purchaseKop") => plan.totals.details[name].missing.map((entry) => [entry.source, entry.key, entry.positions, entry.reason]);
+  const shape = ({ primary, alternative, comparison }) => ({ primary: placed(primary), alternative: placed(alternative), comparison });
+
+  await suite.test("the confirmed saving of the other rows survives and every sum stays unknown", () => {
+    const { primary, alternative, comparison } = run([...control(), unread()]);
+
+    assert.deepEqual([primary.dispatches, placed(primary)], [1, { hose: "kalyanchik", bowl: "kalyanchik", cap: "kalyanchik" }]);
+    assert.deepEqual([alternative?.dispatches, placed(alternative)], [2, { hose: "storm", bowl: "kalyanchik", cap: "kalyanchik" }]);
+    assert.deepEqual(comparison, exactly({ goodsDeltaKop: 10000, packingDeltaKop: -1500, savingsKop: 8500 }));
+    for (const plan of [primary, alternative]) {
+      assert.deepEqual(sums(plan), [null, null, null, null, null], "what is paid for the row is as unknown as before");
+      for (const name of SUMS) assert.deepEqual(missing(plan, name), [["kalyanchik", "cap", [3], "price-unconfirmed"]], name);
+      assert.ok(plan.warnings.includes("purchase-unknown") && plan.warnings.includes("cost-unknown"));
+      const row = rowsOf(plan).find((entry) => entry.key === "cap");
+      assert.deepEqual(
+        [row.offer.unitCostKop, row.offer.purchaseKop, row.offer.costKop, row.offer.quality, row.offer.reason, row.offer.previousCostKop, row.marginKop],
+        [null, null, null, "unknown", "price-unconfirmed", 90000, null]
+      );
+    }
+    assert.deepEqual(
+      [primary, alternative].map((plan) => ["purchaseKop", "afterPackingKop"].map((name) => plan.totals.details[name].knownKop)),
+      [[140000, 58000], [130000, 66500]],
+      "the known part of each variant is the control example"
+    );
+    assert.deepEqual(alternative.lists.map((list) => [list.source, list.rows.map((row) => row.key)]), [["storm", ["hose"]], ["kalyanchik", ["bowl", "cap"]]]);
+    assert.deepEqual(unitsOf(alternative), unitsOf(primary));
+  });
+
+  await suite.test("the variants are picked and compared as with any known price of that row", () => {
+    const feeSets = [KNOWN_FEES, { kalyanchik: 20 }, { storm: 15 }, {}, { kalyanchik: 20, storm: 100 }, { kalyanchik: 20, storm: 120 }, { kalyanchik: 0, storm: 0.5 }];
+    const orders = [
+      (fixed) => [...control(), cap(fixed)],
+      (fixed) => [cap(fixed), ...control()],
+      (fixed) => [...control(), group("cap", [[3, 2, 40000], [4, 1, 20000]], [fixed])],
+      (fixed) => [...control(), cap(fixed), group("ring", [[4, 1, 50000]], [storm(100)])],
+      (fixed) => [hose(kalyanchik(900, CARD), storm(800)), bowl(), cap(fixed)],
+      (fixed) => [...control(), cap(fixed), group("tin", [[4, 1, 30000]], [stock(100)])],
+    ];
+    for (const [index, order] of orders.entries()) {
+      for (const packingUah of feeSets) {
+        const context = JSON.stringify({ index, packingUah });
+        const unknown = run(order(kalyanchik(null, UNREAD)), packingUah);
+        for (const uah of [1, 123, 100000]) assert.deepEqual(shape(unknown), shape(run(order(kalyanchik(uah)), packingUah)), context);
+        assert.deepEqual(sums(unknown.primary), [null, null, null, null, null], context);
+      }
+    }
+  });
+
+  await suite.test("a tie, a loss and an unknown packing fee are told as for priced rows", () => {
+    const tie = run([...control(), unread()], { kalyanchik: 20, storm: 100 });
+    assert.deepEqual([tie.primary.dispatches, tie.alternative, tie.comparison], [1, null, null]);
+
+    const loss = run([...control(), unread()], { kalyanchik: 20, storm: 120 });
+    assert.deepEqual([loss.primary.dispatches, loss.alternative], [1, null]);
+    assert.deepEqual(loss.comparison, exactly({ goodsDeltaKop: 10000, packingDeltaKop: -12000, savingsKop: -2000, reasons: ["split-loses-after-packing"] }));
+
+    const unknownFee = run([...control(), unread()], { kalyanchik: 20 });
+    assert.deepEqual(placed(unknownFee.alternative), { hose: "storm", bowl: "kalyanchik", cap: "kalyanchik" });
+    assert.deepEqual(unknownFee.comparison, exactly({ basis: "goodsOnly", goodsDeltaKop: 10000, reasons: ["packing-unknown"] }));
+  });
+
+  await suite.test("when both dealers are needed the rows that can move go to the cheaper one", () => {
+    const ring = group("ring", [[4, 1, 50000]], [storm(100)]);
+    const { primary, alternative, comparison } = run([...control(), unread(), ring]);
+
+    assert.deepEqual([primary.dispatches, placed(primary)], [2, { hose: "storm", bowl: "kalyanchik", cap: "kalyanchik", ring: "storm" }]);
+    assert.deepEqual([alternative, comparison], [null, null]);
+    assert.deepEqual([primary.totals.purchaseKop, primary.totals.details.purchaseKop.knownKop, missing(primary)], [null, 140000, [["kalyanchik", "cap", [3], "price-unconfirmed"]]]);
+
+    const bothUnread = run([...control(), unread(), group("ring", [[4, 1, 50000]], [storm(null, UNREAD)])]);
+    assert.deepEqual(placed(bothUnread.primary), { hose: "storm", bowl: "kalyanchik", cap: "kalyanchik", ring: "storm" }, "one such row at each dealer");
+    assert.deepEqual(missing(bothUnread.primary), [["storm", "ring", [4], "price-unconfirmed"], ["kalyanchik", "cap", [3], "price-unconfirmed"]]);
+  });
+
+  await suite.test("a price missing at one of several dealers of a row is no common term and gives no saving", () => {
+    const pin = group("pin", [[4, 1, 20000]], [kalyanchik(50)]);
+    const movable = run([...control(), cap(kalyanchik(null, UNREAD), storm(300)), pin]);
+
+    assert.deepEqual([movable.primary.dispatches, placed(movable.primary)], [1, { hose: "kalyanchik", bowl: "kalyanchik", cap: "kalyanchik", pin: "kalyanchik" }]);
+    assert.deepEqual(placed(movable.alternative), { hose: "storm", bowl: "kalyanchik", cap: "storm", pin: "kalyanchik" });
+    assert.deepEqual(
+      movable.comparison,
+      exactly({ basis: "partial", goodsDeltaKop: 10000, packingDeltaKop: -1500, reasons: ["primary-price-incomplete", "price-unconfirmed"] }),
+      "the row without a price changes its dealer, so the whole difference is not known"
+    );
+
+    const nowhere = run([...control(), cap(kalyanchik(null, UNREAD), storm(null, UNREAD))]);
+    assert.deepEqual([placed(nowhere.primary), nowhere.alternative, nowhere.comparison], [{ hose: "kalyanchik", bowl: "kalyanchik", cap: "kalyanchik" }, null, null]);
+
+    const perColour = run([...control(), cap(kalyanchik(null, { priceScope: "variantRequired", currentCostKop: null }), storm(null, UNREAD))]);
+    assert.deepEqual([perColour.alternative, perColour.comparison], [null, null], "two offers of one row are a choice whatever their reasons");
+  });
+
+  await suite.test("estimates of the rows that move keep their marks", () => {
+    const card = run([hose(kalyanchik(900, CARD), storm(800)), bowl(), unread()]);
+    assert.deepEqual(card.comparison, exactly({ goodsDeltaKop: 10000, packingDeltaKop: -1500, savingsKop: 8500, quality: "estimated", reasons: ["card-price"] }));
+
+    const fees = { kalyanchik: { amountKop: 2000, origin: "input" }, storm: { amountKop: 1500, origin: "reportEstimate" } };
+    const estimatedFee = allocate({ groups: [...control(), unread()], manual: [] }, fees);
+    assert.deepEqual(
+      estimatedFee.comparison,
+      exactly({ goodsDeltaKop: 10000, packingDeltaKop: -1500, savingsKop: 8500, quality: "estimated", reasons: ["packing-estimate"] })
+    );
+  });
+
+  await suite.test("a kept-cost row with one dealer and no accounting cost drops out the same way", () => {
+    const mix = (...offers) => group("mix", [[3, 1, 90000]], offers);
+    const { primary, alternative, comparison } = run([...control(), mix(kalyanchik(300, kept(null)))]);
+
+    assert.deepEqual([placed(primary).mix, placed(alternative)?.mix], ["kalyanchik", "kalyanchik"]);
+    assert.deepEqual(comparison, exactly({ goodsDeltaKop: 10000, packingDeltaKop: -1500, savingsKop: 8500 }));
+    assert.deepEqual([primary.totals.purchaseKop, primary.totals.costKop, alternative.totals.costKop], [null, null, null]);
+    assert.deepEqual(missing(primary, "costKop").map(([source, key]) => [source, key]), [["kalyanchik", "mix"]]);
+
+    const twoDealers = run([...control(), mix(kalyanchik(300, kept(null)), storm(280, kept(null)))]);
+    assert.deepEqual([twoDealers.alternative, twoDealers.comparison], [null, null], "with two dealers the supplier priority still decides");
+  });
+
+  await suite.test("an amount that is known and beyond safe integers is not dropped", () => {
+    const huge = Math.floor(Number.MAX_SAFE_INTEGER / 100);
+    const beyond = run([...control(), group("cap", [[3, 2, 40000]], [kalyanchik(huge)])]);
+
+    assert.deepEqual([beyond.primary.dispatches, beyond.alternative, beyond.comparison], [1, null, null]);
+    assert.deepEqual(rowsOf(beyond.primary).find((row) => row.key === "cap").offer.reason, "amount-out-of-range");
+  });
+});
+
 // Independent check: every assignment of a small order is listed and the variants are picked from the raw numbers.
 // A quarter of the orders has a made-up third dealer, so that several wider variants are ranked as well.
 const SOURCES = ["own", "storm", "kalyanchik", "depot"];
@@ -736,7 +868,8 @@ const shuffle = (next, values) => {
   }
   return turned;
 };
-const pricedThroughout = (plan) => rowsOf(plan).every((row) => row.offer.source === "own" || row.offer.costKop !== null);
+const unpricedKeys = (plan) => rowsOf(plan).filter((row) => row.offer.source !== "own" && row.offer.costKop === null).map((row) => row.key);
+const pricedThroughout = (plan) => unpricedKeys(plan).length === 0;
 
 const drawCase = (next) => {
   const size = 1 + Math.floor(next() * 5);
@@ -754,10 +887,7 @@ const drawCase = (next) => {
     };
     const able = dealers.filter(() => next() < 0.7);
     const available = able.length > 0 ? able : [pick(next, dealers)];
-    const offers = (next() < 0.1 ? shuffle(next, available) : available).map(offerOf);
-    // A lone offer always has an amount here: only a price that differs between the variants is ranked as unknown.
-    const lone = ({ kind, unit, ...rest }) => ({ ...rest, kind: kind === "unknown" ? "variant" : kind, unit: unit ?? 20000 });
-    return { ...base, offers: offers.length > 1 ? offers : offers.map(lone) };
+    return { ...base, offers: (next() < 0.1 ? shuffle(next, available) : available).map(offerOf) };
   });
   const feeOf = () => pick(next, [null, 0, 1000, 2000, 10000, 25000]);
   return { groups, fees: Object.fromEntries(SOURCES.map((source) => [source, feeOf()])), estimatedFee: next() < 0.3 };
@@ -783,18 +913,19 @@ const buildCase = ({ groups, fees, estimatedFee }) => {
 const expectedOf = ({ groups, fees }) => {
   const paidOf = ({ kind, unit }, quantity) => (kind === "own" ? 0 : kind === "variant" || kind === "card" ? unit * quantity : null);
   const rankedOf = (offer, quantity) => (offer.kind === "kept" ? (offer.unit === null ? null : offer.unit * quantity) : paidOf(offer, quantity));
-  const variants = groups
-    .reduce((all, entry) => all.flatMap((picks) => entry.offers.map((_, index) => [...picks, index])), [[]])
-    .map((picks) => {
-      const offers = picks.map((index, at) => groups[at].offers[index]);
-      const ranked = offers.map((offer, at) => rankedOf(offer, groups[at].quantity));
-      return {
-        picks,
-        offers,
-        sources: SOURCES.filter((source) => offers.some((offer) => offer.source === source)),
-        goods: ranked.includes(null) ? null : ranked.reduce((sum, kop) => sum + kop, 0),
-      };
-    });
+  const assignments = groups.reduce((all, entry) => all.flatMap((picks) => entry.offers.map((_, index) => [...picks, index])), [[]]);
+  // A row that every assignment buys from one offer costs the same in all of them, known or not, like a fee they all pay.
+  const everywhere = groups.map((_, at) => assignments.every((picks) => picks[at] === assignments[0][at]));
+  const variants = assignments.map((picks) => {
+    const offers = picks.map((index, at) => groups[at].offers[index]);
+    const ranked = offers.map((offer, at) => rankedOf(offer, groups[at].quantity));
+    return {
+      picks,
+      offers,
+      sources: SOURCES.filter((source) => offers.some((offer) => offer.source === source)),
+      goods: ranked.some((kop, at) => kop === null && !everywhere[at]) ? null : ranked.reduce((sum, kop) => sum + (kop ?? 0), 0),
+    };
+  });
   const byPicks = (a, b) => {
     const at = a.picks.findIndex((index, position) => index !== b.picks[position]);
     return at < 0 ? 0 : a.picks[at] - b.picks[at];
@@ -802,8 +933,8 @@ const expectedOf = ({ groups, fees }) => {
   const cheapest = (set) => {
     const priced = set.filter((variant) => variant.goods !== null);
     if (priced.length === 0) return [...set].sort(byPicks)[0];
-    const everywhere = SOURCES.filter((source) => priced.every((variant) => variant.sources.includes(source)));
-    const feesOfVariant = (variant) => variant.sources.filter((source) => !everywhere.includes(source)).map((source) => fees[source]);
+    const shared = SOURCES.filter((source) => priced.every((variant) => variant.sources.includes(source)));
+    const feesOfVariant = (variant) => variant.sources.filter((source) => !shared.includes(source)).map((source) => fees[source]);
     const withPacking = priced.every((variant) => !feesOfVariant(variant).includes(null));
     const amount = (variant) => variant.goods + (withPacking ? feesOfVariant(variant).reduce((sum, kop) => sum + kop, 0) : 0);
     return [...priced].sort((a, b) => amount(a) - amount(b) || a.sources.length - b.sources.length || byPicks(a, b))[0];
@@ -849,7 +980,8 @@ const expectedOf = ({ groups, fees }) => {
 
 test("procurement allocation matches exhaustive assignments", () => {
   const next = random(20261228);
-  const seen = { cases: 0, alternatives: 0, bases: new Set(), losses: 0, incomplete: 0, sizes: new Set() };
+  const seen = { cases: 0, alternatives: 0, bases: new Set(), losses: 0, incomplete: 0, sizes: new Set(), unavoidable: 0, savedBeside: 0, lostBeside: 0, movedBeside: 0 };
+  const unknownOf = ({ kind, unit }) => kind === "unknown" || (kind === "kept" && unit === null);
   for (let round = 0; round < 3000; round += 1) {
     const drawn = drawCase(next);
     const expected = expectedOf(drawn);
@@ -857,6 +989,7 @@ test("procurement allocation matches exhaustive assignments", () => {
     const actual = allocate({ groups, manual: [] }, fees);
     const context = JSON.stringify(drawn);
     const { basis, goodsDeltaKop, packingDeltaKop, savingsKop, extraDispatches } = actual.comparison ?? {};
+    const unavoidable = drawn.groups.filter((entry) => entry.offers.length === 1 && unknownOf(entry.offers[0])).map((entry) => entry.key);
 
     assert.deepEqual(placed(actual.primary), expected.primary, context);
     assert.deepEqual(placed(actual.alternative), expected.alternative, context);
@@ -869,7 +1002,26 @@ test("procurement allocation matches exhaustive assignments", () => {
     if (actual.alternative) {
       assert.deepEqual(unitsOf(actual.alternative), unitsOf(actual.primary), context);
       assert.ok(actual.alternative.dispatches > actual.primary.dispatches, context);
-      assert.ok(pricedThroughout(actual.alternative), context);
+      assert.deepEqual(unpricedKeys(actual.alternative).filter((key) => !unavoidable.includes(key)), [], context);
+    }
+    // Any known price in place of one no assignment can avoid gives the same variants and the same comparison.
+    if (unavoidable.length > 0) {
+      for (const unit of [10000, 30000]) {
+        const priced = buildCase({
+          ...drawn,
+          groups: drawn.groups.map((entry) => (unavoidable.includes(entry.key) ? { ...entry, offers: entry.offers.map((offer) => ({ ...offer, kind: offer.kind === "kept" ? "kept" : "variant", unit })) } : entry)),
+        });
+        const known = allocate({ groups: priced.groups, manual: [] }, priced.fees);
+        assert.deepEqual(
+          [placed(actual.primary), placed(actual.alternative), actual.comparison],
+          [placed(known.primary), placed(known.alternative), known.comparison],
+          context
+        );
+      }
+      for (const plan of [actual.primary, actual.alternative].filter(Boolean)) {
+        assert.deepEqual([plan.totals.costKop, plan.totals.marginKop, plan.totals.afterPackingKop], [null, null, null], context);
+        assert.deepEqual(unavoidable.filter((key) => !unpricedKeys(plan).includes(key)), [], context);
+      }
     }
     if (actual.comparison?.savingsKop > 0) assert.notEqual(actual.alternative, null, context);
     assert.deepEqual(unitsOf(actual.primary), groups.map((entry) => `${entry.lines[0].position}x${entry.quantity}`).sort(), context);
@@ -883,9 +1035,17 @@ test("procurement allocation matches exhaustive assignments", () => {
     if (actual.comparison) seen.bases.add(actual.comparison.basis);
     if (actual.comparison?.savingsKop < 0) seen.losses += 1;
     if (!pricedThroughout(actual.primary)) seen.incomplete += 1;
+    if (unavoidable.length > 0) {
+      seen.unavoidable += 1;
+      if (actual.comparison?.savingsKop > 0) seen.savedBeside += 1;
+      if (actual.comparison?.savingsKop < 0) seen.lostBeside += 1;
+      if (actual.comparison && actual.comparison.savingsKop === null) seen.movedBeside += 1;
+    }
   }
 
   assert.deepEqual([...seen.sizes].sort(), [1, 2, 3, 4, 5]);
   assert.deepEqual([...seen.bases].sort(), ["goodsAndPacking", "goodsOnly", "partial", "unavailable"]);
-  assert.ok(seen.alternatives > 100 && seen.losses > 10 && seen.incomplete > 100, JSON.stringify({ ...seen, bases: [...seen.bases], sizes: [...seen.sizes] }));
+  const summary = JSON.stringify({ ...seen, bases: [...seen.bases], sizes: [...seen.sizes] });
+  assert.ok(seen.alternatives > 100 && seen.losses > 10 && seen.incomplete > 100, summary);
+  assert.ok(seen.unavoidable > 100 && seen.savedBeside > 10 && seen.lostBeside > 5 && seen.movedBeside > 10, summary);
 });

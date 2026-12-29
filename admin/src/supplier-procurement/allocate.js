@@ -35,12 +35,18 @@ const byAmount = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 
 const byPlace = (a, b) => a.place - b.place;
 
+// A group with one offer is bought from it in every variant, so an amount it lacks is the same unknown in all of
+// them and is left out of the ranking, like a fee every variant pays. The sums of a variant still lack it.
+const rankedAmounts = (units, offers) => {
+  const amounts = offers.map((offer) => rankedKop(units, offer));
+  return offers.length === 1 && amounts[0] === null ? [0n] : amounts;
+};
+
 // Per set of sources used so far: the cheapest fully priced path and the one the supplier priority prefers.
 // Paths are extended in the order of that priority, so the first to reach a set is preferred and `place` ranks them.
 const advance = (paths, group, offers, bitOf) => {
   const reached = new Map();
-  const units = unitsOf(group);
-  const amounts = offers.map((offer) => rankedKop(units, offer));
+  const amounts = rankedAmounts(unitsOf(group), offers);
   let place = 0;
   for (const previous of paths) {
     for (const [index, offer] of offers.entries()) {

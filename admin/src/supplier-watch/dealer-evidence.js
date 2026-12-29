@@ -26,6 +26,11 @@ const cardScope = ({ pricing, choice }) => {
 const knownChoice = (previous) =>
   previous.choice === true || (previous.choiceBefore === true && !FRESH_RUN_STATUSES.has(previous.runStatus));
 
+// A dealer read of the card that found no choice in a run that ended usable is the proof that the card has none:
+// `noChoiceBefore` carries it through the visits that had no dealer view of the card.
+const knownNoChoice = (previous) =>
+  previous.noChoiceBefore === true || (previous.choice === false && FRESH_RUN_STATUSES.has(previous.runStatus));
+
 const isSameCard = (supplier, externalId, previous) =>
   previous !== null &&
   typeof previous === "object" &&
@@ -35,7 +40,8 @@ const isSameCard = (supplier, externalId, previous) =>
   previous.externalId === String(externalId);
 
 // What one visit confirmed for an item; of the same card's check stored before (`previous`) a known colour choice is kept, and
-// with `keepFullRun` the full run it counted for. `runOwner` names the visiting run, and `runStatus` stays null, until that run ends usable.
+// for a visit that `checked` the item the full run it counted for and a confirmed read without a choice.
+// `runOwner` names the visiting run, and `runStatus` stays null, until that run ends usable.
 const buildDealerEvidence = ({
   supplier,
   runAt,
@@ -47,7 +53,7 @@ const buildDealerEvidence = ({
   options,
   stormSku,
   previous = null,
-  keepFullRun = false,
+  checked = false,
 }) => {
   const readAt = isoTime(checkedAt);
   const checkedCostKop = readAt === null ? null : kopOf(cost);
@@ -59,6 +65,8 @@ const buildDealerEvidence = ({
   const sameCard = isSameCard(supplier, externalId, previous);
   const known = sharedCards && sameCard && knownChoice(previous);
   const choice = tables ? resolved.choice : listedChoice ?? (known ? true : null);
+  const sameItem = checked && sameCard;
+  const knownPlain = sameItem && sharedCards && !known && choice !== true && knownNoChoice(previous);
   return {
     supplierDocumentId: supplier.documentId,
     adapter: supplier.adapter,
@@ -72,7 +80,8 @@ const buildDealerEvidence = ({
     stormSku: sku || null,
     choice,
     ...(known && choice === false ? { choiceBefore: true } : {}),
-    ...(keepFullRun && sameCard && typeof previous.fullRunId === "string" ? { fullRunId: previous.fullRunId } : {}),
+    ...(knownPlain ? { noChoiceBefore: true } : {}),
+    ...(sameItem && typeof previous.fullRunId === "string" ? { fullRunId: previous.fullRunId } : {}),
     ...(typeof runOwner === "string" && runOwner !== "" ? { runOwner } : {}),
     runStatus: null,
   };

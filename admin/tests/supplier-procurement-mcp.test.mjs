@@ -68,7 +68,7 @@ const PRIVATE = {
   promocode: "PRIVATE-PROMOCODE",
 };
 const PROTECTED =
-  /PRIVATE-|dealerEvidence|dealerFullRunId|fullRunId|checkedCostKop|runOwner|runLeaseUntil|choiceBefore|documentId|revision|supplierId|itemId|productKey|purchasePriceKop/;
+  /PRIVATE-|dealerEvidence|dealerFullRunId|fullRunId|checkedCostKop|runOwner|runLeaseUntil|choiceBefore|noChoiceBefore|documentId|revision|supplierId|itemId|productKey|purchasePriceKop/;
 const CUSTOMER_COLUMNS = /phone_number|last_name|address|department|street|house|apartment|promocode|refund_amount|ttn|carrier/i;
 const ITEM_KEYS = ["color", "model", "name", "quantity", "sku", "url"];
 const PACKING = { kalyanchik: 20, storm: 15 };
@@ -176,6 +176,7 @@ const createCard = (supplier, { evidence = {}, ...fields } = {}) => {
     runStatus: "ok",
     fullRunId: supplier.dealerFullRunId,
     choiceBefore: true,
+    noChoiceBefore: true,
     ...evidence,
   };
   return strapi.documents(SUPPLIER_ITEM_UID).create({ data: { ...stored, supplier: supplier.documentId, dealerEvidence } });
@@ -253,6 +254,25 @@ const queriesDuring = async (work) => {
 };
 
 const refused = (result) => result?.isError === true || typeof result?.code === "number";
+
+// Every table of the database, each as a count and a hash of its rows. The token's last use is service data
+// the authentication itself writes.
+const databaseTables = async () => {
+  const tables = (await strapi.db.connection.raw("select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE' order by 1")).rows.map((row) => row.table_name);
+  const tokens = tableOf("admin::api-token");
+  const rowText = (table) => (table === tokens ? "(to_jsonb(t) - 'last_used_at' - 'updated_at')::text" : "t::text");
+  const snapshot = async () => {
+    const state = {};
+    for (const table of tables) {
+      const { rows } = await strapi.db.connection.raw(
+        `select count(*)::int as count, md5(coalesce(string_agg(md5(${rowText(table)}), '' order by md5(${rowText(table)})), '')) as hash from "${table}" t`
+      );
+      state[table] = `${rows[0].count}:${rows[0].hash}`;
+    }
+    return state;
+  };
+  return { tables, tokens, snapshot };
+};
 
 const linesWith = (text, pattern) => text.split("\n").filter((line) => pattern.test(line));
 const lossLine = (text) => linesWith(text, /не вигідний/)[0] ?? "";
@@ -1068,6 +1088,314 @@ test("procurement MCP calls a split cheaper only for a confirmed saving", { skip
   });
 });
 
+test("procurement MCP keeps the saving of a split beside a price that no variant can avoid", { skip: SKIP_REASON }, async (t) => {
+  const CHEAPER = /дешевший поділ/i;
+  const SUMS = ["purchaseKop", "costKop", "marginKop", "marginPercent", "afterPackingKop"];
+  const unread = { priceScope: "unknown", checkedCostKop: null, priceCheckedAt: null };
+  // An earlier run read the dealer card without a colour choice; the latest one had no dealer view and no price.
+  const seenPlain = { evidence: { ...unread, choice: null } };
+  const neverSeen = { evidence: { ...unread, choice: null, noChoiceBefore: false } };
+  const sums = (plan) => SUMS.map((name) => plan.totals[name]);
+  const blocksOf = (plan) => Object.fromEntries(plan.dealerBlocks.map((block) => [block.source, block.items.map((item) => item.name)]));
+  // The control example and a bowl that only Kalyanchik sells.
+  const withBowl = async (bowlCard, changed) => {
+    const example = await controlExample(changed);
+    const bowl = await createProduct("Чаша");
+    const card = await createCard(example.kalyanchik, { model: "KX-33", costPrice: 333, ...bowlCard });
+    await link(bowl, card);
+    return { ...example, bowl, card, lines: [lineOf(example.hose, 1200), lineOf(example.flask, 800), lineOf(bowl, 500)] };
+  };
+
+  await t.test("the split saves a confirmed 85 UAH while every total stays unknown", async () => {
+    const { hose, flask, bowl, card, lines } = await withBowl(seenPlain);
+    const order = await insertOrder(lines);
+    const { snapshot } = await databaseTables();
+    const before = await snapshot();
+    const { order: draft, text, result } = await draftOf(order);
+    assert.deepEqual(await snapshot(), before, "the draft wrote nothing");
+    assert.deepEqual(outsideRequests, []);
+    const { primary, alternative, comparison } = draft;
+
+    assert.deepEqual(draft.manual, []);
+    assert.deepEqual([primary.dispatches, alternative?.dispatches], [1, 2]);
+    assert.deepEqual(comparison, {
+      basis: "goodsAndPacking",
+      goodsDeltaKop: 10000,
+      packingDeltaKop: -1500,
+      savingsKop: 8500,
+      extraDispatches: 1,
+      quality: "confirmed",
+      reasons: [],
+    });
+    for (const plan of [primary, alternative]) {
+      assert.deepEqual(sums(plan), [null, null, null, null, null]);
+      assert.deepEqual(plan.totals.revenueKop, 250000);
+      for (const name of SUMS) {
+        assert.deepEqual(plan.totals.details[name].missing, [{ source: "kalyanchik", positions: [3], reason: "price-unconfirmed" }], name);
+      }
+      const row = plan.lists.flatMap((list) => list.rows).find((entry) => entry.name === bowl.name);
+      assert.deepEqual(
+        [row.offer.source, row.offer.unitCostKop, row.offer.costKop, row.offer.quality, row.offer.reason, row.offer.referencePriceKop, row.offer.referenceKind, row.offer.url],
+        ["kalyanchik", null, null, "unknown", "price-unconfirmed", 33300, "previous-price", card.url]
+      );
+      assert.equal(row.marginKop, null);
+      assert.ok(plan.warnings.includes("purchase-unknown") && plan.warnings.includes("cost-unknown"));
+    }
+    assert.deepEqual(
+      [primary, alternative].map((plan) => [plan.totals.details.purchaseKop.knownKop, plan.totals.details.afterPackingKop.knownKop, plan.totals.packingKop]),
+      [[140000, 58000, 2000], [130000, 66500, 3500]],
+      "the known part of each variant is the control example"
+    );
+    assert.deepEqual(blocksOf(primary), { kalyanchik: [hose.name, flask.name, bowl.name] }, "the row is still ordered from its dealer");
+    assert.deepEqual(blocksOf(alternative), { storm: [hose.name], kalyanchik: [flask.name, bowl.name] });
+    assert.deepEqual([primary.lists.length, alternative.lists.length], [1, 2], "and still counts as one dispatch of that dealer");
+
+    assert.deepEqual(linesWith(text, CHEAPER), [
+      "Дешевший поділ · 2 відправки (Storm, Кальянчик)",
+      "Дешевший поділ — внутрішній розрахунок",
+      "Storm — список для копіювання (дешевший поділ):",
+      "Кальянчик — список для копіювання (дешевший поділ):",
+    ]);
+    assert.match(text, /Поділ на 2 відправки заощадить магазину 85 грн після пакування: товари дешевші на 100 грн, пакування дорожче на 15 грн\./);
+    assert.ok(text.includes("невідомо (відома частина 1 400 грн)") && text.includes("невідомо (відома частина 1 300 грн)"), text);
+    assert.equal(linesWith(text, /^Уточнити: /).length, 2, "each variant asks for the missing price");
+    assert.ok(text.includes("ціна невідома: ціну не підтверджено останньою перевіркою · попередня ціна 333 грн"), text);
+    assert.ok(text.includes(card.url));
+    assert.doesNotMatch(text, UNTRANSLATED);
+    assert.equal(result.content[0].text, text);
+  });
+
+  await t.test("a tie, a loss and an unknown fee are told as without that row", async () => {
+    const { lines } = await withBowl(seenPlain);
+    const order = await insertOrder(lines);
+
+    const tie = (await draftOf(order, { kalyanchik: 20, storm: 100 })).order;
+    assert.deepEqual([tie.primary.dispatches, tie.alternative, tie.comparison], [1, null, null]);
+
+    const { order: loss, text: lossText } = await draftOf(order, { kalyanchik: 20, storm: 120 });
+    assert.equal(loss.alternative, null);
+    assert.deepEqual(
+      [loss.comparison.goodsDeltaKop, loss.comparison.packingDeltaKop, loss.comparison.savingsKop, loss.comparison.quality, loss.comparison.reasons],
+      [10000, -12000, -2000, "confirmed", ["split-loses-after-packing"]]
+    );
+    assert.match(lossLine(lossText), /разом дорожче на 20 грн\. Першим лишається основний варіант: 1 відправка\.$/);
+    assert.doesNotMatch(lossText, /заощад/i);
+
+    const { order: goodsOnly, text: goodsOnlyText } = await draftOf(order, { kalyanchik: 20 });
+    assert.deepEqual(
+      [goodsOnly.comparison.basis, goodsOnly.comparison.goodsDeltaKop, goodsOnly.comparison.savingsKop, goodsOnly.comparison.reasons],
+      ["goodsOnly", 10000, null, ["packing-unknown"]]
+    );
+    assert.deepEqual(linesWith(goodsOnlyText, CHEAPER), []);
+    assert.doesNotMatch(goodsOnlyText, /заощад/i);
+    assert.match(goodsOnlyText, /Порівняно лише товари/);
+  });
+
+  await t.test("a product only Storm sells makes both dealers needed and the cheaper rows move", async () => {
+    const { storm, hose, flask, bowl, lines } = await withBowl(seenPlain);
+    const ring = await createProduct("Кільце");
+    await link(ring, await createCard(storm, { model: "ST-40", costPrice: 100 }));
+    const { order: draft, text } = await draftOf(await insertOrder([...lines, lineOf(ring, 300)]));
+
+    assert.deepEqual([draft.primary.dispatches, draft.alternative, draft.comparison], [2, null, null]);
+    assert.deepEqual(blocksOf(draft.primary), { storm: [hose.name, ring.name], kalyanchik: [flask.name, bowl.name] });
+    assert.deepEqual([draft.primary.totals.purchaseKop, draft.primary.totals.details.purchaseKop.knownKop], [null, 140000]);
+    assert.doesNotMatch(text, /заощад|дешевший поділ/i);
+  });
+
+  await t.test("a row whose missing price can move or change its dealer gives no saving", async () => {
+    const moving = await withBowl(seenPlain);
+    await link(moving.bowl, await createCard(moving.storm, { model: "ST-41", costPrice: 300, ...seenPlain }));
+    const both = await draftOf(await insertOrder(moving.lines));
+    assert.deepEqual([both.order.primary.dispatches, both.order.alternative, both.order.comparison], [1, null, null], "unknown at both dealers: nothing to rank by");
+    assert.doesNotMatch(both.text, /заощад|дешевший поділ/i);
+
+    const priced = await withBowl(seenPlain);
+    await link(priced.bowl, await createCard(priced.storm, { model: "ST-42", costPrice: 300 }));
+    const pin = await createProduct("Шпилька");
+    await link(pin, await createCard(priced.kalyanchik, { model: "KX-50", costPrice: 50 }));
+    const one = await draftOf(await insertOrder([...priced.lines, lineOf(pin, 100)]));
+    assert.deepEqual(
+      [one.order.primary.dispatches, one.order.alternative.dispatches, one.order.comparison.basis, one.order.comparison.goodsDeltaKop, one.order.comparison.savingsKop],
+      [1, 2, "partial", 10000, null],
+      "the bowl has no price at the first dealer and moves in the split"
+    );
+    assert.ok(one.order.comparison.reasons.includes("price-unconfirmed"));
+    assert.deepEqual(linesWith(one.text, CHEAPER), []);
+    assert.doesNotMatch(one.text, /заощад/i);
+  });
+
+  await t.test("an estimate of a row that moves keeps the saving an estimate", async () => {
+    const { lines } = await withBowl(seenPlain, { kHose: { evidence: { priceScope: "card" } } });
+    const { order: draft, text } = await draftOf(await insertOrder(lines));
+    assert.deepEqual([draft.comparison.basis, draft.comparison.quality, draft.comparison.savingsKop, draft.comparison.reasons], ["goodsAndPacking", "estimated", 8500, ["card-price"]]);
+    assert.deepEqual(linesWith(text, CHEAPER), []);
+    assert.match(text, /оцінка, а не підтверджена економія/);
+  });
+
+  await t.test("a kept-cost row with one dealer and no accounting cost leaves the saving too", async () => {
+    const { kalyanchik, hose, flask } = await controlExample();
+    const swipe = await createProduct("Суміш Swipe Mint");
+    await f.products().where("document_id", swipe.documentId).update({ purchase_price: null });
+    await link(swipe, await createCard(kalyanchik, { model: "SW-1", costPrice: 300, brand: "Swipe" }));
+    const { order: draft, text } = await draftOf(await insertOrder([lineOf(hose, 1200), lineOf(flask, 800), lineOf(swipe, 900)]));
+    assert.deepEqual([draft.comparison.basis, draft.comparison.quality, draft.comparison.savingsKop, draft.comparison.reasons], ["goodsAndPacking", "confirmed", 8500, []]);
+    assert.deepEqual([draft.primary.totals.purchaseKop, draft.primary.totals.costKop, draft.alternative.totals.costKop], [null, null, null]);
+    assert.match(text, /заощадить магазину 85 грн/);
+  });
+
+  await t.test("the same card never seen by a dealer read waits for a manual check and the rest is exact", async () => {
+    const { hose, flask, bowl, card, lines } = await withBowl(neverSeen);
+    const { order: draft, text } = await draftOf(await insertOrder(lines));
+    const { primary, alternative, comparison } = draft;
+
+    assert.deepEqual(
+      draft.manual.map((line) => [line.position, line.name, line.reason, line.candidates.map((candidate) => [candidate.source, candidate.reason, candidate.detail, candidate.url])]),
+      [[3, bowl.name, "no-eligible-source", [["kalyanchik", "dealer-card-unchecked", null, card.url]]]]
+    );
+    assert.deepEqual([primary.totals.purchaseKop, primary.totals.afterPackingKop, alternative.totals.purchaseKop, comparison.savingsKop], [140000, 58000, 130000, 8500]);
+    assert.deepEqual([blocksOf(primary), blocksOf(alternative)], [{ kalyanchik: [hose.name, flask.name] }, { storm: [hose.name], kalyanchik: [flask.name] }]);
+    assert.equal(JSON.stringify([primary, alternative]).includes(card.url), false, "no list, block or backup rests on the card");
+    const [candidateLine] = linesWith(text, /^\s+Кандидат/);
+    assert.equal(
+      candidateLine.trim(),
+      `Кандидат · Кальянчик · картку ще жодного разу не перевірено після дилерського входу: вибір кольору може бути видно лише дилеру — звірте картку вручну · ${card.url}`
+    );
+    assert.doesNotMatch(text, /333 грн|KX-33/, "the price and the code nobody checked are not shown");
+    assert.doesNotMatch(text, UNTRANSLATED);
+  });
+});
+
+test("procurement MCP waits for a first dealer view of a card without a linked colour", { skip: SKIP_REASON }, async () => {
+  const { runSupplier } = require("../src/supplier-watch/run.js");
+  const base = HOSTS["kalyanchik-opt"];
+  const cardUrl = `${base}10261_chasha_hornet_clay/`;
+  const sectionUrl = `${base}component/procurement-first-view/`;
+  const productPage = fixture("product-no-options.html")
+    .replace(`href="${base}10238_kalyan_hornet_eco_01/" rel="canonical"`, `href="${cardUrl}" rel="canonical"`)
+    .replace('name="product_id" value="10238"', 'name="product_id" value="10261"');
+  const listing = (signedIn, inner) => `${signedIn ? '<a href="/logout/">Logout</a>' : ""}<main class="catalog-block__right"><div id="catalog-list">
+    <div class="productions-slider__card"><a href="${cardUrl}"><span class="prod-name">Чаша Hornet</span></a>${inner}<a class="btn-buy">Купить</a></div></div></main>`;
+  const guestListing = listing(false, '<span class="prod-price__opt">1500 грн</span>');
+  const plain = listing(true, '<span class="prod-price__opt">РРЦ: 1500 грн <span class="opt-price--close">Ваша цена: 470 грн</span></span>');
+  const withChoice = listing(true, `<div class="opt-cat"><span class="prod-price__opt">РРЦ: 1500 грн <span class="opt-price--close">Ваша цена: 470 грн</span>
+    <div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div></span></div>`);
+  let dealerPage = plain;
+
+  const supplier = await strapi.documents(SUPPLIER_UID).create({
+    data: { name: "Kalyanchik first view", baseUrl: base, adapter: "kalyanchik-opt", enabled: true, mode: "apply", priority: 10 },
+  });
+  await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Bowls", listingUrl: sectionUrl } });
+  const fetched = [];
+  const run = async ({ loginFailed = false } = {}) => {
+    const result = await runSupplier({
+      strapi,
+      supplier: supplier.documentId,
+      deps: {
+        fetchText: async (url) => {
+          fetched.push(url);
+          return { url, text: url === sectionUrl ? guestListing : productPage };
+        },
+        sessionFetchText: async (url, options) => {
+          fetched.push(url);
+          if (options?.form && !loginFailed) return { url, text: "Account" };
+          if (options?.form || url === `${base}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
+          return { url, text: dealerPage };
+        },
+        env: { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" },
+        refresh: async () => ({ ok: true }),
+      },
+    });
+    assert.equal(result.status, "ok", JSON.stringify(result.reason));
+    assert.deepEqual(result.crawl.warnings.map((warning) => warning.code), loginFailed ? ["dealer-login-failed"] : []);
+  };
+  const UNSEEN = "картку ще жодного разу не перевірено після дилерського входу: вибір кольору може бути видно лише дилеру — звірте картку вручну";
+  const REQUIRED = "на картці є варіанти, а точної прив’язки до кольору немає";
+
+  await run({ loginFailed: true });
+  const card = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId: "10261" } });
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const bowl = await createProduct("Чаша глиняна");
+  const cup = await createProduct("Чаша запасна");
+  const tongs = await createProduct("Щипці");
+  await link(bowl, card);
+  await link(cup, card);
+  const stormCup = await createCard(storm, { model: "ST-61", costPrice: 520 });
+  await link(cup, stormCup);
+  const stormTongs = await createCard(storm, { model: "ST-62", costPrice: 90 });
+  await link(tongs, stormTongs);
+  const order = await insertOrder([lineOf(bowl, 900), lineOf(cup, 900), lineOf(tongs, 200)]);
+
+  const blocksOf = (plan) => Object.fromEntries(plan.dealerBlocks.map((block) => [block.source, block.items.map((item) => item.name)]));
+  const candidates = (draft) =>
+    draft.manual.map((line) => [line.position, line.name, line.reason, line.candidates.map((candidate) => [candidate.source, candidate.reason, candidate.detail, candidate.url])]);
+  const rejected = (draft) =>
+    draft.primary.lists.flatMap((list) => list.rows).map((row) => [row.name, row.offer.source, row.rejected.map((candidate) => [candidate.source, candidate.reason, candidate.url])]);
+  // Before any dealer view the card is neither bought from nor a backup, and nothing of it is costed.
+  const unseen = async (label) => {
+    const { order: draft, text } = await draftOf(order);
+    assert.deepEqual(candidates(draft), [[1, bowl.name, "no-eligible-source", [["kalyanchik", "dealer-card-unchecked", null, cardUrl]]]], label);
+    assert.deepEqual(
+      rejected(draft),
+      [
+        [cup.name, "storm", [["kalyanchik", "dealer-card-unchecked", cardUrl]]],
+        [tongs.name, "storm", []],
+      ],
+      label
+    );
+    assert.deepEqual([draft.primary.dispatches, blocksOf(draft.primary), draft.alternative, draft.comparison], [1, { storm: [cup.name, tongs.name] }, null, null], label);
+    assert.deepEqual([draft.primary.totals.purchaseKop, draft.primary.totals.revenueKop, draft.primary.totals.uncoveredRevenueKop], [61000, 110000, 90000], label);
+    assert.deepEqual(draft.primary.lists.flatMap((list) => list.rows).map((row) => row.backupOffer), [null, null], label);
+    assert.equal(linesWith(text, /Кандидат/).filter((line) => line.includes(` · ${UNSEEN} · ${cardUrl}`)).length, 1, text);
+    assert.equal(linesWith(text, new RegExp(UNSEEN)).length, 2, "the rejection is told beside the row another dealer ships as well");
+    assert.doesNotMatch(text, /470 грн|1 500 грн|заощад/, "no price of the card is shown");
+    assert.doesNotMatch(text, UNTRANSLATED);
+    return text;
+  };
+
+  await unseen("a first full run that could not sign in");
+  await run({ loginFailed: true });
+  await unseen("a second one");
+
+  await run();
+  const seen = await draftOf(order);
+  assert.deepEqual(candidates(seen.order), []);
+  assert.deepEqual(
+    blocksOf(seen.order.primary),
+    { kalyanchik: [bowl.name, cup.name], storm: [tongs.name] },
+    "the bowl is bought at its only dealer and the cup follows it there for 50 UAH less"
+  );
+  assert.deepEqual([seen.order.primary.totals.purchaseKop, seen.order.alternative, seen.order.comparison], [103000, null, null]);
+
+  await run({ loginFailed: true });
+  const kept = await draftOf(order);
+  assert.deepEqual(candidates(kept.order), [], "a failed sign-in after a confirmed dealer read keeps the card usable");
+  const keptRows = kept.order.primary.lists.flatMap((list) => list.rows).filter((row) => row.offer.source === "kalyanchik");
+  assert.deepEqual(
+    keptRows.map((row) => [row.name, row.offer.unitCostKop, row.offer.quality, row.offer.reason, row.offer.referencePriceKop, row.offer.referenceKind, row.offer.url]),
+    [[bowl.name, null, "unknown", "price-unconfirmed", 47000, "previous-price", cardUrl]]
+  );
+  assert.equal(kept.order.primary.totals.purchaseKop, null);
+  assert.ok(kept.text.includes("ціна невідома: ціну не підтверджено останньою перевіркою · попередня ціна 470 грн"), kept.text);
+  assert.doesNotMatch(kept.text, new RegExp(UNSEEN));
+
+  dealerPage = withChoice;
+  await run();
+  await run({ loginFailed: true });
+  const required = await draftOf(order);
+  assert.deepEqual(candidates(required.order), [[1, bowl.name, "no-eligible-source", [["kalyanchik", "variant-required", null, cardUrl]]]], "a choice the dealer card showed stays through a failed sign-in");
+  assert.equal(linesWith(required.text, /Кандидат/).filter((line) => line.includes(` · ${REQUIRED} · ${cardUrl}`)).length, 1);
+  assert.doesNotMatch(required.text, new RegExp(UNSEEN));
+
+  dealerPage = plain;
+  await run();
+  await run({ loginFailed: true });
+  const cleared = await draftOf(order);
+  assert.deepEqual(candidates(cleared.order), [], "and a confirmed dealer read without it clears it for the visits after");
+  assert.equal(JSON.stringify(cleared.result).includes(supplier.documentId), false);
+  assert.ok(fetched.length > 0 && fetched.every((url) => url.startsWith(base)));
+});
+
 test("procurement MCP marks the estimates of a row whose total is out of range", { skip: SKIP_REASON }, async () => {
   const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
   const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
@@ -1596,25 +1924,12 @@ test("procurement MCP does not write", { skip: SKIP_REASON }, async () => {
   const second = await insertOrder([lineOf(flask, 800, 2)], { name: "PRIVATE-OTHER-BUYER" });
   await strapi.db.connection(TRACKING).insert({ order_id: second.id, total: 1, version: 3 });
 
-  const tables = (await strapi.db.connection.raw("select table_name from information_schema.tables where table_schema = current_schema() and table_type = 'BASE TABLE' order by 1")).rows.map((row) => row.table_name);
-  const tokens = tableOf("admin::api-token");
+  const { tables, tokens, snapshot: businessSnapshot } = await databaseTables();
   for (const uid of [ORDER_UID, PRODUCT_UID, SUPPLIER_UID, SUPPLIER_ITEM_UID, SUPPLIER_LINK_UID, SUPPLIER_OWN_STOCK_UID, SUPPLIER_WATCH_SETTINGS_UID]) {
     assert.ok(tables.includes(tableOf(uid)), uid);
   }
   for (const table of [TRACKING, SHIPMENTS, tokens]) assert.ok(tables.includes(table), table);
   assert.ok(tables.some((table) => /storefront/.test(table)), "the storefront queues are compared");
-  // The token's last use is service data the authentication itself writes.
-  const rowText = (table) => (table === tokens ? "(to_jsonb(t) - 'last_used_at' - 'updated_at')::text" : "t::text");
-  const businessSnapshot = async () => {
-    const state = {};
-    for (const table of tables) {
-      const { rows } = await strapi.db.connection.raw(
-        `select count(*)::int as count, md5(coalesce(string_agg(md5(${rowText(table)}), '' order by md5(${rowText(table)})), '')) as hash from "${table}" t`
-      );
-      state[table] = `${rows[0].count}:${rows[0].hash}`;
-    }
-    return state;
-  };
 
   const requests = [
     { orderId: order.id, packingUah: PACKING },

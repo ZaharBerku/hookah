@@ -299,7 +299,68 @@ test("dealer evidence lifts a known colour choice only through a confirmed read 
   }
 });
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+test("dealer evidence remembers a dealer read without a colour choice only from a run that ended usable", () => {
+  const plain = hosePlain();
+  const unread = { checkedAt: null };
+  const checked = (fields) => hoseEvidence({ checked: true, ...fields });
+  const stored = ({ choice, choiceBefore = null, noChoiceBefore = null, runStatus }) => [choice, choiceBefore, noChoiceBefore, runStatus];
+  const read = checked({ variants: plain, cost: 120 });
+  assert.deepEqual(stored(read), [false, null, null, null], "a first read without a choice has nothing to remember yet");
+
+  for (const runStatus of ["ok", "partial"]) {
+    const confirmed = { ...read, runStatus };
+    assert.deepEqual(stored(checked({ ...unread, previous: confirmed })), [null, null, true, null], `a visit without the dealer view keeps what a run that ended ${runStatus} read`);
+    assert.deepEqual(stored(checked({ previous: confirmed })), [null, null, true, null], "and so does a dealer view that left the card out");
+    assert.deepEqual(stored(checked({ variants: plain, previous: confirmed })), [false, null, true, null], "a second read carries it whatever its own run ends with");
+  }
+  for (const runStatus of [null, undefined, "failed", "blocked", "running", "skipped", "OK", true]) {
+    const unconfirmed = { ...read, runStatus };
+    assert.deepEqual(stored(checked({ ...unread, previous: unconfirmed })), [null, null, null, null], `a read of a run that ended ${runStatus} proves nothing`);
+    assert.deepEqual(stored(checked({ variants: plain, previous: unconfirmed })), [false, null, null, null]);
+  }
+
+  let guestOnly = null;
+  for (const runStatus of ["ok", "partial", "ok"]) guestOnly = { ...checked({ ...unread, previous: guestOnly }), runStatus };
+  assert.deepEqual(stored(guestOnly), [null, null, null, "ok"], "any number of confirmed visits without the dealer view prove nothing");
+  for (const previous of [null, undefined, "false", [], { choice: false, runStatus: "ok" }, { noChoiceBefore: true }]) {
+    assert.equal("noChoiceBefore" in checked({ ...unread, previous }), false, "a stored value that names no card proves nothing");
+  }
+
+  let last = { ...read, runStatus: "ok" };
+  for (const [visit, runStatus] of [[unread, "ok"], [{}, null], [unread, "failed"], [{ variants: plain }, null], [unread, "blocked"]]) {
+    last = { ...checked({ ...visit, previous: last }), runStatus };
+  }
+  assert.deepEqual(stored(last), [null, null, true, "blocked"], "the memory outlives visits without the dealer view whatever their runs end with");
+  assert.deepEqual(Object.keys(last).sort(), [...Object.keys(read), "noChoiceBefore"].sort(), "and nothing else is carried along");
+  assert.deepEqual([last.checkedCostKop, last.priceCheckedAt, last.tableCheckedAt, last.priceScope], [null, null, null, "unknown"]);
+
+  const shown = checked({ variants: hoseSwitch(), previous: last });
+  assert.deepEqual(stored(shown), [true, null, null, null], "a choice the dealer card shows ends the memory");
+  assert.deepEqual(stored(checked({ ...unread, options: [{ name: "Синий", id: "7" }], previous: last })), [true, null, null, null], "and so do listed colours");
+  const after = checked({ variants: plain, previous: { ...shown, runStatus: "ok" } });
+  assert.deepEqual(stored(after), [false, true, null, null], "the read after it has a choice to lift, not a memory");
+  assert.deepEqual(stored(checked({ ...unread, previous: after })), [true, null, null, null], "which an unconfirmed read does not lift");
+  assert.deepEqual(stored(checked({ ...unread, previous: { ...after, runStatus: "ok" } })), [null, null, true, null], "and a confirmed one turns into a memory");
+
+  const others = [
+    { externalId: "10254" },
+    { supplier: { documentId: "other", adapter: "kalyanchik-opt" } },
+    { supplier: { documentId: "supplier", adapter: "kalyanchik-retail" } },
+  ];
+  for (const other of others) {
+    for (const previous of [last, { ...read, runStatus: "ok" }]) {
+      assert.deepEqual(stored(checked({ ...unread, ...other, previous })), [null, null, null, null], "nothing passes to another card, supplier or adapter");
+    }
+  }
+  assert.deepEqual(stored(hoseEvidence({ ...unread, previous: last })), [null, null, null, null], "a visit that did not check the item keeps no memory");
+  assert.deepEqual(stored(hoseEvidence({ ...unread, previous: { ...read, runStatus: "ok" } })), [null, null, null, null]);
+
+  const storm = { documentId: "supplier", adapter: "stormhookah" };
+  const stormCheck = { ...hoseEvidence({ supplier: storm, checked: true, cost: 120 }), choice: false, runStatus: "ok" };
+  assert.equal("noChoiceBefore" in hoseEvidence({ supplier: storm, checked: true, ...unread, previous: stormCheck }), false, "a supplier without colour cards has nothing to remember");
+});
+
+const UUID =/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 // The release of a run on a real SQLite database behind the few calls the supplier lock makes. A row given as
 // a function gets the mark of the run that holds the supplier. `fullRunId` is the ID the supplier row holds at the
@@ -1773,6 +1834,75 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await visit(withoutChoice), [[], false, true, "ok", 13000, []], "a run that ends usable confirms the read without the choice");
     assert.deepEqual(await visit(withChoice, { loginFailed: true }), [[], null, null, "ok", null, []], "and the next unread visit has nothing to keep");
     assert.deepEqual(await visit(withoutChoice), [[], false, null, "ok", 13000, []]);
+  });
+
+  test("dealer evidence remembers a card read without a colour choice once a run that read it ends usable", async () => {
+    const { supplier, watches, sections, cards, dealer, run } = await setupSectionRuns("evidence-no-choice");
+    const sectionA = [watches[0].documentId];
+    const [url] = cards[0];
+    const card = (inner) => `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          ${inner}
+        </div>
+      </div></main>`;
+    const price = 'РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 130 грн</span>';
+    const withChoice = card(`<div class="opt-cat"><span class="prod-price__opt">${price}
+      <div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div>
+      <a class="btn-buy">Купить</a></span></div>`);
+    const plain = card(`<span class="prod-price__opt">${price}</span><a class="btn-buy">Купить</a>`);
+    const withoutCard = '<a href="/logout/">Logout</a><main class="catalog-block__right"><div id="catalog-list"></div></main>';
+    const stored = async () => {
+      const { options, dealerEvidence: check } = await itemOf(supplier, "10253");
+      return [options, check.choice, check.noChoiceBefore ?? null, check.choiceBefore ?? null, check.runStatus, check.checkedCostKop];
+    };
+    const visit = async (html, options = {}) => {
+      dealer.set(sections[0], html);
+      const result = await run({ clock: tickingClock, watchDocumentIds: sectionA, ...options });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      return stored();
+    };
+    const guestOnly = () => visit(plain, { loginFailed: true });
+    const failing = async (html) => {
+      dealer.set(sections[0], html);
+      await assert.rejects(
+        run({
+          clock: tickingClock,
+          watchDocumentIds: sectionA,
+          within: async (crawl) => {
+            assert.equal((await crawl()).status, "ok");
+            throw new Error("failed after the card write");
+          },
+        }),
+        /failed after the card write/
+      );
+      return stored();
+    };
+
+    dealer.set(sections[0], plain);
+    const firstRun = await run({ clock: tickingClock, loginFailed: true });
+    assert.deepEqual([firstRun.status, firstRun.crawl.warnings.map((warning) => warning.code)], ["ok", ["dealer-login-failed"]]);
+    assert.deepEqual(await stored(), [[], null, null, null, "ok", null], "a first full run without the dealer view saw no dealer card");
+    assert.deepEqual(await guestOnly(), [[], null, null, null, "ok", null], "and neither did the visit after it");
+
+    assert.deepEqual(await failing(plain), [[], false, null, null, null, 13000], "a failed run read the dealer card without a choice");
+    assert.deepEqual(await guestOnly(), [[], null, null, null, "ok", null], "which is no proof for the visit after it");
+
+    assert.deepEqual(await visit(plain), [[], false, null, null, "ok", 13000], "a run that ends usable read it without a choice");
+    assert.deepEqual(await guestOnly(), [[], null, true, null, "ok", null], "and the visit without the dealer view remembers that");
+    assert.deepEqual(await failing(plain), [[], false, true, null, null, 13000], "through a failed run");
+    assert.deepEqual(await guestOnly(), [[], null, true, null, "ok", null]);
+    assert.deepEqual(await visit(withoutCard), [[], null, true, null, "ok", null], "and a dealer listing that left the card out");
+    assert.deepEqual(await guestOnly(), [[], null, true, null, "ok", null], "however many visits follow");
+
+    assert.deepEqual(await visit(withChoice), [[], true, null, null, "ok", 13000], "a choice on the dealer card ends the memory");
+    assert.deepEqual(await guestOnly(), [[], true, null, null, "ok", null]);
+    assert.deepEqual(await failing(plain), [[], false, null, true, null, 13000], "a failed read without the choice lifts nothing");
+    assert.deepEqual(await guestOnly(), [[], true, null, null, "ok", null]);
+    assert.deepEqual(await visit(plain), [[], false, null, true, "ok", 13000], "a confirmed one does");
+    assert.deepEqual(await guestOnly(), [[], null, true, null, "ok", null], "and is remembered from then on");
   });
 
   test("dealer evidence marks a card without a check whose ID changed under the crawl", async (t) => {

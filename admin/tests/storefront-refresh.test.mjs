@@ -2141,8 +2141,7 @@ describe("storefront refresh in a running Strapi", () => {
         const covering = await answer.json();
         const state = await readCatalogState(strapi);
         assert.equal(state.revision, before.revision + 1, "the stock move has exactly one publication");
-        const { products, ...listings } = stockMove("coal", coal);
-        assert.deepEqual(covering, { epoch: state.epoch, revision: state.revision, ...listings });
+        assert.deepEqual(covering, { epoch: state.epoch, revision: state.revision, ...stockMove("coal", coal) });
         const locked = new Client({ connectionString: process.env.DATABASE_URL });
         await locked.connect();
         const quiet = captureWarnings();

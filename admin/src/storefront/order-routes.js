@@ -15,7 +15,8 @@ const BUSY_ERROR_CODES = new Set(["55P03", "57014", "40P01"]);
 const readSecret = (strapi) =>
   String(strapi.config.get("storefront.revalidateSecret", "") || "").trim();
 
-// The listings the order's products appear in, so the storefront need not refresh every other one.
+// The order's products as it holds them now and the listings they appear in, so the storefront need
+// not refresh every other one.
 const orderListings = async (strapi, orderId) => {
   try {
     return await strapi.db.transaction(async ({ trx }) => {
@@ -26,8 +27,8 @@ const orderListings = async (strapi, orderId) => {
       const order = await strapi.db.query(ORDER_UID).findOne({ select: ["order"], where: { id: orderId } });
       const items = getStockItems(order?.order);
       if (!items.length) return {};
-      const { lists, stockLists, stockProducts } = await stockChangeOfProducts(strapi, trx, items);
-      return lists?.length ? { lists, stockLists, stockProducts } : {};
+      const { products, lists, stockLists, stockProducts } = await stockChangeOfProducts(strapi, trx, items);
+      return lists?.length ? { products, lists, stockLists, stockProducts } : {};
     });
   } catch (error) {
     strapi.log.warn(`The listings of order ${orderId} could not be read: ${error?.message ?? error}`);

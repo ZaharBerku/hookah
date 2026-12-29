@@ -678,6 +678,7 @@ test("an accepted order refreshes only the listings the CMS names for it", async
         return Response.json({
           epoch: state.epoch,
           revision: state.revision,
+          products: [{ odId: 443, compositeId: "443-cola" }],
           lists: ["coal", "coal:b:ember"],
           stockLists: ["coal", "coal:b:ember"],
           stockProducts: [443]
@@ -700,22 +701,16 @@ test("an accepted order refreshes only the listings the CMS names for it", async
   }
 });
 
-test("listings named for an order count only while they cover every product the storefront accepted", async () => {
-  for (const [stockProducts, accepted] of [
-    [
-      [443],
-      [
-        { compositeId: "443-cola", odId: 443 },
-        { compositeId: "512-mint", odId: 512 }
-      ]
-    ],
-    [
-      [443],
-      [{ compositeId: "443-cola", odId: 443 }, { compositeId: "512-mint" }]
-    ],
-    [[443], [{ compositeId: "443-cola", odId: 443 }, { compositeId: "mint" }]],
-    ["443", [{ compositeId: "443-cola", odId: 443 }]],
-    [undefined, [{ compositeId: "443-cola", odId: 443 }]]
+test("listings named for an order count only while the CMS read them for every product the storefront accepted", async () => {
+  const cola = { compositeId: "443-cola", odId: 443 };
+  for (const [products, accepted] of [
+    [[cola], [cola, { compositeId: "512-mint", odId: 512 }]],
+    [[cola], [cola, { compositeId: "443-legacy" }]],
+    [[cola], [{ compositeId: "443-legacy" }]],
+    [[{ odId: 443 }], [cola]],
+    [[null, "443-cola"], [cola]],
+    ["443-cola", [cola]],
+    [undefined, [cola]]
   ]) {
     const world = setUp({
       purge: async () => {},
@@ -727,9 +722,10 @@ test("listings named for an order count only while they cover every product the 
         return Response.json({
           epoch: state.epoch,
           revision: state.revision,
+          products,
           lists: ["coal", "coal:b:ember"],
           stockLists: ["coal", "coal:b:ember"],
-          stockProducts
+          stockProducts: [443]
         });
       }
     });
@@ -742,7 +738,7 @@ test("listings named for an order count only while they cover every product the 
           ...accepted.map(({ compositeId }) => `catalog:c:${compositeId}`)
         ]
       ],
-      JSON.stringify([stockProducts, accepted])
+      JSON.stringify([products, accepted])
     );
   }
 });

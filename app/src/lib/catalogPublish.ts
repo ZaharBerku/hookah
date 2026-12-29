@@ -280,17 +280,18 @@ export const publishCatalogChange = async (request: PublishRequest) => {
 const CURRENT_STATE = 0;
 
 // The CMS reads the order as it is now, which may no longer hold every product the storefront accepted.
-const namesEvery = (numbers: unknown, products: CatalogProduct[]) =>
-  Array.isArray(numbers) &&
-  products.every(({ odId, compositeId }) => {
-    const number = odId ?? (compositeId ? parseOdId(compositeId) : undefined);
-    return number !== undefined && numbers.includes(number);
-  });
+const namesEvery = (named: unknown, accepted: CatalogProduct[]) => {
+  if (!Array.isArray(named)) return false;
+  const ids = new Set(named.map((product) => product?.compositeId));
+  return accepted.every(
+    ({ compositeId }) => compositeId !== undefined && ids.has(compositeId)
+  );
+};
 
-/** The publication the CMS made, or makes now, for an accepted order's stock moves, with the listings they are limited to when it names them for every accepted product. */
+/** The publication the CMS made, or makes now, for an accepted order's stock moves, with the listings they are limited to when it read them for every accepted product. */
 const orderPublication = async (
   orderId: number,
-  products: CatalogProduct[]
+  accepted: CatalogProduct[]
 ) => {
   const response = await fetchCatalog(
     `${STRAPI_URL}${ORDER_PUBLICATION_PATH}`,
@@ -310,7 +311,7 @@ const orderPublication = async (
     await response.body?.cancel().catch(() => {});
     return undefined;
   }
-  const { epoch, revision, lists, stockLists, stockProducts } =
+  const { epoch, revision, products, lists, stockLists, stockProducts } =
     (await response.json()) as CatalogChange & {
       epoch?: unknown;
       revision?: unknown;
@@ -323,7 +324,7 @@ const orderPublication = async (
         epoch,
         revision,
         ...(lists &&
-          namesEvery(stockProducts, products) && {
+          namesEvery(products, accepted) && {
             lists,
             stockLists,
             stockProducts

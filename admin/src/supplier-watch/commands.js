@@ -125,20 +125,25 @@ const topicLink = (chatId, threadId) => {
   return match && threadId != null ? `https://t.me/c/${match[1]}/${threadId}` : null;
 };
 
-const readSettings = async (strapi) => {
-  const row = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({
-    select: ["id", "telegramChatId", "telegramThreadId", "reviewsThreadId"],
-  });
+const readSettings = async (strapi, { lock = false } = {}) => {
+  const query = strapi.db.queryBuilder(SUPPLIER_WATCH_SETTINGS_UID)
+    .select(["id", "telegramChatId", "telegramThreadId", "reviewsThreadId"]).first();
+  const row = await (lock ? query.forUpdate() : query).execute();
   const { chatId, reportThreadId, reviewsThreadId } = groupTargetsOf(row);
   return { id: row?.id ?? null, chatId, threadId: reportThreadId, reviewsThreadId };
 };
+
+const sameGroup = (message, settings) =>
+  String(message.chat?.id) === settings.chatId && (message.settingsId == null || message.settingsId === settings.id);
 
 const topicOf = (message) => (message.is_topic_message === true ? message.message_thread_id ?? null : null);
 
 const isStale = (message, now) => Number.isFinite(message.date) && now.getTime() - message.date * 1000 > MAX_COMMAND_AGE_MS;
 
 /** The parts of a Telegram message that running a command needs. */
-const storedMessage = (message) => ({
+const storedMessage = (message, settings, botUsername) => ({
+  settingsId: settings.id,
+  ...(parseCommand(message.text, botUsername)?.name === "reviews" && { expectedReviewsThreadId: settings.reviewsThreadId }),
   message_id: message.message_id,
   date: message.date,
   text: message.text,
@@ -169,7 +174,12 @@ const createCommandPoller = ({
   failedRetryMs = DEFAULT_FAILED_RETRY_MS,
   supplierCommands = true,
 }) => {
-  const store = createCommandStore({ strapi, botId: botIdOf(token), now });
+  const canApply = async (message) => {
+    const current = await readSettings(strapi, { lock: true });
+    return sameGroup(message, current) &&
+      (!Object.hasOwn(message, "expectedReviewsThreadId") || message.expectedReviewsThreadId === current.reviewsThreadId);
+  };
+  const store = createCommandStore({ strapi, botId: botIdOf(token), now, canApply });
   const available = supplierCommands ? COMMANDS : REVIEW_COMMANDS;
   let botUsername = null;
   let registeredChat = null;
@@ -188,6 +198,7 @@ const createCommandPoller = ({
   const log = (level, message) => strapi.log?.[level]?.(`Supplier watch commands: ${scrub(message, token)}`);
 
   const reply = async (message, text) => {
+    if (!sameGroup(message, await readSettings(strapi))) return;
     await client.sendMessage(message.chat.id, text, { threadId: topicOf(message), replyTo: message.message_id ?? null });
     answered.add(message);
   };
@@ -240,6 +251,8 @@ const createCommandPoller = ({
     let started = false;
     const lockWith = async (take) => {
       started = await work.startNext(rest, take);
+      // A normal lock refusal sends a skipped-run report. A retired command must not send one.
+      if (!started && !work.held) throw new Error("the command is no longer active");
       return started;
     };
     try {
@@ -253,6 +266,7 @@ const createCommandPoller = ({
       }
       await reportRun(supplier, message, settings, result);
     } catch (error) {
+      if (!started && !work.held) return "lost";
       if (!started) throw error;
       log("error", `the run of ${supplier.documentId} failed: ${errorMessage(error)}`);
       try {
@@ -390,15 +404,27 @@ const createCommandPoller = ({
     await reply(message, text);
   };
 
-  const bindReviews = (settings, threadId) => async () => {
-    await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settings.id }, data: { reviewsThreadId: threadId } });
+  const bindReviews = (message) => async (reviseFollowing) => {
+    const threadId = topicOf(message);
+    const { count } = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).updateMany({
+      where: { id: message.settingsId }, data: { reviewsThreadId: threadId },
+    });
+    if (count !== 1) throw new Error("the reviews topic was not saved");
+    // Later commands should follow our own committed binding, even after a restart.
+    if (threadId !== message.expectedReviewsThreadId) {
+      await reviseFollowing((next) => {
+        if (next?.settingsId !== message.settingsId || next.chat?.id !== message.chat.id) return null;
+        if (next.expectedReviewsThreadId !== message.expectedReviewsThreadId) return null;
+        return { ...next, expectedReviewsThreadId: threadId };
+      });
+    }
     return [reviewsTopicText(threadId)];
   };
 
   /** False for a command that may not run any more: another chat, too old, or tried too many times. */
   const mayRun = async (work, settings) => {
     const { message } = work;
-    if (String(message.chat?.id) !== settings.chatId) return false;
+    if (!sameGroup(message, settings)) return false;
     const stale = isStale(message, now());
     if (!stale && work.attempts <= MAX_ATTEMPTS) return true;
     if (work.waiting?.length > 0) await reportInterrupted(work, stale ? interruptedText : notStartedText);
@@ -406,9 +432,10 @@ const createCommandPoller = ({
     return false;
   };
 
-  const handle = async (work, settings) => {
+  const handle = async (work) => {
     const { message, apply, applied } = work;
     if (!message) return;
+    const settings = applied ? null : await readSettings(strapi);
     // A saved change was allowed when it was made; only what follows it is left.
     if (!applied && !(await mayRun(work, settings))) return;
     const fresh = work.attempts > 1 || !justReceived.has(work.updateKey);
@@ -427,8 +454,11 @@ const createCommandPoller = ({
       return;
     }
     if (command.name === "help") await reply(message, supplierCommands ? HELP_TEXT : REVIEW_HELP_TEXT);
-    else if (command.name === "reviews") await runChange(work, command.name, bindReviews(settings, topicOf(message)));
-    else if (!supplierCommands) await reply(message, MONITORING_OFF_TEXT);
+    else if (command.name === "reviews") {
+      message.settingsId ??= settings.id;
+      if (!Object.hasOwn(message, "expectedReviewsThreadId")) message.expectedReviewsThreadId = settings.reviewsThreadId;
+      await runChange(work, command.name, bindReviews(message));
+    } else if (!supplierCommands) await reply(message, MONITORING_OFF_TEXT);
     else if (command.name === "status") await status(message);
     else if (command.name === "check") await check(work, command.args, settings);
     else await runChange(work, command.name, () => itemCommands[command.name](strapi, command.args));
@@ -443,10 +473,10 @@ const createCommandPoller = ({
   };
 
   /** Resolves false when the command is not done yet, here or in another process. */
-  const run = async (work, settings) => {
+  const run = async (work) => {
     let again = false;
     try {
-      await handle(work, settings);
+      await handle(work);
     } catch (error) {
       log("warn", `a command was not handled: ${errorMessage(error)}`);
       again = work.held && !answered.has(work.message) && work.attempts < MAX_ATTEMPTS && isTransient(error);
@@ -457,14 +487,14 @@ const createCommandPoller = ({
     return false;
   };
 
-  const runSaved = async (settings) => {
+  const runSaved = async () => {
     const waiting = new Set();
     for (const row of await store.unfinished()) {
       if (stopped) return;
       const key = orderKey(row.message, botUsername);
       if (key !== null && waiting.has(key)) continue;
       const work = await store.claim(row);
-      const done = work !== null && (await run(work, settings));
+      const done = work !== null && (await run(work));
       if (!done && key !== null) waiting.add(key);
     }
   };
@@ -476,25 +506,30 @@ const createCommandPoller = ({
     return command !== null && COMMANDS.some((entry) => entry.command === command.name);
   };
 
+  const selectUpdates = async (updates, beforePoll) => {
+    const current = await readSettings(strapi, { lock: true });
+    const expected = current.chatId === beforePoll.chatId ? beforePoll : current;
+    return updates
+      .filter((update) => isCommand(update.message, current))
+      .map((update) => ({ updateId: Number(update.update_id), message: storedMessage(update.message, expected, botUsername) }))
+      .sort((a, b) => a.updateId - b.updateId);
+  };
+
   const receive = async (settings) => {
     justReceived = new Set();
     const offset = Math.max(memoryOffset ?? 0, (await store.nextUpdateId()) ?? 0) || null;
     const updates = await client.call("getUpdates", { ...(offset ? { offset } : {}), timeout: 0, allowed_updates: ["message"] });
     if (!Array.isArray(updates) || updates.length === 0) return;
     const next = Math.max(...updates.map((update) => Number(update.update_id) || 0)) + 1;
-    const commands = updates
-      .filter((update) => isCommand(update.message, settings))
-      .map((update) => ({ updateId: Number(update.update_id), message: storedMessage(update.message) }))
-      .sort((a, b) => a.updateId - b.updateId);
     // Telegram may restart the ids lower after a week without updates, and only then answers below the offset.
     const restarted = offset !== null && next <= offset;
     try {
-      await store.save(commands, { next, restarted });
+      const commands = await store.save(() => selectUpdates(updates, settings), { next, restarted });
+      justReceived = new Set(commands.map(({ updateId }) => store.keyOf(updateId)));
     } catch (error) {
       throw new Error(`the received updates were not saved and will be read again: ${failureText(error)}`);
     }
     memoryOffset = next;
-    justReceived = new Set(commands.map(({ updateId }) => store.keyOf(updateId)));
   };
 
   const cleanUp = async () => {
@@ -521,7 +556,7 @@ const createCommandPoller = ({
       } catch (error) {
         failure = error;
       }
-      await runSaved(settings);
+      await runSaved();
       if (failure) throw failure;
       if (lastError) log("info", "polling works again");
       lastError = null;

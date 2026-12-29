@@ -4,7 +4,7 @@ import { after, before, beforeEach, describe, test } from "node:test";
 
 import { PRODUCT_UID, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
-import { refusingCommits } from "./support/supplier-runs.mjs";
+import { afterCommit, refusingCommits } from "./support/supplier-runs.mjs";
 
 const require = createRequire(import.meta.url);
 const {
@@ -35,6 +35,7 @@ const BOT_ID = "123456";
 const OTHER_BOT_ID = "654321";
 const TOKEN = `${BOT_ID}:secret-bot-token`;
 const CHAT = -100777;
+const NEXT_CHAT = -100888;
 const NOW = new Date("2026-12-09T10:00:00.000Z");
 const ADMIN = 1;
 const MEMBER = 2;
@@ -92,6 +93,7 @@ const matches = (row, where = {}) =>
     if (wanted === null || typeof wanted !== "object") return value === wanted;
     if (wanted.$null) return value === null;
     if (wanted.$in) return wanted.$in.includes(value);
+    if (wanted.$gt != null) return value !== null && value > wanted.$gt;
     return value !== null && value < wanted.$lt;
   });
 
@@ -136,6 +138,12 @@ const fakeStrapi = ({ suppliers = [], settings = {}, nextUpdateId: cursor = null
     log: { info: log("info"), warn: log("warn"), error: log("error") },
     db: {
       query: (uid) => tables[uid],
+      queryBuilder: (uid) => ({
+        select() { return this; },
+        first() { return this; },
+        forUpdate() { return this; },
+        execute: () => tables[uid].findOne(),
+      }),
       transaction: (change) => change(),
     },
   };
@@ -145,6 +153,14 @@ const createBotWith = (...updates) => {
   const bot = createBot();
   bot.queue(...updates);
   return bot;
+};
+
+const duringCall = (bot, method, change, occurrence = 1) => {
+  let calls = 0;
+  bot.fail(async (called, body, respond) => {
+    if (called === method && ++calls === occurrence) await change();
+    return respond(called, body);
+  });
 };
 
 const until = async (reached) => {
@@ -1063,6 +1079,22 @@ describe("supplier watch item and brand commands on Strapi", { skip: SKIP_REASON
       OTHER_SETTINGS
     );
   });
+
+  test("a group change during the role lookup prevents an item from being ignored", async () => {
+    const item = await kalyanchikItem();
+    const bot = createBotWith(update({ text: `/ignore ${item.url}` }));
+    const settings = strapi.documents(SUPPLIER_WATCH_SETTINGS_UID);
+    const { documentId } = await settings.findFirst();
+    const selectChat = (chat) => settings.update({ documentId, data: { telegramChatId: String(chat) } });
+    duringCall(bot, "getChatMember", () => selectChat(NEXT_CHAT));
+    const poller = createCommandPoller({ strapi, client: bot.client, token: TOKEN, now: () => NOW });
+    await poller.poll();
+    assert.equal((await settingsRow()).telegramChatId, String(NEXT_CHAT));
+    await selectChat(CHAT);
+    await poller.poll();
+    assert.equal((await itemRow(item)).state, "new");
+    assert.deepEqual(bot.sent(), []);
+  });
 });
 
 describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () => {
@@ -1093,7 +1125,7 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await strapi.db.query(SUPPLIER_UID).deleteMany({});
     await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({
       where: { id: settingsId },
-      data: { telegramChatId: String(CHAT), telegramThreadId: REPORT_TOPIC, reviewsThreadId: null, telegramUpdateOffset: null },
+      data: { telegramChatId: String(CHAT), telegramThreadId: REPORT_TOPIC, reviewsThreadId: null, telegramUpdateOffset: null, bannedBrands: null },
     });
   });
 
@@ -1130,6 +1162,10 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
 
   const numbered = (id, fields) => ({ ...update(fields), update_id: id });
   const texts = (bot) => bot.sent().map((message) => message.text);
+  const moveGroup = async () => strapi.documents(SUPPLIER_WATCH_SETTINGS_UID).update({
+    documentId: (await settingsRow()).documentId,
+    data: { telegramChatId: String(NEXT_CHAT), reviewsThreadId: 50 },
+  });
 
   /** Counts every write that sets the reviews topic. */
   const watchTopicWrites = () => {
@@ -1229,6 +1265,131 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     await startPoller(bot).poller.poll();
     assert.deepEqual(await commandRows(), []);
     assert.deepEqual(bot.calls, []);
+  });
+
+  for (const mixed of [false, true]) {
+    test(`a group change during getUpdates admits the new chat before advancing the cursor (mixed: ${mixed})`, async () => {
+      await saveSettings({ reviewsThreadId: 31 });
+      const bind = (id, chat, thread) => numbered(id, { text: "/reviews", chat, thread, messageId: id });
+      const batch = mixed
+        ? [bind(711, CHAT, 41), bind(712, NEXT_CHAT, 51), bind(713, CHAT, 42), bind(714, NEXT_CHAT, 52)]
+        : [bind(712, NEXT_CHAT, 51)];
+      const bot = createBotWith(...batch);
+      duringCall(bot, "getUpdates", moveGroup);
+      const { poller } = startPoller(bot);
+      await poller.poll();
+      poller.stop();
+      const expected = mixed ? [712, 714] : [712];
+      assert.deepEqual((await commandRows()).map(({ updateKey }) => updateKey), expected.map((id) => `${BOT_ID}:${id}`));
+      assert.equal(await cursorOf(), expected.at(-1) + 1);
+      assert.equal((await settingsRow()).reviewsThreadId, mixed ? 52 : 51);
+      assert.deepEqual(bot.sent().map(({ chat_id, reply_parameters }) => [chat_id, reply_parameters.message_id]),
+        expected.map((id) => [NEXT_CHAT, id]));
+
+      const restarted = createBot();
+      await startPoller(restarted).poller.poll();
+      assert.equal(restarted.of("getUpdates")[0].body.offset, expected.at(-1) + 1);
+      assert.deepEqual(restarted.sent(), []);
+    });
+  }
+
+  test("a poll with an old group snapshot cannot retire another poller's new chat command", async () => {
+    const slow = createBot();
+    duringCall(slow, "getUpdates", async () => {
+      await moveGroup();
+      const other = createBotWith(numbered(715, { chat: NEXT_CHAT, text: "/reviews", thread: 51 }));
+      const { poller } = startPoller(other);
+      duringCall(other, "getUpdates", () => poller.stop());
+      await poller.poll();
+    });
+    await startPoller(slow).poller.poll();
+    await startPoller(createBot()).poller.poll();
+    assert.equal(await cursorOf(), 716);
+    assert.equal((await settingsRow()).reviewsThreadId, 51);
+  });
+
+  for (const text of ["/reviews", "/ban ExampleBrand", "/check", "/status"]) {
+    test(`a group change during the role lookup retires ${text} without a reply or a new action`, async () => {
+      await addSuppliers("First");
+      const command = numbered(717, { text, thread: 41 });
+      const bot = createBotWith(command);
+      duringCall(bot, "getChatMember", moveGroup);
+      const poller = startRealPoller(bot);
+      await poller.poll();
+      await poller.idle();
+      const settings = await settingsRow();
+      assert.equal(settings.telegramChatId, String(NEXT_CHAT));
+      assert.equal(settings.reviewsThreadId, 50);
+      assert.equal(settings.bannedBrands, null);
+      assert.equal((await supplierRow("First")).lastRunAt, null);
+      assert.deepEqual(bot.sent(), []);
+      assert.ok((await commandRows())[0].finishedAt);
+      await saveSettings({ telegramChatId: String(CHAT) });
+      const restarted = createBotWith(command);
+      await startPoller(restarted).poller.poll();
+      assert.deepEqual(restarted.of("getChatMember"), []);
+    });
+  }
+
+  test("a group change after a committed /reviews keeps the receipt and suppresses the obsolete reply", async () => {
+    const bot = createBotWith(numbered(718, { text: "/reviews", thread: 41 }));
+    const { poller } = startPoller(bot);
+    await afterCommit(strapi, async () => (await settingsRow()).reviewsThreadId === 41, moveGroup, poller.poll);
+    assert.equal((await settingsRow()).reviewsThreadId, 50);
+    assert.ok((await commandRows())[0].finishedAt);
+    assert.deepEqual(bot.sent(), []);
+  });
+
+  for (const [method, thread, manual] of [["getUpdates", 41, 55], ["getChatMember", 41, null], ["getChatMember", null, 55]]) {
+    test(`a newer manual review topic (${manual}) survives /reviews during ${method}`, async () => {
+      await saveSettings({ reviewsThreadId: 31 });
+      const bot = createBotWith(numbered(719, { text: "/reviews", thread }));
+      duringCall(bot, method, () => saveSettings({ reviewsThreadId: manual }));
+      await startPoller(bot).poller.poll();
+      assert.equal((await settingsRow()).reviewsThreadId, manual);
+      assert.equal((await settingsRow()).telegramThreadId, REPORT_TOPIC);
+      assert.deepEqual(bot.sent(), []);
+      assert.ok((await commandRows())[0].finishedAt);
+    });
+  }
+
+  test("a manual review topic chosen during the second role lookup wins over two successive commands", async () => {
+    await saveSettings({ reviewsThreadId: 31 });
+    const bot = createBotWith(numbered(720, { text: "/reviews", thread: 41 }), numbered(721, { text: "/reviews", thread: 42 }));
+    duringCall(bot, "getChatMember", () => saveSettings({ reviewsThreadId: 60 }), 2);
+    await startPoller(bot).poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 60);
+    assert.deepEqual(bot.sent().map(({ message_thread_id }) => message_thread_id), [41]);
+  });
+
+  test("a second /reviews can clear the first binding after a restart and an unrelated settings edit", async () => {
+    const bot = createBotWith(numbered(722, { text: "/reviews", thread: 41 }), numbered(723, { text: "/reviews" }));
+    const { poller } = startPoller(bot);
+    duringCall(bot, "sendMessage", () => poller.stop());
+    await poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 41);
+    await saveSettings({ telegramThreadId: 85 });
+    const restarted = createBot();
+    await startPoller(restarted).poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, null);
+    assert.equal((await settingsRow()).telegramThreadId, 85);
+    assert.equal(restarted.sent().length, 1);
+  });
+
+  test("a manual review topic survives restart after a failed /reviews commit", async () => {
+    await saveSettings({ reviewsThreadId: 31 });
+    const bot = createBotWith(numbered(724, { text: "/reviews", thread: 41 }));
+    const { poller } = startPoller(bot);
+    await refusingCommits(strapi, { table: "supplier_watch_settings", when: "new.reviews_thread_id = 41" }, poller.poll);
+    assert.equal((await settingsRow()).reviewsThreadId, 31);
+    assert.equal((await commandRows())[0].finishedAt, null);
+    poller.stop();
+    await saveSettings({ reviewsThreadId: 55 });
+    const restarted = createBot();
+    await startPoller(restarted).poller.poll();
+    assert.equal((await settingsRow()).reviewsThreadId, 55);
+    assert.deepEqual(restarted.sent(), []);
+    assert.ok((await commandRows())[0].finishedAt);
   });
 
   test("a command that could not be saved is not confirmed to Telegram and runs when it is read again", async () => {
@@ -1719,6 +1880,38 @@ describe("supplier watch command recovery on Strapi", { skip: SKIP_REASON }, () 
     };
     return { reading, resume, through: new Proxy(strapi, { get: (target, key) => (key === "documents" ? documents : target[key]) }) };
   };
+
+  test("a group change before taking the supplier lock retires the queued /check", async () => {
+    await addSuppliers("First");
+    const { reading, resume, through } = stoppingAtSupplierRead();
+    const bot = createBotWith(numbered(751, { text: "/check" }));
+    const poller = startRealPoller(bot, { through });
+    await poller.poll();
+    await reading;
+    await moveGroup();
+    resume();
+    await poller.idle();
+    assert.equal((await supplierRow("First")).lastRunAt, null);
+    assert.ok((await commandRows())[0].finishedAt);
+    assert.equal(bot.sent().length, 1, "only the initial queue acknowledgement");
+    assert.equal(poller.pending.size, 0);
+  });
+
+  test("a group change between suppliers stops the rest of a /check", async () => {
+    await addSuppliers("First", "Second");
+    const bot = createBotWith(numbered(752, { text: "/check" }));
+    const { poller } = startPoller(bot, {
+      runOne: undefined,
+      runAndReportImpl: (options) => runAndReport({ ...options, deps: { sendReport: moveGroup } }),
+    });
+    await poller.poll();
+    await poller.idle();
+    assert.ok((await supplierRow("First")).lastRunAt);
+    assert.equal((await supplierRow("Second")).lastRunAt, null);
+    assert.ok((await commandRows())[0].finishedAt);
+    assert.equal(bot.sent().length, 1);
+    assert.equal(poller.pending.size, 0);
+  });
 
   test("a supplier whose run had not taken its lock is started by the next process, once", async () => {
     await addSuppliers("Kalyanchik");

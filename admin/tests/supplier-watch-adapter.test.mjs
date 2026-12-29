@@ -2856,6 +2856,157 @@ describe("kalyanchik-opt dealer prices", () => {
     }
   });
 
+  const noteLevel = (markup) => {
+    const table = skuTable(["Цвет", "Артикул", "Примітка"], [["Синий", "817", markup], ["Красный", "900", ""]]);
+    return [table.status, table.pricing, statuses(resolveVariants([table], [blue, red]))];
+  };
+  const bothKept = [["817", "verified"], ["900", "verified"]];
+  const firstUnchecked = [[null, "review"], ["900", "verified"]];
+
+  test("dealer variants read a fragment that is not rendered by the lines and blocks it holds before an amount runs on across it", () => {
+    const hidden = [
+      (inner, hint = ' title="Blue"') => `<span hidden${hint}>${inner}</span>`,
+      (inner, hint = ' title="Blue"') => `<span style="display:none"${hint}>${inner}</span>`,
+      (inner) => `<span hidden>${inner}</span>`,
+      (inner) => `<template>${inner}</template>`,
+      (inner) => `<div hidden><i>${inner}</i></div>`,
+    ];
+    const amounts = [
+      "170 грн<br>опт",
+      "<div>170 грн</div><div>опт</div>",
+      "опт<br>ціна 170",
+      '170 UAH<span style="display:block">label</span>',
+      "опт<p>РРЦ: 170</p>",
+      "<ul><li>170 ₴</li><li>опт</li></ul>",
+      // So do a fragment of its own inside it and a tag that ends the letters of a currency.
+      "<u hidden>170 грн</u>z",
+      "<del>170 грн</del><ins>уточнюйте</ins>",
+      "170 грн<ins>x</ins>",
+    ];
+    const prose = ["опис<br>опт", "<div>новий</div><div>колір</div>", "Blue<br>150", 'label<span style="display:block">RAL 9005</span>', "<u hidden>x</u>z", "x"];
+    for (const headers of columnOrders) {
+      for (const hide of hidden) {
+        for (const amount of amounts) {
+          const [inside, fraction] = [`8${hide(amount)}17`, `817 +20${hide(amount)},50 грн`];
+          assert.deepEqual(readSku(headers, inside), ["read", "ambiguous", bothKept], inside);
+          assert.deepEqual(readSku(headers, fraction), ["read", "ambiguous", firstUnchecked], fraction);
+        }
+        for (const words of prose) {
+          const [inside, fraction] = [`8${hide(words)}17`, `817 +20${hide(words)},50 грн`];
+          assert.deepEqual(readSku(headers, inside), ["read", "card", bothKept], inside);
+          assert.deepEqual(readSku(headers, fraction), ["read", "variant", firstUnchecked], fraction);
+        }
+      }
+      // The letters a line of the fragment ends with are no part of the word its next line starts with.
+      const spaced = '8<span hidden title="Blue">170 грн опт</span>17';
+      assert.deepEqual(readSku(headers, spaced), ["read", "ambiguous", bothKept], spaced);
+      // In one piece or across a plain inline tag the letters after a currency make it the letters of a code.
+      for (const code of ["170 грнz", "170 грн<b>z</b>"]) {
+        assert.deepEqual(readSku(headers, `8<span hidden>${code}</span>17`), ["read", "card", bothKept], code);
+        assert.deepEqual(readSku(headers, `817 +20<span hidden>${code}</span>,50 грн`), ["read", "variant", firstUnchecked], code);
+      }
+    }
+    for (const hide of hidden) {
+      for (const amount of amounts) {
+        for (const note of [hide(amount), `+20 грн ${hide(amount)}`, `${hide(amount)} +20 грн`, `+20${hide(amount)},50 грн`]) {
+          assert.deepEqual(noteLevel(note), ["read", "ambiguous", bothKept], note);
+        }
+      }
+      for (const words of prose) {
+        assert.deepEqual(noteLevel(hide(words)), ["read", "card", bothKept], words);
+        assert.deepEqual(noteLevel(`+20${hide(words)},50 грн`), ["read", "variant", bothKept], words);
+      }
+    }
+    const inside = `8${hidden[0](amounts[0])}17`;
+    assert.deepEqual(cutSku(`<tr><td>${inside}</td>`), ["ambiguous", [], ["ambiguous", ["817", "verified"]]]);
+    assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${inside}</td>`, columnOrders[0]), ["ambiguous", ["817"], ["ambiguous", ["817", "verified"]]]);
+  });
+
+  test("dealer variants keep an amount of its own beside a surcharge in a SKU cell where a tag ends the letters of its currency", () => {
+    const struck = "<del>170 грн</del><ins>уточнюйте</ins>";
+    const second = [
+      `817 ${struck}`,
+      `817 +20 грн ${struck}`,
+      `817 ${struck} +20 грн`,
+      `817 +20 г<ins>рн</ins> ${struck}`,
+      `817 +20,<ins>50</ins> грн ${struck}`,
+      `817 ${struck} +20,<ins>50</ins> грн`,
+      "817 +20 грн <label>170 UAH</label><sup>new</sup>",
+      "817 +20 грн, 170 грн<ins>x</ins>",
+      "817 +20 грн <del>x</del><ins>РРЦ 170</ins>",
+      "817 +20,50 грн, РРЦ 170",
+    ];
+    const single = [
+      "817 +20 г<ins>рн</ins>",
+      "817 +20,<ins>50</ins> грн",
+      "817 +<label>20,</label><ins>50</ins> грн",
+      "817 +20 грн<sup>*</sup>",
+      "817 <del>+20 грн</del><ins>уточнюйте</ins>",
+      "817 +20 грн <ins>уточнюйте</ins>",
+      // By the edges of a code the letters of a currency that run on in one piece are no currency.
+      "817 +20 грн, 170 грнx",
+      "817 +20 грн, 170 грн<b>x</b>",
+    ];
+    for (const headers of columnOrders) {
+      for (const sku of second) assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", firstUnchecked], sku);
+      for (const sku of single) assert.deepEqual(readSku(headers, sku), ["read", "variant", firstUnchecked], sku);
+      for (const code of ["AQUAH2O-817", "817UAHtest", "817-UAH", "UAH-817"]) {
+        assert.deepEqual(readSku(headers, code), ["read", "card", [[code, "verified"], ["900", "verified"]]], code);
+      }
+      for (const [sku, code] of [["AQ<b>UAH</b>2O-817", "AQUAH2O-817"], ["817<span>UAH</span>test", "817UAHtest"], ["AQUAH<i>2O</i>-817", "AQUAH2O-817"]]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "card", [[code, "verified"], ["900", "verified"]]], sku);
+      }
+      for (const sku of ["817<ins>-B</ins>", "8<label>17</label>", "817 <ins>+50</ins>"]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "card", firstUnchecked], sku);
+      }
+    }
+    for (const sku of second.slice(1, 3)) {
+      assert.deepEqual(cutSku(`<tr><td>${sku}</td>`), ["ambiguous", [], ["ambiguous", ["817", "verified"]]], sku);
+      assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${sku}</td>`, columnOrders[0]), ["ambiguous", [null], ["ambiguous", [null, "review"]]], sku);
+    }
+  });
+
+  test("dealer variants pass over a fragment that is not rendered right after the decimal separator of a signed amount", () => {
+    const single = [
+      '817 +20,<span hidden title="Blue">x</span>50 грн',
+      '817 +20.<span hidden title="Blue">x</span>50 грн',
+      "817 +20,<template>x</template>50 грн",
+      '817 +20,<span style="display:none" alt="Blue 150">x</span>50 грн',
+      '817 +20<span hidden>x</span>,<i hidden title="new">y</i>50 грн',
+      '817 +20,<span hidden title="Blue">опис<br>опт</span>50 грн',
+      '817 +<span hidden title="Blue">x</span>20,50 грн',
+      '817 +20,5<span hidden title="Blue">x</span>0 грн',
+      '817 +20,<span hidden title="Blue">x</span>50 %',
+    ];
+    const second = [
+      '817 +20,<span hidden title="170 грн">x</span>50 грн',
+      '817 +20,<span hidden alt="РРЦ 170">x</span>50 грн',
+      '817 +20.<span hidden title="грн">x</span>50 грн',
+      '817 +20,<span hidden title="Blue">170 грн</span>50 грн',
+      '817 +20,<span hidden><b title="Цена">x</b></span>50 грн',
+      '817 +20,<span hidden title="Blue">x</span>50 грн, РРЦ 170',
+      // Two separators or a space after one end the number as they do where all of it shows.
+      '817 +20,<span hidden title="Blue">x</span>,50 грн',
+      '817 +20, <span hidden title="Blue">x</span>50 грн',
+    ];
+    for (const headers of columnOrders) {
+      for (const sku of single) assert.deepEqual(readSku(headers, sku), ["read", "variant", firstUnchecked], sku);
+      for (const sku of second) assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", firstUnchecked], sku);
+      for (const [sku, code] of [['817,<span hidden title="Blue">x</span>50', "817,50"], ['AB.<span hidden title="old">x</span>817', "AB.817"]]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "card", [[code, "verified"], ["900", "verified"]]], sku);
+      }
+    }
+    for (const note of ['+20,<span hidden title="Blue">x</span>50 грн', '+20.<span hidden title="Blue">x</span>50 грн', "+20,<template>x</template>50 грн"]) {
+      assert.deepEqual(noteLevel(note), ["read", "variant", bothKept], note);
+    }
+    assert.deepEqual(noteLevel('+20,<span hidden title="170 грн">x</span>50 грн'), ["read", "ambiguous", bothKept]);
+    for (const sku of single.slice(0, 2)) {
+      assert.deepEqual(cutSku(`<tr><td>${sku}</td>`), ["variant", [], ["variant", ["817", "verified"]]], sku);
+      assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${sku}</td>`, columnOrders[0]), ["variant", [null], ["variant", [null, "review"]]], sku);
+    }
+    assert.deepEqual(cutSku(`<tr><td>${second[0]}</td>`), ["ambiguous", [], ["ambiguous", ["817", "verified"]]]);
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

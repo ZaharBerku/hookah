@@ -75,7 +75,7 @@ const LETTER = /\p{L}/u;
 const LETTERS_FIRST = /^\p{L}+/u;
 const LETTERS_LAST = /\p{L}+$/u;
 const SIGN_LAST = new RegExp(`${SIGN}\\s*$`, "u");
-const NUMBER_OPEN = new RegExp(`(?:\\d|${SIGN})\\s*$`, "u");
+const NUMBER_OPEN = new RegExp(`(?:\\d[.,]?|${SIGN})\\s*$`, "u");
 const NUMBER_ON = /^\s*(?:[.,]\s*)?\d/u;
 const amountPart = (hint) => HINT_TERM.test(hint) || (!LETTER.test(hint) && HINT_FIGURE.test(hint));
 
@@ -247,7 +247,8 @@ const flatText = (node, skip) => {
   return [...hintsOf(node), ...(node.children ?? []).map((child) => flatText(child, skip))].join(" ");
 };
 
-// The text of a cell as written with each hint where it stands; a hint that names no part of an amount is a mark there.
+// The text of a cell as written with each hint where it stands; a hint that names no part of an amount is a mark there,
+// and so is each edge of a tag that is rendered and ends a code and no word.
 const hintedText = (cell, passed, words) => {
   const read = (node) => {
     if (node.type === "text") return node.data.replace(INVISIBLE, "");
@@ -255,7 +256,8 @@ const hintedText = (cell, passed, words) => {
     const hints = hintsOf(node).map((hint) => hint.replace(INVISIBLE, ""));
     const placed = hints.map((hint) => (amountPart(optionKey(hint)) ? ` ${hint} ` : MARK));
     const text = [...placed, ...(node.children ?? []).map(read)].join("");
-    return node.type === "tag" && inLine(node, words) ? text : ` ${text} `;
+    if (node.type !== "tag" || !inLine(node, words)) return ` ${text} `;
+    return inLine(node, false) || rendering(node) === "hidden" ? text : `${MARK}${text}${MARK}`;
   };
   return read(cell).replace(MARK_RUN, MARK).replace(MARKED_SPACE, " ").trim();
 };
@@ -293,45 +295,50 @@ const shownRuns = (cell, doubtful = false, skip = null, runs = [""], words = fal
 };
 
 // The text nodes hold as written, block by block, each piece with whether it surely shows and the innermost fragment
-// that is not rendered around it (`part`). What never renders makes no block of its own.
+// that is not rendered around it (`part`). What never renders makes no block of its own: a `gap` piece ends its lines.
 const writtenRuns = (nodes, skip = null, words = false) => {
   const runs = [[]];
   const read = (node, seen, boxed, part = null) => {
-    if (node.type === "text") runs[runs.length - 1].push({ text: node.data.replace(INVISIBLE, ""), shown: seen === true, part });
+    const put = (text, gap = false) => runs[runs.length - 1].push({ text, shown: seen === true, part, gap });
+    if (node.type === "text") put(node.data.replace(INVISIBLE, ""));
     if (node.type !== "tag") return;
     const skipped = Boolean(skip?.has(node));
-    const inline = !skipped && (!boxed || inLine(node, words));
-    if (!inline) runs.push([]);
+    const inline = !skipped && inLine(node, words);
+    const edge = () => (inline ? null : skipped || boxed ? runs.push([]) : put("", true));
+    edge();
     for (const child of skipped ? [] : node.children ?? []) {
       const tag = child.type === "tag";
       const state = tag ? rendering(child) : "shown";
       const sight = tag && seen !== null ? sightOf(child, state, seen, false) : seen;
       read(child, sight, boxed && !(tag && inert(child)), state === "shown" ? part : child);
     }
-    if (!inline) runs.push([]);
+    edge();
   };
   for (const node of nodes) read(node, true, true);
   return runs;
 };
 
 // The text as written without what is not rendered and names no part of an amount, even in the whole word around it.
-// `apart` holds it alone, from the sign it follows or with its fragments marked off: an amount there is another one.
+// `apart` holds it alone, from the sign it follows or with its fragments marked off, and line by line: an amount there
+// is another one.
 const markedText = (nodes, skip, words) => {
   const apart = [];
   const marked = (pieces) => {
     const groups = [];
-    for (const { text, shown, part } of pieces) {
+    for (const { text, shown, part, gap } of pieces) {
       const last = groups[groups.length - 1];
-      if (last?.shown !== shown) groups.push({ text, shown, split: text, part });
-      else Object.assign(last, { text: last.text + text, split: `${last.split}${last.part === part ? "" : MARK}${text}`, part });
+      const line = gap ? " " : text;
+      if (last?.shown !== shown) groups.push({ text, shown, split: text, lines: line, part });
+      else Object.assign(last, { text: last.text + text, split: `${last.split}${last.part === part ? "" : MARK}${text}`, lines: last.lines + line, part });
     }
-    return groups.map(({ text, shown, split }, index) => {
+    return groups.map(({ text, shown, split, lines }, index) => {
       if (shown) return text;
       const [before, after] = [groups.slice(0, index), groups.slice(index + 1)].map((side) => side.map((group) => group.text).join(""));
       const lead = LETTER_FIRST.test(text) ? before.match(LETTERS_LAST)?.[0] ?? "" : "";
       const tail = LETTER_LAST.test(text) ? after.match(LETTERS_FIRST)?.[0] ?? "" : "";
       const stays = amountPart(optionKey(`${lead}${text}${tail}`));
       apart.push(stays ? `${before.match(SIGN_LAST)?.[0] ?? ""}${text}` : split);
+      if (lines !== text) apart.push(lines);
       return stays ? text : "";
     }).join("");
   };
@@ -403,8 +410,8 @@ const writtenText = (cell, passed, words) => {
   return runs.map(written).join(" ").replace(MARKED_SPACE, " ").trim();
 };
 
-// The fragments of a cell that are not rendered, name no part of an amount by their text or by a hint and stand inside
-// a number or between its sign and its figures: the one amount written around such a fragment runs on across it.
+// The fragments of a cell that are not rendered, name no part of an amount by a hint or by their text, whole and line by
+// line with the fragments inside marked off, and stand inside a number or after its sign: the one amount runs on across.
 const passedOver = (cell, words) => {
   const parts = [];
   const walk = (node) => {
@@ -412,7 +419,8 @@ const passedOver = (cell, words) => {
     if (node.type !== "tag") return;
     if (node !== cell && rendering(node) === "hidden") {
       const text = DomUtils.textContent(node).replace(INVISIBLE, "");
-      const named = [text, ...hintTexts(node)].some((read) => amountPart(optionKey(read.replace(INVISIBLE, ""))));
+      const lines = [true, false].map((mode) => writtenText(node, new Set(), mode));
+      const named = [text, ...lines, ...hintTexts(node).map((hint) => hint.replace(INVISIBLE, ""))].some((read) => amountPart(optionKey(read)));
       if (text.trim()) parts.push({ text, node: named ? null : node });
       return;
     }

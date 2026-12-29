@@ -3148,6 +3148,41 @@ test("procurement offers read an amount by the words inline tags leave whole, pa
   assert.deepEqual(seen, expected);
 });
 
+test("procurement offers read a hidden fragment line by line, keep an amount of its own beside a surcharge where a tag ends its currency and pass a hidden sign after a decimal separator", { skip: SKIP_REASON }, async () => {
+  const { whole, after } = await savedHose("procurement-hidden-lines");
+  const withSku = (sku) => whole.replace("<td>817</td>", `<td>${sku}</td>`);
+  const withNote = (note) => whole.replace("<th>Артикул</th>", "<th>Артикул</th><th>Примітка</th>").replace("<td>817</td>", `<td>817</td><td>${note}</td>`);
+  const verified = [13000, null, "card", "817", "verified"];
+  const noPrice = (scope, sku = [null, "review"]) => [null, null, scope, ...sku];
+  const kept = ["817", "verified"];
+  const struck = "<del>170 грн</del><ins>уточнюйте</ins>";
+  const expected = {
+    "a hidden amount before a line break inside the code": [withSku('8<span hidden title="Blue">170 грн<br>опт</span>17'), noPrice("unknown", kept)],
+    "a hidden amount in a block of its own inside the code": [withSku('8<span style="display:none" title="Blue"><div>170 грн</div><div>опт</div></span>17'), noPrice("unknown", kept)],
+    "a hidden price word after a line break inside the code": [withSku('8<span hidden title="Blue">опт<br>ціна 170</span>17'), noPrice("unknown", kept)],
+    "a hidden amount before a block style inside the code": [withSku('8<span hidden>170 UAH<span style="display:block">label</span></span>17'), noPrice("unknown", kept)],
+    "a hidden amount in a fragment of its own inside the code": [withSku("8<span hidden><u hidden>170 грн</u>z</span>17"), noPrice("unknown", kept)],
+    "a hidden amount before a line break inside a surcharge": [withSku('817 +20<span hidden title="Blue">170 грн<br>опт</span>,50 грн'), noPrice("unknown")],
+    "hidden lines of plain words inside the code": [withSku('8<span hidden title="Blue">опис<br>опт</span>17'), verified],
+    "hidden lines of plain words inside a surcharge": [withSku('817 +20<span hidden title="Blue">опис<br>опт</span>,50 грн'), noPrice("variantRequired")],
+    "a hidden price word after a line break beside a surcharge in a note": [withNote("+20 грн <span hidden>опт<br>ціна 170</span>"), noPrice("unknown", kept)],
+    "a struck amount before a note in a tag of its own": [withSku(`817 ${struck}`), noPrice("unknown")],
+    "the same after a surcharge": [withSku(`817 +20 грн ${struck}`), noPrice("unknown")],
+    "the same before a surcharge": [withSku(`817 ${struck} +20 грн`), noPrice("unknown")],
+    "one surcharge whose currency an inline tag splits beside the code": [withSku("817 +20 г<ins>рн</ins>"), noPrice("variantRequired")],
+    "one surcharge whose fraction an inline tag holds": [withSku("817 +20,<ins>50</ins> грн"), noPrice("variantRequired")],
+    "a code with the letters of a currency": [withSku("AQUAH2O-817"), [13000, null, "card", "AQUAH2O-817", "verified"]],
+    "a hidden sign after the comma of a surcharge": [withSku('817 +20,<span hidden title="Blue">x</span>50 грн'), noPrice("variantRequired")],
+    "a hidden sign after the point of a surcharge": [withSku('817 +20.<span hidden title="Blue">x</span>50 грн'), noPrice("variantRequired")],
+    "a template after the comma of a surcharge": [withSku("817 +20,<template>x</template>50 грн"), noPrice("variantRequired")],
+    "a hidden sign whose hint names an amount after the comma": [withSku('817 +20,<span hidden title="170 грн">x</span>50 грн'), noPrice("unknown")],
+    "the row whole": [whole, verified],
+  };
+  const seen = {};
+  for (const [label, [page]] of Object.entries(expected)) seen[label] = [page, await after(null, page)];
+  assert.deepEqual(seen, expected);
+});
+
 const STORM_SITE = "https://www.stormhookah.com.ua";
 const STORM_LISTING = `${STORM_SITE}/kaliany-uk?page=2`;
 const swapOnce = (text, from, to) => {

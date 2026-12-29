@@ -815,14 +815,24 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   rendered and holds an amount of its own inside a shown one (`817 +20<span hidden>170 грн</span> грн`) is a
   second amount: the price is `price-unconfirmed`, not a surcharge. A fragment that is not rendered and
   names no part of an amount is passed over where it stands inside a number or between its sign and its
-  figures: `817 +20<span hidden>x</span>,50 грн` and the same with a `template` are the one surcharge
-  `+20,50 грн` (`variant-price-required`), and the cell still gives no SKU. A `title` or an `alt` on such a
+  figures, right after the decimal separator too: `817 +20<span hidden>x</span>,50 грн`,
+  `817 +20,<span hidden>x</span>50 грн` and the same with a `template` are the one surcharge `+20,50 грн`
+  (`variant-price-required`), and the cell still gives no SKU. A `title` or an `alt` on such a
   fragment changes this only when it names a part of an amount: `817 +<span hidden title="Blue">x</span>20 грн`
   is still the one surcharge, while `title="170 грн"` there is a second amount (`price-unconfirmed`).
+  Whether such a fragment names a part of an amount is read from its text line by line: a line break, a block
+  and a fragment of its own inside it end a word there as they do where the text shows, so
+  `8<span hidden>170 грн<br>опт</span>17` is the code `817` with `price-unconfirmed` and
+  `817 +20<span hidden>170 грн<br>опт</span>,50 грн` is a second amount, while lines of plain words
+  (`опис<br>опт`) are still passed over.
 - In a SKU cell the letters of a currency name are a currency only where no other letter runs on from them
   on the side away from the number: `AQUAH2O-817` and `817UAHtest` are codes with the card price, in one
   piece or across inline tags, while `170грн`, `грн170`, `UAH170` and `170UAH` beside a code are amounts. A
   currency sign (`₴`, `$`, `€`) needs no such edge. Outside the SKU cell the letters are read as before.
+  A tag outside the plain inline ones ends the letters of a code and joins the parts of an amount at once:
+  `817 +20 г<ins>рн</ins>` and `817 +20,<ins>50</ins> грн` are one surcharge, and in
+  `817 +20 грн <del>170 грн</del><ins>уточнюйте</ins>`, with the surcharge on either side, `170 грн` is an
+  amount of its own (`price-unconfirmed`) as it is with no surcharge beside it.
 - A number after the recommended price label is an amount, with a currency or without: `817 РРЦ: 170`,
   `РРЦ 170` and the label with its letters spaced or split across tags give no SKU for that colour
   (`color-sku-review`) and take the card price out with `price-unconfirmed`; a surcharge beside it is a
@@ -843,7 +853,8 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   and `ц<span hidden>і</span>н<span hidden>а</span> 170` are amounts (`price-unconfirmed`). An amount one
   hidden fragment holds whole stays an amount of its own beside another hidden fragment
   (`+20 грн <span hidden>170 грн</span><span hidden>x</span>` is `price-unconfirmed`), while one signed amount
-  split between hidden fragments (`<span hidden>+20,5</span><i hidden>0 грн</i>`) stays one surcharge.
+  split between hidden fragments (`<span hidden>+20,5</span><i hidden>0 грн</i>`) stays one surcharge. A hidden
+  fragment is read line by line too: `+20 грн <span hidden>опт<br>ціна 170</span>` is `price-unconfirmed`.
 - Text under `visibility: hidden` does not show, except the part a descendant with `visibility: visible`
   shows again; nothing under `display: none`, `hidden` or a `template` is shown again. This holds for names
   and amounts alike: a hidden `Blue Metallic` of which only `Blue` shows again is the row of Blue and is

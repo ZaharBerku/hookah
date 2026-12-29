@@ -1,8 +1,9 @@
 "use strict";
 
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
-const { orderAmounts } = require("../api/order/utils/order-item-changes");
-const { STATUS, REASON_HEADER, ACTION_LABELS } = require("../order-telegram/texts");
+const { lineAmountsKop, orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
+const { ACTIVE, STATUS, REFUND } = require("../api/order/utils/order-domain");
+const { REASON_HEADER, ACTION_LABELS, PACKING } = require("../api/order/utils/order-uk");
 
 const TIME_ZONE = "Europe/Kyiv";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -17,7 +18,7 @@ const CATEGORY_LABELS = {
   pod: "Под-системи",
 };
 
-const PAID = { yes: "Так", no: "Ні", check: "Перевірити" };
+const PAID = { yes: "Так", no: "Ні", check: "Перевірити", partial: "Частково", refunded: "Повернення" };
 
 const kyivParts = new Intl.DateTimeFormat("en-GB", {
   timeZone: TIME_ZONE,
@@ -99,6 +100,8 @@ const incomeCells = (order) => {
     status,
     documentId: textOf(order?.documentId),
     cancelReason,
+    refunded:
+      order?.refund === REFUND.partial && status !== STATUS.cancelled ? toInteger(order.refundAmount) ?? "" : "",
   };
 };
 
@@ -107,7 +110,7 @@ const positionRows = (order, view) => {
   const base = Array.isArray(original) ? original : linesOf(order?.order);
   const current = linesOf(order?.order);
   const date = dateSerial(order?.createdAt);
-  return (view?.positions ?? []).map((entry) => {
+  const rows = (view?.positions ?? []).map((entry) => {
     const baseLine = base[entry.position - 1];
     const now = Array.isArray(original)
       ? current.find((line) => toInteger(line?.position) === entry.position)
@@ -115,6 +118,7 @@ const positionRows = (order, view) => {
     const odId = toInteger((now ?? baseLine)?.odId);
     return {
       key: `${textOf(order?.documentId)}:${entry.position}`,
+      position: entry.position,
       date,
       id: order?.id,
       name: textOf(entry.name),
@@ -123,16 +127,39 @@ const positionRows = (order, view) => {
       quantity: entry.quantity,
       price: entry.price,
       discount: entry.discount,
+      ...(baseLine?.promoPricing && { promoPricing: baseLine.promoPricing }),
     };
   });
+  const rate = packingKopOf(base);
+  if (rate) {
+    rows.push({
+      key: `${textOf(order.documentId)}:packing`,
+      position: "packing",
+      date,
+      id: order.id,
+      name: PACKING,
+      productId: "",
+      category: "",
+      quantity: order.orderStatus !== STATUS.cancelled && packingKopOf(current) > 0 ? 1 : 0,
+      price: rate / 100,
+      discount: 0,
+    });
+  }
+  return rows;
 };
 
-const marginPercent = ({ price, discount, purchasePrice }) => {
-  if (purchasePrice === null || purchasePrice === undefined || purchasePrice === "") return null;
-  const cost = Number(purchasePrice);
+const discountedUnitPrice = (price, discount) => {
   const listed = Number(price) || 0;
   const cut = Number(discount) || 0;
-  const sold = cut ? Math.floor(listed - listed * (cut / 100)) : listed;
+  return cut ? Math.floor(listed - listed * (cut / 100)) : listed;
+};
+
+const marginPercent = ({ price, discount, purchasePrice, position, promoPricing }) => {
+  if (position === "packing") return 100;
+  if (promoPricing?.status === "cost") return 0;
+  if (purchasePrice === null || purchasePrice === undefined || purchasePrice === "") return null;
+  const cost = Number(purchasePrice);
+  const sold = discountedUnitPrice(price, discount);
   if (!Number.isFinite(cost) || cost < 0 || sold <= 0) return null;
   return ((sold - cost) / sold) * 100;
 };
@@ -162,14 +189,47 @@ const changeRows = (order, changes) =>
       stockBefore: toInteger(change.stockBefore) ?? "",
     }));
 
-const desiredPaid = (status) => {
-  if (status === STATUS.done) return PAID.yes;
-  if (status === STATUS.cancelled) return PAID.no;
-  return PAID.check;
+const cashLineKop = (row) => {
+  if (row.promoPricing?.status === "cost") return lineAmountsKop(row).totalKop;
+  if (row.position === "packing") return row.quantity * Math.round(row.price * 100);
+  const sheetUnitPrice = Math.floor((Number(row.price) || 0) * (100 - (Number(row.discount) || 0)) / 100);
+  return row.quantity * sheetUnitPrice * 100;
 };
 
-const paidDecision = ({ status, cell, lastWritten }) => {
-  const value = desiredPaid(status);
+const partialCash = ({ rows, collected, packing }) => {
+  const positions = new Set(collected);
+  const compensated = packingKopOf(rows.filter((row) => positions.has(row.position))) > 0;
+  if (compensated) positions.add("packing");
+  let cashKop = 0;
+  for (const row of rows) {
+    const { position, share } = row;
+    if (!positions.has(position) || !Number.isFinite(share)) continue;
+    cashKop += cashLineKop(row) * share / 100;
+  }
+  const netKop = cashKop - packing * 100;
+  return Math.sign(netKop) * Math.round(Math.abs(netKop) + 1e-6) / 100;
+};
+
+const desiredPaid = (status, partial) => {
+  if (status === STATUS.done) return PAID.yes;
+  if (status === STATUS.cancelled) return PAID.no;
+  return partial && ACTIVE.includes(status) ? PAID.partial : PAID.check;
+};
+
+// What a payment command in Telegram says about the money, or null when it says nothing.
+const markedPaid = ({ status, paid, refund }) => {
+  if (refund === REFUND.full) return PAID.refunded;
+  return (paid || refund === REFUND.partial) && status !== STATUS.cancelled ? PAID.yes : null;
+};
+
+const paidDecision = ({ status, cell, lastWritten, partial, live, paid = false, refund = null }) => {
+  const marked = markedPaid({ status, paid, refund });
+  if (marked) {
+    const fresh = textOf(lastWritten).trim() !== marked || textOf(cell).trim() === "";
+    return { write: fresh, value: marked };
+  }
+  if (!live && !partial && ACTIVE.includes(status) && lastWritten === PAID.partial) return { write: false, frozen: true };
+  const value = desiredPaid(status, partial);
   const current = textOf(cell).trim();
   const owned = current === "" || current === textOf(lastWritten).trim();
   return { write: owned && current !== value, value };
@@ -192,6 +252,8 @@ module.exports = {
   positionRows,
   shippedProductIds,
   changeRows,
+  partialCash,
+  markedPaid,
   paidDecision,
   packingDecision,
 };

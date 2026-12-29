@@ -7,7 +7,11 @@ import { type Locale, requireLocale } from "@/utils/helpers/requireLocale";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { INFO_PAGES, InfoPagePath } from "@/utils/seo/infoPages";
-import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
+import {
+  SITE_NAME,
+  SITE_OPEN_GRAPH_IMAGES,
+  STORE_EMAIL
+} from "@/utils/seo/openGraph";
 
 export const requireInfoLocale = requireLocale;
 
@@ -52,6 +56,11 @@ const LINK_CLASS = "text-primary-text underline";
 const inlineLinks = {
   phone: (chunks: ReactNode) => (
     <a href="tel:+380636165809" className={LINK_CLASS}>
+      {chunks}
+    </a>
+  ),
+  email: (chunks: ReactNode) => (
+    <a href={`mailto:${STORE_EMAIL}`} className={LINK_CLASS}>
       {chunks}
     </a>
   ),

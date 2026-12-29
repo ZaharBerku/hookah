@@ -39,6 +39,8 @@ export type CatalogReadOptions<T> = {
   idleCheck?: boolean;
   // Answers only from stored data and never loads from the CMS; a miss throws CatalogStoredMissError.
   storedOnly?: boolean;
+  // A dynamic read gets the last answer at once while a newer one loads in the background.
+  lastAnswerFirst?: boolean;
   load: (signal: AbortSignal) => Promise<T>;
   scopes?: CatalogScope[];
   // Identities (`locale:compositeId`) whose withdrawal or new publication by the CMS outdates the answer.
@@ -77,13 +79,17 @@ type RenderRead = {
   scopes: CatalogScope[];
   latest: Publication;
   at: number;
+  // A page tag of this read alone.
+  tag: string;
   // Reads again for the latest publication: true when the answer is the one the page got.
   unchanged: () => Promise<boolean>;
 };
 
 const KEY_VERSION = "catalog-v4";
 const LEGACY_VERSION = "catalog-v2";
-const ISR_WAIT_MS = 1200;
+// Shorter than the deadlines callers put around a read, so a late source still leaves them the last answer.
+const FRESH_WAIT_MS = 2000;
+const RECHECK_WAIT_MS = 1200;
 const RECHECK_MS = 2000;
 const DEGRADED_REVALIDATE_S = 60;
 const UNCONFIRMED_MISSING_REVALIDATE_S = 300;
@@ -100,6 +106,8 @@ const MAX_UNSTORED = 1000;
 const MAX_TAG_LENGTH = 256;
 const HEAL_DELAY_MS = 2000;
 const HEAL_RETRY_MS = 5000;
+// Longer than a render takes after its check, so a page stored past the first deletion goes too.
+const HEAL_AGAIN_MS = 10_000;
 /** How long after a publication its previous answer may still be served while the new one fails to load. */
 export const STALE_LIMIT_MS = 60 * 60 * 1000;
 
@@ -117,13 +125,6 @@ const renderStates = new WeakMap<object, Promise<CurrentState>>();
 const renderReads = new WeakMap<object, RenderRead[]>();
 const renderWaits = new WeakMap<object, number>();
 const healed = new Map<string, number>();
-
-export class CatalogRenderStaleError extends Error {
-  constructor() {
-    super("A catalog publication arrived while the page was rendered");
-    this.name = "CatalogRenderStaleError";
-  }
-}
 
 /** The publication a catalog fill belongs to; the transport sends it so the source can share identical fills. */
 export const currentFillRevision = (): string | undefined =>
@@ -146,6 +147,107 @@ export const groupPageTag = (group: string) => {
 };
 
 export const LISTS_PAGE_TAG = "catalog:lists";
+
+/** Listings across categories; a stock change can alter which products they show. */
+export const STOCK_LISTS_PAGE_TAG = "catalog:lists:stock";
+
+/** Lists of products in stock across the promo categories. */
+export const PROMO_LISTS_PAGE_TAG = "catalog:lists:promo";
+
+export const PROMO_LIST_PAGE_TAGS = [LISTS_PAGE_TAG, PROMO_LISTS_PAGE_TAG];
+
+/** Listings that show too many products to name each; every limited change refreshes them. */
+export const UNBOUNDED_LISTS_PAGE_TAG = "catalog:lists:any";
+
+const FIXED_LIST_MARK = "catalog:lists:fixed";
+
+/** Tags of a hand-picked list: only a change of a product it shows alters it, and the caller tags those. */
+export const FIXED_LIST_PAGE_TAGS = [LISTS_PAGE_TAG, FIXED_LIST_MARK];
+
+const LIST_PAGE_TAG_PREFIX = "catalog:l:";
+const READ_PAGE_TAG_PREFIX = "catalog:r:";
+const STOCK_LIST_PAGE_TAG_PREFIX = "catalog:s:";
+const LIST_KEY = /^[a-z0-9][a-z0-9-]{0,59}(?::[tb]:[a-z0-9][a-z0-9-]{0,59})?$/;
+const MAX_SHOWN_PRODUCTS = 64;
+
+export const isListKey = (key: unknown): key is string =>
+  typeof key === "string" && LIST_KEY.test(key);
+
+export const listPageTag = (key: string) => `${LIST_PAGE_TAG_PREFIX}${key}`;
+
+export const stockListPageTag = (key: string) =>
+  `${STOCK_LIST_PAGE_TAG_PREFIX}${key}`;
+
+type ListRoute = {
+  category?: string | null;
+  type?: string | null;
+  brandSlug?: string | null;
+};
+
+const listKeyOf = ({ category, type, brandSlug }: ListRoute = {}) => {
+  const key = brandSlug
+    ? `${category}:b:${brandSlug}`
+    : type
+      ? `${category}:t:${type}`
+      : category;
+  return category && isListKey(key) ? key : null;
+};
+
+/** Tags of a listing whose products all share the route's category, and its brand or type when given. */
+export const listPageTags = (route?: ListRoute) => {
+  const key = listKeyOf(route);
+  return key ? [LISTS_PAGE_TAG, listPageTag(key)] : [LISTS_PAGE_TAG];
+};
+
+/** Tags of a selection out of one listing: a stock change inside that listing can alter which products it shows. The caller tags the products it ends up showing. */
+export const selectionPageTags = (route?: ListRoute) => {
+  const key = listKeyOf(route);
+  return key ? [LISTS_PAGE_TAG, stockListPageTag(key)] : [LISTS_PAGE_TAG];
+};
+
+const unnamedList = (tags: string[]) =>
+  tags.includes(LISTS_PAGE_TAG) &&
+  !tags.some((tag) => tag.startsWith(LIST_PAGE_TAG_PREFIX));
+
+const ofSelection = (tags: string[]) =>
+  tags.some((tag) => tag.startsWith(STOCK_LIST_PAGE_TAG_PREFIX));
+
+const withStockLists = (tags: string[]) =>
+  unnamedList(tags) &&
+  !tags.includes(FIXED_LIST_MARK) &&
+  !tags.includes(PROMO_LISTS_PAGE_TAG) &&
+  !ofSelection(tags)
+    ? [...tags, STOCK_LISTS_PAGE_TAG]
+    : tags;
+
+/** Tags of the products a list shows, or the tag every limited change refreshes when they are too many to name. */
+export const shownProductPageTags = (compositeIds: string[]) =>
+  compositeIds.length > MAX_SHOWN_PRODUCTS
+    ? [UNBOUNDED_LISTS_PAGE_TAG]
+    : compositeIds.map(productPageTag);
+
+/** A product named by its number, for a list that waits for it to come back in stock. */
+export const productNumberPageTag = (odId: number) => `catalog:n:${odId}`;
+
+const compositeIdsIn = (value: unknown, found = new Set<string>()) => {
+  if (Array.isArray(value)) {
+    for (const item of value) compositeIdsIn(item, found);
+  } else if (value && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) {
+      if (key !== "compositeId") compositeIdsIn(item, found);
+      else if (typeof item === "string" && item) found.add(item);
+    }
+  }
+  return found;
+};
+
+// A listing that names none of its own is refreshed with each product it shows.
+const shownProductTags = (tags: string[], value: unknown) => {
+  const own = ofSelection(tags) || tags.includes(FIXED_LIST_MARK);
+  return unnamedList(tags) && !own
+    ? shownProductPageTags(Array.from(compositeIdsIn(value)))
+    : [];
+};
 
 const cacheOf = (store?: RenderStore) => {
   const cache = store?.incrementalCache ?? (global as any).__incrementalCache;
@@ -686,11 +788,10 @@ const join = async (load: Load, signal?: AbortSignal) => {
   }
 };
 
-// Waits up to `ms` as one of the load's callers; undefined means it is still running.
+// Waits up to `ms` for a load that runs on without its callers; undefined means it is still running.
 const settleWithin = async (load: Load, ms: number, signal?: AbortSignal) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = Symbol("late");
-  load.readers++;
   try {
     const result = await Promise.race([
       waitForRead(load.promise, signal),
@@ -701,15 +802,12 @@ const settleWithin = async (load: Load, ms: number, signal?: AbortSignal) => {
     return result === late ? undefined : result;
   } finally {
     clearTimeout(timer);
-    if (--load.readers === 0 && !load.detached && signal?.aborted) {
-      load.controller.abort(signal.reason);
-    }
   }
 };
 
-// A render waits for new answers once: later reads share the first one's deadline.
+// A request waits for new answers once: later reads share the first one's deadline.
 const renderWait = (store: RenderStore) => {
-  const deadline = renderWaits.get(store) ?? performance.now() + ISR_WAIT_MS;
+  const deadline = renderWaits.get(store) ?? performance.now() + FRESH_WAIT_MS;
   renderWaits.set(store, deadline);
   return Math.max(0, deadline - performance.now());
 };
@@ -727,8 +825,12 @@ const markHealed = (tags: string[]) => {
   for (const tag of tags) healed.set(tag, now);
 };
 
-// A page stored with a previous answer is marked stale again once the new one is in the data cache;
+// A page stored with a previous answer is deleted once the new one is in the data cache;
 // a failed load is retried once for this.
+// A list shown from an older answer is refreshed through a tag of that read alone.
+const healTagsOf = (tags: string[] = [], key: string) =>
+  tags.includes(LISTS_PAGE_TAG) ? [`${READ_PAGE_TAG_PREFIX}${key}`] : tags;
+
 const healAfter = (
   stored: () => Promise<boolean>,
   tags: string[] = [],
@@ -742,7 +844,7 @@ const healAfter = (
         if (!ok) return;
         const storedAt = performance.now();
         await pause(HEAL_DELAY_MS);
-        // A page marked stale after the answer was stored is rebuilt with it anyway.
+        // A page deleted after the answer was stored is rebuilt with it anyway.
         const due = tags.filter((tag) => (healed.get(tag) ?? -1) < storedAt);
         if (!due.length) return;
         markHealed(due);
@@ -818,8 +920,9 @@ export type CatalogReadResult<T> = {
 export async function catalogReadResult<T>(
   options: CatalogReadOptions<T>
 ): Promise<CatalogReadResult<T>> {
-  const { value, current, confirmed, scopes, latest, at } =
+  const { value, current, confirmed, scopes, latest, at, tag } =
     await readCatalog(options);
+  addPageTags(shownProductTags(options.pageTags ?? [], value));
   const store = renderStore();
   if (store?.isStaticGeneration) {
     const reads = renderReads.get(store) ?? [];
@@ -827,6 +930,7 @@ export async function catalogReadResult<T>(
       scopes,
       latest,
       at,
+      tag,
       unchanged: async () => {
         const again = await readCatalog(options, true);
         return (
@@ -842,15 +946,15 @@ export async function catalogReadResult<T>(
 export const catalogRead = async <T>(options: CatalogReadOptions<T>) =>
   (await catalogReadResult(options)).value;
 
-// After a publication a dynamic request gets the last answer while the new one loads in the
-// background, a page render waits briefly for the new one, and a first-ever read waits for the source.
+// After a publication a request waits for the new answer and gets the last one only when the source
+// fails or stays late; a first-ever read waits for the source.
 async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const { signal } = options;
   signal?.throwIfAborted();
   const store = renderStore();
   const cache = cacheOf(store);
   const isr = Boolean(store?.isStaticGeneration);
-  addPageTags(["catalog", ...(options.pageTags ?? [])]);
+  addPageTags(["catalog", ...withStockLists(options.pageTags ?? [])]);
   const { state, confirmed } = await stateFor(
     store,
     cache,
@@ -865,14 +969,6 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const scopes = options.scopes ?? ["lists"];
   const latest = latestFor(state, scopes);
   const at = Date.now();
-  const answer = (value: T, current: boolean) => ({
-    value,
-    current,
-    confirmed,
-    scopes,
-    latest,
-    at
-  });
   const alternate = options.alternate;
   const keys = options.slots ?? [options.key];
   const [found, slot] = await Promise.all([
@@ -888,6 +984,15 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const matching =
     alternate && slot && alternate.matches(slot.value as T) ? slot : undefined;
   const ownKey = await entryKey(cache, options.key);
+  const answer = (value: T, current: boolean) => ({
+    value,
+    current,
+    confirmed,
+    scopes,
+    latest,
+    at,
+    tag: `${READ_PAGE_TAG_PREFIX}${ownKey}`
+  });
   const memoryKey = `${ownKey}#${options.id ?? ""}`;
   const identitiesOf = (entry: Entry) =>
     options.identities?.(entry.value as T) ?? [];
@@ -944,42 +1049,48 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     alternateKnown: Boolean(matching),
     memoryKey
   };
+  const healTags = healTagsOf(options.pageTags, ownKey);
   const previousAnswer = (entry = fallback!) => answer(entry.value as T, false);
-  if (fallback && !isr) {
+  if (fallback && !isr && (options.lastAnswerFirst || recentlyFailed(hashed))) {
     if (!recentlyFailed(hashed)) detach(startLoad(hashed, options, context));
     return previousAnswer();
   }
   const load = startLoad(hashed, options, context);
   try {
     if (!fallback) return answer((await join(load, signal)).value as T, true);
+    // A reader that leaves does not stop the load: the next reader needs its answer.
+    detach(load);
     const settled = await settleWithin(
       load,
-      recheck || !store ? ISR_WAIT_MS : renderWait(store),
+      recheck ? RECHECK_WAIT_MS : store ? renderWait(store) : FRESH_WAIT_MS,
       signal
     );
     if (settled) return answer(settled.value as T, true);
-    detach(load);
   } catch (error) {
     if (signal?.aborted) throw error;
     const standIn = fallback ?? (isCatalogBusy(error) ? lastResort : undefined);
     if (!standIn) throw error;
     degrade(store, DEGRADED_REVALIDATE_S);
     if (isr && fallback) {
+      addPageTags(healTags);
       healAfter(
         () => startLoad(hashed, options, context).stored,
-        options.pageTags,
+        healTags,
         HEAL_RETRY_MS
       );
     }
     return previousAnswer(standIn);
   }
-  degrade(store, DEGRADED_REVALIDATE_S);
-  healAfter(() => load.stored, options.pageTags);
+  if (isr) {
+    degrade(store, DEGRADED_REVALIDATE_S);
+    addPageTags(healTags);
+    healAfter(() => load.stored, healTags);
+  }
   return previousAnswer();
 }
 
 // Called before a cached page or its 404 is stored: reads a publication touched during the render are
-// read again, and a changed answer fails the render, or in a build keeps the page a minute.
+// read again, and a page whose answer changed is kept a minute at most and deleted once it is stored.
 export const confirmCatalogRender = async () => {
   const store = renderStore();
   if (!store?.isStaticGeneration) return;
@@ -1009,14 +1120,18 @@ export const confirmCatalogRender = async () => {
       ).catch(() => false)
     )
   );
-  if (unchanged.every(Boolean)) {
-    for (const read of touched) {
-      read.latest = latestFor(current.state, read.scopes);
-    }
-    return;
+  for (const read of touched) {
+    read.latest = latestFor(current.state, read.scopes);
   }
-  if (store.isPrerendering) return degrade(store, DEGRADED_REVALIDATE_S);
-  throw new CatalogRenderStaleError();
+  if (unchanged.every(Boolean)) return;
+  degrade(store, DEGRADED_REVALIDATE_S);
+  if (store.isPrerendering) return;
+  const tags = touched
+    .filter((_, index) => !unchanged[index])
+    .map(({ tag }) => tag);
+  addPageTags(tags);
+  healAfter(async () => true, tags);
+  healAfter(async () => true, tags, HEAL_AGAIN_MS);
 };
 
 // Only an identity the CMS withdrew keeps its 404 until a publication; any other missing product is

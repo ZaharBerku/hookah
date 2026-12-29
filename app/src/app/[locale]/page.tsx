@@ -4,7 +4,7 @@ import { GET_ALL_PRODUCTS_QUERY } from "@/query/schema";
 import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
-import { LISTS_PAGE_TAG, confirmCatalogRender } from "@/lib/catalogRead";
+import { PROMO_LIST_PAGE_TAGS, confirmCatalogRender } from "@/lib/catalogRead";
 import { getCachedQuery } from "@/lib/server";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
@@ -42,7 +42,7 @@ export default async function HomePageSSG(props: {
       limit: 15,
       discountLimit: 1
     },
-    pageTags: [LISTS_PAGE_TAG]
+    pageTags: PROMO_LIST_PAGE_TAGS
   });
   await confirmCatalogRender();
   const tMeta = await getTranslations({ locale, namespace: "Metadata" });

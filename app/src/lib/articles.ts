@@ -5,10 +5,22 @@ import {
 } from "@/query/article";
 import { type DocumentNode, print } from "graphql";
 
-import { LISTS_PAGE_TAG, markCatalogDegraded } from "@/lib/catalogRead";
+import {
+  FIXED_LIST_PAGE_TAGS,
+  addPageTags,
+  markCatalogDegraded,
+  shownProductPageTags
+} from "@/lib/catalogRead";
 import { cachedCatalog, fetchCatalogData, getCachedQuery } from "@/lib/server";
 import { withReadDeadline } from "@/lib/withTimeout";
 import { isArticleSlug } from "@/utils/seo/articleRoute";
+import {
+  ARTICLE_TOPICS,
+  type ArticleTopic,
+  LAST_RESORT_TOPICS,
+  NEAREST_TOPICS,
+  articleTopic
+} from "@/utils/seo/articleSeeAlso";
 import type {
   Article,
   ArticleCard,
@@ -178,15 +190,18 @@ export const getArticle = async (
     params: { locale },
     query: GET_ARTICLE_BY_SLUG_QUERY,
     variables: { slug },
-    pageTags: [LISTS_PAGE_TAG]
+    pageTags: FIXED_LIST_PAGE_TAGS
   });
   const article: Article | undefined = data.articles.data[0]?.attributes;
   if (!article) return null;
 
-  return {
-    ...article,
-    products: { data: filterArticleProducts(article.products.data) }
-  };
+  const products = filterArticleProducts(article.products.data);
+  addPageTags(
+    shownProductPageTags(
+      products.flatMap(({ attributes }) => attributes.compositeId ?? [])
+    )
+  );
+  return { ...article, products: { data: products } };
 };
 
 export type OtherLocaleArticle =
@@ -230,19 +245,37 @@ export const findArticleRedirect = async (
   return null;
 };
 
+const newestFirst = (a: ArticleCard, b: ArticleCard) =>
+  b.publishedOn.localeCompare(a.publishedOn) || a.slug.localeCompare(b.slug);
+
 export const pickRelated = (
   articles: ArticleCard[],
   current: Pick<ArticleCard, "slug" | "category">,
   limit = 3
-): ArticleCard[] =>
-  articles
-    .filter(
-      ({ slug, category }) =>
-        slug !== current.slug && category === current.category
-    )
-    .sort(
-      (a, b) =>
-        b.publishedOn.localeCompare(a.publishedOn) ||
-        a.slug.localeCompare(b.slug)
-    )
-    .slice(0, limit);
+): ArticleCard[] => {
+  const others = articles.filter(({ slug }) => slug !== current.slug);
+  if (!Object.hasOwn(ARTICLE_TOPICS, current.slug)) {
+    return others
+      .filter(({ category }) => category === current.category)
+      .sort(newestFirst)
+      .slice(0, limit);
+  }
+  const topic = ARTICLE_TOPICS[current.slug];
+  const ofTopic = (rows: ArticleCard[], wanted: ArticleTopic) =>
+    rows
+      .filter(({ slug, category }) => articleTopic(slug, category) === wanted)
+      .sort(newestFirst);
+  const own = ofTopic(others, topic);
+  if (own.length >= 2) {
+    const ring = ofTopic(articles, topic);
+    const at = ring.findIndex(({ slug }) => slug === current.slug);
+    const next = at < 0 ? own : [...ring.slice(at + 1), ...ring.slice(0, at)];
+    return next.slice(0, limit).sort(newestFirst);
+  }
+  const fill = [
+    ...NEAREST_TOPICS[topic],
+    ...(own.length ? [] : LAST_RESORT_TOPICS[topic])
+  ];
+  const borrowed = fill.flatMap((wanted) => ofTopic(others, wanted));
+  return [...own, ...borrowed].slice(0, limit);
+};

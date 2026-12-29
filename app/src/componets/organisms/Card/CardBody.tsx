@@ -10,7 +10,10 @@ interface CardPropsBody extends Pick<CardType, "discount" | "price" | "name"> {
   weight?: number;
   line?: ReactNode;
   rating?: CardRatingValue | null;
+  heading?: CardHeading;
 }
+
+export type CardHeading = "h2" | "h3";
 
 type CardRatingValue = { average: number; count: number };
 
@@ -33,13 +36,14 @@ const CardBody: FC<CardPropsBody> = ({
   price,
   weight,
   line,
-  rating
+  rating,
+  heading = "h3"
 }) => {
   return (
     <div className="w-full flex flex-col gap-2 md:gap-4 flex-1 justify-between view-list:gap-1 view-list:self-end">
       <Typography
         className="line-clamp-2 min-h-10 max-w-60 w-full text-start view-list:min-h-0 view-list:max-w-none"
-        tag="h3"
+        tag={heading}
         variant="h5"
         text={name}
       />

@@ -48,7 +48,14 @@ const readRequest = async (request: NextRequest): Promise<PublishRequest> => {
     ...(Array.isArray(body.products) && body.all !== true
       ? {
           products: body.products,
-          ...(Array.isArray(body.groups) && { groups: body.groups })
+          ...(Array.isArray(body.groups) && { groups: body.groups }),
+          ...(Array.isArray(body.lists) && { lists: body.lists }),
+          ...(body.stockLists !== undefined && {
+            stockLists: body.stockLists
+          }),
+          ...(body.stockProducts !== undefined && {
+            stockProducts: body.stockProducts
+          })
         }
       : { all: true }),
     ...(revision !== undefined && { revision }),
@@ -69,14 +76,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "UNAUTHORIZED" }, { status: 401 });
   }
   try {
-    const { mode, revision, scope } = await publishCatalogChange(
+    const { revision, scope } = await publishCatalogChange(
       await readRequest(request)
     );
     const revalidatedAt = new Date(Date.now()).toISOString();
     return NextResponse.json({
       ok: true,
       revalidatedAt,
-      mode,
       revision,
       scope
     });

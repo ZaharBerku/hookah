@@ -1,6 +1,6 @@
 import { gql } from "@apollo/client";
 
-import { LISTS_PAGE_TAG, markCatalogDegraded } from "@/lib/catalogRead";
+import { FIXED_LIST_PAGE_TAGS, markCatalogDegraded } from "@/lib/catalogRead";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import type { CatalogLanding } from "@/utils/catalog/catalogLandings";
@@ -34,7 +34,7 @@ export const loadCityReviews = async (
       cachedQuery({
         query: QUERY,
         variables: { locale, section, city: slug },
-        pageTags: [LISTS_PAGE_TAG],
+        pageTags: FIXED_LIST_PAGE_TAGS,
         storeWhen: () => "skip"
       }),
       4000,

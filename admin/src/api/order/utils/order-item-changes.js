@@ -1,5 +1,7 @@
 "use strict";
 
+const { isDeepStrictEqual } = require("node:util");
+const { lineAmountsKop, orderAmounts } = require("./order-amounts");
 const {
   ORDER_UID,
   CANCELLED_STATUS,
@@ -8,6 +10,7 @@ const {
   MAX_COMPOSITE_ID_LENGTH,
   StockRowsChanged,
   getTable,
+  getProductTable,
   tableOf,
   toInteger,
   parseOrderItems,
@@ -15,13 +18,14 @@ const {
   lockAllStockRows,
   matchProductByOdId,
   resolveStockProduct,
+  releaseLockedStock,
   releaseInTransaction,
   reserveInTransaction,
   runLockedOrder,
   publishStockMove,
   priceAddedItems,
 } = require("./order-stock");
-const { REASON } = require("../../../order-telegram/texts");
+const { ORDER_REFRESH_UID, REASON } = require("./order-domain");
 const {
   getChangeTables,
   readChanges,
@@ -42,22 +46,6 @@ const quantityOf = (line) => Math.max(toInteger(line?.quantity) ?? 0, 0);
 const listOf = (value) => {
   const parsed = parseOrderItems(value);
   return Array.isArray(parsed) ? parsed : null;
-};
-
-const orderAmounts = (items) => {
-  let amount = 0;
-  let amountWithDiscount = 0;
-  for (const item of items ?? []) {
-    const price = Number(item?.price) || 0;
-    const discount = Number(item?.discount) || 0;
-    const quantity = Number(item?.quantity) || 0;
-    amount += Math.floor(price * quantity);
-    amountWithDiscount += Math.floor(
-      (discount ? Math.floor(price - price * (discount / 100)) : price) *
-        quantity
-    );
-  }
-  return { amount, amountWithDiscount };
 };
 
 const stockItemOf = (line, quantity) => {
@@ -92,12 +80,21 @@ const sameProduct = (line, source) =>
   (line.compositeId || null) === (source.compositeId || null) &&
   toInteger(line.odId) === toInteger(source.odId);
 
-const keepsLegacyProductFix = async (line, source, { trx, products, limitLockWait }) => {
+const sameIdentity = (line, source) =>
+  sameProduct(line, source) && toInteger(line.id) === toInteger(source.id);
+
+const matchesStockProduct = async (line, source, { trx, products, limitLockWait }, allowMissing = false) => {
   const previous = await resolveStockProduct(trx, products, stockItemOf(source, 0), limitLockWait);
-  if (!previous) return !source.compositeId;
+  if (!previous) return allowMissing && !source.compositeId;
   const current = await resolveStockProduct(trx, products, stockItemOf(line, 0), limitLockWait);
   return current !== null && stockKey(current) === stockKey(previous);
 };
+
+const isProductIdRepair = (strapi, db, line, source) =>
+  source.added !== true && !sameIdentity(line, source) &&
+  matchesStockProduct(line, source, {
+    trx: db, products: getProductTable(strapi), limitLockWait: async () => {},
+  });
 
 const readPositions = async (context, stacks, log) => {
   const { row, orders } = context;
@@ -129,9 +126,8 @@ const readPositions = async (context, stacks, log) => {
     const expected = quantityOf(source) - removedTotal(stacks.get(position));
     if (quantityOf(line) !== expected) return { edited: true };
     if (!line) continue;
-    if (!samePricing(line, source)) return { edited: true };
-    const sameIdentity = sameProduct(line, source) && toInteger(line.id) === toInteger(source.id);
-    if (!sameIdentity && (addition || !(await keepsLegacyProductFix(line, source, context)))) {
+    if (!samePricing(line, source) || !isDeepStrictEqual(line.promoPricing, source.promoPricing)) return { edited: true };
+    if (!sameIdentity(line, source) && (addition || !(await matchesStockProduct(line, source, context, true)))) {
       return { edited: true };
     }
   }
@@ -221,7 +217,7 @@ const nextLinesOf = (lines, kind, steps) => {
 const holdColumnOf = (strapi) =>
   strapi.db.metadata.get(PRODUCT_UID).attributes.restockHeldUntil.columnName;
 
-const zeroProduct = async (trx, products, hold, item, limitLockWait) => {
+const lockProductToZero = async (trx, products, item, limitLockWait) => {
   await limitLockWait();
   let column = products.columns.compositeId;
   let value = item.compositeId;
@@ -243,6 +239,12 @@ const zeroProduct = async (trx, products, hold, item, limitLockWait) => {
       );
     }
   }
+  return { column, value, rows };
+};
+
+const zeroProduct = async (trx, products, hold, item, limitLockWait, locked) => {
+  if (locked) await limitLockWait();
+  const { column, value, rows } = locked ?? (await lockProductToZero(trx, products, item, limitLockWait));
   if (rows.length === 0) return null;
   const updated = await tableOf(trx, products)
     .where(column, value)
@@ -322,19 +324,25 @@ const addRecords = (items, baseLength, reserved) =>
     };
   });
 
-const moveRecordStock = async (records, context, hold) => {
-  const { trx, products, limitLockWait } = context;
-  const moved = [];
-  const shortages = [];
-  const moves = records
+const stockMoves = (records) =>
+  records
     .filter((record) => record.move)
     .map((record) => ({
       record,
       item: stockItemOf(record.line, record.quantity),
     }))
     .sort(byStockKey);
-  for (const { record, item } of moves) {
-    if (record.move === "release") {
+
+const moveRecordStock = async (moves, context, hold) => {
+  const { trx, products, limitLockWait } = context;
+  const moved = [];
+  const shortages = [];
+  for (const { record, item, locked } of moves) {
+    if (record.move === "release" && locked) {
+      await limitLockWait();
+      moved.push(...await releaseLockedStock(trx, products, locked, item.quantity));
+      record.stockEffect = "returned";
+    } else if (record.move === "release") {
       const released = await releaseInTransaction(
         trx,
         products,
@@ -351,7 +359,8 @@ const moveRecordStock = async (records, context, hold) => {
         products,
         hold,
         item,
-        limitLockWait
+        limitLockWait,
+        locked
       );
       record.stockEffect = zeroed ? "consumed" : "unmatched";
       record.stockBefore = zeroed?.stockBefore ?? null;
@@ -361,7 +370,8 @@ const moveRecordStock = async (records, context, hold) => {
         trx,
         products,
         [item],
-        limitLockWait
+        limitLockWait,
+        context.row[context.orders.columns.promoTerms] != null
       );
       shortages.push(...reservedNow.shortages);
       moved.push(...reservedNow.moved);
@@ -372,6 +382,79 @@ const moveRecordStock = async (records, context, hold) => {
 
 const sameMessage = (stored, wanted) =>
   stored !== null && stored !== undefined && String(stored) === String(wanted);
+
+const stillConsumed = async ({ trx, products }, { column, value, rows }, hold) => {
+  const c = products.columns;
+  const current = await tableOf(trx, products).where(column, value).select(c.numberOf, c.stockBase, hold.column);
+  const now = Date.now();
+  return rows.length === current.length && current.every((row) =>
+    row[c.numberOf] === 0 && row[c.stockBase] === 0 && new Date(row[hold.column]).getTime() > now);
+};
+
+const lockRemovalProducts = async (context, entries) => {
+  const { trx, products, limitLockWait } = context;
+  const targets = new Map();
+  const resolve = (item) => resolveStockProduct(trx, products, item, limitLockWait);
+  for (const entry of entries) {
+    const product = await resolve(entry.item);
+    if (!product) continue;
+    const key = stockKey(product);
+    if (!targets.has(key)) targets.set(key, { item: product, moves: [], changes: [] });
+    entry.target = targets.get(key);
+  }
+  const ordered = [...targets.values()].sort(byStockKey);
+  const c = products.columns;
+  for (const target of ordered) {
+    const { compositeId, odId } = target.item;
+    const column = compositeId !== undefined ? c.compositeId : c.odId;
+    const value = compositeId ?? odId;
+    await limitLockWait();
+    const rows = await lockAllStockRows(trx, products, column, value, limitLockWait);
+    // A key that moved while we waited must be resolved and sorted again on retry.
+    if (rows.length === 0) throw new StockRowsChanged();
+    target.locked = { column, value, rows };
+  }
+  // Either lookup can straddle a key change, even when the first results appear disjoint.
+  for (const { item, target, record, change } of entries) {
+    const current = await resolve(item);
+    if (!current && record) {
+      Object.assign(record, { move: null, stockEffect: "unmatched" });
+      continue;
+    }
+    if ((current && stockKey(current)) !== (target ? stockKey(target.item) : null)) throw new StockRowsChanged();
+    if (change) target?.changes.push(change);
+    else target.moves.push({ item, record });
+  }
+  return ordered;
+};
+
+const supplierZero = (entry) =>
+  entry.action === "removed" && entry.reason === REASON.supplierOut && entry.stockEffect === "consumed";
+
+const prepareDelayedRemoval = async (context, moves, newer, hold, empty) => {
+  const changes = newer.map((change) => ({ item: stockItemOf(change, 0), change }));
+  const ordered = await lockRemovalProducts(context, [...moves, ...changes]);
+  const unresolved = changes.filter(({ target }) => !target);
+  const pending = [];
+  for (const { locked, moves, changes } of ordered) {
+    if (!moves.length) continue;
+    if (unresolved.some(({ item, change }) => supplierZero(change) &&
+      (item.odId == null || locked.rows.some((row) => row[context.products.columns.odId] === item.odId)))) return null;
+    const shared = changes.length > 0;
+    if (shared && (empty || moves[0].record.move === "release" || !changes.every(supplierZero) ||
+      !(await stillConsumed(context, locked, hold)))) return null;
+    let consumed = shared;
+    for (const { record, item } of moves) {
+      if (consumed) {
+        Object.assign(record, { move: null, stockEffect: "consumed", stockBefore: 0 });
+      } else {
+        pending.push({ record, item, locked });
+        consumed = record.move === "zero";
+      }
+    }
+  }
+  return pending;
+};
 
 const changeOrderItems = async (
   strapi,
@@ -412,11 +495,17 @@ const changeOrderItems = async (
       if (row[orders.columns.orderStatus] === CANCELLED_STATUS) {
         return done({ outcome: "cancelled" });
       }
+      const newer = commentMessageId == null || kind === "add" ? []
+        : log.filter((entry) => Number(entry.commentMessageId) > Number(commentMessageId));
+      if (newer.some((entry) => lines?.some(({ position }) => position === entry.position))) {
+        return done({ outcome: "stale" });
+      }
       const stacks = outstandingRemovals(log);
       const state = await readPositions(context, stacks, log);
       if (state.edited) return done({ outcome: "edited" });
       const reserved = isStockReserved(row, orders);
       let records;
+      let moves;
       let nextLines;
       let missingPromocode;
       let nextBase = state.original === null ? state.base : null;
@@ -431,7 +520,7 @@ const changeOrderItems = async (
         )) {
           throw new TypeError("Invalid product or quantity for an order addition");
         }
-        const priced = await priceAddedItems(strapi, lines, row, orders);
+        const priced = await priceAddedItems(strapi, lines, row, orders, trx);
         if (priced.productProblems) return done({ outcome: "rejected", productProblems: priced.productProblems });
         const { items } = priced;
         missingPromocode = priced.missingPromocode;
@@ -444,15 +533,19 @@ const changeOrderItems = async (
           return done({ outcome: "rejected", problems });
         }
         nextLines = nextLinesOf(state.lines, kind, steps);
-        if (!nextLines.some((line) => quantityOf(line) > 0)) {
-          return done({ outcome: "empties" });
-        }
+        const empty = !nextLines.some((line) => quantityOf(line) > 0);
         records = kind === "remove"
           ? removalRecords(steps, reason, reserved)
           : restoreRecords(steps, stacks, reserved);
+        const relevant = reason === REASON.supplierOut ? newer : newer.filter(supplierZero);
+        if (kind === "remove" && relevant.length) {
+          moves = await prepareDelayedRemoval(context, stockMoves(records), relevant, hold, empty);
+          if (!moves) return done({ outcome: "stale" });
+        }
+        if (empty) return done({ outcome: "empties" });
       }
       const { moved, shortages } = await moveRecordStock(
-        records,
+        moves ?? stockMoves(records),
         context,
         hold
       );
@@ -467,8 +560,9 @@ const changeOrderItems = async (
           }),
         });
       await insertRecords(trx, changes, orderId, records, author);
+      await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
       await publishStockMove(strapi, {
-        onCommit,
+        trx, onCommit,
         reason: PUBLICATION_REASON,
         products: moved,
         limitLockWait,
@@ -483,7 +577,7 @@ const changeOrderItems = async (
           left: quantityOf(lineAt(nextLines, record.position)),
           stockEffect: record.stockEffect,
           stockBefore: record.stockBefore ?? null,
-          ...(kind === "add" && { amount: orderAmounts([record.line]).amountWithDiscount }),
+          ...(kind === "add" && { amount: lineAmountsKop(record.line).totalKop / 100 }),
         })),
         totals: orderAmounts(nextLines),
         ...(missingPromocode && { missingPromocode }),
@@ -530,7 +624,7 @@ const consumeOrderStock = async (strapi, orderId, { at } = {}) => {
       .where("id", orderId)
       .update({ [orders.columns.stockReserved]: false });
     await publishStockMove(strapi, {
-      onCommit,
+      trx, onCommit,
       reason: PUBLICATION_REASON,
       products: moved,
       limitLockWait,
@@ -560,13 +654,16 @@ const loadOrderView = async (strapi, orderId, db = strapi.db.connection) => {
   const orders = getTable(strapi, ORDER_UID, ["order", "originalItems"]);
   const row = await tableOf(db, orders)
     .where("id", orderId)
-    .first(orders.columns.order, orders.columns.originalItems);
-  if (!row) return null;
-  const current = listOf(row[orders.columns.order]) ?? [];
-  const original = listOf(row[orders.columns.originalItems]);
+    .first(orders.columns);
+  return row ? orderViewOf(strapi, { ...row, id: orderId }, db) : null;
+};
+
+const orderViewOf = async (strapi, { id, order, originalItems }, db) => {
+  const current = listOf(order) ?? [];
+  const original = listOf(originalItems);
   const base = original ?? current;
   const stacks = outstandingRemovals(
-    await readChanges(db, getChangeTables(strapi), orderId)
+    await readChanges(db, getChangeTables(strapi), id)
   );
   const positions = base.map((line, index) => {
     const position = index + 1;
@@ -580,6 +677,7 @@ const loadOrderView = async (strapi, orderId, db = strapi.db.connection) => {
       name: line?.name ?? null,
       price: Number(line?.price) || 0,
       discount: Number(line?.discount) || 0,
+      ...(line?.promoPricing && { promoPricing: line.promoPricing }),
       originalQuantity: quantityOf(line),
       quantity: quantityOf(now),
       removed,
@@ -596,7 +694,9 @@ const loadOrderView = async (strapi, orderId, db = strapi.db.connection) => {
 
 module.exports = {
   orderAmounts,
+  isProductIdRepair,
   changeOrderItems,
   consumeOrderStock,
   loadOrderView,
+  orderViewOf,
 };

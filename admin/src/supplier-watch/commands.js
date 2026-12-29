@@ -1,59 +1,43 @@
 "use strict";
 
-const { handleReviewCommand } = require("../reviews/telegram");
+const { handleReviewCommand, parseReviewCommand } = require("../reviews/telegram");
+const { createAdminCheck, setSenderExpiry } = require("../telegram/admin-check");
+const { botIdOf, createTelegramClient, isTransient, scrub } = require("../telegram/client");
+const { createCommandStore } = require("../telegram/command-store");
+const { failureText } = require("../telegram/failure");
+const { botTokenOf, groupTargetsOf, timeoutMsOf } = require("../telegram/group-settings");
+const {
+  COMMANDS,
+  HELP_TEXT,
+  MONITORING_OFF_TEXT,
+  REFUSAL_TEXT,
+  REVIEW_COMMANDS,
+  REVIEW_HELP_TEXT,
+  SUPPLIER_GONE,
+  failedText,
+  interruptedText,
+  notStartedText,
+  refusedRunText,
+  reviewsTopicText,
+} = require("./command-texts");
 const { SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID } = require("./content-types");
-const { isSupplierRunning } = require("./crawl");
+const { isRunActive, isSupplierRunning } = require("./crawl");
 const itemCommands = require("./item-commands");
 const { createScheduler } = require("./loop");
 const { shorten, splitMessages } = require("./report");
 const { runAndReport } = require("./run");
-const { DEFAULT_FAILED_RETRY_MS, failedRetryMsOf, formatKyiv, isRunning, nextScheduledRunAt, runHourOf } = require("./schedule");
-const { botTokenOf, createTelegramClient, scrub, timeoutMsOf } = require("./telegram");
+const {
+  NO_LAST_RUN, STATUS_TEXT, SUPPLIER_DISABLED, runningText, runFailedText, runReportText,
+} = require("./run-texts");
+const { DEFAULT_FAILED_RETRY_MS, failedRetryMsOf, formatKyiv, nextScheduledRunAt, runHourOf } = require("./schedule");
 
 const DEFAULT_POLL_MS = 30 * 1000;
 const DEFAULT_COOLDOWN_MS = 15 * 60 * 1000;
-const ADMIN_CACHE_MS = 5 * 60 * 1000;
+const REFUSAL_INTERVAL_MS = 5 * 60 * 1000;
 // A command older than this is dropped, so a lost update offset never replays old runs.
 const MAX_COMMAND_AGE_MS = 10 * 60 * 1000;
-const ADMIN_STATUSES = new Set(["creator", "administrator"]);
-
-const COMMANDS = [
-  { command: "check", description: "Перевірити постачальників зараз: /check або /check назва" },
-  { command: "status", description: "Стан моніторингу постачальників" },
-  { command: "ignore", description: "Ігнорувати товар постачальника: /ignore посилання" },
-  { command: "unignore", description: "Зняти ігнор з товару: /unignore посилання" },
-  { command: "ban", description: "Заборонити бренд для всіх постачальників: /ban бренд" },
-  { command: "unban", description: "Прибрати бренд із заборонених: /unban бренд" },
-  { command: "reviews", description: "Надсилати нові відгуки в цю тему" },
-  { command: "help", description: "Список команд" },
-];
-
-const HELP_TEXT = [
-  "Команди моніторингу постачальників (лише для адміністраторів групи):",
-  "/check — перевірити зараз усіх увімкнених постачальників, кожного в його режимі",
-  "/check назва — перевірити одного постачальника",
-  "/status — стан кожного постачальника і наступна нічна перевірка",
-  "/ignore посилання — ігнорувати товар постачальника: він не потрапить у магазин як новий і не впливатиме на ціну й наявність наших товарів",
-  "/unignore посилання — зняти ручний ігнор з товару",
-  "/ban бренд — заборонити бренд (кілька — через кому) для всіх постачальників з наступної перевірки",
-  "/unban бренд — прибрати бренд із заборонених",
-  "/reviews — надсилати нові відгуки покупців у тему, де написано команду",
-  "/help — цей список",
-  "",
-  "Ручна перевірка не зсуває нічний розклад. Звіт приходить у тему звітів.",
-  "Публікацію наших товарів ці команди не змінюють.",
-].join("\n");
-
-const REFUSAL_TEXT = "Ця команда лише для адміністраторів групи.";
-
-const STATUS_TEXT = {
-  running: "триває",
-  ok: "успішно",
-  partial: "частково",
-  failed: "помилка",
-  blocked: "спрацював запобіжник",
-  skipped: "пропущено",
-};
+const MAX_ATTEMPTS = 3;
+const CLEAN_UP_EVERY_MS = 60 * 60 * 1000;
 
 const MODE_TEXT = { apply: "застосування змін", report: "лише звіт" };
 
@@ -67,6 +51,7 @@ const SUPPLIER_FIELDS = [
   "runHour",
   "lastRunAt",
   "lastRunStatus",
+  "runLeaseUntil",
   "lastRunSummary",
   "lastScheduledRunAt",
   "lastScheduledRunStatus",
@@ -116,10 +101,10 @@ const statusMessage = (supplier, now, { failedRetryMs }) => {
   const mode = supplier.mode === "apply" ? "apply" : "report";
   lines.push(`Увімкнено: ${supplier.enabled === true ? "так" : "ні"}; режим: ${MODE_TEXT[mode]} (${mode})`);
   const lastAt = formatKyiv(supplier.lastRunAt);
-  if (!lastAt) lines.push("Останній обхід: ще не було");
-  else if (isRunning(supplier, now)) lines.push(`Останній обхід: триває, почався ${lastAt}`);
+  if (isRunActive(supplier, now)) lines.push(runningText(lastAt));
+  else if (!lastAt) lines.push(NO_LAST_RUN);
   else {
-    const status = supplier.lastRunStatus;
+    const status = supplier.lastRunStatus === "running" ? "failed" : supplier.lastRunStatus;
     lines.push(`Останній обхід: ${lastAt}, ${STATUS_TEXT[status] ?? status ?? "стан невідомий"}`);
     const counts = countsText(supplier.lastRunSummary);
     if (counts) lines.push(counts[0].toUpperCase() + counts.slice(1));
@@ -140,54 +125,83 @@ const topicLink = (chatId, threadId) => {
   return match && threadId != null ? `https://t.me/c/${match[1]}/${threadId}` : null;
 };
 
-const readSettings = async (strapi) => {
-  const row = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).findOne({
-    select: ["id", "telegramChatId", "telegramThreadId", "reviewsThreadId", "telegramUpdateOffset"],
-  });
-  const chatId = typeof row?.telegramChatId === "string" ? row.telegramChatId.trim() : "";
-  const offset = Number(row?.telegramUpdateOffset);
-  return {
-    id: row?.id ?? null,
-    chatId: chatId || null,
-    threadId: Number.isInteger(row?.telegramThreadId) ? row.telegramThreadId : null,
-    reviewsThreadId: Number.isInteger(row?.reviewsThreadId) ? row.reviewsThreadId : null,
-    offset: Number.isSafeInteger(offset) && offset > 0 ? offset : null,
-  };
+const readSettings = async (strapi, { lock = false } = {}) => {
+  const query = strapi.db.queryBuilder(SUPPLIER_WATCH_SETTINGS_UID)
+    .select(["id", "telegramChatId", "telegramThreadId", "reviewsThreadId"]).first();
+  const row = await (lock ? query.forUpdate() : query).execute();
+  const { chatId, reportThreadId, reviewsThreadId } = groupTargetsOf(row);
+  return { id: row?.id ?? null, chatId, threadId: reportThreadId, reviewsThreadId };
 };
 
-const saveOffset = async (strapi, settingsId, offset) => {
-  if (settingsId == null) return;
-  await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settingsId }, data: { telegramUpdateOffset: offset } });
-};
+const sameGroup = (message, settings) =>
+  String(message.chat?.id) === settings.chatId && (message.settingsId == null || message.settingsId === settings.id);
 
-// Offsets are saved before the commands run, so a crash never repeats a run.
+const topicOf = (message) => (message.is_topic_message === true ? message.message_thread_id ?? null : null);
+
+const isStale = (message, now) => Number.isFinite(message.date) && now.getTime() - message.date * 1000 > MAX_COMMAND_AGE_MS;
+
+/** The parts of a Telegram message that running a command needs. */
+const storedMessage = (message, settings, botUsername) => ({
+  settingsId: settings.id,
+  ...(parseCommand(message.text, botUsername)?.name === "reviews" && { expectedReviewsThreadId: settings.reviewsThreadId }),
+  message_id: message.message_id,
+  date: message.date,
+  text: message.text,
+  chat: { id: message.chat.id },
+  ...(message.from && { from: { id: message.from.id, first_name: message.from.first_name } }),
+  ...(message.sender_chat && { sender_chat: { id: message.sender_chat.id } }),
+  ...(message.is_topic_message === true && { is_topic_message: true, message_thread_id: message.message_thread_id }),
+  ...(message.reply_to_message && { reply_to_message: { message_id: message.reply_to_message.message_id } }),
+});
+
+const ORDERED_COMMANDS = { reviews: "reviews", ignore: "items", unignore: "items", ban: "brands", unban: "brands" };
+
+/** Commands with the same key change the same thing, so a later one waits until the earlier one is done. */
+const orderKey = (message, botUsername) =>
+  parseReviewCommand(message?.text)
+    ? `review:${message.reply_to_message?.message_id}`
+    : ORDERED_COMMANDS[parseCommand(message?.text, botUsername)?.name] ?? null;
+
+// Save commands and the bot cursor together so a restart can resume unfinished work.
 const createCommandPoller = ({
   strapi,
   client,
   token = "",
   now = () => new Date(),
   runAndReportImpl = runAndReport,
-  runOne = (supplier) => runAndReportImpl({ strapi, supplier: supplier.documentId }),
+  runOne = (supplier, { lockWith }) => runAndReportImpl({ strapi, supplier: supplier.documentId, lockWith }),
   cooldownMs = DEFAULT_COOLDOWN_MS,
   failedRetryMs = DEFAULT_FAILED_RETRY_MS,
+  supplierCommands = true,
 }) => {
+  const canApply = async (message) => {
+    const current = await readSettings(strapi, { lock: true });
+    return sameGroup(message, current) &&
+      (!Object.hasOwn(message, "expectedReviewsThreadId") || message.expectedReviewsThreadId === current.reviewsThreadId);
+  };
+  const store = createCommandStore({ strapi, botId: botIdOf(token), now, canApply });
+  const available = supplierCommands ? COMMANDS : REVIEW_COMMANDS;
   let botUsername = null;
   let registeredChat = null;
   let memoryOffset = null;
   let lastError = null;
+  let cleanedUpAt = null;
   let stopped = false;
   let queue = Promise.resolve();
   const pending = new Set();
-  const admins = new Map();
-  const refusedAt = new Map();
+  const isAdmin = createAdminCheck({ client, now });
+  const refusedUntil = new Map();
+  const answered = new WeakSet();
+  const inBackground = new WeakSet();
+  let justReceived = new Set();
 
   const log = (level, message) => strapi.log?.[level]?.(`Supplier watch commands: ${scrub(message, token)}`);
 
-  const reply = (message, text) =>
-    client.sendMessage(message.chat.id, text, {
-      threadId: message.is_topic_message === true ? message.message_thread_id ?? null : null,
-      replyTo: message.message_id ?? null,
-    });
+  const reply = async (message, text) => {
+    if (!sameGroup(message, await readSettings(strapi))) return;
+    await client.sendMessage(message.chat.id, text, { threadId: topicOf(message), replyTo: message.message_id ?? null });
+    answered.add(message);
+  };
 
   const setUp = async (chatId) => {
     if (!botUsername) {
@@ -197,23 +211,10 @@ const createCommandPoller = ({
     if (registeredChat === chatId) return;
     registeredChat = chatId;
     try {
-      await client.call("setMyCommands", { commands: COMMANDS, scope: { type: "chat_administrators", chat_id: chatId } });
+      await client.call("setMyCommands", { commands: available, scope: { type: "chat_administrators", chat_id: chatId } });
     } catch (error) {
       log("warn", `the command list was not registered: ${errorMessage(error)}`);
     }
-  };
-
-  const isAdmin = async (message) => {
-    if (message.sender_chat) return message.sender_chat.id === message.chat.id;
-    const userId = message.from?.id;
-    if (userId == null) return false;
-    const key = `${message.chat.id}:${userId}`;
-    const cached = admins.get(key);
-    if (cached && now().getTime() - cached.at < ADMIN_CACHE_MS) return cached.admin;
-    const member = await client.call("getChatMember", { chat_id: message.chat.id, user_id: userId });
-    const admin = ADMIN_STATUSES.has(member?.status);
-    admins.set(key, { admin, at: now().getTime() });
-    return admin;
   };
 
   const loadSuppliers = () => strapi.db.query(SUPPLIER_UID).findMany({ select: SUPPLIER_FIELDS, orderBy: { id: "asc" } });
@@ -227,8 +228,9 @@ const createCommandPoller = ({
     for (const supplier of suppliers) await reply(message, statusMessage(supplier, now(), { failedRetryMs }));
   };
 
-  const busyReason = (supplier) => {
-    if (pending.has(supplier.documentId) || isSupplierRunning(supplier.documentId) || isRunning(supplier, now())) {
+  const refusalReason = (supplier, { queued = false } = {}) => {
+    if (supplier.enabled !== true) return SUPPLIER_DISABLED;
+    if ((!queued && pending.has(supplier.documentId)) || isSupplierRunning(supplier.documentId) || isRunActive(supplier, now())) {
       return "перевірка вже триває";
     }
     const last = lastActivityAt(supplier);
@@ -237,37 +239,98 @@ const createCommandPoller = ({
     return null;
   };
 
-  const runInBackground = (suppliers, message, settings) => {
-    const commandThread = message.is_topic_message === true ? message.message_thread_id ?? null : null;
-    const elsewhere = commandThread !== settings.threadId;
+  const reportRun = async (supplier, message, settings, result) => {
+    if (topicOf(message) === settings.threadId) return;
     const link = topicLink(settings.chatId, settings.threadId);
+    await reply(message, runReportText(supplierName(supplier), result?.status, settings.threadId, link));
+  };
+
+  // Removing a supplier from the saved list and taking its run lock must commit together.
+  const runSupplier = async (work, supplier, rest, settings) => {
+    const { message } = work;
+    let started = false;
+    const lockWith = async (take) => {
+      started = await work.startNext(rest, take);
+      // A normal lock refusal sends a skipped-run report. A retired command must not send one.
+      if (!started && !work.held) throw new Error("the command is no longer active");
+      return started;
+    };
+    try {
+      const { result } = await runOne(supplier, { lockWith });
+      if (!started) {
+        const code = result?.reason?.code;
+        if (stopped || code === "run-cancelled") return "stopped";
+        if (code === "dealer-sample-running") return code;
+        if (!(await work.saveWaiting(rest))) return "lost";
+        started = true;
+      }
+      await reportRun(supplier, message, settings, result);
+    } catch (error) {
+      if (!started && !work.held) return "lost";
+      if (!started) throw error;
+      log("error", `the run of ${supplier.documentId} failed: ${errorMessage(error)}`);
+      try {
+        await reply(message, runFailedText(supplierName(supplier)));
+      } catch {}
+    }
+    return null;
+  };
+
+  // Suppliers waiting for a dealer sample get another turn after the others.
+  const runSuppliers = async (work, suppliers, settings) => {
+    const refuseRun = async (rest, text) => {
+      if (!(await work.saveWaiting(rest))) return;
+      await reply(work.message, text).catch((error) => log("warn", `a refused run was not answered: ${errorMessage(error)}`));
+    };
+    const samplesMet = new Map();
+    let left = [...suppliers];
+    while (left.length > 0 && !stopped) {
+      const [supplier, ...others] = left;
+      const { documentId } = supplier;
+      const rest = others.map((other) => other.documentId);
+      const current = (await loadSuppliers()).find((row) => row.documentId === documentId);
+      const reason = current ? refusalReason(current, { queued: true }) : SUPPLIER_GONE;
+      const held = reason === null ? await runSupplier(work, current, rest, settings) : null;
+      if (held === "stopped") break;
+      if (held === "dealer-sample-running") {
+        const met = (samplesMet.get(documentId) ?? 0) + 1;
+        samplesMet.set(documentId, met);
+        if (met < MAX_ATTEMPTS) {
+          if (!(await work.saveWaiting([...rest, documentId]))) return;
+          left = [...others, supplier];
+          continue;
+        }
+        await refuseRun(rest, notStartedText([supplierName(supplier)]));
+      } else if (reason !== null) await refuseRun(rest, refusedRunText(supplierName(supplier), reason));
+      if (!work.held) return;
+      pending.delete(documentId);
+      left = others;
+    }
+    await (work.waiting.length > 0 ? work.release() : work.finish());
+  };
+
+  const runInBackground = (work, suppliers, settings) => {
     for (const supplier of suppliers) pending.add(supplier.documentId);
     queue = queue.then(async () => {
-      for (const supplier of suppliers) {
-        try {
-          if (stopped) continue;
-          const { result } = await runOne(supplier);
-          if (elsewhere) {
-            const where = settings.threadId == null ? "у загальній темі" : `у темі звітів${link ? `: ${link}` : ""}`;
-            const outcome = STATUS_TEXT[result?.status] ?? result?.status ?? "невідомо";
-            await reply(message, `Готово: ${supplierName(supplier)} — ${outcome}. Звіт ${where}.`);
-          }
-        } catch (error) {
-          log("error", `the run of ${supplier.documentId} failed: ${errorMessage(error)}`);
-          try {
-            await reply(message, `Перевірка ${supplierName(supplier)} не вдалася, деталі в логах сервера.`);
-          } catch {}
-        } finally {
-          pending.delete(supplier.documentId);
-        }
+      try {
+        await runSuppliers(work, suppliers, settings);
+      } catch (error) {
+        log("error", `a /check was interrupted: ${errorMessage(error)}`);
+        await release(work);
+      } finally {
+        for (const supplier of suppliers) pending.delete(supplier.documentId);
       }
     });
   };
 
-  const check = async (message, args, settings) => {
+  const check = async (work, args, settings) => {
+    const { message } = work;
     const suppliers = await loadSuppliers();
     let targets;
-    if (args) {
+    if (work.waiting) {
+      targets = suppliers.filter((supplier) => work.waiting.includes(supplier.documentId));
+      if (targets.length === 0) return;
+    } else if (args) {
       const wanted = normalize(args);
       const match = suppliers.find((supplier) => normalize(supplier.name) === wanted);
       if (!match) {
@@ -290,7 +353,7 @@ const createCommandPoller = ({
     const started = [];
     const refused = [];
     for (const supplier of targets) {
-      const reason = busyReason(supplier);
+      const reason = refusalReason(supplier);
       if (reason) refused.push(`${supplierName(supplier)}: ${reason}`);
       else started.push(supplier);
     }
@@ -299,78 +362,204 @@ const createCommandPoller = ({
       lines.push(`Запустив перевірку: ${started.map(supplierName).join(", ")}. Звіт прийде в тему звітів, коли перевірка закінчиться.`);
     }
     if (refused.length > 0) lines.push(started.length > 0 ? "Не запущено:" : "Перевірку не запущено:", ...refused.map((line) => `• ${line}`));
-    if (started.length > 0) runInBackground(started, message, settings);
+    if (started.length > 0) {
+      if (!(await work.saveWaiting(started.map((supplier) => supplier.documentId)))) return;
+      inBackground.add(work);
+      runInBackground(work, started, settings);
+    }
     await reply(message, lines.join("\n"));
   };
 
-  const runItemCommand = async (message, command) => {
-    let lines;
-    try {
-      lines = await itemCommands[command.name](strapi, command.args);
-    } catch (error) {
-      log("error", `/${command.name} failed: ${errorMessage(error)}`);
-      lines = [`Не вдалося виконати /${command.name}, деталі в логах сервера.`];
-    }
-    for (const text of splitMessages(lines)) await reply(message, text);
+  /** A /check that cannot be resumed any more: names the suppliers it had not started. */
+  const reportInterrupted = async (work, textOf) => {
+    const names = (await loadSuppliers()).filter((supplier) => work.waiting.includes(supplier.documentId)).map(supplierName);
+    if (names.length > 0) await reply(work.message, textOf(names));
   };
 
-  const refuse = async (message, text) => {
+  const isLastAttempt = (work) => work.attempts >= MAX_ATTEMPTS;
+
+  /** Changes the database and answers with the lines `change` resolves with. A failure is answered on the last attempt. */
+  const runChange = async (work, name, change) => {
+    let lines;
+    try {
+      const result = await work.commit(change);
+      if (!result.committed) return;
+      lines = result.value;
+    } catch (error) {
+      if (!isLastAttempt(work)) throw error;
+      log("error", `/${name} failed: ${errorMessage(error)}`);
+      lines = [failedText(name)];
+    }
+    for (const text of splitMessages(lines)) await reply(work.message, text);
+  };
+
+  const refuse = async (work, text) => {
+    if (!(await work.finish())) return;
+    const { message } = work;
     const senderKey = `${message.chat.id}:${message.from?.id ?? message.sender_chat?.id}`;
-    const last = refusedAt.get(senderKey);
-    if (last !== undefined && now().getTime() - last < ADMIN_CACHE_MS) return;
-    refusedAt.set(senderKey, now().getTime());
+    const at = now().getTime();
+    const until = refusedUntil.get(senderKey);
+    if (until !== undefined && at < until) return;
+    setSenderExpiry(refusedUntil, senderKey, at, REFUSAL_INTERVAL_MS);
     await reply(message, text);
   };
 
-  const bindReviews = async (message, settings) => {
-    const threadId = message.is_topic_message === true ? message.message_thread_id ?? null : null;
-    await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).update({ where: { id: settings.id }, data: { reviewsThreadId: threadId } });
-    await reply(message, `Готово: нові відгуки приходитимуть у ${threadId === null ? "загальну тему" : "цю тему"}.`);
+  const bindReviews = (message) => async (reviseFollowing) => {
+    const threadId = topicOf(message);
+    const { count } = await strapi.db.query(SUPPLIER_WATCH_SETTINGS_UID).updateMany({
+      where: { id: message.settingsId }, data: { reviewsThreadId: threadId },
+    });
+    if (count !== 1) throw new Error("the reviews topic was not saved");
+    // Later commands should follow our own committed binding, even after a restart.
+    if (threadId !== message.expectedReviewsThreadId) {
+      await reviseFollowing((next) => {
+        if (next?.settingsId !== message.settingsId || next.chat?.id !== message.chat.id) return null;
+        if (next.expectedReviewsThreadId !== message.expectedReviewsThreadId) return null;
+        return { ...next, expectedReviewsThreadId: threadId };
+      });
+    }
+    return [reviewsTopicText(threadId)];
   };
 
-  const handle = async (message, settings) => {
-    if (!message || String(message.chat?.id) !== settings.chatId) return;
-    if (Number.isFinite(message.date) && now().getTime() - message.date * 1000 > MAX_COMMAND_AGE_MS) return;
-    const review = { client, isAdmin, reply, refuse, now };
+  /** False for a command that may not run any more: another chat, too old, or tried too many times. */
+  const mayRun = async (work, settings) => {
+    const { message } = work;
+    if (!sameGroup(message, settings)) return false;
+    const stale = isStale(message, now());
+    if (!stale && work.attempts <= MAX_ATTEMPTS) return true;
+    if (work.waiting?.length > 0) await reportInterrupted(work, stale ? interruptedText : notStartedText);
+    else if (!stale) log("warn", `message ${message.message_id} was dropped after ${MAX_ATTEMPTS} attempts`);
+    return false;
+  };
+
+  const handle = async (work) => {
+    const { message, apply, applied } = work;
+    if (!message) return;
+    const settings = applied ? null : await readSettings(strapi);
+    // A saved change was allowed when it was made; only what follows it is left.
+    if (!applied && !(await mayRun(work, settings))) return;
+    const fresh = work.attempts > 1 || !justReceived.has(work.updateKey);
+    const checkAdmin = (sender) => sender.sender_chat
+      ? sender.sender_chat.id === sender.chat.id
+      : isAdmin(sender.chat.id, sender.from?.id, fresh);
+    const review = {
+      client, isAdmin: checkAdmin, reply, refuse: (_, text) => refuse(work, text),
+      now, apply, applied, lastAttempt: isLastAttempt(work),
+    };
     if (await handleReviewCommand(strapi, message, review)) return;
     const command = parseCommand(message.text, botUsername);
     if (!command || !COMMANDS.some((entry) => entry.command === command.name)) return;
-    if (!(await isAdmin(message))) {
-      await refuse(message, REFUSAL_TEXT);
+    if (!(await checkAdmin(message))) {
+      await refuse(work, REFUSAL_TEXT);
       return;
     }
-    if (command.name === "help") await reply(message, HELP_TEXT);
-    else if (command.name === "reviews") await bindReviews(message, settings);
+    if (command.name === "help") await reply(message, supplierCommands ? HELP_TEXT : REVIEW_HELP_TEXT);
+    else if (command.name === "reviews") {
+      message.settingsId ??= settings.id;
+      if (!Object.hasOwn(message, "expectedReviewsThreadId")) message.expectedReviewsThreadId = settings.reviewsThreadId;
+      await runChange(work, command.name, bindReviews(message));
+    } else if (!supplierCommands) await reply(message, MONITORING_OFF_TEXT);
     else if (command.name === "status") await status(message);
-    else if (command.name === "check") await check(message, command.args, settings);
-    else await runItemCommand(message, command);
+    else if (command.name === "check") await check(work, command.args, settings);
+    else await runChange(work, command.name, () => itemCommands[command.name](strapi, command.args));
+  };
+
+  const release = async (work) => {
+    try {
+      await work.release();
+    } catch (error) {
+      log("warn", `a command was not released and waits for its lease to end: ${errorMessage(error)}`);
+    }
+  };
+
+  /** Resolves false when the command is not done yet, here or in another process. */
+  const run = async (work) => {
+    let again = false;
+    try {
+      await handle(work);
+    } catch (error) {
+      log("warn", `a command was not handled: ${errorMessage(error)}`);
+      again = work.held && !answered.has(work.message) && work.attempts < MAX_ATTEMPTS && isTransient(error);
+    }
+    if (inBackground.has(work)) return true;
+    if (!again) return work.finish();
+    await release(work);
+    return false;
+  };
+
+  const runSaved = async () => {
+    const waiting = new Set();
+    for (const row of await store.unfinished()) {
+      if (stopped) return;
+      const key = orderKey(row.message, botUsername);
+      if (key !== null && waiting.has(key)) continue;
+      const work = await store.claim(row);
+      const done = work !== null && (await run(work));
+      if (!done && key !== null) waiting.add(key);
+    }
+  };
+
+  const isCommand = (message, settings) => {
+    if (!message || String(message.chat?.id) !== settings.chatId || isStale(message, now())) return false;
+    if (parseReviewCommand(message.text)) return Number.isSafeInteger(message.reply_to_message?.message_id);
+    const command = parseCommand(message.text, botUsername);
+    return command !== null && COMMANDS.some((entry) => entry.command === command.name);
+  };
+
+  const selectUpdates = async (updates, beforePoll) => {
+    const current = await readSettings(strapi, { lock: true });
+    const expected = current.chatId === beforePoll.chatId ? beforePoll : current;
+    return updates
+      .filter((update) => isCommand(update.message, current))
+      .map((update) => ({ updateId: Number(update.update_id), message: storedMessage(update.message, expected, botUsername) }))
+      .sort((a, b) => a.updateId - b.updateId);
+  };
+
+  const receive = async (settings) => {
+    justReceived = new Set();
+    const offset = Math.max(memoryOffset ?? 0, (await store.nextUpdateId()) ?? 0) || null;
+    const updates = await client.call("getUpdates", { ...(offset ? { offset } : {}), timeout: 0, allowed_updates: ["message"] });
+    if (!Array.isArray(updates) || updates.length === 0) return;
+    const next = Math.max(...updates.map((update) => Number(update.update_id) || 0)) + 1;
+    // Telegram may restart the ids lower after a week without updates, and only then answers below the offset.
+    const restarted = offset !== null && next <= offset;
+    try {
+      const commands = await store.save(() => selectUpdates(updates, settings), { next, restarted });
+      justReceived = new Set(commands.map(({ updateId }) => store.keyOf(updateId)));
+    } catch (error) {
+      throw new Error(`the received updates were not saved and will be read again: ${failureText(error)}`);
+    }
+    memoryOffset = next;
+  };
+
+  const cleanUp = async () => {
+    const at = now().getTime();
+    if (cleanedUpAt !== null && at - cleanedUpAt < CLEAN_UP_EVERY_MS) return;
+    cleanedUpAt = at;
+    try {
+      await store.deleteOld();
+    } catch (error) {
+      log("warn", `old commands were not deleted: ${errorMessage(error)}`);
+    }
   };
 
   const poll = async () => {
     if (stopped) return;
     try {
+      await cleanUp();
       const settings = await readSettings(strapi);
       if (!settings.chatId) return;
       await setUp(settings.chatId);
-      const offset = Math.max(memoryOffset ?? 0, settings.offset ?? 0) || null;
-      const updates = await client.call("getUpdates", { ...(offset ? { offset } : {}), timeout: 0, allowed_updates: ["message"] });
+      let failure = null;
+      try {
+        await receive(settings);
+      } catch (error) {
+        failure = error;
+      }
+      await runSaved();
+      if (failure) throw failure;
       if (lastError) log("info", "polling works again");
       lastError = null;
-      if (!Array.isArray(updates) || updates.length === 0) return;
-      memoryOffset = Math.max(...updates.map((update) => Number(update.update_id) || 0)) + 1;
-      try {
-        await saveOffset(strapi, settings.id, memoryOffset);
-      } catch (error) {
-        log("error", `the update offset was not saved: ${errorMessage(error)}`);
-      }
-      for (const update of updates) {
-        if (stopped) break;
-        try {
-          await handle(update.message, settings);
-        } catch (error) {
-          log("warn", `a command was not handled: ${errorMessage(error)}`);
-        }
-      }
     } catch (error) {
       const text = errorMessage(error);
       if (text !== lastError) log("warn", `polling failed: ${text}`);
@@ -384,6 +573,8 @@ const createCommandPoller = ({
       stopped = true;
     },
     idle: () => queue,
+    /** After a stop: lets another process continue the commands this one still holds. */
+    release: () => store.releaseHeld().catch((error) => log("warn", `held commands were not released: ${errorMessage(error)}`)),
     get pending() {
       return new Set(pending);
     },
@@ -402,7 +593,7 @@ const cooldownMsOf = (strapi) => {
   return Number.isFinite(value) && value >= 0 ? value : DEFAULT_COOLDOWN_MS;
 };
 
-const startCommandPoller = (strapi, { fetchImpl = globalThis.fetch, setTimer, clearTimer } = {}) => {
+const startCommandPoller = (strapi, { fetchImpl = globalThis.fetch, setTimer, clearTimer, supplierCommands = true } = {}) => {
   const previous = pollers.get(strapi);
   if (previous) {
     previous.poller.stop();
@@ -418,6 +609,7 @@ const startCommandPoller = (strapi, { fetchImpl = globalThis.fetch, setTimer, cl
     client: createTelegramClient({ token, fetchImpl, timeoutMs: timeoutMsOf(strapi) }),
     cooldownMs: cooldownMsOf(strapi),
     failedRetryMs: failedRetryMsOf(strapi),
+    supplierCommands,
   });
   const loop = createScheduler({
     tick: poller.poll,
@@ -440,6 +632,7 @@ const stopCommandPoller = async (strapi) => {
   entry.poller.stop();
   entry.loop.stop();
   await entry.loop.idle();
+  await entry.poller.release();
 };
 
 module.exports = {

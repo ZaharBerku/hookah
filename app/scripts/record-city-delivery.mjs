@@ -1,32 +1,23 @@
 // Records Nova Poshta delivery facts for the city pages into src/utils/catalog/cityDelivery.json.
 // Run by hand from app/: node scripts/record-city-delivery.mjs
+// For a subset add --only=kyiv,lviv --output=/absolute/path/to/delivery.json
 // Reads NOVA_API_KEY (or NEXT_PUBLIC_NOVA_API_KEY); the methods used also answer without a key.
-import { writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { readFile, rename, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
-const API = process.env.NOVA_API || "https://api.novaposhta.ua/v2.0/json/";
+const OFFICIAL_API = "https://api.novaposhta.ua/v2.0/json/";
+const API = process.env.NOVA_API || OFFICIAL_API;
 const API_KEY =
   process.env.NOVA_API_KEY || process.env.NEXT_PUBLIC_NOVA_API_KEY || "";
-const OUTPUT = new URL(
-  "../src/utils/catalog/cityDelivery.json",
-  import.meta.url
+const OUTPUT = fileURLToPath(
+  new URL("../src/utils/catalog/cityDelivery.json", import.meta.url)
 );
-
-const SENDER = { slug: "kyiv", name: "Київ", area: "Київська" };
-
-const CITIES = [
-  SENDER,
-  { slug: "kharkiv", name: "Харків", area: "Харківська" },
-  { slug: "lviv", name: "Львів", area: "Львівська" },
-  { slug: "odesa", name: "Одеса", area: "Одеська" },
-  { slug: "dnipro", name: "Дніпро", area: "Дніпропетровська" },
-  { slug: "zaporizhzhia", name: "Запоріжжя", area: "Запорізька" },
-  { slug: "vinnytsia", name: "Вінниця", area: "Вінницька" },
-  { slug: "zhytomyr", name: "Житомир", area: "Житомирська" },
-  { slug: "khmelnytskyi", name: "Хмельницький", area: "Хмельницька" },
-  { slug: "poltava", name: "Полтава", area: "Полтавська" },
-  { slug: "cherkasy", name: "Черкаси", area: "Черкаська" },
-  { slug: "rivne", name: "Рівне", area: "Рівненська" }
-];
+const CITIES = createRequire(import.meta.url)("./nova-cities.uk.json");
+const SENDER = CITIES.find(({ slug }) => slug === "kyiv");
 
 // A typical order of each LANDING_SECTIONS key: weight in kg and declared value in UAH.
 const PARCELS = {
@@ -39,11 +30,17 @@ const PARCELS = {
 
 const CARGO_TYPE = "9a68df70-0267-42a8-bb5c-37f427e36ee4";
 
+class RecordingError extends Error {}
+
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const call = async (modelName, calledMethod, methodProperties) => {
   for (let attempt = 1; ; attempt++) {
+    await pause(attempt === 1 ? 1000 : 2000 * (attempt - 1));
     try {
       const response = await fetch(API, {
         method: "POST",
+        redirect: "error",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           apiKey: API_KEY,
@@ -53,18 +50,17 @@ const call = async (modelName, calledMethod, methodProperties) => {
         })
       });
       const body = await response.json();
-      if (!body.success) {
-        throw new Error(`${calledMethod}: ${body.errors?.join("; ")}`);
-      }
-      return body;
-    } catch (error) {
-      if (attempt >= 3) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+      if (response.ok && body.success === true && Array.isArray(body.data))
+        return body;
+    } catch {
+      // Network and parsing errors may contain credentials.
     }
+    if (attempt === 3)
+      throw new RecordingError(`Failed to call ${calledMethod}`);
   }
 };
 
-const cityRef = async ({ name, area }) => {
+const cityRef = async ({ slug, name, area, settlementType }) => {
   const { data } = await call("Address", "getCities", {
     FindByString: name,
     Limit: "50"
@@ -73,22 +69,43 @@ const cityRef = async ({ name, area }) => {
     (city) =>
       city.Description === name &&
       city.AreaDescription === area &&
-      city.SettlementTypeDescription === "місто"
+      city.SettlementTypeDescription === settlementType
   );
-  if (!match) throw new Error(`No Nova Poshta city for ${name}`);
+  if (!settlementType || typeof match?.Ref !== "string" || !match.Ref.trim())
+    throw new RecordingError(`No matching city for ${slug}`);
   return match.Ref;
 };
 
 const warehouses = async (ref) => {
-  const all = [];
+  const points = new Map();
+  let expected;
   for (let page = 1; ; page++) {
-    const { data } = await call("Address", "getWarehouses", {
+    const { data, info } = await call("Address", "getWarehouses", {
       CityRef: ref,
       Limit: "500",
       Page: String(page)
     });
-    all.push(...data);
-    if (data.length < 500) return all;
+    const total = Number(info?.totalCount);
+    expected ??= total;
+    if (
+      !Number.isSafeInteger(total) ||
+      total !== expected ||
+      !data.length ||
+      points.size + data.length > total
+    )
+      throw new RecordingError("Incomplete or inconsistent warehouse list");
+    for (const point of data) {
+      if (point?.CityRef !== ref)
+        throw new RecordingError("Warehouse belongs to another city");
+      if (
+        typeof point.Ref !== "string" ||
+        !point.Ref.trim() ||
+        points.has(point.Ref)
+      )
+        throw new RecordingError("Invalid or repeated warehouse reference");
+      points.set(point.Ref, point);
+    }
+    if (points.size === expected) return [...points.values()];
   }
 };
 
@@ -138,9 +155,22 @@ const daysFor = async (sender, recipient, serviceType, sendDate) => {
     ServiceType: serviceType,
     DateTime: formatDate(sendDate)
   });
-  const delivered = new Date(data[0].DeliveryDate.date.slice(0, 10));
-  const sent = new Date(sendDate.toISOString().slice(0, 10));
-  return Math.round((delivered - sent) / 86_400_000);
+  const date = data[0]?.DeliveryDate?.date?.slice(0, 10);
+  const delivered = new Date(date);
+  const sent = Date.UTC(
+    sendDate.getFullYear(),
+    sendDate.getMonth(),
+    sendDate.getDate()
+  );
+  const days = (delivered.getTime() - sent) / 86_400_000;
+  if (
+    !Number.isInteger(days) ||
+    days < 0 ||
+    days > 5 ||
+    delivered.toISOString().slice(0, 10) !== date
+  )
+    throw new RecordingError("Invalid delivery date");
+  return days;
 };
 
 const deliveryDays = async (sender, recipient, serviceType, sendDates) => {
@@ -163,14 +193,33 @@ const price = async (sender, recipient, serviceType, { weight, cost }) => {
     CargoType: "Parcel",
     SeatsAmount: "1"
   });
-  return data[0].Cost;
+  const quote = data[0]?.Cost;
+  if (!Number.isFinite(quote) || quote <= 0)
+    throw new RecordingError("Invalid delivery price");
+  return quote;
 };
 
-const recordedAt = new Date();
-const sendDates = nextWeekdays(recordedAt);
-const senderRef = await cityRef(SENDER);
-const cities = {};
-for (const city of CITIES) {
+export const mergeRecording = (previous, updates, date) => {
+  const cities = { ...previous.cities };
+  for (const [slug, facts] of Object.entries(updates))
+    cities[slug] = { ...facts, recordedAt: date };
+  return { ...previous, cities };
+};
+
+const options = (args) => {
+  if (!args.length) return { cities: CITIES, output: OUTPUT };
+  const only = args.find((arg) => arg.startsWith("--only="))?.slice(7);
+  const output = args.find((arg) => arg.startsWith("--output="))?.slice(9);
+  if (args.length !== 2 || !only || !output || !isAbsolute(output))
+    throw new RecordingError("Expected --only=slug,slug --output=absolutePath");
+  const slugs = only.split(",");
+  const cities = CITIES.filter(({ slug }) => slugs.includes(slug));
+  if (cities.length !== slugs.length)
+    throw new RecordingError("Unknown or repeated city");
+  return { cities, output };
+};
+
+const record = async (city, senderRef, sendDates) => {
   const ref = city === SENDER ? senderRef : await cityRef(city);
   const prices = {};
   for (const [section, parcel] of Object.entries(PARCELS)) {
@@ -179,7 +228,7 @@ for (const city of CITIES) {
       courier: await price(senderRef, ref, "WarehouseDoors", parcel)
     };
   }
-  cities[city.slug] = {
+  const facts = {
     ref,
     days: {
       branch: await deliveryDays(
@@ -193,22 +242,60 @@ for (const city of CITIES) {
     prices,
     ...countWarehouses(await warehouses(ref))
   };
-  console.log(city.slug, JSON.stringify(cities[city.slug]));
-}
-// NP quotes Kyiv parcels for the day they are sent; the shop's Kyiv orders arrive the next day.
-cities[SENDER.slug].days = { branch: 1, courier: 1 };
+  if (!facts.branches) throw new RecordingError(`No branches for ${city.slug}`);
+  // Kyiv orders arrive the next day even when the carrier quotes same-day delivery.
+  if (city === SENDER) facts.days = { branch: 1, courier: 1 };
+  return facts;
+};
 
-await writeFile(
-  OUTPUT,
-  `${JSON.stringify(
-    {
-      recordedAt: recordedAt.toISOString().slice(0, 10),
-      sender: SENDER.slug,
-      parcels: PARCELS,
-      cities
-    },
-    null,
-    2
-  )}\n`
-);
-console.log(`Wrote ${OUTPUT.pathname}`);
+const main = async (args) => {
+  const { cities, output } = options(args);
+  if (API_KEY && new URL(API).origin !== new URL(OFFICIAL_API).origin)
+    throw new RecordingError("Unexpected API origin");
+
+  let previous;
+  if (args.length) {
+    previous = JSON.parse(await readFile(OUTPUT, "utf8"));
+    if (
+      previous?.sender !== SENDER.slug ||
+      !isDeepStrictEqual(previous.parcels, PARCELS)
+    )
+      throw new RecordingError("Incompatible sender or parcels");
+    if (!previous.recordedAt || !previous.cities?.[SENDER.slug])
+      throw new RecordingError("Incomplete delivery snapshot");
+  }
+
+  const now = new Date();
+  const recordedAt = now.toISOString().slice(0, 10);
+  const sendDates = nextWeekdays(now);
+  const senderRef = await cityRef(SENDER);
+  const updates = {};
+  for (const city of cities)
+    updates[city.slug] = await record(city, senderRef, sendDates);
+
+  const document = previous
+    ? mergeRecording(previous, updates, recordedAt)
+    : { recordedAt, sender: SENDER.slug, parcels: PARCELS, cities: updates };
+  const temporary = `${output}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, `${JSON.stringify(document, null, 2)}\n`, {
+      flag: "wx"
+    });
+    await rename(temporary, output);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+};
+
+if (import.meta.main) {
+  try {
+    await main(process.argv.slice(2));
+  } catch (error) {
+    console.error(
+      error instanceof RecordingError
+        ? error.message
+        : "Delivery recording failed"
+    );
+    process.exitCode = 1;
+  }
+}

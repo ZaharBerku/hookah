@@ -2,7 +2,21 @@
 
 const { errors } = require("@strapi/utils");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID } = require("../../../supplier-watch/content-types");
+const { toTime } = require("../../../supplier-watch/freshness");
 const { PRODUCT_UID, UPDATE, requestAbility } = require("../../../supplier-watch/permissions");
+
+const LOCK_FIELDS = ["runOwner", "runLeaseUntil"];
+const RUN_FIELDS = [
+  ...LOCK_FIELDS,
+  "lastRunAt",
+  "lastRunStatus",
+  "lastRunSummary",
+  "lastFullRunAt",
+  "lastFullRunStatus",
+  "lastScheduledRunAt",
+  "lastScheduledRunStatus",
+];
+const SHOWN_RUN = ["lastRunAt", "lastRunStatus"];
 
 /** A supplier with items cannot be deleted, so no item is left without its supplier. */
 const supplierDeleteGuardMiddleware = (strapi) => async (context, next) => {
@@ -37,4 +51,49 @@ const supplierApplyModeGuardMiddleware = (strapi) => async (context, next) => {
   return next();
 };
 
-module.exports = { supplierApplyModeGuardMiddleware, supplierDeleteGuardMiddleware };
+// Read from the request, because the update no longer has the fields the editor's role may not change.
+const sentForm = (strapi, documentId) => {
+  const ctx = strapi.requestContext?.get?.();
+  const { model, id } = ctx?.params ?? {};
+  return model === SUPPLIER_UID && id === documentId ? ctx.request.body : null;
+};
+
+// Locks the row, so a run cannot end before the transaction does.
+const isLastRun = async (strapi, documentId, { lastRunAt, lastRunStatus }) => {
+  const row = await strapi.db.queryBuilder(SUPPLIER_UID).select(SHOWN_RUN).where({ documentId }).first().forUpdate().execute();
+  return toTime(row?.lastRunAt) === toTime(lastRunAt) && (row?.lastRunStatus ?? null) === (lastRunStatus ?? null);
+};
+
+// A full form can echo a blank schedule. Only clear it if the run shown is still current.
+const saveEmptySchedule = (strapi, params, data, next) => {
+  const form = sentForm(strapi, params.documentId);
+  const namesOnlyChanges = !form || Object.keys(form).length === 1;
+  const sent = form ?? params.data;
+  const shown = SHOWN_RUN.filter((field) => Object.hasOwn(sent, field));
+  if (shown.length === SHOWN_RUN.length) {
+    return strapi.db.transaction(async () => {
+      if (await isLastRun(strapi, params.documentId, sent)) data.lastScheduledRunAt = null;
+      return next();
+    });
+  }
+  if (shown.length === 0 && namesOnlyChanges) data.lastScheduledRunAt = null;
+  return next();
+};
+
+// The watch owns run state. Stale admin forms could otherwise revive a finished run or end an active one.
+const supplierRunFieldsMiddleware = (strapi) => async (context, next) => {
+  const { uid, action, params } = context;
+  if (uid !== SUPPLIER_UID) return next();
+  if (action === "clone") {
+    const empty = Object.fromEntries(RUN_FIELDS.map((field) => [field, null]));
+    context.params = { ...params, data: { ...params.data, ...empty } };
+  } else if (params?.data && ["create", "update"].includes(action)) {
+    const data = { ...params.data };
+    for (const field of action === "update" ? RUN_FIELDS : LOCK_FIELDS) delete data[field];
+    context.params = { ...params, data };
+    if (action === "update" && params.data.lastScheduledRunAt === null) return saveEmptySchedule(strapi, params, data, next);
+  }
+  return next();
+};
+
+module.exports = { supplierApplyModeGuardMiddleware, supplierDeleteGuardMiddleware, supplierRunFieldsMiddleware };

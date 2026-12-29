@@ -98,6 +98,7 @@ beforeEach(() => {
   toasts = [];
   cart = {
     cleared: 0,
+    orderItems: [{ compositeId: "10-bamboo", quantity: 2 }],
     promocode: null,
     hasUnavailableItems: false,
     unavailableItems: [],
@@ -111,6 +112,8 @@ beforeEach(() => {
       this.selectedProducts = {};
     }
   };
+  const { CartPromo } = load(resolve(src, "stores/cartPromo.ts"));
+  cart.promo = new CartPromo(cart);
   modal = {
     opened: [],
     showSpinner: () => {},
@@ -126,12 +129,15 @@ afterEach(() => {
 const render = (props) =>
   renderToStaticMarkup(React.createElement(CheckoutPage, props));
 
-test("checkout sends the remembered discount for authoritative validation before a browser read succeeds", async () => {
+test("checkout waits for a remembered promo to be priced before sending an order", async () => {
   savedCode = "SPRING";
   render({});
   answers.push({ status: 200, body: {} });
   await formik.onSubmit(values);
-  assert.equal(requests[0].body.promocode, "SPRING");
+  assert.equal(requests.length, 0);
+  assert.equal(helpers.readPendingOrderKey(), null);
+  assert.equal(cart.promo.input, "SPRING");
+  assert.equal(cart.promo.blocked, true);
 });
 
 test("the checkout warns up front only while orders are paused", () => {
@@ -166,6 +172,30 @@ test("a paused answer keeps the key, the cart and the form for a later retry", a
   assert.equal(cart.cleared, 1);
   assert.deepEqual(modal.opened, ["completed"]);
   assert.equal(helpers.readPendingOrderKey(), null);
+});
+
+test("an order above the phone limit names the time and keeps the key, the cart and the form", async () => {
+  render({});
+  answers.push({
+    status: 429,
+    body: { error: "ORDER_LIMIT", retryAfterSeconds: 1500 }
+  });
+  await formik.onSubmit(values);
+  assert.deepEqual(
+    toasts.map(({ message }) => message),
+    ["CheckOut.orderLimit"]
+  );
+  assert.ok(toasts[0].options.duration >= 10_000);
+  assert.equal(cart.cleared, 0);
+  assert.deepEqual(modal.opened, []);
+  assert.equal(formik.resets, 0);
+  const key = requests[0].body.idempotencyKey;
+  assert.equal(helpers.readPendingOrderKey(), key);
+
+  answers.push({ status: 200, body: {} });
+  await formik.onSubmit(values);
+  assert.equal(requests[1].body.idempotencyKey, key);
+  assert.equal(cart.cleared, 1);
 });
 
 test("the paused message exists in every locale", () => {
@@ -212,4 +242,33 @@ test("a cart refreshed moments ago goes straight to the order without another st
   answers.push({ status: 200, body: {} });
   await formik.onSubmit(values);
   assert.equal(reads, mountReads + 1);
+});
+
+test("a stock check cannot submit a quantity that changed after confirmation", async () => {
+  let finish;
+  cart.refetchProductsInTheCart = () =>
+    new Promise((resolve) => {
+      finish = resolve;
+    });
+  render({});
+  const pending = formik.onSubmit(values);
+  cart.orderItems = [{ compositeId: "10-bamboo", quantity: 3 }];
+  cart.selectedProducts["10-bamboo"].quantity = 3;
+  finish(true);
+  await pending;
+  assert.equal(requests.length, 0);
+  assert.equal(helpers.readPendingOrderKey(), null);
+});
+
+test("an older pending key survives a remembered code check even before stock or a preview is ready", async () => {
+  helpers.savePendingOrderKey("old-tab-123");
+  savedCode = "SPRING";
+  cart.hasUnavailableItems = true;
+  render({});
+  answers.push({ status: 200, body: { ok: true } });
+  await formik.onSubmit(values);
+  assert.equal(requests[0].body.idempotencyKey, "old-tab-123");
+  assert.equal(requests[0].body.promocode, "SPRING");
+  assert.equal(requests[0].body.replayOnly, true);
+  assert.equal(helpers.readPendingOrderKey(), null);
 });

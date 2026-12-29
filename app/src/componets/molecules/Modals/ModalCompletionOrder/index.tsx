@@ -3,22 +3,26 @@ import { Modal } from "@/componets/atoms/Modal";
 import { useTranslations } from "next-intl";
 import { FC, useId } from "react";
 
+import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import { useRouter } from "@/utils/navigation";
 
 export interface ModalCompletionOrderProps {
   onClose: () => void;
   open: boolean;
+  data?: { confirmation: string; basketChanged: boolean };
 }
 
 const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
   open,
-  onClose
+  onClose,
+  data
 }) => {
   const titleId = useId();
   const t = useTranslations("CheckOut");
+  const messages = useCheckoutReadMessages();
   const router = useRouter();
   const handleReturnToShopping = () => {
-    router.replace("/");
+    if (!data?.basketChanged) router.replace("/");
     onClose();
   };
 
@@ -49,12 +53,15 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
       </Modal.Header>
       <Modal.Body>
         <h2 id={titleId} className="text-black text-xl text-center font-bold">
-          {t("accepted")} <br /> {t("managerContact")}
+          {data?.confirmation ?? t("accepted")} <br />
+          {data?.basketChanged
+            ? messages.previousBasketAccepted
+            : t("managerContact")}
         </h2>
       </Modal.Body>
       <Modal.Footer className="flex gap-2.5 w-full">
         <Button onClick={handleReturnToShopping} full>
-          {t("backToShopping")}
+          {data?.basketChanged ? messages.backToCheckout : t("backToShopping")}
         </Button>
       </Modal.Footer>
     </Modal>

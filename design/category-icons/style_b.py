@@ -1,7 +1,7 @@
 # Builds the style B category icon set (thin 1px outline) from gen_category_icons.py.
 # Run from the repo root: python3 design/category-icons/style_b.py
 # Reads src/cat-hookah.svg and src/cat-coal.svg (hand-drawn bases).
-# Writes design/category-icons/svg/*.svg and copies the homepage tiles to app/public/icons/categories/.
+# Writes design/category-icons/svg/*.svg and copies storefront icons to app/public/icons/categories/.
 import importlib.util, os, shutil, sys, xml.etree.ElementTree as ET
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -23,8 +23,14 @@ def puck(cx, cy, rx=17, h=9, handle=True):
     s += E(cx-rx*0.45, cy, rx*0.17, ry*0.32, O)+E(cx+rx*0.45, cy, rx*0.17, ry*0.32, O)+E(cx, cy-ry*0.5, rx*0.17, ry*0.3, O)+E(cx, cy+ry*0.5, rx*0.17, ry*0.3, O)+E(cx, cy, rx*0.1, ry*0.2, K)
     return s
 
-# New drawings chosen by the owner on Dec 19
 OVR = {
+ "cat-mixtures": g("rotate(-50 42 22)", P("M21 22v5a21 8 0 0 0 42 0v-5", G)
+   + E(42, 22, 21, 8, L) + E(42, 22, 16.5, 5, G) + HL("M35 19q7-2 13 0"))
+   + P("M5 30v19a22 8 0 0 0 44 0V30", O)
+   + P("M5 45v4a22 8 0 0 0 44 0v-4a22 8 0 0 1-44 0z", L)
+   + HL("M10 38v6") + E(27, 30, 22, 8.5, L)
+   + P("M9 30l3-4 5-1 2-4 6 1 4-4 5 4 4-1 2 4 4 2 1 3c-1 8-35 8-36 0z", "#542B1A")
+   + line("M16 30l4-2m5 3 4 1m0-8 3 2m4 4 3-1", 2.6, O),
  "chasha": P("M9 12C9 24 15 30 23 32L21 53c0 3 2 5 5 5h12c3 0 5-2 5-5L41 32C49 30 55 24 55 12z", O)
    + line("M22.6 37h18.8M22 44h20M21.4 50.5h21.2", 3.2, K) + E(32, 12, 23, 5.5, L) + E(32, 12, 18, 3.6, "#C9C9C9") + HL("M13 17c1 5 3 9 7 11"),
  "kalaudi": heat([22, 30, 38], 15) + puck(30, 30, 19, 11),
@@ -73,7 +79,8 @@ def main():
         thin(os.path.join(tmp, f), os.path.join(out, f))
     shutil.rmtree(tmp)
     for pub, k in {"accessory": "cat-accessory", "bonhy": "bonhy", "chasha": "chasha", "coal": "cat-coal", "hookah": "cat-hookah",
-                   "kalaudi": "kalaudi", "kolbi": "kolbi", "new": "cat-new", "shlangi": "shlangi"}.items():
+                   "kalaudi": "kalaudi", "kolbi": "kolbi", "new": "cat-new", "shlangi": "shlangi",
+                   "mixtures": "cat-mixtures", "pod": "pod-systemy"}.items():
         shutil.copy(os.path.join(out, k+".svg"), os.path.join(PUB, pub+".svg"))
     print(len(os.listdir(out)), "icons")
 

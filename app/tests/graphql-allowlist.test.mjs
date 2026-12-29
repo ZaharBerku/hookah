@@ -13,7 +13,7 @@ import {
 const previousDocuments = JSON.parse(
   readFileSync(resolve(src, "lib/previousGraphqlDocuments.json"), "utf8")
 );
-const { isAllowedGraphqlRequest } = load(
+const { findAllowedGraphqlOperation, isAllowedGraphqlRequest } = load(
   resolve(src, "lib/graphqlAllowlist.ts")
 );
 const schema = load(resolve(src, "query/schema.ts"));
@@ -32,8 +32,163 @@ test("the proxy accepts the Strapi 5 documents the browser sends", () => {
     const query = print(document);
     assert.match(query, /_connection\(/);
     assert.equal(
-      isAllowedGraphqlRequest(query, { locale: "uk", name: "Cola", limit: 10 }),
+      isAllowedGraphqlRequest(query, {
+        locale: "uk",
+        name: "Cola",
+        limit: 10,
+        pageSize: 48
+      }),
       true
+    );
+  }
+});
+
+test("the cart requests all 20 lines and the proxy still accepts the previous checkout document", () => {
+  const current = print(schema.GET_PRODUCTS_BY_COMPOSITE_ID_QUERY);
+  assert.match(current, /pagination: \{limit: 20\}/);
+  const compositeIds = Array.from({ length: 20 }, (_, i) => `${i}-cup`);
+  const variables = { locale: "uk", compositeIds };
+  for (const query of [current, previousDocuments.GetProductsByCompositeId]) {
+    const operation = findAllowedGraphqlOperation(query, variables);
+    assert.equal(operation?.checkoutRead(variables), true);
+    assert.equal(
+      operation.checkoutRead({
+        ...variables,
+        compositeIds: [...compositeIds, "extra"]
+      }),
+      false
+    );
+  }
+});
+
+const LISTING_DOCUMENTS = [
+  "GET_PRODUCTS_QUERY",
+  "GET_TOP_PRODUCTS_QUERY",
+  "GET_NEW_PRODUCTS_QUERY",
+  "GET_DISCOUNT_PRODUCTS_QUERY"
+];
+
+test("listing documents take the page size as a variable, the search page keeps 24", () => {
+  for (const name of LISTING_DOCUMENTS) {
+    const query = print(schema[name]);
+    assert.match(query, /\$pageSize: Int!/, name);
+    assert.match(
+      query,
+      /pagination: \{pageSize: \$pageSize, page: \$page\}/,
+      name
+    );
+  }
+  assert.match(
+    print(schema.GET_ALL_PRODUCTS_BY_NAME_QUERY),
+    /pagination: \{pageSize: 24, page: \$page\}/
+  );
+});
+
+test("the proxy accepts a listing page of 24 or 48 cards and no other size", () => {
+  for (const name of LISTING_DOCUMENTS) {
+    const query = print(schema[name]);
+    const allowed = (pageSize) =>
+      isAllowedGraphqlRequest(query, { locale: "uk", page: 2, pageSize });
+    assert.equal(allowed(24), true, name);
+    assert.equal(allowed(48), true, name);
+    for (const pageSize of [
+      0,
+      1,
+      23,
+      25,
+      47,
+      49,
+      96,
+      250,
+      48.5,
+      "48",
+      null,
+      undefined
+    ]) {
+      assert.equal(allowed(pageSize), false, `${name} ${String(pageSize)}`);
+    }
+  }
+});
+
+test("the proxy accepts the page size of every listing", () => {
+  const { listPageSize } = load(resolve(src, "utils/catalog/productPage.ts"));
+  const { Category } = load(resolve(src, "utils/types/enum.ts"));
+  const range = print(schema.GET_PRODUCTS_RANGE_QUERY);
+  for (const category of [...Object.values(Category), null]) {
+    const pageSize = listPageSize(category);
+    for (const name of LISTING_DOCUMENTS) {
+      assert.equal(
+        isAllowedGraphqlRequest(print(schema[name]), {
+          locale: "uk",
+          page: 2,
+          pageSize
+        }),
+        true,
+        `${name} ${category}`
+      );
+    }
+    assert.equal(
+      isAllowedGraphqlRequest(range, {
+        locale: "uk",
+        start: pageSize,
+        limit: pageSize
+      }),
+      true,
+      `range ${category}`
+    );
+  }
+});
+
+test("a tobacco tab opened while the section showed 24 cards keeps working", () => {
+  for (const name of LISTING_DOCUMENTS) {
+    assert.equal(
+      isAllowedGraphqlRequest(print(schema[name]), {
+        locale: "uk",
+        page: 3,
+        pageSize: 24
+      }),
+      true,
+      name
+    );
+  }
+  assert.equal(
+    isAllowedGraphqlRequest(print(schema.GET_PRODUCTS_RANGE_QUERY), {
+      locale: "uk",
+      start: 24,
+      limit: 24
+    }),
+    true
+  );
+  assert.equal(
+    isAllowedGraphqlRequest(print(GET_FILTER_QUERY), {
+      locale: "uk",
+      page: "/tobacco/*",
+      brandFilters: { products: { category: { name: { eq: "tobacco" } } } }
+    }),
+    true
+  );
+});
+
+// A previous document carries its page size in the text or, once regenerated, as a variable.
+const sizeOf = (query) =>
+  /\$pageSize: Int!/.test(query) ? { pageSize: 48 } : {};
+
+test("a listing document of the previous deployment still paginates", () => {
+  for (const name of [
+    "GetProductsQuery",
+    "GetTopProducts",
+    "GetNewProducts",
+    "GetDiscountProducts"
+  ]) {
+    const query = previousDocuments[name];
+    assert.equal(
+      isAllowedGraphqlRequest(query, {
+        locale: "uk",
+        page: 2,
+        ...sizeOf(query)
+      }),
+      true,
+      name
     );
   }
 });
@@ -47,21 +202,20 @@ test("the proxy rejects the Strapi 4 spelling of an allowed document", () => {
 });
 
 test("catalogue tabs opened before pack weights can still paginate", () => {
-  const { PRODUCT_ATTRIBUTES_FRAGMENT } = load(
-    resolve(src, "query/fragments.ts")
-  );
-  const query =
-    print(PRODUCT_ATTRIBUTES_FRAGMENT) +
-    `
-    query GetProductsQuery($locale: I18NLocaleCode!, $filters: ProductFiltersInput, $page: Int, $sort: [String] = ["numberOf:desc", "createdAt:desc"]) {
-      products: products_connection(locale: $locale, filters: $filters, pagination: {pageSize: 24, page: $page}, sort: $sort) {
-        data { ...ProductAttributes }
-        meta { pagination { pageCount total page pageSize } }
-      }
-    }`;
-  assert.equal(isAllowedGraphqlRequest(query, { locale: "uk", page: 2 }), true);
+  const query = previousDocuments.GetProductsQuery.replace(
+    /\nfragment ProductCard[\s\S]*?\n}\n/,
+    "\n"
+  ).replace("...ProductCard", "...ProductAttributes");
+  assert.doesNotMatch(query, /ProductCard/);
   assert.equal(
-    isAllowedGraphqlRequest(query, { sort: ["unknown:asc"] }),
+    isAllowedGraphqlRequest(query, { locale: "uk", page: 2, ...sizeOf(query) }),
+    true
+  );
+  assert.equal(
+    isAllowedGraphqlRequest(query, {
+      sort: ["unknown:asc"],
+      ...sizeOf(query)
+    }),
     false
   );
 });
@@ -161,7 +315,11 @@ const VARIABLES = {
     limit: schema.PRODUCTS_ORDER_LIMIT
   },
   GetProductsByOdId: { locale: "uk", odIds: [1], limit: 1 },
-  GetProductsRange: { locale: "uk", start: 0, limit: 24 },
+  GetProductsRange: { locale: "uk", start: 0, limit: 48 },
+  GetProductsQuery: { locale: "uk", page: 2, pageSize: 48 },
+  GetTopProducts: { locale: "uk", page: 2, pageSize: 48 },
+  GetNewProducts: { locale: "uk", page: 2, pageSize: 48 },
+  GetDiscountProducts: { locale: "uk", page: 2, pageSize: 48 },
   ChangeProductLikes: { odId: 1, delta: 1 },
   CheckPromocode: { name: "WELCOME" },
   SearchProductsQuery: { locale: "uk", name: "Cola", limit: 10 },
@@ -235,7 +393,7 @@ test("a tab from the deployment before pack weights still sends the image fields
   );
 });
 
-test("header search may ask for at most one catalogue page of products", () => {
+test("header search may ask for at most 24 products", () => {
   for (const query of [
     print(schema.SEARCH_PRODUCTS_QUERY),
     previousDocuments.SearchProductsQuery

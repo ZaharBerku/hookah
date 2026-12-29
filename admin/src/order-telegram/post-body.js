@@ -1,14 +1,11 @@
 "use strict";
 
-const { ACTION_LABELS, REASON, REASON_LABEL } = require("./texts");
+const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
+const { PRICE_LABELS } = require("../api/order/utils/order-uk");
+const { ACTION_LABELS, ITEM_LABELS, REASON, REASON_LABEL } = require("./texts");
+const { escapeName, exactAmount, formatAmount, keycap, MONEY_VALUE, samePricing, TOTAL_VALUE } = require("./post-display");
 
 const REASON_ORDER = [REASON.clientRefused, REASON.supplierOut];
-
-const keycap = (number) =>
-  String(number)
-    .split("")
-    .map((digit) => `${digit}️⃣`)
-    .join("");
 
 const ITEM_BLOCK = new RegExp(
   "^( *)((?:\\d\\uFE0F\\u20E3)+) <b>Назва:</b> ([^\\n]*)\\n" +
@@ -18,10 +15,8 @@ const ITEM_BLOCK = new RegExp(
   "gm",
 );
 
-const HTML_ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
-
-const escapeName = (name) =>
-  String(name ?? "").replace(/[&<>]/g, (char) => HTML_ESCAPES[char]);
+const printedDecimal = (value) => /^\d+(?:\.\d+)?$/.test(value) ||
+  (/^\d(?:\.\d+)?e-\d+$/.test(value) && String(Number(value)) === value);
 
 const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+) грн/g;
 const DISCOUNTED_AMOUNT_LINE =
@@ -35,38 +30,43 @@ const reasonLabels = (removed) =>
     (reason) => REASON_LABEL[reason],
   );
 
-const patchBlock = (match, position, state, annotations) => {
-  const [, indent, emoji, name, quantityIndent, quantity] = match;
-  if (
-    emoji !== keycap(state.index) ||
-    Number(quantity) !== position.originalQuantity
-  ) {
-    state.failed = true;
-    return match[0];
-  }
+const lineTotal = (position) => formatAmount(lineAmountsKop(position).totalKop / 100);
+
+const patchBlock = (block, position, annotations) => {
+  if (position.quantity === position.originalQuantity) return block;
+  const rows = block.split("\n");
+  const quantityIndex = rows.length - 3;
+  const quantity = rows[quantityIndex];
   const labels = reasonLabels(position.removed);
   if (position.quantity === 0) {
-    const title = `${indent}${emoji} <s><b>Назва:</b> ${name}</s>`;
+    const name = rows.slice(0, quantityIndex).join("\n");
+    const marker = keycap(position.position) + " ";
+    const split = name.indexOf(marker) + marker.length;
+    const title = name.slice(0, split) + "<s>" + name.slice(split) + "</s>";
+    const quantityIndent = quantity.slice(0, quantity.length - quantity.trimStart().length);
     return labels.length
       ? `${title}\n${quantityIndent}${labels.join(`\n${quantityIndent}`)}`
       : title;
   }
   if (position.quantity < position.originalQuantity) {
     const note = [...(annotations ? [`було ${position.originalQuantity}`] : []), ...labels].join(", ");
-    const lines = match[0].split("\n");
-    lines[1] = `${quantityIndent}<b>Кількість:</b> ${position.quantity}${note ? ` (${note})` : ""}`;
-    return lines.join("\n");
+    const prefix = quantity.slice(0, quantity.lastIndexOf(" ") + 1);
+    rows[quantityIndex] = prefix + position.quantity + (note ? ` (${note})` : "");
+    if (position.promoPricing?.status === "cost") {
+      rows[quantityIndex + 2] = rows[quantityIndex + 2].replace(MONEY_VALUE, (text, value) =>
+        text.replace(value, lineTotal(position)));
+    }
   }
-  return match[0];
+  return rows.join("\n");
 };
 
-const patchAmount = (texts, pattern, label, current, original, annotations) => {
+const patchAmount = (texts, pattern, current, original, annotations) => {
   let found = 0;
   const patched = texts.map((text) =>
-    text.replace(pattern, () => {
+    text.replace(pattern, (amount, value) => {
       found += 1;
-      const was = annotations && current !== original ? ` (було ${original})` : "";
-      return `💵 <b>${label}</b> ${current} грн${was}`;
+      const was = annotations && current !== original ? ` (${PRICE_LABELS.before} ${formatAmount(original)})` : "";
+      return amount.replace(value, formatAmount(current)) + was;
     }),
   );
   return found === 1 ? patched : null;
@@ -78,7 +78,12 @@ const addedBlock = (position, annotations = true) => {
   const title = keycap(position.position) + " ";
   const labels = reasonLabels(removed);
   const quantityLine = (count) => "<b>Кількість:</b> " + count;
-  const priceLines = "\n<b>Ціна:</b> " + price + " грн\n<b>Знижка:</b> " + discount + "%";
+  const cost = position.promoPricing?.status === "cost";
+  const subtotal = cost ? lineTotal(position) : "";
+  const detail = cost
+    ? `<b>${PRICE_LABELS.total}:</b> ${subtotal} ${PRICE_LABELS.currency}`
+    : `<b>${PRICE_LABELS.discount}:</b> ${discount}%`;
+  const priceLines = `\n<b>${PRICE_LABELS.price}:</b> ${price} ${PRICE_LABELS.currency}\n${detail}`;
   const note = quantity < originalQuantity
     ? [...(annotations ? [`було ${originalQuantity}`] : []), ...labels].join(", ")
     : "";
@@ -87,8 +92,11 @@ const addedBlock = (position, annotations = true) => {
     : title + name + " · " + ADDED_LABEL + "\n" + quantityLine(quantity) + (note ? ` (${note})` : "") + priceLines;
   const longestNote = ["було " + originalQuantity, ...REASON_ORDER.map((reason) => REASON_LABEL[reason])].join(", ");
   // Keep the same continuation boundaries when added positions are removed or restored.
+  const totalReserve = cost
+    ? (lineAmountsKop({ ...position, quantity: originalQuantity }).totalKop / 100).toFixed(2).length - subtotal.length
+    : 0;
   const capacity = title.length + name.length + ADDED_LABEL.length +
-    quantityLine(originalQuantity).length + longestNote.length + priceLines.length + 7;
+    quantityLine(originalQuantity).length + longestNote.length + priceLines.length + totalReserve + 7;
   return { text, capacity };
 };
 
@@ -128,14 +136,15 @@ const appendContinuations = (parts, blocks, { continuation, fits, existingParts 
 const patchOriginals = (bases, originals, view, annotations) => {
   const state = { index: 0, failed: false };
   let texts = bases.map((text) =>
-    text.replace(ITEM_BLOCK, (...args) => {
+    text.replace(ITEM_BLOCK, (block, indent, emoji, name, spaces, quantity) => {
       state.index += 1;
       const position = originals[state.index - 1];
-      if (!position || position.position !== state.index) {
+      if (position?.position !== state.index || emoji !== keycap(state.index) ||
+          Number(quantity) !== position.originalQuantity) {
         state.failed = true;
-        return args[0];
+        return block;
       }
-      return patchBlock(args.slice(0, 6), position, state, annotations);
+      return patchBlock(block, position, annotations);
     }),
   );
   if (state.failed || state.index !== originals.length) return null;
@@ -143,7 +152,6 @@ const patchOriginals = (bases, originals, view, annotations) => {
   texts = patchAmount(
     texts,
     AMOUNT_LINE,
-    "Загальна сума:",
     view.totals.amount,
     view.originalTotals.amount,
     annotations,
@@ -152,17 +160,46 @@ const patchOriginals = (bases, originals, view, annotations) => {
   return patchAmount(
     texts,
     DISCOUNTED_AMOUNT_LINE,
-    "Загальна сума зі знижкою:",
     view.totals.amountWithDiscount,
     view.originalTotals.amountWithDiscount,
     annotations,
   );
 };
 
+const patchDisplayPart = (part, view, annotations, additions = [], moveTotals) => {
+  const rows = [...part.rows];
+  for (const { position, titleLine, quantityLine } of part.items) {
+    const end = quantityLine + 3;
+    const block = rows.slice(titleLine, end).join("\n");
+    rows[titleLine] = patchBlock(block, view.positions[position - 1], annotations);
+    rows.fill(null, titleLine + 1, end);
+  }
+  if (part.summary) {
+    const { startLine, totalsLine } = part.summary;
+    if (additions.length) {
+      const blocks = additions.map((item) => addedBlock(item, annotations).text);
+      rows[startLine] = "\n" + blocks.join("\n\n") + "\n\n" + rows[startLine];
+    }
+    const costMode = part.summary.packingKop !== undefined;
+    const update = (index, current, original) => {
+      const pattern = costMode ? MONEY_VALUE : TOTAL_VALUE;
+      const [line] = patchAmount([rows[index]], pattern, current, original, annotations);
+      if (moveTotals) moveTotals.push(line.trim());
+      rows[index] = moveTotals ? null : line;
+    };
+    if (costMode) update(totalsLine - 1, packingKopOf(view.positions) / 100, part.summary.packingKop / 100);
+    update(totalsLine, view.totals.amount, view.originalTotals.amount);
+    update(totalsLine + 1, view.totals.amountWithDiscount, view.originalTotals.amountWithDiscount);
+  }
+  return rows.filter((row) => row !== null).join("\n");
+};
+
 const patchPostTexts = (baseTexts, view, {
+  display,
   continuation = () => "",
   fits = () => true,
 } = {}) => {
+  if (display === null) return null;
   if (!view.changed) return baseTexts;
   const sums = [
     view.totals.amount,
@@ -170,28 +207,46 @@ const patchPostTexts = (baseTexts, view, {
     view.originalTotals.amount,
     view.originalTotals.amountWithDiscount,
   ];
-  if (!sums.every(Number.isInteger)) return null;
+  const costMode = view.positions.some((position) => position.promoPricing !== undefined);
+  if ((costMode && !display) || !sums.every(costMode ? exactAmount : Number.isInteger)) return null;
   const originals = view.positions.filter((position) => !position.added);
   const additions = view.positions.filter((position) => position.added);
   const firstContinuation = baseTexts.indexOf("");
   const bases = firstContinuation === -1 ? baseTexts : baseTexts.slice(0, firstContinuation);
-  const annotated = patchOriginals(bases, originals, view, true);
+  if (display && (display.parts.length !== bases.length || display.lines.length !== originals.length ||
+      display.lines.some((line, i) => {
+        const position = view.positions[i];
+        return position.position !== line.position || position.originalQuantity !== line.quantity ||
+          position.name !== line.name || !samePricing(position, line);
+      }))) return null;
+
+  const render = (annotations) => display
+    ? display.parts.map((part) => patchDisplayPart(part, view, annotations))
+    : patchOriginals(bases, originals, view, annotations);
+  const withAdditions = (texts, annotations) => {
+    if (!display || !additions.length) return inlineAdditions(texts, additions, annotations);
+    const last = patchDisplayPart(display.parts.at(-1), view, annotations, additions);
+    return [...texts.slice(0, -1), last];
+  };
+  const annotated = render(true);
   if (!annotated) return null;
   const allFit = (texts) => texts && texts.every((text, index) => fits(text, index));
 
   if (firstContinuation === -1) {
-    const inline = inlineAdditions(annotated, additions, true);
+    const inline = withAdditions(annotated, true);
     if (allFit(inline)) return inline;
   }
 
-  const compact = patchOriginals(bases, originals, view, false);
+  const compact = render(false);
   if (firstContinuation === -1) {
-    const inline = inlineAdditions(compact, additions, false);
+    const inline = withAdditions(compact, false);
     if (allFit(inline)) return inline;
   }
   let parts = annotated.map((text, index) => fits(text, index) ? text : compact[index]);
   const totals = [];
-  if (!allFit(parts)) {
+  if (!allFit(parts) && display) {
+    parts[parts.length - 1] = patchDisplayPart(display.parts.at(-1), view, false, [], totals);
+  } else if (!allFit(parts)) {
     parts = parts.map((text, index) => (fits(text, index) ? text : compact[index]).replace(TOTAL_LINE, (line) => {
       totals.push(line.trim());
       return "";
@@ -209,6 +264,7 @@ const patchPostTexts = (baseTexts, view, {
 };
 
 const postMatchesItems = (baseTexts, items) => {
+  if (items.some((item) => item?.promoPricing !== undefined)) return false;
   const blocks = baseTexts.flatMap((text) => [...text.matchAll(ITEM_BLOCK)]);
   const originals = items.filter((item) => item?.added !== true);
   return (
@@ -226,4 +282,25 @@ const postMatchesItems = (baseTexts, items) => {
   );
 };
 
-module.exports = { patchPostTexts, postMatchesItems };
+const readTextLine = ([, , emoji, name, , quantity, price, discount], index) => {
+  const line = { name, quantity: Number(quantity), price: Number(price), discount: Number(discount) };
+  const valid = emoji === keycap(index + 1) && name.trim() !== "" &&
+    Number.isSafeInteger(line.quantity) && line.quantity > 0 &&
+    printedDecimal(price) && line.price <= Number.MAX_SAFE_INTEGER &&
+    printedDecimal(discount) && line.discount <= 100;
+  return valid ? line : null;
+};
+
+/** The lines and totals a copy without display data shows, null when they do not make up a whole order. */
+const readTextDisplay = (baseTexts) => {
+  const text = baseTexts.join("\n");
+  const lines = [...text.matchAll(ITEM_BLOCK)].map(readTextLine);
+  const [amounts, discounted] = [AMOUNT_LINE, DISCOUNTED_AMOUNT_LINE].map((pattern) => [...text.matchAll(pattern)]);
+  // A line the pattern does not match can be free of charge, then the totals do not show that it is missing.
+  const whole = lines.length > 0 && !lines.includes(null) &&
+    ITEM_LABELS.every((label) => text.split(label).length === lines.length + 1) &&
+    amounts.length === 1 && discounted.length === 1;
+  return whole ? { lines, totals: [Number(amounts[0][1]), Number(discounted[0][1])] } : null;
+};
+
+module.exports = { patchPostTexts, postMatchesItems, readTextDisplay };

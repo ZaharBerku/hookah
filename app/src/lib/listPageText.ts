@@ -11,6 +11,13 @@ import {
 const BRAND_SUFFIX = " | Hookah Store";
 
 type ListText = { title: string; description: string };
+type LaterPageText = { heading?: string } | ListText;
+
+const SELLING = /купи|купу|покупа/iu;
+
+// A later page repeats the page 1 heading unless it sells.
+const laterPageName = (heading: string | undefined) =>
+  heading && !SELLING.test(heading) ? heading : undefined;
 
 export const isLaterListPage = (searchParams: ListSearchParams | undefined) =>
   canonicalListPage(searchParams) > 1;
@@ -40,24 +47,40 @@ export const listPageText = async (
   locale: Locale,
   searchParams: ListSearchParams | undefined,
   { title, description }: ListText,
-  segments: Parameters<typeof getBreadcrumbProps>[1]
+  segments: Parameters<typeof getBreadcrumbProps>[1],
+  laterPage: LaterPageText = {}
 ): Promise<ListText> => {
   const page = canonicalListPage(searchParams);
   if (page <= 1) return { title, description };
-  const { items } = await getBreadcrumbProps(locale, segments);
-  return paginatedListText(locale, items.at(-1)!.name, page);
+  if ("title" in laterPage) {
+    const t = await paginationTranslations(locale);
+    const suffix = t("pageSuffix", { page });
+    return {
+      title: `${laterPage.title} ${suffix}${BRAND_SUFFIX}`,
+      description: `${laterPage.description} ${suffix}`
+    };
+  }
+  const name =
+    laterPageName(laterPage.heading) ??
+    (await getBreadcrumbProps(locale, segments)).items.at(-1)!.name;
+  return paginatedListText(locale, name, page);
 };
 
 export const listPageHeading = async (
   locale: Locale,
   searchParams: ListSearchParams | undefined,
   heading: string,
-  { items }: BreadcrumbProps
+  { items }: BreadcrumbProps,
+  laterHeading?: string
 ): Promise<string> => {
   const page = canonicalListPage(searchParams);
   if (page <= 1) return heading;
   const t = await paginationTranslations(locale);
-  return paginatedHeading(t, items.at(-1)!.name, page);
+  return paginatedHeading(
+    t,
+    laterPageName(laterHeading ?? heading) ?? items.at(-1)!.name,
+    page
+  );
 };
 
 interface PlainListInput {

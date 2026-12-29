@@ -1,5 +1,11 @@
 import { type NavBlock, navClickTarget } from "@/lib/catalogNav";
-import { getGoogleTag, measurementId, type GoogleTag } from "@/lib/googleTag";
+import {
+  getGoogleTag,
+  measurementId,
+  type GoogleTag,
+  prepareGoogleEvent,
+  onGoogleTagReady
+} from "@/lib/googleTag";
 import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
 import { capturePostHog } from "@/lib/posthog";
 
@@ -28,7 +34,10 @@ export type AnalyticsItem = OrderReceiptItem & {
   item_brand?: string;
   item_variant?: string;
 };
-export type AnalyticsBasket = Omit<OrderReceipt, "transaction_id" | "items"> & {
+export type AnalyticsBasket = Omit<
+  OrderReceipt,
+  "transaction_id" | "items" | "packing"
+> & {
   items: AnalyticsItem[];
 };
 type ListedItem = AnalyticsItem & { index?: number };
@@ -78,14 +87,6 @@ function getSession(tag: GoogleTag) {
   });
 }
 
-function send(tag: GoogleTag, event: string, params: Record<string, unknown>) {
-  try {
-    tag("event", event, { ...params, send_to: measurementId });
-  } catch {
-    // Tracking can be blocked independently of navigation and checkout.
-  }
-}
-
 export interface PartListItem {
   item_id: string;
   item_name: string;
@@ -100,13 +101,17 @@ export function trackPartList(
 ) {
   if (posthog) capturePostHog(event, { item_list_id: listName, items });
   const tag = getGoogleTag();
-  if (tag) send(tag, event, { item_list_id: listName, items });
+  if (tag) prepareGoogleEvent(tag, event)({ item_list_id: listName, items });
 }
 
 export function trackSearch(searchTerm: string) {
   capturePostHog("search", { search_term: searchTerm });
   const tag = getGoogleTag();
-  if (tag) send(tag, "search", { search_term: searchTerm });
+  if (tag) prepareGoogleEvent(tag, "search")({ search_term: searchTerm });
+}
+
+export function trackBranchMap(action: "open" | "select") {
+  capturePostHog(`branch_map_${action}`, {});
 }
 
 export function trackPromotionClick(bannerId: BannerId): void {
@@ -123,7 +128,8 @@ export function trackPromotionClick(bannerId: BannerId): void {
     storage.setItem(latestKey, token);
     if (previous) storage.removeItem(sessionKey(previous));
   });
-  send(tag, "select_promotion", {
+  const deliver = prepareGoogleEvent(tag, "select_promotion");
+  deliver({
     banner_id: bannerId,
     promotion_id: bannerId,
     ...banners[bannerId]
@@ -151,12 +157,14 @@ function withPrecedingBanner(tag: GoogleTag, deliver: (id?: BannerId) => void) {
 
   let onStorage: Window["onstorage"] = null;
   let sent = false;
-  const deadline = Date.now() + lookupTimeoutMs;
+  let deadline = Infinity;
+  let timeout: number | undefined;
   const fallback = () => finish();
-  const timeout = window.setTimeout(fallback, lookupTimeoutMs);
+  let unsubscribe: (() => void) | undefined;
   function finish(id?: BannerId) {
     if (sent) return;
     sent = true;
+    unsubscribe?.();
     window.clearTimeout(timeout);
     window.removeEventListener("pagehide", fallback);
     if (onStorage) window.removeEventListener("storage", onStorage);
@@ -164,6 +172,12 @@ function withPrecedingBanner(tag: GoogleTag, deliver: (id?: BannerId) => void) {
   }
   window.addEventListener("pagehide", fallback);
 
+  unsubscribe = onGoogleTagReady((ready) => {
+    if (!ready) return fallback();
+    deadline = Date.now() + lookupTimeoutMs;
+    timeout = window.setTimeout(fallback, lookupTimeoutMs);
+  });
+  if (sent) return;
   const key = sessionKey(token);
   const clickSession = () => {
     if (localClick?.token === token) return localClick.session;
@@ -217,9 +231,10 @@ export function trackCommerceEvent(...[event, data]: CommerceEvent): void {
   capturePostHog(event, { ...params, items });
   const tag = getGoogleTag();
   if (!tag) return;
+  const deliver = prepareGoogleEvent(tag, event);
   withPrecedingBanner(tag, (id) => {
     const promotion = id && { promotion_id: id, ...banners[id] };
-    send(tag, event, {
+    deliver({
       ...params,
       ...(id && { banner_id: id, ...promotion }),
       items:

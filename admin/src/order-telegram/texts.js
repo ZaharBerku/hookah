@@ -1,17 +1,13 @@
 "use strict";
 
+const { STATUS, REASON, REFUND } = require("../api/order/utils/order-domain");
+const { ACTION_LABELS, ADMIN_PANEL, PAYMENT_SET, REASON_HEADER } = require("../api/order/utils/order-uk");
+
 const TEXT_MAX = 4096;
+const ITEM_LABELS = ["Назва", "Кількість", "Ціна", "Знижка"].map((label) => `<b>${label}:</b>`);
 
 const continuationTitle = (orderId, part) => `🛒 <b>Замовлення № ${orderId} · частина ${part}</b>`;
 const FORWARDED_CONTINUATION = /^🛒 Замовлення № (\d+) · частина (\d+)$/u;
-
-const STATUS = {
-  processing: "В обробці",
-  confirmed: "Підтверджено",
-  shipped: "Відправлено",
-  done: "Виконано",
-  cancelled: "Скасовано",
-};
 
 const EMOJI_BY_STATUS = {
   [STATUS.processing]: "🔄",
@@ -25,36 +21,61 @@ const STATUS_BY_EMOJI = Object.fromEntries(
   Object.entries(EMOJI_BY_STATUS).map(([status, emoji]) => [emoji, status])
 );
 
-const REASON = { clientRefused: "client_refused", supplierOut: "supplier_out" };
-
 const REASON_LABEL = {
   [REASON.clientRefused]: "➖ клієнт відмовився",
   [REASON.supplierOut]: "🚫 немає у постачальника",
 };
 
-const REASON_HEADER = {
-  [REASON.clientRefused]: "клієнт відмовився",
-  [REASON.supplierOut]: "немає у постачальника",
-};
-
-const ACTION_LABELS = { removed: "прибрано", restored: "повернено", added: "додано" };
+const retryWarning = (change) =>
+  `Не вдалося підтвердити ${change}. Бот може повторити спробу автоматично. Не надсилай команду ще раз. Зачекай і перевір замовлення в адмінці.`;
 
 const REPLIES = {
+  edited: "Команду не виконано, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
+  stale: "Команду не виконано. Є новіше рішення щодо замовлення. Перевір його й за потреби надішли нову команду.",
   notAdmin: "Статус можуть міняти лише адміни групи.",
   outOfStock: "Статус не змінено: бракує товару на складі.",
-  failed: "Статус не змінено: помилка на сервері, деталі в логах.",
+  failed: retryWarning("зміну статусу"),
+  invalid: "Команду не виконано. Перевір дані замовлення в адмінці.",
+  exhausted: "Автоматичні спроби завершено. Результат команди невідомий. Перевір замовлення в адмінці, перш ніж діяти далі.",
   headerFailed: "Статус змінено, але шапку поста не оновлено.",
   bodyFailed: "Статус змінено, але склад у пості не оновлено.",
   noPositions:
     "Не зрозумів команду. Додати товар: ➕ посилання на товар. Прибрати позицію: ➖ 3 або 🚫 2 х1. Скасувати все замовлення: 🚫 без цифр у коментарі.",
   orderCancelled: "Замовлення скасоване. Спершу поверни статус (🔄), потім міняй склад.",
   itemsEdited: "Склад цього замовлення міняли в адмінці, команди для нього не працюють.",
-  itemsFailed: "Склад не змінено: помилка на сервері, деталі в логах.",
+  itemsFailed: retryWarning("зміну складу замовлення"),
   restoreShortage: "Не повернуто: бракує товару на складі.",
   addShortage: "Не додано: бракує товару на складі.",
   postFailed: "Склад змінено, але пост не оновлено.",
   emptied: "Прибрано все, що лишалось: замовлення скасовано.",
   reasonOnly: "Причину скасування змінено. Залишки не змінювались.",
+};
+
+const PAYMENT_EMOJI = { paid: "💳", refund: "💸" };
+const PAYMENT_HEADER = {
+  paid: `${PAYMENT_EMOJI.paid} оплачено`,
+  full: `${PAYMENT_EMOJI.refund} гроші повернуто`,
+  partial: (amount) => `${PAYMENT_EMOJI.refund} повернено ${amount} грн`,
+};
+
+const PAYMENT_REPLIES = {
+  edited: "Оплату й повернення не змінено, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
+  notAdmin: "Оплату можуть відмічати лише адміни групи.",
+  invalidPaid: "Не зрозумів команду. Оплачено повністю: 💳. Зняти позначку: 💳 ні. Часткової передоплати бот не веде. Примітка не може починатися з числа чи містити «не», «немає».",
+  invalidRefund:
+    "Не зрозумів команду. Повернули все: 💸. Повернули частину: 💸 200 або 💸 200 грн (цілі гривні). Зняти позначку: 💸 ні. У примітці не може бути інших чисел, «не», «немає».",
+  notPaid: "Замовлення ще не оплачене. Спершу 💳, потім 💸 із сумою.",
+  cancelled: "Замовлення скасоване: повернути можна лише всю суму, напиши 💸 без цифр.",
+  tooMuch: (total) => `Не записано: сума замовлення ${total} грн, більше повернути не можна.`,
+  full: (total) => `Записано повне повернення: ${total} грн.`,
+  partial: (amount, total) => `Записано повернення ${amount} грн із ${total} грн.`,
+  itemsChanged:
+    "Якщо гроші повернули за товар, який уже прибрали через ➖ чи 🚫, сума замовлення вже менша. Тоді зніми повернення: 💸 ні.",
+  returnMoney: "Замовлення було оплачене. Поверни клієнту гроші й напиши 💸.",
+  noStatus: "Записано, але в шапці поста позначки не буде: у замовлення немає статусу.",
+  unknown: "Не вдалося перевірити оплату: якщо замовлення оплачене, звір повернення грошей вручну.",
+  failed: retryWarning("зміну позначки оплати чи повернення"),
+  postFailed: "Оплату записано, але пост не оновлено.",
 };
 
 const PROBLEM = {
@@ -145,10 +166,34 @@ const splitReply = (text) => {
   return messages;
 };
 
-const ANONYMOUS_ADMIN = "анонімний адмін";
-const ADMIN_PANEL = "адмінка";
+const ACTIVE_LIST = {
+  title: (total) => `📋 <b>Активні замовлення · ${total}</b>`,
+  pageTitle: (page) => `📋 <b>Активні замовлення</b> · сторінка ${page}`,
+  placeholder: "📋 Список активних замовлень",
+  retired: "Ця сторінка порожня. Актуальний список у закріпленому дописі.",
+  noPost: "без допису",
+  noTracking: "без ТТН",
+  delivered: (count, total) => `видано ${count}/${total}`,
+  problems: {
+    refused: "Відмова",
+    return: "Повернення",
+    redirected: "Переадресування",
+    deleted: "ТТН видалено",
+    old: "Стара ТТН",
+    mismatch: "Дані одержувача не збігаються",
+    linked: "Уточнити статус у НП",
+    slots: "Бракує ТТН",
+    verify: "Перевірити одержувача",
+    manual: "Пауза · 📦 resume",
+    transition: "Не вдалося змінити статус",
+    unknown: "Невідомий статус",
+    stale: "Застарілі дані",
+    retry: "Повтор запиту",
+  },
+};
 
 module.exports = {
+  ACTIVE_LIST,
   TEXT_MAX,
   continuationTitle,
   FORWARDED_CONTINUATION,
@@ -159,7 +204,13 @@ module.exports = {
   REASON_LABEL,
   REASON_HEADER,
   ACTION_LABELS,
+  ITEM_LABELS,
   REPLIES,
+  PAYMENT_EMOJI,
+  PAYMENT_HEADER,
+  PAYMENT_REPLIES,
+  PAYMENT_SET,
+  REFUND,
   PROBLEM,
   describeProblems,
   describeProductProblems,
@@ -167,6 +218,5 @@ module.exports = {
   describeZeroed,
   describeChange,
   splitReply,
-  ANONYMOUS_ADMIN,
   ADMIN_PANEL,
 };

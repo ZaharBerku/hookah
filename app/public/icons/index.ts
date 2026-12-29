@@ -10,6 +10,7 @@ import DarhboardIcon from "./darhboard.svg";
 import HomeIcon from "./home.svg";
 import InstagramIcon from "./instagram.svg";
 import LikeIcon from "./like.svg";
+import MapPinIcon from "./map-pin.svg";
 import NovaIcon from "./nova-logo.svg";
 import ReturnIcon from "./return.svg";
 import SearchIcon from "./search.svg";
@@ -39,5 +40,6 @@ export default {
   NovaIcon,
   TruckIcon,
   WalletIcon,
-  ReturnIcon
+  ReturnIcon,
+  MapPinIcon
 };

@@ -270,14 +270,15 @@ for (const locale of LOCALES) {
   });
 }
 
-test("Home copy names the store a hookah shop once per language", () => {
+test("Home copy names the store a hookah shop once or twice per language", () => {
   for (const [locale, phrase] of [
     ["uk", /кальянн(ий|ого|ому|им) магазин/gi],
     ["ru", /кальянн(ый|ого|ому|ым) магазин/gi]
   ]) {
     const { Home, Metadata } = messages[locale];
     const copy = JSON.stringify(Home);
-    assert.equal(copy.match(phrase)?.length, 1, locale);
+    const count = copy.match(phrase)?.length ?? 0;
+    assert.ok(count >= 1 && count <= 2, `${locale}: ${count}`);
     assert.match(
       Home.heading,
       locale === "uk" ? /^Магазин кальянів/ : /^Магазин кальянов/

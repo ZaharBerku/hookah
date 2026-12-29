@@ -151,6 +151,11 @@ for (const locale of locales) {
       assert.doesNotMatch(html, /\]\(/);
       if (path === "contacts") {
         assert.match(html, /href="tel:\+380636165809"/);
+        assert.ok(
+          html.includes(
+            '<a href="mailto:hookahstore.com.ua@gmail.com" class="text-primary-text underline">hookahstore.com.ua@gmail.com</a>'
+          )
+        );
         assert.match(
           html,
           /href="https:\/\/www.instagram.com\/hookahstore.ua\/"/

@@ -1,4 +1,5 @@
 import { buildAlternates } from "@/utils/seo/alternates";
+import { getProductPath } from "@/utils/seo/productPath";
 
 const SCHEMA = "https://schema.org";
 const COUNTRY = "UA";
@@ -11,9 +12,16 @@ const days = (minValue: number, maxValue: number) => ({
   unitCode: "DAY"
 });
 
-export const NON_RETURNABLE_ACCESSORY_TYPES = new Set([
-  "personalni-mundshtuki"
-]);
+const NON_RETURNABLE_ACCESSORY_TYPES = new Set(["personalni-mundshtuki"]);
+
+export const isNonReturnableAccessory = (
+  product?: Parameters<typeof getProductPath>[0]
+) => {
+  const path = getProductPath(product);
+  return (
+    path?.[0] === "accessory" && NON_RETURNABLE_ACCESSORY_TYPES.has(path[1])
+  );
+};
 
 export const nonReturnablePolicyJsonLd = () => ({
   "@type": "MerchantReturnPolicy",

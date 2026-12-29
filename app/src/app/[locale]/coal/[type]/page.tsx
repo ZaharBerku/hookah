@@ -7,12 +7,17 @@ import { GET_BRANDS_BY_TYPE_SLUG_QUERY } from "@/query/brand";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getTranslations } from "next-intl/server";
 
-import { categoryMetadataText } from "@/lib/categoryPrice";
+import {
+  categoryMetadataText,
+  getCategoryPriceRange
+} from "@/lib/categoryPrice";
 import {
   isLaterListPage,
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
+import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -22,7 +27,7 @@ import {
 import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery, getCachedQuery } from "@/lib/server";
 import { listingTypeSections } from "@/lib/typeTextSections";
-import { hasTypePriceTitle } from "@/utils/catalog/listingType";
+import { hasTypePriceTitle, typeFaqTitle } from "@/utils/catalog/listingType";
 import { faqPlainText } from "@/utils/faqText";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
@@ -52,7 +57,7 @@ export default async function CoalType(props: {
     namespace: `Coal.Types.${params.type}`
   });
 
-  const [{ data, loading }, initialList, sections] = await Promise.all([
+  const [{ data, loading }, initialList, sections, filter] = await Promise.all([
     getCachedQuery({
       params,
       query: GET_BRANDS_BY_TYPE_SLUG_QUERY,
@@ -65,9 +70,17 @@ export default async function CoalType(props: {
       locale: params.locale,
       searchParams,
       category: Category.COAL,
-      type: params.type
+      type: params.type,
+      path: `coal/${params.type}`
     }),
-    listingTypeSections(entry, Category.COAL, params.type)
+    listingTypeSections(entry, Category.COAL, params.type),
+    listingFilter({
+      locale,
+      category: Category.COAL,
+      page: "/coal/*",
+      type: params.type,
+      searchParams
+    })
   ]);
 
   const mainEntity = t
@@ -87,6 +100,11 @@ export default async function CoalType(props: {
   };
 
   const laterPage = isLaterListPage(searchParams);
+  const intro = laterPage
+    ? undefined
+    : await listingIntro(entry.intro, () =>
+        getCategoryPriceRange(Category.COAL, undefined, params.type)
+      );
 
   const breadcrumbs = await getBreadcrumbProps(
     getLocale(params),
@@ -97,7 +115,6 @@ export default async function CoalType(props: {
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -107,16 +124,21 @@ export default async function CoalType(props: {
           t("title"),
           breadcrumbs
         )}
+        intro={intro}
         list={data.brands.data}
         category={Category.COAL}
         type={params.type}
         sibling={params.type}
         defaultPageFilter="coal:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {laterPage ? null : <SectionText sections={sections} locale={locale} />}
       {laterPage ? null : (
         <SectionFAQ
           nameTranslations={`Coal.Types.${params.type}`}
+          title={typeFaqTitle(entry)}
           params={params}
         />
       )}
@@ -153,7 +175,15 @@ export async function generateMetadata(props: {
     locale,
     searchParams,
     text,
-    breadcrumbSegments(params)
+    breadcrumbSegments(params),
+    {
+      heading: (
+        await getTranslations({
+          locale,
+          namespace: `Coal.Types.${params.type}`
+        })
+      )("title")
+    }
   );
   return {
     title,

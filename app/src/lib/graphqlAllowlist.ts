@@ -38,7 +38,10 @@ const isPlainObject = (value: unknown): value is Variables =>
 const hasOnlyKeys = (value: unknown, keys: string[]) =>
   isPlainObject(value) && Object.keys(value).every((key) => keys.includes(key));
 
-const MAX_RANGE_LIMIT = 24;
+// Tabs of an earlier release keep sending the size they knew.
+const LIST_PAGE_SIZES: readonly number[] = [24, 48];
+const MAX_RANGE_LIMIT = Math.max(...LIST_PAGE_SIZES);
+const MAX_SEARCH_LIMIT = 24;
 
 const isIntegerBetween = (value: unknown, min: number, max: number) =>
   Number.isInteger(value) &&
@@ -112,7 +115,7 @@ const validateReviews = (variables: Variables) =>
   isIntegerBetween(variables.limit, 1, 20);
 
 const validateSearch = (variables: Variables) =>
-  isIntegerBetween(variables.limit, 1, MAX_RANGE_LIMIT);
+  isIntegerBetween(variables.limit, 1, MAX_SEARCH_LIMIT);
 
 type AllowedOperation = {
   document: DocumentNode;
@@ -120,15 +123,20 @@ type AllowedOperation = {
   checkoutRead?: (variables: unknown) => boolean;
   rateLimited?: boolean;
   automationOnly?: boolean;
+  pageSized?: boolean;
 };
 
 const ALLOWED_OPERATIONS: AllowedOperation[] = [
-  { document: GET_PRODUCTS_QUERY, validate: validateProducts },
+  {
+    document: GET_PRODUCTS_QUERY,
+    validate: validateProducts,
+    pageSized: true
+  },
   { document: GET_PRODUCTS_RANGE_QUERY, validate: validateRange },
   { document: GET_PRODUCTS_ORDER_QUERY, validate: validateOrder },
-  { document: GET_TOP_PRODUCTS_QUERY },
-  { document: GET_NEW_PRODUCTS_QUERY },
-  { document: GET_DISCOUNT_PRODUCTS_QUERY },
+  { document: GET_TOP_PRODUCTS_QUERY, pageSized: true },
+  { document: GET_NEW_PRODUCTS_QUERY, pageSized: true },
+  { document: GET_DISCOUNT_PRODUCTS_QUERY, pageSized: true },
   { document: GET_FILTER_QUERY },
   { document: SEARCH_PRODUCTS_QUERY, validate: validateSearch },
   { document: GET_ALL_PRODUCTS_BY_NAME_QUERY },
@@ -171,16 +179,33 @@ const normalize = (document: DocumentNode) =>
     })
   );
 
-const allowlist = new Map(
-  ALLOWED_OPERATIONS.map((operation) => [
-    normalize(operation.document),
-    operation
-  ])
-);
+const allowlist = new Map<string, AllowedOperation>();
+
+const declaresPageSize = (document: DocumentNode) =>
+  getOperationAST(document)?.variableDefinitions?.some(
+    ({ variable }) => variable.name.value === "pageSize"
+  ) ?? false;
+
+// Earlier listing documents carry their page size in the text instead of a variable.
+const checkPageSize = (
+  document: DocumentNode,
+  operation: AllowedOperation
+): AllowedOperation => {
+  const { validate } = operation;
+  if (!operation.pageSized || !declaresPageSize(document)) return operation;
+  return {
+    ...operation,
+    validate: (variables) =>
+      LIST_PAGE_SIZES.includes(variables.pageSize as number) &&
+      (validate?.(variables) ?? true)
+  };
+};
 
 const allow = (document: DocumentNode, operation: AllowedOperation) => {
   const key = normalize(document);
-  if (!allowlist.has(key)) allowlist.set(key, { ...operation, document });
+  if (!allowlist.has(key)) {
+    allowlist.set(key, { ...checkPageSize(document, operation), document });
+  }
 };
 
 // Documents from before the `ProductCard` fragment spread `ProductAttributes` directly.

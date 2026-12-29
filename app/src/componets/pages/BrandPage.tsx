@@ -2,6 +2,7 @@
 
 import { Typography } from "@/componets/atoms";
 import { FilterTabs } from "@/componets/molecules/FilterTabs";
+import { ListingIntro } from "@/componets/molecules/ListingIntro";
 import { SiblingNav } from "@/componets/molecules/SiblingNav";
 import {
   Cards,
@@ -24,6 +25,7 @@ import { useGetAllSearchParams, useProductListCache } from "@/hooks";
 import { useListPage } from "@/hooks/useListPage";
 import { usePageHref } from "@/hooks/usePageHref";
 import { useRunQuery } from "@/hooks/useRunQuery";
+import type { InitialFilter } from "@/utils/catalog/filterBrands";
 import {
   type InitialProductList,
   buildListFilters,
@@ -32,6 +34,7 @@ import {
 import {
   fetchProductPage,
   leadsCheapest,
+  listPageSize,
   listSplit
 } from "@/utils/catalog/productPage";
 import { SORT_PARAM, currentSort, parseSort } from "@/utils/catalog/sort";
@@ -50,13 +53,14 @@ interface BrandPageProps {
   subtype?: string;
   initialList?: InitialProductList | null;
   filterMissing?: boolean;
+  initialFilter?: InitialFilter | null;
   sibling?: string;
 }
 
 const WEIGHT_FILTER = "packWeight.in";
 
 const SWIPE_LOGO =
-  "https://d2l5za98n7intq.cloudfront.net/swipe_1_240x240_bd659be297.webp";
+  "https://d2l5za98n7intq.cloudfront.net/thumbnail_swipe_1_240x240_bd659be297.webp";
 
 const SwipeWeightList: FC = () => {
   const t = useTranslations("Weight");
@@ -80,6 +84,7 @@ const BrandPage: FC<BrandPageProps> = ({
   defaultPageFilter,
   initialList,
   filterMissing,
+  initialFilter,
   sibling
 }) => {
   const initialVariables = useGetAllSearchParams();
@@ -135,6 +140,7 @@ const BrandPage: FC<BrandPageProps> = ({
       leadCheapest: leadsCheapest(category, sort),
       sort,
       locale: currentLocale,
+      pageSize: listPageSize(category),
       filters: buildListFilters({
         category,
         type,
@@ -167,6 +173,7 @@ const BrandPage: FC<BrandPageProps> = ({
           leadCheapest: leadsCheapest(category, sort),
           sort,
           locale: currentLocale,
+          pageSize: listPageSize(category),
           filters: buildListFilters({
             category,
             type,
@@ -220,11 +227,7 @@ const BrandPage: FC<BrandPageProps> = ({
   return (
     <section className="relative flex flex-col gap-4 w-full">
       <Typography tag="h1" text={label} />
-      {intro ? (
-        <p className="text-black text-opacity-70 text-sm font-normal">
-          {intro}
-        </p>
-      ) : null}
+      <ListingIntro intro={intro} locale={locale === "ru" ? "ru" : "uk"} />
       {category && sibling ? (
         <SiblingNav category={category} current={sibling} />
       ) : null}
@@ -235,6 +238,7 @@ const BrandPage: FC<BrandPageProps> = ({
         defaultPageFilter={defaultPageFilter}
         scope={filterScope}
         filterMissing={filterMissing}
+        initialFilter={initialFilter}
       >
         {isLoadingProducts || !products ? (
           <Cards />

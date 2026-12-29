@@ -19,6 +19,8 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
+import { listingIntro } from "@/lib/listingIntro";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -54,21 +56,34 @@ export default async function Hookah(props: {
 
   const laterPage = isLaterListPage(searchParams);
 
-  const [{ data, loading }, initialList, priceRange] = await Promise.all([
-    getCachedQuery({
-      params,
-      query: GET_ALL_BRANDS_QUERY,
-      variables: {
-        category: Category.HOOKAH
-      }
-    }),
-    getInitialProductList({
-      locale: params.locale,
-      searchParams,
-      category: Category.HOOKAH
-    }),
-    laterPage ? null : getCategoryPriceRange(Category.HOOKAH)
-  ]);
+  const [{ data, loading }, initialList, priceRange, filter] =
+    await Promise.all([
+      getCachedQuery({
+        params,
+        query: GET_ALL_BRANDS_QUERY,
+        variables: {
+          category: Category.HOOKAH
+        }
+      }),
+      getInitialProductList({
+        locale: params.locale,
+        searchParams,
+        category: Category.HOOKAH,
+        path: "hookah"
+      }),
+      laterPage ? null : getCategoryPriceRange(Category.HOOKAH),
+      listingFilter({
+        locale,
+        category: Category.HOOKAH,
+        page: "/hookah",
+        searchParams
+      })
+    ]);
+
+  const intro =
+    laterPage || !tFAQ.has("intro")
+      ? undefined
+      : await listingIntro(tFAQ.raw("intro"), async () => priceRange);
 
   const mainEntity = tFAQ
     .raw("faq")
@@ -95,7 +110,6 @@ export default async function Hookah(props: {
     <>
       <Head structuredData={laterPage ? undefined : faqSchema} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={loading}
@@ -105,9 +119,13 @@ export default async function Hookah(props: {
           t("title"),
           breadcrumbs
         )}
+        intro={intro}
         list={data.brands.data}
         category={Category.HOOKAH}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <SectionArticles locale={locale} category={Category.HOOKAH} />
       {laterPage ? null : (
         <SectionText
@@ -137,7 +155,10 @@ export async function generateMetadata(props: {
     locale,
     searchParams,
     await categoryMetadataText(Category.HOOKAH, t, { withRange: true }),
-    breadcrumbSegments
+    breadcrumbSegments,
+    {
+      heading: (await getTranslations({ locale, namespace: "Hookah" }))("title")
+    }
   );
   return {
     title,

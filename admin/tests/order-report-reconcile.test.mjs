@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, before, beforeEach, test } from "node:test";
-import { createOrderFixtures } from "./order-fixtures.mjs";
+import { CONFIRMED, DONE, createOrderFixtures } from "./order-fixtures.mjs";
 import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { startStrapi } from "./support/strapi.mjs";
 
@@ -14,6 +14,7 @@ const {
   startOrderReportReconcile,
   stopOrderReportReconcile,
 } = require("../src/order-report/reconcile.js");
+const { TRACKING, SHIPMENTS, trackingConfig } = require("../src/order-tracking/store");
 const { resetLayoutCache } = require("../src/order-report/layout.js");
 const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
 const { REASON } = require("../src/order-telegram/texts.js");
@@ -391,4 +392,52 @@ test("stop gives up waiting after the timeout", async () => {
   assert.equal(await scheduler.stop({ waitMs: 10 }), false);
   gate.resolve(SUMMARY);
   await run;
+});
+
+for (const mode of ["live", "off", "dry-run"]) {
+  test(`nightly tracking coverage with ${mode} mode includes each eligible order once`, async (t) => {
+    const previous = strapi.config.get("order-tracking");
+    strapi.config.set("order-tracking", { mode, apiKey: "test", verified: true });
+    t.after(() => strapi.config.set("order-tracking", previous));
+    const old = await createOrder({ created: daysAgo(30) });
+    const recent = await createOrder({ created: daysAgo(1) });
+    const empty = await createOrder({ created: daysAgo(30) });
+    await f.orders().where({ id: old.id }).update({ status: CONFIRMED });
+    await f.db(TRACKING).insert([old, recent, empty].map(({ id }) => ({
+      order_id: id, version: 1, total: id === empty.id ? 0 : 2,
+    })));
+    t.after(async () => {
+      await f.db(TRACKING).whereIn("order_id", [old.id, recent.id, empty.id]).delete();
+    });
+    const fake = createFakeSheet();
+    const run = () => reconcileOrders(strapi, { now: NOW, client: fake.client, pauseMs: 0 });
+    const total = mode === "live" ? 3 : 1;
+    assert.deepEqual(await run(), { ...SUMMARY, total, synced: total });
+    assert.equal(fake.findRow(INCOME, "B", recent.id), total + 1);
+    if (mode === "live") {
+      assert.equal(fake.findRow(INCOME, "B", old.id), 2);
+      assert.equal(fake.findRow(INCOME, "B", empty.id), 3);
+      await f.orders().where({ id: old.id }).update({ status: DONE });
+      assert.deepEqual(await run(), { ...SUMMARY, total: 2, unchanged: 2 });
+    }
+  });
+}
+
+test("reconciliation still covers recent orders without tracking tables", async (t) => {
+  const previous = strapi.config.get("order-tracking");
+  t.after(() => strapi.config.set("order-tracking", previous));
+  strapi.config.set("order-tracking", { mode: "live", apiKey: "test", verified: true });
+  assert.equal(trackingConfig(strapi).mode, "live");
+  await createOrder({ created: daysAgo(30) });
+  const recent = await createOrder({ created: daysAgo(1) });
+  for (const table of [TRACKING, SHIPMENTS]) {
+    await f.db.schema.renameTable(table, table + "_hidden");
+    t.after(async () => {
+      await f.db.schema.renameTable(table + "_hidden", table);
+    });
+  }
+  const fake = createFakeSheet();
+  const result = await reconcileOrders(strapi, { now: NOW, client: fake.client, pauseMs: 0 });
+  assert.deepEqual(result, { ...SUMMARY, total: 1, synced: 1 });
+  assert.equal(fake.findRow(INCOME, "B", recent.id), 2);
 });

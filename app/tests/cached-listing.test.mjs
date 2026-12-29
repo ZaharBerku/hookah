@@ -332,7 +332,6 @@ test("middleware keeps per-request rendering for queries, products and other pag
     "/uk/hookah?page=2",
     "/uk/hookah?sort=cheap",
     "/uk/hookah?brand.slug=amy",
-    "/uk/hookah?utm_source=google",
     "/uk/tobacco/darkside?page=3",
     "/uk/hookah/amy/123-amy-deluxe",
     "/uk/coal/kokosove/crown/600-coco",
@@ -527,11 +526,16 @@ test("listing fallbacks are stored for a minute instead of until the next public
   t.mock.method(console, "error", () => {});
   const load = createLoader(failingServer);
   const { getCategoryMinPrice } = load(join(src, "lib/categoryPrice.ts"));
-  const { listingFilterMissing } = load(join(src, "lib/listingFilter.ts"));
+  const { listingFilter } = load(join(src, "lib/listingFilter.ts"));
   const { getInitialProductList } = load(join(src, "lib/productList.ts"));
   for (const [render, expected] of [
     [() => getCategoryMinPrice("hookah"), null],
-    [() => listingFilterMissing({ locale: "uk", page: "/bong" }), false],
+    [
+      async () =>
+        (await listingFilter({ locale: "uk", category: "bong", page: "/bong" }))
+          .filterMissing,
+      false
+    ],
     [
       () =>
         getInitialProductList({
@@ -593,7 +597,7 @@ test("listing fallbacks are stored for a minute instead of until the next public
   }
 });
 
-test("a listing's product and price reads mark the page for product publications", async () => {
+test("a listing's product and price reads mark the page for publications of its own listing", async () => {
   const calls = [];
   const load = createLoader({
     "@/lib/server": {
@@ -620,5 +624,7 @@ test("a listing's product and price reads mark the page for product publications
   await getInitialProductList({ locale: "uk", category: "coal" });
   await getCategoryMinPrice("coal");
   assert.equal(calls.length, 2);
-  for (const call of calls) assert.deepEqual(call.pageTags, [LISTS_PAGE_TAG]);
+  for (const call of calls) {
+    assert.deepEqual(call.pageTags, [LISTS_PAGE_TAG, "catalog:l:coal"]);
+  }
 });

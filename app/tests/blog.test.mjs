@@ -573,7 +573,8 @@ const categorySetup = (options = {}) =>
       "@/lib/productList": {
         canonicalListPage: () => 1,
         getInitialProductList: async () => ({ products: [] })
-      }
+      },
+      "@/lib/listingFilter": { listingFilter: async () => ({}) }
     }
   });
 

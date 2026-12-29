@@ -17,9 +17,13 @@ const stubs = {
   }
 };
 const load = createLoader(stubs);
-const { fetchProductPage, listSplit, mixesBrands, roundRobinByBrand } = load(
-  resolve(src, "utils/catalog/productPage.ts")
-);
+const {
+  PAGE_SIZE,
+  fetchProductPage,
+  listSplit,
+  mixesBrands,
+  roundRobinByBrand
+} = load(resolve(src, "utils/catalog/productPage.ts"));
 const { buildListFilters } = load(resolve(src, "utils/catalog/filters.ts"));
 
 const product = (brand, name, stock = 10) => ({
@@ -126,6 +130,7 @@ const page = async (items, number, options) => {
     locale: "uk",
     filters: plainFilters,
     page: number,
+    pageSize: PAGE_SIZE,
     split: listSplit("hookah"),
     mixBrands: true
   });
@@ -150,7 +155,8 @@ test("round-robin takes one product per brand each round and keeps each brand's 
 
 test("the first page of the plain hookah listing shows every brand in stock", async () => {
   const { products, pagination } = await page(catalog, 1);
-  assert.equal(products.length, 24);
+  assert.equal(products.length, 48);
+  assert.equal(new Set(brands(products)).size, 5);
   assert.deepEqual(brands(products).slice(0, 10), [
     "yahya",
     "embery",
@@ -163,18 +169,22 @@ test("the first page of the plain hookah listing shows every brand in stock", as
     "storm",
     "yahya"
   ]);
-  assert.ok(brands(products).filter((b) => b === "hornet").length <= 6);
+  assert.ok(
+    brands(products)
+      .slice(0, 24)
+      .filter((b) => b === "hornet").length <= 6
+  );
   assert.deepEqual(pagination, {
     page: 1,
-    pageSize: 24,
-    pageCount: 4,
+    pageSize: 48,
+    pageCount: 2,
     total: catalog.length
   });
 });
 
 test("every product appears once across pages: mixed hookahs, then shafts, then sold-out", async () => {
   const seen = [];
-  for (let number = 1; number <= 4; number++) {
+  for (let number = 1; number <= 2; number++) {
     seen.push(...(await page(catalog, number)).products);
   }
   const ids = seen.map(({ attributes }) => attributes.compositeId);
@@ -210,10 +220,10 @@ test("every product appears once across pages: mixed hookahs, then shafts, then 
 });
 
 test("the page that crosses into the shafts continues the tail from its start", async () => {
-  // 57 hookahs: page 3 holds the last 9 and the first 15 shafts.
-  const { products, calls } = await page(catalog, 3);
-  assert.equal(products.length, 24);
-  assert.equal(names(products).filter((n) => n.startsWith("Шахта")).length, 15);
+  // 57 hookahs: page 2 holds the last 9, then all 20 shafts and the 2 sold-out ones.
+  const { products, calls } = await page(catalog, 2);
+  assert.equal(products.length, 31);
+  assert.equal(names(products).filter((n) => n.startsWith("Шахта")).length, 20);
   assert.deepEqual(
     calls.map(({ query, variables: { start, limit } }) => [
       query,
@@ -223,19 +233,20 @@ test("the page that crosses into the shafts continues the tail from its start", 
     [
       [ORDER, 0, ORDER_LIMIT],
       [RANGE, 0, 9],
-      [RANGE, 0, 15]
+      [RANGE, 0, 39]
     ]
   );
 });
 
 test("a page past the hookahs reads only the tail", async () => {
-  const { products, calls } = await page(catalog, 4);
+  const items = [...catalog, ...many("gramm", 60, "Шахта кальяну")];
+  const { products, calls } = await page(items, 3);
   assert.deepEqual(names(products).slice(0, 5), [
-    "Шахта кальяну karma 15",
-    "Шахта кальяну karma 16",
-    "Шахта кальяну karma 17",
-    "Шахта кальяну karma 18",
-    "Шахта кальяну karma 19"
+    "Шахта кальяну gramm 19",
+    "Шахта кальяну gramm 20",
+    "Шахта кальяну gramm 21",
+    "Шахта кальяну gramm 22",
+    "Шахта кальяну gramm 23"
   ]);
   assert.deepEqual(
     calls.map(({ query, variables: { start, limit } }) => [
@@ -245,7 +256,7 @@ test("a page past the hookahs reads only the tail", async () => {
     ]),
     [
       [ORDER, 0, ORDER_LIMIT],
-      [RANGE, 15, 24]
+      [RANGE, 39, 48]
     ]
   );
 });
@@ -255,17 +266,17 @@ test("the cards of a page are read by their ids among the hookahs in stock", asy
   const { filters, countFilters, start, limit } = calls[1].variables;
   assert.equal(calls[1].query, RANGE);
   assert.equal(start, 0);
-  assert.equal(limit, 24);
+  assert.equal(limit, 48);
   assert.deepEqual(filters, countFilters);
   assert.deepEqual(filters.and[0], calls[0].variables.filters);
-  assert.equal(filters.and[1].compositeId.in.length, 24);
+  assert.equal(filters.and[1].compositeId.in.length, 48);
 });
 
 test("a card missing from its read leaves a gap without shifting the next page", async () => {
   const first = await page(catalog, 1);
   const dropped = first.products[3].attributes.compositeId;
   const short = await page(catalog, 1, { dropCards: [dropped] });
-  assert.equal(short.products.length, 23);
+  assert.equal(short.products.length, 47);
   assert.deepEqual(
     short.products.map(({ attributes }) => attributes.compositeId),
     first.products
@@ -296,7 +307,7 @@ test("a long list of hookahs is read in several order requests", async () => {
     "hornet",
     "yahya"
   ]);
-  const last = await page(items, 13);
+  const last = await page(items, 7);
   assert.deepEqual(
     names(last.products),
     Array.from({ length: 22 }, (_, i) => `Кальян hornet ${i + 258}`)
@@ -353,6 +364,7 @@ test("other sorts of the hookah listing keep Strapi's order", async () => {
     locale: "uk",
     filters: plainFilters,
     page: 1,
+    pageSize: PAGE_SIZE,
     split: listSplit("hookah"),
     sort: "cheap"
   });
@@ -362,7 +374,14 @@ test("other sorts of the hookah listing keep Strapi's order", async () => {
     "embery",
     "hornet"
   ]);
-  assert.deepEqual(brands(result.products).slice(2), Array(22).fill("hornet"));
+  assert.deepEqual(
+    brands(result.products).slice(2, 32),
+    Array(30).fill("hornet")
+  );
+  assert.deepEqual(
+    brands(result.products).slice(32, 39),
+    Array(7).fill("totem")
+  );
 });
 
 const serverList = async (route, searchParams) => {

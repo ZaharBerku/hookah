@@ -2,6 +2,7 @@
 
 const { PRIVATE_HOST_MESSAGE, createPublicLookup, parseHttpsUrl } = require("../net/public-url");
 const { httpsGet } = require("../net/https-get");
+const { REFUSED: RELAY_REFUSED } = require("../net/relay");
 
 const DEFAULTS = {
   delayMs: 1000,
@@ -64,6 +65,9 @@ const retryAfterMs = (value, now) => {
 
 const transportError = (error, url) => {
   if (error?.message === PRIVATE_HOST_MESSAGE) return new HttpError(PRIVATE_HOST_MESSAGE, { url });
+  if (error?.code === RELAY_REFUSED) {
+    return Object.assign(new HttpError(error.message, { url, code: RELAY_REFUSED }), { cause: error });
+  }
   if (PERMANENT_DNS_CODES.has(error?.code) || error?.code === "EAI_AGAIN") {
     return Object.assign(
       new HttpError(`DNS lookup failed: ${error.code}`, { url, retryable: error.code === "EAI_AGAIN" }),

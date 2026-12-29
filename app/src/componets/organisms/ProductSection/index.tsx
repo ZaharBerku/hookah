@@ -6,6 +6,7 @@ import clsx from "clsx";
 import { useTranslations } from "next-intl";
 import { FC, MouseEvent, useState } from "react";
 
+import type { CardHeading } from "../Card/CardBody";
 import { ProductList } from "../ProductList";
 
 interface ProductSectionProps {
@@ -14,6 +15,7 @@ interface ProductSectionProps {
   paginationData?: any;
   pageHref?: (page: number) => string;
   currentPage?: number;
+  cardHeading?: CardHeading;
 }
 
 interface ButtonMoreProps {
@@ -131,7 +133,8 @@ const ProductSection: FC<ProductSectionProps> = ({
   fetchPaginationProduct,
   paginationData,
   pageHref,
-  currentPage
+  currentPage,
+  cardHeading = "h2"
 }) => {
   const t = useTranslations();
   if (!data?.length) {
@@ -145,7 +148,7 @@ const ProductSection: FC<ProductSectionProps> = ({
     <div className="flex flex-col justify-start items-center w-full gap-8 md:gap-14 relative">
       {Boolean(data?.length) && (
         <WrapperActionsProduct>
-          <ProductList data={data} />
+          <ProductList data={data} cardHeading={cardHeading} />
         </WrapperActionsProduct>
       )}
       {paginationData?.page !== paginationData?.pageCount &&

@@ -11,6 +11,7 @@ const {
   positionRows,
   changeRows,
   paidDecision,
+  partialCash,
 } = require("../src/order-report/model");
 
 const fixtures = JSON.parse(
@@ -135,7 +136,7 @@ test("incomeCells total matches the total in the storefront Telegram post", asyn
   for (const fixture of fixtures) {
     await t.test(fixture.name, () => {
       const text = fixture.messages.join("\n");
-      const posted = Number(text.match(/Загальна сума зі знижкою:<\/b> (\d+) грн/)[1]);
+      const posted = Number(text.match(/(?:Загальна сума зі знижкою|До сплати):<\/b> (\d+(?:\.\d+)?) грн/)[1]);
       const cells = incomeCells(
         baseOrder({
           order: fixture.input.items,
@@ -269,6 +270,7 @@ test("positionRows gives one row per base position", async (t) => {
   ];
   const row = (position, quantity, productId) => ({
     key: `doc194:${position}`,
+    position,
     date: JAN_15,
     id: 194,
     name: `Item ${position}`,
@@ -522,4 +524,112 @@ test("marginPercent is the share of the sale price left after the purchase price
     const actual = marginPercent(input);
     assert.equal(actual === null ? null : Math.round(actual * 10_000) / 10_000, expected, JSON.stringify(input));
   }
+});
+
+test("partial payments respect manual edits and freeze outside live mode", () => {
+  assert.deepEqual(paidDecision({ status: "В обробці", cell: "Перевірити", lastWritten: "Перевірити", partial: true, live: true }),
+    { write: true, value: "Частково" });
+  assert.equal(paidDecision({ status: "В обробці", cell: "Так", lastWritten: "Перевірити", partial: true, live: true }).write, false);
+  assert.deepEqual(paidDecision({ status: "Підтверджено", cell: "Частково", lastWritten: "Частково", partial: false, live: false }),
+    { write: false, frozen: true });
+  assert.deepEqual(paidDecision({ status: "Підтверджено", cell: "Частково", lastWritten: "Частково", partial: false, live: true }),
+    { write: true, value: "Перевірити" });
+  assert.deepEqual(paidDecision({ status: "Виконано", cell: "Частково", lastWritten: "Частково", partial: false, live: false }),
+    { write: true, value: "Так" });
+});
+
+test("cost compensation follows collected qualifying lines once and keeps fractional manual shares", () => {
+  const { input } = fixtures.find(({ name }) => name === "cost-and-packing");
+  const order = baseOrder({ order: [...input.items, { ...input.items[0], quantity: 1 }] });
+  const rows = positionRows(order, viewFrom(order));
+  assert.equal(rows.length, 5);
+  const packing = rows.at(-1);
+  assert.equal(packing.key, "doc194:packing");
+  assert.deepEqual([packing.quantity, packing.productId, packing.price, packing.discount], [1, "", 20, 0]);
+  [10, 100, 0, 0, 100].forEach((share, i) => { rows[i].share = share; });
+  const cash = (collected, packing) => partialCash({ rows, collected, packing });
+  assert.equal(cash([2], 20), 70);
+  assert.equal(cash([1], 20), 24.69);
+  assert.equal(cash([1, 4, 4], 0), 44.69);
+  assert.equal(cash([1, 2, 4], 35), 99.69);
+  packing.share = 50;
+  assert.equal(cash([1, 4], 35), -0.31);
+  const free = baseOrder({ order: input.items.slice(1) });
+  assert.equal(positionRows(free, viewFrom(free)).length, 2);
+});
+
+test("partial cash counts collected quantities and subtracts packing once", () => {
+  const rows = [
+    { position: 1, quantity: 1, price: 120, discount: 0, share: 30 },
+    { position: 2, quantity: 2, price: 355, discount: 10, share: 25.5 },
+    { position: 3, quantity: 1, price: 10065, discount: 0, share: 20 },
+    { position: 4, quantity: 0, price: 500, discount: 0, share: 50 },
+    { position: 5, quantity: 1, price: 100, discount: 0, share: "" },
+  ];
+  assert.equal(partialCash({ rows, collected: [1, 2, 4, 5], packing: 0 }), 198.69);
+  assert.equal(partialCash({ rows, collected: [3], packing: 20 }), 1993);
+  assert.equal(partialCash({ rows, collected: [], packing: 0 }), 0);
+});
+
+for (const [quantity, expected] of [[1, 69.02], [3, 207.06]]) {
+  test(`partial cash uses the sheet's discounted unit price for quantity ${quantity}`, () => {
+    const rows = [{ position: 1, quantity, price: 170, discount: 30, share: 58 }];
+    assert.equal(partialCash({ rows, collected: [1], packing: 0 }), expected);
+  });
+}
+
+test("partial cash ignores invalid shares, keeps losses and rounds only the final amount", () => {
+  const rows = [Infinity, "invalid", 0.4, 0.4].map((share, index) => ({
+    position: index + 1, quantity: 1, price: 1, discount: 0, share,
+  }));
+  assert.equal(partialCash({ rows, collected: [1, 2, 3, 4], packing: 20 }), -19.99);
+});
+
+for (const [price, discount, quantity, share, packing, expected] of [
+  [170, 30, 1, 100, 0, 119],
+  [450, 54, 1, 100, 0, 207],
+  [315, 0, 1, 25.3, 0, 79.70],
+  [315, 0, 1, 25.3, 20, 59.70],
+  [449.99, 0, 2, 50, 0, 449],
+  [449.99, "", 2, 50, 0, 449],
+  [25, 0, 1, 25.5, 20, -13.63],
+  ["invalid", 10, 1, 100, 0, 0],
+  [100, "invalid", 1, 100, 0, 100],
+]) {
+  test(`partial cash matches the sheet for ${quantity} × ${price}, ${discount}% off, ${share}% share, packing ${packing}`, () => {
+    const rows = [{ position: 1, quantity, price, discount, share }];
+    assert.equal(partialCash({ rows, collected: [1], packing }), expected);
+  });
+}
+
+test("payment marks decide the paid cell once over a manual value", async (t) => {
+  const paid = { paid: true, live: true };
+  const full = { refund: "full", live: true };
+  const cases = [
+    ["paid before shipping", { ...paid, status: "Підтверджено", cell: "Перевірити", lastWritten: "Перевірити" }, true, "Так"],
+    ["paid takes over the same manual value", { ...paid, status: "Підтверджено", cell: "Так", lastWritten: "Перевірити" }, true, "Так"],
+    ["manual value after the mark stays", { ...paid, status: "Підтверджено", cell: "Тест", lastWritten: "Так" }, false, "Так"],
+    ["paid and cancelled", { ...paid, status: "Скасовано", cell: "Так", lastWritten: "Так" }, true, "Ні"],
+    ["paid beats a collected parcel", { ...paid, partial: true, status: "Відправлено", cell: "Частково", lastWritten: "Частково" }, true, "Так"],
+    ["full refund of a completed order", { ...full, status: "Виконано", cell: "Так", lastWritten: "Так" }, true, "Повернення"],
+    ["full refund over a manual value", { ...full, status: "Підтверджено", cell: "Так", lastWritten: "Перевірити" }, true, "Повернення"],
+    ["full refund of a cancelled order", { ...full, paid: true, status: "Скасовано", cell: "Ні", lastWritten: "Ні" }, true, "Повернення"],
+    ["manual value after the refund stays", { ...full, status: "Виконано", cell: "Так", lastWritten: "Повернення" }, false, "Повернення"],
+    ["partial refund keeps the order paid", { refund: "partial", status: "Виконано", cell: "Так", lastWritten: "Так" }, false, "Так"],
+    ["partial refund of a reopened order", { refund: "partial", live: true, partial: true, status: "Відправлено", cell: "Частково", lastWritten: "Частково" }, true, "Так"],
+    ["full refund corrected to a part over a manual value", { refund: "partial", live: true, status: "Виконано", cell: "Тест", lastWritten: "Повернення" }, true, "Так"],
+    ["partial refund of a cancelled order", { refund: "partial", live: true, status: "Скасовано", cell: "Так", lastWritten: "Так" }, true, "Ні"],
+    ["paid outside live mode is not frozen", { paid: true, live: false, status: "Відправлено", cell: "Частково", lastWritten: "Частково" }, true, "Так"],
+  ];
+  for (const [name, input, write, value] of cases) {
+    await t.test(name, () => assert.deepEqual(paidDecision(input), { write, value }));
+  }
+});
+
+test("incomeCells carries only a partial refund of an order that is not cancelled", () => {
+  const refunded = (extra) => incomeCells(baseOrder({ refundAmount: 200, ...extra })).refunded;
+  assert.equal(refunded({ refund: "partial", orderStatus: "Виконано" }), 200);
+  assert.equal(refunded({ refund: "partial", orderStatus: "Скасовано" }), "");
+  assert.equal(refunded({ refund: "full", orderStatus: "Виконано" }), "");
+  assert.equal(refunded({ refund: null, orderStatus: "Виконано" }), "");
 });

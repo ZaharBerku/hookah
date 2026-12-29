@@ -1,4 +1,5 @@
 // Every indexable listing, landing and info page with the SEO texts it renders from messages.
+import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -31,8 +32,11 @@ const load = createLoader({
   }
 });
 const lib = (path) => load(resolve(src, path));
+const { brandListingDescription } = lib("lib/brandListingDescription.ts");
+const { brandListingHeading } = lib("lib/brandListingHeading.ts");
 const { getBrandTexts } = lib("lib/brandTexts.ts");
 const { listingCityMenu } = lib("lib/landingCityLinks.ts");
+const { listingTypeTitle } = lib("lib/requireListingType.ts");
 const listingCityTexts = async (locale, listing) =>
   (await listingCityMenu(locale, listing))?.sections;
 const {
@@ -50,15 +54,21 @@ const {
 } = lib("utils/catalog/cityDelivery.ts");
 const { landingsOf } = lib("utils/catalog/bong.ts");
 const { isSubtypeOf, subtypeSlugs } = lib("utils/catalog/subtypes.ts");
-const { hasTypeBrandDescription, hasTypePriceTitle, typeTextSections } = lib(
+const { hasTypePriceTitle, typeTextSections } = lib(
   "utils/catalog/listingType.ts"
 );
 const { fillSectionPrices } = lib("utils/catalog/textPrices.ts");
 const { isUnbranded } = lib("utils/catalog/unbranded.ts");
 const { INFO_PAGES } = lib("utils/seo/infoPages.ts");
 
-// Brand pages without written texts exist only in the CMS; this lists the ones in the sitemap.
-const LIVE_BRAND_PAGES = readJson("../fixtures/brand-pages.json");
+// Audited products are grouped by parent URL. Subtype samples are constructed separately.
+const { names, listings } = readJson("../fixtures/brand-listing-samples.json");
+const LIVE_BRAND_PAGES = [
+  ...new Set([
+    ...readJson("../fixtures/brand-pages.json"),
+    ...Object.keys(listings)
+  ])
+];
 
 // Stand-ins for live catalog numbers.
 const PRICES = {
@@ -82,6 +92,9 @@ const sectionTexts = (sections = []) =>
     ...paragraphs,
     ...items
   ]);
+
+const introTexts = (intro = []) =>
+  sectionTexts(fillSectionPrices([{ paragraphs: intro }], PRICE_RANGE));
 
 const faqTexts = (faq = []) =>
   faq.flatMap(({ title, subtitle }) => [title, subtitle]);
@@ -138,6 +151,7 @@ async function pagesOf(locale) {
         all[namespace].title,
         ...meta.descriptions.slice(0, 1),
         ...meta.titles.slice(0, 1),
+        ...introTexts(all[namespace].Main.intro),
         ...sectionTexts(sections),
         ...faqTexts(all[namespace].Main.faq)
       ]
@@ -167,6 +181,7 @@ async function pagesOf(locale) {
       titles,
       descriptions,
       texts: [
+        ...introTexts(entry.intro),
         ...written({
           ...entry,
           Metadata: { title: titles[0], description: descriptions[0] },
@@ -230,7 +245,7 @@ async function pagesOf(locale) {
   });
 
   for (const [type, entry] of typesOf(all.Coal.Types)) {
-    typePage(`coal/${type}`, entry);
+    typePage(`coal/${type}`, entry, { namespace: `Coal.Types.${type}` });
   }
   for (const [type, entry] of typesOf(all.Accessory.Types)) {
     typePage(`accessory/${type}`, entry, {
@@ -259,10 +274,7 @@ async function pagesOf(locale) {
     }
   }
 
-  // Noindex city pages still render, so their texts are compared too.
-  for (const landing of CATALOG_LANDINGS.filter(
-    (item) => item.indexable || item.city
-  )) {
+  for (const landing of CATALOG_LANDINGS) {
     const texts = getCatalogLandingMessages(all, landing.section, landing.slug);
     if (!texts) continue;
     const entry = landing.city
@@ -273,7 +285,8 @@ async function pagesOf(locale) {
     const cityTexts = [];
     if (landing.city) {
       const block = cityDeliveryBlock(all, landing.section, landing.slug, {
-        adultsOnly: LANDING_SECTIONS[landing.section].adultsOnly
+        adultsOnly: LANDING_SECTIONS[landing.section].adultsOnly,
+        linkedInFaq: true
       });
       const selection = landing.selection
         ? citySelectionTexts(all, landing.section, landing.slug)
@@ -285,11 +298,17 @@ async function pagesOf(locale) {
         sameCityText(
           all,
           landing.slug,
-          sameCityLandings(landing).map((other) => ({
+          sameCityLandings(landing, all).map((other) => ({
             section: other.section,
             href: `/${locale}/${landingPath(other)}`
           }))
         )
+      );
+    } else if (landing.selection) {
+      cityTexts.push(
+        entry.selectionHeading,
+        entry.selectionText,
+        entry.selectionAll
       );
     }
     const { title: pricesTitle, ...prices } = entry.prices ?? {};
@@ -317,13 +336,52 @@ async function pagesOf(locale) {
     { context, fallbackDescription, resolve, extra = [] }
   ) => {
     const brandTexts = await getBrandTexts(locale, namespace, name, context);
-    const { title, titles, description, heading } = {
+    const parts = path.split("/");
+    const slug = parts.pop();
+    const [category, type, subtype] = parts;
+    const {
+      title,
+      titles,
+      heading: plainHeading
+    } = {
       title: brandTexts.title,
-      description: brandTexts.description,
       heading: brandTexts.heading,
       ...resolve?.(brandTexts)
     };
-    const text = description ?? fallbackDescription;
+    const heading = type
+      ? await brandListingHeading({
+          locale,
+          category,
+          type,
+          subtype,
+          slug,
+          name,
+          written: brandTexts.heading
+        })
+      : plainHeading;
+    const sample = listings[path];
+    assert.ok(sample, path);
+    const text =
+      category === "tobacco"
+        ? brandTexts.description ?? fallbackDescription
+        : await brandListingDescription({
+            locale,
+            category,
+            heading,
+            page: 1,
+            type,
+            subtype,
+            slug,
+            name:
+              category === "accessory" ? nameOf(slug) : nameOf(slug, "inline"),
+            written: brandTexts.description,
+            list: {
+              pagination: { total: sample.total },
+              products: sample[locale]
+                ? [{ attributes: { name: sample[locale] } }]
+                : []
+            }
+          });
     const allTitles = titles ?? [title];
     add(path, {
       titles: allTitles,
@@ -338,27 +396,31 @@ async function pagesOf(locale) {
     });
   };
   const nameOf = (slug, form = "name") =>
-    isUnbranded(slug) ? t("Unbranded")(form) : titleCase(slug);
-  const slugValue = (slug) => slug.replace(/-/g, "_");
-
+    isUnbranded(slug) ? t("Unbranded")(form) : names[slug] ?? titleCase(slug);
   const hookahMeta = t("Hookah.Metadata");
   for (const slug of withTextsOrLive(all.Hookah.Brands, "hookah")) {
     // The unbranded hookah listing is noindex.
     if (isUnbranded(slug)) continue;
-    const name = titleCase(slug);
+    const name = nameOf(slug);
+    const { kind = hookahMeta("brandKind"), alias } =
+      all.Hookah.Brands[slug] ?? {};
     const values = {
       brand: name,
-      kind: all.Hookah.Brands[slug]?.kind ?? hookahMeta("brandKind"),
+      kind: alias ? kind.toLocaleLowerCase(locale) : kind,
+      alias,
       price: PRICES.price
     };
+    const key = alias ? "brandTitleNamed" : "brandTitle";
     await brand(`hookah/${slug}`, `Hookah.Brands.${slug}`, name, {
-      fallbackDescription: t("Hookah.Brands")("description", { brand: name }),
       resolve: () => ({
         titles: [
-          hookahMeta("brandTitleWithPrice", values),
-          hookahMeta("brandTitle", values)
+          hookahMeta(key + "WithPrice", values),
+          hookahMeta(key, values)
         ],
-        heading: hookahMeta("brandHeading", values)
+        heading: hookahMeta("brandHeading", {
+          kind,
+          brand: alias ? `${name} (${alias})` : name
+        })
       })
     });
   }
@@ -373,12 +435,7 @@ async function pagesOf(locale) {
       context: all.Breadcrumb.tobacco,
       fallbackDescription: t("Tobacco.Brands")("description", { name }),
       extra: [
-        ...sectionTexts(
-          fillSectionPrices(
-            [{ paragraphs: all.Tobacco.Brands[slug]?.intro ?? [] }],
-            PRICE_RANGE
-          )
-        ),
+        ...introTexts(all.Tobacco.Brands[slug]?.intro),
         ...sectionTexts(all.Tobacco.Brands[slug]?.sections),
         ...sectionTexts(citySections)
       ]
@@ -389,57 +446,33 @@ async function pagesOf(locale) {
     item.startsWith("coal/")
   )) {
     const [, type, slug] = path.split("/");
-    const name = titleCase(slug);
-    const description = t("Coal.Brands")("description", { name });
-    await brand(path, `Coal.Brands.${slug}`, name, {
-      context: all.Coal.Types[type].title,
-      fallbackDescription: description,
-      // The page always shows the category description.
-      resolve: () => ({ description })
+    await brand(path, `Coal.Brands.${slug}`, nameOf(slug), {
+      context: await listingTypeTitle(locale, "Coal", type)
     });
   }
 
   for (const [type, entry] of typesOf(all.Accessory.Types)) {
     const slugs = withTextsOrLive(entry.Brands, `accessory/${type}`);
     for (const slug of slugs.filter((item) => !isSubtypeOf(type, item))) {
-      const name = nameOf(slug);
       await brand(
         `accessory/${type}/${slug}`,
         `Accessory.Types.${type}.Brands.${slug}`,
         nameOf(slug, "inline"),
-        {
-          context: entry.title,
-          fallbackDescription: t(`Accessory.Types.${type}.Brands`)(
-            "description",
-            { name, slug: slugValue(slug) }
-          )
-        }
+        { context: await listingTypeTitle(locale, "Accessory", type) }
       );
     }
     for (const subtype of subtypeSlugs(type)) {
       const subtypeEntry = entry.Subtypes?.[subtype];
       if (!subtypeEntry) continue;
-      const descriptions = t(
-        hasTypeBrandDescription(subtypeEntry)
-          ? `Accessory.Types.${type}.Subtypes.${subtype}.Brands`
-          : `Accessory.Types.${type}.Brands`
-      );
       for (const slug of withTextsOrLive(
         subtypeEntry.Brands,
         `accessory/${type}/${subtype}`
       )) {
-        const name = nameOf(slug);
         await brand(
           `accessory/${type}/${subtype}/${slug}`,
           `Accessory.Types.${type}.Subtypes.${subtype}.Brands.${slug}`,
           nameOf(slug, "inline"),
-          {
-            context: subtypeEntry.title,
-            fallbackDescription: descriptions("description", {
-              name,
-              slug: slugValue(slug)
-            })
-          }
+          { context: subtypeEntry.title }
         );
       }
     }
@@ -452,32 +485,20 @@ async function pagesOf(locale) {
     for (const [type, entry] of typesOf(types)) {
       const namespace = `${category === "bong" ? "Bong" : "Pod"}.Types.${type}.Brands`;
       const texts = t(namespace);
-      const landings = CATALOG_LANDINGS.filter((item) => item.indexable).map(
-        landingPath
-      );
+      const landings = CATALOG_LANDINGS.map(landingPath);
       for (const slug of withTextsOrLive(entry.Brands, `${category}/${type}`)) {
         if (landings.includes(`${category}/${type}/${slug}`)) continue;
         const name = nameOf(slug, "inline");
         await brand(
           `${category}/${type}/${slug}`,
           `${namespace}.${slug}`,
-          titleCase(slug),
+          names[slug] ?? titleCase(slug),
           {
-            fallbackDescription: texts("description", {
-              name,
-              slug: slugValue(slug)
-            }),
             resolve: ({ hasFaq, writtenTitle, title }) => ({
               title:
                 hasFaq && (writtenTitle || category === "bong")
                   ? title
-                  : texts("Metadata.title", { name }),
-              heading: hasFaq ? name : texts("title", { name }),
-              // Bong and pod pages ignore a written brand description.
-              description: texts("description", {
-                name,
-                slug: slugValue(slug)
-              })
+                  : texts("Metadata.title", { name })
             })
           }
         );

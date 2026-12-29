@@ -1,6 +1,7 @@
 import { useIntl } from "react-intl";
 import { Flex, Typography } from "@strapi/design-system";
 import { RefreshStorefrontButton } from "./RefreshStorefrontButton";
+import { WarmCacheButton } from "./WarmCacheButton";
 import { message } from "./translations";
 
 export const StorefrontWidget = () => {
@@ -11,6 +12,7 @@ export const StorefrontWidget = () => {
         {formatMessage(message("widget.description"))}
       </Typography>
       <RefreshStorefrontButton />
+      <WarmCacheButton />
     </Flex>
   );
 };

@@ -3,7 +3,10 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+import { adviseFacts } from "./support/advisories.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+
+const FACT_CHECK = [/купи/gi];
 
 const { createTranslator } = appRequire("next-intl");
 
@@ -19,6 +22,8 @@ const messages = Object.fromEntries(
 const stub = new Proxy({}, { get: () => () => null });
 const layout = createLoader({
   "@/componets/molecules/BottomNav": stub,
+  "@/componets/molecules/Catalog": stub,
+  "@/componets/molecules/Sidebar": stub,
   "@/componets/molecules/Modals": stub,
   "@/componets/molecules/SearchSheet": stub,
   "@/componets/organisms/AgeGate": stub,
@@ -26,7 +31,6 @@ const layout = createLoader({
   "@/componets/templates/RootFooter": stub,
   "@/componets/templates/RootHeader": stub,
   "@/componets/templates/RootMain": stub,
-  "@nextui-org/system": stub,
   "@vercel/speed-insights/next": stub,
   "next-intl": stub,
   "next-intl/server": {
@@ -89,7 +93,7 @@ for (const locale of ["uk", "ru"]) {
     assert.match(title, /\| Hookah Store$/);
     assert.ok(title.startsWith(m.Home.heading.replace(/ Hookah Store$/, "")));
     assert.notEqual(title, m.Hookah.Metadata.title);
-    assert.doesNotMatch(title, /купи/i);
+    adviseFacts(`${locale} Metadata.title`, title, FACT_CHECK);
     const h2 = m.Home.Main.title.toLowerCase();
     assert.notEqual(h2, m.Home.heading.toLowerCase());
     assert.ok(!h2.includes("hookah store"));

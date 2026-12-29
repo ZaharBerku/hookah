@@ -2,9 +2,8 @@
 
 const { randomBytes } = require("node:crypto");
 const { getTable, tableOf, toInteger } = require("./order-stock");
-const { ORDER_CHANGE_UID } = require("../../../order-telegram/content-types");
-const { formatTime } = require("../../../order-telegram/status");
-const { REASON } = require("../../../order-telegram/texts");
+const { ORDER_CHANGE_UID, REASON } = require("./order-domain");
+const { formatTime } = require("./order-uk");
 
 const STRING_LIMIT = 255;
 const EMOJI = {

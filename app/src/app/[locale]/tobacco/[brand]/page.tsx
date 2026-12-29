@@ -17,6 +17,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
@@ -49,7 +50,7 @@ export default async function Brand(props: {
   const searchParams = await props.searchParams;
   const params = await props.params;
   const locale = getLocale(params);
-  const [{ loading, data }, initialList] = await Promise.all([
+  const [{ loading, data }, initialList, filter] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -60,7 +61,15 @@ export default async function Brand(props: {
       locale: params.locale,
       searchParams,
       category: Category.TOBACCO,
-      brandSlug: params.brand
+      brandSlug: params.brand,
+      path: `tobacco/${params.brand}`
+    }),
+    listingFilter({
+      locale,
+      category: Category.TOBACCO,
+      page: "/tobacco/*",
+      brandSlug: params.brand,
+      searchParams
     })
   ]);
 
@@ -115,7 +124,6 @@ export default async function Brand(props: {
     <>
       <Head structuredData={showFaq ? faqSchema : undefined} />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
         loading={loading}
@@ -123,13 +131,17 @@ export default async function Brand(props: {
           locale,
           searchParams,
           brandTexts.heading ?? brandName,
-          breadcrumbs
+          breadcrumbs,
+          brandTexts.paginated?.heading
         )}
         intro={intro}
         slugBrand={params.brand}
         category={Category.TOBACCO}
         defaultPageFilter="tobacco:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <SiblingBrands
         locale={locale}
         category={Category.TOBACCO}
@@ -173,21 +185,29 @@ export async function generateMetadata(props: {
     locale,
     namespace: "Tobacco.Brands"
   });
-  const { title: brandTitle, description: brandDescription } =
-    await getBrandTexts(
-      locale,
-      `Tobacco.Brands.${params.brand}`,
-      brand.name,
-      (await getTranslations({ locale, namespace: "Breadcrumb" }))("tobacco")
-    );
+  const {
+    title: brandTitle,
+    description: brandDescription,
+    heading,
+    paginated
+  } = await getBrandTexts(
+    locale,
+    `Tobacco.Brands.${params.brand}`,
+    brand.name,
+    (await getTranslations({ locale, namespace: "Breadcrumb" }))("tobacco")
+  );
+  const firstPage = {
+    title: brandTitle,
+    description: brandDescription ?? t("description", { name: brand.name })
+  };
   const { title, description } = await listPageText(
     locale,
     searchParams,
-    {
-      title: brandTitle,
-      description: brandDescription ?? t("description", { name: brand.name })
-    },
-    breadcrumbSegments(params, brand.name)
+    firstPage,
+    breadcrumbSegments(params, brand.name),
+    paginated
+      ? { title: paginated.title, description: firstPage.description }
+      : { heading }
   );
   return {
     title,

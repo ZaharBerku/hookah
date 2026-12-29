@@ -22,7 +22,7 @@ import { SITE_NAME } from "@/utils/seo/openGraph";
 import { productOwnDescription } from "@/utils/seo/productDescription";
 import { buildProductJsonLd } from "@/utils/seo/productJsonLd";
 import { encodePathSegments, getProductPath } from "@/utils/seo/productPath";
-import { NON_RETURNABLE_ACCESSORY_TYPES } from "@/utils/seo/storePolicies";
+import { isNonReturnableAccessory } from "@/utils/seo/storePolicies";
 
 type ProductParams = { locale: "uk" | "ru"; accessoryId: string };
 
@@ -114,7 +114,7 @@ export default async function AccessoryProduct(props: {
     brandName,
     brandSlug: path[2],
     url: productUrl,
-    returnable: !NON_RETURNABLE_ACCESSORY_TYPES.has(path[1]),
+    returnable: !isNonReturnableAccessory(product),
     reviews
   });
   await confirmCatalogRender();

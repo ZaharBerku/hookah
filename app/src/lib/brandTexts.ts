@@ -1,10 +1,13 @@
 import { getMessages, getTranslations } from "next-intl/server";
 
+import { isUnbranded } from "@/utils/catalog/unbranded";
+
 export type BrandFaqItem = { title: string; subtitle: string };
 
 export type BrandTexts = {
   title: string;
   heading?: string;
+  paginated?: { title: string; heading: string };
   intro?: string[];
   sections?: { title?: string; paragraphs: string[]; items?: string[] }[];
   faq: BrandFaqItem[];
@@ -41,11 +44,17 @@ export function pickBrandTexts(
   if (typeof title !== "string" && !Array.isArray(faq)) return null;
   const description = lookup(messages, `${namespace}.Metadata.description`);
   const heading = lookup(messages, `${namespace}.heading`);
+  const paginatedTitle = lookup(messages, `${namespace}.paginated.title`);
+  const paginatedHeading = lookup(messages, `${namespace}.paginated.heading`);
   const intro = lookup(messages, `${namespace}.intro`);
   const sections = lookup(messages, `${namespace}.sections`);
   return {
     ...(typeof title === "string" && { title }),
     ...(typeof heading === "string" && { heading }),
+    ...(typeof paginatedTitle === "string" &&
+      typeof paginatedHeading === "string" && {
+        paginated: { title: paginatedTitle, heading: paginatedHeading }
+      }),
     ...(Array.isArray(intro) && { intro: intro as string[] }),
     ...(Array.isArray(sections) && {
       sections: sections as NonNullable<BrandTexts["sections"]>
@@ -69,6 +78,24 @@ export const brandInContext = (
     ? `${phrase} ${brand}`
     : `${phrase.slice(0, at - 1)} ${brand}${phrase.slice(at - 1)}`;
 };
+
+export async function brandHeadingInContext(
+  locale: "uk" | "ru",
+  brand: string,
+  brandName: string,
+  context: string | undefined
+) {
+  if (!context) return undefined;
+  const [t, tUnbranded] = await Promise.all([
+    getTranslations({ locale, namespace: "BrandFallback" }),
+    getTranslations({ locale, namespace: "Unbranded" })
+  ]);
+  return brandInContext(
+    context,
+    isUnbranded(brand) ? tUnbranded("inline") : brandName,
+    t("brandBefore")
+  );
+}
 
 export async function getBrandTexts(
   locale: "uk" | "ru",

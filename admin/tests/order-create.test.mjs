@@ -21,6 +21,7 @@ const {
 const {
   assertStatusColumnKept,
 } = require("../src/api/order/utils/status-column.js");
+const orderApi = require("../src/api/order/index.js");
 
 let app;
 let strapi;
@@ -558,6 +559,86 @@ test("the order status is stored in the status column and a schema that would mo
   }
 });
 
+/** Runs what the order API does after schema sync, against `db`, and returns what it logged. */
+const checkAfterSync = async (db = strapi.db) => {
+  const logged = [];
+  const log = (level) => (message) => logged.push([level, message]);
+  const handlers = [];
+  orderApi.register({
+    strapi: {
+      db,
+      documents: { use() {} },
+      hook: (name) => ({ register: (handler) => name === "strapi::content-types.afterSync" && handlers.push(handler) }),
+      log: { error: log("error"), warn: log("warn"), info: log("info") },
+    },
+  });
+  assert.equal(handlers.length, 1);
+  await handlers[0]();
+  return logged;
+};
+
+test("a missing unique index on the order key is reported at boot, a present one is not", { skip: SKIP_REASON }, async () => {
+  const missing = [
+    [
+      "error",
+      "Order key index missing: orders.idempotency_key has no full unique index in the database, so repeated order submissions can create duplicate orders",
+    ],
+  ];
+  const db = strapi.db.connection;
+  assert.deepEqual(await checkAfterSync(), []);
+  await db.raw("alter table orders drop constraint orders_idempotency_key_uq");
+  try {
+    assert.deepEqual(await checkAfterSync(), missing);
+    for (const definition of [
+      "index order_key_probe on orders (idempotency_key)",
+      "unique index order_key_probe on orders (idempotency_key, id)",
+      "unique index order_key_probe on orders (id, idempotency_key)",
+      "unique index order_key_probe on orders (lower(idempotency_key))",
+      "unique index order_key_probe on orders (idempotency_key) where id > 0",
+    ]) {
+      await db.raw(`create ${definition}`);
+      assert.deepEqual(await checkAfterSync(), missing, definition);
+      await db.raw("drop index order_key_probe");
+    }
+    await db.raw("create schema order_key_probe");
+    await db.raw("create table order_key_probe.orders (idempotency_key text unique)");
+    assert.deepEqual(await checkAfterSync(), missing);
+
+    await db.raw("create unique index order_key_probe on orders (idempotency_key)");
+    assert.deepEqual(await checkAfterSync(), []);
+    await db.raw("drop index order_key_probe");
+    await db.raw("alter table orders add constraint order_key_probe unique (idempotency_key)");
+    assert.deepEqual(await checkAfterSync(), []);
+  } finally {
+    await db.raw("drop schema if exists order_key_probe cascade");
+    await db.raw("alter table orders drop constraint if exists order_key_probe");
+    await db.raw("drop index if exists order_key_probe");
+    await db.raw("alter table orders add constraint orders_idempotency_key_uq unique (idempotency_key)");
+  }
+  assert.deepEqual(await checkAfterSync(), []);
+});
+
+test("a failed check of the order key index only warns, and other databases skip it", async () => {
+  const broken = (client) => ({
+    metadata: strapi.db.metadata,
+    dialect: { client },
+    getSchemaName: () => "public",
+    connection: {
+      raw: () => {
+        throw new Error("no connection");
+      },
+    },
+  });
+  assert.deepEqual(await checkAfterSync(broken("postgres")), [["warn", "Order key index not checked: Error"]]);
+  const rejected = {
+    ...broken("postgres"),
+    connection: { raw: () => strapi.db.connection.raw("select no_such_column from orders") },
+  };
+  const code = SKIP_REASON ? "SQLITE_ERROR" : "42703";
+  assert.deepEqual(await checkAfterSync(rejected), [["warn", `Order key index not checked: ${code}`]]);
+  assert.deepEqual(await checkAfterSync(broken("sqlite")), []);
+});
+
 test("an order created as cancelled does not reserve stock until it is restored", async () => {
   const coal = await f.catalog.coal();
   const order = await f.createOrder(
@@ -938,4 +1019,118 @@ test("a cancel reason sent by a client is not stored on create", async () => {
     { cancelReason: "supplier_out" }
   );
   assert.equal((await f.orderRow(order)).cancel_reason, null);
+});
+
+test("payment marks sent by a client are not stored on create", async () => {
+  const coal = await f.catalog.coal();
+  const order = await f.createOrder(
+    [{ compositeId: coal.compositeId, quantity: 1 }],
+    { paid: true, refund: "partial", refundAmount: 5 }
+  );
+  const row = await f.orderRow(order);
+  assert.deepEqual([row.paid, row.refund, row.refund_amount], [null, null, null]);
+});
+
+test("placement rejects missing or outdated cost confirmations before creating an order or reserving stock", async () => {
+  const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
+  const product = await f.createProduct({ name: "Recalculate", price: 200, purchasePrice: 123.45 });
+  await f.linkSupplier(product);
+  const { coal } = await f.sharedRecords();
+  const promo = await f.createPromocode({ usePurchasePrice: true, categories: [coal.documentId] });
+  const item = { compositeId: product.compositeId, quantity: 1 };
+  const { quoteId } = await quotePromocode(strapi, { name: promo.name, items: [item] });
+  const count = await f.orderCount();
+  const submit = (promoQuoteId, quantity = 1) =>
+    f.createOrder([{ ...item, quantity, promoQuoteId }], { promocode: promo.name });
+  await assertRejected(submit(undefined), "PROMOCODE_CHANGED");
+  await assertRejected(submit(quoteId, 2), "PROMOCODE_CHANGED");
+  await assertRejected(f.createOrder([{ ...item, promoQuoteId: quoteId }]), "PROMOCODE_CHANGED");
+  await f.products().where("document_id", product.documentId).update({ purchase_price: 120 });
+  await assertRejected(submit(quoteId), "PROMOCODE_CHANGED");
+  await f.products().where("document_id", product.documentId).update({ purchase_price: 123.45 });
+  strapi.config.set("order-report.packingFee", 30);
+  try {
+    await assertRejected(submit(quoteId), "PROMOCODE_CHANGED");
+  } finally {
+    strapi.config.set("order-report.packingFee", 20);
+  }
+  const publish = (data) => strapi.documents("api::promocode.promocode").update({
+    documentId: promo.documentId, status: "published", data,
+  });
+  await publish({ minAmount: 250 });
+  await assertRejected(submit(quoteId), "PROMOCODE_CHANGED");
+  await publish({ usePurchasePrice: false, minAmount: 100 });
+  await assertRejected(submit(quoteId), "PROMOCODE_CHANGED");
+  await publish({ usePurchasePrice: true, numberOfUses: 0 });
+  await assertRejected(submit(quoteId), "PROMOCODE_INVALID");
+  assert.equal(await f.orderCount(), count);
+  assert.deepEqual(await f.stock(product), [2, 2]);
+});
+
+test("customer input and cancelled order edits cannot introduce or change cost terms", async () => {
+  const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
+  const product = await f.createProduct({ name: "Protected", price: 200, purchasePrice: 123.45, stock: 5 });
+  const { coal } = await f.sharedRecords();
+  const promo = await f.createPromocode({ usePurchasePrice: true, categories: [coal.documentId] });
+  const item = { compositeId: product.compositeId, quantity: 1 };
+  const forged = { promoPricing: { status: "cost", packingKop: 1 } };
+  const promoTerms = { categoryIds: ["fake"], packingKop: 1 };
+  const regular = await f.createOrder([{ ...item, ...forged }], { promoTerms });
+  assert.equal(regular.data.promoTerms, null);
+  assert.equal(regular.data.order[0].promoPricing, undefined);
+  await f.updateOrder(regular, { orderStatus: CANCELLED });
+  await assertRejected(f.updateOrder(regular, { order: [{ ...regular.data.order[0], ...forged }] }), "INVALID_ORDER");
+
+  const { quoteId } = await quotePromocode(strapi, { name: promo.name, items: [item] });
+  const order = await f.createOrder([{ ...item, promoQuoteId: quoteId }], { promocode: promo.name, promoTerms });
+  const terms = { categoryIds: [coal.documentId], packingKop: 2000 };
+  assert.deepEqual(order.data.promoTerms, terms);
+  const cancelled = await f.updateOrder(order, { orderStatus: CANCELLED, promoTerms, promocode: "Fake", promocodeDiscount: 90 });
+  assert.deepEqual(cancelled.promoTerms, terms);
+  assert.equal(cancelled.promocode, promo.name);
+  assert.equal(cancelled.promocodeDiscount, 0);
+  const [stored] = order.data.order;
+  for (const change of [forged, { promoPricing: null }, { price: 1 }, { discount: 10 }]) {
+    await assertRejected(f.updateOrder(order, { order: [{ ...stored, ...change }] }), "INVALID_ORDER");
+  }
+  assert.deepEqual(await f.storedItems(order), [stored]);
+});
+
+test("confirmation sees a new published price even when placement waited for the publish", { skip: SKIP_REASON }, async () => {
+  const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
+  const product = await f.createProduct({ name: "Publishing", price: 200, purchasePrice: 123.45 });
+  const { coal } = await f.sharedRecords();
+  const promo = await f.createPromocode({ usePurchasePrice: true, categories: [coal.documentId] });
+  const item = { compositeId: product.compositeId, quantity: 1 };
+  const { quoteId } = await quotePromocode(strapi, { name: promo.name, items: [item] });
+  const count = await f.orderCount();
+  const ready = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const publishing = strapi.db.transaction(async () => {
+    await strapi.documents(PRODUCT_UID).update({
+      documentId: product.documentId, locale: "uk", status: "published", data: { purchasePrice: 140 },
+    });
+    ready.resolve();
+    await release.promise;
+  });
+  await Promise.race([ready.promise, publishing]);
+  const placement = f.createOrder([{ ...item, promoQuoteId: quoteId }], { promocode: promo.name })
+    .then(() => null, (error) => error);
+  try {
+    const deadline = Date.now() + 5000;
+    while (true) {
+      const { rows } = await f.db.raw(
+        "select 1 from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()"
+      );
+      if (rows.length) break;
+      assert.ok(Date.now() < deadline, "placement did not wait for the publish");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  } finally {
+    release.resolve();
+    await publishing;
+  }
+  assert.equal((await placement)?.details?.code, "PROMOCODE_CHANGED");
+  assert.equal(await f.orderCount(), count);
+  assert.deepEqual(await f.stock(product), [2, 2]);
 });

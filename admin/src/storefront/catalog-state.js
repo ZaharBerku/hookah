@@ -11,6 +11,7 @@ const ROW_ID = 1;
 const FORMAT = 2;
 const MAX_PRODUCTS = 200;
 const MAX_GROUPS = 50;
+const MAX_LISTS = 150;
 const MAX_OD_ID = 2 ** 31 - 1;
 // Room for two scope keys per product and both locales of every identity.
 const MAX_SCOPES = 8000;
@@ -19,6 +20,8 @@ const BATCH = 500;
 const INSTALL_LOCK = 815_200_403;
 const GROUP = /^tobacco:[a-z0-9][a-z0-9-]{0,99}$/;
 const SLUG = /^[a-z0-9][a-z0-9-]{0,99}$/;
+const LIST_PART = /^[a-z0-9][a-z0-9-]{0,59}$/;
+const LIST = /^[a-z0-9][a-z0-9-]{0,59}(?::[tb]:[a-z0-9][a-z0-9-]{0,59})?$/;
 
 const newEpoch = () => randomBytes(9).toString("base64url");
 
@@ -58,10 +61,23 @@ const scopeKeys = (products) => {
 
 const normalizeGroups = (groups) =>
   Array.isArray(groups)
-    ? [...new Set(groups.filter((group) => typeof group === "string" && GROUP.test(group)))]
-        .sort()
-        .slice(0, MAX_GROUPS)
+    ? [...new Set(groups.filter((group) => typeof group === "string" && GROUP.test(group)))].sort()
     : [];
+
+/** Listings a change of price or stock is limited to; `undefined` leaves every listing in scope. */
+const normalizeLists = (lists) => {
+  if (!Array.isArray(lists) || !lists.every((key) => typeof key === "string" && LIST.test(key))) return undefined;
+  const keys = [...new Set(lists)].sort();
+  return keys.length <= MAX_LISTS ? keys : undefined;
+};
+
+/** Numbers of the products whose stock moved; `undefined` leaves every listing in scope. */
+const normalizeNumbers = (numbers) => {
+  if (numbers === undefined) return [];
+  if (!Array.isArray(numbers) || numbers.length > MAX_PRODUCTS) return undefined;
+  if (!numbers.every((number) => parseProductNumber(number) === number)) return undefined;
+  return [...new Set(numbers)].sort((a, b) => a - b);
+};
 
 /** A change list the storefront can scope, or `{ all: true }` when it cannot. */
 const normalizeChange = (change = {}) => {
@@ -79,7 +95,17 @@ const normalizeChange = (change = {}) => {
   }
   if (products.length === 0 || products.length > MAX_PRODUCTS) return { all: true };
   const groups = normalizeGroups(change.groups);
-  return groups.length ? { products, groups } : { products };
+  if (groups.length > MAX_GROUPS) return { all: true };
+  const stockLists = change.stockLists === undefined ? [] : normalizeLists(change.stockLists);
+  const stockProducts = normalizeNumbers(change.stockProducts);
+  const lists = stockLists && stockProducts && normalizeLists(change.lists);
+  return {
+    products,
+    ...(groups.length && { groups }),
+    ...(lists && { lists }),
+    ...(lists && stockLists.length && { stockLists }),
+    ...(lists && stockProducts.length && { stockProducts }),
+  };
 };
 
 const mergeChanges = (a, b) => {
@@ -89,6 +115,12 @@ const mergeChanges = (a, b) => {
   return normalizeChange({
     products: [...a.products, ...b.products],
     groups: [...(a.groups ?? []), ...(b.groups ?? [])],
+    ...(a.lists &&
+      b.lists && {
+        lists: [...a.lists, ...b.lists],
+        stockLists: [...(a.stockLists ?? []), ...(b.stockLists ?? [])],
+        stockProducts: [...(a.stockProducts ?? []), ...(b.stockProducts ?? [])],
+      }),
   });
 };
 
@@ -219,6 +251,62 @@ const brandSlugsOfTobacco = (strapi, db, products) => {
         .orWhereIn(`p.${column(product, "odId")}`, numbers)
     )
     .distinct({ slug: `b.${column(brand, "slug")}` });
+};
+
+// The documents' published rows as a change limited to their listings, naming those whose stock
+// moved; `null` when none is published, and unlimited when a row cannot be placed.
+const priceChangeOfDocuments = async (strapi, documentIds, { stockDocumentIds = [] } = {}) => {
+  if (documentIds.length > MAX_PRODUCTS) return { all: true };
+  const product = strapi.db.metadata.get(PRODUCT_UID);
+  const column = (meta, name) => meta.attributes[name].columnName;
+  const query = strapi.db.connection(`${product.tableName} as p`);
+  const related = (name, alias, attribute) => {
+    const link = product.attributes[name].joinTable;
+    const meta = strapi.db.metadata.get(product.attributes[name].target);
+    query
+      .leftJoin(`${link.name} as ${alias}l`, `${alias}l.${link.joinColumn.name}`, "p.id")
+      .leftJoin(`${meta.tableName} as ${alias}`, `${alias}.id`, `${alias}l.${link.inverseJoinColumn.name}`);
+    return `${alias}.${column(meta, attribute)}`;
+  };
+  const columns = {
+    document_id: `p.${column(product, "documentId")}`,
+    od_id: `p.${column(product, "odId")}`,
+    composite_id: `p.${column(product, "compositeId")}`,
+    category: related("category", "c", "name"),
+    type: related("type", "t", "slugType"),
+    brand: related("brand", "b", "slug"),
+  };
+  const rows = await query
+    .whereIn(`p.${column(product, "documentId")}`, documentIds)
+    .whereNotNull(`p.${column(product, "publishedAt")}`)
+    .distinct(columns);
+  if (rows.length === 0) return null;
+  const products = rows.map((row) => ({
+    ...(row.od_id != null && { odId: Number(row.od_id) }),
+    ...(row.composite_id && { compositeId: row.composite_id }),
+  }));
+  const restocked = new Set(stockDocumentIds);
+  const lists = new Set();
+  const stockLists = new Set();
+  const stockProducts = new Set();
+  for (const { document_id: documentId, od_id: odId, composite_id: compositeId, category, type, brand } of rows) {
+    const known = [type, brand].every((value) => value == null || LIST_PART.test(value));
+    if (!compositeId || !LIST_PART.test(category ?? "") || !known) return normalizeChange({ products });
+    const keys = [category];
+    if (type != null) keys.push(`${category}:t:${type}`);
+    if (brand != null) keys.push(`${category}:b:${brand}`);
+    for (const key of keys) {
+      lists.add(key);
+      if (restocked.has(documentId)) stockLists.add(key);
+    }
+    if (restocked.has(documentId) && odId != null) stockProducts.add(Number(odId));
+  }
+  return normalizeChange({
+    products,
+    lists: [...lists],
+    stockLists: [...stockLists],
+    stockProducts: [...stockProducts],
+  });
 };
 
 // Pages of a tobacco brand show weights derived from all its products. On PostgreSQL the brands are
@@ -459,6 +547,7 @@ module.exports = {
   INSTALL_LOCK,
   TABLE,
   VISIBILITY_TABLE,
+  MAX_LISTS,
   MAX_PRODUCTS,
   MAX_SCOPES,
   MAX_VISIBILITY,
@@ -467,6 +556,7 @@ module.exports = {
   mergeChanges,
   normalizeChange,
   parseProductNumber,
+  priceChangeOfDocuments,
   productNumbers,
   publishCatalog,
   readCatalogState,

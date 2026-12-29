@@ -1,6 +1,7 @@
 "use strict";
 
 const { createHash } = require("node:crypto");
+const { createLaneCheck, getRegistry, readBearer } = require("../net/request-gate");
 const { createReadQueue, queueLimit, MAX_WAIT_MS } = require("../storefront/read-queue");
 
 const REVISION_HEADER = "x-catalog-revision";
@@ -27,7 +28,9 @@ const captureResponse = (ctx) =>
 
 // Identical catalog reads for one publication revision share one execution, so concurrent fills
 // reach the database once. Publication state reads have a small queue of their own.
-module.exports = () => {
+module.exports = (_config, { strapi }) => {
+  const registry = getRegistry(strapi);
+  const checkUnknown = createLaneCheck(strapi);
   const flights = new Map();
   const stateReads = createReadQueue({
     maxActive: 2,
@@ -37,7 +40,13 @@ module.exports = () => {
 
   return async (ctx, next) => {
     if (ctx.path === STATE_PATH && ctx.method === "GET") {
-      if (!(await stateReads.acquire(ctx.res))) {
+      const bearer = readBearer(header(ctx, "authorization"));
+      const { busy, refusal } = registry.isKnown(bearer) ? {} : await checkUnknown(ctx, bearer);
+      if (refusal) {
+        ctx.set("Cache-Control", "no-store");
+        return ctx.unauthorized(...refusal);
+      }
+      if (busy || !(await stateReads.acquire(ctx.res))) {
         ctx.set("Cache-Control", "no-store");
         ctx.set("Retry-After", "1");
         ctx.status = 503;
@@ -45,7 +54,9 @@ module.exports = () => {
         return;
       }
       try {
-        return await next();
+        const result = await next();
+        if (ctx.status === 401) registry.reject(bearer);
+        return result;
       } finally {
         stateReads.release();
       }

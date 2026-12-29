@@ -6,7 +6,9 @@ const { loadSupplierWorkList } = require("./work-list");
 const { applyChanges, maxChangeShareOf, minChangeFloorOf, planChanges, safetyBlock, valveExemptProducts, visibleProducts } = require("./apply");
 const { productNames } = require("./links");
 const { clearLinkProblems, pendingLinkProblems } = require("./migrate-links");
-const { refreshStorefrontCoalesced } = require("../storefront/refresh");
+const { RunLostError } = require("./run-ownership");
+const { priceChangeOfDocuments } = require("../storefront/catalog-state");
+const { notifyStorefront } = require("../storefront/refresh");
 const { sendRunReport } = require("./telegram");
 
 const MODES = new Set(["report", "apply"]);
@@ -14,9 +16,17 @@ const SKIP_MESSAGES = {
   "supplier-not-found": "the supplier does not exist",
   "supplier-disabled": "the supplier is disabled",
   "already-running": "another run of this supplier is in progress",
+  "dealer-sample-running": "a sample of the dealer prices is still being read",
+  "run-cancelled": "the server is stopping",
 };
 
 const errorMessage = (error) => String(error?.message ?? error);
+
+// A new price or stock moves no product to another listing, so only pages that can show it refresh.
+const refreshChangedProducts = async (strapi, { documentIds, stockDocumentIds, reason }) => {
+  const change = await priceChangeOfDocuments(strapi, documentIds, { stockDocumentIds }).catch(() => ({ all: true }));
+  return change ? notifyStorefront(strapi, { ...change, reason }) : null;
+};
 
 const supplierSummary = (supplier, documentId) => ({
   documentId: supplier?.documentId ?? documentId,
@@ -103,7 +113,7 @@ const withProductName = (warning, names) => ({
   productName: warning.productDocumentId ? names.get(warning.productDocumentId)?.name ?? null : null,
 });
 
-const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
+const evaluate = async ({ strapi, supplier, ownership, mode, crawl, refresh, now }) => {
   const apply = emptyApply(maxChangeShareOf(supplier), minChangeFloorOf(supplier));
   if (crawl.status !== "ok" && crawl.status !== "partial") return { apply, refreshResult: null };
 
@@ -148,15 +158,21 @@ const evaluate = async ({ strapi, supplier, mode, crawl, refresh, now }) => {
   let applyError = null;
   if (mode === "apply" && !apply.blocked && plan.changes.length > 0) {
     try {
-      const outcome = await applyChanges(strapi, plan, skipWarnings, checkChanges);
+      const outcome = await applyChanges(strapi, plan, skipWarnings, checkChanges, ownership);
       apply.blocked = outcome.blocked;
     } catch (error) {
-      applyError = { code: "apply-error", message: errorMessage(error) };
+      applyError = { code: error instanceof RunLostError ? error.code : "apply-error", message: errorMessage(error) };
       for (const change of plan.changes) if (change.status === "planned") change.status = "not-applied";
     }
     apply.written = new Set(plan.changes.filter((change) => change.status === "applied").map((change) => change.productDocumentId)).size;
-    const shown = visibleProducts(plan.changes.filter((change) => change.status === "applied")).size;
-    if (shown > 0) refreshResult = await refresh(strapi, { reason: "a supplier watch run" });
+    const applied = plan.changes.filter((change) => change.status === "applied");
+    const shown = visibleProducts(applied);
+    if (shown.size > 0) {
+      const stockDocumentIds = [
+        ...new Set(applied.filter((change) => change.field === "numberOf").map((change) => change.productDocumentId)),
+      ].filter((documentId) => shown.has(documentId));
+      refreshResult = await refresh(strapi, { documentIds: [...shown], stockDocumentIds, reason: "a supplier watch run" });
+    }
   }
 
   const names = await productNames(strapi, [
@@ -217,12 +233,9 @@ const compactSummary = (result) => ({
   refreshed: result.refresh ? result.refresh.ok === true : null,
 });
 
-const saveSummary = async (strapi, supplier, result) => {
+const saveSummary = async (strapi, supplier, ownership, result) => {
   try {
-    await strapi.db.query(SUPPLIER_UID).update({
-      where: { id: supplier.id },
-      data: { lastRunSummary: compactSummary(result) },
-    });
+    return await ownership.update({ lastRunSummary: compactSummary(result) });
   } catch (error) {
     strapi.log.error(`Supplier watch: the run summary of ${supplier.documentId} was not saved: ${errorMessage(error)}`);
   }
@@ -235,13 +248,14 @@ const runSupplier = async ({
   mode: requestedMode = null,
   watchDocumentIds = null,
   scheduled = false,
+  lockWith = null,
   now = () => new Date(),
   deps = {},
 }) => {
   if (requestedMode !== null && !MODES.has(requestedMode)) throw new Error(`Unknown supplier watch mode "${requestedMode}"`);
   const documentId = typeof supplierRef === "string" ? supplierRef : supplierRef?.documentId;
   if (!documentId) throw new Error("runSupplier needs a supplier documentId");
-  const refresh = deps.refresh ?? refreshStorefrontCoalesced;
+  const refresh = deps.refresh ?? refreshChangedProducts;
   const startedAt = now();
 
   const supplier = await strapi.documents(SUPPLIER_UID).findOne({ documentId });
@@ -251,7 +265,7 @@ const runSupplier = async ({
   if (supplier.enabled !== true) return skip("supplier-disabled");
 
   const full = watchDocumentIds === null && mode === (supplier.mode === "apply" ? "apply" : "report");
-  const outcome = await withSupplierLock({ strapi, supplier, startedAt, full, scheduled }, async () => {
+  const outcome = await withSupplierLock({ strapi, supplier, startedAt, full, scheduled, lockWith }, async (ownership) => {
     const result = {
       supplier: supplierSummary(supplier, documentId),
       mode,
@@ -274,13 +288,13 @@ const runSupplier = async ({
         env: deps.env ?? null,
         adapter: deps.adapter ?? null,
         now,
-        lock: false,
+        ownership,
         ...(deps.crawlOptions ?? {}),
       });
       result.crawl = crawlPart(crawl);
       result.status = crawl.status;
       result.reason = crawl.reason;
-      const { apply, refreshResult, applyError } = await evaluate({ strapi, supplier, mode, crawl, refresh, now });
+      const { apply, refreshResult, applyError } = await evaluate({ strapi, supplier, ownership, mode, crawl, refresh, now });
       result.apply = apply;
       result.refresh = refreshResult;
       if (applyError) {
@@ -296,10 +310,14 @@ const runSupplier = async ({
       strapi.log.error(`Supplier watch run of ${documentId} failed: ${result.reason.message}`);
     }
     result.finishedAt = now().toISOString();
-    await saveSummary(strapi, supplier, result);
+    if (await saveSummary(strapi, supplier, ownership, result) === false) {
+      const { code, message } = new RunLostError();
+      result.status = "failed";
+      result.reason = { code, message };
+    }
     return result;
   });
-  return outcome.locked ? outcome.value : skip("already-running");
+  return outcome.locked ? outcome.value : skip(outcome.refusal);
 };
 
 const linkProblems = async (strapi) => {
@@ -315,8 +333,8 @@ const linkProblems = async (strapi) => {
 };
 
 // The products the links migration could not link are named in the next report that reaches Telegram.
-const runAndReport = async ({ strapi, supplier, mode = null, watchDocumentIds = null, scheduled = false, deps = {} }) => {
-  const result = await runSupplier({ strapi, supplier, mode, watchDocumentIds, scheduled, deps });
+const runAndReport = async ({ strapi, supplier, mode = null, watchDocumentIds = null, scheduled = false, lockWith = null, deps = {} }) => {
+  const result = await runSupplier({ strapi, supplier, mode, watchDocumentIds, scheduled, lockWith, deps });
   const problems = await linkProblems(strapi);
   if (problems.length > 0) result.linkMigrationProblems = problems;
   const telegram = await (deps.sendReport ?? sendRunReport)({ strapi, result });

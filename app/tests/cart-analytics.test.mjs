@@ -4,6 +4,7 @@ import { afterEach, test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createContext, runInContext } from "node:vm";
 
+import { load } from "./helpers/load-ts.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const React = appRequire("react");
@@ -72,11 +73,20 @@ function openDocument({
   path = "/uk/tobacco",
   catalogAvailable = true,
   products = catalog,
+  locale = "uk",
+  promoCookie = "",
+  preview,
+  place,
   send
 } = {}) {
   const sent = [];
   const effects = [];
   const toasts = [];
+  const toastIds = [];
+  const notify = (message, options) => {
+    toastIds.push(options?.id);
+    toasts.push(message);
+  };
   const addedToasts = [];
   const pushes = [];
   const requests = [];
@@ -92,8 +102,9 @@ function openDocument({
   };
   globalThis.localStorage = storage;
   globalThis.fetch = async (url, init) => {
+    if (url === "/api/promocode") return preview(JSON.parse(init.body));
     requests.push(JSON.parse(init.body));
-    const answer = answers.shift();
+    const answer = place ? await place(requests.at(-1)) : answers.shift();
     if (answer instanceof Error) throw answer;
     return {
       ok: answer.status >= 200 && answer.status < 300,
@@ -185,20 +196,33 @@ function openDocument({
         ModalProductAddToCart: "added"
       }
     },
-    "cookies-next": { deleteCookie: () => {}, getCookie: () => undefined },
+    "cookies-next": {
+      deleteCookie: () => {
+        promoCookie = "";
+      },
+      getCookie: () => promoCookie,
+      setCookie: (key, name) => {
+        promoCookie = name;
+      }
+    },
     formik: {
       useFormik: (options) => (formik = { ...options, handleSubmit: () => {} })
     },
     "mobx-react": { observer: (component) => component },
     "mobx-react-lite": { observer: (component) => component },
     "next-intl": {
-      useLocale: () => "uk",
-      useTranslations: () => (key) => key
+      useLocale: () => locale,
+      useTranslations: () => (key, params) => {
+        if (key !== "CheckOut.earlierOrder") return key;
+        return appRequire(`./messages/${locale}.json`)
+          .CheckOut.earlierOrder.replace("{orderId}", params.orderId)
+          .replace("{total}", params.total);
+      }
     },
     "next/dynamic": () => stubComponent(),
     "react-hot-toast": {
       success: () => addedToasts.push("added"),
-      toast: { error: (message) => toasts.push(message) }
+      toast: Object.assign(notify, { error: notify })
     }
   });
   Object.assign(
@@ -220,13 +244,34 @@ function openDocument({
 
   return {
     cart,
+    cookie: () => promoCookie,
+    expireCookie() {
+      promoCookie = "";
+    },
     sent,
     toasts,
+    toastIds,
     addedToasts,
     pushes,
     requests,
     answers,
     modal,
+    confirmation() {
+      assert.equal(modal.opened.at(-1), "completed");
+      const Completion = component(
+        "componets/molecules/Modals/ModalCompletionOrder/index.tsx",
+        "ModalCompletionOrder"
+      );
+      const tree = Completion({
+        open: true,
+        data: modal.data?.completed,
+        onClose() {}
+      });
+      return walk(tree)
+        .flatMap(({ props }) => React.Children.toArray(props.children))
+        .filter((child) => typeof child === "string")
+        .join(" ");
+    },
     events: (name) =>
       sent.filter(([event]) => event === name).map(([, data]) => data),
     buy(attributes, addSurface) {
@@ -250,6 +295,8 @@ function openDocument({
       return {
         increase: () => control("increase").onClick(),
         decrease: () => control("decrease").onClick(),
+        edit: (value) => control("quantity").onChange({ target: { value } }),
+        blur: () => control("quantity").onBlur(),
         type: (...keystrokes) => {
           for (const value of keystrokes) {
             control("quantity").onChange({ target: { value } });
@@ -294,7 +341,7 @@ function openDocument({
       if (strictMode) for (const effect of mounted) effect();
       await setImmediate();
     },
-    submit: () => formik.onSubmit(values),
+    submit: (overrides) => formik.onSubmit({ ...values, ...overrides }),
     /** One mounted product page; each render runs its effects like React does on changed deps. */
     productPage() {
       const { WrapperProduct } = load(
@@ -404,6 +451,65 @@ test("list, search, product page and both cart counters report only the units ac
   assert.equal(doc.cart.selectedProducts["101-blend"].quantity, 3);
   assert.equal(doc.cart.selectedProducts["202-coco"].quantity, 4);
 });
+
+test("a saved code keeps catalog, product and search additions at the displayed card price", async () => {
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => Response.json(pricedLine(1))
+  });
+  doc.buy(tobacco.attributes);
+  await doc.cart.refetchProductsInTheCart();
+  const disconnect = doc.cart.promo.connect();
+  await setImmediate();
+  assert.equal(doc.cart.promo.cost?.goodsKop, 12345);
+  disconnect();
+
+  doc.buy(tobacco.attributes, "product_page");
+  globalThis.window.location.pathname = "/uk/search";
+  doc.buy(coal.attributes);
+  assert.deepEqual(
+    doc
+      .events("add_to_cart")
+      .map(({ add_surface, value }) => [add_surface, value]),
+    [
+      ["catalog_list", 270],
+      ["product_page", 270],
+      ["search_results", 100]
+    ]
+  );
+  assert.equal(doc.cookie(), "WINTER");
+});
+
+for (const surface of ["cart_page", "mini_cart"]) {
+  test(`a typed addition in ${surface} never falls back to retail after the cart unmounts`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const product of [tobacco, coal]) {
+      const doc = openDocument({
+        promoCookie: "WINTER",
+        preview: ({ items }) =>
+          Response.json(
+            product === tobacco ? pricedLine(items[0].quantity) : ordinary()
+          )
+      });
+      doc.buy(product.attributes);
+      await doc.cart.refetchProductsInTheCart();
+      const disconnect = doc.cart.promo.connect();
+      await setImmediate();
+      doc.sent.length = 0;
+      const counter = doc.counter(product.attributes.compositeId, surface);
+      counter.edit("3");
+      t.mock.timers.tick(300);
+      await setImmediate();
+      assert.equal(
+        doc.cart.promo.quote?.mode,
+        product === tobacco ? "cost" : "percent"
+      );
+      disconnect();
+      counter.blur();
+      assert.deepEqual(doc.events("add_to_cart"), []);
+    }
+  });
+}
 
 test("the quantity cap, an unchanged quantity and a decrease to the removal prompt add nothing", async () => {
   const doc = openDocument();
@@ -595,16 +701,27 @@ test("an older persisted cart still enters checkout, enriched by the catalog or 
 });
 
 test("a promocode prices checkout like the cart total, including per-line rounding", async () => {
-  const doc = openDocument();
+  const doc = openDocument({
+    promoCookie: "SALE",
+    preview: ({ name }) =>
+      Response.json({
+        mode: "percent",
+        promocode: {
+          name,
+          discount: 15,
+          minAmount: 0,
+          numberOfUses: 1,
+          dateStart: "2020-01-01",
+          dateEnd: "2099-01-01",
+          categories: { data: [{ attributes: { name: "coal" } }] }
+        }
+      })
+  });
   doc.buy({ ...tobacco.attributes, price: 333, discount: 7 });
   doc.buy(coal.attributes);
   doc.buy(coal.attributes);
   catalog[0] = product("101-blend", "Тютюн Blend", "tobacco", 333, 7, 3);
   try {
-    doc.cart.setPromocode({
-      discount: 15,
-      categories: { data: [{ attributes: { name: "coal" } }] }
-    });
     await doc.openCheckout();
   } finally {
     catalog[0] = tobacco;
@@ -686,6 +803,7 @@ test("an accepted order reports its server receipt once, before the cart clears,
   assert.deepEqual(linesWhenSent, [2]);
   assert.deepEqual(doc.cart.selectedProducts, {});
   assert.deepEqual(doc.modal.opened, ["added", "added", "completed"]);
+  assert.match(doc.confirmation(), /accepted .*managerContact/);
 });
 
 test("a lost response, a UI retry and a reload replay report one purchase", async () => {
@@ -742,14 +860,21 @@ test("without storage a document still remembers its purchases and completes the
   const doc = await checkoutWithBasket({ storage: memoryStorage() });
   globalThis.window.localStorage = blocked;
   for (let i = 0; i < 2; i++) {
+    if (i) {
+      addMixedBasket(doc);
+      await doc.cart.refetchProductsInTheCart();
+    }
     doc.answers.push({
       status: 200,
       body: { ok: true, notified: true, receipt }
     });
     await doc.submit();
+    assert.equal(doc.modal.opened.at(-1), "completed");
+    assert.deepEqual(doc.cart.selectedProducts, {});
   }
+  assert.equal(doc.requests.length, 2);
+  assert.deepEqual(doc.requests[1].items, doc.requests[0].items);
   assert.equal(doc.events("purchase").length, 1);
-  assert.deepEqual(doc.modal.opened.slice(-2), ["completed", "completed"]);
 });
 
 test("missing, legacy, malformed or unreadable receipts keep the success flow without a purchase", async () => {
@@ -820,6 +945,8 @@ test("through the real sender, a mixed basket after two banners carries the late
   });
   const context = createContext({
     window: win,
+    document: { referrer: "", title: "Cart" },
+    URL,
     Date,
     setTimeout,
     clearTimeout,
@@ -868,11 +995,12 @@ test("through the real sender, a mixed basket after two banners carries the late
   cartAnalytics.trackCheckoutEntry(cart, cartAnalytics.takeCheckoutEntry());
   cartAnalytics.trackPurchase(receipt, cart);
   cartAnalytics.trackPurchase(receipt, cart);
+  win.location.pathname = "/uk/complete";
   answerSessions();
   await setImmediate();
 
   const events = calls()
-    .filter(([command]) => command === "event")
+    .filter(([command, name]) => command === "event" && name !== "page_view")
     .map(([, name, data]) => [name, JSON.parse(JSON.stringify(data))]);
   assert.deepEqual(
     events.map(([name, data]) => [name, data.banner_id]),
@@ -889,6 +1017,8 @@ test("through the real sender, a mixed basket after two banners carries the late
   const [, purchase] = events.at(-1);
   assert.equal(purchase.transaction_id, "74");
   assert.equal(purchase.value, 640);
+  assert.equal(purchase.page_location, "https://hookahstore.com.ua/uk");
+  assert.equal(events[5][1].page_location, "https://hookahstore.com.ua/uk");
   assert.deepEqual(
     purchase.items.map(({ item_id, item_category, quantity, promotion_id }) => [
       item_id,
@@ -940,12 +1070,24 @@ const brandedTobacco = withPackWeightVariant(
   100
 );
 
-test("a product page reports one view_item with brand, category, variant and shelf price", () => {
-  const doc = openDocument({ path: "/uk/hookah/alpha/303-alpha-black" });
-  doc.cart.setPromocode({
-    discount: 50,
-    categories: { data: [{ attributes: { name: "hookah" } }] }
+test("a product page reports one view_item with brand, category, variant and shelf price", async () => {
+  const doc = openDocument({
+    path: "/uk/hookah/alpha/303-alpha-black",
+    products: [blackHookah],
+    promoCookie: "HALF",
+    preview: () =>
+      Response.json({
+        mode: "percent",
+        promocode: {
+          ...ordinary(50).promocode,
+          name: "HALF",
+          categories: { data: [{ attributes: { name: "hookah" } }] }
+        }
+      })
   });
+  doc.buy(blackHookah.attributes);
+  await doc.openCheckout();
+  assert.equal(doc.cart.promocode?.discount, 50);
   doc.viewProduct(blackHookah.attributes);
   doc.viewProduct(brandedTobacco.attributes);
   doc.viewProduct({ ...coal.attributes, name: "" });
@@ -1076,4 +1218,1088 @@ test("brand and variant follow a product from add_to_cart through begin_checkout
   assert.equal(purchase.transaction_id, "91");
   assert.equal(purchase.value, 8820);
   assert.deepEqual(fields(purchase.items), expected);
+});
+
+const offer = (quoteId = "a".repeat(64)) => ({
+  name: "WINTER",
+  quoteId,
+  mode: "cost",
+  lines: [
+    {
+      compositeId: "101-blend",
+      quantity: 2,
+      unitKop: 12345,
+      totalKop: 24690,
+      status: "cost"
+    },
+    {
+      compositeId: "202-coco",
+      quantity: 1,
+      unitKop: 10000,
+      totalKop: 10000,
+      status: "fallback"
+    }
+  ],
+  goodsKop: 34690,
+  regularKop: 64000,
+  packingKop: 2000,
+  totalKop: 36690
+});
+
+test("a quoted quantity edit reports just the added units even after a preview finishes before blur", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => Response.json(offer())
+  });
+  doc.buy(tobacco.attributes);
+  doc.buy(coal.attributes);
+  await doc.openCheckout();
+  const counter = doc.counter("101-blend", "cart_page");
+  counter.edit("2");
+  t.mock.timers.tick(300);
+  await setImmediate();
+  assert.equal(doc.cart.promo.cost?.goodsKop, 34690);
+  counter.blur();
+  const added = doc.events("add_to_cart").at(-1);
+  assert.equal(added.items[0].quantity, 1);
+  assert.equal(added.value, 123.45);
+});
+
+function pricedLine(quantity, unitKop = 12345) {
+  const totalKop = unitKop * quantity;
+  return {
+    ...offer(),
+    lines: [{ ...offer().lines[0], quantity, unitKop, totalKop }],
+    regularKop: 27000 * quantity,
+    goodsKop: totalKop,
+    totalKop: totalKop + 2000
+  };
+}
+
+async function counterWithPromo(first = pricedLine(1), product = tobacco) {
+  const checks = [];
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: (request) => {
+      if (!checks.length) {
+        checks.push({ request });
+        return Response.json(first);
+      }
+      const next = Promise.withResolvers();
+      checks.push({
+        request,
+        answer: (body, status = 200) =>
+          next.resolve(Response.json(body, { status }))
+      });
+      return next.promise;
+    }
+  });
+  doc.buy(product.attributes);
+  await doc.openCheckout();
+  assert.ok(doc.cart.promo.quote);
+  doc.sent.length = 0;
+  const counter = () =>
+    doc.counter(product.attributes.compositeId, "cart_page");
+  return { doc, checks, counter };
+}
+
+test("a confirmed click defers only the added unit until its matching sale price arrives", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { doc, checks, counter } = await counterWithPromo();
+  counter().increase();
+  assert.equal(doc.cart.totalProductsQuantity, 2);
+  assert.equal(doc.cart.promo.quote, null);
+  assert.equal(doc.cart.promo.checking, true);
+  assert.deepEqual(doc.sent, []);
+  await doc.submit();
+  assert.deepEqual(doc.requests, []);
+  t.mock.timers.tick(300);
+  await setImmediate();
+  checks[1].answer(pricedLine(2));
+  await setImmediate();
+  const [added] = doc.events("add_to_cart");
+  assert.equal(doc.sent.length, 1);
+  assert.equal(added.add_surface, "cart_page");
+  assert.equal(added.value, 123.45);
+  assert.equal(added.items[0].price, 123.45);
+  assert.equal(added.items[0].quantity, 1);
+  assert.doesNotMatch(
+    JSON.stringify(added),
+    /Kop|purchasePrice|promo|packing|WINTER/i
+  );
+});
+
+test("a confirmed typed edit before the preview reports the net increase once on the new terms", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { doc, checks, counter } = await counterWithPromo();
+  const field = counter();
+  field.type("2", "3");
+  field.blur();
+  assert.deepEqual(doc.sent, []);
+  t.mock.timers.tick(300);
+  await setImmediate();
+  assert.equal(checks.length, 2);
+  checks[1].answer(pricedLine(3, 12099));
+  await setImmediate();
+  assert.deepEqual(
+    doc
+      .events("add_to_cart")
+      .map(({ value, items }) => [value, items[0].price, items[0].quantity]),
+    [[241.98, 120.99, 2]]
+  );
+});
+
+test("a typed increase partially undone before the quote counts each retained unit once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { doc, checks, counter } = await counterWithPromo();
+  counter().type("3");
+  counter().decrease();
+  counter().increase();
+  t.mock.timers.tick(300);
+  await setImmediate();
+  checks[1].answer(pricedLine(3));
+  await setImmediate();
+  const events = doc.events("add_to_cart");
+  assert.equal(
+    events.reduce((sum, event) => sum + event.value, 0),
+    246.9
+  );
+  assert.equal(
+    events
+      .flatMap(({ items }) => items)
+      .reduce((sum, item) => sum + item.quantity, 0),
+    2
+  );
+});
+
+test("a confirmed burst uses one current percentage check even if an increment is undone", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { doc, checks, counter } = await counterWithPromo(ordinary(), coal);
+  counter().increase();
+  counter().increase();
+  counter().decrease();
+  counter().increase();
+  counter().increase();
+  t.mock.timers.tick(299);
+  assert.equal(checks.length, 1);
+  assert.equal(doc.cart.promo.blocked, true);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(checks.length, 2);
+  assert.deepEqual(checks[1].request.items, [
+    { compositeId: "202-coco", quantity: 4 }
+  ]);
+  checks[1].answer(ordinary(20));
+  await setImmediate();
+  const events = doc.events("add_to_cart");
+  assert.equal(
+    events.reduce((sum, event) => sum + event.value, 0),
+    240
+  );
+  assert.equal(
+    events
+      .flatMap(({ items }) => items)
+      .reduce((sum, item) => sum + item.quantity, 0),
+    3
+  );
+  assert.ok(events.every(({ items }) => items[0].price === 80));
+});
+
+test("a confirmed burst ignores superseded cost prices and drops refused, removed or edited additions", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const change of ["superseded", "rejected", "removed", "edited"]) {
+    const { doc, checks, counter } = await counterWithPromo();
+    counter().increase();
+    t.mock.timers.tick(300);
+    await setImmediate();
+    if (change === "superseded") counter().increase();
+    if (change === "removed") doc.cart.removeProductFromCart("101-blend");
+    if (change === "edited") doc.cart.promo.edit("SPRING");
+    if (change === "rejected")
+      checks[1].answer({ error: "PROMOCODE_MIN_AMOUNT", minAmount: 9999 }, 400);
+    else checks[1].answer(pricedLine(2, 10000));
+    await setImmediate();
+    assert.deepEqual(doc.events("add_to_cart"), [], change);
+    if (change === "superseded") {
+      t.mock.timers.tick(300);
+      await setImmediate();
+      checks[2].answer(pricedLine(3, 12099));
+      await setImmediate();
+      assert.equal(
+        doc.events("add_to_cart").reduce((sum, event) => sum + event.value, 0),
+        241.98
+      );
+    } else if (change === "rejected") {
+      doc.cart.promo.apply();
+      checks[2].answer(pricedLine(2));
+      await setImmediate();
+      assert.deepEqual(doc.events("add_to_cart"), []);
+    }
+  }
+});
+
+test("quoted checkout and purchase track exact sale prices once without packing attributes or promo terms", async () => {
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => Response.json(offer())
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout({ strictMode: true });
+  assert.equal(doc.events("begin_checkout").length, 1);
+  const [begin] = doc.events("begin_checkout");
+  assert.equal(begin.value, 366.9);
+  assert.equal(
+    begin.items.find(({ item_id }) => item_id === "101-blend").price,
+    123.45
+  );
+  const card = find(
+    doc.listCartCard({}),
+    (props) => props.compositeId === "101-blend"
+  );
+  assert.equal(card.line.totalKop, 24690);
+  const accepted = {
+    ...receipt,
+    value: 366.9,
+    packing: 20,
+    promoTerms: {},
+    purchasePrice: 1,
+    items: [
+      {
+        ...receipt.items[0],
+        price: 123.45,
+        promoPricing: {},
+        purchasePrice: 1
+      },
+      receipt.items[1]
+    ]
+  };
+  doc.answers.push({ status: 200, body: { ok: true, receipt: accepted } });
+  await doc.submit();
+  assert.equal(doc.requests[0].promocode, "WINTER");
+  assert.equal(doc.requests[0].promoQuoteId, offer().quoteId);
+  assert.doesNotMatch(
+    JSON.stringify(doc.requests[0]),
+    /price|packing|status|Kop/i
+  );
+  const [purchase] = doc.events("purchase");
+  assert.equal(purchase.value, 366.9);
+  assert.equal(purchase.items.length, 2);
+  assert.equal(purchase.items[0].price, 123.45);
+  assert.doesNotMatch(
+    JSON.stringify([purchase, begin]),
+    /packing|purchasePrice|promo|Kop|WINTER/i
+  );
+  assert.equal(doc.cart.promo.quote, null);
+  assert.equal(doc.cookie(), "");
+});
+
+test("quoted checkout changes require a second buyer action on the refreshed amount", async () => {
+  let current = offer();
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => Response.json(current)
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  current = offer("b".repeat(64));
+  current.packingKop = 3000;
+  current.totalKop = 37690;
+  doc.answers.push({ status: 409, body: { error: "PROMOCODE_CHANGED" } });
+  await doc.submit();
+  await setImmediate();
+  assert.equal(doc.requests.length, 1);
+  assert.equal(doc.cart.promo.changed, true);
+  assert.equal(doc.cart.amountWithDiscount, 376.9);
+  assert.equal(doc.cookie(), "WINTER");
+  assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+  doc.answers.push({ status: 200, body: { ok: true } });
+  await doc.submit();
+  assert.equal(doc.requests[1].promoQuoteId, current.quoteId);
+  assert.notEqual(
+    doc.requests[0].idempotencyKey,
+    doc.requests[1].idempotencyKey
+  );
+});
+
+test("a changed quote notice survives automatic refresh until acknowledgement or a different code", async () => {
+  for (const replace of [false, true]) {
+    const doc = await checkoutWithBasket({
+      promoCookie: "WINTER",
+      preview: () => Response.json(offer())
+    });
+    doc.answers.push({ status: 409, body: { error: "PROMOCODE_CHANGED" } });
+    await doc.submit();
+    await doc.cart.refetchProductsInTheCart();
+    await setImmediate();
+    assert.equal(doc.cart.promo.changed, true);
+    if (replace) {
+      doc.expireCookie();
+      doc.cart.promo.syncCookie();
+    } else {
+      doc.answers.push({ status: 429, body: { error: "RATE_LIMITED" } });
+      await doc.submit();
+    }
+    assert.equal(doc.cart.promo.changed, false);
+  }
+});
+
+test("quoted checkout keeps the accepted identity on a lost response even after a reload, a changed quote or missing stock", async () => {
+  const storage = memoryStorage();
+  const doc = openDocument({
+    storage,
+    promoCookie: "WINTER",
+    preview: () => Response.json(offer())
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  doc.answers.push(new TypeError("Failed to fetch"));
+  await doc.submit();
+  const session = window.sessionStorage;
+  const saved = JSON.parse(session.getItem("pendingOrderKey"));
+  assert.equal(Number.isSafeInteger(saved.startedAt), true);
+  assert.deepEqual(Object.keys(saved).sort(), ["identity", "key", "startedAt"]);
+  assert.doesNotMatch(
+    JSON.stringify(saved.identity),
+    /12345|123\.45|Kop|packing|purchasePrice|phone|Ivan|Petrenko|Branch/
+  );
+  assert.doesNotMatch(
+    storage.getItem("cart"),
+    /Kop|packing|purchasePrice|promoQuoteId/
+  );
+  const reloaded = openDocument({
+    storage,
+    promoCookie: "OTHER",
+    preview: () => Response.json({ error: "OUT_OF_STOCK" }, { status: 400 })
+  });
+  window.sessionStorage = session;
+  await reloaded.openCheckout();
+  reloaded.cart.decrementNumberOfProductInCart("101-blend");
+  reloaded.answers.push({ status: 200, body: { ok: true, receipt } });
+  await reloaded.submit();
+  assert.deepEqual(reloaded.requests[0], {
+    ...doc.requests[0],
+    replayOnly: true
+  });
+  assert.equal(reloaded.requests[0].promoQuoteId, offer().quoteId);
+  assert.equal(session.getItem("pendingOrderKey"), null);
+  assert.equal(reloaded.events("purchase").length, 1);
+});
+
+const timedOut = { status: 502, body: { error: "UPSTREAM_ERROR" } };
+const missingOrder = { status: 409, body: { error: "ORDER_NOT_FOUND" } };
+const pendingOrder = () =>
+  JSON.parse(window.sessionStorage.getItem("pendingOrderKey"));
+
+async function quotedTimeout(storage) {
+  const doc = await checkoutWithBasket({
+    storage,
+    promoCookie: "WINTER",
+    preview: () => Response.json(offer())
+  });
+  doc.answers.push(timedOut);
+  await doc.submit();
+  assert.equal(doc.requests[0].promoQuoteId, offer().quoteId);
+  return doc;
+}
+
+function delayedOrder(refusal, status) {
+  const { placeOrder } = load(resolve(src, "lib/placeOrder.ts"));
+  let first;
+  let committed;
+  let slots = 0;
+  const calls = [];
+  const deps = {
+    rateLimit: () => {
+      slots++;
+      return { allowed: true, release: () => slots-- };
+    },
+    graphql: async (query, variables) => {
+      const op = query.definitions[0].name.value;
+      calls.push(op);
+      if (op === "GetOrderByKey")
+        return { data: { orders: { data: committed ? [committed] : [] } } };
+      if (op === "GetOrderProducts" && (!first || refusal !== "MISSING"))
+        return { data: { products: { data: catalog } } };
+      if (!first) {
+        first = variables.data;
+        throw new Error("Timed out during reservation");
+      }
+      committed = {
+        id: "74",
+        attributes: {
+          ...first,
+          createdAt: first.publishedAt,
+          notifiedAt: first.publishedAt,
+          stockReserved: true,
+          status,
+          order: [
+            {
+              ...tobacco.attributes,
+              price: 123.45,
+              quantity: 2,
+              discount: 0,
+              promoPricing: { status: "cost", packingKop: 2000 }
+            },
+            {
+              ...coal.attributes,
+              quantity: 1,
+              promoPricing: { status: "fallback", packingKop: 0 }
+            }
+          ]
+        }
+      };
+      if (op === "GetOrderProducts")
+        return { data: { products: { data: [] } } };
+      const details = {
+        code: refusal,
+        items: [{ compositeId: "101-blend", missing: true }]
+      };
+      return { errors: [{ extensions: { error: { details } } }] };
+    }
+  };
+  return {
+    place: (input) => placeOrder(input, deps),
+    slots: () => slots,
+    calls
+  };
+}
+
+for (const refusal of [
+  "PROMOCODE_CHANGED",
+  "PROMOCODE_INVALID",
+  "OUT_OF_STOCK",
+  "MISSING",
+  "INVALID_ORDER"
+]) {
+  test(`a refused retry recovers the original receipt without another reservation (${refusal})`, async () => {
+    const cms = delayedOrder(refusal);
+    const doc = await checkoutWithBasket({
+      promoCookie: "WINTER",
+      preview: () => Response.json(offer()),
+      place: cms.place
+    });
+    await doc.submit();
+    assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+    await doc.submit();
+    const [original] = doc.requests;
+    assert.deepEqual(doc.requests, [
+      original,
+      original,
+      { ...original, replayOnly: true }
+    ]);
+    assert.equal(
+      cms.calls.filter((op) => op === "CreateOrder").length,
+      refusal === "MISSING" ? 1 : 2
+    );
+    assert.equal(cms.calls.at(-1), "GetOrderByKey");
+    assert.equal(cms.slots(), 0);
+    assert.deepEqual(
+      doc
+        .events("purchase")
+        .map(({ transaction_id, value }) => [transaction_id, value]),
+      [["74", 366.9]]
+    );
+    assert.equal(doc.modal.opened.at(-1), "completed");
+    assert.equal(pendingOrder(), null);
+  });
+}
+
+test("a refused retry checks the prior status and changed contact before returning a receipt", async () => {
+  for (const [status, expected] of [
+    ["Skasovano", "previousCancelled"],
+    ["Vikonano", "previousCompleted"],
+    [undefined, "alreadyAccepted"]
+  ]) {
+    const doc = await checkoutWithBasket({
+      place: delayedOrder("MISSING", status).place
+    });
+    await doc.submit();
+    await doc.submit({ name: "Alex" });
+    assert.equal(doc.requests[2]?.replayOnly, true);
+    assert.equal(doc.toasts.at(-1), "CheckOut." + expected);
+    assert.deepEqual(doc.events("purchase"), []);
+    assert.equal(doc.cart.totalProductsQuantity, 3);
+    assert.equal(pendingOrder(), null);
+  }
+});
+
+test("a refused retry persists lookup-only before sending and keeps the original deadline through errors and reload", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const storage = memoryStorage();
+  const doc = await quotedTimeout(storage);
+  const original = pendingOrder();
+  const session = window.sessionStorage;
+  t.mock.timers.tick(110_000);
+  const lookup = Promise.withResolvers();
+  doc.answers.push(
+    {
+      status: 409,
+      body: {
+        error: "OUT_OF_STOCK",
+        items: [{ compositeId: "101-blend", missing: true }]
+      }
+    },
+    { status: 502, body: lookup.promise }
+  );
+  const attempt = doc.submit();
+  await setImmediate();
+  assert.deepEqual(pendingOrder(), { ...original, replayOnly: true });
+  lookup.resolve({ error: "UPSTREAM_ERROR" });
+  await attempt;
+  assert.equal(doc.cart.totalProductsQuantity, 3);
+  assert.equal(doc.cookie(), "WINTER");
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+  const reloaded = openDocument({
+    storage,
+    promoCookie: "WINTER",
+    preview: () => Response.json(offer())
+  });
+  window.sessionStorage = session;
+  await reloaded.openCheckout();
+  reloaded.answers.push(missingOrder, timedOut, missingOrder);
+  t.mock.timers.tick(10_000);
+  await reloaded.submit();
+  assert.equal(pendingOrder().key, original.key);
+  t.mock.timers.tick(1);
+  await reloaded.submit();
+  assert.equal(pendingOrder().key, original.key);
+  await reloaded.submit();
+  assert.equal(pendingOrder(), null);
+  assert.equal(reloaded.toasts.at(-1), "CheckOut.previousFailed");
+  assert.equal(reloaded.requests.length, 3);
+  assert.ok(reloaded.requests.every(({ replayOnly }) => replayOnly));
+});
+
+test("an early lookup miss after a refused retry allows a late commit to be recovered", async () => {
+  const doc = await quotedTimeout();
+  doc.answers.push(
+    { status: 409, body: { error: "PROMOCODE_CHANGED" } },
+    missingOrder
+  );
+  await doc.submit();
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+  assert.ok(doc.toastIds[0]);
+  assert.equal(doc.toastIds[0], doc.toastIds[1]);
+  assert.equal(doc.cart.promo.changed, false);
+  assert.equal(pendingOrder().replayOnly, true);
+  doc.answers.push({ status: 200, body: { ok: true, receipt } });
+  await doc.submit();
+  assert.deepEqual(doc.requests[3], { ...doc.requests[0], replayOnly: true });
+  assert.equal(doc.events("purchase").length, 1);
+  assert.equal(pendingOrder(), null);
+});
+
+for (const [status, error] of [
+  [429, "RATE_LIMITED"],
+  [429, "ORDER_LIMIT"],
+  [503, "ORDERS_PAUSED"]
+]) {
+  test(`a known refusal allows edits after a first attempt but preserves earlier uncertainty (${error})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const refusal = { status, body: { error, retryAfterSeconds: 60 } };
+    const doc = await checkoutWithBasket({
+      promoCookie: "WINTER",
+      preview: () => Response.json(offer())
+    });
+    doc.answers.push(refusal, timedOut);
+    await doc.submit();
+    doc.cart.promo.edit("");
+    await doc.submit();
+    assert.equal(doc.requests[1].replayOnly, undefined);
+    assert.equal(doc.requests[1].promocode, undefined);
+    assert.equal(
+      doc.requests[1].idempotencyKey,
+      doc.requests[0].idempotencyKey
+    );
+    const original = pendingOrder();
+    t.mock.timers.tick(90_000);
+    doc.answers.push(refusal);
+    await doc.submit();
+    assert.equal(pendingOrder().startedAt, original.startedAt);
+    doc.cart.decrementNumberOfProductInCart("101-blend");
+    doc.answers.push(missingOrder);
+    await doc.submit();
+    assert.deepEqual(doc.requests.at(-1), {
+      ...doc.requests[1],
+      replayOnly: true
+    });
+    assert.equal(pendingOrder().key, original.key);
+  });
+}
+
+test("a lookup miss after removing the code keeps the original order until its receipt arrives", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const doc = await quotedTimeout();
+  const original = doc.requests[0];
+  t.mock.timers.tick(3000);
+  doc.cart.promo.edit("");
+  assert.equal(doc.cart.amountWithDiscount, 640);
+  doc.answers.push(missingOrder);
+  await doc.submit();
+  assert.deepEqual(doc.requests[1], { ...original, replayOnly: true });
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+  assert.equal(pendingOrder().key, original.idempotencyKey);
+  assert.equal(doc.events("purchase").length, 0);
+  const sold = {
+    ...receipt,
+    value: 366.9,
+    items: [{ ...receipt.items[0], price: 123.45 }, receipt.items[1]]
+  };
+  t.mock.timers.tick(15_000);
+  doc.answers.push({ status: 200, body: { ok: true, receipt: sold } });
+  await doc.submit();
+  assert.deepEqual(doc.requests[2], doc.requests[1]);
+  assert.deepEqual(
+    doc.events("purchase").map(({ value }) => value),
+    [366.9]
+  );
+  assert.equal(pendingOrder(), null);
+  assert.equal(doc.modal.opened.at(-1), "completed");
+  assert.match(doc.confirmation(), /№74.*366,90/);
+  assert.deepEqual(doc.cart.selectedProducts, {});
+});
+
+for (const [locale, withCode] of [
+  ["uk", false],
+  ["ru", true]
+]) {
+  test(`a recovered order shows the accepted amount with packing only once (${locale})`, async () => {
+    const products = [
+      product("101-blend", "Atlas", "coal", 198, 0, 20),
+      product("202-coco", "Birch", "coal", 140, 0, 5)
+    ];
+    const quote = offer();
+    Object.assign(quote.lines[1], { unitKop: 14000, totalKop: 14000 });
+    Object.assign(quote, {
+      goodsKop: 38690,
+      regularKop: 53600,
+      totalKop: 40690
+    });
+    const doc = await checkoutWithBasket({
+      products,
+      locale,
+      promoCookie: withCode ? "WINTER" : "",
+      preview: () => Response.json(quote)
+    });
+    assert.equal(doc.cart.amountWithDiscount, withCode ? 406.9 : 536);
+    doc.answers.push(timedOut);
+    await doc.submit();
+    doc.cart.promo.edit(withCode ? "" : "WINTER");
+    if (!withCode) doc.cart.promo.apply();
+    await setImmediate();
+    assert.equal(doc.cart.amountWithDiscount, withCode ? 536 : 406.9);
+    const sold = {
+      ...receipt,
+      value: withCode ? 406.9 : 536,
+      ...(withCode && { packing: 20 }),
+      items: [
+        { ...receipt.items[0], price: withCode ? 123.45 : 198 },
+        { ...receipt.items[1], price: 140 }
+      ]
+    };
+    doc.answers.push({ status: 200, body: { ok: true, receipt: sold } });
+    await doc.submit();
+    assert.equal(doc.requests.at(-1).replayOnly, true);
+    assert.match(doc.confirmation(), withCode ? /№74.*406,90/ : /№74.*536/);
+    assert.doesNotMatch(doc.confirmation(), withCode ? /536|426,90/ : /406,90/);
+    assert.equal(doc.cart.totalProductsQuantity, 0);
+    assert.equal(doc.cookie(), "");
+  });
+}
+
+test("a matching basket in a different order clears without inventing a missing or invalid receipt", async () => {
+  for (const invalid of [
+    undefined,
+    { ...receipt, items: [] },
+    { ...receipt, transaction_id: "unknown" },
+    { ...receipt, currency: "USD" }
+  ]) {
+    const doc = await quotedTimeout();
+    doc.cart.promo.edit("");
+    doc.cart.removeProductFromCart("101-blend");
+    doc.buy(tobacco.attributes);
+    doc.cart.incrementNumberOfProductInCart("101-blend");
+    assert.notDeepEqual(doc.cart.orderItems, doc.requests[0].items);
+    doc.answers.push({ status: 200, body: { ok: true, receipt: invalid } });
+    await doc.submit();
+    assert.equal(doc.cart.totalProductsQuantity, 0);
+    assert.ok(
+      doc
+        .confirmation()
+        .includes(
+          appRequire("./messages/checkout-read.json").uk.previousOrderAccepted
+        )
+    );
+    assert.doesNotMatch(doc.confirmation(), /№|640|366|unknown/);
+  }
+});
+
+test("a delayed acceptance keeps a new basket and promo edits made while checking", async () => {
+  const doc = await quotedTimeout();
+  const response = Promise.withResolvers();
+  doc.answers.push({ status: 200, body: response.promise });
+  const submit = doc.submit();
+  await setImmediate();
+  doc.cart.decrementNumberOfProductInCart("101-blend");
+  doc.cart.promo.edit("SPRING");
+  response.resolve({ ok: true, receipt });
+  await submit;
+  assert.equal(doc.cart.promo.input, "SPRING");
+  assert.equal(doc.cart.totalProductsQuantity, 2);
+  assert.match(doc.confirmation(), /№74.*640/);
+  assert.ok(
+    doc
+      .confirmation()
+      .includes(
+        appRequire("./messages/checkout-read.json").uk.previousBasketAccepted
+      )
+  );
+});
+
+test("a code edited during a successful request survives clearing the purchased items", async () => {
+  const doc = await quotedTimeout();
+  const response = Promise.withResolvers();
+  doc.answers.push({ status: 200, body: response.promise });
+  const submit = doc.submit();
+  await setImmediate();
+  doc.cart.promo.edit("SPRING");
+  response.resolve({ ok: true, receipt });
+  await submit;
+  assert.equal(doc.cart.totalProductsQuantity, 0);
+  assert.equal(doc.cart.promo.input, "SPRING");
+});
+
+test("a lookup miss after reload releases a never-created order only after the last possible write and a fresh check", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const storage = memoryStorage();
+  const doc = await quotedTimeout(storage);
+  const original = doc.requests[0];
+  t.mock.timers.tick(110_000);
+  doc.answers.push(timedOut);
+  await doc.submit();
+  assert.deepEqual(doc.requests[1], original);
+  doc.cart.promo.edit("");
+  t.mock.timers.tick(15_000);
+  doc.answers.push(missingOrder);
+  await doc.submit();
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+  const session = window.sessionStorage;
+  const reloaded = openDocument({ storage });
+  window.sessionStorage = session;
+  await reloaded.openCheckout();
+  t.mock.timers.tick(105_000);
+  const delayed = Promise.withResolvers();
+  reloaded.answers.push({ status: 409, body: delayed.promise }, missingOrder);
+  const check = reloaded.submit();
+  await setImmediate();
+  t.mock.timers.tick(1);
+  delayed.resolve(missingOrder.body);
+  await check;
+  assert.equal(reloaded.toasts.at(-1), "CheckOut.maybeAccepted");
+  assert.equal(pendingOrder().key, original.idempotencyKey);
+  await reloaded.submit();
+  assert.deepEqual(reloaded.requests, [
+    { ...original, replayOnly: true },
+    { ...original, replayOnly: true }
+  ]);
+  assert.equal(reloaded.toasts.at(-1), "CheckOut.previousFailed");
+  assert.equal(pendingOrder(), null);
+  reloaded.answers.push({ status: 200, body: { ok: true } });
+  await reloaded.submit();
+  const next = reloaded.requests[2];
+  assert.notEqual(next.idempotencyKey, original.idempotencyKey);
+  assert.equal(next.replayOnly, undefined);
+  assert.equal(next.promocode, undefined);
+  assert.equal(next.promoQuoteId, undefined);
+});
+
+test("a legacy key-only entry stays lookup-only with a frozen basket across reload until a definitive failure", async () => {
+  const storage = memoryStorage();
+  const doc = await checkoutWithBasket({ storage });
+  const session = window.sessionStorage;
+  const key = "old-key-only";
+  session.setItem("pendingOrderKey", JSON.stringify({ key }));
+  doc.answers.push(missingOrder);
+  await doc.submit();
+  const first = doc.requests[0];
+  assert.equal(first.idempotencyKey, key);
+  assert.equal(first.replayOnly, true);
+  assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
+  const reloaded = openDocument({ storage });
+  window.sessionStorage = session;
+  await reloaded.openCheckout();
+  reloaded.answers.push(missingOrder, {
+    status: 409,
+    body: { error: "ORDER_FAILED" }
+  });
+  await reloaded.submit();
+  assert.deepEqual(reloaded.requests[0], first);
+  reloaded.cart.decrementNumberOfProductInCart("101-blend");
+  await reloaded.submit();
+  assert.deepEqual(reloaded.requests[1], first);
+  assert.equal(reloaded.toasts.at(-1), "CheckOut.previousFailed");
+  assert.equal(pendingOrder(), null);
+});
+
+test("quoted checkout waits for a current preview even on keyboard submit or a failed read", async () => {
+  let answer;
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () =>
+      new Promise((resolve) => {
+        answer = resolve;
+      })
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  assert.equal(doc.events("begin_checkout").length, 0);
+  await doc.submit();
+  assert.equal(doc.requests.length, 0);
+  answer(Response.json({ error: "UPSTREAM_ERROR" }, { status: 502 }));
+  await setImmediate();
+  await doc.submit();
+  assert.equal(doc.requests.length, 0);
+  doc.cart.promo.edit("");
+  doc.answers.push({ status: 200, body: { ok: true } });
+  await doc.submit();
+  assert.equal(doc.requests.length, 1);
+  assert.equal(doc.requests[0].promocode, undefined);
+  assert.equal(doc.requests[0].promoQuoteId, undefined);
+});
+
+test("a different basket remains intact after checking an accepted pending attempt", async () => {
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => Response.json(offer())
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  doc.answers.push(new TypeError("Failed to fetch"));
+  await doc.submit();
+  doc.cart.promo.edit("");
+  doc.cart.decrementNumberOfProductInCart("101-blend");
+  doc.answers.push({ status: 200, body: { ok: true, receipt } });
+  await doc.submit();
+  assert.equal(doc.requests[1].replayOnly, true);
+  assert.equal(doc.cart.selectedProducts["101-blend"]?.quantity, 1);
+  assert.equal(doc.cart.selectedProducts["202-coco"]?.quantity, 1);
+  assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+  assert.equal(doc.events("purchase").length, 1);
+  assert.match(doc.confirmation(), /№74.*640/);
+  assert.ok(
+    doc
+      .confirmation()
+      .includes(
+        appRequire("./messages/checkout-read.json").uk.previousBasketAccepted
+      )
+  );
+});
+
+test("a changed basket during a delayed stock check cannot consume the previous confirmation", async () => {
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => Response.json(offer())
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  doc.cart.refreshedWithin = () => false;
+  const submit = doc.submit();
+  doc.cart.promo.edit("");
+  await submit;
+  assert.equal(doc.requests.length, 0);
+  assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+});
+
+const ordinary = (discount = 12) => ({
+  mode: "percent",
+  promocode: {
+    name: "WINTER",
+    discount,
+    minAmount: 100,
+    numberOfUses: 1,
+    dateStart: "2020-01-01",
+    dateEnd: "2099-01-01",
+    categories: { data: [{ attributes: { name: "coal" } }] }
+  }
+});
+
+test("an expired cookie on submit asks for a choice without reapplying the code or placing an ordinary order", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let checks = 0;
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => {
+      checks++;
+      return Response.json(ordinary());
+    }
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  assert.equal(doc.cart.amountWithDiscount, 628);
+  t.mock.timers.tick(3_601_000);
+  doc.expireCookie();
+  await doc.submit();
+  assert.equal(doc.requests.length, 0);
+  assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+  assert.equal(checks, 1);
+  assert.equal(doc.cart.promo.input, "WINTER");
+  assert.equal(doc.cart.promo.blocked, true);
+  assert.equal(doc.cart.promo.error, null);
+  assert.deepEqual(doc.toasts, [
+    appRequire("./messages/checkout-read.json").uk.applyOrRemove
+  ]);
+  doc.cart.promo.edit("");
+  doc.answers.push({ status: 200, body: { ok: true } });
+  await doc.submit();
+  assert.equal(doc.requests.length, 1);
+  assert.equal(doc.requests[0].promocode, undefined);
+});
+
+async function checkoutAfterIdle(t, quote, changes) {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const products = structuredClone(catalog);
+  let checks = 0;
+  const doc = openDocument({
+    products,
+    promoCookie: quote ? "WINTER" : "",
+    preview: () => {
+      checks++;
+      return Response.json(quote);
+    }
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  Object.assign(products[1].attributes, changes);
+  t.mock.timers.tick(310_000);
+  doc.answers.push({ status: 200, body: { ok: true } });
+  await doc.submit();
+  return { doc, checks };
+}
+
+for (const [quote, total] of [
+  [null, 640],
+  [ordinary(), 628],
+  [offer(), 366.9]
+]) {
+  const mode = quote?.mode ?? "no code";
+  test(`a stale stock refresh from five to four still accepts one unit on the first click (${mode})`, async (t) => {
+    const { doc, checks } = await checkoutAfterIdle(t, quote, { numberOf: 4 });
+    assert.equal(doc.events("begin_checkout")[0].value, total);
+    assert.equal(checks, quote ? 2 : 0);
+    assert.equal(doc.requests.length, 1);
+    assert.equal(doc.requests[0].promocode, quote ? "WINTER" : undefined);
+    assert.equal(doc.requests[0].promoQuoteId, quote?.quoteId);
+    assert.deepEqual(doc.toasts, []);
+  });
+
+  test(`a stale stock refresh still blocks insufficient stock (${mode})`, async (t) => {
+    const { doc } = await checkoutAfterIdle(t, quote, { numberOf: 0 });
+    assert.equal(doc.cart.hasUnavailableItems, true);
+    assert.equal(doc.requests.length, 0);
+    assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+  });
+}
+
+test("a stale stock refresh still requires confirmation when the price changes", async (t) => {
+  const { doc } = await checkoutAfterIdle(t, null, { numberOf: 4, price: 110 });
+  assert.equal(doc.cart.amountWithDiscount, 650);
+  assert.equal(doc.requests.length, 0);
+  assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+  await doc.submit();
+  assert.equal(doc.requests.length, 1);
+});
+
+async function staleCheckout(initial) {
+  const second = Promise.withResolvers();
+  let checks = 0;
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => {
+      checks++;
+      return checks === 1 ? Response.json(initial) : second.promise;
+    }
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  doc.cart.refreshedWithin = () => false;
+  doc.answers.push({ status: 200, body: { ok: true } });
+  const submit = doc.submit();
+  await setImmediate();
+  assert.equal(checks, 2);
+  assert.equal(doc.requests.length, 0);
+  return { doc, submit, second };
+}
+
+test("a stale stock refresh waits for the matching unchanged percentage or cost check and submits once", async () => {
+  for (const initial of [ordinary(), offer()]) {
+    const { doc, submit, second } = await staleCheckout(initial);
+    second.resolve(Response.json(initial));
+    await submit;
+    assert.equal(doc.requests.length, 1);
+    assert.equal(doc.requests[0].promocode, "WINTER");
+    assert.equal(doc.requests[0].promoQuoteId, initial.quoteId);
+    assert.deepEqual(doc.toasts, []);
+  }
+});
+
+test("a stale stock refresh cannot accept changed terms, an error or a superseding check", async () => {
+  for (const [before, after, mutate] of [
+    [ordinary(), ordinary(10)],
+    [
+      ordinary(),
+      { ...ordinary(), promocode: { ...ordinary().promocode, minAmount: 200 } }
+    ],
+    [ordinary(), offer()],
+    [offer(), ordinary()],
+    [offer(), offer("b".repeat(64))],
+    [ordinary(), null],
+    [
+      ordinary(),
+      ordinary(),
+      ({ cart }) => {
+        cart.promo.edit("SECOND");
+        cart.promo.edit("WINTER");
+        cart.promo.apply();
+      }
+    ],
+    [
+      offer(),
+      offer(),
+      ({ cart }) => {
+        cart.incrementNumberOfProductInCart("101-blend");
+        cart.decrementNumberOfProductInCart("101-blend");
+      }
+    ]
+  ]) {
+    const { doc, submit, second } = await staleCheckout(before);
+    mutate?.(doc);
+    second.resolve(
+      after
+        ? Response.json(after)
+        : Response.json({ error: "UPSTREAM_ERROR" }, { status: 502 })
+    );
+    await submit;
+    assert.equal(doc.requests.length, 0);
+    assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+    assert.equal(doc.cart.totalProductsQuantity, 3);
+  }
+});
+
+test("a stale stock refresh stops waiting for a stalled check and ignores its late success", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { doc, submit, second } = await staleCheckout(offer());
+  t.mock.timers.tick(10000);
+  await submit;
+  second.resolve(Response.json(offer()));
+  await setImmediate();
+  assert.equal(doc.requests.length, 0);
+  assert.equal(doc.cart.promo.blocked, true);
+  assert.equal(doc.cart.promo.checking, false);
+  assert.equal(doc.cart.promo.error, "UNAVAILABLE");
+  assert.equal(
+    doc.toasts.at(-1),
+    appRequire("./messages/checkout-read.json").uk.promocode
+  );
+  assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
 });

@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { renderMenu } from "./support/menu-open.mjs";
 
 const React = appRequire("react");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
@@ -151,6 +152,9 @@ for (const locale of LOCALES) {
     const found = assertAllNamed(html);
     const instagram = found.find(({ href }) => href?.includes("instagram"));
     assert.equal(instagram.name, a11y.instagram);
+    const email = found.find(({ href }) => href?.startsWith("mailto:"));
+    assert.equal(email.href, "mailto:hookahstore.com.ua@gmail.com");
+    assert.equal(email.name, "hookahstore.com.ua@gmail.com");
     for (const { name, link } of messages[locale].Nav.footerInfo.links) {
       const control = found.find(
         (control) => control.href === link && control.name === name
@@ -185,7 +189,6 @@ for (const locale of LOCALES) {
         "@/hooks": {
           useStores: () => ({ cart: { totalProductsQuantity: quantity } })
         },
-        "@nextui-org/skeleton": { Skeleton: () => null },
         // Starts the client-only flag as true so the link renders on the server.
         react: { ...React, useState: () => React.useState(true) }
       })(resolve(src, "componets/molecules/ShoppingCart/index.tsx"));
@@ -227,11 +230,14 @@ for (const locale of LOCALES) {
   });
 
   test(`${locale}: the mobile menu button is named and reports its state`, () => {
-    const { Sidebar } = loadFor(locale, {
+    const load = loadFor(locale, {
       "@/componets/molecules": { SwitchLanguage: () => null, Logo: () => null },
       "@/hooks": { useStores: () => ({ banner: { isCloseBanner: true } }) }
-    })(resolve(src, "componets/molecules/Sidebar/index.tsx"));
-    const html = renderToStaticMarkup(React.createElement(Sidebar, {}));
+    });
+    const { Sidebar } = load(
+      resolve(src, "componets/molecules/Sidebar/index.tsx")
+    );
+    const html = renderMenu(load, Sidebar);
     const [toggle] = assertAllNamed(html);
     assert.equal(toggle.name, a11y.openMenu);
     assert.match(html, /aria-expanded="false"/);

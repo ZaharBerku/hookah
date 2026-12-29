@@ -1,28 +1,32 @@
 import type { DocumentNode } from "graphql";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 
 import {
-  LISTS_PAGE_TAG,
   type StorePolicy,
+  PROMO_LIST_PAGE_TAGS,
+  listPageTags,
   markCatalogDegraded
 } from "@/lib/catalogRead";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import {
+  PROMO_LIST_FILTER,
   type InitialProductList,
   type LandingFilter,
   type ListFilters,
+  PAGE_PARAM,
   buildListFilters,
   listKey,
   parseFilterParams,
   parseListPage
 } from "@/utils/catalog/filters";
+import { lastPageHref } from "@/utils/catalog/pageHref";
 import {
-  PAGE_SIZE,
   type ProductPage,
   fetchProductPage,
   leadsCheapest,
+  listPageSize,
   listSplit,
   mixesBrands
 } from "@/utils/catalog/productPage";
@@ -42,7 +46,14 @@ interface InitialProductListInput {
   defaultFilter?: ListFilters;
   landing?: LandingFilter | null;
   timeoutMs?: number;
+  // The listing's own path without the locale; a page past its end then moves to the last page.
+  path?: string;
 }
+
+type InitialListRoute = Pick<
+  InitialProductListInput,
+  "defaultFilter" | "landing"
+>;
 
 export const isRenderable = (product: any) =>
   Boolean(
@@ -63,7 +74,7 @@ const requestDeadlines = new WeakMap<ListSearchParams, number>();
 
 export const listingReadBudget = (searchParams: ListSearchParams = {}) => {
   const clientFallback = Object.keys(searchParams).some(
-    (key) => key !== "page"
+    (key) => key !== PAGE_PARAM
   );
   const now = Date.now();
   const deadline =
@@ -89,20 +100,48 @@ const listStorePolicy =
       : "known";
   };
 
+const ROUTE_FIELDS = ["category", "type", "brand"];
+
+// A default or landing filter on these fields replaces the route's own, so the route no longer names the list.
+export const ownsRoute = ({ defaultFilter = {}, landing }: InitialListRoute) =>
+  !ROUTE_FIELDS.some(
+    (field) => field in defaultFilter || landing?.field.split(".")[0] === field
+  );
+
+// Top, new and discounted products: in stock, across every category but the excluded ones.
+const isPromoList = ({
+  category,
+  type,
+  brandSlug,
+  landing,
+  defaultFilter
+}: Omit<InitialProductListInput, "locale" | "searchParams">) =>
+  !category &&
+  !type &&
+  !brandSlug &&
+  !landing &&
+  defaultFilter?.category === PROMO_LIST_FILTER.category;
+
 export const getInitialProductList = async ({
   locale,
   searchParams,
   query,
   timeoutMs,
+  path,
   ...route
 }: InitialProductListInput): Promise<InitialProductList | null> => {
   const budget = listingReadBudget(searchParams);
-  const page = parseListPage(searchParams?.page);
+  const page = parseListPage(searchParams?.[PAGE_PARAM]);
   const sort = query ? DEFAULT_SORT : parseSort(searchParams?.[SORT_PARAM]);
   const currentLocale = getLocale({ locale });
   const urlFilters = parseFilterParams(toEntries(searchParams));
   const filters = buildListFilters({ ...route, urlFilters });
   const projection = Object.keys(urlFilters).length > 0;
+  const pageSize = listPageSize(route.category);
+  const pageTags =
+    !projection && isPromoList(route)
+      ? PROMO_LIST_PAGE_TAGS
+      : listPageTags(query || projection || !ownsRoute(route) ? {} : route);
   let result: ProductPage;
   try {
     result = await withTimeout(
@@ -113,13 +152,14 @@ export const getInitialProductList = async ({
               query,
               variables,
               projection,
-              pageTags: [LISTS_PAGE_TAG],
+              pageTags,
               storeWhen: listStorePolicy(variables)
             })
           ).data,
         locale: currentLocale,
         filters,
         page,
+        pageSize,
         query,
         split: listSplit(route.category, sort),
         sort,
@@ -148,10 +188,16 @@ export const getInitialProductList = async ({
     markCatalogDegraded();
     result = {
       products: [],
-      pagination: { page, pageSize: PAGE_SIZE, pageCount: 0, total: 0 }
+      pagination: { page, pageSize, pageCount: 0, total: 0 }
     };
   }
-  if (page > 1 && page > result.pagination.pageCount) notFound();
+  const { pageCount } = result.pagination;
+  if (page > 1 && page > pageCount) {
+    if (!path) notFound();
+    permanentRedirect(
+      lastPageHref(currentLocale, path, searchParams, pageCount)
+    );
+  }
   if (!result.products.length) markCatalogDegraded();
   if (!result.products.every(isRenderable)) {
     markCatalogDegraded();
@@ -170,4 +216,4 @@ export const canonicalListPage = (searchParams: ListSearchParams = {}) =>
   Object.keys(parseFilterParams(toEntries(searchParams))).length ||
   parseSort(searchParams[SORT_PARAM]) !== DEFAULT_SORT
     ? 1
-    : parseListPage(searchParams.page);
+    : parseListPage(searchParams[PAGE_PARAM]);

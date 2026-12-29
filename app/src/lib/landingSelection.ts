@@ -5,20 +5,27 @@ import {
 } from "@/query/landingSelection";
 
 import {
-  LISTS_PAGE_TAG,
+  FIXED_LIST_PAGE_TAGS,
+  addPageTags,
+  listPageTags,
   markCatalogDegraded,
-  memoizeInRender
+  memoizeInRender,
+  productNumberPageTag,
+  selectionPageTags,
+  shownProductPageTags
 } from "@/lib/catalogRead";
 import {
   type ListSearchParams,
   isRenderable,
-  listingReadBudget
+  listingReadBudget,
+  ownsRoute
 } from "@/lib/productList";
 import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import {
   type CatalogLanding,
+  LANDING_SECTIONS,
   landingPath,
   landingSelectionFilters
 } from "@/utils/catalog/catalogLandings";
@@ -27,6 +34,7 @@ import {
   type SelectionFilters,
   orderSelection
 } from "@/utils/catalog/landingSelections";
+import { sortFields } from "@/utils/catalog/sort";
 import { getLocale } from "@/utils/helpers";
 
 const SELECTION_TIMEOUT = "Strapi landing selection timed out";
@@ -57,13 +65,24 @@ const selectionRead = (locale: "uk" | "ru", filters: SelectionFilters) => {
   };
 };
 
+// A list of picks alone changes only with them. A fill-up comes out of the section's listing, and one ordered by price follows every price there.
+const pageTagsOf = ({ section, filter, selection }: CatalogLanding) => {
+  if (!selection?.fill?.length) return FIXED_LIST_PAGE_TAGS;
+  const route = ownsRoute({ landing: filter }) ? LANDING_SECTIONS[section] : {};
+  const byPrice = sortFields(selection.fillSort ?? "popular").some((field) =>
+    field.startsWith("price:")
+  );
+  return byPrice ? listPageTags(route) : selectionPageTags(route);
+};
+
 const timedRead = async (
   request: { query: any; variables: Record<string, unknown> },
+  landing: CatalogLanding,
   searchParams: ListSearchParams
 ) =>
   (
     await withTimeout(
-      cachedQuery({ ...request, pageTags: [LISTS_PAGE_TAG] }),
+      cachedQuery({ ...request, pageTags: pageTagsOf(landing) }),
       listingReadBudget(searchParams).timeoutMs,
       SELECTION_TIMEOUT
     )
@@ -76,7 +95,7 @@ const readSelection = async (
   searchParams: ListSearchParams
 ) => {
   const read = (parts: SelectionFilters) =>
-    timedRead(selectionRead(locale, parts), searchParams);
+    timedRead(selectionRead(locale, parts), landing, searchParams);
   let rejection: unknown;
   try {
     return await read(filters);
@@ -108,13 +127,18 @@ const listedSelection = async (
   searchParams: ListSearchParams
 ): Promise<SelectionResult> => {
   const data = await readSelection(locale, landing, filters, searchParams);
-  return {
-    products: orderSelection(
-      filters.ids,
-      data?.picked?.data?.filter(isRenderable),
-      data?.fill?.data?.filter(isRenderable)
+  const products = orderSelection<any>(
+    filters.ids,
+    data?.picked?.data?.filter(isRenderable),
+    data?.fill?.data?.filter(isRenderable)
+  );
+  addPageTags([
+    ...filters.ids.map(productNumberPageTag),
+    ...shownProductPageTags(
+      products.flatMap(({ attributes }) => attributes.compositeId ?? [])
     )
-  };
+  ]);
+  return { products };
 };
 
 const loadSelection = async (

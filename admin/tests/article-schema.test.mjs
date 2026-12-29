@@ -69,7 +69,11 @@ describe("article content type", { skip: SKIP_REASON }, () => {
   };
 
   before(async () => {
-    ({ strapi, stop, url: baseUrl } = await startStrapi({ name: "article_schema", listen: true }));
+    ({ strapi, stop, url: baseUrl } = await startStrapi({
+      name: "article_schema",
+      listen: true,
+      env: { REQUEST_GATE_MODE: "off" },
+    }));
     image = await createTestImage(strapi);
     otherImage = await createTestImage(strapi, "other.png");
     brand = await strapi.documents("api::brand.brand").create({

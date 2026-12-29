@@ -24,6 +24,11 @@ export interface FilterGroup {
   [key: string]: unknown;
 }
 
+export interface InitialFilter {
+  filter: FilterGroup[];
+  brands: FilterBrand[];
+}
+
 export const filterPageCategory = (page: string) => {
   const segment = page.split("/").filter(Boolean)[0];
   return segment && CATEGORIES.includes(segment) ? segment : null;

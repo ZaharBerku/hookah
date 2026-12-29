@@ -9,7 +9,7 @@ const { buildListFilters, listKey } = createLoader({})(
   resolve(src, "utils/catalog/filters.ts")
 );
 
-const PAGINATION = { page: 1, pageCount: 3, pageSize: 24, total: 60 };
+const PAGINATION = { page: 1, pageCount: 2, pageSize: 48, total: 60 };
 const relation = (attributes) => ({ data: { attributes } });
 const product = (id, overrides = {}) => ({
   id,
@@ -40,9 +40,100 @@ const setUp = (query) => {
     }
   });
   const { getInitialProductList } = load(resolve(src, "lib/productList.ts"));
-  const { getListingRobots } = load(resolve(src, "lib/listingRobots.ts"));
-  return { calls, getInitialProductList, getListingRobots };
+  const { getListingRobots, getListingSnapshot } = load(
+    resolve(src, "lib/listingRobots.ts")
+  );
+  return { calls, getInitialProductList, getListingRobots, getListingSnapshot };
 };
+
+test("a snapshot reads the canonical slice once and keeps the route filters", async () => {
+  const route = { locale: "uk", category: "tobacco", brandSlug: "molfar" };
+  for (const [searchParams, page] of [
+    [{ page: "2" }, 2],
+    [{ page: "2", sort: "cheap" }, 1],
+    [{ page: "2", "price.between": "100,500" }, 1]
+  ]) {
+    const { calls, getListingSnapshot } = setUp(async () => answer);
+    const snapshot = await getListingSnapshot({ ...route, searchParams });
+    assert.equal(snapshot.list.pagination.total, 60);
+    assert.deepEqual(snapshot.list.products, PRODUCTS);
+    assert.equal(snapshot.robots, undefined);
+    assert.equal(calls.length, 1);
+    assert.deepEqual(calls[0].variables, {
+      locale: "uk",
+      filters: buildListFilters(route),
+      page,
+      pageSize: 48
+    });
+  }
+});
+
+test("a brand snapshot retains its accessory subtype", async () => {
+  const { calls, getListingSnapshot } = setUp(async () => answer);
+  await getListingSnapshot({
+    locale: "uk",
+    category: "accessory",
+    type: "chasha",
+    subtype: "hlyniani",
+    brandSlug: "karma"
+  });
+  assert.deepEqual(calls[0].variables.filters.subtype, {
+    slug: { eq: "hlyniani" }
+  });
+});
+
+test("filtered bongs skip the snapshot read and keep noindex", async () => {
+  const { calls, getListingSnapshot } = setUp(async () => answer);
+  assert.deepEqual(
+    await getListingSnapshot({
+      locale: "uk",
+      category: "bong",
+      searchParams: { "price.between": "100,500" }
+    }),
+    { list: null, robots: { index: false, follow: true } }
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("snapshots preserve empty lists and leave a page past the end to the page", async () => {
+  const pagination = { ...PAGINATION, pageCount: 0, total: 0 };
+  const { getListingSnapshot } = setUp(async () => ({
+    data: { products: { data: [], meta: { pagination } } }
+  }));
+  const route = { locale: "uk", category: "tobacco" };
+  const snapshot = await getListingSnapshot(route);
+  assert.deepEqual(snapshot.list.products, []);
+  assert.deepEqual(snapshot.list.pagination, pagination);
+  assert.deepEqual(snapshot.robots, { index: false, follow: true });
+  assert.deepEqual(
+    await getListingSnapshot({ ...route, searchParams: { page: "2" } }),
+    { list: null, robots: undefined }
+  );
+});
+
+test("a snapshot shares the original sorted request deadline and skips an expired replay", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"] });
+  const { calls, getInitialProductList, getListingSnapshot } = setUp(
+    () => new Promise(() => {})
+  );
+  const input = {
+    locale: "uk",
+    category: "tobacco",
+    searchParams: { sort: "cheap" }
+  };
+  const page = getInitialProductList(input);
+  t.mock.timers.tick(2000);
+  const metadata = getListingSnapshot(input);
+  t.mock.timers.tick(1000);
+  assert.equal(await page, null);
+  assert.deepEqual(await metadata, { list: null, robots: undefined });
+  assert.equal(calls.length, 2);
+  assert.deepEqual(await getListingSnapshot(input), {
+    list: null,
+    robots: undefined
+  });
+  assert.equal(calls.length, 2);
+});
 
 test("the first page is fetched with route and URL filters and keyed by them", async () => {
   const { calls, getInitialProductList } = setUp(async () => answer);
@@ -64,7 +155,12 @@ test("the first page is fetched with route and URL filters and keyed by them", a
   });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].query, "DEFAULT_QUERY");
-  assert.deepEqual(calls[0].variables, { locale: "uk", filters, page: 1 });
+  assert.deepEqual(calls[0].variables, {
+    locale: "uk",
+    filters,
+    page: 1,
+    pageSize: 48
+  });
   assert.equal(calls[0].projection, true);
 });
 
@@ -144,6 +240,7 @@ test(
         "sylikonovi",
         "keramichni",
         "z-perkolyatorom",
+        "vodnyky",
         "do-20-sm",
         "21-35-sm",
         "vid-36-sm",

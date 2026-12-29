@@ -9,6 +9,7 @@ const {
   publishForDelivery,
   publishIntents,
 } = require("./delivery");
+const { rebuildStorefrontPages, stopPageRebuilder } = require("./rebuild");
 
 const ERRORS = {
   notConfigured: "NOT_CONFIGURED",
@@ -132,13 +133,15 @@ const refreshStorefront = async (strapi, { reason, body } = {}) => {
 };
 
 // Redelivers pending publications until the storefront acknowledges them; changes that arrive
-// during a pass merge into one follow-up that covers every caller.
+// during a pass merge into one follow-up that covers every caller. Each delivery and settle pass
+// the storefront accepted hands its scope to `rebuild`, since the pages it names are deleted there.
 const createStorefrontNotifier = ({
   publish,
   publishRecorded = async () => false,
   load,
   acknowledge,
   deliver,
+  rebuild = () => {},
   log = () => {},
   retryDelaysMs = RETRY_DELAYS_MS,
   settleDelayMs = SETTLE_DELAY_MS,
@@ -185,6 +188,7 @@ const createStorefrontNotifier = ({
     if (stopped || !passed) return;
     const { revision, epoch, scope } = passed;
     const result = await deliver({ revision, epoch, ...scope, settle: true }, "a settle pass");
+    if (result.ok && !stopped) rebuild(scope);
     if (result.ok || stopped || !RETRYABLE.has(result.error)) return;
     if (settle) {
       settle.scope = mergeChanges(scope, settle.scope);
@@ -226,6 +230,7 @@ const createStorefrontNotifier = ({
     if (!pending) return { result: { ok: true, status: null }, more };
     const result = await deliver(deliveryBody(pending), why);
     if (!result.ok) return { result };
+    if (!stopped) rebuild(pending.scope);
     scheduleSettle(pending);
     try {
       await acknowledge(pending);
@@ -326,6 +331,7 @@ const notifierFor = (strapi) => {
       load: () => loadPending(strapi),
       acknowledge: (delivered) => acknowledgeDelivery(strapi, delivered),
       deliver: (body, reason) => refreshStorefront(strapi, { reason, body }),
+      rebuild: (scope) => rebuildStorefrontPages(strapi, scope),
       log: (message) => warn(strapi, message),
       pollMs: Number(strapi.config.get("storefront.deliveryPollMs", POLL_MS)) || POLL_MS,
     });
@@ -359,6 +365,7 @@ const resumeStorefrontDelivery = (strapi) => {
 const stopStorefrontNotifier = (strapi) => {
   notifiers.get(strapi)?.stop();
   notifiers.delete(strapi);
+  stopPageRebuilder(strapi);
 };
 
 module.exports = {

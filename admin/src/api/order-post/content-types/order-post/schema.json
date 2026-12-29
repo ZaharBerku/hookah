@@ -18,6 +18,14 @@
       "target": "api::order.order",
       "inversedBy": "posts"
     },
+    "channelId": {
+      "type": "biginteger",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
     "channelMessageId": {
       "type": "biginteger",
       "unique": true,
@@ -39,6 +47,30 @@
     },
     "baseText": {
       "type": "text"
+    },
+    "deliveryId": {
+      "type": "string",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
+    "snapshotVersion": {
+      "type": "integer",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
+    "snapshot": {
+      "type": "json",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
     }
   }
 }

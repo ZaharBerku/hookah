@@ -70,11 +70,13 @@ test("the home page builds the online store and the website", () => {
     url: "https://hookahstore.com.ua/uk",
     logo: "https://strapi-hookah-images.s3.us-east-1.amazonaws.com/logo_b8a1bc1da6.png",
     telephone: "+380636165809",
+    email: "hookahstore.com.ua@gmail.com",
     areaServed: "UA",
     sameAs: ["https://www.instagram.com/hookahstore.ua/"],
     contactPoint: {
       "@type": "ContactPoint",
       telephone: "+380636165809",
+      email: "hookahstore.com.ua@gmail.com",
       contactType: "customer service",
       areaServed: "UA"
     },

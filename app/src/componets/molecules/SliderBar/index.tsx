@@ -3,7 +3,14 @@
 import { useFormikContext } from "formik";
 import { useTranslations } from "next-intl";
 import Slider from "rc-slider";
-import React, { FC, ReactElement, cloneElement, useRef, useState } from "react";
+import React, {
+  FC,
+  FocusEvent,
+  ReactElement,
+  cloneElement,
+  useRef,
+  useState
+} from "react";
 
 import { useURLParams } from "@/hooks";
 import { useFilterUrlSync } from "@/hooks/useFilterUrlSync";
@@ -58,6 +65,7 @@ const SliderBar: FC<SliderBarProps> = ({
   const currentValue = priceRangeValue(values?.price, max) ?? value;
   const isPrice = name === PRICE_BETWEEN;
   const moved = useRef<PriceRange | null>(null);
+  const keyed = useRef(false);
   const priceRange = shownPriceRange(currentValue, min, max);
   const shown = isPrice ? priceRange : currentValue;
   const marks = isPrice ? typedPriceMarks(priceRange, min, max) : undefined;
@@ -81,6 +89,7 @@ const SliderBar: FC<SliderBarProps> = ({
     const open = isPrice && upper && value >= max;
     const label = isPrice && !open ? String(value) : formatPrice(value);
     return cloneElement(node, {
+      ...(isPrice && { "aria-label": t(upper ? "priceTo" : "priceFrom") }),
       "aria-valuetext": `${value}${open ? "+" : ""}`,
       style: {
         ...node.props.style,
@@ -103,15 +112,26 @@ const SliderBar: FC<SliderBarProps> = ({
     moved.current = shownPriceRange(data, min, max);
     setPrice(moved.current);
   };
-  const handleChangeComplete = (data: number | number[]) => {
+  const finishPrice = () => {
     setDragStart(undefined);
-    if (!name || !syncUrl) return;
-    if (!isPrice) return updateURLParams(name, data);
     // rc-slider ends a drag with the callback from its start, so only the ref knows the last range.
-    if (moved.current) setPriceInUrl(moved.current);
+    if (syncUrl && moved.current) setPriceInUrl(moved.current);
     moved.current = null;
   };
+  const handleChangeComplete = (data: number | number[]) => {
+    if (isPrice) return finishPrice();
+    setDragStart(undefined);
+    if (name && syncUrl) updateURLParams(name, data);
+  };
+  // rc-slider ends a change made with a key only when the key is released on a handle.
+  const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const left = !event.currentTarget.contains(event.relatedTarget);
+    if (isPrice && keyed.current && left) finishPrice();
+  };
   const handleTyped = (range: PriceRange) => {
+    // A change the slider never ended does not outlive a typed price.
+    setDragStart(undefined);
+    moved.current = null;
     setPrice(range);
     if (syncUrl) setPriceInUrl(range);
   };
@@ -125,7 +145,14 @@ const SliderBar: FC<SliderBarProps> = ({
 
   const slider = (
     <div
-      onPointerDownCapture={finishTyping}
+      onKeyDownCapture={() => {
+        keyed.current = true;
+      }}
+      onPointerDownCapture={() => {
+        keyed.current = false;
+        finishTyping();
+      }}
+      onBlur={handleBlur}
       className="flex pt-12 pb-1 px-2 justify-start items-center"
     >
       <Slider

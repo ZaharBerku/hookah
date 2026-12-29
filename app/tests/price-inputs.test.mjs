@@ -176,18 +176,31 @@ test("a sidebar draft is dropped when the price changes elsewhere", () => {
   assert.deepEqual(changes, []);
 });
 
+// Refs and state kept between the renders of one component, each in the slot of its call.
+const keptHooks = () => {
+  const slots = [];
+  let at = 0;
+  const slot = (initial) => (slots[at++] ??= { current: initial });
+  return {
+    rendering: () => (at = 0),
+    useRef: slot,
+    useState: (initial) => {
+      const kept = slot(initial);
+      return [kept.current, (next) => (kept.current = next)];
+    }
+  };
+};
+
 test("the address gets the last price of a drag, not the one it started from", () => {
   const values = { price: { between: [0, 1933] } };
   const written = [];
   const Slider = () => null;
+  const hooks = keptHooks();
   const { SliderBar } = createLoader({
     react: {
       ...React,
       useState: () => [undefined, () => {}],
-      useRef: (() => {
-        const ref = { current: null };
-        return () => ref;
-      })()
+      useRef: hooks.useRef
     },
     formik: {
       useFormikContext: () => ({
@@ -206,9 +219,11 @@ test("the address gets the last price of a drag, not the one it started from", (
     },
     "@/hooks/useFilterUrlSync": { useFilterUrlSync: () => true }
   })(resolve(src, "componets/molecules/SliderBar/index.tsx"));
-  const slider = () =>
-    SliderBar({ name: "price.between", min: MIN, max: MAX }).props.children[0]
-      .props.children.props;
+  const slider = () => {
+    hooks.rendering();
+    return SliderBar({ name: "price.between", min: MIN, max: MAX }).props
+      .children[0].props.children.props;
+  };
   const start = slider();
   start.onChangeComplete([0, 1900]);
   assert.deepEqual(written, [], "a tap without a move writes nothing");
@@ -288,17 +303,14 @@ test("a handle moved next to a typed price leaves that price as typed", () => {
 });
 
 // The bar with its state kept between renders, and a drag as rc-slider runs one: the dragged handle is
-// measured from where the drag began, the other one stays where the last move left it.
-const mountDrag = (price, width = 326) => {
+// measured from where the drag began, the other one stays where the last move left it. With `sync`
+// the bar writes the price to the address, as in the sidebar.
+const mountDrag = (price, width = 326, sync = false) => {
   const values = { price: { ...price } };
-  let state;
-  const ref = { current: null };
+  const written = [];
+  const hooks = keptHooks();
   const { SliderBar } = createLoader({
-    react: {
-      ...React,
-      useState: () => [state, (next) => (state = next)],
-      useRef: () => ref
-    },
+    react: { ...React, useState: hooks.useState, useRef: hooks.useRef },
     formik: {
       useFormikContext: () => ({
         values,
@@ -309,16 +321,26 @@ const mountDrag = (price, width = 326) => {
     },
     "next-intl": { useTranslations: () => (key) => key },
     "rc-slider": { __esModule: true, default: () => null },
-    "@/hooks": { useURLParams: () => ({ updateURLParamsMany: () => {} }) },
-    "@/hooks/useFilterUrlSync": { useFilterUrlSync: () => false }
+    "@/hooks": {
+      useURLParams: () => ({
+        updateURLParamsMany: (changes) => written.push(changes)
+      })
+    },
+    "@/hooks/useFilterUrlSync": { useFilterUrlSync: () => sync }
   })(resolve(src, "componets/molecules/SliderBar/index.tsx"));
-  const slider = () =>
-    SliderBar({ name: "price.between", min: MIN, max: MAX }).props.children[0]
-      .props.children.props;
+  const bar = () => {
+    hooks.rendering();
+    return SliderBar({ name: "price.between", min: MIN, max: MAX }).props
+      .children;
+  };
+  // The element around the slider: the browser hands it the events of the handles.
+  const around = () => bar()[0].props;
+  const slider = () => around().children.props;
+  // How rc-slider aligns a value and moves a handle with these props.
   const offsets = ({ min, max, step, marks, pushable }) => {
-    let offsetValues;
+    let offset;
     const Probe = () => {
-      [, offsetValues] = useOffset(
+      offset = useOffset(
         min,
         max,
         step,
@@ -329,9 +351,21 @@ const mountDrag = (price, width = 326) => {
       return null;
     };
     renderToStaticMarkup(React.createElement(Probe));
-    return offsetValues;
+    return offset;
+  };
+  const pointerDown = () => {
+    const { document, HTMLInputElement } = globalThis;
+    globalThis.document = { activeElement: null };
+    globalThis.HTMLInputElement = class {};
+    try {
+      around().onPointerDownCapture();
+    } finally {
+      globalThis.document = document;
+      globalThis.HTMLInputElement = HTMLInputElement;
+    }
   };
   const grab = (index) => {
+    pointerDown();
     const origin = [...slider().value];
     let kept = origin;
     slider().onBeforeChange(origin);
@@ -342,19 +376,38 @@ const mountDrag = (price, width = 326) => {
         const from = [...kept];
         from[index] = origin[index];
         const distance = (px / width) * (props.max - props.min);
-        kept = offsets(props)(from, distance, index, "dist").values;
+        kept = offsets(props)[1](from, distance, index, "dist").values;
         const next = [...kept].sort((a, b) => a - b);
         if (String(next) !== String(props.value)) props.onChange(next);
       },
       drop: () => slider().onChangeComplete()
     };
   };
+  // One arrow key on a handle, by so many steps. rc-slider ends the change when the key is released
+  // on a handle.
+  const key = (index, steps) => {
+    around().onKeyDownCapture?.();
+    const props = slider();
+    const [formatValue, offsetValues] = offsets(props);
+    const raw = [...props.value].sort((a, b) => a - b).map(formatValue);
+    const next = offsetValues(raw, steps, index).values.sort((a, b) => a - b);
+    props.onBeforeChange(raw);
+    if (String(next) !== String(raw)) props.onChange(next);
+    return { release: () => slider().onChangeComplete() };
+  };
+  // Focus leaves a handle: for another part of the slider, or for anything outside it.
+  const leave = (inside = false) =>
+    around().onBlur?.({
+      currentTarget: { contains: () => inside },
+      relatedTarget: null
+    });
+  const type = (range) => bar()[1].props.onChange(range);
   const handle = (index, value) =>
     slider().handleRender(
       React.createElement("div", { style: { left: "18%" } }),
       { index, value }
     ).props;
-  return { values, slider, grab, handle };
+  return { values, written, slider, grab, key, leave, type, handle };
 };
 
 test("a handle that reaches the other one still pushes it on", () => {
@@ -418,17 +471,91 @@ test("a key on limits that share a price moves that handle alone", () => {
   assert.deepEqual(edge.values.price, { between: undefined, gte: 9900 });
 });
 
+test("a key change ends when focus leaves the slider, though the key was never released on it", () => {
+  const { values, written, slider, key, leave, type } = mountDrag(
+    {},
+    326,
+    true
+  );
+  key(1, -1);
+  leave(true);
+  assert.deepEqual(written, [], "focus on the other handle ends nothing");
+  leave();
+  type([0, 9999]);
+  assert.deepEqual(Object.keys(slider().marks), ["9999"]);
+  key(0, 1).release();
+  assert.deepEqual(values.price.between, [100, 9999]);
+  assert.deepEqual(written, [
+    { "price.between": [0, 9900], "price.gte": undefined },
+    { "price.between": [0, 9999], "price.gte": undefined },
+    { "price.between": [100, 9999], "price.gte": undefined }
+  ]);
+});
+
+test("a tap on a handle after a typed price leaves that price", () => {
+  const { values, written, grab, key, leave, type } = mountDrag({}, 326, true);
+  key(1, -1);
+  leave();
+  type([0, 1933]);
+  grab(1).drop();
+  assert.deepEqual(values.price.between, [0, 1933]);
+  assert.deepEqual(written.at(-1), {
+    "price.between": [0, 1933],
+    "price.gte": undefined
+  });
+});
+
+test("a key change ends once: with its key, and not again when focus leaves", () => {
+  const { written, key, leave } = mountDrag({}, 326, true);
+  key(1, -1).release();
+  leave();
+  assert.deepEqual(written, [
+    { "price.between": [0, 9900], "price.gte": undefined }
+  ]);
+});
+
+test("a drag goes on as it began when the slider takes focus off a handle", () => {
+  const { written, slider, grab, key, leave, type } = mountDrag({}, 326, true);
+  key(1, -1).release();
+  type([1933, 1933]);
+  written.length = 0;
+  const upper = grab(1);
+  upper.move(2);
+  leave();
+  assert.equal(slider().pushable, false);
+  assert.deepEqual(written, []);
+  upper.drop();
+  assert.deepEqual(written, [
+    { "price.between": [1933, 2000], "price.gte": undefined }
+  ]);
+});
+
+test("a typed price is shown as typed after a drag the slider never ended", () => {
+  const { values, written, slider, grab, type } = mountDrag({}, 326, true);
+  grab(1).move(-33);
+  type([0, 9999]);
+  assert.deepEqual(Object.keys(slider().marks), ["9999"]);
+  written.length = 0;
+  grab(0).drop();
+  assert.deepEqual(values.price.between, [0, 9999]);
+  assert.deepEqual(written, []);
+});
+
 test("a handle is labelled with the price it holds, also while dragged across the other", () => {
   const { grab, handle } = mountDrag({ between: [1933, 1933] });
   grab(1).move(-3);
   assert.equal(handle(1, 1800).style["--before-text-2"], '"1800"');
   assert.equal(handle(1, 1800)["aria-valuetext"], "1800");
+  assert.equal(handle(1, 1800)["aria-label"], "priceFrom");
   assert.equal(handle(0, 1933).style["--before-text-1"], '"1933"');
+  assert.equal(handle(0, 1933)["aria-label"], "priceTo");
   assert.equal(handle(0, 1933).style.left, "18%");
 
   const open = mountDrag({ gte: 10000 });
   assert.equal(open.handle(0, 10000).style["--before-text-1"], '"10000"');
+  assert.equal(open.handle(0, 10000)["aria-label"], "priceFrom");
   assert.equal(open.handle(1, 10000).style["--before-text-2"], '"10k+"');
+  assert.equal(open.handle(1, 10000)["aria-label"], "priceTo");
   open.grab(1).move(-33);
   assert.equal(open.handle(1, 9000).style["--before-text-2"], '"9000"');
   assert.equal(open.handle(0, 10000).style["--before-text-1"], '"10k+"');

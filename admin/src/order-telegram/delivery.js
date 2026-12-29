@@ -2,9 +2,9 @@
 
 const { STATUS, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
 const { withTransaction } = require("../database/transaction");
-const { countPostedParts } = require("./post-reads");
+const { checkPostPricing, countPostedParts } = require("./post-reads");
 const { PostConflictError, newId, registerInTransaction, takeMessage } = require("./post-registration");
-const { getPostTables, parseJson } = require("./post-tables");
+const { baseItemsOf, getPostTables, parseJson } = require("./post-tables");
 
 const DELIVERY_VERSION = 1;
 const NOTIFY_CLAIM_TTL_MS = 2 * 60 * 1000;
@@ -43,7 +43,7 @@ const withOrder = (strapi, orderId, work) => {
         attribute === "notifyDelivery" && value !== null ? JSON.stringify(value) : value,
       ]))
     );
-    return work({ strapi, trx, onCommit, t, order, save });
+    return work({ strapi, trx, onCommit, t, order, save, baseItems: baseItemsOf(t, row) });
   });
 };
 
@@ -148,7 +148,7 @@ const doneWith = (posts) => ({ state: "done", posts });
 // Recover from the original posts because the order's items may have changed since delivery.
 const recoverPosted = async (context, orderId, now) => {
   const { strapi, trx, t, order, save } = context;
-  const posts = await countPostedParts(trx, t, orderId);
+  const posts = await countPostedParts(trx, t, orderId, context.baseItems);
   if (posts) {
     await save({ notifyDelivery: null, notifiedAt: order.notifiedAt ?? now, postedAt: order.postedAt ?? now });
     await strapi.service(ORDER_REFRESH_UID).schedule(context, orderId, { registered: true });
@@ -232,6 +232,7 @@ const claimDelivery = async (strapi, orderId, { owner, parts = null, repost = fa
       return answer({ state: recovered === null ? "damaged" : "none" });
     }
     if (!started) {
+      if (!checkPostPricing(parts, context.baseItems)) throw new DeliveryConflictError("The displayed pricing differs from the order");
       delivery = {
         ...delivery,
         version: DELIVERY_VERSION,

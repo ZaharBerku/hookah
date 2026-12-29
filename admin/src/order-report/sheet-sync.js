@@ -221,7 +221,7 @@ const matchLegacy = (positions, legacy) => {
   const matched = positions.map(() => undefined);
   const take = (fits) =>
     positions.forEach((entry, index) => {
-      if (matched[index] !== undefined) return;
+      if (entry.position === "packing" || matched[index] !== undefined) return;
       const found = legacy.find(
         (candidate) => !used.has(candidate.row) && sameProduct(candidate.cells, entry) && fits(candidate.cells, entry)
       );
@@ -347,13 +347,14 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     const view = await loadOrderView(strapi, order.id, db);
     const changes = await loadChanges(strapi, db, order.id);
     const entries = positionRows(order, view);
-    const productIds = entries.map((entry) => Number(entry.productId));
+    const products = entries.filter((entry) => entry.position !== "packing");
+    const productIds = products.filter((entry) => entry.promoPricing?.status !== "cost").map((entry) => Number(entry.productId));
     const purchasePrices = await loadPurchasePrices(strapi, db, productIds);
     const { packingFee: fee } = readOrderReportConfig(strapi);
     const packingFee = fee > 0 && (await shipsFromKalyanchik(strapi, db, shippedProductIds(order))) ? fee : 0;
     const { live, positions } = await collectedPositions(strapi, db, order);
     const received = live && ACTIVE.includes(order.orderStatus)
-      ? entries.filter((entry) => entry.quantity > 0 && positions.includes(entry.position)) : [];
+      ? products.filter((entry) => entry.quantity > 0 && positions.includes(entry.position)) : [];
     const collected = received.map((entry) => entry.position);
     const chargePacking = await shipsFromKalyanchik(strapi, db, received.map((entry) => entry.productId));
     try {

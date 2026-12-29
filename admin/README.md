@@ -1018,6 +1018,33 @@ and refresh work. Preserve the private tables, keys and fields. Roll back the st
 then the CMS. Old workers can resend a whole order if they encounter an unfinished delivery.
 Follow the polling bot drain procedure above at both deployment boundaries.
 
+## Purchase-price promo codes
+
+Deploy Strapi first, then the storefront and all notification workers. The server token for
+`POST /api/orders/promo-quote` needs both `api::order.order.create` and
+`api::promocode.promocode.find`. Keep the token server-side. Wait for old senders to drain,
+check the report assumptions below and verify quote, confirmation and a Telegram edit in an
+isolated environment before enabling a code. The private `usePurchasePrice` switch defaults
+to off. Enabling it requires a separate, authorized publication of that promo code. Existing
+codes keep their percentage behavior. A positive use count is checked but never decremented.
+
+The server verifies the quote again at checkout. Eligible products sell at the agreed unit
+price in kopiykas without a further discount. Items with no usable cost and items outside the
+selected categories keep their ordinary pricing and rounding. Pods remain excluded. The buyer
+pays `ORDER_REPORT_PACKING_FEE` once if any active at-cost line ships from Kalyanchik. The rate
+defaults to 20 UAH and zero disables it. The order freezes the category scope and rate in
+`promoTerms`. Each stored line carries `promoPricing` with its status and applicable rate.
+Removing the last qualifying line drops the charge. Restoring it brings back the same price
+and fee. An addition uses the frozen terms and the new item's current pricing and supplier.
+
+Receipt `value` is the payable UAH total, including any positive `packing` amount shown
+separately. Only products appear in `items`. Telegram display snapshots use version 2 for these
+orders, including those with no charge. They record each line's pricing and the summary fee.
+The delivery protocol stays at version 1. Ordinary orders keep version 1 snapshots or their
+historical text-only format. A rollback must preserve stored pricing and snapshots and keep
+compatible readers for orders already placed. Refund rules and whole-UAH partial refund input
+are unchanged.
+
 ## Order report in Google Sheets
 
 Every order is mirrored into the shop's report spreadsheet. Strapi writes only its own cells; everything else in the spreadsheet belongs to people and formulas. Code lives in `src/order-report/`.
@@ -1036,13 +1063,25 @@ Kalyanchik packing fee (`Доходи` U, with V the value Strapi last wrote): K
 
 How a row is found: `Доходи` by `documentId` in P (a row with an empty P by the order number in B and the order date in A), `Позиції` by the key in M, `Зміни складу` by the change id in K. Row numbers are never stored, so rows can be sorted, filtered and inserted by hand. A missing row is written to the first empty row under the data, and the sheet grows when it is full.
 
+For purchase-price orders, income G includes the buyer's agreed packing charge once. An at-cost
+product defaults to 0% in an empty share cell J even if the catalog cost has since changed.
+Buyer packing has its own report-only position keyed `<documentId>:packing`, with blank product
+ID and category, the frozen price, zero discount and 100% initial share. Its quantity is 1
+when due and 0 after cancellation or removal of the last qualifying item. The row never
+adds a unit to the order or a position to inventory or shipments. Existing J entries are kept.
+Check that the owner's formulas aggregate service rows by order even with a blank product ID.
+If a manual share on a fractional at-cost line is nonzero, a formula that floors every unit
+price can differ from W. The sync leaves all formulas intact.
+
 For partial cash, Strapi subtracts the entire fee in U once, as soon as the customer collects the first Kalyanchik parcel with a positive-quantity position. This includes any manual change to U. Collecting only our own stock incurs no fee. If several parcels come from Kalyanchik, cash can be slightly understated until the order is complete.
+It credits the buyer's packing share once upon collection of the first qualifying at-cost
+position. This uses the frozen line rate independently of the current supplier and expense in U/V.
 
 The paid rule sets I to `Так` for `Виконано` and `Ні` for `Скасовано` in every mode. In `live` mode an active order (`В обробці`, `Підтверджено` or `Відправлено`) gets `Частково` if at least one collected position still has a positive quantity. Otherwise the default is `Перевірити`. Strapi writes it only when I is empty or still holds the value in T, and then updates T too. A value a person typed (for example `Так` for a prepayment, `Повернення` or `Тест`) is left alone until the person sets I back to the value in T. Rows of the old import have an empty T, so a filled I there is never touched.
 
 Payment commands in Telegram come first, in every mode. A full refund (`💸`) sets I to `Повернення`, even for a cancelled order. `💳` or a partial refund sets it to `Так` until the order is cancelled. Such a mark replaces a value typed by a person once, when T does not hold it yet; what a person types afterwards stays. W is empty while a mark is in force. X holds the amount of a partial refund and is empty after a full refund or a cancellation.
 
-In `live` mode Strapi calculates W independently of manual edits to I. For each collected position it multiplies the current quantity by the discounted unit price rounded down, then multiplies by the numeric share in `Позиції` J divided by 100. A blank J uses the share written in the same sync. A missing or nonnumeric share contributes zero. Strapi rounds the total after packing to two decimal places. It clears W when no collected positions remain or the order closes. In `off` and `dry-run`, an active row with `Частково` in T keeps I, T and W unchanged.
+In `live` mode Strapi calculates W independently of manual edits to I. For each collected position it multiplies the current quantity by the discounted unit price rounded down (the exact agreed price for at-cost items), then multiplies by the numeric share in `Позиції` J divided by 100. A blank J uses the share written in the same sync. A missing or nonnumeric share contributes zero. Strapi rounds the total after packing to two decimal places. It clears W when no collected positions remain or the order closes. In `off` and `dry-run`, an active row with `Частково` in T keeps I, T and W unchanged.
 
 The owner maintains the cash formula in `Доходи` N1. It must include a `Частково` branch that uses numeric W or zero, and subtract a numeric X from Q or W. For both `Так` and `Частково`, a value in `Отримано фактично` (J) takes precedence and is final, without subtracting X. Strapi never edits N1.
 

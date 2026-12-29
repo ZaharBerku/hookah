@@ -252,7 +252,7 @@ test("creates the order from database ids and notifies from the stored order", a
     /^🔄 В обробці\n\s+№ 7\n\s+🔔 <b>Нове замовлення<\/b>/
   );
   assert.match(messages[0], /<b>Назва:<\/b> Bamboo/);
-  assert.match(messages[0], /<b>Ціна:<\/b>  300грн/);
+  assert.match(messages[0], /<b>Ціна:<\/b> {2}300грн/);
   assert.match(messages[0], /<b>Знижка:<\/b> 10%/);
   assert.match(messages[0], /Загальна сума:<\/b> 600 грн/);
   assert.match(messages[0], /Загальна сума зі знижкою:<\/b> 540 грн/);
@@ -2345,6 +2345,31 @@ test("an accepted order returns a receipt of its recorded discounted lines", asy
   assert.equal(result.status, 200);
   assert.deepEqual(result.body, accepted(true, basketReceipt));
   assert.match(messages[0], /Загальна сума зі знижкою:<\/b> 982 грн/);
+});
+
+test("a confirmed cost sale exposes only the sale receipt and its one packing charge", async () => {
+  createResponse = basketRecord({
+    order: basketLines.map((line) => ({
+      ...line,
+      price: 123.45,
+      discount: 0,
+      purchasePrice: 250,
+      promoPricing: { status: "cost", packingKop: 2000 }
+    })),
+    promocodeDiscount: 0
+  });
+  const result = await placeOrder(basketRequest(), deps());
+  assert.deepEqual(
+    result.body,
+    accepted(true, {
+      ...basketReceipt,
+      value: 637.25,
+      packing: 20,
+      items: basketReceipt.items.map((item) => ({ ...item, price: 123.45 }))
+    })
+  );
+  assert.match(messages[0], /До сплати:<\/b> 637\.25 грн/);
+  assert.doesNotMatch(JSON.stringify(cms.registered), /purchasePrice/);
 });
 
 test("the receipt comes from the recorded order, not the submitted cart", async () => {

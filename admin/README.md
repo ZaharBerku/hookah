@@ -813,7 +813,10 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   shows, the cell is read both ways and the SKU asks for a check. An amount the markup holds without showing
   it still takes the card price out and leaves the SKU, as on the rest of the card. A fragment that is not
   rendered and holds an amount of its own inside a shown one (`817 +20<span hidden>170 грн</span> грн`) is a
-  second amount: the price is `price-unconfirmed`, not a surcharge.
+  second amount: the price is `price-unconfirmed`, not a surcharge. A fragment that is not rendered and
+  names no part of an amount is passed over where it stands inside a number or between its sign and its
+  figures: `817 +20<span hidden>x</span>,50 грн` and the same with a `template` are the one surcharge
+  `+20,50 грн` (`variant-price-required`), and the cell still gives no SKU.
 - In a SKU cell the letters of a currency name are a currency only where no other letter runs on from them
   on the side away from the number: `AQUAH2O-817` and `817UAHtest` are codes with the card price, in one
   piece or across inline tags, while `170грн`, `грн170`, `UAH170` and `170UAH` beside a code are amounts. A
@@ -821,18 +824,24 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
 - A number after the recommended price label is an amount, with a currency or without: `817 РРЦ: 170`,
   `РРЦ 170` and the label with its letters spaced or split across tags give no SKU for that colour
   (`color-sku-review`) and take the card price out with `price-unconfirmed`; a surcharge beside it is a
-  second amount and changes nothing. Spaces and inline tags between the label and the number count for
-  nothing and up to three signs may part them: `817 РРЦ: ≈ 170` and `817 РРЦ : (170)` are amounts too. The
-  same label in another column or beside the options takes the card
-  price out the same way. The label with no number (`817 РРЦ`) and Latin look-alikes (`RRC-170`, `PPC 170`)
-  are codes; a label that is not rendered leaves the code and still takes the card price out.
+  second amount and changes nothing. Spaces, inline tags and signs between the label and the number count
+  for nothing, however many they are; only a letter ends the search: `817 РРЦ: ≈ 170`, `817 РРЦ .... 170`
+  and `817 РРЦ: — (≈ 170)` are amounts, `817 РРЦ без 170` is a code. The same label in another column or
+  beside the options takes the card price out the same way. The label with no number (`817 РРЦ`) and Latin
+  look-alikes (`RRC-170`, `PPC 170`) are codes; a label that is not rendered leaves the code and still takes
+  the card price out.
 - A cell outside the SKU column, and the text beside the options, is read for an amount as it shows as well
   as as written: `170<span hidden>x</span> грн` is the amount `170 грн`. A SKU that stands alone in its
   column is still no amount, and a table read on its own is not read again as text beside the options.
   One signed amount stays a surcharge (`variant-price-required`) across text that is not rendered and names
   no part of an amount, by the owner's decision of 29 December 2026: `+20<span hidden>x</span> грн` is
   `+20 грн`. A hidden fragment that names an amount (`+20<span hidden>170 грн</span> грн`) is another amount
-  and the price is `price-unconfirmed`.
+  and the price is `price-unconfirmed`. A price word or a currency written across pieces that are and are not
+  rendered in turn is read as the whole word it is written in: `за 170<span hidden> г</span>р<span hidden>н</span>`
+  and `ц<span hidden>і</span>н<span hidden>а</span> 170` are amounts (`price-unconfirmed`). An amount one
+  hidden fragment holds whole stays an amount of its own beside another hidden fragment
+  (`+20 грн <span hidden>170 грн</span><span hidden>x</span>` is `price-unconfirmed`), while one signed amount
+  split between hidden fragments (`<span hidden>+20,5</span><i hidden>0 грн</i>`) stays one surcharge.
 - Text under `visibility: hidden` does not show, except the part a descendant with `visibility: visible`
   shows again; nothing under `display: none`, `hidden` or a `template` is shown again. This holds for names
   and amounts alike: a hidden `Blue Metallic` of which only `Blue` shows again is the row of Blue and is
@@ -843,10 +852,29 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   row shows), both colours ask for a check (`color-sku-review`) and neither takes the SKU; when it spells no
   known colour, Blue keeps its SKU. Where conflicting styles leave it open which name shows, both are
   disputed. A row that shows nothing is no row, and a SKU beside a name that is not shown belongs to no
-  colour, so the table is not read. A line break and the edge of a block part words, an inline tag does
-  not: with the colours `Blue Metallic` and `BlueMetallic`, `Blue<br>Metallic` is the first and
-  `Blue<span>Metallic</span>` the second. A name the row does not show disputes nothing when it only repeats
+  colour, so the table is not read. A name the row does not show disputes nothing when it only repeats
   the colour of the row's own option ID; alone it gives no colour a code.
+- Only a line break and the edge of a block part the words of a colour name. A block is a tag from a fixed
+  list (`div`, `p`, `li`, headings, table parts and the like) or any tag whose own `display` names a block
+  mode (`block`, `flex`, `grid`, `list-item`, `table…`); every other tag is inline (`span`, `label`, `ins`,
+  `sup`, custom tags), and so is a block tag whose `display` names an inline mode (`inline…`, `contents`).
+  With the colours `Blue Metallic` and `BlueMetallic`, `Blue<br>Metallic`, `<div>Blue</div><div>Metallic</div>`
+  and `Blue<span style="display:block">Metallic</span>` are the first; `Blue<span>Metallic</span>`,
+  `Blue<label>Metallic</label>` and `Blue<div style="display:inline">Metallic</div>` the second. Styles that
+  give one tag both kinds of mode leave both spellings disputed. Only the tag's own `style` is read: no
+  stylesheet and no layout. A code or an amount is read more strictly: any tag but a plain inline one
+  (`b`, `i`, `span`, `a` and the like) may end it unless its `display` says otherwise, so `817<sup>B</sup>` and
+  `817<span style="display:block">818</span>` ask for a check while `817<b>-B</b>` is `817-B`.
+- A sign hidden by `visibility` keeps its room, so between two shown parts of a name it leaves open whether
+  the name is one word or two (`Blue<span style="visibility:hidden">x</span>Metallic`, or `Blue` and
+  `Metallic` shown again under a hidden parent). By the owner's decision of 29 December 2026 neither spelling
+  is trusted then: both colours ask for a check (`color-sku-review`) and neither takes the SKU. The SKU is
+  kept only when the option ID of the row belongs to exactly one listed option and that option has one of the
+  two spellings; that colour is then verified and the other is left alone. An ID of another colour, an ID no
+  option carries, an ID two names claim, another name in the row or an amount in the SKU cell keep the
+  check. The other rows of the card keep their SKUs, with their leading zeros. Nothing under `display: none`,
+  `hidden` or a `template` takes room (`Blue<span hidden>x</span>Metallic` is `BlueMetallic`), and a hidden
+  sign beside a space or at the edge of the name parts nothing more.
 - A brand from `keepCostBrands` is costed by the manual `purchasePrice`: «облікова оцінка»
   (`accounting-estimate`). The dealer's site price is shown as `referencePriceKop` with
   `referenceKind: "site-price"` and is never our purchase, so `purchaseKop` stays `null`.
@@ -941,6 +969,15 @@ card was seen at or after `runAt` or carries exactly that stamp:
   retry is cut, also after another section is checked, until a usable run checks the card itself. A retry
   written over a confirmed check carries no mark: the card stays eligible on the stock that check confirmed,
   with an unknown price and no code;
+- the same mark is set when the retry rewrites a check the draft refuses: a check of another card (the site
+  now shows the card under another number) or one without a readable run date. Nothing is carried from one
+  card to the other, and the card stays out until a usable run checks it under its new number. A card that
+  never had a check keeps its stored stock, as before;
+- a confirmed check that belongs to the supplier's current full run (`fullRunId` equals the supplier's
+  `dealerFullRunId`) and whose `visitAt` is the latest stamp of the card is the last word on that card: a run
+  of another section that starts a millisecond before, at or after that visit and fails, is blocked or has
+  not ended does not take the card out or its price away. A check without the ID, of another full run, not
+  confirmed, or of a card stamped again after the visit is read by the supplier's latest status as before;
 - a full run is still compared by its own start: cards stamped before it are `not-seen-this-run` until
   the next usable run sees them.
 

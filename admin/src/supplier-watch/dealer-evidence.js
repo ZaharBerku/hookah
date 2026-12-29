@@ -58,9 +58,16 @@ const isSameCard = (supplier, externalId, previous) =>
   previous.adapter === supplier.adapter &&
   previous.externalId === String(externalId);
 
-// What one visit confirmed for an item. Of the same card's stored check (`previous`) it keeps a known colour choice, the hold
-// of an unconfirmed check on the card as `stamps` show it and, for a visit that `checked` the item, its full run and
-// a confirmed read without a choice. `variants`: whole cards, `parts`: cut ones.
+// A stored check its reader refuses, of another card or without a run date, leaves the card unconfirmed, and so
+// does an unconfirmed check that holds the card: only a run that ends usable confirms the check written over either.
+const keepsHold = (previous, sameCard, stamps) => {
+  if (previous === null || previous === undefined) return false;
+  if (!sameCard || stampOf(previous.runAt) === null) return true;
+  return !FRESH_RUN_STATUSES.has(previous.runStatus) && holdsCard(previous, stamps);
+};
+
+// What one visit confirmed for an item. `previous` is the item's stored check, `stamps` the times stored for the
+// item and `checked` says the visit checked the item itself. `variants`: whole cards, `parts`: cut ones.
 const buildDealerEvidence = ({
   supplier,
   runAt,
@@ -92,7 +99,7 @@ const buildDealerEvidence = ({
   const shown = cut.some((part) => part.choice === true);
   const choice = shown ? true : tables ? resolved.choice : listedChoice ?? (known ? true : null);
   const sameItem = checked && sameCard;
-  const held = sameCard && stamps !== null && !FRESH_RUN_STATUSES.has(previous.runStatus) && holdsCard(previous, stamps);
+  const held = stamps !== null && keepsHold(previous, sameCard, stamps);
   const knownPlain = sameItem && sharedCards && !known && choice !== true && knownNoChoice(previous);
   return {
     supplierDocumentId: supplier.documentId,

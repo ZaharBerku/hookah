@@ -2431,6 +2431,256 @@ describe("kalyanchik-opt dealer prices", () => {
     }
   });
 
+  test("dealer variants take a number after the recommended price label for an amount however many signs part them", () => {
+    const visible = [
+      "817 РРЦ .... 170",
+      "817 РРЦ: — (≈ 170)",
+      "817 РРЦ ..... : — ~ (≈ 170)",
+      "817 РРЦ<b>:</b> — <i>(≈</i> 170)",
+      "817 Р Р Ц . . . . 170",
+      "817 ціна — / — 170",
+      "<div>817</div><div>РРЦ .... 170</div>",
+    ];
+    for (const headers of columnOrders) {
+      for (const sku of visible) {
+        assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", [[null, "review"], ["900", "verified"]]], sku);
+        assert.deepEqual(readSku(headers, `${sku} +20 грн`), ["read", "ambiguous", [[null, "review"], ["900", "verified"]]], `a surcharge beside another amount: ${sku}`);
+      }
+      // A word between the label and a number, a label without a number and letters that only look like the label name no amount.
+      for (const sku of ["817", "0817", "00817-B", "AB-817", "RRC .... 170", "PPC: — (≈ 170)", "817 РРЦ ....", "817 РРЦ: — (≈ сто)", "817 РРЦ: — (сто) 170", "АРРЦ .... 170", "817-РРЦА .... 5", "817 .... 170"]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "card", [[sku, "verified"], ["900", "verified"]]], sku);
+      }
+    }
+    for (const sku of visible.slice(0, 6)) {
+      assert.deepEqual(cutSku(`<tr><td>${sku}</td>`), ["ambiguous", [], ["ambiguous", ["817", "verified"]]], sku);
+      assert.deepEqual(cutSku(`<tr><td>${sku}`), ["ambiguous", [], ["ambiguous", ["817", "verified"]]], sku);
+      assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${sku}</td>`, columnOrders[0]), ["ambiguous", [null], ["ambiguous", [null, "review"]]], sku);
+    }
+
+    const note = (markup) => skuTable(["Цвет", "Артикул", "Примітка"], [["Синий", "817", markup], ["Красный", "900", ""]]);
+    const loose = (markup) => readTable(`<div class="options-category">${optionRadio(2300, 5126, "Blue")} ${markup}</div>`);
+    for (const markup of ["РРЦ .... 170", "РРЦ: — (≈ 170)", "ціна — / — 170"]) {
+      assert.deepEqual([note(markup).status, note(markup).pricing], ["read", "ambiguous"], markup);
+      assert.deepEqual(statuses(resolveVariants([note(markup)], [blue, red])), [["817", "verified"], ["900", "verified"]], markup);
+      assert.equal(loose(markup).pricing, "ambiguous", markup);
+    }
+    for (const markup of ["РРЦ ....", "RRC .... 170", "РРЦ: — (сто) 170", "Blue 150", "RAL 9005"]) {
+      assert.equal(note(markup).pricing, "card", markup);
+      assert.equal(loose(markup).pricing, "card", markup);
+    }
+  });
+
+  test("dealer variants read one signed amount in a SKU cell for a surcharge across what is not rendered and names no amount", () => {
+    const single = [
+      "817 +20,50 грн",
+      "817 +20<span hidden>x</span>,50 грн",
+      "817 +20<template>x</template>,50 грн",
+      '817 +20<span style="display:none">x</span>,50 грн',
+      '817 +20<span style="visibility:hidden">old</span>,50 грн',
+      "817 +<span hidden>x</span>20,50 грн",
+      "817 +20<span hidden>x</span>50 грн",
+      "817 +20<span hidden>x</span> 50 грн",
+      "817 +20<span hidden>x</span><i hidden>y</i>,50 грн",
+      "817 +20,<template>x</template>50 <span hidden>z</span>₴",
+    ];
+    const second = [
+      "817 +20<span hidden>170 грн</span>,50 грн",
+      "817 +20<span hidden>170 грн</span> грн",
+      "817 +20 грн<span hidden>170 грн</span>",
+      "817 +20<span hidden>x</span>,50 грн <span hidden>170 грн</span>",
+      "817 +20<span hidden>x</span>,50 грн <template>РРЦ 170</template>",
+      "817 +20<span hidden>x</span>,50 грн, РРЦ 170",
+      "817 +20<span hidden>x</span>,50 грн 170 грн",
+      '817 +20<span hidden>x</span>,50 грн <img alt="170 грн">',
+    ];
+    for (const headers of columnOrders) {
+      for (const sku of single) {
+        assert.deepEqual(readSku(headers, sku), ["read", "variant", [[null, "review"], ["900", "verified"]]], sku);
+      }
+      for (const sku of second) {
+        assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", [[null, "review"], ["900", "verified"]]], sku);
+      }
+      // A code keeps what is not rendered inside it out, and a hint that names no amount changes nothing.
+      for (const [sku, code] of [["8<span hidden>x</span>17", "817"], ["AB-<span hidden>old</span>817", "AB-817"], ['<span title="Blue 150">817</span>', "817"], ["817<span hidden>x</span>,50", "817,50"]]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "card", [[code, "verified"], ["900", "verified"]]], sku);
+      }
+    }
+    for (const sku of single.slice(1, 4)) {
+      assert.deepEqual(cutSku(`<tr><td>${sku}</td>`), ["variant", [], ["variant", ["817", "verified"]]], sku);
+      assert.deepEqual(cutSku(`<tr><td>${sku}`), ["variant", [], ["variant", ["817", "verified"]]], sku);
+      assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${sku}</td>`, columnOrders[0]), ["variant", [null], ["variant", [null, "review"]]], sku);
+    }
+    for (const sku of second.slice(0, 4)) {
+      assert.deepEqual(cutSku(`<tr><td>${sku}</td>`), ["ambiguous", [], ["ambiguous", ["817", "verified"]]], sku);
+      assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${sku}</td>`, columnOrders[0]), ["ambiguous", [null], ["ambiguous", [null, "review"]]], sku);
+    }
+  });
+
+  test("dealer variants part the words of a colour name only where a block or a line break stands", () => {
+    const options = [{ name: "Blue Metallic", id: "7" }, { name: "BlueMetallic", id: "8" }];
+    const read = (cell) => {
+      const table = skuTable(["Вид", "Артикул"], [[cell, "0817"]]);
+      assert.equal(table.status, "read", cell);
+      return table;
+    };
+    const resolved = (cell) => byName(resolveVariants([read(cell)], options));
+    const twoWords = [
+      "Blue<br>Metallic",
+      'Blue<span style="display:block">Metallic</span>',
+      'Blue<b style="display: flex">Metallic</b>',
+      'Blue<label style="display:table-cell">Metallic</label>',
+      'Blue<i style="display:list-item !important">Metallic</i>',
+      "<div>Blue</div><div>Metallic</div>",
+      "Blue<p>Metallic</p>",
+      "<ul><li>Blue</li><li>Metallic</li></ul>",
+    ];
+    const oneWord = [
+      "Blue<label>Metallic</label>",
+      "Blue<ins>Metallic</ins>",
+      "Blue<sup>Metallic</sup>",
+      "Blue<sub>Metallic</sub>",
+      "Blue<x-tone>Metallic</x-tone>",
+      'Blue<div style="display:inline">Metallic</div>',
+      'Blue<p style="display:inline-block">Metallic</p>',
+      'Blue<div style="DISPLAY: contents">Metallic</div>',
+      'Blue<span style="display:inline-flex">Metallic</span>',
+      "Blue<div hidden>x</div>Metallic",
+      'Blue<p style="display:none">x</p>Metallic',
+      "Blue<template><div>x</div></template>Metallic",
+    ];
+    for (const cell of twoWords) {
+      assert.equal(read(cell).rows[0].name, "Blue Metallic", cell);
+      assert.deepEqual(resolved(cell), [["Blue Metallic", "7", "0817", "verified"], ["BlueMetallic", "8", null, "missing"]], cell);
+    }
+    for (const cell of oneWord) {
+      assert.equal(read(cell).rows[0].name, "BlueMetallic", cell);
+      assert.deepEqual(resolved(cell), [["Blue Metallic", "7", null, "missing"], ["BlueMetallic", "8", "0817", "verified"]], cell);
+    }
+    for (const cell of [...twoWords, ...oneWord.slice(0, 9)]) {
+      assert.equal("inertNames" in read(cell).rows[0], false, `a cell that shows all it holds carries no other name: ${cell}`);
+    }
+    // Styles that give a tag both a line of its own and a place in the line leave both spellings in doubt.
+    for (const cell of ['Blue<span style="display:inline;display:block">Metallic</span>', 'Blue<div style="display:block;display:inline">Metallic</div>']) {
+      assert.deepEqual(read(cell).rows[0], { optionId: null, name: "", colorSku: "0817", ambiguousNames: ["BlueMetallic", "Blue Metallic"] }, cell);
+      assert.deepEqual(resolved(cell), [["Blue Metallic", "7", null, "review"], ["BlueMetallic", "8", null, "review"]], cell);
+    }
+
+    // A code is one only where a plain inline tag or a style keeps it in one line: any other tag may end it.
+    for (const headers of columnOrders) {
+      for (const [sku, code] of [["817<b>-B</b>", "817-B"], ['817<div style="display:inline">-B</div>', "817-B"], ['<label style="display:inline-block">00817</label>-B', "00817-B"]]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "card", [[code, "verified"], ["900", "verified"]]], sku);
+      }
+      for (const sku of [
+        "817<br>818",
+        '817<span style="display:block">818</span>',
+        "<div>817</div><div>818</div>",
+        '817<span style="display:inline;display:block">818</span>',
+        "817<sup>B</sup>",
+        "817<label>-B</label>",
+        "<ins>00817</ins>-B",
+      ]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "card", [[null, "review"], ["900", "verified"]]], sku);
+      }
+    }
+    const note = (markup) => skuTable(["Цвет", "Артикул", "Примітка"], [["Синий", "817", markup], ["Красный", "900", ""]]);
+    for (const [markup, pricing] of [["170<label> грн</label>", "ambiguous"], ["+20<sup>,50</sup> грн", "variant"], ['+20<span style="display:block">грн</span>', "variant"], ["RAL<sup>9005</sup>", "card"]]) {
+      assert.deepEqual([note(markup).pricing, statuses(resolveVariants([note(markup)], [blue, red]))], [pricing, [["817", "verified"], ["900", "verified"]]], markup);
+    }
+  });
+
+  test("dealer variants read a price word or a currency whole across parts that are and are not rendered in turn", () => {
+    const note = (markup) => skuTable(["Цвет", "Артикул", "Примітка"], [["Синий", "817", markup], ["Красный", "900", ""]]);
+    const loose = (markup) => readTable(`<div class="options-category">${optionRadio(2300, 5126, "Blue")} ${markup}</div>`);
+    for (const [markup, pricing] of [
+      ["за 170<span hidden> г</span>р<span hidden>н</span>", "ambiguous"],
+      ["за 170 <span hidden>U</span>A<span hidden>H</span>", "ambiguous"],
+      ["за 170 г<template>р</template>н", "ambiguous"],
+      ['за 170 <span style="display:none">г</span>р<span style="visibility:hidden">н</span>', "ambiguous"],
+      ["ц<span hidden>і</span>н<span hidden>а</span> 170", "ambiguous"],
+      ["<span hidden>в</span>ар<span hidden>ті</span>ст<span hidden>ь</span>: 170", "ambiguous"],
+      ["Р<span hidden>Р</span>Ц 170", "ambiguous"],
+      ["+20 г<span hidden>р</span>н", "ambiguous"],
+      ["<span hidden>до</span>пл<span hidden>а</span>та", "variant"],
+      // An amount a fragment that is not rendered holds whole is one of its own, whatever stands beside the fragment.
+      ["+20 грн <span hidden>170 грн</span><span hidden>x</span>", "ambiguous"],
+      ["+20 грн <span hidden>x</span><span hidden>170 грн</span>", "ambiguous"],
+      ["+20 грн <span hidden>170 грн<b>x</b></span>", "ambiguous"],
+      ["<span hidden>170 грн</span><i hidden>old</i>", "ambiguous"],
+      ["<span hidden>170 грн</span>Blue", "ambiguous"],
+      ["<span hidden>+20 грн</span><i hidden>old</i>", "variant"],
+      // One signed amount stays one, and letters that make no pricing word stay a name.
+      ["+20<span hidden>x</span>,50 грн", "variant"],
+      ["+20,5<span hidden>x</span>0 грн", "variant"],
+      ["+2<span hidden>x</span>0<template>y</template>,5<span hidden>z</span>0 грн", "variant"],
+      ["<span hidden>+20,5</span><i hidden>0 грн</i>", "variant"],
+      ["<span hidden>+20,5</span><i hidden>0 грн</i>Blue", "variant"],
+      ["си<span hidden>ли</span>ко<span hidden>н</span> 170", "card"],
+      ["a<span hidden>b</span>c<span hidden>d</span> 170", "card"],
+      ["RAL<span hidden>x</span> 9<span hidden>y</span>005", "card"],
+      ["<span hidden>г</span>р<span hidden>н</span>", "card"],
+    ]) {
+      const table = note(markup);
+      assert.deepEqual([table.status, table.pricing], ["read", pricing], markup);
+      assert.deepEqual(statuses(resolveVariants([table], [blue, red])), [["817", "verified"], ["900", "verified"]], markup);
+      assert.deepEqual([loose(markup).status, loose(markup).pricing], ["absent", pricing], markup);
+    }
+  });
+
+  test("dealer variants take neither spelling of a colour name with a hidden sign between its shown parts unless the ID of an option picks one", () => {
+    const [spaced, joined, green] = [{ name: "Blue Metallic", id: "7" }, { name: "BlueMetallic", id: "8" }, { name: "Green", id: "9" }];
+    const options = [spaced, joined, green];
+    const read = (cell, sku = "0817") => {
+      const table = skuTable(["Вид", "Артикул"], [[cell, sku], ["Green", "G"]]);
+      assert.equal(table.status, "read", cell);
+      return table;
+    };
+    const resolved = (cell, listed = options) => byName(resolveVariants([read(cell)], listed));
+    const kept = ["Green", "9", "G", "verified"];
+    const gaps = [
+      `Blue${unseen("x")}Metallic`,
+      `Blue${unseen(" ")}Metallic`,
+      unseen(`${seenAgain("Blue")}x${seenAgain("Metallic")}`),
+      unseen(`${seenAgain("Blue")} ${seenAgain("Metallic")}`),
+      unseen(`<b>${seenAgain("Blue")}</b><i>·</i>${seenAgain("Metallic")}`),
+      'Blue<span style="visibility:collapse">x</span>Metallic',
+      `<b>Blue</b>${unseen(`x${unseen("y")}`)}<i>Metallic</i>`,
+    ];
+    for (const cell of gaps) {
+      const { inertNames, ...row } = read(cell).rows[0];
+      assert.deepEqual(row, { optionId: null, name: "", colorSku: "0817", ambiguousNames: ["BlueMetallic", "Blue Metallic"], gap: true }, cell);
+      assert.deepEqual(resolved(cell), [["Blue Metallic", "7", null, "review"], ["BlueMetallic", "8", null, "review"], kept], cell);
+      assert.deepEqual(resolved(cell, [joined, green]), [["BlueMetallic", "8", null, "review"], kept], `with one spelling among the options: ${cell}`);
+      assert.deepEqual(resolved(cell, ["Blue Metallic", "BlueMetallic", "Green"]).map(([, , sku, status]) => [sku, status]), [[null, "review"], [null, "review"], ["G", "verified"]], cell);
+
+      // The ID of a listed option that one spelling names picks that option and leaves the other alone.
+      assert.deepEqual(resolved(`${optionSwitch("8")} ${cell}`), [["Blue Metallic", "7", null, "missing"], ["BlueMetallic", "8", "0817", "verified"], kept], cell);
+      assert.deepEqual(resolved(`${optionSwitch("7")} ${cell}`), [["Blue Metallic", "7", "0817", "verified"], ["BlueMetallic", "8", null, "missing"], kept], cell);
+
+      // An ID of another colour, an ID no option carries and an ID two names claim pick nothing.
+      assert.deepEqual(resolved(`${optionSwitch("9")} ${cell}`), [["Blue Metallic", "7", null, "review"], ["BlueMetallic", "8", null, "review"], ["Green", "9", null, "review"]], cell);
+      assert.deepEqual(resolved(`${optionSwitch("8")} ${cell}`, ["Blue Metallic", "BlueMetallic", "Green"]).map(([, , sku, status]) => [sku, status]), [[null, "review"], [null, "review"], ["G", "verified"]], cell);
+      const claimedTwice = skuTable(["Вид", "Артикул"], [[`${optionSwitch("8")} ${cell}`, "0817"], [`${optionSwitch("8")} Green`, "G"]]);
+      assert.deepEqual(byName(resolveVariants([claimedTwice], options)), [["Blue Metallic", "7", null, "missing"], ["BlueMetallic", "8", null, "review"], ["Green", "9", null, "review"]], cell);
+      // A code that shares its cell with an amount stays out with the ID as without it.
+      const mixed = byName(resolveVariants([read(`${optionSwitch("8")} ${cell}`, "0817 +20 грн")], options));
+      assert.deepEqual(mixed, [["Blue Metallic", "7", null, "missing"], ["BlueMetallic", "8", null, "review"], kept], cell);
+    }
+    // Another name of the row beside the two spellings is a dispute no ID settles.
+    const named = `${optionSwitch("8")} <span title="Green">Blue${unseen("x")}Metallic</span>`;
+    assert.equal("gap" in read(named).rows[0], false);
+    assert.deepEqual(resolved(named), [["Blue Metallic", "7", null, "review"], ["BlueMetallic", "8", null, "review"], ["Green", "9", null, "review"]]);
+
+    // What never renders takes no room, and a hidden sign beside a space or at an edge parts nothing more.
+    for (const cell of ["Blue<span hidden>x</span>Metallic", "Blue<template>x</template>Metallic", 'Blue<span style="display:none">x</span>Metallic', `${unseen("x")}BlueMetallic`, `BlueMetallic${unseen("x")}`, `Blue${unseen("")}Metallic`]) {
+      assert.equal(read(cell).rows[0].name, "BlueMetallic", cell);
+      assert.deepEqual(resolved(cell), [["Blue Metallic", "7", null, "missing"], ["BlueMetallic", "8", "0817", "verified"], kept], cell);
+    }
+    for (const cell of [`Blue ${unseen("x")}Metallic`, `Blue${unseen("x")} Metallic`, `Blue<br>${unseen("x")}Metallic`, `${unseen("x")}Blue Metallic${unseen("y")}`]) {
+      assert.equal(read(cell).rows[0].name, "Blue Metallic", cell);
+      assert.deepEqual(resolved(cell), [["Blue Metallic", "7", "0817", "verified"], ["BlueMetallic", "8", null, "missing"], kept], cell);
+    }
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

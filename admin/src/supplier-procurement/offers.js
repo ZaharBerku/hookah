@@ -220,12 +220,21 @@ const unconfirmedRun = (link) => {
   return toTime(supplier.lastRunAt) === stampOf(evidence.runAt) && supplier.lastRunStatus === "running" ? "run-unfinished" : "run-failed";
 };
 
-// A card without a check of its own has the outcome of the run that saw it only in the supplier's latest status.
+// A confirmed check of the supplier's current full run whose visit left the latest stamp of the card is the last
+// word on the card: a run that starts beside that visit by the clock and never wrote the card changes nothing.
+const ownVisit = (link) => {
+  const evidence = ownEvidence(link);
+  const fullRunId = link.supplier.dealerFullRunId;
+  if (!evidence || !isRunFresh(evidence.runStatus) || typeof fullRunId !== "string" || fullRunId === "") return false;
+  return evidence.fullRunId === fullRunId && observedAt(link.item) === stampOf(evidence.visitAt);
+};
+
+// A card without such a check has the outcome of the run that saw it only in the supplier's latest status.
 const unfinishedRun = (link) => {
   const { item, supplier } = link;
   const latestRun = toTime(supplier.lastRunAt);
   if (latestRun === null || latestRun === toTime(supplier.lastFullRunAt)) return null;
-  if (observedAt(item) < latestRun || isRunFresh(supplier.lastRunStatus)) return null;
+  if (observedAt(item) < latestRun || isRunFresh(supplier.lastRunStatus) || ownVisit(link)) return null;
   return supplier.lastRunStatus === "running" ? "run-unfinished" : "run-failed";
 };
 
@@ -238,7 +247,7 @@ const currentEvidence = (link) => {
   const fullRun = toTime(supplier.lastFullRunAt);
   const latestRun = toTime(supplier.lastRunAt);
   const seenAt = toTime(item.lastSeenAt);
-  if (fullRun === null || runAt < fullRun || latestRun === null || runAt > latestRun) return null;
+  if (fullRun === null || runAt < fullRun || latestRun === null || (runAt > latestRun && !ownVisit(link))) return null;
   const stamped = stampedBy(evidence, item.lastSeenAt);
   if (seenAt === null || (seenAt < runAt && !stamped)) return null;
   // A read is dated by the clock of the crawl, so the visit that stamped the card bounds it by its own start.

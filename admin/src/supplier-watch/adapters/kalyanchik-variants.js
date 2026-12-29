@@ -35,6 +35,12 @@ const LETTER_FIRST = /^\p{L}/u;
 const LETTER_LAST = /\p{L}$/u;
 const CODE_LETTER = "\u01c2";
 const INLINE = /^(?:a|abbr|acronym|b|bdi|bdo|big|cite|code|data|dfn|em|font|i|kbd|mark|nobr|samp|small|span|strong|time|tt|u|var|wbr)$/;
+// The tags that stand in a line of their own and the `display` modes that give a tag such a line or take it away.
+const BLOCK = /^(?:address|article|aside|blockquote|caption|center|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|menu|nav|ol|optgroup|option|p|pre|search|section|summary|table|tbody|td|tfoot|th|thead|tr|ul)$/;
+const BLOCK_DISPLAY = /^(?:block|flex|flow-root|grid|list-item|table(?:-(?:caption|cell|column|column-group|footer-group|header-group|row|row-group))?)$/;
+const LINE_DISPLAY = /^(?:inline(?:-(?:block|flex|grid|table))?|contents|ruby(?:-(?:base|text))?)$/;
+// Stands in a colour name where a sign hidden by `visibility` keeps its room between the parts shown around it.
+const HOLE = "\u0000";
 const HIDING_VALUES = { display: ["none"], visibility: ["hidden", "collapse"] };
 const STYLE_SWITCH = /display|visibility/i;
 const STYLE_QUOTE = /\/\*|["']/;
@@ -56,9 +62,8 @@ const SURCHARGE = new RegExp(`${wordsOf("surcharge")}(?!\\p{L})`, "u");
 // The recommended price label stands for a price word too, however its letters are spaced.
 const RECOMMENDED_WORDS = LABELS.recommendedPrice.map((word) => [...word].map(escaped).join(GAP));
 const PRICE_TERM = `(?<!\\p{L})(?:${[...namesOf("price").map(across), ...RECOMMENDED_WORDS].join("|")})`;
-// Spaces and marks between the term and its number count for nothing: only the signs that part them are few.
-const BLANK = `[\\s${MARK}]*`;
-const PRICED_NUMBER = new RegExp(`${PRICE_TERM}(?:${BLANK}[^\\p{L}\\d\\s${MARK}]){0,3}${BLANK}\\d`, "u");
+// Whatever spaces, marks and signs part the term from its number, only a letter ends the search for it.
+const PRICED_NUMBER = new RegExp(`${PRICE_TERM}[^\\p{L}\\d]*\\d`, "u");
 const CURRENCY_MARK = new RegExp(`(?<!\\p{L})(?:${CURRENCY})(?!\\p{L})`, "iu");
 // A hint names a part of an amount by a pricing term that stands as a word, or by a figure where it holds no word:
 // beside a word no pricing label names, a figure is a part of that name.
@@ -70,6 +75,8 @@ const LETTER = /\p{L}/u;
 const LETTERS_FIRST = /^\p{L}+/u;
 const LETTERS_LAST = /\p{L}+$/u;
 const SIGN_LAST = new RegExp(`${SIGN}\\s*$`, "u");
+const NUMBER_OPEN = new RegExp(`(?:\\d|${SIGN})\\s*$`, "u");
+const NUMBER_ON = /^\s*(?:[.,]\s*)?\d/u;
 const amountPart = (hint) => HINT_TERM.test(hint) || (!LETTER.test(hint) && HINT_FIGURE.test(hint));
 
 const hasClass = (node, name) => Boolean(node.attribs?.class?.split(/\s+/).includes(name));
@@ -170,6 +177,18 @@ const showsAgain = (node) => {
   return values.length > 0 && values.every((value) => value === "visible");
 };
 
+// Whether a tag parts the text around it, by its `display` or else by its name; `null` where the style cannot tell.
+// Only a block parts the words of a `name`: a code or an amount ends at any tag but a plain inline one.
+const partsText = (node, name = false) => {
+  if (node.name === "br") return true;
+  const values = styleValues(node, "display");
+  if (values === null) return null;
+  const modes = values.flatMap((value) => (BLOCK_DISPLAY.test(value) ? [true] : LINE_DISPLAY.test(value) ? [false] : []));
+  if (modes.length === 0) return name ? BLOCK.test(node.name) : !INLINE.test(node.name);
+  return modes.every((mode) => mode === modes[0]) ? modes[0] : null;
+};
+const inLine = (node, name) => partsText(node, name) === false;
+
 const inert = (node) => {
   if (node.name === "template" || (node.name === "input" && (node.attribs?.type ?? "").toLowerCase() === "hidden")) return true;
   const display = styleState(node, "display");
@@ -208,13 +227,13 @@ const sightOf = (node, state, seen, doubtful) => {
   return visibility !== "hidden" && (doubtful || seen || showsAgain(node));
 };
 
-const textRuns = (node, runs, skip) => {
+// The text of a node as written, block by block, without the nodes in `passed`.
+const textRuns = (node, runs, passed) => {
   if (node.type === "text") runs[runs.length - 1] += node.data;
-  if (node.type !== "tag") return runs;
-  const skipped = Boolean(skip?.has(node));
-  const inline = !skipped && INLINE.test(node.name);
+  if (node.type !== "tag" || passed.has(node)) return runs;
+  const inline = inLine(node);
   if (!inline) runs.push("");
-  if (!skipped) for (const child of node.children ?? []) textRuns(child, runs, skip);
+  for (const child of node.children ?? []) textRuns(child, runs, passed);
   if (!inline) runs.push("");
   return runs;
 };
@@ -229,31 +248,44 @@ const flatText = (node, skip) => {
 };
 
 // The text of a cell as written with each hint where it stands; a hint that names no part of an amount is a mark there.
-const hintedText = (cell) => {
+const hintedText = (cell, passed) => {
   const read = (node) => {
     if (node.type === "text") return node.data.replace(INVISIBLE, "");
+    if (passed.has(node)) return "";
     const hints = hintsOf(node).map((hint) => hint.replace(INVISIBLE, ""));
     const placed = hints.map((hint) => (amountPart(optionKey(hint)) ? ` ${hint} ` : MARK));
     const text = [...placed, ...(node.children ?? []).map(read)].join("");
-    return node.type === "tag" && INLINE.test(node.name) ? text : ` ${text} `;
+    return node.type === "tag" && inLine(node) ? text : ` ${text} `;
   };
   return read(cell).replace(MARK_RUN, MARK).replace(MARKED_SPACE, " ").trim();
 };
 
-// The text a cell shows, block by block; `unclear` tells that conflicting styles may hide or show more.
-const shownRuns = (cell, doubtful = false, skip = null, runs = [""]) => {
+// Whether a node hidden by `visibility` still takes room: it holds text outside what never renders.
+const takesRoom = (node) =>
+  node.type === "text" ? node.data.replace(INVISIBLE, "") !== "" : DomUtils.isTag(node) && !inert(node) && node.children.some(takesRoom);
+
+// The text a cell shows, block by block; `unclear` tells that conflicting styles may hide, show or part more.
+// A `name` is read by its own blocks, with a `HOLE` where text hidden by `visibility` keeps its room.
+const shownRuns = (cell, doubtful = false, skip = null, runs = [""], name = false) => {
+  const hole = name ? HOLE : "";
   let unclear = false;
+  const put = (text) => {
+    runs[runs.length - 1] += text;
+  };
   const read = (node, seen) => {
-    if (node.type === "text" && seen) runs[runs.length - 1] += node.data;
+    if (node.type === "text") put(seen ? node.data : hole && takesRoom(node) ? hole : "");
     if (node.type !== "tag") return;
     const skipped = Boolean(skip?.has(node));
-    const inline = !skipped && INLINE.test(node.name);
+    const parts = skipped || partsText(node, name);
+    unclear ||= parts === null;
+    const inline = parts === null ? !doubtful : !parts;
     if (!inline) runs.push("");
     for (const child of skipped ? [] : node.children ?? []) {
       const state = child.type === "tag" ? rendering(child) : "shown";
       unclear ||= state === "unclear";
       const sight = child.type === "tag" ? sightOf(child, state, seen, doubtful) : seen;
       if (sight !== null) read(child, sight);
+      else if (hole && state === "hidden" && takesRoom(child)) put(hole);
     }
     if (!inline) runs.push("");
   };
@@ -261,20 +293,21 @@ const shownRuns = (cell, doubtful = false, skip = null, runs = [""]) => {
   return { runs, unclear };
 };
 
-// The text nodes hold as written, block by block, each piece with whether it surely shows. What never renders makes
-// no block of its own.
-const writtenRuns = (nodes, skip = null) => {
+// The text nodes hold as written, block by block, each piece with whether it surely shows and the innermost fragment
+// that is not rendered around it (`part`). What never renders makes no block of its own.
+const writtenRuns = (nodes, skip = null, name = false) => {
   const runs = [[]];
-  const read = (node, seen, boxed) => {
-    if (node.type === "text") runs[runs.length - 1].push({ text: node.data.replace(INVISIBLE, ""), shown: seen === true });
+  const read = (node, seen, boxed, part = null) => {
+    if (node.type === "text") runs[runs.length - 1].push({ text: node.data.replace(INVISIBLE, ""), shown: seen === true, part });
     if (node.type !== "tag") return;
     const skipped = Boolean(skip?.has(node));
-    const inline = !skipped && (!boxed || INLINE.test(node.name));
+    const inline = !skipped && (!boxed || inLine(node, name));
     if (!inline) runs.push([]);
     for (const child of skipped ? [] : node.children ?? []) {
       const tag = child.type === "tag";
-      const sight = tag && seen !== null ? sightOf(child, rendering(child), seen, false) : seen;
-      read(child, sight, boxed && !(tag && inert(child)));
+      const state = tag ? rendering(child) : "shown";
+      const sight = tag && seen !== null ? sightOf(child, state, seen, false) : seen;
+      read(child, sight, boxed && !(tag && inert(child)), state === "shown" ? part : child);
     }
     if (!inline) runs.push([]);
   };
@@ -282,25 +315,25 @@ const writtenRuns = (nodes, skip = null) => {
   return runs;
 };
 
-// The text as written without what is not rendered and names no part of an amount, even with the letters it touches.
-// `apart` holds each fragment that stays, alone and from the sign it follows: an amount of its own there is another one.
+// The text as written without what is not rendered and names no part of an amount, even in the whole word around it.
+// `apart` holds it alone, from the sign it follows or with its fragments marked off: an amount there is another one.
 const markedText = (nodes, skip) => {
   const apart = [];
   const marked = (pieces) => {
     const groups = [];
-    for (const { text, shown } of pieces) {
+    for (const { text, shown, part } of pieces) {
       const last = groups[groups.length - 1];
-      if (last?.shown === shown) last.text += text;
-      else groups.push({ text, shown });
+      if (last?.shown !== shown) groups.push({ text, shown, split: text, part });
+      else Object.assign(last, { text: last.text + text, split: `${last.split}${last.part === part ? "" : MARK}${text}`, part });
     }
-    return groups.map(({ text, shown }, index) => {
+    return groups.map(({ text, shown, split }, index) => {
       if (shown) return text;
-      const [before, after] = [groups[index - 1]?.text ?? "", groups[index + 1]?.text ?? ""];
+      const [before, after] = [groups.slice(0, index), groups.slice(index + 1)].map((side) => side.map((group) => group.text).join(""));
       const lead = LETTER_FIRST.test(text) ? before.match(LETTERS_LAST)?.[0] ?? "" : "";
       const tail = LETTER_LAST.test(text) ? after.match(LETTERS_FIRST)?.[0] ?? "" : "";
-      if (!amountPart(optionKey(`${lead}${text}${tail}`))) return "";
-      apart.push(`${before.match(SIGN_LAST)?.[0] ?? ""}${text}`);
-      return text;
+      const stays = amountPart(optionKey(`${lead}${text}${tail}`));
+      apart.push(stays ? `${before.match(SIGN_LAST)?.[0] ?? ""}${text}` : split);
+      return stays ? text : "";
     }).join("");
   };
   return { text: writtenRuns(nodes, skip).map(marked).join(" "), apart };
@@ -324,7 +357,7 @@ const signalLevel = (nodes, skip) => {
 
 // The text of a cell as written, with a mark at each edge of a fragment that is not rendered and holds text. A code
 // shown on both sides of such fragments gets no word edge from them: a letter no label holds stands where letters meet.
-const writtenText = (cell) => {
+const writtenText = (cell, passed) => {
   const runs = [[]];
   let [edge, added] = [false, 0];
   const add = (data, own) => {
@@ -338,8 +371,8 @@ const writtenText = (cell) => {
   };
   const walk = (node, own) => {
     if (node.type === "text") add(node.data, own);
-    if (node.type !== "tag") return;
-    const inline = INLINE.test(node.name);
+    if (node.type !== "tag" || passed.has(node)) return;
+    const inline = inLine(node);
     const apart = node !== cell && rendering(node) !== "shown";
     const [open, before] = [edge, added];
     if (!inline) runs.push([]);
@@ -365,12 +398,37 @@ const writtenText = (cell) => {
   return runs.map(written).join(" ").replace(MARKED_SPACE, " ").trim();
 };
 
+// The fragments of a cell that are not rendered, name no part of an amount and stand inside a number or between its
+// sign and its figures: the one amount written around such a fragment runs on across it.
+const passedOver = (cell) => {
+  const parts = [];
+  const walk = (node) => {
+    if (node.type === "text") parts.push({ text: node.data.replace(INVISIBLE, "") });
+    if (node.type !== "tag") return;
+    if (node !== cell && rendering(node) === "hidden") {
+      const text = DomUtils.textContent(node).replace(INVISIBLE, "");
+      const named = hintTexts(node).length > 0 || amountPart(optionKey(text));
+      if (text.trim()) parts.push({ text, node: named ? null : node });
+      return;
+    }
+    const apart = !inLine(node);
+    if (apart) parts.push({ text: " " });
+    for (const child of node.children ?? []) walk(child);
+    if (apart) parts.push({ text: " " });
+  };
+  walk(cell);
+  const around = (side) => side.map(({ text, node }) => (node ? "" : text)).join("");
+  const inside = (index) => NUMBER_OPEN.test(around(parts.slice(0, index))) && NUMBER_ON.test(around(parts.slice(index + 1)));
+  return new Set(parts.flatMap(({ node }, index) => (node && inside(index) ? [node] : [])));
+};
+
 // A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, as written, by each hint
 // and each amount that is not rendered alone, with the hints where they stand and with what is not rendered marked off.
 const skuLevel = (cell) => {
   const { runs, unclear } = shownRuns(cell);
-  const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), textRuns(cell, [""])].map((read) => read.join(" "));
-  const read = [...[...texts, ...hintTexts(cell), ...markedText([cell]).apart].map(clean), hintedText(cell), writtenText(cell)];
+  const passed = passedOver(cell);
+  const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), textRuns(cell, [""], passed)].map((read) => read.join(" "));
+  const read = [...[...texts, ...hintTexts(cell), ...markedText([cell]).apart].map(clean), hintedText(cell, passed), writtenText(cell, passed)];
   return worst(read.map((text) => moneyLevel(text, true)));
 };
 
@@ -417,13 +475,18 @@ const newNames = (values, known = []) => {
 };
 
 const shownText = (cell, doubtful) => shownRuns(cell, doubtful).runs.join(" ");
-const writtenName = (cell) => writtenRuns([cell]).map((pieces) => pieces.map(({ text }) => text).join("")).join(" ");
+const writtenName = (cell) => writtenRuns([cell], null, true).map((pieces) => pieces.map(({ text }) => text).join("")).join(" ");
 
-// A colour is named by what its cell shows, with and without what conflicting styles may hide, and by its hints.
-// The name the cell holds with what it does not show (`inert`) names no colour: it can only dispute the row.
+// A sign hidden by `visibility` between the parts a cell shows leaves the name one word or two.
+const spellings = (text) => (text.includes(HOLE) ? [text.replaceAll(HOLE, ""), text.replaceAll(HOLE, " ")] : [text]);
+
+// A colour is named by what its cell shows, with and without what conflicting styles may hide, and by its hints: `gap`
+// tells its only two names are such spellings. A name it holds without showing (`inert`) can only dispute the row.
 const cellNames = (cell) => {
-  const names = newNames([shownText(cell, false), shownText(cell, true), ...hintTexts(cell)]);
-  return { names, inert: newNames([writtenName(cell)], names) };
+  const shown = [false, true].map((doubtful) => shownRuns(cell, doubtful, null, [""], true).runs.join(" "));
+  const names = newNames([...shown.flatMap(spellings), ...hintTexts(cell)]);
+  const gap = names.length === 2 && newNames(spellings(shown[0])).length === 2;
+  return { names, inert: newNames([writtenName(cell)], names), gap };
 };
 
 const skuValues = (cell) => {
@@ -444,11 +507,12 @@ const tableRows = ({ header, exact: kinds, rows, nodes }, open) => {
     if (left ? open.closed === null || open.closed < kinds.length : open && within(nodes[index], open.row)) continue;
     if (cells.length !== kinds.length || cells.some(spans)) return null;
     const optionId = rowOptionId(cells);
-    const { names, inert } = colors.length === 1 ? cellNames(cells[colors[0]]) : { names: [], inert: [] };
+    const { names, inert, gap } = colors.length === 1 ? cellNames(cells[colors[0]]) : { names: [], inert: [], gap: false };
     const labelled = names.length > 0;
     if (!labelled && optionId === null && cells.every((cell) => !clean(shownText(cell, true)))) continue;
     if (optionId === undefined || (!labelled && optionId === null)) return null;
     const row = names.length > 1 ? { optionId, name: "", ambiguousNames: names } : { optionId, name: names[0] ?? "" };
+    if (gap) row.gap = true;
     if (inert.length > 0) row.inertNames = inert;
     const values = skus.length === 1 ? skuValues(cells[skus[0]]) : [];
     if (values === null) read.push({ ...row, colorSku: null, skuReview: true });
@@ -510,7 +574,8 @@ const rowEvidence = (row) => {
     .filter((name) => optionKey(name));
   const keys = [...new Set(names.map(optionKey))];
   const inert = (Array.isArray(row.inertNames) ? row.inertNames : []).map(optionKey).filter((key) => key && !keys.includes(key));
-  return { id: idOf(row.optionId), names, keys, inert, sku: row.colorSku ?? null, review: row.skuReview === true };
+  const gap = row.gap === true && keys.length === 2;
+  return { id: idOf(row.optionId), names, keys, inert, gap, sku: row.colorSku ?? null, review: row.skuReview === true };
 };
 
 const assign = (colors, rows) => {
@@ -526,6 +591,8 @@ const assign = (colors, rows) => {
   const spellings = new Map();
   for (const row of rows) {
     const own = new Set(listed.flatMap((color) => (row.id !== null && color.optionId === row.id ? [color.key] : [])));
+    // Of the two spellings of a name with a hidden gap, the ID of the one option that has one of them picks it.
+    if (row.gap && own.size === 1 && row.keys.includes(sole(own))) row.keys = [sole(own)];
     row.rivals = row.inert.filter((key) => shownKeys.has(key) && !own.has(key));
     for (const key of [...row.keys, ...row.rivals]) claim(row.id, key);
     for (const name of row.names) if (!spellings.has(optionKey(name))) spellings.set(optionKey(name), name);

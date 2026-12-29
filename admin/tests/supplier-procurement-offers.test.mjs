@@ -881,6 +881,64 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
     assert.doesNotMatch(JSON.stringify([result.groups, result.manual]), /visitAt/, "the stamp of a visit is in no result");
   });
 
+  await t.test("only a confirmed check of the current full run whose visit left the latest stamp outlasts a run that starts no later", async () => {
+    const VISIT = TARGETED_SEEN;
+    const AFTER_VISIT = new Date(VISIT.getTime() + 1);
+    const stamped = { lastSeenAt: VISIT, lastPageAt: VISIT };
+    const check = { runAt: TARGETED.toISOString(), priceCheckedAt: TARGETED_READ, visitAt: VISIT.toISOString(), fullRunId: "full-run-7" };
+    const latest = (shift, lastRunStatus) => ({ lastRunAt: new Date(TARGETED.getTime() + shift), lastRunStatus });
+    const earlierFailed = await identified("full-run-7", latest(-1, "failed"));
+    const earlierOk = await identified("full-run-7", latest(-1, "ok"));
+    const current = {
+      besideEarlierFailed: await linked(earlierFailed, { ...stamped, evidence: check }),
+      besideEarlierOk: await linked(earlierOk, { ...stamped, evidence: check }),
+      besideRunning: await linked(await identified("full-run-7", latest(0, "running")), { ...stamped, evidence: check }),
+      besideLaterBlocked: await linked(await identified("full-run-7", latest(1, "blocked")), { ...stamped, evidence: check }),
+      pageOfEarlierVisit: await linked(earlierFailed, { ...stamped, lastPageAt: SEEN, evidence: check }),
+    };
+    const historical = {
+      withoutFullRun: await linked(await createSupplier("kalyanchik-opt", latest(-1, "ok")), { ...stamped, evidence: { ...check, fullRunId: undefined } }),
+      noMark: await linked(earlierOk, { ...stamped, evidence: { ...check, visitAt: undefined } }),
+      seenAfterVisit: await linked(earlierOk, { ...stamped, lastSeenAt: AFTER_VISIT, evidence: check }),
+      pageAfterVisit: await linked(earlierOk, { ...stamped, lastPageAt: AFTER_VISIT, evidence: check }),
+    };
+    const refused = {
+      withoutFullRun: await linked(await createSupplier("kalyanchik-opt", latest(-1, "failed")), { ...stamped, evidence: { ...check, fullRunId: undefined } }),
+      ofAnotherFullRun: await linked(earlierFailed, { ...stamped, evidence: { ...check, fullRunId: "full-run-6" } }),
+      noMark: await linked(earlierFailed, { ...stamped, evidence: { ...check, visitAt: undefined } }),
+      markNotADate: await linked(earlierFailed, { ...stamped, evidence: { ...check, visitAt: "at the visit" } }),
+      seenAfterVisit: await linked(earlierFailed, { ...stamped, lastSeenAt: AFTER_VISIT, evidence: check }),
+      pageAfterVisit: await linked(earlierFailed, { ...stamped, lastPageAt: AFTER_VISIT, evidence: check }),
+      unconfirmed: await linked(earlierFailed, { ...stamped, evidence: { ...check, runStatus: null } }),
+      unconfirmedBesideOk: await linked(earlierOk, { ...stamped, evidence: { ...check, runStatus: null } }),
+    };
+    const all = [...Object.values(current), ...Object.values(historical), ...Object.values(refused)];
+    const result = await resolveProducts(all.map((entry) => entry.product));
+    const prices = (cases) =>
+      Object.fromEntries(
+        Object.entries(cases).map(([name, { product }]) => {
+          const offer = offerOf(result, product);
+          return [name, [offer.currentCostKop, offer.previousCostKop, offer.priceCheckedAt]];
+        })
+      );
+
+    assert.deepEqual(prices(current), Object.fromEntries(Object.keys(current).map((name) => [name, [13000, null, TARGETED_READ]])));
+    assert.deepEqual(prices(historical), Object.fromEntries(Object.keys(historical).map((name) => [name, [null, 13000, null]])));
+    assert.deepEqual(
+      Object.fromEntries(Object.entries(refused).map(([name, { product }]) => [name, candidateOf(result, product).detail])),
+      {
+        withoutFullRun: "run-failed",
+        ofAnotherFullRun: "not-seen-this-run",
+        noMark: "run-failed",
+        markNotADate: "run-failed",
+        seenAfterVisit: "run-failed",
+        pageAfterVisit: "run-failed",
+        unconfirmed: "run-failed",
+        unconfirmedBesideOk: "run-failed",
+      }
+    );
+  });
+
   await t.test("a read without a colour choice lifts a known choice only when its run is confirmed", async () => {
     const failed = await createSupplier("kalyanchik-opt", { lastRunAt: TARGETED, lastRunStatus: "failed" });
     const partial = await createSupplier("kalyanchik-opt", { lastFullRunStatus: "partial", lastRunStatus: "partial" });
@@ -1813,8 +1871,18 @@ test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, asyn
     "a check without the dealer read leaves only the earlier price"
   );
 
-  await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { lastRunStatus: "running" } });
-  assert.deepEqual((await read())[0], ["no-eligible-source", [["unknown", "run-unfinished"]]], "an unfinished run confirms nothing");
+  let whileRunning = null;
+  const unfinished = await run({
+    watchDocumentIds: [watches[0].documentId],
+    within: async (crawl) => {
+      const result = await crawl();
+      assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } })).lastRunStatus, "running");
+      whileRunning = await read();
+      return result;
+    },
+  });
+  assert.equal(unfinished.value.status, "ok", JSON.stringify(unfinished.value.reason));
+  assert.deepEqual(whileRunning[0], ["no-eligible-source", [["unknown", "run-unfinished"]]], "an unfinished run confirms nothing");
 });
 
 test("procurement offers never take a check from a run that did not finish", { skip: SKIP_REASON }, async (t) => {
@@ -3011,6 +3079,36 @@ test("procurement offers read a dealer row as its markup shows it again and take
   assert.deepEqual(seen, expected);
 });
 
+test("procurement offers read a dealer row by its lines, its whole words and its one signed amount, and take no colour across a hidden gap", { skip: SKIP_REASON }, async () => {
+  const { whole, after } = await savedHose("procurement-lines-and-words");
+  const unseen = (inner) => `<span style="visibility:hidden">${inner}</span>`;
+  const withColour = (colour) => whole.replace("<td>Синий</td>", `<td>${colour}</td>`);
+  const withSku = (sku) => whole.replace("<td>817</td>", `<td>${sku}</td>`);
+  const withNote = (note) => whole.replace("<th>Артикул</th>", "<th>Артикул</th><th>Примітка</th>").replace("<td>817</td>", `<td>817</td><td>${note}</td>`);
+  const verified = [13000, null, "card", "817", "verified"];
+  const noPrice = (scope, sku = [null, "review"]) => [null, null, scope, ...sku];
+  const kept = ["817", "verified"];
+  const expected = {
+    "the row whole": [whole, verified],
+    "a recommended price after a row of dots": [withSku("817 РРЦ .... 170"), noPrice("unknown")],
+    "a recommended price after a dash and a bracket": [withSku("817 РРЦ: — (≈ 170)"), noPrice("unknown")],
+    "one surcharge in the SKU cell around text that is not rendered": [withSku("817 +20<span hidden>x</span>,50 грн"), noPrice("variantRequired")],
+    "one surcharge in the SKU cell around a template": [withSku("817 +20<template>x</template>,50 грн"), noPrice("variantRequired")],
+    "an amount that is not rendered inside such a surcharge": [withSku("817 +20<span hidden>170 грн</span>,50 грн"), noPrice("unknown")],
+    "a currency written across parts that are and are not rendered": [withNote("за 170<span hidden> г</span>р<span hidden>н</span>"), noPrice("unknown", kept)],
+    "a price word written across such parts": [withNote("ц<span hidden>і</span>н<span hidden>а</span> 170"), noPrice("unknown", kept)],
+    "an amount that is not rendered beside another such fragment": [withNote("+20 грн <span hidden>170 грн</span><span hidden>x</span>"), noPrice("unknown", kept)],
+    "a colour whose parts an inline tag joins": [withColour("Си<label>ний</label>"), verified],
+    "a colour whose parts a block tag with an inline style joins": [withColour('Си<div style="display:inline">ний</div>'), verified],
+    "a colour whose parts a block style parts": [withColour('Си<span style="display:block">ний</span>'), [13000, null, "card", null, "missing"]],
+    "a colour with a hidden sign between its shown parts": [withColour(`Си${unseen("x")}ний`), [13000, null, "card", null, "review"]],
+    "a colour with a sign that never renders between its parts": [withColour("Си<span hidden>x</span>ний"), verified],
+  };
+  const seen = {};
+  for (const [label, [page, result]] of Object.entries(expected)) seen[label] = [page, await after(null, page)];
+  assert.deepEqual(seen, expected);
+});
+
 const STORM_SITE = "https://www.stormhookah.com.ua";
 const STORM_LISTING = `${STORM_SITE}/kaliany-uk?page=2`;
 const swapOnce = (text, from, to) => {
@@ -3026,8 +3124,8 @@ const stormPage = (card) => {
   return swapOnce(page, '"sku": "4583349258",', '"sku": "ST-07",');
 };
 
-// One Storm section crawled by the real supplier watch on saved pages, its card 1641 linked to a product.
-// Run options are those of the dealer above; `other` checks a section without card 1641, `holding` wraps what holds the run.
+// One Storm section crawled by the real supplier watch on saved pages, its card 1641 (1642 once `stock.renumbered`) linked
+// to a product. Run options are those of the dealer above; `other` checks a section without the card, `holding` wraps what holds the run.
 const liveStorm = async (name, { soldOut = false } = {}) => {
   const listing = fixture("storm/listing-last-page.html");
   const cards = stormAdapter.parseListing(listing, STORM_LISTING).items;
@@ -3042,14 +3140,15 @@ const liveStorm = async (name, { soldOut = false } = {}) => {
   const addSection = async () => {
     otherWatch = await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Аксесуари", listingUrl: otherListing } });
   };
-  const stock = { soldOut };
+  const stock = { soldOut, renumbered: false };
+  const onSite = (text) => (stock.renumbered ? text.replaceAll("1641", "1642") : text);
   const time = { clock: Date.parse("2026-12-20T03:00:00.000Z") };
   const tick = () => {
     time.clock += 1000;
     return new Date(time.clock);
   };
-  const run = ({ within = null, atFirstFetch = null, duringDealerRead = null, skew = null, targeted = false, other = false, holding = (ownership) => ownership } = {}) => {
-    time.clock += DAY;
+  const run = ({ within = null, atFirstFetch = null, duringDealerRead = null, startAt = null, skew = null, targeted = false, other = false, holding = (ownership) => ownership } = {}) => {
+    time.clock = startAt === null ? time.clock + DAY : Date.parse(startAt) - 1000;
     const crawlClock = skewedClock(time, tick, skew);
     const watchDocumentIds = other ? [otherWatch.documentId] : targeted ? [watch.documentId] : null;
     let observe = atFirstFetch;
@@ -3058,11 +3157,11 @@ const liveStorm = async (name, { soldOut = false } = {}) => {
       const pending = observe;
       observe = null;
       await pending?.();
-      if (url === STORM_LISTING) return { url, status: 200, text: listing };
+      if (url === STORM_LISTING) return { url, status: 200, text: onSite(listing) };
       if (url === otherListing) return { url, status: 200, text: listing.replace(card1641, "") };
       const card = cards.find((entry) => entry.url === url);
       if (!card) throw new HttpError("HTTP 404", { url, status: 404 });
-      const page = stormPage(card);
+      const page = onSite(stormPage(card));
       return { url, status: 200, text: stock.soldOut ? swapOnce(page, "https://schema.org/InStock", "https://schema.org/OutOfStock") : page };
     };
     const sessionFetchText = async (url, options = {}) => {
@@ -3070,7 +3169,7 @@ const liveStorm = async (name, { soldOut = false } = {}) => {
       const pending = edit;
       edit = null;
       await pending?.();
-      return { url, status: 200, text: fixture("storm/dealer-listing-last-page.html") };
+      return { url, status: 200, text: onSite(fixture("storm/dealer-listing-last-page.html")) };
     };
     const env = { STORM_DEALER_EMAIL: "dealer@example.com", STORM_DEALER_PASSWORD: "secret-pass" };
     if (within) {
@@ -3106,10 +3205,17 @@ const liveStorm = async (name, { soldOut = false } = {}) => {
   return { supplier, card, run, stored, update, supplierRow, read, draft, stock, addSection };
 };
 
+// A card from before the checks were kept: it has none, and its supplier has stored no full-run ID yet.
+const withoutCheck = async (card, supplier) => {
+  await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: card.id }, data: { dealerEvidence: null } });
+  await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { dealerFullRunId: null } });
+};
+
 test("procurement offers take no stock that only unconfirmed checks of a Storm card have seen, however often its check is written again", { skip: SKIP_REASON }, async (t) => {
   const out = ["no-eligible-source", [["out", "supplier-out-of-stock"]]];
   const failed = ["no-eligible-source", [["unknown", "run-failed"]]];
   const unfinished = ["no-eligible-source", [["unknown", "run-unfinished"]]];
+  const renumbered = ["no-eligible-source", [["unknown", "identity-unconfirmed"]]];
   const good = [483000, null, "ST-07"];
   // A price nobody confirmed and no code: the card is bought on the stock an earlier check confirmed.
   const unpriced = [null, 483000, null];
@@ -3122,7 +3228,7 @@ test("procurement offers take no stock that only unconfirmed checks of a Storm c
       write: async (work) => {
         if (cut.done) throw new Error("storage lost");
         const result = await ownership.write(work);
-        if ((await stored()).dealerEvidence.runAt !== prior) {
+        if (((await stored()).dealerEvidence?.runAt ?? null) !== prior) {
           cut.done = true;
           await seen();
         }
@@ -3131,18 +3237,19 @@ test("procurement offers take no stock that only unconfirmed checks of a Storm c
     });
     return { cut, holding };
   };
-  const stampsOf = (item) => [item.inStock, item.lastSeenAt, item.lastPageAt, item.dealerEvidence.runStatus ?? null];
+  const stampsOf = (item) => [item.inStock, item.lastSeenAt, item.lastPageAt, item.dealerEvidence?.runStatus ?? null];
   // A targeted check of the unchanged card that is cut before the card is stamped, read while it runs and after it.
   const cutRetry = async ({ run, stored, read, draft }, skew) => {
     const before = await stored();
     let during = null;
-    const { cut, holding } = cutAfterCheck(stored, before.dealerEvidence.runAt, async () => {
+    const priorRunAt = before.dealerEvidence?.runAt ?? null;
+    const { cut, holding } = cutAfterCheck(stored, priorRunAt, async () => {
       during = [await read(), await draft()];
     });
     const retry = await run({ targeted: true, skew, holding, within: (crawl) => crawl() });
     assert.deepEqual([retry.value.status, cut.done], ["failed", true]);
     const after = await stored();
-    assert.notEqual(after.dealerEvidence.runAt, before.dealerEvidence.runAt, "the check of the card was written again");
+    assert.notEqual(after.dealerEvidence.runAt, priorRunAt, "the check of the card was written again");
     assert.deepEqual(stampsOf(after), [...stampsOf(before).slice(0, 3), null], "and nothing else on the card was");
     return during;
   };
@@ -3200,7 +3307,49 @@ test("procurement offers take no stock that only unconfirmed checks of a Storm c
       assert.equal(again.status, "ok", JSON.stringify(again.reason));
       assert.deepEqual([await read(), await draft()], [good, [483000, ["ST-07"]]]);
     });
+
+    await t.test(`stock a blocked check found under the card's old number stays out through cut retries of a crawl that starts ${skew} ms after its run`, async () => {
+      const storm = await liveStorm(`procurement-retry-renumbered-${index}`, { soldOut: true });
+      const { supplier, card, run, stored, update, read, draft, stock, addSection } = storm;
+      await addSection();
+      await withoutCheck(card, supplier);
+      assert.deepEqual([await read(), await draft()], [out, null]);
+
+      stock.soldOut = false;
+      const blocked = await run({ targeted: true, skew, within: blockedAfter });
+      assert.deepEqual([blocked.value.status, (await stored()).inStock], ["blocked", true]);
+      assert.deepEqual([await read(), await draft()], [failed, null]);
+
+      stock.renumbered = true;
+      await update({ externalId: "1642" });
+      assert.deepEqual([await read(), await draft()], [renumbered, null]);
+
+      for (const attempt of [1, 2]) {
+        assert.deepEqual(await cutRetry(storm, skew), [unfinished, null], `while retry ${attempt} runs`);
+        const check = (await stored()).dealerEvidence;
+        assert.deepEqual([check.externalId, check.runStatus ?? null, check.fullRunId ?? null], ["1642", null, null], "the check names the new number and no run confirmed it");
+        assert.deepEqual([await read(), await draft()], [failed, null], `after retry ${attempt}`);
+      }
+
+      const otherSection = await run({ other: true, skew });
+      assert.equal(otherSection.status, "ok", JSON.stringify(otherSection.reason));
+      assert.deepEqual([await read(), await draft()], [failed, null], "a successful check of another section confirms nothing here");
+
+      const again = await run({ targeted: true, skew });
+      assert.equal(again.status, "ok", JSON.stringify(again.reason));
+      assert.deepEqual([await read(), await draft()], [good, [483000, ["ST-07"]]], "a check its run confirmed under the new number brings the card back");
+    });
   }
+
+  await t.test("a card from before the checks were kept stays on its stored stock through a cut retry", async () => {
+    const storm = await liveStorm("procurement-retry-legacy");
+    const { supplier, card, run, read, draft } = storm;
+    assert.equal((await run({ targeted: true })).status, "ok");
+    await withoutCheck(card, supplier);
+    assert.deepEqual(await read(), unpriced);
+    assert.deepEqual(await cutRetry(storm, null), [unpriced, [null, [null]]]);
+    assert.deepEqual([await read(), await draft()], [unpriced, [null, [null]]]);
+  });
 
   await t.test("a check that failed after it stamped the card keeps the card out through a cut retry", async () => {
     const storm = await liveStorm("procurement-retry-stamped");
@@ -3216,6 +3365,40 @@ test("procurement offers take no stock that only unconfirmed checks of a Storm c
   });
 });
 
+test("procurement offers keep a card its own confirmed check stamped, whatever a check of another section that starts beside it comes to", { skip: SKIP_REASON }, async (t) => {
+  const good = [483000, null, "ST-07"];
+  const bought = [483000, ["ST-07"]];
+  for (const shift of [-1, 0, 1]) {
+    await t.test(`another section checked by runs that start ${shift} ms after the check of the card`, async () => {
+      const { run, stored, read, draft, addSection } = await liveStorm(`procurement-beside-${shift}`);
+      await addSection();
+      const confirmed = await run({ targeted: true });
+      assert.equal(confirmed.status, "ok", JSON.stringify(confirmed.reason));
+      const check = (await stored()).dealerEvidence;
+      assert.deepEqual([check.runStatus, typeof check.fullRunId], ["ok", "string"]);
+      assert.deepEqual([await read(), await draft()], [good, bought]);
+
+      const startAt = new Date(Date.parse(check.runAt) + shift).toISOString();
+      for (const status of ["blocked", "ok"]) {
+        let during = null;
+        const beside = await run({
+          other: true,
+          startAt,
+          within: async (crawl, startedAt) => {
+            assert.equal(startedAt.toISOString(), startAt);
+            during = [await read(), await draft()];
+            return { ...(await crawl()), status };
+          },
+        });
+        assert.deepEqual([beside.locked, beside.value.status], [true, status]);
+        assert.deepEqual((await stored()).dealerEvidence, check, "the other section wrote nothing to the card");
+        assert.deepEqual(during, [good, bought], `while a check of the other section that ends ${status} runs`);
+        assert.deepEqual([await read(), await draft()], [good, bought], `after a check of the other section ended ${status}`);
+      }
+    });
+  }
+});
+
 test("procurement offers take no card whose check names another supplier or card", { skip: SKIP_REASON }, async (t) => {
   const unconfirmed = ["no-eligible-source", [["unknown", "identity-unconfirmed"]]];
   const failedRun = ["no-eligible-source", [["unknown", "run-failed"]]];
@@ -3223,12 +3406,6 @@ test("procurement offers take no card whose check names another supplier or card
     assert.equal((await crawl()).status, "ok");
     throw new Error("failed after the card write");
   };
-  // A card from before the checks were kept: it has none, and its supplier has stored no full-run ID yet.
-  const withoutCheck = async (card, supplier) => {
-    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: card.id }, data: { dealerEvidence: null } });
-    await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { dealerFullRunId: null } });
-  };
-
   // A full run, then card A moves to another fresh dealer while a run of its section writes it and fails.
   const movedDuringFailedRun = async (name, { unchecked = false, movedBack = false } = {}) => {
     const { supplier, watches, sections, cards, dealer, run, itemOf, supplierRow, order } = await liveDealer(name);

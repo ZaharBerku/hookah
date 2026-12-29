@@ -67,10 +67,11 @@ const SliderBar: FC<SliderBarProps> = ({
   const currentValue = priceRangeValue(values?.price, max) ?? value;
   const isPrice = name === PRICE_BETWEEN;
   const moved = useRef<PriceRange | null>(null);
-  // What began the change still going on. rc-slider reports a key and a drag alike, and a key can
-  // come in the middle of a drag.
+  // What began the change still going on: rc-slider reports a key and a drag alike.
   const began = useRef<"key" | "drag" | null>(null);
   const keying = useRef(false);
+  // A slider mounted anew drops what the old one still listens for.
+  const [mounted, setMounted] = useState(0);
   const priceRange = shownPriceRange(currentValue, min, max);
   const shown = isPrice ? priceRange : currentValue;
   const marks = isPrice ? typedPriceMarks(priceRange, min, max) : undefined;
@@ -84,6 +85,8 @@ const SliderBar: FC<SliderBarProps> = ({
   }>();
   const drag = dragStart ?? { marks, pushable };
   const byKey = (handle?: KeyboardEventHandler) => (event: KeyboardEvent) => {
+    // rc-slider steps a key from the prices in order, and a dragged handle can stand across the other.
+    if (began.current === "drag") return;
     keying.current = true;
     try {
       handle?.(event);
@@ -129,10 +132,9 @@ const SliderBar: FC<SliderBarProps> = ({
     moved.current = shownPriceRange(data, min, max);
     setPrice(moved.current);
   };
-  // A drag keeps the marks and the pushing it began with, whatever keys come before it ends.
-  const keyInDrag = () => began.current === "drag" && keying.current;
   const handleBeforeChange = () => {
-    if (keyInDrag()) return;
+    // Keys pressed together are one change, with the marks of the first.
+    if (began.current === "key" && keying.current) return;
     began.current = keying.current ? "key" : "drag";
     setDragStart({ marks, pushable });
   };
@@ -144,7 +146,6 @@ const SliderBar: FC<SliderBarProps> = ({
     moved.current = null;
   };
   const handleChangeComplete = (data: number | number[]) => {
-    if (keyInDrag()) return;
     if (isPrice) return finishPrice();
     setDragStart(undefined);
     if (name && syncUrl) updateURLParams(name, data);
@@ -154,12 +155,16 @@ const SliderBar: FC<SliderBarProps> = ({
     const left = !event.currentTarget.contains(event.relatedTarget);
     if (began.current === "key" && left) finishPrice();
   };
-  // Nor does rc-slider end a drag whose touch is cancelled.
+  // Nor does rc-slider end a drag whose touch is cancelled, or one a typed price comes into.
+  const dropDrag = () => setMounted((count) => count + 1);
   const handleTouchCancel = () => {
-    if (isPrice && began.current === "drag") finishPrice();
+    if (!isPrice || began.current !== "drag") return;
+    dropDrag();
+    finishPrice();
   };
   const handleTyped = (range: PriceRange) => {
     // A change the slider never ended does not outlive a typed price.
+    if (began.current === "drag") dropDrag();
     began.current = null;
     setDragStart(undefined);
     moved.current = null;
@@ -182,6 +187,7 @@ const SliderBar: FC<SliderBarProps> = ({
       className="flex pt-12 pb-1 px-2 justify-start items-center"
     >
       <Slider
+        key={mounted}
         range
         ariaLabelForHandle={[t("priceFrom"), t("priceTo")]}
         handleRender={renderHandle}

@@ -186,7 +186,9 @@ const keptHooks = () => {
     useRef: slot,
     useState: (initial) => {
       const kept = slot(initial);
-      return [kept.current, (next) => (kept.current = next)];
+      const set = (next) =>
+        (kept.current = typeof next === "function" ? next(kept.current) : next);
+      return [kept.current, set];
     }
   };
 };
@@ -423,6 +425,8 @@ const mountDrag = (price, width = 326, sync = false) => {
     leave();
   };
   const cancel = () => around().onTouchCancel?.({});
+  // Which slider is on the page: React mounts a new one when the key of the element changes.
+  const mounted = () => around().children.key;
   const type = (range) => bar()[1].props.onChange(range);
   const handle = (index, value) =>
     slider().handleRender(
@@ -439,6 +443,7 @@ const mountDrag = (price, width = 326, sync = false) => {
     leave,
     tab,
     cancel,
+    mounted,
     type,
     handle
   };
@@ -584,7 +589,7 @@ test("a drag goes on as it began when Tab takes focus off the slider", () => {
   assert.deepEqual(shared.values.price.between, [1800, 1933]);
 });
 
-test("a key that comes during a drag neither restarts nor ends it", () => {
+test("a key that comes during a drag changes neither the price nor the drag", () => {
   const { values, written, slider, grab, key } = mountDrag(
     { between: [0, 9999] },
     226,
@@ -593,13 +598,42 @@ test("a key that comes during a drag neither restarts nor ends it", () => {
   const upper = grab(1);
   upper.move(-6);
   key(1, -1).release();
-  assert.deepEqual(values.price.between, [0, 9600]);
+  assert.deepEqual(values.price.between, [0, 9700]);
   assert.deepEqual(written, []);
   assert.deepEqual(Object.keys(slider().marks), ["9999"]);
   upper.move(-1);
   upper.drop();
   assert.deepEqual(written, [
     { "price.between": [0, 9999], "price.gte": undefined }
+  ]);
+
+  // Dragged across the other handle, where rc-slider would step the other limit.
+  const shared = mountDrag({ between: [9999, 9999] }, 226, true);
+  const handle = shared.grab(1);
+  handle.move(-3);
+  shared.key(1, 1).release();
+  handle.drop();
+  assert.deepEqual(shared.values.price.between, [9900, 9999]);
+  assert.deepEqual(shared.written, [
+    { "price.between": [9900, 9999], "price.gte": undefined }
+  ]);
+});
+
+test("keys pressed together are one change, with the marks of the first", () => {
+  const { values, written, slider, key } = mountDrag(
+    { between: [0, 9999] },
+    326,
+    true
+  );
+  const down = key(1, -1);
+  key(1, 1);
+  assert.deepEqual(values.price.between, [0, 9999]);
+  assert.deepEqual(Object.keys(slider().marks), ["9999"]);
+  key(0, 1);
+  assert.deepEqual(values.price.between, [100, 9999]);
+  down.release();
+  assert.deepEqual(written, [
+    { "price.between": [100, 9999], "price.gte": undefined }
   ]);
 });
 
@@ -625,6 +659,23 @@ test("a cancelled touch ends its drag, and a key after it changes the price as u
     "price.between": [100, 9000],
     "price.gte": undefined
   });
+});
+
+test("the slider is mounted anew only to end a drag it did not end itself", () => {
+  const { grab, key, cancel, type, mounted } = mountDrag({}, 326, true);
+  const first = mounted();
+  key(1, -1).release();
+  type([0, 9999]);
+  grab(1).drop();
+  cancel();
+  assert.equal(mounted(), first);
+  grab(1).move(-33);
+  cancel();
+  const second = mounted();
+  assert.notEqual(second, first, "a cancelled touch");
+  grab(0).move(10);
+  type([300, 1933]);
+  assert.notEqual(mounted(), second, "a price typed during a drag");
 });
 
 test("a typed price is shown as typed after a drag the slider never ended", () => {

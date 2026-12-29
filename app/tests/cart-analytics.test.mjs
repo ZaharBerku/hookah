@@ -1180,7 +1180,8 @@ const offer = (quoteId = "a".repeat(64)) => ({
   totalKop: 36690
 });
 
-test("a quoted quantity edit reports just the added units even after a preview finishes before blur", async () => {
+test("a quoted quantity edit reports just the added units even after a preview finishes before blur", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const doc = openDocument({
     promoCookie: "WINTER",
     preview: () => Response.json(offer())
@@ -1190,12 +1191,186 @@ test("a quoted quantity edit reports just the added units even after a preview f
   await doc.openCheckout();
   const counter = doc.counter("101-blend", "cart_page");
   counter.edit("2");
+  t.mock.timers.tick(300);
   await setImmediate();
   assert.equal(doc.cart.promo.cost?.goodsKop, 34690);
   counter.blur();
   const added = doc.events("add_to_cart").at(-1);
   assert.equal(added.items[0].quantity, 1);
   assert.equal(added.value, 123.45);
+});
+
+function pricedLine(quantity, unitKop = 12345) {
+  const totalKop = unitKop * quantity;
+  return {
+    ...offer(),
+    lines: [{ ...offer().lines[0], quantity, unitKop, totalKop }],
+    regularKop: 27000 * quantity,
+    goodsKop: totalKop,
+    totalKop: totalKop + 2000
+  };
+}
+
+async function counterWithPromo(first = pricedLine(1), product = tobacco) {
+  const checks = [];
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: (request) => {
+      if (!checks.length) {
+        checks.push({ request });
+        return Response.json(first);
+      }
+      const next = Promise.withResolvers();
+      checks.push({
+        request,
+        answer: (body, status = 200) =>
+          next.resolve(Response.json(body, { status }))
+      });
+      return next.promise;
+    }
+  });
+  doc.buy(product.attributes);
+  await doc.openCheckout();
+  assert.ok(doc.cart.promo.quote);
+  doc.sent.length = 0;
+  const counter = () =>
+    doc.counter(product.attributes.compositeId, "cart_page");
+  return { doc, checks, counter };
+}
+
+test("a confirmed click defers only the added unit until its matching sale price arrives", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { doc, checks, counter } = await counterWithPromo();
+  counter().increase();
+  assert.equal(doc.cart.totalProductsQuantity, 2);
+  assert.equal(doc.cart.promo.quote, null);
+  assert.equal(doc.cart.promo.checking, true);
+  assert.deepEqual(doc.sent, []);
+  await doc.submit();
+  assert.deepEqual(doc.requests, []);
+  t.mock.timers.tick(300);
+  await setImmediate();
+  checks[1].answer(pricedLine(2));
+  await setImmediate();
+  const [added] = doc.events("add_to_cart");
+  assert.equal(doc.sent.length, 1);
+  assert.equal(added.add_surface, "cart_page");
+  assert.equal(added.value, 123.45);
+  assert.equal(added.items[0].price, 123.45);
+  assert.equal(added.items[0].quantity, 1);
+  assert.doesNotMatch(
+    JSON.stringify(added),
+    /Kop|purchasePrice|promo|packing|WINTER/i
+  );
+});
+
+test("a confirmed typed edit before the preview reports the net increase once on the new terms", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { doc, checks, counter } = await counterWithPromo();
+  const field = counter();
+  field.type("2", "3");
+  field.blur();
+  assert.deepEqual(doc.sent, []);
+  t.mock.timers.tick(300);
+  await setImmediate();
+  assert.equal(checks.length, 2);
+  checks[1].answer(pricedLine(3, 12099));
+  await setImmediate();
+  assert.deepEqual(
+    doc
+      .events("add_to_cart")
+      .map(({ value, items }) => [value, items[0].price, items[0].quantity]),
+    [[241.98, 120.99, 2]]
+  );
+});
+
+test("a typed increase partially undone before the quote counts each retained unit once", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { doc, checks, counter } = await counterWithPromo();
+  counter().type("3");
+  counter().decrease();
+  counter().increase();
+  t.mock.timers.tick(300);
+  await setImmediate();
+  checks[1].answer(pricedLine(3));
+  await setImmediate();
+  const events = doc.events("add_to_cart");
+  assert.equal(
+    events.reduce((sum, event) => sum + event.value, 0),
+    246.9
+  );
+  assert.equal(
+    events
+      .flatMap(({ items }) => items)
+      .reduce((sum, item) => sum + item.quantity, 0),
+    2
+  );
+});
+
+test("a confirmed burst uses one current percentage check even if an increment is undone", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { doc, checks, counter } = await counterWithPromo(ordinary(), coal);
+  counter().increase();
+  counter().increase();
+  counter().decrease();
+  counter().increase();
+  counter().increase();
+  t.mock.timers.tick(299);
+  assert.equal(checks.length, 1);
+  assert.equal(doc.cart.promo.blocked, true);
+  t.mock.timers.tick(1);
+  await setImmediate();
+  assert.equal(checks.length, 2);
+  assert.deepEqual(checks[1].request.items, [
+    { compositeId: "202-coco", quantity: 4 }
+  ]);
+  checks[1].answer(ordinary(20));
+  await setImmediate();
+  const events = doc.events("add_to_cart");
+  assert.equal(
+    events.reduce((sum, event) => sum + event.value, 0),
+    240
+  );
+  assert.equal(
+    events
+      .flatMap(({ items }) => items)
+      .reduce((sum, item) => sum + item.quantity, 0),
+    3
+  );
+  assert.ok(events.every(({ items }) => items[0].price === 80));
+});
+
+test("a confirmed burst ignores superseded cost prices and drops refused, removed or edited additions", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const change of ["superseded", "rejected", "removed", "edited"]) {
+    const { doc, checks, counter } = await counterWithPromo();
+    counter().increase();
+    t.mock.timers.tick(300);
+    await setImmediate();
+    if (change === "superseded") counter().increase();
+    if (change === "removed") doc.cart.removeProductFromCart("101-blend");
+    if (change === "edited") doc.cart.promo.edit("SPRING");
+    if (change === "rejected")
+      checks[1].answer({ error: "PROMOCODE_MIN_AMOUNT", minAmount: 9999 }, 400);
+    else checks[1].answer(pricedLine(2, 10000));
+    await setImmediate();
+    assert.deepEqual(doc.events("add_to_cart"), [], change);
+    if (change === "superseded") {
+      t.mock.timers.tick(300);
+      await setImmediate();
+      checks[2].answer(pricedLine(3, 12099));
+      await setImmediate();
+      assert.equal(
+        doc.events("add_to_cart").reduce((sum, event) => sum + event.value, 0),
+        241.98
+      );
+    } else if (change === "rejected") {
+      doc.cart.promo.apply();
+      checks[2].answer(pricedLine(2));
+      await setImmediate();
+      assert.deepEqual(doc.events("add_to_cart"), []);
+    }
+  }
 });
 
 test("quoted checkout and purchase track exact sale prices once without packing attributes or promo terms", async () => {

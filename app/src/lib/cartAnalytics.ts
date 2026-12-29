@@ -1,6 +1,7 @@
+import type { CartPromo } from "@/stores/cartPromo";
+
 import type { Companion } from "@/lib/companionProducts";
 import type { OrderReceipt, OrderReceiptItem } from "@/lib/orderReceipt";
-import type { CostQuote } from "@/lib/promoQuote";
 import {
   type AnalyticsItem,
   trackCommerceEvent,
@@ -18,7 +19,7 @@ export type CartFacts = {
   cart: { attributes?: any }[];
   selectedProducts: Record<string, { quantity?: unknown; attributes?: any }>;
   promocode?: unknown;
-  promo?: { blocked: boolean; cost: CostQuote | null };
+  promo?: Pick<CartPromo, "blocked" | "cost" | "withCheckedAddition">;
 };
 
 type Line = { item: AnalyticsItem; total: number };
@@ -139,16 +140,30 @@ function reportAddition(
   compositeId: string,
   added: number,
   surface: AddSurface,
-  attributes?: any
+  attributes?: any,
+  companion?: { index: number; list: CompanionList }
 ) {
+  if (added <= 0) return;
+  const send = (quantity: number) => {
+    const line = lineOf(
+      cart,
+      compositeId,
+      quantity,
+      cart.promo?.cost || cart.promocode ? undefined : attributes
+    );
+    if (!line) return;
+    trackCommerceEvent("add_to_cart", {
+      ...basketOf([line]),
+      add_surface: surface,
+      ...(companion && {
+        items: [{ ...line.item, index: companion.index }],
+        item_list_id: companion.list
+      })
+    });
+  };
   try {
-    const line = lineOf(cart, compositeId, added, attributes);
-    if (line) {
-      trackCommerceEvent("add_to_cart", {
-        ...basketOf([line]),
-        add_surface: surface
-      });
-    }
+    if (cart.promo) cart.promo.withCheckedAddition(compositeId, added, send);
+    else send(added);
   } catch {
     // Analytics never blocks the cart.
   }
@@ -404,30 +419,20 @@ export function trackCompanionSelect(
 }
 
 export function trackCompanionAdd(
+  cart: CartFacts,
   item: CompanionItem,
   index: number,
   list: CompanionList = "companions_cart"
 ) {
-  try {
-    const price = calculeteAmountWithDiscount(item.price, item.discount ?? 0);
-    if (!nonEmpty(item.compositeId) || !Number.isFinite(price)) return;
-    trackCommerceEvent("add_to_cart", {
-      currency: "UAH",
-      value: Math.floor(price),
-      items: [
-        {
-          item_id: item.compositeId,
-          item_name: item.name,
-          ...(nonEmpty(item.category) && { item_category: item.category }),
-          price,
-          quantity: 1,
-          index
-        }
-      ],
-      add_surface: COMPANION_SURFACES[list],
-      item_list_id: list
-    });
-  } catch {
-    // Analytics never blocks the cart.
-  }
+  reportAddition(
+    cart,
+    item.compositeId,
+    1,
+    COMPANION_SURFACES[list],
+    {
+      ...item,
+      category: { data: { attributes: { name: item.category } } }
+    },
+    { index, list }
+  );
 }

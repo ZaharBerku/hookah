@@ -30,6 +30,8 @@ Enter the code in the cart or at checkout and choose Apply. The summary compares
 
 The browser posts only `name` and `items` with `compositeId` and `quantity` to `/api/promocode`. The route limits each IP to 30 checks per minute per instance and forwards checks to `/api/orders/promo-quote`. Neither response is cached. Only the code is remembered in a one-hour cookie. Quoted prices and packing stay in memory.
 
+Changing a quantity clears the previous quote immediately. The cart checks again 300 ms after the last quantity edit. With a code applied, `add_to_cart` waits for a matching price and counts only the added units still in the basket. A failed check or a code change drops the pending event.
+
 For a pending order, tab session storage keeps the key, product IDs and quantities, code, opaque confirmation ID and time of the last submission that could have created the order. An unchanged checkout can retry with the same key. If that retry fails a price, code, stock or validation check, checkout immediately looks up the original order without placing another. A changed checkout or a legacy tab with only a key goes straight to lookup. The tab remembers lookup-only mode across reloads.
 
 An empty lookup can mean the first submission is still committing. Only a successful empty lookup started more than two minutes after the last possible write rules out a missing order. A later attempt then needs a fresh click. Older keys without a timestamp start that window on the first lookup. Lookups and confirmed refusals never extend it. Rate limits, a pause or a busy stock lock on the first attempt keep a reusable key without freezing the basket. None of them cancels an earlier uncertain attempt.

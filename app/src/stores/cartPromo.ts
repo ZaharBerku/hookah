@@ -88,8 +88,24 @@ export class CartPromo {
       this.syncCookie();
       window.addEventListener?.("focus", this.syncCookie);
       this.disconnect = reaction(
-        () => [this.name, this.revision, this.cart.pricingContext],
-        () => this.check(),
+        () => ({
+          revision: this.revision,
+          context: this.cart.pricingContext,
+          items: this.cart.orderItems
+        }),
+        (current, previous) => {
+          const quantityChange =
+            previous?.context &&
+            current.context &&
+            previous.revision === current.revision &&
+            previous.items !== current.items &&
+            previous.items.length === current.items.length &&
+            current.items.every(
+              ({ compositeId }, index) =>
+                previous.items[index].compositeId === compositeId
+            );
+          void this.check(Boolean(quantityChange));
+        },
         { fireImmediately: true }
       );
     }
@@ -150,6 +166,40 @@ export class CartPromo {
     this.changed = false;
   }
 
+  withCheckedAddition(
+    compositeId: string,
+    added: number,
+    onReady: (quantity: number) => void
+  ) {
+    if (!this.blocked) {
+      if (this.cookie === savedCode()) onReady(added);
+      return;
+    }
+    if (!this.name || !this.users || this.error) return;
+    const revision = this.revision;
+    const line = this.cart.selectedProducts[compositeId];
+    const before = line.quantity - added;
+    let retained = added;
+    const current = () =>
+      retained > 0 &&
+      this.users > 0 &&
+      this.revision === revision &&
+      this.cart.selectedProducts[compositeId] === line &&
+      !this.cart.refreshFailed &&
+      !this.error;
+    when(
+      () => {
+        // A later increase gets its own event, even after a partial undo.
+        retained = Math.min(retained, line.quantity - before);
+        return !current() || this.quote !== null;
+      },
+      () => {
+        if (current() && this.quote) onReady(retained);
+      },
+      { timeout: 7000, onError: () => undefined }
+    );
+  }
+
   private remember(value: string) {
     try {
       if (value) setCookie(cookiesKeys.promocode, value, { maxAge: 3600 });
@@ -167,7 +217,7 @@ export class CartPromo {
     this.quote = null;
   }
 
-  private async check() {
+  private async check(quantityChange: boolean) {
     this.cancel();
     if (!this.name || this.cart.pricingContext === null) return;
     const items = this.cart.orderItems;
@@ -184,6 +234,20 @@ export class CartPromo {
     this.active = check;
     const request = { name: this.name, items };
     try {
+      if (quantityChange) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, 300);
+          check.signal.addEventListener(
+            "abort",
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+        });
+        if (check.signal.aborted || this.syncCookie()) return;
+      }
       const response = await fetch("/api/promocode", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

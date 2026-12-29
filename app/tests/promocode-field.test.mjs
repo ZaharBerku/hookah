@@ -323,7 +323,8 @@ test("edits and lost cookies during validator loading cannot restore a stale quo
   }
 });
 
-test("quantity, price, quiet refresh, locale and a cookie swap invalidate stale totals immediately", async () => {
+test("quantity, price, quiet refresh, locale and a cookie swap invalidate stale totals immediately", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = fixture();
   f.refreshes[0].answer();
   await f.refresh;
@@ -332,6 +333,8 @@ test("quantity, price, quiet refresh, locale and a cookie swap invalidate stale 
   f.cart.incrementNumberOfProductInCart("101-x");
   assert.equal(f.cart.promo.blocked, true);
   assert.equal(f.cart.promo.quote, null);
+  t.mock.timers.tick(300);
+  await setImmediate();
   f.previews[1].answer(cost("WINTER", 3));
   await setImmediate();
   assert.equal(f.cart.amountWithDiscount, 390.35);
@@ -390,7 +393,8 @@ test("a failed check, failed cart refresh or mismatched quote never opens ordina
   f.disconnect();
 });
 
-test("insufficient stock keeps the promo cookie, refreshes once and rechecks after a quantity change", async () => {
+test("insufficient stock keeps the promo cookie, refreshes once and rechecks after a quantity change", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const f = fixture();
   f.refreshes[0].answer();
   await f.refresh;
@@ -405,6 +409,8 @@ test("insufficient stock keeps the promo cookie, refreshes once and rechecks aft
   assert.equal(f.cart.promo.blocked, true);
   assert.equal(f.field().isError, false);
   f.cart.decrementNumberOfProductInCart("101-x");
+  t.mock.timers.tick(300);
+  await setImmediate();
   assert.equal(f.previews[1].body.items[0].quantity, 1);
   f.previews[1].answer(cost("WINTER", 1));
   await setImmediate();

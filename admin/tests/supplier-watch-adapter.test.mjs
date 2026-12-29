@@ -1979,6 +1979,59 @@ describe("kalyanchik-opt dealer prices", () => {
     assert.deepEqual(cutSku(`<tr><td>${hidden}${second}AB-817</td><td>Синий</td>`), ["ambiguous", ["AB-817"], ["ambiguous", [null, "review"]]]);
   });
 
+  test("dealer variants take a number in a name a hint gives for a part of the name and keep the signed amount around it one surcharge", () => {
+    const code = '<b title="SKU">AB-817</b>';
+    const names = ["Blue 150", "RAL 9005", "X-5", "Go+ 2", "150 Blue", "RAL9005", "Aquah 150", "Blue 50%"];
+    for (const headers of columnOrders) {
+      for (const hint of ["alt", "title"]) {
+        for (const name of names) {
+          const charge = `<span hidden>+<b ${hint}="${name}">20 грн</b></span>`;
+          for (const [sku, plain] of [
+            [`817${charge}`, "817"],
+            [`<span hidden>+2<b ${hint}="${name}">0,50 грн</b></span>${code}`, "AB-817"],
+            [`<span hidden>\u221220,<b ${hint}="${name}">50 UAH</b></span>${code}`, "AB-817"],
+            [`<span hidden>+20 <b ${hint}="${name}">₴</b></span>${code}`, "AB-817"],
+          ]) {
+            assert.deepEqual(readSku(headers, sku), ["read", "variant", [[plain, "verified"], ["900", "verified"]]], sku);
+          }
+          // Another amount beside the name still leaves the price unclear.
+          for (const [sku, plain] of [
+            [`817${charge}<span hidden>UAH170</span>`, "817"],
+            [`<span hidden>+<b ${hint}="${name}">20 грн</b> 170 <img ${hint}="грн"></span>${code}`, "AB-817"],
+          ]) {
+            assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", [[plain, "verified"], ["900", "verified"]]], sku);
+          }
+          const shown = `817 +<b ${hint}="${name}">20 грн</b>`;
+          assert.deepEqual(readSku(headers, shown), ["read", "variant", [[null, "review"], ["900", "verified"]]], shown);
+          const named = `<b ${hint}="${name}">AB-817</b>`;
+          assert.deepEqual(readSku(headers, named), ["read", "card", [["AB-817", "verified"], ["900", "verified"]]], named);
+        }
+        // A hint that holds an amount, or a number or a currency with no name around it, still gives a second amount.
+        for (const sku of [
+          `817<span hidden>+<b ${hint}="170 грн">20 грн</b></span>`,
+          `817<span hidden>+<b ${hint}="Blue 170 грн">20 грн</b></span>`,
+          `817<span hidden>+20 грн</span><span hidden><img ${hint}="170"> грн</span>`,
+          `817<span hidden>+20 грн</span><span hidden>170 <img ${hint}="грн"></span>`,
+        ]) {
+          assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", [["817", "verified"], ["900", "verified"]]], sku);
+        }
+      }
+    }
+
+    const charge = '<span hidden>+<b title="Blue 150">20 грн</b></span>';
+    for (const [cells, pricing] of [
+      [`<tr><td>${charge}${code}</td>`, "variant"],
+      [`<tr><td>${charge}${code}`, "variant"],
+      [`<tr><td>817${charge}`, "variant"],
+      ['<tr><td><span hidden>+<b alt="RAL 9005">20 грн', "variant"],
+      [`<tr><td>${charge}<span hidden>UAH170</span>${code}</td>`, "ambiguous"],
+      ['<tr><td><span hidden>+<b title="Blue 150">20 гр', "card"],
+    ]) {
+      assert.deepEqual(cutSku(cells), [pricing, [], [pricing, ["817", "verified"]]], cells);
+    }
+    assert.deepEqual(cutSku(`<tr><td>${charge}${code}</td><td>Синий</td>`), ["variant", ["AB-817"], ["variant", [null, "review"]]]);
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

@@ -55,7 +55,12 @@ const wordsOf = (kind) => `(?<!\\p{L})(?:${namesOf(kind).map(across).join("|")})
 const SURCHARGE = new RegExp(`${wordsOf("surcharge")}(?!\\p{L})`, "u");
 const PRICED_NUMBER = new RegExp(`${wordsOf("price")}(?:${MARK}*[^\\p{L}\\d${MARK}]){0,3}${MARK}*\\d`, "u");
 const CURRENCY_MARK = new RegExp(`(?<!\\p{L})(?:${CURRENCY})(?!\\p{L})`, "iu");
-const AMOUNT_PART = new RegExp(`[\\d%]|${SIGN}$|${alternatives([...LABELS.currency, ...namesOf("price"), ...namesOf("surcharge")])}`, "iu");
+// A hint names a part of an amount by a pricing term that stands as a word, or by a figure where it holds no word:
+// beside a word no pricing label names, a figure is a part of that name.
+const HINT_TERM = new RegExp(`${worded((name) => `(?<!\\p{L})${name}(?!\\p{L})`)}|(?:${wordsOf("price")}|${wordsOf("surcharge")})(?!\\p{L})`, "iu");
+const HINT_FIGURE = new RegExp(`[\\d%]|${SIGN}$`, "u");
+const LETTER = /\p{L}/u;
+const amountPart = (hint) => HINT_TERM.test(hint) || (!LETTER.test(hint) && HINT_FIGURE.test(hint));
 
 const hasClass = (node, name) => Boolean(node.attribs?.class?.split(/\s+/).includes(name));
 const clean = (text) => text.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
@@ -193,7 +198,7 @@ const hintedText = (cell) => {
   const read = (node) => {
     if (node.type === "text") return node.data.replace(INVISIBLE, "");
     const hints = hintsOf(node).map((hint) => hint.replace(INVISIBLE, ""));
-    const placed = hints.map((hint) => (AMOUNT_PART.test(optionKey(hint)) ? ` ${hint} ` : MARK));
+    const placed = hints.map((hint) => (amountPart(optionKey(hint)) ? ` ${hint} ` : MARK));
     const text = [...placed, ...(node.children ?? []).map(read)].join("");
     return node.type === "tag" && INLINE.test(node.name) ? text : ` ${text} `;
   };

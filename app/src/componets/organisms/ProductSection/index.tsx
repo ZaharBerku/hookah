@@ -101,6 +101,11 @@ const PaginationLinks: FC<PaginationLinksProps> = ({
   pageHref
 }) => {
   const t = useTranslations();
+  // The address bar may be ahead of the last render: a price left in its field lands under the press
+  // on a link.
+  const follow = (page: number) => (event: MouseEvent<HTMLAnchorElement>) => {
+    event.currentTarget.href = pageHref(page, window.location.search);
+  };
   return (
     <nav aria-label={t("Pagination.label")}>
       <ul className="flex flex-wrap justify-center items-center gap-2">
@@ -113,14 +118,8 @@ const PaginationLinks: FC<PaginationLinksProps> = ({
             <li key={page}>
               <a
                 href={pageHref(page)}
-                // The address bar may be ahead of the last render: a price left in its field lands
-                // under the press on this link.
-                onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-                  event.currentTarget.href = pageHref(
-                    page,
-                    window.location.search
-                  );
-                }}
+                onClick={follow(page)}
+                onAuxClick={follow(page)}
                 aria-current={page === current ? "page" : undefined}
                 className={clsx(
                   "flex items-center justify-center min-w-11 h-11 px-2 rounded-lg border text-sm select-none",
@@ -148,6 +147,10 @@ const ProductSection: FC<ProductSectionProps> = ({
   cardHeading = "h2"
 }) => {
   const t = useTranslations();
+  // A changed filter takes the page out of the address at once, and the list shown is still the old one.
+  const [shown, setShown] = useState({ data, page: currentPage });
+  if (shown.data !== data) setShown({ data, page: currentPage });
+  const shownPage = shown.data === data ? shown.page : currentPage;
   if (!data?.length) {
     return (
       <div className="py-14 flex justify-center items-center w-full">
@@ -171,7 +174,7 @@ const ProductSection: FC<ProductSectionProps> = ({
         )}
       {pageHref && paginationData?.pageCount > 1 && (
         <PaginationLinks
-          current={currentPage ?? paginationData.page}
+          current={shownPage ?? paginationData.page}
           count={paginationData.pageCount}
           pageHref={pageHref}
         />

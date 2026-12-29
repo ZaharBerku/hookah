@@ -2236,6 +2236,45 @@ test("an order whose create timed out runs the accepted hook on the retry", asyn
   assert.equal(hook.calls, 1);
 });
 
+test("an order found after its create answer was lost names every product sent with it, also one it no longer holds", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const items = [
+    { compositeId: "10-bamboo", quantity: 2 },
+    { compositeId: "20-coal", quantity: 1 }
+  ];
+  const requestHash = hashOf([
+    ["10-bamboo", 2],
+    ["20-coal", 1]
+  ]);
+  let lookups = 0;
+  lookupResponse = () => {
+    lookups += 1;
+    return lookups < 2
+      ? noOrderFound
+      : {
+          data: {
+            orders: {
+              data: [storedOrder({ requestHash }).data.createOrder.data]
+            }
+          }
+        };
+  };
+  createResponse = () => {
+    throw new Error("The operation was aborted due to timeout");
+  };
+  const { hook, deps: orderDeps } = withAcceptedHook();
+  const result = await placeOrder(request({ items }), orderDeps);
+  assert.equal(result.status, 200);
+  assert.equal(created().length, 1);
+  assert.deepEqual(hook.products, [
+    [
+      { compositeId: "10-bamboo", odId: 10 },
+      { compositeId: "20-coal", odId: 20 }
+    ]
+  ]);
+  assert.deepEqual(hook.orders, ["7"]);
+});
+
 test("rejected orders do not run the accepted hook", async () => {
   catalogue = { uk: [], ru: [] };
   const missing = withAcceptedHook();

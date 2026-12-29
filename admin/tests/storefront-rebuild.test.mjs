@@ -15,6 +15,9 @@ const {
 const {
   DELAY_MS,
   MAX_PATHS,
+  MAX_WAIT_MS,
+  QUIET_MS,
+  SETTLED_MS,
   createPageRebuilder,
   createPathResolver,
   indexPaths,
@@ -82,6 +85,54 @@ describe("paths of a change", () => {
     ]);
   });
 
+  test("a limited change opens only the listings it names, with the pages that belong to them", () => {
+    const site = indexPaths(
+      [
+        "/uk",
+        "/uk/accessory",
+        "/uk/accessory/bowls",
+        "/uk/accessory/bowls/clay",
+        "/uk/accessory/bowls/clay/gamma",
+        "/uk/accessory/bowls/gamma",
+        "/uk/accessory/bowls/delta",
+        "/uk/accessory/hoses",
+        "/uk/accessory/hoses/gamma",
+        "/uk/accessory/bowls/gamma/AC-3",
+        "/uk/accessory/hoses/gamma/AC-4",
+        "/uk/accessory/bowls/delta/AC-5",
+        "/uk/tobacco",
+        "/uk/tobacco/beta",
+        "/uk/tobacco/beta/kyiv",
+        "/uk/tobacco/other",
+        "/uk/tobacco/beta/TB%207",
+        "/uk/tobacco/other/TB-8",
+        "/uk/coal/kyiv",
+      ],
+      new Set([...IDS, "AC-4", "AC-5", "TB-8"]),
+    );
+    const paths = (compositeIds, lists) =>
+      pathsOf(site, { compositeIds, sections: new Set(["accessory", "tobacco"]), lists: new Set(lists) });
+    assert.deepEqual(paths(["AC-3"], ["accessory", "accessory:t:bowls", "accessory:b:gamma"]), [
+      "/uk/accessory/bowls/gamma/AC-3",
+      "/uk",
+      "/uk/accessory",
+      "/uk/accessory/bowls",
+      "/uk/accessory/bowls/clay",
+      "/uk/accessory/bowls/gamma",
+      "/uk/accessory/hoses/gamma",
+      "/uk/accessory/bowls/clay/gamma",
+    ]);
+    assert.deepEqual(paths(["TB 7"], ["tobacco", "tobacco:b:beta"]), [
+      "/uk/tobacco/beta/TB%207",
+      "/uk",
+      "/uk/tobacco",
+      "/uk/tobacco/beta",
+      "/uk/tobacco/beta/kyiv",
+    ]);
+    assert.deepEqual(paths([], ["coal"]), ["/uk", "/uk/coal/kyiv"]);
+    assert.deepEqual(paths(["AC-3"], []), ["/uk/accessory/bowls/gamma/AC-3", "/uk"]);
+  });
+
   test("the list is bounded", () => {
     const many = Array.from({ length: MAX_PATHS + 50 }, (_, number) => `/uk/hookah/brand-${number}`);
     const paths = pathsOf(indexPaths(many, IDS), { compositeIds: [], sections: new Set(["hookah"]) });
@@ -101,7 +152,7 @@ describe("readChanged", () => {
     },
   });
 
-  test("names the published products and the sections of their categories and listings", async () => {
+  test("names the published products, the sections of their categories and the listings of a limited change", async () => {
     const seen = [];
     const strapi = strapiWith(
       [
@@ -116,7 +167,8 @@ describe("readChanged", () => {
       lists: ["bong", "bong:b:acme"],
     });
     assert.deepEqual(changed.compositeIds, ["HK-1", "7-coal"]);
-    assert.deepEqual([...changed.sections].sort(), ["bong", "coal", "hookah"]);
+    assert.deepEqual([...changed.sections].sort(), ["coal", "hookah"]);
+    assert.deepEqual([...changed.lists], ["bong", "bong:b:acme"]);
     assert.deepEqual(seen[0].where.$or, [{ compositeId: { $in: ["HK-1"] } }, { odId: { $in: [1, 7] } }]);
     assert.deepEqual(seen[0].where.publishedAt, { $notNull: true });
   });
@@ -125,6 +177,7 @@ describe("readChanged", () => {
     const changed = await readChanged(strapiWith([]), { products: [{ compositeId: "HK-9" }] });
     assert.deepEqual(changed.compositeIds, ["HK-9"]);
     assert.equal(changed.sections.size, 0);
+    assert.equal(changed.lists, null);
   });
 });
 
@@ -227,31 +280,83 @@ describe("warmPaths", () => {
       await new Promise((done) => site.close(done));
     }
   });
+
+  test("names each page the site answered, also a missing one, with the time its request started", async () => {
+    const site = createServer((request, response) => {
+      response.writeHead(request.url === "/gone" ? 404 : 200);
+      response.end("ok");
+    });
+    await new Promise((done) => site.listen(0, "127.0.0.1", done));
+    const served = [];
+    const startedAt = Date.now();
+    try {
+      await warmPaths({ log: { info: () => {} } }, `http://127.0.0.1:${site.address().port}`)(
+        ["/a", "/gone"],
+        new AbortController().signal,
+        (path, at) => served.push({ path, at }),
+      );
+      assert.deepEqual(served.map(({ path }) => path).sort(), ["/a", "/gone"]);
+      for (const { at } of served) assert.ok(at >= startedAt && at <= Date.now(), `${at}`);
+    } finally {
+      site.closeAllConnections();
+      await new Promise((done) => site.close(done));
+    }
+  });
+});
+
+describe("the run's log line", () => {
+  test("counts pages rendered after a deletion as rebuilt, and those answered from the cache apart", async () => {
+    const states = { "/a": "REVALIDATED", "/b": "MISS", "/c": "HIT", "/d": "REVALIDATED", "/e": "STALE" };
+    const site = createServer((request, response) => {
+      response.writeHead(200, { "x-vercel-cache": states[request.url] });
+      response.end("ok");
+    });
+    await new Promise((done) => site.listen(0, "127.0.0.1", done));
+    const logs = [];
+    try {
+      await warmPaths(
+        { log: { info: (message) => logs.push(message) } },
+        `http://127.0.0.1:${site.address().port}`,
+      )(Object.keys(states), new AbortController().signal);
+      assert.deepEqual(logs, [
+        "Storefront pages after a catalog change: 5 of 5 requested, 3 rebuilt, 2 already cached, 0 failed",
+      ]);
+    } finally {
+      site.closeAllConnections();
+      await new Promise((done) => site.close(done));
+    }
+  });
 });
 
 describe("createPageRebuilder", () => {
   const product = (odId) => ({ odId, compositeId: `${odId}-item` });
+  const page = (odId) => `/uk/hookah/alpha/${odId}-item`;
 
   const harness = ({ resolveWith, warmWith } = {}) => {
     const timers = [];
     const resolved = [];
     const warmed = [];
+    const warmedAt = [];
     const logs = [];
+    const clock = { now: 1_000_000 };
     let gate = null;
     const rebuilder = createPageRebuilder({
+      now: () => clock.now,
       resolve: async (scope, signal) => {
         resolved.push(scope);
         if (resolveWith) return resolveWith(scope, signal);
         return scope.products.map(({ compositeId }) => `/uk/hookah/alpha/${compositeId}`);
       },
-      warm: async (paths, signal) => {
+      warm: async (paths, signal, onServed) => {
         warmed.push(paths);
-        if (warmWith) await warmWith(paths, signal);
+        warmedAt.push(clock.now);
+        if (warmWith) await warmWith(paths, signal, onServed);
+        else for (const path of paths) onServed(path, clock.now);
         if (gate) await gate.promise;
       },
       log: (message) => logs.push(message),
       setTimer: (callback, delay) => {
-        const timer = { callback, delay, cleared: false, fired: false };
+        const timer = { callback, delay, at: clock.now + delay, cleared: false, fired: false };
         timers.push(timer);
         return timer;
       },
@@ -263,8 +368,10 @@ describe("createPageRebuilder", () => {
       rebuilder,
       resolved,
       warmed,
+      warmedAt,
       logs,
       timers,
+      clock,
       hold() {
         gate = Promise.withResolvers();
       },
@@ -277,21 +384,27 @@ describe("createPageRebuilder", () => {
         const [timer] = this.pending();
         assert.ok(timer, "no pending timer");
         timer.fired = true;
+        clock.now = Math.max(clock.now, timer.at);
         timer.callback();
         await sleep(5);
+      },
+      async until(time) {
+        while (this.pending().some(({ at }) => at <= time)) await this.fire();
+        clock.now = time;
       },
     };
   };
 
-  test("a change is rebuilt once the storefront's second deletion has passed", async () => {
+  test("a change is rebuilt once no other has followed it for the quiet time", async () => {
     const h = harness();
     h.rebuilder.request({ products: [product(1)] });
     assert.deepEqual(h.warmed, []);
     assert.deepEqual(
       h.pending().map(({ delay }) => delay),
-      [DELAY_MS],
+      [QUIET_MS],
     );
     assert.ok(DELAY_MS > 3000);
+    assert.ok(QUIET_MS > 90_000 + DELAY_MS, "the settle pass of a change falls into its quiet time");
     await h.fire();
     assert.deepEqual(h.warmed, [["/uk/hookah/alpha/1-item"]]);
     assert.deepEqual(h.pending(), []);
@@ -305,6 +418,288 @@ describe("createPageRebuilder", () => {
     assert.equal(h.timers.length, 2);
     await h.fire();
     assert.deepEqual(h.resolved, [{ products: [product(1), product(2)] }]);
+  });
+
+  test("a series of changes is one run, and its settle passes do not prolong it", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    const change = async (seconds, odId, options) => {
+      await h.until(start + seconds * 1000);
+      h.rebuilder.request({ products: [product(odId)] }, options);
+    };
+    await change(0, 1);
+    await change(54, 2);
+    await change(90, 1, { settle: true });
+    await change(105, 3);
+    await change(195, 3, { settle: true });
+    assert.deepEqual(h.warmed, []);
+    await h.until(start + 600_000);
+    assert.equal(h.warmed.length, 1);
+    assert.deepEqual(h.resolved[0].products, [1, 2, 3].map(product));
+    assert.equal(h.timers.findLast(({ fired }) => fired).at, start + 105_000 + QUIET_MS);
+  });
+
+  test("changes that never pause are rebuilt after the longest wait", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    for (let at = 0; at <= MAX_WAIT_MS; at += 60_000) {
+      await h.until(start + at);
+      h.rebuilder.request({ products: [product(1 + at / 60_000)] });
+    }
+    assert.equal(h.warmed.length, 1);
+    assert.equal(h.timers.find(({ fired }) => fired).at, start + MAX_WAIT_MS);
+  });
+
+  test("changes closer together than the second deletion cannot postpone the run past the longest wait", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    const step = DELAY_MS - 1000;
+    const end = MAX_WAIT_MS + 5 * 60_000;
+    for (let at = 0; at <= end; at += step) {
+      await h.until(start + at);
+      const tooLate = at > MAX_WAIT_MS - DELAY_MS;
+      h.rebuilder.request({ products: [product(tooLate ? 4 : 1 + ((at / step) % 3))] });
+    }
+    const pages = (...odIds) => odIds.map((odId) => `/uk/hookah/alpha/${odId}-item`);
+    assert.deepEqual(h.warmed, [pages(1, 2, 3)]);
+    assert.deepEqual(h.warmedAt, [start + MAX_WAIT_MS]);
+    await h.until(start + end + QUIET_MS);
+    assert.deepEqual(h.warmed, [pages(1, 2, 3), pages(4)], "changes too late for a run wait for the next one");
+    assert.deepEqual(h.warmedAt, [start + MAX_WAIT_MS, start + end + QUIET_MS]);
+  });
+
+  test("a settle pass too late for a run leaves its pages to the run after it, which opens them once", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    const deliver = async (seconds, options) => {
+      await h.until(start + seconds * 1000);
+      h.rebuilder.request({ products: [product(1)] }, options);
+    };
+    for (const seconds of [0, 100, 200, 300, 400, 500, 600, 700]) {
+      await deliver(seconds);
+      await deliver(seconds + 90, { settle: true });
+    }
+    await deliver(805);
+    await deliver(895, { settle: true });
+    await h.until(start + MAX_WAIT_MS + QUIET_MS);
+    assert.deepEqual(h.warmed, [["/uk/hookah/alpha/1-item"]]);
+    assert.deepEqual(h.warmedAt, [start + 895_000 + DELAY_MS]);
+  });
+
+  test("a run opens on time the pages that a delivery too late for it does not name", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    for (let at = 0; at < MAX_WAIT_MS - DELAY_MS; at += 60_000) {
+      await h.until(start + at);
+      h.rebuilder.request({ products: [product(1), product(2)] });
+    }
+    await h.until(start + MAX_WAIT_MS - 1000);
+    h.rebuilder.request({ products: [product(2)] }, { settle: true });
+    await h.until(start + MAX_WAIT_MS + QUIET_MS);
+    assert.deepEqual(h.warmed, [["/uk/hookah/alpha/1-item"], ["/uk/hookah/alpha/2-item"]]);
+    assert.deepEqual(h.warmedAt, [start + MAX_WAIT_MS, start + MAX_WAIT_MS - 1000 + DELAY_MS]);
+  });
+
+  test("a run opens all of its pages when those of the delivery after it cannot be resolved", async () => {
+    const h = harness({
+      resolveWith: (scope) => {
+        if (scope.products.length === 1) throw new Error("the sitemap answered HTTP 500");
+        return scope.products.map(({ compositeId }) => `/${compositeId}`);
+      },
+    });
+    const start = h.clock.now;
+    for (let at = 0; at < MAX_WAIT_MS - DELAY_MS; at += 60_000) {
+      await h.until(start + at);
+      h.rebuilder.request({ products: [product(1), product(2)] });
+    }
+    await h.until(start + MAX_WAIT_MS - 1000);
+    h.rebuilder.request({ products: [product(2)] }, { settle: true });
+    await h.until(start + MAX_WAIT_MS);
+    assert.deepEqual(h.warmed, [["/1-item", "/2-item"]]);
+    assert.deepEqual(h.logs, []);
+    await h.until(start + MAX_WAIT_MS + DELAY_MS);
+    assert.match(h.logs.at(-1), /not rebuilt: the sitemap answered HTTP 500/);
+  });
+
+  test("deliveries that waited behind a long run are opened once when it ends", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    const deliver = async (seconds, odId, options) => {
+      await h.until(start + seconds * 1000);
+      h.rebuilder.request({ products: [product(odId)] }, options);
+    };
+    await deliver(0, 9);
+    h.hold();
+    await h.until(start + QUIET_MS);
+    await deliver(181, 1);
+    await deliver(271, 1, { settle: true });
+    await deliver(1000, 1);
+    await deliver(1090, 1, { settle: true });
+    h.clock.now = start + 1_200_000;
+    h.release();
+    await h.rebuilder.idle();
+    await sleep(5);
+    await h.until(start + 1_200_000);
+    assert.deepEqual(h.warmed, [["/uk/hookah/alpha/9-item"], ["/uk/hookah/alpha/1-item"]]);
+    assert.deepEqual(h.pending(), []);
+  });
+
+  test("a page requested after the last deletion a waiting delivery brought is not requested again", async () => {
+    let start;
+    const h = harness({
+      warmWith: async (paths, signal, onServed) => {
+        if (h.warmed.length > 1) return paths.forEach((path) => onServed(path, h.clock.now));
+        onServed(page(9), h.clock.now);
+        onServed(page(1), h.clock.now);
+        h.clock.now = start + 909_000;
+        h.rebuilder.request({ products: [1, 2, 3].map(product) }, { settle: true });
+        h.clock.now = start + 945_000;
+        onServed(page(2), h.clock.now);
+        h.clock.now = start + 1_056_000;
+      },
+    });
+    start = h.clock.now;
+    for (let seconds = 0; seconds <= 800; seconds += 100) {
+      await h.until(start + seconds * 1000);
+      h.rebuilder.request({ products: [product(9)] });
+    }
+    await h.until(start + 819_000);
+    h.rebuilder.request({ products: [1, 2, 3].map(product) });
+    await h.until(start + 1_100_000);
+    assert.deepEqual(
+      h.warmed,
+      [[9, 1, 2, 3].map(page), [1, 3].map(page)],
+      "the page requested before the settle pass and the one that got no answer are requested again",
+    );
+    assert.deepEqual(h.warmedAt, [start + MAX_WAIT_MS, start + 1_056_000]);
+  });
+
+  test("a delivery that comes while a run reads the waiting pages repeats only a page requested too soon after it", async () => {
+    for (const [reading, repeated] of [
+      [SETTLED_MS + 2000, []],
+      [SETTLED_MS - 2000, ["/2-item"]],
+    ]) {
+      const h = harness({
+        resolveWith: async (scope) => {
+          if (h.resolved.length === 2) {
+            h.clock.now += 1000;
+            h.rebuilder.request({ products: [product(2)] }, { settle: true });
+            h.clock.now += reading - 1000;
+          }
+          return scope.products.map(({ compositeId }) => `/${compositeId}`);
+        },
+      });
+      const start = h.clock.now;
+      for (let at = 0; at < MAX_WAIT_MS - DELAY_MS; at += 60_000) {
+        await h.until(start + at);
+        h.rebuilder.request({ products: [product(1), product(2)] });
+      }
+      await h.until(start + MAX_WAIT_MS - 1000);
+      h.rebuilder.request({ products: [product(7)] });
+      await h.until(start + MAX_WAIT_MS + QUIET_MS + 60_000);
+      assert.deepEqual(
+        h.warmed,
+        [["/1-item", "/2-item"], ["/7-item", ...repeated]],
+        `the waiting pages were read for ${reading} ms`,
+      );
+    }
+  });
+
+  test("a delivery too late for the next run lets it request again a page requested before that delivery", async () => {
+    let start;
+    const h = harness({
+      warmWith: async (paths, signal, onServed) => {
+        if (h.warmed.length > 1) return paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now = start + 200_000;
+        h.rebuilder.request({ products: [product(1)] });
+        h.clock.now = start + 300_000;
+        paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now = start + 200_000 + MAX_WAIT_MS - DELAY_MS + 1000;
+        h.rebuilder.request({ products: [product(5)] });
+      },
+    });
+    start = h.clock.now;
+    h.rebuilder.request({ products: [product(9), product(1)] });
+    await h.until(start + 200_000 + MAX_WAIT_MS);
+    assert.deepEqual(h.warmed, [[page(9), page(1)], [page(1)]]);
+  });
+
+  test("a full refresh lets the next run request again a page requested before it", async () => {
+    const h = harness({
+      warmWith: async (paths, signal, onServed) => {
+        if (h.warmed.length > 1) return paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now += 1000;
+        h.rebuilder.request({ products: [product(1)] }, { settle: true });
+        h.clock.now += 9000;
+        onServed(page(1), h.clock.now);
+        h.clock.now += 1000;
+        h.rebuilder.request({ all: true });
+      },
+    });
+    const start = h.clock.now;
+    h.rebuilder.request({ products: [product(1)] });
+    await h.until(start + QUIET_MS + 60_000);
+    assert.deepEqual(h.warmed, [[page(1)], [page(1)]]);
+  });
+
+  test("a change too large to rebuild lets the next run request again a page requested before it", async () => {
+    const many = (from) => Array.from({ length: 150 }, (_, index) => product(from + index));
+    let start;
+    const h = harness({
+      warmWith: async (paths, signal, onServed) => {
+        if (h.warmed.length > 1) return paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now = start + 200_000;
+        h.rebuilder.request({ products: [product(1)] });
+        h.clock.now = start + 300_000;
+        paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now = start + 200_000 + MAX_WAIT_MS - DELAY_MS + 1000;
+        h.rebuilder.request({ products: [product(5)] });
+        h.rebuilder.request({ products: many(1001) });
+        h.clock.now += 1000;
+        h.rebuilder.request({ products: [product(1), ...many(2001)] });
+      },
+    });
+    start = h.clock.now;
+    h.rebuilder.request({ products: [product(9), product(1)] });
+    await h.until(start + 200_000 + MAX_WAIT_MS);
+    assert.match(h.logs.at(-1), /Too many products changed at once/);
+    assert.deepEqual(h.warmed, [[page(9), page(1)], [page(1)]]);
+  });
+
+  test("no run starts right before the storefront's second deletion", async () => {
+    const h = harness();
+    h.rebuilder.request({ products: [product(1)] });
+    h.clock.now += QUIET_MS - 1000;
+    h.rebuilder.request({ products: [product(1)] }, { settle: true });
+    assert.deepEqual(h.pending().map(({ delay }) => delay), [DELAY_MS]);
+    await h.fire();
+    h.rebuilder.request({ products: [product(2)] }, { settle: true });
+    assert.deepEqual(h.pending().map(({ delay }) => delay), [DELAY_MS], "a settle pass alone needs no quiet time");
+  });
+
+  test("a full refresh moves a waiting run past its second deletion, and never past the longest wait", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    h.rebuilder.request({ products: [product(1)] });
+    await h.until(start + 30_000);
+    h.rebuilder.request({ products: [product(2)] });
+    await h.until(start + 119_000);
+    h.rebuilder.request({ all: true });
+    await h.until(start + 209_000);
+    h.rebuilder.request({ all: true }, { settle: true });
+    await h.until(start + 300_000);
+    assert.deepEqual(h.warmedAt, [start + 209_000 + DELAY_MS]);
+
+    const busy = harness();
+    const from = busy.clock.now;
+    for (let at = 0; at < MAX_WAIT_MS - DELAY_MS; at += 60_000) {
+      await busy.until(from + at);
+      busy.rebuilder.request({ products: [product(1)] });
+    }
+    await busy.until(from + MAX_WAIT_MS - 1000);
+    busy.rebuilder.request({ all: true });
+    await busy.until(from + MAX_WAIT_MS + DELAY_MS);
+    assert.deepEqual(busy.warmedAt, [from + MAX_WAIT_MS]);
   });
 
   test("a change during a run waits for it and then gets a run of its own", async () => {
@@ -322,7 +717,7 @@ describe("createPageRebuilder", () => {
     assert.deepEqual(h.warmed, [["/uk/hookah/alpha/1-item"], ["/uk/hookah/alpha/2-item"]]);
   });
 
-  test("a full refresh, alone or merged in, is left to the visitors", async () => {
+  test("a full refresh and a change that no longer fits the run are left to the visitors", async () => {
     const h = harness();
     h.rebuilder.request({ all: true });
     assert.deepEqual(h.pending(), []);
@@ -333,7 +728,8 @@ describe("createPageRebuilder", () => {
     assert.deepEqual(h.pending().length, 1);
     assert.match(h.logs.at(-1), /Too many products changed at once/);
     await h.fire();
-    assert.deepEqual(h.warmed, []);
+    assert.deepEqual(h.resolved, [{ products: many }], "the changes collected before it are still rebuilt");
+    assert.deepEqual(h.pending(), []);
   });
 
   test("a failed resolution is logged and the next change still runs", async () => {
@@ -427,6 +823,7 @@ describe("a delivered change on a running CMS", () => {
       },
     });
     strapi = app.strapi;
+    strapi.config.set("storefront.rebuildQuietMs", 500);
     product = await createOrderFixtures(strapi).createProduct({ name: `Rebuild ${randomUUID()}` });
     // Creating the product refreshes everything; that delivery must not merge with the test's own.
     assert.equal(await strapi.db.settleTransactionHooks(5000), true);

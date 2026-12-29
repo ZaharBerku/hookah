@@ -17,6 +17,7 @@ const {
   MAX_PATHS,
   MAX_WAIT_MS,
   QUIET_MS,
+  SETTLED_MS,
   createPageRebuilder,
   createPathResolver,
   indexPaths,
@@ -552,7 +553,7 @@ describe("createPageRebuilder", () => {
         onServed(page(1), h.clock.now);
         h.clock.now = start + 909_000;
         h.rebuilder.request({ products: [1, 2, 3].map(product) }, { settle: true });
-        h.clock.now = start + 932_000;
+        h.clock.now = start + 945_000;
         onServed(page(2), h.clock.now);
         h.clock.now = start + 1_056_000;
       },
@@ -575,8 +576,8 @@ describe("createPageRebuilder", () => {
 
   test("a delivery that comes while a run reads the waiting pages repeats only a page requested too soon after it", async () => {
     for (const [reading, repeated] of [
-      [8000, []],
-      [2000, ["/2-item"]],
+      [SETTLED_MS + 2000, []],
+      [SETTLED_MS - 2000, ["/2-item"]],
     ]) {
       const h = harness({
         resolveWith: async (scope) => {
@@ -602,6 +603,25 @@ describe("createPageRebuilder", () => {
         `the waiting pages were read for ${reading} ms`,
       );
     }
+  });
+
+  test("a delivery too late for the next run lets it request again a page requested before that delivery", async () => {
+    let start;
+    const h = harness({
+      warmWith: async (paths, signal, onServed) => {
+        if (h.warmed.length > 1) return paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now = start + 200_000;
+        h.rebuilder.request({ products: [product(1)] });
+        h.clock.now = start + 300_000;
+        paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now = start + 200_000 + MAX_WAIT_MS - DELAY_MS + 1000;
+        h.rebuilder.request({ products: [product(5)] });
+      },
+    });
+    start = h.clock.now;
+    h.rebuilder.request({ products: [product(9), product(1)] });
+    await h.until(start + 200_000 + MAX_WAIT_MS);
+    assert.deepEqual(h.warmed, [[page(9), page(1)], [page(1)]]);
   });
 
   test("a full refresh lets the next run request again a page requested before it", async () => {
@@ -655,6 +675,31 @@ describe("createPageRebuilder", () => {
     await h.fire();
     h.rebuilder.request({ products: [product(2)] }, { settle: true });
     assert.deepEqual(h.pending().map(({ delay }) => delay), [DELAY_MS], "a settle pass alone needs no quiet time");
+  });
+
+  test("a full refresh moves a waiting run past its second deletion, and never past the longest wait", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    h.rebuilder.request({ products: [product(1)] });
+    await h.until(start + 30_000);
+    h.rebuilder.request({ products: [product(2)] });
+    await h.until(start + 119_000);
+    h.rebuilder.request({ all: true });
+    await h.until(start + 209_000);
+    h.rebuilder.request({ all: true }, { settle: true });
+    await h.until(start + 300_000);
+    assert.deepEqual(h.warmedAt, [start + 209_000 + DELAY_MS]);
+
+    const busy = harness();
+    const from = busy.clock.now;
+    for (let at = 0; at < MAX_WAIT_MS - DELAY_MS; at += 60_000) {
+      await busy.until(from + at);
+      busy.rebuilder.request({ products: [product(1)] });
+    }
+    await busy.until(from + MAX_WAIT_MS - 1000);
+    busy.rebuilder.request({ all: true });
+    await busy.until(from + MAX_WAIT_MS + DELAY_MS);
+    assert.deepEqual(busy.warmedAt, [from + MAX_WAIT_MS]);
   });
 
   test("a change during a run waits for it and then gets a run of its own", async () => {

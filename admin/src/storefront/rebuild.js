@@ -17,6 +17,9 @@ const {
 const PRODUCT_UID = "api::product.product";
 // The storefront deletes the changed pages once more a few seconds after it answers.
 const DELAY_MS = 6000;
+// That second deletion takes longer the more pages a change names; a page requested this long after
+// a delivery is taken as rebuilt.
+const SETTLED_MS = 30_000;
 // Longer than the pauses between orders handled one after another, and than a change's settle pass
 // (90 seconds), so one run opens pages that neither will delete again.
 const QUIET_MS = 3 * 60 * 1000;
@@ -144,6 +147,7 @@ const createPageRebuilder = ({
   warm,
   log = () => {},
   delayMs = DELAY_MS,
+  settledMs = SETTLED_MS,
   quietMs = QUIET_MS,
   maxWaitMs = MAX_WAIT_MS,
   now = Date.now,
@@ -154,9 +158,10 @@ const createPageRebuilder = ({
   const empty = () => ({ scope: null, firstChangeAt: null, lastChangeAt: null, deletedAt: 0 });
   let batch = empty();
   let late = empty();
-  // The start of the last answered request of each page, and the last deletion of pages that no run names.
+  // The start of the last answered request of each page, and the time of the last delivery of any
+  // kind: it can delete pages that the run of another delivery names.
   const servedAt = new Map();
-  let unnamedAt = 0;
+  let deliveredAt = 0;
   let timer = null;
   let running = null;
   let stopped = false;
@@ -170,23 +175,23 @@ const createPageRebuilder = ({
   const closed = () => batch.firstChangeAt !== null && now() > batch.firstChangeAt + maxWaitMs - delayMs;
   const collect = (into, scope, settle) => {
     const merged = mergeChanges(into.scope, scope);
-    if (merged.all) {
-      unnamedAt = now();
-      log("Too many products changed at once to rebuild the storefront pages of the last change");
-    } else into.scope = merged;
+    if (merged.all) log("Too many products changed at once to rebuild the storefront pages of the last change");
+    else into.scope = merged;
     if (!into.scope) return;
     into.deletedAt = now();
     if (settle) return;
     into.firstChangeAt ??= into.deletedAt;
     into.lastChangeAt = into.deletedAt;
   };
+  // After the second deletion of every delivery, also of one the run does not name, up to the longest wait.
   const dueAt = () => {
-    const deleted = batch.deletedAt + delayMs;
+    const deleted = deliveredAt + delayMs;
     if (batch.firstChangeAt === null) return deleted;
-    return Math.max(deleted, Math.min(batch.lastChangeAt + quietMs, batch.firstChangeAt + maxWaitMs));
+    const quiet = Math.max(deleted, batch.lastChangeAt + quietMs);
+    return Math.max(batch.deletedAt + delayMs, Math.min(quiet, batch.firstChangeAt + maxWaitMs));
   };
   const run = async () => {
-    const { scope, deletedAt } = take();
+    const { scope } = take();
     if (!scope) return;
     try {
       const paths = await resolve(scope, controller.signal);
@@ -194,8 +199,8 @@ const createPageRebuilder = ({
       const later = paths.length && batch.scope ? resolve(batch.scope, controller.signal).catch(() => []) : [];
       const again = new Set(await later);
       // Nor is a page opened again that an earlier run requested after the last deletion.
-      const deleted = Math.max(deletedAt, unnamedAt) + delayMs;
-      for (const [path, at] of servedAt) if (at < deleted) servedAt.delete(path);
+      const settled = deliveredAt + settledMs;
+      for (const [path, at] of servedAt) if (at < settled) servedAt.delete(path);
       const open = paths.filter((path) => !again.has(path) && !servedAt.has(path));
       if (open.length && !stopped) await warm(open, controller.signal, (path, at) => servedAt.set(path, at));
     } catch (error) {
@@ -217,15 +222,8 @@ const createPageRebuilder = ({
   return {
     request(scope, { settle = false } = {}) {
       if (stopped || !scope) return;
-      if (scope.all) {
-        unnamedAt = now();
-        return;
-      }
-      if (closed()) {
-        collect(late, scope, settle);
-        return;
-      }
-      collect(batch, scope, settle);
+      deliveredAt = now();
+      if (!scope.all) collect(closed() ? late : batch, scope, settle);
       if (batch.scope && !running) schedule();
     },
     idle: () => running ?? Promise.resolve(),
@@ -328,6 +326,7 @@ module.exports = {
   MAX_PATHS,
   MAX_WAIT_MS,
   QUIET_MS,
+  SETTLED_MS,
   createPageRebuilder,
   createPathResolver,
   indexPaths,

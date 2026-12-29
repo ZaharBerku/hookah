@@ -13,8 +13,7 @@ const streetType = /(?:^|[\s,:])(?:вул(?:иця)?|пров(?:улок)?|пр�
 const streetLabel = new RegExp(streetType.source + String.raw`[.\s]`, "iu");
 const orderStreetType = new RegExp(streetType.source + String.raw`|(?:^|[\s,:])(?:бульв(?:ар)?|площа|пр-т)`, "iu");
 const orderStreet = new RegExp(`(?:${orderStreetType.source})[.\\s]`, "iu");
-const houseNumberPrefix = new RegExp(`(?:${orderStreetType.source})` +
-  String.raw`(?:[.:\s](?:\s*\d+[- ])?[\p{L}’'ʼ.:\s-]*)?(?:,\s*)?$`, "iu");
+const houseNumberPrefix = new RegExp(`(?:${orderStreetType.source})` + String.raw`(?:[.:\s](?:\s*\d+[- ])?[\p{L}’'ʼ.:\s-]*)?$`, "iu");
 const datedStreet = /^(?:(?:нп|нова пошта)(?:\s*:)?\s*)?\d+(?:-|\s+)\p{L}/iu;
 const calendarStreet = new RegExp(
   String.raw`^(?:[1-9]|[12]\d|3[01])(?:-го)?\s+(?:` +
@@ -37,9 +36,11 @@ const awaitsHouse = (text) => {
   const start = text.search(orderStreet);
   return start >= 0 && !/\d/u.test(text.slice(start).replace(/\d+(?:-го)?\s+\p{L}{3,}/u, ""));
 };
+const orderBrand = /(?:нп|нова пошта|нової пошти|новая почта|новой почты)/giu;
+const addressPrefix = (text) => text.replace(orderBrand, "").replace(/,\s*$/u, "");
 const numberedPickup = new RegExp(
   String.raw`(?<![\p{L}\d])(?:((?:[№#]\s*)?[1-9]\d{0,5})\s+)?(${pickupNoun.source})(?=[\s:(–—№#-])(\s*(?:[:(–—-]\s*)?` +
-  String.raw`(?:(?:нп|нова пошта|нової пошти|новая почта|новой почты)\s*(?:[:(–—-]\s*)?)?` +
+  String.raw`(?:${orderBrand.source}\s*(?:[:(–—-]\s*)?)?` +
   String.raw`(?:номер\s*(?::\s*)?)?(?:[№#]\s*)?)(\d+${alternatives})`, "giu");
 const normalizeNumberedPickup = (value) => value.replace(numberedPickup, (raw, house, noun, link, numbers, index) => {
   if (!house && !/\p{L}/u.test(link)) return raw;
@@ -48,7 +49,7 @@ const normalizeNumberedPickup = (value) => value.replace(numberedPickup, (raw, h
   if (link.includes("(") && !/^\s*\)/u.test(tail)) return raw;
   if (!house) return pickupLabel(noun, numbers);
   const before = value.slice(0, index);
-  if (!/\p{L}/u.test(before.replace(/нп|нова пошта/giu, ""))) return raw;
+  if (!/\p{L}/u.test(addressPrefix(before))) return raw;
   if (!awaitsHouse(before) && !/[№#\p{L}]/u.test(link) && !/^\s*(?:$|[,;.)])/u.test(tail)) return raw;
   const prefix = /[,;:(]\s*$/u.test(before) ? "" : house + " ";
   return prefix + pickupLabel(noun, numbers);
@@ -68,6 +69,8 @@ const normalizeOrderPoints = (value) => value.replace(reversedPoint, (raw, separ
 });
 const locationNumberPrefix = new RegExp(
   String.raw`(?:^|[\s,;(])(?!(?:${conjunction.source}|інший)\s*$)\p{L}[\p{L}’'ʼ-]*\s*$`, "iu");
+const houseBeforePoint = new RegExp(
+  String.raw`^[№#]\s*\d+[,;\s]+${pickupNoun.source}(?:\s*:)?(?:\s*[№#])?\s*\d`, "iu");
 const branchNumber = /(?:^|[№#]|(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*:)?(?:\s*[№#])?)\s*((\d+)[^\s:;,().]*)/giu;
 const warehouseHeading = (value, namedOrder = false) => {
   const street = value.search(streetLabel);
@@ -99,7 +102,9 @@ const orderHeading = (description) => {
   for (const { index, 1: label, 3: digits } of value.matchAll(branchNumber)) {
     const before = value.slice(0, index);
     const [intro] = value.slice(index).split(orderStreet, 1);
-    if (datedStreet.test(intro) || (!label && houseNumberPrefix.test(before))) {
+    const house = !label && (houseNumberPrefix.test(before) ||
+      (houseBeforePoint.test(intro) && locationNumberPrefix.test(addressPrefix(before))));
+    if (datedStreet.test(intro) || house) {
       fallback ??= digits;
       continue;
     }

@@ -480,6 +480,37 @@ test("a saved code keeps catalog, product and search additions at the displayed 
   assert.equal(doc.cookie(), "WINTER");
 });
 
+for (const surface of ["cart_page", "mini_cart"]) {
+  test(`a typed addition in ${surface} never falls back to retail after the cart unmounts`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    for (const product of [tobacco, coal]) {
+      const doc = openDocument({
+        promoCookie: "WINTER",
+        preview: ({ items }) =>
+          Response.json(
+            product === tobacco ? pricedLine(items[0].quantity) : ordinary()
+          )
+      });
+      doc.buy(product.attributes);
+      await doc.cart.refetchProductsInTheCart();
+      const disconnect = doc.cart.promo.connect();
+      await setImmediate();
+      doc.sent.length = 0;
+      const counter = doc.counter(product.attributes.compositeId, surface);
+      counter.edit("3");
+      t.mock.timers.tick(300);
+      await setImmediate();
+      assert.equal(
+        doc.cart.promo.quote?.mode,
+        product === tobacco ? "cost" : "percent"
+      );
+      disconnect();
+      counter.blur();
+      assert.deepEqual(doc.events("add_to_cart"), []);
+    }
+  });
+}
+
 test("the quantity cap, an unchanged quantity and a decrease to the removal prompt add nothing", async () => {
   const doc = openDocument();
   for (let i = 0; i < 22; i++) doc.buy(coal.attributes);

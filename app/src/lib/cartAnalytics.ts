@@ -162,8 +162,11 @@ function reportAddition(
     });
   };
   try {
-    if (cart.promo) cart.promo.withCheckedAddition(compositeId, added, send);
-    else send(added);
+    if (cart.promo && (surface === "cart_page" || surface === "mini_cart")) {
+      cart.promo.withCheckedAddition(compositeId, added, send);
+    } else {
+      send(added);
+    }
   } catch {
     // Analytics never blocks the cart.
   }

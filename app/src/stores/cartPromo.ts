@@ -171,12 +171,11 @@ export class CartPromo {
     added: number,
     onReady: (quantity: number) => void
   ) {
-    if (!this.users) return onReady(added);
     if (!this.blocked) {
       if (this.cookie === savedCode()) onReady(added);
       return;
     }
-    if (!this.name || this.error) return;
+    if (!this.name || !this.users || this.error) return;
     const revision = this.revision;
     const line = this.cart.selectedProducts[compositeId];
     const before = line.quantity - added;

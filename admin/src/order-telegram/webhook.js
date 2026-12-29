@@ -12,7 +12,7 @@ const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 
 const WEBHOOK_PATH = "/api/order-telegram/webhook";
 const SECRET_HEADER = WEBHOOK_HEADERS.get(WEBHOOK_PATH);
-const ALLOWED_UPDATES = ["message", "edited_message"];
+const ALLOWED_UPDATES = ["message", "edited_message", "callback_query"];
 
 const handlers = new WeakMap();
 const workers = new WeakMap();

@@ -5,6 +5,7 @@ const { TRACKING } = require("../order-tracking/store");
 const { wakeOrderRefresh } = require("./header");
 const { adoptTrackingRefresh, dueRefreshes, workers } = require("./refresh-queue");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
+const { recoverShipmentReviews } = require("./shipment-reviews");
 
 const repairTrackingHeaders = async (strapi, signal) => {
   if (strapi.db.inTransaction()) throw new Error("Tracking refresh requires committed orders");
@@ -50,7 +51,7 @@ const startOrderRefreshes = (strapi, { intervalMs = 30_000 } = {}) => {
   let timer, running;
   const tick = () => {
     if (controller.signal.aborted) return;
-    running ??= recoverOrderRefreshes(strapi)
+    running ??= Promise.all([recoverOrderRefreshes(strapi), recoverShipmentReviews(strapi, { signal: controller.signal })])
       .catch(() => strapi.log.error("Order post recovery deferred"))
       .finally(() => { running = null; });
     return running;

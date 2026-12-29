@@ -1,0 +1,684 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { after, afterEach, before, beforeEach, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
+import { PROCESSING, createOrderFixtures } from "./order-fixtures.mjs";
+import { startStrapi } from "./support/strapi.mjs";
+
+const require = createRequire(import.meta.url);
+const { ORDER_COMMENT_UID, ORDER_SHIPMENT_REVIEW_UID } = require("../src/order-telegram/content-types");
+const { registerOrderPosts } = require("../src/order-telegram/posts");
+const { startOrderRefreshes, stopOrderRefreshes } = require("../src/order-telegram/refresh-worker");
+const { resetOrderTelegramHandler } = require("../src/order-telegram/webhook");
+const { readReviews } = require("../src/order-tracking/reviews");
+const { startTracking, stopTracking, refreshTracking } = require("../src/order-tracking/scheduler");
+const { readTracking, SHIPMENTS, TRACKING } = require("../src/order-tracking/store");
+const { TelegramError } = require("../src/telegram/client");
+
+const groupId = -1001000000002;
+const channelId = -1001000000001;
+const config = {
+  channelId, groupId, botToken: "123456:test-token", webhookSecret: "test-secret", publicUrl: "https://admin.example.test",
+};
+const chat = { id: groupId, type: "supergroup" };
+const bot = { id: 123456, is_bot: true, first_name: "Orders" };
+const user = (id) => ({ id, is_bot: false, first_name: "Admin" });
+const live = { mode: "live", apiKey: "test-only", verified: true };
+const phone = "380500000000";
+const at = Date.parse("2026-12-20T12:00:00Z");
+const date = at / 1000;
+let app, strapi, f, client, carrier, requests;
+let sequence = 8000;
+const next = () => ++sequence;
+const number = () => String(99000000000000 + next());
+
+const reviews = () => f.db(strapi.db.metadata.get(ORDER_SHIPMENT_REVIEW_UID).tableName);
+const current = async ({ id, slot = 1 }) => (await readReviews(strapi, f.db, [id])).get(id)?.get(slot);
+const calls = (method) => client.calls.filter((entry) => entry.method === method).map((entry) => entry.params);
+const warnings = () => calls("sendMessage").filter((entry) => entry.text.startsWith("⚠️"));
+const edits = () => calls("editMessageText").filter((entry) => entry.chat_id === groupId);
+const buttons = () => edits().filter((entry) => entry.reply_markup?.inline_keyboard.length);
+const answers = () => calls("answerCallbackQuery");
+const waitFor = async (read, description) => {
+  const deadline = Date.now() + 2500;
+  for (;;) {
+    const value = await read();
+    if (value) return value;
+    if (Date.now() >= deadline) assert.fail("Missing " + description);
+    await delay(5);
+  }
+};
+
+const fakeClient = () => ({
+  calls: [],
+  member: (id) => ({ user: user(id), status: "administrator" }),
+  async call(method, params) {
+    const result = method === "sendMessage"
+      ? { message_id: next(), from: bot, chat, date, text: params.text, reply_to_message: params.reply_parameters }
+      : method === "getChatMember" ? this.member(params.user_id) : true;
+    this.calls.push({ method, params, result, locked: strapi.db.inTransaction() });
+    return await this.intercept?.(method, params, result) ?? result;
+  },
+});
+const row = (ttn, fields = {}) => ({
+  Number: ttn, StatusCode: "1", OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "",
+  DateCreated: "18.12.2026 14:00:00", CityRecipient: "Луцьк (Волинська обл.)",
+  WarehouseRecipientNumber: "5", WarehouseRecipient: "Відділення №5: вул. Галицька, 200",
+  PhoneRecipient: "", RecipientFullName: "", ...fields,
+});
+const fetchImpl = async (_, { body }) => {
+  const numbers = JSON.parse(body).methodProperties.Documents.map(({ DocumentNumber }) => DocumentNumber);
+  requests.push({ numbers, locked: strapi.db.inTransaction() });
+  return Response.json({ success: true, data: await carrier(numbers), errors: [], warnings: [] });
+};
+
+before(async () => {
+  app = await startStrapi({ name: "shipment_replies", listen: true });
+  strapi = app.strapi;
+  f = createOrderFixtures(strapi);
+});
+beforeEach(async () => {
+  await f.db(TRACKING).delete();
+  await f.db(SHIPMENTS).delete();
+  await reviews().delete();
+  client = fakeClient();
+  strapi.orderTelegramClient = client;
+  strapi.config.set("order-telegram", { ...config });
+  strapi.config.set("order-tracking", { ...live });
+  resetOrderTelegramHandler(strapi);
+  requests = [];
+  carrier = (numbers) => numbers.map((ttn) => row(ttn));
+  await startTracking(strapi, { fetchImpl, now: () => at }).tick();
+  await startOrderRefreshes(strapi).tick();
+});
+afterEach(async () => {
+  await strapi.db.settleTransactionHooks();
+  await stopTracking(strapi);
+  await stopOrderRefreshes(strapi);
+  delete strapi.orderTelegramClient;
+});
+after(() => app?.stop());
+
+const post = async (body, status = 200, secret = config.webhookSecret) => {
+  const response = await fetch(app.url + "/api/order-telegram/webhook", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": secret },
+    body: JSON.stringify({ update_id: next(), ...body }),
+  });
+  assert.equal(response.status, status);
+  return response.json();
+};
+const discussion = async () => {
+  const order = await f.insertOrder({
+    status: PROCESSING, name: "Іван", last_name: "Петренко", phone_number: phone, created_at: new Date("2026-12-18T09:00:00Z"),
+    address: "Київ, Київська обл.", department: "Відділення №1: вул. Соборна, 22", delivery_type: "warehouse",
+    order: [{ name: "Coal", quantity: 1, price: 100 }],
+  });
+  const channelMessageId = next();
+  const thread = next();
+  const text = "🔄 " + PROCESSING + "\n👤 Client";
+  await registerOrderPosts(strapi, order.id, [{ messageId: channelMessageId, text }]);
+  await post({ message: {
+    message_id: thread, chat, date, is_automatic_forward: true, text,
+    forward_origin: { type: "channel", chat: { id: channelId, type: "channel" }, message_id: channelMessageId, date },
+  } });
+  const say = async (text, actor = 101) => {
+    const message_id = next();
+    await post({ message: { message_id, message_thread_id: thread, chat, date, from: user(actor), text } });
+    return message_id;
+  };
+  return { ...order, channelMessageId, thread, say };
+};
+const register = async ({ slot = 1, total = 1 } = {}) => {
+  const order = await discussion();
+  const ttn = number();
+  const commentId = await order.say("📦 " + (total > 1 ? slot + "/" + total + " " : "") + ttn);
+  assert.ok(calls("sendMessage").some((reply) => reply.text.includes("Зареєстровано ТТН") &&
+    reply.reply_parameters.message_id === commentId));
+  return { ...order, ttn, commentId, slot, total };
+};
+const query = (flow, action, actor = 102) => ({
+  id: String(next()), from: user(actor), chat_instance: "12345",
+  message: {
+    message_id: flow.prompt.message_id, message_thread_id: flow.thread, chat, date, from: bot,
+    reply_markup: flow.prompt.reply_markup, text: flow.prompt.text,
+  },
+  data: flow.prompt.reply_markup.inline_keyboard[action === "yes" ? 0 : 1][0].callback_data,
+});
+const click = (flow, action, actor) => post({ callback_query: query(flow, action, actor) });
+const opened = async (flow, index = 0) => {
+  const edit = await waitFor(() => buttons()[index], "keyboard on the saved warning");
+  const sent = client.calls.find((call) => call.method === "sendMessage" && call.result.message_id === edit.message_id);
+  assert.ok(sent);
+  assert.equal(sent.params.reply_markup, undefined);
+  assert.equal(sent.params.reply_parameters.allow_sending_without_reply ?? false, false);
+  await waitFor(async () => (await current(flow))?.delivery === null, "keyboard acknowledgment");
+  return { ...flow, prompt: { ...sent.params, ...edit } };
+};
+const openReviewInDiscussion = async (options) => opened(await register(options));
+const terminal = async (flow) => {
+  const edit = await waitFor(() => edits().find((entry) => entry.message_id === flow.prompt.message_id &&
+    entry.reply_markup?.inline_keyboard.length === 0), "answer with keyboard removed");
+  return edit.text;
+};
+
+test("two admins clicking opposite buttons commit one decision", async () => {
+  const flow = await openReviewInDiscussion();
+  assert.equal(flow.prompt.reply_parameters.message_id, flow.commentId);
+  assert.deepEqual(flow.prompt.reply_markup.inline_keyboard.map((row) => row[0].text),
+    ["Так, клієнт змінив адресу", "Ні, замінити ТТН"]);
+  assert.equal(flow.prompt.chat_id, groupId);
+  assert.equal(flow.prompt.reply_markup.inline_keyboard.flat().length, 2);
+  assert.ok(flow.prompt.text.includes("№" + flow.id + " · посилка 1/1 · ТТН …" + flow.ttn.slice(-4)));
+  assert.match(flow.prompt.text, /У замовленні — Київ, відділення №1/);
+  assert.match(flow.prompt.text, /У ТТН — Луцьк, відділення №5/);
+  assert.match(flow.prompt.text, /Звірте їх із відправником/);
+  assert.match(flow.prompt.text, /Це ТТН цього клієнта й він погодив нову адресу\?/);
+  for (const { callback_data } of flow.prompt.reply_markup.inline_keyboard.flat()) {
+    assert.ok(Buffer.byteLength(callback_data) <= 64);
+    assert.match(callback_data, /^(?:yes|no):[a-f0-9]{32}$/);
+  }
+  assert.deepEqual(requests, [{ numbers: [flow.ttn], locked: false }]);
+  await Promise.all([click(flow, "yes", 101), click(flow, "no", 102)]);
+  const saved = await current(flow);
+  const count = await reviews().where("order_id", flow.id).whereNotNull("decision");
+  assert.equal(count.length, 1);
+  assert.equal(saved.decision.actorId, saved.decision.action === "yes" ? 101 : 102);
+  assert.equal(saved.token, null);
+  assert.equal(answers().length, 2);
+  assert.equal(answers().filter((answer) => /підтверджено|відхилено/.test(answer.text)).length, 1);
+  const text = await terminal(flow);
+  assert.match(text, saved.decision.action === "yes" ? /Зміну адреси підтверджено/ : /📦 номер/);
+  await click(flow, "no");
+  assert.equal(answers().length, 3);
+  assert.deepEqual((await current(flow)).decision, saved.decision);
+  assert.equal(edits().at(-1).text, text);
+  const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({ where: { messageId: flow.commentId } });
+  assert.deepEqual(comments.map(({ text }) => text), ["[tracking]"]);
+  const visible = JSON.stringify([comments, warnings(), edits(), answers()]);
+  assert.doesNotMatch(visible, /Галицька|Соборна|Петренко|Іван|38050000000/);
+  assert.ok(!visible.includes(flow.ttn));
+  assert.ok(client.calls.every((call) => !call.locked));
+});
+
+test("only the current administrator of the verified discussion can use the saved bot message", async () => {
+  const flow = await openReviewInDiscussion();
+  const original = query(flow, "yes");
+  await post({ callback_query: original }, 401, "bad");
+  assert.equal(answers().length, 0);
+  await flow.say("Так");
+  await flow.say("Ні");
+  assert.equal((await current(flow)).decision, null);
+  const bad = [
+    { message: undefined }, { from: undefined }, { from: user(0) }, { from: bot }, { from: user(bot.id) },
+    { inline_message_id: "other" }, { data: original.data + "x" }, { data: "yes" }, { data: [original.data] },
+    ...[
+      { date: 0 }, { date: undefined }, { from: user(102) }, { from: { ...bot, id: 123455 } },
+      { sender_chat: chat }, { forward_origin: { type: "user" } }, { is_automatic_forward: true },
+      { chat: { id: groupId, type: "channel" } }, { via_bot: bot },
+      { forward_date: date }, { chat: { ...chat, id: groupId - 10 } }, { message_id: next() },
+      { message_thread_id: next() }, { message_thread_id: null },
+    ].map((fields) => ({ message: { ...original.message, ...fields } })),
+  ];
+  for (const overrides of bad) {
+    const id = String(next());
+    await post({ callback_query: { ...original, id, ...overrides } });
+    assert.equal(answers().at(-1)?.callback_query_id, id);
+    assert.equal((await current(flow)).decision, null);
+  }
+  for (const mode of ["off", "dry-run"]) {
+    strapi.config.set("order-tracking", { ...live, mode });
+    await click(flow, "yes");
+    assert.equal((await current(flow)).decision, null);
+  }
+  strapi.config.set("order-tracking", { ...live });
+  strapi.config.set("order-telegram", { ...config, channelId: channelId - 10 });
+  await click(flow, "yes");
+  strapi.config.set("order-telegram", { ...config });
+  assert.equal((await current(flow)).decision, null);
+  client.member = (id) => ({ user: user(id), status: "member" });
+  await click(flow, "yes", 101);
+  assert.equal((await current(flow)).decision, null);
+  client.member = (id) => ({ user: user(id + 1), status: "administrator" });
+  await click(flow, "yes", 101);
+  assert.equal((await current(flow)).decision, null);
+  client.member = (id) => ({ user: user(id), status: "creator" });
+  await click(flow, "no", 101);
+  assert.equal((await current(flow)).decision.action, "no");
+  assert.deepEqual(calls("getChatMember").slice(-3), Array(3).fill({ chat_id: groupId, user_id: 101 }));
+  assert.equal(answers().length, bad.length + 6);
+  assert.match(await terminal(flow), /📦 номер/);
+});
+
+test("the replacement proposal anchors the next warning and a different administrator can request a new parcel", async () => {
+  const first = await openReviewInDiscussion({ slot: 2, total: 3 });
+  const ttn = number();
+  const proposal = await first.say("📦 replace 2/3 " + ttn);
+  const code = calls("sendMessage").at(-1).text.match(/📦 confirm [a-f0-9]{12}$/)[0];
+  await first.say(code, 102);
+  assert.equal(requests.length, 1);
+  await first.say(code);
+  const second = await opened(first, 1);
+  assert.equal(second.prompt.reply_parameters.message_id, proposal);
+  assert.equal(requests.length, 2);
+  assert.deepEqual(requests[1].numbers, [ttn]);
+  await terminal(first);
+  await click(first, "yes");
+  assert.equal((await current(second)).decision, null);
+  await click(second, "no");
+  assert.equal((await current(second)).decision.actorId, 102);
+  assert.match(await terminal(second), /📦 2\/3 номер/);
+  assert.equal((await readTracking(f.db, first.id)).shipments.length, 0);
+});
+
+test("a change of bot during an admin lookup invalidates the click before commit", async () => {
+  const flow = await openReviewInDiscussion();
+  client.intercept = (method) => {
+    if (method === "getChatMember") strapi.config.set("order-telegram", { ...config, botToken: "654321:other" });
+  };
+  await click(flow, "yes");
+  assert.equal(answers().length, 1);
+  assert.equal((await current(flow)).decision, null);
+  assert.equal(requests.length, 1);
+  assert.equal(edits().length, 1);
+});
+
+test("approval acknowledges while the previous poll is waiting and queues one fresh check", async () => {
+  const flow = await openReviewInDiscussion();
+  const pending = Promise.withResolvers();
+  carrier = async ([ttn]) => {
+    await pending.promise;
+    return [row(ttn, { StatusCode: "9", RecipientDateTime: "20.12.2026 12:00:00" })];
+  };
+  const poll = refreshTracking(strapi, flow.id);
+  try {
+    await waitFor(() => requests.length === 2, "poll preceding approval");
+    carrier = ([ttn]) => [row(ttn, { StatusCode: "104" })];
+    await click(flow, "yes");
+    assert.equal(answers().length, 1);
+    assert.match(await terminal(flow), /Зміну адреси підтверджено\. Чекаю на перевірку Нової пошти/);
+    assert.equal(requests.length, 2);
+  } finally {
+    pending.resolve();
+  }
+  assert.equal((await poll).outcome, "stale");
+  await waitFor(async () => (await readTracking(f.db, flow.id)).shipments[0]?.carrier.stage === "redirected", "fresh poll");
+  assert.equal(requests.length, 3);
+  assert.equal(await f.statusOf(flow), PROCESSING);
+  assert.equal((await readTracking(f.db, flow.id)).shipments[0].collectedFor, null);
+  assert.equal(warnings().length, 1);
+  carrier = ([ttn]) => [row(ttn, { WarehouseRecipient: "Поштомат №9", WarehouseRecipientNumber: "9" })];
+  await refreshTracking(strapi, flow.id);
+  const second = await opened(flow, 1);
+  assert.match(second.prompt.text, /поштомат №9/);
+  assert.match(second.prompt.text, /відділення №5/);
+  await click(flow, "no");
+  assert.equal((await current(flow)).decision, null);
+  assert.equal(buttons().length, 2);
+});
+
+const recover = (flow) => require("../src/order-telegram/shipment-reviews")
+  .recoverShipmentReviews(strapi, { orderId: flow.id });
+const dueNow = (flow) => reviews().where("order_id", flow.id).update({ ready_at: 0 });
+const paused = (flow) => waitFor(async () => {
+  const entry = await current(flow);
+  return entry?.readyAt > Date.now() && !entry.owner && entry;
+}, "retry delay");
+const sending = (method, params) => method === "sendMessage" && params.text.startsWith("⚠️");
+const missing = () => new TelegramError("Telegram answered HTTP 400: Bad Request: message to be replied not found", 400);
+const targets = () => warnings().map((reply) => reply.reply_parameters.message_id);
+const moveThread = (flow, thread) => post({ message: {
+  message_id: thread, chat, date, is_automatic_forward: true,
+  forward_origin: { type: "channel", chat: { id: channelId, type: "channel" }, message_id: flow.channelMessageId, date },
+} });
+
+test("only a missing comment permits a fallback and both failed replies stay threaded", async () => {
+  let failure = new TelegramError("Bad Request: unrelated", 400);
+  client.intercept = (method, params) => {
+    if (sending(method, params) && failure) throw failure;
+  };
+  const flow = await register();
+  await paused(flow);
+  assert.deepEqual(targets(), [flow.commentId]);
+  failure = new TelegramError("Forbidden", 403);
+  await dueNow(flow);
+  await recover(flow);
+  assert.deepEqual(targets(), [flow.commentId, flow.commentId]);
+  failure = missing();
+  await dueNow(flow);
+  await recover(flow);
+  assert.deepEqual(targets().slice(2), [flow.commentId, flow.thread]);
+  assert.equal((await paused(flow)).delivery, "prompt");
+  client.intercept = (method, params) => {
+    if (sending(method, params) && params.reply_parameters.message_id === flow.commentId) throw missing();
+  };
+  await dueNow(flow);
+  await recover(flow);
+  const saved = await opened(flow);
+  assert.equal(saved.prompt.reply_parameters.message_id, flow.thread);
+  assert.deepEqual(targets().slice(4), [flow.commentId, flow.thread]);
+  assert.ok(warnings().every((reply) => reply.chat_id === groupId && !reply.reply_parameters.allow_sending_without_reply));
+});
+
+test("a moved discussion blocks fallback and a changed channel or group cannot redirect a retry", async () => {
+  const pending = Promise.withResolvers();
+  client.intercept = async (method, params) => {
+    if (sending(method, params)) {
+      await pending.promise;
+      throw missing();
+    }
+  };
+  const flow = await register();
+  try {
+    await waitFor(() => warnings()[0], "send before discussion moved");
+    await moveThread(flow, next());
+  } finally {
+    pending.resolve();
+  }
+  await waitFor(() => startOrderRefreshes(strapi).active.size === 0, "missing comment response");
+  await stopOrderRefreshes(strapi);
+  assert.deepEqual(targets(), [flow.commentId]);
+  client.intercept = undefined;
+  await reviews().update({ lease_until: 0, ready_at: 0 });
+  await startOrderRefreshes(strapi).tick();
+  assert.deepEqual(targets(), [flow.commentId]);
+  await moveThread(flow, flow.thread);
+  for (const change of [{ channelId: channelId - 10 }, { groupId: groupId - 10 }]) {
+    strapi.config.set("order-telegram", { ...config, ...change });
+    await dueNow(flow);
+    await recover(flow);
+    assert.deepEqual(targets(), [flow.commentId]);
+  }
+  strapi.config.set("order-telegram", { ...config });
+  await dueNow(flow);
+  await recover(flow);
+  const saved = await opened(flow);
+  await moveThread(flow, next());
+  await click(saved, "yes");
+  assert.equal((await current(flow)).decision, null);
+  assert.equal(answers().length, 1);
+});
+
+test("a legacy shipment survives a lost send acknowledgment and worker restart with only one actionable reply", async () => {
+  await stopOrderRefreshes(strapi);
+  strapi.config.set("order-tracking", { mode: "off" });
+  const flow = await register();
+  assert.equal(requests.length, 0);
+  strapi.config.set("order-tracking", { ...live, mode: "dry-run" });
+  await startTracking(strapi).tick();
+  assert.equal(await current(flow), undefined);
+  strapi.config.set("order-tracking", { ...live });
+  await startTracking(strapi).tick();
+  await strapi.db.settleTransactionHooks();
+  assert.equal((await current(flow)).delivery, "prompt");
+  assert.equal(warnings().length, 0);
+  let lost;
+  client.intercept = (method, params, result) => {
+    if (sending(method, params)) {
+      lost = result.message_id;
+      throw new TelegramError("Telegram request timed out");
+    }
+  };
+  const before = Date.now();
+  await startOrderRefreshes(strapi).tick();
+  const retry = await paused(flow);
+  assert.ok(retry.readyAt >= before + 5000);
+  assert.equal(retry.messageId, null);
+  assert.deepEqual(targets(), [flow.thread]);
+  assert.equal(buttons().length, 0);
+  await recover(flow);
+  assert.equal(warnings().length, 1);
+  await stopOrderRefreshes(strapi);
+  client.intercept = undefined;
+  await dueNow(flow);
+  await startOrderRefreshes(strapi).tick();
+  const saved = await opened(flow);
+  assert.deepEqual(targets(), [flow.thread, flow.thread]);
+  assert.notEqual(saved.prompt.message_id, lost);
+  assert.equal(buttons().length, 1);
+  const old = query(saved, "no");
+  old.message.message_id = lost;
+  await post({ callback_query: old });
+  assert.equal((await current(flow)).decision, null);
+  await click(saved, "no");
+  assert.equal((await current(flow)).decision.action, "no");
+  assert.match(await terminal(saved), /📦 номер/);
+});
+
+test("a new delivery lease fences the expired sender and concurrent recovery", async () => {
+  const pending = Promise.withResolvers();
+  client.intercept = async (method, params) => {
+    if (sending(method, params)) await pending.promise;
+  };
+  const flow = await register();
+  let lost;
+  try {
+    lost = await waitFor(() => client.calls.find(({ method, params }) => sending(method, params))?.result.message_id,
+      "first leased send");
+    const original = await current(flow);
+    assert.ok(original.owner);
+    assert.equal(original.messageId, null);
+    await recover(flow);
+    assert.equal(warnings().length, 1);
+    client.intercept = undefined;
+    await reviews().where("id", original.id).update({ lease_until: Date.now() - 1 });
+    await Promise.all([recover(flow), recover(flow)]);
+  } finally {
+    pending.resolve();
+  }
+  await stopOrderRefreshes(strapi);
+  const saved = await opened(flow);
+  assert.deepEqual(targets(), [flow.commentId, flow.commentId]);
+  assert.notEqual(saved.prompt.message_id, lost);
+  assert.equal((await current(flow)).messageId, saved.prompt.message_id);
+  assert.equal(buttons().length, 1);
+});
+
+test("shutdown after the initial send leaves only a persisted keyboard edit for startup", async () => {
+  const pending = Promise.withResolvers();
+  client.intercept = async (method, params) => {
+    if (sending(method, params)) await pending.promise;
+  };
+  const flow = await register();
+  await waitFor(() => warnings()[0], "send before worker shutdown");
+  const stopping = stopOrderRefreshes(strapi);
+  pending.resolve();
+  await stopping;
+  assert.equal((await current(flow)).delivery, "buttons");
+  await recover(flow);
+  assert.equal(buttons().length, 0);
+  await startOrderRefreshes(strapi).tick();
+  assert.equal(warnings().length, 1);
+  assert.equal(buttons().length, 1);
+  assert.equal((await current(flow)).delivery, null);
+});
+
+test("a lost keyboard and terminal acknowledgment retry only the saved message without reviving a decision", async () => {
+  let retry = true;
+  client.intercept = (method, params) => {
+    if (method === "answerCallbackQuery") throw new TelegramError("Telegram did not answer");
+    if (method !== "editMessageText" || params.chat_id !== groupId) return;
+    if (retry) throw new TelegramError("Telegram answered HTTP 429", 429, 30);
+    throw new TelegramError("Telegram answered HTTP 400: Bad Request: message is not modified", 400);
+  };
+  const before = Date.now();
+  const flow = await register();
+  const job = await paused(flow);
+  assert.ok(job.readyAt >= before + 30000);
+  assert.equal(job.delivery, "buttons");
+  retry = false;
+  await dueNow(flow);
+  await recover(flow);
+  const saved = await opened(flow);
+  assert.equal(buttons().length, 2);
+  assert.deepEqual(buttons()[0], buttons()[1]);
+  retry = true;
+  await click(saved, "no");
+  const rejected = await paused(flow);
+  assert.equal(rejected.delivery, "rejected");
+  assert.equal(rejected.token, null);
+  await click(saved, "yes");
+  await recover(flow);
+  assert.equal(answers().length, 2);
+  assert.equal(edits().length, 3);
+  retry = false;
+  await dueNow(flow);
+  await recover(flow);
+  assert.equal(edits().length, 4);
+  assert.ok(edits().every((edit) => edit.message_id === job.messageId));
+  assert.deepEqual(edits().at(-1).reply_markup, { inline_keyboard: [] });
+  assert.match(edits().at(-1).text, /📦 номер/);
+  assert.equal((await current(flow)).delivery, null);
+  assert.deepEqual((await current(flow)).decision, rejected.decision);
+  assert.equal(warnings().length, 1);
+});
+
+test("a late keyboard during a terminal edit triggers another edit without a second decision", async () => {
+  const keyboard = Promise.withResolvers();
+  const terminalEdit = Promise.withResolvers();
+  client.intercept = async (method, params) => {
+    if (method !== "editMessageText" || params.chat_id !== groupId) return;
+    if (params.reply_markup.inline_keyboard.length) await keyboard.promise;
+    else if (edits().length === 2) await terminalEdit.promise;
+  };
+  const flow = await register();
+  try {
+    const prompt = await waitFor(() => buttons()[0], "first keyboard");
+    assert.equal((await current(flow)).messageId, prompt.message_id);
+    await click({ ...flow, prompt }, "no");
+    await waitFor(() => edits()[1], "first terminal edit");
+    keyboard.resolve();
+    await waitFor(() => edits()[2], "repair after late keyboard");
+    assert.deepEqual(edits()[2], edits()[1]);
+    assert.deepEqual(edits()[2].reply_markup.inline_keyboard, []);
+  } finally {
+    keyboard.resolve();
+    terminalEdit.resolve();
+  }
+  await stopOrderRefreshes(strapi);
+  const latest = await current(flow);
+  assert.equal(latest.delivery, null);
+  assert.equal(latest.token, null);
+  assert.equal(latest.decision.action, "no");
+  assert.equal(answers().length, 1);
+});
+
+test("an in-flight rejection cannot leave an obsolete replacement request after the slot is filled", async () => {
+  const flow = await openReviewInDiscussion();
+  const pending = Promise.withResolvers();
+  client.intercept = async (method, params) => {
+    if (method === "editMessageText" && params.message_id === flow.prompt.message_id) await pending.promise;
+  };
+  try {
+    await click(flow, "no");
+    assert.match(await terminal(flow), /📦 номер/);
+    const replacement = number();
+    carrier = ([ttn]) => [row(ttn, { CityRecipient: "Київ", WarehouseRecipientNumber: "1", WarehouseRecipient: "Відділення №1" })];
+    await flow.say("📦 " + replacement);
+    assert.equal((await readTracking(f.db, flow.id)).shipments[0].ttn, replacement);
+  } finally {
+    pending.resolve();
+  }
+  await waitFor(() => startOrderRefreshes(strapi).active.size === 0, "rejection edit completion");
+  await recover(flow);
+  const last = edits().filter((edit) => edit.message_id === flow.prompt.message_id).at(-1);
+  assert.match(last.text, /ТТН відхилено/);
+  assert.doesNotMatch(last.text, /📦 номер|Потрібна нова ТТН/);
+  assert.deepEqual(last.reply_markup.inline_keyboard, []);
+});
+
+test("a committed recipient edit retires its saved warning immediately", async () => {
+  const flow = await openReviewInDiscussion();
+  await f.updateOrder(flow, { department: "Відділення №9" });
+  assert.match(await terminal(flow), /неактуальне/);
+  await click(flow, "yes");
+  assert.equal((await current(flow)).decision, null);
+  assert.equal(requests.length, 1);
+  assert.equal(answers().length, 1);
+});
+
+test("an in-flight rejection uses the corrected shipment count in the replacement command", async () => {
+  const flow = await openReviewInDiscussion({ slot: 2, total: 3 });
+  const pending = Promise.withResolvers();
+  client.intercept = async (method, params) => {
+    if (method === "editMessageText" && params.message_id === flow.prompt.message_id) await pending.promise;
+  };
+  try {
+    await click(flow, "no");
+    assert.match(await terminal(flow), /📦 2\/3 номер/);
+    await flow.say("📦 total 2");
+    const code = calls("sendMessage").at(-1).text.match(/📦 confirm [a-f0-9]{12}$/)[0];
+    await flow.say(code);
+    assert.equal((await readTracking(f.db, flow.id)).total, 2);
+  } finally {
+    pending.resolve();
+  }
+  await waitFor(() => startOrderRefreshes(strapi).active.size === 0, "corrected rejection completion");
+  assert.match(edits().at(-1).text, /📦 2\/2 номер/);
+});
+
+test("a mismatched Telegram send receipt can never receive an active keyboard", async () => {
+  client.intercept = (method, params, result) => {
+    if (sending(method, params)) return { ...result, from: { ...bot, id: bot.id + 1 } };
+  };
+  const flow = await register();
+  await waitFor(async () => (await current(flow))?.attempts > 0 || buttons().length, "Telegram receipt");
+  await waitFor(() => startOrderRefreshes(strapi).active.size === 0, "delivery completion");
+  assert.equal(buttons().length, 0);
+  assert.equal((await paused(flow)).messageId, null);
+  client.intercept = (method, params, result) => {
+    if (sending(method, params)) return { ...result, message_thread_id: flow.thread + 1 };
+  };
+  await dueNow(flow);
+  await recover(flow);
+  assert.equal(buttons().length, 0);
+  assert.equal((await current(flow)).messageId, null);
+});
+
+test("identity conflicts and terminal documents give private replacement instructions only once", async () => {
+  for (const [fields, reason] of [
+    [{ PhoneRecipient: "380500000009", RecipientFullName: "Андрій Шевчук" }, /телефон, ім’я або прізвище/],
+    [{ DateCreated: "17.12.2026 14:00:00" }, /до замовлення/],
+    [{ StatusCode: "2" }, /видалено/],
+  ]) {
+    carrier = ([ttn]) => [row(ttn, fields)];
+    const count = warnings().length;
+    const flow = await register({ slot: 2, total: 3 });
+    const notice = await waitFor(() => warnings()[count], "notice for an unconfirmable waybill");
+    assert.equal(notice.reply_parameters.message_id, flow.commentId);
+    assert.equal(notice.reply_markup, undefined);
+    assert.match(notice.text, reason);
+    assert.match(notice.text, /📦 replace 2\/3 номер/);
+    if (fields.PhoneRecipient) assert.match(notice.text, /Strapi/);
+    assert.ok(!notice.text.includes(flow.ttn));
+    assert.doesNotMatch(notice.text, /38050000000|Андрій|Шевчук|Галицька/);
+    await refreshTracking(strapi, flow.id);
+    await recover(flow);
+    assert.equal(warnings().length, count + 1);
+    assert.equal((await current(flow)).token, null);
+    assert.equal(buttons().length, 0);
+  }
+});
+
+test("a redirect without a new point is informational until the carrier names it", async () => {
+  carrier = ([ttn]) => [row(ttn, {
+    StatusCode: "104", CityRecipient: "Київ", WarehouseRecipientNumber: "", WarehouseRecipient: "",
+  })];
+  const flow = await register();
+  const notice = await waitFor(() => warnings()[0], "redirect notice");
+  assert.match(notice.text, /Переадресовано/);
+  assert.match(notice.text, /актуальний номер/);
+  assert.equal(notice.reply_markup, undefined);
+  await refreshTracking(strapi, flow.id);
+  assert.equal(warnings().length, 1);
+  carrier = ([ttn]) => [row(ttn, {
+    StatusCode: "104", PhoneRecipient: phone, RecipientFullName: "Петренко Іван",
+    CityRecipient: "Київ (Одеська обл.)", WarehouseRecipientNumber: "1", WarehouseRecipient: "Відділення №1",
+  })];
+  await refreshTracking(strapi, flow.id);
+  const saved = await opened(flow);
+  assert.match(saved.prompt.text, /Київська обл\./);
+  assert.match(saved.prompt.text, /Одеська обл\./);
+  assert.doesNotMatch(saved.prompt.text, /Звірте|Петренко|Іван/);
+  assert.equal(warnings().length, 2);
+});

@@ -17,6 +17,7 @@ const { confirmForward } = require("./delivery");
 const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header");
 const { createIncoming, LostClaim } = require("./incoming");
 const { linesMatchPost, recordThread } = require("./posts");
+const { handleReviewCallback, wakeShipmentReviews } = require("./shipment-reviews");
 const {
   PAYMENT_REPLIES,
   REPLIES,
@@ -260,7 +261,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return "note";
   };
 
-  const handleTracking = async (order, described, command, actor, isEdit, updateId, context) => {
+  const handleTracking = async (order, { described, thread, isEdit, updateId }, command, actor, context) => {
     const { messageId } = described;
     try {
       const orderId = order.id;
@@ -275,13 +276,15 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       const unchecked = command.kind === "verify" && trackingConfig(strapi).mode === "live" &&
         !["waiting", "problem", "shipped", "done"].includes(refreshed?.outcome);
       const result = await context.commit(() => applyTracking(strapi, orderId, command, {
-        messageId, comment, actor, admin, now, unchecked,
+        messageId, threadId: thread, groupId: config.groupId, channelId: config.channelId,
+        comment, actor, admin, now, unchecked,
         matchesPost: (current) => linesMatchPost(strapi, current), mismatch: REPLIES.itemsEdited,
       }));
       if (!result) return "ignored";
       const verified = await checkReceipt(orderId, async () =>
         await trackingEvent(strapi, messageId) ? "confirmed" : "missing");
       if (verified === "missing") throw new Error("Missing tracking result");
+      if (result.outcome === "tracking" && command.kind === "confirm") wakeShipmentReviews(strapi, orderId);
       if (result.text) await reply(messageId, result.text, { privateReply: true });
       return result.outcome ?? "ignored";
     } catch (error) {
@@ -305,7 +308,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
     if (incoming?.type === "tracking") {
       const actor = described.anonymous ? `chat:${senderChatId}` : `user:${described.authorId}`;
-      return handleTracking(order, described, incoming, actor, isEdit, updateId, context);
+      return handleTracking(order, event, incoming, actor, context);
     }
     const comment = await saveComment(strapi, order.id, described, { updateId, expected, check: context.check });
     if (comment.ignored) return "ignored";
@@ -336,6 +339,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     (messageId) => reply(messageId, REPLIES.exhausted, { privateReply: true }));
 
   const handle = async (update) => {
+    if (update?.callback_query) return handleReviewCallback(strapi, update.callback_query, { client, config, checkAdmin });
     const message = update?.message ?? update?.edited_message;
     if (config.ready === false || !message || message.chat?.id !== config.groupId) return "ignored";
     if (strapi.db.inTransaction()) throw new Error("Order updates require a committed transaction");

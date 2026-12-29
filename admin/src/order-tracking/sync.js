@@ -3,8 +3,10 @@
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { updateOrderStatus } = require("../api/order/utils/order-status");
+const { afterCommit } = require("../database/transaction");
 const { queueOrderReport } = require("../order-report/events");
 const { repairTrackingHeaders } = require("../order-telegram/refresh-worker");
+const { wakeShipmentReviews } = require("../order-telegram/shipment-reviews");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { STATUS } = require("../api/order/utils/order-domain");
 const { BLOCKED, reviewObservation, provenReceipt } = require("./evidence");
@@ -65,7 +67,7 @@ const countPrediction = ({ stages, identities, problems }, shipments, problem) =
 const withCurrentPoll = (strapi, snapshot, { now, live, signal }, work) => {
   const { order, state, at } = snapshot;
   const id = order.id;
-  return runLockedOrder(strapi, id, async ({ trx }) => {
+  return runLockedOrder(strapi, id, async ({ trx, onCommit }) => {
     const tracking = trx(TRACKING).where({ order_id: id });
     const current = await tracking.clone().first();
     if (!current || (live && (Number(current.poll_at) !== snapshot.pollId || trackingConfig(strapi).mode !== "live")) ||
@@ -74,7 +76,7 @@ const withCurrentPoll = (strapi, snapshot, { now, live, signal }, work) => {
 
     const checkedAt = now();
     if (signal?.aborted || checkedAt < at || checkedAt - at > 60_000) return "stale";
-    return work({ trx, tracking, current, checkedAt });
+    return work({ trx, onCommit, tracking, current, checkedAt });
   });
 };
 
@@ -105,7 +107,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
   const { id } = order;
   const key = recipientKey(order);
   let transition;
-  return withCurrentPoll(strapi, snapshot, options, async ({ trx, tracking, current, checkedAt }) => {
+  return withCurrentPoll(strapi, snapshot, options, async ({ trx, onCommit, tracking, current, checkedAt }) => {
     const reviews = options.live && (await readReviews(strapi, trx, [id])).get(id);
     const changes = [];
     const shipments = state.shipments.map((shipment) => {
@@ -130,6 +132,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     }
 
     for (const { entry, next, evidence } of changes) await updateEvidence(strapi, trx, entry, next, evidence);
+    if (changes.length) afterCommit({ trx, onCommit }, () => wakeShipmentReviews(strapi, id));
     const collectionChanged = await saveShipments(trx, id, shipments, key);
     if (done || ship) {
       transition = { shipments, changes };
@@ -154,11 +157,12 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
   }).catch(async (error) => {
     if (!transition) throw error;
     // The rollback released the order lock. A newer poll or manual edit may already have won.
-    await withCurrentPoll(strapi, snapshot, options, async ({ trx, tracking }) => {
+    await withCurrentPoll(strapi, snapshot, options, async ({ trx, onCommit, tracking }) => {
       const reviews = (await readReviews(strapi, trx, [id])).get(id);
       for (const { next, evidence } of transition.changes) {
         await updateEvidence(strapi, trx, reviews?.get(next.slot), next, evidence);
       }
+      if (transition.changes.length) afterCommit({ trx, onCommit }, () => wakeShipmentReviews(strapi, id));
       const collectionChanged = await saveShipments(trx, id, transition.shipments, key, state.shipments);
       await tracking.update({ failed_for: key });
       if (collectionChanged) queueOrderReport(strapi, id);

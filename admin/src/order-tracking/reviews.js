@@ -2,6 +2,7 @@
 
 const { createHash, randomBytes, randomUUID } = require("node:crypto");
 const { ORDER_UID, getTable, tableOf, runLockedOrder } = require("../api/order/utils/order-stock");
+const { afterCommit } = require("../database/transaction");
 const { ORDER_SHIPMENT_REVIEW_UID } = require("../order-telegram/content-types");
 const { getPostTables, parseJson } = require("../order-telegram/post-tables");
 const { readOrderTelegramConfig } = require("../order-telegram/settings");
@@ -118,6 +119,10 @@ const resetReviews = async (strapi, trx, orderId, { clearPositions, active }) =>
       await updateEvidence(strapi, trx, entry, { orderId, activeKey, slot, total, ttnKey, suffix, origin }, null);
     }
   }
+  if ([...entries.values()].some((entry) => entry.token && entry.messageId)) {
+    await strapi.db.transaction((context) => afterCommit(context, () =>
+      require("../order-telegram/shipment-reviews").wakeShipmentReviews(strapi, orderId)));
+  }
 };
 
 const reviewWarning = async (strapi, db, orderId) => {
@@ -190,6 +195,12 @@ const retry = (entry, now, seconds) => {
   return { ...released, readyAt: now + Math.max(delay, pause) };
 };
 
+const reviewPosition = async ({ trx, row, orders }, entry) => {
+  const active = entry.activeKey && ACTIVE.includes(row[orders.columns.orderStatus]);
+  const tracking = active && await trx(TRACKING).where({ order_id: entry.orderId }).first("total");
+  return { current: !!tracking && entry.slot <= tracking.total, total: tracking?.total ?? entry.total };
+};
+
 const claimReview = async (strapi, id, now = Date.now()) => {
   if (trackingConfig(strapi).mode !== "live") return null;
   const t = table(strapi);
@@ -208,17 +219,25 @@ const claimReview = async (strapi, id, now = Date.now()) => {
       return null;
     }
     const owner = randomUUID();
-    const tracking = entry.activeKey ? await trx(TRACKING).where({ order_id: orderId }).first("total") : null;
-    const total = tracking?.total ?? entry.total;
-    await saveReview(strapi, trx, { id, total, scope, attempts, owner, leaseUntil: now + LEASE_MS });
+    const { current, total } = await reviewPosition(context, entry);
+    const leaseUntil = now + LEASE_MS;
+    await saveReview(strapi, trx, { id, total, scope, attempts, owner, leaseUntil });
     const commentId = entry.origin?.threadId === scope.threadId ? entry.origin.commentId : null;
     return {
-      id, owner, orderId, slot, total, suffix, kind, scope, messageId, commentId, current: !!entry.activeKey,
+      id, owner, leaseUntil, orderId, slot, total, suffix, kind, scope, messageId, commentId, current,
       phase: evidence.phase, summary: evidence.summary, disputed: evidence.disputed,
       token: kind === "buttons" ? entry.token : null,
     };
   });
 };
+
+const canRetryReply = (strapi, job) => runLockedOrder(strapi, job.orderId, async (context) => {
+  const { trx } = context;
+  const t = table(strapi);
+  const entry = unpack(t.columns, await tableOf(trx, t).where({ id: job.id }).forUpdate().first());
+  return entry?.owner === job.owner && entry.delivery === job.kind && entry.orderId === job.orderId &&
+    await matchesBinding(context, entry) && !!await verifiedScope(strapi, trx, entry) && entry.leaseUntil > Date.now();
+});
 
 const finishReview = async (strapi, job, { messageId, failed, retryAfter, now = Date.now() } = {}) => {
   if (trackingConfig(strapi).mode !== "live") return false;
@@ -231,9 +250,11 @@ const finishReview = async (strapi, job, { messageId, failed, retryAfter, now = 
       await saveReview(strapi, trx, { id: entry.id, messageId, ...schedule("retired") });
       return false;
     }
-    if (entry.owner !== job.owner || entry.leaseUntil <= now || entry.delivery !== job.kind) {
-      // A late keyboard can overwrite an edit before its acknowledgment. Fence that owner too.
-      if (job.kind === "buttons" && job.messageId === entry.messageId && !entry.token) {
+    const position = !failed && job.kind === "rejected" && await reviewPosition(context, entry);
+    const obsolete = position && (position.current !== job.current || position.total !== job.total);
+    if (obsolete || entry.owner !== job.owner || entry.leaseUntil <= now || entry.delivery !== job.kind) {
+      // A late edit can overwrite a newer one before its acknowledgment. Fence that owner too.
+      if ((job.kind === "buttons" || obsolete) && job.messageId === entry.messageId && !entry.token) {
         const kind = entry.decision ? reserved(entry) ? "rejected" : "approved" : "retired";
         if (!entry.delivery || (entry.delivery === kind && entry.owner)) {
           await saveReview(strapi, trx, { id: entry.id, ...schedule(kind) });
@@ -255,6 +276,6 @@ const finishReview = async (strapi, job, { messageId, failed, retryAfter, now = 
 };
 
 module.exports = {
-  binding, claimReview, dueReviews, finishReview, matchesBinding, readReviews, reserved, resetReviews,
+  binding, canRetryReply, claimReview, dueReviews, finishReview, matchesBinding, readReviews, reserved, resetReviews,
   retireReview, reviewForToken, reviewWarning, saveReview, schedule, updateEvidence, verifiedScope, waybillKey,
 };

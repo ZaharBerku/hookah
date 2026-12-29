@@ -254,7 +254,7 @@ test("boot registers the webhook once with the three parameters", async () => {
       params: {
         url: "https://admin.example.test/api/order-telegram/webhook",
         secret_token: SECRET,
-        allowed_updates: ["message", "edited_message"],
+        allowed_updates: ["message", "edited_message", "callback_query"],
       },
     },
   ]);
@@ -2407,7 +2407,7 @@ test("shutdown waits for a binding wake and leaves subsequent work for the next 
     await Promise.all([wake, stop]);
   }
   assert.equal(await f.statusOf(order), CONFIRMED);
-  assert.equal((await forMessage(confirm).first()).is_edit, true);
+  assert.equal((await forMessage(confirm).first()).is_edit, dialect === "sqlite" ? 1 : true);
   await recoverIncomingOrders(strapi);
   assert.equal(await f.statusOf(order), SHIPPED);
 });

@@ -13,7 +13,7 @@ const { resetOrderTelegramHandler } = require("../src/order-telegram/webhook");
 const { readReviews } = require("../src/order-tracking/reviews");
 const { startTracking, stopTracking, refreshTracking } = require("../src/order-tracking/scheduler");
 const { readTracking, SHIPMENTS, TRACKING } = require("../src/order-tracking/store");
-const { TelegramError } = require("../src/telegram/client");
+const { TelegramError, TIMED_OUT } = require("../src/telegram/client");
 
 const groupId = -1001000000002;
 const channelId = -1001000000001;
@@ -320,19 +320,27 @@ test("approval acknowledges while the previous poll is waiting and queues one fr
 const recover = (flow) => require("../src/order-telegram/shipment-reviews")
   .recoverShipmentReviews(strapi, { orderId: flow.id });
 const dueNow = (flow) => reviews().where("order_id", flow.id).update({ ready_at: 0 });
+const idle = () => waitFor(() => startOrderRefreshes(strapi).active.size === 0, "delivery completion");
+const retryNow = async (flow) => {
+  await dueNow(flow);
+  await recover(flow);
+};
 const paused = (flow) => waitFor(async () => {
   const entry = await current(flow);
   return entry?.readyAt > Date.now() && !entry.owner && entry;
 }, "retry delay");
 const sending = (method, params) => method === "sendMessage" && params.text.startsWith("⚠️");
 const missing = () => new TelegramError("Telegram answered HTTP 400: Bad Request: message to be replied not found", 400);
+const deleted = () => new TelegramError("Telegram answered HTTP 400: Bad Request: message to edit not found", 400);
 const targets = () => warnings().map((reply) => reply.reply_parameters.message_id);
 const moveThread = (flow, thread) => post({ message: {
   message_id: thread, chat, date, is_automatic_forward: true,
   forward_origin: { type: "channel", chat: { id: channelId, type: "channel" }, message_id: flow.channelMessageId, date },
 } });
 
-test("only a missing comment permits a fallback and both failed replies stay threaded", async () => {
+test("only a missing comment permits a fallback and both failed replies stay threaded", async (t) => {
+  const logs = [];
+  t.mock.method(strapi.log, "warn", (...args) => logs.push(args));
   let failure = new TelegramError("Bad Request: unrelated", 400);
   client.intercept = (method, params) => {
     if (sending(method, params) && failure) throw failure;
@@ -340,7 +348,7 @@ test("only a missing comment permits a fallback and both failed replies stay thr
   const flow = await register();
   await paused(flow);
   assert.deepEqual(targets(), [flow.commentId]);
-  failure = new TelegramError("Forbidden", 403);
+  failure = new TelegramError("Forbidden private-text " + phone + " " + flow.ttn + " " + config.botToken, 403);
   await dueNow(flow);
   await recover(flow);
   assert.deepEqual(targets(), [flow.commentId, flow.commentId]);
@@ -358,9 +366,16 @@ test("only a missing comment permits a fallback and both failed replies stay thr
   assert.equal(saved.prompt.reply_parameters.message_id, flow.thread);
   assert.deepEqual(targets().slice(4), [flow.commentId, flow.thread]);
   assert.ok(warnings().every((reply) => reply.chat_id === groupId && !reply.reply_parameters.allow_sending_without_reply));
+  for (const code of [400, 403]) assert.ok(logs.some((args) => String(args).includes("Order " + flow.id) &&
+    String(args).includes("prompt") && String(args).includes("HTTP " + code)));
+  for (const value of ["private-text", phone, flow.ttn, config.botToken, (await current(flow)).token]) {
+    assert.ok(!JSON.stringify(logs).includes(value));
+  }
 });
 
-test("a moved discussion blocks fallback and a changed channel or group cannot redirect a retry", async () => {
+test("a moved discussion blocks fallback and a changed channel or group cannot redirect a retry", async (t) => {
+  const logs = [];
+  t.mock.method(strapi.log, "warn", (message) => logs.push(message));
   const pending = Promise.withResolvers();
   client.intercept = async (method, params) => {
     if (sending(method, params)) {
@@ -380,8 +395,10 @@ test("a moved discussion blocks fallback and a changed channel or group cannot r
   assert.deepEqual(targets(), [flow.commentId]);
   client.intercept = undefined;
   await reviews().update({ lease_until: 0, ready_at: 0 });
+  logs.length = 0;
   await startOrderRefreshes(strapi).tick();
   assert.deepEqual(targets(), [flow.commentId]);
+  assert.ok(logs.some((message) => message.includes("Order " + flow.id) && message.includes("prompt")));
   await moveThread(flow, flow.thread);
   for (const change of [{ channelId: channelId - 10 }, { groupId: groupId - 10 }]) {
     strapi.config.set("order-telegram", { ...config, ...change });
@@ -533,6 +550,172 @@ test("a lost keyboard and terminal acknowledgment retry only the saved message w
   assert.equal(warnings().length, 1);
 });
 
+for (const kind of ["approved", "rejected", "retired"]) {
+  test("a deleted " + kind + " reply settles without another edit or post", async (t) => {
+    const logs = [];
+    t.mock.method(strapi.log, "warn", (message) => logs.push(message));
+    const flow = await openReviewInDiscussion();
+    const { id } = await current(flow);
+    client.intercept = (method, params) => {
+      if (method === "editMessageText" && params.message_id === flow.prompt.message_id) throw deleted();
+    };
+    if (kind === "retired") await f.updateOrder(flow, { department: "Відділення №9" });
+    else await click(flow, kind === "approved" ? "yes" : "no");
+    await terminal(flow);
+    await idle();
+    await retryNow(flow);
+    const saved = await reviews().where({ id }).first();
+    assert.equal(saved.delivery, null);
+    assert.equal(saved.owner, null);
+    assert.equal(saved.token, null);
+    if (kind === "retired") assert.equal(saved.active_key, null);
+    else assert.equal((await current(flow)).decision.action, kind === "approved" ? "yes" : "no");
+    assert.equal(edits().length, 2);
+    assert.equal(warnings().length, 1);
+    assert.ok(logs.some((message) => message.includes("Order " + flow.id) && message.includes(kind) && message.includes("400")));
+  });
+}
+
+test("a deleted keyboard target gets one fresh anchored prompt and only its new message can vote", async () => {
+  client.intercept = (method, params) => {
+    if (method === "editMessageText" && params.chat_id === groupId && buttons().length === 1) throw deleted();
+  };
+  const flow = await register();
+  const original = await waitFor(() => buttons()[0], "first keyboard");
+  await idle();
+  await retryNow(flow);
+  const saved = await opened(flow, 1);
+  assert.deepEqual(targets(), [flow.commentId, flow.commentId]);
+  assert.notEqual(saved.prompt.message_id, original.message_id);
+  assert.equal(saved.prompt.message_id, (await current(flow)).messageId);
+  assert.equal(warnings()[0].text, warnings()[1].text);
+  await click({ ...flow, prompt: original }, "yes");
+  assert.equal((await current(flow)).decision, null);
+  await click(saved, "no");
+  assert.equal((await current(flow)).decision.action, "no");
+  assert.ok(client.calls.every((call) => !call.locked));
+});
+
+test("an unrelated bad request and a permission failure keep the same keyboard target retryable", async () => {
+  let error = new TelegramError("Bad Request: can't parse entities", 400);
+  client.intercept = (method, params) => {
+    if (method === "editMessageText" && params.chat_id === groupId && error) throw error;
+  };
+  const flow = await register();
+  const first = await paused(flow);
+  error = new TelegramError("message to edit not found", 403);
+  await retryNow(flow);
+  assert.equal((await paused(flow)).messageId, first.messageId);
+  error = null;
+  await retryNow(flow);
+  const saved = await opened(flow, 2);
+  assert.equal(saved.prompt.message_id, first.messageId);
+  assert.equal(warnings().length, 1);
+});
+
+test("a replacement receipt cannot restore the deleted message id", async () => {
+  client.intercept = (method, params, result) => {
+    if (method === "editMessageText" && params.chat_id === groupId) throw deleted();
+    if (sending(method, params) && buttons().length) return { ...result, message_id: buttons()[0].message_id };
+  };
+  const flow = await register();
+  await waitFor(() => buttons()[0], "first keyboard");
+  await idle();
+  await retryNow(flow);
+  assert.equal(warnings().length, 2);
+  assert.equal(buttons().length, 1);
+  assert.equal((await current(flow)).messageId, null);
+  await click({ ...flow, prompt: buttons()[0] }, "yes");
+  assert.equal((await current(flow)).decision, null);
+});
+
+test("repeatedly deleted keyboards stop after one replacement and leave the evidence unresolved", async () => {
+  client.intercept = (method, params) => {
+    if (method === "editMessageText" && params.chat_id === groupId) throw deleted();
+  };
+  const flow = await register();
+  await waitFor(() => buttons()[0], "first keyboard");
+  await stopOrderRefreshes(strapi);
+  await dueNow(flow);
+  await startOrderRefreshes(strapi).tick();
+  for (let i = 0; i < 3; i++) await retryNow(flow);
+  await refreshTracking(strapi, flow.id);
+  await idle();
+  assert.deepEqual(targets(), [flow.commentId, flow.commentId]);
+  assert.equal(buttons().length, 2);
+  assert.notEqual(buttons()[0].message_id, buttons()[1].message_id);
+  for (const prompt of buttons()) await click({ ...flow, prompt }, "yes");
+  const saved = await current(flow);
+  assert.equal(saved.messageId, null);
+  assert.equal(saved.delivery, null);
+  assert.equal(saved.evidence.phase, "pending");
+  assert.equal(saved.decision, null);
+  assert.equal(await f.statusOf(flow), PROCESSING);
+});
+
+test("a late missing keyboard cannot disturb a decision or replace its final edit", async () => {
+  const pending = Promise.withResolvers();
+  client.intercept = async (method, params) => {
+    if (method === "editMessageText" && params.reply_markup?.inline_keyboard.length) {
+      await pending.promise;
+      throw deleted();
+    }
+  };
+  const flow = await register();
+  try {
+    const prompt = await waitFor(() => buttons()[0], "first keyboard");
+    await click({ ...flow, prompt }, "no");
+    await waitFor(async () => (await current(flow)).delivery === null, "terminal edit");
+  } finally {
+    pending.resolve();
+  }
+  await idle();
+  await retryNow(flow);
+  assert.equal((await current(flow)).decision.action, "no");
+  assert.equal(warnings().length, 1);
+  assert.equal(edits().length, 2);
+});
+
+test("a timed-out keyboard applied after a decision is repaired once across a restart without a new vote", async () => {
+  let late, visible;
+  client.intercept = (method, params) => {
+    if (method !== "editMessageText" || params.chat_id !== groupId) return;
+    if (!late) {
+      late = params;
+      throw new TelegramError(TIMED_OUT);
+    }
+    visible = params;
+  };
+  const flow = await register();
+  await paused(flow);
+  await retryNow(flow);
+  const saved = await opened(flow, 1);
+  await click(saved, "no");
+  await terminal(saved);
+  await idle();
+  const final = visible;
+  const { decision, readyAt } = await current(flow);
+  assert.equal(decision.action, "no");
+  assert.deepEqual(final.reply_markup.inline_keyboard, []);
+  visible = late;
+  await click(saved, "yes");
+  await recover(flow);
+  assert.equal(edits().length, 3);
+  await stopOrderRefreshes(strapi);
+  await dueNow(flow);
+  await startOrderRefreshes(strapi).tick();
+  assert.equal(visible.reply_markup.inline_keyboard.length, 0);
+  assert.deepEqual(visible, final);
+  assert.ok(readyAt > Date.now());
+  await retryNow(flow);
+  assert.equal(edits().length, 4);
+  assert.equal(warnings().length, 1);
+  assert.equal(answers().length, 2);
+  assert.deepEqual((await current(flow)).decision, decision);
+  assert.equal((await current(flow)).delivery, null);
+  assert.deepEqual((await readTracking(f.db, flow.id)).shipments, []);
+});
+
 test("a late keyboard during a terminal edit triggers another edit without a second decision", async () => {
   const keyboard = Promise.withResolvers();
   const terminalEdit = Promise.withResolvers();
@@ -617,23 +800,39 @@ test("an in-flight rejection uses the corrected shipment count in the replacemen
   assert.match(edits().at(-1).text, /📦 2\/2 номер/);
 });
 
-test("a mismatched Telegram send receipt can never receive an active keyboard", async () => {
-  client.intercept = (method, params, result) => {
-    if (sending(method, params)) return { ...result, from: { ...bot, id: bot.id + 1 } };
-  };
-  const flow = await register();
-  await waitFor(async () => (await current(flow))?.attempts > 0 || buttons().length, "Telegram receipt");
-  await waitFor(() => startOrderRefreshes(strapi).active.size === 0, "delivery completion");
-  assert.equal(buttons().length, 0);
-  assert.equal((await paused(flow)).messageId, null);
-  client.intercept = (method, params, result) => {
-    if (sending(method, params)) return { ...result, message_thread_id: flow.thread + 1 };
-  };
-  await dueNow(flow);
-  await recover(flow);
-  assert.equal(buttons().length, 0);
-  assert.equal((await current(flow)).messageId, null);
-});
+for (const [field, change] of [
+  ["sender", () => ({ from: { ...bot, id: bot.id + 1 } })],
+  ["anonymous sender", () => ({ sender_chat: chat })],
+  ["thread", () => ({ message_thread_id: next() })],
+  ["chat", () => ({ chat: { ...chat, id: groupId - 10 } })],
+  ["reply target", () => ({ reply_to_message: { message_id: next() } })],
+  ["reply chat", (params) => ({ reply_to_message: { ...params.reply_parameters, chat: { id: groupId - 1 } } })],
+  ["message", (params) => ({ message_id: params.reply_parameters.message_id })],
+]) {
+  test("a mismatched Telegram send receipt for the " + field + " cannot trigger buttons or duplicate posts", async (t) => {
+    const logs = [];
+    t.mock.method(strapi.log, "warn", (...args) => logs.push(args));
+    client.intercept = (method, params, result) => {
+      if (sending(method, params)) return { ...result, ...change(params), text: "private-text " + phone };
+    };
+    const flow = await register();
+    await waitFor(() => warnings()[0], "Telegram receipt");
+    await idle();
+    await refreshTracking(strapi, flow.id);
+    for (let i = 0; i < 4; i++) await retryNow(flow);
+    const saved = await current(flow);
+    assert.equal(warnings().length, 1);
+    assert.equal(buttons().length, 0);
+    assert.equal(saved.messageId, null);
+    assert.equal(saved.delivery, null);
+    assert.equal(saved.evidence.phase, "pending");
+    assert.equal(saved.decision, null);
+    assert.ok(logs.some((args) => String(args).includes("Order " + flow.id) && String(args).includes("prompt")));
+    for (const value of ["private-text", phone, flow.ttn, config.botToken, saved.token]) {
+      assert.ok(!JSON.stringify(logs).includes(value));
+    }
+  });
+}
 
 test("identity conflicts and terminal documents give private replacement instructions only once", async () => {
   for (const [fields, reason] of [

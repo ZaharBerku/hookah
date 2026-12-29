@@ -428,6 +428,33 @@ test("delivery leases survive retries and do not invalidate a concurrent carrier
   assert.equal((await claim(id, now)).kind, "approved");
 });
 
+test("only the current lease and recipient can reissue a missing keyboard target", async () => {
+  const { order } = await pending();
+  const [id] = await due();
+  const messageId = ++sequence;
+  await finish(await claim(id), { messageId });
+  const expired = await claim(id);
+  const now = at + 80000;
+  const active = await claim(id, now);
+  assert.equal(await finish(expired, { missing: true, now }), false);
+  assert.equal((await read(order)).owner, active.owner);
+  assert.equal(await finish({ ...active, token: null }, { missing: true, now }), false);
+  await recordThread(strapi, { channelMessageId: order.channelMessageId, threadMessageId: ++sequence });
+  assert.equal(await finish(active, { missing: true, now }), false);
+  await recordThread(strapi, { channelMessageId: order.channelMessageId, threadMessageId: order.threadId });
+  await f.orders().where({ id: order.id }).update({ phone_number: "380500000003" });
+  assert.equal(await finish(active, { missing: true, now }), false);
+  assert.equal((await read(order)).messageId, messageId);
+  await f.orders().where({ id: order.id }).update({ phone_number: phone });
+  assert.equal(await finish(active, { missing: true, now }), true);
+  const replacement = await claim(id, now);
+  assert.equal(replacement.kind, "prompt");
+  assert.equal(replacement.messageId, null);
+  assert.equal(replacement.token, null);
+  assert.equal(await finish(active, { missing: true, now }), false);
+  assert.equal((await read(order)).owner, replacement.owner);
+});
+
 test("one-time notices block votes and survive a repeated old or deleted document", async () => {
   for (const [phase, fields] of [["old", { DateCreated: "17-12-2026 13:00:00" }], ["deleted", { StatusCode: "2" }]]) {
     const order = await makeOrder();
@@ -539,6 +566,34 @@ test("a stale keyboard acknowledgment after a terminal edit schedules repair wit
   assert.equal(await finish(buttons), false);
   assert.equal((await claim(id)).kind, "approved");
   assert.equal((await decide(args)).outcome, "stale");
+});
+
+test("an optional repair after a timed-out keyboard cannot retry forever after a confirmed final edit", async () => {
+  const { order } = await pending();
+  const [id] = await due();
+  const messageId = ++sequence;
+  await finish(await claim(id), { messageId });
+  const buttons = await claim(id);
+  await finish(buttons, { failed: true, uncertain: true });
+  const args = { ...chat, threadId: order.threadId, messageId, actorId: 501, action: "no", token: buttons.token };
+  assert.equal((await decide(args)).outcome, "rejected");
+  let now = at;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    assert.equal(await finish(await claim(id, now), { failed: true, now }), true);
+    now += 120000;
+  }
+  assert.equal(await finish(await claim(id, now), { now }), true);
+  assert.deepEqual(await due(now), []);
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    now += 120000;
+    const repair = await claim(id, now);
+    assert.equal(repair.kind, "rejected");
+    assert.equal(repair.messageId, messageId);
+    assert.equal(await finish(repair, { failed: true, retryAfter: 30, now }), true);
+    assert.deepEqual(await due(now + 29999), []);
+  }
+  assert.deepEqual(await due(at + 86400000), []);
+  assert.equal((await read(order)).decision.action, "no");
 });
 
 test("a late keyboard during a leased terminal edit leaves one repair despite the older acknowledgment", async () => {

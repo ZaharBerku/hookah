@@ -9,6 +9,7 @@ const { readOrderTelegramConfig } = require("../order-telegram/settings");
 const { ACTIVE, RECIPIENT_FIELDS, SHIPMENTS, TRACKING, recipientKey, trackingConfig } = require("./store");
 
 const LEASE_MS = 60_000;
+const MAX_REPAIR_ATTEMPTS = 3;
 const fields = [
   "activeKey", "orderId", "slot", "total", "ttnKey", "suffix", "origin", "evidence", "token", "scope",
   "messageId", "decision", "positions", "delivery", "owner", "leaseUntil", "readyAt", "attempts",
@@ -162,7 +163,7 @@ const verifiedScope = async (strapi, trx, entry) => {
   const duplicate = await t.posts(trx).where(c.channelId, channelId).where(c.threadMessageId, threadId)
     .whereNot("id", post.id).first("id");
   if (duplicate) return null;
-  return { groupId, channelId, threadId, postId: post.id, channelMessageId };
+  return { ...entry.scope, groupId, channelId, threadId, postId: post.id, channelMessageId };
 };
 
 const matchesBinding = async ({ trx, row, orders }, entry) => {
@@ -216,6 +217,8 @@ const claimReview = async (strapi, id, now = Date.now()) => {
     const attempts = entry.attempts + 1;
     if (!scope || (active && !await matchesBinding(context, entry))) {
       await saveReview(strapi, trx, { id, attempts, ...retry({ attempts }, now) });
+      const reason = scope ? "shipment changed" : "no verified discussion";
+      strapi.log.warn(`Order ${orderId} shipment review ${kind} deferred: ${reason}`);
       return null;
     }
     const owner = randomUUID();
@@ -239,7 +242,8 @@ const canRetryReply = (strapi, job) => runLockedOrder(strapi, job.orderId, async
     await matchesBinding(context, entry) && !!await verifiedScope(strapi, trx, entry) && entry.leaseUntil > Date.now();
 });
 
-const finishReview = async (strapi, job, { messageId, failed, retryAfter, now = Date.now() } = {}) => {
+const finishReview = async (strapi, job, result = {}) => {
+  const { messageId, failed, retryAfter, missing, invalidReceipt, uncertain, now = Date.now() } = result;
   if (trackingConfig(strapi).mode !== "live") return false;
   const t = table(strapi);
   return runLockedOrder(strapi, job.orderId, async (context) => {
@@ -250,11 +254,11 @@ const finishReview = async (strapi, job, { messageId, failed, retryAfter, now = 
       await saveReview(strapi, trx, { id: entry.id, messageId, ...schedule("retired") });
       return false;
     }
-    const position = !failed && job.kind === "rejected" && await reviewPosition(context, entry);
+    const position = !failed && !missing && job.kind === "rejected" && await reviewPosition(context, entry);
     const obsolete = position && (position.current !== job.current || position.total !== job.total);
     if (obsolete || entry.owner !== job.owner || entry.leaseUntil <= now || entry.delivery !== job.kind) {
       // A late edit can overwrite a newer one before its acknowledgment. Fence that owner too.
-      if ((job.kind === "buttons" || obsolete) && job.messageId === entry.messageId && !entry.token) {
+      if (!missing && (job.kind === "buttons" || obsolete) && job.messageId === entry.messageId && !entry.token) {
         const kind = entry.decision ? reserved(entry) ? "rejected" : "approved" : "retired";
         if (!entry.delivery || (entry.delivery === kind && entry.owner)) {
           await saveReview(strapi, trx, { id: entry.id, ...schedule(kind) });
@@ -262,14 +266,29 @@ const finishReview = async (strapi, job, { messageId, failed, retryAfter, now = 
       }
       return false;
     }
-    if (!await verifiedScope(strapi, trx, entry)) return false;
+    if (entry.messageId !== job.messageId || !await verifiedScope(strapi, trx, entry)) return false;
+    const repair = entry.scope.keyboardRepair;
     let changes;
-    if (failed) changes = retry(entry, now, retryAfter);
-    else if (["prompt", "notice"].includes(entry.delivery)) {
-      if (!positiveId(messageId) || !await matchesBinding(context, entry)) return false;
+    if (failed) {
+      const exhausted = repair === "scheduled" && entry.attempts >= MAX_REPAIR_ATTEMPTS;
+      changes = exhausted ? schedule(null) : retry(entry, now, retryAfter);
+      if (job.kind === "buttons" && uncertain) {
+        changes.scope = { ...entry.scope, keyboardRepair: "needed" };
+      }
+    } else if (["prompt", "notice"].includes(entry.delivery)) {
+      if (!await matchesBinding(context, entry) || (!invalidReceipt && !positiveId(messageId))) return false;
       // Send without a keyboard. Only the message committed here may receive buttons.
-      changes = { messageId, ...schedule(entry.delivery === "prompt" ? "buttons" : null) };
+      changes = invalidReceipt ? schedule(null) : { messageId, ...schedule(entry.delivery === "prompt" ? "buttons" : null) };
+    } else if (missing && job.kind === "buttons") {
+      if (!entry.token || entry.token !== job.token || entry.decision || entry.evidence?.phase !== "pending" ||
+        !await matchesBinding(context, entry)) return false;
+      const scope = { ...entry.scope, missingMessageId: entry.messageId, keyboardRepair: null };
+      changes = { scope, messageId: null, ...schedule(entry.scope.missingMessageId ? null : "prompt") };
+    } else if (!missing && !entry.token && repair === "needed") {
+      // A timed-out keyboard can still arrive after the final edit. Replay that edit once.
+      changes = { ...schedule(job.kind), readyAt: now + LEASE_MS, scope: { ...entry.scope, keyboardRepair: "scheduled" } };
     } else changes = schedule(null);
+    if (repair && !entry.token && changes.delivery === null) changes.scope = { ...entry.scope, keyboardRepair: null };
     await saveReview(strapi, trx, { id: entry.id, ...changes });
     return true;
   });

@@ -1,6 +1,7 @@
 "use strict";
 
-const { botIdOf } = require("../telegram/client");
+const { botIdOf, TelegramError } = require("../telegram/client");
+const { failureText } = require("../telegram/failure");
 const { canRetryReply, claimReview, dueReviews, finishReview } = require("../order-tracking/reviews");
 const { trackingConfig } = require("../order-tracking/store");
 const { workers } = require("./refresh-queue");
@@ -17,17 +18,22 @@ const currentConfig = (strapi, config) => {
 const botAuthor = (from, config) => from?.is_bot === true &&
   positiveId(from.id) && String(from.id) === botIdOf(config.botToken);
 
-const inDiscussion = (message, job, config) => positiveId(message?.message_id) &&
-  (!message.chat || message.chat.id === job.scope.groupId) && (!message.from || botAuthor(message.from, config)) &&
+const inDiscussion = (message, job) => positiveId(message?.message_id) &&
+  (!message.chat || message.chat.id === job.scope.groupId) &&
   (message.message_thread_id == null || message.message_thread_id === job.scope.threadId);
+
+const botMessage = (message, job, config) => inDiscussion(message, job) &&
+  !message.sender_chat && (!message.from || botAuthor(message.from, config));
 
 const send = async (client, config, job, replyTo) => {
   const sent = await client.call("sendMessage", {
     chat_id: job.scope.groupId, text: reviewText(job), reply_parameters: { message_id: replyTo },
   });
-  if (!inDiscussion(sent, job, config) || sent.message_id === replyTo ||
-    (sent.reply_to_message && sent.reply_to_message.message_id !== replyTo)) {
-    return { failed: true };
+  const target = sent?.reply_to_message;
+  if (!botMessage(sent, job, config) || sent.message_id === job.scope.missingMessageId ||
+    sent.message_id === job.scope.threadId || sent.message_id === job.commentId ||
+    (target && (!inDiscussion(target, job) || target.message_id !== replyTo))) {
+    return { invalidReceipt: true };
   }
   return { messageId: sent.message_id };
 };
@@ -54,34 +60,47 @@ const edit = async (client, config, job) => {
       chat_id: job.scope.groupId, message_id: job.messageId, text: reviewText(job),
       reply_markup: { inline_keyboard: keyboard },
     });
-    if (edited !== true && (!inDiscussion(edited, job, config) || edited.message_id !== job.messageId)) {
+    if (edited !== true && (!botMessage(edited, job, config) || edited.message_id !== job.messageId)) {
       return { failed: true };
     }
   } catch (error) {
+    if (error instanceof TelegramError && error.status === 400 &&
+      /^(?:Telegram answered HTTP 400: )?(?:Bad Request: )?message to edit not found\.?$/i.test(error.message)) {
+      return { missing: true };
+    }
     if (error?.status !== 400 || !/message is not modified/i.test(error.message)) throw error;
   }
   return {};
 };
 
 const deliver = async (strapi, id, signal) => {
-  // Only a second claim on the persisted message can obtain a button token.
-  for (let pass = 0; pass < 3 && !signal?.aborted; pass++) {
+  // Allow one replacement send/edit pair and a late edit repair. Only a persisted message can get buttons.
+  for (let pass = 0; pass < 5 && !signal?.aborted; pass++) {
     const job = await claimReview(strapi, id);
     if (!job) return;
     const config = readOrderTelegramConfig(strapi);
     const client = orderTelegramClient(strapi);
     if (signal?.aborted || !client || job.leaseUntil <= Date.now() || !currentConfig(strapi, config) ||
       job.scope.groupId !== config.groupId || job.scope.channelId !== config.channelId) return;
+    const warn = (reason) => strapi.log.warn(`Order ${job.orderId} shipment review ${job.kind}: ${reason}`);
     let result;
     try {
       result = job.kind === "prompt" || job.kind === "notice"
         ? await reply(strapi, client, config, job, signal) : await edit(client, config, job);
       if (!currentConfig(strapi, config)) result.failed = true;
+      if (result.missing) warn("Telegram edit target missing (HTTP 400)");
+      else if (result.invalidReceipt) warn("Inconsistent Telegram send receipt");
+      else if (result.failed) warn("Delivery could not be verified");
     } catch (error) {
-      result = { failed: true, retryAfter: error?.retryAfter };
+      warn(error instanceof TelegramError ? failureText(error) : "Telegram request failed");
+      result = {
+        failed: true, retryAfter: error?.retryAfter, uncertain: error instanceof TelegramError && error.status == null,
+      };
     }
     const saved = await finishReview(strapi, job, result);
-    if (saved && (job.kind !== "prompt" || result.failed)) return;
+    const attach = job.kind === "prompt" && result.messageId;
+    const replace = job.kind === "buttons" && result.missing;
+    if (saved && (result.failed || !(attach || replace))) return;
   }
 };
 

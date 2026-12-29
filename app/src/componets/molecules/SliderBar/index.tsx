@@ -64,6 +64,7 @@ const SliderBar: FC<SliderBarProps> = ({
     openTop(price) ? `${formatPrice(price)}+` : handleLabel(price);
   const moved = useRef<PriceRange | null>(null);
   const priceRange = shownPriceRange(currentValue, min, max);
+  const shown = isPrice ? priceRange : currentValue;
   const marks = isPrice ? typedPriceMarks(priceRange, min, max) : undefined;
   // rc-slider measures a drag from its start, so the start price stays a mark until the end.
   const [dragMarks, setDragMarks] = useState<typeof marks>();
@@ -117,9 +118,10 @@ const SliderBar: FC<SliderBarProps> = ({
         tabIndex={tabIndex}
         onChange={handleChange}
         onChangeComplete={handleChangeComplete}
-        value={currentValue}
+        value={shown}
         disabled={disabled}
-        pushable={true}
+        // `true` keeps the handles a whole step apart, which pushes a typed price off its value.
+        pushable={1}
         step={isPrice ? priceStep(min, max) : undefined}
         marks={dragMarks ?? marks}
         onBeforeChange={() => setDragMarks(marks)}
@@ -139,8 +141,8 @@ const SliderBar: FC<SliderBarProps> = ({
         }}
         handleStyle={
           {
-            ["--before-text-1"]: `"${handleLabel(currentValue?.at(0) ?? min)}"`,
-            ["--before-text-2"]: `"${topLabel(currentValue?.at(1) ?? max)}"`
+            ["--before-text-1"]: `"${handleLabel(shown?.at(0) ?? min)}"`,
+            ["--before-text-2"]: `"${topLabel(shown?.at(1) ?? max)}"`
           } as any
         }
         dotStyle={{ border: "none", backgroundColor: "transparent" }}

@@ -5,6 +5,8 @@ import { test } from "node:test";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const React = appRequire("react");
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+const RealSlider = appRequire("rc-slider").default;
 const load = createLoader({});
 const {
   parsePriceText,
@@ -204,6 +206,88 @@ test("the address gets the last price of a drag, not the one it started from", (
   assert.deepEqual(written, [
     { "price.between": [0, 1900], "price.gte": undefined }
   ]);
+});
+
+// The bar as the server renders it, on the real slider; a key on a handle moves it by one step.
+const mountBar = (price) => {
+  const values = { price: { ...price } };
+  const handles = [];
+  const Slider = (props) =>
+    React.createElement(RealSlider, {
+      ...props,
+      handleRender: (node, { index }) => {
+        handles[index] = node.props;
+        return node;
+      }
+    });
+  const { SliderBar } = createLoader({
+    formik: {
+      useFormikContext: () => ({
+        values,
+        setFieldValue: (name, value) => {
+          values.price[name.split(".")[1]] = value;
+        }
+      })
+    },
+    "next-intl": { useTranslations: () => (key) => key },
+    "rc-slider": { __esModule: true, default: Slider },
+    "@/hooks": { useURLParams: () => ({ updateURLParamsMany: () => {} }) },
+    "@/hooks/useFilterUrlSync": { useFilterUrlSync: () => false }
+  })(resolve(src, "componets/molecules/SliderBar/index.tsx"));
+  const html = renderToStaticMarkup(
+    React.createElement(SliderBar, {
+      name: "price.between",
+      min: MIN,
+      max: MAX
+    })
+  );
+  const press = (index, which) =>
+    handles[index].onKeyDown({ which, preventDefault: () => {} });
+  return {
+    values,
+    html,
+    stepUp: (index) => press(index, 39),
+    stepDown: (index) => press(index, 37),
+    positions: () =>
+      Array.from(html.matchAll(/aria-valuenow="(\d+)"/g), ([, at]) =>
+        Number(at)
+      )
+  };
+};
+
+test("a handle moved next to a typed price leaves that price as typed", () => {
+  const low = mountBar({ between: [1800, 1933] });
+  low.stepUp(0);
+  assert.deepEqual(low.values.price.between, [1900, 1933]);
+
+  const high = mountBar({ between: [2239, 2400] });
+  high.stepDown(1);
+  assert.deepEqual(high.values.price.between, [2239, 2300]);
+
+  const top = mountBar({ between: [9800, 9999] });
+  top.stepUp(0);
+  assert.deepEqual(
+    top.values.price,
+    { between: [9900, 9999], gte: undefined },
+    "the typed top limit is not lifted"
+  );
+});
+
+test("a handle that reaches the other one still pushes it on", () => {
+  const { values, stepUp } = mountBar({ between: [1900, 1933] });
+  stepUp(0);
+  assert.deepEqual(values.price.between, [1933, 2000]);
+});
+
+test("the slider stands where the fields say", () => {
+  const open = mountBar({});
+  assert.deepEqual(open.positions(), [MIN, MAX]);
+  assert.match(open.html, /aria-valuetext="10000\+"/);
+
+  const swapped = mountBar({ between: [3000, 1000] });
+  assert.deepEqual(swapped.positions(), [1000, 3000]);
+  assert.match(swapped.html, /--before-text-1:&quot;1000&quot;/);
+  assert.match(swapped.html, /--before-text-2:&quot;3000&quot;/);
 });
 
 test("the price chip names the limit and resets only the price", (t) => {

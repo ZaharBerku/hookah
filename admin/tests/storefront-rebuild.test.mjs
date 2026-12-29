@@ -279,6 +279,28 @@ describe("warmPaths", () => {
       await new Promise((done) => site.close(done));
     }
   });
+
+  test("names each page the site answered, also a missing one, with the time its request started", async () => {
+    const site = createServer((request, response) => {
+      response.writeHead(request.url === "/gone" ? 404 : 200);
+      response.end("ok");
+    });
+    await new Promise((done) => site.listen(0, "127.0.0.1", done));
+    const served = [];
+    const startedAt = Date.now();
+    try {
+      await warmPaths({ log: { info: () => {} } }, `http://127.0.0.1:${site.address().port}`)(
+        ["/a", "/gone"],
+        new AbortController().signal,
+        (path, at) => served.push({ path, at }),
+      );
+      assert.deepEqual(served.map(({ path }) => path).sort(), ["/a", "/gone"]);
+      for (const { at } of served) assert.ok(at >= startedAt && at <= Date.now(), `${at}`);
+    } finally {
+      site.closeAllConnections();
+      await new Promise((done) => site.close(done));
+    }
+  });
 });
 
 describe("the run's log line", () => {
@@ -307,6 +329,7 @@ describe("the run's log line", () => {
 
 describe("createPageRebuilder", () => {
   const product = (odId) => ({ odId, compositeId: `${odId}-item` });
+  const page = (odId) => `/uk/hookah/alpha/${odId}-item`;
 
   const harness = ({ resolveWith, warmWith } = {}) => {
     const timers = [];
@@ -323,10 +346,11 @@ describe("createPageRebuilder", () => {
         if (resolveWith) return resolveWith(scope, signal);
         return scope.products.map(({ compositeId }) => `/uk/hookah/alpha/${compositeId}`);
       },
-      warm: async (paths, signal) => {
+      warm: async (paths, signal, onServed) => {
         warmed.push(paths);
         warmedAt.push(clock.now);
-        if (warmWith) await warmWith(paths, signal);
+        if (warmWith) await warmWith(paths, signal, onServed);
+        else for (const path of paths) onServed(path, clock.now);
         if (gate) await gate.promise;
       },
       log: (message) => logs.push(message),
@@ -517,6 +541,109 @@ describe("createPageRebuilder", () => {
     await h.until(start + 1_200_000);
     assert.deepEqual(h.warmed, [["/uk/hookah/alpha/9-item"], ["/uk/hookah/alpha/1-item"]]);
     assert.deepEqual(h.pending(), []);
+  });
+
+  test("a page requested after the last deletion a waiting delivery brought is not requested again", async () => {
+    let start;
+    const h = harness({
+      warmWith: async (paths, signal, onServed) => {
+        if (h.warmed.length > 1) return paths.forEach((path) => onServed(path, h.clock.now));
+        onServed(page(9), h.clock.now);
+        onServed(page(1), h.clock.now);
+        h.clock.now = start + 909_000;
+        h.rebuilder.request({ products: [1, 2, 3].map(product) }, { settle: true });
+        h.clock.now = start + 932_000;
+        onServed(page(2), h.clock.now);
+        h.clock.now = start + 1_056_000;
+      },
+    });
+    start = h.clock.now;
+    for (let seconds = 0; seconds <= 800; seconds += 100) {
+      await h.until(start + seconds * 1000);
+      h.rebuilder.request({ products: [product(9)] });
+    }
+    await h.until(start + 819_000);
+    h.rebuilder.request({ products: [1, 2, 3].map(product) });
+    await h.until(start + 1_100_000);
+    assert.deepEqual(
+      h.warmed,
+      [[9, 1, 2, 3].map(page), [1, 3].map(page)],
+      "the page requested before the settle pass and the one that got no answer are requested again",
+    );
+    assert.deepEqual(h.warmedAt, [start + MAX_WAIT_MS, start + 1_056_000]);
+  });
+
+  test("a delivery that comes while a run reads the waiting pages repeats only a page requested too soon after it", async () => {
+    for (const [reading, repeated] of [
+      [8000, []],
+      [2000, ["/2-item"]],
+    ]) {
+      const h = harness({
+        resolveWith: async (scope) => {
+          if (h.resolved.length === 2) {
+            h.clock.now += 1000;
+            h.rebuilder.request({ products: [product(2)] }, { settle: true });
+            h.clock.now += reading - 1000;
+          }
+          return scope.products.map(({ compositeId }) => `/${compositeId}`);
+        },
+      });
+      const start = h.clock.now;
+      for (let at = 0; at < MAX_WAIT_MS - DELAY_MS; at += 60_000) {
+        await h.until(start + at);
+        h.rebuilder.request({ products: [product(1), product(2)] });
+      }
+      await h.until(start + MAX_WAIT_MS - 1000);
+      h.rebuilder.request({ products: [product(7)] });
+      await h.until(start + MAX_WAIT_MS + QUIET_MS + 60_000);
+      assert.deepEqual(
+        h.warmed,
+        [["/1-item", "/2-item"], ["/7-item", ...repeated]],
+        `the waiting pages were read for ${reading} ms`,
+      );
+    }
+  });
+
+  test("a full refresh lets the next run request again a page requested before it", async () => {
+    const h = harness({
+      warmWith: async (paths, signal, onServed) => {
+        if (h.warmed.length > 1) return paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now += 1000;
+        h.rebuilder.request({ products: [product(1)] }, { settle: true });
+        h.clock.now += 9000;
+        onServed(page(1), h.clock.now);
+        h.clock.now += 1000;
+        h.rebuilder.request({ all: true });
+      },
+    });
+    const start = h.clock.now;
+    h.rebuilder.request({ products: [product(1)] });
+    await h.until(start + QUIET_MS + 60_000);
+    assert.deepEqual(h.warmed, [[page(1)], [page(1)]]);
+  });
+
+  test("a change too large to rebuild lets the next run request again a page requested before it", async () => {
+    const many = (from) => Array.from({ length: 150 }, (_, index) => product(from + index));
+    let start;
+    const h = harness({
+      warmWith: async (paths, signal, onServed) => {
+        if (h.warmed.length > 1) return paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now = start + 200_000;
+        h.rebuilder.request({ products: [product(1)] });
+        h.clock.now = start + 300_000;
+        paths.forEach((path) => onServed(path, h.clock.now));
+        h.clock.now = start + 200_000 + MAX_WAIT_MS - DELAY_MS + 1000;
+        h.rebuilder.request({ products: [product(5)] });
+        h.rebuilder.request({ products: many(1001) });
+        h.clock.now += 1000;
+        h.rebuilder.request({ products: [product(1), ...many(2001)] });
+      },
+    });
+    start = h.clock.now;
+    h.rebuilder.request({ products: [product(9), product(1)] });
+    await h.until(start + 200_000 + MAX_WAIT_MS);
+    assert.match(h.logs.at(-1), /Too many products changed at once/);
+    assert.deepEqual(h.warmed, [[page(9), page(1)], [page(1)]]);
   });
 
   test("no run starts right before the storefront's second deletion", async () => {

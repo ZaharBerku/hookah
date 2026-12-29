@@ -154,21 +154,26 @@ const createPageRebuilder = ({
   const empty = () => ({ scope: null, firstChangeAt: null, lastChangeAt: null, deletedAt: 0 });
   let batch = empty();
   let late = empty();
+  // The start of the last answered request of each page, and the last deletion of pages that no run names.
+  const servedAt = new Map();
+  let unnamedAt = 0;
   let timer = null;
   let running = null;
   let stopped = false;
   const take = () => {
-    const { scope } = batch;
+    const taken = batch;
     batch = late;
     late = empty();
-    return scope;
+    return taken;
   };
   // A later delivery would move the run past the longest wait, since its pages are deleted once more.
   const closed = () => batch.firstChangeAt !== null && now() > batch.firstChangeAt + maxWaitMs - delayMs;
   const collect = (into, scope, settle) => {
     const merged = mergeChanges(into.scope, scope);
-    if (merged.all) log("Too many products changed at once to rebuild the storefront pages of the last change");
-    else into.scope = merged;
+    if (merged.all) {
+      unnamedAt = now();
+      log("Too many products changed at once to rebuild the storefront pages of the last change");
+    } else into.scope = merged;
     if (!into.scope) return;
     into.deletedAt = now();
     if (settle) return;
@@ -181,15 +186,18 @@ const createPageRebuilder = ({
     return Math.max(deleted, Math.min(batch.lastChangeAt + quietMs, batch.firstChangeAt + maxWaitMs));
   };
   const run = async () => {
-    const scope = take();
+    const { scope, deletedAt } = take();
     if (!scope) return;
     try {
       const paths = await resolve(scope, controller.signal);
       // A page that a later delivery deleted again is opened once, by the run of that delivery.
       const later = paths.length && batch.scope ? resolve(batch.scope, controller.signal).catch(() => []) : [];
       const again = new Set(await later);
-      const open = paths.filter((path) => !again.has(path));
-      if (open.length && !stopped) await warm(open, controller.signal);
+      // Nor is a page opened again that an earlier run requested after the last deletion.
+      const deleted = Math.max(deletedAt, unnamedAt) + delayMs;
+      for (const [path, at] of servedAt) if (at < deleted) servedAt.delete(path);
+      const open = paths.filter((path) => !again.has(path) && !servedAt.has(path));
+      if (open.length && !stopped) await warm(open, controller.signal, (path, at) => servedAt.set(path, at));
     } catch (error) {
       if (!stopped) log(`Changed storefront pages were not rebuilt: ${error?.message ?? error}`);
     }
@@ -208,7 +216,11 @@ const createPageRebuilder = ({
   };
   return {
     request(scope, { settle = false } = {}) {
-      if (stopped || !scope || scope.all) return;
+      if (stopped || !scope) return;
+      if (scope.all) {
+        unnamedAt = now();
+        return;
+      }
       if (closed()) {
         collect(late, scope, settle);
         return;
@@ -228,7 +240,7 @@ const createPageRebuilder = ({
   };
 };
 
-const warmPaths = (strapi, origin) => async (paths, signal) => {
+const warmPaths = (strapi, origin) => async (paths, signal, onServed) => {
   const controller = new AbortController();
   const run = {
     state: signal.aborted ? "stopped" : "running",
@@ -247,7 +259,7 @@ const warmPaths = (strapi, origin) => async (paths, signal) => {
   };
   signal.addEventListener("abort", abort, { once: true });
   try {
-    await runWarm({ origin, paths, run, load: request });
+    await runWarm({ origin, paths, run, load: request, onServed });
   } finally {
     signal.removeEventListener("abort", abort);
   }

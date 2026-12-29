@@ -1,3 +1,5 @@
+import { networkCode } from "@/lib/orderDiagnostics";
+
 export const NOTIFY_TIMEOUT_MS = 8000;
 
 const TIMEOUT_MESSAGE = "Telegram request timed out";
@@ -19,13 +21,19 @@ const NOT_CONNECTED = new Set([
 ]);
 
 export class TelegramSendError extends Error {
+  readonly code?: string;
+  readonly status?: number;
+
   constructor(
     message: string,
     /** True only when the message is certainly not in the channel. */
-    readonly notSent: boolean
+    readonly notSent: boolean,
+    { code, status }: { code?: string; status?: number } = {}
   ) {
     super(message);
     this.name = "TelegramSendError";
+    this.code = code;
+    this.status = status;
   }
 }
 
@@ -42,11 +50,10 @@ export const sendTelegramMessage = async (
       : "ORDER_TELEGRAM_BOT_TOKEN";
     throw new TelegramSendError(
       `${name} is not configured, order messages cannot be sent`,
-      true
+      true,
+      { code: "NOT_CONFIGURED" }
     );
   }
-  const failure = (message: string, notSent: boolean) =>
-    new TelegramSendError(message.replaceAll(token, "<token>"), notSent);
 
   const controller = new AbortController();
   const { signal } = controller;
@@ -69,24 +76,31 @@ export const sendTelegramMessage = async (
     payload = await response.json().catch(() => null);
     signal.throwIfAborted();
   } catch (error) {
-    if (signal.aborted) throw failure(TIMEOUT_MESSAGE, false);
-    const { message, cause } = error as Error & { cause?: { code?: string } };
-    throw failure(
-      message ?? String(error),
-      NOT_CONNECTED.has(cause?.code ?? "")
+    if (signal.aborted)
+      throw new TelegramSendError(TIMEOUT_MESSAGE, false, { code: "TIMEOUT" });
+    const code = networkCode(error);
+    throw new TelegramSendError(
+      "Telegram fetch failed",
+      NOT_CONNECTED.has(code ?? ""),
+      { code }
     );
   } finally {
     clearTimeout(timer);
   }
   const messageId = payload?.result?.message_id;
-  if (response.ok && payload?.ok === true && Number.isInteger(messageId)) {
+  if (
+    response.ok &&
+    payload?.ok === true &&
+    Number.isSafeInteger(messageId) &&
+    messageId > 0
+  ) {
     return messageId;
   }
   const detail =
-    payload?.description ??
-    (response.ok ? "no message_id in the answer" : "no description");
-  throw failure(
+    payload?.ok === false ? "request refused" : "no confirmed message_id";
+  throw new TelegramSendError(
     `Telegram sendMessage failed (${response.status}): ${detail}`,
-    payload?.ok === false && response.status < 500
+    payload?.ok === false && response.status < 500,
+    { status: response.status }
   );
 };

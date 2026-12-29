@@ -8,9 +8,12 @@ import { z } from "zod";
 
 import { ADDRESS_LIMITS } from "@/lib/delivery";
 import {
-  createOrderNotifier,
   describeAnswer,
   describeFailure,
+  isOrderId
+} from "@/lib/orderDiagnostics";
+import {
+  createOrderNotifier,
   type GraphqlOptions,
   type NotifierDeps
 } from "@/lib/orderNotifier";
@@ -145,7 +148,10 @@ const accepted = (
     try {
       receipt = buildOrderReceipt(order.id, order.attributes.order);
     } catch (error) {
-      console.error(`Order ${order.id}: receipt could not be built`, error);
+      console.error(
+        `Order ${order.id}: receipt could not be built`,
+        describeFailure(error)
+      );
     }
   }
   return {
@@ -249,12 +255,16 @@ export const placeOrder = async (
       if (response.errors?.length && response.errors.every(isForbidden)) {
         console.error(
           'Order lookup by idempotency key is forbidden: the Strapi API token lacks the Order "find" permission, so a retried checkout can create a second order',
-          response.errors
+          describeAnswer(response, "orders")
         );
         return null;
       }
       const found = response.data?.orders?.data;
-      if (response.errors?.length || !Array.isArray(found)) {
+      if (
+        response.errors?.length ||
+        !Array.isArray(found) ||
+        (found.length && !isOrderId(found[0]?.id))
+      ) {
         console.error(
           "Order lookup by idempotency key failed",
           describeAnswer(response, "orders")
@@ -439,8 +449,12 @@ export const placeOrder = async (
       return replayCreatedOrder();
     }
 
-    const notified = await notifyOrder(created.attributes, created.id);
     acceptedItems = acceptedProducts(order);
+    if (!isOrderId(created.id)) {
+      console.error("Order accepted without a valid ID, notification skipped");
+      return accepted(false);
+    }
+    const notified = await notifyOrder(created.attributes, created.id);
     acceptedOrderId = String(created.id);
     return accepted(notified, created);
   };
@@ -464,7 +478,7 @@ export const placeOrder = async (
       try {
         deps.onOrderAccepted?.(acceptedItems, acceptedOrderId);
       } catch (error) {
-        console.error("Order accepted hook failed", error);
+        console.error("Order accepted hook failed", describeFailure(error));
       }
     }
     if (
@@ -474,7 +488,7 @@ export const placeOrder = async (
       slot?.release();
     }
     const sweeping = sweepAfterOrder().catch((error) =>
-      console.error("Sweep of unnotified orders failed", error)
+      console.error("Sweep of unnotified orders failed", describeFailure(error))
     );
     if (deps.defer) deps.defer(sweeping);
     else await sweeping;

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { beforeEach, test } from "node:test";
+import { inspect } from "node:util";
 
 import { createFakeCms, refusedByTelegram } from "./helpers/fake-cms.mjs";
 import { load, src } from "./helpers/load-ts.mjs";
@@ -296,4 +297,15 @@ test("the log carries the order, the part and the message id but no text of the 
   assert.ok(text.includes(attempt));
   assert.doesNotMatch(text, /not saved/);
   assert.doesNotMatch(text, /private/);
+});
+
+test("a failed render or send does not log exceptions or nested causes", async () => {
+  const fail = () => {
+    throw new Error("private text", {
+      cause: { code: "private details", error: new Error("private post") }
+    });
+  };
+  assert.equal((await deliver({}, { render: fail })).reason, "DATA");
+  assert.equal((await deliver({ sendPart: fail })).reason, "UNCERTAIN");
+  assert.doesNotMatch(inspect(logged, { depth: null }), /private/);
 });

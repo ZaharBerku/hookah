@@ -75,7 +75,7 @@ test("a part goes to sendMessage with the channel, HTML and no link preview", as
   });
 });
 
-test("a rejected request throws the status and description without the token", async () => {
+test("a rejected request reports the status without echoing the description", async () => {
   responder = async () =>
     jsonResponse(
       {
@@ -87,21 +87,24 @@ test("a rejected request throws the status and description without the token", a
     );
   await assert.rejects(telegram.sendTelegramMessage("x"), (error) => {
     assert.match(error.message, /400/);
-    assert.match(error.message, /can't parse entities/);
+    assert.equal(error.notSent, true);
+    assert.doesNotMatch(error.message, /can't parse entities/);
     assert.ok(!error.message.includes(TOKEN));
     assert.ok(!error.message.includes("SECRET"));
     return true;
   });
 });
 
-test("a transport error that quotes the request url loses the token", async () => {
+test("a transport error never quotes the request or the buyer", async () => {
   responder = async () => {
     throw new TypeError(
-      `fetch failed: https://api.telegram.org/bot${TOKEN}/sendMessage`
+      `fetch failed: https://api.telegram.org/bot${TOKEN}/sendMessage private-buyer`,
+      { cause: { code: "private-code", detail: "private-buyer" } }
     );
   };
   await assert.rejects(telegram.sendTelegramMessage("x"), (error) => {
     assert.match(error.message, /fetch failed/);
+    assert.doesNotMatch(error.message, /private/);
     assert.ok(!error.message.includes(TOKEN));
     return true;
   });
@@ -141,7 +144,12 @@ test("only a failure that rules the message out is reported as not sent", async 
 
 test("an ok:false answer with a 2xx status is a failure", async () => {
   responder = async () => jsonResponse({ ok: false, description: "nope" });
-  await assert.rejects(telegram.sendTelegramMessage("x"), /nope/);
+  await assert.rejects(telegram.sendTelegramMessage("x"), (error) => {
+    assert.equal(error.notSent, true);
+    assert.match(error.message, /200/);
+    assert.doesNotMatch(error.message, /nope/);
+    return true;
+  });
 });
 
 test("an answer without a message id is a failure", async () => {
@@ -152,10 +160,7 @@ test("an answer without a message id is a failure", async () => {
 test("a non-JSON answer is a failure that names the status", async () => {
   responder = async () =>
     new Response("<html>bad gateway</html>", { status: 502 });
-  await assert.rejects(
-    telegram.sendTelegramMessage("x"),
-    /\(502\): no description/
-  );
+  await assert.rejects(telegram.sendTelegramMessage("x"), /\(502\)/);
 });
 
 test("a deadline that fires while the answer is read is reported as a timeout", async () => {

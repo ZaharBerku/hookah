@@ -187,8 +187,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       if (error instanceof LostClaim || shippingNote) throw error;
       if (refusingEdit) throw new Error("Could not save the edited command refusal");
       const action = items ? "items were" : payment ? "payment was" : "status was";
-      strapi.log.error(`Order ${orderId} ${action} not changed by comment ${messageId}: ${errorText(error)}`);
-      if (await context.notify()) await reply(messageId, failure);
+      strapi.log.error(`Order ${orderId} ${action} not changed or confirmation failed for comment ${messageId}: ${errorText(error)}`);
+      if (await context.notify()) await reply(messageId, failure, { privateReply: true });
       throw new Error("Could not process the order command");
     }
     const verified = await checkReceipt(orderId, () => verifyCommand(strapi, comment, result));
@@ -198,7 +198,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       return "note";
     }
     if (verified === "missing") {
-      if (!shippingNote && await context.notify()) await reply(messageId, failure);
+      if (!shippingNote && await context.notify()) await reply(messageId, failure, { privateReply: true });
       throw new Error("The order command was not committed");
     }
 
@@ -211,7 +211,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       const shortage = items
         ? command.kind === "add" ? REPLIES.addShortage : REPLIES.restoreShortage
         : REPLIES.outOfStock;
-      if (!repeated) await reply(messageId, result.shortage ? shortage : failure, { privateReply: shippingNote });
+      if (!repeated) await reply(messageId, result.shortage ? shortage : REPLIES.invalid, { privateReply: shippingNote });
     } else if (payment) {
       await answerPayment(orderId, messageId, command, result);
     } else if (outcome === "duplicate" || repeated) {
@@ -332,7 +332,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
   };
 
-  const incoming = createIncoming(strapi, config, handleComment);
+  const incoming = createIncoming(strapi, config, handleComment,
+    (messageId) => reply(messageId, REPLIES.exhausted, { privateReply: true }));
 
   const handle = async (update) => {
     const message = update?.message ?? update?.edited_message;

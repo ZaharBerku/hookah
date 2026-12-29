@@ -3,11 +3,8 @@ import {
   deliveryTimeMs,
   type DeliveryDeps
 } from "@/lib/orderDelivery";
-import {
-  buildStoredOrderPosts,
-  describeFailure,
-  isOpenOrder
-} from "@/lib/orderNotifier";
+import { describeFailure, isOrderId } from "@/lib/orderDiagnostics";
+import { buildStoredOrderPosts, isOpenOrder } from "@/lib/orderNotifier";
 import type { PartDecision } from "@/lib/strapi";
 
 export type RepostResult =
@@ -79,6 +76,10 @@ export const repostOrders = async (
     }
     if (!stored) {
       results.push({ id, outcome: "skipped", reason: "NOT_FOUND" });
+      continue;
+    }
+    if (!isOrderId(stored.id)) {
+      results.push({ id, outcome: "failed", reason: "DATA" });
       continue;
     }
     const orderId = String(stored.id);

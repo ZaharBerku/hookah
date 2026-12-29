@@ -1187,7 +1187,7 @@ test("a lookup forbidden for the token is logged and does not block the order", 
     data: { orders: null },
     errors: [
       {
-        message: "Forbidden access",
+        message: "Forbidden access for private-buyer",
         extensions: {
           code: "FORBIDDEN",
           error: { name: "ForbiddenError", details: {} }
@@ -1201,6 +1201,7 @@ test("a lookup forbidden for the token is logged and does not block the order", 
   assert.ok(
     logged.some(([text]) => /lacks the Order "find" permission/.test(text))
   );
+  assert.doesNotMatch(inspect(logged, { depth: null }), /private-buyer/);
 });
 
 test("rejected attempts that reach Strapi use a budget they never get back", async () => {
@@ -1718,6 +1719,15 @@ test("a failed lookup leaves no customer data in the log", async (t) => {
         }
       ]
     },
+    {
+      errors: [{ message: "Lookup failed", extensions: { code: "Client 3" } }]
+    },
+    () => {
+      throw Object.assign(new Error("Client 3"), {
+        name: "Kyiv",
+        cause: { code: "Petrenko" }
+      });
+    },
     () => JSON.parse(`{"name":"Client 3","address":Kyiv}`)
   ]) {
     unnotifiedResponse = response;
@@ -1728,7 +1738,7 @@ test("a failed lookup leaves no customer data in the log", async (t) => {
         : { data: { orders: { data: found[0] } }, errors: response.errors };
     assert.equal((await placeOrder(request(), deps())).status, 502);
   }
-  assert.equal(logged.length, 8);
+  assert.equal(logged.length, 12);
   const text = logged
     .flat()
     .map((value) => `${inspect(value, { depth: 10 })} ${value?.stack}`)

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { describeFailure, isOrderId, statusOf } from "@/lib/orderDiagnostics";
 import type { RenderedOrderPost } from "@/lib/orderMessage";
 import {
   claimOrderNotification,
@@ -70,16 +71,6 @@ export type DeliveryResult =
       messageIds?: number[];
     };
 
-const REFUSAL_REASONS: Record<string, "CONFLICT" | "DATA" | undefined> = {
-  DELIVERY_CONFLICT: "CONFLICT",
-  PARTS_INVALID: "DATA"
-};
-
-const statusOf = (error: unknown) => {
-  const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" ? status : 0;
-};
-
 const isRefusal = (error: unknown) => {
   const status = statusOf(error);
   return status >= 400 && status < 500;
@@ -137,6 +128,10 @@ export const deliverOrder = async (
 ): Promise<DeliveryResult> => {
   const hasTime = () => deps.timeLeft() >= deliveryTimeMs(deps.callMs);
   if (!hasTime()) return { outcome: "skipped", reason: "TIME" };
+  if (!isOrderId(orderId)) {
+    console.error("Order not notified: invalid order ID");
+    return { outcome: "failed", reason: "DATA" };
+  }
 
   // The CMS tells by the time that a delayed call belongs to a sender that has given up.
   const owner = `${Date.now()}-${randomUUID()}`;
@@ -148,7 +143,7 @@ export const deliverOrder = async (
     unusable = true;
     console.error(
       `Order ${orderId} cannot be turned into a message, its stored data is not valid`,
-      error
+      describeFailure(error)
     );
   }
 
@@ -158,14 +153,18 @@ export const deliverOrder = async (
       deps.claimNotification(orderId, { owner, parts, repost, resolve })
     );
   } catch (error) {
-    const reason = REFUSAL_REASONS[(error as { code?: string }).code ?? ""];
-    if (reason) {
-      console.error(`Order ${orderId} not notified: ${reason}`, error);
+    const code = (error as { code?: unknown } | null)?.code;
+    if (code === "DELIVERY_CONFLICT" || code === "PARTS_INVALID") {
+      const reason = code === "DELIVERY_CONFLICT" ? "CONFLICT" : "DATA";
+      console.error(
+        `Order ${orderId} not notified: ${reason}`,
+        describeFailure(error)
+      );
       return { outcome: "failed", reason };
     }
     console.error(
       `Order ${orderId} not notified: ${describeRefusal(error)}. Nothing was sent, a later sweep tries again.`,
-      error
+      describeFailure(error)
     );
     if (!isRefusal(error)) {
       await deps
@@ -188,11 +187,11 @@ export const deliverOrder = async (
     lastPart = part;
     const sendMs = deps.timeLeft() - CALL_ATTEMPTS * deps.callMs;
     let outcome: PartOutcome;
-    let failure: unknown;
     let messageId: number | undefined;
     try {
       if (sendMs < MIN_SEND_MS) {
         throw Object.assign(new Error("No time left to send and record it"), {
+          code: "TIMEOUT",
           notSent: true
         });
       }
@@ -202,14 +201,12 @@ export const deliverOrder = async (
       );
       outcome = { owner, id, part, outcome: "sent", messageId, more: true };
     } catch (error) {
-      failure = error;
-      const notSent = (error as { notSent?: unknown }).notSent === true;
+      const notSent = (error as { notSent?: unknown } | null)?.notSent === true;
       outcome = notSent
         ? { owner, outcome: "not-sent" }
         : { owner, id, part, outcome: "unknown", more: true };
       console.error(
-        `Order ${orderId}: ${notSent ? `part ${part} was not sent` : `Telegram did not confirm part ${part}`}`,
-        error
+        `Order ${orderId}: ${notSent ? `part ${part} was not sent` : `Telegram did not confirm part ${part}`} (${describeFailure(error)})`
       );
     }
     if ("more" in outcome) outcome.more = hasTime();
@@ -222,16 +219,16 @@ export const deliverOrder = async (
           : ` The part is in the channel as message ${messageId}, do not delete it. A later attempt finishes the order or answers UNCERTAIN, then ${resolveHint(part, attempt, String(messageId))}.`;
       console.error(
         `Order ${orderId}: ${describeRefusal(error)}, it is not confirmed whether the outcome of part ${part} is saved.${found}`,
-        error
+        describeFailure(error)
       );
-      return failure
+      return messageId === undefined
         ? { outcome: "failed", reason: "SEND", part }
         : {
             outcome: "failed",
             reason: "MARK",
             part,
             attempt,
-            messageIds: [messageId as number]
+            messageIds: [messageId]
           };
     }
     if (outcome.outcome === "not-sent") {

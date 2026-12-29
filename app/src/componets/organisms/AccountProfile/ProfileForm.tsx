@@ -19,7 +19,8 @@ import {
   pickFields,
   rebaseEdit,
   startEdit,
-  toDraft
+  toDraft,
+  unsavedFields
 } from "@/lib/profileDraft";
 
 const fieldErrors: Record<string, ProfileField> = {
@@ -45,10 +46,12 @@ export function ProfileForm({
   const invalid = fieldErrors[error];
   const follow = (value: ProfileEdit) =>
     busy ? value : rebaseEdit(value, customer.profile);
-  const { base, draft, contested } = follow(edit);
+  const current = follow(edit);
+  const { base, draft, contested } = current;
   const saved = toDraft(base);
-  const patch = changedFields(saved, draft);
+  const patch = unsavedFields(current);
   const unsaved = Object.keys(patch).length > 0;
+  const settled = Boolean(error) && !invalid && !unsaved;
 
   const focusField = (field: ProfileField) =>
     (
@@ -86,16 +89,25 @@ export function ProfileForm({
       focusField("phone");
       return;
     }
-    setEdit(follow);
+    setEdit((typed) => ({ ...follow(typed), sent: patch }));
     setBusy(true);
     const result = await customer.save(base.profileRevision, patch);
     setBusy(false);
     if (!result) return;
     if (!("error" in result)) {
-      setEdit((typed) => finishEdit(typed, draft, result));
+      setEdit((typed) => finishEdit(typed, result));
       report(result.profile, pickFields(toDraft(result.written), patch));
-    } else if (result.profile) report(result.profile, patch);
-    else setError(result.error);
+      return;
+    }
+    const { error: refusal, profile } = result;
+    if (profile) {
+      setEdit((typed) => rebaseEdit(typed, profile));
+      report(profile, patch);
+      return;
+    }
+    if (refusal in fieldErrors)
+      setEdit((typed) => ({ ...typed, sent: current.sent }));
+    setError(refusal);
   };
 
   const fieldProps = (field: ProfileField) => ({
@@ -111,7 +123,7 @@ export function ProfileForm({
 
   const comparison = (field: ProfileField) =>
     contested.includes(field) &&
-    field in patch && (
+    field in changedFields(saved, draft) && (
       <div
         className={cx(
           "flex flex-wrap items-center gap-x-4 text-sm",
@@ -170,7 +182,7 @@ export function ProfileForm({
         />
         {comparison("phone")}
       </div>
-      {error && !invalid && (error !== "STALE_PROFILE" || unsaved) && (
+      {error && !invalid && !settled && (
         <p role="alert" className="text-sm text-accent-content">
           {error === "STALE_PROFILE"
             ? t("profile.stale")
@@ -185,6 +197,11 @@ export function ProfileForm({
       >
         {busy ? t("profile.saving") : t("profile.save")}
       </Button>
+      {settled && (
+        <p role="status" className="text-sm">
+          {t("profile.unchanged")}
+        </p>
+      )}
       {notice && isStored(saved, notice.sent) && (
         <p role="status" className="text-sm">
           {t(

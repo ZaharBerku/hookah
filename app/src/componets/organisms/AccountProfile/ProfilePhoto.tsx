@@ -9,45 +9,79 @@ import type { ReadyCustomer } from "@/hooks/useCustomer";
 import { PHOTO_TYPES, compressPhoto } from "@/lib/photo";
 
 export function ProfilePhoto({
-  customer: { profile, changePhoto }
+  customer: { profile, photoCheck, changePhoto, checkPhoto }
 }: {
-  customer: Pick<ReadyCustomer, "profile" | "changePhoto">;
+  customer: Pick<
+    ReadyCustomer,
+    "profile" | "photoCheck" | "changePhoto" | "checkPhoto"
+  >;
 }) {
   const t = useTranslations("Account");
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<{
-    text: string;
+  const [busy, setBusy] = useState<"pending" | "checking">();
+  const [outcome, setOutcome] = useState<{
+    done?: "saved" | "removed";
+    error?: string;
+    /** The photo that the change stored, or the one that a failed change was meant to replace. */
     version: string | null;
   }>();
-  const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const choose = useRef<HTMLButtonElement>(null);
 
+  const { avatarVersion } = profile;
+  const unknown = photoCheck === "failed";
+  const version = unknown ? null : avatarVersion;
+  const working = busy ?? (photoCheck === "pending" ? "checking" : undefined);
+  const current = outcome?.version === avatarVersion;
+
+  let status = "";
+  let alert = "";
+  if (working) status = "photo." + working;
+  else if (unknown) alert = "errors.UNCONFIRMED";
+  else if (outcome?.done && current) status = "photo." + outcome.done;
+  else if (outcome?.done) alert = "errors.STALE_AVATAR";
+  else if (outcome?.error && (current || outcome.error !== "UNAVAILABLE"))
+    alert = "errors." + outcome.error;
+
   const update = async (file?: File) => {
     if (busy) return;
-    setBusy(true);
-    setError("");
-    setNotice(undefined);
+    setBusy("pending");
+    setOutcome(undefined);
     const result = await changePhoto(file && (() => compressPhoto(file)));
-    setBusy(false);
+    setBusy(undefined);
     if (!result) return;
-    if ("error" in result) {
-      const code = "errors." + result.error;
-      setError(t.has(code) ? t(code) : t("errors.UNAVAILABLE"));
-      return;
+    if (!("error" in result)) {
+      setOutcome({
+        done: file ? "saved" : "removed",
+        version: result.avatarVersion
+      });
+    } else {
+      const known = t.has("errors." + result.error);
+      setOutcome({
+        error: known ? result.error : "UNAVAILABLE",
+        version: avatarVersion
+      });
+      if (result.error !== "STALE_AVATAR") return;
     }
-    setNotice({
-      text: t(file ? "photo.saved" : "photo.removed"),
-      version: result.avatarVersion
-    });
     if (!file) choose.current?.focus();
+  };
+
+  const check = async () => {
+    setBusy("checking");
+    await checkPhoto();
+    setBusy(undefined);
+  };
+
+  const press = () => {
+    if (working) return;
+    if (unknown) void check();
+    else input.current?.click();
   };
 
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-4">
         <CustomerAvatar
-          profile={profile}
+          profile={{ ...profile, avatarVersion: version }}
           alt={t("photo.alt")}
           className="h-24 w-24"
         />
@@ -67,18 +101,18 @@ export function ProfilePhoto({
             ref={choose}
             type="button"
             color="second"
-            aria-disabled={busy}
+            aria-disabled={Boolean(working)}
             className="px-6 aria-disabled:opacity-60"
-            onClick={() => !busy && input.current?.click()}
+            onClick={press}
           >
-            {profile.avatarVersion ? t("photo.change") : t("photo.add")}
+            {t(unknown ? "retry" : version ? "photo.change" : "photo.add")}
           </Button>
-          {profile.avatarVersion && (
+          {version && (
             <button
               type="button"
-              aria-disabled={busy}
+              aria-disabled={Boolean(working)}
               className="min-h-11 text-sm font-medium underline underline-offset-4 hover:text-primary-text aria-disabled:opacity-60"
-              onClick={() => update()}
+              onClick={() => !working && update()}
             >
               {t("photo.remove")}
             </button>
@@ -86,14 +120,14 @@ export function ProfilePhoto({
         </div>
       </div>
       <p className="text-sm">{t("photo.hint")}</p>
-      {(busy || notice?.version === profile.avatarVersion) && (
+      {status && (
         <p role="status" className="text-sm">
-          {busy ? t("photo.pending") : notice?.text}
+          {t(status)}
         </p>
       )}
-      {error && (
+      {alert && (
         <p role="alert" className="text-sm text-accent-content">
-          {error}
+          {t(alert)}
         </p>
       )}
     </div>

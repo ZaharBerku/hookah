@@ -19,17 +19,20 @@ export const toDraft = ({
   )
 });
 
-const canonicalPhone = (value: string) => normalizeBuyerPhone(value) ?? value;
+/** The value as the store writes it, so that spaces and phone formats are not a change. */
+const canonical = (field: ProfileField, value: string) => {
+  const text = value.trim().replace(/\s+/g, " ").normalize("NFC");
+  return field === "phone" ? normalizeBuyerPhone(text) ?? text : text;
+};
 
 export const changedFields = (
   base: ProfileDraft,
   draft: ProfileDraft
 ): Partial<ProfileDraft> =>
   Object.fromEntries(
-    PROFILE_FIELDS.filter((field) =>
-      field === "phone"
-        ? canonicalPhone(draft.phone) !== canonicalPhone(base.phone)
-        : draft[field] !== base[field]
+    PROFILE_FIELDS.filter(
+      (field) =>
+        canonical(field, draft[field]) !== canonical(field, base[field])
     ).map((field) => [field, draft[field]])
   );
 
@@ -52,6 +55,8 @@ export type ProfileEdit = {
   draft: ProfileDraft;
   /** Fields that changed in the store while the buyer was editing. */
   contested: string[];
+  /** Sent values, until it is known whether the store has them. */
+  sent?: Partial<ProfileDraft>;
 };
 
 export const startEdit = (base: Profile): ProfileEdit => ({
@@ -60,34 +65,38 @@ export const startEdit = (base: Profile): ProfileEdit => ({
   contested: []
 });
 
+/** What is left to save. A sent field counts even when it is typed back to `base`, because the store may have changed. */
+export const unsavedFields = ({ base, draft, sent = {} }: ProfileEdit) => ({
+  ...changedFields(toDraft(base), draft),
+  ...pickFields(draft, sent)
+});
+
 /** Moves an edit to a newer profile. The buyer's changes and the values in `own` stay in the draft. */
 export const rebaseEdit = (
-  { base, draft, contested }: ProfileEdit,
+  edit: ProfileEdit,
   profile: Profile,
   own: Partial<ProfileDraft> = {}
 ): ProfileEdit => {
-  if (profile.profileRevision <= base.profileRevision)
-    return { base, draft, contested };
-  const before = toDraft(base);
+  const { base, contested } = edit;
+  if (profile.profileRevision <= base.profileRevision) return edit;
   const now = toDraft(profile);
   return {
     base: profile,
-    draft: { ...now, ...own, ...changedFields(before, draft) },
-    contested: [...contested, ...Object.keys(changedFields(before, now))]
+    draft: { ...now, ...own, ...unsavedFields(edit) },
+    contested: [...contested, ...Object.keys(changedFields(toDraft(base), now))]
   };
 };
 
 /** Turns the sent values into stored ones and keeps what the buyer typed after sending them. */
 export const finishEdit = (
-  { base, draft }: ProfileEdit,
-  sent: ProfileDraft,
+  { base, draft, sent = {} }: ProfileEdit,
   { written, profile }: { written: Profile; profile: Profile }
 ): ProfileEdit => {
   const stored = toDraft(written);
-  const saved = { ...stored, ...changedFields(sent, draft) };
+  const typed = changedFields({ ...toDraft(base), ...sent }, draft);
   return rebaseEdit(
-    { base: written, draft: saved, contested: [] },
+    { base: written, draft: { ...stored, ...typed }, contested: [] },
     profile,
-    pickFields(stored, changedFields(toDraft(base), sent))
+    pickFields(stored, sent)
   );
 };

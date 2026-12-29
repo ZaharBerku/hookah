@@ -67,6 +67,7 @@ module.exports = {
     if (!data) return;
     delete data.stockReserved;
     delete data.originalItems;
+    delete data.promoTerms;
     delete data.notifyClaimedAt;
     delete data.notifyDelivery;
     dropPaymentMarks(data);

@@ -1,3 +1,5 @@
+import type { PromoItem } from "@/lib/promoQuote";
+
 import { createIdempotencyKey } from "./createIdempotencyKey";
 
 const STORAGE_KEY = "pendingOrderKey";
@@ -10,21 +12,75 @@ function withStorage<T>(action: () => T, fallback: T): T {
   }
 }
 
-export const readPendingOrderKey = (): string | null =>
-  withStorage<string | null>(() => {
+export type OrderIdentity = {
+  items: PromoItem[];
+  promocode?: string;
+  promoQuoteId?: string;
+};
+
+export type PendingOrder = {
+  key: string;
+  identity?: OrderIdentity;
+  startedAt?: number;
+  replayOnly?: boolean;
+  refused?: boolean;
+};
+
+const orderIdentity = (value?: OrderIdentity): OrderIdentity | undefined => {
+  if (!Array.isArray(value?.items)) return;
+  return {
+    items: value.items.map((item) => ({
+      compositeId: item?.compositeId,
+      quantity: item?.quantity
+    })),
+    promocode: value.promocode,
+    promoQuoteId: value.promoQuoteId
+  };
+};
+
+const pendingOrder = ({
+  key,
+  identity,
+  startedAt,
+  replayOnly,
+  refused
+}: PendingOrder): PendingOrder => ({
+  key,
+  identity: orderIdentity(identity),
+  ...(typeof startedAt === "number" &&
+    Number.isSafeInteger(startedAt) &&
+    startedAt >= 0 && { startedAt }),
+  ...(replayOnly === true && { replayOnly }),
+  ...(refused === true && { refused })
+});
+
+export const readPendingOrder = (): PendingOrder | null =>
+  withStorage<PendingOrder | null>(() => {
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const { key } = JSON.parse(raw);
-    if (typeof key === "string") return key;
+    const value = JSON.parse(raw);
+    if (typeof value?.key === "string") return pendingOrder(value);
     window.sessionStorage.removeItem(STORAGE_KEY);
     return null;
   }, null);
 
-export const savePendingOrderKey = (key: string) =>
+export const readPendingOrderKey = () => readPendingOrder()?.key ?? null;
+
+export const unresolvedOrder = (saved = readPendingOrder()) =>
+  saved?.refused ? null : saved;
+
+export const savePendingOrder = (attempt: PendingOrder) =>
   withStorage(
-    () => window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify({ key })),
+    () =>
+      window.sessionStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(pendingOrder(attempt))
+      ),
     undefined
   );
+
+export const savePendingOrderKey = (key: string, identity?: OrderIdentity) =>
+  savePendingOrder({ key, identity });
 
 export const clearPendingOrderKey = () =>
   withStorage(() => window.sessionStorage.removeItem(STORAGE_KEY), undefined);
@@ -34,13 +90,16 @@ export const prepareOrderAttempt = async ({
   checkStock,
   createKey = createIdempotencyKey
 }: {
-  current: string | null;
+  current: string | PendingOrder | null;
   checkStock: () => Promise<boolean>;
   createKey?: () => string;
 }): Promise<string | null> => {
-  const pending = current ?? readPendingOrderKey();
-  if (pending === null && !(await checkStock())) return null;
-  const key = pending ?? createKey();
-  savePendingOrderKey(key);
+  const saved =
+    typeof current === "string"
+      ? { key: current }
+      : current ?? readPendingOrder();
+  if (!unresolvedOrder(saved) && !(await checkStock())) return null;
+  const key = saved?.key ?? createKey();
+  if (readPendingOrderKey() !== key) savePendingOrderKey(key);
   return key;
 };

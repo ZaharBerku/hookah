@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import { CANCELLED, DONE, ORDER_UID, PROCESSING, captureErrorLogs, createOrderFixtures } from "./order-fixtures.mjs";
 import { startStrapi } from "./support/strapi.mjs";
+import { SRC, load } from "./support/storefront-modules.mjs";
 import { fakeClient } from "./support/telegram-client.mjs";
 
 const require = createRequire(import.meta.url);
+const { buildStoredOrderPosts } = load(join(SRC, "lib/orderNotifier.ts"));
 const { createUpdateHandler } = require("../src/order-telegram/handler");
 const { refreshOrderHeader, PostBodyError } = require("../src/order-telegram/header");
 const { linesMatchPost, postsOf, registerOrderPosts, recordThread } = require("../src/order-telegram/posts");
@@ -81,6 +84,54 @@ const render = (items, { split = false, padding = "", translated = false, orderI
     };
   });
 };
+
+test("cost snapshots bind the original terms through edits, additions, restores and a full refund", async () => {
+  const { order, cost, positionOf } = await f.createCostOrder();
+  const initial = await read(order);
+  const posts = buildStoredOrderPosts(initial, order.id).map((post) => ({ ...post, messageId: ++sequence }));
+  const [base] = posts;
+  const position = positionOf(cost);
+  assert.match(base.text, /До сплати:<\/b> 406\.90 грн/);
+  const corrupt = structuredClone(posts);
+  corrupt[0].snapshot.lines.find((line) => line.promoPricing.status === "fallback").promoPricing.status = "regular";
+  assert.equal((await mark(order, corrupt)).status, 409);
+  assert.equal((await mark(order, posts.map(({ text, messageId }) => ({ text, messageId })))).status, 409);
+  assert.deepEqual(await postsOf(strapi, order.id), []);
+  assert.equal((await mark(order, posts)).status, 200);
+  await strapi.db.settleTransactionHooks();
+  const thread = ++sequence;
+  await recordThread(strapi, { channelMessageId: base.messageId, threadMessageId: thread });
+  const text = async () => (await postsOf(strapi, order.id))[0].text;
+  assert.equal(await matches(order), true);
+  assert.equal(await handle(thread, "➖ " + position + " x1"), "items");
+  assert.match(await text(), /До сплати:<\/b> 283\.45 грн \(було 406\.90\)/);
+  const after = await read(order);
+  after.order.find((line) => line.position === position).promoPricing.packingKop = 0;
+  assert.equal(await linesMatchPost(strapi, after), false);
+  assert.equal(await handle(thread, "➖ " + position), "items");
+  assert.match(await text(), /Пакування:<\/b> 0 грн \(було 20\)/);
+  assert.match(await text(), /До сплати:<\/b> 140 грн \(було 406\.90\)/);
+  assert.equal(await registerOrderPosts(strapi, order.id, posts), 1);
+  assert.equal(await matches(order), true);
+  assert.equal(await handle(thread, "➕ " + position), "items");
+  assert.equal(await text(), base.text);
+  const added = await changeOrderItems(strapi, order.id, {
+    kind: "add", lines: [{ compositeId: cost.compositeId, odId: cost.odId, quantity: 1 }],
+  });
+  assert.equal(added.outcome, "changed");
+  await refreshOrderHeader(strapi, order.id);
+  assert.equal(await matches(order), true);
+  assert.match(await text(), /4️⃣ .*➕.*\n.*\n.*\n<b>Сума:<\/b> 123\.45 грн/);
+  assert.match(await text(), /До сплати:<\/b> 530\.35 грн/);
+  assert.equal(await handle(thread, "➖ 4"), "items");
+  assert.match(await text(), /До сплати:<\/b> 406\.90 грн/);
+  assert.equal(await handle(thread, "💸"), "payment");
+  assert.equal((await read(order)).refund, "full");
+  assert.equal(client.calls.filter(({ method }) => method === "sendMessage").at(-1).params.text, PAYMENT_REPLIES.full(406.9));
+  const [saved] = await postsOf(strapi, order.id);
+  assert.deepEqual(saved.snapshot, base.snapshot);
+  assert.equal(saved.baseText, base.text);
+});
 
 test("display snapshot from HTTP stays immutable across edits, thread upserts and stale registration retries", async () => {
   const order = await makeOrder();

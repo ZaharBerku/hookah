@@ -94,6 +94,14 @@
       "type": "integer",
       "default": 0
     },
+    "promoTerms": {
+      "type": "json",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
     "idempotencyKey": {
       "type": "string",
       "unique": true,

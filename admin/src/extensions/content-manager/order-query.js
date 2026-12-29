@@ -6,6 +6,7 @@ const { hasOrder, internalFields } = require("./order-output");
 
 const read = "plugin::content-manager.explorer.read";
 const metadata = new Set(["id", "documentId", "createdAt", "updatedAt", "publishedAt"]);
+const authorFields = new Set(["id", "firstname", "lastname", "username", "email", "isActive"]);
 const deny = () => { throw new errors.ForbiddenError(); };
 
 function queryFields(ability, model) {
@@ -20,6 +21,7 @@ function queryFields(ability, model) {
     const applicable = rules.filter((rule) => !rule.fields || rule.fields.includes(key));
     return applicable.some((rule) => !rule.inverted && !rule.conditions) && !applicable.some((rule) => rule.inverted);
   });
+  if (ability.can("admin::users.read")) fields.push("createdBy", "updatedBy");
   return new Set([...metadata, ...fields]);
 }
 
@@ -48,30 +50,54 @@ function scopeQuery(ctx, model, query) {
     if (!cache.has(uid)) cache.set(uid, queryFields(ctx.state.userAbility, uid));
     return cache.get(uid);
   };
-  const checkPath = (uid, path) => {
+  const resolvePath = (uid, path) => {
     for (const key of path.split(".")) {
-      if (!uid || (hasOrder(uid) && !fields(uid).has(key))) deny();
+      if (!uid || (hasOrder(uid) && !fields(uid).has(key))) return false;
+      if (uid === "admin::user" && !authorFields.has(key)) return false;
       uid = strapi.getModel(uid)?.attributes[key]?.target;
     }
     return uid;
   };
-  function check(uid, value, sort) {
+  const checkPath = (uid, path) => {
+    const target = resolvePath(uid, path);
+    if (target === false) deny();
+    return target;
+  };
+  function checkFilters(uid, value) {
     if (!uid || value == null) return;
-    if (Array.isArray(value)) return value.forEach((part) => check(uid, part, sort));
-    if (sort && typeof value === "string") {
-      for (const part of value.split(",")) checkPath(uid, part.split(":")[0].trim());
-    }
+    if (Array.isArray(value)) return value.forEach((part) => checkFilters(uid, part));
     if (typeof value !== "object") return;
     for (const [key, nested] of Object.entries(value)) {
       const next = key.startsWith("$") ? uid : checkPath(uid, key);
-      if (next) check(next, nested, sort);
+      if (next) checkFilters(next, nested);
     }
+  }
+  function allowedSort(uid, value) {
+    if (typeof value === "string") {
+      return value.split(",").filter((part) => resolvePath(uid, part.split(":")[0].trim()) !== false).join(",");
+    }
+    if (Array.isArray(value)) {
+      const parts = value.map((part) => allowedSort(uid, part)).filter(Boolean);
+      return parts.length ? parts : undefined;
+    }
+    const entries = [];
+    for (const [key, nested] of Object.entries(value ?? {})) {
+      const target = resolvePath(uid, key);
+      if (target === false) continue;
+      const sort = target ? allowedSort(target, nested) : nested;
+      if (sort) entries.push([key, sort]);
+    }
+    return entries.length ? Object.fromEntries(entries) : undefined;
   }
   function visit(uid, params) {
     if (!uid || !params || typeof params !== "object") return;
     if (params.where || params.orderBy || params.search) deny();
-    check(uid, params.filters, false);
-    check(uid, params.sort, true);
+    checkFilters(uid, params.filters);
+    if (params.sort) {
+      const sort = allowedSort(uid, params.sort);
+      if (sort) params.sort = sort;
+      else delete params.sort;
+    }
     if (hasOrder(uid) && params._q !== undefined) search(params, strapi.getModel(uid), fields(uid));
     if (params.populate && typeof params.populate === "object") {
       for (const [key, child] of Object.entries(params.populate)) {

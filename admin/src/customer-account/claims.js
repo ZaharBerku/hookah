@@ -69,14 +69,14 @@ async function attachGuestOrders(actor, refs, phoneRevision) {
   return { accepted: true };
 }
 
-async function withBuyer(strapi, customerId, work) {
+async function withBuyer(strapi, customerId, work, { allowBlocked = false } = {}) {
   return runTransaction(strapi, async (trx) => {
     const buyer = await profile(strapi, customerId);
     const user = buyer && await lockUser(strapi, trx, buyer.userId);
-    const current = user?.confirmed && !user.blocked && await profile(strapi, customerId);
+    const current = user?.confirmed && (!user.blocked || allowBlocked) && await profile(strapi, customerId);
     if (!current || current.userId !== user.id) throw changed();
     const claim = await claims(strapi).findOne({ where: { customerId } });
-    return work(trx, { ...current, email: user.email }, claim);
+    return work(trx, { ...current, email: user.email, blocked: user.blocked }, claim);
   });
 }
 
@@ -89,7 +89,7 @@ const candidate = (strapi, buyer, row) => ({
   documentId: row.documentId,
   evidence: fingerprint(strapi, "archive", buyer.email, buyer.name, buyer.lastName,
     row.number, row.phone, row.name, row.lastName, row.recipient,
-    row.revision, row.access, row.owner, row.source),
+    row.revision, row.access, row.owner, row.source, row.conflicts),
 });
 
 async function matchingOrders(strapi, trx, buyer, lastOrderId) {
@@ -107,11 +107,12 @@ async function findHistoryCandidates(strapi, customerId, phoneRevision, request)
   const buyer = await profile(strapi, customerId);
   if (!buyer?.phoneE164 || buyer.phoneRevision !== phoneRevision) return;
   const rows = await matchingOrders(strapi, strapi.db.connection, buyer, request?.lastOrderId);
-  return withBuyer(strapi, customerId, async (_, current, claim) => {
+  return withBuyer(strapi, customerId, async (trx, current, claim) => {
     if (current.phoneRevision !== phoneRevision) return;
     if (request && (claim?.claimId !== request.claimId || claim.candidates)) return;
     if (!request && claim?.requestedAt) return;
-    const data = { candidates: rows.map((row) => candidate(strapi, current, row)) };
+    const reviewed = await reviewRows(strapi, trx, current, rows);
+    const data = { candidates: reviewed.map((row) => candidate(strapi, current, row)) };
     if (claim) await claims(strapi).update({ where: { customerId }, data });
     else await claims(strapi).create({ data: { ...draft(current), ...data } });
   });
@@ -160,11 +161,22 @@ async function pendingRows(strapi, trx, buyer, claim) {
 
 const fullName = (row) => [row.name, row.lastName].filter(Boolean).join(" ").trim().toLocaleLowerCase("uk-UA");
 
-async function forReview(strapi, buyer, rows) {
-  const names = new Set([fullName(buyer), ...rows.map(fullName)].filter(Boolean));
-  const shared = rows.some((row) => row.owner) || Boolean(buyer.phoneE164 && await strapi.db.query(CUSTOMER).findOne({
+async function sharedPhone(strapi, trx, buyer) {
+  if (!buyer.phoneE164) return false;
+  const other = await strapi.db.query(CUSTOMER).findOne({
     select: ["id"], where: { phoneE164: buyer.phoneE164, customerId: { $ne: buyer.customerId } },
-  }));
+  });
+  if (other) return true;
+  // Rejected and later purchases can establish a conflict without joining this request.
+  const phones = await exactPhone(strapi, ordersWithRights(trx), buyer.phoneE164)
+    .whereNot("r.customer_id", buyer.customerId).whereIn("r.access", ["manage", "view"]).pluck("o.phone_number");
+  return phones.some((phone) => normalizeBuyerPhone(phone) === buyer.phoneE164);
+}
+
+async function reviewRows(strapi, trx, buyer, rows) {
+  if (!rows.length) return [];
+  const names = new Set([fullName(buyer), ...rows.map(fullName)].filter(Boolean));
+  const shared = await sharedPhone(strapi, trx, buyer);
   return rows.map((row) => {
     const conflicts = [];
     if (shared) conflicts.push("shared");
@@ -173,18 +185,31 @@ async function forReview(strapi, buyer, rows) {
     if (row.recipient) conflicts.push("recipient");
     if (row.owner) conflicts.push("owned");
     if (row.access === "revoked") conflicts.push("revoked");
-    const { documentId, number, name, lastName, phone, createdAt } = row;
-    return { documentId, number, name, lastName, phone, createdAt, conflicts, individual: conflicts.length > 0 };
+    return { ...row, conflicts };
   });
 }
+
+async function pendingReview(strapi, trx, buyer, claim) {
+  const rows = await pendingRows(strapi, trx, buyer, claim);
+  return reviewRows(strapi, trx, buyer, rows);
+}
+
+const reviewOrder = ({ documentId, number, name, lastName, phone, createdAt, owner, conflicts }) => ({
+  documentId, number, name, lastName, phone, createdAt, conflicts, individual: conflicts.length > 0,
+  ...(owner && { ownerId: owner }),
+});
 
 async function readClaim({ strapi }, customerId) {
   return withBuyer(strapi, customerId, async (trx, buyer, claim) => {
     const orders = await owned(trx, customerId).select({ ...identity, revision: "r.revision", source: "r.source" });
     const customer = { email: buyer.email, name: buyer.name, lastName: buyer.lastName, phone: buyer.phoneE164 };
     const result = { customerId, customer, orders, claim: null };
+    if (buyer.blocked) {
+      customer.blocked = true;
+      return result;
+    }
     if (!claim?.requestedAt || claim.phoneRevision !== buyer.phoneRevision) return result;
-    const rows = await pendingRows(strapi, trx, buyer, claim);
+    const rows = await pendingReview(strapi, trx, buyer, claim);
     const candidates = rows.map((row) => candidate(strapi, buyer, row));
     let { revision } = claim;
     const previous = new Map(claim.candidates?.map((c) => [c.documentId, c.evidence]));
@@ -193,10 +218,10 @@ async function readClaim({ strapi }, customerId) {
       await claims(strapi).update({ where: { customerId }, data: { candidates, revision } });
     }
     result.claim = {
-      claimId: claim.claimId, revision, requestedAt: claim.requestedAt, orders: await forReview(strapi, buyer, rows),
+      claimId: claim.claimId, revision, requestedAt: claim.requestedAt, orders: rows.map(reviewOrder),
     };
     return result;
-  });
+  }, { allowBlocked: true });
 }
 
 async function withClaim({ strapi }, claimId, revision, work) {
@@ -218,7 +243,8 @@ function lookupLegacyOrder(manager, claimId, expectedRevision, number) {
     const row = await ordersWithRights(trx).where({ "o.id": number, "r.match_state": "review" }).first(contact);
     if (!row || normalizeBuyerPhone(row.phone) || row.owner === buyer.customerId ||
       claim.candidates.some((c) => c.documentId === row.documentId)) throw changed();
-    const candidates = [...claim.candidates, candidate(strapi, buyer, row)];
+    const [reviewed] = await reviewRows(strapi, trx, buyer, [row]);
+    const candidates = [...claim.candidates, candidate(strapi, buyer, reviewed)];
     const revision = expectedRevision + 1;
     await claims(strapi).update({ where: { claimId }, data: { candidates, revision } });
     return { revision };
@@ -241,13 +267,12 @@ function decideClaim(manager, claimId, expectedRevision, orderIds, decision, rea
     const remaining = claim.candidates.filter((row) => !selected.has(row.documentId));
     if (remaining.length + selected.size !== claim.candidates.length || (!selected.size && remaining.length)) throw changed();
     if (!await lockPurchases(trx, orderIds)) throw changed();
-    const rows = await pendingRows(strapi, trx, buyer, claim);
+    const rows = await pendingReview(strapi, trx, buyer, claim);
     if (!selected.size && rows.length) throw changed();
     const chosen = rows.filter((row) => selected.has(row.documentId));
     const expected = new Map(claim.candidates.map((row) => [row.documentId, row.evidence]));
     if (chosen.length !== selected.size || chosen.some((row) => expected.get(row.documentId) !== candidate(strapi, buyer, row).evidence)) throw changed();
-    const review = await forReview(strapi, buyer, rows);
-    if (selected.size > 1 && review.some((row) => selected.has(row.documentId) && row.individual)) throw changed();
+    if (chosen.length > 1 && chosen.some((row) => row.conflicts.length)) throw changed();
     if (decision === "approve") {
       if (chosen.some((row) => row.owner || !["none", "revoked"].includes(row.access))) throw changed();
       await grantPurchases(trx, orderIds, buyer.customerId, "manager");
@@ -272,7 +297,7 @@ async function revokeClaim(manager, orderId, expectedRevision, reason) {
     await removePurchases(trx, [orderId]);
     await audit(manager, buyer.customerId, "revoke", reason, [orderId]);
     return { revision: expectedRevision + 1 };
-  });
+  }, { allowBlocked: true });
 }
 
 async function closeHistory(actor) {

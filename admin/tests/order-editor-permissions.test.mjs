@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { orderPatch } from "../src/admin/order-form.mjs";
-import { ORDER_COMMENT_UID } from "../src/api/order/utils/order-domain.js";
+import { ORDER_CHANGE_UID, ORDER_COMMENT_UID } from "../src/api/order/utils/order-domain.js";
 import { claimDelivery } from "../src/order-telegram/delivery.js";
 import { CONFIRMED, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
 import { portalApp } from "./support/portal.mjs";
@@ -39,6 +39,7 @@ before(async () => {
     permission(ORDER_UID, "read", ["orderStatus"]),
     permission(ORDER_UID, "update", ["orderStatus"]),
     permission(ORDER_COMMENT_UID, "read", ["order"]),
+    permission(ORDER_CHANGE_UID, "read", ["order"]),
   ]);
 });
 after(() => app?.stop());
@@ -215,7 +216,8 @@ test("order filters and sort respect visible fields including orders linked to a
   ]) {
     const filter = "?filters[$or][0][" + field.replace(".", "][") + "][$eq]=Buyer";
     assert.equal((await client("GET", url + filter)).status, 403, url + filter);
-    assert.equal((await client("GET", url + "?sort=" + field + ":asc")).status, 403, field);
+    const unsorted = await request(client, "GET", url);
+    assert.deepEqual(await request(client, "GET", url + "?sort=" + field + ":asc"), unsorted, field);
   }
   const permitted = await request(clerk, "GET", orders + "?sort=orderStatus:desc&filters[orderStatus][$eq]=" + encodeURIComponent(PROCESSING));
   assert.ok(permitted.results.some((row) => row.id === id));
@@ -228,4 +230,48 @@ test("supplied order relation search uses only readable order fields", async () 
   const path = "/content-manager/relations/" + ORDER_COMMENT_UID + "/order?_q=" + encodeURIComponent(phone);
   assert.deepEqual((await request(clerk, "GET", path)).results, []);
   assert.ok((await request(manager, "GET", path)).results.some((row) => row.id === id));
+});
+
+test("native order lists ignore unreadable defaults and retain allowed sort fields", async () => {
+  const first = await app.f.insertOrder({ name: "Alpha", status: PROCESSING });
+  const second = await app.f.insertOrder({ name: "Zulu", status: PROCESSING });
+  const path = orders + "?filters[id][$gte]=" + first.id;
+  const ids = async (client, sort) => (await request(client, "GET", path + sort)).results.map((row) => row.id);
+  const unsorted = await ids(clerk, "");
+  assert.equal(unsorted.length, 2);
+  for (const sort of ["name:ASC", "name:DESC"]) assert.deepEqual(await ids(clerk, "&sort=" + sort), unsorted);
+  for (const sort of ["sort=name:ASC,id:DESC", "sort[0]=name:ASC&sort[1]=id:DESC", "sort[name]=ASC&sort[id]=DESC"]) {
+    assert.deepEqual(await ids(clerk, "&" + sort), [second.id, first.id]);
+    assert.deepEqual(await ids(manager, "&" + sort), [first.id, second.id]);
+  }
+});
+
+for (const [model, sort] of [[ORDER_COMMENT_UID, "sentAt:DESC"], [ORDER_CHANGE_UID, "changedAt:DESC"]]) {
+  test("native related list ignores the unreadable default " + sort, async () => {
+    const { documentId } = await checkout();
+    const entry = await app.strapi.documents(model).create({ data: { order: documentId } });
+    const path = collection + model + "?filters[id][$eq]=" + entry.id;
+    const original = await request(clerk, "GET", path);
+    assert.equal(original.results[0].order.documentId, documentId);
+    for (const clause of ["sort=" + sort, "sort=order.name:asc", "sort[order][name]=asc"]) {
+      assert.deepEqual(await request(clerk, "GET", path + "&" + clause), original);
+    }
+  });
+}
+
+test("native author filters require permission to read admin users", async () => {
+  const reader = await staff("Order authors", [
+    permission(ORDER_UID, "read", ["orderStatus"]),
+    { action: "admin::users.read", subject: null, properties: {}, conditions: [] },
+  ]);
+  const { data: user } = await request(reader, "GET", "/admin/users/me");
+  const created = await app.f.insertOrder({ status: PROCESSING, created_by_id: user.id });
+  const updated = await app.f.insertOrder({ status: PROCESSING, updated_by_id: user.id });
+  for (const [field, match] of [["createdBy", created], ["updatedBy", updated]]) {
+    const path = orders + "?filters[$and][0][" + field + "][id][$eq]=" + user.id;
+    for (const client of [manager, reader]) {
+      assert.deepEqual((await request(client, "GET", path)).results.map((row) => row.id), [match.id]);
+    }
+    assert.equal((await clerk("GET", path)).status, 403);
+  }
 });

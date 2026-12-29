@@ -213,3 +213,29 @@ test("a grouped decision can approve two consistent purchases and preserve a thi
   assert.equal((await buyer.read()).orders.length, 2);
   assert.deepEqual((await buyer.detail()).claim.orders.map((row) => row.documentId), [orders[2].documentId]);
 });
+
+test("a rejected match with another owner still makes the remaining purchases individual", async () => {
+  const phone = "+380671002439";
+  const disputed = await app.legacy(phone);
+  const owner = await app.buyer(phone);
+  await owner.review();
+  await app.staff("decide", decision((await owner.detail()).claim, [disputed]));
+  await owner.patch({ phone: "+380671002440" });
+
+  const first = await app.legacy(phone);
+  const second = await app.legacy(phone);
+  const buyer = await app.buyer(phone);
+  await buyer.review();
+  const { claim } = await buyer.detail();
+  assert.ok(claim.orders.every((row) => row.conflicts.includes("shared")));
+  await app.staff("decide", decision(claim, [disputed], "reject", "conflict"));
+  const remaining = (await buyer.detail()).claim;
+  assert.deepEqual(remaining.orders.map((row) => row.documentId), [first.documentId, second.documentId]);
+  assert.ok(remaining.orders.every((row) => row.individual && row.conflicts.includes("shared") && !row.ownerId));
+  assert.equal((await app.admin("decide", decision(remaining, [first, second]))).status, 409);
+  assert.equal((await app.right(first)).customerId, null);
+  assert.equal((await app.right(second)).customerId, null);
+  await app.staff("decide", decision(remaining, [first]));
+  assert.deepEqual((await buyer.read()).orders.map((row) => row.number), [first.id]);
+  assert.deepEqual((await owner.read()).orders.map((row) => row.number), [disputed.id]);
+});

@@ -19,7 +19,7 @@ function Reason({ name, choices, value, onChange, disabled }) {
   );
 }
 
-function Decision({ claim, busy, save }) {
+function Decision({ claim, busy, save, openOwner }) {
   const { formatMessage, formatDate } = useIntl();
   const t = (key) => formatMessage(message(key));
   const [selection, setSelection] = useState([]);
@@ -63,6 +63,11 @@ function Decision({ claim, busy, save }) {
             </Checkbox>
             {row.individual && (
               <Typography textColor="warning700">{[t("individual"), ...row.conflicts.map(t)].join(" · ")}</Typography>
+            )}
+            {row.ownerId && (
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => openOwner(row.ownerId)}>
+                {formatMessage(message("openOwner"), { number: row.number })}
+              </Button>
             )}
           </Flex>
         );
@@ -131,11 +136,13 @@ function Granted({ orders, busy, save }) {
   );
 }
 
-export function ClaimsPanel({ result, busy, save }) {
+export function ClaimsPanel({ result, busy, save, openOwner }) {
   const { formatMessage } = useIntl();
   return (
     <>
-      {result.claim ? <Decision claim={result.claim} busy={busy} save={save} /> : <Typography>{formatMessage(message("noClaim"))}</Typography>}
+      {result.claim ? (
+        <Decision claim={result.claim} busy={busy} save={save} openOwner={openOwner} />
+      ) : !result.customer.blocked && <Typography>{formatMessage(message("noClaim"))}</Typography>}
       <Granted orders={result.orders} busy={busy} save={save} />
     </>
   );

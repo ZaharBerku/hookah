@@ -22,8 +22,10 @@ async function customers({ strapi, canReview }, { query, page = 1 }, queue) {
   const { attributes, tableName } = strapi.db.metadata.get(CUSTOMER);
   const phone = "c." + attributes.phoneE164.columnName;
   const rows = db({ c: tableName }).join({ u: strapi.db.metadata.get(USER).tableName }, "u.id", "c.user_id")
-    .where({ "u.blocked": false, "u.confirmed": true })
+    .where({ "u.confirmed": true })
     .select({ customerId: "c.customer_id", name: "c.name", lastName: "c.last_name", email: "u.email", phone });
+  if (queue || !canReview) rows.where("u.blocked", false);
+  else rows.select({ blocked: "u.blocked" });
   if (queue) {
     rows.join({ p: "customer_claims" }, "p.customer_id", "c.customer_id").whereNotNull("p.requested_at")
       .select({ requestedAt: "p.requested_at" }).orderBy("p.requested_at");

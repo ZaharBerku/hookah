@@ -9,12 +9,14 @@ const permissions = [{ action: "admin::customer-account.read" }, { action: "admi
 const heading = { overflowWrap: "anywhere" };
 
 function Customer({ customer }) {
+  const { formatMessage } = useIntl();
   return (
     <Flex direction="column" alignItems="flex-start" gap={1} style={{ minWidth: 0 }}>
       <Typography fontWeight="bold" style={heading}>{customer.email}</Typography>
       <Typography textColor="neutral700" style={heading}>
         {[customer.name, customer.lastName, customer.phone].filter(Boolean).join(" ")}
       </Typography>
+      {customer.blocked && <Typography textColor="warning700">{formatMessage(message("blocked"))}</Typography>}
     </Flex>
   );
 }
@@ -73,7 +75,9 @@ function Directory({ canReview }) {
       {selected ? (
         <Flex wrap="wrap" gap={4} justifyContent="space-between">
           {result && <Customer customer={result.customer} />}
-          <Button variant="tertiary" disabled={saving} onClick={() => show(filter)}>{t("back")}</Button>
+          <Button variant="tertiary" disabled={saving} onClick={() => show(filter, selected.previous)}>
+            {t(selected.previous ? "backToRequest" : "back")}
+          </Button>
         </Flex>
       ) : (
         <form onSubmit={(event) => { event.preventDefault(); if (input.trim()) show({ query: input.trim(), page: 1 }); }}>
@@ -97,7 +101,8 @@ function Directory({ canReview }) {
         </Flex>
       ) : filter && !result && <Typography role="status">{t("load")}</Typography>}
       {result && (selected ? (
-        <ClaimsPanel result={result} busy={saving} save={save} />
+        <ClaimsPanel result={result} busy={saving} save={save}
+          openOwner={(customerId) => show(filter, { customerId, previous: selected })} />
       ) : (
         <Flex direction="column" alignItems="stretch" gap={3}>
           <Typography tag="h2" variant="beta">{t(filter.query ? "results" : "requests")}</Typography>

@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { claimsApp, decision } from "./support/claims.mjs";
-import { digest } from "./support/customer.mjs";
-import { adminClient } from "./support/strapi.mjs";
+import { digest, USER } from "./support/customer.mjs";
+import { adminClient, SKIP_REASON } from "./support/strapi.mjs";
 
 let app;
 before(async () => { app = await claimsApp("claim_races"); });
@@ -124,4 +125,77 @@ test("a rejected purchase stays out of the same request if its last remaining ma
   assert.deepEqual(empty.orders, []);
   assert.deepEqual((await buyer.detail()).claim, empty);
   await app.staff("decide", decision(empty, [], "reject", "insufficient"));
+});
+
+test("a phone shared while approval waits for the order lock requires fresh review", { skip: SKIP_REASON }, async () => {
+  const phone = "+380671004311";
+  const order = await app.legacy(phone);
+  const buyer = await app.buyer(phone);
+  const other = await app.buyer();
+  await buyer.review();
+  const { claim } = await buyer.detail();
+  assert.deepEqual(claim.orders[0].conflicts, []);
+  const db = app.strapi.db.connection;
+  let approval;
+  await db.transaction(async (trx) => {
+    await trx("orders").where({ id: order.id }).forUpdate().first("id");
+    const { pid } = (await trx.raw("select pg_backend_pid() as pid")).rows[0];
+    approval = app.admin("decide", decision(claim, [order]));
+    const deadline = Date.now() + 5000;
+    while (!await db("pg_stat_activity").whereRaw("? = any(pg_blocking_pids(pid))", [pid]).first("pid")) {
+      if (Date.now() > deadline) assert.fail("Approval did not wait for the order lock");
+      await delay(10);
+    }
+    await other.patch({ phone });
+  });
+  assert.equal((await approval).status, 409);
+  assert.equal((await app.right(order)).customerId, null);
+  const refreshed = (await buyer.detail()).claim;
+  assert.ok(refreshed.revision > claim.revision);
+  assert.deepEqual(refreshed.orders[0].conflicts, ["shared"]);
+  await app.staff("decide", decision(refreshed, [order]));
+  assert.deepEqual((await other.read()).orders, []);
+});
+
+test("a newly owned exact match changes the review without extending the candidate list", async () => {
+  const phone = "+380 67 100 43 12";
+  const order = await app.legacy(phone);
+  const buyer = await app.buyer(phone);
+  await buyer.review();
+  const { claim } = await buyer.detail();
+  const other = await app.account();
+  await (await app.prepare({ phone }, digest(), other)).submit();
+  const refreshed = (await buyer.detail()).claim;
+  assert.deepEqual(refreshed.orders.map((row) => row.number), [order.id]);
+  assert.deepEqual(refreshed.orders[0].conflicts, ["shared"]);
+  assert.ok(refreshed.revision > claim.revision);
+  assert.equal((await app.admin("decide", decision(claim, [order]))).status, 409);
+  assert.deepEqual((await buyer.read()).orders, []);
+});
+
+test("a conflict on another candidate invalidates a stale single approval", async () => {
+  const phone = "+380671004313";
+  const order = await app.legacy(phone);
+  const other = await app.legacy(phone);
+  const buyer = await app.buyer(phone);
+  await buyer.review();
+  const { claim } = await buyer.detail();
+  await app.f.orders().where({ id: other.id }).update({ name: "Different" });
+  assert.equal((await app.admin("decide", decision(claim, [order]))).status, 409);
+  assert.equal((await app.right(order)).customerId, null);
+  const refreshed = (await buyer.detail()).claim;
+  assert.deepEqual(refreshed.orders[0].conflicts, ["name"]);
+  await app.staff("decide", decision(refreshed, [order]));
+});
+
+test("blocking an owner after review still allows revoking the selected grant", async () => {
+  const phone = "+380671004314";
+  const order = await app.legacy(phone);
+  const owner = await app.buyer(phone);
+  await owner.review();
+  await app.staff("decide", decision((await owner.detail()).claim, [order]));
+  const { orders } = await owner.detail();
+  await app.strapi.db.query(USER).update({ where: { email: owner.email }, data: { blocked: true } });
+  await app.staff("revoke", { orderId: order.documentId, expectedRevision: orders[0].revision, reason: "dispute" });
+  assert.equal((await app.right(order)).access, "revoked");
 });

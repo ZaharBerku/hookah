@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { CLAIM, AUDIT, claimsApp, decision } from "./support/claims.mjs";
+import { USER } from "./support/customer.mjs";
 import { adminClient } from "./support/strapi.mjs";
 import { ORDER_UID } from "./order-fixtures.mjs";
 
@@ -129,4 +130,65 @@ test("staff see specific Strapi fetch errors for stale decisions, disabled featu
     for (const messages of Object.values(translations)) assert.ok(messages["customers." + key]);
   }
   assert.equal(problem(new Error()), "error");
+});
+
+test("only archive reviewers can follow a disputed purchase to its owner after a phone change", async () => {
+  const phone = "+380671005115";
+  const order = await app.legacy(phone);
+  const owner = await app.buyer(phone);
+  await owner.review();
+  const initial = await owner.detail();
+  await app.staff("decide", decision(initial.claim, [order]));
+  await owner.patch({ phone: "+380671005116" });
+
+  const buyer = await app.buyer(phone);
+  assert.deepEqual((await buyer.review()).body, { accepted: true });
+  assert.deepEqual(await buyer.read(), { phoneRevision: 1, orders: [], eligible: [] });
+  const reader = await role("Directory", read);
+  const reviewer = await role("Disputes", read, archive);
+  const { customers } = await app.staff("search", { query: phone }, reader);
+  assert.deepEqual(customers.map((row) => row.email), [buyer.email]);
+  assert.equal(JSON.stringify(customers).includes(initial.customerId), false);
+  const input = { customerId: customers[0].customerId };
+  assert.equal((await app.admin("detail", input, reader)).status, 403);
+  const { claim } = await app.staff("detail", input, reviewer);
+  const [disputed] = claim.orders;
+  assert.ok(disputed.conflicts.includes("owned"));
+  assert.equal(disputed.ownerId, initial.customerId);
+  assert.equal((await app.admin("decide", decision(claim, [order]), reviewer)).status, 409);
+  const card = await app.staff("detail", { customerId: disputed.ownerId }, reviewer);
+  assert.equal(card.customer.email, owner.email);
+  assert.equal(card.orders[0].documentId, order.documentId);
+});
+
+test("blocked owners remain reviewable for revocation only", async () => {
+  const phone = "+380671005117";
+  const order = await app.legacy(phone);
+  const other = await app.legacy(phone);
+  const owner = await app.buyer(phone);
+  await owner.review();
+  await app.staff("decide", decision((await owner.detail()).claim, [order]));
+  const { customerId, claim, orders } = await owner.detail();
+  const reviewer = await role("Blocked owner disputes", read, archive);
+  const reader = await role("Active customers", read);
+  const users = app.strapi.db.query(USER);
+  await users.update({ where: { email: owner.email }, data: { blocked: true } });
+  assert.equal((await app.admin("decide", decision(claim, [other]), reviewer)).status, 409);
+  assert.equal((await app.right(other)).customerId, null);
+  assert.equal((await owner.history("read")).status, 401);
+  assert.deepEqual((await app.staff("search", { query: phone }, reader)).customers, []);
+  assert.equal((await app.admin("detail", { customerId }, reader)).status, 403);
+  assert.ok(!(await app.staff("claims", {}, reviewer)).customers.some((entry) => entry.customerId === customerId));
+  const card = await app.staff("detail", { customerId }, reviewer);
+  assert.equal(card.customer.blocked, true);
+  assert.equal(card.claim, null);
+  assert.deepEqual(card.orders, orders);
+  const found = await app.staff("search", { query: owner.email }, reviewer);
+  assert.deepEqual(found.customers.map((row) => [row.customerId, row.blocked]), [[customerId, true]]);
+  const revoke = { orderId: order.documentId, expectedRevision: orders[0].revision, reason: "dispute" };
+  assert.equal((await app.admin("revoke", revoke, reader)).status, 403);
+  await app.staff("revoke", revoke, reviewer);
+  assert.equal((await app.right(order)).access, "revoked");
+  assert.equal((await users.findOne({ where: { email: owner.email } })).blocked, true);
+  assert.equal((await app.admin("revoke", revoke, reviewer)).status, 409);
 });

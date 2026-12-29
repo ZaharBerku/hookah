@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { beforeEach, test } from "node:test";
 
+import { createFakeCms, refusedByTelegram } from "./helpers/fake-cms.mjs";
 import { load, mocks, src } from "./helpers/load-ts.mjs";
 
 const require = createRequire(import.meta.url);
@@ -12,9 +13,10 @@ const { NextRequest } = require("next/server");
 
 const SECRET = "test-cron-secret-0123456789";
 let graphqlCalls;
-let claimCalls;
-let markCalls;
-let telegramBatches;
+let callTimeouts;
+let cms;
+let sent;
+let sendFailure;
 let unnotifiedResponse;
 let telegramReady;
 
@@ -25,21 +27,20 @@ mocks.set("@/lib/strapi", {
       ? unnotifiedResponse()
       : unnotifiedResponse;
   },
-  claimOrderNotification: async (orderId, timeoutMs) => {
-    claimCalls.push({ orderId, timeoutMs });
-    return { claimed: true, notified: false };
+  claimOrderNotification: (orderId, claim, timeoutMs) => {
+    callTimeouts.push(timeoutMs);
+    return cms.claim(orderId, claim);
   },
-  markOrderNotified: async (orderId, posts, timeoutMs) => {
-    markCalls.push({ orderId, posts, timeoutMs });
+  recordOrderPart: (orderId, outcome, timeoutMs) => {
+    callTimeouts.push(timeoutMs);
+    return cms.record(orderId, outcome);
   }
 });
 mocks.set("@/lib/telegram", {
-  sendTelegramMessages: async (messages) => {
-    telegramBatches.push(messages);
-    return messages.map((text, index) => ({
-      messageId: 700 + telegramBatches.length * 10 + index,
-      text
-    }));
+  NOTIFY_TIMEOUT_MS: 8000,
+  sendTelegramMessage: async (text) => {
+    if (sendFailure) throw sendFailure;
+    return 700 + sent.push(text);
   },
   telegramConfigured: () => telegramReady
 });
@@ -58,12 +59,15 @@ const order = (id) => ({
     promocodeDiscount: 0,
     notifiedAt: null,
     notifyClaimedAt: null,
+    stockReserved: true,
+    status: "V_obrobczi",
     order: [{ name: "Bamboo", price: 300, discount: 0, quantity: 1 }]
   }
 });
-const unnotified = (...ids) => ({
-  data: { orders: { data: ids.map(order) } }
+const pendingOrders = (...orders) => ({
+  data: { orders: { data: orders }, claimed: { data: [] } }
 });
+const unnotified = (...ids) => pendingOrders(...ids.map(order));
 
 const call = (authorization) =>
   route.GET(
@@ -73,16 +77,14 @@ const call = (authorization) =>
   );
 
 const outsideCalls = () =>
-  graphqlCalls.length +
-  claimCalls.length +
-  markCalls.length +
-  telegramBatches.length;
+  graphqlCalls.length + cms.claims.length + sent.length;
 
 beforeEach(() => {
   graphqlCalls = [];
-  claimCalls = [];
-  markCalls = [];
-  telegramBatches = [];
+  callTimeouts = [];
+  cms = createFakeCms();
+  sent = [];
+  sendFailure = null;
   unnotifiedResponse = unnotified();
   telegramReady = true;
   process.env.CRON_SECRET = SECRET;
@@ -167,27 +169,20 @@ test("an authorized call sends every unnotified order and answers without person
   assert.match(graphqlCalls[0].text, /GetUnnotifiedOrders/);
   assert.equal(graphqlCalls[0].variables.limit, 20);
   assert.equal(graphqlCalls[0].timeoutMs, 10_000);
-  assert.deepEqual(claimCalls, [
-    { orderId: "3", timeoutMs: 5000 },
-    { orderId: "4", timeoutMs: 5000 }
-  ]);
+  assert.deepEqual(cms.claims, ["3", "4"]);
+  assert.equal(sent.length, 2);
+  assert.match(sent[0], /№ 3/);
   assert.deepEqual(
-    markCalls.map(({ orderId }) => orderId),
-    ["3", "4"]
-  );
-  assert.equal(telegramBatches.length, 2);
-  assert.match(telegramBatches[0][0], /№ 3/);
-  assert.deepEqual(
-    markCalls.map(({ posts }) => posts),
+    cms.registered.map(({ orderId, posts }) => [
+      orderId,
+      posts.map(({ messageId, text }) => [messageId, text])
+    ]),
     [
-      [{ messageId: 710, text: telegramBatches[0][0] }],
-      [{ messageId: 720, text: telegramBatches[1][0] }]
+      ["3", [[701, sent[0]]]],
+      ["4", [[702, sent[1]]]]
     ]
   );
-  assert.deepEqual(
-    markCalls.map(({ timeoutMs }) => timeoutMs),
-    [5000, 5000]
-  );
+  assert.deepEqual(callTimeouts, [5000, 5000, 5000, 5000]);
 });
 
 test("a swept courier order is announced with its address and the query reads it", async () => {
@@ -199,16 +194,13 @@ test("a swept courier order is announced with its address and the query reads it
     house: "22",
     apartment: "5"
   });
-  unnotifiedResponse = { data: { orders: { data: [courier] } } };
+  unnotifiedResponse = pendingOrders(courier);
   const response = await call(`Bearer ${SECRET}`);
   assert.equal(response.status, 200);
   for (const field of ["deliveryType", "street", "house", "apartment"]) {
     assert.match(graphqlCalls[0].text, new RegExp(`\\b${field}\\b`));
   }
-  assert.match(
-    telegramBatches[0][0],
-    /<b>Адреса:<\/b> Khreshchatyk, буд\. 22, кв\. 5/
-  );
+  assert.match(sent[0], /<b>Адреса:<\/b> Khreshchatyk, буд\. 22, кв\. 5/);
 });
 
 test("nothing to send is a quiet success", async () => {
@@ -221,7 +213,7 @@ test("nothing to send is a quiet success", async () => {
     skipped: 0,
     failed: 0
   });
-  assert.equal(telegramBatches.length, 0);
+  assert.equal(sent.length, 0);
 });
 
 test("a failed lookup or delivery is reported as an upstream error", async (t) => {
@@ -238,16 +230,8 @@ test("a failed lookup or delivery is reported as an upstream error", async (t) =
   assert.equal(response.status, 502);
 
   unnotifiedResponse = unnotified("3");
-  const telegram = mocks.get("@/lib/telegram");
-  const original = telegram.sendTelegramMessages;
-  telegram.sendTelegramMessages = async () => {
-    throw new Error("telegram down");
-  };
-  try {
-    response = await call(`Bearer ${SECRET}`);
-  } finally {
-    telegram.sendTelegramMessages = original;
-  }
+  sendFailure = refusedByTelegram();
+  response = await call(`Bearer ${SECRET}`);
   assert.equal(response.status, 502);
   assert.deepEqual(await response.json(), {
     ok: false,
@@ -256,7 +240,8 @@ test("a failed lookup or delivery is reported as an upstream error", async (t) =
     skipped: 0,
     failed: 1
   });
-  assert.deepEqual(markCalls, []);
+  assert.deepEqual(cms.registered, []);
+  assert.deepEqual(cms.partsOf("3"), ["waiting"]);
 });
 
 test("vercel.json in the app root schedules the route once a day", () => {

@@ -2,8 +2,8 @@
 
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
 const { orderAmounts } = require("../api/order/utils/order-item-changes");
-const { ACTIVE } = require("../order-tracking/store");
-const { STATUS, REASON_HEADER, ACTION_LABELS, REFUND } = require("../order-telegram/texts");
+const { ACTIVE, STATUS, REFUND } = require("../api/order/utils/order-domain");
+const { REASON_HEADER, ACTION_LABELS } = require("../api/order/utils/order-uk");
 
 const TIME_ZONE = "Europe/Kyiv";
 const DAY_MS = 24 * 60 * 60 * 1000;

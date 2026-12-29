@@ -78,7 +78,11 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
   `lastRunStatus` (`running`, `ok`, `partial`, `failed`, `blocked`, `skipped`), `lastRunSummary`, the last
   full run in the supplier's own mode, manual or scheduled: `lastFullRunAt`, `lastFullRunStatus`, and the
   last full run the scheduler started, which the schedule follows: `lastScheduledRunAt`,
-  `lastScheduledRunStatus`. Clear `lastScheduledRunAt` to make a supplier due on its next night.
+  `lastScheduledRunStatus`. Only the watch writes run history. A duplicate starts without it.
+  To make a supplier due on its next night, reload the form and clear `lastScheduledRunAt`. The role
+  must be able to read both `lastRunAt` and `lastRunStatus`. A stale or restricted form leaves the
+  schedule intact. The Content Manager API also accepts an update with just `lastScheduledRunAt`
+  set to null. MCP rejects null.
 - `supplier-watch`: one listing URL (a category or a brand inside it) with brand filters, `requireInStock`,
   `trackNew`, and the category, type and subtype new products belong to. `lastListedCount` is the size of
   the listing on the last successful run; `shrinkCount` and `shrinkStreak` track a listing that shrank
@@ -95,8 +99,8 @@ admin or through MCP (`list_supplier`, `update_supplier-item`, `list_supplier-li
 - `supplier-watch-settings` (single type): `telegramChatId`, `telegramThreadId`, `bannedBrands`,
   `bannedCategoryUrls`, `inStockOnlyBrands`. `telegramThreadId` (optional) sends the report to that forum topic
   of the chat instead of General. `reviewsThreadId` (optional) is the forum topic new buyer reviews are posted
-  to by the same bot; `/reviews` sets it, and without it reviews go to General. `telegramUpdateOffset` is private and hidden in the Content Manager: the
-  command poller keeps its Bot API update offset there.
+  to by the same bot. Set it with `/reviews` or leave it empty for General. The hidden
+  `telegramUpdateOffset` stays for rollback. The poller now keeps its position in `bot_cursors`.
 - `supplier-link`: one link of our product to one supplier item: `product` (the product's `documentId`, so
   one link covers both locales, draft and published), `supplierItem` and `supplierOption` (that supplier's
   colour name of the variant). A product has at most one link per supplier item (the private `linkKey`
@@ -260,9 +264,8 @@ A price rule sets our own price on a supplier-linked product while its stock kee
   `lastScheduledRunAt`. MCP `supplier_watch_run` runs one supplier now (`mode: "report"` lowers an
   `apply` supplier to a report; a run can never raise `report` to `apply`). A manual run in progress
   during the night hour only delays the scheduled run until the manual one ends.
-- Only the process that serves HTTP boots the watch (resets interrupted runs and starts the scheduler),
-  once its server is listening. `strapi console` and data transfers load the app without listening, so
-  opening a console on Render does not touch a run in progress.
+- Only the HTTP server starts the watch, once it is listening. A console or data transfer leaves
+  running suppliers alone.
 - A supplier in `apply` mode writes product prices and stock, so creating one, switching one to `apply`
   or editing one (including `enabled`) through the admin or MCP needs the update permission on products.
   Code outside a request (the watch itself, scripts) is not limited. MCP `supplier_watch_run` needs the
@@ -350,25 +353,47 @@ A price rule sets our own price on a supplier-linked product while its stock kee
 - A `failed` scheduled run is retried after `SUPPLIER_WATCH_FAILED_RETRY_MS` (a day) when that is sooner
   than `intervalDays`, still only in the supplier's night hour, so by default on the next night;
   `blocked`, `partial` and `skipped` runs wait for the interval.
-- The run lock is `lastRunStatus: running` on the supplier, plus an in-process guard. The backend is
-  expected to run as a single instance (one Render service): on boot it marks every supplier still
-  `running` as `failed`, since that run died with the previous process. A second instance would reset
-  the lock of a run that is still going. On shutdown the scheduler stops and waits up to
-  `SUPPLIER_WATCH_SHUTDOWN_WAIT_MS` for a run in progress before the storefront notifier stops, so the
-  run's refresh still goes out. A run writes its final status only while
-  `lastRunAt` still holds its own start time, so a run whose lock was taken over (stale after 6 hours)
-  does not overwrite the newer one.
+- A run owns its supplier through `runOwner` and a five-minute `runLeaseUntil` renewed every minute.
+  A valid lease blocks another run even if the status changed. The HTTP process checks for abandoned
+  runs at startup and every five minutes, including when only moderation is on. Only an expired lease
+  or a legacy `running` row without a lease older than six hours allows takeover. A worker that loses
+  ownership stops writing. Earlier changes stand. A hung process that still renews its lease needs a
+  restart. Check the run and its last report first.
+- Shutdown stops scheduling, cancels sample waits, lets the poll finish and releases held commands.
+  It then waits up to `SUPPLIER_WATCH_SHUTDOWN_WAIT_MS` for supplier runs. An interrupted run can
+  remain locked until its lease expires.
 
 ### Commands in the Telegram group
 
-While the scheduler is on and `TELEGRAM_BOT_TOKEN` and `telegramChatId` are set, the backend polls the
-Bot API with `getUpdates` every 30 seconds (no webhook, no public route) and answers commands posted in
+The reports and reviews bot needs `TELEGRAM_BOT_TOKEN` and `telegramChatId`. When commands are on,
+one HTTP process polls `getUpdates` every 30 seconds by default. Keep this token separate from
+`ORDER_TELEGRAM_BOT_TOKEN`. A webhook on the polling bot causes HTTP 409 and a second poller can
+take updates. With the night scheduler off, the bot still handles moderation, `/reviews` and
+`/help` when polling is enabled. It declines supplier commands.
+
+The poller accepts messages in
 the report chat, in any forum topic, replying in the topic of the command. Messages from other chats,
 other bots' commands (`/check@OtherBot`), unknown commands and commands older than 10 minutes are
-ignored silently. Only chat administrators (status `creator` or `administrator`, checked with
-`getChatMember` and cached for 5 minutes, or an anonymous administrator posting as the group) may use
-them; anyone else gets a short refusal. `/command@<bot username>` works as well as `/command`. The list is
-registered with `setMyCommands` for that chat on the first poll.
+ignored silently. Only a `creator`, an `administrator` or an anonymous administrator posting as the
+group may use commands. `/command@<bot username>` works as well as `/command`. The bot registers the
+list with `setMyCommands` for that chat on the first poll.
+
+The poller checks the active group when it saves a batch and again before it changes data or
+starts each supplier check. Switching groups stops pending actions from the old group. Saved
+changes stand and checks already running continue. If you edited the reviews topic while a
+`/reviews` command was pending, check the saved topic and repeat the command in the intended
+topic if needed.
+
+Each new command or review decision by a named administrator costs one `getChatMember` call, even
+within the same poll. The result must include a recognized role and the requested `user.id`.
+A missing or mismatched ID or an invalid role leaves the command eligible for retry, up to three
+attempts in all. The poller caches only confirmed denials for five minutes per user and chat.
+Recovery checks membership again and clears a cached denial on success. After promotion, wait for
+the cache to expire and send a new command.
+
+The poller closes a denied command before trying to send a short refusal. It makes at most one
+such attempt per sender and chat in five minutes, even if Telegram fails to confirm delivery.
+This limit is separate from the role cache. A failed reply never reopens the command.
 
 - `/check` runs every enabled supplier now, one at a time in the background, each in its own mode, like a
   scheduled run but without moving the night schedule. `/check <name>` runs one supplier (the name is
@@ -376,7 +401,9 @@ registered with `setMyCommands` for that chat on the first poll.
   posted in another topic, a one-line «Готово» with the status and a link to the report topic follows
   there. A supplier whose run is in progress or queued is refused, and so is one whose last run (any
   kind) started or finished less than `SUPPLIER_WATCH_COMMAND_COOLDOWN_MS` (15 minutes) ago, with the
-  minutes left, to spare the supplier's site.
+  minutes left, to spare the supplier's site. When a dealer sample holds a supplier, the bot runs
+  the others first. It waits up to three times for the sample, then lists the supplier as not
+  started. Each wait can produce a skipped-run report.
 - `/status` sends one message per supplier: enabled, mode, the last run (Kyiv time), its status and
   counts (with the products of our own stock it left alone), and the next scheduled night run.
 - `/help` lists the commands.
@@ -407,11 +434,23 @@ registered with `setMyCommands` for that chat on the first poll.
   way. Both apply to every supplier from the next run and change no product. Long replies are capped at 15
   entries per list and split under Telegram's 4096-character limit.
 
-The update offset is saved in the settings before the commands of a batch run, so a restart never runs a
-command twice (a command lost in a crash has to be sent again). The backend must be the only consumer of
-the bot's updates: a webhook on the same bot makes `getUpdates` fail with 409 (logged once), and a second
-process polling the same bot silently takes some of the commands. Members who are not administrators get
-one refusal per 5 minutes, then are ignored; the command menu is shown to administrators only. Set `SUPPLIER_WATCH_COMMAND_POLL_MS=0` to turn the commands off.
+The poller saves each batch of commands and the bot's next update ID in one transaction. The
+numeric bot ID identifies the cursor, so rotating a token for the same bot keeps its place.
+A new bot starts without an offset. The poller checks the bot's username with `getMe` for
+addressed commands. Only administrators see the command menu.
+
+A saved command has a one-minute lease renewed every 20 seconds. On restart the poller picks up
+unfinished work. A transient failure allows up to three attempts in all. The bot checks permissions
+again before retrying a change and drops unstarted commands older than ten minutes. It can finish
+feedback for a change it already saved. A crash after sending a reply can leave that reply missing
+or repeated. While polling, hourly cleanup removes command rows older than 24 hours even if the
+chat setting was cleared. The cursor remains.
+
+Before switching from the shared offset or rolling back, pause commands and let `/check` finish.
+Wait for the next successful poll after the last command to confirm that batch, or wait ten minutes
+for it to age out. Stop the old process before starting the other version. An unconfirmed batch
+can run again on the first poll. Check the reviews topic, item exclusions, bans and recent hide/show
+decisions if someone sent a command during the switch. An older worker can also reset an active run.
 
 The same poller hides and restores buyer reviews. Each review message ends with how to do it: an
 administrator replies to that message with 🙈 to hide the review or 👁 to show it again (the emoji starts the
@@ -425,12 +464,21 @@ storefront the products where they differ. Members who are not administrators ge
 per 5 minutes per member counted together with the command refusals, and the review stays as it is. Text
 and rating of a review cannot be changed, only whether it is hidden.
 
+After an admin hide or show commits, the CMS checks the configured chat and edits the existing
+review message to show the latest decision. It needs the original message link and bot access.
+It never posts a replacement. Each attempt allows up to five edits if decisions overlap. Transient
+errors allow three attempts total, with waits of one and two seconds extended by `retry_after`.
+A wait over 30 seconds ends the retries. This edit runs in memory. After shutdown, permanent failure
+or exhausted retries the label can be stale. Check the review in the CMS. Its visibility and the
+product rating survive a failed edit.
+
 ### Environment
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `TELEGRAM_BOT_TOKEN` | empty | Bot API token for the reports. The storefront sends orders through a user session, not a bot, so this is a separate bot added to the report chat. |
-| `SUPPLIER_WATCH_SCHEDULER` | `true` when `NODE_ENV=production` | `false` turns the night scheduler and the Telegram commands off; MCP runs keep working. |
+| `TELEGRAM_BOT_TOKEN` | empty | Separate bot for supplier reports, commands and buyer reviews. |
+| `SUPPLIER_WATCH_SCHEDULER` | `true` in production | Enables night runs and supplier commands. Manual MCP runs still work when off. |
+| `SUPPLIER_WATCH_COMMANDS` | `true` in production or when the scheduler is enabled | Set `false` to disable polling, including review commands. Outgoing reports and review posts use their own settings. |
 | `SUPPLIER_WATCH_TICK_MS` | 300000 | How often the scheduler checks for due suppliers; values above 900000 are capped to it. |
 | `SUPPLIER_WATCH_START_DELAY_MS` | 60000 | First check after boot. |
 | `SUPPLIER_WATCH_TELEGRAM_TIMEOUT_MS` | 10000 | Timeout of one Telegram request. |
@@ -638,7 +686,7 @@ One phone number may place 5 storefront orders an hour and 10 in 24 hours. `ORDE
 
 ## Order notifications in Telegram
 
-New orders are posted to a Telegram channel; staff change an order's status by commenting on its post in the linked discussion group (`В обробці`, `Підтверджено`, `Відправлено`, `Виконано`, `Скасовано`). Telegram delivers the comments to `POST /api/order-telegram/webhook`, which Strapi registers on every start. Code lives in `src/order-telegram/`.
+New orders are posted to a Telegram channel; staff change an order's status by commenting on its post in the linked discussion group (`В обробці`, `Підтверджено`, `Відправлено`, `Виконано`, `Скасовано`). Telegram delivers the comments to `POST /api/order-telegram/webhook`, which the HTTP server registers once it starts listening. Code lives in `src/order-telegram/`.
 
 Environment variables (the feature is off until the first five are set):
 
@@ -655,8 +703,105 @@ Setup:
 2. Group administrators who change statuses must turn off "Remain Anonymous"; otherwise the change is recorded as "анонімний адмін" instead of their name.
 3. A bot has one webhook, so staging needs its own bot, channel and group.
 
-Message ids are stored as unique: the feature assumes one channel and one discussion group.
-Comments and header edits of one order are serialized in memory, which assumes a single Strapi instance.
+Use one channel and one linked discussion group per database. Message IDs are unique within
+that setup. Keep all HTTP workers on the same build and bot configuration. Incoming work belongs
+to the original bot, channel and group. New posts store the configured channel privately. Refreshes,
+discussion links, pins and the active list respect that channel even after a refresh job finishes.
+Restore the original channel to recover queued work. Earlier posts and posts registered without
+a configured channel have no proof of origin. Keep the original configuration for them. Before
+moving channels, drain both queues and isolate old registrations from the new channel.
+
+### When a comment is missing
+
+Check the linked discussion, bot permissions and webhook registration first. The endpoint returns
+503 for missing configuration and 401 for a wrong secret. A storage failure or an eight-second
+timeout returns 500. Telegram may redeliver while the first request is still finishing. HTTP 200
+can mean the command is waiting for the order. The bot ignores unknown threads and warns about
+ambiguous matches without logging the comment.
+
+Once the bot sees an automatic forward, it can save a comment even if the sender is still posting
+the order. Confirming a single part reserves its ID. Only a complete registration or recovery
+connects the discussion to the order. After the database confirms the outer commit, the CMS
+checks that order for waiting comments and refreshes the post. It also checks both queues when
+the HTTP server starts listening and every 30 seconds. Tests and CLI sessions do not start these
+workers automatically. With the bot disabled, cleanup still runs in the HTTP process. On shutdown
+each worker stops taking work and waits up to five seconds for outstanding work.
+
+The private `order_incoming` queue stores just the event data needed for recovery. Keep
+`ENCRYPTION_KEY` stable on all servers. When unset, the CMS uses the first key in `APP_KEYS`.
+Drain pending payloads before changing that key or switching between the two sources. Restore the
+original key before retrying unreadable work. Do not copy payloads or buyer details into logs.
+Tracking comments use a placeholder in the order history.
+
+- Each sweep visits up to 20 orders and handles up to 20 events per order. A worker claims work
+  for 60 seconds. Failed attempts become eligible again after 5, 10, 20, 40, 80, 160 and 320 seconds.
+  There are eight scheduled attempts including the first. Up to seven earlier redeliveries can
+  try again without spending or postponing those attempts. The polling interval affects actual times.
+- Each new status or item command by a named administrator costs one `getChatMember` call. Only
+  denials are cached, for five minutes per user and discussion group in this bot. After promotion,
+  wait out that window and send a new command. Payment and parcel decisions, edits and recovery
+  bypass this cache and clear a prior denial on success. Both approval and denial require a
+  recognized role and a matching `user.id`. An invalid role or a missing or mismatched ID leaves
+  the command eligible for the retries above. Replaying a completed command keeps its decision,
+  including a refusal.
+- A later decision, shipment or stock change can invalidate an earlier command. Parcel proposals,
+  confirmations and registrations in an occupied slot wait for earlier commands that can change
+  the order status or tracking version, including removals that can cancel the order. The ten-minute
+  confirmation window can expire while an earlier command waits for a retry. When tracking is active,
+  a resume request can still proceed during a forward status change. A new shipment on a live line
+  can register in a free slot and invalidate a pending confirmation.
+- If a newer decision overrides a pending removal of the last item, the bot may wait for that
+  removal to finish before adding a product by link or restoring a position with `➕`.
+  Check the order in Strapi and wait for recovery. Do not resend `➕`. Each comment counts as a
+  separate command and can add the product twice.
+- Telegram timestamps and update IDs distinguish status corrections, including edits in the same
+  second. Without IDs some same-second edits are indistinguishable. An edit cannot apply a new
+  payment, item or tracking command. If the bot refuses an edited command, check the order and
+  send the intended change in a fresh comment.
+- Incoming work expires after 24 hours. Exhaustion or expiry clears the payload and leaves a
+  duplicate marker for another 24 hours. Each cleanup pass retires up to 100 expired payloads and
+  removes up to 100 expired markers. Older versions may already have discarded evidence of an edit.
+  Recovery cannot reconstruct a missing event or guarantee a reply or reaction lost after commit.
+
+If the bot cannot confirm a status, item or payment change, it can warn once while the command
+is pending. Wait and check the order in Strapi. Do not resend the command. A new comment counts
+as a separate command, even with identical text. Once retries run out, the bot tries once to
+ask you to verify the order if the same discussion still links to it. Either reply can be lost.
+
+For an exhausted or expired event, compare the order, comments, stock history and shipment state
+before acting. Check the post registration for an unbound event. If the change is missing, use a
+fresh command after checking its prerequisites. A missing thumbs-up alone is insufficient evidence
+to repeat a payment, stock or shipping decision.
+
+### When a Telegram post is behind the order
+
+The CMS records a private `order_refreshes` revision in the same transaction as manual edits,
+status changes, item changes, payments, tracking updates and completed registrations. A newer
+revision survives an older editor's completion. Edits use the latest committed order and item
+history. Up to 20 due orders and 20 legacy tracking rows with `pending_header` are checked per
+sweep, including when carrier polling is off.
+
+One editor holds a 60-second lease and renews it before each request. A timeout can leave a late
+edit in flight, so the CMS rechecks the affected message. A missing post waits five minutes or
+until registration. Temporary failures retry for up to 24 hours per revision with delays doubling
+from 5 seconds to 320 seconds. Telegram's `retry_after` pauses that order even for a newer revision.
+A permanent rejection or inconsistent item display can leave the body stale. The CMS can still
+update the header of a known post when a continuation is missing.
+
+Look for the order ID and failure category in the CMS log. After a permanent rejection, an expired
+refresh or a long outage, restore access and verify the channel and registered messages. From a
+trusted CMS console call `refreshOrderHeader(strapi, orderId)` from `src/order-telegram/header`
+with the numeric order ID, then compare the actual message with the saved text. Repair conflicting
+items or registrations first. A missing or deleted message cannot be edited back into existence.
+
+An extra post added when edited items no longer fit has a separate recovery path. Wait for its
+automatic forward. If the send is uncertain, check the channel for that exact order and part.
+Only after confirming absence and waiting at least two minutes, call
+`refreshOrderHeader(strapi, orderId, { retryMissing: { id, claimedAt } })`. Use the numeric
+`order_posts.id` of the pending continuation linked to that order, with empty `base_text` and
+null `channel_message_id`. Pass its latest `updated_at` as `claimedAt`, preserving milliseconds.
+A different timestamp or a newly registered message prevents a second send. Time alone never
+authorizes a resend. If the post exists, keep it and check the forward and link.
 
 ### Pinned active orders
 
@@ -664,7 +809,7 @@ Set `ORDER_TELEGRAM_ACTIVE_INDEX=true` on the Strapi HTTP server and restart to 
 
 The bot silently pins the first page after publishing it, even for an empty list. It retries until Telegram confirms the pin, then leaves it alone. If staff unpin that message, it stays unpinned across refreshes and restarts. Staff can pin it again manually. Deleting the first page makes the bot publish and pin a replacement. The list worker never unpins or deletes messages.
 
-Every open order appears, including older rows without a status, post or waybill. Only completed and cancelled orders are excluded. The number links to the first registered part of the order when available. Use the comments under that order for commands. A missing post leaves a plain number. The list shows problems first, then order numbers in ascending order within each priority. The fraction counts verified collections out of expected parcels. Carrier acceptance alone does not establish arrival or collection.
+The list includes open orders, even those without a status, post or waybill. It excludes completed and cancelled orders. If any registered first part is known to belong to another channel, the bot omits the entire order from the list and the count. The bot links the order number to the first registered part using the configured channel, even for older posts with no recorded channel ID. Without a registered first part, the number appears as plain text. Use the comments under the order post for commands. The list shows problems first, then order numbers in ascending order within each priority. The fraction counts verified collections out of expected parcels. Carrier acceptance alone does not establish arrival or collection.
 
 Each page holds at most 25 orders. The first page shows the total and links to the second and last pages. Other pages link to the first and their neighbors. Appending an order usually changes only the summary and the last page. Opening a new page also changes the previous last page. A change in priority or the removal of an early order can shift rows across many pages.
 
@@ -707,9 +852,22 @@ A product set to 0 by `🚫` keeps a restock hold for seven days in `restockHeld
 
 Known limits:
 
-- Only the earliest post of each part of an order is patched; a duplicate post of the same order keeps its old text.
-- An order whose items were edited in the admin panel while it was cancelled never accepts item commands again: before the first item change the lines must still match the post, and after it they must match the stored `originalItems`.
-- An order form opened in the admin panel before a Telegram item change and saved afterwards is refused with "Items of an order that is not cancelled cannot be edited" unless the order is cancelled. On a cancelled order such a stale save overwrites the items and the order stops accepting item commands. Reload the form before saving.
+- The oldest copy controls the layout and pin. Other copies can supply consistent position data
+  but can keep their original text. New posts carry a private versioned snapshot of the displayed
+  lines. A delivery ID alone says nothing about the availability of a snapshot. Old text-only posts
+  still work where the lines can be matched.
+- Before the first item change the original lines must match. Afterwards a corrected name can keep
+  the same position, identifiers, price, discount and quantity. A changed product ID in a structured
+  post requires proof that both IDs refer to the same product. A missing original or a substitution
+  blocks positional stock and parcel changes. A cancelled order rejects item commands.
+- An earlier supplier removal can touch a different line of the same product if a later removal
+  already consumed it and all variants still have zero stock and base stock under an active hold.
+  The earlier command leaves that hold intact. Replenishment, a conflicting change or losing the
+  last remaining line prevents this exception.
+- The admin form sends changed fields. Status, reason and item edits include the original status,
+  timestamp and cancellation reason. On HTTP 409, reload and compare the current order before
+  editing again. Renaming a buyer leaves a concurrent status or reason alone. Reload old forms
+  after upgrading. Editing lines of a cancelled order can invalidate later positional commands.
 - The hold ends after seven days even when the supplier site still lists the product wrongly.
 - Analytics outside Strapi (Google Analytics) keep the original purchase.
 
@@ -776,7 +934,89 @@ Clearing the secret disables notifications and makes the route return HTTP 503. 
 
 The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.
 
-To repost orders that never got a bot post, call `POST /api/cron/repost-orders` on the storefront with `Authorization: Bearer <CRON_SECRET>` and the body `{ "ids": ["<documentId>", ...] }` (at most 10 ids). Only orders that are still open and have no bot post are reposted; an order whose stock was never reserved is skipped as `NOT_RESERVED`, and one the normal flow is sending at that moment as `CLAIMED`. After a `failed` result with the reason `MARK`, delete the posts listed in its `messageIds` from the channel before retrying.
+The storefront's Strapi token needs order lookup and the Order `claimNotification` permission
+for both claims and receipts. Keep `markNotified` for older senders that still register batches.
+The scheduled `/api/cron/notify-orders` sweep runs at 06:00 UTC.
+Check its counts and storefront logs. A failed sweep returns HTTP 502. Check for missing credentials
+or a skipped sweep even if the request succeeded.
+
+### Recover a delivery
+
+Use `POST /api/cron/repost-orders` on the storefront with `Authorization: Bearer <CRON_SECRET>`
+and `{"ids":["<documentId>"]}`. The route accepts up to ten distinct document IDs. Check each
+entry in `results`. It skips posted orders. Only eligible open orders start a new copy. A started
+multipart delivery can finish after the status changes, using its saved parts. The CMS records
+confirmed message IDs privately and can finish registration after a lost answer.
+
+| Result | Operator action |
+| --- | --- |
+| `CLAIMED` | Another sender holds the order. Wait for the two-minute lease to end and check again. |
+| `LOOKUP`, `CLAIM`, `SEND`, `INCOMPLETE`, `TIME` | Check connectivity, credentials and logs, then repeat the request. The sender keeps confirmed parts and stops at any uncertain part. |
+| `MARK` | Keep every listed message in the channel. Record its ID and part. Repeat the request to finish registration or obtain an `UNCERTAIN` result. |
+| `UNCERTAIN` | Compare the order number, part number, sender and content in the channel with the pending delivery. Follow the procedure below. |
+| `DATA`, `NOT_RESERVED` | Check the stored order and its reservation before correcting data. |
+| `CONFLICT` | Check the original channel messages and stored copies. Resolve conflicting IDs, parts or decisions before retrying. Never clear a claim to force a new send. |
+
+For `UNCERTAIN`, pass exactly one document ID and the returned `part` and `attempt`. For example,
+if part 2 exists as message 12345, the body has this shape.
+
+```json
+{"ids":["<documentId>"],"resolve":{"part":2,"attempt":"<attempt>","messageId":12345}}
+```
+
+Use `"messageId":null` **only after confirming the part is absent**. That decision permits a new
+send. If unsure, leave it pending. A late forward can still confirm a part. Repeat the same decision
+after a lost response. A stale attempt or conflicting message needs another channel check.
+
+### Sender protocol and deployment
+
+Use `POST /api/orders/:id/claim-notification` for the initial claim and every part outcome.
+Use the numeric order ID in the path. Each request has a top-level `delivery` object with
+`"version":1` and the same `owner` for that sender (13-digit millisecond timestamp, hyphen, UUID).
+The other fields inside `delivery` depend on what happened.
+
+| Request | Additional fields inside `delivery` |
+| --- | --- |
+| Claim | Supply `parts` to start a delivery. Each part has `text` and an optional `snapshot`. Omit `parts` to resume only. A repost sets `repost` to `true` and can include the verified `resolve` decision above. |
+| Telegram confirmed the message | Send `"outcome":"sent"`, the delivery `id` and `part` from the step, Telegram's `messageId` and the boolean `more`. |
+| The message may be in the channel | Send `"outcome":"unknown"`, `id`, `part` and `more`. Omit `messageId`. Use this for a timeout, an HTTP 5xx or an unreadable Telegram reply. |
+| The sender knows it did not post this part | Send only `"outcome":"not-sent"` alongside `version` and `owner` if the request never went out or Telegram returned `"ok":false` with a status below 500. This also releases a lost claim if the sender never tried to post. |
+
+Set `more` to `true` only if there is time for another part. Read `data.delivery.state` after
+each call. Only `next` authorizes sending the returned `text` for that `part` of `total`. Keep
+the `attempt` for verification. If a receipt response is lost, retry the receipt with the same
+owner. Do not post the message again.
+
+For `busy`, wait for the two-minute lease to expire. For `uncertain`, check the channel and
+follow the `UNCERTAIN` procedure above. A lost claim followed by a lost release can also leave
+a part uncertain. Its automatic forward can confirm it. Stop on `done` (registered) or `none`
+(nothing to send). A `paused` response gives the sender no further part. Earlier parts may
+already be in the channel.
+
+Legacy senders claim without a `delivery` object and register the entire batch at
+`POST /api/orders/:id/mark-notified` with `{"posts":[{"messageId":12345,"text":"<full post>"}]}`.
+An empty body or `{}` on that route silences the order and retains any started delivery.
+Never send versioned outcomes there. An older CMS can silence the order on any call to that route.
+
+Keep the private `notifyDelivery` state until registration. Empty parts can remember a cancelled
+claim without starting a delivery. The CMS remembers ten released senders individually in
+`released`, then summarizes earlier cancellations in `releasedThrough`, `releasedAhead` and
+`releasedUntimed`. Clock drift or old owners without a timestamp can pause an unrelated attempt
+on that order. If the sender reports `INCOMPLETE`, check clocks, use a current sender and retry later.
+
+Every original part must have the exact second line `№ <numeric order id>`, or
+`№ <numeric order id> (k/n)` for multiple parts. HTTP rejects malformed marks with 400. Stored
+copies with ambiguous, incomplete or contradictory evidence cause 409 during recovery. Compare
+all copies and their order with the channel before an authorized operator repairs links or
+confirms missing dates manually. Two complementary partial copies without delivery IDs can look
+like one complete copy. Before release, count historic posts with missing or inconsistent second
+lines and check those orders against the channel.
+
+Deploy the CMS first and the storefront second. An older CMS cannot give a new sender a delivery
+step. Before rollback, pause new sends, finish or reconcile outstanding parts and drain comment
+and refresh work. Preserve the private tables, keys and fields. Roll back the storefront first,
+then the CMS. Old workers can resend a whole order if they encounter an unfinished delivery.
+Follow the polling bot drain procedure above at both deployment boundaries.
 
 ## Order report in Google Sheets
 

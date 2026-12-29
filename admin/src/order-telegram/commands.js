@@ -2,7 +2,7 @@
 
 const { parseTracking } = require("../order-tracking/commands");
 const { PAYMENT_EMOJI, REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
-const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY } = require("../api/order/utils/order-stock");
+const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY } = require("../api/order/utils/order-limits");
 
 const REMOVE_CLIENT = "➖";
 const RESTORE = "➕";
@@ -173,4 +173,6 @@ function parseComment(text) {
   return { type: "items", kind: "remove", reason, lines };
 }
 
-module.exports = { parseComment };
+const isShippingNote = (command, text) => command?.status === STATUS.shipped && !/^📦\uFE0F?$/u.test(text.trim());
+
+module.exports = { isShippingNote, parseComment };

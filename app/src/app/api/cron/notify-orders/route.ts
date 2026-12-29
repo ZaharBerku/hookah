@@ -1,14 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 
 import { hasBearerToken } from "@/lib/bearerAuth";
+import { deliveryDeps } from "@/lib/orderDelivery";
+import { sweepUnnotifiedOrders } from "@/lib/orderNotifier";
 import { ordersPaused } from "@/lib/ordersPaused";
-import { sweepUnnotifiedOrders } from "@/lib/placeOrder";
-import {
-  claimOrderNotification,
-  markOrderNotified,
-  strapiGraphql
-} from "@/lib/strapi";
-import { sendTelegramMessages, telegramConfigured } from "@/lib/telegram";
+import { strapiGraphql } from "@/lib/strapi";
+import { telegramConfigured } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
@@ -18,8 +15,10 @@ const SWEEP_CANDIDATES = 20;
 const STRAPI_TIMEOUT_MS = 10_000;
 const STRAPI_NOTIFICATION_TIMEOUT_MS = 5000;
 const SWEEP_START_LIMIT_MS = 35_000;
+const DELIVERY_BUDGET_MS = 58_000;
 
 export async function GET(request: NextRequest) {
+  const startedAt = Date.now();
   const secret = process.env.CRON_SECRET;
   if (!secret) {
     console.error(
@@ -40,16 +39,14 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ ok: true, skipped: "TELEGRAM_NOT_CONFIGURED" });
   }
 
-  const startedAt = Date.now();
   const summary = await sweepUnnotifiedOrders(
     {
       graphql: (query, variables) =>
         strapiGraphql(query, variables, STRAPI_TIMEOUT_MS),
-      notify: sendTelegramMessages,
-      claimNotification: (orderId) =>
-        claimOrderNotification(orderId, STRAPI_NOTIFICATION_TIMEOUT_MS),
-      markNotified: (orderId, posts) =>
-        markOrderNotified(orderId, posts, STRAPI_NOTIFICATION_TIMEOUT_MS),
+      delivery: deliveryDeps(
+        STRAPI_NOTIFICATION_TIMEOUT_MS,
+        startedAt + DELIVERY_BUDGET_MS
+      ),
       canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS
     },
     { limit: SWEEP_LIMIT, candidates: SWEEP_CANDIDATES }

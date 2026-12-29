@@ -1,0 +1,26 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_refreshes",
+  "info": {
+    "singularName": "order-refresh",
+    "pluralName": "order-refreshes",
+    "displayName": "Pending order post refreshes"
+  },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "attributes": {
+    "orderId": { "type": "integer", "unique": true, "column": { "unique": true }, "private": true },
+    "channelId": { "type": "biginteger", "private": true },
+    "revision": { "type": "string", "private": true },
+    "owner": { "type": "string", "private": true },
+    "leaseUntil": { "type": "biginteger", "private": true },
+    "pendingEdits": { "type": "json", "private": true },
+    "recheck": { "type": "json", "private": true },
+    "attempts": { "type": "integer", "private": true },
+    "readyAt": { "type": "biginteger", "private": true },
+    "expiresAt": { "type": "biginteger", "private": true }
+  }
+}

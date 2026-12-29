@@ -3,19 +3,23 @@ import { createRequire } from "node:module";
 import { describe, test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { TelegramError, createTelegramClient, sendRunReport } = require("../src/supplier-watch/telegram.js");
+const { TelegramError, botTokenOf, createTelegramClient, readTarget, sendRunReport, timeoutMsOf } = require("../src/supplier-watch/telegram.js");
+const shared = require("../src/telegram/client.js");
+const { groupTargetsOf } = require("../src/telegram/group-settings.js");
 const { MESSAGE_LIMIT } = require("../src/supplier-watch/report.js");
 
 const TOKEN = "123456:secret-bot-token";
 
 const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
 
-const fakeStrapi = ({ chatId = "-100777", threadId, token = TOKEN, settings = true } = {}) => {
+const fakeStrapi = ({ chatId = "-100777", threadId, token = TOKEN, timeoutMs = 1000, settings = true } = {}) => {
   const logs = [];
+  const config = { "supplier-watch.telegramBotToken": token, "supplier-watch.telegramTimeoutMs": timeoutMs };
+  const row = { telegramChatId: chatId, reviewsThreadId: 31, ...(threadId !== undefined && { telegramThreadId: threadId }) };
   return {
     logs,
-    config: { get: (key, fallback) => ({ "supplier-watch.telegramBotToken": token, "supplier-watch.telegramTimeoutMs": 1000 })[key] ?? fallback },
-    documents: () => ({ findFirst: async () => (settings ? { telegramChatId: chatId, ...(threadId !== undefined && { telegramThreadId: threadId }) } : null) }),
+    config: { get: (key, fallback) => config[key] ?? fallback },
+    documents: () => ({ findFirst: async () => (settings ? row : null) }),
     log: {
       info: (message) => logs.push(["info", message]),
       warn: (message) => logs.push(["warn", message]),
@@ -50,7 +54,66 @@ const runResult = (lines = 0) => ({
   apply: { changes: [], warnings: [], heldBack: [], excluded: [] },
 });
 
+describe("group bot targets", () => {
+  test("missing settings leave the chat and both topics unset", () => {
+    const empty = { chatId: null, reportThreadId: null, reviewsThreadId: null };
+    assert.deepEqual(groupTargetsOf(null), empty);
+    assert.deepEqual(groupTargetsOf(), empty);
+  });
+
+  test("report and review topics each preserve zero independently of the chat", () => {
+    assert.deepEqual(
+      groupTargetsOf({ telegramChatId: " -100777 ", telegramThreadId: 42, reviewsThreadId: 0 }),
+      { chatId: "-100777", reportThreadId: 42, reviewsThreadId: 0 }
+    );
+    assert.deepEqual(
+      groupTargetsOf({ telegramChatId: " ", telegramThreadId: 0, reviewsThreadId: 31 }),
+      { chatId: null, reportThreadId: 0, reviewsThreadId: 31 }
+    );
+  });
+
+  test("invalid or absent topics never inherit the other topic", () => {
+    for (const invalid of [null, undefined, "12", 1.5]) {
+      assert.deepEqual(
+        groupTargetsOf({ telegramThreadId: invalid, reviewsThreadId: 31 }),
+        { chatId: null, reportThreadId: null, reviewsThreadId: 31 }
+      );
+      assert.deepEqual(
+        groupTargetsOf({ telegramThreadId: 42, reviewsThreadId: invalid }),
+        { chatId: null, reportThreadId: 42, reviewsThreadId: null }
+      );
+    }
+  });
+});
+
 describe("supplier watch Telegram client", () => {
+  test("is the client every bot shares", () => {
+    assert.equal(createTelegramClient, shared.createTelegramClient);
+    assert.equal(TelegramError, shared.TelegramError);
+  });
+
+  test("the group bot trims its token and falls back to the client timeout for zero", () => {
+    const configured = fakeStrapi({ token: ` ${TOKEN} `, timeoutMs: "2500" });
+    assert.equal(botTokenOf(configured), TOKEN);
+    assert.equal(timeoutMsOf(configured), 2500);
+    const empty = fakeStrapi({ token: " ", timeoutMs: 0 });
+    assert.equal(botTokenOf(empty), "");
+    assert.equal(timeoutMsOf(empty), shared.DEFAULT_TIMEOUT_MS);
+  });
+
+  test("the report target keeps topic zero and never falls back to the reviews topic", async () => {
+    assert.deepEqual(await readTarget(fakeStrapi({ chatId: " -100777 ", threadId: 0 })), { chatId: "-100777", threadId: 0 });
+    assert.deepEqual(await readTarget(fakeStrapi({ chatId: 0, threadId: "42" })), { chatId: null, threadId: null });
+    assert.deepEqual(await readTarget(fakeStrapi({ chatId: " ", threadId: null })), { chatId: null, threadId: null });
+    assert.deepEqual(await readTarget(fakeStrapi({ settings: false })), { chatId: null, threadId: null });
+  });
+
+  test("a bot is known by the public part of its token", () => {
+    assert.equal(shared.botIdOf(TOKEN), "123456");
+    assert.equal(shared.botIdOf(""), null);
+    assert.equal(shared.botIdOf("secret"), null);
+  });
+
   test("posts plain text to the Bot API sendMessage method", async () => {
     const calls = [];
     const client = createTelegramClient({

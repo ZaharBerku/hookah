@@ -1,0 +1,434 @@
+"use strict";
+
+const {
+  createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID,
+} = require("node:crypto");
+const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
+const { decisionQueries, messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("../api/order/utils/order-decisions");
+const { COMMANDS, SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("../order-tracking/store");
+const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
+const { inPostChannel } = require("./post-tables");
+const { parseComment } = require("./commands");
+const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
+const { exhaustedAttempts, nextAttempt, retryAt } = require("./incoming-retries");
+const { readOrderTelegramConfig } = require("./settings");
+
+const RETENTION_MS = 24 * 60 * 60_000;
+const LEASE_MS = 60_000;
+const BATCH = 20;
+const CLAIM_LOCK = 815_200_407;
+
+const hash = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
+const scopeOf = ({ botToken, channelId, groupId }) =>
+  hash([/^(\d+):/.exec(botToken)?.[1] ?? botToken, channelId, groupId]);
+
+const codec = (strapi) => {
+  const secret = strapi.config.get("admin.secrets.encryptionKey") || strapi.config.get("server.app.keys")?.[0];
+  const key = hkdfSync("sha256", secret, "", "order-telegram-incoming-v1", 32);
+  return {
+    seal(event, data) {
+      const iv = randomBytes(12);
+      const cipher = createCipheriv("aes-256-gcm", key, iv);
+      cipher.setAAD(Buffer.from(event));
+      const encrypted = Buffer.concat([cipher.update(JSON.stringify(data)), cipher.final()]);
+      return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64");
+    },
+    open({ event_key: event, payload }) {
+      const bytes = Buffer.from(payload, "base64");
+      const decipher = createDecipheriv("aes-256-gcm", key, bytes.subarray(0, 12));
+      decipher.setAAD(Buffer.from(event));
+      decipher.setAuthTag(bytes.subarray(12, 28));
+      return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString());
+    },
+  };
+};
+
+const incoming = (strapi) => {
+  const table = getTable(strapi, ORDER_INCOMING_UID, []);
+  return (db = strapi.db.connection) => tableOf(db, table);
+};
+
+const retired = () => ({ owner: null, payload: null, expected: null, positions: null, expires_at: Date.now() + RETENTION_MS });
+const exhausted = (strapi, orderId, reason) => {
+  strapi.log.error(`Order ${orderId ?? "unbound"} incoming comment ${reason}`);
+};
+
+const pruneIncoming = async (strapi) => {
+  const jobs = incoming(strapi);
+  const expired = () => jobs().where("expires_at", "<=", Date.now()).orderBy("id").limit(100).select("id");
+  await jobs().whereIn("id", expired().whereNull("payload")).delete();
+  const rows = await jobs().whereIn("id", expired().whereNotNull("payload"))
+    .whereNotNull("payload").update(retired()).returning("order_id");
+  if (rows.length) {
+    const ids = new Set(rows.map((row) => row.order_id ?? "unbound"));
+    strapi.log.error(`Incoming order comments expired: ${rows.length} (orders: ${[...ids].join(", ")})`);
+  }
+};
+
+class LostClaim extends Error {}
+class UnlinkedPost extends LostClaim {}
+
+const ingressError = () => new Error("Could not store or recover an incoming order comment");
+
+const firstMessageId = (rows) => rows.map((row) => row.message_id).reduce((a, b) => newerMessage(a, b) ? b : a);
+const expectedVersion = (row) => typeof row.expected === "string" ? JSON.parse(row.expected) : row.expected;
+
+const loadConfirmationPositions = async (trx, orderId, commands) => {
+  const confirmations = [...commands.values()].filter(({ kind }) => kind === "confirm");
+  if (!confirmations.length) return;
+  const proposals = await trx(COMMANDS).where({ order_id: orderId })
+    .whereIn("token", confirmations.map(({ token }) => token)).select("token", "proposal");
+  const positions = new Map(proposals.map(({ token, proposal }) => [token, JSON.parse(proposal)?.command?.positions]));
+  for (const command of confirmations) command.positions = positions.get(command.token);
+};
+
+const createIncoming = (strapi, config, processComment, notifyExhausted) => {
+  const db = strapi.db.connection;
+  const jobs = incoming(strapi);
+  const orders = getTable(strapi, ORDER_UID, ["orderStatus", "statusChangedAt", "statusCommentId", "cancelReason"]);
+  const dependencyFields = getTable(strapi, ORDER_UID, [
+    ...Object.keys(orders.columns), "updatedAt", "paid", "refund", "order", "originalItems",
+  ]);
+  const posts = getTable(strapi, ORDER_POST_UID, ["channelId", "channelMessageId", "threadMessageId"]);
+  const scopedPosts = (trx) => inPostChannel(tableOf(trx, posts), posts.columns.channelId, config.channelId);
+  const comments = (trx) => strapi.db.queryBuilder(ORDER_COMMENT_UID).transacting(trx);
+  const link = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
+  const postKey = link.joinColumn.name;
+  const orderKey = link.inverseJoinColumn.name;
+  const links = (trx) => tableOf(trx, { name: link.name, schema: posts.schema });
+  const scope = scopeOf(config);
+  const { open, seal } = codec(strapi);
+  const keyFor = (postId, { channel, thread, described }, edit) =>
+    hash([scope, postId, channel, thread, described.messageId, edit]);
+
+  const hasRequiredEdit = (postId, event, { editedAt, state, text }) => {
+    const edit = event.requiredEdit;
+    if (!edit) return true;
+    if (editedAt !== edit.at) return editedAt > edit.at;
+    if (edit.updateId == null) return keyFor(postId, event, [editedAt, hash(text)]) === edit.key;
+    return state?.updateId != null && state.updateId >= Number(edit.updateId);
+  };
+
+  const version = async (trx, id, receivedAt) => {
+    const order = await tableOf(trx, orders).where({ id }).first(orders.columns);
+    if (!order) throw ingressError();
+    return JSON.stringify(statusVersion(order, receivedAt));
+  };
+
+  const admit = (event) => db.transaction(async (trx) => {
+    const { described, thread, isEdit, updateId } = event;
+    const { messageId, editedAt, sentAt, text } = described;
+    const now = new Date();
+    const found = await scopedPosts(trx).where(posts.columns.threadMessageId, thread)
+      .forUpdate().select("id", posts.columns.channelMessageId).limit(2);
+    if (found.length > 1) return { ambiguous: true };
+    if (!found.length) return;
+    const [post] = found;
+    const channel = Number(post[posts.columns.channelMessageId]);
+    if (!channel) return;
+    const orderId = (await links(trx).where(postKey, post.id).first(orderKey))?.[orderKey] ?? null;
+    const revision = isEdit ? [editedAt?.getTime(), updateId ?? hash(text)] : null;
+    const data = { ...event, channel };
+    const eventKey = keyFor(post.id, data, revision);
+    if (isEdit) {
+      // Serialize admission with the retry's final check for edits.
+      await jobs(trx).where({ event_key: keyFor(post.id, data, null) })
+        .whereIn("kind", PAYMENT_KINDS).forUpdate().first("id");
+    }
+    const command = parseComment(text);
+    if (!isEdit && command) {
+      // The original can outlive both the correction and its retired row.
+      const edits = jobs(trx).where({ scope, post_id: post.id, message_id: messageId, is_edit: true });
+      if (command.type === "status") {
+        const edit = await edits.orderBy("event_at", "desc").orderBy("update_id", "desc").orderBy("id", "desc")
+          .first("event_at", "update_id", "event_key");
+        if (edit) data.requiredEdit = {
+          at: Number(edit.event_at), updateId: edit.update_id, key: edit.update_id == null ? edit.event_key : undefined,
+        };
+      } else if (await edits.first("id")) data.priorEdit = true;
+    }
+    if (command?.type === "tracking") {
+      data.described = { ...described, text: "[tracking]" };
+      data.tracking = command;
+    }
+    const positions = !isEdit && command?.type === "items" && command.kind !== "add"
+      ? command.lines.map(({ position }) => position) : [];
+    const [inserted] = await jobs(trx).insert({
+      document_id: randomBytes(12).toString("hex"), event_key: eventKey, scope, post_id: post.id,
+      order_id: orderId, message_id: messageId, update_id: updateId ?? null, is_edit: isEdit,
+      event_at: (editedAt ?? sentAt)?.getTime() ?? 0, kind: kindOf(command),
+      positions: positions.length ? JSON.stringify(positions) : null,
+      expected: orderId ? await version(trx, orderId, now) : null,
+      payload: seal(eventKey, data), deferred: !orderId, notified: false, denied: false,
+      attempts: 0, ready_at: 0, expires_at: now.getTime() + RETENTION_MS,
+      created_at: now, updated_at: now, published_at: now,
+    }).onConflict("event_key").ignore().returning("id");
+    const row = inserted ?? await jobs(trx).where({ event_key: eventKey }).whereNotNull("payload").first("id");
+    return { orderId, id: row?.id, inserted: Boolean(inserted) };
+  });
+
+  const dependenciesOf = async (trx, orderId, rows, now) => {
+    if (rows.length < 2) return {};
+    const first = rows[0];
+    if (!first.is_edit && first.ready_at <= now && !(first.kind === "status" && editedBeforeClaim(first, rows))) return {};
+    const commands = new Map();
+    const itemCommand = (row) => row.kind === "items" || row.kind === "addition";
+    const items = rows.filter((row) => !row.is_edit && itemCommand(row));
+    const needsItems = items.length > 1 ||
+      (items.length === 1 && rows.some((row) => row.kind === "tracking" || row.kind === "partial-refund"));
+    const needed = rows.filter((row) => row.kind === "status" || (!row.is_edit && (
+      row.kind === "tracking" || PAYMENT_KINDS.includes(row.kind) || (needsItems && itemCommand(row))
+    )));
+    if (needed.length) {
+      const ids = needed.map((row) => row.id);
+      const events = await jobs(trx).whereIn("id", ids).select("id", "event_key", "payload", "expected", "order_id", "created_at");
+      for (const event of events) {
+        try {
+          const command = commandFacts(open(event));
+          if (command.removals) {
+            if (event.order_id) command.expected = expectedVersion(event);
+            else command.receivedAt = event.created_at;
+          }
+          commands.set(event.id, command);
+        } catch {
+          // The normal attempt handles unreadable payloads without blocking other work.
+        }
+      }
+    }
+    const dependencies = { commands };
+    if (needsItems) await loadConfirmationPositions(trx, orderId, commands);
+    const changes = items.filter((row) => commands.get(row.id)?.changesItems);
+    const removals = changes.filter((row) => commands.get(row.id).removals);
+    if (removals.length && removals.length < changes.length) {
+      const queries = decisionQueries(orderId, firstMessageId(removals), true);
+      dependencies.cancellationHistory = {
+        cancelling: true,
+        comments: await comments(trx).init(queries.comments).execute(),
+        change: await strapi.db.queryBuilder(ORDER_CHANGE_UID).transacting(trx).init(queries.change).first().execute(),
+      };
+    }
+    const slots = new Set();
+    for (const { slot } of commands.values()) {
+      if (slot) slots.add(slot);
+    }
+    if (slots.size) {
+      const shipments = await trx(SHIPMENTS).where({ order_id: orderId }).whereIn("slot", [...slots])
+        .select("slot", trx.raw("positions is not null as positioned, carrier is not null as observed"));
+      dependencies.shipments = new Map(shipments.map((row) => [row.slot, row]));
+      dependencies.liveTracking = trackingConfig(strapi).mode === "live";
+    }
+    const payments = rows.filter((row) => !row.is_edit && PAYMENT_KINDS.includes(row.kind));
+    if (payments.length > 1 && payments.some((row) => ["refund", "unrefund"].includes(commands.get(row.id)?.action))) {
+      const latest = await comments(trx).where(newerPaymentWhere(orderId, firstMessageId(payments)))
+        .select("messageId").orderBy({ messageId: "desc" }).first().execute();
+      if (latest) dependencies.latestPaymentId = latest.messageId;
+    }
+    const hasStatus = rows.some((row) => row.kind === "status");
+    if (!needsItems && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
+    const query = tableOf(trx, dependencyFields).where({ id: orderId });
+    if (hasStatus && rows.some((row) => commands.get(row.id)?.kind === "resume")) {
+      query.leftJoin(TRACKING, `${TRACKING}.order_id`, `${dependencyFields.name}.id`).select({
+        trackingTotal: "total", trackingStamp: "status_stamp",
+      });
+    }
+    const order = await query.first(dependencyFields.columns);
+    dependencies.trackingPaused = order?.trackingTotal > 0 && order.trackingStamp !== statusStamp(order);
+    const waiting = rows.filter((row) => !row.is_edit && row.ready_at > now &&
+      (row.kind === "status" || commands.get(row.id)?.changesItems))
+      .map((row) => row.message_id);
+    if (waiting.length) {
+      if (order?.statusCommentId) waiting.push(order.statusCommentId);
+      const saved = await comments(trx).where({ order: { id: orderId }, messageId: { $in: waiting } })
+        .select(["messageId", "sentAt", "editedAt", "text", "statusSet", "commandState"]).execute();
+      dependencies.comments = new Map(saved.map((comment) => [messageKey(comment.messageId), comment]));
+    }
+    return { ...dependencies, order, ...orderPositions(order) };
+  };
+
+  const dueOrders = () => {
+    const now = Date.now();
+    const due = jobs().where({ scope }).whereNotNull("payload")
+      .where("ready_at", "<=", now).where("expires_at", ">", now)
+      .select("post_id", "updated_at", { bound_order: "order_id" }).as("due");
+    return links(db).join(due, postKey, "due.post_id")
+      .where((q) => q.whereNull("due.bound_order").orWhereColumn("due.bound_order", orderKey))
+      .groupBy(orderKey).select(orderKey).min({ last_visit: "due.updated_at" })
+      .orderBy(["last_visit", orderKey]).limit(BATCH);
+  };
+
+  const claim = (orderId, { target, followUp, visit }) => db.transaction(async (trx) => {
+    if (strapi.db.dialect.client === "postgres") {
+      await trx.raw("select pg_advisory_xact_lock(?, ?)", [CLAIM_LOCK, orderId]);
+    }
+    const now = Date.now();
+    const pending = () => jobs(trx).where({ scope }).whereNotNull("payload")
+      .whereIn("post_id", links(trx).where(orderKey, orderId).select(postKey))
+      .where((q) => q.whereNull("order_id").orWhere("order_id", orderId));
+    const rows = await pending().where("expires_at", ">", now).forUpdate()
+      .orderBy(["event_at", "update_id", "message_id", "id"])
+      .select("id", "kind", "positions", "owner", "message_id", "is_edit", "deferred", "ready_at", "denied");
+    if (visit && rows.length) {
+      // Move visited orders behind unvisited work even when every due row is blocked.
+      await pending().where("ready_at", "<=", now).where("expires_at", ">", now).update({ updated_at: new Date(now) });
+    }
+    const dependencies = await dependenciesOf(trx, orderId, rows, now);
+    const next = selectNext(rows, target, now, dependencies);
+    if (target && next?.id !== target) {
+      await pending().where({ id: target }).whereNull("owner").update({ deferred: true });
+    }
+    if (!next || (followUp && !next.deferred)) return;
+    const row = await jobs(trx).where({ id: next.id }).first();
+    if (!row) return;
+    if (exhaustedAttempts(row)) {
+      await jobs(trx).where({ id: row.id }).update(retired());
+      return { ...row, exhausted: true };
+    }
+    const budget = nextAttempt(row, now, { open, seal });
+    if (!budget) return;
+    const scheduledAt = !row.owner && row.ready_at > now ? row.ready_at : null;
+    const changes = {
+      ...budget,
+      owner: randomUUID(), ready_at: now + LEASE_MS, order_id: orderId,
+      deferred: row.deferred || row.id !== target || row.attempts > 0,
+    };
+    if (!row.order_id) changes.expected = await version(trx, orderId, row.created_at);
+    await jobs(trx).where({ id: row.id }).update(changes);
+    return { ...row, ...changes, scheduledAt, editedBeforeClaim: editedBeforeClaim(row, rows) };
+  });
+
+  const currentScope = () => {
+    const current = readOrderTelegramConfig(strapi);
+    return !config.ready || (current.ready && scopeOf(current) === scope);
+  };
+
+  const boundPost = (trx, row, event) => scopedPosts(trx).where({
+    id: row.post_id, [posts.columns.threadMessageId]: event.thread, [posts.columns.channelMessageId]: event.channel,
+  }).whereIn("id", links(trx).where(orderKey, row.order_id).select(postKey)).first("id");
+
+  const reportExhaustion = async (row) => {
+    exhausted(strapi, row.order_id, "exhausted retries");
+    if (!row.notified) return;
+    try {
+      const event = open(row);
+      if (await boundPost(db, row, event) && currentScope()) await notifyExhausted(event.described.messageId);
+    } catch {
+      strapi.log.warn(`Order ${row.order_id} could not report exhausted retries`);
+    }
+  };
+
+  const attempt = async (row) => {
+    const { id, owner, order_id: orderId } = row;
+    const owned = (trx) => jobs(trx).where({ id, owner });
+    const event = open(row);
+    event.expected = expectedVersion(row);
+    const check = async (trx) => {
+      if (!currentScope()) throw new LostClaim();
+      const live = await owned(trx).forUpdate().first("ready_at", "expires_at");
+      if (!live || live.ready_at <= Date.now() || live.expires_at <= Date.now()) throw new LostClaim();
+      if (!await boundPost(trx, row, event)) throw new UnlinkedPost();
+    };
+    let committed = false;
+    const commit = async (work) => {
+      let transaction;
+      const result = await strapi.db.transaction(async ({ trx }) => {
+        transaction = trx;
+        await check(trx);
+        const result = await work(trx);
+        await owned(trx).delete();
+        return result;
+      });
+      await transaction.executionPromise;
+      committed = true;
+      return result;
+    };
+    const context = {
+      check, commit, refresh: row.deferred, denied: row.denied,
+      editedBeforeClaim: row.editedBeforeClaim || event.priorEdit === true,
+      hasRequiredEdit: (comment) => hasRequiredEdit(row.post_id, event, comment),
+      editedOnRetry: async (trx) => row.deferred && Boolean(await jobs(trx)
+        .where({ scope, post_id: row.post_id, message_id: row.message_id, is_edit: true }).first("id")),
+      async deny() {
+        if (!(await owned().where("ready_at", ">", Date.now()).update({ denied: true }))) throw new LostClaim();
+      },
+      async notify() {
+        const now = Date.now();
+        const first = await owned().where({ notified: false }).where("ready_at", ">", now)
+          .where("expires_at", ">", now).update({ notified: true });
+        return first && !exhaustedAttempts(row) && await boundPost(db, row, event) && currentScope();
+      },
+    };
+    const { described } = event;
+    for (const key of ["sentAt", "editedAt"]) if (described[key]) described[key] = new Date(described[key]);
+    const outcome = await processComment(orderId, event, context);
+    if (!committed) {
+      // Without update ids, a replay of a superseded same-second status looks like a fresh edit.
+      if (row.is_edit && row.kind === "status" && row.update_id == null && outcome === "note") {
+        await owned().update(retired());
+      } else await owned().delete();
+    }
+    return outcome;
+  };
+
+  const retry = async (row) => {
+    const now = Date.now();
+    const last = exhaustedAttempts(row) || row.expires_at <= now;
+    const owned = jobs().where({ id: row.id, owner: row.owner });
+    if (!last) return owned.update({ owner: null, deferred: true, ready_at: retryAt(row, now) });
+    const [saved] = await owned.update(retired()).returning("notified");
+    if (!saved) return;
+    if (exhaustedAttempts(row)) await reportExhaustion({ ...row, notified: saved.notified });
+    else exhausted(strapi, row.order_id, "expired");
+  };
+
+  const drain = async (orderId, receipt, signal) => {
+    const target = receipt?.id;
+    let outcome;
+    for (let n = 0; n < BATCH && !signal?.aborted; n++) {
+      const row = await claim(orderId, {
+        target: outcome ? null : target, followUp: Boolean(outcome), visit: !target && n === 0,
+      }).catch(() => { throw ingressError(); });
+      if (!row) break;
+      if (row.exhausted) {
+        await reportExhaustion(row);
+        continue;
+      }
+      try {
+        const result = await attempt(row);
+        if (row.id === target) outcome = result;
+      } catch (error) {
+        if (error instanceof UnlinkedPost) {
+          const count = await jobs().where({ id: row.id, owner: row.owner }).update(retired());
+          if (count) strapi.log.error("Incoming order comment no longer matches its discussion");
+          if (row.id === target) outcome = "ignored";
+          continue;
+        }
+        if (error instanceof LostClaim) return outcome ?? "duplicate";
+        await retry(row).catch(() => { throw ingressError(); });
+        if (row.id === target) throw error;
+        strapi.log.error("Incoming order comment recovery deferred");
+      }
+    }
+    return outcome ?? (receipt?.inserted ? "queued" : "duplicate");
+  };
+
+  return {
+    async submit(event) {
+      const receipt = await admit(event).catch(() => { throw ingressError(); });
+      if (receipt?.ambiguous) strapi.log.warn(`Order discussion ${event.thread} matches multiple posts`);
+      if (!receipt || receipt.ambiguous) return "ignored";
+      if (!receipt.orderId) return receipt.inserted ? "queued" : "duplicate";
+      if (!receipt.id) return "duplicate";
+      return drain(receipt.orderId, receipt);
+    },
+    async recover(orderId, signal) {
+      if (orderId) return drain(orderId, null, signal);
+      const linked = await dueOrders();
+      for (const row of linked) {
+        if (signal?.aborted) break;
+        await drain(row[orderKey], null, signal);
+      }
+    },
+  };
+};
+
+module.exports = { createIncoming, LostClaim, pruneIncoming };

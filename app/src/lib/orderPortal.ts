@@ -1,0 +1,180 @@
+import { ipAddress } from "@vercel/functions";
+import { type NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+
+import {
+  accountError,
+  privateJson,
+  readAccountInput,
+  validAccountWrite
+} from "@/lib/accountApi";
+import { sessionDigest } from "@/lib/accountSession";
+import { clearOrderSession, orderSession } from "@/lib/orderSession";
+import { ordersPaused } from "@/lib/ordersPaused";
+import { orderPortalEnabled, strapiOrderPortal } from "@/lib/strapi";
+
+const secret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const attemptKey = z.string().regex(/^v2\.[A-Za-z0-9_-]{43}$/);
+export const protectedCheckout = z
+  .object({
+    version: z.literal(2),
+    expectedTotal: z.number().int().nonnegative(),
+    contactMode: z.literal("call"),
+    otherRecipient: z.null().optional(),
+    telegramIntent: z.null().optional(),
+    paymentMethod: z.null().optional(),
+    terms: z.null().optional(),
+    comment: z.null().optional()
+  })
+  .passthrough();
+
+const inputSchemas = {
+  session: z.union([
+    z.object({}).strict(),
+    z
+      .object({
+        checkout: protectedCheckout.extend({ idempotencyKey: z.undefined() }),
+        sessionVersion: z.string().min(1).max(100).optional(),
+        asGuest: z.boolean().optional()
+      })
+      .strict()
+  ]),
+  query: z.object({ ref: secret }).strict(),
+  restore: z.object({ code: secret }).strict(),
+  action: z
+    .object({
+      command: z.union([
+        z
+          .object({ kind: z.literal("issueTransferCode"), ref: secret })
+          .strict(),
+        z
+          .object({
+            kind: z.literal("cancelTransfer"),
+            ref: secret,
+            actionId: z.string().regex(/^[A-Za-z0-9_-]{8,100}$/),
+            expectedRevision: z.number().int().positive(),
+            payload: z.object({}).strict()
+          })
+          .strict()
+      ])
+    })
+    .strict()
+};
+const expiresAt = z.number().int().positive();
+const view = z.object({
+  ref: secret,
+  status: z.string(),
+  revision: z.number().int().positive(),
+  contentRevision: z.number().int().positive(),
+  allowedActions: z.array(z.enum(["issueTransferCode", "cancelTransfer"]))
+});
+const outputs = {
+  session: z.object({ expiresAt, idempotencyKey: attemptKey.optional() }),
+  query: view.or(
+    view.extend({
+      revision: z.null(),
+      contentRevision: z.null(),
+      allowedActions: z.tuple([])
+    })
+  ),
+  restore: z.object({ ref: secret, expiresAt }),
+  action: z.union([
+    z.object({ code: secret, expiresAt }),
+    z.object({ outcome: z.object({ accepted: z.boolean() }), view })
+  ])
+};
+const errorSchema = z.object({
+  error: z.enum([
+    "INVALID_ORDER",
+    "ORDER_ACCESS",
+    "SESSION_CHANGED",
+    "ATTEMPT_CHANGED",
+    "INVALID_ACTION",
+    "STALE_ORDER",
+    "ACTION_CONFLICT",
+    "ORDER_LIMIT",
+    "ORDERS_PAUSED",
+    "STOCK_BUSY",
+    "RATE_LIMITED",
+    "OUT_OF_STOCK",
+    "PROMOCODE_INVALID",
+    "TOTAL_CHANGED",
+    "PORTAL_UNAVAILABLE",
+    "UPSTREAM_ERROR"
+  ]),
+  fields: z.array(z.string()).optional(),
+  expectedTotal: z.number().int().optional(),
+  retryAfterSeconds: z.number().int().positive().optional(),
+  items: z
+    .array(
+      z.object({
+        compositeId: z.string(),
+        name: z.string().nullable().optional(),
+        available: z.number(),
+        missing: z.boolean().optional()
+      })
+    )
+    .optional()
+});
+
+export function orderError(status: number, data: unknown, retry?: number) {
+  const parsed = errorSchema.safeParse(data);
+  if (!parsed.success) return accountError(503, "PORTAL_UNAVAILABLE");
+  const response = privateJson(parsed.data, status);
+  const seconds = parsed.data.retryAfterSeconds ?? retry;
+  if (status === 429 && seconds)
+    response.headers.set("Retry-After", String(seconds));
+  return response;
+}
+
+export async function revokeOrderSession(request: NextRequest) {
+  const guest = orderSession(request);
+  if (!guest) return;
+  const result = await strapiOrderPortal("session", {
+    ip: ipAddress(request) ?? "127.0.0.1",
+    sessionDigest: guest.sessionDigest,
+    logout: true
+  });
+  if (!result.ok || (await result.json())?.signedOut !== true)
+    throw new Error("Logout failed");
+}
+
+export const orderOperation =
+  (operation: keyof typeof inputSchemas) => async (request: NextRequest) => {
+    if (!validAccountWrite(request)) return accountError(403, "FORBIDDEN");
+    const raw = await readAccountInput(
+      request,
+      operation === "session" ? 20_000 : 2048
+    ).catch(() => accountError(400, "INVALID_INPUT"));
+    if (raw instanceof NextResponse) return raw;
+    const parsed = inputSchemas[operation].safeParse(raw);
+    if (!parsed.success) return accountError(400, "INVALID_INPUT");
+    const establishing = operation === "session";
+    if (establishing && raw.checkout) {
+      if (!orderPortalEnabled()) return accountError(503, "PORTAL_UNAVAILABLE");
+      if (ordersPaused()) return accountError(503, "ORDERS_PAUSED");
+    }
+    const guest = orderSession(request, establishing);
+    if (!guest) return accountError(403, "COOKIES_REQUIRED");
+    try {
+      const result = await strapiOrderPortal(operation, {
+        ...parsed.data,
+        ip: ipAddress(request) ?? "127.0.0.1",
+        sessionDigest: guest.sessionDigest,
+        customerSessionDigest: sessionDigest(request),
+        ...(establishing && { create: guest.create })
+      });
+      const body = await result.json();
+      if (!result.ok) {
+        const failure = orderError(result.status, body);
+        if (establishing && body?.error === "ORDER_ACCESS" && !guest.create)
+          clearOrderSession(failure);
+        return failure;
+      }
+      const response = privateJson(outputs[operation].parse(body));
+      if (establishing) guest.commit(response);
+      return response;
+    } catch {
+      return accountError(503, "PORTAL_UNAVAILABLE");
+    }
+  };

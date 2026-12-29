@@ -1011,6 +1011,7 @@ function activeCheckout(t) {
     }
   };
   const cart = {
+    amountWithDiscount: 200,
     selectedProducts: {
       sku: { attributes: { compositeId: "sku" }, quantity: 2 }
     },
@@ -1075,13 +1076,21 @@ function activeCheckout(t) {
     "react-hot-toast": { toast: { error: (message) => events.push(message) } },
     formik: { useFormik: (options) => (form = { ...options, values }) }
   })(resolve(src, "componets/pages/CheckoutPage.tsx"));
-  globalThis.fetch = async (url) => {
+  const requests = [];
+  globalThis.fetch = async (url, init) => {
     events.push(url);
+    requests.push({ body: JSON.parse(init.body), headers: init.headers });
+    if (url === "/api/orders/session")
+      return Response.json({
+        expiresAt: Date.now() + 60000,
+        idempotencyKey: "v2." + "p".repeat(43)
+      });
     return answers.shift();
   };
   const render = () =>
     runner.render(() => {
       let view = CheckoutPage({
+        portal: true,
         account: { authenticated: true, messages: {} }
       });
       while (typeof view.type === "function") {
@@ -1106,6 +1115,7 @@ function activeCheckout(t) {
     cart,
     events,
     answers,
+    requests,
     customer,
     helpers,
     entries: () => entries,
@@ -1140,7 +1150,15 @@ test("only an accepted checkout can start the profile save, and retry cannot rep
     Response.json({ ok: true, receipt: {} })
   );
   await submit();
-  assert.deepEqual(events, ["/api/sendOrder", "CheckOut.ordersPaused"]);
+  assert.deepEqual(events, [
+    "/api/orders/session",
+    "/api/sendOrder",
+    "CheckOut.ordersPaused"
+  ]);
+  assert.equal(checkout.requests[0].body.sessionVersion, "one");
+  assert.equal(checkout.requests[0].body.checkout.expectedTotal, 200);
+  assert.equal(checkout.requests[1].body.version, 2);
+  assert.equal(checkout.requests[1].body.sessionVersion, undefined);
   await submit();
   const { details, result } = checkout.completion();
   assert.equal(await result, "failed");
@@ -1148,7 +1166,7 @@ test("only an accepted checkout can start the profile save, and retry cannot rep
     await delivery().saveOrderDefaults(details, checkout.customer),
     "failed"
   );
-  assert.deepEqual(events.slice(2), [
+  assert.deepEqual(events.slice(3), [
     "/api/sendOrder",
     "purchase",
     "clear",
@@ -1182,6 +1200,7 @@ test("a late accepted order never offers the previous buyer's details or updates
   response.resolve(Response.json({ ok: true, receipt: {} }));
   await submitted;
   assert.deepEqual(checkout.events, [
+    "/api/orders/session",
     "/api/sendOrder",
     "purchase",
     "clear",
@@ -1189,6 +1208,52 @@ test("a late accepted order never offers the previous buyer's details or updates
   ]);
   assert.equal(checkout.completion(), undefined);
   assert.equal(checkout.helpers.readPendingOrderKey(), "new");
+});
+
+test("a recovered guest order after login does not update the profile or record a second purchase", async (t) => {
+  const checkout = activeCheckout(t);
+  const key = "v2." + "x".repeat(43);
+  checkout.helpers.savePendingOrderKey(key);
+  checkout.answers.push(
+    Response.json({ ok: true, receipt: {}, replayed: true })
+  );
+  await checkout.submit();
+  assert.deepEqual(checkout.events, [
+    "/api/orders/session",
+    "/api/sendOrder",
+    "clear",
+    "accepted"
+  ]);
+  assert.equal(checkout.requests[1].body.idempotencyKey, key);
+  assert.equal(checkout.helpers.readPendingOrderKey(), null);
+  assert.equal(checkout.completion(), undefined);
+});
+
+test("a changed account during private preflight leaves the next checkout untouched", async (t) => {
+  const checkout = activeCheckout(t);
+  const wait = deferred();
+  globalThis.fetch = (url) => {
+    checkout.events.push(url);
+    return wait.promise;
+  };
+  const submitted = checkout.submit();
+  await flush();
+  checkout.revoke();
+  checkout.helpers.savePendingOrderKey("new");
+  wait.resolve(Response.json({ idempotencyKey: "v2." + "g".repeat(43) }));
+  await submitted;
+  assert.deepEqual(checkout.events, ["/api/orders/session"]);
+  assert.equal(checkout.helpers.readPendingOrderKey(), "new");
+});
+
+test("the displayed total must be reviewed again if a stock refresh changes it", async (t) => {
+  const checkout = activeCheckout(t);
+  checkout.cart.refetchProductsInTheCart = async () => {
+    checkout.cart.amountWithDiscount = 250;
+  };
+  await checkout.submit();
+  assert.equal(checkout.helpers.readPendingOrderKey(), null);
+  assert.equal(checkout.requests.length, 0);
 });
 
 function receipt(t, data) {

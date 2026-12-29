@@ -52,6 +52,7 @@ import {
   readPendingOrderKey,
   shouldKeepIdempotencyKey
 } from "@/utils/helpers";
+import { createIdempotencyKey } from "@/utils/helpers/createIdempotencyKey";
 import { modalNames, cookiesKeys } from "@/utils/variables";
 
 const ALREADY_ACCEPTED_TOAST_MS = 10_000;
@@ -69,35 +70,24 @@ const notify = (message: string, options?: { duration: number }) =>
 
 type Account = { authenticated: boolean; messages: AbstractIntlMessages };
 interface CheckoutPageProps {
+  notices: typeof import("../../../messages/uk.json").CheckoutReview;
   ordersPaused?: boolean;
+  portal?: boolean;
   account?: Account;
 }
 
-function CheckoutPage({ ordersPaused, account }: CheckoutPageProps) {
+function CheckoutPage({ account, ...props }: CheckoutPageProps) {
   return account ? (
-    <CheckoutWithAccount account={account} ordersPaused={ordersPaused} />
+    <CheckoutWithAccount {...props} account={account} />
   ) : (
-    <Checkout ordersPaused={ordersPaused} />
+    <Checkout {...props} />
   );
 }
 
-function CheckoutWithAccount({
-  account,
-  ordersPaused
-}: {
-  account: Account;
-  ordersPaused?: boolean;
-}) {
-  const customer = useCustomer(account.authenticated);
+function CheckoutWithAccount(props: CheckoutPageProps & { account: Account }) {
+  const customer = useCustomer(props.account.authenticated);
   const session = useCheckoutSession(customer.status === "ready");
-  return (
-    <Checkout
-      ordersPaused={ordersPaused}
-      account={account}
-      customer={customer}
-      session={session}
-    />
-  );
+  return <Checkout {...props} customer={customer} session={session} />;
 }
 
 type CheckoutProps = CheckoutPageProps & {
@@ -110,7 +100,9 @@ const Checkout = observer((props: CheckoutProps) => {
 });
 
 function useOrder({
+  notices,
   ordersPaused = false,
+  portal = false,
   account,
   customer,
   session
@@ -135,39 +127,138 @@ function useOrder({
 
   const [sending, setSending] = useState(false);
   const buyer = customer?.status === "ready" ? customer : null;
+  const [review, setReview] = useState<"session" | "access" | null>(null);
+  const [guestReview, setGuestReview] = useState<number | null>(null);
+  const asGuest =
+    !buyer && guestReview !== null && guestReview === (session?.key ?? 0);
+
+  const startNew = () => {
+    if (isSubmitting.current) return;
+    if (readPendingOrderKey() === idempotencyKey.current)
+      clearPendingOrderKey();
+    idempotencyKey.current = null;
+    setHasPendingOrder(false);
+    setReview(null);
+    setGuestReview(buyer ? null : session?.key ?? 0);
+    void refetchProductsInTheCart();
+  };
 
   const handleSubmit = async (values: CheckoutFormValues, save: boolean) => {
     if (isSubmitting.current || (session && !session.current())) return;
     isSubmitting.current = true;
     setSending(true);
     try {
+      const pending = idempotencyKey.current ?? readPendingOrderKey();
+      const protect = Boolean(
+        portal ||
+          buyer ||
+          (account?.authenticated && customer?.status !== "signedOut")
+      );
+      const versioned = pending === null ? protect : pending.startsWith("v2.");
+      if (
+        !pending &&
+        !buyer &&
+        !asGuest &&
+        (review === "session" ||
+          (customer?.status === "signedOut" && customer.expired))
+      ) {
+        setReview("session");
+        return;
+      }
+      const expectedTotal = cart.amountWithDiscount;
+      const checkout = {
+        ...toOrderContact(values),
+        locale: getLocale({ locale: locale as "uk" | "ru" }),
+        promocode: promocode?.name ?? getCookie(cookiesKeys.promocode),
+        items: Object.values(cart.selectedProducts).map((product: any) => ({
+          compositeId: product.attributes.compositeId,
+          quantity: product.quantity
+        })),
+        ...(versioned && { version: 2, expectedTotal, contactMode: "call" })
+      };
+      const headers = {
+        "Content-Type": "application/json",
+        ...(versioned && { "x-customer-action": "1" }),
+        ...(!versioned && protect && { "x-order-recovery": "1" })
+      };
+      const open = async (renew: boolean) => {
+        const response = await fetch("/api/orders/session", {
+          method: "POST",
+          headers,
+          cache: "no-store",
+          body: JSON.stringify(
+            renew
+              ? {}
+              : { checkout, sessionVersion: buyer?.sessionVersion, asGuest }
+          )
+        });
+        const data = await response.json();
+        if (session && !session.current()) return null;
+        if (
+          response.ok &&
+          (renew || /^v2\.[A-Za-z0-9_-]{43}$/.test(data.idempotencyKey))
+        )
+          return renew ? pending : (data.idempotencyKey as string);
+        if (data.error === "ORDER_ACCESS") {
+          idempotencyKey.current = pending;
+          setReview(pending ? "access" : "session");
+        } else if (data.error === "SESSION_CHANGED") {
+          setReview("session");
+          customer?.retry();
+        } else if (data.error === "ORDERS_PAUSED") {
+          setPaused(true);
+          notify(t("CheckOut.ordersPaused"));
+        } else if (data.error === "INVALID_ORDER") {
+          notify(
+            t(
+              data.fields?.includes("items")
+                ? "CheckOut.invalidCart"
+                : "CheckOut.invalidContact"
+            )
+          );
+        } else if (data.error === "RATE_LIMITED") {
+          notify(t("CheckOut.rateLimited"));
+        } else {
+          notify(
+            renew ? t("CheckOut.maybeAccepted") : notices.portalUnavailable
+          );
+        }
+        return null;
+      };
+      if (
+        versioned &&
+        pending &&
+        (!idempotencyKey.current || review) &&
+        !(await open(true))
+      )
+        return;
       const key = await prepareOrderAttempt({
-        current: idempotencyKey.current,
+        current: pending,
+        createKey: versioned ? () => open(false) : undefined,
         checkStock: async () => {
           if (!cart.refreshedWithin(FRESH_STOCK_MS)) {
-            await refetchProductsInTheCart();
+            await cart.refetchProductsInTheCart();
           }
           if (session && !session.current()) return false;
-          if (!cart.hasUnavailableItems) return true;
-          notifyUnavailable(cart.unavailableItems.map(({ name }) => name));
-          return false;
+          if (cart.hasUnavailableItems) {
+            notifyUnavailable(cart.unavailableItems.map(({ name }) => name));
+            return false;
+          }
+          if (versioned && cart.amountWithDiscount !== expectedTotal) {
+            notify(
+              t("CheckOut.totalChanged", { total: cart.amountWithDiscount })
+            );
+            return false;
+          }
+          return true;
         }
       });
       if (key === null || (session && !session.current())) return;
       idempotencyKey.current = key;
       const response = await fetch("/api/sendOrder", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...toOrderContact(values),
-          idempotencyKey: key,
-          locale: getLocale({ locale: locale as "uk" | "ru" }),
-          promocode: promocode?.name ?? getCookie(cookiesKeys.promocode),
-          items: Object.values(cart.selectedProducts).map((product: any) => ({
-            compositeId: product.attributes.compositeId,
-            quantity: product.quantity
-          }))
-        })
+        headers,
+        body: JSON.stringify({ ...checkout, idempotencyKey: key })
       });
       const result = (await response.json().catch(() => null)) ?? {};
       setPaused(result.error === "ORDERS_PAUSED");
@@ -176,16 +267,32 @@ function useOrder({
           ? formatRetryTime(result.retryAfterSeconds, locale)
           : null;
       setLimitedUntil(retryTime);
-      if (!shouldKeepIdempotencyKey(response.status, result.error)) {
+      if (versioned && (response.ok ? result.ok !== true : !result.error)) {
+        notify(t("CheckOut.maybeAccepted"));
+        return;
+      }
+      if (
+        !(versioned && response.status === 400) &&
+        !shouldKeepIdempotencyKey(response.status, result.error)
+      ) {
         idempotencyKey.current = null;
         if (readPendingOrderKey() === key) clearPendingOrderKey();
       }
       if (response.ok) {
-        trackPurchase(result.receipt, cart);
+        setReview(null);
+        if (!result.replayed)
+          trackPurchase(
+            versioned
+              ? { ...result.receipt, transaction_id: createIdempotencyKey() }
+              : result.receipt,
+            cart
+          );
         deleteCookie(cookiesKeys.promocode);
         cart.clearCart();
         if (
           account &&
+          !result.replayed &&
+          (versioned || !protect) &&
           session?.current() &&
           (buyer || customer?.status === "signedOut")
         ) {
@@ -202,7 +309,22 @@ function useOrder({
         return;
       }
       if (session && !session.current()) return;
-      if (result.error === "ORDERS_PAUSED") {
+      if (
+        result.error === "ORDER_ACCESS" ||
+        result.error === "ATTEMPT_CHANGED" ||
+        (versioned && response.status === 400)
+      ) {
+        setReview("access");
+      } else if (result.error === "SESSION_CHANGED") {
+        setReview("session");
+        customer?.retry();
+      } else if (result.error === "COOKIES_REQUIRED") {
+        setReview("access");
+        notify(notices.cookiesRequired);
+      } else if (result.error === "TOTAL_CHANGED") {
+        notify(t("CheckOut.totalChanged", { total: result.expectedTotal }));
+        await refetchProductsInTheCart();
+      } else if (result.error === "ORDERS_PAUSED") {
         notify(t("CheckOut.ordersPaused"), {
           duration: ALREADY_ACCEPTED_TOAST_MS
         });
@@ -268,7 +390,9 @@ function useOrder({
     } finally {
       isSubmitting.current = false;
       setSending(false);
-      setHasPendingOrder(idempotencyKey.current !== null);
+      setHasPendingOrder(
+        (idempotencyKey.current ?? readPendingOrderKey()) !== null
+      );
     }
   };
 
@@ -280,10 +404,25 @@ function useOrder({
     });
   }, [cart, refetchProductsInTheCart]);
 
-  return { handleSubmit, hasPendingOrder, paused, limitedUntil, sending };
+  return {
+    handleSubmit,
+    hasPendingOrder,
+    paused,
+    limitedUntil,
+    sending,
+    review,
+    startNew
+  };
+}
+
+function focusReview(element: HTMLDivElement | null) {
+  if (!element) return;
+  element.focus({ preventScroll: true });
+  element.scrollIntoView({ block: "center" });
 }
 
 function CheckoutForm({
+  notices,
   account,
   customer,
   session,
@@ -385,6 +524,29 @@ function CheckoutForm({
           hasPendingOrder={hasPendingOrder}
         >
           {limitedUntil && <OrderLimitNotice time={limitedUntil} />}
+          {order.review && (
+            <div
+              key={order.review}
+              ref={focusReview}
+              role="alert"
+              tabIndex={-1}
+              className="rounded-lg text-sm focus-visible:outline-offset-4"
+            >
+              <p>
+                {order.review === "session"
+                  ? notices.reviewSession
+                  : notices.reviewAccess}
+              </p>
+              <button
+                type="button"
+                className="min-h-11 font-medium underline underline-offset-4 disabled:opacity-60"
+                disabled={sending || customer?.status === "loading"}
+                onClick={order.startNew}
+              >
+                {buyer ? notices.startNew : notices.continueGuest}
+              </button>
+            </div>
+          )}
         </OrderAmount>
       </form>
     </section>

@@ -36,11 +36,12 @@ export const prepareOrderAttempt = async ({
 }: {
   current: string | null;
   checkStock: () => Promise<boolean>;
-  createKey?: () => string;
+  createKey?: () => string | Promise<string | null>;
 }): Promise<string | null> => {
   const pending = current ?? readPendingOrderKey();
   if (pending === null && !(await checkStock())) return null;
-  const key = pending ?? createKey();
+  const key = pending ?? (await createKey());
+  if (!key) return null;
   savePendingOrderKey(key);
   return key;
 };

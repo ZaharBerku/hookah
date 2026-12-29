@@ -1,6 +1,8 @@
 import type { NextRequest, NextResponse } from "next/server";
 import { createHash, randomBytes } from "node:crypto";
 
+import { clearOrderSession } from "@/lib/orderSession";
+
 const SESSION = "__Host-customer";
 const REGISTRATION = "__Host-customer-registration";
 const SESSION_TTL = 30 * 24 * 60 * 60;
@@ -13,7 +15,7 @@ const digest = (value?: string) =>
     : undefined;
 
 type CookieSource = {
-  cookies: { get: (name: string) => { value: string } | undefined };
+  cookies: Pick<NextRequest["cookies"], "get">;
 };
 
 export const sessionDigest = ({ cookies }: CookieSource) =>
@@ -42,7 +44,10 @@ const clearAccountCookies = (response: NextResponse) => {
   setCookie(response, REGISTRATION, "", 0);
 };
 
-export const clearDeviceCookies = clearAccountCookies;
+export const clearDeviceCookies = (response: NextResponse) => {
+  clearAccountCookies(response);
+  clearOrderSession(response);
+};
 
 export function prepareAuth(request: NextRequest, action: string) {
   const session =

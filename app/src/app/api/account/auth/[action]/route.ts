@@ -9,6 +9,7 @@ import {
   validAccountWrite
 } from "@/lib/accountApi";
 import { isLogout, prepareAuth } from "@/lib/accountSession";
+import { revokeOrderSession } from "@/lib/orderPortal";
 
 const actions: Record<string, string[]> = {
   register: ["email", "password"],
@@ -70,12 +71,15 @@ export async function POST(
   if (action === "confirm" && !auth.proof.registrationDigest)
     return failure(409, "REGISTRATION_LOST");
   try {
-    const result = await accountApi(
-      request,
-      "auth/" + action,
-      input,
-      auth.proof
-    );
+    const [account, guest] = await Promise.allSettled([
+      Promise.resolve().then(() =>
+        accountApi(request, "auth/" + action, input, auth.proof)
+      ),
+      logout ? revokeOrderSession(request) : undefined
+    ]);
+    if (account.status === "rejected" || guest.status === "rejected")
+      return failure();
+    const result = account.value;
     const body = await result.json();
     if (!result.ok) {
       return errors.has(body?.error)

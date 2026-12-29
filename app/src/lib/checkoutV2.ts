@@ -1,0 +1,112 @@
+import type { NextRequest } from "next/server";
+import { z } from "zod";
+
+import { accountError, privateJson, validAccountWrite } from "@/lib/accountApi";
+import { sessionDigest } from "@/lib/accountSession";
+import { createOrderNotifier } from "@/lib/orderNotifier";
+import { attemptKey, orderError, protectedCheckout } from "@/lib/orderPortal";
+import { orderSession } from "@/lib/orderSession";
+import { ordersPaused } from "@/lib/ordersPaused";
+import { acceptedProducts, type OrderDeps } from "@/lib/placeOrder";
+import { orderPortalEnabled, strapiOrderPortal } from "@/lib/strapi";
+
+const requestSchema = protectedCheckout.extend({ idempotencyKey: attemptKey });
+const accepted = z.object({
+  ok: z.literal(true),
+  receipt: z.object({
+    transaction_id: z.string().regex(/^[1-9]\d*$/),
+    currency: z.literal("UAH"),
+    value: z.number().int().nonnegative(),
+    items: z
+      .array(
+        z.object({
+          item_id: z.string(),
+          item_name: z.string(),
+          item_category: z.string().optional(),
+          quantity: z.number().int().positive(),
+          price: z.number().nonnegative()
+        })
+      )
+      .min(1)
+  }),
+  status: z.string(),
+  ref: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  revision: z.number().int().positive(),
+  replayed: z.boolean()
+});
+
+export async function submitCheckout(
+  request: NextRequest,
+  input: unknown,
+  ip: string,
+  deps: OrderDeps
+) {
+  if (!validAccountWrite(request) || request.nextUrl.search)
+    return accountError(403, "FORBIDDEN");
+  const checkout = requestSchema.safeParse(input);
+  if (!checkout.success) return accountError(400, "INVALID_ORDER");
+  const guest = orderSession(request);
+  if (!guest) return accountError(403, "COOKIES_REQUIRED");
+  const attempt = deps.attemptLimit?.();
+  if (attempt && !attempt.allowed)
+    return orderError(
+      429,
+      { error: "RATE_LIMITED" },
+      attempt.retryAfterSeconds
+    );
+  const slot = deps.rateLimit?.();
+  try {
+    const result = await strapiOrderPortal("submit", {
+      ip,
+      checkout: checkout.data,
+      sessionDigest: guest.sessionDigest,
+      customerSessionDigest: sessionDigest(request),
+      paused: ordersPaused() || !orderPortalEnabled(),
+      rateLimited: slot?.allowed === false
+    });
+    const body = await result.json();
+    if (!result.ok) {
+      if (
+        result.status < 500 ||
+        ["ORDERS_PAUSED", "STOCK_BUSY", "PORTAL_UNAVAILABLE"].includes(
+          body?.error
+        )
+      )
+        slot?.release();
+      return orderError(result.status, body, slot?.retryAfterSeconds);
+    }
+    const saved = accepted.parse(body);
+    if (saved.replayed) slot?.release();
+    else {
+      const id = saved.receipt.transaction_id;
+      const products = acceptedProducts(body.notification?.order);
+      try {
+        deps.onOrderAccepted?.(products, id);
+      } catch {
+        console.error("Order publication could not be scheduled");
+      }
+      if (body.notification) {
+        try {
+          const notifier = createOrderNotifier(deps);
+          await notifier.notifyOrder(body.notification, id);
+          if (
+            notifier.state.delivered &&
+            !notifier.state.markFailed &&
+            deps.canSweep?.()
+          ) {
+            const sweep = notifier
+              .sweep(2, 10)
+              .catch(() => console.error("Order notification sweep failed"));
+            if (deps.defer) deps.defer(sweep);
+            else await sweep;
+          }
+        } catch {
+          console.error("Order notification failed");
+        }
+      }
+    }
+    return privateJson(saved);
+  } catch {
+    return accountError(503, "UPSTREAM_ERROR");
+  }
+}

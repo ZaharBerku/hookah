@@ -53,6 +53,34 @@ export const strapiAccount = (operation: string, body: unknown) => {
   );
 };
 
+export const orderPortalRequested = () =>
+  process.env.ORDER_PORTAL_ENABLED === "true";
+
+export const orderPortalEnabled = () =>
+  orderPortalRequested() && Boolean(process.env.ORDER_PORTAL_API_TOKEN?.trim());
+
+export type OrderOperation =
+  | "session"
+  | "query"
+  | "action"
+  | "restore"
+  | "submit";
+
+export const strapiOrderPortal = (operation: OrderOperation, body: unknown) => {
+  const token = process.env.ORDER_PORTAL_API_TOKEN?.trim();
+  if (
+    !token ||
+    !["session", "query", "action", "restore", "submit"].includes(operation)
+  )
+    throw new Error("Order API unavailable");
+  return strapiFetch(
+    "/api/orders/portal/" + operation,
+    { method: "POST", body: JSON.stringify(body), redirect: "error" },
+    5500,
+    token
+  );
+};
+
 const MAX_BUSY_RETRIES = 2;
 const MIN_QUERY_MS = 300;
 export const MIN_MUTATION_MS = 1500;

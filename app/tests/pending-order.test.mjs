@@ -127,3 +127,27 @@ test("a blocked first attempt stores nothing", async () => {
   assert.equal(key, null);
   assert.equal(readPendingOrderKey(), null);
 });
+
+test("private preflight stores only an opaque attempt after confirmation and never replaces an unresolved one", async () => {
+  const key = "v2." + "a".repeat(43);
+  const options = {
+    current: null,
+    checkStock: async () => true,
+    createKey: async () => key
+  };
+  assert.equal(await prepareOrderAttempt(options), key);
+  assert.equal(storage.getItem("pendingOrderKey"), JSON.stringify({ key }));
+  assert.equal(
+    await prepareOrderAttempt({
+      ...options,
+      createKey: () => assert.fail("duplicate")
+    }),
+    key
+  );
+  clearPendingOrderKey();
+  assert.equal(
+    await prepareOrderAttempt({ ...options, createKey: async () => null }),
+    null
+  );
+  assert.equal(storage.values.size, 0);
+});

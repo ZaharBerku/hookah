@@ -10,10 +10,11 @@ const SWITCH_TYPES = new Set(["radio", "checkbox"]);
 const PRICING_ORDER = ["card", "variant", "ambiguous"];
 const INVISIBLE = /[\u200b-\u200d\u2060\ufeff]/g;
 const SKU_EDGES = /^[\s\u200b-\u200d\u2060]+|[\s\u200b-\u200d\u2060]+$/g;
-// Stands where a fragment that is not rendered begins or ends: a word may end there, and an amount may run on across it.
+// Stands at each edge of a fragment that is not rendered and for a hint that names no part of an amount: a word may
+// end there, and an amount may run on across it.
 const MARK = "\u2060";
 const GAP = `[\\s${MARK}]*`;
-const NUMBER = `\\d[\\d \\u00a0\\u2009\\u202f${MARK}]*(?:[.,]${MARK}*\\d+)?`;
+const NUMBER = `\\d[\\d \\u00a0\\u2009\\u202f${MARK}]*(?:[.,]${MARK}*\\d+(?:${MARK}+\\d+)*)?`;
 const SIGN = "[+\\u2212\\u2013-]";
 const escaped = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const alternatives = (values) => values.map(escaped).join("|");
@@ -26,6 +27,7 @@ const worded = (edge) => LABELS.currency.map((name) => (/^\p{L}+$/u.test(name) ?
 const CODE_MONEY = moneyPattern(worded((name) => `${name}(?!\\p{L})`), worded((name) => `(?<!\\p{L})${name}`));
 const SIGNED_PERCENT = new RegExp(`${SIGN}${GAP}${NUMBER}${GAP}%`, "gu");
 const MARKED_SPACE = new RegExp(`${MARK}*(?:\\s${MARK}*)+`, "g");
+const MARK_RUN = new RegExp(`${MARK}{2,}`, "g");
 const AMOUNT = new RegExp(`^${SIGN}?\\s*${NUMBER}$`, "u");
 const PLUS_NUMBER = /(?:^|[\s([])\+\s*\d/u;
 const WORD = /\p{L}+/gu;
@@ -53,6 +55,7 @@ const wordsOf = (kind) => `(?<!\\p{L})(?:${namesOf(kind).map(across).join("|")})
 const SURCHARGE = new RegExp(`${wordsOf("surcharge")}(?!\\p{L})`, "u");
 const PRICED_NUMBER = new RegExp(`${wordsOf("price")}(?:${MARK}*[^\\p{L}\\d${MARK}]){0,3}${MARK}*\\d`, "u");
 const CURRENCY_MARK = new RegExp(`(?<!\\p{L})(?:${CURRENCY})(?!\\p{L})`, "iu");
+const AMOUNT_PART = new RegExp(`[\\d%]|${SIGN}$|${alternatives([...LABELS.currency, ...namesOf("price"), ...namesOf("surcharge")])}`, "iu");
 
 const hasClass = (node, name) => Boolean(node.attribs?.class?.split(/\s+/).includes(name));
 const clean = (text) => text.replace(INVISIBLE, "").replace(/\s+/g, " ").trim();
@@ -179,14 +182,22 @@ const textRuns = (node, runs, skip, omit) => {
 const hintTexts = (node, skip) =>
   skip?.has(node) ? [] : [...hintsOf(node), ...(node.children ?? []).flatMap((child) => hintTexts(child, skip))];
 
-// `tight` leaves the text across inline tags unbroken, as it renders; without it every node stands apart.
-const flatText = (node, skip, tight) => {
+const flatText = (node, skip) => {
   if (skip?.has(node)) return "";
   if (node.type === "text") return node.data;
-  const texts = (node.children ?? []).map((child) => flatText(child, skip, tight));
-  if (!tight) return [...hintsOf(node), ...texts].join(" ");
-  const text = [...hintsOf(node).map((hint) => ` ${hint} `), ...texts].join("");
-  return node.type === "tag" && INLINE.test(node.name) ? text : ` ${text} `;
+  return [...hintsOf(node), ...(node.children ?? []).map((child) => flatText(child, skip))].join(" ");
+};
+
+// The text of a cell as written with each hint where it stands; a hint that names no part of an amount is a mark there.
+const hintedText = (cell) => {
+  const read = (node) => {
+    if (node.type === "text") return node.data.replace(INVISIBLE, "");
+    const hints = hintsOf(node).map((hint) => hint.replace(INVISIBLE, ""));
+    const placed = hints.map((hint) => (AMOUNT_PART.test(optionKey(hint)) ? ` ${hint} ` : MARK));
+    const text = [...placed, ...(node.children ?? []).map(read)].join("");
+    return node.type === "tag" && INLINE.test(node.name) ? text : ` ${text} `;
+  };
+  return read(cell).replace(MARK_RUN, MARK).replace(MARKED_SPACE, " ").trim();
 };
 
 const signalLevel = (nodes, skip) => {
@@ -250,14 +261,13 @@ const writtenText = (cell) => {
   return runs.map(written).join(" ").replace(MARKED_SPACE, " ").trim();
 };
 
-// A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, as written and
-// by its hints. The text as written with what is not rendered marked off is read beside these and hides none of them.
+// A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, as written, by
+// each hint alone, with the hints where they stand and with what is not rendered marked off. No reading hides another.
 const skuLevel = (cell) => {
   const { runs, unclear } = shownRuns(cell);
   const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), textRuns(cell, [""])].map((read) => read.join(" "));
-  const level = worst([...texts, ...hintTexts(cell)].map((text) => moneyLevel(clean(text), true)));
-  const joined = level === "card" ? moneyLevel(clean(flatText(cell, null, true)), true) : level;
-  return worst([joined, moneyLevel(writtenText(cell), true)]);
+  const read = [...[...texts, ...hintTexts(cell)].map(clean), hintedText(cell), writtenText(cell)];
+  return worst(read.map((text) => moneyLevel(text, true)));
 };
 
 const cellLevel = (kind, cell) => {

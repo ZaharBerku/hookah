@@ -55,7 +55,11 @@ const setup = ({
   let time = 0;
   const tools = new Map();
   const strapi = {
-    db: { query: () => ({ updateMany: async () => ({ count: 1 }) }) },
+    db: {
+      dialect: { client: "sqlite" },
+      transaction: (work) => work({ trx: null }),
+      query: () => ({ updateMany: async () => ({ count: 1 }), findMany: async () => [] }),
+    },
     ai: { mcp: { registerTool: (tool) => tools.set(tool.name, tool) } },
     documents(uid) {
       assert.ok(allowed && supplierRead && !conditionalSubject, "The permission check runs before any database read");

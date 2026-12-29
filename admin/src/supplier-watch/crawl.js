@@ -1,10 +1,11 @@
 "use strict";
 
-const { getAdapter } = require("./adapters");
+const { adapterHasDealerCosts, getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
 const { scrubCredentials } = require("./html");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
 const { buildDealerEvidence } = require("./dealer-evidence");
+const { FRESH_RUN_STATUSES } = require("./freshness");
 const { append, collectRetail, groupDealerCards, verifyCosts } = require("./kalyanchik-costs");
 const { cents } = require("./price-rules");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
@@ -1203,11 +1204,37 @@ const acquireSupplierLock = async (strapi, supplier, startedAt, sample, signal) 
 
 const errorText = (error) => scrubCredentials(error?.message ?? error);
 
+// Marks the dealer checks written under this run's start time, and only on items of this supplier.
+const confirmDealerEvidence = async (strapi, trx, supplier, startedAt, status) => {
+  const runAt = startedAt.toISOString();
+  if (strapi.db.dialect.client !== "postgres") {
+    const rows = await strapi.db.query(SUPPLIER_ITEM_UID).findMany({
+      select: ["id", "dealerEvidence"],
+      where: { supplier: { id: supplier.id }, dealerEvidence: { $notNull: true } },
+    });
+    for (const { id, dealerEvidence: evidence } of rows) {
+      if (evidence?.runAt !== runAt || evidence.supplierDocumentId !== supplier.documentId) continue;
+      await strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id }, data: { dealerEvidence: { ...evidence, runStatus: status } } });
+    }
+    return;
+  }
+  const meta = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+  const column = meta.attributes.dealerEvidence.columnName;
+  const link = meta.attributes.supplier.joinTable;
+  const schema = strapi.db.getSchemaName?.();
+  const from = (table) => (schema ? trx(table).withSchema(schema) : trx(table));
+  await from(meta.tableName)
+    .whereIn("id", from(link.name).where(link.inverseJoinColumn.name, supplier.id).select(link.joinColumn.name))
+    .whereRaw("??->>'runAt' = ? and ??->>'supplierDocumentId' = ?", [column, runAt, column, supplier.documentId])
+    .update({ [column]: trx.raw("jsonb_set(??, '{runStatus}', to_jsonb(?::text))", [column, status]) });
+};
+
 // Writes the final status only while the row still carries this run's start time, so a run that lost the
-// lock to a stale takeover does not overwrite the run that took it.
+// lock to a stale takeover does not overwrite the run that took it. A usable run of a dealer supplier confirms
+// its dealer checks in the same transaction; if only that fails, the status is still saved.
 const releaseSupplierLock = async (strapi, supplier, startedAt, status, { full, scheduled }) => {
-  try {
-    await strapi.db.query(SUPPLIER_UID).updateMany({
+  const finish = () =>
+    strapi.db.query(SUPPLIER_UID).updateMany({
       where: { id: supplier.id, lastRunAt: startedAt },
       data: {
         lastRunStatus: status,
@@ -1215,6 +1242,23 @@ const releaseSupplierLock = async (strapi, supplier, startedAt, status, { full, 
         ...(full && scheduled ? { lastScheduledRunAt: startedAt, lastScheduledRunStatus: status } : {}),
       },
     });
+  try {
+    if (!FRESH_RUN_STATUSES.has(status) || !adapterHasDealerCosts(supplier.adapter)) {
+      await finish();
+      return;
+    }
+    let statusWritten = false;
+    try {
+      await strapi.db.transaction(async ({ trx }) => {
+        const { count } = await finish();
+        statusWritten = true;
+        if (count === 1) await confirmDealerEvidence(strapi, trx, supplier, startedAt, status);
+      });
+    } catch (error) {
+      if (!statusWritten) throw error;
+      strapi.log.error(`Supplier watch: the dealer checks of ${supplier.documentId} were not confirmed: ${errorText(error)}`);
+      await finish();
+    }
   } catch (error) {
     strapi.log.error(`Supplier watch: the run status of ${supplier.documentId} was not saved: ${errorText(error)}`);
   } finally {

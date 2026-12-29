@@ -22,6 +22,7 @@ const cardScope = ({ pricing, choice }) => {
 
 // What one visit confirmed for an item: `checkedAt` is the dealer read, null without one; `cost` the stored
 // price that read confirmed; `variants` the item's dealer card tables. Nothing of an earlier visit is kept.
+// `runStatus` stays null until the run that made the visit ends usable and still holds the supplier lock.
 const buildDealerEvidence = ({ supplier, runAt, checkedAt, externalId, cost, variants, options, stormSku }) => {
   const readAt = isoTime(checkedAt);
   const checkedCostKop = readAt === null ? null : kopOf(cost);
@@ -29,6 +30,7 @@ const buildDealerEvidence = ({ supplier, runAt, checkedAt, externalId, cost, var
   const tables = sharedCards && readAt !== null && Array.isArray(variants) && variants.length > 0 ? variants : null;
   const resolved = sharedCards ? resolveVariants(tables ?? [], options) : null;
   const sku = typeof stormSku === "string" ? stormSku.trim() : "";
+  const listedChoice = resolved && resolved.colors.length > 0 ? true : null;
   return {
     supplierDocumentId: supplier.documentId,
     adapter: supplier.adapter,
@@ -40,6 +42,8 @@ const buildDealerEvidence = ({ supplier, runAt, checkedAt, externalId, cost, var
     tableCheckedAt: tables ? readAt : null,
     colors: resolved ? resolved.colors : [],
     stormSku: sku || null,
+    choice: tables ? resolved.choice : listedChoice,
+    runStatus: null,
   };
 };
 

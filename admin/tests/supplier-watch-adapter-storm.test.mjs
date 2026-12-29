@@ -818,6 +818,8 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       tableCheckedAt: null,
       colors: [],
       stormSku: "ST-07",
+      choice: null,
+      runStatus: "ok",
     });
 
     const { item: nextStorm } = await run(skuPage(""));

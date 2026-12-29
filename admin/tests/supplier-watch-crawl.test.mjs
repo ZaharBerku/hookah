@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 const { HttpError } = require("../src/supplier-watch/http.js");
 const { readDealerListing } = require("../src/supplier-watch/adapters/kalyanchik-opt.js");
 const { STALE_RUN_MS, acquireDealerSampleLock, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const { buildDealerEvidence } = require("../src/supplier-watch/dealer-evidence.js");
 const { verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
 const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
@@ -177,6 +178,96 @@ describe("verifyCosts with dealer RRP", () => {
     assert.equal(listing.incomplete, true);
     assert.equal(result.verified.size, 0);
   });
+});
+
+test("dealer evidence keeps a colour choice whatever the price check says", () => {
+  const url = "https://opt.kalyanchik.ua/10253_shlang_hornet_silikon/";
+  const variantsOf = (inner) => {
+    const html = `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Шланг Hornet</span></a>
+          ${inner}
+          <a class="btn-buy">Купить</a>
+        </div>
+      </div></main>`;
+    return readDealerListing(html, url, url).costs.map(({ variants }) => variants);
+  };
+  const switchOnly = variantsOf(
+    '<div class="opt-cat"><div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div></div>'
+  );
+  const plain = variantsOf('<span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 120 грн</span></span>');
+  const evidence = (fields) => buildDealerEvidence({
+    supplier: { documentId: "supplier", adapter: "kalyanchik-opt" },
+    runAt: "2026-12-27T03:00:00.000Z",
+    checkedAt: "2026-12-27T03:00:02.000Z",
+    externalId: "10253",
+    cost: null,
+    variants: null,
+    options: [],
+    stormSku: null,
+    ...fields,
+  });
+  const read = ({ choice, priceScope, colors, runStatus }) => [choice, priceScope, colors, runStatus];
+
+  assert.deepEqual(read(evidence({ variants: switchOnly })), [true, "unknown", [], null], "a selector without a table or a price");
+  assert.deepEqual(read(evidence({ variants: switchOnly, cost: 120 })), [true, "card", [], null]);
+  assert.deepEqual(read(evidence({ variants: plain, cost: 120 })), [false, "variant", [], null]);
+  assert.deepEqual(read(evidence({ variants: plain })), [false, "unknown", [], null]);
+  assert.deepEqual(read(evidence({})), [null, "unknown", [], null], "a card the dealer view did not show says nothing");
+  assert.equal(evidence({ variants: switchOnly, checkedAt: null }).choice, null, "no dealer read, no signal");
+  assert.equal(evidence({ options: [{ name: "Синий", id: "7" }] }).choice, true, "listed colours are a choice");
+  assert.equal(evidence({ supplier: { documentId: "supplier", adapter: "stormhookah" }, cost: 120 }).choice, null);
+});
+
+test("dealer evidence that cannot be confirmed leaves the run status saved", async () => {
+  const release = async (adapter, findMany, { statusFails = false } = {}) => {
+    const writes = [];
+    const errors = [];
+    let transactions = 0;
+    const strapi = {
+      log: { error: (message) => errors.push(message) },
+      db: {
+        dialect: { client: "sqlite" },
+        transaction: (work) => {
+          transactions += 1;
+          return work({ trx: null });
+        },
+        query: () => ({
+          updateMany: async ({ data }) => {
+            writes.push(data.lastRunStatus);
+            if (statusFails && data.lastRunStatus !== "running") throw new Error("database went away");
+            return { count: 1 };
+          },
+          findMany,
+        }),
+      },
+    };
+    const supplier = { id: 1, documentId: `confirm-${adapter}`, adapter };
+    const outcome = await withSupplierLock({ strapi, supplier }, async () => ({ status: "ok" }));
+    assert.deepEqual(outcome, { locked: true, value: { status: "ok" } });
+    return { writes, errors, transactions };
+  };
+  const broken = async () => {
+    throw new Error("items went away");
+  };
+
+  const failed = await release("kalyanchik-opt", broken);
+  assert.deepEqual(failed.writes, ["running", "ok", "ok"], "the status is written again outside the failed transaction");
+  assert.equal(failed.errors.length, 1);
+  assert.match(failed.errors[0], /dealer checks of confirm-kalyanchik-opt were not confirmed: items went away/);
+
+  const confirmed = await release("stormhookah", async () => []);
+  assert.deepEqual([confirmed.writes, confirmed.errors, confirmed.transactions], [["running", "ok"], [], 1]);
+
+  const unsaved = await release("kalyanchik-opt", async () => [], { statusFails: true });
+  assert.deepEqual(unsaved.writes, ["running", "ok"], "a status that could not be written is not written twice");
+  assert.equal(unsaved.errors.length, 1);
+  assert.match(unsaved.errors[0], /run status of confirm-kalyanchik-opt was not saved: database went away/);
+
+  const retail = await release("kalyanchik-retail", broken);
+  assert.deepEqual([retail.writes, retail.errors, retail.transactions], [["running", "ok"], [], 0], "a supplier without dealer checks has none to confirm");
 });
 
 describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
@@ -946,7 +1037,16 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const dealer = new Map();
     const fetchText = async (url) => guest.has(url) ? { url, text: guest.get(url) } : productPage(url);
     const env = { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" };
-    const run = ({ useDealer = true, crawlOnly = false, loginFailed = false, clock = now, watchDocumentIds = null } = {}) => {
+    // `within(crawl, startedAt)` is the whole task of a run under the supplier lock; `crawl` runs the crawl in it.
+    const run = ({
+      useDealer = true,
+      crawlOnly = false,
+      loginFailed = false,
+      clock = now,
+      watchDocumentIds = null,
+      crawlOptions = {},
+      within = null,
+    } = {}) => {
       const sessionFetchText = async (url, options) => {
         if (options?.form && !loginFailed) return { url, text: "Account" };
         if (options?.form || url === `${dealerBase}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
@@ -956,7 +1056,14 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       nextDay();
       const refresh = async () => ({ ok: true });
       const deps = { fetchText, refresh, ...(useDealer ? { sessionFetchText, env } : {}) };
-      if (crawlOnly) return crawlSupplier({ strapi, supplier: supplier.documentId, now: clock, ...deps });
+      const direct = (options) =>
+        crawlSupplier({ strapi, supplier: supplier.documentId, now: clock, watchDocumentIds, ...deps, ...crawlOptions, ...options });
+      if (within) {
+        const startedAt = clock();
+        const crawlInside = () => direct({ lock: false, supplierRunAt: startedAt });
+        return withSupplierLock({ strapi, supplier, startedAt }, () => within(crawlInside, startedAt));
+      }
+      if (crawlOnly) return direct();
       return runSupplier({ strapi, supplier: supplier.documentId, now: clock, watchDocumentIds, deps });
     };
     return { supplier, watches, guest, dealer, run };
@@ -1036,11 +1143,14 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       tableCheckedAt: first.dealerEvidence.priceCheckedAt,
       colors: [{ optionId: "7", name: "Синий", colorSku: "817", skuStatus: "verified" }],
       stormSku: null,
+      choice: true,
+      runStatus: "ok",
     });
     assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) > Date.parse(firstRun.crawl.startedAt), "the dealer read is timed on its own");
     assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) < Date.parse(firstRun.finishedAt));
     assert.equal(first.costChangedAt, firstRun.crawl.startedAt, "the cost change keeps the crawl clock");
     assert.deepEqual([firstSpring.dealerEvidence.priceScope, firstSpring.dealerEvidence.checkedCostKop, firstSpring.dealerEvidence.colors], ["variant", 1500, []]);
+    assert.equal(firstSpring.dealerEvidence.choice, false, "a dealer card without a selector has no choice");
     assert.equal(firstSpring.dealerEvidence.tableCheckedAt, firstSpring.dealerEvidence.priceCheckedAt);
     assert.deepEqual(counts({ result: firstRun }), { created: 3, updated: 0, unchanged: 0, costPricesRead: 3, changed: 0 });
     assert.equal(JSON.stringify(firstRun).includes("dealerEvidence"), false);
@@ -1119,7 +1229,10 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       tableCheckedAt: null,
       colors: [{ optionId: "7", name: "Синий", colorSku: null, skuStatus: "review" }],
       stormSku: null,
+      choice: true,
+      runStatus: "ok",
     });
+    assert.deepEqual([failedSpring.dealerEvidence.choice, failedSpring.dealerEvidence.runStatus], [null, "ok"], "no dealer read, no choice signal");
     assert.deepEqual(
       [failedSpring.dealerEvidence.priceCheckedAt, failedSpring.dealerEvidence.checkedCostKop, failedSpring.costPrice],
       [null, null, firstSpring.costPrice]
@@ -1176,12 +1289,18 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(counts({ result: movedRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 3, changed: 0 });
   });
 
-  test("dealer evidence accepts a newer targeted check", async () => {
-    const sections = [`${dealerBase}component/evidence-section-a/`, `${dealerBase}component/evidence-section-b/`];
+  // Two sections of one dealer with a card each; `edit.next` runs once, before the next dealer listing read.
+  const setupSectionRuns = async (name) => {
+    const sections = [`${dealerBase}component/${name}-a/`, `${dealerBase}component/${name}-b/`];
     const cards = [[`${dealerBase}10253_shlang_hornet_silikon/`, 220], [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350]];
+    const edit = { next: null };
     const { supplier, watches, guest, dealer, run } = await setupDealerRun(sections, async (url) => {
       const [, retail] = cards.find(([cardUrl]) => url === cardUrl);
       return { url, text: dealerPage(new URL(url).pathname.slice(1).split("_")[0], url, retail) };
+    }, async () => {
+      const pending = edit.next;
+      edit.next = null;
+      await pending?.();
     });
     const dealerSection = ([url], cost, sku) => `
       <a href="/logout/">Logout</a>
@@ -1199,6 +1318,11 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     dealer.set(sections[0], dealerSection(cards[0], 130, "817"));
     dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
     const supplierRow = () => strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } });
+    return { supplier, watches, sections, cards, guest, dealer, edit, run, dealerSection, supplierRow };
+  };
+
+  test("dealer evidence accepts a newer targeted check", async () => {
+    const { supplier, watches, sections, cards, dealer, run, dealerSection, supplierRow } = await setupSectionRuns("evidence-section");
 
     const fullRun = await run({ clock: tickingClock });
     assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
@@ -1229,6 +1353,160 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     );
     assert.ok(Date.parse(targeted.dealerEvidence.priceCheckedAt) > Date.parse(untouchedAfter.dealerEvidence.priceCheckedAt));
     assert.ok(Date.parse(targeted.dealerEvidence.runAt) > Date.parse(new Date(afterTargeted.lastFullRunAt).toISOString()));
+  });
+
+  test("dealer evidence is confirmed only by the finished run that wrote it", async (t) => {
+    const { supplier, watches, sections, cards, guest, dealer, edit, run, dealerSection, supplierRow } = await setupSectionRuns("evidence-confirm");
+    const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
+    const state = async () => {
+      const read = async (externalId) => {
+        const { dealerEvidence } = await itemOf(supplier, externalId);
+        return [dealerEvidence.runAt, dealerEvidence.runStatus];
+      };
+      return { a: await read("10253"), b: await read("10254") };
+    };
+    const confirmations = async (work) => {
+      const statements = [];
+      const listen = ({ sql }) => /jsonb_set/.test(sql) && statements.push(sql);
+      strapi.db.connection.client.on("query", listen);
+      try {
+        return { result: await work(), statements };
+      } finally {
+        strapi.db.connection.client.removeListener("query", listen);
+      }
+    };
+
+    const { result: fullRun, statements } = await confirmations(() => run({ clock: tickingClock }));
+    assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+    assert.deepEqual(await state(), { a: [fullRun.startedAt, "ok"], b: [fullRun.startedAt, "ok"] });
+    assert.equal(statements.length, 1, "one statement confirms every card of the run");
+    let confirmed = await state();
+
+    await t.test("a run that fails after its card writes stays unconfirmed when another run starts and ends", async () => {
+      dealer.set(sections[0], dealerSection(cards[0], 120, "00817-B"));
+      dealer.set(sections[1], dealerSection(cards[1], 160, "B-02"));
+      let failedAt = null;
+      const failing = confirmations(() => run({
+        clock: tickingClock,
+        watchDocumentIds: sectionA,
+        within: async (crawl, startedAt) => {
+          failedAt = startedAt.toISOString();
+          assert.equal((await crawl()).status, "ok");
+          throw new Error("failed after the card write");
+        },
+      }));
+      await assert.rejects(failing, /failed after the card write/);
+      const written = await evidenceOf(supplier, "10253");
+      assert.deepEqual(
+        [written.costPrice, written.dealerEvidence.checkedCostKop, written.dealerEvidence.colors[0].colorSku],
+        [120, 12000, "00817-B"],
+        "the failed run did write the card"
+      );
+      assert.deepEqual(await state(), { a: [failedAt, null], b: confirmed.b });
+      assert.equal((await supplierRow()).lastRunStatus, "failed");
+
+      let whileNextRuns = null;
+      edit.next = async () => {
+        whileNextRuns = await state();
+      };
+      const next = await run({ clock: tickingClock, watchDocumentIds: sectionB });
+      assert.equal(next.status, "ok", JSON.stringify(next.reason));
+      assert.deepEqual(whileNextRuns, { a: [failedAt, null], b: confirmed.b }, "the start of another run confirms nothing");
+      assert.deepEqual(await state(), { a: [failedAt, null], b: [next.startedAt, "ok"] }, "a run confirms only its own cards");
+
+      const again = await run({ clock: tickingClock, watchDocumentIds: sectionA });
+      assert.equal(again.status, "ok", JSON.stringify(again.reason));
+      confirmed = await state();
+      assert.deepEqual(confirmed, { a: [again.startedAt, "ok"], b: [next.startedAt, "ok"] }, "an earlier good check outlives a later one");
+    });
+
+    await t.test("a blocked run confirms nothing", async () => {
+      let blockedAt = null;
+      const { result: outcome, statements: written } = await confirmations(() => run({
+        clock: tickingClock,
+        watchDocumentIds: sectionA,
+        within: async (crawl, startedAt) => {
+          blockedAt = startedAt.toISOString();
+          return { ...(await crawl()), status: "blocked" };
+        },
+      }));
+      assert.deepEqual([outcome.locked, outcome.value.status], [true, "blocked"]);
+      assert.deepEqual(await state(), { a: [blockedAt, null], b: confirmed.b });
+      assert.equal((await supplierRow()).lastRunStatus, "blocked");
+      assert.deepEqual(written, []);
+    });
+
+    await t.test("a run that lost its lock to a takeover confirms nothing", async () => {
+      let takenAt = null;
+      let lostAt = null;
+      const outcome = await run({
+        clock: tickingClock,
+        watchDocumentIds: sectionA,
+        within: async (crawl, startedAt) => {
+          const result = await crawl();
+          lostAt = startedAt.toISOString();
+          takenAt = new Date(startedAt.getTime() + STALE_RUN_MS + 1);
+          await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { lastRunAt: takenAt, lastRunStatus: "running" } });
+          return result;
+        },
+      });
+      assert.equal(outcome.value.status, "ok");
+      assert.deepEqual(await state(), { a: [lostAt, null], b: confirmed.b });
+      const taken = await supplierRow();
+      assert.deepEqual([taken.lastRunStatus, new Date(taken.lastRunAt).getTime()], ["running", takenAt.getTime()], "the taker's lock is left alone");
+      await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { lastRunStatus: "failed" } });
+    });
+
+    await t.test("a run interrupted by a restart confirms nothing", async () => {
+      const startedAt = new Date(clock + 24 * 60 * 60 * 1000 + 1000);
+      await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { lastRunAt: startedAt, lastRunStatus: "running" } });
+      const crawled = await run({ clock: tickingClock, crawlOnly: true, watchDocumentIds: sectionA, crawlOptions: { lock: false, supplierRunAt: startedAt } });
+      assert.equal(crawled.status, "ok");
+      assert.deepEqual(await state(), { a: [startedAt.toISOString(), null], b: confirmed.b });
+      assert.ok((await resetInterruptedRuns(strapi)) >= 1);
+      assert.deepEqual(await state(), { a: [startedAt.toISOString(), null], b: confirmed.b });
+      assert.equal((await supplierRow()).lastRunStatus, "failed");
+    });
+
+    await t.test("a partial run confirms the cards of its good sections", async () => {
+      const listing = guest.get(sections[1]);
+      guest.set(sections[1], "not a listing");
+      const partial = await run({ clock: tickingClock });
+      guest.set(sections[1], listing);
+      assert.equal(partial.status, "partial", JSON.stringify(partial.reason));
+      assert.deepEqual(await state(), { a: [partial.startedAt, "partial"], b: confirmed.b });
+      assert.equal((await supplierRow()).lastFullRunStatus, "partial");
+    });
+
+    await t.test("a crawl under its own lock confirms its cards", async () => {
+      const crawled = await run({ clock: tickingClock, crawlOnly: true });
+      assert.equal(crawled.status, "ok", JSON.stringify(crawled.reason));
+      assert.deepEqual(await state(), { a: [crawled.startedAt, "ok"], b: [crawled.startedAt, "ok"] });
+    });
+
+    await t.test("a check of the same time on another supplier's card or in another supplier's name stays unconfirmed", async () => {
+      const { supplier: other } = await setup({ watches: [] });
+      const runAt = new Date(clock + 24 * 60 * 60 * 1000 + 1000).toISOString();
+      const stray = (owner, named, externalId) => strapi.documents(SUPPLIER_ITEM_UID).create({
+        data: {
+          supplier: owner.documentId,
+          externalId,
+          url: `${dealerBase}${externalId}_stray/`,
+          name: `Stray ${externalId}`,
+          dealerEvidence: { supplierDocumentId: named.documentId, adapter: "kalyanchik-opt", externalId, runAt, runStatus: null },
+        },
+      });
+      const foreign = await stray(other, other, "99001");
+      const misfiled = await stray(supplier, other, "99002");
+      const moved = await stray(other, supplier, "99003");
+      const full = await run({ clock: tickingClock });
+      assert.deepEqual([full.status, full.startedAt], ["ok", runAt], JSON.stringify(full.reason));
+      assert.deepEqual(await state(), { a: [runAt, "ok"], b: [runAt, "ok"] });
+      for (const { documentId } of [foreign, misfiled, moved]) {
+        const { dealerEvidence } = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { documentId } });
+        assert.deepEqual([dealerEvidence.runAt, dealerEvidence.runStatus], [runAt, null]);
+      }
+    });
   });
 
   test("rejects dealer costs at or above the same card's RRP and keeps previous costs", async () => {

@@ -4,8 +4,9 @@ const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { BLOCKED, verifiedRecipient, provenReceipt } = require("./evidence");
 const { MAX_DOCUMENTS } = require("./nova");
 const { notifiedCodes } = require("./push");
+const { readReviews, reserved } = require("./reviews");
 const {
-  TRACKING, RECIPIENT_FIELDS, POLL_MS, SWEEP_MS, freshEvidence, recipientKey, statusStamp, trackingRows,
+  TRACKING, RECIPIENT_FIELDS, POLL_MS, SWEEP_MS, freshEvidence, recipientKey, statusStamp, trackingConfig, trackingRows,
 } = require("./store");
 
 const PROBLEM_PRIORITY = Object.freeze([
@@ -61,6 +62,7 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
     const numbers = rows.filter((row) => row.slot != null).map((row) => row.ttn);
     const notified = await notifiedCodes(strapi, strapi.db.connection, numbers);
     const grouped = Map.groupBy(rows, (row) => row.order_id);
+    const reviews = trackingConfig(strapi).mode === "live" ? await readReviews(strapi, strapi.db.connection, ids) : new Map();
     for (const order of orders) {
       const group = grouped.get(order.id) ?? [];
       const total = group[0]?.total ?? 0;
@@ -73,6 +75,15 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
       const daily = group[0]?.settled_at != null && settledEvidence(shipments, key) &&
         parcels.every((row) => notified.has(row.ttn));
       const progress = progressOf({ total, shipments, daily }, key, now, manual);
+      for (const entry of reviews.get(order.id)?.values() ?? []) {
+        const shipment = shipments.find((item) => item.slot === entry.slot);
+        if (reserved(entry) && !shipment) (progress.replacement ??= []).push(entry.slot);
+        if (!shipment || reserved(entry) || entry.evidence?.recipientKey !== key) continue;
+        const phase = entry.evidence.phase;
+        if (phase === "pending") (progress.address ??= []).push(entry.slot);
+        if (phase === "identity") progress.identity = true;
+        if (phase === "approved" && !shipment.carrier?.destinationApproved) (progress.checking ??= []).push(entry.slot);
+      }
       if (!manual && group[0]?.failed_for === key) progress.problem = "transition";
       result.set(order.id, progress);
     }

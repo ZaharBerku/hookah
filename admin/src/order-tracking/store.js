@@ -108,18 +108,30 @@ const recipientKey = (order) =>
 const statusStamp = ({ orderStatus, statusChangedAt }) =>
   JSON.stringify([orderStatus, statusChangedAt == null ? null : new Date(statusChangedAt)]);
 
+const clearProposals = (trx, orderId) => trx(COMMANDS).where({ order_id: orderId })
+  .whereNotNull("proposal").update({ token: null, proposal: null });
+
+const invalidatePoll = async (trx, orderId) => {
+  await trx(TRACKING).where({ order_id: orderId }).update({
+    version: trx.raw("version + 1"), poll_at: null, sweep_at: null, settled_at: null, failed_for: null,
+  });
+  await clearProposals(trx, orderId);
+};
+
 const trackStatusChange = async (trx, orderId, previous, next, matchesPost) => {
   const tracking = trx(TRACKING).where({ order_id: orderId }).where("total", ">", 0);
   const row = await tracking.clone().first("status_stamp");
   if (!row) return;
+  let keepPositions = true;
   if (previous.orderStatus === STATUS.cancelled && next.orderStatus !== STATUS.cancelled) {
-    const keepPositions = previous.originalItems == null && await matchesPost().catch(() => false);
+    keepPositions = previous.originalItems == null && await matchesPost().catch(() => false);
     if (!keepPositions) await trx(SHIPMENTS).where({ order_id: orderId }).update({ positions: null });
   }
   const forward = advancesTracking(previous.orderStatus, next.orderStatus);
   const follow = forward && row.status_stamp === statusStamp(previous);
   await tracking.update({ status_stamp: follow ? statusStamp(next) : null, failed_for: null });
-  await trx(COMMANDS).where({ order_id: orderId }).whereNotNull("proposal").update({ token: null, proposal: null });
+  await clearProposals(trx, orderId);
+  return { keepPositions };
 };
 
 const freshEvidence = (carrier, key, now, interval = POLL_MS) =>
@@ -166,5 +178,5 @@ const readTracking = async (db, orderId) => {
 
 module.exports = {
   TRACKING, SHIPMENTS, PUSH, COMMANDS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, SWEEP_MS, trackingConfig, ensureOrderTracking,
-  recipientKey, statusStamp, trackStatusChange, freshEvidence, expireProposals, trackingEvent, trackingRows, readTracking,
+  recipientKey, statusStamp, trackStatusChange, invalidatePoll, freshEvidence, expireProposals, trackingEvent, trackingRows, readTracking,
 };

@@ -174,6 +174,9 @@ const ACTIVE_LIST = {
   noPost: "без допису",
   noTracking: "без ТТН",
   delivered: (count, total) => `видано ${count}/${total}`,
+  address: (slots) => `Звірити адресу · посилка ${slots.join(", ")}`,
+  checking: (slots) => `Чекаємо на перевірку НП · посилка ${slots.join(", ")}`,
+  replacement: (slots) => `Потрібна нова ТТН · посилка ${slots.join(", ")} · зареєстровано`,
   problems: {
     refused: "Відмова",
     return: "Повернення",

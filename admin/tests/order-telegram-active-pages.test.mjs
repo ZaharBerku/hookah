@@ -73,3 +73,12 @@ test("even hundreds of pages fit Telegram and every page remains reachable in bo
     if (i < pages.length - 1) assert.ok(text.includes('/' + (501 + i) + '">'));
   }
 });
+
+test("a pending address and missing replacement stay visible beside a more urgent problem", () => {
+  const [text] = render([{
+    ...order(1, "refused"), total: 4, registered: 3, address: [2], replacement: [3],
+    ttn: "20450000000001", token: "private",
+  }]);
+  assert.match(text, /Відмова.*адресу.*2.*Потрібна нова ТТН.*3.*3\/4/);
+  assert.doesNotMatch(text, /private|20450000000001/);
+});

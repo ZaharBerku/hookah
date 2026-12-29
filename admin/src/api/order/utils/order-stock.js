@@ -10,6 +10,7 @@ const {
 const { deliverStorefront } = require("../../../storefront/refresh");
 
 const { ORDER_UID, STATUS } = require("./order-domain");
+const { RECIPIENT_FIELDS } = require("../../../order-tracking/store");
 const { statusIntent } = require("./order-status");
 const {
   PRODUCT_UID, NO_PROMO_CATEGORIES, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
@@ -48,6 +49,7 @@ const getProductTable = (strapi) =>
 
 const getOrderTable = (strapi) =>
   getTable(strapi, ORDER_UID, [
+    ...RECIPIENT_FIELDS,
     "documentId",
     "orderStatus",
     "statusChangedAt",
@@ -450,14 +452,15 @@ const reserveStockForOrder = async (strapi, orderId) => {
   }
 };
 
-const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) => {
+const syncOrderUpdate = async (strapi, where, data, onTrackingChange, onRefresh) => {
   const nextStatus =
     typeof data.orderStatus === "string" ? data.orderStatus : undefined;
   const clearsStatus = data.orderStatus === null;
   const hasItems = data.order !== undefined;
   const hasReason = data.cancelReason !== undefined;
+  const recipientFields = RECIPIENT_FIELDS.filter((field) => data[field] !== undefined);
   const prepareStatus = statusIntent(strapi, data);
-  if (nextStatus === undefined && !clearsStatus && !hasItems && !hasReason)
+  if (nextStatus === undefined && !clearsStatus && !hasItems && !hasReason && !recipientFields.length)
     return { statusChanged: false };
   validateColumnLimits(data);
   const orderId = await resolveOrderId(strapi, where);
@@ -521,8 +524,13 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
         changes[orders.columns.stockReserved] = shouldHold;
       }
       const statusChanged = nextStatus !== undefined && nextStatus !== currentStatus;
-      if (statusChanged) {
-        await onStatusChange(trx, orderId, previous, { orderStatus: nextStatus, ...stamp });
+      const recipientChanged = recipientFields.some((field) => data[field] !== row[orders.columns[field]]);
+      if (statusChanged || recipientChanged) {
+        const next = { orderStatus: nextStatus ?? currentStatus, ...stamp };
+        const tracked = await onTrackingChange(trx, orderId, previous, next, recipientChanged);
+        if (tracked && recipientChanged) {
+          for (const field of recipientFields) changes[orders.columns[field]] = data[field];
+        }
       }
       if (Object.keys(changes).length) {
         await tableOf(trx, orders).where("id", orderId).update(changes);
@@ -542,6 +550,7 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
         shortages: [],
         unreleased,
         statusChanged,
+        recipientSaved: recipientFields.some((field) => Object.hasOwn(changes, orders.columns[field])),
       };
     },
     "Cannot restore the order, not enough stock"
@@ -553,6 +562,7 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
     );
   }
   if (hasItems) delete data.order;
+  if (result.recipientSaved) for (const field of recipientFields) delete data[field];
   if (nextStatus !== undefined || clearsStatus) delete data.orderStatus;
   return { statusChanged: result.statusChanged };
 };

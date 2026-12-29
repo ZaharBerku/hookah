@@ -66,6 +66,11 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   const notifyUnavailable = (names: string[]) => {
     toast.error(t("CheckOut.unavailable", { names: names.join(", ") }));
   };
+  const notifyUnconfirmed = () => {
+    if (promo.blocked && !promo.name && !promo.error)
+      toast(messages.applyOrRemove);
+    else toast.error(messages.checkTotal);
+  };
 
   const attempt = useRef<PendingOrder | null>(null);
   const isSubmitting = useRef(false);
@@ -100,7 +105,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         context === cart.pricingContext &&
         JSON.stringify(confirmed) === JSON.stringify(identity());
       if (!pending && !matches()) {
-        toast.error(messages.checkTotal);
+        notifyUnconfirmed();
         return;
       }
       const key = await prepareOrderAttempt({
@@ -114,7 +119,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
               refreshId !== cart.refreshId ||
               !(await promo.waitForCheck())
             ) {
-              toast.error(messages.checkTotal);
+              notifyUnconfirmed();
               return false;
             }
           }
@@ -132,7 +137,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         Boolean(pending && !pending.identity && promo.cost);
       if (!pending && replayOnly) {
         clearPendingOrderKey();
-        toast.error(messages.checkTotal);
+        notifyUnconfirmed();
         return;
       }
       const order =

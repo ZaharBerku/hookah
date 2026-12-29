@@ -222,7 +222,6 @@ export class Cart {
       this.orderItems,
       this.cart.map(({ attributes: a }: any) => [
         a.compositeId,
-        a.numberOf,
         a.price,
         a.discount,
         a.category?.data?.attributes?.name

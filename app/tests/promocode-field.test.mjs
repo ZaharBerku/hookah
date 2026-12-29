@@ -57,7 +57,11 @@ const percent = (name = "WINTER") => ({
   }
 });
 
-const fixture = ({ cookie = "WINTER", rows = [row("101-x")] } = {}) => {
+const fixture = ({
+  cookie = "WINTER",
+  rows = [row("101-x")],
+  onValidatorLoad
+} = {}) => {
   const previews = [];
   const refreshes = [];
   const writes = [];
@@ -68,6 +72,10 @@ const fixture = ({ cookie = "WINTER", rows = [row("101-x")] } = {}) => {
   let remove;
   const helpers = {};
   const load = createLoader({
+    get zod() {
+      onValidatorLoad?.();
+      return appRequire("zod");
+    },
     "@/componets/atoms": {
       Field: (props) => {
         field = props;
@@ -233,6 +241,34 @@ test("a remembered promo waits for refreshed stock and restores only the code", 
   f.disconnect();
 });
 
+test("a missing cookie on focus keeps the code for an explicit choice and only a rejection marks it invalid", async () => {
+  const f = fixture();
+  f.refreshes[0].answer();
+  await f.refresh;
+  f.previews[0].answer(cost());
+  await setImmediate();
+  assert.equal(f.cart.amountWithDiscount, 266.9);
+  f.setCookie("");
+  assert.equal(f.field().value, "WINTER");
+  assert.equal(f.field().isError, false);
+  assert.ok(
+    f
+      .render()
+      .includes(appRequire("./messages/checkout-read.json").uk.applyOrRemove)
+  );
+  assert.equal(f.cart.promo.quote, null);
+  assert.equal(f.cart.promo.blocked, true);
+  assert.equal(f.cookie(), "");
+  assert.equal(f.previews.length, 1);
+  f.submit();
+  assert.equal(f.previews[1].body.name, "WINTER");
+  f.previews[1].answer({ error: "PROMOCODE_INVALID" }, 400);
+  await setImmediate();
+  assert.equal(f.field().helperText, "invalid");
+  assert.equal(f.cart.promo.blocked, true);
+  f.disconnect();
+});
+
 test("edits, removal and leaving checkout cancel slow checks and never restore the previous code", async () => {
   const f = fixture();
   f.refreshes[0].answer();
@@ -265,6 +301,26 @@ test("edits, removal and leaving checkout cancel slow checks and never restore t
   await setImmediate();
   assert.equal(f.cart.promo.quote, null);
   assert.equal(f.cookie(), "");
+});
+
+test("edits and lost cookies during validator loading cannot restore a stale quote", async () => {
+  for (const edit of [true, false]) {
+    let duringLoad;
+    const f = fixture({ onValidatorLoad: () => duringLoad?.() });
+    f.refreshes[0].answer();
+    await f.refresh;
+    duringLoad = () => (edit ? f.edit("SECOND") : f.setCookie("", false));
+    f.previews[0].answer(cost());
+    await setImmediate();
+    assert.equal(f.cart.promo.input, edit ? "SECOND" : "WINTER");
+    assert.equal(f.cart.promo.quote, null);
+    assert.equal(f.cart.promo.blocked, true);
+    assert.equal(f.cart.promo.checking, false);
+    assert.equal(f.cart.promo.error, null);
+    assert.equal(f.cookie(), "");
+    assert.equal(f.previews.length, 1);
+    f.disconnect();
+  }
 });
 
 test("quantity, price, quiet refresh, locale and a cookie swap invalidate stale totals immediately", async () => {

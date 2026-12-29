@@ -7,7 +7,7 @@ import {
   when
 } from "mobx";
 
-import { type PromoQuote, readPromoQuote } from "@/lib/promoQuote";
+import type { PromoQuote } from "@/lib/promoQuote";
 import { cookiesKeys } from "@/utils/variables";
 
 import type { Cart } from "./cart";
@@ -109,7 +109,7 @@ export class CartPromo {
     this.cancel();
     this.name = current;
     this.input = current || this.input;
-    this.error = current ? null : "PROMOCODE_INVALID";
+    this.error = null;
     this.stockIssue = "";
     this.revision++;
     return true;
@@ -186,11 +186,14 @@ export class CartPromo {
         cache: "no-store",
         signal: check.signal
       });
-      const result = await response.json();
+      const [result, validator] = await Promise.all([
+        response.json(),
+        response.ok ? import("@/lib/promoQuote") : null
+      ]);
       if (check.signal.aborted || this.syncCookie()) return;
       runInAction(() => {
         this.checking = false;
-        const quote = response.ok && readPromoQuote(result, request);
+        const quote = validator?.readPromoQuote(result, request);
         if (quote) {
           this.quote = quote;
           this.remember(request.name);

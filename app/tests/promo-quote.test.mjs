@@ -81,6 +81,31 @@ const post = async (body = input, headers = {}) => {
   return response;
 };
 
+test("the cart store and price displays keep zod out of the initial client bundle", () => {
+  let loaded = false;
+  const loadClient = createLoader({
+    "@/componets/atoms": {},
+    "@/componets/molecules": {},
+    "@/componets/organisms": {},
+    "@/hooks": {},
+    "@/utils/helpers": {},
+    "@/utils/navigation": {},
+    get zod() {
+      loaded = true;
+      return appRequire("zod");
+    }
+  });
+  for (const file of [
+    "stores/cart.ts",
+    "componets/organisms/CartCard/index.tsx",
+    "componets/organisms/OrderAmount/index.tsx",
+    "componets/molecules/Modals/ModalProductAddToCart/index.tsx"
+  ]) {
+    loadClient(resolve(src, file));
+    assert.equal(loaded, false, file);
+  }
+});
+
 test("the quote proxy uses only server credentials and whitelists sale fields in both modes", async () => {
   const extra = { purchasePrice: 3, supplier: "hidden", codes: ["secret"] };
   answers.push(

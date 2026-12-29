@@ -13,8 +13,8 @@ import { FC, MouseEvent, useEffect, useId } from "react";
 import { useStores } from "@/hooks";
 import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import { markCheckoutEntry } from "@/lib/cartAnalytics";
+import { formatKop } from "@/lib/formatKop";
 import { dismissMiniCart } from "@/lib/miniCartPrompt";
-import { formatKop } from "@/lib/promoQuote";
 import { modalNames } from "@/utils/variables";
 
 const ListCartCard = dynamic(() => import("../../../organisms/ListCartCard"), {

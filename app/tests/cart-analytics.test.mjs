@@ -79,6 +79,7 @@ function openDocument({
   const sent = [];
   const effects = [];
   const toasts = [];
+  const notify = (message) => toasts.push(message);
   const addedToasts = [];
   const pushes = [];
   const requests = [];
@@ -209,7 +210,7 @@ function openDocument({
     "next/dynamic": () => stubComponent(),
     "react-hot-toast": {
       success: () => addedToasts.push("added"),
-      toast: { error: (message) => toasts.push(message) }
+      toast: Object.assign(notify, { error: notify })
     }
   });
   Object.assign(
@@ -232,6 +233,9 @@ function openDocument({
   return {
     cart,
     cookie: () => promoCookie,
+    expireCookie() {
+      promoCookie = "";
+    },
     sent,
     toasts,
     addedToasts,
@@ -1359,6 +1363,92 @@ const ordinary = (discount = 12) => ({
     dateEnd: "2099-01-01",
     categories: { data: [{ attributes: { name: "coal" } }] }
   }
+});
+
+test("an expired cookie on submit asks for a choice without reapplying the code or placing an ordinary order", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  let checks = 0;
+  const doc = openDocument({
+    promoCookie: "WINTER",
+    preview: () => {
+      checks++;
+      return Response.json(ordinary());
+    }
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  assert.equal(doc.cart.amountWithDiscount, 628);
+  t.mock.timers.tick(3_601_000);
+  doc.expireCookie();
+  await doc.submit();
+  assert.equal(doc.requests.length, 0);
+  assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+  assert.equal(checks, 1);
+  assert.equal(doc.cart.promo.input, "WINTER");
+  assert.equal(doc.cart.promo.blocked, true);
+  assert.equal(doc.cart.promo.error, null);
+  assert.deepEqual(doc.toasts, [
+    appRequire("./messages/checkout-read.json").uk.applyOrRemove
+  ]);
+  doc.cart.promo.edit("");
+  doc.answers.push({ status: 200, body: { ok: true } });
+  await doc.submit();
+  assert.equal(doc.requests.length, 1);
+  assert.equal(doc.requests[0].promocode, undefined);
+});
+
+async function checkoutAfterIdle(t, quote, changes) {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const products = structuredClone(catalog);
+  let checks = 0;
+  const doc = openDocument({
+    products,
+    promoCookie: quote ? "WINTER" : "",
+    preview: () => {
+      checks++;
+      return Response.json(quote);
+    }
+  });
+  addMixedBasket(doc);
+  await doc.openCheckout();
+  Object.assign(products[1].attributes, changes);
+  t.mock.timers.tick(310_000);
+  doc.answers.push({ status: 200, body: { ok: true } });
+  await doc.submit();
+  return { doc, checks };
+}
+
+for (const [quote, total] of [
+  [null, 640],
+  [ordinary(), 628],
+  [offer(), 366.9]
+]) {
+  const mode = quote?.mode ?? "no code";
+  test(`a stale stock refresh from five to four still accepts one unit on the first click (${mode})`, async (t) => {
+    const { doc, checks } = await checkoutAfterIdle(t, quote, { numberOf: 4 });
+    assert.equal(doc.events("begin_checkout")[0].value, total);
+    assert.equal(checks, quote ? 2 : 0);
+    assert.equal(doc.requests.length, 1);
+    assert.equal(doc.requests[0].promocode, quote ? "WINTER" : undefined);
+    assert.equal(doc.requests[0].promoQuoteId, quote?.quoteId);
+    assert.deepEqual(doc.toasts, []);
+  });
+
+  test(`a stale stock refresh still blocks insufficient stock (${mode})`, async (t) => {
+    const { doc } = await checkoutAfterIdle(t, quote, { numberOf: 0 });
+    assert.equal(doc.cart.hasUnavailableItems, true);
+    assert.equal(doc.requests.length, 0);
+    assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+  });
+}
+
+test("a stale stock refresh still requires confirmation when the price changes", async (t) => {
+  const { doc } = await checkoutAfterIdle(t, null, { numberOf: 4, price: 110 });
+  assert.equal(doc.cart.amountWithDiscount, 650);
+  assert.equal(doc.requests.length, 0);
+  assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+  await doc.submit();
+  assert.equal(doc.requests.length, 1);
 });
 
 async function staleCheckout(initial) {

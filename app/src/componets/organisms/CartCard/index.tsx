@@ -6,7 +6,8 @@ import { useTranslations } from "next-intl";
 import { FC, ReactNode } from "react";
 
 import { useStores } from "@/hooks";
-import { formatKop, type PromoLine } from "@/lib/promoQuote";
+import { formatKop } from "@/lib/formatKop";
+import type { PromoLine } from "@/lib/promoQuote";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { calculeteAmountWithDiscount } from "@/utils/helpers";
 import { type CmsImage, cmsImageSources } from "@/utils/helpers/cmsImage";

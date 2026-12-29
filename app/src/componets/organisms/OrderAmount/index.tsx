@@ -9,7 +9,7 @@ import { FC, PropsWithChildren } from "react";
 
 import { useStores } from "@/hooks";
 import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
-import { formatKop } from "@/lib/promoQuote";
+import { formatKop } from "@/lib/formatKop";
 
 interface OrderAmountProps extends PropsWithChildren {
   title: string;

@@ -21,11 +21,14 @@ const sum = (left, right) => {
 const total = (values) => values.reduce(sum, 0);
 const firstPosition = (group) => Math.min(...group.lines.map((line) => line.position));
 
+// The units of a group, summed exactly from its lines: `group.quantity` may already be rounded.
+const unitsOf = (group) => group.lines.reduce((units, line) => units + BigInt(line.quantity), 0n);
+
 // What a variant is ranked by, exactly: the payment to the dealer, nothing for own stock, and the accounting
 // estimate of a kept-cost brand, which every card of its product shares. Only an unread price has no amount.
-const rankedKop = (group, offer) => {
+const rankedKop = (units, offer) => {
   if (offer.source === SOURCE.own) return 0n;
-  return offer.unitCostKop === null ? null : BigInt(offer.unitCostKop) * BigInt(group.quantity);
+  return offer.unitCostKop === null ? null : BigInt(offer.unitCostKop) * units;
 };
 const readable = (amount) => (amount !== null && amount <= MAX_KOP ? Number(amount) : null);
 const byAmount = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
@@ -36,11 +39,13 @@ const byPlace = (a, b) => a.place - b.place;
 // Paths are extended in the order of that priority, so the first to reach a set is preferred and `place` ranks them.
 const advance = (paths, group, offers, bitOf) => {
   const reached = new Map();
+  const units = unitsOf(group);
+  const amounts = offers.map((offer) => rankedKop(units, offer));
   let place = 0;
   for (const previous of paths) {
-    for (const offer of offers) {
+    for (const [index, offer] of offers.entries()) {
       const used = previous.used | bitOf(offer.source);
-      const amount = rankedKop(group, offer);
+      const amount = amounts[index];
       const ranked = previous.ranked === null || amount === null ? null : previous.ranked + amount;
       const step = { previous, group, offer, used, ranked, place };
       const kept = reached.get(used) ?? { priced: null, preferred: step };

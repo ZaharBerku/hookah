@@ -604,6 +604,36 @@ test("procurement allocation handles incomplete costs", async (suite) => {
     );
   });
 
+  await suite.test("repeated lines are weighed by their exact quantities, not by a rounded sum", () => {
+    const most = Number.MAX_SAFE_INTEGER;
+    const repeated = (first, second) => [
+      group("hose", [[1, most, 0], [2, 2, 0]], [kalyanchik(first), storm(second)]),
+      group("bowl", [[3, most, 0]], [kalyanchik(second), storm(first)]),
+    ];
+    assert.equal(repeated(1, 2)[0].quantity, 2 ** 53, "the sum of the group has already lost a unit");
+
+    const cheaper = run(repeated(1, 2), { kalyanchik: 1.5, storm: 0 });
+    assert.deepEqual(
+      [cheaper.primary.dispatches, placed(cheaper.primary)],
+      [1, { hose: "kalyanchik", bowl: "kalyanchik" }],
+      "Kalyanchik costs 50 kopecks less with its packing"
+    );
+    assert.deepEqual(
+      [cheaper.primary.totals.purchaseKop, cheaper.primary.totals.afterPackingKop, cheaper.alternative, cheaper.comparison],
+      [null, null, null, null],
+      "the totals stay unknown to the reader"
+    );
+    assert.deepEqual(rowsOf(cheaper.primary).map((row) => [row.offer.purchaseKop, row.offer.reason]), [
+      [null, "amount-out-of-range"],
+      [null, "amount-out-of-range"],
+    ]);
+    assert.doesNotThrow(() => JSON.stringify(cheaper));
+
+    assert.deepEqual(placed(run(repeated(2, 1), { kalyanchik: 0, storm: 1.5 }).primary), { hose: "storm", bowl: "storm" });
+    assert.deepEqual(placed(run(repeated(1, 2), { kalyanchik: 2, storm: 0 }).primary), { hose: "kalyanchik", bowl: "kalyanchik" }, "an exact tie");
+    assert.deepEqual(placed(run(repeated(1, 2), { kalyanchik: 2.01, storm: 0 }).primary), { hose: "storm", bowl: "storm" });
+  });
+
   await suite.test("a group without an offer is refused", () => {
     assert.throws(() => run([hose(), { ...bowl(), offers: [] }]), TypeError);
   });

@@ -15,6 +15,15 @@
     { "name": "order_shipment_reviews_order_idx", "columns": ["order_id"] },
     { "name": "order_shipment_reviews_due_idx", "columns": ["ready_at", "id"] }
   ],
+  "foreignKeys": [
+    {
+      "name": "order_shipment_reviews_order_fk",
+      "columns": ["order_id"],
+      "referencedTable": "orders",
+      "referencedColumns": ["id"],
+      "onDelete": "CASCADE"
+    }
+  ],
   "attributes": {
     "activeKey": { "type": "string", "unique": true, "column": { "unique": true }, "private": true },
     "orderId": { "type": "integer", "private": true },

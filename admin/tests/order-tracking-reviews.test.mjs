@@ -789,3 +789,53 @@ test("an expired uncertain keyboard preserves the next owner and repairs only th
   assert.deepEqual(await due(later + 60001), []);
   assert.equal((await decide(args, { action: "yes" })).outcome, "stale");
 });
+
+test("document deletion removes pending and retired reviews atomically and rollback restores both", async () => {
+  const { order, ttn } = await pending();
+  const old = await prompt(order);
+  await poll(order, [row(ttn, "6")]);
+  const latest = await prompt(order);
+  const saved = await reviewTable().where("order_id", order.id).orderBy("id");
+  assert.equal(saved.length, 2);
+  const remove = () => strapi.documents(ORDER_UID).delete({ documentId: order.documentId });
+  await assert.rejects(strapi.db.transaction(async ({ trx }) => {
+    await remove();
+    assert.equal(await trx("orders").where({ id: order.id }).first(), undefined);
+    assert.equal(await reviewTable().transacting(trx).where("order_id", order.id).first(), undefined);
+    throw new Error("Rollback order deletion");
+  }), /Rollback order deletion/);
+  assert.deepEqual(await reviewTable().where("order_id", order.id).orderBy("id"), saved);
+  await remove();
+  assert.equal(await reviewTable().where("order_id", order.id).first(), undefined);
+  assert.equal((await decide(old)).outcome, "stale");
+  assert.equal((await decide(latest)).outcome, "stale");
+  assert.deepEqual(await due(), []);
+});
+
+test("bulk deletion removes only reviews of the orders actually deleted, including reserved slots", async () => {
+  const { order: yes } = await pending();
+  const { order: no } = await pending();
+  const { order: kept } = await pending();
+  const accept = await prompt(yes);
+  const reject = await prompt(no);
+  const live = await prompt(kept);
+  assert.equal((await decide(accept)).outcome, "approved");
+  assert.equal((await decide(reject, { action: "no" })).outcome, "rejected");
+  const saved = await reviewTable().orderBy("id");
+  const remove = (where) => strapi.db.query(ORDER_UID).deleteMany({ where });
+  const mixed = () => ({ id: { $in: [yes.id, no.id, kept.id] }, documentId: { $ne: kept.documentId } });
+  assert.equal((await remove({ id: { $in: [yes.id, no.id] }, documentId: kept.documentId })).count, 0);
+  assert.deepEqual(await reviewTable().orderBy("id"), saved);
+  await assert.rejects(strapi.db.transaction(async ({ trx }) => {
+    assert.equal((await remove(mixed())).count, 2);
+    assert.deepEqual(await reviewTable().transacting(trx).pluck("order_id"), [kept.id]);
+    throw new Error("Rollback bulk order deletion");
+  }), /Rollback bulk order deletion/);
+  assert.deepEqual(await reviewTable().orderBy("id"), saved);
+  assert.equal((await remove(mixed())).count, 2);
+  assert.deepEqual(await reviewTable().orderBy("id"), saved.filter((entry) => entry.order_id === kept.id));
+  assert.equal((await decide(live, { action: "no" })).outcome, "rejected");
+  assert.equal((await read(kept)).decision.action, "no");
+  await strapi.db.query(ORDER_UID).delete({ where: { id: kept.id } });
+  assert.deepEqual(await reviewTable(), []);
+});

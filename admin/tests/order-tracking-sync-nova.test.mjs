@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { assess } = require("../src/order-tracking/evidence");
+const { assess, observe } = require("../src/order-tracking/evidence");
 const { getDocuments, phoneOf } = require("../src/order-tracking/nova");
 const { trackingConfig } = require("../src/order-tracking/sync");
 const { progressOf } = require("../src/order-tracking/progress");
@@ -135,6 +135,19 @@ test("a stored trustee conflict is dropped on the next assessment", () => {
   const previous = { stage: "mismatch", identity: "mismatch", conflicts: { trustee: key }, recipientKey: key };
   assert.equal(assess(order, transit, at, previous, key).stage, "accepted");
   assert.deepEqual(assess(order, null, at, previous, key), { stage: "retry" });
+});
+
+test("legacy observers keep address conflicts and terminal redirections blocked without a decision", () => {
+  const initial = { ttn, confirmedFor: "recipient" };
+  const next = (shipment, fields) =>
+    observe(shipment, order, new Map([[ttn, { ...row, ...fields }]]), "recipient", at);
+  const different = next(initial, { WarehouseRecipientNumber: "5" });
+  assert.equal(different.confirmedFor, null);
+  assert.deepEqual(next(different, {}).carrier.conflicts, { branch: "recipient" });
+  const redirected = next(initial, { StatusCode: 104 });
+  assert.equal(next(redirected, { WarehouseRecipientNumber: "5" }).carrier.stage, "redirected");
+  assert.equal(assessWith({ StatusCode: 104, IsReturn: true }).stage, "return");
+  assert.equal(assessWith({ StatusCode: 104, DateCreated: "17-12-2026 11:00:00" }).stage, "old");
 });
 
 test("dropping a trustee conflict preserves a disputed recipient phone even without a carrier row", () => {

@@ -1,0 +1,293 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+
+const require = createRequire(import.meta.url);
+const { BLOCKED, reviewObservation, provenReceipt } = require("../src/order-tracking/evidence");
+const { recipientKey } = require("../src/order-tracking/store");
+
+const ttn = "99999999999991";
+const order = {
+  createdAt: "2026-12-18T09:00:00Z", name: "Іван", lastName: "Петренко",
+  phoneNumber: "380500000000", address: "м. Київ, Київська обл.", department: "Відділення №1",
+};
+const key = recipientKey(order);
+const row = {
+  Number: ttn, PhoneRecipient: order.phoneNumber, RecipientFullName: "Петренко Іван",
+  StatusCode: "9", Status: "Відправлення отримано", RecipientDateTime: "20.12.2026 12:00:00",
+  OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "", DateCreated: "18-12-2026 11:00:00",
+  CityRecipient: "Київ", WarehouseRecipientNumber: "1",
+};
+const changed = { WarehouseRecipientNumber: "5" };
+const hidden = { ...changed, PhoneRecipient: "", RecipientFullName: "" };
+const redirect = { StatusCode: 104, Status: "Переадресовано", RecipientDateTime: "" };
+const initial = { shipment: { ttn, slot: 1 } };
+const poll = ({ shipment, review }, fields, recipient = order) => {
+  const rows = fields && new Map([[ttn, { ...row, ...fields }]]);
+  const at = (shipment.carrier?.checkedAt ?? Date.parse("2026-12-20T11:00:00Z")) + 1000;
+  return reviewObservation(shipment, recipient, rows, recipientKey(recipient), at, review);
+};
+const approve = ({ shipment, review }) => {
+  assert.equal(review?.phase, "pending");
+  return { shipment, review: { ...review, phase: "approved" } };
+};
+
+test("a hidden recipient and a new branch wait for the exact approved destination", () => {
+  const pending = poll(initial, hidden);
+  assert.equal(pending.review?.phase, "pending");
+  assert.equal(pending.review.summary.verifyRecipient, true);
+  assert.equal(pending.shipment.carrier.stage, "mismatch");
+  const yes = approve(pending);
+  assert.equal(poll(yes, { ...changed, PhoneRecipient: "380500000001" }).review.phase, "identity");
+  const fresh = poll(yes, hidden);
+  assert.equal(provenReceipt(fresh.shipment, key), true);
+  assert.equal(fresh.shipment.confirmedFor, null);
+  assert.equal(provenReceipt(poll({ shipment: fresh.shipment }, hidden).shipment, key), false);
+});
+
+test("the question identifies the changed fields and contains only parsed place data", () => {
+  for (const [fields, disputed] of [
+    [{ CityRecipient: "м. Львів" }, ["city"]],
+    [{ CityRecipient: "Київ (Одеської обл.)" }, ["region"]],
+    [changed, ["branch"]],
+    [{ WarehouseRecipient: "Поштомат №1" }, ["kind"]],
+    [{ ...changed, CityRecipient: "Луцьк" }, ["city", "branch"]],
+  ]) {
+    const pending = poll(initial, fields);
+    assert.deepEqual(pending.review?.disputed, disputed);
+    assert.equal(pending.review.recipientKey, key);
+    assert.equal(provenReceipt(poll(approve(pending), fields).shipment, key), true);
+  }
+  const pending = poll(initial, {
+    CityRecipient: "Луцьк (Волинській області)", WarehouseRecipientNumber: 51,
+    WarehouseRecipient: 'Поштомат "Нова Пошта" №51: вул. Галицька, 200', TrusteeRecipientPhone: "380500000001",
+  }, { ...order, department: "Відділення №1: вул. Соборна, 33" });
+  assert.deepEqual(pending.review.summary, {
+    order: { city: "Київ", region: "Київська", branch: "1", kind: "warehouse" },
+    carrier: { city: "Луцьк", region: "Волинська", branch: "51", kind: "locker" },
+    verifyRecipient: false,
+  });
+  assert.doesNotMatch(JSON.stringify(pending.review), /Галицька|Соборна|Петренко|Іван|38050000000|99999999999991/);
+});
+
+test("an abbreviated order point and a separately supplied locker number remain comparable", () => {
+  const abbreviated = poll(initial, changed, { ...order, department: "НП №1" });
+  assert.deepEqual(abbreviated.review?.disputed, ["branch"]);
+  const locker = poll(initial, { WarehouseRecipient: "Поштомат" });
+  assert.deepEqual(locker.review?.disputed, ["kind"]);
+  assert.equal(locker.review.destination.branch, "1");
+  assert.equal(poll(approve(locker), { WarehouseRecipient: "Поштомат №1" }).shipment.carrier.stage, "delivered");
+});
+
+test("the same question survives spelling, masks and outages without trusting transit or trustee fields", () => {
+  const fields = {
+    CityRecipient: "м. Кам’янець-Подільський", WarehouseRecipientNumber: null, WarehouseRecipient: "Відділення №5",
+    PhoneRecipient: "38050*****00", RecipientFullName: "Петренко І.", TrusteeRecipientPhone: "380500000001",
+  };
+  const pending = poll(initial, fields);
+  assert.equal(pending.review?.summary.verifyRecipient, true);
+  const retry = poll(pending, null);
+  assert.equal(retry.review, pending.review);
+  const again = poll(retry, { ...fields, CityRecipient: "Кам'янець-Подільський" });
+  assert.equal(again.review, pending.review);
+  const accepted = poll(approve(again), {
+    ...fields, StatusCode: 5, Status: "Відправлення прямує до міста Львів.", RecipientDateTime: "",
+  });
+  assert.equal(accepted.shipment.carrier.stage, "accepted");
+  assert.equal(provenReceipt(accepted.shipment, key), false);
+  assert.equal(provenReceipt(poll(accepted, fields).shipment, key), true);
+});
+
+test("an approval is dormant on incomplete or indirect observations and survives serialization", () => {
+  const fields = { ...hidden, CityRecipient: "Одеса (Одеська обл.)", WarehouseRecipient: "Поштомат №5" };
+  let state = JSON.parse(JSON.stringify(approve(poll(initial, fields))));
+  for (const partial of [
+    null, { CityRecipient: "" }, { CityRecipient: "Одеса" }, { WarehouseRecipient: "" },
+    { WarehouseRecipient: "", WarehouseRecipientNumber: "" }, { OwnerDocumentNumber: "99999999999992" },
+    { DateCreated: null }, { Status: "Невідомо" }, { RecipientDateTime: "" },
+  ]) {
+    const next = poll(state, partial && { ...fields, ...partial });
+    assert.equal(next.review, state.review);
+    assert.equal(provenReceipt(next.shipment, key), false);
+    assert.notEqual(next.shipment.carrier.identity, "missing");
+    state = next;
+  }
+  const fresh = poll(state, { ...fields, CityRecipient: "м. Одеса, Одеської області" });
+  assert.equal(fresh.review, state.review);
+  assert.equal(provenReceipt(fresh.shipment, key), true);
+  assert.equal(provenReceipt(fresh.shipment, "other"), false);
+});
+
+test("an outage after a proven receipt neither renews the proof nor revokes an earlier collection", () => {
+  const fresh = poll(approve(poll(initial, hidden)), hidden);
+  for (const fields of [null, { ...hidden, StatusCode: "106" }, { ...hidden, CityRecipient: "" }]) {
+    const retry = poll(fresh, fields);
+    assert.equal(retry.review, fresh.review);
+    assert.equal(BLOCKED.has(retry.shipment.carrier.stage), false);
+    assert.equal(provenReceipt(retry.shipment, key), false);
+    assert.equal(provenReceipt(poll(retry, hidden).shipment, key), true);
+  }
+  const conflict = poll(fresh, { WarehouseRecipientNumber: "7" });
+  assert.equal(BLOCKED.has(conflict.shipment.carrier.stage), true);
+});
+
+test("a different point replaces the question even after approval, a partial change or a return to the order point", () => {
+  const first = poll(initial, changed);
+  for (const state of [first, approve(first), poll(approve(first), changed)]) {
+    for (const fields of [{}, { ...changed, CityRecipient: "Львів" }, { WarehouseRecipientNumber: "6" },
+      { ...changed, WarehouseRecipient: "Поштомат №5" }, { ...changed, CityRecipient: "Київ (Одеська обл.)" }]) {
+      const next = poll(state, fields);
+      assert.equal(next.review?.phase, "pending");
+      assert.notDeepEqual(next.review.destination, state.review.destination);
+      assert.equal(provenReceipt(next.shipment, key), false);
+    }
+    const partial = poll(state, { CityRecipient: "", WarehouseRecipientNumber: "6" });
+    assert.equal(partial.review, null);
+    const later = poll(poll(partial, null), changed);
+    assert.equal(later.review?.phase, "pending");
+    assert.notEqual(later.review, state.review);
+  }
+  const edited = poll(approve(first), changed, { ...order, street: "New" });
+  assert.equal(edited.review.phase, "pending");
+  assert.notEqual(edited.review.recipientKey, key);
+});
+
+test("new location evidence cannot broaden an approval that never specified the region or type", () => {
+  const recipient = { ...order, address: "Іванівка", department: "1" };
+  const fields = { ...changed, CityRecipient: recipient.address };
+  const yes = approve(poll(initial, fields, recipient));
+  for (const extra of [{ CityRecipient: "Іванівка (Одеська обл.)" }, { WarehouseRecipient: "Поштомат №5" }]) {
+    const state = poll(yes, { ...fields, ...extra }, recipient);
+    assert.equal(state.review.phase, "pending");
+    assert.equal(provenReceipt(state.shipment, recipientKey(recipient)), false);
+  }
+  assert.equal(provenReceipt(poll(yes, fields, recipient).shipment, key), false);
+});
+
+test("a visible conflict on either name or the phone trumps the question and stays until corrected", () => {
+  const pending = poll(initial, hidden);
+  for (const [field, value, reason] of [
+    ["PhoneRecipient", "38050*****01", "phone"], ["RecipientFullName", "Інший Покупець", "name"],
+    ["RecipientFullNameEW", "Петренко П.", "nameEW"],
+  ]) {
+    const conflict = poll(approve(pending), { ...changed, ...redirect, [field]: value });
+    assert.equal(conflict.review?.phase, "identity");
+    assert.deepEqual(conflict.review.disputed, [reason]);
+    assert.doesNotMatch(JSON.stringify(conflict.review), /Петренко|Покупець|38050/);
+    const missing = poll(poll(conflict, null), hidden);
+    const visible = poll(missing, { ...changed, RecipientFullNameEW: row.RecipientFullName });
+    assert.equal(visible.review.phase, "identity");
+    assert.equal(provenReceipt(visible.shipment, key), false);
+  }
+  const corrected = { ...order, phoneNumber: "380500000001" };
+  const conflict = poll(initial, { ...changed, PhoneRecipient: corrected.phoneNumber });
+  const incomplete = poll(conflict, hidden, corrected);
+  assert.equal(incomplete.review.phase, "identity");
+  assert.equal(poll(incomplete, { ...changed, PhoneRecipient: corrected.phoneNumber }, corrected).review.phase, "pending");
+});
+
+test("a legacy conflict needs fresh evidence and a legacy trustee dispute is harmless", () => {
+  const legacy = (conflicts) => ({ shipment: { ttn, carrier: { stage: "mismatch", recipientKey: key, conflicts } } });
+  for (const conflicts of [undefined, { phone: key }, { nameEW: key, city: key }]) {
+    assert.equal(poll(legacy(conflicts), changed).review?.phase, "identity");
+  }
+  const waiting = poll(legacy({ trustee: key, branch: key }), { WarehouseRecipientNumber: "" });
+  assert.equal(waiting.review, null);
+  assert.deepEqual(waiting.shipment.carrier.conflicts, { branch: key });
+  assert.equal(poll(waiting, changed).review.phase, "pending");
+  assert.equal(provenReceipt(poll(legacy({ trustee: key }), {}).shipment, key), true);
+});
+
+test("a redirect needs a known new point, then direct proof even after yes", () => {
+  for (const signal of [redirect, { ...redirect, StatusCode: "7" }, { ...redirect, Status: undefined }]) {
+    const unknown = poll(initial, signal);
+    assert.equal(unknown.review?.phase, "redirected");
+    assert.equal(poll(unknown, {}).shipment.carrier.stage, "redirected");
+    const pending = poll(unknown, { ...signal, ...changed });
+    const again = poll(pending, { ...signal, ...changed });
+    assert.equal(again.review, pending.review);
+    const yes = approve(again);
+    const waiting = poll(yes, { ...signal, ...changed });
+    assert.equal(waiting.review, yes.review);
+    assert.equal(provenReceipt(waiting.shipment, key), false);
+    const fresh = poll(waiting, changed);
+    assert.equal(provenReceipt(fresh.shipment, key), true);
+    assert.equal(poll(fresh, { ...signal, WarehouseRecipientNumber: "6" }).review.phase, "pending");
+  }
+});
+
+test("resolving a phone conflict does not resolve a simultaneous unknown redirect", () => {
+  const recipient = { ...order, phoneNumber: "380500000001" };
+  const fields = { PhoneRecipient: recipient.phoneNumber };
+  const conflict = poll(initial, { ...redirect, ...fields });
+  assert.equal(conflict.review.phase, "identity");
+  const corrected = poll(poll(conflict, null), fields, recipient);
+  assert.equal(corrected.shipment.carrier.stage, "redirected");
+  assert.equal(corrected.review.phase, "redirected");
+  assert.equal(poll(corrected, { ...fields, ...changed }, recipient).review.phase, "pending");
+});
+
+test("terminal carrier evidence wins over redirection and cannot be reversed by a later delivery", () => {
+  const approved = approve(poll(initial, changed));
+  for (const [fields, stage] of [
+    [{ PartialReturnGoods: [{}] }, "return"], [{ ReturnNumber: "99999999999992" }, "return"],
+    [{ StatusCode: 105 }, "return"], [{ StatusCode: 102 }, "refused"],
+    [{ DateCreated: "17-12-2026 11:00:00" }, "old"], [{ StatusCode: "2" }, "deleted"],
+  ]) {
+    const terminal = poll(approved, { ...changed, ...redirect, ...fields });
+    assert.equal(terminal.shipment.carrier.stage, stage);
+    assert.equal(terminal.review?.phase ?? null, ["old", "deleted"].includes(stage) ? stage : null);
+    const later = poll(terminal, changed);
+    assert.equal(later.shipment.carrier.stage, stage);
+    assert.equal(later.review, terminal.review);
+  }
+});
+
+test("malformed, ambiguous and linked records cannot open or authorize an address decision", () => {
+  const approved = approve(poll(initial, changed));
+  for (const extra of [
+    { WarehouseRecipient: "Відділення №6" }, { WarehouseRecipientNumber: "99999999999992" },
+    { WarehouseRecipient: "Відділення №5 (поштомат №6)" }, { WarehouseRecipient: "Відділення №6, відділення №5" },
+    { WarehouseRecipientNumber: "5b" }, { WarehouseRecipientNumber: [5] }, { CityRecipient: {} },
+    { CityRecipient: "Київ, Одеська обл., Київська обл." }, { CityRecipient: "Іван Петренко" },
+    { CityRecipient: "вул. Соборна 5" }, { CityRecipient: "вулиця Соборна" }, { CityRecipient: "Київ, Петренко обл." },
+    { CityRecipient: "***" }, { RecipientFullName: "???" },
+    { Number: "99999999999992" }, { OwnerDocumentNumber: "99999999999992" }, { StatusCode: 106 },
+    { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }, { CreatedOnTheBasis: ["99999999999992"] },
+  ]) {
+    for (const signal of [{}, redirect]) {
+      const fields = { ...changed, ...signal, ...extra };
+      assert.notEqual(poll(initial, fields).review?.phase, "pending", JSON.stringify(extra));
+      assert.equal(provenReceipt(poll(approved, fields).shipment, key), false);
+    }
+  }
+});
+
+test("status six checks the agreed branch and never uses a transit city or label as a destination", () => {
+  const transit = (number) => ({
+    StatusCode: "6", RecipientDateTime: "", Status: "Відправлення у місті Львів, орієнтовна доставка до відділення-" +
+      number + " 21-12. Очікуйте додаткове повідомлення про прибуття.",
+  });
+  const exact = { ...changed, ...transit(5) };
+  const yes = approve(poll(initial, exact));
+  assert.equal(poll(yes, exact).shipment.carrier.stage, "accepted");
+  for (const fields of [{ ...changed, ...transit(1) }, { WarehouseRecipientNumber: "", ...transit(5) }]) {
+    assert.notEqual(poll(initial, fields).review?.phase, "pending");
+    assert.notEqual(poll(yes, fields).shipment.carrier.stage, "accepted");
+  }
+});
+
+test("no known change leaves the existing missing-identity and spelling checks intact", () => {
+  for (const fields of [
+    { PhoneRecipient: "" }, { RecipientFullName: "Петренко І." }, { CityRecipient: "Kyiv" },
+  ]) {
+    const result = poll(initial, fields);
+    assert.equal(result.review, null);
+    assert.equal(result.shipment.carrier.identity, "missing");
+    assert.equal(provenReceipt(result.shipment, key), false);
+  }
+  const variant = poll(initial, { ...hidden, CityRecipient: "Kyiv" });
+  assert.equal(variant.review, null);
+  assert.equal(provenReceipt(variant.shipment, key), false);
+  assert.equal(poll(initial, { CityRecipient: "смт. Київ", WarehouseRecipientNumber: "" }).review, null);
+});

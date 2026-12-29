@@ -4,10 +4,21 @@ const ttnLabel = /^ТТН\s+/iu;
 const resumeLayout = /^ку[іы]гьу$/iu;
 const novaName = "Нова пошта";
 const cityPrefix = /^(?:м|місто|с|село|смт|с-ще|сел|селище)(?:\.\s*|\s+)/iu;
-const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|астю|\.)?(?=$|[\s,)])/iu;
-const region = (value) => regionLabel.exec(value)?.[1].toLowerCase()
-  .replace(/[’'ʼ]/gu, "").replace(/([сцз]ьк)(?:ій|ої|ою|у)$/u, "$1а");
-const branchNumber = /(?:^|№|#|відділення|поштомат)\s*(\d+)/iu;
+const cityLabel = /^(?!невідомо$|немає даних$|unknown$|(?:вул(?:иця)?|провулок|проспект|будинок|street) )[а-яіїєґa-z]+(?:[’'ʼ -][а-яіїєґa-z]+)*$/iu;
+const regionName = /^[а-яіїєґ-]{2,24}[сцз]ька$/iu;
+const regionLabel = /(?:^|[\s,(])([\p{L}’'ʼ-]+)\s+обл(?:асть|асті|астю|\.)?(?=$|[\s,)])/giu;
+const regions = (value) => new Set(Array.from(value.matchAll(regionLabel), ([, name]) =>
+  name.toLowerCase().replace(/[’'ʼ]/gu, "").replace(/([сцз]ьк)(?:ій|ої|ою|у)$/u, "$1а")));
+const warehouseLabel = /^(?:[\p{L}’'ʼ -]+,\s*)?(відділення|поштомат|нп|нова пошта)(?:\s*["«]нова пошта["»])?\s*/iu;
+const warehousePoint = (value) => {
+  const [prefix = "", label] = warehouseLabel.exec(value) ?? [];
+  const kind = /^поштомат$/iu.test(label) ? "locker" : /^відділення$/iu.test(label) ? "warehouse" : null;
+  const text = value.slice(prefix.length);
+  if (!text && kind) return { kind, branch: null };
+  const match = /^[№#]?\s*([1-9]\d{0,5})(?=$|[\s:,()])/u.exec(text);
+  if (!match || /[№#]|(?:відділення|поштомат)\s*\d/iu.test(text.slice(match[0].length).split(":")[0])) return null;
+  return { kind, branch: match[1] };
+};
 const deliveryLabel = /^відправлення отримано(?: (\d{2}[.-]\d{2}[.-]\d{4}(?: \d{2}:\d{2}:\d{2})?))?\.?$/iu;
 const acceptanceLabel = /^(?:прибув на відділення|відправлення (?:прийнято|в дорозі|у відділенні|прибуло (?:до|у|на) відділення|передано кур’єру))\.?$/iu;
 const cityWord = /^(?!Не$|Невідомо$)[А-ЯІЇЄҐ][а-яіїєґ]+(?:[’'ʼ][а-яіїєґ]+)?$/u;
@@ -99,6 +110,6 @@ const replies = {
 };
 
 module.exports = {
-  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, branchNumber, spellingVariant,
-  region, deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
+  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, cityLabel, regionName, regions, warehousePoint, spellingVariant,
+  deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
 };

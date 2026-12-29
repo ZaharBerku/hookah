@@ -99,7 +99,7 @@ test("alternate pickup descriptions support a scoped decision without exposing a
     "Пункт №956", "Пункт №955, інший №956", "НП відділення №955b", ["Відділення №956"],
     "Відділення №955 (поштомат №955)", "Відділення: №955, відділення №6: вул. Соборна",
     "Відділення: №955b: вул. Соборна", "Пункт видачі: Відділення №6: вул. Соборна",
-    "Відділення 'Нова Пошта' 955b", "Відділення №955 НП 9.00-18.00",
+    "Відділення 'Нова Пошта' 955b", "Відділення №955 НП 9.00-18.00", "Відділення №955 НП 200 м від метро",
   ]) {
     const contradictory = { ...fields, WarehouseRecipient };
     assert.equal(poll(initial, contradictory).review, null);
@@ -110,6 +110,7 @@ test("alternate pickup descriptions support a scoped decision without exposing a
 test("a street or a conflicting order label never authorizes a blind branch change", () => {
   for (const department of [
     "вул. Соборна, 22 відділення Нової Пошти №1b",
+    "вул. Соборна, 22 відділення (№1b, біля парку)",
     "Відділення номер 1b", "Поштомат Нової пошти 1a",
     "вул. Соборна 5, №1", "Відділення №1 або №2", "Відділення №1b",
     "вул. Соборна, буд. №5, відділення №1 або №2", "НП 5 Травня: відділення №1b",
@@ -183,6 +184,7 @@ test("a named pickup before or after an address supplies both the comparison and
     ["пр-т Миру №8, відділення №5", "5", "warehouse", "8", "Київ"],
     ["вулиця Соборна №8, відділення №5", "5", "warehouse", "8", "Київ"],
     ["вул. Соборна, 22 або №5 відділення", "5", "warehouse", "22", "Київ"],
+    ["вул. Соборна 22 або №5 відділення (2-й поверх)", "5", "warehouse", "22", "Київ"],
     ["вул. Соборна, 22 або НП 5 відділення", "5", "warehouse", "22", "Київ"],
     ["вул. Соборна, 22 або 5 відділення", "5", "warehouse", "22", "Київ"],
     ["вул. Соборна №8, 5 відділення", "5", "warehouse", "8", "Київ"],
@@ -210,9 +212,10 @@ test("a named pickup before or after an address supplies both the comparison and
 test("units and opening hours after a numbered pickup cannot replace its number or type", () => {
   for (const prefix of [
     "вул. Соборна, 5 відділення", "вул. Соборна 22, №5 відділення",
+    "Київ №5 відділення", "Київ 5 відділення", "Київ НП #5 відділення",
     "5-те відділення", "Відділення №5", "Відділення номер 5",
   ]) {
-    for (const separator of [" ", " - ", ": ", " НП "]) {
+    for (const separator of [" ", " - ", ": ", " НП ", ", "]) {
       for (const tail of [
         "8 поверх", "2-й поверх", "8 під'їзд", "3-й під’їзд", "2 вхід", "2-й корпус",
         "24/7", "9:00-18:00", "9.00-18.00", "8 кг", "8 м", "8 хв", "8 Березня 22",
@@ -226,6 +229,61 @@ test("units and opening hours after a numbered pickup cannot replace its number 
       }
     }
   }
+});
+
+const checkDescribedPickup = (department, branch, kind, ...otherNumbers) => {
+  const recipient = { ...order, department };
+  const currentKey = recipientKey(recipient);
+  const same = poll(initial, { WarehouseRecipientNumber: branch }, recipient);
+  assert.equal(provenReceipt(same.shipment, currentKey), true, department);
+  const opposite = kind === "locker" ? "Відділення №" : "Поштомат №";
+  const wrongKind = poll(initial, { WarehouseRecipientNumber: branch, WarehouseRecipient: opposite + branch }, recipient);
+  assert.deepEqual(wrongKind.review?.disputed, ["kind"], department);
+  assert.equal(provenReceipt(wrongKind.shipment, currentKey), false, department);
+  for (const WarehouseRecipientNumber of otherNumbers) {
+    for (const [fields, verifyRecipient] of [[{}, false], [{ ...hidden, ...redirect }, true]]) {
+      const wrong = poll(initial, { ...fields, WarehouseRecipientNumber }, recipient);
+      assert.equal(provenReceipt(wrong.shipment, currentKey), false, department);
+      assert.equal(wrong.review?.phase, "pending", department);
+      assert.deepEqual(wrong.review.disputed, ["branch"], department);
+      assert.deepEqual(wrong.review.summary, {
+        order: { city: "Київ", region: "Київська", branch, kind },
+        carrier: { city: "Київ", region: null, branch: WarehouseRecipientNumber, kind: null },
+        verifyRecipient,
+      }, department);
+    }
+  }
+};
+
+test("a city prefix keeps the numbered pickup distinct from a parenthetical unit or distance", () => {
+  checkDescribedPickup("Київ 5 відділення (2-й поверх)", "5", "warehouse", "2");
+  checkDescribedPickup("Київ 5 відділення (до 30 кг)", "5", "warehouse", "30");
+  checkDescribedPickup("Київ №5, відділення 9.00-18.00", "5", "warehouse", "9");
+  checkDescribedPickup("Київ №5 поштомат 3-й під’їзд", "5", "locker", "3");
+  checkDescribedPickup("Київ #5 відділення 10 кг", "5", "warehouse", "10");
+  checkDescribedPickup("Київ, 5 відділення Нової пошти 200 м від метро", "5", "warehouse", "200");
+  checkDescribedPickup("Київ, 5 відділення НП 200 м від метро", "5", "warehouse", "200");
+  checkDescribedPickup("вул. Соборна, 22 відділення НП 5 м Київ", "5", "warehouse", "22");
+});
+
+test("a marked pickup inside parentheses outranks the house and any following description", () => {
+  checkDescribedPickup("вул. Соборна, 22 відділення (№5, біля парку)", "5", "warehouse", "22");
+  checkDescribedPickup("вул. Соборна 22, відділення (№5, біля парку)", "5", "warehouse", "22");
+  checkDescribedPickup("вул. Соборна 22 відділення (номер 5, до 30 кг)", "5", "warehouse", "22", "30");
+  checkDescribedPickup("Соборна, 22 поштомат НП (#31, вхід з двору)", "31", "locker", "22");
+});
+
+test("access directions and separately numbered components follow the pickup after a house", () => {
+  for (const marker of ["№", "#", "номер ", "Нової пошти ", "НП ", ""]) {
+    for (const component of ["вхід з двору", "корпус 2", "поверх 2"]) {
+      checkDescribedPickup("вул. Соборна, 22 відділення " + marker + "5 " + component, "5", "warehouse", "22", "2");
+    }
+  }
+  checkDescribedPickup("вул. Соборна, 22 поштомат №31 вхід", "31", "locker", "22");
+  checkDescribedPickup("Соборна 22, відділення 5 вхід з двору", "5", "warehouse", "22");
+  checkDescribedPickup("вул. Соборна №22, відділення 5 корпус 2", "5", "warehouse", "22", "2");
+  checkDescribedPickup("вул. Соборна, 5 відділення - 2 вхід", "5", "warehouse", "2");
+  checkDescribedPickup("Київ 5 поштомат (вхід 2)", "5", "locker", "2");
 });
 
 test("a brand or number word without a clear pickup cannot supply a new point for a decision", () => {
@@ -279,6 +337,9 @@ test("competing order points keep the first number for comparison only", () => {
     "5 або 8 відділення", "НП 5 або 8 відділення", "5 чи 8 поштомат", "5 і 8 відділення",
     "5 або 8 відділення - 2 поверх", "вул. Соборна 22, 5 або 8 відділення: 2 поверх",
     "5 або 8 відділення - 2-й поверх", "5 чи 8 поштомат 9.00-18.00",
+    "Київ, 5 або 8 відділення (2-й поверх)", "Київ 5 або 8 відділення (2-й поверх)",
+    "вул. Соборна, 22 відділення (№5 або №8, біля парку)",
+    "Відділення 5 або 8 відділення",
     "Відділення номер 5 або 8", "Поштомат Нової пошти 5 або 8",
     "№5, відділення номер 8", "НП №5, відділення номер 8", "НП, №5, відділення номер 8",
     "Нова Пошта: 5 та 8 відділення", "НП №5 й №8 відділення", "5 или 8 отделение", "НП 5 и НП 8 почтомат",

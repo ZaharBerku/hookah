@@ -1,7 +1,15 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { CheckoutPage } from "@/componets/pages/CheckoutPage";
+import { getMessages } from "next-intl/server";
+import { cookies } from "next/headers";
 
+import { sessionDigest } from "@/lib/accountSession";
+import {
+  ACCOUNT_MESSAGE_PATHS,
+  pickClientMessages
+} from "@/lib/clientMessages";
 import { ordersPaused } from "@/lib/ordersPaused";
+import { accountEnabled } from "@/lib/strapi";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +20,15 @@ export default async function Checkout(props: {
   params: Promise<{ locale: "uk" | "ru" }>;
 }) {
   const params = await props.params;
+  const account = accountEnabled()
+    ? {
+        authenticated: Boolean(sessionDigest({ cookies: await cookies() })),
+        messages: pickClientMessages(
+          await getMessages({ locale: params.locale }),
+          ACCOUNT_MESSAGE_PATHS
+        )
+      }
+    : undefined;
   return (
     <>
       <Breadcrumb
@@ -20,7 +37,7 @@ export default async function Checkout(props: {
           { slug: "checkout" }
         ])}
       />
-      <CheckoutPage ordersPaused={ordersPaused()} />
+      <CheckoutPage ordersPaused={ordersPaused()} account={account} />
     </>
   );
 }

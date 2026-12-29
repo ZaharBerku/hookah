@@ -273,3 +273,13 @@ test("the map window never grows past the visible part of the screen", () => {
   assert.ok(rule, "no rule for the carrier's map window");
   assert.match(rule, /max-height:\s*100%;/);
 });
+
+test("a destroyed map cannot edit the next buyer's form", async () => {
+  const map = mountMap();
+  map.render().open();
+  await map.sdkArrives();
+  map.unmount();
+  map.widgets[0].config.onSelect({ name: "Branch 24" });
+  map.widgets[0].config.onClear();
+  assert.deepEqual(map.events, []);
+});

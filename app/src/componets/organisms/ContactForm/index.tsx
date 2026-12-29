@@ -8,6 +8,7 @@ import type { FormikValues } from "formik";
 import { useLocale, useTranslations } from "next-intl";
 import {
   type ChangeEvent,
+  type Dispatch,
   type FC,
   useEffect,
   useId,
@@ -27,6 +28,8 @@ import {
   settlementCity
 } from "@/lib/branchMap";
 import { LOOKUP_TEXT_LIMIT } from "@/lib/carrierLookup";
+import type { CheckoutField } from "@/lib/checkoutForm";
+import { warehouseOption } from "@/lib/customerDelivery";
 import {
   ADDRESS_LIMITS,
   DELIVERY_TYPES,
@@ -50,6 +53,8 @@ import { type WarehouseQuery, useWarehouses } from "./useWarehouses";
 
 interface ContactFormProps {
   formik: FormikValues;
+  deliveryOnly?: boolean;
+  onEdit?: Dispatch<CheckoutField>;
 }
 
 type CityOption = City & { fromMap?: boolean };
@@ -60,9 +65,14 @@ const PHONE = "(max-width: 767px)";
 const isCityOption = (option: OptionsType): option is CityOption =>
   "deliveryCity" in option;
 
-const fetchDeliveryRange = async (cityRef: string, type: DeliveryType) => {
+const fetchDeliveryRange = async (
+  cityRef: string,
+  type: DeliveryType,
+  signal: AbortSignal
+) => {
   const { data } = await axios.get<DeliveryRange>("/api/delivery-date", {
-    params: { cityRef, type }
+    params: { cityRef, type },
+    signal
   });
   if (!isCalendarDay(data?.from) || !isCalendarDay(data?.to)) {
     throw new Error("Delivery date request failed");
@@ -76,14 +86,28 @@ const ADDRESS_AUTOCOMPLETE = {
   apartment: "address-line2"
 };
 
-const ContactForm: FC<ContactFormProps> = ({ formik }) => {
+const ContactForm: FC<ContactFormProps> = ({
+  formik,
+  deliveryOnly,
+  onEdit
+}) => {
   const currentLocation = useLocale();
   const t = useTranslations("ContactForm");
-  const [selectedCity, setSelectedCity] = useState<CityOption | null>(null);
+  const selectedCity: CityOption | null = formik.values.selectedCity ?? null;
+  const setSelectedCity = (city: CityOption | null) =>
+    formik.setFieldValue("selectedCity", city, false);
+  const selectedBranch: OptionsType | null =
+    formik.values.selectedBranch ?? null;
+  const setSelectedBranch = (branch: OptionsType | null) =>
+    formik.setFieldValue("selectedBranch", branch, false);
+  const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
+    onEdit?.(event.target.name as CheckoutField);
+    formik.handleChange(event);
+  };
   const selectCityRef = selectedCity?.value ?? null;
   const [mapBranch, setMapBranch] = useState("");
   const [mapCityText, setMapCityText] = useState("");
-  const [pickedBranch, setPickedBranch] = useState("");
+  const pickedBranch = selectedBranch?.label;
   const cityLookup = useRef(0);
   const mapButton = useRef<HTMLButtonElement | null>(null);
   const cityField = useRef<HTMLButtonElement | null>(null);
@@ -95,34 +119,43 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const afterSheet = useRef<Sheet | "map" | null>(null);
   const wasPhone = useRef(false);
 
-  const fetchNovaPoshta = async (query: Record<string, string | undefined>) => {
-    const { data } = await axios.get("/api/novaposhta", {
-      params: Object.fromEntries(
-        Object.entries(query).map(([name, value]) => [
-          name,
-          value?.slice(0, LOOKUP_TEXT_LIMIT)
-        ])
-      )
-    });
-
+  const fetchNovaPoshta = async (
+    query: Record<string, string | undefined>,
+    signal?: AbortSignal
+  ) => {
+    const params = Object.fromEntries(
+      Object.entries(query).map(([name, value]) => [
+        name,
+        value?.slice(0, LOOKUP_TEXT_LIMIT)
+      ])
+    );
+    const { data } = await axios.post("/api/novaposhta", params, { signal });
     return data;
   };
 
   const warehouses = useWarehouses(
-    async ({ settlementRef, search }: WarehouseQuery) => {
-      const response = await fetchNovaPoshta({
-        location: currentLocation,
-        method: "getWarehouses",
-        settlementRef,
-        findByString: search
-      });
+    async ({ settlementRef, search }: WarehouseQuery, signal) => {
+      const response = await fetchNovaPoshta(
+        {
+          location: currentLocation,
+          method: "getWarehouses",
+          settlementRef,
+          findByString: search
+        },
+        signal
+      );
       if (!response?.success || !Array.isArray(response.data)) {
         throw new Error("Nova Poshta warehouses request failed");
       }
-      return response.data.map((item: any) => ({
-        label: item.Description,
-        value: item.Ref
-      }));
+      return response.data
+        .filter(
+          (item: Record<string, string>) =>
+            !item.SettlementRef || item.SettlementRef === settlementRef
+        )
+        .map((item: Record<string, string>) =>
+          warehouseOption(item, currentLocation)
+        )
+        .filter(Boolean);
     }
   );
 
@@ -139,14 +172,15 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
 
   const forgetCity = () => {
     setMapBranch("");
-    setPickedBranch("");
+    setSelectedBranch(null);
     setMapCityText("");
     setSelectedCity(null);
     warehouses.reset();
     formik.setFieldValue("warehouses", "");
   };
 
-  const handleChangeCity = async (event: ChangeEvent<HTMLInputElement>) => {
+  const handleChangeCity = (event: ChangeEvent<HTMLInputElement>) => {
+    onEdit?.("city");
     const value = event.target.value;
     cityLookup.current += 1;
     list.fetch({
@@ -158,6 +192,8 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   };
 
   const handleClearCity = () => {
+    onEdit?.("city");
+    list.cancel();
     cityLookup.current += 1;
     formik.setFieldValue("city", "");
     if (selectCityRef || mapBranch || formik.values.warehouses) forgetCity();
@@ -165,10 +201,12 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
 
   const handleSelectCity = (option: OptionsType) => {
     if (!isCityOption(option)) return;
+    onEdit?.("city");
+    list.cancel();
     cityLookup.current += 1;
     formik.setFieldValue("city", option.label);
     if (option.value === selectCityRef) {
-      setSelectedCity((city) => city && { ...city, label: option.label });
+      setSelectedCity(option);
       return;
     }
     forgetCity();
@@ -178,21 +216,31 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     }
   };
 
-  const handleChangeWarehouses = async (
-    event: ChangeEvent<HTMLInputElement>
-  ) => {
-    const value = event.target.value;
-    if (selectCityRef) warehouses.load(String(selectCityRef), value);
-    setPickedBranch("");
+  const changeBranch = (value: string) => {
+    onEdit?.("warehouses");
+    cityLookup.current += 1;
+    setMapBranch("");
+    setSelectedBranch(null);
     formik.setFieldValue("warehouses", value);
+  };
+
+  const handleChangeWarehouses = (event: ChangeEvent<HTMLInputElement>) => {
+    const value = event.target.value;
+    if (selectCityRef) warehouses.load(selectCityRef, value);
+    changeBranch(value);
   };
 
   const handleDeliveryType = (type: DeliveryType) => {
     if (type === formik.values.deliveryType) return;
+    onEdit?.("deliveryType");
+    cityLookup.current += 1;
+    warehouses.reset();
     setSheet(null);
     setMapBranch("");
-    setPickedBranch("");
+    setSelectedBranch(null);
     formik.setFieldValue("warehouses", "");
+    for (const key of ["street", "house", "apartment"])
+      formik.setFieldValue(key, "", false);
     formik.setFieldValue("deliveryType", type);
   };
 
@@ -235,8 +283,20 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
         method: "getWarehouses",
         warehouseRef: ref
       });
-      const found = settlementCity(response?.data?.[0]);
-      if (!found || lookup !== cityLookup.current) return;
+      const record = response?.data?.[0];
+      const found = settlementCity(record);
+      if (
+        !found ||
+        lookup !== cityLookup.current ||
+        (record.Ref && record.Ref !== ref)
+      )
+        return;
+      if (
+        record.Ref === ref &&
+        (!record.WarehouseStatus || record.WarehouseStatus === "Working")
+      ) {
+        setSelectedBranch({ label: branchLabel(division), value: ref });
+      }
       if (found.value === before?.value) {
         moveToMapCity(before);
         return;
@@ -248,8 +308,16 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     }
   };
 
+  useEffect(
+    () => () => {
+      cityLookup.current += 1;
+    },
+    []
+  );
+
   const branchMap = useBranchMap({
     enabled: !isCourier,
+    locale: currentLocation,
     city: selectedCity && {
       key: selectedCity.value,
       name: selectedCity.name,
@@ -258,21 +326,20 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     onSelect: (division) => {
       const label = branchLabel(division);
       if (!label) return;
-      trackBranchMap("select");
-      setPickedBranch("");
+      onEdit?.("warehouses");
+      list.cancel();
+      if (!deliveryOnly) trackBranchMap("select");
+      setSelectedBranch(null);
       setMapBranch(label);
       formik.setFieldValue("warehouses", label);
       void adoptMapCity(division);
     },
-    onClear: () => {
-      setMapBranch("");
-      formik.setFieldValue("warehouses", "");
-    },
+    onClear: () => changeBranch(""),
     onClose: () => (mapButton.current ?? branchField.current)?.focus()
   });
 
   const handleOpenMap = () => {
-    trackBranchMap("open");
+    if (!deliveryOnly) trackBranchMap("open");
     void branchMap.open();
   };
   const openBranchMap = branchMap.open;
@@ -310,11 +377,11 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
     afterSheet.current = null;
     if (next === "map") {
       branchField.current?.focus();
-      trackBranchMap("open");
+      if (!deliveryOnly) trackBranchMap("open");
       void openBranchMap();
     } else if (next === "city") cityField.current?.focus();
     else if (next === "branch") branchField.current?.focus();
-  }, [sheet, openBranchMap]);
+  }, [sheet, openBranchMap, deliveryOnly]);
 
   const branch: string = formik.values.warehouses;
   const keptBranch =
@@ -322,7 +389,12 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   const branchOptions =
     keptBranch &&
     !warehouses.options.some((option) => option.label === keptBranch)
-      ? [{ label: keptBranch, value: keptBranch }, ...warehouses.options]
+      ? [
+          selectedBranch ?? { label: keptBranch, value: keptBranch },
+          ...warehouses.options.filter(
+            (option) => option.value !== selectedBranch?.value
+          )
+        ]
       : warehouses.options;
 
   const shownCity =
@@ -342,7 +414,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
 
   const estimate = useDeliveryEstimate(
     fetchDeliveryRange,
-    selectedCity?.deliveryCity || null,
+    deliveryOnly ? null : selectedCity?.deliveryCity || null,
     formik.values.deliveryType
   );
 
@@ -352,7 +424,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   ) => (
     <Field
       helperText={formik?.touched?.[field] && formik?.errors?.[field]}
-      onChange={formik.handleChange}
+      onChange={handleChange}
       value={formik.values[field]}
       name={field}
       maxLength={ADDRESS_LIMITS[field]}
@@ -410,6 +482,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   };
 
   const handleSheetSearch = (value: string) => {
+    onEdit?.(sheet === "city" ? "city" : "warehouses");
     setSearch(value);
     if (sheet === "city") {
       const cityName = value.trim();
@@ -435,7 +508,16 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   };
 
   const pickBranch = (option: OptionsType) => {
-    setPickedBranch(option.label);
+    if (
+      option.label === mapBranch &&
+      !selectedBranch &&
+      option.value === mapBranch
+    )
+      return;
+    onEdit?.("warehouses");
+    cityLookup.current += 1;
+    setMapBranch("");
+    setSelectedBranch(option);
     formik.setFieldValue("warehouses", option.label);
   };
 
@@ -466,57 +548,68 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
   ) : undefined;
 
   return (
-    <div className="flex flex-col justify-start w-full flex-[60%] gap-6">
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        <Field
-          helperText={formik?.touched?.name && formik?.errors?.name}
-          onChange={formik.handleChange}
-          name={"name"}
-          autoComplete="given-name"
-          placeholder={t("placeholders.name")}
-          label={t("labels.name")}
-          full
-          isRequred
-        />
-        <Field
-          helperText={formik?.touched?.lastName && formik?.errors?.lastName}
-          onChange={formik.handleChange}
-          name={"lastName"}
-          autoComplete="family-name"
-          placeholder={t("placeholders.lastName")}
-          label={t("labels.lastName")}
-          full
-          isRequred
-        />
-        <FieldFormat
-          helperText={formik?.touched?.phone && formik?.errors?.phone}
-          allowEmptyFormatting
-          onChange={formik.handleChange}
-          value={formik.values.phone}
-          name={"phone"}
-          type="tel"
-          placeholder={t("placeholders.phone")}
-          format={UA_PHONE_FORMAT}
-          normalizeDigits={normalizeUaPhoneDigits}
-          mask={"_"}
-          label={t("labels.phone")}
-          full
-          isRequred
-        />
-      </div>
+    <div className="flex min-w-0 flex-col justify-start w-full flex-[60%] gap-6">
+      {!deliveryOnly && (
+        <>
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            <Field
+              helperText={formik?.touched?.name && formik?.errors?.name}
+              onChange={handleChange}
+              name="name"
+              value={formik.values.name}
+              autoComplete="given-name"
+              placeholder={t("placeholders.name")}
+              label={t("labels.name")}
+              full
+              isRequred
+            />
+            <Field
+              helperText={formik?.touched?.lastName && formik?.errors?.lastName}
+              onChange={handleChange}
+              name="lastName"
+              value={formik.values.lastName}
+              autoComplete="family-name"
+              placeholder={t("placeholders.lastName")}
+              label={t("labels.lastName")}
+              full
+              isRequred
+            />
+            <FieldFormat
+              helperText={formik?.touched?.phone && formik?.errors?.phone}
+              allowEmptyFormatting
+              onChange={handleChange}
+              value={formik.values.phone}
+              name={"phone"}
+              type="tel"
+              placeholder={t("placeholders.phone")}
+              format={UA_PHONE_FORMAT}
+              normalizeDigits={normalizeUaPhoneDigits}
+              mask={"_"}
+              label={t("labels.phone")}
+              full
+              isRequred
+            />
+          </div>
 
-      <Typography
-        className="!text-lg text-black font-bold"
-        tag="h2"
-        text={t("sections.deliveryInfo")}
-      />
+          <Typography
+            className="!text-lg text-black font-bold"
+            tag="h2"
+            text={t("sections.deliveryInfo")}
+          />
+        </>
+      )}
 
       <fieldset
         className="flex flex-col gap-2"
         aria-describedby={isCourier ? courierNoteId : undefined}
       >
         <legend className="sr-only">{t("labels.deliveryType")}</legend>
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <div
+          className={clsx(
+            "grid grid-cols-1 gap-4",
+            !deliveryOnly && "lg:grid-cols-2"
+          )}
+        >
           {DELIVERY_TYPES.map((type) => (
             <label
               key={type}
@@ -546,7 +639,12 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
         )}
       </fieldset>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div
+        className={clsx(
+          "grid grid-cols-1 gap-4",
+          !deliveryOnly && "lg:grid-cols-2"
+        )}
+      >
         {isPhone ? (
           <PickerField
             ref={cityField}
@@ -606,7 +704,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
                 isRequred
                 expanded={shownSheet === "branch"}
                 onOpen={() => openSheet("branch")}
-                onClear={() => formik.setFieldValue("warehouses", "")}
+                onClear={() => changeBranch("")}
               />
             ) : (
               <Autocomplete
@@ -622,9 +720,9 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
                 full
                 options={branchOptions}
                 currentValue={formik.values.warehouses}
-                setCurrentValue={(value) =>
-                  formik.setFieldValue("warehouses", value)
-                }
+                setCurrentValue={(value) => {
+                  if (!value) changeBranch("");
+                }}
                 emptyText={t("nothingFound")}
                 emptyContent={warehouseEmptyContent}
                 isRequred
@@ -709,7 +807,9 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           search={search}
           onSearch={handleSheetSearch}
           onClose={() => closeSheet()}
-          options={warehouses.options}
+          options={
+            search || !selectedBranch ? warehouses.options : branchOptions
+          }
           selected={formik.values.warehouses}
           onSelect={handleSheetBranch}
           isLoading={
@@ -757,7 +857,7 @@ const ContactForm: FC<ContactFormProps> = ({ formik }) => {
           }
         />
       )}
-      {selectedCity && (
+      {!deliveryOnly && selectedCity && (
         <p
           className="min-h-10 text-sm text-black text-opacity-60 sm:min-h-5"
           aria-live="polite"

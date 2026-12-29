@@ -297,6 +297,21 @@ test("a phone shows the map's loading and error under the branch field", () => {
   assert.deepEqual(form.view().alerts, ["branchMap.error"]);
 });
 
+test("typing on the phone protects the active city or branch search from late account defaults", () => {
+  const edited = [];
+  const form = mountForm({
+    phone: true,
+    onEdit: (field) => edited.push(field)
+  });
+  form.view().pickers.city.onOpen();
+  form.view().sheet.onSearch("Lvi");
+  assert.deepEqual(edited, ["city"]);
+  form.view().sheet.onSelect(LVIV);
+  form.view().sheet.onSearch("Plas");
+  assert.equal(edited.at(-1), "warehouses");
+  form.view().sheet.onSearch("");
+});
+
 test("text typed in a dropdown without a pick is not the phone's chosen value", async () => {
   const branch = mountForm();
   branch.settlementBranches[LVIV.value] = LVIV_BRANCHES;

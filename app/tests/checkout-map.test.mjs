@@ -303,3 +303,32 @@ test("the map is switched off for courier delivery", async () => {
   form.view();
   assert.equal(form.map.options.enabled, false);
 });
+
+test("a map lookup cannot restore a cleared branch or an abandoned address", async () => {
+  const form = mountForm();
+  form.map.options.onSelect(noveDivision);
+  form.view().courier.onChange();
+  await form.answerLookup(noveRecord);
+  assert.equal(form.estimate.cityRef, null);
+  assert.equal(form.formik.values.warehouses, "");
+});
+
+test("map and dropdown picks retain their real refs until the label is edited", async () => {
+  const form = mountForm();
+  form.map.options.onSelect(noveDivision);
+  await form.answerLookup({ ...noveRecord, Ref: noveDivision.externalId });
+  assert.equal(form.formik.values.selectedCity.value, NOVE_KYIV.value);
+  assert.equal(
+    form.formik.values.selectedBranch.value,
+    noveDivision.externalId
+  );
+  form.view().warehouses.onChange({ target: { value: "text" } });
+  assert.equal(form.formik.values.selectedBranch, null);
+  form
+    .view()
+    .warehouses.handleOptionClick({ value: "branch-3", label: "Branch 3" });
+  assert.equal(form.formik.values.selectedBranch.value, "branch-3");
+  form.view().city.setCurrentValue("");
+  assert.equal(form.formik.values.selectedCity, null);
+  assert.equal(form.formik.values.selectedBranch, null);
+});

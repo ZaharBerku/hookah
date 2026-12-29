@@ -27,6 +27,7 @@ interface BranchMapSdk {
 
 interface BranchMapOptions {
   enabled: boolean;
+  locale?: string;
   city: BranchMapCity | null;
   onSelect: (division: MapDivision) => void;
   onClear: () => void;
@@ -93,6 +94,7 @@ const useBranchMap = (options: BranchMapOptions) => {
   }, []);
 
   const discard = useCallback(() => {
+    attempt.current += 1;
     stopWaiting();
     widget.current?.hide();
     widget.current?.destroy();
@@ -127,7 +129,6 @@ const useBranchMap = (options: BranchMapOptions) => {
 
   useEffect(() => {
     if (enabled) return;
-    attempt.current += 1;
     loading.current = false;
     if (ready.current) widget.current?.hide();
     else discard();
@@ -156,31 +157,38 @@ const useBranchMap = (options: BranchMapOptions) => {
       if (!mounted.current || started !== attempt.current) return;
       const city = latest.current.city;
       ready.current = false;
+      const active = () => mounted.current && started === attempt.current;
+      const container = document.createElement("div");
+      container.className = "ph-no-capture";
       widget.current = new NovaPostWidget({
-        container: document.createElement("div"),
+        container,
         variant: "widget",
         viewMode: "popup",
         country: "UA",
-        locale: "uk",
+        locale: latest.current.locale ?? "uk",
         theme: "light",
         ...(city && { city: city.name }),
         onReady: () => {
+          if (!active()) return;
           ready.current = true;
           stopWaiting();
         },
         onSelect: (division: MapDivision) => {
-          if (!latest.current.enabled) return;
+          if (!active() || !latest.current.enabled) return;
           shownCity.current = null;
           latest.current.onSelect(division);
         },
         onClear: () => {
-          if (latest.current.enabled) latest.current.onClear();
+          if (active() && latest.current.enabled) latest.current.onClear();
         },
         onClose: () => {
+          if (!active()) return;
           stopWaiting();
           latest.current.onClose();
         },
-        onError: fail
+        onError: () => {
+          if (active()) fail();
+        }
       });
       shownCity.current = city?.key ?? null;
       present();

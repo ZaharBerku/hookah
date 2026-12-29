@@ -187,6 +187,12 @@ export function useCustomer(authenticated: boolean) {
   ): Promise<SaveResult> => {
     const { current: time } = clock;
     const operation = begin();
+    if (
+      state.status !== "ready" ||
+      operation.sessionVersion !== state.sessionVersion ||
+      operation.signal.aborted
+    )
+      return null;
     const sentAt = ++time.now;
     const result = await write<Customer>(operation, "profile", "PATCH", {
       expectedRevision,

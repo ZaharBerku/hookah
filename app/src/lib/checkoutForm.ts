@@ -1,12 +1,19 @@
 import { z } from "zod";
 
+import type { Profile } from "@/lib/accountClient";
+import type { City } from "@/lib/branchMap";
+import type { ResolvedDelivery } from "@/lib/customerDelivery";
 import { ADDRESS_LIMITS, type DeliveryType } from "@/lib/delivery";
 import { UA_PHONE_REGEX } from "@/lib/phone";
+import { toDraft } from "@/lib/profileDraft";
+import type { OptionsType } from "@/utils/types";
 
 export type CheckoutFormValues = {
   name: string;
   lastName: string;
   city: string;
+  selectedCity: (City & { fromMap?: boolean }) | null;
+  selectedBranch: OptionsType | null;
   phone: string | null;
   deliveryType: DeliveryType;
   warehouses: string;
@@ -19,6 +26,8 @@ export const initialCheckoutValues: CheckoutFormValues = {
   name: "",
   lastName: "",
   city: "",
+  selectedCity: null,
+  selectedBranch: null,
   phone: "",
   deliveryType: "warehouse",
   warehouses: "",
@@ -26,6 +35,54 @@ export const initialCheckoutValues: CheckoutFormValues = {
   house: "",
   apartment: ""
 };
+
+export type CheckoutField = keyof CheckoutFormValues;
+
+export const deliveryEdited = (dirty: ReadonlySet<CheckoutField>) =>
+  Array.from(dirty).some(
+    (field) => !["name", "lastName", "phone"].includes(field)
+  );
+
+export function mergeDefaults(
+  current: CheckoutFormValues,
+  dirtyFields: ReadonlySet<CheckoutField>,
+  profile: Profile | null,
+  resolvedDelivery: ResolvedDelivery | null
+) {
+  const values = { ...current };
+  if (profile) {
+    const contacts = toDraft(profile);
+    for (const field of ["name", "lastName", "phone"] as const) {
+      if (!dirtyFields.has(field) && contacts[field])
+        values[field] = contacts[field];
+    }
+    if (resolvedDelivery && !deliveryEdited(dirtyFields)) {
+      const {
+        deliveryType,
+        selectedCity,
+        selectedBranch,
+        street,
+        house,
+        apartment
+      } = resolvedDelivery;
+      Object.assign(values, {
+        deliveryType,
+        selectedCity,
+        selectedBranch,
+        city: selectedCity.label,
+        warehouses: selectedBranch?.label ?? "",
+        street: street ?? "",
+        house: house ?? "",
+        apartment: apartment ?? ""
+      });
+    }
+  }
+  return {
+    values,
+    selectedCity: values.selectedCity,
+    selectedBranch: values.selectedBranch
+  };
+}
 
 export const createCheckoutSchema = (messages: {
   required: string;

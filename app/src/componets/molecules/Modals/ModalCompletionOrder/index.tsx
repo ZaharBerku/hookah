@@ -1,20 +1,31 @@
 import { Button } from "@/componets/atoms/Button";
 import { Modal } from "@/componets/atoms/Modal";
-import { useTranslations } from "next-intl";
+import type { CompletionProps } from "@/componets/organisms/AccountCheckout/AfterOrder";
+import { NextIntlClientProvider, useLocale, useTranslations } from "next-intl";
+import dynamic from "next/dynamic";
 import { FC, useId } from "react";
 
 import { useRouter } from "@/utils/navigation";
 
+const AfterOrder = dynamic(() =>
+  import("@/componets/organisms/AccountCheckout/AfterOrder").then(
+    (module) => module.AfterOrder
+  )
+);
+
 export interface ModalCompletionOrderProps {
+  data?: CompletionProps;
   onClose: () => void;
   open: boolean;
 }
 
 const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
   open,
+  data,
   onClose
 }) => {
   const titleId = useId();
+  const locale = useLocale();
   const t = useTranslations("CheckOut");
   const router = useRouter();
   const handleReturnToShopping = () => {
@@ -26,8 +37,9 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
     <Modal
       labelledBy={titleId}
       classes={{
+        wrapper: "ph-no-capture ph-mask rr-block",
         container:
-          "flex flex-col items-center justify-center w-full gap-6 max-w-xl"
+          "flex flex-col items-center w-full gap-6 max-w-xl [&>*]:shrink-0"
       }}
       open={open}
       onClose={handleReturnToShopping}
@@ -37,7 +49,11 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
           wrapperHeader: "flex justify-center items-center"
         }}
       >
-        <div className="max-w-80 relative h-80 w-full">
+        <div
+          className={
+            data ? "relative h-28 w-full" : "max-w-80 relative h-80 w-full"
+          }
+        >
           <img
             loading="lazy"
             decoding="async"
@@ -52,6 +68,17 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
           {t("accepted")} <br /> {t("managerContact")}
         </h2>
       </Modal.Body>
+      {data && (
+        <div className="w-full">
+          <NextIntlClientProvider
+            locale={locale}
+            timeZone="Europe/Kyiv"
+            messages={data.messages}
+          >
+            <AfterOrder {...data} />
+          </NextIntlClientProvider>
+        </div>
+      )}
       <Modal.Footer className="flex gap-2.5 w-full">
         <Button onClick={handleReturnToShopping} full>
           {t("backToShopping")}

@@ -7,7 +7,8 @@ import type { DeliveryRange } from "@/lib/deliveryEstimate";
 
 type FetchRange = (
   cityRef: string,
-  type: DeliveryType
+  type: DeliveryType,
+  signal: AbortSignal
 ) => Promise<DeliveryRange>;
 
 const keyOf = (cityRef: string, type: DeliveryType) => `${cityRef}:${type}`;
@@ -23,16 +24,17 @@ const useDeliveryEstimate = (
   } | null>(null);
   useEffect(() => {
     if (!cityRef) return;
-    let current = true;
-    fetchRange(cityRef, type)
+    const controller = new AbortController();
+    fetchRange(cityRef, type, controller.signal)
       .then((range) => {
-        if (current) setLoaded({ key: keyOf(cityRef, type), range });
+        if (!controller.signal.aborted)
+          setLoaded({ key: keyOf(cityRef, type), range });
       })
       .catch(() => {
-        if (current) setLoaded(null);
+        if (!controller.signal.aborted) setLoaded(null);
       });
     return () => {
-      current = false;
+      controller.abort();
       setLoaded(null);
     };
   }, [fetchRange, cityRef, type]);

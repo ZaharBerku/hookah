@@ -2039,3 +2039,15 @@ test("the page asks for a sign-in only when the store says the session is over",
   globalThis.fetch = () => assert.fail("a guest needs no request");
   assert.equal(await hasAccountSession("uk"), false);
 });
+
+test("a delayed checkout action cannot write with the next customer session", async (t) => {
+  const account = openAccount(t);
+  await account.requests[0].reply(first);
+  const old = account.read();
+  account.notify("login");
+  await account.requests[1].reply(second);
+  assert.equal(account.read().sessionVersion, second.sessionVersion);
+  const stale = old.save(3, { name: "old draft" });
+  assert.equal(account.requests.length, 2);
+  assert.equal(await stale, null);
+});

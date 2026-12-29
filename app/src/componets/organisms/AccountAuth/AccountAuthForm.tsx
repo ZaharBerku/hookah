@@ -91,14 +91,20 @@ function Password({ view }: { view: View }) {
 
 export function AccountAuthForm({
   authenticated = false,
+  register = false,
+  signingIn,
   onSignedIn
 }: {
   authenticated?: boolean;
+  register?: boolean;
+  signingIn?: () => void;
   onSignedIn?: () => void;
 }) {
   const t = useTranslations("AccountAuth");
   const locale = useLocale();
-  const [view, setView] = useState<View>(authenticated ? "settings" : "login");
+  const [view, setView] = useState<View>(
+    authenticated ? "settings" : register ? "register" : "login"
+  );
   const [email, setEmail] = useState("");
   const [revision, setRevision] = useState(0);
   const [requestId, setRequestId] = useState("");
@@ -197,6 +203,7 @@ export function AccountAuthForm({
       }
       setRequestId(result.requestId);
     } else {
+      if (result.authenticated) signingIn?.();
       notifyAccountChange(result.authenticated ? "login" : "logout");
       if (result.authenticated) onSignedIn?.();
       else {

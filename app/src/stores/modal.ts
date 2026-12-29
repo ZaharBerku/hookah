@@ -3,25 +3,20 @@ import { ModalTypes } from "@/componets/molecules/Modals";
 import { getCookie } from "cookies-next";
 import { makeObservable, observable, action } from "mobx";
 
+import { subscribeAccountChange } from "@/lib/accountChanges";
+import type { OrderCompletion } from "@/lib/customerDelivery";
 import { cookiesKeys, modalNames } from "@/utils/variables";
 
-type ModalState = {
-  [key in ModalType]?: boolean;
-};
-
-type ModalData = {
-  [key in ModalType]?: any;
-};
-
-type ModalsProps = {
-  [key in ModalType]?: ModalTypes;
-};
+type ModalState = Partial<Record<ModalType, boolean>>;
+type ModalData = Partial<Record<ModalType, any>>;
+type ModalsProps = Partial<Record<ModalType, ModalTypes>>;
 
 export class Modal {
   types: ModalState | null = null;
   data: ModalData | null = null;
   props: ModalsProps | null = null;
   isShowSpinner: boolean = false;
+  private stopCompletion?: () => void;
 
   constructor() {
     makeObservable(this, {
@@ -49,6 +44,7 @@ export class Modal {
   };
 
   closeModal = (name: ModalType) => {
+    if (name === modalNames.ModalCompletionOrder) this.stopCompletion?.();
     if (this.types) {
       const copyTypes = { ...this.types };
       delete copyTypes[name];
@@ -67,7 +63,33 @@ export class Modal {
     }
   };
 
-  openModal = (name: ModalType) => {
+  openModal = (name: ModalType, completion?: OrderCompletion) => {
+    if (name === modalNames.ModalCompletionOrder) {
+      this.stopCompletion?.();
+      if (this.data) delete this.data[name];
+      if (completion) {
+        let local = false;
+        this.data = {
+          ...this.data,
+          [name]: {
+            ...completion,
+            signingIn: () => {
+              local = true;
+            }
+          }
+        };
+        this.stopCompletion = subscribeAccountChange(
+          action((change) => {
+            if (local && change === "login") {
+              local = false;
+              return;
+            }
+            this.stopCompletion?.();
+            if (this.data) delete this.data[name];
+          })
+        );
+      }
+    }
     this.types = { [name]: true, ...this.types };
   };
 

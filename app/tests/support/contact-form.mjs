@@ -10,7 +10,7 @@ export const walk = (node, visit) => {
   walk(node.props?.children, visit);
 };
 
-export const mountForm = ({ phone = false } = {}) => {
+export const mountForm = ({ phone = false, onEdit } = {}) => {
   const runner = createHookRunner();
   const branchLookups = [];
   const settlementBranches = {};
@@ -47,7 +47,7 @@ export const mountForm = ({ phone = false } = {}) => {
     axios: {
       __esModule: true,
       default: {
-        get: async (url, { params }) => {
+        post: async (url, params) => {
           requests.push(params);
           if (params.warehouseRef) {
             const lookup = deferred();
@@ -111,7 +111,7 @@ export const mountForm = ({ phone = false } = {}) => {
   const view = () => {
     const fields = { pickers: {}, statuses: [], alerts: [] };
     walk(
-      runner.render(() => ContactForm({ formik })),
+      runner.render(() => ContactForm({ formik, onEdit })),
       (node) => {
         if (node.type === "Autocomplete") fields[node.props.name] = node.props;
         if (node.type === "PickerField") {

@@ -3,16 +3,30 @@
 import { Typography } from "@/componets/atoms";
 import { OrderLimitNotice } from "@/componets/molecules/OrderLimitNotice";
 import { ContactForm, OrderAmountSkeleton } from "@/componets/organisms";
+import {
+  AccountCheckout,
+  SaveDefault
+} from "@/componets/organisms/AccountCheckout";
 import { deleteCookie, getCookie } from "cookies-next";
 import { useFormik } from "formik";
 import { observer } from "mobx-react-lite";
-import { useLocale, useTranslations } from "next-intl";
+import {
+  type AbstractIntlMessages,
+  NextIntlClientProvider,
+  useLocale,
+  useTranslations
+} from "next-intl";
 import dynamic from "next/dynamic";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "react-hot-toast";
 import { toFormikValidationSchema } from "zod-formik-adapter";
 
 import { useStores } from "@/hooks";
+import {
+  useCheckoutDefaults,
+  useCheckoutSession
+} from "@/hooks/useCheckoutDefaults";
+import { type UseCustomer, useCustomer } from "@/hooks/useCustomer";
 import {
   takeCheckoutEntry,
   trackCheckoutEntry,
@@ -24,6 +38,11 @@ import {
   initialCheckoutValues,
   toOrderContact
 } from "@/lib/checkoutForm";
+import {
+  orderDefaults,
+  saveOrderDefaults,
+  toDefaultDelivery
+} from "@/lib/customerDelivery";
 import { formatRetryTime } from "@/lib/retryTime";
 import type { CheckoutEntry } from "@/lib/storefrontAnalytics";
 import {
@@ -48,11 +67,54 @@ const OrderAmount = dynamic(() => import("../organisms/OrderAmount"), {
 const notify = (message: string, options?: { duration: number }) =>
   toast.error(message, { ...options, className: "ph-no-capture" });
 
+type Account = { authenticated: boolean; messages: AbstractIntlMessages };
 interface CheckoutPageProps {
   ordersPaused?: boolean;
+  account?: Account;
 }
 
-const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
+function CheckoutPage({ ordersPaused, account }: CheckoutPageProps) {
+  return account ? (
+    <CheckoutWithAccount account={account} ordersPaused={ordersPaused} />
+  ) : (
+    <Checkout ordersPaused={ordersPaused} />
+  );
+}
+
+function CheckoutWithAccount({
+  account,
+  ordersPaused
+}: {
+  account: Account;
+  ordersPaused?: boolean;
+}) {
+  const customer = useCustomer(account.authenticated);
+  const session = useCheckoutSession();
+  return (
+    <Checkout
+      ordersPaused={ordersPaused}
+      account={account}
+      customer={customer}
+      session={session}
+    />
+  );
+}
+
+type CheckoutProps = CheckoutPageProps & {
+  customer?: UseCustomer;
+  session?: ReturnType<typeof useCheckoutSession>;
+};
+const Checkout = observer((props: CheckoutProps) => {
+  const order = useOrder(props);
+  return <CheckoutForm key={props.session?.key} {...props} order={order} />;
+});
+
+function useOrder({
+  ordersPaused = false,
+  account,
+  customer,
+  session
+}: CheckoutProps) {
   const t = useTranslations();
   const locale = useLocale();
   const { cart, modal } = useStores();
@@ -65,13 +127,19 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
   const idempotencyKey = useRef<string | null>(null);
   const isSubmitting = useRef(false);
   const checkoutEntry = useRef<CheckoutEntry | null>(null);
-  const [hasPendingOrder, setHasPendingOrder] = useState(false);
+  const [hasPendingOrder, setHasPendingOrder] = useState(
+    () => readPendingOrderKey() !== null
+  );
   const [paused, setPaused] = useState(ordersPaused);
   const [limitedUntil, setLimitedUntil] = useState<string | null>(null);
 
-  const handleSubmit = async (values: CheckoutFormValues) => {
-    if (isSubmitting.current) return;
+  const [sending, setSending] = useState(false);
+  const buyer = customer?.status === "ready" ? customer : null;
+
+  const handleSubmit = async (values: CheckoutFormValues, save: boolean) => {
+    if (isSubmitting.current || (session && !session.current())) return;
     isSubmitting.current = true;
+    setSending(true);
     try {
       const key = await prepareOrderAttempt({
         current: idempotencyKey.current,
@@ -79,12 +147,13 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           if (!cart.refreshedWithin(FRESH_STOCK_MS)) {
             await refetchProductsInTheCart();
           }
+          if (session && !session.current()) return false;
           if (!cart.hasUnavailableItems) return true;
           notifyUnavailable(cart.unavailableItems.map(({ name }) => name));
           return false;
         }
       });
-      if (key === null) return;
+      if (key === null || (session && !session.current())) return;
       idempotencyKey.current = key;
       const response = await fetch("/api/sendOrder", {
         method: "POST",
@@ -109,15 +178,30 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       setLimitedUntil(retryTime);
       if (!shouldKeepIdempotencyKey(response.status, result.error)) {
         idempotencyKey.current = null;
-        clearPendingOrderKey();
+        if (readPendingOrderKey() === key) clearPendingOrderKey();
       }
       if (response.ok) {
         trackPurchase(result.receipt, cart);
         deleteCookie(cookiesKeys.promocode);
         cart.clearCart();
-        modal.openModal(modalNames.ModalCompletionOrder);
+        if (
+          account &&
+          session?.current() &&
+          (buyer || customer?.status === "signedOut")
+        ) {
+          const details = orderDefaults(values, buyer, save);
+          modal.openModal(modalNames.ModalCompletionOrder, {
+            messages: account.messages,
+            details,
+            result:
+              details.save && buyer
+                ? saveOrderDefaults(details, buyer)
+                : undefined
+          });
+        } else modal.openModal(modalNames.ModalCompletionOrder);
         return;
       }
+      if (session && !session.current()) return;
       if (result.error === "ORDERS_PAUSED") {
         notify(t("CheckOut.ordersPaused"), {
           duration: ALREADY_ACCEPTED_TOAST_MS
@@ -176,16 +260,41 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           )
         );
       }
-    } catch (error) {
-      console.log(error);
+    } catch {
+      if (session && !session.current()) return;
       notify(
         t(idempotencyKey.current ? "CheckOut.maybeAccepted" : "CheckOut.error")
       );
     } finally {
       isSubmitting.current = false;
+      setSending(false);
       setHasPendingOrder(idempotencyKey.current !== null);
     }
   };
+
+  useEffect(() => {
+    const entry = checkoutEntry.current === null ? takeCheckoutEntry() : null;
+    if (entry) checkoutEntry.current = entry;
+    refetchProductsInTheCart().then(() => {
+      if (entry) trackCheckoutEntry(cart, entry);
+    });
+  }, [cart, refetchProductsInTheCart]);
+
+  return { handleSubmit, hasPendingOrder, paused, limitedUntil, sending };
+}
+
+function CheckoutForm({
+  account,
+  customer,
+  session,
+  order
+}: CheckoutProps & { order: ReturnType<typeof useOrder> }) {
+  const { handleSubmit, hasPendingOrder, paused, limitedUntil, sending } =
+    order;
+  const t = useTranslations();
+  const locale = useLocale();
+  const [save, setSave] = useState(false);
+  const buyer = customer?.status === "ready" ? customer : null;
 
   const validationSchema = useMemo(
     () =>
@@ -201,22 +310,36 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
 
   const formik = useFormik({
     initialValues: initialCheckoutValues,
-    onSubmit: handleSubmit,
+    onSubmit: (values) => handleSubmit(values, save),
     validationSchema
   });
 
-  useEffect(() => {
-    setHasPendingOrder(readPendingOrderKey() !== null);
-    const entry = checkoutEntry.current === null ? takeCheckoutEntry() : null;
-    if (entry) checkoutEntry.current = entry;
-    refetchProductsInTheCart().then(() => {
-      if (entry) trackCheckoutEntry(cart, entry);
-    });
-  }, []);
+  const defaults = useCheckoutDefaults(
+    buyer?.profile ?? null,
+    locale,
+    formik.setFormikState
+  );
 
   return (
     <section className="ph-no-capture flex flex-col gap-6 w-full">
       <Typography tag="h1" text={t("CheckOut.contact")} />
+      {account && session && customer && (
+        <NextIntlClientProvider
+          locale={locale}
+          timeZone="Europe/Kyiv"
+          messages={account.messages}
+        >
+          <AccountCheckout
+            customer={customer}
+            defaults={defaults}
+            signingIn={session.signingIn}
+            onReplace={() => {
+              setSave(false);
+              defaults.replace();
+            }}
+          />
+        </NextIntlClientProvider>
+      )}
       {paused && (
         <p
           role="status"
@@ -229,13 +352,35 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         onSubmit={formik.handleSubmit}
         className="flex gap-6 items-start flex-col lg:flex-row"
       >
-        <ContactForm formik={formik} />
+        <div className="flex min-w-0 w-full flex-[60%] flex-col gap-4">
+          <ContactForm
+            key={defaults.generation}
+            formik={formik}
+            onEdit={(field) => {
+              defaults.edit(field);
+              setSave(false);
+            }}
+          />
+          {buyer && account && (
+            <NextIntlClientProvider
+              locale={locale}
+              timeZone="Europe/Kyiv"
+              messages={account.messages}
+            >
+              <SaveDefault
+                checked={save}
+                available={Boolean(toDefaultDelivery(formik.values))}
+                onChange={setSave}
+              />
+            </NextIntlClientProvider>
+          )}
+        </div>
         <OrderAmount
           handleCheckout={formik.submitForm}
           title={t("CheckOut.your-order")}
           textButton={t("Button.Order.text")}
           pendingText={t("Button.Order.pending")}
-          isSubmitting={formik.isSubmitting}
+          isSubmitting={sending || formik.isSubmitting}
           hasPendingOrder={hasPendingOrder}
         >
           {limitedUntil && <OrderLimitNotice time={limitedUntil} />}
@@ -243,6 +388,6 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       </form>
     </section>
   );
-});
+}
 
 export { CheckoutPage };

@@ -2,9 +2,13 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 
 import { accountError, privateJson, validAccountWrite } from "@/lib/accountApi";
-import { sessionDigest } from "@/lib/accountSession";
 import { createOrderNotifier } from "@/lib/orderNotifier";
-import { attemptKey, orderError, protectedCheckout } from "@/lib/orderPortal";
+import {
+  attemptKey,
+  orderCustomer,
+  orderError,
+  protectedCheckout
+} from "@/lib/orderPortal";
 import { orderSession } from "@/lib/orderSession";
 import { ordersPaused } from "@/lib/ordersPaused";
 import { acceptedProducts, type OrderDeps } from "@/lib/placeOrder";
@@ -60,7 +64,7 @@ export async function submitCheckout(
       ip,
       checkout: checkout.data,
       sessionDigest: guest.sessionDigest,
-      customerSessionDigest: sessionDigest(request),
+      ...orderCustomer(request),
       paused: ordersPaused() || !orderPortalEnabled(),
       rateLimited: slot?.allowed === false
     });
@@ -76,33 +80,34 @@ export async function submitCheckout(
       return orderError(result.status, body, slot?.retryAfterSeconds);
     }
     const saved = accepted.parse(body);
+    const id = saved.receipt.transaction_id;
     if (saved.replayed) slot?.release();
     else {
-      const id = saved.receipt.transaction_id;
       const products = acceptedProducts(body.notification?.order);
       try {
         deps.onOrderAccepted?.(products, id);
       } catch {
         console.error("Order publication could not be scheduled");
       }
-      if (body.notification) {
-        try {
-          const notifier = createOrderNotifier(deps);
-          await notifier.notifyOrder(body.notification, id);
-          if (
-            notifier.state.delivered &&
-            !notifier.state.markFailed &&
-            deps.canSweep?.()
-          ) {
-            const sweep = notifier
-              .sweep(2, 10)
-              .catch(() => console.error("Order notification sweep failed"));
-            if (deps.defer) deps.defer(sweep);
-            else await sweep;
-          }
-        } catch {
-          console.error("Order notification failed");
+    }
+    if (body.notification) {
+      try {
+        const notifier = createOrderNotifier(deps);
+        await notifier.notifyOrder(body.notification, id);
+        if (
+          !saved.replayed &&
+          notifier.state.delivered &&
+          !notifier.state.markFailed &&
+          deps.canSweep?.()
+        ) {
+          const sweep = notifier
+            .sweep(2, 10)
+            .catch(() => console.error("Order notification sweep failed"));
+          if (deps.defer) deps.defer(sweep);
+          else await sweep;
         }
+      } catch {
+        console.error("Order notification failed");
       }
     }
     return privateJson(saved);

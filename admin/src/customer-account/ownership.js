@@ -5,8 +5,10 @@ const { isDigest, requireSession, resolveCustomer } = require("./sessions");
 const { searchFields } = require("./order-index");
 const { INDEX, denied, changed, secret } = require("../order-portal/types");
 
-async function checkoutCustomer(strapi, trx, digest, sessionVersion, asGuest = false) {
-  if (!digest && !sessionVersion) return null;
+async function checkoutCustomer(strapi, trx, digest, sessionVersion, { asGuest, accountCookiePresent }) {
+  if (asGuest && sessionVersion) throw changed();
+  if (!digest && !sessionVersion && !accountCookiePresent) return null;
+  if (asGuest && (!enabled(strapi) || !digest)) return null;
   if (!enabled(strapi) || !isDigest(digest) || (!sessionVersion && !asGuest)) throw changed();
   const session = await requireSession(strapi, trx, digest).catch((error) => {
     if (error.status === 401 && asGuest && !sessionVersion) return null;

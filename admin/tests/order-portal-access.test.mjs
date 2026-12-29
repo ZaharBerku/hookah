@@ -161,3 +161,48 @@ test("an archive reference stays private until an explicit view grant and stops 
   await index.update({ where, data: { access: "revoked", revision: 3 } });
   assert.equal((await query()).status, 403);
 });
+
+test("a lost acceptance response recovers one pending staff post through concurrent HTTP claims", async (t) => {
+  const { load, SRC } = await import("./support/storefront-modules.mjs");
+  const { join } = await import("node:path");
+  const { createOrderNotifier } = load(join(SRC, "lib/orderNotifier.ts"));
+  const { deliveryDeps } = load(join(SRC, "lib/orderDelivery.ts"));
+  const token = await app.makeToken(SCOPES);
+  const { guest, checkout } = await app.prepare();
+  const post = (sessionDigest = guest, patch) =>
+    app.post("submit", { sessionDigest, checkout: { ...checkout, ...patch } }, token);
+  const before = await app.f.orderCount();
+  const first = await post();
+  assert.ok(first.body.notification);
+  const denied = await post(digest());
+  assert.deepEqual(denied.body, { error: "ORDER_ACCESS" });
+  const changed = await post(guest, { city: "Other" });
+  assert.deepEqual(changed.body, { error: "ATTEMPT_CHANGED" });
+  const replays = await Promise.all([post(), post()]);
+  for (const { body } of replays) {
+    assert.equal(body.replayed, true);
+    assert.deepEqual(body.receipt, first.body.receipt);
+    assert.deepEqual(body.notification, first.body.notification);
+  }
+  const previous = { ...process.env };
+  t.after(() => {
+    for (const key of ["STRAPI_URL", "API_TOKEN"]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  });
+  process.env.STRAPI_URL = app.url;
+  process.env.API_TOKEN = await app.makeToken(["claimNotification", "markNotified"].map((x) => "api::order.order." + x));
+  const sent = [];
+  const delivery = {
+    ...deliveryDeps(2000, Date.now() + 60000),
+    sendPart: async (text) => { sent.push(text); return 86666; },
+  };
+  const id = first.body.receipt.transaction_id;
+  await Promise.all(replays.map(({ body }) => createOrderNotifier({ delivery }).notifyOrder(body.notification, id)));
+  assert.equal(sent.length, 1);
+  assert.ok((await app.f.orderRow({ id })).notified_at);
+  assert.equal((await post()).body.notification, undefined);
+  assert.equal(await app.f.orderCount(), before + 1);
+  assert.deepEqual(await app.f.stock(checkout.items[0].compositeId), [1, 1, 1, 1]);
+});

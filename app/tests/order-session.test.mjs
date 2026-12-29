@@ -153,3 +153,18 @@ test("an authorized archive view preserves missing revisions and never forwards 
   assert.equal(result.status, 200);
   assert.deepEqual(await result.json(), view);
 });
+
+test("account cookies on a disabled storefront require an explicit review without sending a digest", async () => {
+  process.env.CUSTOMER_ACCOUNT_ENABLED = "false";
+  const checkout = { version: 2, expectedTotal: 100, contactMode: "call" };
+  const headers = { cookie: "__Host-customer=" + "A".repeat(43) };
+  await session({ checkout }, headers);
+  await session({ checkout, asGuest: true }, headers);
+  assert.equal(calls.length, 2);
+  for (const { body } of calls) {
+    assert.equal(body.customerSessionDigest, undefined);
+    assert.equal(body.accountCookiePresent, true);
+  }
+  assert.equal(calls[0].body.asGuest, undefined);
+  assert.equal(calls[1].body.asGuest, true);
+});

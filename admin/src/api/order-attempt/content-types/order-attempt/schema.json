@@ -29,6 +29,7 @@
     "attemptKey": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
     "requestHash": {"type": "string", "required": true, "private": true},
     "sessionDigest": {"type": "string", "required": true, "private": true},
+    "asGuest": {"type": "boolean", "default": false, "private": true},
     "sessionVersion": {"type": "string", "private": true},
     "customerId": {"type": "string", "private": true},
     "expiresAt": {"type": "biginteger", "required": true, "private": true}

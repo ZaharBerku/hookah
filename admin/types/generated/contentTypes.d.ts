@@ -1851,6 +1851,9 @@ export interface ApiOrderAttemptOrderAttempt
     };
   };
   attributes: {
+    asGuest: Schema.Attribute.Boolean &
+      Schema.Attribute.Private &
+      Schema.Attribute.DefaultTo<false>;
     attemptKey: Schema.Attribute.String &
       Schema.Attribute.Required &
       Schema.Attribute.Private &

@@ -5,7 +5,7 @@ const { ORDER_UID } = require("../api/order/utils/order-domain");
 const { isDigest } = require("../customer-account/sessions");
 const { checkoutCustomer, recordOwner } = require("../customer-account/ownership");
 const { authorize, guestSession, grantGuest } = require("./access");
-const { normalizeCheckout, orderData, requestHash } = require("./checkout");
+const { matchesAccepted, normalizeCheckout, orderData, requestHash } = require("./checkout");
 const { recordEvent } = require("./events");
 const { orderReceipt } = require("./presentation");
 const { ATTEMPT, EVENT, INDEX, PortalError, changed, denied, enabled, secret, submission } = require("./types");
@@ -14,16 +14,17 @@ const ATTEMPT_LIFETIME = 30 * 60_000;
 const unavailable = () => new PortalError(503, "PORTAL_UNAVAILABLE");
 const conflict = () => new PortalError(409, "ATTEMPT_CHANGED");
 
-async function prepareCheckout(strapi, input, sessionDigest, customerSessionDigest, sessionVersion, { create = true, asGuest = false } = {}) {
+async function prepareCheckout(strapi, input, sessionDigest, customerSessionDigest, sessionVersion, options = {}) {
+  const { create = true, asGuest = false } = options;
   if (!enabled(strapi)) throw unavailable();
   const checkout = normalizeCheckout(input);
   const idempotencyKey = "v2." + secret();
   return runTransaction(strapi, async (trx) => {
-    const customerId = await checkoutCustomer(strapi, trx, customerSessionDigest, sessionVersion, asGuest);
+    const customerId = await checkoutCustomer(strapi, trx, customerSessionDigest, sessionVersion, options);
     const expiresAt = await guestSession(strapi, trx, sessionDigest, { create, renew: true });
     await strapi.db.query(ATTEMPT).create({
       data: {
-        attemptKey: idempotencyKey, sessionDigest, sessionVersion, customerId, requestHash: requestHash(checkout, customerId),
+        attemptKey: idempotencyKey, sessionDigest, sessionVersion, customerId, asGuest, requestHash: requestHash(checkout, customerId),
         expiresAt: Date.now() + ATTEMPT_LIFETIME,
       },
     });
@@ -37,9 +38,9 @@ async function verifyAccepted(strapi, order, actor, checkout) {
   const index = await strapi.db.query(INDEX).findOne({ where: { orderDocumentId } });
   const access = await authorize(strapi, index, actor);
   if (!["guest", "checkout"].includes(access.source) || access.access !== "manage") throw denied();
-  if (order.requestHash !== requestHash(checkout, access.customerId)) throw conflict();
   const event = await strapi.db.query(EVENT).findOne({ where: { orderDocumentId, revision: 1, kind: "created" } });
   if (!event?.receipt || event.receipt.transaction_id !== String(order.id)) throw unavailable();
+  if (!matchesAccepted(order.requestHash, checkout, access.customerId, event.receipt)) throw conflict();
   return { ok: true, ref: access.ref, status: order.orderStatus, revision: order.revision, receipt: event.receipt };
 }
 
@@ -55,8 +56,8 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
   const checkout = normalizeCheckout(input);
   let created;
   const result = await runTransaction(strapi, async (trx) => {
-    const attempt = await trx(strapi.db.metadata.get(ATTEMPT).tableName)
-      .where({ attempt_key: idempotencyKey }).forUpdate().first();
+    const table = strapi.db.metadata.get(ATTEMPT).tableName;
+    const attempt = await trx(table).where({ attempt_key: idempotencyKey }).forUpdate().first();
     const existing = await orderByKey(strapi, idempotencyKey);
     if (existing) {
       await verifyAccepted(strapi, existing, actor, checkout);
@@ -64,16 +65,32 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
     }
     if (!attempt || attempt.session_digest !== sessionDigest) throw denied();
     if (!enabled(strapi)) throw unavailable();
-    if (options.paused) throw new PortalError(503, "ORDERS_PAUSED");
-    if (options.rateLimited) throw new PortalError(429, "RATE_LIMITED");
-    if (Number(attempt.expires_at) <= Date.now()) throw changed();
-    const customerId = await checkoutCustomer(strapi, trx, customerSessionDigest, attempt.session_version, !attempt.customer_id);
+    const customerId = await checkoutCustomer(strapi, trx, customerSessionDigest, attempt.session_version, {
+      asGuest: attempt.as_guest, accountCookiePresent: options.accountCookiePresent,
+    });
     if (customerId !== attempt.customer_id) throw changed();
     const expiresAt = await guestSession(strapi, trx, sessionDigest);
-    if (attempt.request_hash !== requestHash(checkout, customerId)) throw conflict();
-    const order = await submission.run(checkout, () => strapi.documents(ORDER_UID).create({
-      data: orderData(checkout, idempotencyKey, customerId),
-    }));
+    // A retired hash cannot match a late submission. Report failure only after this transaction commits.
+    const retire = async (failure) => {
+      const count = await trx(table).where({ id: attempt.id }).update({ request_hash: "retired" });
+      if (count !== 1) throw unavailable();
+      return { failure };
+    };
+    if (Number(attempt.expires_at) <= Date.now() || attempt.request_hash !== requestHash(checkout, customerId)) {
+      return retire(new PortalError(409, "ATTEMPT_UNUSED"));
+    }
+    if (options.paused) throw new PortalError(503, "ORDERS_PAUSED");
+    if (options.rateLimited) throw new PortalError(429, "RATE_LIMITED");
+    let order;
+    try {
+      order = await strapi.db.savepoint(() => submission.run(checkout, () => strapi.documents(ORDER_UID).create({
+        data: orderData(checkout, idempotencyKey, customerId),
+      })));
+    } catch (error) {
+      if ((error instanceof PortalError && error.message === "TOTAL_CHANGED") ||
+          ["OUT_OF_STOCK", "PROMOCODE_INVALID"].includes(error.details?.code)) return retire(error);
+      throw error;
+    }
     const stored = await orderByKey(strapi, idempotencyKey);
     if (stored?.id !== order.id || !stored.stockReserved) throw unavailable();
     const owner = await recordOwner(strapi, stored, customerId);
@@ -85,6 +102,7 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
   }, {
     isSaved: async () => Boolean(created && (await orderByKey(strapi, idempotencyKey))?.documentId === created.documentId),
   });
+  if (result?.failure) throw result.failure;
   const stored = await orderByKey(strapi, idempotencyKey);
   if (!stored || (created && created.documentId !== stored.documentId)) throw unavailable();
   const saved = await verifyAccepted(strapi, stored, actor, checkout);

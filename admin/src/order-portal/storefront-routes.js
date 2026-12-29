@@ -19,20 +19,22 @@ const operations = {
       return { signedOut: true };
     }
     if (!checkout) return openGuest(strapi, sessionDigest, { create: create === true, renew: true });
-    return prepareCheckout(strapi, checkout, sessionDigest, customerSessionDigest, sessionVersion, { create: create === true, asGuest: body.asGuest === true });
+    return prepareCheckout(strapi, checkout, sessionDigest, customerSessionDigest, sessionVersion, {
+      create: create === true, asGuest: body.asGuest === true, accountCookiePresent: body.accountCookiePresent === true,
+    });
   },
   async portalSubmit(strapi, body) {
     const { checkout, sessionDigest, customerSessionDigest } = body;
     const saved = await submitOrder(strapi, checkout, sessionDigest, customerSessionDigest, {
+      accountCookiePresent: body.accountCookiePresent === true,
       paused: body.paused === true, rateLimited: body.rateLimited === true,
     });
-    if (saved.replayed) return saved;
     const order = await strapi.db.query(ORDER_UID).findOne({
-      where: { id: Number(saved.receipt.transaction_id) },
+      where: { id: Number(saved.receipt.transaction_id), ...(saved.replayed && { notifiedAt: { $null: true } }) },
       select: ["documentId", "name", "lastName", "phoneNumber", "address", "department", "deliveryType", "street",
         "house", "apartment", "order", "promocode", "promocodeDiscount", "notifiedAt"],
     });
-    return { ...saved, notification: order };
+    return order ? { ...saved, notification: order } : saved;
   },
   portalQuery: (strapi, body) => readOrder(strapi, body, body.ref),
   portalAction: (strapi, body) => body.command?.kind === "issueTransferCode"

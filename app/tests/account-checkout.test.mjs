@@ -1087,9 +1087,15 @@ function activeCheckout(t) {
       });
     return answers.shift();
   };
+  let alert;
   const render = () =>
     runner.render(() => {
       let view = CheckoutPage({
+        notices: {
+          reviewUnused: "unused",
+          reviewAccess: "access",
+          reviewSession: "session"
+        },
         portal: true,
         account: { authenticated: true, messages: {} }
       });
@@ -1101,12 +1107,16 @@ function activeCheckout(t) {
           activeRunner = runner;
         }
       }
-      const findSave = (node) =>
-        node?.type === "save"
+      const find = (node, match) =>
+        match(node)
           ? node.props
           : node?.props?.children &&
-            [node.props.children].flat().map(findSave).find(Boolean);
-      return findSave(view);
+            [node.props.children]
+              .flat()
+              .map((child) => find(child, match))
+              .find(Boolean);
+      alert = find(view, (node) => node?.props?.role === "alert");
+      return find(view, (node) => node?.type === "save");
     });
   assert.equal(render().checked, false);
   render().onChange(true);
@@ -1118,6 +1128,10 @@ function activeCheckout(t) {
     requests,
     customer,
     helpers,
+    alert: () => {
+      render();
+      return alert;
+    },
     entries: () => entries,
     switchBuyer: () => {
       generation++;
@@ -1335,4 +1349,40 @@ test("removing personal details immediately unlocks a pending completion", (t) =
   assert.equal(cleared.review, undefined);
   cleared.dismiss();
   assert.deepEqual(dialog.events, ["/", "close"]);
+});
+
+test("a definitively unused checkout waits for another confirmation before preparing a fresh order", async (t) => {
+  const checkout = activeCheckout(t);
+  const old = "v2." + "a".repeat(43);
+  checkout.helpers.savePendingOrderKey(old);
+  checkout.answers.push(
+    Response.json({ error: "ATTEMPT_UNUSED" }, { status: 409 })
+  );
+  await checkout.submit();
+  assert.equal(checkout.helpers.readPendingOrderKey(), null);
+  assert.equal(checkout.alert().children[0].props.children, "unused");
+  assert.deepEqual(checkout.events, ["/api/orders/session", "/api/sendOrder"]);
+  checkout.answers.push(Response.json({ ok: true, receipt: {} }));
+  await checkout.submit();
+  assert.ok(checkout.requests[2].body.checkout);
+  assert.notEqual(checkout.requests[3].body.idempotencyKey, old);
+  assert.equal(checkout.events.filter((e) => e === "purchase").length, 1);
+});
+
+test("unknown, unauthorized and incompatible responses keep the pending checkout", async (t) => {
+  const checkout = activeCheckout(t);
+  const old = "v2." + "a".repeat(43);
+  checkout.helpers.savePendingOrderKey(old);
+  for (const [status, error] of [
+    [403, "ORDER_ACCESS"],
+    [409, "ATTEMPT_CHANGED"],
+    [409, "UNKNOWN"],
+    [503, "ATTEMPT_UNUSED"],
+    [400, "INVALID_ORDER"]
+  ]) {
+    checkout.answers.push(Response.json({ error }, { status }));
+    await checkout.submit();
+    assert.equal(checkout.helpers.readPendingOrderKey(), old, error);
+  }
+  assert.equal(checkout.events.filter((e) => e === "/api/sendOrder").length, 5);
 });

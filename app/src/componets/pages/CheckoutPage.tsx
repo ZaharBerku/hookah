@@ -127,7 +127,9 @@ function useOrder({
 
   const [sending, setSending] = useState(false);
   const buyer = customer?.status === "ready" ? customer : null;
-  const [review, setReview] = useState<"session" | "access" | null>(null);
+  const [review, setReview] = useState<"session" | "access" | "unused" | null>(
+    null
+  );
   const [guestReview, setGuestReview] = useState<number | null>(null);
   const asGuest =
     !buyer && guestReview !== null && guestReview === (session?.key ?? 0);
@@ -165,6 +167,7 @@ function useOrder({
         setReview("session");
         return;
       }
+      if (review === "unused") setReview(null);
       const expectedTotal = cart.amountWithDiscount;
       const checkout = {
         ...toOrderContact(values),
@@ -271,10 +274,18 @@ function useOrder({
         notify(t("CheckOut.maybeAccepted"));
         return;
       }
-      if (
-        !(versioned && response.status === 400) &&
-        !shouldKeepIdempotencyKey(response.status, result.error)
-      ) {
+      const unused =
+        versioned &&
+        response.status === 409 &&
+        result.error === "ATTEMPT_UNUSED";
+      const finished = versioned
+        ? response.ok ||
+          unused ||
+          (response.status === 409 &&
+            ["TOTAL_CHANGED", "OUT_OF_STOCK"].includes(result.error)) ||
+          (response.status === 422 && result.error === "PROMOCODE_INVALID")
+        : !shouldKeepIdempotencyKey(response.status, result.error);
+      if (finished) {
         idempotencyKey.current = null;
         if (readPendingOrderKey() === key) clearPendingOrderKey();
       }
@@ -309,7 +320,10 @@ function useOrder({
         return;
       }
       if (session && !session.current()) return;
-      if (
+      if (unused) {
+        setReview("unused");
+        await refetchProductsInTheCart();
+      } else if (
         result.error === "ORDER_ACCESS" ||
         result.error === "ATTEMPT_CHANGED" ||
         (versioned && response.status === 400)
@@ -533,18 +547,22 @@ function CheckoutForm({
               className="rounded-lg text-sm focus-visible:outline-offset-4"
             >
               <p>
-                {order.review === "session"
-                  ? notices.reviewSession
-                  : notices.reviewAccess}
+                {order.review === "unused"
+                  ? notices.reviewUnused
+                  : order.review === "session"
+                    ? notices.reviewSession
+                    : notices.reviewAccess}
               </p>
-              <button
-                type="button"
-                className="min-h-11 font-medium underline underline-offset-4 disabled:opacity-60"
-                disabled={sending || customer?.status === "loading"}
-                onClick={order.startNew}
-              >
-                {buyer ? notices.startNew : notices.continueGuest}
-              </button>
+              {order.review !== "unused" && (
+                <button
+                  type="button"
+                  className="min-h-11 font-medium underline underline-offset-4 disabled:opacity-60"
+                  disabled={sending || customer?.status === "loading"}
+                  onClick={order.startNew}
+                >
+                  {buyer ? notices.startNew : notices.continueGuest}
+                </button>
+              )}
             </div>
           )}
         </OrderAmount>

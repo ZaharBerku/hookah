@@ -78,8 +78,7 @@ beforeEach(() => {
     calls.push({ url, body: JSON.parse(init.body), init });
     return Response.json({
       ...accepted,
-      customerId: "private",
-      notification: { phoneNumber: "private" }
+      customerId: "private"
     });
   };
 });
@@ -204,4 +203,85 @@ test("stripped private form markers and old pending keys cannot start a legacy p
   });
   assert.equal(lookups, 1);
   assert.deepEqual(result, { status: 409, body: { error: "ATTEMPT_CHANGED" } });
+});
+
+test("an authorized retry finishes a pending delivery without a sweep or publication", async () => {
+  const { submitCheckout } = load(resolve(src, "lib/checkoutV2.ts"));
+  const notification = {
+    name: "Buyer",
+    lastName: "Example",
+    phoneNumber: checkout.phone,
+    address: checkout.city,
+    department: checkout.warehouses,
+    order: [{ compositeId: "sku", name: "Coal", quantity: 1, price: 100 }]
+  };
+  globalThis.fetch = async () => Response.json({ ...accepted, notification });
+  const events = [];
+  const response = await submitCheckout(
+    new NextRequest(origin + "/api/sendOrder", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-customer-action": "1",
+        cookie,
+        origin
+      }
+    }),
+    checkout,
+    "127.0.0.1",
+    {
+      onOrderAccepted: () => events.push("publish"),
+      canSweep: () => true,
+      graphql: () => events.push("sweep"),
+      delivery: {
+        timeLeft: () => 60000,
+        callMs: 2000,
+        claimNotification: async (id, { parts }) => {
+          events.push(["claim", id, parts.length]);
+          return {
+            delivery: {
+              state: "next",
+              id: "a",
+              part: 1,
+              total: 1,
+              attempt: "b",
+              text: "pending part"
+            }
+          };
+        },
+        sendPart: async (text) => {
+          events.push(["send", text]);
+          return 123;
+        },
+        recordPart: async (id, { messageId }) => {
+          events.push(["record", id, messageId]);
+          return { state: "done" };
+        }
+      }
+    }
+  );
+  assert.deepEqual(await response.json(), accepted);
+  assert.deepEqual(events, [
+    ["claim", "42", 1],
+    ["send", "pending part"],
+    ["record", "42", 123]
+  ]);
+});
+
+test("a disabled storefront never forwards account proof when submitting a guest checkout", async () => {
+  process.env.CUSTOMER_ACCOUNT_ENABLED = "false";
+  await post(checkout);
+  assert.equal(calls[0].body.customerSessionDigest, undefined);
+  assert.equal(calls[0].body.accountCookiePresent, true);
+});
+
+test("a retired attempt reaches the form without private order data", async () => {
+  globalThis.fetch = async () =>
+    Response.json(
+      { error: "ATTEMPT_UNUSED", ...accepted, customerId: "private" },
+      { status: 409 }
+    );
+  const response = await post(checkout);
+  assert.equal(response.status, 409);
+  assert.deepEqual(await response.json(), { error: "ATTEMPT_UNUSED" });
 });

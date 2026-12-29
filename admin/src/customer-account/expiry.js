@@ -6,7 +6,9 @@ const { lockEmail } = require("./limits");
 
 async function purgeExpired(strapi) {
   const expired = { expiresAt: { $lte: Date.now() } };
-  for (const uid of [LIMIT, SESSION, GUEST_SESSION, ATTEMPT]) {
+  // Keep proof of an unused checkout for a day after its submission window closes.
+  await strapi.db.query(ATTEMPT).deleteMany({ where: { expiresAt: { $lte: Date.now() - 86400000 } } });
+  for (const uid of [LIMIT, SESSION, GUEST_SESSION]) {
     await strapi.db.query(uid).deleteMany({ where: expired });
   }
   const challenges = strapi.db.query(CHALLENGE);

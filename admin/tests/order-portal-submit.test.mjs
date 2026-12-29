@@ -32,7 +32,13 @@ test("call keeps processing and paused recovery uses the accepted receipt", asyn
   assert.equal(saved.status, PROCESSING);
   assert.equal(saved.receipt.value, 100);
   assert.deepEqual((await submit(undefined, undefined, {}, { paused: true })).receipt, saved.receipt);
-  for (const field of [{ paymentMethod: "transfer" }, { comment: "Changed" }, { expectedTotal: 900 },
+  for (const quote of [{ expectedTotal: 900 }, { expectedTotal: 0 }, { locale: "ru" }]) {
+    const replay = await submit(undefined, undefined, quote);
+    assert.equal(replay.replayed, true);
+    assert.deepEqual(replay.receipt, saved.receipt);
+  }
+  for (const field of [{ paymentMethod: "transfer" }, { comment: "Changed" }, { name: "Changed" },
+    { phone: "+380 67 555 67 89" }, { items: [{ compositeId: saved.receipt.items[0].item_id, quantity: 2 }] },
     { contactMode: "noCall" }, { terms: { accepted: true, revision: "changed", locale: "uk" } },
     { otherRecipient: { name: "Recipient", lastName: "Other", phone: "+380 67 888 88 88" } }]) {
     await assert.rejects(submit(undefined, undefined, field), /ATTEMPT_CHANGED/);
@@ -73,11 +79,14 @@ test("TOTAL_CHANGED and competing buyers of the last item leave exactly one rese
   const changed = await app.prepare({ items, expectedTotal: 99 });
   const before = await f.orderCount();
   await assert.rejects(changed.submit(), /TOTAL_CHANGED/);
+  await assert.rejects(changed.submit(), /ATTEMPT_UNUSED/);
   assert.deepEqual(await f.stock(product), [1, 1, 1, 1]);
   const buyers = await Promise.all([app.prepare({ items }), app.prepare({ items })]);
   const results = await Promise.allSettled(buyers.map((buyer) => buyer.submit()));
   assert.equal(results.filter((r) => r.status === "fulfilled").length, 1);
-  assert.equal(results.find((r) => r.status === "rejected").reason.details.code, "OUT_OF_STOCK");
+  const loser = results.findIndex((r) => r.status === "rejected");
+  assert.equal(results[loser].reason.details.code, "OUT_OF_STOCK");
+  await assert.rejects(buyers[loser].submit(), /ATTEMPT_UNUSED/);
   assert.equal(await f.orderCount(), before + 1);
   assert.deepEqual(await f.stock(product), [0, 0, 0, 0]);
 });
@@ -214,5 +223,115 @@ test("the agreed promocode threshold, consent and confirmed price survive later 
   await strapi.documents("api::promocode.promocode").update({
     documentId: promo.documentId, data: { minAmount: 500 }, status: "published",
   });
-  assert.equal((await submit()).receipt.value, 80);
+  const translated = { ...terms, locale: "ru" };
+  const recovered = await submit(undefined, undefined, { expectedTotal: 100, locale: "ru", terms: translated });
+  assert.deepEqual(recovered.receipt, first.receipt);
+  await assert.rejects(submit(undefined, undefined, { terms: { ...terms, revision: "new" } }), /ATTEMPT_CHANGED/);
+});
+
+test("only the preparing actor can retire an unused attempt and a late original cannot commit", async () => {
+  const { f } = app;
+  const owner = await app.account();
+  const other = await app.account();
+  const before = await f.orderCount();
+  for (const edit of [{ city: "New city" }, { expectedTotal: 90 }, { locale: "ru" }]) {
+    const { submit, guest, checkout } = await app.prepare({}, digest(), owner);
+    await assert.rejects(submit(guest, undefined, {}, { paused: true }), /ORDERS_PAUSED/);
+    await assert.rejects(submit(digest(), undefined, edit), /ORDER_ACCESS/);
+    await assert.rejects(submit(guest, other.sessionDigest, edit), /SESSION_CHANGED/);
+    await assert.rejects(submit(guest, undefined, edit), /ATTEMPT_UNUSED/);
+    await assert.rejects(submit(), /ATTEMPT_UNUSED/);
+    assert.deepEqual(await f.stock(checkout.items[0].compositeId), [2, 2, 2, 2]);
+  }
+  assert.equal(await f.orderCount(), before);
+});
+
+test("expiry cleanup keeps proof of recent uncommitted attempts only for their device", async () => {
+  const { ATTEMPT } = await import("../src/order-portal/types.js");
+  const { purgeExpired } = await import("../src/customer-account/expiry.js");
+  const { checkout, submit } = await app.prepare();
+  const attempts = app.strapi.db.query(ATTEMPT);
+  const where = { attemptKey: checkout.idempotencyKey };
+  await attempts.update({ where, data: { expiresAt: Date.now() - 60_000 } });
+  await purgeExpired(app.strapi);
+  await assert.rejects(submit(digest()), /ORDER_ACCESS/);
+  await assert.rejects(submit(), /ATTEMPT_UNUSED/);
+  await attempts.update({ where, data: { expiresAt: Date.now() - 2 * 86400000 } });
+  await purgeExpired(app.strapi);
+  await assert.rejects(submit(), /ORDER_ACCESS/);
+});
+
+test("a correction racing the original cannot report an unused key for a committed order", async () => {
+  const { f } = app;
+  for (const first of [true, false]) {
+    const { submit, checkout } = await app.prepare();
+    const before = await f.orderCount();
+    const edit = () => submit(undefined, undefined, { city: "Different" });
+    const results = await Promise.allSettled(first ? [edit(), submit()] : [submit(), edit()]);
+    const [original, changed] = first ? results.reverse() : results;
+    assert.equal(changed.status, "rejected");
+    if (original.status === "fulfilled") {
+      assert.match(changed.reason.message, /ATTEMPT_CHANGED/);
+      assert.deepEqual((await submit()).receipt, original.value.receipt);
+      assert.equal(await f.orderCount(), before + 1);
+    } else {
+      assert.match(changed.reason.message, /ATTEMPT_UNUSED/);
+      assert.match(original.reason.message, /ATTEMPT_UNUSED/);
+      await assert.rejects(submit(), /ATTEMPT_UNUSED/);
+      assert.equal(await f.orderCount(), before);
+      assert.deepEqual(await f.stock(checkout.items[0].compositeId), [2, 2, 2, 2]);
+    }
+  }
+});
+
+test("disabled accounts require an explicit guest review and never change a prepared owner", async () => {
+  const { prepareCheckout, submitOrder } = await import("../src/order-portal/submit.js");
+  const { strapi } = app;
+  const owner = await app.account();
+  const guest = digest();
+  const privateDraft = await app.prepare({}, guest, owner);
+  const publicDraft = await app.prepare({}, guest);
+  const body = await app.form();
+  const review = (asGuest) => prepareCheckout(strapi, body, guest, owner.sessionDigest, undefined, { asGuest });
+  strapi.config.set("customer-account.enabled", false);
+  try {
+    await assert.rejects(privateDraft.submit(), /SESSION_CHANGED/);
+    await assert.rejects(publicDraft.submit(guest, owner.sessionDigest), /SESSION_CHANGED/);
+    await assert.rejects(review(false), /SESSION_CHANGED/);
+    const draft = await review(true);
+    const saved = await submitOrder(strapi, { ...body, idempotencyKey: draft.idempotencyKey }, guest, owner.sessionDigest);
+    const index = await strapi.db.query(INDEX).findOne({ where: { ref: saved.ref } });
+    assert.equal(index.customerId, null);
+    assert.equal(index.source, "guest");
+  } finally {
+    strapi.config.set("customer-account.enabled", true);
+  }
+  await assert.rejects(review(true), /SESSION_CHANGED/);
+  const disabledWeb = { accountCookiePresent: true };
+  await assert.rejects(publicDraft.submit(guest, undefined, {}, disabledWeb), /SESSION_CHANGED/);
+  await assert.rejects(prepareCheckout(strapi, body, guest, undefined, undefined, disabledWeb), /SESSION_CHANGED/);
+  const explicit = await prepareCheckout(strapi, body, guest, undefined, undefined, { ...disabledWeb, asGuest: true });
+  const guestCheckout = { ...body, idempotencyKey: explicit.idempotencyKey };
+  await assert.rejects(submitOrder(strapi, guestCheckout, guest, owner.sessionDigest), /SESSION_CHANGED/);
+  const accepted = await submitOrder(strapi, guestCheckout, guest, undefined, disabledWeb);
+  const index = await strapi.db.query(INDEX).findOne({ where: { ref: accepted.ref } });
+  assert.equal(index.customerId, null);
+  assert.equal(index.source, "guest");
+});
+
+test("a rejected retirement commit cannot grant permission to start over", async () => {
+  const { strapi, f } = app;
+  const { submit } = await app.prepare();
+  const db = strapi.db.connection;
+  const before = await f.orderCount();
+  await db.raw("create function reject_retirement() returns trigger language plpgsql as $$ begin raise exception 'rejected retirement'; end $$");
+  try {
+    await db.raw("create constraint trigger reject_retirement after update on order_attempts deferrable initially deferred for each row execute function reject_retirement()");
+    await assert.rejects(submit(undefined, undefined, { city: "Other" }), /rejected retirement/);
+  } finally {
+    await db.raw("drop trigger if exists reject_retirement on order_attempts");
+    await db.raw("drop function reject_retirement()");
+  }
+  assert.equal(await f.orderCount(), before);
+  assert.equal((await submit()).replayed, false);
 });

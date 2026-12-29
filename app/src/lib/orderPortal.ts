@@ -3,6 +3,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import {
+  accountEnabled,
   accountError,
   privateJson,
   readAccountInput,
@@ -89,6 +90,7 @@ const errorSchema = z.object({
     "ORDER_ACCESS",
     "SESSION_CHANGED",
     "ATTEMPT_CHANGED",
+    "ATTEMPT_UNUSED",
     "INVALID_ACTION",
     "STALE_ORDER",
     "ACTION_CONFLICT",
@@ -127,6 +129,12 @@ export function orderError(status: number, data: unknown, retry?: number) {
   return response;
 }
 
+export function orderCustomer(request: NextRequest) {
+  const digest = sessionDigest(request);
+  if (digest && !accountEnabled()) return { accountCookiePresent: true };
+  return { customerSessionDigest: digest };
+}
+
 export async function revokeOrderSession(request: NextRequest) {
   const guest = orderSession(request);
   if (!guest) return;
@@ -161,7 +169,7 @@ export const orderOperation =
         ...parsed.data,
         ip: ipAddress(request) ?? "127.0.0.1",
         sessionDigest: guest.sessionDigest,
-        customerSessionDigest: sessionDigest(request),
+        ...orderCustomer(request),
         ...(establishing && { create: guest.create })
       });
       const body = await result.json();

@@ -34,6 +34,7 @@ function lines(items) {
   return [...merged].sort(([a], [b]) => a < b ? -1 : 1).map(([compositeId, quantity]) => ({ compositeId, quantity }));
 }
 
+const locales = ["uk", "ru"];
 const fields = new Set([
   "version", "name", "lastName", "phone", "locale", "items", "promocode", "city", "deliveryType", "warehouses",
   "street", "house", "apartment", "comment", "terms", "contactMode", "paymentMethod", "otherRecipient",
@@ -43,7 +44,7 @@ const fields = new Set([
 function normalizeCheckout(input) {
   if (input?.version !== 2 || Object.keys(input).some((field) => !fields.has(field))) invalid("version");
   const { locale, deliveryType, expectedTotal, contactMode, paymentMethod, terms } = input;
-  if (!["uk", "ru"].includes(locale)) invalid("locale");
+  if (!locales.includes(locale)) invalid("locale");
   if (!["call", "noCall"].includes(contactMode)) invalid("contactMode");
   if (paymentMethod != null && !["cod", "transfer"].includes(paymentMethod)) invalid("paymentMethod");
   if (input.telegramIntent != null) invalid("telegramIntent");
@@ -67,6 +68,14 @@ function normalizeCheckout(input) {
 
 const requestHash = (checkout, customerId = null) => "v2." + hash(JSON.stringify([customerId, checkout]));
 
+// Recover the original full hash with the accepted quote and either supported display locale.
+function matchesAccepted(acceptedHash, checkout, customerId, receipt) {
+  return locales.some((locale) => requestHash({
+    ...checkout, locale, expectedTotal: receipt.value,
+    terms: checkout.terms && { ...checkout.terms, locale },
+  }, customerId) === acceptedHash);
+}
+
 function orderData(checkout, idempotencyKey, customerId) {
   const automatic = checkout.contactMode === "noCall";
   return {
@@ -82,4 +91,4 @@ function orderData(checkout, idempotencyKey, customerId) {
   };
 }
 
-module.exports = { normalizeCheckout, orderData, requestHash };
+module.exports = { matchesAccepted, normalizeCheckout, orderData, requestHash };

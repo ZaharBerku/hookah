@@ -10,17 +10,22 @@ const SWITCH_TYPES = new Set(["radio", "checkbox"]);
 const PRICING_ORDER = ["card", "variant", "ambiguous"];
 const INVISIBLE = /[\u200b-\u200d\u2060\ufeff]/g;
 const SKU_EDGES = /^[\s\u200b-\u200d\u2060]+|[\s\u200b-\u200d\u2060]+$/g;
-const NUMBER = "\\d[\\d \\u00a0\\u2009\\u202f]*(?:[.,]\\d+)?";
+// Stands where a fragment that is not rendered begins or ends: a word may end there, and an amount may run on across it.
+const MARK = "\u2060";
+const GAP = `[\\s${MARK}]*`;
+const NUMBER = `\\d[\\d \\u00a0\\u2009\\u202f${MARK}]*(?:[.,]${MARK}*\\d+)?`;
 const SIGN = "[+\\u2212\\u2013-]";
 const escaped = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const alternatives = (values) => values.map(escaped).join("|");
+const across = (word) => [...word].map(escaped).join(`${MARK}*`);
 const CURRENCY = alternatives(LABELS.currency);
-const moneyPattern = (after, before) => new RegExp(`(${SIGN}\\s*)?(?:${NUMBER}\\s*(?:${after})|(?:${before})\\s*${NUMBER})`, "giu");
+const moneyPattern = (after, before) => new RegExp(`(${SIGN}${GAP})?(?:${NUMBER}${GAP}(?:${after})|(?:${before})${GAP}${NUMBER})`, "giu");
 const MONEY = moneyPattern(CURRENCY, CURRENCY);
 // In a code the letters of a currency name that run on into other letters are part of the code.
-const worded = (edge) => LABELS.currency.map((name) => (/^\p{L}+$/u.test(name) ? edge(escaped(name)) : escaped(name))).join("|");
+const worded = (edge) => LABELS.currency.map((name) => (/^\p{L}+$/u.test(name) ? edge(across(name)) : escaped(name))).join("|");
 const CODE_MONEY = moneyPattern(worded((name) => `${name}(?!\\p{L})`), worded((name) => `(?<!\\p{L})${name}`));
-const SIGNED_PERCENT = new RegExp(`${SIGN}\\s*${NUMBER}\\s*%`, "gu");
+const SIGNED_PERCENT = new RegExp(`${SIGN}${GAP}${NUMBER}${GAP}%`, "gu");
+const MARKED_SPACE = new RegExp(`${MARK}*(?:\\s${MARK}*)+`, "g");
 const AMOUNT = new RegExp(`^${SIGN}?\\s*${NUMBER}$`, "u");
 const PLUS_NUMBER = /(?:^|[\s([])\+\s*\d/u;
 const WORD = /\p{L}+/gu;
@@ -44,7 +49,9 @@ const COLUMN_KINDS = new Map(
 const namesOf = (kind) => [...COLUMN_KINDS].flatMap(([name, value]) => (value === kind ? [name] : []));
 const SURCHARGE_WORDS = new Set(namesOf("surcharge"));
 const PRICE_WORDS = new Set(namesOf("price"));
-const PRICED_NUMBER = new RegExp(`(?<!\\p{L})(?:${alternatives(namesOf("price"))})[^\\p{L}\\d]{0,3}\\d`, "u");
+const wordsOf = (kind) => `(?<!\\p{L})(?:${namesOf(kind).map(across).join("|")})`;
+const SURCHARGE = new RegExp(`${wordsOf("surcharge")}(?!\\p{L})`, "u");
+const PRICED_NUMBER = new RegExp(`${wordsOf("price")}(?:${MARK}*[^\\p{L}\\d${MARK}]){0,3}${MARK}*\\d`, "u");
 const CURRENCY_MARK = new RegExp(`(?<!\\p{L})(?:${CURRENCY})(?!\\p{L})`, "iu");
 
 const hasClass = (node, name) => Boolean(node.attribs?.class?.split(/\s+/).includes(name));
@@ -112,7 +119,7 @@ const moneyLevel = (text, code = false) => {
   if (amounts.length > 0) levels.push(amounts.some(([, sign]) => !sign) ? "ambiguous" : "variant");
   if (text.match(SIGNED_PERCENT)) levels.push("variant");
   const rest = optionKey(text.replace(money, " ").replace(SIGNED_PERCENT, " "));
-  const surcharge = (rest.match(WORD) ?? []).some((word) => SURCHARGE_WORDS.has(word));
+  const surcharge = SURCHARGE.test(rest);
   if (surcharge) levels.push("variant");
   if (PRICED_NUMBER.test(rest) || (!code && !surcharge && PLUS_NUMBER.test(rest))) levels.push("ambiguous");
   return worst(levels);
@@ -200,50 +207,57 @@ const shownRuns = (cell, doubtful = false) => {
   return { runs: textRuns(cell, [""], null, omit), unclear };
 };
 
-// The text of a cell as written, run by run: `own` marks the parts a fragment that may not show holds, tags and all.
-// Fragments side by side make one part; its `apart` text sets the letters of one apart from the letters of the next.
-const writtenParts = (node, cell, runs, own = null) => {
-  const text = node.type === "text" ? node.data.replace(INVISIBLE, "") : "";
-  const parts = runs[runs.length - 1];
-  const last = parts[parts.length - 1];
-  if (text && last && !last.own === !own) {
-    const next = last.own !== own && LETTER_LAST.test(last.end) && LETTER_FIRST.test(text) ? ` ${text}` : text;
-    Object.assign(last, { text: last.text + text, apart: last.apart + next, end: text, own });
-  } else if (text) parts.push({ text, apart: text, end: text, own });
-  if (node.type !== "tag") return runs;
-  const inline = INLINE.test(node.name);
-  if (!inline) runs.push([]);
-  const inside = own ?? (node !== cell && rendering(node) !== "shown" ? node : null);
-  for (const child of node.children ?? []) writtenParts(child, cell, runs, inside);
-  if (!inline) runs.push([]);
-  return runs;
+// The text of a cell as written, with a mark at each edge of a fragment that is not rendered and holds text. A code
+// shown on both sides of such fragments gets no word edge from them: a letter no label holds stands where letters meet.
+const writtenText = (cell) => {
+  const runs = [[]];
+  let [edge, added] = [false, 0];
+  const add = (data, own) => {
+    const text = data.replace(INVISIBLE, "");
+    const pieces = runs[runs.length - 1];
+    const last = pieces[pieces.length - 1];
+    if (!text) return;
+    if (last && last.own === own && !(own && edge)) last.text += text;
+    else pieces.push({ text, own });
+    [edge, added] = [false, added + 1];
+  };
+  const walk = (node, own) => {
+    if (node.type === "text") add(node.data, own);
+    if (node.type !== "tag") return;
+    const inline = INLINE.test(node.name);
+    const apart = node !== cell && rendering(node) !== "shown";
+    const [open, before] = [edge, added];
+    if (!inline) runs.push([]);
+    edge ||= apart;
+    for (const child of node.children ?? []) walk(child, own || apart);
+    if (apart) edge = added > before || open;
+    if (!inline) runs.push([]);
+  };
+  walk(cell, false);
+  const written = (pieces) => {
+    const texts = pieces.map(({ text }) => text);
+    let last = null;
+    pieces.forEach(({ text, own }, index) => {
+      if (own) return;
+      if (last !== null && LETTER_LAST.test(pieces[last].text) && LETTER_FIRST.test(text)) {
+        if (LETTER_FIRST.test(pieces[last + 1].text)) texts[last] += CODE_LETTER;
+        if (LETTER_LAST.test(pieces[index - 1].text)) texts[index] = CODE_LETTER + texts[index];
+      }
+      last = index;
+    });
+    return texts.join(MARK);
+  };
+  return runs.map(written).join(" ").replace(MARKED_SPACE, " ").trim();
 };
 
-// Where letters of such a fragment meet letters beside it, the fragment is read apart. Text that runs on into a letter
-// past the fragment is no word of its own there, so a letter no label holds stands at its edge.
-const fragmentsApart = (runs, read) =>
-  runs
-    .map((parts) =>
-      parts
-        .map(({ text, own, [read]: written }, index) => {
-          if (!LETTER_LAST.test(text) || !LETTER_FIRST.test(parts[index + 1]?.text ?? "")) return written;
-          const shown = parts[own ? index - 1 : index + 2]?.text ?? "";
-          const edge = (own ? LETTER_LAST : LETTER_FIRST).test(shown) ? CODE_LETTER : "";
-          return own ? `${written} ${edge}` : `${written}${edge} `;
-        })
-        .join("")
-    )
-    .join(" ");
-
-// A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, and as written:
-// there as one text and with the fragments that may not show apart from the letters they stand against.
+// A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, as written and
+// by its hints. The text as written with what is not rendered marked off is read beside these and hides none of them.
 const skuLevel = (cell) => {
   const { runs, unclear } = shownRuns(cell);
   const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), textRuns(cell, [""])].map((read) => read.join(" "));
-  const written = writtenParts(cell, cell, [[]]);
-  const apart = ["text", "apart"].map((read) => fragmentsApart(written, read));
-  const level = worst([...texts, ...apart, ...hintTexts(cell)].map((text) => moneyLevel(clean(text), true)));
-  return level === "card" ? moneyLevel(clean(flatText(cell, null, true)), true) : level;
+  const level = worst([...texts, ...hintTexts(cell)].map((text) => moneyLevel(clean(text), true)));
+  const joined = level === "card" ? moneyLevel(clean(flatText(cell, null, true)), true) : level;
+  return worst([joined, moneyLevel(writtenText(cell), true)]);
 };
 
 const cellLevel = (kind, cell) => {

@@ -57,6 +57,13 @@ const kopOf = (value) => {
   return Number.isSafeInteger(kop) && kop > 0 ? kop : null;
 };
 
+// An accounting cost of zero is a real cost; a dealer price of zero is not a price.
+const accountingKopOf = (value) => {
+  if (value === null || value === undefined || (typeof value === "string" && value.trim() === "")) return null;
+  const kop = Math.round(Number(value) * 100);
+  return Number.isSafeInteger(kop) && kop >= 0 ? kop + 0 : null;
+};
+
 const textOf = (value) => (typeof value === "string" && value.trim() !== "" ? value.trim() : null);
 
 const isRunFresh = (status) => FRESH_RUN_STATUSES.has(status);
@@ -64,19 +71,24 @@ const isRunFresh = (status) => FRESH_RUN_STATUSES.has(status);
 const isSupplied = (key) => key !== null && key !== undefined;
 
 // A product is the one document with a row that carries every key the line supplies.
+// `named` lists the products the keys point at when they do not settle on one.
 const identify = (line, catalog) => {
   const supplied = [
     ...(isSupplied(line.odId) ? [["odId", catalog.byOdId]] : []),
     ...(isSupplied(line.compositeId) ? [["compositeId", catalog.byCompositeId]] : []),
   ];
   if (supplied.length === 0) return { reason: MANUAL.noIdentity };
+  const namedBy = (documentId) => supplied.filter(([key, index]) => (index.get(line[key]) ?? []).includes(documentId)).map(([key]) => key);
   const known = [...new Set(supplied.flatMap(([key, index]) => index.get(line[key]) ?? []))];
   if (known.length === 0) return { reason: MANUAL.notFound };
   const matching = known.filter((documentId) =>
     catalog.rows.get(documentId).some((row) => supplied.every(([key]) => row[key] === line[key]))
   );
   if (matching.length === 1) return { documentId: matching[0] };
-  return { reason: matching.length > 1 ? MANUAL.ambiguous : MANUAL.conflict };
+  return {
+    reason: matching.length > 1 ? MANUAL.ambiguous : MANUAL.conflict,
+    named: known.map((documentId) => ({ documentId, matchedBy: namedBy(documentId) })),
+  };
 };
 
 // Ukrainian and published first, as the supplier watch names a product.
@@ -97,7 +109,7 @@ const heldUntil = (rows, time) => {
 
 // The drafts hold the cost the admin panel shows; the published rows count only when no draft has one.
 const purchasePriceOf = (rows) => {
-  const costs = (list) => [...new Set(list.map((row) => kopOf(row.purchasePrice)).filter((kop) => kop !== null))];
+  const costs = (list) => [...new Set(list.map((row) => accountingKopOf(row.purchasePrice)).filter((kop) => kop !== null))];
   const drafts = costs(rows.filter((row) => !row.publishedAt));
   const known = drafts.length > 0 ? drafts : costs(rows.filter((row) => row.publishedAt));
   return { kop: known.length === 1 ? known[0] : null, conflict: known.length > 1 };
@@ -109,54 +121,79 @@ const stockOf = (rows) => {
   return stocks.size === 1 && Number.isInteger(stock) && stock >= 0 ? stock : null;
 };
 
-const safeUrl = (adapter, raw) => {
-  if (typeof raw !== "string" || !ADAPTER_NAMES.includes(adapter)) return null;
-  let url;
+const SCRIPT_SEGMENT = /\.php$/i;
+
+const segmentsOf = (href) => new URL(href).pathname.split("/").filter(Boolean);
+
+// The card's own page: the address the adapter itself would store, below the site root, and for a supplier
+// whose card addresses carry the card number, with the number of this card.
+const safeUrl = (adapterName, raw, externalId) => {
+  if (typeof raw !== "string" || !ADAPTER_NAMES.includes(adapterName)) return null;
+  const adapter = getAdapter(adapterName);
   try {
-    url = new URL(raw);
+    const url = new URL(raw);
+    if (url.protocol !== "https:" || url.username || url.password || url.port || /[?#]/.test(url.href)) return null;
+    if (adapter.normalizeUrl(raw) !== url.href) return null;
+    const segments = segmentsOf(url.href);
+    if (segments.length <= segmentsOf(adapter.normalizeUrl(adapter.baseUrl)).length) return null;
+    if (segments.some((segment) => SCRIPT_SEGMENT.test(segment))) return null;
+    if (adapter.externalIdFromUrl) {
+      const cardId = adapter.externalIdFromUrl(url.href);
+      if (cardId === null || cardId !== String(externalId)) return null;
+    }
+    return url.href;
   } catch {
     return null;
   }
-  const plain =
-    url.protocol === "https:" &&
-    url.hostname === new URL(getAdapter(adapter).baseUrl).hostname &&
-    !url.username &&
-    !url.password &&
-    !url.port &&
-    !/[?#]/.test(url.href);
-  return plain ? url.href : null;
 };
 
-// A run started after the last full one has its outcome only in the supplier's latest run status.
+const cardUrl = (link) => safeUrl(link.supplier?.adapter, link.item?.url, link.item?.externalId);
+
+// The dealer check stored for this very card, whatever came of the run that made it.
+const ownEvidence = (link) => {
+  const { item, supplier } = link;
+  const evidence = item.dealerEvidence;
+  if (evidence === null || typeof evidence !== "object" || Array.isArray(evidence)) return null;
+  const sameCard =
+    evidence.supplierDocumentId === supplier.documentId &&
+    evidence.adapter === supplier.adapter &&
+    evidence.externalId === String(item.externalId);
+  return sameCard && stampOf(evidence.runAt) !== null ? evidence : null;
+};
+
+const observedAt = (item) => Math.max(toTime(item.lastSeenAt) ?? 0, toTime(item.lastPageAt) ?? 0);
+
+// A run confirms its checks only when it ends usable and still holds the supplier: the card of a run that
+// failed, was blocked or lost the supplier stays unknown however many later runs start and end.
+const unconfirmedRun = (link) => {
+  const evidence = ownEvidence(link);
+  if (!evidence || isRunFresh(evidence.runStatus)) return null;
+  const runAt = stampOf(evidence.runAt);
+  if (observedAt(link.item) < runAt) return null;
+  const { supplier } = link;
+  return toTime(supplier.lastRunAt) === runAt && supplier.lastRunStatus === "running" ? "run-unfinished" : "run-failed";
+};
+
+// A card without a check of its own has the outcome of the run that saw it only in the supplier's latest status.
 const unfinishedRun = (link) => {
   const { item, supplier } = link;
   const latestRun = toTime(supplier.lastRunAt);
   if (latestRun === null || latestRun === toTime(supplier.lastFullRunAt)) return null;
-  const observedAt = Math.max(toTime(item.lastSeenAt) ?? 0, toTime(item.lastPageAt) ?? 0);
-  if (observedAt < latestRun || isRunFresh(supplier.lastRunStatus)) return null;
+  if (observedAt(item) < latestRun || isRunFresh(supplier.lastRunStatus)) return null;
   return supplier.lastRunStatus === "running" ? "run-unfinished" : "run-failed";
 };
 
-// The dealer check of this very card, written by the last full run or a later run that did not fail.
+// The confirmed check of this card, made by the last full run or a later one, no later than the card was seen.
 const currentEvidence = (link) => {
   const { item, supplier } = link;
-  const evidence = item.dealerEvidence;
-  if (evidence === null || typeof evidence !== "object" || Array.isArray(evidence)) return null;
-  if (
-    evidence.supplierDocumentId !== supplier.documentId ||
-    evidence.adapter !== supplier.adapter ||
-    evidence.externalId !== String(item.externalId)
-  ) {
-    return null;
-  }
+  const evidence = ownEvidence(link);
+  if (!evidence || !isRunFresh(evidence.runStatus)) return null;
   const runAt = stampOf(evidence.runAt);
   const fullRun = toTime(supplier.lastFullRunAt);
   const latestRun = toTime(supplier.lastRunAt);
-  if (runAt === null || fullRun === null || runAt < fullRun) return null;
-  if (runAt > fullRun) {
-    if (latestRun === null || runAt > latestRun) return null;
-    if (runAt === latestRun && !isRunFresh(supplier.lastRunStatus)) return null;
-  }
+  const seenAt = toTime(item.lastSeenAt);
+  if (fullRun === null || runAt < fullRun || latestRun === null || runAt > latestRun) return null;
+  if (seenAt === null || seenAt < runAt) return null;
   const readAt = (field) => {
     const time = stampOf(evidence[field]);
     return time !== null && time >= runAt ? new Date(time).toISOString() : null;
@@ -205,8 +242,10 @@ const variantOf = (link, evidence) => {
     id: typeof option === "string" ? null : option?.id,
   }));
   if (!link.option) {
+    // The dealer's own word that the card has a choice holds whether or not its price or run was confirmed.
     const hasChoice =
       listed.some(({ key }) => key) ||
+      ownEvidence(link)?.choice === true ||
       (Array.isArray(evidence?.colors) && evidence.colors.length > 0) ||
       evidence?.priceScope === "card" ||
       evidence?.priceScope === "variantRequired";
@@ -234,21 +273,25 @@ const sourceOf = (link) => {
   return DEALER_SOURCES.get(adapter) ?? adapter;
 };
 
-const candidateOf = (link, reason, detail = null) => ({
-  source: sourceOf(link),
-  supplierId: link.supplier?.documentId ?? null,
-  itemId: link.item?.documentId ?? null,
-  option: link.option ?? null,
-  url: safeUrl(link.supplier?.adapter, link.item?.url),
-  reason,
-  detail,
-});
+const candidateOf = (link, reason, detail = null) => {
+  const url = cardUrl(link);
+  return {
+    source: sourceOf(link),
+    supplierId: link.supplier?.documentId ?? null,
+    itemId: link.item?.documentId ?? null,
+    option: link.option ?? null,
+    url,
+    reason,
+    detail,
+    warnings: link.item && url === null ? [WARNING.link] : [],
+  };
+};
 
 const availability = (link, time) => {
   if (!link.item || !link.supplier) return [REJECTED.unknown, "link-broken"];
   const unused = unusedReason(link, false);
   if (unused && unused !== REPORT_MODE) return [unused, null];
-  const stale = otherSupplierStaleReason(link, time) ?? unfinishedRun(link);
+  const stale = otherSupplierStaleReason(link, time) ?? unconfirmedRun(link) ?? unfinishedRun(link);
   const verdict = linkVerdict({ ...link, fresh: stale === null });
   if (verdict.state === "stale") return [REJECTED.unknown, stale];
   if (verdict.state === "out") return [REJECTED.out, verdict.reason];
@@ -281,7 +324,7 @@ const judge = (link, time, catalog, purchase) => {
     option,
     colorSku,
     skuStatus,
-    url: safeUrl(adapter, item.url),
+    url: cardUrl(link),
     checkedAt: isoOf(item.lastPageAt),
     tableCheckedAt,
     ...priceOf(link, evidence),
@@ -326,7 +369,8 @@ const ownOffer = (purchase) => ({
   keepCost: false,
 });
 
-const resolveProduct = ({ documentId, lines, order, catalog, time }) => {
+// Every card of a product, judged: `usable` may be bought from, `reports` and `candidates` are only shown.
+const judgeProduct = (documentId, catalog, time) => {
   const rows = catalog.rows.get(documentId);
   const purchase = purchasePriceOf(rows);
   const judged = rankLinks(catalog.links.get(documentId) ?? []).map((link) => judge(link, time, catalog, purchase));
@@ -337,12 +381,32 @@ const resolveProduct = ({ documentId, lines, order, catalog, time }) => {
     if (entry.rejected) return [entry.rejected];
     return doubled.has(entry) ? [candidateOf(entry.link, REJECTED.severalCards)] : [];
   });
-  const reportOffers = reports.kept.map(({ offer }) => ({ ...offer, reason: REPORT_MODE }));
+  const referenceOf = (reason) => ({ offer, warnings }) => ({ ...offer, reason, warnings });
+  return {
+    rows,
+    purchase,
+    linked: judged.length > 0,
+    usable: usable.kept,
+    available: usable.kept.map(({ link }) => candidateOf(link, null)),
+    candidates,
+    ownReferences: usable.kept.map(referenceOf("own-stock")),
+    reportOffers: reports.kept.map(referenceOf(REPORT_MODE)),
+  };
+};
+
+// The cards of each product the keys of an unsettled line point at, for a person to pick from.
+const namedCandidates = (named, catalog, time) =>
+  named.flatMap(({ documentId, matchedBy }) => {
+    const { available, candidates } = judgeProduct(documentId, catalog, time);
+    return [...available, ...candidates].map((candidate) => ({ ...candidate, productKey: documentId, matchedBy }));
+  });
+
+const resolveProduct = ({ documentId, lines, order, catalog, time }) => {
+  const { rows, purchase, linked, usable, available, candidates, ownReferences, reportOffers } = judgeProduct(documentId, catalog, time);
   const quantity = lines.reduce((sum, line) => sum + line.quantity, 0);
 
   const until = heldUntil(rows, time);
   if (until) {
-    const available = usable.kept.map(({ link }) => candidateOf(link, null));
     return {
       manual: { reason: MANUAL.held, until, candidates: [...available, ...candidates], referenceOffers: reportOffers },
     };
@@ -357,34 +421,31 @@ const resolveProduct = ({ documentId, lines, order, catalog, time }) => {
     rejected: candidates.map((candidate) => ({ positions, ...candidate })),
   };
   if (catalog.ownStock.has(documentId)) {
-    const available = stockOf(rows);
+    const inStock = stockOf(rows);
     const reserved = order.reserved === true;
-    const short = !reserved && (available === null || available < quantity);
+    const short = !reserved && (inStock === null || inStock < quantity);
     return {
       group: {
         ...group,
         offers: [ownOffer(purchase)],
-        referenceOffers: [
-          ...usable.kept.map(({ offer }) => ({ ...offer, reason: "own-stock" })),
-          ...reportOffers,
-        ],
+        referenceOffers: [...ownReferences, ...reportOffers],
         warnings: [...(short ? [WARNING.stock] : []), ...(purchase.conflict ? [WARNING.purchasePrice] : [])],
-        stock: { reserved, available },
+        stock: { reserved, available: inStock },
       },
     };
   }
-  if (usable.kept.length === 0) {
-    const reason = judged.length === 0 ? MANUAL.noSource : MANUAL.noEligibleSource;
+  if (usable.length === 0) {
+    const reason = linked ? MANUAL.noEligibleSource : MANUAL.noSource;
     return { manual: { reason, until: null, candidates, referenceOffers: reportOffers } };
   }
   const warnings = [
     ...(quantity >= 2 ? [WARNING.quantity] : []),
-    ...usable.kept.flatMap((entry) => entry.warnings),
+    ...usable.flatMap((entry) => entry.warnings),
   ];
   return {
     group: {
       ...group,
-      offers: usable.kept.map(({ offer }) => offer),
+      offers: usable.map(({ offer }) => offer),
       referenceOffers: reportOffers,
       warnings: [...new Set(warnings)],
       stock: null,
@@ -403,8 +464,8 @@ const resolveOffers = (order, catalog, now) => {
     manual.push({ ...line, key, reason, until, candidates, referenceOffers });
   const demand = new Map();
   for (const line of order.lines) {
-    const { documentId, reason } = identify(line, catalog);
-    if (reason) leave(line, null, { reason });
+    const { documentId, reason, named } = identify(line, catalog);
+    if (reason) leave(line, null, { reason, candidates: named ? namedCandidates(named, catalog, time) : [] });
     else demand.set(documentId, [...(demand.get(documentId) ?? []), line]);
   }
   const groups = [];
@@ -416,13 +477,28 @@ const resolveOffers = (order, catalog, now) => {
   return { groups, manual: manual.sort((a, b) => a.position - b.position) };
 };
 
-// Units per supplier card and option across assigned groups; an empty SKU never joins two cards.
+// What the supplier would recognise as one article: a verified colour SKU of one variant at the wholesaler,
+// the current product code at Storm. Anything less stays with its own card.
+const articleOf = ({ source, model, option, colorSku, skuStatus }) => {
+  if (source === SOURCE.kalyanchik) return skuStatus === "verified" && textOf(colorSku) ? `${colorSku}\n${optionKey(option)}` : null;
+  if (source === SOURCE.storm) return option ? null : textOf(model);
+  return null;
+};
+
+// Units per article of a source across assigned groups; cards without a proven article are never joined.
 const sourceDemand = (assignments) => {
   const totals = new Map();
   for (const { group, offer } of assignments) {
-    const { source, itemId, option, colorSku } = offer;
-    const key = itemId === null ? `${source}\n${group.key}` : `${source}\n${itemId}\n${optionKey(option)}`;
-    const total = totals.get(key) ?? { source, itemId, option, colorSku, quantity: 0, positions: [] };
+    const { source, itemId = null, model = null, option = null, colorSku = null } = offer;
+    const article = articleOf(offer);
+    const key =
+      itemId === null
+        ? `${source}\nproduct\n${group.key}`
+        : article === null
+          ? `${source}\ncard\n${itemId}\n${optionKey(option)}`
+          : `${source}\narticle\n${article}`;
+    const total = totals.get(key) ?? { source, itemId, itemIds: [], model, option, colorSku, quantity: 0, positions: [] };
+    if (itemId !== null && !total.itemIds.includes(itemId)) total.itemIds.push(itemId);
     total.quantity += group.quantity;
     total.positions.push(...group.lines.map((line) => line.position));
     totals.set(key, total);

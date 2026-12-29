@@ -11,6 +11,7 @@ const { loadOrders } = require("../src/supplier-procurement/orders.js");
 const { readSnapshot } = require("../src/supplier-procurement/snapshot.js");
 const { READ_FIELDS, loadCatalog } = require("../src/supplier-procurement/catalog.js");
 const { resolveOffers, sourceDemand } = require("../src/supplier-procurement/offers.js");
+const { STALE_RUN_MS, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
 const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
 const {
@@ -120,6 +121,8 @@ const createCard = (supplier, { evidence = {}, ...fields } = {}) => {
     tableCheckedAt: null,
     colors: [],
     stormSku: null,
+    choice: supplier.adapter === "kalyanchik-opt" ? false : null,
+    runStatus: "ok",
     ...evidence,
   };
   return strapi.documents(SUPPLIER_ITEM_UID).create({ data: { ...stored, supplier: supplier.documentId, dealerEvidence } });
@@ -289,6 +292,15 @@ test("procurement offers keep identity and stock separate", { skip: SKIP_REASON 
       lineOf(twinA),
     ]);
     const result = await resolve(order);
+    const hoseCandidate = {
+      source: "kalyanchik",
+      supplierId: kalyanchik.documentId,
+      itemId: hose.documentId,
+      url: hose.url,
+      reason: null,
+      detail: null,
+      warnings: [],
+    };
 
     assert.deepEqual(
       result.order.lines.slice(1, 6).map((l) => [l.position, l.odId, l.compositeId, l.name]),
@@ -313,9 +325,9 @@ test("procurement offers keep identity and stock separate", { skip: SKIP_REASON 
     assert.deepEqual(
       result.manual.map((entry) => [entry.position, entry.reason, entry.key, entry.candidates.length]),
       [
-        [2, "identity-conflict", null, 0],
-        [3, "identity-conflict", null, 0],
-        [4, "identity-conflict", null, 0],
+        [2, "identity-conflict", null, 2],
+        [3, "identity-conflict", null, 1],
+        [4, "identity-conflict", null, 2],
         [5, "no-identity", null, 0],
         [6, "no-identity", null, 0],
         [7, "product-not-found", null, 0],
@@ -338,10 +350,20 @@ test("procurement offers keep identity and stock separate", { skip: SKIP_REASON 
         key: null,
         reason: "identity-conflict",
         until: null,
-        candidates: [],
+        candidates: [
+          { ...hoseCandidate, option: "синій", productKey: blue.documentId, matchedBy: ["odId"] },
+          { ...hoseCandidate, option: "ЧЕРВОНИЙ", productKey: red.documentId, matchedBy: ["compositeId"] },
+        ],
         referenceOffers: [],
-      }
+      },
+      "the cards of both named products are shown and none is chosen"
     );
+    assert.deepEqual(
+      result.manual[1].candidates,
+      [{ ...hoseCandidate, option: "ЧЕРВОНИЙ", productKey: red.documentId, matchedBy: ["compositeId"] }],
+      "an unknown number leaves the cards of the product the other key names"
+    );
+    assert.deepEqual(result.manual.find((entry) => entry.position === 9).candidates, []);
   });
 
   const ownCard = await createCard(storm, { costPrice: 400, evidence: { stormSku: "ST-OWN" } });
@@ -403,6 +425,7 @@ test("procurement offers keep identity and stock separate", { skip: SKIP_REASON 
       url: card.url,
       reason: "several-cards",
       detail: null,
+      warnings: [],
     }));
     assert.deepEqual(manualOf(result, twoCards).reason, "no-eligible-source");
     assert.deepEqual(manualOf(result, twoCards).candidates, cards);
@@ -415,6 +438,7 @@ test("procurement offers keep identity and stock separate", { skip: SKIP_REASON 
       url: retailCard.url,
       reason: "retail-only",
       detail: null,
+      warnings: [],
     };
     assert.deepEqual([manualOf(result, retailOnly).reason, manualOf(result, retailOnly).candidates], ["no-eligible-source", [shownRetail]]);
     assert.deepEqual(groupOf(result, withRetail).rejected, [{ positions: [4], ...shownRetail }]);
@@ -500,6 +524,9 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       unlistedColour: await linked(kalyanchik, { options: hoseOptions }, "Зелений"),
       colourNotLinked: await linked(kalyanchik, { options: hoseOptions }),
       choiceWithoutOptions: await linked(kalyanchik, { evidence: { priceScope: "card" } }),
+      choiceUnpriced: await linked(kalyanchik, { evidence: { choice: true, priceCheckedAt: null, checkedCostKop: null, priceScope: "unknown" } }),
+      choiceEdited: await linked(kalyanchik, { costPrice: 120, evidence: { choice: true, priceScope: "card" } }),
+      choiceInOlderCheck: await linked(kalyanchik, { evidence: { choice: true, runAt: new Date(FULL.getTime() - DAY).toISOString() } }),
       tableColoursOnly: await linked(kalyanchik, { evidence: { tableCheckedAt: READ, colors: hoseColors } }),
       twinColours: await linked(kalyanchik, { options: [...hoseOptions, { name: " синій", id: "9" }] }, "Синій"),
       optionsMissing: await linked(kalyanchik, {}, "Синій"),
@@ -532,6 +559,9 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       unlistedColour: ["no-eligible-source", "out", "option-not-listed"],
       colourNotLinked: ["no-eligible-source", "variant-required", null],
       choiceWithoutOptions: ["no-eligible-source", "variant-required", null],
+      choiceUnpriced: ["no-eligible-source", "variant-required", null],
+      choiceEdited: ["no-eligible-source", "variant-required", null],
+      choiceInOlderCheck: ["no-eligible-source", "variant-required", null],
       tableColoursOnly: ["no-eligible-source", "variant-required", null],
       twinColours: ["no-eligible-source", "variant-ambiguous", null],
       optionsMissing: ["no-eligible-source", "unknown", "options-missing"],
@@ -566,15 +596,20 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
         url: goneCard.url,
         reason: "out",
         detail: "supplier-gone",
+        warnings: [],
       },
     ]);
   });
 
   await t.test("dealer prices count only from a finished check of that card and field", async () => {
     const partial = await createSupplier("kalyanchik-opt", { lastFullRunStatus: "partial", lastRunStatus: "partial" });
+    const partialLater = await createSupplier("kalyanchik-opt", { lastRunAt: TARGETED, lastRunStatus: "partial" });
     const targeted = { lastRunAt: TARGETED, lastRunStatus: "ok" };
     const touched = { lastSeenAt: TARGETED_SEEN, lastPageAt: TARGETED_SEEN };
     const targetedEvidence = { runAt: TARGETED.toISOString(), priceCheckedAt: TARGETED_READ };
+    const unconfirmed = { ...targetedEvidence, runStatus: null };
+    const unpriced = { priceCheckedAt: null, checkedCostKop: null, priceScope: "unknown" };
+    const colourTable = { priceScope: "card", tableCheckedAt: TARGETED_READ, colors: hoseColors };
     const sections = await createSupplier("kalyanchik-opt", { lastRunAt: LATER, lastRunStatus: "ok" });
     const running = await createSupplier("kalyanchik-opt", { lastRunAt: TARGETED, lastRunStatus: "running" });
     const failed = await createSupplier("kalyanchik-opt", { lastRunAt: TARGETED, lastRunStatus: "failed" });
@@ -590,7 +625,8 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
         evidence: { runAt: LATER.toISOString(), priceCheckedAt: new Date(LATER.getTime() + 2000).toISOString() },
       }),
       untouchedSection: await linked(sections),
-      partialRead: await linked(partial),
+      partialRead: await linked(partial, { evidence: { runStatus: "partial" } }),
+      partialSection: await linked(partialLater, { ...touched, evidence: { ...targetedEvidence, runStatus: "partial" } }),
       besideRunning: await linked(running),
       besideFailed: await linked(failed),
       besideBlocked: await linked(blocked),
@@ -604,16 +640,28 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       otherAdapter: await linked(kalyanchik, { evidence: { adapter: "stormhookah" } }),
       otherCard: await linked(kalyanchik, { evidence: { externalId: "1" } }),
       noEvidence: await linked(kalyanchik, { evidence: null }),
-      partialUnpriced: await linked(partial, { evidence: { priceCheckedAt: null, checkedCostKop: null, priceScope: "unknown" } }),
+      partialUnpriced: await linked(partial, { evidence: { ...unpriced, runStatus: "partial" } }),
       afterLatestRun: await linked(kalyanchik, { evidence: { runAt: TARGETED.toISOString(), priceCheckedAt: TARGETED_READ } }),
-      writtenByRunning: await linked(running, { evidence: targetedEvidence }),
-      writtenByFailed: await linked(failed, { evidence: targetedEvidence }),
-      writtenByBlocked: await linked(blocked, { evidence: targetedEvidence }),
+      writtenByRunning: await linked(running, { evidence: unconfirmed }),
+      writtenByFailed: await linked(failed, { evidence: unconfirmed }),
+      writtenByBlocked: await linked(blocked, { evidence: unconfirmed }),
+      aheadOfCard: await linked(sections, { options: hoseOptions, evidence: { ...targetedEvidence, ...colourTable } }, "Синій"),
+      partialAheadOfCard: await linked(
+        partialLater,
+        { options: hoseOptions, evidence: { ...targetedEvidence, ...colourTable, runStatus: "partial" } },
+        "Синій"
+      ),
+      aheadOfSighting: await linked(sections, { lastPageAt: TARGETED_SEEN, evidence: targetedEvidence }),
     };
     const unfinished = {
-      running: await linked(running, { ...touched, evidence: targetedEvidence }),
-      failed: await linked(failed, { ...touched, evidence: targetedEvidence }),
-      blocked: await linked(blocked, { ...touched, evidence: targetedEvidence }),
+      running: await linked(running, { ...touched, evidence: unconfirmed }),
+      failed: await linked(failed, { ...touched, evidence: unconfirmed }),
+      blocked: await linked(blocked, { ...touched, evidence: unconfirmed }),
+      failedBeforeLaterRun: await linked(sections, { ...touched, evidence: unconfirmed }),
+      failedUnpriced: await linked(sections, { ...touched, evidence: { ...unconfirmed, ...unpriced } }),
+      lostLock: await linked(await createSupplier("kalyanchik-opt", targeted), { ...touched, evidence: unconfirmed }),
+      neverConfirmed: await linked(kalyanchik, { evidence: { runStatus: null } }),
+      unknownOutcome: await linked(kalyanchik, { evidence: { runStatus: "blocked" } }),
       partialNotRead: await linked(partial, { lastSeenAt: new Date(FULL.getTime() - DAY), lastPageAt: new Date(FULL.getTime() - DAY) }),
     };
     const all = [...Object.values(current), ...Object.values(historical), ...Object.values(unfinished)];
@@ -635,6 +683,7 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       laterSection: [13000, null, new Date(LATER.getTime() + 2000).toISOString(), "variant"],
       untouchedSection: [13000, null, READ, "variant"],
       partialRead: [13000, null, READ, "variant"],
+      partialSection: [13000, null, TARGETED_READ, "variant"],
       besideRunning: [13000, null, READ, "variant"],
       besideFailed: [13000, null, READ, "variant"],
       besideBlocked: [13000, null, READ, "variant"],
@@ -653,7 +702,21 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       writtenByRunning: [null, 13000, null, "unknown"],
       writtenByFailed: [null, 13000, null, "unknown"],
       writtenByBlocked: [null, 13000, null, "unknown"],
+      aheadOfCard: [null, 13000, null, "unknown"],
+      partialAheadOfCard: [null, 13000, null, "unknown"],
+      aheadOfSighting: [null, 13000, null, "unknown"],
     });
+    assert.deepEqual(
+      ["aheadOfCard", "partialAheadOfCard"].map((name) => {
+        const offer = offerOf(result, historical[name].product);
+        return [offer.option, offer.colorSku, offer.skuStatus, offer.tableCheckedAt];
+      }),
+      [
+        ["Синій", null, "review", null],
+        ["Синій", null, "review", null],
+      ],
+      "a check dated after the card was last seen proves neither its price nor its colour"
+    );
     assert.deepEqual(
       Object.fromEntries(
         Object.entries(unfinished).map(([name, { product }]) => [name, [candidateOf(result, product).reason, candidateOf(result, product).detail]])
@@ -662,6 +725,11 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
         running: ["unknown", "run-unfinished"],
         failed: ["unknown", "run-failed"],
         blocked: ["unknown", "run-failed"],
+        failedBeforeLaterRun: ["unknown", "run-failed"],
+        failedUnpriced: ["unknown", "run-failed"],
+        lostLock: ["unknown", "run-failed"],
+        neverConfirmed: ["unknown", "run-failed"],
+        unknownOutcome: ["unknown", "run-failed"],
         partialNotRead: ["unknown", "not-seen-this-run"],
       }
     );
@@ -744,35 +812,94 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
 
   await t.test("only a plain HTTPS card link of the supplier host is kept", async () => {
     const urls = {
-      plain: "https://opt.kalyanchik.ua/9311_shlang/",
-      http: "http://opt.kalyanchik.ua/9311_shlang/",
-      otherHost: "https://opt.kalyanchik.ua.example.com/9311_shlang/",
-      retailHost: "https://kalyanchik.ua/uk/9311_shlang/",
-      credentials: "https://user:secret@opt.kalyanchik.ua/9311_shlang/",
-      port: "https://opt.kalyanchik.ua:8443/9311_shlang/",
-      query: "https://opt.kalyanchik.ua/9311_shlang/?token=secret",
-      emptyQuery: "https://opt.kalyanchik.ua/9311_shlang/?",
-      fragment: "https://opt.kalyanchik.ua/9311_shlang/#token",
-      script: "javascript:alert(1)",
-      relative: "/9311_shlang/",
-      missing: null,
+      plain: (id) => `https://opt.kalyanchik.ua/${id}_shlang/`,
+      http: (id) => `http://opt.kalyanchik.ua/${id}_shlang/`,
+      otherHost: (id) => `https://opt.kalyanchik.ua.example.com/${id}_shlang/`,
+      retailHost: (id) => `https://kalyanchik.ua/uk/${id}_shlang/`,
+      credentials: (id) => `https://user:secret@opt.kalyanchik.ua/${id}_shlang/`,
+      port: (id) => `https://opt.kalyanchik.ua:8443/${id}_shlang/`,
+      query: (id) => `https://opt.kalyanchik.ua/${id}_shlang/?token=secret`,
+      emptyQuery: (id) => `https://opt.kalyanchik.ua/${id}_shlang/?`,
+      fragment: (id) => `https://opt.kalyanchik.ua/${id}_shlang/#token`,
+      otherCard: (id) => `https://opt.kalyanchik.ua/${Number(id) + 1}_red/`,
+      login: () => "https://opt.kalyanchik.ua/login/",
+      category: () => "https://opt.kalyanchik.ua/kaljany/kalny-hornet/",
+      unnumbered: () => "https://opt.kalyanchik.ua/shlang-hornet/",
+      nested: (id) => `https://opt.kalyanchik.ua/kaljany/${id}_shlang/`,
+      otherLanguage: (id) => `https://opt.kalyanchik.ua/uk/${id}_shlang/`,
+      root: () => "https://opt.kalyanchik.ua/",
+      script: () => "javascript:alert(1)",
+      relative: (id) => `/${id}_shlang/`,
+      missing: () => null,
     };
     const cases = {};
-    for (const [name, url] of Object.entries(urls)) cases[name] = await linked(kalyanchik, { url });
+    for (const [name, url] of Object.entries(urls)) {
+      const externalId = String(30000 + (sequence += 1));
+      cases[name] = { ...(await linked(kalyanchik, { externalId, url: url(externalId) })), url: url(externalId) };
+    }
     const result = await resolveProducts(Object.values(cases).map((entry) => entry.product));
     const seen = Object.fromEntries(
       Object.entries(cases).map(([name, { product }]) => [name, [offerOf(result, product).url, groupOf(result, product).warnings]])
     );
 
     assert.deepEqual(seen, {
-      plain: [urls.plain, []],
+      plain: [cases.plain.url, []],
       ...Object.fromEntries(Object.keys(urls).filter((name) => name !== "plain").map((name) => [name, [null, ["check-link"]]])),
     });
-    assert.doesNotMatch(JSON.stringify(result), /secret|example\.com|javascript/);
+    assert.doesNotMatch(JSON.stringify(result), /secret|example\.com|javascript|login/);
 
-    const { product, card } = await linked(kalyanchik, { url: urls.query, inStock: false });
+    const { product, card } = await linked(kalyanchik, { url: "https://opt.kalyanchik.ua/login/", inStock: false });
     const rejected = candidateOf(await resolveProducts([product]), product);
-    assert.deepEqual([rejected.itemId, rejected.url, rejected.reason], [card.documentId, null, "out"]);
+    assert.deepEqual(
+      [rejected.itemId, rejected.url, rejected.reason, rejected.warnings],
+      [card.documentId, null, "out", ["check-link"]],
+      "a card that is only shown keeps the note about its dropped link"
+    );
+  });
+
+  await t.test("a card link without a number is kept only where the supplier has such cards", async () => {
+    const retail = await createSupplier("kalyanchik-retail", { priority: 30 });
+    const stormUrls = {
+      slug: "https://www.stormhookah.com.ua/kolba-ukraina-drop-tonovana-4583349312",
+      root: "https://www.stormhookah.com.ua/",
+      script: "https://www.stormhookah.com.ua/index.php",
+      bareHost: "https://stormhookah.com.ua/kolba-ukraina-drop-tonovana-4583349312",
+      otherLanguage: "https://www.stormhookah.com.ua/ru/kolba-ukraina-drop-tonovana-4583349312",
+      query: "https://www.stormhookah.com.ua/index.php?route=account/account",
+    };
+    const cases = {};
+    for (const [name, url] of Object.entries(stormUrls)) cases[name] = await linked(storm, { url, evidence: { stormSku: "ST-40" } });
+    const retailUrls = {
+      slug: "https://kalyanchik.ua/uk/kaljan-hornet-ember/",
+      root: "https://kalyanchik.ua/uk/",
+      noLanguage: "https://kalyanchik.ua/kaljan-hornet-ember/",
+    };
+    const shown = {};
+    for (const [name, url] of Object.entries(retailUrls)) shown[name] = await linked(retail, { url, evidence: null });
+    const result = await resolveProducts([...Object.values(cases), ...Object.values(shown)].map((entry) => entry.product));
+
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(cases).map(([name, { product }]) => [name, [offerOf(result, product).url, groupOf(result, product).warnings]])
+      ),
+      {
+        slug: [stormUrls.slug, []],
+        ...Object.fromEntries(Object.keys(stormUrls).filter((name) => name !== "slug").map((name) => [name, [null, ["check-link"]]])),
+      }
+    );
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(shown).map(([name, { product }]) => {
+          const candidate = candidateOf(result, product);
+          return [name, [candidate.reason, candidate.url, candidate.warnings]];
+        })
+      ),
+      {
+        slug: ["retail-only", retailUrls.slug, []],
+        root: ["retail-only", null, ["check-link"]],
+        noLanguage: ["retail-only", null, ["check-link"]],
+      }
+    );
   });
 });
 
@@ -799,7 +926,8 @@ test("procurement offers keep report suppliers informational", { skip: SKIP_REAS
   assert.deepEqual(group.referenceOffers.map((o) => [o.reason, o.currentCostKop, o.url, o.itemId]), [
     ["supplier-report-mode", 50000, cheaper.url, cheaper.documentId],
   ]);
-  assert.deepEqual(Object.keys(group.referenceOffers[0]).sort(), [...OFFER_KEYS, "reason"].sort());
+  assert.deepEqual(Object.keys(group.referenceOffers[0]).sort(), [...OFFER_KEYS, "reason", "warnings"].sort());
+  assert.deepEqual(group.referenceOffers[0].warnings, []);
   assert.deepEqual(group.rejected, [], "a fresh report source is a reference, not a rejection");
 
   const alone = manualOf(result, reportOnly);
@@ -870,6 +998,26 @@ test("procurement offers separate own stock references", { skip: SKIP_REASON }, 
     });
     assert.deepEqual([own.warnings, own.rejected], [[], []]);
 
+    assert.deepEqual(own.referenceOffers.map((x) => x.warnings), [[], [], []]);
+
+    const unsafe = "https://opt.kalyanchik.ua/login/";
+    for (const card of [optCard, reportCard]) await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: card.documentId, data: { url: unsafe } });
+    await strapi.documents(SUPPLIER_ITEM_UID).update({
+      documentId: stormCard.documentId,
+      data: { dealerEvidence: { ...stormCard.dealerEvidence, stormSku: null } },
+    });
+    const flagged = (await resolve(order)).groups[0];
+    assert.deepEqual(flagged.referenceOffers.map((x) => [x.source, x.reason, x.url, x.model, x.warnings]), [
+      ["kalyanchik", "own-stock", null, optCard.model, ["check-link"]],
+      ["storm", "own-stock", stormCard.url, null, ["storm-sku-missing"]],
+      ["kalyanchik", "supplier-report-mode", null, reportCard.model, ["check-link"]],
+    ]);
+    assert.deepEqual(flagged.warnings, [], "a note about a reference card stays with that card");
+    const reportOnly = await createProduct();
+    await link(reportOnly, reportCard);
+    const shown = manualOf(await resolveProducts([reportOnly]), reportOnly);
+    assert.deepEqual(shown.referenceOffers.map((x) => [x.url, x.warnings]), [[null, ["check-link"]]]);
+
     await strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: reportCard.documentId, data: { state: "gone", stateBeforeGone: "linked" } });
     const two = (await resolve(order)).groups[0];
     assert.deepEqual(two.offers.map((x) => x.source), ["own"]);
@@ -891,6 +1039,9 @@ test("procurement offers separate own stock references", { skip: SKIP_REASON }, 
       draftsDiffer: { published: 500, drafts: { uk: 450, ru: 470 } },
       publishedOnly: { published: 500, drafts: { uk: null, ru: null } },
       zeroDraft: { published: 500, drafts: { uk: 0, ru: 0 } },
+      zeroOneDraft: { published: 500, drafts: { uk: 0, ru: null } },
+      zeroAndCost: { published: 500, drafts: { uk: 0, ru: 450 } },
+      zeroPublished: { published: 0, drafts: { uk: null, ru: null } },
       none: { published: null, drafts: { uk: null, ru: null } },
     };
     const products = {};
@@ -910,7 +1061,10 @@ test("procurement offers separate own stock references", { skip: SKIP_REASON }, 
     oneDraftFilled: [45000, []],
     draftsDiffer: [null, ["purchase-price-conflict"]],
     publishedOnly: [50000, []],
-    zeroDraft: [50000, []],
+    zeroDraft: [0, []],
+    zeroOneDraft: [0, []],
+    zeroAndCost: [null, ["purchase-price-conflict"]],
+    zeroPublished: [0, []],
     none: [null, []],
     publishedDiffer: [null, ["purchase-price-conflict"]],
   };
@@ -951,9 +1105,25 @@ test("procurement offers separate own stock references", { skip: SKIP_REASON }, 
   });
 });
 
-test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, async () => {
-  const dealerBase = HOSTS["kalyanchik-opt"];
-  const sections = [`${dealerBase}component/procurement-section-a/`, `${dealerBase}component/procurement-section-b/`];
+const dealerBase = HOSTS["kalyanchik-opt"];
+const colourSelector =
+  '<div class="one-card__color"><span>Вид</span><ul><li><a href="javascript:void(0);" title="Синий"><input type="radio" name="option[1]" value="7"/></a></li></ul></div>';
+const dealerSection = ([url], cost, sku) => `
+  <a href="/logout/">Logout</a>
+  <main class="catalog-block__right"><div id="catalog-list">
+    <div class="productions-slider__card">
+      <a href="${url}"><span class="prod-name">Шланг Hornet</span></a>
+      <div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн
+        <span class="opt-price--close">Ваша цена: ${cost} грн</span>
+        <div class="options-category"><table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div>
+        <a class="btn-buy">Купить</a>
+      </span></div>
+    </div>
+  </div></main>`;
+
+// One dealer supplier with two sections of one card each, crawled by the real supplier watch on local pages.
+const liveDealer = async (name, { selector = colourSelector } = {}) => {
+  const sections = [`${dealerBase}component/${name}-a/`, `${dealerBase}component/${name}-b/`];
   const cards = [
     [`${dealerBase}10253_shlang_hornet_silikon/`, 220],
     [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350],
@@ -964,10 +1134,7 @@ test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, asyn
       .replace(`href="${dealerBase}10238_kalyan_hornet_eco_01/" rel="canonical"`, `href="${url}" rel="canonical"`)
       .replace('name="product_id" value="10238"', `name="product_id" value="${id}"`)
       .replace("<span>1500 грн </span>", `<span>${retail} грн </span>`)
-      .replace(
-        '<input type="hidden" name="product_id"',
-        '<div class="one-card__color"><span>Вид</span><ul><li><a href="javascript:void(0);" title="Синий"><input type="radio" name="option[1]" value="7"/></a></li></ul></div><input type="hidden" name="product_id"'
-      );
+      .replace('<input type="hidden" name="product_id"', `${selector}<input type="hidden" name="product_id"`);
   };
   const guestListing = ([url, price]) => `
     <main class="catalog-block__right"><div id="catalog-list">
@@ -977,21 +1144,9 @@ test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, asyn
         <a class="btn-buy">Купить</a>
       </div>
     </div></main>`;
-  const dealerSection = ([url], cost, sku) => `
-    <a href="/logout/">Logout</a>
-    <main class="catalog-block__right"><div id="catalog-list">
-      <div class="productions-slider__card">
-        <a href="${url}"><span class="prod-name">Шланг Hornet</span></a>
-        <div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн
-          <span class="opt-price--close">Ваша цена: ${cost} грн</span>
-          <div class="options-category"><table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div>
-          <a class="btn-buy">Купить</a>
-        </span></div>
-      </div>
-    </div></main>`;
 
   const supplier = await strapi.documents(SUPPLIER_UID).create({
-    data: { name: "Kalyanchik live", baseUrl: dealerBase, adapter: "kalyanchik-opt", enabled: true, mode: "apply", priority: 10 },
+    data: { name: `Kalyanchik ${name}`, baseUrl: dealerBase, adapter: "kalyanchik-opt", enabled: true, mode: "apply", priority: 10 },
   });
   const watches = [];
   for (const [index, listingUrl] of sections.entries()) {
@@ -999,20 +1154,35 @@ test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, asyn
   }
   const guest = new Map(sections.map((url, index) => [url, guestListing(cards[index])]));
   const dealer = new Map();
-  let clock = Date.parse("2026-12-20T03:00:00.000Z");
+  const time = { clock: Date.parse("2026-12-20T03:00:00.000Z") };
   const tick = () => {
-    clock += 1000;
-    return new Date(clock);
+    time.clock += 1000;
+    return new Date(time.clock);
   };
-  const run = ({ watchDocumentIds = null, loginFailed = false } = {}) => {
-    clock += DAY;
-    const fetchText = async (url) => (guest.has(url) ? { url, text: guest.get(url) } : { url, text: productPage(...cards.find(([cardUrl]) => cardUrl === url)) });
+  // `within` runs the crawl under the real supplier lock and decides how the run ends, `interrupted` runs it
+  // under a lock nobody releases; `atFirstFetch` reads mid-run.
+  const run = ({ watchDocumentIds = null, loginFailed = false, within = null, interrupted = null, atFirstFetch = null } = {}) => {
+    time.clock += DAY;
+    let pending = atFirstFetch;
+    const fetchText = async (url) => {
+      const observe = pending;
+      pending = null;
+      await observe?.();
+      return guest.has(url) ? { url, text: guest.get(url) } : { url, text: productPage(...cards.find(([cardUrl]) => cardUrl === url)) };
+    };
     const sessionFetchText = async (url, options) => {
       if (options?.form && !loginFailed) return { url, text: "Account" };
       if (options?.form || url === `${dealerBase}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
       return { url, text: dealer.get(url) };
     };
     const env = { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" };
+    const crawlAt = (supplierRunAt) =>
+      crawlSupplier({ strapi, supplier: supplier.documentId, watchDocumentIds, now: tick, lock: false, supplierRunAt, fetchText, sessionFetchText, env });
+    if (interrupted) return crawlAt(interrupted);
+    if (within) {
+      const startedAt = tick();
+      return withSupplierLock({ strapi, supplier, startedAt }, () => within(() => crawlAt(startedAt), startedAt));
+    }
     return runSupplier({
       strapi,
       supplier: supplier.documentId,
@@ -1023,25 +1193,37 @@ test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, asyn
   };
   const itemOf = (externalId) =>
     strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId } });
+  const supplierRow = () => strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } });
+  const setSupplier = (data) => strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data });
+
+  // Links one product to each card and reads what the purchase would get for it right now.
+  const order = async (option = "Синий") => {
+    const products = [await createProduct(), await createProduct()];
+    const items = [await itemOf("10253"), await itemOf("10254")];
+    for (const [index, product] of products.entries()) await link(product, items[index], option);
+    const saved = await insertOrder(products.map((product) => lineOf(product)));
+    return async () => {
+      const result = await resolve(saved, new Date(time.clock + 1000));
+      return products.map((product) => {
+        const entry = manualOf(result, product);
+        if (entry) return [entry.reason, entry.candidates.map((c) => [c.reason, c.detail])];
+        const offer = offerOf(result, product);
+        return [offer.currentCostKop, offer.previousCostKop, offer.priceScope, offer.colorSku, offer.skuStatus];
+      });
+    };
+  };
+
+  return { supplier, watches, sections, cards, guest, dealer, time, run, itemOf, supplierRow, setSupplier, order };
+};
+
+test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, async () => {
+  const { supplier, watches, sections, cards, dealer, run, order } = await liveDealer("procurement-section");
 
   dealer.set(sections[0], dealerSection(cards[0], 130, "817"));
   dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
   const fullRun = await run();
   assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
-
-  const products = [await createProduct(), await createProduct()];
-  const items = [await itemOf("10253"), await itemOf("10254")];
-  for (const [index, product] of products.entries()) await link(product, items[index], "Синий");
-  const order = await insertOrder(products.map((product) => lineOf(product)));
-  const read = async () => {
-    const result = await resolve(order, new Date(clock + 1000));
-    return products.map((product) => {
-      const entry = manualOf(result, product);
-      if (entry) return [entry.reason, entry.candidates.map((c) => [c.reason, c.detail])];
-      const offer = offerOf(result, product);
-      return [offer.currentCostKop, offer.previousCostKop, offer.priceScope, offer.colorSku, offer.skuStatus];
-    });
-  };
+  const read = await order();
 
   assert.deepEqual(await read(), [
     [13000, null, "card", "817", "verified"],
@@ -1090,15 +1272,175 @@ test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, asyn
   assert.deepEqual((await read())[0], ["no-eligible-source", [["unknown", "run-unfinished"]]], "an unfinished run confirms nothing");
 });
 
+test("procurement offers never take a check from a run that did not finish", { skip: SKIP_REASON }, async (t) => {
+  const { watches, sections, cards, guest, dealer, time, run, itemOf, supplierRow, setSupplier, order } = await liveDealer("procurement-lifecycle");
+  const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
+  const failedA = ["no-eligible-source", [["unknown", "run-failed"]]];
+  const unfinishedA = ["no-eligible-source", [["unknown", "run-unfinished"]]];
+  const prices = (a, b) => {
+    dealer.set(sections[0], dealerSection(cards[0], a[0], a[1]));
+    dealer.set(sections[1], dealerSection(cards[1], b[0], b[1]));
+  };
+
+  prices([130, "817"], [171, "B-01"]);
+  const fullRun = await run();
+  assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+  const read = await order();
+  assert.deepEqual(await read(), [
+    [13000, null, "card", "817", "verified"],
+    [17100, null, "card", "B-01", "verified"],
+  ]);
+  let goodB = [17100, null, "card", "B-01", "verified"];
+
+  await t.test("a run that fails after its card writes stays unusable while and after another section is checked", async () => {
+    prices([120, "00817-B"], [160, "B-02"]);
+    await assert.rejects(
+      run({
+        watchDocumentIds: sectionA,
+        within: async (crawl) => {
+          assert.equal((await crawl()).status, "ok");
+          throw new Error("failed after the card write");
+        },
+      }),
+      /failed after the card write/
+    );
+    const written = await itemOf("10253");
+    assert.deepEqual([written.costPrice, written.dealerEvidence.checkedCostKop, written.dealerEvidence.colors[0].colorSku], [120, 12000, "00817-B"]);
+    assert.equal((await supplierRow()).lastRunStatus, "failed");
+    assert.deepEqual(await read(), [failedA, goodB]);
+
+    let whileNextRuns = null;
+    const next = await run({
+      watchDocumentIds: sectionB,
+      atFirstFetch: async () => {
+        assert.equal((await supplierRow()).lastRunStatus, "running");
+        whileNextRuns = await read();
+      },
+    });
+    assert.equal(next.status, "ok", JSON.stringify(next.reason));
+    assert.deepEqual(whileNextRuns, [failedA, goodB], "the start of another run revives nothing");
+    goodB = [16000, null, "card", "B-02", "verified"];
+    assert.deepEqual(await read(), [failedA, goodB], "a successful check of another section revives nothing");
+  });
+
+  await t.test("a failed run without a dealer price is not taken for a skipped check", async () => {
+    await assert.rejects(
+      run({
+        watchDocumentIds: sectionA,
+        loginFailed: true,
+        within: async (crawl) => {
+          await crawl();
+          throw new Error("failed after the card write");
+        },
+      }),
+      /failed after the card write/
+    );
+    assert.equal((await itemOf("10253")).dealerEvidence.priceCheckedAt, null);
+    const next = await run({ watchDocumentIds: sectionB });
+    assert.equal(next.status, "ok", JSON.stringify(next.reason));
+    assert.deepEqual(await read(), [failedA, goodB]);
+  });
+
+  await t.test("a blocked run confirms nothing", async () => {
+    const outcome = await run({ watchDocumentIds: sectionA, within: async (crawl) => ({ ...(await crawl()), status: "blocked" }) });
+    assert.deepEqual([outcome.locked, outcome.value.status], [true, "blocked"]);
+    assert.equal((await supplierRow()).lastRunStatus, "blocked");
+    assert.deepEqual(await read(), [failedA, goodB]);
+    const next = await run({ watchDocumentIds: sectionB });
+    assert.equal(next.status, "ok", JSON.stringify(next.reason));
+    assert.deepEqual(await read(), [failedA, goodB]);
+  });
+
+  await t.test("a run that lost its lock to a takeover confirms nothing", async () => {
+    const outcome = await run({
+      watchDocumentIds: sectionA,
+      within: async (crawl, startedAt) => {
+        const result = await crawl();
+        await setSupplier({ lastRunAt: new Date(startedAt.getTime() + STALE_RUN_MS + 1), lastRunStatus: "running" });
+        return result;
+      },
+    });
+    assert.equal(outcome.value.status, "ok");
+    assert.deepEqual(await read(), [failedA, goodB], "the taker's run is not the one that read the card");
+    await setSupplier({ lastRunStatus: "ok" });
+    assert.deepEqual(await read(), [failedA, goodB], "the taker's good end confirms only its own reads");
+    time.clock += STALE_RUN_MS;
+  });
+
+  await t.test("a run interrupted by a restart confirms nothing", async () => {
+    const startedAt = new Date(time.clock + DAY + 1000);
+    await setSupplier({ lastRunAt: startedAt, lastRunStatus: "running" });
+    const crawled = await run({ watchDocumentIds: sectionA, interrupted: startedAt });
+    assert.equal(crawled.status, "ok");
+    assert.deepEqual(await read(), [unfinishedA, goodB]);
+    assert.ok((await resetInterruptedRuns(strapi)) >= 1);
+    assert.deepEqual(await read(), [failedA, goodB]);
+  });
+
+  await t.test("a later successful check of the same card is used again", async () => {
+    prices([110, "00817-C"], [160, "B-02"]);
+    const again = await run({ watchDocumentIds: sectionA });
+    assert.deepEqual([again.status, again.crawl.partialRun], ["ok", true], JSON.stringify(again.reason));
+    assert.deepEqual(await read(), [[11000, null, "card", "00817-C", "verified"], goodB]);
+  });
+
+  await t.test("a partial full run keeps the cards of its good section", async () => {
+    const listing = guest.get(sections[1]);
+    guest.set(sections[1], "not a listing");
+    prices([105, "00817-D"], [160, "B-02"]);
+    const partial = await run();
+    guest.set(sections[1], listing);
+    assert.equal(partial.status, "partial", JSON.stringify(partial.reason));
+    const [a, b] = await read();
+    assert.deepEqual(a, [10500, null, "card", "00817-D", "verified"]);
+    assert.deepEqual(b, ["no-eligible-source", [["unknown", "not-seen-this-run"]]]);
+  });
+});
+
+test("procurement offers keep a dealer colour choice that came without a price", { skip: SKIP_REASON }, async () => {
+  const { sections, cards, dealer, run, itemOf, order } = await liveDealer("procurement-choice", { selector: "" });
+  const dealerCard = ([url], price) => `
+    <a href="/logout/">Logout</a>
+    <main class="catalog-block__right"><div id="catalog-list">
+      <div class="productions-slider__card">
+        <a href="${url}"><span class="prod-name">Шланг Hornet</span></a>
+        <div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн
+          ${price}
+          <div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div>
+          <a class="btn-buy">Купить</a>
+        </span></div>
+      </div>
+    </div></main>`;
+  dealer.set(sections[0], dealerCard(cards[0], '<span class="opt-price--close">Ваша цена: 120 грн</span>'));
+  dealer.set(sections[1], dealerCard(cards[1], ""));
+  const fullRun = await run();
+  assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+  const items = [await itemOf("10253"), await itemOf("10254")];
+  assert.deepEqual(
+    items.map((item) => [item.options, item.dealerEvidence.checkedCostKop, item.dealerEvidence.priceScope, item.dealerEvidence.choice, item.dealerEvidence.colors]),
+    [
+      [[], 12000, "card", true, []],
+      [[], null, "unknown", true, []],
+    ],
+    "the dealer card offers a choice the guest page and the price do not show"
+  );
+
+  const read = await order(null);
+  assert.deepEqual(await read(), [
+    ["no-eligible-source", [["variant-required", null]]],
+    ["no-eligible-source", [["variant-required", null]]],
+  ]);
+});
+
 test("procurement offers add up one card and variant across assigned groups", () => {
-  const offer = (fields) => ({ source: "kalyanchik", itemId: "card-1", option: "Синій", colorSku: null, ...fields });
+  const offer = (fields) => ({ source: "kalyanchik", itemId: "card-1", model: "H-20", option: "Синій", colorSku: null, skuStatus: "review", ...fields });
   const group = (key, quantity, positions) => ({ key, quantity, lines: positions.map((position) => ({ position })) });
   const demand = sourceDemand([
     { group: group("a", 1, [3]), offer: offer({}) },
     { group: group("b", 1, [1]), offer: offer({ option: " синій" }) },
     { group: group("c", 1, [2]), offer: offer({ option: "Червоний" }) },
-    { group: group("d", 1, [4]), offer: offer({ itemId: "card-2", option: null }) },
-    { group: group("e", 1, [5]), offer: offer({ itemId: "card-3", option: null }) },
+    { group: group("d", 1, [4]), offer: offer({ itemId: "card-2", option: null, skuStatus: null }) },
+    { group: group("e", 1, [5]), offer: offer({ itemId: "card-3", option: null, skuStatus: null }) },
     { group: group("f", 3, [6]), offer: { source: "own", itemId: null, option: null, colorSku: null } },
     { group: group("g", 1, [7]), offer: { source: "own", itemId: null, option: null, colorSku: null } },
   ]);
@@ -1115,4 +1457,60 @@ test("procurement offers add up one card and variant across assigned groups", ()
     ],
     "cards without a SKU are never merged with each other"
   );
+  assert.deepEqual(Object.keys(demand[0]).sort(), ["colorSku", "itemId", "itemIds", "model", "option", "positions", "quantity", "source", "warnings"]);
+  assert.deepEqual(demand.map((entry) => entry.itemIds), [["card-1"], ["card-1"], ["card-2"], ["card-3"], [], []]);
+});
+
+test("procurement offers add up one verified SKU and variant across the cards of a source", () => {
+  const group = (key, quantity, positions) => ({ key, quantity, lines: positions.map((position) => ({ position })) });
+  const colour = (itemId, fields = {}) => ({
+    source: "kalyanchik",
+    itemId,
+    model: "H-20",
+    option: "Синій",
+    colorSku: "00817-B",
+    skuStatus: "verified",
+    ...fields,
+  });
+  const storm = (itemId, model) => ({ source: "storm", itemId, model, option: null, colorSku: null, skuStatus: null });
+  const demand = sourceDemand([
+    { group: group("a", 1, [1]), offer: colour("i1") },
+    { group: group("b", 1, [2]), offer: colour("i2", { option: " синій " }) },
+    { group: group("c", 1, [3]), offer: colour("i3", { option: "Червоний" }) },
+    { group: group("d", 1, [4]), offer: colour("i4", { colorSku: "817" }) },
+    { group: group("e", 1, [5]), offer: colour("i5", { colorSku: null, skuStatus: "missing" }) },
+    { group: group("f", 1, [6]), offer: colour("i6", { colorSku: null, skuStatus: "missing" }) },
+    { group: group("g", 1, [7]), offer: colour("i7", { skuStatus: "review" }) },
+    { group: group("h", 1, [8]), offer: colour("i8", { colorSku: "", skuStatus: "verified" }) },
+    { group: group("i", 1, [9]), offer: colour("i9", { source: "storm" }) },
+    { group: group("j", 1, [10]), offer: storm("s1", "ST-40") },
+    { group: group("k", 2, [12, 11]), offer: storm("s2", "ST-40") },
+    { group: group("l", 1, [13]), offer: storm("s3", "ST-41") },
+    { group: group("m", 1, [14]), offer: storm("s4", null) },
+    { group: group("n", 1, [15]), offer: storm("s5", null) },
+    { group: group("o", 1, [16]), offer: colour("i10", { model: "ST-40", option: null, colorSku: null, skuStatus: null }) },
+    { group: group("p", 1, [17]), offer: colour("i11", { model: "ST-40", option: null, colorSku: null, skuStatus: null }) },
+  ]);
+
+  assert.deepEqual(
+    demand.map((entry) => [entry.source, entry.itemIds, entry.model, entry.option, entry.colorSku, entry.quantity, entry.positions, entry.warnings]),
+    [
+      ["kalyanchik", ["i1", "i2"], "H-20", "Синій", "00817-B", 2, [1, 2], ["check-quantity"]],
+      ["kalyanchik", ["i3"], "H-20", "Червоний", "00817-B", 1, [3], []],
+      ["kalyanchik", ["i4"], "H-20", "Синій", "817", 1, [4], []],
+      ["kalyanchik", ["i5"], "H-20", "Синій", null, 1, [5], []],
+      ["kalyanchik", ["i6"], "H-20", "Синій", null, 1, [6], []],
+      ["kalyanchik", ["i7"], "H-20", "Синій", "00817-B", 1, [7], []],
+      ["kalyanchik", ["i8"], "H-20", "Синій", "", 1, [8], []],
+      ["storm", ["i9"], "H-20", "Синій", "00817-B", 1, [9], []],
+      ["storm", ["s1", "s2"], "ST-40", null, null, 3, [10, 11, 12], ["check-quantity"]],
+      ["storm", ["s3"], "ST-41", null, null, 1, [13], []],
+      ["storm", ["s4"], null, null, null, 1, [14], []],
+      ["storm", ["s5"], null, null, null, 1, [15], []],
+      ["kalyanchik", ["i10"], "ST-40", null, null, 1, [16], []],
+      ["kalyanchik", ["i11"], "ST-40", null, null, 1, [17], []],
+    ],
+    "only a verified colour SKU of one variant, or one current Storm code, joins two cards of a source"
+  );
+  assert.deepEqual(demand.map((entry) => entry.itemId), ["i1", "i3", "i4", "i5", "i6", "i7", "i8", "i9", "s1", "s3", "s4", "s5", "i10", "i11"]);
 });

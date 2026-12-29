@@ -35,6 +35,21 @@ const knownNoChoice = (previous) =>
   stampOf(previous.runAt) !== null &&
   (previous.noChoiceBefore === true || (previous.choice === false && FRESH_RUN_STATUSES.has(previous.runStatus)));
 
+// A visit stamps the cards it writes with the start of its own crawl, which the clock may put before the start
+// of the run. A check that names that stamp belongs to the card that carries it, wherever the run start falls.
+const stampedBy = (evidence, stamp) => {
+  const visitAt = stampOf(evidence.visitAt);
+  return visitAt !== null && toTime(stamp) === visitAt;
+};
+
+// An unconfirmed check holds a card that carries a stamp of its visit or was seen since its run began. A check
+// written over it before the card is stamped again holds the card for the same stamps: `unconfirmedBefore`.
+const holdsCard = (evidence, { lastSeenAt, lastPageAt }) =>
+  evidence.unconfirmedBefore === true ||
+  Math.max(toTime(lastSeenAt) ?? 0, toTime(lastPageAt) ?? 0) >= (stampOf(evidence.runAt) ?? 0) ||
+  stampedBy(evidence, lastSeenAt) ||
+  stampedBy(evidence, lastPageAt);
+
 const isSameCard = (supplier, externalId, previous) =>
   previous !== null &&
   typeof previous === "object" &&
@@ -43,8 +58,9 @@ const isSameCard = (supplier, externalId, previous) =>
   previous.adapter === supplier.adapter &&
   previous.externalId === String(externalId);
 
-// What one visit confirmed for an item. Of the same card's stored check (`previous`) it keeps a known colour choice and,
-// for a visit that `checked` the item, its full run and a confirmed read without a choice. `variants`: whole cards, `parts`: cut ones.
+// What one visit confirmed for an item. Of the same card's stored check (`previous`) it keeps a known colour choice, the hold
+// of an unconfirmed check on the card as `stamps` show it and, for a visit that `checked` the item, its full run and
+// a confirmed read without a choice. `variants`: whole cards, `parts`: cut ones.
 const buildDealerEvidence = ({
   supplier,
   runAt,
@@ -58,6 +74,7 @@ const buildDealerEvidence = ({
   stormSku,
   parts = null,
   previous = null,
+  stamps = null,
   checked = false,
 }) => {
   const readAt = isoTime(checkedAt);
@@ -75,6 +92,7 @@ const buildDealerEvidence = ({
   const shown = cut.some((part) => part.choice === true);
   const choice = shown ? true : tables ? resolved.choice : listedChoice ?? (known ? true : null);
   const sameItem = checked && sameCard;
+  const held = sameCard && stamps !== null && !FRESH_RUN_STATUSES.has(previous.runStatus) && holdsCard(previous, stamps);
   const knownPlain = sameItem && sharedCards && !known && choice !== true && knownNoChoice(previous);
   return {
     supplierDocumentId: supplier.documentId,
@@ -92,10 +110,11 @@ const buildDealerEvidence = ({
     choice,
     ...(known && choice === false ? { choiceBefore: true } : {}),
     ...(knownPlain ? { noChoiceBefore: true } : {}),
+    ...(held ? { unconfirmedBefore: true } : {}),
     ...(sameItem && typeof previous.fullRunId === "string" ? { fullRunId: previous.fullRunId } : {}),
     ...(typeof runOwner === "string" && runOwner !== "" ? { runOwner } : {}),
     runStatus: null,
   };
 };
 
-module.exports = { buildDealerEvidence, stampOf };
+module.exports = { buildDealerEvidence, holdsCard, stampOf, stampedBy };

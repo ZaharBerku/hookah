@@ -18,6 +18,7 @@ const { packingFees } = require("../src/supplier-procurement/money.js");
 const { allocate } = require("../src/supplier-procurement/allocate.js");
 const { crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
+const { prepareSupplierOrder } = require("../src/supplier-procurement/prepare.js");
 const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
 const {
   SUPPLIER_ITEM_UID,
@@ -2983,6 +2984,33 @@ test("procurement offers read an amount in a SKU cell as the cell shows it and k
   assert.deepEqual(seen, expected);
 });
 
+test("procurement offers read a dealer row as its markup shows it again and take no code from a number after the recommended price label", { skip: SKIP_REASON }, async () => {
+  const { whole, after } = await savedHose("procurement-shown-again");
+  const unseen = (inner) => `<span style="visibility:hidden">${inner}</span>`;
+  const seenAgain = (inner) => `<span style="visibility:visible">${inner}</span>`;
+  const withColour = (colour) => whole.replace("<td>Синий</td>", `<td>${colour}</td>`);
+  const withSku = (sku) => whole.replace("<td>817</td>", `<td>${sku}</td>`);
+  const withNote = (note) => whole.replace("<th>Артикул</th>", "<th>Артикул</th><th>Примітка</th>").replace("<td>817</td>", `<td>817</td><td>${note}</td>`);
+  const verified = [13000, null, "card", "817", "verified"];
+  const noPrice = (scope, sku = [null, "review"]) => [null, null, scope, ...sku];
+  const kept = ["817", "verified"];
+  const expected = {
+    "the colour whole": [whole, verified],
+    "a colour of which only its end shows again": [withColour(unseen(`Син${seenAgain("ий")}`)), [13000, null, "card", null, "review"]],
+    "an approximate recommended price in the SKU cell": [withSku("817 РРЦ: ≈ 170"), noPrice("unknown")],
+    "a recommended price in brackets after a space": [withSku("817 РРЦ : (170)"), noPrice("unknown")],
+    "a recommended price whose sign stands in a tag": [withSku("817 РРЦ: <em>≈</em> 170"), noPrice("unknown")],
+    "a recommended price whose number shows again": [withSku(`817 РРЦ: ${unseen(`x${seenAgain("170")}`)}`), noPrice("unknown")],
+    "a surcharge beside such a price": [withSku("817 +20 грн РРЦ: ≈ 170"), noPrice("unknown")],
+    "an amount whose currency shows again": [withNote(`за 170${unseen(`x${seenAgain(" грн")}`)}`), noPrice("unknown", kept)],
+    "one surcharge across text that is not rendered": [withNote("+20<span hidden>x</span> грн"), noPrice("variantRequired", kept)],
+    "a surcharge across an amount that is not rendered": [withNote("+20<span hidden>170 грн</span> грн"), noPrice("unknown", kept)],
+  };
+  const seen = {};
+  for (const [label, [page, result]] of Object.entries(expected)) seen[label] = [page, await after(null, page)];
+  assert.deepEqual(seen, expected);
+});
+
 const STORM_SITE = "https://www.stormhookah.com.ua";
 const STORM_LISTING = `${STORM_SITE}/kaliany-uk?page=2`;
 const swapOnce = (text, from, to) => {
@@ -2999,24 +3027,31 @@ const stormPage = (card) => {
 };
 
 // One Storm section crawled by the real supplier watch on saved pages, its card 1641 linked to a product.
-// `within`, `atFirstFetch` and `skew` work as for the dealer above; `duringDealerRead` runs once inside the crawl,
-// and `targeted` checks the section in a run that is not a full one.
-const liveStorm = async (name) => {
+// Run options are those of the dealer above; `other` checks a section without card 1641, `holding` wraps what holds the run.
+const liveStorm = async (name, { soldOut = false } = {}) => {
   const listing = fixture("storm/listing-last-page.html");
   const cards = stormAdapter.parseListing(listing, STORM_LISTING).items;
   const supplier = await strapi.documents(SUPPLIER_UID).create({
     data: { name: `Storm ${name}`, baseUrl: `${STORM_SITE}/`, adapter: "stormhookah", enabled: true, mode: "apply", priority: 20 },
   });
   const watch = await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Кальяни", listingUrl: STORM_LISTING } });
+  const otherListing = STORM_LISTING.replace("kaliany", "aksesuary");
+  const card1641 = /<div class="product-layout product-grid col-sm-4" data-pid="1641">[\s\S]*?(?=<div class="product-layout product-grid col-sm-4" data-pid="1640">)/;
+  assert.match(listing, card1641);
+  let otherWatch = null;
+  const addSection = async () => {
+    otherWatch = await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Аксесуари", listingUrl: otherListing } });
+  };
+  const stock = { soldOut };
   const time = { clock: Date.parse("2026-12-20T03:00:00.000Z") };
   const tick = () => {
     time.clock += 1000;
     return new Date(time.clock);
   };
-  const run = ({ within = null, atFirstFetch = null, duringDealerRead = null, skew = null, targeted = false } = {}) => {
+  const run = ({ within = null, atFirstFetch = null, duringDealerRead = null, skew = null, targeted = false, other = false, holding = (ownership) => ownership } = {}) => {
     time.clock += DAY;
     const crawlClock = skewedClock(time, tick, skew);
-    const watchDocumentIds = targeted ? [watch.documentId] : null;
+    const watchDocumentIds = other ? [otherWatch.documentId] : targeted ? [watch.documentId] : null;
     let observe = atFirstFetch;
     let edit = duringDealerRead;
     const fetchText = async (url) => {
@@ -3024,9 +3059,11 @@ const liveStorm = async (name) => {
       observe = null;
       await pending?.();
       if (url === STORM_LISTING) return { url, status: 200, text: listing };
+      if (url === otherListing) return { url, status: 200, text: listing.replace(card1641, "") };
       const card = cards.find((entry) => entry.url === url);
       if (!card) throw new HttpError("HTTP 404", { url, status: 404 });
-      return { url, status: 200, text: stormPage(card) };
+      const page = stormPage(card);
+      return { url, status: 200, text: stock.soldOut ? swapOnce(page, "https://schema.org/InStock", "https://schema.org/OutOfStock") : page };
     };
     const sessionFetchText = async (url, options = {}) => {
       if (options.form) return { url: `${STORM_SITE}/index.php?route=account/account`, status: 200, text: fixture("storm/dealer-account.html") };
@@ -3039,7 +3076,7 @@ const liveStorm = async (name) => {
     if (within) {
       const startedAt = tick();
       const crawlHeld = (ownership) => () =>
-        crawlSupplier({ strapi, supplier: supplier.documentId, watchDocumentIds, now: crawlClock(1), ownership, supplierRunAt: startedAt, fetchText, sessionFetchText, env });
+        crawlSupplier({ strapi, supplier: supplier.documentId, watchDocumentIds, now: crawlClock(1), ownership: holding(ownership), supplierRunAt: startedAt, fetchText, sessionFetchText, env });
       return withSupplierLock({ strapi, supplier, startedAt }, (ownership) => within(crawlHeld(ownership), startedAt));
     }
     const deps = { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) };
@@ -3061,8 +3098,123 @@ const liveStorm = async (name) => {
     const offer = offerOf(result, product);
     return [offer.currentCostKop, offer.previousCostKop, offer.model];
   };
-  return { supplier, card, run, stored, update, supplierRow, read };
+  // What the draft of the order would buy at the dealer right now: the purchase sum and the codes of the dealer copy.
+  const draft = async () => {
+    const [{ primary }] = (await prepareSupplierOrder(strapi, { orderId: saved.id }, new Date(time.clock + 1000))).orders;
+    return primary === null ? null : [primary.totals.purchaseKop, primary.dealerBlocks.flatMap((block) => block.items.map((item) => item.model))];
+  };
+  return { supplier, card, run, stored, update, supplierRow, read, draft, stock, addSection };
 };
+
+test("procurement offers take no stock that only unconfirmed checks of a Storm card have seen, however often its check is written again", { skip: SKIP_REASON }, async (t) => {
+  const out = ["no-eligible-source", [["out", "supplier-out-of-stock"]]];
+  const failed = ["no-eligible-source", [["unknown", "run-failed"]]];
+  const unfinished = ["no-eligible-source", [["unknown", "run-unfinished"]]];
+  const good = [483000, null, "ST-07"];
+  // A price nobody confirmed and no code: the card is bought on the stock an earlier check confirmed.
+  const unpriced = [null, 483000, null];
+  const blockedAfter = async (crawl) => ({ ...(await crawl()), status: "blocked" });
+  // The run loses its storage right after the first write that replaces the check `prior` of the card: nothing stamps the card.
+  const cutAfterCheck = (stored, prior, seen) => {
+    const cut = { done: false };
+    const holding = (ownership) => ({
+      ...ownership,
+      write: async (work) => {
+        if (cut.done) throw new Error("storage lost");
+        const result = await ownership.write(work);
+        if ((await stored()).dealerEvidence.runAt !== prior) {
+          cut.done = true;
+          await seen();
+        }
+        return result;
+      },
+    });
+    return { cut, holding };
+  };
+  const stampsOf = (item) => [item.inStock, item.lastSeenAt, item.lastPageAt, item.dealerEvidence.runStatus ?? null];
+  // A targeted check of the unchanged card that is cut before the card is stamped, read while it runs and after it.
+  const cutRetry = async ({ run, stored, read, draft }, skew) => {
+    const before = await stored();
+    let during = null;
+    const { cut, holding } = cutAfterCheck(stored, before.dealerEvidence.runAt, async () => {
+      during = [await read(), await draft()];
+    });
+    const retry = await run({ targeted: true, skew, holding, within: (crawl) => crawl() });
+    assert.deepEqual([retry.value.status, cut.done], ["failed", true]);
+    const after = await stored();
+    assert.notEqual(after.dealerEvidence.runAt, before.dealerEvidence.runAt, "the check of the card was written again");
+    assert.deepEqual(stampsOf(after), [...stampsOf(before).slice(0, 3), null], "and nothing else on the card was");
+    return during;
+  };
+
+  for (const [index, skew] of [-1, 0, 1].entries()) {
+    await t.test(`stock a blocked check found stays out through cut retries of a crawl that starts ${skew} ms after its run`, async () => {
+      const storm = await liveStorm(`procurement-retry-${index}`, { soldOut: true });
+      const { run, stored, read, draft, stock, addSection } = storm;
+      await addSection();
+      assert.equal((await stored()).inStock, false);
+      assert.deepEqual([await read(), await draft()], [out, null]);
+
+      stock.soldOut = false;
+      const blocked = await run({ targeted: true, skew, within: blockedAfter });
+      assert.deepEqual([blocked.locked, blocked.value.status], [true, "blocked"]);
+      assert.deepEqual([(await stored()).inStock, (await stored()).dealerEvidence.runStatus ?? null], [true, null]);
+      assert.deepEqual([await read(), await draft()], [failed, null]);
+
+      for (const attempt of [1, 2, 3]) {
+        assert.deepEqual(await cutRetry(storm, skew), [unfinished, null], `while retry ${attempt} runs`);
+        assert.deepEqual([await read(), await draft()], [failed, null], `after retry ${attempt}`);
+      }
+
+      const otherSection = await run({ other: true, skew });
+      assert.equal(otherSection.status, "ok", JSON.stringify(otherSection.reason));
+      assert.equal((await stored()).dealerEvidence.runStatus ?? null, null);
+      assert.deepEqual([await read(), await draft()], [failed, null], "a successful check of another section confirms nothing here");
+
+      const again = await run({ targeted: true, skew });
+      assert.equal(again.status, "ok", JSON.stringify(again.reason));
+      assert.deepEqual([await read(), await draft()], [good, [483000, ["ST-07"]]], "a check its run confirmed brings the stock, the price and the code");
+    });
+
+    await t.test(`stock a confirmed check found stays through cut retries of a crawl that starts ${skew} ms after its run`, async () => {
+      const storm = await liveStorm(`procurement-prior-${index}`);
+      const { run, stored, read, draft, addSection } = storm;
+      await addSection();
+      assert.deepEqual([await read(), await draft()], [good, [483000, ["ST-07"]]]);
+      const confirmed = await run({ targeted: true, skew });
+      assert.equal(confirmed.status, "ok", JSON.stringify(confirmed.reason));
+      assert.deepEqual(await read(), good);
+
+      for (const attempt of [1, 2, 3]) {
+        const during = await cutRetry(storm, skew);
+        assert.deepEqual(during[0], unpriced, `while retry ${attempt} runs`);
+        assert.deepEqual(await read(), unpriced, `after retry ${attempt}: neither the old price nor the old code is used`);
+        assert.deepEqual([during[1], await draft()], [[null, [null]], [null, [null]]], `retry ${attempt}`);
+      }
+
+      const otherSection = await run({ other: true, skew });
+      assert.equal(otherSection.status, "ok", JSON.stringify(otherSection.reason));
+      assert.deepEqual(await read(), unpriced);
+
+      const again = await run({ targeted: true, skew });
+      assert.equal(again.status, "ok", JSON.stringify(again.reason));
+      assert.deepEqual([await read(), await draft()], [good, [483000, ["ST-07"]]]);
+    });
+  }
+
+  await t.test("a check that failed after it stamped the card keeps the card out through a cut retry", async () => {
+    const storm = await liveStorm("procurement-retry-stamped");
+    const { run, read } = storm;
+    assert.deepEqual(await read(), good);
+    const blocked = await run({ targeted: true, within: blockedAfter });
+    assert.equal(blocked.value.status, "blocked");
+    assert.deepEqual(await read(), failed);
+    assert.deepEqual((await cutRetry(storm, null))[0], unfinished);
+    assert.deepEqual(await read(), failed, "a retry that stamped nothing lifts no refusal of the check before it");
+    assert.equal((await run({ targeted: true })).status, "ok");
+    assert.deepEqual(await read(), good);
+  });
+});
 
 test("procurement offers take no card whose check names another supplier or card", { skip: SKIP_REASON }, async (t) => {
   const unconfirmed = ["no-eligible-source", [["unknown", "identity-unconfirmed"]]];

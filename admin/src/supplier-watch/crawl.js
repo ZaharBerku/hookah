@@ -734,7 +734,7 @@ const observedCost = (ctx, obs) => {
 
 // The dealer price counts as checked only when it was found under the item's own ID and is the price stored.
 // A listing card that was not read whole confirms nothing: it can only show a colour choice or dispute a whole card of the item.
-const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
+const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null, stamps = null) => {
   const dealerCost = (ctx.wholesaleCards ? ctx.verifiedDealerCosts.get(obs.externalId) : ctx.dealerCostsById.get(obs)) ?? null;
   const cards = ctx.dealerCards.get(obs.externalId) ?? [];
   const whole = cards.filter((card) => !card.truncated);
@@ -753,13 +753,14 @@ const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
     stormSku: obs.page?.sku ?? null,
     parts: cards.filter(({ truncated }) => truncated).map(({ variants }) => variants),
     previous,
+    stamps,
     checked: true,
   });
 };
 
 // An item that changed its ID or supplier under the crawl gets no check, only the mark of this visit under the
 // ID and supplier the crawl saw: whatever was checked for it before no longer describes what is stored now.
-const uncheckedVisit = (ctx, externalId, previous = null) =>
+const uncheckedVisit = (ctx, externalId, previous = null, stamps = null) =>
   buildDealerEvidence({
     supplier: ctx.supplier,
     runAt: ctx.supplierRunAt,
@@ -772,6 +773,7 @@ const uncheckedVisit = (ctx, externalId, previous = null) =>
     options: [],
     stormSku: null,
     previous,
+    stamps,
   });
 
 // A function that writes an item inside a transaction returns the change of what the run remembers and counts.
@@ -859,8 +861,8 @@ const updateItem = async (ctx, run, owner, obs, cost, stored) => {
     ? null
     : {
         dealerEvidence: stored.checkedItem
-          ? dealerEvidenceOf(ctx, obs, storedCost, options, stored.dealerEvidence)
-          : uncheckedVisit(ctx, obs.externalId, stored.dealerEvidence),
+          ? dealerEvidenceOf(ctx, obs, storedCost, options, stored.dealerEvidence, stored.stamps)
+          : uncheckedVisit(ctx, obs.externalId, stored.dealerEvidence, stored.stamps),
       };
   const writes = Object.keys(data).length > 0 || Boolean(ctx.wholesaleCards);
   if (writes) {
@@ -927,7 +929,7 @@ const markChangedIdentity = async (ctx, item, row) => {
 // the crawl decides on it. Returns what is stored for the item now, null when it was deleted meanwhile.
 const rereadState = async (ctx, item) => {
   const row = await ctx.strapi.db.query(SUPPLIER_ITEM_UID).findOne({
-    select: ["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId", "costPrice", "dealerEvidence"],
+    select: ["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId", "costPrice", "dealerEvidence", "lastSeenAt", "lastPageAt"],
     where: { id: item.id },
   });
   if (!row) return null;
@@ -938,7 +940,8 @@ const rereadState = async (ctx, item) => {
     return null;
   }
   Object.assign(item, { state: row.state ?? "new", ignoredBy: row.ignoredBy ?? null, stateBeforeGone: row.stateBeforeGone ?? null });
-  return { costPrice: positivePrice(row.costPrice), sameItem, dealerEvidence: row.dealerEvidence ?? null };
+  const stamps = { lastSeenAt: row.lastSeenAt ?? null, lastPageAt: row.lastPageAt ?? null };
+  return { costPrice: positivePrice(row.costPrice), sameItem, dealerEvidence: row.dealerEvidence ?? null, stamps };
 };
 
 const belongsToSupplier = async (ctx, item) =>

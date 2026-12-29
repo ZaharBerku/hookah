@@ -1,7 +1,7 @@
 "use strict";
 
 const { ADAPTER_NAMES, getAdapter } = require("../supplier-watch/adapters");
-const { stampOf } = require("../supplier-watch/dealer-evidence");
+const { holdsCard, stampOf, stampedBy } = require("../supplier-watch/dealer-evidence");
 const { DEFAULT_PRIORITY, linkVerdict, optionKey, rankLinks } = require("../supplier-watch/diff");
 const { FRESH_RUN_STATUSES, otherSupplierStaleReason, toTime, unusedReason } = require("../supplier-watch/freshness");
 const { findBrand } = require("../supplier-watch/rules");
@@ -210,24 +210,14 @@ const missedFullRun = (link) => {
 
 const observedAt = (item) => Math.max(toTime(item.lastSeenAt) ?? 0, toTime(item.lastPageAt) ?? 0);
 
-// A visit stamps the cards it writes with the start of its own crawl, which the clock may put before the start
-// of the run. A check that names that stamp belongs to the card that carries it, wherever the run start falls.
-const stampedBy = (evidence, stamp) => {
-  const visitAt = stampOf(evidence.visitAt);
-  return visitAt !== null && toTime(stamp) === visitAt;
-};
-
 // A run confirms its checks only when it ends usable and still holds the supplier: the card of a run that
 // failed, was blocked or lost the supplier stays unknown however many later runs start and end.
 const unconfirmedRun = (link) => {
   const evidence = ownEvidence(link);
   if (!evidence || isRunFresh(evidence.runStatus)) return null;
-  const runAt = stampOf(evidence.runAt);
-  const { item } = link;
-  const touched = observedAt(item) >= runAt || stampedBy(evidence, item.lastSeenAt) || stampedBy(evidence, item.lastPageAt);
-  if (!touched) return null;
+  if (!holdsCard(evidence, link.item)) return null;
   const { supplier } = link;
-  return toTime(supplier.lastRunAt) === runAt && supplier.lastRunStatus === "running" ? "run-unfinished" : "run-failed";
+  return toTime(supplier.lastRunAt) === stampOf(evidence.runAt) && supplier.lastRunStatus === "running" ? "run-unfinished" : "run-failed";
 };
 
 // A card without a check of its own has the outcome of the run that saw it only in the supplier's latest status.

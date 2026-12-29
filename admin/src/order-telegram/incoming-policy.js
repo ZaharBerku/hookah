@@ -1,7 +1,7 @@
 "use strict";
 
 const { ACTIVE, STATUS, advancesTracking, isClosed } = require("../api/order/utils/order-domain");
-const { laterThan, messageKey, newerMessage } = require("../api/order/utils/order-decisions");
+const { hasNewerDecision, laterThan, messageKey, newerMessage, statusVersion } = require("../api/order/utils/order-decisions");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-pricing");
 const { isShippingNote, parseComment } = require("./commands");
 
@@ -105,16 +105,24 @@ const recordRemovalsAndCheckEmpty = (removals, pending, activePositions) => {
   return pending.remaining.size === 0;
 };
 
+const savedEvent = (saved) => ({
+  messageId: saved.messageId,
+  at: new Date(saved.editedAt ?? saved.sentAt).getTime(),
+  updateId: saved.commandState?.updateId,
+});
+
+const supersededCancellation = (saved, command, { order, cancellationHistory }) => {
+  if (!cancellationHistory || order.orderStatus === STATUS.cancelled) return false;
+  const expected = saved ? saved.commandState?.expected
+    : command.receivedAt ? statusVersion(order, command.receivedAt) : command.expected;
+  return hasNewerDecision(order, saved ? savedEvent(saved) : command.event, expected, cancellationHistory);
+};
+
 const pendingStatus = (saved, command, { order, comments }) => {
   if (!saved) return command;
   const current = comments.get(messageKey(order?.statusCommentId));
   if (current && current !== saved && current.statusSet === order.orderStatus && current.commandState?.decision) {
-    const event = {
-      messageId: saved.messageId,
-      at: new Date(saved.editedAt ?? saved.sentAt).getTime(),
-      updateId: saved.commandState?.updateId,
-    };
-    if (laterThan(current, event)) return;
+    if (laterThan(current, savedEvent(saved))) return;
   }
   const effective = saved.editedAt ? commandFacts({ described: saved }) : command;
   if (effective?.shippingNote && isClosed(saved.commandState?.expected?.status)) return;
@@ -160,8 +168,7 @@ const remember = (row, command, pending, dependencies) => {
     }
     if (recordRemovalsAndCheckEmpty(command?.removals, pending, activePositions)) {
       // Expanding first would turn a superseded cancellation into a partial stock change.
-      pending.supersededRemoval ||= dependencies.trackingDecisions?.some((comment) =>
-        newerMessage(comment.messageId, row.message_id) && laterThan(comment, command.event));
+      pending.supersededRemoval ||= supersededCancellation(saved, command, dependencies);
       rememberStatus(saved, { status: STATUS.cancelled }, pending, dependencies);
     }
     return;

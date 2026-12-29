@@ -3,7 +3,7 @@
 const { randomUUID } = require("node:crypto");
 const { errors } = require("@strapi/utils");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_REFRESH_UID, REASON, STATUS, isClosed } = require("./order-domain");
-const { PAYMENT_MARKS, laterThan, messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("./order-decisions");
+const { decisionQueries, hasNewerDecision, newerPaymentWhere } = require("./order-decisions");
 const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stock");
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
 const { updateOrderStatus } = require("./order-status");
@@ -13,48 +13,10 @@ const newerPayment = (strapi, order, messageId) =>
   strapi.db.query(ORDER_COMMENT_UID).findOne({ where: newerPaymentWhere(order.id, messageId), select: ["id"] });
 
 const newerDecision = async (strapi, order, event, expected, cancelling) => {
-  const current = statusVersion(order);
-  const changed = expected && (
-    expected.at !== current.at || expected.status !== current.status || expected.reason !== current.reason
-  );
-  if (changed && !order.statusCommentId) return true;
-
-  const marks = Object.values(STATUS);
-  if (cancelling) marks.push(...PAYMENT_MARKS);
-  const candidates = [{ statusSet: { $in: marks } }];
-  if (cancelling) candidates.push({ messageId: { $gt: event.messageId } });
-  const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({
-    where: { order: { id: order.id }, $or: candidates },
-    select: ["messageId", "sentAt", "editedAt", "statusSet", "commandState"],
-  });
-  const active = messageKey(order.statusCommentId);
-  const missingActive = active && !comments.some((comment) => messageKey(comment.messageId) === active);
-  if (missingActive && (changed || newerMessage(active, event.messageId))) return true;
-  // A reason-only change keeps the status author and timestamp. Only a matching receipt proves its event order.
-  if (changed && expected.at === current.at) {
-    const updated = new Date(order.updatedAt).getTime();
-    const matches = comments.some(({ commandState }) =>
-      commandState?.decision?.updated === updated && commandState.decision.reason === current.reason
-    );
-    if (!matches) return true;
-  }
-  const eventId = messageKey(event.messageId);
-  for (const comment of comments) {
-    const id = messageKey(comment.messageId);
-    if (id === eventId) continue;
-    const tracking = cancelling && comment.commandState?.outcome === "tracking";
-    if (id !== active && !marks.includes(comment.statusSet) && !tracking) continue;
-    if (laterThan(comment, event, changed && id === active)) return true;
-  }
-  if (!cancelling) return false;
-  const change = await strapi.db.query(ORDER_CHANGE_UID).findOne({
-    where: { order: { id: order.id }, commentMessageId: { $gt: event.messageId } },
-    orderBy: { commentMessageId: "desc" },
-    select: ["commentMessageId"],
-  });
-  if (!change) return false;
-  const source = comments.find((comment) => messageKey(comment.messageId) === messageKey(change.commentMessageId));
-  return !source || laterThan(source, event);
+  const queries = decisionQueries(order.id, event.messageId, cancelling);
+  const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany(queries.comments);
+  const change = cancelling && await strapi.db.query(ORDER_CHANGE_UID).findOne(queries.change);
+  return hasNewerDecision(order, event, expected, { cancelling, comments, change });
 };
 
 const applyStatus = async (strapi, order, { status, cancelReason }, author) => {

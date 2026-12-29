@@ -4,9 +4,9 @@ const {
   createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, randomUUID,
 } = require("node:crypto");
 const { ORDER_UID, getTable, tableOf } = require("../api/order/utils/order-stock");
-const { messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("../api/order/utils/order-decisions");
+const { decisionQueries, messageKey, newerMessage, newerPaymentWhere, statusVersion } = require("../api/order/utils/order-decisions");
 const { COMMANDS, SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("../order-tracking/store");
-const { ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
+const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { inPostChannel } = require("./post-tables");
 const { parseComment } = require("./commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
@@ -71,6 +71,7 @@ class UnlinkedPost extends LostClaim {}
 const ingressError = () => new Error("Could not store or recover an incoming order comment");
 
 const firstMessageId = (rows) => rows.map((row) => row.message_id).reduce((a, b) => newerMessage(a, b) ? b : a);
+const expectedVersion = (row) => typeof row.expected === "string" ? JSON.parse(row.expected) : row.expected;
 
 const loadConfirmationPositions = async (trx, orderId, commands) => {
   const confirmations = [...commands.values()].filter(({ kind }) => kind === "confirm");
@@ -86,7 +87,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
   const jobs = incoming(strapi);
   const orders = getTable(strapi, ORDER_UID, ["orderStatus", "statusChangedAt", "statusCommentId", "cancelReason"]);
   const dependencyFields = getTable(strapi, ORDER_UID, [
-    "orderStatus", "statusCommentId", "paid", "refund", "order", "originalItems",
+    ...Object.keys(orders.columns), "updatedAt", "paid", "refund", "order", "originalItems",
   ]);
   const posts = getTable(strapi, ORDER_POST_UID, ["channelId", "channelMessageId", "threadMessageId"]);
   const scopedPosts = (trx) => inPostChannel(tableOf(trx, posts), posts.columns.channelId, config.channelId);
@@ -111,10 +112,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
   const version = async (trx, id, receivedAt) => {
     const order = await tableOf(trx, orders).where({ id }).first(orders.columns);
     if (!order) throw ingressError();
-    const expected = statusVersion(order);
-    // A manual decision after receipt cannot be the version seen by the early command.
-    if (receivedAt && !order.statusCommentId && expected.at > new Date(receivedAt).getTime()) expected.at = null;
-    return JSON.stringify(expected);
+    return JSON.stringify(statusVersion(order, receivedAt));
   };
 
   const admit = (event) => db.transaction(async (trx) => {
@@ -183,10 +181,15 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     )));
     if (needed.length) {
       const ids = needed.map((row) => row.id);
-      const events = await jobs(trx).whereIn("id", ids).select("id", "event_key", "payload");
+      const events = await jobs(trx).whereIn("id", ids).select("id", "event_key", "payload", "expected", "order_id", "created_at");
       for (const event of events) {
         try {
-          commands.set(event.id, commandFacts(open(event)));
+          const command = commandFacts(open(event));
+          if (command.removals) {
+            if (event.order_id) command.expected = expectedVersion(event);
+            else command.receivedAt = event.created_at;
+          }
+          commands.set(event.id, command);
         } catch {
           // The normal attempt handles unreadable payloads without blocking other work.
         }
@@ -197,9 +200,12 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const changes = items.filter((row) => commands.get(row.id)?.changesItems);
     const removals = changes.filter((row) => commands.get(row.id).removals);
     if (removals.length && removals.length < changes.length) {
-      const recent = await comments(trx).where({ order: { id: orderId }, messageId: { $gt: firstMessageId(removals) } })
-        .select(["messageId", "sentAt", "commandState"]).execute();
-      dependencies.trackingDecisions = recent.filter((comment) => comment.commandState?.outcome === "tracking");
+      const queries = decisionQueries(orderId, firstMessageId(removals), true);
+      dependencies.cancellationHistory = {
+        cancelling: true,
+        comments: await comments(trx).init(queries.comments).execute(),
+        change: await strapi.db.queryBuilder(ORDER_CHANGE_UID).transacting(trx).init(queries.change).first().execute(),
+      };
     }
     const slots = new Set();
     for (const { slot } of commands.values()) {
@@ -222,7 +228,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const query = tableOf(trx, dependencyFields).where({ id: orderId });
     if (hasStatus && rows.some((row) => commands.get(row.id)?.kind === "resume")) {
       query.leftJoin(TRACKING, `${TRACKING}.order_id`, `${dependencyFields.name}.id`).select({
-        statusChangedAt: orders.columns.statusChangedAt, trackingTotal: "total", trackingStamp: "status_stamp",
+        trackingTotal: "total", trackingStamp: "status_stamp",
       });
     }
     const order = await query.first(dependencyFields.columns);
@@ -314,7 +320,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const { id, owner, order_id: orderId } = row;
     const owned = (trx) => jobs(trx).where({ id, owner });
     const event = open(row);
-    event.expected = typeof row.expected === "string" ? JSON.parse(row.expected) : row.expected;
+    event.expected = expectedVersion(row);
     const check = async (trx) => {
       if (!currentScope()) throw new LostClaim();
       const live = await owned(trx).forUpdate().first("ready_at", "expires_at");

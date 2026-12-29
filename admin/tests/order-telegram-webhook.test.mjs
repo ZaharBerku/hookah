@@ -690,6 +690,80 @@ for (const [removals, expansion, positions, quantities, stock] of [
   });
 }
 
+for (const [name, removal, mark, status, options = {}] of [
+  ["payment", "➖ 1", "💳", PROCESSING, { paid: true }],
+  ["shipment without a parcel", "🚫 1", "📦", SHIPPED, { restore: true }],
+  ["completion", "➖ 1", "✅", DONE, { restore: true }],
+  ["confirmation", "🚫 1", "👌", CONFIRMED],
+  ["repeated confirmation", "➖ 1", "👌", CONFIRMED, { before: ["👌"] }],
+  ["payment reset", "🚫 1", "💳 ні", PROCESSING, { before: ["💳"], paid: false }],
+  ["refund", "➖ 1", "💸", PROCESSING, { before: ["💳"], paid: true, refund: "full" }],
+  ["refund reset", "🚫 1", "💸 ні", PROCESSING, { before: ["💳", "💸"], paid: true, restore: true }],
+  ["edit of an older status", "➖ 1", "📦", SHIPPED, { before: ["👌"], editStatus: true }],
+  ["manual status change", "🚫 1", null, CONFIRMED],
+  ["manual return to processing", "➖ 1 x1", null, PROCESSING, { cumulative: true }],
+  ["removal of the other line", "➖ 1", "➖ 2", PROCESSING, { restore: true, removeLater: true }],
+]) {
+  test(`an expansion after ${name} preserves the superseded cancellation on retry`, deferredWrites, async (t) => {
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    const { before = [], paid = null, refund = null, restore, editStatus, cumulative, removeLater } = options;
+    const run = async (retryFirst) => {
+      const { order, bind, say } = await discussion({ twoLines: restore });
+      await bind();
+      const [firstLine, other = await f.catalog.coal(6)] = await f.storedItems(order);
+      if (restore && !removeLater) await delivered(say("➖ 2"));
+      const initial = before.map(say);
+      for (const update of initial) await delivered(update);
+      const first = say(removal);
+      await rejectOrderWrites(order, async () => assert.equal((await post(first)).status, 500));
+      assert.equal(await forMessage(first).update({ ready_at: Date.now() + 60000 }), 1);
+      const last = cumulative ? say(removal) : first;
+      if (cumulative) await delivered(last);
+      const decision = editStatus ? edit(initial[0], mark) : mark && say(mark);
+      if (decision) await delivered(decision);
+      else {
+        if (status === PROCESSING) await f.updateOrder(order, { orderStatus: CONFIRMED });
+        await f.updateOrder(order, { orderStatus: status });
+        assert.equal((await f.orderRow(order)).status_comment_id, null);
+      }
+      const current = await f.orderRow(order);
+      assert.deepEqual([current.status, current.paid, current.refund], [status, paid, refund]);
+      assert.deepEqual(await f.stock(firstLine.compositeId), [4, 4, 4, 4]);
+      if (retryFirst) await retryComment(order, first);
+      const add = say(restore ? "➕ 2" : `➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${other.compositeId}`);
+      await delivered(add);
+      if (!retryFirst) await retryComment(order, first);
+
+      const state = async () => {
+        const row = await f.orderRow(order);
+        return {
+          lines: (await f.storedItems(order)).map(({ position, quantity }) => [position, quantity]),
+          stock: [await f.stock(firstLine.compositeId), await f.stock(other.compositeId)],
+          marks: [row.status, row.paid, row.refund],
+          removal: (await readComment(last)).commandState.outcome,
+          expansion: (await readComment(add)).commandState.outcome,
+          queued: await pending().where({ order_id: order.id }).pluck("id"),
+        };
+      };
+      const result = await state();
+      const answers = replies();
+      resetOrderTelegramHandler(strapi);
+      for (const update of new Set([add, decision, last, first].filter(Boolean))) await delivered(update);
+      assert.deepEqual(await state(), result);
+      assert.deepEqual(replies(), answers);
+      return result;
+    };
+    const immediate = await run(true);
+    assert.deepEqual(immediate, {
+      lines: [[1, cumulative ? 1 : 2], [2, restore ? 2 : 1]],
+      stock: [Array(4).fill(cumulative ? 5 : 4), Array(4).fill(restore ? 4 : 5)],
+      marks: [status, paid, refund], removal: "stale", expansion: "items", queued: [],
+    });
+    assert.deepEqual(await run(false), immediate);
+  });
+}
+
 test("a failed write asks for verification only after retirement, even if the reply is lost", deferredWrites, async (t) => {
   const { order, product, bind, say } = await discussion();
   await bind();
@@ -2185,6 +2259,62 @@ for (const timing of ["older parcel", "rejected parcel", "addition before parcel
       partial ? [[1, 1], [2, 1]] : [[2, 1]]);
     assert.deepEqual(await f.stock(product), Array(4).fill(partial ? 5 : 6));
     assert.equal((await readTracking(f.db, order.id)).shipments.length, partial || timing === "older parcel" ? 1 : 0);
+    assert.deepEqual(await pending().where({ order_id: order.id }), []);
+  });
+}
+
+test("notes, a rename and unsuccessful payment decisions cannot delay an independent addition", deferredWrites, async (t) => {
+  const { order, product, bind, say } = await discussion();
+  await bind();
+  const older = say("👌");
+  const paid = say("💳");
+  await delivered(older);
+  await delivered(paid);
+  const remove = say("➖ 1");
+  await interruptCommand(t, remove);
+  await delivered(edit(older, "call back"));
+  await delivered(edit(paid, "received"));
+  await f.updateOrder(order, { name: "Customer" });
+  const denied = say("💳 ні");
+  denied.message.from.id = 502;
+  const member = client.member;
+  client.member = (id) => id === 502 ? nonAdmin(id) : member(id);
+  await delivered(denied);
+  assert.equal((await readComment(denied)).commandState.outcome, "denied");
+  const invalid = say("💳 50");
+  await delivered(invalid);
+  assert.equal((await readComment(invalid)).commandState.outcome, "rejected");
+  const aborted = say("💳 ні");
+  await rejectOrderWrites(order, async () => assert.equal((await post(aborted)).status, 500));
+  const extra = await f.catalog.coal(6);
+  const add = say(`➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${extra.compositeId}`);
+  await delivered(add);
+  assert.equal((await readComment(add))?.commandState.outcome, "items");
+  assert.deepEqual(await f.stock(extra), [5, 5, 5, 5]);
+  await retryComment(order, remove);
+  assert.deepEqual(await f.stock(product), [6, 6, 6, 6]);
+  await retryComment(order, aborted);
+  assert.equal((await f.orderRow(order)).paid, false);
+  assert.deepEqual(await pending().where({ order_id: order.id }), []);
+});
+
+for (const partial of [true, false]) {
+  const timing = partial ? "after a payment during a partial removal" : "before a status change";
+  test(`an addition ${timing} proceeds without waiting for a retry`, async (t) => {
+    const { order, say, bind, product } = await discussion();
+    await bind();
+    const other = await f.catalog.coal(6);
+    const remove = say(partial ? "➖ 1 x1" : "➖ 1");
+    await interruptCommand(t, remove);
+    if (partial) await delivered(say("💳"));
+    const add = say(`➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${other.compositeId}`);
+    await delivered(add);
+    assert.equal((await readComment(add))?.commandState.outcome, "items");
+    if (!partial) await delivered(say("📦"));
+    await retryComment(order, remove);
+    assert.equal((await readComment(remove)).commandState.outcome, "items");
+    assert.deepEqual(await f.stock(product), Array(4).fill(partial ? 5 : 6));
+    assert.deepEqual(await f.stock(other), [5, 5, 5, 5]);
     assert.deepEqual(await pending().where({ order_id: order.id }), []);
   });
 }

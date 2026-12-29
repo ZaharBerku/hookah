@@ -223,6 +223,9 @@ test("legacy verification compares the named pickup point on either side of a st
     ["вул. Соборна, 22 поштомат (№31, до 20 кг)", "31", "22"],
     ["вул. Соборна, 22 відділення 5 вхід з двору", "5", "22"],
     ["вул. Соборна 22, відділення 5 вхід збоку", "5", "22"],
+    ["вул. Соборна 22, 5 відділення 2 вхід збоку", "5", "2"],
+    ["вул. Соборна 22 відділення 5 корпус 2 поверх 3", "5", "22"],
+    ["Нова Пошта, Київ 5 поштомат 2-й поверх", "5", "77"],
     ["Київ, Оболонь 5 відділення 2-й поверх", "5", "77"],
     ["5 поштомат 1 поверх 24/7", "5", "1"],
     ["Соборна, 5 відділення - 9.00-18.00", "5", "9"],
@@ -239,6 +242,21 @@ test("legacy verification compares the named pickup point on either side of a st
   }
 });
 
+test("legacy verification cannot clear an uncertain pickup or a conflicting primary type", () => {
+  for (const [department, WarehouseRecipientNumber, WarehouseRecipient, field] of [
+    ["Соборна, 22 відділення 5 вхід збоку", "", "", "branch"],
+    ["Соборна, 22 відділення 5 вхід збоку", "5", "Відділення №5", "branch"],
+    ["5 поштомат, відділення №8", "5", "Відділення №5", "kind"],
+  ]) {
+    const parcel = { ...row, PhoneRecipient: "", WarehouseRecipientNumber, WarehouseRecipient };
+    const shipment = observe({ ttn, slot: 1, confirmedFor: "recipient" }, { ...order, department },
+      new Map([[ttn, parcel]]), "recipient", at);
+    assert.deepEqual(shipment.carrier.conflicts, { [field]: "recipient" }, department);
+    assert.equal(shipment.confirmedFor, null, department);
+    assert.equal(progressOf({ total: 1, shipments: [shipment] }, "recipient", at).delivered, 0, department);
+  }
+});
+
 test("status six falls back to the ordered pickup number when the carrier only supplies a transit label", () => {
   const transit = { ...row, StatusCode: 6, RecipientDateTime: "", WarehouseRecipientNumber: "" };
   for (const department of [
@@ -247,6 +265,7 @@ test("status six falls back to the ordered pickup number when the carrier only s
     "42 відділення 8-й поверх", "Відділення номер 42", "Поштомат Нової пошти 42",
     "Київ №42 відділення (8-й поверх)", "вул. Соборна, 16 відділення (номер 42, вхід з двору)",
     "Київ (Оболонь) 42 відділення 8 поверх 24/7", "вул. Соборна 16 відділення 42 корпус А",
+    "НП Київ 42 відділення 8 вхід збоку", "вул. Соборна 16 відділення 42 корпус 2 поверх 3",
   ]) {
     const recipient = { ...order, department };
     assert.equal(assess(recipient, { ...transit, Status: arrival }, at).stage, "accepted", department);

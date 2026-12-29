@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
 const { BLOCKED, reviewObservation, provenReceipt } = require("../src/order-tracking/evidence");
+const { destinationChecks } = require("../src/order-tracking/destination");
 const { recipientKey } = require("../src/order-tracking/store");
 
 const ttn = "99999999999991";
@@ -292,6 +293,118 @@ test("a location inside a pickup description cannot change the primary type or n
   checkDescribedPickup("вул. Соборна №22, 5 поштомат 2 поверх, всередині відділення №18", "5", "locker", "22", "18");
 });
 
+test("a pickup after the order city or a complete address survives entrance directions", () => {
+  for (const prefix of ["", "Київ, ", "м. Київ ", "Kyiv, ", "Київ №", "вул. Соборна 22, "]) {
+    checkDescribedPickup(prefix + "5 відділення 2 вхід збоку", "5", "warehouse", "2");
+    checkDescribedPickup(prefix + "5 поштомат 2 вхід через арку", "5", "locker", "2");
+  }
+  checkDescribedPickup("Київ 5 відділення (2 вхід збоку)", "5", "warehouse", "2");
+  checkDescribedPickup("5 відділення 2 вхід з двору", "5", "warehouse", "2");
+  checkDescribedPickup("вул. Соборна 22 або №5 відділення 2 вхід збоку", "5", "warehouse", "2", "22");
+});
+
+test("additional numbered components leave the pickup on the same side of its label", () => {
+  for (const detail of ["корпус 2", "корпус 2 поверх 3", "корпус 2 вхід з двору"]) {
+    checkDescribedPickup("вул. Соборна 22 відділення 5 " + detail, "5", "warehouse", "22", "2");
+    checkDescribedPickup("вул. Соборна №22, відділення 5 " + detail, "5", "warehouse", "22", "2");
+    checkDescribedPickup("Соборна 22, поштомат 5 " + detail, "5", "locker", "22", "2");
+    checkDescribedPickup("Київ 5 відділення " + detail, "5", "warehouse", "2", "77");
+  }
+});
+
+test("only a numbered brand before the city competes with a described pickup", () => {
+  checkDescribedPickup("Нова Пошта Київ 5 відділення 2-й поверх", "5", "warehouse", "2", "77");
+  checkDescribedPickup("Нова Пошта, Київ 5 поштомат 9.00-18.00", "5", "locker", "9", "77");
+  checkDescribedPickup("НП Київ 5 поштомат 2 вхід збоку", "5", "locker", "2", "77");
+  for (const department of [
+    "Нова Пошта 8, Київ 5 відділення 2-й поверх", "Нова Пошта 8, вул. Соборна 22 відділення 5 вхід збоку",
+  ]) {
+    const recipient = { ...order, department };
+    const first = poll(initial, { WarehouseRecipientNumber: "8" }, recipient);
+    assert.equal(provenReceipt(first.shipment, recipientKey(recipient)), true, department);
+    const other = poll(initial, changed, recipient);
+    assert.equal(other.shipment.carrier.stage, "mismatch", department);
+    assert.equal(other.review, null, department);
+  }
+});
+
+test("a location colon protects the described locker from a nested warehouse", () => {
+  checkDescribedPickup("5 поштомат 2 поверх: вул. Соборна 22, відділення №18", "5", "locker", "2", "18");
+  for (const department of ["5 поштомат 9:00-18:00, поштомат №8", "5 поштомат 2 поверх, НП: №8"]) {
+    const other = poll(initial, { WarehouseRecipientNumber: "8" }, { ...order, department });
+    assert.equal(other.shipment.carrier.stage, "mismatch", department);
+    assert.equal(other.review, null, department);
+  }
+});
+
+test("a house before an unnumbered pickup supplies neither a house nor a floor for comparison", () => {
+  for (const [department, kind, sameKind, opposite] of [
+    ["вул. Соборна 22, відділення", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення вхід збоку", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення 2 поверх", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна №22, поштомат 2 поверх", "locker", "Поштомат", "Відділення"],
+  ]) {
+    const recipient = { ...order, department, deliveryType: "warehouse" };
+    const same = poll(initial, { ...changed, WarehouseRecipient: sameKind + " №5" }, recipient);
+    assert.equal(provenReceipt(same.shipment, recipientKey(recipient)), true, department);
+    const other = poll(initial, { ...changed, WarehouseRecipient: opposite + " №5" }, recipient);
+    assert.deepEqual(other.review?.disputed, ["kind"], department);
+    assert.deepEqual(other.review.summary.order, { city: "Київ", region: "Київська", branch: null, kind });
+    assert.equal(destinationChecks(recipient, {}).branch, null);
+  }
+});
+
+test("a two-way pickup ambiguity blocks both candidates, missing points and prior consent", () => {
+  const recipient = { ...order, department: "Соборна, 22 відділення 5 вхід збоку", deliveryType: "warehouse" };
+  const currentKey = recipientKey(recipient);
+  const visible = { WarehouseRecipientNumber: "77", WarehouseRecipient: "Відділення №77" };
+  assert.equal(destinationChecks(recipient, {}).branch, null);
+  const prior = approve(poll(initial, visible));
+  prior.review.recipientKey = currentKey;
+  prior.shipment.carrier.recipientKey = currentKey;
+  prior.shipment.confirmedFor = currentKey;
+  for (const state of [initial, prior]) {
+    for (const fields of [changed, { WarehouseRecipientNumber: "22" }, visible, { WarehouseRecipientNumber: "" }]) {
+      const address = destinationChecks(recipient, { ...row, ...fields }, state.review?.destination);
+      assert.equal(address.original.branch, null);
+      assert.equal(address.checks.branch, "mismatch");
+      assert.equal(address.changed, true);
+      assert.equal(address.canAsk, false);
+      assert.equal(address.exact, false);
+      const result = poll(state, fields, recipient);
+      assert.equal(result.review, null);
+      assert.deepEqual(result.shipment.carrier.conflicts, { branch: currentKey });
+      assert.equal(result.shipment.confirmedFor, null);
+      assert.equal(provenReceipt(result.shipment, currentKey), false);
+    }
+    const moved = poll(state, { ...visible, ...redirect }, recipient);
+    assert.equal(moved.review?.phase, "redirected");
+    assert.equal(moved.review.summary, null);
+    assert.equal(provenReceipt(moved.shipment, currentKey), false);
+  }
+  assert.equal(poll(initial, { ...visible, PhoneRecipient: "380500000001" }, recipient).review?.phase, "identity");
+  assert.equal(poll(prior, { ...visible, StatusCode: 105 }, recipient).shipment.carrier.stage, "return");
+  const prefixed = { ...recipient, department: "Київ, Соборна, 22 відділення 5 вхід збоку" };
+  const result = poll(initial, { WarehouseRecipientNumber: "22" }, prefixed);
+  assert.deepEqual(result.shipment.carrier.conflicts, { branch: recipientKey(prefixed) });
+  assert.equal(result.review, null);
+});
+
+test("only direct evidence after an order correction clears an uncertain pickup", () => {
+  const recipient = { ...order, department: "Соборна, 22 відділення 5 вхід збоку" };
+  const blocked = poll(initial, { WarehouseRecipientNumber: "" }, recipient);
+  const corrected = { ...recipient, address: "м. Соборна" };
+  const incomplete = poll(blocked, { CityRecipient: "Соборна", WarehouseRecipientNumber: "" }, corrected);
+  assert.deepEqual(incomplete.shipment.carrier.conflicts, { branch: recipientKey(recipient) });
+  const direct = poll(incomplete, { CityRecipient: "Соборна", WarehouseRecipientNumber: "22" }, corrected);
+  assert.equal(provenReceipt(direct.shipment, recipientKey(corrected)), true);
+  const wrong = poll(initial, { ...changed, CityRecipient: "Соборна" }, corrected);
+  assert.equal(wrong.review?.summary.order.branch, "22");
+  const edited = { ...recipient, department: "Відділення №77: вул. Соборна 22" };
+  const resolved = poll(blocked, { WarehouseRecipientNumber: "77" }, edited);
+  assert.equal(provenReceipt(resolved.shipment, recipientKey(edited)), true);
+});
+
 test("a street number before a pickup cannot displace its number before an access direction", () => {
   for (const prefix of ["вул. Соборна 22, ", "вул. Соборна 22 ", "вул. Соборна, 22 "]) {
     for (const detail of ["вхід збоку", "вхід через арку", "вхід від парку", "вхід з двору", "корпус А", "корпус 2"]) {
@@ -409,6 +522,26 @@ test("competing numbers of one pickup type cannot prove receipt at the opposite 
     assert.equal(wrong.review, null, department);
     assert.equal(provenReceipt(poll(initial, changed, recipient).shipment, recipientKey(recipient)), true, department);
   }
+});
+
+test("mixed pickup alternatives keep only the first typed number for comparison", () => {
+  for (const [department, primary, other] of [
+    ["5 відділення, поштомат №8", "Відділення", "Поштомат"],
+    ["5 поштомат, відділення №8", "Поштомат", "Відділення"],
+  ]) {
+    const recipient = { ...order, department };
+    const receipt = (state) => provenReceipt(state.shipment, recipientKey(recipient));
+    assert.equal(receipt(poll(initial, changed, recipient)), true);
+    assert.equal(receipt(poll(initial, { ...changed, WarehouseRecipient: primary + " №5" }, recipient)), true);
+    for (const number of ["5", "8"]) {
+      const wrong = poll(initial, { WarehouseRecipientNumber: number, WarehouseRecipient: other + " №" + number }, recipient);
+      assert.equal(receipt(wrong), false, department);
+      assert.equal(wrong.review, null);
+    }
+  }
+  const untyped = { ...order, department: "№5, поштомат №8" };
+  const first = poll(initial, { ...changed, WarehouseRecipient: "Відділення №5" }, untyped);
+  assert.equal(provenReceipt(first.shipment, recipientKey(untyped)), true);
 });
 
 test("competing carrier numbers cannot be resolved by preferring the named pickup", () => {

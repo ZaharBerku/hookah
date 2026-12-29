@@ -127,6 +127,19 @@ test("a staff sender can sweep a new order but cannot read it via the legacy key
   assert.equal(legacy.length, 0);
   const generic = await fetch(app.url + "/api/orders/" + order.document_id, { headers });
   assert.ok([403, 404].includes(generic.status));
+  const rest = async (action, data = {}) => fetch(app.url + "/api/orders/" + order.id + "/" + action, {
+    method: "POST", headers, body: JSON.stringify(data),
+  });
+  assert.equal((await rest("mark-notified", { posts: [] })).status, 400);
+  assert.equal((await (await rest("claim-notification")).json()).data.claimed, true);
+  assert.equal((await (await rest("claim-notification")).json()).data.claimed, false);
+  assert.equal((await (await rest("mark-notified")).json()).data.marked, true);
+  assert.equal((await (await rest("claim-notification")).json()).data.notified, true);
+  assert.equal((await graph(queries.GET_UNNOTIFIED_ORDERS_QUERY, { limit: 30 })).some((item) => String(item.id) === String(order.id)), false);
+  for (const relation of ["order-posts", "order-comments", "order-changes", "reviews"]) {
+    const result = await fetch(app.url + "/api/" + relation + "?populate=order", { headers });
+    assert.ok([403, 404].includes(result.status), relation);
+  }
 });
 
 test("an archive reference stays private until an explicit view grant and stops working on revocation", async () => {

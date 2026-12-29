@@ -11,6 +11,7 @@ const EVENT = "api::order-event.order-event";
 const ACTION = "api::order-action.order-action";
 const PRIVATE_TYPES = [INDEX, ACCESS, SESSION, ATTEMPT, EVENT, ACTION];
 const portalCall = new AsyncLocalStorage();
+const withOrderAccess = (work) => portalCall.run(true, work);
 const submission = new AsyncLocalStorage();
 const secret = () => randomBytes(32).toString("base64url");
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -35,5 +36,5 @@ const changed = () => new PortalError(409, "SESSION_CHANGED");
 
 module.exports = {
   INDEX, ACCESS, SESSION, ATTEMPT, EVENT, ACTION, PRIVATE_TYPES,
-  portalCall, submission, secret, hash, enabled, indexReady, PortalError, denied, changed,
+  portalCall, withOrderAccess, submission, secret, hash, enabled, indexReady, PortalError, denied, changed,
 };

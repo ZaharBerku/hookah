@@ -1,3 +1,4 @@
+import { orderTranslations } from "./order-translations";
 import { installOrderSave } from "./OrderSave";
 import { installVersionedActions } from "./compatibility/VersionedActions";
 import { UsagePanel, installOwnerReview } from "./compatibility/UsagePanel";
@@ -15,6 +16,7 @@ const translations = Object.fromEntries(
     locale,
     {
       ...messages,
+      ...orderTranslations[locale],
       ...warmTranslations[locale],
       ...ownStockTranslations[locale],
       ...priceRuleTranslations[locale],

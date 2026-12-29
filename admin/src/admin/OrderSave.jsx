@@ -1,24 +1,56 @@
 import { useLayoutEffect } from "react";
+import { Flex, Typography } from "@strapi/design-system";
+import { useIntl } from "react-intl";
+import { orderMessage } from "./order-translations";
 import { adminApi, useForm } from "@strapi/strapi/admin";
 import { orderPatch } from "./order-form.mjs";
 
 const ORDER_UID = "api::order.order";
 const forms = new Set();
 
-function OrderSave({ model, documentId }) {
+function OrderSave({ model, documentId, document }) {
   const initial = useForm("OrderSave", (state) => state.initialValues);
   useLayoutEffect(() => {
-    if (model !== ORDER_UID || !documentId) return;
-    const view = { documentId, initial };
+    if (model !== ORDER_UID || !documentId || document?.documentId !== documentId) return;
+    const view = { documentId, initial, document };
     forms.add(view);
     return () => forms.delete(view);
-  }, [model, documentId, initial]);
+  }, [model, documentId, initial, document]);
   return null;
 }
 OrderSave.position = ["header", "relation-modal"];
 
+function CheckoutDetails({ model, document }) {
+  const { formatMessage } = useIntl();
+  if (model !== ORDER_UID || document?.checkoutVersion !== 2) return null;
+  const { otherRecipient, contactMode, paymentMethod, comment } = document;
+  const label = (key) => formatMessage(orderMessage(key));
+  const details = [
+    ["recipient", otherRecipient && [otherRecipient.name, otherRecipient.lastName, otherRecipient.phone].join(" ")],
+    ["payment", paymentMethod && label(paymentMethod)],
+    ["contact", contactMode && label(contactMode)],
+    ["comment", comment],
+  ].filter(([, value]) => value);
+  if (!details.length) return null;
+  return {
+    title: label("title"),
+    content: (
+      <Flex tag="dl" direction="column" alignItems="stretch" gap={3}>
+        {details.map(([key, value]) => (
+          <div key={key}>
+            <Typography tag="dt" variant="pi" textColor="neutral600">{label(key)}</Typography>
+            <Typography tag="dd" style={{ overflowWrap: "anywhere", whiteSpace: "pre-wrap" }}>{value}</Typography>
+          </div>
+        ))}
+      </Flex>
+    ),
+  };
+}
+
 export function installOrderSave(app) {
-  app.getPlugin("content-manager").apis.addDocumentAction([OrderSave]);
+  const manager = app.getPlugin("content-manager").apis;
+  manager.addDocumentAction([OrderSave]);
+  manager.addEditViewSidePanel([CheckoutDetails]);
   adminApi.enhanceEndpoints({ endpoints: {
     updateDocument(definition) {
       const build = definition.query;
@@ -26,7 +58,7 @@ export function installOrderSave(app) {
         const request = build(args);
         if (args.model !== ORDER_UID) return request;
         const view = [...forms].findLast((entry) => entry.documentId === args.documentId);
-        if (view) request.data = orderPatch(view.initial, request.data);
+        if (view) request.data = orderPatch(view.initial, request.data, view.document);
         return request;
       };
     },

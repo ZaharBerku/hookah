@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { EVENT, INDEX, portalApp } from "./support/portal.mjs";
-import { CONFIRMED, ORDER_UID } from "./order-fixtures.mjs";
+import { CONFIRMED, DONE, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
 
 let app;
-before(async () => { app = await portalApp("portal_state"); });
+before(async () => {
+  process.env.STOREFRONT_REVALIDATE_SECRET = "test-storefront";
+  app = await portalApp("portal_state");
+});
 after(() => app?.stop());
 
 test("private state and versioned keys cannot be injected through the ordinary order service", async () => {
@@ -40,7 +43,38 @@ test("stale admin save cannot overwrite a newer edit or checkout metadata, with 
   assert.equal((await read()).name, "Changed");
 });
 
-test("the native Strapi editor submits a version even on a name-only change", async () => {
+test("native order layouts keep the buyer first and respect merchant customization", async () => {
+  const { adminClient } = await import("./support/strapi.mjs");
+  const { protectedFields } = await import("../src/order-portal/events.js");
+  const { strapi, url } = app;
+  const admin = await adminClient(strapi, url);
+  const read = async () => (await admin("GET", "/content-manager/content-types/" + ORDER_UID + "/configuration")).body.data.contentType;
+  const fresh = await read();
+  const editable = (config) => config.layouts.edit.flat().map(({ name }) => name);
+  assert.equal(fresh.settings.mainField, "name");
+  assert.ok(fresh.layouts.list.includes("name"));
+  assert.equal(editable(fresh)[0], "name");
+  assert.deepEqual(editable(fresh).filter((field) => protectedFields.includes(field)), []);
+  for (const field of ["idempotencyKey", "requestHash", "stockReserved", "notifiedAt", "statusChangedAt"]) {
+    assert.equal(fresh.metadatas[field].edit.editable, false, field);
+  }
+  const service = strapi.plugin("content-manager").service("content-types");
+  const list = ["id", "phoneNumber", "name", "orderStatus"];
+  const edit = [[{ name: "phoneNumber", size: 6 }, { name: "name", size: 6 }]];
+  const metadatas = Object.fromEntries(Object.entries(fresh.metadatas).filter(([key]) => !protectedFields.includes(key)));
+  metadatas.stockReserved.edit.editable = true;
+  await service.updateConfiguration({ uid: ORDER_UID }, {
+    settings: { ...fresh.settings, mainField: "phoneNumber" }, layouts: { list, edit }, metadatas,
+  });
+  await service.syncConfigurations();
+  const custom = await read();
+  assert.equal(custom.metadatas.stockReserved.edit.editable, false);
+  assert.equal(custom.settings.mainField, "phoneNumber");
+  assert.deepEqual(custom.layouts.list, list);
+  assert.deepEqual(editable(custom), ["phoneNumber", "name"]);
+});
+
+test("the native Strapi editor submits the loaded revision for contact and status edits", async () => {
   const { adminClient } = await import("./support/strapi.mjs");
   const { loadNativeFormTransforms } = await import("./support/admin-form.mjs");
   const { orderPatch } = await import("../src/admin/order-form.mjs");
@@ -53,53 +87,90 @@ test("the native Strapi editor submits a version even on a name-only change", as
   const schema = init.contentTypes.find((entry) => entry.uid === ORDER_UID);
   const components = Object.fromEntries(init.components.map((entry) => [entry.uid, entry]));
   const path = "/content-manager/collection-types/" + ORDER_UID + "/" + record.orderDocumentId;
-  const raw = await admin("GET", path);
-  const initialValues = transformDocument(schema, components)(raw.body.data);
-  const patch = (name) => orderPatch(initialValues,
-    handleInvisibleAttributes({ ...initialValues, name }, { schema, components, initialValues }).data);
-  assert.deepEqual(patch("Edited"), { name: "Edited", orderRevision: 1 });
-  assert.equal((await admin("PUT", path, patch("Edited"))).status, 200);
-  assert.equal((await admin("PUT", path, patch("Old"))).status, 409);
-  assert.equal((await admin("GET", path)).body.data.name, "Edited");
+  const open = async () => {
+    const document = (await admin("GET", path)).body.data;
+    const initialValues = transformDocument(schema, components)(document);
+    assert.equal(initialValues.revision, undefined);
+    assert.equal(initialValues.checkoutVersion, undefined);
+    return (changes) => orderPatch(initialValues,
+      handleInvisibleAttributes({ ...initialValues, ...changes }, { schema, components, initialValues }).data, document);
+  };
+  const first = await open();
+  const stale = await open();
+  assert.deepEqual(first({ name: "Edited" }), { name: "Edited", orderRevision: 1 });
+  assert.equal((await admin("PUT", path, first({ name: "Edited" }))).status, 200);
+  assert.equal((await admin("PUT", path, stale({ name: "Old" }))).status, 409);
+  const next = await open();
+  const status = next({ orderStatus: CONFIRMED });
+  assert.equal(status.orderRevision, 2);
+  assert.equal((await admin("PUT", path, status)).status, 200);
+  assert.equal((await admin("PUT", path, next({ name: "Old" }))).status, 409);
+  const actual = (await admin("GET", path)).body.data;
+  assert.equal(actual.name, "Edited");
+  assert.equal(actual.orderStatus, CONFIRMED);
+  assert.equal(actual.revision, 3);
 });
 
-test("staff Telegram confirmation and payment update the same order and event stream once", async () => {
+const post = (path, body, headers) => fetch(app.url + "/api/" + path, {
+  method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body),
+});
+
+test("staff Telegram HTTP commands confirm and pay once, retaining portal orders in active pages", async (t) => {
   const { readFileSync } = await import("node:fs");
   const { fakeClient } = await import("./support/telegram-client.mjs");
   const { registerOrderPosts } = await import("../src/order-telegram/posts.js");
-  const { createUpdateHandler } = await import("../src/order-telegram/handler.js");
+  const { startActiveIndex, stopActiveIndex } = await import("../src/order-telegram/active-scheduler.js");
+  const { resetOrderTelegramHandler } = await import("../src/order-telegram/webhook.js");
   const { strapi, f } = app;
   const saved = await (await app.prepare()).submit();
   const id = Number(saved.receipt.transaction_id);
   const row = await f.orderRow({ id });
   const config = {
-    botToken: "test-token", webhookSecret: "test-secret", channelId: "-1001000000001",
-    groupId: "-1001000000002", publicUrl: "http://127.0.0.1:1", timeoutMs: 1000,
+    activeIndex: true, botToken: "test-token", webhookSecret: "test-secret", channelId: "-1001000000001",
+    groupId: "-1001000000002", publicUrl: "https://admin.example.test", timeoutMs: 1000,
   };
   strapi.config.set("order-telegram", config);
   const client = fakeClient();
   strapi.orderTelegramClient = client;
-  const { readOrderTelegramConfig } = await import("../src/order-telegram/settings.js");
-  const handler = createUpdateHandler(strapi, { config: readOrderTelegramConfig(strapi), client });
+  resetOrderTelegramHandler(strapi);
   const fixture = (name) => JSON.parse(readFileSync(new URL("./fixtures/order-telegram/" + name + ".json", import.meta.url)));
   const send = async (update) => {
-    const outcome = await handler.handle(update);
+    const response = await post("order-telegram/webhook", update, { "x-telegram-bot-api-secret-token": config.webhookSecret });
+    assert.equal(response.status, 200);
     await strapi.db.settleTransactionHooks();
-    return outcome;
   };
   try {
-    const copy = fixture("automatic-copy");
-    await registerOrderPosts(strapi, id, [{ messageId: copy.message.forward_origin.message_id, text: "🔄 " + row.status + "\n👤 Buyer" }]);
-    assert.equal(await send(copy), "thread");
-    const message = fixture("admin-comment");
-    message.message.message_thread_id = copy.message.message_id;
-    message.message.text = "👌";
-    assert.equal(await send(message), "changed");
-    message.update_id++;
-    message.message.message_id++;
-    message.message.text = "💳";
-    assert.equal(await send(message), "payment");
-    assert.equal(await send(message), "duplicate");
+    const legacy = await f.createOrder([{ compositeId: (await f.catalog.coal()).compositeId, quantity: 1 }]);
+    let seq = 7000;
+    const thread = async (orderId) => {
+      const copy = fixture("automatic-copy");
+      copy.update_id = ++seq;
+      copy.message.message_id = ++seq;
+      copy.message.forward_origin.message_id = ++seq;
+      await registerOrderPosts(strapi, orderId, [{ messageId: seq, text: "🔄 " + PROCESSING + "\n👤 Buyer" }]);
+      await send(copy);
+      return copy.message.message_id;
+    };
+    const command = (threadId, text) => {
+      const message = fixture("admin-comment");
+      message.update_id = ++seq;
+      Object.assign(message.message, { message_id: ++seq, message_thread_id: threadId, text });
+      return message;
+    };
+    const oldThread = await thread(legacy.id);
+    const newThread = await thread(id);
+    const index = startActiveIndex(strapi, { debounceMs: 5, pause: async () => {} });
+    await index.tick();
+    const pages = () => client.calls.filter(({ method, params }) =>
+      method === "editMessageText" && params.text.includes("№" + legacy.id + "</a>"));
+    assert.ok(pages().at(-1).params.text.includes("№" + id + "</a>"));
+    await send(command(oldThread, "👌"));
+    await t.waitFor(() => assert.ok(pages().length >= 2));
+    assert.ok(pages().at(-1).params.text.includes("№" + id + "</a>"));
+    await send(command(newThread, "👌"));
+    const payment = command(newThread, "💳");
+    await send(payment);
+    await send(payment);
     const updated = await f.orderRow({ id });
     assert.equal(updated.status, CONFIRMED);
     assert.equal(updated.paid, true);
@@ -108,6 +179,8 @@ test("staff Telegram confirmation and payment update the same order and event st
     const events = await strapi.db.query(EVENT).findMany({ where: { orderDocumentId: row.document_id }, orderBy: { id: "asc" } });
     assert.deepEqual(events.map((event) => event.kind), ["created", "status", "payment"]);
   } finally {
+    await stopActiveIndex(strapi);
+    resetOrderTelegramHandler(strapi);
     delete strapi.orderTelegramClient;
     strapi.config.set("order-telegram", {});
   }
@@ -122,4 +195,58 @@ test("the normal create path indexes accepted legacy orders without granting an 
   assert.equal(row.matchState, "exact");
   assert.equal(row.customerId, null);
   assert.equal(row.access, "none");
+});
+
+test("carrier HTTP updates perform a verified transition on a portal order", async () => {
+  const { startTracking, stopTracking } = await import("../src/order-tracking/scheduler.js");
+  const { statusStamp, TRACKING, SHIPMENTS } = await import("../src/order-tracking/store.js");
+  const { f, strapi } = app;
+  const ttn = "20500000050100";
+  const secret = "trackedTest12345".repeat(2);
+  const saved = await (await app.prepare({ phone: "+380 50 000 00 00" })).submit();
+  const id = Number(saved.receipt.transaction_id);
+  const at = Date.parse("2026-12-20T12:00:00Z");
+  await f.orders().where({ id }).update({ created_at: new Date("2026-12-18T09:00:00Z") });
+  await f.db(TRACKING).insert({ order_id: id, total: 1, version: 1, status_stamp: statusStamp({ orderStatus: PROCESSING }) });
+  await f.db(SHIPMENTS).insert({ order_id: id, slot: 1, ttn });
+  strapi.config.set("order-tracking", { mode: "live", verified: true, apiKey: "test-key", webhookSecret: secret });
+  strapi.config.set("order-telegram", { publicUrl: "https://shop.example.test" });
+  let delivered = false;
+  const fetchImpl = async (url) => url.startsWith("https://api.novapost.com/") ? new Response(null, { status: 503 })
+    : Response.json({ success: true, data: [{
+      Number: ttn, StatusCode: delivered ? 9 : 1, OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "",
+      DateCreated: "18-12-2026 13:00:00", PhoneRecipient: "380500000000",
+      RecipientDateTime: delivered ? "20.12.2026 12:00:00" : "",
+    }] });
+  try {
+    const scheduler = startTracking(strapi, { now: () => at, fetchImpl });
+    await scheduler.tick();
+    assert.equal((await f.orderRow({ id })).status, PROCESSING);
+    delivered = true;
+    assert.equal((await post("order-tracking/webhook", { number: ttn }, { "x-np-key": secret })).status, 200);
+    await scheduler.tick();
+    const row = await f.orderRow({ id });
+    assert.equal(row.status, DONE);
+    assert.equal(row.revision, 2);
+  } finally {
+    await stopTracking(strapi);
+    strapi.config.set("order-tracking", {});
+    strapi.config.set("order-telegram", {});
+  }
+});
+
+test("the storefront review HTTP route recognizes a completed portal purchase without exposing it", async () => {
+  const { f } = app;
+  const product = await f.catalog.coal();
+  const { submit, checkout } = await app.prepare({ items: [{ compositeId: product.compositeId, quantity: 1 }] });
+  const saved = await submit();
+  const row = await f.orderRow({ id: saved.receipt.transaction_id });
+  await f.updateOrder({ documentId: row.document_id }, { orderStatus: DONE });
+  const body = { odId: product.odId, firstName: "Buyer", lastName: "Example", phone: checkout.phone, rating: 5 };
+  const response = await post("storefront/reviews", body, { authorization: "Bearer test-storefront" });
+  assert.equal(response.status, 201);
+  const { review } = await response.json();
+  assert.equal(review.rating, 5);
+  assert.equal(review.order, undefined);
+  assert.equal(review.phone, undefined);
 });

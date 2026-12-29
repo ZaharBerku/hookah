@@ -2266,59 +2266,17 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
       'oneToMany',
       'api::order-change.order-change'
     >;
-    checkedAt: Schema.Attribute.DateTime &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
-    checkedBy: Schema.Attribute.String &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
-    checkedRevision: Schema.Attribute.Integer &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
-    checkoutVersion: Schema.Attribute.Integer &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
-    comment: Schema.Attribute.Text &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
+    checkedAt: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    checkedBy: Schema.Attribute.String & Schema.Attribute.Private;
+    checkedRevision: Schema.Attribute.Integer & Schema.Attribute.Private;
+    checkoutVersion: Schema.Attribute.Integer & Schema.Attribute.Private;
+    comment: Schema.Attribute.Text & Schema.Attribute.Private;
     comments: Schema.Attribute.Relation<
       'oneToMany',
       'api::order-comment.order-comment'
     >;
-    contactMode: Schema.Attribute.String &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
-    contentRevision: Schema.Attribute.Integer &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
+    contactMode: Schema.Attribute.String & Schema.Attribute.Private;
+    contentRevision: Schema.Attribute.Integer & Schema.Attribute.Private;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -2333,13 +2291,7 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     name: Schema.Attribute.String;
     notifiedAt: Schema.Attribute.DateTime;
     notifyClaimedAt: Schema.Attribute.DateTime;
-    notifyDelivery: Schema.Attribute.JSON &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
+    notifyDelivery: Schema.Attribute.JSON & Schema.Attribute.Private;
     order: Schema.Attribute.JSON;
     orderStatus: Schema.Attribute.Enumeration<
       [
@@ -2352,70 +2304,28 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     > &
       Schema.Attribute.DefaultTo<'\u0412 \u043E\u0431\u0440\u043E\u0431\u0446\u0456'>;
     originalItems: Schema.Attribute.JSON;
-    otherRecipient: Schema.Attribute.JSON &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
+    otherRecipient: Schema.Attribute.JSON & Schema.Attribute.Private;
     paid: Schema.Attribute.Boolean;
-    paymentMethod: Schema.Attribute.String &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
+    paymentMethod: Schema.Attribute.String & Schema.Attribute.Private;
     phoneNumber: Schema.Attribute.String;
     postedAt: Schema.Attribute.DateTime;
     posts: Schema.Attribute.Relation<'oneToMany', 'api::order-post.order-post'>;
     promocode: Schema.Attribute.String;
     promocodeDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
-    promocodeSnapshot: Schema.Attribute.JSON &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
+    promocodeSnapshot: Schema.Attribute.JSON & Schema.Attribute.Private;
     publishedAt: Schema.Attribute.DateTime;
     refund: Schema.Attribute.Enumeration<['full', 'partial']>;
     refundAmount: Schema.Attribute.Integer;
     requestHash: Schema.Attribute.String;
-    revision: Schema.Attribute.Integer &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
+    revision: Schema.Attribute.Integer & Schema.Attribute.Private;
     statusChangedAt: Schema.Attribute.DateTime;
     statusChangedBy: Schema.Attribute.String;
     statusCommentId: Schema.Attribute.BigInteger;
     stockReserved: Schema.Attribute.Boolean;
     street: Schema.Attribute.String;
-    takenAt: Schema.Attribute.DateTime &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
-    takenBy: Schema.Attribute.String &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
-    termsSnapshot: Schema.Attribute.JSON &
-      Schema.Attribute.Private &
-      Schema.Attribute.SetPluginOptions<{
-        'content-manager': {
-          visible: false;
-        };
-      }>;
+    takenAt: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    takenBy: Schema.Attribute.String & Schema.Attribute.Private;
+    termsSnapshot: Schema.Attribute.JSON & Schema.Attribute.Private;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

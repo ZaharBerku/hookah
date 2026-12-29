@@ -2,13 +2,16 @@
 
 const { errors } = require("@strapi/utils");
 const { ORDER_UID, ERROR_CODES } = require("./order-stock");
+const { isApiToken } = require("../../../net/request-gate");
 const { portalCall } = require("../../../order-portal/types");
 
 function staffDelivery(ctx, where) {
   const { auth, route } = ctx.state;
-  if (auth?.credentials?.type !== "custom" || !auth.ability?.can("api::order.order.claimNotification")) return false;
-  if (["api::order.order.claimNotification", "api::order.order.markNotified"].includes(route.handler)) return true;
-  if (ctx.path !== "/graphql" || !where) return false;
+  if (!isApiToken(auth) || auth.credentials?.type !== "custom") return false;
+  if (["order.claimNotification", "order.markNotified"].includes(route.handler)) {
+    return auth.ability?.can("api::order." + route.handler);
+  }
+  if (ctx.path !== "/graphql" || !where || !auth.ability?.can("api::order.order.claimNotification")) return false;
   const repost = typeof where.documentId?.$eq === "string" && Object.keys(where).length === 1;
   const sweep = where.idempotencyKey?.$notNull === true && where.notifiedAt?.$null === true &&
     (where.notifyClaimedAt?.$null === true || where.notifyClaimedAt?.$notNull === true);

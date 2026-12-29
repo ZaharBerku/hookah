@@ -810,6 +810,76 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
     );
   });
 
+  await t.test("the stamp of the very visit ties a check to its card where the crawl started before the run by the clock", async () => {
+    const BEFORE = new Date(TARGETED.getTime() - 1);
+    const EARLIER = new Date(TARGETED.getTime() - 2);
+    const stamped = { lastSeenAt: BEFORE, lastPageAt: BEFORE };
+    const check = { runAt: TARGETED.toISOString(), priceCheckedAt: TARGETED_READ, visitAt: BEFORE.toISOString() };
+    const unconfirmed = { ...check, runStatus: null, noChoiceBefore: true };
+    const supplierOf = (adapter, lastRunStatus) => createSupplier(adapter, { lastRunAt: TARGETED, lastRunStatus });
+    const [dealer, failed, running] = [await supplierOf("kalyanchik-opt", "ok"), await supplierOf("kalyanchik-opt", "failed"), await supplierOf("kalyanchik-opt", "running")];
+    const codes = await supplierOf("stormhookah", "ok");
+    const current = {
+      stamped: await linked(dealer, { ...stamped, evidence: check }),
+      stampedColour: await linked(
+        dealer,
+        { ...stamped, options: hoseOptions, evidence: { ...check, choice: true, priceScope: "card", tableCheckedAt: TARGETED_READ, colors: hoseColors } },
+        "Синій"
+      ),
+      stampedCode: await linked(codes, { ...stamped, evidence: { ...check, stormSku: "ST-09" } }),
+      pageOfAnotherVisit: await linked(codes, { ...stamped, lastPageAt: SEEN, evidence: { ...check, stormSku: "ST-09" } }),
+      readBeforeRun: await linked(dealer, { ...stamped, evidence: { ...check, priceCheckedAt: BEFORE.toISOString() } }),
+    };
+    const historical = {
+      stampOfAnotherVisit: await linked(dealer, { lastSeenAt: EARLIER, lastPageAt: EARLIER, evidence: check }),
+      noMark: await linked(dealer, { ...stamped, evidence: { ...check, visitAt: undefined } }),
+      markNotADate: await linked(dealer, { ...stamped, evidence: { ...check, visitAt: "before the run" } }),
+      markNotAText: await linked(dealer, { ...stamped, evidence: { ...check, visitAt: BEFORE.getTime() } }),
+      readBeforeVisit: await linked(dealer, { ...stamped, evidence: { ...check, priceCheckedAt: EARLIER.toISOString() } }),
+      readBeforeRunOfAnotherVisit: await linked(dealer, { lastSeenAt: TARGETED, lastPageAt: TARGETED, evidence: { ...check, priceCheckedAt: BEFORE.toISOString() } }),
+      writtenByFailed: await linked(failed, { lastSeenAt: EARLIER, lastPageAt: EARLIER, evidence: unconfirmed }),
+      writtenByRunning: await linked(running, { evidence: unconfirmed }),
+    };
+    const unfinished = {
+      failed: await linked(failed, { ...stamped, evidence: unconfirmed }),
+      running: await linked(running, { ...stamped, evidence: unconfirmed }),
+      failedPageOnly: await linked(failed, { lastPageAt: BEFORE, evidence: unconfirmed }),
+      failedSightingOnly: await linked(failed, { lastSeenAt: BEFORE, evidence: unconfirmed }),
+    };
+    const all = [...Object.values(current), ...Object.values(historical), ...Object.values(unfinished)];
+    const result = await resolveProducts(all.map((entry) => entry.product));
+    const offers = (cases) =>
+      Object.fromEntries(
+        Object.entries(cases).map(([name, { product }]) => {
+          const offer = offerOf(result, product);
+          return [name, [offer.currentCostKop, offer.previousCostKop, offer.priceCheckedAt, offer.priceScope, offer.colorSku, offer.tableCheckedAt, offer.model]];
+        })
+      );
+    const modelOf = (name) => current[name].card.model;
+    const unknown = (name) => [null, 13000, null, "unknown", null, null, historical[name].card.model];
+
+    assert.deepEqual(offers(current), {
+      stamped: [13000, null, TARGETED_READ, "variant", null, null, modelOf("stamped")],
+      stampedColour: [13000, null, TARGETED_READ, "card", "00817-B", TARGETED_READ, modelOf("stampedColour")],
+      stampedCode: [13000, null, TARGETED_READ, "variant", null, null, "ST-09"],
+      pageOfAnotherVisit: [13000, null, TARGETED_READ, "variant", null, null, null],
+      readBeforeRun: [13000, null, BEFORE.toISOString(), "variant", null, null, modelOf("readBeforeRun")],
+    });
+    assert.deepEqual(offers(historical), Object.fromEntries(Object.keys(historical).map((name) => [name, unknown(name)])));
+    assert.deepEqual(
+      Object.fromEntries(
+        Object.entries(unfinished).map(([name, { product }]) => [name, [candidateOf(result, product).reason, candidateOf(result, product).detail]])
+      ),
+      {
+        failed: ["unknown", "run-failed"],
+        running: ["unknown", "run-unfinished"],
+        failedPageOnly: ["unknown", "run-failed"],
+        failedSightingOnly: ["unknown", "run-failed"],
+      }
+    );
+    assert.doesNotMatch(JSON.stringify([result.groups, result.manual]), /visitAt/, "the stamp of a visit is in no result");
+  });
+
   await t.test("a read without a colour choice lifts a known choice only when its run is confirmed", async () => {
     const failed = await createSupplier("kalyanchik-opt", { lastRunAt: TARGETED, lastRunStatus: "failed" });
     const partial = await createSupplier("kalyanchik-opt", { lastFullRunStatus: "partial", lastRunStatus: "partial" });
@@ -1573,6 +1643,17 @@ const dealerSection = ([url], cost, sku) => `
     </div>
   </div></main>`;
 
+// The clock of a run whose crawl starts `skew` ms after it, before it when negative: the crawl starts at the
+// reading numbered `start`.
+const skewedClock = (time, tick, skew) => (start) => {
+  let readings = 0;
+  return () => {
+    readings += 1;
+    if (skew !== null && readings === start) time.clock += skew - 1000;
+    return tick();
+  };
+};
+
 // One dealer supplier with two sections of one card each, crawled by the real supplier watch on local pages.
 const liveDealer = async (name, { selector = colourSelector } = {}) => {
   const sections = [`${dealerBase}component/${name}-a/`, `${dealerBase}component/${name}-b/`];
@@ -1612,9 +1693,10 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
     return new Date(time.clock);
   };
   // `within` runs the crawl in a run that really holds the supplier and decides how that run ends; `atFirstFetch` reads mid-run.
-  // `startAt` is the time the run starts at instead of a day after the previous one.
-  const run = ({ watchDocumentIds = null, loginFailed = false, within = null, atFirstFetch = null, startAt = null } = {}) => {
+  // `startAt` is the time the run starts at instead of a day after the previous one; `skew` is that of `skewedClock`.
+  const run = ({ watchDocumentIds = null, loginFailed = false, within = null, atFirstFetch = null, startAt = null, skew = null } = {}) => {
     time.clock = startAt === null ? time.clock + DAY : Date.parse(startAt) - 1000;
+    const crawlClock = skewedClock(time, tick, skew);
     let pending = atFirstFetch;
     const fetchText = async (url) => {
       const observe = pending;
@@ -1631,13 +1713,13 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
     if (within) {
       const startedAt = tick();
       const crawlHeld = (ownership) => () =>
-        crawlSupplier({ strapi, supplier: supplier.documentId, watchDocumentIds, now: tick, ownership, supplierRunAt: startedAt, fetchText, sessionFetchText, env });
+        crawlSupplier({ strapi, supplier: supplier.documentId, watchDocumentIds, now: crawlClock(1), ownership, supplierRunAt: startedAt, fetchText, sessionFetchText, env });
       return withSupplierLock({ strapi, supplier, startedAt }, (ownership) => within(crawlHeld(ownership), startedAt));
     }
     return runSupplier({
       strapi,
       supplier: supplier.documentId,
-      now: tick,
+      now: crawlClock(2),
       watchDocumentIds,
       deps: { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) },
     });
@@ -1857,6 +1939,118 @@ test("procurement offers never take a check from a run that did not finish", { s
     const [a, b] = await read();
     assert.deepEqual(a, [10500, null, "card", "00817-D", "verified"]);
     assert.deepEqual(b, ["no-eligible-source", [["unknown", "not-seen-this-run"]]]);
+  });
+});
+
+test("procurement offers know the card a visit stamped when its crawl starts before the run by the clock", { skip: SKIP_REASON }, async (t) => {
+  const failed = ["no-eligible-source", [["unknown", "run-failed"]]];
+  const unfinished = ["no-eligible-source", [["unknown", "run-unfinished"]]];
+  // How far the stamps of a card are from the run its check names, and how that run ended.
+  const stampsOf = (item) => {
+    const runAt = Date.parse(item.dealerEvidence.runAt);
+    return [Date.parse(item.lastSeenAt) - runAt, Date.parse(item.lastPageAt) - runAt, item.dealerEvidence.runStatus ?? null];
+  };
+  const failAfterWrite = (seen) => async (crawl) => {
+    assert.equal((await crawl()).status, "ok");
+    await seen();
+    throw new Error("failed after the card write");
+  };
+
+  // The last one puts every reading of the crawl, the dealer read too, before the start of its run.
+  for (const [index, skew] of [1, 0, -1, -60000].entries()) {
+    await t.test(`a dealer card of a crawl that starts ${skew} ms after its run`, async () => {
+      const { watches, sections, cards, dealer, run, interrupted, itemOf, order } = await liveDealer(`procurement-skew-${index}`);
+      const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
+      const prices = (a, b) => {
+        dealer.set(sections[0], dealerSection(cards[0], a[0], a[1]));
+        dealer.set(sections[1], dealerSection(cards[1], b[0], b[1]));
+      };
+      const stamps = async () => stampsOf(await itemOf("10253"));
+      prices([130, "817"], [171, "B-01"]);
+      const fullRun = await run();
+      assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+      const read = await order();
+      let goodB = [17100, null, "card", "B-01", "verified"];
+      assert.deepEqual(await read(), [[13000, null, "card", "817", "verified"], goodB]);
+
+      prices([120, "00817-B"], [171, "B-01"]);
+      let during = null;
+      const whileHeld = async () => {
+        during = await read();
+      };
+      await assert.rejects(run({ watchDocumentIds: sectionA, skew, within: failAfterWrite(whileHeld) }), /failed after the card write/);
+      assert.deepEqual(await stamps(), [skew, skew, null]);
+      assert.deepEqual(during, [unfinished, goodB], "the write of a run that has not ended is no check");
+      assert.deepEqual(await read(), [failed, goodB]);
+
+      prices([120, "00817-B"], [160, "B-02"]);
+      const other = await run({ watchDocumentIds: sectionB, skew });
+      assert.equal(other.status, "ok", JSON.stringify(other.reason));
+      goodB = [16000, null, "card", "B-02", "verified"];
+      assert.deepEqual(await read(), [failed, goodB], "a successful check of another section revives nothing and is used itself");
+
+      const blocked = await run({ watchDocumentIds: sectionA, skew, within: async (crawl) => ({ ...(await crawl()), status: "blocked" }) });
+      assert.deepEqual([blocked.locked, blocked.value.status], [true, "blocked"]);
+      assert.deepEqual(await stamps(), [skew, skew, null]);
+      assert.deepEqual(await read(), [failed, goodB]);
+      assert.equal((await run({ watchDocumentIds: sectionB, skew })).status, "ok");
+      assert.deepEqual(await read(), [failed, goodB]);
+
+      const restarted = await interrupted({ watchDocumentIds: sectionA, skew }, async () => {
+        assert.deepEqual(await read(), [unfinished, goodB]);
+      });
+      assert.equal(restarted.value.status, "ok");
+      assert.deepEqual(await stamps(), [skew, skew, null]);
+      assert.deepEqual(await read(), [failed, goodB]);
+
+      prices([110, "00817-C"], [160, "B-02"]);
+      const again = await run({ watchDocumentIds: sectionA, skew });
+      assert.deepEqual([again.status, again.crawl.partialRun], ["ok", true], JSON.stringify(again.reason));
+      assert.deepEqual(await stamps(), [skew, skew, "ok"]);
+      const { dealerEvidence: check } = await itemOf("10253");
+      assert.equal(Date.parse(check.priceCheckedAt) < Date.parse(check.runAt), skew < -1000, "the dealer read is dated by the clock of the crawl");
+      assert.deepEqual(await read(), [[11000, null, "card", "00817-C", "verified"], goodB], "a check its run confirmed is used again");
+    });
+
+    await t.test(`a Storm card of a crawl that starts ${skew} ms after its run`, async () => {
+      const { run, stored, read } = await liveStorm(`procurement-skew-${index}`);
+      const good = [483000, null, "ST-07"];
+      const stamps = async () => stampsOf(await stored());
+      assert.deepEqual(await read(), good);
+
+      let during = null;
+      const whileHeld = async () => {
+        during = await read();
+      };
+      await assert.rejects(run({ targeted: true, skew, within: failAfterWrite(whileHeld) }), /failed after the card write/);
+      assert.deepEqual(await stamps(), [skew, skew, null]);
+      assert.deepEqual(during, unfinished, "the write of a run that has not ended is no check");
+      assert.deepEqual(await read(), failed);
+
+      const blocked = await run({ targeted: true, skew, within: async (crawl) => ({ ...(await crawl()), status: "blocked" }) });
+      assert.deepEqual([blocked.locked, blocked.value.status], [true, "blocked"]);
+      assert.deepEqual(await stamps(), [skew, skew, null]);
+      assert.deepEqual(await read(), failed);
+
+      const again = await run({ targeted: true, skew });
+      assert.equal(again.status, "ok", JSON.stringify(again.reason));
+      assert.deepEqual(await stamps(), [skew, skew, "ok"]);
+      assert.deepEqual(await read(), good, "a targeted check its run confirmed keeps the price and the code it read");
+    });
+  }
+
+  await t.test("a full run whose crawl started before it by the clock still has to see its cards", async () => {
+    const { sections, cards, dealer, run, itemOf, order } = await liveDealer("procurement-skew-full");
+    dealer.set(sections[0], dealerSection(cards[0], 130, "817"));
+    dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
+    assert.equal((await run()).status, "ok");
+    const read = await order();
+    const unseen = ["no-eligible-source", [["unknown", "not-seen-this-run"]]];
+    assert.equal((await run({ skew: -1 })).status, "ok");
+    assert.deepEqual(stampsOf(await itemOf("10253")), [-1, -1, "ok"]);
+    assert.deepEqual(await read(), [unseen, unseen], "the stamp of a visit stands in for no check of the full run");
+    assert.equal((await run()).status, "ok");
+    assert.deepEqual(await read(), [[13000, null, "card", "817", "verified"], [17100, null, "card", "B-01", "verified"]]);
   });
 });
 
@@ -2805,21 +2999,24 @@ const stormPage = (card) => {
 };
 
 // One Storm section crawled by the real supplier watch on saved pages, its card 1641 linked to a product.
-// `within` and `atFirstFetch` work as for the dealer above; `duringDealerRead` runs once inside the crawl.
+// `within`, `atFirstFetch` and `skew` work as for the dealer above; `duringDealerRead` runs once inside the crawl,
+// and `targeted` checks the section in a run that is not a full one.
 const liveStorm = async (name) => {
   const listing = fixture("storm/listing-last-page.html");
   const cards = stormAdapter.parseListing(listing, STORM_LISTING).items;
   const supplier = await strapi.documents(SUPPLIER_UID).create({
     data: { name: `Storm ${name}`, baseUrl: `${STORM_SITE}/`, adapter: "stormhookah", enabled: true, mode: "apply", priority: 20 },
   });
-  await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Кальяни", listingUrl: STORM_LISTING } });
+  const watch = await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Кальяни", listingUrl: STORM_LISTING } });
   const time = { clock: Date.parse("2026-12-20T03:00:00.000Z") };
   const tick = () => {
     time.clock += 1000;
     return new Date(time.clock);
   };
-  const run = ({ within = null, atFirstFetch = null, duringDealerRead = null } = {}) => {
+  const run = ({ within = null, atFirstFetch = null, duringDealerRead = null, skew = null, targeted = false } = {}) => {
     time.clock += DAY;
+    const crawlClock = skewedClock(time, tick, skew);
+    const watchDocumentIds = targeted ? [watch.documentId] : null;
     let observe = atFirstFetch;
     let edit = duringDealerRead;
     const fetchText = async (url) => {
@@ -2842,10 +3039,11 @@ const liveStorm = async (name) => {
     if (within) {
       const startedAt = tick();
       const crawlHeld = (ownership) => () =>
-        crawlSupplier({ strapi, supplier: supplier.documentId, now: tick, ownership, supplierRunAt: startedAt, fetchText, sessionFetchText, env });
+        crawlSupplier({ strapi, supplier: supplier.documentId, watchDocumentIds, now: crawlClock(1), ownership, supplierRunAt: startedAt, fetchText, sessionFetchText, env });
       return withSupplierLock({ strapi, supplier, startedAt }, (ownership) => within(crawlHeld(ownership), startedAt));
     }
-    return runSupplier({ strapi, supplier: supplier.documentId, now: tick, deps: { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) } });
+    const deps = { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) };
+    return runSupplier({ strapi, supplier: supplier.documentId, now: crawlClock(2), watchDocumentIds, deps });
   };
   const firstRun = await run();
   assert.equal(firstRun.status, "ok", JSON.stringify(firstRun.reason));

@@ -815,6 +815,7 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       adapter: "stormhookah",
       externalId: "1641",
       runAt: firstRun.startedAt,
+      visitAt: firstRun.crawl.startedAt,
       priceCheckedAt: firstRun.startedAt,
       checkedCostKop: 483000,
       priceScope: "variant",
@@ -862,6 +863,7 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(item.dealerEvidence, {
       ...first.dealerEvidence,
       runAt: result.startedAt,
+      visitAt: result.crawl.startedAt,
       priceCheckedAt: null,
       checkedCostKop: null,
       priceScope: "unknown",
@@ -873,11 +875,12 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
 
   test("dealer evidence stays off a Storm item whose identity changed during the crawl", async (t) => {
     // What is left on such an item: the visit under the identity the run read, with nothing checked.
-    const visit = ({ supplier }, runAt, runStatus) => ({
+    const visit = ({ supplier }, { startedAt: runAt, crawl }, runStatus) => ({
       supplierDocumentId: supplier.documentId,
       adapter: "stormhookah",
       externalId: "1641",
       runAt,
+      visitAt: crawl.startedAt,
       priceCheckedAt: null,
       checkedCostKop: null,
       priceScope: "unknown",
@@ -900,7 +903,7 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       assert.equal(moved.supplier.documentId, other.documentId);
       assert.equal(first.dealerEvidence.checkedCostKop, 483000);
       const { runOwner, ...unconfirmed } = moved.dealerEvidence;
-      assert.deepEqual(unconfirmed, visit(site, result.startedAt, null), "a run cannot confirm an item that is no longer its supplier's");
+      assert.deepEqual(unconfirmed, visit(site, result, null), "a run cannot confirm an item that is no longer its supplier's");
       assert.match(runOwner, /^[0-9a-f-]{36}$/, "the unconfirmed visit still names the run that made it");
       assert.equal(result.crawl.watches[0].counts.writeErrors, 0);
     });
@@ -915,7 +918,7 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       assert.equal(renumbered.externalId, "1641-renumbered");
       assert.deepEqual(
         renumbered.dealerEvidence,
-        { ...visit(site, result.startedAt, "ok"), fullRunId: await fullRunIdOf(site.supplier) },
+        { ...visit(site, result, "ok"), fullRunId: await fullRunIdOf(site.supplier) },
         "the visit names the ID that was read, not the new one"
       );
       assert.deepEqual([result.crawl.watches[0].counts.updated, result.crawl.watches[0].counts.writeErrors], [0, 0]);
@@ -930,7 +933,7 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       assert.deepEqual([changed.externalId, changed.model], ["1641-changed", "ST-09"]);
       assert.deepEqual(
         changed.dealerEvidence,
-        { ...visit(site, result.startedAt, "ok"), fullRunId: await fullRunIdOf(site.supplier) },
+        { ...visit(site, result, "ok"), fullRunId: await fullRunIdOf(site.supplier) },
         "the code read from the page is not kept as a check"
       );
       assert.deepEqual(result.crawl.watches[0].changedItems.map(({ changes }) => changes), [{ model: { from: "ST-07", to: "ST-09" } }]);

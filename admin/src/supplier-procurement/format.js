@@ -154,7 +154,9 @@ const namedText = (entry) => {
   return [product, ...(entry.matchedBy ?? []).map((key) => T.offer.matchedBy[key])];
 };
 
+// The price of a card shared by its colours is an estimate in a reference too; a kept-cost site price is named apart.
 const referencePrice = (offer) => {
+  if (offer.priceKop !== null && offer.priceScope === "card" && !offer.keepCost) return fill(T.offer.priceCard, { unit: uah(offer.priceKop) });
   if (offer.priceKop !== null) return fill(T.offer.referencePrice, { value: uah(offer.priceKop) });
   if (offer.previousPriceKop !== null) return fill(T.offer.referencePrevious, { value: uah(offer.previousPriceKop) });
   return T.offer.referenceUnknown;

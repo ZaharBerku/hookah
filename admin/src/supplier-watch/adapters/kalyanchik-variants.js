@@ -53,7 +53,10 @@ const SURCHARGE_WORDS = new Set(namesOf("surcharge"));
 const PRICE_WORDS = new Set(namesOf("price"));
 const wordsOf = (kind) => `(?<!\\p{L})(?:${namesOf(kind).map(across).join("|")})`;
 const SURCHARGE = new RegExp(`${wordsOf("surcharge")}(?!\\p{L})`, "u");
-const PRICED_NUMBER = new RegExp(`${wordsOf("price")}(?:${MARK}*[^\\p{L}\\d${MARK}]){0,3}${MARK}*\\d`, "u");
+// The recommended price label stands for a price word too, however its letters are spaced.
+const RECOMMENDED_WORDS = LABELS.recommendedPrice.map((word) => [...word].map(escaped).join(GAP));
+const PRICE_TERM = `(?<!\\p{L})(?:${[...namesOf("price").map(across), ...RECOMMENDED_WORDS].join("|")})`;
+const PRICED_NUMBER = new RegExp(`${PRICE_TERM}(?:${MARK}*[^\\p{L}\\d${MARK}]){0,3}${MARK}*\\d`, "u");
 const CURRENCY_MARK = new RegExp(`(?<!\\p{L})(?:${CURRENCY})(?!\\p{L})`, "iu");
 // A hint names a part of an amount by a pricing term that stands as a word, or by a figure where it holds no word:
 // beside a word no pricing label names, a figure is a part of that name.
@@ -207,22 +210,27 @@ const hintedText = (cell) => {
   return read(cell).replace(MARK_RUN, MARK).replace(MARKED_SPACE, " ").trim();
 };
 
-const signalLevel = (nodes, skip) => {
-  const visible = nodes.reduce((runs, node) => textRuns(node, runs, skip), [""]).join(" ");
-  const hints = nodes.flatMap((node) => hintTexts(node, skip));
-  const level = worst([visible, ...hints].map((text) => moneyLevel(clean(text))));
-  return level === "card" ? moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" "))) : level;
-};
-
 // The text a cell shows, block by block; `unclear` tells that conflicting styles may hide or show more.
-const shownRuns = (cell, doubtful = false) => {
+const shownRuns = (cell, doubtful = false, skip = null, runs = [""]) => {
   let unclear = false;
   const omit = (node) => {
     const state = node.type === "tag" ? rendering(node) : "shown";
     unclear ||= state === "unclear";
     return state === "hidden" || (state === "unclear" && !doubtful);
   };
-  return { runs: textRuns(cell, [""], null, omit), unclear };
+  return { runs: textRuns(cell, runs, skip, omit), unclear };
+};
+
+// What the nodes show, without and with what conflicting styles may hide.
+const shownTexts = (nodes, skip) =>
+  [false, true].map((doubtful) => nodes.reduce((runs, node) => shownRuns(node, doubtful, skip, runs).runs, [""]).join(" "));
+
+// An amount is looked for in the text as written, as it shows and in each hint: no reading hides another.
+const signalLevel = (nodes, skip) => {
+  const written = nodes.reduce((runs, node) => textRuns(node, runs, skip), [""]).join(" ");
+  const hints = nodes.flatMap((node) => hintTexts(node, skip));
+  const level = worst([written, ...shownTexts(nodes, skip), ...hints].map((text) => moneyLevel(clean(text))));
+  return level === "card" ? moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" "))) : level;
 };
 
 // The text of a cell as written, with a mark at each edge of a fragment that is not rendered and holds text. A code
@@ -283,7 +291,8 @@ const cellLevel = (kind, cell) => {
   const text = cleanText(cell);
   if (kind === "money") return text ? "ambiguous" : "card";
   const level = signalLevel([cell]);
-  return kind === null && level === "card" && AMOUNT.test(text) ? "ambiguous" : level;
+  const alone = [text, ...shownTexts([cell]).map(clean)].some((read) => AMOUNT.test(read));
+  return kind === null && level === "card" && alone ? "ambiguous" : level;
 };
 
 const tablePricing = ({ header, kinds, rows, nodes }, open) => {
@@ -312,13 +321,19 @@ const rowOptionId = (cells) => {
   return values[0] || null;
 };
 
+const newNames = (values, known = []) => {
+  const names = new Map(known.map((name) => [optionKey(name), name]));
+  for (const name of values.map(clean)) if (name && !names.has(optionKey(name))) names.set(optionKey(name), name);
+  return [...names.values()].slice(known.length);
+};
+
+const shownText = (cell, doubtful) => shownRuns(cell, doubtful).runs.join("");
+
+// A colour is named by what its cell shows, with and without what conflicting styles may hide, and by its hints.
+// The name the cell holds with what it does not show (`inert`) names no colour: it can only dispute the row.
 const cellNames = (cell) => {
-  const names = new Map();
-  for (const value of [DomUtils.textContent(cell), ...hintTexts(cell)]) {
-    const name = clean(value);
-    if (name && !names.has(optionKey(name))) names.set(optionKey(name), name);
-  }
-  return [...names.values()];
+  const names = newNames([shownText(cell, false), shownText(cell, true), ...hintTexts(cell)]);
+  return { names, inert: newNames([DomUtils.textContent(cell)], names) };
 };
 
 const skuValues = (cell) => {
@@ -339,11 +354,12 @@ const tableRows = ({ header, exact: kinds, rows, nodes }, open) => {
     if (left ? open.closed === null || open.closed < kinds.length : open && within(nodes[index], open.row)) continue;
     if (cells.length !== kinds.length || cells.some(spans)) return null;
     const optionId = rowOptionId(cells);
-    const names = colors.length === 1 ? cellNames(cells[colors[0]]) : [];
+    const { names, inert } = colors.length === 1 ? cellNames(cells[colors[0]]) : { names: [], inert: [] };
     const labelled = names.length > 0;
-    if (!labelled && optionId === null && cells.every((cell) => !cleanText(cell))) continue;
+    if (!labelled && optionId === null && cells.every((cell) => !clean(shownText(cell, true)))) continue;
     if (optionId === undefined || (!labelled && optionId === null)) return null;
     const row = names.length > 1 ? { optionId, name: "", ambiguousNames: names } : { optionId, name: names[0] ?? "" };
+    if (inert.length > 0) row.inertNames = inert;
     const values = skus.length === 1 ? skuValues(cells[skus[0]]) : [];
     if (values === null) read.push({ ...row, colorSku: null, skuReview: true });
     else for (const colorSku of values.length > 0 ? values : [null]) read.push({ ...row, colorSku });
@@ -402,7 +418,9 @@ const rowEvidence = (row) => {
   const names = (Array.isArray(row.ambiguousNames) ? row.ambiguousNames : [row.name])
     .map((name) => String(name ?? "").trim())
     .filter((name) => optionKey(name));
-  return { id: idOf(row.optionId), names, keys: [...new Set(names.map(optionKey))], sku: row.colorSku ?? null, review: row.skuReview === true };
+  const keys = [...new Set(names.map(optionKey))];
+  const inert = (Array.isArray(row.inertNames) ? row.inertNames : []).map(optionKey).filter((key) => key && !keys.includes(key));
+  return { id: idOf(row.optionId), names, keys, inert, sku: row.colorSku ?? null, review: row.skuReview === true };
 };
 
 const assign = (colors, rows) => {
@@ -412,9 +430,12 @@ const assign = (colors, rows) => {
     if (id !== null && key) namesById.set(id, (namesById.get(id) ?? new Set()).add(key));
   };
   for (const color of listed) claim(color.optionId, color.key);
+  // A name a cell holds without showing it disputes its row when it is the name of another colour of the card.
+  const shownKeys = new Set([...listed.map((color) => color.key), ...rows.flatMap((row) => row.keys)]);
   const spellings = new Map();
   for (const row of rows) {
-    for (const key of row.keys) claim(row.id, key);
+    row.rivals = row.inert.filter((key) => shownKeys.has(key));
+    for (const key of [...row.keys, ...row.rivals]) claim(row.id, key);
     for (const name of row.names) if (!spellings.has(optionKey(name))) spellings.set(optionKey(name), name);
   }
   const disputedIds = new Set([...namesById].flatMap(([id, keys]) => (keys.size > 1 ? [id] : [])));
@@ -430,8 +451,8 @@ const assign = (colors, rows) => {
   };
 
   for (const row of rows) {
-    if (row.keys.length > 1) {
-      row.keys.forEach((key) => disputedKeys.add(key));
+    if (row.keys.length > 1 || row.rivals.length > 0) {
+      [...row.keys, ...row.rivals].forEach((key) => disputedKeys.add(key));
       continue;
     }
     const key = row.keys[0] ?? sole(namesById.get(row.id)) ?? "";

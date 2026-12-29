@@ -163,6 +163,8 @@ const readInteger = (value) => {
 
 const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const isKop = (value) => Number.isSafeInteger(value) && value >= 0;
+// An object or a list is no amount: it is refused before a conversion can throw on it or take it for a number.
+const isContainer = (value) => value !== null && typeof value === "object";
 
 const UNREADABLE = Symbol("unreadable");
 
@@ -219,14 +221,16 @@ const readLines = (row, { columns }) => {
     const quantity = readInteger(item.quantity);
     if (quantity === null || quantity < 0) return invalid;
     if (quantity === 0) continue;
+    const promo = item.promoPricing;
+    const atCost = promo?.status === "cost";
+    // A line sold at cost takes no discount, so only its price is read.
+    if (isContainer(item.price) || (!atCost && isContainer(item.discount))) return invalid;
     const revenueKop = lineAmountsKop(item).totalKop;
     if (!isKop(revenueKop)) return invalid;
     // Only the first payment of the lines sold at cost is charged, yet a later one must be readable too.
-    const promo = item.promoPricing;
-    if (promo?.status === "cost") {
+    if (atCost) {
       const packingKop = promo.packingKop;
-      // An object or a list is no amount and is refused before a comparison tries to convert it.
-      if (packingKop !== null && typeof packingKop === "object") return invalid;
+      if (isContainer(packingKop)) return invalid;
       if (packingKop > 0 && !isKop(packingKop)) return invalid;
     }
     lines.push({

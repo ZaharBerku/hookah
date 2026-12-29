@@ -2138,6 +2138,98 @@ test("procurement MCP shows SKU warnings on reference offers", { skip: SKIP_REAS
   assert.doesNotMatch(JSON.stringify(draft.primary.dealerBlocks), /Артикул|sku-/);
 });
 
+test("procurement MCP calls the shared card price of a reference an estimate", { skip: SKIP_REASON }, async () => {
+  const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
+  const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const reporting = await createSupplier("kalyanchik-opt", { priority: 5, mode: "report" });
+  const coloured = (supplier, costPrice, evidence = {}) =>
+    createCard(supplier, { costPrice, options: hoseOptions, evidence: { choice: true, priceScope: "card", ...evidence } });
+  const estimate = (uah) => ` · ${uah} грн за шт. — оцінка за ціною картки (спільна ціна для всіх кольорів) · `;
+
+  const stocked = await createProduct("Шланг складський", { stock: 5 });
+  const ownShared = await coloured(kalyanchik, 130);
+  const ownExact = await createCard(storm, { costPrice: 190 });
+  await link(stocked, ownShared, "Синій");
+  await link(stocked, ownExact);
+  await setOwnStock(strapi, { product: stocked.documentId, ownStock: true });
+  await f.products().where("document_id", stocked.documentId).update({ purchase_price: 100 });
+
+  const bought = await createProduct("Шланг дилерський");
+  const chosen = await createCard(storm, { model: "ST-56", costPrice: 700 });
+  const reportShared = await coloured(reporting, 110);
+  await link(bought, chosen);
+  await link(bought, reportShared, "Синій");
+
+  const shownOnly = await createProduct("Шланг довідковий");
+  const manualShared = await coloured(reporting, 95);
+  await link(shownOnly, manualShared, "Червоний");
+
+  const unread = await createProduct("Шланг без свіжої ціни");
+  const stale = await coloured(reporting, 90, { checkedCostKop: null, priceCheckedAt: null });
+  await link(unread, stale, "Синій");
+
+  const unpriced = await createProduct("Шланг без ціни варіанта");
+  const required = await coloured(reporting, 80, { priceScope: "variantRequired" });
+  await link(unpriced, required, "Синій");
+
+  const swipe = await createProduct("Суміш Swipe Mango", { stock: 5 });
+  const kept = await coloured(kalyanchik, 300);
+  await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { documentId: kept.documentId }, data: { brand: "Swipe" } });
+  await link(swipe, kept, "Синій");
+  await setOwnStock(strapi, { product: swipe.documentId, ownStock: true });
+  await f.products().where("document_id", swipe.documentId).update({ purchase_price: 600 });
+
+  const lines = [lineOf(stocked, 500), lineOf(bought, 900), lineOf(shownOnly, 300), lineOf(unread, 200), lineOf(unpriced, 150), lineOf(swipe, 1000)];
+  const order = await insertOrder(lines);
+  const { order: draft, text, result } = await draftOf(order);
+  const rows = draft.primary.lists.flatMap((list) => list.rows);
+  const referencesOf = (entry) => entry.referenceOffers.map((offer) => [offer.url, offer.priceKop, offer.previousPriceKop, offer.priceScope, offer.keepCost, offer.reason]);
+  const rowOf = (product) => rows.find((row) => row.name === product.name);
+  assert.deepEqual(referencesOf(rowOf(stocked)), [
+    [ownShared.url, 13000, null, "card", false, "own-stock"],
+    [ownExact.url, 19000, null, "variant", false, "own-stock"],
+  ]);
+  assert.deepEqual(referencesOf(rowOf(bought)), [[reportShared.url, 11000, null, "card", false, "supplier-report-mode"]]);
+  assert.deepEqual(referencesOf(rowOf(swipe)), [[kept.url, 30000, null, "card", true, "own-stock"]]);
+  assert.deepEqual(draft.manual.map((line) => [line.name, referencesOf(line)]), [
+    [shownOnly.name, [[manualShared.url, 9500, null, "card", false, "supplier-report-mode"]]],
+    [unread.name, [[stale.url, null, 9000, "unknown", false, "supplier-report-mode"]]],
+    [unpriced.name, [[required.url, null, null, "variantRequired", false, "supplier-report-mode"]]],
+  ]);
+
+  const referenceLine = (card) => {
+    const lines = linesWith(text, /Довідка \(не входить у розрахунок\)/).filter((line) => line.includes(card.url));
+    assert.equal(lines.length, 1, card.url);
+    return lines[0];
+  };
+  assert.ok(referenceLine(ownShared).includes(estimate(130)), referenceLine(ownShared));
+  assert.ok(referenceLine(reportShared).includes(estimate(110)), referenceLine(reportShared));
+  assert.ok(referenceLine(manualShared).includes(estimate(95)), referenceLine(manualShared));
+  // A price of one variant, a price no check confirmed, no price at all and the site price of a kept-cost brand read as before.
+  assert.ok(referenceLine(ownExact).includes(" · 190 грн за шт. · "), referenceLine(ownExact));
+  assert.ok(referenceLine(stale).includes(" · попередня ціна 90 грн за шт., не підтверджена · "), referenceLine(stale));
+  assert.ok(referenceLine(required).includes(" · ціна невідома · "), referenceLine(required));
+  assert.ok(referenceLine(kept).includes(" · 300 грн за шт. · ціна на сайті дилера — лише довідка"), referenceLine(kept));
+  for (const card of [ownExact, stale, required, kept]) assert.doesNotMatch(referenceLine(card), /оцінка за ціною картки/);
+
+  // The estimate of a reference is in no sum, no choice and no text for a dealer.
+  assert.deepEqual(rows.map((row) => [row.name, row.offer.source, row.offer.unitCostKop, row.offer.quality]), [
+    [stocked.name, "own", 10000, "confirmed"],
+    [swipe.name, "own", 60000, "confirmed"],
+    [bought.name, "storm", 70000, "confirmed"],
+  ]);
+  assert.deepEqual([draft.primary.totals.purchaseKop, draft.primary.totals.costKop, draft.primary.totals.details.costKop.quality], [70000, 140000, "confirmed"]);
+  assert.deepEqual([draft.alternative, draft.comparison], [null, null]);
+  assert.deepEqual(draft.primary.dealerBlocks.map((block) => block.source), ["storm"]);
+  const blocks = JSON.stringify(draft.primary.dealerBlocks);
+  assert.doesNotMatch(blocks, /оцінка|за шт\./);
+  for (const card of [ownShared, reportShared, manualShared, stale, required, kept]) {
+    assert.equal(blocks.includes(card.url), false);
+    assert.equal(JSON.stringify(result.structuredContent).split(card.url).length - 1, 1);
+  }
+});
+
 test("procurement MCP says every reason in Ukrainian", { skip: SKIP_REASON }, async () => {
   const DAY = 24 * HOUR;
   const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });

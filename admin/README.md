@@ -770,9 +770,22 @@ The draft keeps that payment apart from the goods:
 - An unknown packing fee or purchase price still leaves `afterPackingKop: null`;
   `totals.details.afterPackingKop.knownKop` then holds the known part with the payment in it.
 - An order whose stored payment or agreed price cannot be read as whole kopecks goes to review with
-  `lines-invalid` and gets no draft. Every payment above zero on a line still in the order that was sold at
-  cost is checked, not only the first: `2000` and `20.5` are refused in either order. A value that is not
-  above zero, or one on a removed line or on a line not sold at cost, is no payment and refuses nothing.
+  `lines-invalid` and gets no draft; the other orders of the same page are read as usual. On a line still
+  in the order the check refuses:
+  - an object or a list, empty ones too (`{}`, `[]`, `[10]`, `{"amount": 10}`), in `price`; in `discount`
+    of a line not sold at cost; in `packingKop` of a line sold at cost. A line sold at cost takes no
+    discount, so its `discount` is not read and refuses nothing;
+  - a line total that is not a whole number of kopecks from zero up: a price below zero or a number too
+    large to count;
+  - a payment above zero that is not a whole number of kopecks. Every such payment on a line sold at cost
+    is checked, not only the first: `2000` and `20.5` are refused in either order, and so is the text
+    `"2000"`.
+- The check goes no further than that. A `packingKop` of `0`, a negative number, `null` or a text that is
+  no number is not above zero, so it is no payment and refuses nothing; the rule covers no object and no
+  list. A `price` or a `discount` that is `null`, missing or a text that is no number counts as zero, and
+  `true` as one, as the checkout and the order report count them, and is not refused: a value that is no
+  object and no list is not checked for being a number. The amounts of a removed line
+  (`quantity: 0`) are not read, whatever they hold, and a line not sold at cost carries no payment.
 
 ### Estimates and unknown amounts
 
@@ -780,6 +793,10 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
 
 - A Kalyanchik card with a colour choice has one dealer price for all colours: «оцінка за ціною картки»
   (`card-price`). The margin and the difference that rest on it are estimates as well.
+- A reference offer (`referenceOffers`: a report-only supplier, a dealer price of an own-stock product) with
+  `priceScope: "card"` says so in the text as well: «130 грн за шт. — оцінка за ціною картки (спільна ціна
+  для всіх кольорів)». It stays in no sum, no choice and no dealer block. The site price of a kept-cost
+  brand, a previous price and an unknown one read as before.
 - A surcharge or a price per colour shown on that card takes the card price out of the sums with
   `variant-price-required`, an amount that cannot be told apart with `price-unconfirmed`. A number alone
   under the SKU column is a SKU and no amount.
@@ -799,6 +816,21 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   on the side away from the number: `AQUAH2O-817` and `817UAHtest` are codes with the card price, in one
   piece or across inline tags, while `170грн`, `грн170`, `UAH170` and `170UAH` beside a code are amounts. A
   currency sign (`₴`, `$`, `€`) needs no such edge. Outside the SKU cell the letters are read as before.
+- A number after the recommended price label is an amount, with a currency or without: `817 РРЦ: 170`,
+  `РРЦ 170` and the label with its letters spaced or split across tags give no SKU for that colour
+  (`color-sku-review`) and take the card price out with `price-unconfirmed`; a surcharge beside it is a
+  second amount and changes nothing. The same label in another column or beside the options takes the card
+  price out the same way. The label with no number (`817 РРЦ`) and Latin look-alikes (`RRC-170`, `PPC 170`)
+  are codes; a label that is not rendered leaves the code and still takes the card price out.
+- A cell outside the SKU column, and the text beside the options, is read for an amount as it shows as well
+  as as written: `170<span hidden>x</span> грн` is the amount `170 грн`. A SKU that stands alone in its
+  column is still no amount, and a table read on its own is not read again as text beside the options.
+- A colour is named by what its cell shows: `Blue<span hidden> Metallic</span>` is the row of Blue. When all
+  the text of the cell, shown or not, spells another colour the card knows (an option or the name another
+  row shows), both colours ask for a check (`color-sku-review`) and neither takes the SKU; when it spells no
+  known colour, Blue keeps its SKU. Where conflicting styles leave it open which name shows, both are
+  disputed. A row that shows nothing is no row, and a SKU beside a name that is not shown belongs to no
+  colour, so the table is not read.
 - A brand from `keepCostBrands` is costed by the manual `purchasePrice`: «облікова оцінка»
   (`accounting-estimate`). The dealer's site price is shown as `referencePriceKop` with
   `referenceKind: "site-price"` and is never our purchase, so `purchaseKop` stays `null`.
@@ -874,6 +906,23 @@ manual check (`dealer-card-unchecked`), and Storm cards have no product code. Af
 run, a card that run did not check is not offered (`not-seen-this-run`), and a card of a failed or unfinished
 run stays unknown until a later run checks it. Run the suppliers once after the deploy (see "Runs, modes and
 safety") before relying on a draft.
+
+A run has two clocks: `dealerEvidence.runAt` is the start of the supplier run, while `lastSeenAt` and
+`lastPageAt` of a card carry the start of the crawl inside that run. The crawl normally starts a moment
+later, yet a clock that steps back can date it earlier. Each visit therefore writes the stamp it leaves on
+its cards into the private `dealerEvidence` as `visitAt`, and the draft ties a check to its card when the
+card was seen at or after `runAt` or carries exactly that stamp:
+
+- a write of a run that failed, was blocked, was interrupted or has not ended keeps the card out
+  (`run-failed`, `run-unfinished`) wherever the crawl start falls, also after another section is checked;
+- a check of a targeted run that ended usable keeps its price, colour SKU and Storm code; its read times
+  count from the earlier of the two starts;
+- a check without `visitAt` (stored before this version) and a stamp the card does not carry are read by
+  `runAt` alone, as before;
+- a full run is still compared by its own start: cards stamped before it are `not-seen-this-run` until
+  the next usable run sees them.
+
+`visitAt` is in no API answer, no MCP answer and no draft.
 
 ### How to verify
 

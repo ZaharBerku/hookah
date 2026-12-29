@@ -257,6 +257,14 @@ test("dealer evidence keeps a colour choice whatever the price check says", () =
   for (const previous of [null, undefined, "true", [], { choice: true }]) assert.equal(evidence({ ...unread, previous }).choice, null);
 });
 
+test("dealer evidence names the stamp its visit leaves on the cards, whichever side of the run start it falls on", () => {
+  const before = "2026-12-27T02:59:59.999Z";
+  assert.equal(hoseEvidence({ visitAt: new Date(before) }).visitAt, before);
+  assert.equal(hoseEvidence({ visitAt: before, checkedAt: null }).visitAt, before, "a visit that read no dealer view leaves it too");
+  assert.equal(hoseEvidence({ visitAt: "2026-12-27T03:00:01.000Z" }).runAt, "2026-12-27T03:00:00.000Z", "the run keeps its own start");
+  for (const visitAt of [undefined, null, "not a date"]) assert.equal("visitAt" in hoseEvidence({ visitAt }), false, String(visitAt));
+});
+
 test("dealer evidence lifts a known colour choice only through a confirmed read without one", () => {
   const plain = hosePlain();
   const unread = { checkedAt: null };
@@ -1582,6 +1590,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       adapter: "kalyanchik-opt",
       externalId: "10253",
       runAt: firstRun.startedAt,
+      visitAt: firstRun.crawl.startedAt,
       priceCheckedAt: first.dealerEvidence.priceCheckedAt,
       checkedCostKop: 13000,
       priceScope: "card",
@@ -1596,6 +1605,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) > Date.parse(firstRun.crawl.startedAt), "the dealer read is timed on its own");
     assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) < Date.parse(firstRun.finishedAt));
     assert.equal(first.costChangedAt, firstRun.crawl.startedAt, "the cost change keeps the crawl clock");
+    assert.equal(new Date(first.lastSeenAt).toISOString(), first.dealerEvidence.visitAt, "the check names the stamp its visit left on the card");
     assert.deepEqual([firstSpring.dealerEvidence.priceScope, firstSpring.dealerEvidence.checkedCostKop, firstSpring.dealerEvidence.colors], ["variant", 1500, []]);
     assert.equal(firstSpring.dealerEvidence.choice, false, "a dealer card without a selector has no choice");
     assert.equal(firstSpring.dealerEvidence.tableCheckedAt, firstSpring.dealerEvidence.priceCheckedAt);
@@ -1670,6 +1680,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       adapter: "kalyanchik-opt",
       externalId: "10253",
       runAt: failedRun.startedAt,
+      visitAt: failedRun.crawl.startedAt,
       priceCheckedAt: null,
       checkedCostKop: null,
       priceScope: "unknown",
@@ -1736,6 +1747,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       adapter: "kalyanchik-opt",
       externalId: "10253",
       runAt: movedRun.startedAt,
+      visitAt: movedRun.crawl.startedAt,
       priceCheckedAt: null,
       checkedCostKop: null,
       priceScope: "unknown",
@@ -1766,7 +1778,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     const unchecked = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { documentId: spare.documentId } });
     assert.deepEqual(
       unconfirmed(unchecked.dealerEvidence),
-      { ...visit, externalId: "10254", runAt: nextRun.startedAt, choice: null },
+      { ...visit, externalId: "10254", runAt: nextRun.startedAt, visitAt: nextRun.crawl.startedAt, choice: null },
       "an item that never had a check gets the same mark"
     );
   });
@@ -2325,7 +2337,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       return { supplier, edit, list, rowOf, renumber, withoutCheck, crawled };
     };
     // The visit of a full run that ended usable: confirmed with the ID that run stored on its supplier.
-    const visitOf = async (supplier, externalId, runAt) => {
+    const visitOf = async (supplier, externalId, { startedAt: runAt, crawl }) => {
       const { dealerFullRunId } = await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { id: supplier.id } });
       assert.match(dealerFullRunId, UUID);
       return {
@@ -2333,6 +2345,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
         adapter: "kalyanchik-opt",
         externalId,
         runAt,
+        visitAt: crawl.startedAt,
         priceCheckedAt: null,
         checkedCostKop: null,
         priceScope: "unknown",
@@ -2358,7 +2371,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       const run = await crawled();
       const renumbered = await rowOf(first.id);
       assert.equal(renumbered.externalId, "10255");
-      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run.startedAt), "the visit names the ID the run read, not the new one");
+      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run), "the visit names the ID the run read, not the new one");
       assert.deepEqual(kept(renumbered), kept(first), "nothing else of the card is written");
       assert.equal(run.crawl.watches[0].counts.writeErrors, 0);
 
@@ -2384,7 +2397,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       edit.next = renumber(first, "10255");
       const run = await crawled();
       const renumbered = await rowOf(first.id);
-      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run.startedAt));
+      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run));
       assert.deepEqual(kept(renumbered), kept(first), "the miss is still not counted for a card under another ID");
     });
 
@@ -2399,7 +2412,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       edit.next = renumber(first, "10255");
       const run = await crawled({ useDealer: false });
       const renumbered = await rowOf(first.id);
-      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run.startedAt));
+      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run));
       assert.equal(renumbered.missedRuns, 1, "the miss of such a crawl is counted as before");
     });
   });

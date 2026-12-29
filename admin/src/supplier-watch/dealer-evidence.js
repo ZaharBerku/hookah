@@ -48,6 +48,7 @@ const isSameCard = (supplier, externalId, previous) =>
 const buildDealerEvidence = ({
   supplier,
   runAt,
+  visitAt = null,
   runOwner = null,
   checkedAt,
   externalId,
@@ -60,6 +61,7 @@ const buildDealerEvidence = ({
   checked = false,
 }) => {
   const readAt = isoTime(checkedAt);
+  const visitedAt = isoTime(visitAt);
   const checkedCostKop = readAt === null ? null : kopOf(cost);
   const sharedCards = adapterHasOptions(supplier.adapter);
   const tables = sharedCards && readAt !== null && Array.isArray(variants) && variants.length > 0 ? variants : null;
@@ -79,6 +81,8 @@ const buildDealerEvidence = ({
     adapter: supplier.adapter,
     externalId: String(externalId),
     runAt: isoTime(runAt),
+    // The stamp the visit leaves on the cards it writes: its crawl has a clock of its own beside `runAt`.
+    ...(visitedAt === null ? {} : { visitAt: visitedAt }),
     priceCheckedAt: checkedCostKop === null ? null : readAt,
     checkedCostKop,
     priceScope: checkedCostKop === null ? "unknown" : resolved ? cardScope({ pricing: resolved.pricing, choice }) : "variant",

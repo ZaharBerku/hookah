@@ -210,13 +210,22 @@ const missedFullRun = (link) => {
 
 const observedAt = (item) => Math.max(toTime(item.lastSeenAt) ?? 0, toTime(item.lastPageAt) ?? 0);
 
+// A visit stamps the cards it writes with the start of its own crawl, which the clock may put before the start
+// of the run. A check that names that stamp belongs to the card that carries it, wherever the run start falls.
+const stampedBy = (evidence, stamp) => {
+  const visitAt = stampOf(evidence.visitAt);
+  return visitAt !== null && toTime(stamp) === visitAt;
+};
+
 // A run confirms its checks only when it ends usable and still holds the supplier: the card of a run that
 // failed, was blocked or lost the supplier stays unknown however many later runs start and end.
 const unconfirmedRun = (link) => {
   const evidence = ownEvidence(link);
   if (!evidence || isRunFresh(evidence.runStatus)) return null;
   const runAt = stampOf(evidence.runAt);
-  if (observedAt(link.item) < runAt) return null;
+  const { item } = link;
+  const touched = observedAt(item) >= runAt || stampedBy(evidence, item.lastSeenAt) || stampedBy(evidence, item.lastPageAt);
+  if (!touched) return null;
   const { supplier } = link;
   return toTime(supplier.lastRunAt) === runAt && supplier.lastRunStatus === "running" ? "run-unfinished" : "run-failed";
 };
@@ -240,10 +249,13 @@ const currentEvidence = (link) => {
   const latestRun = toTime(supplier.lastRunAt);
   const seenAt = toTime(item.lastSeenAt);
   if (fullRun === null || runAt < fullRun || latestRun === null || runAt > latestRun) return null;
-  if (seenAt === null || seenAt < runAt) return null;
+  const stamped = stampedBy(evidence, item.lastSeenAt);
+  if (seenAt === null || (seenAt < runAt && !stamped)) return null;
+  // A read is dated by the clock of the crawl, so the visit that stamped the card bounds it by its own start.
+  const readFrom = stamped ? Math.min(runAt, seenAt) : runAt;
   const readAt = (field) => {
     const time = stampOf(evidence[field]);
-    return time !== null && time >= runAt ? new Date(time).toISOString() : null;
+    return time !== null && time >= readFrom ? new Date(time).toISOString() : null;
   };
   return { ...evidence, runAt, priceCheckedAt: readAt("priceCheckedAt"), tableCheckedAt: readAt("tableCheckedAt") };
 };
@@ -318,7 +330,8 @@ const variantOf = (link, evidence) => {
 const modelOf = (link, source, evidence) => {
   if (source !== SOURCE.storm) return textOf(link.item.model);
   const pageAt = toTime(link.item.lastPageAt);
-  return evidence && pageAt !== null && pageAt >= evidence.runAt ? textOf(evidence.stormSku) : null;
+  const read = evidence && pageAt !== null && (pageAt >= evidence.runAt || stampedBy(evidence, link.item.lastPageAt));
+  return read ? textOf(evidence.stormSku) : null;
 };
 
 const sourceOf = (link) => {

@@ -743,6 +743,7 @@ const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
   return buildDealerEvidence({
     supplier: ctx.supplier,
     runAt: ctx.supplierRunAt,
+    visitAt: ctx.runAt,
     runOwner: ctx.ownership.token,
     checkedAt: ctx.dealerCheckedAt,
     externalId: obs.externalId,
@@ -762,6 +763,7 @@ const uncheckedVisit = (ctx, externalId, previous = null) =>
   buildDealerEvidence({
     supplier: ctx.supplier,
     runAt: ctx.supplierRunAt,
+    visitAt: ctx.runAt,
     runOwner: ctx.ownership.token,
     checkedAt: null,
     externalId,

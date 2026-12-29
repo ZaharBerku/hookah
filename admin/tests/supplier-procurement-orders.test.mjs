@@ -593,6 +593,59 @@ test("order snapshot reads a whole page beside an order whose packing payment is
   assert.deepEqual(await read([priced(120, { status: "cost" }), sold(180, 2000)]), draft(2000));
 });
 
+test("order snapshot rejects a price or an applied discount stored as an object or a list and reads the rest of the page", { skip: SKIP_REASON }, async () => {
+  const { sold, facts, afterRemoval, draft, unreadable, shapes } = packingCases();
+  const plain = (extra, quantity = 1) => item(quantity, { price: 120, discount: 0, ...extra });
+  const outcome = (reading) => reading.catch((error) => `threw ${error.name}`);
+  const read = (items, row = {}) => outcome(insert({ order: items, ...row }).then(byId).then(facts));
+  const seen = {};
+  for (const value of shapes) {
+    const label = JSON.stringify(value);
+    seen[`a price alone: ${label}`] = await read([plain({ price: value })]);
+    seen[`a price after a whole line: ${label}`] = await read([plain(), plain({ price: value })]);
+    seen[`a price before a whole line: ${label}`] = await read([plain({ price: value }), plain()]);
+    seen[`a price with a quantity stored as text: ${label}`] = await read([plain(), plain({ price: value }, "2")]);
+    seen[`a price of a line sold at cost: ${label}`] = await read([sold(120, 2000), { ...sold(180, 2000), price: value }]);
+    seen[`a discount alone: ${label}`] = await read([plain({ discount: value })]);
+    seen[`a discount after a whole line: ${label}`] = await read([plain(), plain({ discount: value })]);
+    seen[`a discount before a line sold at cost: ${label}`] = await read([plain({ discount: value }), sold(180, 2000)]);
+    seen[`a discount of a line the promo code did not price: ${label}`] = await read([plain({ discount: value, promoPricing: { status: "fallback", packingKop: 0 } })]);
+  }
+  assert.deepEqual(seen, Object.fromEntries(Object.keys(seen).map((name) => [name, unreadable])));
+
+  for (const value of shapes) {
+    const label = JSON.stringify(value);
+    await f.orders().delete();
+    const pair = [plain(), plain({ price: 180 })];
+    const rows = [
+      { order: pair },
+      { order: [plain(), plain({ price: value })] },
+      { order: [plain({ discount: value }), plain({ price: 180 })] },
+      afterRemoval([plain(), plain({ price: value, discount: value })], [1, 0]),
+      { order: [sold(120, 2000), { ...sold(180, 2000), discount: value }] },
+    ];
+    const placed = [];
+    for (const row of rows) placed.push(await insert(row));
+    const expected = [draft(0), unreadable, unreadable, draft(0, [[1, 12000]]), draft(2000)];
+
+    const page = await outcome(load({ confirmedToday: true }));
+    assert.deepEqual(idsOf(page.orders ?? []), placed.map((order) => order.id), `${label}: ${page}`);
+    assert.deepEqual(page.orders.map(facts), expected, label);
+    assert.equal(page.nextCursor, null, label);
+    for (const [index, order] of placed.entries()) assert.deepEqual(facts(await byId(order)), expected[index], `${label} alone, order ${index + 1}`);
+  }
+
+  // What is stored as a number, a text or nothing is read as before, and so is a working discount.
+  assert.deepEqual(await read([plain({ price: "120" }), plain({ price: 180, discount: "10" })]), draft(0, [[1, 12000], [2, 16200]]));
+  assert.deepEqual(await read([plain({ price: null }), plain({ price: "abc", discount: null }), plain({ price: 180, discount: "abc" })]), draft(0, [[1, 0], [2, 0], [3, 18000]]));
+  assert.deepEqual(await read([plain({ price: true }), plain({ price: 300, discount: 10 }), sold(180, 2000)]), draft(2000, [[1, 100], [2, 27000], [3, 18000]]));
+  assert.deepEqual(
+    await read([{ ...sold(120, 2000), discount: 50 }, { ...sold(180.5, 2000), discount: "abc" }]),
+    draft(2000, [[1, 12000], [2, 18050]]),
+    "a line sold at cost takes no discount, whatever is stored for it"
+  );
+});
+
 test("order snapshot classifies every status", { skip: SKIP_REASON }, async () => {
   const shipped = await insert();
   await registerShipment(shipped);

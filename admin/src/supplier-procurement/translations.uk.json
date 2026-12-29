@@ -176,6 +176,7 @@
     "referencePrevious": "попередня ціна {value} за шт., не підтверджена",
     "referenceUnknown": "ціна невідома",
     "total": "разом {value}",
+    "totalUnknown": "разом невідомо: {reason}",
     "priceCheckedAt": "ціну перевірено {at}",
     "checkedAt": "картку перевірено {at}",
     "tableCheckedAt": "таблицю артикулів перевірено {at}",

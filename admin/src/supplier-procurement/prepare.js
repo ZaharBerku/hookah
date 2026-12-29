@@ -133,7 +133,7 @@ const productOf = (catalog, documentId) => {
 
 const cardView = (offer) => ({
   source: codeOf(offer.source),
-  model: textOf(offer.model),
+  model: codeLine(offer.model),
   option: textOf(offer.option),
   colorSku: skuStatusOf(offer.skuStatus) === "verified" ? codeLine(offer.colorSku) : null,
   skuStatus: skuStatusOf(offer.skuStatus),
@@ -264,7 +264,7 @@ const listView = (list, context) => ({
   totals: sumsView(list.totals, GOODS_SUMS),
   rows: list.rows.map((row) => rowView(row, context)),
   demand: list.demand.map((entry) => ({
-    model: textOf(entry.model),
+    model: codeLine(entry.model),
     option: textOf(entry.option),
     colorSku: codeLine(entry.colorSku),
     quantity: entry.quantity,

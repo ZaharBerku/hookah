@@ -1093,8 +1093,16 @@ test("procurement MCP marks the estimates of a row whose total is out of range",
     assert.ok(draft.primary.warnings.includes("cost-unknown"));
     assert.ok(text.includes("виторг 1 200 грн · валова маржа невідомо"), text);
     assert.ok(text.includes("собівартість невідомо"), text);
-    return { count, lines: linesWith(text, /^\s*рядок \d+: /).map((line) => line.trim()) };
+    const [clarify] = linesWith(text, /^Уточнити: /);
+    assert.ok(clarify.slice("Уточнити: ".length, -1).split("; ").includes("сума поза межами розрахунку"), clarify);
+    return {
+      count,
+      lines: linesWith(text, /^\s*рядок \d+: /).map((line) => line.trim()),
+      prices: linesWith(text, /за шт\.|ціна невідома/).map((line) => line.trim()),
+    };
   };
+  // The unit price and how it was taken, then the total that the numbers cannot carry, said with its reason.
+  const priced = (unit) => `${unit} · разом невідомо: сума поза межами розрахунку`;
   const expected = (unitUah, count, mark) => [
     `рядок 1: 1 шт. · виторг 1 200 грн · собівартість ${grn(unitUah)}${mark} · маржа ${grn(1200 - unitUah)}${mark} (${((1200 - unitUah) / 12).toFixed(0)}%)`,
     `рядок 2: ${count} шт. · виторг 0 грн · собівартість ${grn(unitUah * count)}${mark} · маржа −${grn(unitUah * count)}${mark}`,
@@ -1104,6 +1112,8 @@ test("procurement MCP marks the estimates of a row whose total is out of range",
   await link(shared, await createCard(kalyanchik, { costPrice: 900, options: hoseOptions, evidence: { choice: true, priceScope: "card" } }), "Синій");
   const card = await overflowing(shared, 900);
   assert.deepEqual(card.lines, expected(900, card.count, " (оцінка за ціною картки)"));
+  assert.equal(card.prices.length, 1);
+  assert.ok(card.prices[0].startsWith(`${priced("900 грн за шт. — оцінка за ціною картки (спільна ціна для всіх кольорів)")} · ціну перевірено `), card.prices[0]);
 
   // The accounting price of a kept-cost brand is the estimate even when the card shows one price for every colour.
   const swipe = await createProduct("Суміш Swipe Lime");
@@ -1112,17 +1122,40 @@ test("procurement MCP marks the estimates of a row whose total is out of range",
   await link(swipe, swipeCard, "Синій");
   const kept = await overflowing(swipe, 600);
   assert.deepEqual(kept.lines, expected(600, kept.count, " (облікова оцінка)"));
+  // The site price of the kept-cost card stays a reference beside the accounting price and is never the unit price.
+  assert.equal(kept.prices.length, 1);
+  assert.ok(
+    kept.prices[0].startsWith(
+      `${priced("600 грн за шт. — облікова оцінка; скільки сплатимо дилеру, невідомо")} · ціна на сайті дилера 300 грн — лише довідка: `
+    ),
+    kept.prices[0]
+  );
+  assert.doesNotMatch(kept.prices[0], /300 грн за шт\./);
 
   const exact = await createProduct("Колба з підтвердженою ціною");
   await link(exact, await createCard(kalyanchik, { costPrice: 900 }));
   const confirmed = await overflowing(exact, 900);
   assert.deepEqual(confirmed.lines, expected(900, confirmed.count, ""));
+  assert.equal(confirmed.prices.length, 1);
+  assert.ok(confirmed.prices[0].startsWith(`${priced("900 грн за шт. — підтверджена дилерська ціна цього варіанта")} · ціну перевірено `), confirmed.prices[0]);
 
   const stocked = await createProduct("Чаша зі складу", { stock: 5 });
   await setOwnStock(strapi, { product: stocked.documentId, ownStock: true });
   await f.products().where("document_id", stocked.documentId).update({ purchase_price: 900 });
   const own = await overflowing(stocked, 900);
   assert.deepEqual(own.lines, expected(900, own.count, ""));
+  assert.deepEqual(own.prices, [priced("облікова собівартість 900 грн за шт.")]);
+
+  // A price the last check did not confirm has no unit price to show, whatever the quantity.
+  const unread = await createProduct("Колба без ціни");
+  await link(unread, await createCard(kalyanchik, { costPrice: 900, evidence: { priceScope: "unknown", checkedCostKop: null, priceCheckedAt: null } }));
+  const unknown = await draftOf(await insertOrder([lineOf(unread, 1200), lineOf(unread, 0, 2)]));
+  const [unknownRow] = unknown.order.primary.lists[0].rows;
+  assert.deepEqual([unknownRow.offer.unitCostKop, unknownRow.offer.quality, unknownRow.offer.reason], [null, "unknown", "price-unconfirmed"]);
+  const [unknownPrice, ...otherPrices] = linesWith(unknown.text, /за шт\.|ціна невідома/).map((line) => line.trim());
+  assert.deepEqual(otherPrices, []);
+  assert.ok(unknownPrice.startsWith("ціна невідома: ціну не підтверджено останньою перевіркою · попередня ціна 900 грн — "), unknownPrice);
+  assert.doesNotMatch(unknown.text, /за шт\.|разом невідомо|поза межами/);
 });
 
 test("procurement MCP shows SKU warnings on reference offers", { skip: SKIP_REASON }, async () => {
@@ -1270,6 +1303,75 @@ test("procurement MCP keeps identifiers, names and links whole", { skip: SKIP_RE
   assert.ok(text.includes("артикул кольору R-1 2  3 × 2 шт."), "the repeated article is asked about by the same code");
   assert.deepEqual(draft.manual.map((line) => [line.position, line.name, line.reason]), [[3, longName, "no-identity"]]);
   assert.ok(text.includes(longName));
+});
+
+test("procurement MCP prints a model and a colour SKU once only when they are the same code", { skip: SKIP_REASON }, async () => {
+  const kalyanchik = await createSupplier("kalyanchik-opt", { priority: 10 });
+  const storm = await createSupplier("stormhookah", { priority: 20 });
+  const reporting = await createSupplier("kalyanchik-opt", { priority: 5, mode: "report" });
+  // The stored model and colour SKU of a card, the same two as every part of the answer gives them, and whether they are one code.
+  const pairs = [
+    ["001-B 01-X", "001-B  01-X", "001-B 01-X", "001-B  01-X", false],
+    ["002-B  01-X", "002-B 01-X", "002-B  01-X", "002-B 01-X", false],
+    ["003-B  01-X", "003-B  01-X", "003-B  01-X", "003-B  01-X", true],
+    [" 004-B\t01-X\n", "004-B 01-X", "004-B 01-X", "004-B 01-X", true],
+    ["005-B 01-X", "005-B\n01-X", "005-B 01-X", "005-B 01-X", true],
+    ["006-B \u0007 01-X", "006-B  01-X", "006-B 01-X", "006-B  01-X", false],
+    ["H-78", "007-B  01-X", "H-78", "007-B  01-X", false],
+  ];
+  const cases = [];
+  for (const [model, colorSku, shownModel, shownSku, same] of pairs) {
+    const product = await createProduct("Шланг із кодом");
+    const card = await createCard(kalyanchik, {
+      model,
+      options: hoseOptions,
+      evidence: { tableCheckedAt: CHECKED, choice: true, colors: [{ optionId: "7", name: "Синій", colorSku, skuStatus: "verified" }] },
+    });
+    await link(product, card, "Синій");
+    const stored = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { id: card.id } });
+    assert.deepEqual([stored.model, stored.dealerEvidence.colors[0].colorSku], [model, colorSku], "the card keeps the codes as they came");
+    cases.push({ product, card, shownModel, shownSku, same });
+  }
+  const kettle = await createProduct("Кальян із кодом");
+  const stormCard = await createCard(storm, { model: "ST-1  2" });
+  const shownOnly = await createCard(reporting, { model: "R-9  9" });
+  await link(kettle, stormCard);
+  await link(kettle, shownOnly);
+  const order = await insertOrder([...cases.map(({ product }) => lineOf(product, 1000, 2)), lineOf(kettle, 4000, 2)]);
+  const { order: draft, text } = await draftOf(order);
+
+  const listOf = (source) => draft.primary.lists.find((list) => list.source === source);
+  const blockOf = (source) => draft.primary.dealerBlocks.find((block) => block.source === source);
+  const codes = cases.map(({ shownModel, shownSku }) => [shownModel, shownSku]);
+  assert.deepEqual(listOf("kalyanchik").rows.map((row) => [row.offer.model, row.offer.colorSku]), codes);
+  assert.deepEqual(listOf("kalyanchik").demand.map((entry) => [entry.model, entry.colorSku]), codes);
+  assert.deepEqual(
+    blockOf("kalyanchik").items,
+    cases.map(({ product, card, shownModel, shownSku }) => ({ name: product.name, model: shownModel, color: "Синій", sku: shownSku, quantity: 2, url: card.url }))
+  );
+  assert.equal(
+    blockOf("kalyanchik").text,
+    cases
+      .map(({ product, card, shownModel, shownSku, same }) =>
+        [product.name, `модель ${shownModel}`, "Синій", ...(same ? [] : [`артикул ${shownSku}`]), "2 шт.", card.url].join(" · ")
+      )
+      .join("\n")
+  );
+  for (const { shownModel, shownSku } of cases) {
+    const article = `модель ${shownModel} · колір Синій · артикул кольору ${shownSku}`;
+    assert.ok(text.includes(`\n   ${article}\n`), `the internal calculation names both codes: ${article}`);
+    assert.ok(text.includes(`${article} × 2 шт.`), `the repeated article is asked about by both codes: ${article}`);
+  }
+
+  // The Storm product code and the model of a card shown for reference are codes as well.
+  const [stormRow] = listOf("storm").rows;
+  assert.deepEqual([stormRow.offer.model, listOf("storm").demand.map((entry) => entry.model)], ["ST-1  2", ["ST-1  2"]]);
+  assert.deepEqual(stormRow.referenceOffers.map((offer) => [offer.url, offer.model]), [[shownOnly.url, "R-9  9"]]);
+  assert.deepEqual(blockOf("storm").items, [{ name: kettle.name, model: "ST-1  2", color: null, sku: null, quantity: 2, url: stormCard.url }]);
+  assert.equal(blockOf("storm").text, `${kettle.name} · артикул ST-1  2 · 2 шт. · ${stormCard.url}`);
+  assert.ok(text.includes("\n   артикул Storm ST-1  2\n"));
+  assert.ok(linesWith(text, /Довідка/).some((line) => line.includes(shownOnly.url) && line.includes(" · модель R-9  9 · ")));
+  for (const block of draft.primary.dealerBlocks) assert.ok(text.includes(block.text), "the text carries the block as it is");
 });
 
 // Midday of a Kyiv day, today's or an earlier one: 10:00 UTC is 12:00 or 13:00 there.

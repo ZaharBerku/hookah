@@ -24,7 +24,7 @@ const labelOf = (table, code) =>
 
 const oneLine = (value) => (typeof value === "string" ? value.replace(BREAKS, " ").trim() || null : null);
 
-// A dealer's code keeps its own plain spaces, however many: only a break inside it becomes one space.
+// A dealer's code, a model or a colour SKU, keeps its own plain spaces: only a break inside it becomes one space.
 const codeLine = (value) =>
   typeof value === "string" ? value.replace(BREAKS, (run) => (/^ +$/.test(run) ? run : " ")).trim() || null : null;
 
@@ -35,7 +35,7 @@ const blockItem = (row) => {
   const offer = row.offer ?? {};
   return {
     name: oneLine(row.name),
-    model: oneLine(offer.model),
+    model: codeLine(offer.model),
     color: oneLine(offer.option),
     sku: offer.skuStatus === "verified" ? codeLine(offer.colorSku) : null,
     quantity: row.quantity,
@@ -49,7 +49,7 @@ const blockLine = (source, item) =>
       item.name,
       item.model && fill(T.block.model[source] ?? T.block.model.other, { value: item.model }),
       item.color,
-      item.sku && oneLine(item.sku) !== item.model && fill(T.block.sku, { value: item.sku }),
+      item.sku && item.sku !== item.model && fill(T.block.sku, { value: item.sku }),
       fill(T.block.quantity, { value: item.quantity }),
       item.url,
     ],
@@ -105,20 +105,35 @@ const checkParts = (card) => [
   card.tableCheckedAt && fill(T.offer.tableCheckedAt, { at: when(card.tableCheckedAt) }),
 ];
 
+// A total out of range hides a known unit price behind an unknown quality.
+const isRangeHidden = (offer) => offer.quality === "unknown" && offer.reason === "amount-out-of-range" && offer.unitCostKop !== null;
+
+// The kind of estimate a unit price is; behind a total out of range the facts of the price name it.
+const estimateOf = (offer) => {
+  if (offer.quality === "estimated") return offer.reason ?? "";
+  if (!isRangeHidden(offer) || offer.source === OWN) return null;
+  if (offer.keepCost) return "accounting-estimate";
+  return offer.priceScope === "card" ? "card-price" : null;
+};
+
 // How the price was taken is said next to every price: confirmed, an estimate of a named kind, or unknown.
+// A known unit price is shown even when its total is out of range, and the missing total is then named.
 const priceParts = (offer) => {
   const unit = { unit: uah(offer.unitCostKop) };
-  const known = offer.unitCostKop !== null && offer.quality !== "unknown";
+  const hidden = isRangeHidden(offer);
+  const known = offer.unitCostKop !== null && (offer.quality !== "unknown" || hidden);
+  const estimate = estimateOf(offer);
   const price = () => {
     if (!known) return fill(T.offer.priceUnknown, { reason: reasonLabel(offer.reason) });
     if (offer.source === OWN) return fill(T.offer.priceOwn, unit);
     if (offer.keepCost) return fill(T.offer.priceAccounting, unit);
-    if (offer.quality === "confirmed") return fill(T.offer.priceConfirmed, unit);
-    if (offer.reason === "card-price") return fill(T.offer.priceCard, unit);
-    return fill(T.offer.priceEstimated, { ...unit, reason: reasonLabel(offer.reason) });
+    if (offer.quality === "confirmed" || (hidden && estimate === null)) return fill(T.offer.priceConfirmed, unit);
+    if (estimate === "card-price") return fill(T.offer.priceCard, unit);
+    return fill(T.offer.priceEstimated, { ...unit, reason: reasonLabel(estimate || offer.reason) });
   };
   return [
     price(),
+    hidden && fill(T.offer.totalUnknown, { reason: reasonLabel(offer.reason) }),
     offer.referenceKind === "site-price" && fill(T.offer.sitePrice, { value: uah(offer.referencePriceKop) }),
     offer.referenceKind === "previous-price" && fill(T.offer.previousPrice, { value: uah(offer.referencePriceKop) }),
   ];
@@ -178,16 +193,6 @@ const withShare = (text, share) => (share === null ? text : `${text} (${percent(
 
 // The known part of a margin leaves out the rows with no cost, so an unknown margin shows no part at all.
 const marginText = (kop, share, detail) => (kop === null ? T.common.unknown : withShare(sumText(kop, detail), share));
-
-// The kind of estimate a unit price is. A row total out of range hides it behind an unknown quality,
-// so the facts of the price name it for the amounts that are still known.
-const estimateOf = (offer) => {
-  if (offer.quality === "estimated") return offer.reason ?? "";
-  const hidden = offer.quality === "unknown" && offer.reason === "amount-out-of-range" && offer.unitCostKop !== null;
-  if (!hidden || offer.source === OWN) return null;
-  if (offer.keepCost) return "accounting-estimate";
-  return offer.priceScope === "card" ? "card-price" : null;
-};
 
 // An amount of one row rests on the price of its offer: an estimated price makes it an estimate of the same kind.
 const rowAmount = (kop, offer, share = null) => {

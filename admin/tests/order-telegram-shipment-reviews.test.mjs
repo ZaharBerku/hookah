@@ -1295,3 +1295,63 @@ test("repeated permission and rate limit errors back off with bounded private wa
   assert.ok(buttons().every((edit) => edit.message_id === first.messageId));
   assert.equal(warnings().length, 1);
 });
+
+const confirmTotal = async (flow, total) => {
+  await flow.say("📦 total " + total);
+  const code = calls("sendMessage").at(-1).text.match(/📦 confirm [a-f0-9]{12}$/)[0];
+  await flow.say(code);
+  await idle();
+  assert.equal((await readTracking(f.db, flow.id)).total, total);
+};
+
+test("a settled rejection shows the new total in the same message and keeps the button inactive", async () => {
+  const flow = await openReviewInDiscussion({ slot: 2, total: 3 });
+  await click(flow, "no");
+  assert.match(await terminal(flow), /📦 2\/3 номер/);
+  await idle();
+  const reserved = await current(flow);
+  assert.equal(reserved.delivery, null);
+  await confirmTotal(flow, 2);
+  assert.match(edits().at(-1).text, /📦 2\/2 номер/);
+  assert.deepEqual(edits().at(-1).reply_markup.inline_keyboard, []);
+  assert.equal(edits().at(-1).message_id, flow.prompt.message_id);
+  await click(flow, "yes");
+  await retryNow(flow);
+  const latest = await current(flow);
+  assert.equal(latest.total, 2);
+  assert.equal(latest.token, null);
+  assert.deepEqual(latest.decision, reserved.decision);
+  assert.equal(warnings().length, 1);
+  assert.equal(edits().length, 3);
+});
+
+test("a corrected rejection awaiting retry loses its replacement instruction when the slot is filled", async () => {
+  const flow = await openReviewInDiscussion({ slot: 2, total: 3 });
+  await click(flow, "no");
+  await terminal(flow);
+  await idle();
+  client.intercept = (method, params) => {
+    if (method === "editMessageText" && params.message_id === flow.prompt.message_id) {
+      throw new TelegramError("Too many requests", 429, 60);
+    }
+  };
+  await confirmTotal(flow, 2);
+  assert.equal((await current(flow)).delivery, "rejected");
+  assert.match(edits().at(-1).text, /📦 2\/2 номер/);
+  client.intercept = undefined;
+  const replacement = number();
+  carrier = ([ttn]) => [row(ttn, { CityRecipient: "Київ", WarehouseRecipientNumber: "1", WarehouseRecipient: "Відділення №1" })];
+  await flow.say("📦 2/2 " + replacement);
+  await retryNow(flow);
+  await click(flow, "yes");
+  const last = edits().at(-1);
+  assert.equal(last.message_id, flow.prompt.message_id);
+  assert.match(last.text, /ТТН відхилено/);
+  assert.doesNotMatch(last.text, /📦|Потрібна нова/);
+  assert.equal(warnings().length, 1);
+  const state = await readTracking(f.db, flow.id);
+  assert.equal(state.total, 2);
+  assert.equal(state.shipments[0].ttn, replacement);
+  assert.equal(state.shipments[0].slot, 2);
+  assert.equal((await current(flow)).decision, null);
+});

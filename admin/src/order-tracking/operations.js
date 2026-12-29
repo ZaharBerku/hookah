@@ -10,7 +10,7 @@ const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { readOrderTelegramConfig } = require("../order-telegram/settings");
 const { queuePushSync } = require("./push");
 const { refreshTracking } = require("./scheduler");
-const { binding, readReviews, reserved, retireReview, saveReview, waybillKey } = require("./reviews");
+const { binding, readReviews, reserved, retireReview, saveReview, schedule, waybillKey } = require("./reviews");
 const {
   TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
 } = require("./store");
@@ -132,6 +132,10 @@ const mutate = async (strapi, trx, orderId, state, command, recipient, order, or
     (kind === "remove" || assigning) && entry.slot === slot;
   for (const entry of state.reviews.values()) {
     if (removed(entry)) await retireReview(strapi, trx, entry);
+    else if (kind === "total" && reserved(entry) && entry.messageId && !entry.delivery &&
+      entry.total !== total && trackingConfig(strapi).mode === "live") {
+      await saveReview(strapi, trx, { id: entry.id, total, ...schedule("rejected") });
+    }
   }
   if (assigning && trackingConfig(strapi).mode === "live") {
     await saveReview(strapi, trx, binding(orderId, command, total, origin));

@@ -1,14 +1,10 @@
-import { nextui } from "@nextui-org/theme";
 import type { Config } from "tailwindcss";
 import plugin from "tailwindcss/plugin";
 
 import { responsiveTextPlugin } from "./src/utils/plugins/responsiveTextPlugin";
 
 const config: Config = {
-  content: [
-    "./src/**/*.{js,ts,jsx,tsx,mdx}",
-    "./node_modules/@nextui-org/theme/dist/components/skeleton.js"
-  ],
+  content: ["./src/**/*.{js,ts,jsx,tsx,mdx}"],
   theme: {
     screens: {
       bp320: "320px",
@@ -190,6 +186,7 @@ const config: Config = {
         "auto-fill-card": "repeat(auto-fill, minmax(300px, 1fr))"
       },
       colors: {
+        default: "#D4D4D8",
         primary: "#F57906",
         "primary-text": "#B25804",
         "primary-hover": "#D76903",
@@ -258,7 +255,13 @@ const config: Config = {
         "3": "3px",
         "4": "4px"
       },
+      transitionDuration: {
+        DEFAULT: "250ms"
+      },
       keyframes: {
+        shimmer: {
+          "100%": { transform: "translateX(100%)" }
+        },
         "sheet-up": {
           from: { transform: "translateY(100%)" },
           to: { transform: "translateY(0)" }
@@ -288,8 +291,14 @@ const config: Config = {
     responsiveTextPlugin({
       extraFonts: [{ name: "serif", multiplicator: 1.08 }]
     }),
-    nextui(),
-    plugin(({ addComponents, addUtilities }: any) => {
+    plugin(({ addBase, addComponents, addUtilities }) => {
+      addBase({
+        ":root": {
+          colorScheme: "light",
+          color: "#11181C",
+          backgroundColor: "#FFFFFF"
+        }
+      });
       addComponents({
         ".flex-wrapper-center": {
           display: "flex",
@@ -305,6 +314,8 @@ const config: Config = {
         }
       });
       addUtilities({
+        ".transition-height": { transition: "height 250ms ease" },
+        ".transition-background": { transition: "background 250ms ease" },
         ".scrollbar-hide": {
           /* IE and Edge */
           "-ms-overflow-style": "none",

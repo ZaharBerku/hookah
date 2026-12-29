@@ -7,7 +7,7 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
 const registry = load(resolve(src, "utils/catalog/catalogLandings.ts"));
-const { POD_CITIES, POD_LANDINGS } = load(resolve(src, "utils/catalog/pod.ts"));
+const { POD_LANDINGS } = load(resolve(src, "utils/catalog/pod.ts"));
 const { landingTotalsVariables } = load(resolve(src, "query/landingTotals.ts"));
 const messages = JSON.parse(
   readFileSync(new URL("../messages/uk.json", import.meta.url))
@@ -77,7 +77,7 @@ test("the pod sections resolve by category and type", () => {
     registry.landingSectionOf({ category: "pod", type: "kartrydzhi" }),
     "cartridge"
   );
-  assert.deepEqual([...registry.landingCities("pod")], [...POD_CITIES]);
+  assert.deepEqual([...registry.landingCities("pod")], registry.CITY_SLUGS);
   assert.deepEqual([...registry.landingCities("cartridge")], []);
 });
 
@@ -86,6 +86,6 @@ test("landing totals carry an alias for every new pod landing", () => {
   const podIndexes = registry.CATALOG_LANDINGS.flatMap((landing, index) =>
     ["pod", "cartridge"].includes(landing.section) ? [index] : []
   );
-  assert.equal(podIndexes.length, 11);
+  assert.equal(podIndexes.length, allSlugs.length + registry.CITY_SLUGS.length);
   for (const index of podIndexes) assert.ok(`l${index}` in variables);
 });

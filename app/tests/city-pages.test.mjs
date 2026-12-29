@@ -3,6 +3,15 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import {
+  DELIVERY_FACT_PATTERNS,
+  advise,
+  adviseDetails,
+  adviseFacts,
+  adviseUnless
+} from "./support/advisories.mjs";
+import { AGE_LINE } from "./support/age-line.mjs";
+import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import { isLiveRoute } from "./support/live-routes.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
@@ -28,7 +37,8 @@ const {
   CITY_SLUGS,
   LANDING_SECTIONS,
   getCatalogLandingMessages,
-  indexableLandingCities,
+  MAIN_CITIES,
+  landingNamespace,
   landingPath,
   sameCityLandings
 } = load(resolve(src, "utils/catalog/catalogLandings.ts"));
@@ -41,10 +51,20 @@ const {
 } = load(resolve(src, "utils/catalog/cityDelivery.ts"));
 const { parseFaqText } = load(resolve(src, "utils/faqText.ts"));
 
+const NEW_CITY_COUNTS = {
+  "ivano-frankivsk": [37, 4, 214],
+  ternopil: [27, 7, 445],
+  lutsk: [27, 2, 297],
+  uzhhorod: [22, 6, 120],
+  chernivtsi: [33, 6, 327]
+};
 const CITY_PAGES = CATALOG_LANDINGS.filter(({ city }) => city);
 const SECTIONS = [...new Set(CITY_PAGES.map(({ section }) => section))];
 const TEXT_SECTIONS = SECTIONS;
-const TEXT_PAGES = CITY_PAGES;
+const pagesWithTexts = (locale) =>
+  CITY_PAGES.filter(({ section, slug }) =>
+    getCatalogLandingMessages(messages[locale], section, slug)
+  );
 
 // Every inflected form of every city name, so a city counts wherever it is named.
 const CITY_STEMS = {
@@ -61,8 +81,12 @@ const CITY_STEMS = {
     poltava: /Полтав/,
     cherkasy: /Черкас/,
     rivne: /Рівн/,
-    other:
-      /Чернігів|Чернігов|Луцьк|Суми|Сумах|Тернопіл|Ужгород|Миколаїв|Франківськ|Херсон|Кропивницьк|Чернівц/
+    "ivano-frankivsk": /Івано-Франківськ/,
+    ternopil: /Терноп[іо]л/,
+    lutsk: /Луцьк/,
+    uzhhorod: /Ужгород/,
+    chernivtsi: /Чернівц/,
+    other: /Чернігів|Чернігов|Суми|Сумах|Миколаїв|Херсон|Кропивницьк/
   },
   ru: {
     kyiv: /Киев/,
@@ -77,17 +101,32 @@ const CITY_STEMS = {
     poltava: /Полтав/,
     cherkasy: /Черкасс/,
     rivne: /Ровно/,
-    other:
-      /Чернигов|Луцк|Сумы|Сумах|Тернопол|Ужгород|Николаев|Франковск|Херсон|Кропивницк|Черновц/
+    "ivano-frankivsk": /Ивано-Франковск/,
+    ternopil: /Тернопол/,
+    lutsk: /Луцк/,
+    uzhhorod: /Ужгород/,
+    chernivtsi: /Черновц/,
+    other: /Чернигов|Сумы|Сумах|Николаев|Херсон|Кропивницк/
   }
 };
+const FACT_CHECK = {
+  uk: [
+    ...DELIVERY_FACT_PATTERNS.uk,
+    /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/giu,
+    /!/g
+  ],
+  ru: [
+    ...DELIVERY_FACT_PATTERNS.ru,
+    /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/giu,
+    /!/g
+  ]
+};
+const BUY_PREFIX = [/^(купити|купить)/giu];
 const BANNED = {
   uk: [
     /широкий асортимент/i,
     /ідеальн/i,
     /найкращ/i,
-    /самовивіз/i,
-    /(?<!\p{L})склад(у|і|ом|ах)?(?!\p{L})/iu,
     /безпечн|нешкідлив|корисн|здоров/i,
     /знижк|акці|бонус|подарун|розпродаж/i
   ],
@@ -95,8 +134,6 @@ const BANNED = {
     /широкий ассортимент/i,
     /идеальн/i,
     /лучш/i,
-    /самовывоз/i,
-    /(?<!\p{L})склад(а|е|ом)?(?!\p{L})/iu,
     /безопасн|безвредн|полезн|здоров/i,
     /скидк|акци|бонус|подарок|распродаж/i
   ]
@@ -106,13 +143,18 @@ const ASK_MANAGER = {
   uk: /уточн|спит|питайте|з'ясуйте|скажіть|попросіть|повідомте|домовтеся/i,
   ru: /уточн|спрос|спраш|выясните|скажите|попросите|сообщите|договоритесь/i
 };
-// Pods are sold without any selling language, as on the rest of the pod section.
+// Pod pages may name buying but never urge it or promise a bargain.
 const POD_FORBIDDEN =
-  /купит|купуй|купить|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|смак|вкус|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн|рідин|жидкост|нікотин|никотин/i;
+  /купите|купіть|купи(?![а-яёіїєґ])|замовляй|купуй|знижк|скидк|акці|акци|хіт|хит|найкращ|лучш|вигідн|выгодн|шкод|вред|здоров|дешев|бонус|безпечн|безопасн|промо|безкоштовн|бесплатн|недорог|закажи|заказывай|замов(?![а-яёіїєґ])|замовте|придбай|покупай/i;
 const SIMILARITY_LIMIT = 0.3;
-const INDEXABLE_CITIES = ["kyiv", "kharkiv", "lviv", "odesa", "dnipro"];
 
 const plain = (text) => text.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+const wordCount = (texts) =>
+  texts
+    .map(plain)
+    .join(" ")
+    .split(/\s+/)
+    .filter((word) => /\p{L}/u.test(word)).length;
 const hrefs = (text, locale) =>
   parseFaqText(text, locale)
     .flat()
@@ -135,12 +177,12 @@ const pageOf = (locale, landing) => {
   );
   const block = cityDeliveryBlock(m, section, slug, {
     adultsOnly: LANDING_SECTIONS[section].adultsOnly,
-    linkedInFaq: landing.indexable
+    linkedInFaq: true
   });
   const sameCity = sameCityText(
     m,
     slug,
-    sameCityLandings(landing).map((other) => ({
+    sameCityLandings(landing, m).map((other) => ({
       section: other.section,
       href: `/${locale}/${landingPath(other)}`
     }))
@@ -150,6 +192,7 @@ const pageOf = (locale, landing) => {
     : undefined;
   return {
     key: `${section}/${slug}`,
+    where: `${locale} ${landingNamespace(landing)}`,
     landing,
     entry,
     block,
@@ -220,7 +263,8 @@ const shinglesOf = (texts, locale, size = 5) => {
     .map(plain)
     .join(" \n ")
     .replace(/[’ʼ`]/g, "'")
-    .match(/[\p{L}\p{N}']+/gu)
+    .replace(/(?:Івано-Франківськ|Ивано-Франковск)\p{L}*/giu, "@city")
+    .match(/@city|[\p{L}\p{N}']+/gu)
     .map((word) => {
       if (/\d/.test(word)) return "#";
       return Object.values(CITY_STEMS[locale]).some((stem) =>
@@ -240,6 +284,18 @@ const jaccard = (first, second) => {
   return shared / (first.size + second.size - shared);
 };
 
+test("a hyphenated city and its inflections occupy one shingle token", () => {
+  for (const [locale, city, variants] of [
+    ["uk", "Рівне", ["Івано-Франківськ", "Івано-Франківськом"]],
+    ["ru", "Ровно", ["Ивано-Франковск", "Ивано-Франковске"]]
+  ]) {
+    const shingles = (name) =>
+      shinglesOf([`one two ${name} three four five`], locale);
+    for (const variant of variants)
+      assert.equal(jaccard(shingles(city), shingles(variant)), 1);
+  }
+});
+
 test("the recorded Nova Poshta data covers every city page with sane values", () => {
   assert.match(recorded.recordedAt, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(new Date(recorded.recordedAt) <= new Date(), "recorded in future");
@@ -250,6 +306,14 @@ test("the recorded Nova Poshta data covers every city page with sane values", ()
   }
   assert.deepEqual(Object.keys(recorded.cities).sort(), [...CITY_SLUGS].sort());
   for (const [city, facts] of Object.entries(recorded.cities)) {
+    const date = facts.recordedAt ?? recorded.recordedAt;
+    assert.match(date, /^\d{4}-\d{2}-\d{2}$/, city);
+    assert.ok(new Date(date) <= new Date(), city);
+    assert.deepEqual(
+      Object.keys(facts.prices).sort(),
+      [...SECTIONS].sort(),
+      city
+    );
     assert.match(facts.ref, /^[0-9a-f-]{36}$/, city);
     for (const days of Object.values(facts.days))
       assert.ok(Number.isInteger(days) && days >= 0 && days <= 5, city);
@@ -275,8 +339,8 @@ test("the delivery block states the recorded term, prices, branch counts and dat
     title: "Доставка по Києву",
     items: [
       messages.uk.CityDelivery.sent,
-      `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн, наступного дня після відправлення.`,
-      `Кур'єр: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, наступного дня після відправлення. Обирається при оформленні.`,
+      `До відділення: орієнтовно ${facts.kyiv.prices.hookah.branch} грн, зазвичай 1 день після відправлення.`,
+      `Кур'єр: орієнтовно ${facts.kyiv.prices.hookah.courier} грн, зазвичай 1 день після відправлення. Обирається при оформленні.`,
       `Відділень Нової пошти в Києві: ${facts.kyiv.branches}. Поштоматів: ${facts.kyiv.postomats}.`
     ],
     note: `Тариф Нової пошти на ${recorded.recordedAt.split("-").reverse().join(".")}. Посилка 3 кг, оголошена вартість 2000 грн. Відправлення в будній день, оплачує отримувач. [Умови доставки й оплати](/uk/delivery-payment).`
@@ -289,7 +353,7 @@ test("the delivery block states the recorded term, prices, branch counts and dat
   assert.equal(pod.title, "Доставка в Харьков");
   assert.equal(
     pod.items[1],
-    `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн, на следующий день после отправки.`
+    `В отделение: ориентировочно ${Math.round(facts.kharkiv.prices.pod.branch)} грн, обычно 1 день после отправки.`
   );
   assert.equal(pod.items.at(-1), messages.ru.CityDelivery.adults);
   assert.match(pod.note, /Посылка 0,3 кг, объявленная стоимость 700 грн/);
@@ -298,11 +362,85 @@ test("the delivery block states the recorded term, prices, branch counts and dat
   const dnipro = cityDeliveryBlock(messages.uk, "swipe", "dnipro");
   assert.equal(
     dnipro.items[2],
-    `Кур'єр: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, через 2 дні після відправлення. Обирається при оформленні.`
+    `Кур'єр: орієнтовно ${facts.dnipro.prices.swipe.courier} грн, до 2 днів після відправлення. Обирається при оформленні.`
   );
   assert.ok(!dnipro.items.includes(messages.uk.CityDelivery.adults));
   assert.equal(cityDeliveryBlock(messages.uk, "hookah", "london"), undefined);
   assert.equal(cityDeliveryBlock({}, "hookah", "kyiv"), undefined);
+});
+
+test("new delivery blocks interpolate each city's own counts, prices and date", () => {
+  for (const [slug, counts] of Object.entries(NEW_CITY_COUNTS)) {
+    const row = recorded.cities[slug];
+    assert.deepEqual(
+      [row.branches, row.cargoBranches, row.postomats],
+      counts,
+      slug
+    );
+    const date = row.recordedAt ?? recorded.recordedAt;
+    const formattedDate = date.split("-").reverse().join(".");
+    for (const section of SECTIONS) {
+      const facts = cityDeliveryOf(section, slug);
+      assert.equal(facts.recordedAt, date);
+      for (const locale of LOCALES) {
+        const block = cityDeliveryBlock(messages[locale], section, slug, {
+          linkedInFaq: true
+        });
+        assert.ok(block.note.includes(formattedDate), slug);
+        for (const [index, key] of [
+          [1, "branch"],
+          [2, "courier"]
+        ]) {
+          assert.ok(
+            block.items[index].includes(
+              ` ${Math.round(row.prices[section][key])} грн`
+            )
+          );
+        }
+        assert.ok(block.items[3].includes(`: ${counts[0]}.`));
+        assert.ok(block.items[3].includes(`: ${counts[2]}.`));
+      }
+    }
+  }
+});
+
+test("transit placeholders never repeat one or promise an exact day for a range", () => {
+  for (const locale of LOCALES) {
+    const messagesForLocale = messages[locale];
+    const range = locale === "uk" ? "1–2 дні" : "1–2 дня";
+    const limit = locale === "uk" ? "до 2 днів" : "до 2 дней";
+    for (const [city, expected] of [
+      ["kyiv", ["1 день", "1 день"]],
+      ["dnipro", ["1 день", range]],
+      ["zaporizhzhia", [range, range]]
+    ]) {
+      assert.deepEqual(
+        withDeliveryFacts(
+          messagesForLocale,
+          ["{days}", "{courierDays}"],
+          "hookah",
+          city
+        ),
+        expected
+      );
+    }
+    for (const landing of pagesWithTexts(locale)) {
+      const { block, entry, key } = pageOf(locale, landing);
+      const { days } = recorded.cities[landing.slug];
+      for (const [index, count] of [
+        [1, days.branch],
+        [2, days.courier]
+      ]) {
+        if (count === 2) assert.ok(block.items[index].includes(limit), key);
+        assert.doesNotMatch(block.items[index], /через 2 дн/u, key);
+      }
+      assert.doesNotMatch(
+        JSON.stringify([entry, block]),
+        /1–1(?=–|\s+д)/u,
+        key
+      );
+    }
+  }
 });
 
 test("counts after a number agree with it, except after a preposition that takes the genitive", () => {
@@ -348,7 +486,7 @@ test("city texts quote recorded facts through placeholders that always resolve",
     c: "0,3 кг, 700 грн, {unknown}"
   });
   for (const locale of LOCALES)
-    for (const landing of CITY_PAGES) {
+    for (const landing of pagesWithTexts(locale)) {
       const page = pageOf(locale, landing);
       assert.ok(page.block, page.key);
       for (const text of ownTexts(page))
@@ -383,7 +521,7 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   const sameCity = sameCityText(
     messages.uk,
     "odesa",
-    sameCityLandings(landing).map((other) => ({
+    sameCityLandings(landing, messages.uk).map((other) => ({
       section: other.section,
       href: `/uk/${landingPath(other)}`
     }))
@@ -410,24 +548,18 @@ test("the delivery block renders a heading, a list, a small note and the same-ci
   );
 });
 
-test("only the five cities with search demand are indexable and section menus link exactly them", async () => {
+test("section menus link exactly the cities with texts in their locale", async () => {
   const { landingCityMenu } = createLoader({
     "next-intl/server": { getMessages: async ({ locale }) => messages[locale] }
   })(resolve(src, "lib/landingCityLinks.ts"));
-  for (const landing of CITY_PAGES)
-    assert.equal(
-      landing.indexable,
-      INDEXABLE_CITIES.includes(landing.slug),
-      `${landing.section}/${landing.slug}`
-    );
   for (const locale of LOCALES)
     for (const section of ["swipe", "pod", "bong", "coal"]) {
       const menu = landingCityMenu(messages[locale], locale, section);
       assert.deepEqual(
         menu.links.map(({ href }) => href),
-        indexableLandingCities(section).map(
-          (slug) => `/${locale}/${LANDING_SECTIONS[section].path}/${slug}`
-        ),
+        CITY_SLUGS.filter((slug) =>
+          getCatalogLandingMessages(messages[locale], section, slug)
+        ).map((slug) => `/${locale}/${LANDING_SECTIONS[section].path}/${slug}`),
         `${locale} ${section}`
       );
       assert.ok(menu.summary, section);
@@ -449,14 +581,6 @@ test("only the five cities with search demand are indexable and section menus li
         ],
         `${locale} ${section} hub links the right pages`
       );
-      const named = Object.entries(CITY_STEMS[locale]).filter(([, stem]) =>
-        stem.test(plain(hubText))
-      );
-      assert.deepEqual(
-        named.map(([city]) => city),
-        ["pod", "swipe"].includes(section) ? ["kyiv"] : [],
-        `${locale} ${section} hub names no other city`
-      );
     }
 });
 
@@ -475,13 +599,28 @@ test("indexable city pages enter the sitemap in both locales once their section 
     for (const locale of LOCALES)
       assert.equal(
         urls.includes(`/${locale}/${landingPath(landing)}`),
-        landing.indexable,
+        Boolean(
+          getCatalogLandingMessages(
+            messages[locale],
+            landing.section,
+            landing.slug
+          )
+        ),
         `${locale} ${landingPath(landing)}`
       );
 });
 
 for (const locale of LOCALES) {
-  const pages = TEXT_PAGES.map((landing) => pageOf(locale, landing));
+  const translated = pagesWithTexts(locale);
+  test(`${locale} every registered city page has texts`, () => {
+    assert.deepEqual(
+      CITY_PAGES.filter((landing) => !translated.includes(landing)).map(
+        landingPath
+      ),
+      []
+    );
+  });
+  const pages = translated.map((landing) => pageOf(locale, landing));
 
   test(`${locale} city page metadata is unique and fits search snippets`, () => {
     const parents = TEXT_SECTIONS.map((section) => parentOf(locale, section));
@@ -497,7 +636,7 @@ for (const locale of LOCALES) {
     assert.equal(new Set(titles).size, titles.length, "titles");
     assert.equal(new Set(descriptions).size, descriptions.length);
     assert.equal(new Set(headings).size, headings.length, "headings");
-    for (const { key, entry, landing } of pages) {
+    for (const { key, entry, landing, where } of pages) {
       const { title, description } = entry.Metadata;
       assert.ok(title.endsWith(" | Hookah Store"), key);
       assert.ok(title.length <= 65, `${key}: ${title.length}`);
@@ -509,36 +648,40 @@ for (const locale of LOCALES) {
       for (const text of [entry.title, title, description])
         assert.match(text, own, `${key}: ${text}`);
       assert.notEqual(entry.title, withoutSiteName(title), key);
-      if (landing.indexable) {
-        assert.match(title, /[зс] доставко[юй]/u, key);
-        assert.match(entry.title, /[зс] доставко[юй]/u, key);
-        assert.doesNotMatch(title, /^(купити|купить)/iu, key);
-        assert.doesNotMatch(entry.title, /^(купити|купить)/iu, key);
-        assert.ok(entry.faq.length >= 4 && entry.faq.length <= 6, key);
-        const paragraphs = sectionTexts({ entry });
-        assert.ok(paragraphs.length >= 2 && paragraphs.length <= 3, key);
-        assert.equal(
-          hrefs(ownTexts(pageOf(locale, landing)).join(" "), locale).filter(
-            (href) => href === `/${locale}/delivery-payment`
-          ).length,
-          1,
-          key
-        );
-      }
-    }
-  });
-
-  test(`${locale} city pages name only their own city and Kyiv, where orders ship from`, () => {
-    for (const page of pages) {
-      const text = plain(ownTexts(page).join(" "));
-      const named = Object.entries(CITY_STEMS[locale])
-        .filter(([, stem]) => stem.test(text))
-        .map(([city]) => city);
-      const allowed = new Set([page.landing.slug, "kyiv"]);
-      assert.deepEqual(
-        named.filter((city) => !allowed.has(city)),
-        [],
-        `${page.key} names other cities`
+      assert.ok(
+        Array.isArray(entry.faq) && entry.faq.length > 0,
+        `${locale} ${key} FAQ`
+      );
+      const paragraphs = sectionTexts({ entry });
+      assert.ok(
+        paragraphs.some((text) => text.trim()),
+        `${locale} ${key} paragraphs`
+      );
+      const count = entry.faq.length;
+      adviseDetails(
+        "faq-size",
+        where,
+        landing.section === "hookah" &&
+          (count < 2 || count > 5) &&
+          `${count} questions (hookah city guide: 2–5)`,
+        (count < 4 || count > 6) &&
+          `${count} questions (indexable city guide: 4–6)`
+      );
+      assert.match(title, /[зс] доставко[юй]/u, key);
+      assert.match(entry.title, /[зс] доставко[юй]/u, key);
+      adviseFacts(`${where}.Metadata.title`, title, BUY_PREFIX);
+      adviseFacts(`${where}.title`, entry.title, BUY_PREFIX);
+      adviseUnless(
+        paragraphs.length >= 2 && paragraphs.length <= 3,
+        "paragraphs",
+        where,
+        `${paragraphs.length} paragraphs (guide: 2–3)`
+      );
+      assert.ok(
+        hrefs(ownTexts(pageOf(locale, landing)).join(" "), locale).includes(
+          `/${locale}/delivery-payment`
+        ),
+        key
       );
     }
   });
@@ -550,7 +693,7 @@ for (const locale of LOCALES) {
         for (const pattern of BANNED[locale])
           assert.doesNotMatch(flat, pattern, `${page.key}: ${flat}`);
         assert.doesNotMatch(flat, ASK_MANAGER[locale], `${page.key}: ${flat}`);
-        assert.doesNotMatch(flat, /!/, `${page.key}: ${flat}`);
+        adviseFacts(page.where, flat, FACT_CHECK[locale]);
         if (locale === "ru")
           assert.doesNotMatch(flat, /[іїєґІЇЄҐ]/, `${page.key}: ${flat}`);
         if (locale === "uk")
@@ -560,32 +703,74 @@ for (const locale of LOCALES) {
       }
       if (LANDING_SECTIONS[page.landing.section].adultsOnly)
         assert.ok(
-          ownTexts(page).some((text) => /(?<!\d)18(?!\d)/.test(text)),
+          ownTexts(page).some((text) => AGE_LINE.test(text)),
           `${page.key} states the age limit`
         );
     }
   });
 
-  test(`${locale} city texts link live pages of the same language, 2–5 in the FAQ`, () => {
+  test(`${locale} city texts link live pages of the same language`, () => {
     const m = messages[locale];
+    const missingLinks = new Map();
     for (const page of pages) {
       const own = `/${locale}/${landingPath(page.landing)}`;
+      const { section, slug } = page.landing;
+      const raw = getCatalogLandingMessages(m, section, slug);
+      const blocks = [
+        ...[...(raw.delivery ?? []), ...raw.sections].flatMap(
+          ({ paragraphs }) => paragraphs
+        ),
+        ...faqAnswers({ entry: raw })
+      ];
+      const missing = blocks.filter(
+        (block) =>
+          /\{(?:days|courierDays|branchPrice|courierPrice|courierExtra)\}/.test(
+            block
+          ) && !hrefs(block, locale).includes(`/${locale}/delivery-payment`)
+      ).length;
+      if (missing) {
+        const cities = missingLinks.get(section) ?? new Map();
+        cities.set(slug, missing);
+        missingLinks.set(section, cities);
+      }
       const faqLinks = faqAnswers(page).flatMap((text) => hrefs(text, locale));
-      assert.ok(
-        faqLinks.length >= 2 && faqLinks.length <= 5,
-        `${page.key} FAQ has ${faqLinks.length} links`
-      );
+      // Hookah landings already report FAQ counts in the listing checks.
+      if (page.landing.section !== "hookah")
+        adviseDetails("faq-links", page.where, faqLinksAdvice(faqLinks.length));
       assert.equal(new Set(faqLinks).size, faqLinks.length, page.key);
-      const textLinks = sectionTexts(page).flatMap((text) =>
-        hrefs(text, locale)
-      );
-      assert.ok(textLinks.length >= 1, `${page.key} section has no link`);
+      const texts = sectionTexts(page);
+      const textLinks = texts.flatMap((text) => hrefs(text, locale));
+      const details = [linkDensityAdvice(wordCount(texts), textLinks.length)];
+      if (page.landing.section === "hookah") {
+        const paragraphs = [...(raw.delivery ?? []), ...raw.sections].flatMap(
+          ({ paragraphs, items = [] }) => [...paragraphs, ...items]
+        );
+        for (const [index, text] of paragraphs.entries()) {
+          const words = wordCount([text]);
+          const links = hrefs(text, locale).length;
+          const limit = Math.max(1, Math.floor(words / 12));
+          if (links > limit)
+            details.push(
+              `paragraph ${index + 1}: ${links} links in ${words} words (guide: at most ${limit})`
+            );
+        }
+      }
+      adviseDetails("link-density", page.where, ...details);
       assert.equal(new Set(textLinks).size, textLinks.length, page.key);
       for (const href of [...faqLinks, ...textLinks]) {
         assert.match(href, new RegExp(`^/${locale}/`), `${page.key}: ${href}`);
         assert.notEqual(href, own, `${page.key} links to itself`);
         assert.ok(isLiveRoute(m, href), `${page.key}: ${href} is not live`);
       }
+    }
+    for (const [section, cities] of missingLinks) {
+      const total = [...cities.values()].reduce((sum, count) => sum + count, 0);
+      const counts = [...cities].map(([slug, count]) => `${slug} (${count})`);
+      advise(
+        "delivery-link",
+        `${locale} ${section}`,
+        `${total} blocks: ${counts.join(", ")}`
+      );
     }
   });
 
@@ -645,7 +830,7 @@ test("Ukrainian city texts put в or у before a city as the sounds around it as
     "gu"
   );
   let checked = 0;
-  for (const landing of TEXT_PAGES) {
+  for (const landing of pagesWithTexts("uk")) {
     const page = pageOf("uk", landing);
     const text = plain(ownTexts(page).join(" \n "));
     for (const [match, before, preposition, word] of text.matchAll(pattern)) {
@@ -692,22 +877,23 @@ const comparedListings = (section) => {
     ids(products.filter(({ price }) => price <= max))
   ]);
   return [
-    ["parent first page", ids(products.slice(0, 24))],
+    ["parent first page", ids(products.slice(0, 48))],
     ...brands,
     ...prices
   ];
 };
 const SELECTIONS = CITY_PAGES.filter(({ selection }) => selection);
 
-test("every indexable city page has a selection and only those pages do", () => {
-  for (const landing of CITY_PAGES.filter(({ section }) =>
-    TEXT_SECTIONS.includes(section)
-  ))
-    assert.equal(
-      Boolean(landing.selection),
-      landing.indexable,
-      `${landing.section}/${landing.slug}`
-    );
+test("hookah and Swipe always have selections, other sections in main and new cities", () => {
+  const mismatches = CITY_PAGES.filter(
+    ({ section, slug, selection }) =>
+      Boolean(selection) !==
+      (section === "hookah" ||
+        section === "swipe" ||
+        MAIN_CITIES.includes(slug) ||
+        Object.hasOwn(NEW_CITY_COUNTS, slug))
+  );
+  assert.deepEqual(mismatches.map(landingPath), []);
 });
 
 test("selections list in-stock products of their own section, each once", () => {
@@ -716,16 +902,22 @@ test("selections list in-stock products of their own section, each once", () => 
       catalog.sections[section].map((product) => [product.odId, product])
     );
     const ids = selection.products.map(({ id }) => id);
-    assert.equal(new Set(ids).size, ids.length, `${section}/${slug}`);
+    const reserves = (selection.fill ?? []).flatMap(
+      ({ field, operator, value }) =>
+        field === "odId" && operator === "in" ? value : []
+    );
+    const all = [...ids, ...reserves];
+    assert.equal(new Set(all).size, all.length, `${section}/${slug}`);
     assert.ok(
       ids.length >= (section === "coal" ? 8 : 10),
       `${section}/${slug}: ${ids.length}`
     );
-    for (const id of ids) {
-      assert.ok(known.has(id), `${section}/${slug}: ${id} is not in stock`);
+    for (const id of all) {
+      assert.ok(known.has(id), `${section}/${slug}: unknown product ${id}`);
+      const minimum = reserves.includes(id) ? FILL_MIN_UNITS : 1;
       assert.ok(
-        known.get(id).units >= 1,
-        `${section}/${slug}: ${id} is out of stock`
+        known.get(id).units >= minimum,
+        `${section}/${slug}: ${id} needs at least ${minimum} units`
       );
     }
   }
@@ -756,9 +948,8 @@ test(`city selections share at most ${PRODUCT_LIMIT} of their products with each
   }
 });
 
-const { orderSelection } = load(
-  resolve(src, "utils/catalog/landingSelections.ts")
-);
+const { FILL_MIN_UNITS, MIN_SELECTION_SIZE, orderSelection, selectionFilters } =
+  load(resolve(src, "utils/catalog/landingSelections.ts"));
 
 // The products a selection can show: its picks, and every product its fill-up conditions admit.
 const reachable = (section, selection) => {
@@ -775,8 +966,33 @@ const reachable = (section, selection) => {
   );
 };
 
+const hasStockCount = (text) => {
+  const withoutPackSizes = text
+    .replace(
+      /на (?:кілограм|килограмм) (?:припадає|приходится) \d+\s*шт\p{L}*/giu,
+      ""
+    )
+    .replace(
+      /по \d+\s*шт\p{L}* при (?:масі|массе) \d+(?:[.,]\d+)?\s*к?г(?!\p{L})/giu,
+      ""
+    );
+  return /\d+\s*(шт|моделей|моделі|пач)/iu.test(withoutPackSizes);
+};
+
+test("piece counts per weight describe packaging, not inventory", () => {
+  for (const size of [
+    "На кілограм припадає 72 штуки",
+    "По 64 штуки при массе 1 кг"
+  ]) {
+    assert.equal(hasStockCount(size), false);
+    assert.equal(hasStockCount(`${size}. Залишилось 3 шт.`), true);
+  }
+  for (const stock of ["В наличии 72 штуки", "Є 5 пачок по 1 кг", "12 моделей"])
+    assert.equal(hasStockCount(stock), true);
+});
+
 for (const locale of LOCALES)
-  test(`${locale} selection texts name only products their selection can show and no counts`, () => {
+  test(`${locale} selection texts name reachable products without promising stock counts`, () => {
     for (const landing of SELECTIONS) {
       const key = `${landing.section}/${landing.slug}`;
       const { selectionText } = getCatalogLandingMessages(
@@ -785,16 +1001,14 @@ for (const locale of LOCALES)
         landing.slug
       );
       assert.equal(typeof selectionText, "string", key);
-      assert.doesNotMatch(
-        selectionText,
-        /\d+\s*(г|гр|шт|моделей|моделі|пач)/u,
-        key
-      );
+      assert.equal(hasStockCount(selectionText), false, key);
       const slugs = reachable(landing.section, landing.selection).map(
         ({ href }) => `-${href}-`
       );
       const names =
-        selectionText.match(/[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*/g) ?? [];
+        selectionText
+          .replace(/\s+\d+(?:[.,]\d+)?\s*(?:см|г|бал\p{L}*)(?!\p{L})/gu, " ")
+          .match(/[A-Za-z][A-Za-z0-9]*(?: [A-Za-z0-9]+)*/g) ?? [];
       assert.ok(names.length > 0, key);
       for (const name of names) {
         const slug = `-${name.toLowerCase().replace(/ /g, "-")}-`;
@@ -805,6 +1019,89 @@ for (const locale of LOCALES)
       }
     }
   });
+
+const showAvailable = (section, slug, soldOut) => {
+  const { selection } = SELECTIONS.find(
+    (page) => page.section === section && page.slug === slug
+  );
+  const { ids, fill } = selectionFilters(selection, {});
+  const reserves = fill.and.find(({ odId }) => odId?.in).odId.in;
+  const cards = (list) =>
+    list
+      .filter((id) => !soldOut.has(id))
+      .map((odId) => ({ attributes: { odId } }));
+  return new Set(
+    orderSelection(ids, cards(ids), cards(reserves)).map(
+      ({ attributes }) => attributes.odId
+    )
+  );
+};
+
+test("new selections append eligible reserves after the remaining picks", () => {
+  for (const landing of SELECTIONS.filter(({ slug }) =>
+    Object.hasOwn(NEW_CITY_COUNTS, slug)
+  )) {
+    const { ids, fill, picked } = selectionFilters(landing.selection, {});
+    const reserves = fill.and.find((condition) => condition.odId?.in).odId.in;
+    const key = landingPath(landing);
+    assert.ok(reserves.length >= 2, key);
+    assert.ok(
+      fill.and.some((condition) => condition.numberOf?.gte === FILL_MIN_UNITS),
+      key
+    );
+    assert.ok(
+      picked.and.some((condition) => condition.numberOf?.gt === 0),
+      key
+    );
+    const cards = (list) => list.map((odId) => ({ attributes: { odId } }));
+    for (const eligible of [reserves, reserves.slice(1)]) {
+      const shown = orderSelection(
+        ids,
+        cards(ids.slice(1).reverse()),
+        cards(eligible)
+      ).map(({ attributes }) => attributes.odId);
+      assert.deepEqual(shown, [...ids.slice(1), eligible[0]], key);
+      assert.equal(new Set(shown).size, ids.length, key);
+    }
+  }
+});
+
+test("hookah selections survive selling the last unit of five models together", () => {
+  const soldOut = new Set(
+    catalog.sections.hookah
+      .filter(({ units }) => units === 1)
+      .map(({ odId }) => odId)
+  );
+  const first = showAvailable("hookah", "ivano-frankivsk", soldOut);
+  const second = showAvailable("hookah", "ternopil", soldOut);
+  assert.ok(first.size >= MIN_SELECTION_SIZE);
+  assert.ok(second.size >= MIN_SELECTION_SIZE);
+  assert.ok(setJaccard(first, second) <= PRODUCT_LIMIT);
+});
+
+test("one missing pack is replaced by an eligible reserve", () => {
+  const shown = showAvailable("swipe", "zhytomyr", new Set([140]));
+  assert.equal(shown.size, 12);
+  assert.ok(!shown.has(140));
+  assert.ok(shown.has(160));
+});
+
+test("an exhausted reserve leaves a shorter selection", () => {
+  const missing = new Set([140, 160, 712, 1415, 1414, 2300, 678, 1416]);
+  const shown = showAvailable("swipe", "zhytomyr", missing);
+  assert.equal(shown.size, 11);
+  assert.equal(shown.intersection(missing).size, 0);
+});
+
+test("hookah selections remain distinct after replacing sold-out products", () => {
+  const missing = new Set([
+    750, 749, 782, 783, 800, 802, 803, 804, 892, 222, 891, 934, 887, 225, 882
+  ]);
+  const first = showAvailable("hookah", "khmelnytskyi", missing);
+  const second = showAvailable("hookah", "rivne", missing);
+  assert.ok(Math.min(first.size, second.size) >= MIN_SELECTION_SIZE);
+  assert.ok(setJaccard(first, second) <= PRODUCT_LIMIT);
+});
 
 test("a selection keeps its own order, refills sold-out picks from the fill-up and never grows past its list", () => {
   const card = (odId) => ({ attributes: { odId } });

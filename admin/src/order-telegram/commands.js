@@ -1,13 +1,13 @@
 "use strict";
 
 const { parseTracking } = require("../order-tracking/commands");
-const { REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
-const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY } = require("../api/order/utils/order-stock");
+const { PAYMENT_EMOJI, REASON, STATUS, STATUS_BY_EMOJI } = require("./texts");
+const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY } = require("../api/order/utils/order-limits");
 
 const REMOVE_CLIENT = "➖";
 const RESTORE = "➕";
 const REMOVE_SUPPLIER = "🚫";
-const VARIATION_SELECTOR = "\uFE0F";
+const VARIATION_SELECTOR = /^[\uFE0E\uFE0F]/;
 const MAX_POSITIONS = 20;
 
 const KEYCAP = /([0-9])\uFE0F?\u20E3/g;
@@ -29,6 +29,13 @@ const ACCESSORY_SUBTYPES = new Map([
   ["mundshtuki", ["z-oholodzhuvachem"]],
   ["shlangi", ["z-oholodzhuvachem"]],
 ]);
+
+const UNDO = /^\s*ні(?!\p{L})/iu;
+const UNPAID = /^\s*не\s+оплачено[\s.!]*$/iu;
+const UNCLEAR_NEGATION = /(?<!\p{L})(?:ні|не|нема|немає|нет)(?!\p{L})/iu;
+const LEADING_NUMBER = /^[^\p{L}]*\p{N}/u;
+const REFUND_AMOUNT =
+  /^\s*(\d{1,3}(?:[ \u00A0\u202F]\d{3})+|\d+)\s*(?:[.!]?\s*$|(?:грн|гривень|гривні|гривня|₴)(?!\p{L}))/iu;
 
 // Unicode keeps every decimal digit set as a run of ten code points from 0 to 9,
 // so a digit's value is its distance from the start of its run.
@@ -114,15 +121,34 @@ function parseProductLinks(rest) {
   return lines;
 }
 
+function parsePayment(emoji, rest) {
+  const payment = (action, amount = null) => ({ type: "payment", action, amount });
+  const text = normalizeDigits(rest);
+  const hasNumber = /\p{N}/u.test(text);
+  const undo = UNDO.test(text) || (emoji === PAYMENT_EMOJI.paid && UNPAID.test(text));
+  const unclear = !undo && UNCLEAR_NEGATION.test(text);
+  if (emoji === PAYMENT_EMOJI.paid) {
+    if (unclear || LEADING_NUMBER.test(text) || (undo && hasNumber)) return payment("invalid-paid");
+    return payment(undo ? "unpaid" : "paid");
+  }
+  if (unclear) return payment("invalid-refund");
+  if (!hasNumber) return payment(undo ? "unrefund" : "refund");
+  const match = REFUND_AMOUNT.exec(text);
+  if (!match || /\p{N}/u.test(text.slice(match[0].length))) return payment("invalid-refund");
+  const amount = Number(match[1].replace(/\D/g, ""));
+  return Number.isSafeInteger(amount) && amount > 0 ? payment("refund", amount) : payment("invalid-refund");
+}
+
 function parseComment(text) {
   if (typeof text !== "string") return null;
   const trimmed = text.trimStart();
-  const emoji = [REMOVE_CLIENT, RESTORE, REMOVE_SUPPLIER, ...Object.keys(STATUS_BY_EMOJI)].find((candidate) =>
-    trimmed.startsWith(candidate)
-  );
+  const emoji = [
+    REMOVE_CLIENT, RESTORE, REMOVE_SUPPLIER, ...Object.values(PAYMENT_EMOJI), ...Object.keys(STATUS_BY_EMOJI),
+  ].find((candidate) => trimmed.startsWith(candidate));
   if (!emoji) return null;
-  let rest = trimmed.slice(emoji.length);
-  if (rest.startsWith(VARIATION_SELECTOR)) rest = rest.slice(VARIATION_SELECTOR.length);
+  const rest = trimmed.slice(emoji.length).replace(VARIATION_SELECTOR, "");
+
+  if (Object.values(PAYMENT_EMOJI).includes(emoji)) return parsePayment(emoji, rest);
 
   if (emoji in STATUS_BY_EMOJI) {
     const status = STATUS_BY_EMOJI[emoji];
@@ -147,4 +173,6 @@ function parseComment(text) {
   return { type: "items", kind: "remove", reason, lines };
 }
 
-module.exports = { parseComment };
+const isShippingNote = (command, text) => command?.status === STATUS.shipped && !/^📦\uFE0F?$/u.test(text.trim());
+
+module.exports = { isShippingNote, parseComment };

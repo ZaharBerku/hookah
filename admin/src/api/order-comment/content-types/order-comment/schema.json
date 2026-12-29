@@ -12,6 +12,12 @@
   },
   "pluginOptions": {},
   "config": {
+    "metadatas": {
+      "commandState": {
+        "edit": { "visible": false, "editable": false },
+        "list": { "visible": false }
+      }
+    },
     "settings": {
       "bulkable": true,
       "filterable": true,
@@ -60,6 +66,12 @@
     },
     "editedAt": {
       "type": "datetime"
+    },
+    "commandState": {
+      "type": "json",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": { "content-manager": { "visible": false } }
     },
     "statusSet": {
       "type": "string"

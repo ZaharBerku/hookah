@@ -3,11 +3,13 @@
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { PROBLEM_PRIORITY, readTrackingProgress } = require("../order-tracking/progress");
 const { ACTIVE_LIST, EMOJI_BY_STATUS, STATUS, TEXT_MAX } = require("./texts");
+const { readOrderTelegramConfig } = require("./settings");
 
 const PAGE_SIZE = 25;
 const NAVIGATION_RESERVE = 640;
 
 const loadActiveOrders = async (strapi, now) => {
+  const { channelId } = readOrderTelegramConfig(strapi);
   const orders = [];
   let last = 0;
   for (;;) {
@@ -22,7 +24,7 @@ const loadActiveOrders = async (strapi, now) => {
       select: ["id", "orderStatus"],
       populate: {
         posts: {
-          select: ["channelMessageId"],
+          select: ["channelId", "channelMessageId"],
           where: { part: 1, channelMessageId: { $notNull: true } },
           orderBy: { channelMessageId: "asc" },
         },
@@ -33,7 +35,7 @@ const loadActiveOrders = async (strapi, now) => {
     if (!batch.length) return orders;
     const progress = await readTrackingProgress(strapi, batch.map(({ id }) => id), now);
     for (const { id, orderStatus, posts } of batch) {
-      if (!progress.has(id)) continue;
+      if (!progress.has(id) || posts.some((post) => post.channelId != null && Number(post.channelId) !== channelId)) continue;
       orders.push({ id, orderStatus, messageId: Number(posts[0]?.channelMessageId), ...progress.get(id) });
     }
     last = batch.at(-1).id;

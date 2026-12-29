@@ -1,34 +1,25 @@
 const {
-  CANCELLED_STATUS,
   ORDER_UID,
   prepareOrderData,
   reserveStockForOrder,
   syncOrderUpdate,
 } = require("../../utils/order-stock");
-const { queueHeaderRefresh } = require("../../../../order-telegram/header");
+const { enforceOrderLimit } = require("../../utils/order-limit");
+const { commandWillRefresh } = require("../../utils/order-status");
+const { ORDER_REFRESH_UID } = require("../../utils/order-domain");
 const { queueActiveRefresh } = require("../../../../order-telegram/active-scheduler");
 const { queueOrderPin } = require("../../../../order-telegram/pins");
 const { queueOrderReport } = require("../../../../order-report/events");
-const { ADMIN_PANEL } = require("../../../../order-telegram/texts");
 const { linesMatchPost } = require("../../../../order-telegram/posts");
 const { trackStatusChange } = require("../../../../order-tracking/store");
 
-const instantOf = (value) => {
-  if (value === undefined || value === null || value === "") return null;
-  const time = new Date(value).getTime();
-  return Number.isFinite(time) ? time : null;
+const dropPaymentMarks = (data) => {
+  delete data.paid;
+  delete data.refund;
+  delete data.refundAmount;
 };
 
-// The admin form echoes the stamp it loaded; only a time later than the stored one is set by the caller.
-const stampStatusChange = (data) => async (trx, orderId, previous) => {
-  const sent = instantOf(data.statusChangedAt);
-  const storedAt = instantOf(previous.statusChangedAt);
-  if (sent === null || (storedAt !== null && sent <= storedAt)) {
-    data.statusChangedBy = ADMIN_PANEL;
-    data.statusChangedAt = new Date();
-    data.statusCommentId = null;
-  }
-  if (data.orderStatus !== CANCELLED_STATUS) data.cancelReason = null;
+const syncTracking = async (trx, orderId, previous, data) => {
   const checkPost = () => linesMatchPost(strapi, { ...previous, id: orderId, orderStatus: data.orderStatus });
   await trackStatusChange(trx, orderId, previous, data, () =>
     strapi.db.savepoint(checkPost).catch((error) => {
@@ -43,9 +34,12 @@ module.exports = {
     const { data } = event.params;
     if (data) {
       delete data.originalItems;
+      delete data.notifyDelivery;
       delete data.cancelReason;
+      dropPaymentMarks(data);
     }
     await prepareOrderData(strapi, data);
+    await enforceOrderLimit(strapi, data);
   },
   async afterCreate(event) {
     const { result } = event;
@@ -73,13 +67,17 @@ module.exports = {
     if (!data) return;
     delete data.stockReserved;
     delete data.originalItems;
+    delete data.promoTerms;
     delete data.notifyClaimedAt;
+    delete data.notifyDelivery;
+    dropPaymentMarks(data);
     if (data.notifiedAt === null) delete data.notifiedAt;
-    await syncOrderUpdate(strapi, where, data, stampStatusChange(data));
+    await syncOrderUpdate(strapi, where, data, syncTracking, (context, orderId) =>
+      strapi.service(ORDER_REFRESH_UID).schedule(context, orderId, { inReply: commandWillRefresh(orderId) })
+    );
   },
   afterUpdate(event) {
     if (event.result?.id == null) return;
-    queueHeaderRefresh(strapi, event.result.id);
     queueOrderReport(strapi, event.result.id);
     queueActiveRefresh(strapi);
     queueOrderPin(strapi, event.result.id);

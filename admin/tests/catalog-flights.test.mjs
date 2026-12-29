@@ -8,9 +8,17 @@ import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const catalogFlights = require("../src/middlewares/catalog-flights.js");
+const { getRegistry } = require("../src/net/request-gate.js");
+
+const fakeStrapi = (authenticate = () => assert.fail("The lane authenticated a known token")) => {
+  const strapi = { config: { get: () => "" }, auth: { authenticate } };
+  getRegistry(strapi).accept("shop");
+  return strapi;
+};
+const bearer = (token) => (name) => (name === "authorization" && token ? `Bearer ${token}` : "");
 
 test("requests other than revisioned storefront catalog reads pass straight through", async () => {
-  const middleware = catalogFlights();
+  const middleware = catalogFlights({}, { strapi: fakeStrapi() });
   const headers = (values) => ({ get: (name) => values[name] ?? "" });
   for (const ctx of [
     { path: "/graphql", method: "POST", query: {}, ...headers({ "x-catalog-revision": "1" }) },
@@ -29,7 +37,7 @@ test("requests other than revisioned storefront catalog reads pass straight thro
 
 test("state reads run two at a time, wait up to two seconds and are refused when thirty-two wait", { timeout: 5000 }, async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const middleware = catalogFlights();
+  const middleware = catalogFlights({}, { strapi: fakeStrapi() });
   const gate = Promise.withResolvers();
   let running = 0;
   const next = async () => {
@@ -39,7 +47,7 @@ test("state reads run two at a time, wait up to two seconds and are refused when
   const request = () => {
     const res = new EventEmitter();
     res.destroyed = false;
-    const ctx = { path: "/api/storefront/catalog-state", method: "GET", query: {}, res, set() {} };
+    const ctx = { path: "/api/storefront/catalog-state", method: "GET", query: {}, get: bearer("shop"), res, set() {} };
     return { ctx, done: middleware(ctx, next).then(() => ctx) };
   };
   const queued = Array.from({ length: 34 }, request);
@@ -66,7 +74,7 @@ test("state reads take their queue's wait and length from the environment", { ti
       else process.env[key] = previous[index];
     })
   );
-  const middleware = catalogFlights();
+  const middleware = catalogFlights({}, { strapi: fakeStrapi() });
   let gate = Promise.withResolvers();
   let running = 0;
   let peak = 0;
@@ -83,6 +91,7 @@ test("state reads take their queue's wait and length from the environment", { ti
       path: "/api/storefront/catalog-state",
       method: "GET",
       query: {},
+      get: bearer("shop"),
       res,
       headers: {},
       set(name, value) {
@@ -114,6 +123,60 @@ test("state reads take their queue's wait and length from the environment", { ti
   const answers = await Promise.all(queued.map(({ done }) => done));
   assert.equal(peak, 2);
   assert.equal(answers.filter(({ status }) => status === 503).length, 1);
+});
+
+test("a state read with an unknown token is authenticated before it takes a place in the queue", async () => {
+  const hold = Promise.withResolvers();
+  const calls = [];
+  const strapi = fakeStrapi(async (ctx, next) => {
+    assert.equal(ctx.state.route.info.type, "content-api");
+    const token = ctx.get("authorization").split(" ")[1];
+    calls.push(token);
+    await hold.promise;
+    if (token !== "new") return ctx.unauthorized();
+    ctx.state.auth = { strategy: { name: "content-api-token" }, credentials: { id: 1 } };
+    return next();
+  });
+  const middleware = catalogFlights({}, { strapi });
+  const run = Promise.withResolvers();
+  let passed = 0;
+  const send = (token) => {
+    const res = new EventEmitter();
+    res.destroyed = false;
+    const ctx = {
+      path: "/api/storefront/catalog-state",
+      method: "GET",
+      query: {},
+      state: {},
+      get: bearer(token),
+      res,
+      set() {},
+      unauthorized() {
+        this.status = 401;
+      },
+    };
+    return middleware(ctx, async () => {
+      passed++;
+      await run.promise;
+    }).then(() => ctx);
+  };
+  const invalid = Array.from({ length: 40 }, () => send("random"));
+  const unknown = send("new");
+  await new Promise(setImmediate);
+  const known = [send("shop"), send("shop")];
+  await new Promise(setImmediate);
+  assert.equal(passed, 2);
+  assert.deepEqual(calls, ["random"]);
+
+  hold.resolve();
+  for (const done of invalid) assert.equal((await done).status, 401);
+  assert.equal(passed, 2);
+  run.resolve();
+  await Promise.all([unknown, ...known]);
+  assert.equal(passed, 3);
+  assert.deepEqual(calls, ["random", "new"]);
+  assert.equal(getRegistry(strapi).isKnown("new"), true);
+  assert.equal(getRegistry(strapi).isKnown("random"), false);
 });
 
 const catalogPath = "/graphql?storefront=catalog";

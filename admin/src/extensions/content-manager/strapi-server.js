@@ -1,5 +1,6 @@
 "use strict";
 
+const { ORDER_UID } = require("../../api/order/utils/order-domain");
 const { decodeCloneChoice } = require("../../compatibility/clone-choice.mjs");
 const { DRAFT_VERSION, BULK_VERSIONS, INHERITED_ASSIGNMENT_VERSION } = require("../../compatibility/draft-version.mjs");
 const { assignmentChecker, ASSIGNMENT_FIELD } = require("../../compatibility/assignment-permissions");
@@ -71,6 +72,10 @@ module.exports = (plugin) => {
   for (const action of ["findOne", "bulkFindForValidation", "create", "update", "clone", "autoClone", "publish", "bulkPublish", "discard", "unpublish"]) {
     const handle = handlers[action];
     handlers[action] = async function (ctx) {
+      if (ctx.params.model === ORDER_UID && action === "update" && ctx.request.body) {
+        ctx.state.orderStatusVersion = ctx.request.body.orderStatusVersion;
+        delete ctx.request.body.orderStatusVersion;
+      }
       if (!hasRevision(ctx.params.model)) return handle.call(this, ctx);
       const reading = action === "findOne" || action === "bulkFindForValidation";
       if (!reading) {

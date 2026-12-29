@@ -3,14 +3,22 @@
 const { ORDER_UID } = require("../api/order/utils/order-stock");
 const { BLOCKED, verifiedRecipient, provenReceipt } = require("./evidence");
 const { MAX_DOCUMENTS } = require("./nova");
-const { TRACKING, RECIPIENT_FIELDS, freshEvidence, recipientKey, statusStamp, trackingRows } = require("./store");
+const { notifiedCodes } = require("./push");
+const {
+  TRACKING, RECIPIENT_FIELDS, POLL_MS, SWEEP_MS, freshEvidence, recipientKey, statusStamp, trackingRows,
+} = require("./store");
 
 const PROBLEM_PRIORITY = Object.freeze([
   "refused", "return", "redirected", "deleted", "old", "mismatch", "linked",
   "slots", "verify", "manual", "transition", "unknown", "stale", "retry",
 ]);
 
-const progressOf = ({ total, shipments }, key, now, manual = false) => {
+const SETTLED = new Set(["created", "accepted", "delivered"]);
+
+const settledEvidence = (shipments, key) => shipments.length > 0 &&
+  shipments.every(({ carrier }) => carrier?.recipientKey === key && SETTLED.has(carrier.stage));
+
+const progressOf = ({ total, shipments, daily }, key, now, manual = false) => {
   const result = { total, registered: shipments.length, delivered: 0, accepted: 0, problem: null };
   if (!total && !shipments.length) return result;
   const problems = new Set();
@@ -23,9 +31,9 @@ const progressOf = ({ total, shipments }, key, now, manual = false) => {
     const { stage } = carrier;
     if (BLOCKED.has(stage)) {
       problems.add(stage);
-    } else if (!freshEvidence(carrier, key, now)) {
+    } else if (!freshEvidence(carrier, key, now, daily ? SWEEP_MS : POLL_MS)) {
       problems.add("stale");
-    } else if (!["accepted", "created", "delivered"].includes(stage)) {
+    } else if (!SETTLED.has(stage)) {
       problems.add(stage === "retry" || stage === "linked" ? stage : "unknown");
     } else if (provenReceipt(shipment, key)) {
       result.accepted += 1;
@@ -48,18 +56,23 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
       where: { id: { $in: ids } }, select: ["id", "orderStatus", "statusChangedAt", ...RECIPIENT_FIELDS],
     });
     const rows = await trackingRows(strapi.db.connection).clearSelect()
-      .select(TRACKING + ".order_id", "status_stamp", "failed_for", "total", "slot", "carrier", "confirmed_for")
+      .select(TRACKING + ".order_id", "status_stamp", "failed_for", "settled_at", "total", "slot", "ttn", "carrier", "confirmed_for")
       .whereIn(TRACKING + ".order_id", ids).orderBy("slot");
+    const numbers = rows.filter((row) => row.slot != null).map((row) => row.ttn);
+    const notified = await notifiedCodes(strapi, strapi.db.connection, numbers);
     const grouped = Map.groupBy(rows, (row) => row.order_id);
     for (const order of orders) {
       const group = grouped.get(order.id) ?? [];
       const total = group[0]?.total ?? 0;
-      const shipments = group.filter((row) => row.slot != null).map((row) => ({
+      const parcels = group.filter((row) => row.slot != null);
+      const shipments = parcels.map((row) => ({
         slot: row.slot, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
       }));
       const manual = group[0]?.status_stamp !== statusStamp(order);
       const key = recipientKey(order);
-      const progress = progressOf({ total, shipments }, key, now, manual);
+      const daily = group[0]?.settled_at != null && settledEvidence(shipments, key) &&
+        parcels.every((row) => notified.has(row.ttn));
+      const progress = progressOf({ total, shipments, daily }, key, now, manual);
       if (!manual && group[0]?.failed_for === key) progress.problem = "transition";
       result.set(order.id, progress);
     }
@@ -67,4 +80,4 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
   return result;
 };
 
-module.exports = { PROBLEM_PRIORITY, progressOf, readTrackingProgress };
+module.exports = { PROBLEM_PRIORITY, progressOf, readTrackingProgress, settledEvidence };

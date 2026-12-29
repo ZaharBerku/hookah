@@ -16,6 +16,7 @@ type Recorded = {
   cities: Record<
     string,
     {
+      recordedAt?: string;
       days: { branch: number; courier: number };
       prices: Record<string, { branch: number; courier: number }>;
       branches: number;
@@ -37,7 +38,7 @@ export const cityDeliveryOf = (
   if (!parcel || !facts || !price) return;
   const { days, branches, cargoBranches, postomats } = facts;
   return {
-    recordedAt: DATA.recordedAt,
+    recordedAt: facts.recordedAt ?? DATA.recordedAt,
     parcel,
     days,
     price,
@@ -52,7 +53,7 @@ type CityForms = { name: string; of: string; in: string; into: string };
 type DeliveryTexts = {
   title: string;
   dayForms: [string, string, string];
-  nextDay: string;
+  oneDay: string;
   inDays: string;
   sent: string;
   branch: string;
@@ -92,12 +93,10 @@ const pluralIndex = (count: number) => {
 };
 
 const days = (texts: DeliveryTexts, count: number) =>
-  `${count} ${texts.dayForms[pluralIndex(count)]}`;
+  `${count > 1 ? "1–" : ""}${count} ${texts.dayForms[pluralIndex(count)]}`;
 
 const term = (texts: DeliveryTexts, count: number) =>
-  count === 1
-    ? texts.nextDay
-    : fill(texts.inDays, { days: days(texts, count) });
+  count === 1 ? texts.oneDay : fill(texts.inDays, { days: count });
 
 const money = (value: number) => String(Math.round(value));
 

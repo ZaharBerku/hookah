@@ -429,6 +429,30 @@ for (const locale of LOCALES) {
     );
   });
 
+  const emptyDescription = (heading) =>
+    locale === "uk"
+      ? `${heading}. У цьому розділі Hookah Store зараз немає товарів. Інші бренди можна переглянути в каталозі. Продаж лише особам від 18 років.`
+      : `${heading}. В этом разделе Hookah Store сейчас нет товаров. Другие марки представлены в каталоге магазина. Продажа только лицам от 18 лет.`;
+
+  test(`a filtered bong brand skips counts and keeps the age notice in ${locale}`, async (t) => {
+    withBase(t);
+    const route = loadRoute(BRAND, strapi({ brands: [STORM], total: 7 }));
+    const metadata = await route.generateMetadata(
+      request(
+        locale,
+        { type: "bonhy", brand: "storm-hookah" },
+        { "currentProduct.bong.material.in": "glass" }
+      )
+    );
+    assert.equal(
+      metadata.description,
+      locale === "uk"
+        ? "Бонги бренду Storm. Ціну й наявність вказано в картці кожного товару. Доставка Новою поштою з Києва. Продаж лише особам від 18 років."
+        : "Бонги Storm. Цена и наличие указаны в карточке каждого товара. Доставка Новой почтой из Киева. Продажа только лицам от 18 лет."
+    );
+    assert.deepEqual(metadata.robots, NOINDEX);
+  });
+
   test(`a bong brand page gets fallback texts in ${locale}`, async (t) => {
     withBase(t);
     const params = { type: "bonhy", brand: "storm-hookah" };
@@ -441,7 +465,7 @@ for (const locale of LOCALES) {
     );
     assert.equal(
       metadata.description,
-      Bong.Types.bonhy.Brands.description.replace("{name}", "Storm")
+      emptyDescription(locale === "uk" ? "Бонги бренду Storm" : "Бонги Storm")
     );
     assert.deepEqual(
       metadata.alternates,
@@ -451,7 +475,10 @@ for (const locale of LOCALES) {
 
     const tree = await route.default(request(locale, params));
     const { props } = find(tree, BrandPage);
-    assert.equal(props.label, `${BRAND_HEADINGS[locale].bonhy} Storm`);
+    assert.equal(
+      props.label,
+      locale === "uk" ? "Бонги бренду Storm" : "Бонги Storm"
+    );
     assert.equal(props.slugBrand, "storm-hookah");
     assert.equal(props.category, "bong");
     assert.equal(props.type, "bonhy");
@@ -498,10 +525,7 @@ for (const locale of LOCALES) {
 
     const metadata = await route.generateMetadata(request(locale, params));
     assert.equal(metadata.title, `${heading}${BRAND_TITLE_END[locale]}`);
-    assert.equal(
-      metadata.description,
-      Bong.Types.shlify.Brands.description.replace("{name}", unbranded.inline)
-    );
+    assert.equal(metadata.description, emptyDescription(heading));
     assert.doesNotMatch(metadata.description, /Hookah Store[^:]*Hookah Store/);
 
     const tree = await route.default(request(locale, params));
@@ -518,11 +542,13 @@ for (const locale of LOCALES) {
     for (const type of Object.keys(BRAND_HEADINGS[locale])) {
       const params = { type, brand: "storm-hookah" };
       const route = loadRoute(BRAND, strapi({ brands: [STORM] }));
-      const heading = `${BRAND_HEADINGS[locale][type]} Storm`;
+      const titleBase = `${BRAND_HEADINGS[locale][type]} Storm`;
+      const heading =
+        locale === "uk" && type === "bonhy" ? "Бонги бренду Storm" : titleBase;
       const { title, openGraph } = await route.generateMetadata(
         request(locale, params)
       );
-      assert.equal(title, `${heading}${BRAND_TITLE_END[locale]}`, type);
+      assert.equal(title, `${titleBase}${BRAND_TITLE_END[locale]}`, type);
       assert.equal(openGraph.title, title, type);
       const tree = await route.default(request(locale, params));
       assert.equal(find(tree, BrandPage).props.label, heading, type);

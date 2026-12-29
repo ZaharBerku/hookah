@@ -5,9 +5,8 @@ import { test } from "node:test";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
-const { jointSourceOf, selectJointItems, MAX_JOINT_ITEMS } = load(
-  resolve(src, "lib/jointFit.ts")
-);
+const { jointSourceOf, listableJointRows, selectJointItems, MAX_JOINT_ITEMS } =
+  load(resolve(src, "lib/jointFit.ts"));
 
 const relation = (attributes) => ({ data: { attributes } });
 const source = ({
@@ -43,6 +42,32 @@ test("a part lists bongs and a bong lists parts of the same joint", () => {
     joint: "j14",
     role: "bong"
   });
+});
+
+test("a gravity bong has no joint section, whatever the case of its name", () => {
+  for (const name of ["Водник скляний MISTIQ 35 см", "водник стеклянный"]) {
+    assert.equal(jointSourceOf({ ...source({ type: "bonhy" }), name }), null);
+  }
+  assert.deepEqual(
+    jointSourceOf({ ...source({ type: "bonhy" }), name: "Бонг скляний" }),
+    { joint: "j18", role: "bong" }
+  );
+  assert.deepEqual(
+    jointSourceOf({ ...source(), name: "Чаша для водника, шліф 18,8 мм" }),
+    { joint: "j18", role: "part" }
+  );
+});
+
+test("a part page does not list a gravity bong among its bongs", () => {
+  const rows = [
+    row("2011-bong", { name: "Бонг скляний MISTIQ 40 см" }),
+    row("2022-bong", { name: "Водник скляний MISTIQ 35 см" })
+  ];
+  assert.deepEqual(
+    listableJointRows(rows, "part").map((item) => item.attributes.compositeId),
+    ["2011-bong"]
+  );
+  assert.equal(listableJointRows(rows, "bong").length, 2);
 });
 
 test("no joint section without a known joint or outside bongs and parts", () => {

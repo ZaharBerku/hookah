@@ -1,9 +1,9 @@
 "use strict";
 
-const { randomBytes } = require("node:crypto");
-const { ORDER_COMMENT_UID } = require("./content-types");
+const { randomBytes, randomUUID } = require("node:crypto");
+const { senderOf } = require("../telegram/sender");
+const { ORDER_CHANGE_UID, ORDER_COMMENT_UID } = require("./content-types");
 const { formatTime } = require("./status");
-const { ANONYMOUS_ADMIN } = require("./texts");
 
 const MEDIA_KINDS = [
   "photo",
@@ -29,12 +29,11 @@ const linkOf = (message, groupId) => {
 };
 
 const describeMessage = (message, groupId, channelId = null) => {
-  const senderChat = message.sender_chat?.id;
-  const anonymous = senderChat != null && (senderChat === groupId || senderChat === channelId);
+  const { id: authorId, name: authorName, anonymous } = senderOf(message, [groupId, channelId]);
   return {
     messageId: message.message_id,
-    authorId: anonymous ? null : (message.from?.id ?? null),
-    authorName: anonymous ? ANONYMOUS_ADMIN : (message.from?.first_name ?? null),
+    authorId,
+    authorName,
     anonymous,
     text: message.text ?? message.caption ?? "",
     media: MEDIA_KINDS.find((kind) => message[kind] != null) ?? null,
@@ -66,6 +65,8 @@ const getCommentTables = (strapi) => {
         "link",
         "sentAt",
         "editedAt",
+        "statusSet",
+        "commandState",
         "summary",
         "createdAt",
         "updatedAt",
@@ -83,24 +84,23 @@ const getCommentTables = (strapi) => {
   };
 };
 
-const isOlderThanStored = (described, storedEditedAt) =>
-  storedEditedAt != null &&
-  (described.editedAt == null || new Date(described.editedAt) < new Date(storedEditedAt));
-
-const saveComment = async (strapi, orderId, described) => {
+const saveComment = async (strapi, orderId, described, { updateId, expected, check } = {}) => {
   const t = getCommentTables(strapi);
   const c = t.columns;
   const now = new Date();
+  const state = { revision: randomUUID(), updateId, expected };
   const changes = {
     [c.text]: described.text,
+    [c.commandState]: JSON.stringify(state),
     [c.media]: described.media,
     [c.editedAt]: described.editedAt,
     [c.summary]: summaryOf(described),
     [c.updatedAt]: now,
   };
   return strapi.db.connection.transaction(async (trx) => {
-    const lockRow = () =>
-      t.comments(trx).where(c.messageId, described.messageId).forUpdate().first("id", c.text, c.editedAt);
+    await check?.(trx);
+    const lockRow = () => t.comments(trx).where(c.messageId, described.messageId).forUpdate()
+      .first("id", c.link, c.text, c.sentAt, c.editedAt, c.statusSet, c.commandState);
     let row = await lockRow();
     if (!row) {
       const [inserted] = await t
@@ -127,17 +127,72 @@ const saveComment = async (strapi, orderId, described) => {
           [t.link.order]: orderId,
           [t.link.position]: (Number(last) || 0) + 1,
         });
-        return { id: inserted.id, created: true, previousText: null, text: described.text };
+        return { id: inserted.id, created: true, previousText: null, text: described.text, state };
       }
       row = await lockRow();
     }
+    if (row[c.link] && row[c.link] !== described.link) return { ignored: true };
+    const linked = await t.links(trx).where({ [t.link.comment]: row.id, [t.link.order]: orderId }).first(t.link.order);
+    if (!linked) return { ignored: true };
     const previousText = row[c.text] ?? null;
-    if (isOlderThanStored(described, row[c.editedAt])) {
-      return { id: row.id, created: false, previousText, text: previousText ?? "", outdated: true };
+    const raw = row[c.commandState];
+    const saved = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const storedAt = row[c.editedAt] == null ? 0 : new Date(row[c.editedAt]).getTime();
+    const incomingAt = described.editedAt?.getTime() ?? 0;
+    const outdated = (incomingAt > 0 && saved?.outcome === "tracking") ||
+      incomingAt < storedAt || (incomingAt === storedAt && storedAt > 0 &&
+      updateId != null && saved?.updateId != null && updateId < saved.updateId);
+    if (outdated || (incomingAt === storedAt && (previousText === described.text || !incomingAt))) {
+      const redelivered = !incomingAt || updateId == null || updateId === saved?.updateId;
+      if (!outdated && incomingAt && updateId != null && saved && updateId !== saved.updateId) {
+        saved.updateId = updateId;
+        await t.comments(trx).where("id", row.id).update({ [c.commandState]: JSON.stringify(saved) });
+      }
+      return {
+        id: row.id, created: false, previousText, text: previousText ?? "", outdated, redelivered,
+        state: saved, statusSet: row[c.statusSet], editedAt: storedAt,
+      };
     }
+    if (saved?.settled) state.settled = true;
+    if (!row[c.statusSet] && saved?.settled && ["rejected", "denied"].includes(saved.outcome)) {
+      state.outcome = saved.outcome;
+    }
+    // Editing the text does not supersede the last committed decision.
+    state.decision = saved?.decision;
+    if (!state.decision && row[c.statusSet]) {
+      state.decision = { at: storedAt || new Date(row[c.sentAt]).getTime(), updateId: saved?.updateId };
+    }
+    changes[c.commandState] = JSON.stringify(state);
     await t.comments(trx).where("id", row.id).update(changes);
-    return { id: row.id, created: false, previousText, text: described.text };
+    return { id: row.id, created: false, previousText, text: described.text, state };
   });
 };
 
-module.exports = { describeMessage, saveComment };
+const hasDecision = ({ state, statusSet }) =>
+  Boolean(statusSet || state?.settled || state?.outcome || state?.receipt || state?.decision);
+
+const itemChangeExists = async (strapi, orderId, messageId) => Boolean(await strapi.db.query(ORDER_CHANGE_UID).findOne({
+  where: { order: { id: orderId }, commentMessageId: messageId }, select: ["id"],
+}));
+
+const refuseEditedCommand = async (strapi, trx, comment, admin) => {
+  const t = getCommentTables(strapi);
+  const c = t.columns;
+  const row = await t.comments(trx).where({ id: comment.id }).forUpdate().first(c.commandState, c.statusSet);
+  if (!row) throw new Error("Missing order comment");
+  const raw = row[c.commandState];
+  const state = typeof raw === "string" ? JSON.parse(raw) : raw;
+  if (hasDecision({ state, statusSet: row[c.statusSet] })) return false;
+  if (state?.revision !== comment.state?.revision) throw new Error("The order comment was edited again");
+  const outcome = admin ? "rejected" : "denied";
+  const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
+    where: { id: comment.id },
+    data: { commandState: { ...state, settled: true, outcome } },
+  });
+  if (!marked?.commandState?.settled || marked.commandState.outcome !== outcome) {
+    throw new Error("The command refusal was not saved");
+  }
+  return true;
+};
+
+module.exports = { describeMessage, saveComment, hasDecision, itemChangeExists, refuseEditedCommand };

@@ -1,8 +1,8 @@
 "use client";
 
 import { List } from "@/componets/atoms";
+import { Skeleton } from "@/componets/atoms/Skeleton";
 import { CartCardSkeleton } from "@/componets/organisms";
-import { Skeleton } from "@nextui-org/skeleton";
 
 const ListCartCardSkeleton = () => {
   return (

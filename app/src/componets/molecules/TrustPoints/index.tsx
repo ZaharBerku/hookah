@@ -8,14 +8,22 @@ import { Link } from "@/utils/navigation";
 
 interface TrustPointsProps {
   className?: string;
+  returnsOnlyDefective?: boolean;
 }
 
-const TrustPoints: FC<TrustPointsProps> = ({ className }) => {
+const TrustPoints: FC<TrustPointsProps> = ({
+  className,
+  returnsOnlyDefective
+}) => {
   const t = useTranslations("Delivery.trust");
   const items: { label: string; icon: IconType; href: string }[] = [
     { label: t("shipping"), icon: "TruckIcon", href: "/delivery-payment" },
     { label: t("payment"), icon: "WalletIcon", href: "/delivery-payment" },
-    { label: t("returns"), icon: "ReturnIcon", href: "/returns" }
+    {
+      label: t(returnsOnlyDefective ? "returnsDefectOnly" : "returns"),
+      icon: "ReturnIcon",
+      href: "/returns"
+    }
   ];
   return (
     <ul className={clsx("grid grid-cols-3 gap-2 md:gap-4", className)}>

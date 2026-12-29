@@ -7,6 +7,9 @@ import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
 import { getTranslations } from "next-intl/server";
 import { notFound } from "next/navigation";
 
+import { brandListingDescription } from "@/lib/brandListingDescription";
+import { brandListingHeading } from "@/lib/brandListingHeading";
+import { brandListingMetadata } from "@/lib/brandListingMetadata";
 import { brandSubtypeHome } from "@/lib/brandSubtypeHome";
 import { brandHeadingInContext, getBrandTexts } from "@/lib/brandTexts";
 import { getCategoryPriceRange } from "@/lib/categoryPrice";
@@ -15,8 +18,9 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { listingIntro } from "@/lib/listingIntro";
-import { getListingRobots } from "@/lib/listingRobots";
+import { getListingSnapshot } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
   canonicalListPage,
@@ -25,12 +29,11 @@ import {
 import { listingTypeTitle, requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
 import { isUnbranded } from "@/utils/catalog/unbranded";
-import { checkImageFormat, getLocale } from "@/utils/helpers";
-import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
+import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
+import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
-import { SITE_NAME } from "@/utils/seo/openGraph";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -63,7 +66,7 @@ export default async function Brand(props: {
   const params = await props.params;
   const locale = getLocale(params);
   await requireListingType(locale, "Accessory", params.type);
-  const [{ loading, data }, initialList] = await Promise.all([
+  const [{ loading, data }, initialList, filter] = await Promise.all([
     cachedQuery({
       query: GET_BRAND_BY_SLUG_QUERY,
       variables: {
@@ -76,7 +79,16 @@ export default async function Brand(props: {
       searchParams,
       category: Category.ACCESSORY,
       type: params.type,
-      brandSlug: params.brand
+      brandSlug: params.brand,
+      path: `accessory/${params.type}/${params.brand}`
+    }),
+    listingFilter({
+      locale,
+      category: Category.ACCESSORY,
+      page: "/accessory/*",
+      type: params.type,
+      brandSlug: params.brand,
+      searchParams
     })
   ]);
 
@@ -103,32 +115,31 @@ export default async function Brand(props: {
     breadcrumbSegments(params, data.brands.data.at(0).attributes.name)
   );
 
+  const label = await brandListingHeading({
+    locale,
+    category: "accessory",
+    type: params.type,
+    slug: params.brand,
+    name: brandName,
+    written: brandTexts.heading
+  });
+
   return (
     <>
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <BrandPage
         initialList={initialList}
         loading={loading}
-        label={await listPageHeading(
-          locale,
-          searchParams,
-          brandTexts.heading ?? brandName,
-          breadcrumbs,
-          brandTexts.heading ??
-            (await brandHeadingInContext(
-              locale,
-              params.brand,
-              brandName,
-              await listingTypeTitle(locale, "Accessory", params.type)
-            ))
-        )}
+        label={await listPageHeading(locale, searchParams, label, breadcrumbs)}
         intro={intro}
         slugBrand={params.brand}
         category={Category.ACCESSORY}
         type={params.type}
         defaultPageFilter="accessory:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <SiblingBrands
         locale={locale}
         category={Category.ACCESSORY}
@@ -163,11 +174,6 @@ export async function generateMetadata(props: {
   });
   if (!data.brands?.data?.length) notFound();
   const brand = data?.brands?.data?.at(0)?.attributes;
-  const image = replaceS3WithCDN(brand?.logo?.data?.attributes?.url);
-  const t = await getTranslations({
-    locale,
-    namespace: `Accessory.Types.${params.type}.Brands`
-  });
   const brandName = await brandDisplayName(locale, params.brand, brand?.name);
   const typeTitle = await listingTypeTitle(locale, "Accessory", params.type);
   const {
@@ -182,18 +188,36 @@ export async function generateMetadata(props: {
       : brandName,
     typeTitle
   );
-  const { title, description } = await listPageText(
+  const page = canonicalListPage(searchParams);
+  const { list, robots } = await getListingSnapshot({
     locale,
     searchParams,
-    {
-      title: brandTitle,
-      description:
-        brandDescription ??
-        t("description", {
-          name: brandName,
-          slug: params.brand.replace(/-/g, "_")
-        })
-    },
+    category: Category.ACCESSORY,
+    type: params.type,
+    brandSlug: params.brand
+  });
+  const description = await brandListingDescription({
+    type: params.type,
+    slug: params.brand,
+    name: brandName,
+    locale,
+    category: "accessory",
+    heading: await brandListingHeading({
+      locale,
+      category: "accessory",
+      type: params.type,
+      slug: params.brand,
+      name: brandName,
+      written: heading
+    }),
+    page,
+    list,
+    written: brandDescription
+  });
+  const { title } = await listPageText(
+    locale,
+    searchParams,
+    { title: brandTitle, description },
     breadcrumbSegments(params, brand?.name ?? params.brand),
     {
       heading:
@@ -210,37 +234,16 @@ export async function generateMetadata(props: {
   const canonicalPath = subtype
     ? `accessory/${params.type}/${subtype}/${params.brand}`
     : `accessory/${params.type}/${params.brand}`;
+  const images = brandImages(brand?.logo?.data?.attributes?.url, list);
   return {
-    title,
-    description,
-    robots: await getListingRobots({
-      locale,
-      searchParams,
-      category: Category.ACCESSORY,
-      type: params.type,
-      brandSlug: params.brand
-    }),
-    alternates: buildAlternates(
-      locale,
-      canonicalPath,
-      canonicalListPage(searchParams)
-    ),
-    openGraph: {
+    robots,
+    alternates: buildAlternates(locale, canonicalPath, page),
+    ...brandListingMetadata({
       title,
       description,
-      siteName: SITE_NAME,
-      images: [
-        {
-          url: image,
-          type: checkImageFormat(image),
-          width: 200,
-          height: 200,
-          secureUrl: image
-        }
-      ],
-      type: "website",
+      images,
       url: `${process.env.NEXT_PUBLIC_BASE_URL}/${locale}/${canonicalPath}`,
-      locale: locale === "uk" ? "uk_UA" : "ru_UA"
-    }
+      locale
+    })
   };
 }

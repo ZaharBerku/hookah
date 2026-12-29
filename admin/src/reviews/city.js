@@ -1,6 +1,6 @@
 "use strict";
 
-const { STATUS } = require("../order-telegram/texts");
+const { STATUS } = require("../api/order/utils/order-domain");
 const { REVIEW_UID } = require("./content-types");
 const { cities, prefixes } = require("./city-localities.json");
 

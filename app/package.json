@@ -26,9 +26,6 @@
   "dependencies": {
     "@apollo/client": "3.14.1",
     "@apollo/client-integration-nextjs": "0.12.3",
-    "@nextui-org/skeleton": "^2.0.27",
-    "@nextui-org/system": "2.4.6",
-    "@nextui-org/theme": "^2.2.2",
     "@vercel/functions": "3.11.3",
     "@vercel/speed-insights": "2.1.0",
     "axios": "^1.6.7",
@@ -38,7 +35,6 @@
     "embla-carousel-autoplay": "^8.6.0",
     "embla-carousel-react": "^8.6.0",
     "formik": "^2.4.5",
-    "framer-motion": "11.18.2",
     "graphql": "^16.8.1",
     "micromark": "^4.0.0",
     "micromark-extension-gfm-table": "^2.1.1",

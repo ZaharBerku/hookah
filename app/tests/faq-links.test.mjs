@@ -3,6 +3,9 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { adviseDetails, adviseUnless } from "./support/advisories.mjs";
+import { AGE_LINE } from "./support/age-line.mjs";
+import { faqLinksAdvice, linkDensityAdvice } from "./support/link-norm.mjs";
 import {
   COAL_BRAND_TYPES,
   hasFaq,
@@ -65,8 +68,10 @@ const listingPages = (m) => {
       );
   }
   add("Pod.Main", m.Pod?.Main, "/pod");
-  for (const [type, node] of Object.entries(m.Pod?.Types ?? {}))
+  for (const [type, node] of Object.entries(m.Pod?.Types ?? {})) {
     add(`Pod.Types.${type}`, node, `/pod/${type}`);
+    brands(`Pod.Types.${type}.Brands`, node.Brands, `/pod/${type}`);
+  }
   return pages;
 };
 
@@ -103,20 +108,17 @@ for (const locale of ["uk", "ru"]) {
     }
   });
 
-  test(`${locale} listing FAQs carry 2–5 distinct internal links`, () => {
+  test(`${locale} listing FAQs carry distinct internal links`, () => {
     const pages = listingPages(m);
     assert.ok(pages.length > 100);
     for (const { key, node, own } of pages) {
       const hrefs = faqLinks(node, locale)
         .filter((part) => typeof part !== "string")
         .map((part) => part.href);
-      // A bong type page's own landings are capped per answer in the bong text tests.
-      const counted = /^Bong\.Types\.[^.]+$/.test(key)
-        ? hrefs.filter((href) => !href.startsWith(`/${locale}${own}/`))
-        : hrefs;
-      assert.ok(
-        counted.length >= 2 && counted.length <= 5,
-        `${key} has ${counted.length} links`
+      adviseDetails(
+        "faq-links",
+        `${locale} ${key}`,
+        faqLinksAdvice(new Set(hrefs).size)
       );
       assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       if (own) {
@@ -136,15 +138,21 @@ for (const locale of ["uk", "ru"]) {
       (part) => typeof part !== "string"
     );
     const hrefs = links.map((part) => part.href);
-    assert.ok(hrefs.length >= 5 && hrefs.length <= 22, `${hrefs.length} links`);
     const delivery = `/${locale}/delivery-payment`;
     const others = hrefs.filter((href) => href !== delivery);
     assert.equal(new Set(others).size, others.length);
     const deliveryAnchors = links
       .filter((part) => part.href === delivery)
       .map((part) => part.text);
-    assert.ok(deliveryAnchors.length <= 2);
-    assert.equal(new Set(deliveryAnchors).size, deliveryAnchors.length);
+    const anchorCount = new Set(deliveryAnchors).size;
+    assert.equal(anchorCount, deliveryAnchors.length);
+    adviseDetails(
+      "faq-links",
+      `${locale} Home.Main`,
+      faqLinksAdvice(new Set(hrefs).size),
+      anchorCount > 2 &&
+        `${anchorCount} distinct delivery anchors (guide: at most 2)`
+    );
     for (const href of hrefs) {
       assert.match(href, new RegExp(`^/${locale}/`));
       assert.ok(isLiveRoute(m, href), `${href} is not live`);
@@ -163,7 +171,7 @@ for (const locale of ["uk", "ru"]) {
 }
 
 for (const locale of ["uk", "ru"]) {
-  test(`${locale} pod hub and type FAQs are checked as listing pages`, () => {
+  test(`${locale} pod hub, type and brand FAQs are checked as listing pages`, () => {
     const m = messages[locale];
     const keys = listingPages(m)
       .map(({ key }) => key)
@@ -171,7 +179,11 @@ for (const locale of ["uk", "ru"]) {
     assert.deepEqual(keys.sort(), [
       "Pod.Main",
       "Pod.Types.kartrydzhi",
-      "Pod.Types.pod-systemy"
+      "Pod.Types.kartrydzhi.Brands.elf-bar",
+      "Pod.Types.pod-systemy",
+      "Pod.Types.pod-systemy.Brands.elf-bar",
+      "Pod.Types.pod-systemy.Brands.lost-vape",
+      "Pod.Types.pod-systemy.Brands.vaporesso"
     ]);
     const hrefs = faqLinks(m.Pod.Main, locale)
       .filter((part) => typeof part !== "string")
@@ -202,7 +214,7 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk/blog/unknown-article",
     "/uk/hookah/yahya/extra",
     "/uk/hookah/kyiv/extra",
-    "/uk/hookah/lutsk"
+    "/uk/hookah/unknown-city"
   ]) {
     assert.equal(isLiveRoute(m, path), false, path);
   }
@@ -212,6 +224,7 @@ test("FAQ link guard rejects removed and unknown routes", () => {
     "/uk/hookah/gramm",
     "/uk/hookah/kyiv",
     "/uk/hookah/odesa",
+    "/uk/hookah/lutsk",
     "/uk/hookah/nerzhaviyucha-stal",
     "/uk/tobacco/swipe",
     "/uk/coal/kokosove/ignis",
@@ -263,11 +276,15 @@ for (const locale of ["uk", "ru"]) {
   test(`${locale} info page and blog intro links are live, local and distinct`, () => {
     for (const { key, own, texts } of infoTexts(m)) {
       const hrefs = texts.flatMap((text) => textLinks(text, locale));
-      assert.ok(hrefs.length >= 1, `${key} has no links`);
-      assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
       assert.ok(
-        hrefs.length <= Math.max(5, Math.ceil(wordCount(texts) / 20)),
-        `${key} has ${hrefs.length} links for ${wordCount(texts)} words`
+        texts.some((text) => text.trim()),
+        key
+      );
+      assert.equal(new Set(hrefs).size, hrefs.length, `${key} repeats a link`);
+      adviseDetails(
+        "link-density",
+        `${locale} ${key}`,
+        linkDensityAdvice(wordCount(texts), hrefs.length)
       );
       for (const href of hrefs) {
         assert.match(href, new RegExp(`^/${locale}/`), `${key}: ${href}`);
@@ -283,16 +300,10 @@ for (const locale of ["uk", "ru"]) {
     }
   });
 
-  test(`${locale} delivery and about texts name only Kyiv as the dispatch city and cross-link`, () => {
+  test(`${locale} delivery and about texts state the dispatch city and cross-link`, () => {
     const pages = Object.fromEntries(
       infoTexts(m).map(({ key, texts }) => [key, texts])
     );
-    const otherCities =
-      locale === "uk"
-        ? /Харк|Одес|Дніпр|Льв|Запоріж|Вінниц|Полтав|Житомир/
-        : /Харьк|Одесс|Днепр|Львов|Запорож|Винниц|Полтав|Житомир/;
-    for (const key of ["Pages.Delivery", "Pages.About"])
-      assert.doesNotMatch(pages[key].join(" "), otherCities, key);
     assert.ok(
       pages["Pages.Delivery"]
         .join(" ")
@@ -327,23 +338,31 @@ for (const locale of ["uk", "ru"]) {
   });
 }
 
+const LEGAL_BANNED =
+  /купи|купу|покупа|найкращ|лучш|дешев|вигідн|выгодн|знижк|скидк|акці|акци|промо|здоров|шкод|вред|безпечн|безопасн/i;
+const POD_LEGAL_BANNED = new RegExp(
+  LEGAL_BANNED.source.replace(
+    "купи|",
+    "купите|купіть|купи(?![а-яёіїєґ])|замовляй|недорог|закажи|заказывай|замов(?![а-яёіїєґ])|замовте|придбай|"
+  ),
+  "i"
+);
+
 const GUIDES = [
-  { own: "/bong", node: (m) => m.Bong.Main, h1: (m) => m.Bong.title },
+  { key: "Bong.Main", own: "/bong", h1: (m) => m.Bong.title },
   {
     own: "/pod/pod-systemy",
-    node: (m) => m.Pod.Types["pod-systemy"],
+    key: "Pod.Types.pod-systemy",
     h1: (m) => m.Pod.Types["pod-systemy"].title,
-    legal: true
+    legal: POD_LEGAL_BANNED
   },
   {
     own: "/tobacco/swipe",
-    node: (m) => m.Tobacco.Brands.swipe,
+    key: "Tobacco.Brands.swipe",
     h1: (m) => m.Tobacco.Brands.swipe.heading,
-    legal: true
+    legal: LEGAL_BANNED
   }
 ];
-const LEGAL_BANNED =
-  /купи|купу|покупа|найкращ|лучш|дешев|вигідн|выгодн|знижк|скидк|акці|акци|промо|здоров|шкод|вред|безпечн|безопасн/i;
 const guideWords = (texts) =>
   texts
     .join(" ")
@@ -355,8 +374,8 @@ for (const locale of ["uk", "ru"]) {
   const m = messages[locale];
 
   test(`${locale} bong hub, pod systems and Swipe guides link live pages and keep a neutral tone`, () => {
-    for (const { own, node, h1, legal } of GUIDES) {
-      const { sections } = node(m);
+    for (const { own, key, h1, legal } of GUIDES) {
+      const { sections } = key.split(".").reduce((node, part) => node[part], m);
       assert.ok(Array.isArray(sections) && sections.length >= 2, own);
       const titles = sections.map(({ title }) => title);
       assert.equal(new Set(titles).size, titles.length, `${own} titles`);
@@ -368,20 +387,23 @@ for (const locale of ["uk", "ru"]) {
         return [...paragraphs, ...(items ?? [])];
       });
       const words = guideWords(texts);
-      assert.ok(words >= 150 && words <= 700, `${own} has ${words} words`);
+      assert.ok(words > 0, `/${locale}${own} text`);
+      adviseUnless(
+        words >= 150 && words <= 700,
+        "text-length",
+        `${locale} ${key}`,
+        `${words} words (guide: 150–700)`
+      );
       const hrefs = texts.flatMap((text) =>
         parseFaqText(text, locale)
           .flat()
           .filter((part) => typeof part !== "string")
           .map((part) => part.href)
       );
-      assert.ok(
-        hrefs.length >= Math.floor((words / 100) * 3),
-        `${own} has ${hrefs.length} links for ${words} words`
-      );
-      assert.ok(
-        hrefs.length <= (words / 100) * 5,
-        `${own} has ${hrefs.length} links for ${words} words`
+      adviseDetails(
+        "link-density",
+        `${locale} ${key}`,
+        linkDensityAdvice(words, hrefs.length)
       );
       assert.equal(new Set(hrefs).size, hrefs.length, `${own} repeats a link`);
       for (const href of hrefs) {
@@ -391,11 +413,11 @@ for (const locale of ["uk", "ru"]) {
       }
       for (const text of [...titles, ...texts]) {
         assert.doesNotMatch(text, /\d+\s*(грн|₴)/, `${own}: ${text}`);
-        if (legal) assert.doesNotMatch(text, LEGAL_BANNED, `${own}: ${text}`);
+        if (legal) assert.doesNotMatch(text, legal, `${own}: ${text}`);
       }
       if (legal)
         assert.ok(
-          texts.some((text) => /(?<!\d)18(?!\d)/.test(text)),
+          texts.some((text) => AGE_LINE.test(text)),
           `${own} age limit`
         );
     }

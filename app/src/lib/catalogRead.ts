@@ -39,6 +39,8 @@ export type CatalogReadOptions<T> = {
   idleCheck?: boolean;
   // Answers only from stored data and never loads from the CMS; a miss throws CatalogStoredMissError.
   storedOnly?: boolean;
+  // A dynamic read gets the last answer at once while a newer one loads in the background.
+  lastAnswerFirst?: boolean;
   load: (signal: AbortSignal) => Promise<T>;
   scopes?: CatalogScope[];
   // Identities (`locale:compositeId`) whose withdrawal or new publication by the CMS outdates the answer.
@@ -77,13 +79,17 @@ type RenderRead = {
   scopes: CatalogScope[];
   latest: Publication;
   at: number;
+  // A page tag of this read alone.
+  tag: string;
   // Reads again for the latest publication: true when the answer is the one the page got.
   unchanged: () => Promise<boolean>;
 };
 
 const KEY_VERSION = "catalog-v4";
 const LEGACY_VERSION = "catalog-v2";
-const ISR_WAIT_MS = 1200;
+// Shorter than the deadlines callers put around a read, so a late source still leaves them the last answer.
+const FRESH_WAIT_MS = 2000;
+const RECHECK_WAIT_MS = 1200;
 const RECHECK_MS = 2000;
 const DEGRADED_REVALIDATE_S = 60;
 const UNCONFIRMED_MISSING_REVALIDATE_S = 300;
@@ -100,6 +106,8 @@ const MAX_UNSTORED = 1000;
 const MAX_TAG_LENGTH = 256;
 const HEAL_DELAY_MS = 2000;
 const HEAL_RETRY_MS = 5000;
+// Longer than a render takes after its check, so a page stored past the first deletion goes too.
+const HEAL_AGAIN_MS = 10_000;
 /** How long after a publication its previous answer may still be served while the new one fails to load. */
 export const STALE_LIMIT_MS = 60 * 60 * 1000;
 
@@ -117,13 +125,6 @@ const renderStates = new WeakMap<object, Promise<CurrentState>>();
 const renderReads = new WeakMap<object, RenderRead[]>();
 const renderWaits = new WeakMap<object, number>();
 const healed = new Map<string, number>();
-
-export class CatalogRenderStaleError extends Error {
-  constructor() {
-    super("A catalog publication arrived while the page was rendered");
-    this.name = "CatalogRenderStaleError";
-  }
-}
 
 /** The publication a catalog fill belongs to; the transport sends it so the source can share identical fills. */
 export const currentFillRevision = (): string | undefined =>
@@ -787,11 +788,10 @@ const join = async (load: Load, signal?: AbortSignal) => {
   }
 };
 
-// Waits up to `ms` as one of the load's callers; undefined means it is still running.
+// Waits up to `ms` for a load that runs on without its callers; undefined means it is still running.
 const settleWithin = async (load: Load, ms: number, signal?: AbortSignal) => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = Symbol("late");
-  load.readers++;
   try {
     const result = await Promise.race([
       waitForRead(load.promise, signal),
@@ -802,15 +802,12 @@ const settleWithin = async (load: Load, ms: number, signal?: AbortSignal) => {
     return result === late ? undefined : result;
   } finally {
     clearTimeout(timer);
-    if (--load.readers === 0 && !load.detached && signal?.aborted) {
-      load.controller.abort(signal.reason);
-    }
   }
 };
 
-// A render waits for new answers once: later reads share the first one's deadline.
+// A request waits for new answers once: later reads share the first one's deadline.
 const renderWait = (store: RenderStore) => {
-  const deadline = renderWaits.get(store) ?? performance.now() + ISR_WAIT_MS;
+  const deadline = renderWaits.get(store) ?? performance.now() + FRESH_WAIT_MS;
   renderWaits.set(store, deadline);
   return Math.max(0, deadline - performance.now());
 };
@@ -828,7 +825,7 @@ const markHealed = (tags: string[]) => {
   for (const tag of tags) healed.set(tag, now);
 };
 
-// A page stored with a previous answer is marked stale again once the new one is in the data cache;
+// A page stored with a previous answer is deleted once the new one is in the data cache;
 // a failed load is retried once for this.
 // A list shown from an older answer is refreshed through a tag of that read alone.
 const healTagsOf = (tags: string[] = [], key: string) =>
@@ -847,7 +844,7 @@ const healAfter = (
         if (!ok) return;
         const storedAt = performance.now();
         await pause(HEAL_DELAY_MS);
-        // A page marked stale after the answer was stored is rebuilt with it anyway.
+        // A page deleted after the answer was stored is rebuilt with it anyway.
         const due = tags.filter((tag) => (healed.get(tag) ?? -1) < storedAt);
         if (!due.length) return;
         markHealed(due);
@@ -923,7 +920,7 @@ export type CatalogReadResult<T> = {
 export async function catalogReadResult<T>(
   options: CatalogReadOptions<T>
 ): Promise<CatalogReadResult<T>> {
-  const { value, current, confirmed, scopes, latest, at } =
+  const { value, current, confirmed, scopes, latest, at, tag } =
     await readCatalog(options);
   addPageTags(shownProductTags(options.pageTags ?? [], value));
   const store = renderStore();
@@ -933,6 +930,7 @@ export async function catalogReadResult<T>(
       scopes,
       latest,
       at,
+      tag,
       unchanged: async () => {
         const again = await readCatalog(options, true);
         return (
@@ -948,8 +946,8 @@ export async function catalogReadResult<T>(
 export const catalogRead = async <T>(options: CatalogReadOptions<T>) =>
   (await catalogReadResult(options)).value;
 
-// After a publication a dynamic request gets the last answer while the new one loads in the
-// background, a page render waits briefly for the new one, and a first-ever read waits for the source.
+// After a publication a request waits for the new answer and gets the last one only when the source
+// fails or stays late; a first-ever read waits for the source.
 async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const { signal } = options;
   signal?.throwIfAborted();
@@ -971,14 +969,6 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const scopes = options.scopes ?? ["lists"];
   const latest = latestFor(state, scopes);
   const at = Date.now();
-  const answer = (value: T, current: boolean) => ({
-    value,
-    current,
-    confirmed,
-    scopes,
-    latest,
-    at
-  });
   const alternate = options.alternate;
   const keys = options.slots ?? [options.key];
   const [found, slot] = await Promise.all([
@@ -994,6 +984,15 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   const matching =
     alternate && slot && alternate.matches(slot.value as T) ? slot : undefined;
   const ownKey = await entryKey(cache, options.key);
+  const answer = (value: T, current: boolean) => ({
+    value,
+    current,
+    confirmed,
+    scopes,
+    latest,
+    at,
+    tag: `${READ_PAGE_TAG_PREFIX}${ownKey}`
+  });
   const memoryKey = `${ownKey}#${options.id ?? ""}`;
   const identitiesOf = (entry: Entry) =>
     options.identities?.(entry.value as T) ?? [];
@@ -1052,20 +1051,21 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
   };
   const healTags = healTagsOf(options.pageTags, ownKey);
   const previousAnswer = (entry = fallback!) => answer(entry.value as T, false);
-  if (fallback && !isr) {
+  if (fallback && !isr && (options.lastAnswerFirst || recentlyFailed(hashed))) {
     if (!recentlyFailed(hashed)) detach(startLoad(hashed, options, context));
     return previousAnswer();
   }
   const load = startLoad(hashed, options, context);
   try {
     if (!fallback) return answer((await join(load, signal)).value as T, true);
+    // A reader that leaves does not stop the load: the next reader needs its answer.
+    detach(load);
     const settled = await settleWithin(
       load,
-      recheck || !store ? ISR_WAIT_MS : renderWait(store),
+      recheck ? RECHECK_WAIT_MS : store ? renderWait(store) : FRESH_WAIT_MS,
       signal
     );
     if (settled) return answer(settled.value as T, true);
-    detach(load);
   } catch (error) {
     if (signal?.aborted) throw error;
     const standIn = fallback ?? (isCatalogBusy(error) ? lastResort : undefined);
@@ -1081,14 +1081,16 @@ async function readCatalog<T>(options: CatalogReadOptions<T>, recheck = false) {
     }
     return previousAnswer(standIn);
   }
-  degrade(store, DEGRADED_REVALIDATE_S);
-  addPageTags(healTags);
-  healAfter(() => load.stored, healTags);
+  if (isr) {
+    degrade(store, DEGRADED_REVALIDATE_S);
+    addPageTags(healTags);
+    healAfter(() => load.stored, healTags);
+  }
   return previousAnswer();
 }
 
 // Called before a cached page or its 404 is stored: reads a publication touched during the render are
-// read again, and a changed answer fails the render, or in a build keeps the page a minute.
+// read again, and a page whose answer changed is kept a minute at most and deleted once it is stored.
 export const confirmCatalogRender = async () => {
   const store = renderStore();
   if (!store?.isStaticGeneration) return;
@@ -1118,14 +1120,18 @@ export const confirmCatalogRender = async () => {
       ).catch(() => false)
     )
   );
-  if (unchanged.every(Boolean)) {
-    for (const read of touched) {
-      read.latest = latestFor(current.state, read.scopes);
-    }
-    return;
+  for (const read of touched) {
+    read.latest = latestFor(current.state, read.scopes);
   }
-  if (store.isPrerendering) return degrade(store, DEGRADED_REVALIDATE_S);
-  throw new CatalogRenderStaleError();
+  if (unchanged.every(Boolean)) return;
+  degrade(store, DEGRADED_REVALIDATE_S);
+  if (store.isPrerendering) return;
+  const tags = touched
+    .filter((_, index) => !unchanged[index])
+    .map(({ tag }) => tag);
+  addPageTags(tags);
+  healAfter(async () => true, tags);
+  healAfter(async () => true, tags, HEAL_AGAIN_MS);
 };
 
 // Only an identity the CMS withdrew keeps its 404 until a publication; any other missing product is

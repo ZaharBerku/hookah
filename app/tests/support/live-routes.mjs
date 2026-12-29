@@ -21,19 +21,30 @@ const sitemapBrands = new Set(
 
 const BLOG_SLUGS = new Set([
   "budova-kalianu",
+  "elf-bar-elfx-kartrydzhi",
+  "perkolyator-u-bonhu",
   "personalnyi-mundshtuk",
   "rozmir-shlifa-bonha",
   "shcho-take-kalaud",
+  "shcho-take-vodnyk",
+  "vaporesso-eco-nano-2-chy-pro",
+  "yak-chystyty-bonh",
   "yak-pochystyty-kalian",
   "yak-rozpalyty-vuhillia",
   "yak-vybraty-bonh",
   "yak-vybraty-hrynder",
   "yak-vybraty-kalian",
   "yak-vybraty-kolbu",
+  "yak-vybraty-trubku",
   "yak-zibraty-kalian",
   "yake-vuhillia-vybraty",
   "yaku-chashu-vybraty",
-  "zapravka-dlia-kalianu"
+  "yaku-pod-systemu-kupyty",
+  "zapravka-dlia-kalianu",
+  "kalian-bez-nikotynu",
+  "yak-kuryty-kalian",
+  "chomu-kalian-ne-tiahne",
+  "yak-zapravyty-podik"
 ]);
 const STATIC_PAGES = new Set([
   "",
@@ -59,7 +70,9 @@ const LINKED_BONG_PRODUCTS = new Set([
   "bong/bonhy/boost/2033-bong-sklyanij-boost-cane-ice-49-sm-50-mm-shlif-18-8-mm",
   "bong/bonhy/amsterdam/2032-bong-sklyanij-amsterdam-green-ice-29-sm-40-mm-shlif-18-8-mm",
   "bong/shlify/boost/1911-prekuler-dlya-bonga-boost-10-sm-shlif-18-8-mm",
-  "bong/shlify/amsterdam/1919-prekuler-dlya-bonga-amsterdam-20-sm-50-mm-shlif-18-8-mm"
+  "bong/shlify/amsterdam/1919-prekuler-dlya-bonga-amsterdam-20-sm-50-mm-shlif-18-8-mm",
+  "bong/bonhy/mistiq/2022-bong-sklyanij-mistiq-35-sm-100-mm-shlif-18-8-mm",
+  "bong/shlify/amsterdam/1956-chasha-dlya-bonga-amsterdam-oval-bowls-mixed-shlif-18-8-mm"
 ]);
 
 // Live brand pages whose listing has no FAQ texts of its own.
@@ -108,7 +121,6 @@ const isLiveCatalogLanding = (m, segments) =>
   CATALOG_LANDINGS.some(
     (landing) =>
       landing.section !== "hookah" &&
-      landing.indexable &&
       landingPath(landing) === segments.join("/") &&
       getCatalogLandingMessages(m, landing.section, landing.slug) !== undefined
   );

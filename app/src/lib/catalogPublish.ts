@@ -21,12 +21,7 @@ import {
 } from "@/lib/catalogState";
 import { fetchCatalog } from "@/lib/catalogTransport";
 import { incrementalCacheOf } from "@/lib/nextStore";
-import {
-  PublishError,
-  type PurgeMode,
-  publishErrorCode,
-  purgePageTags
-} from "@/lib/pagePurge";
+import { PublishError, publishErrorCode, purgePageTags } from "@/lib/pagePurge";
 import { invalidateSitemap } from "@/lib/sitemapSnapshot";
 import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import { parseOdId } from "@/utils/seo/productRoute";
@@ -50,8 +45,6 @@ export type PublishRequest = CatalogChange & {
   settle?: boolean;
 };
 
-export type PublishMode = PurgeMode;
-
 const STRAPI_URL = process.env.STRAPI_URL || "http://127.0.0.1:1337";
 const PUBLICATION_PATH = "/api/storefront/catalog-publications";
 const ORDER_PUBLICATION_PATH = "/api/storefront/order-publications";
@@ -62,7 +55,7 @@ const MAX_LISTS = 150;
 const GROUP = /^tobacco:[a-z0-9][a-z0-9-]{0,99}$/;
 const ORDER_PUBLISH_TIMEOUT_MS = 8000;
 // Pages whose render was already past its publication check when the first purge arrived are
-// marked stale once more.
+// deleted once more.
 const SECOND_PURGE_MS = 3000;
 
 // Listings a change is limited to; anything else leaves every listing in scope.
@@ -249,7 +242,7 @@ const purgeAgainLater = (tags: string[]) => {
 };
 
 // Records a publication, or confirms that the CMS state covers `revision` (0: its current state);
-// workers get the confirmed state before pages are marked stale.
+// workers get the confirmed state before pages are deleted.
 export const publishCatalogChange = async (request: PublishRequest) => {
   const cache = currentCache();
   let scope = normalizeChange(request);
@@ -277,10 +270,10 @@ export const publishCatalogChange = async (request: PublishRequest) => {
     });
   }
   const tags = pageTagsFor(scope);
-  const mode = await purgePageTags(tags);
+  await purgePageTags(tags);
   purgeAgainLater(tags);
   if (!request.settle) await markSitemapStale();
-  return { mode, revision: state.revision, scope };
+  return { revision: state.revision, scope };
 };
 
 // Without the CMS's revision for the order, its current state is confirmed; that can predate a deferred stock move.

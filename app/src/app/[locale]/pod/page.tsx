@@ -15,7 +15,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import { podHubTypes } from "@/lib/podNav";
 import {
@@ -44,14 +44,20 @@ export default async function Pod(props: {
   const locale = getLocale(params);
   const t = await getTranslations({ locale, namespace: "Pod" });
 
-  const [{ data, loading }, initialList, filterMissing] = await Promise.all([
+  const [{ data, loading }, initialList, filter] = await Promise.all([
     getPopulatedCategoryTypes(locale, Category.POD),
     getInitialProductList({
       locale: params.locale,
       searchParams,
-      category: Category.POD
+      category: Category.POD,
+      path: "pod"
     }),
-    listingFilterMissing({ locale, page: "/pod", searchParams })
+    listingFilter({
+      locale,
+      category: Category.POD,
+      page: "/pod",
+      searchParams
+    })
   ]);
 
   const types = podHubTypes(data.types.data);
@@ -78,7 +84,8 @@ export default async function Pod(props: {
         )}
         list={types.length ? types : null}
         category={Category.POD}
-        filterMissing={filterMissing}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
       {laterPage ? null : (
         <SectionText

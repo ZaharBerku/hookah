@@ -1,12 +1,11 @@
 "use strict";
 
+const { DEFAULT_PRIORITY, rankLinks } = require("../supplier-links/ranking");
 const { DEFAULT_ROUNDING, cents, rulePrice } = require("./price-rules");
 const { floorPrice, marginAt, meetsMargin, roundedMargin } = require("./margin");
 const { findBrand } = require("./rules");
 
 const RESTOCK_QUANTITY = 10;
-const DEFAULT_PRIORITY = 100;
-const LAST = Number.MAX_SAFE_INTEGER;
 
 const toNumber = (value) => {
   if (value === null || value === undefined || value === "") return null;
@@ -72,17 +71,6 @@ const linkVerdict = (link) => {
   if (available.size === 0) return { state: "unknown", warning: "options-missing" };
   return available.has(optionKey(option)) ? { state: "in", reason: "option-in-stock" } : { state: "out", reason: "option-not-listed" };
 };
-
-const priorityOf = (supplier) => toNumber(supplier?.priority) ?? DEFAULT_PRIORITY;
-
-// Lower priority number first, then the older supplier, then the older item.
-const rankLinks = (links) =>
-  [...links].sort(
-    (a, b) =>
-      priorityOf(a.supplier) - priorityOf(b.supplier) ||
-      (a.supplier?.id ?? LAST) - (b.supplier?.id ?? LAST) ||
-      (a.item?.id ?? LAST) - (b.item?.id ?? LAST)
-  );
 
 const sourceOf = ({ link, verdict }) => ({
   supplierDocumentId: link.supplier?.documentId ?? null,

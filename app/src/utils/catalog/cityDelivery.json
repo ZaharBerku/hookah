@@ -407,6 +407,171 @@
       "branches": 42,
       "cargoBranches": 5,
       "postomats": 319
+    },
+    "ivano-frankivsk": {
+      "ref": "db5c8904-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 2,
+        "courier": 2
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 37,
+      "cargoBranches": 4,
+      "postomats": 214,
+      "recordedAt": "2026-12-22"
+    },
+    "ternopil": {
+      "ref": "db5c8900-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 2,
+        "courier": 2
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 27,
+      "cargoBranches": 7,
+      "postomats": 445,
+      "recordedAt": "2026-12-22"
+    },
+    "lutsk": {
+      "ref": "db5c893b-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 2,
+        "courier": 2
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 27,
+      "cargoBranches": 2,
+      "postomats": 297,
+      "recordedAt": "2026-12-22"
+    },
+    "uzhhorod": {
+      "ref": "e221d627-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 2,
+        "courier": 2
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 22,
+      "cargoBranches": 6,
+      "postomats": 120,
+      "recordedAt": "2026-12-22"
+    },
+    "chernivtsi": {
+      "ref": "e221d642-391c-11dd-90d9-001a92567626",
+      "days": {
+        "branch": 2,
+        "courier": 2
+      },
+      "prices": {
+        "hookah": {
+          "branch": 145,
+          "courier": 205
+        },
+        "pod": {
+          "branch": 93.5,
+          "courier": 153.5
+        },
+        "swipe": {
+          "branch": 90,
+          "courier": 150
+        },
+        "bong": {
+          "branch": 97.5,
+          "courier": 157.5
+        },
+        "coal": {
+          "branch": 90,
+          "courier": 150
+        }
+      },
+      "branches": 33,
+      "cargoBranches": 6,
+      "postomats": 327,
+      "recordedAt": "2026-12-22"
     }
   }
 }

@@ -59,6 +59,7 @@ test("the chosen order reaches every query of a split page", async () => {
     },
     locale: "uk",
     filters: {},
+    pageSize: 24,
     split: listSplit("tobacco", "cheap"),
     sort: "cheap"
   });
@@ -77,10 +78,14 @@ test("the default order sends no sort variable", async () => {
       return { products: { data: [], meta: { pagination: {} } } };
     },
     locale: "uk",
-    filters: {}
+    filters: {},
+    pageSize: 48
   });
   assert.deepEqual(calls, [
-    { query: DEFAULT, variables: { locale: "uk", filters: {}, page: 1 } }
+    {
+      query: DEFAULT,
+      variables: { locale: "uk", filters: {}, page: 1, pageSize: 48 }
+    }
   ]);
 });
 
@@ -112,9 +117,10 @@ test("bongs in the default order lead with the cheapest in-stock product", async
 
   const calls = [];
   const first = await fetchProductPage({
-    run: cheapestLedRun(calls, 51),
+    run: cheapestLedRun(calls, 101),
     locale: "uk",
     filters: { category: { name: { eq: "bong" } } },
+    pageSize: 48,
     leadCheapest: true
   });
   assert.equal(calls[0].query, RANGE);
@@ -124,25 +130,26 @@ test("bongs in the default order lead with the cheapest in-stock product", async
     not: { compositeId: { eq: "cheap" } }
   });
   assert.equal(calls[1].variables.sort, undefined);
-  assert.equal(first.products.length, 24);
+  assert.equal(first.products.length, 48);
   assert.equal(first.products[0].attributes.compositeId, "cheap");
   assert.equal(first.products[1].attributes.compositeId, "p0");
   assert.deepEqual(first.pagination, {
     page: 1,
-    pageSize: 24,
+    pageSize: 48,
     pageCount: 3,
-    total: 51
+    total: 101
   });
 
   const second = await fetchProductPage({
-    run: cheapestLedRun([], 51),
+    run: cheapestLedRun([], 101),
     locale: "uk",
     filters: {},
     page: 2,
+    pageSize: 48,
     leadCheapest: true
   });
-  assert.equal(second.products[0].attributes.compositeId, "p23");
-  assert.equal(second.products.length, 24);
+  assert.equal(second.products[0].attributes.compositeId, "p47");
+  assert.equal(second.products.length, 48);
 });
 
 test("a listing with nothing in stock keeps the default order", async () => {
@@ -156,6 +163,7 @@ test("a listing with nothing in stock keeps the default order", async () => {
     },
     locale: "uk",
     filters: {},
+    pageSize: 48,
     leadCheapest: true
   });
   assert.deepEqual(
@@ -203,17 +211,22 @@ test("the proxy accepts the known orders and rejects any other sort", () => {
   const schema = load(resolve(src, "query/schema.ts"));
   const products = print(schema.GET_PRODUCTS_QUERY);
   const range = print(schema.GET_PRODUCTS_RANGE_QUERY);
-  const rangeVariables = { locale: "uk", start: 0, limit: 24 };
+  const rangeVariables = { locale: "uk", start: 0, limit: 48 };
 
   assert.equal(
     isAllowedGraphqlRequest(products, {
       locale: "uk",
+      pageSize: 48,
       sort: ["price:asc", "createdAt:desc"]
     }),
     true
   );
   assert.equal(
-    isAllowedGraphqlRequest(products, { locale: "uk", sort: ["numberOf:asc"] }),
+    isAllowedGraphqlRequest(products, {
+      locale: "uk",
+      pageSize: 48,
+      sort: ["numberOf:asc"]
+    }),
     false
   );
   assert.equal(

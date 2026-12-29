@@ -17,7 +17,7 @@ const {
   stopSupplierWatchScheduler,
   tickMsOf,
 } = require("../src/supplier-watch/scheduler.js");
-const { STALE_RUN_MS, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const { RUN_LEASE_MS, STALE_RUN_MS, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { SUPPLIER_UID } = require("../src/supplier-watch/content-types.js");
 const { MIN_GAP_MS, earliestRunAt, kyivHour, nextScheduledRunAt } = require("../src/supplier-watch/schedule.js");
 
@@ -224,6 +224,16 @@ describe("supplier watch schedule", () => {
     assert.equal(again.locked, true, "the in-process lock is released anyway");
   });
 
+  test("a supplier is not due while its run goes on, and is due once the lease of a dead run ends", () => {
+    const running = { enabled: true, intervalDays: 7, lastScheduledRunAt: null, lastRunAt: ago(60 * 60 * 1000), lastRunStatus: "running" };
+    const leaseUntil = (ms) => ({ ...running, runLeaseUntil: new Date(NOW.getTime() + ms).toISOString() });
+    assert.equal(isDue(leaseUntil(1000), NOW), false);
+    assert.equal(isDue({ ...leaseUntil(1000), lastRunAt: ago(STALE_RUN_MS + 1000) }, NOW), false, "a renewed lease outweighs the age of the run");
+    assert.equal(isDue(leaseUntil(-1000), NOW), true);
+    assert.equal(isDue({ ...leaseUntil(1000), lastRunStatus: "ok" }, NOW), false, "a lease outweighs the status too");
+    assert.equal(isDue({ ...running, runLeaseUntil: null }, NOW), false, "a run of a version without leases is judged by its age");
+  });
+
   test("due suppliers run one at a time and a failure does not stop the next", async () => {
     const suppliers = [
       { id: 1, documentId: "a", enabled: true, intervalDays: 7, lastScheduledRunAt: null },
@@ -323,8 +333,9 @@ describe("supplier watch schedule", () => {
     httpServer.emit("listening");
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(resets.length, 1);
-    assert.deepEqual(resets[0].where, { lastRunStatus: "running" });
+    assert.equal(resets[0].where.lastRunStatus, "running");
     assert.equal(bootSupplierWatchWhenListening({}), false, "no HTTP server, no boot");
+    await stopSupplierWatchScheduler(strapi, { timeoutMs: 0 });
   });
 
   test("the scheduler does not start when the config disables it", () => {
@@ -379,5 +390,47 @@ describe("supplier watch scheduler on Strapi", { skip: SKIP_REASON }, () => {
     assert.equal(new Date(row.lastScheduledRunAt).getTime(), new Date(row.lastRunAt).getTime());
     assert.equal(row.lastFullRunStatus, "skipped");
     assert.deepEqual(problems, []);
+  });
+
+  test("the boot of a process that only moderates reviews leaves live runs alone and fails dead ones, also later", async () => {
+    const addRunning = async (name, leaseMs) => {
+      const { id } = await strapi.documents(SUPPLIER_UID).create({ data: { name, baseUrl: "https://supplier.test/", enabled: false } });
+      const data = { lastRunStatus: "running", lastRunAt: new Date(), runLeaseUntil: new Date(Date.now() + leaseMs) };
+      await strapi.db.query(SUPPLIER_UID).update({ where: { id }, data });
+      return id;
+    };
+    const statusOf = async (id) => (await strapi.db.query(SUPPLIER_UID).findOne({ where: { id } })).lastRunStatus;
+    const live = await addRunning("Live", RUN_LEASE_MS);
+    const dead = await addRunning("Dead", -1000);
+
+    const config = { "supplier-watch.schedulerEnabled": false, "supplier-watch.commandsEnabled": true };
+    const moderating = {
+      server: { httpServer: new EventEmitter() },
+      config: { get: (key, fallback) => config[key] ?? fallback },
+      log: { info: () => {}, warn: () => {}, error: () => {} },
+      db: strapi.db,
+    };
+    const setTimer = globalThis.setTimeout;
+    let check;
+    globalThis.setTimeout = (run, delay, ...rest) => {
+      if (delay === RUN_LEASE_MS) check = run;
+      return setTimer(run, delay, ...rest);
+    };
+    try {
+      bootSupplierWatchWhenListening(moderating);
+      moderating.server.httpServer.emit("listening");
+      const deadline = Date.now() + 5000;
+      while ((!check || (await statusOf(dead)) === "running") && Date.now() < deadline) {
+        await new Promise((resolve) => setTimer(resolve, 20));
+      }
+      assert.deepEqual([await statusOf(live), await statusOf(dead)], ["running", "failed"]);
+
+      await strapi.db.query(SUPPLIER_UID).update({ where: { id: live }, data: { runLeaseUntil: new Date(Date.now() - 1000) } });
+      await check();
+      assert.equal(await statusOf(live), "failed", "a run that dies after the boot is noticed too");
+    } finally {
+      globalThis.setTimeout = setTimer;
+      await stopSupplierWatchScheduler(moderating, { timeoutMs: 0 });
+    }
   });
 });

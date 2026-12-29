@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 
 import { CATALOG_LANDINGS, landingPath } from "@/utils/catalog/catalogLandings";
+import { hasListingQuery } from "@/utils/catalog/filters";
 
 export const CACHED_LISTING_SEGMENT = "cached-listing";
 
@@ -39,6 +40,7 @@ export const CACHED_LISTING_ROUTES: readonly string[] = [
   "bong/[type]/sklyani",
   "bong/[type]/sylikonovi",
   "bong/[type]/vid-36-sm",
+  "bong/[type]/vodnyky",
   "bong/[type]/z-perkolyatorom",
   "pod",
   "pod/[type]",
@@ -98,14 +100,16 @@ export const serveCachedListing = <R extends Response>(
   response: R
 ) => {
   if (request.method !== "GET" && request.method !== "HEAD") return response;
-  if (request.nextUrl.search) return response;
+  if (hasListingQuery(request.nextUrl.searchParams)) return response;
   const rewrite = response.headers.get("x-middleware-rewrite");
   if (!rewrite) return response;
   const url = new URL(rewrite);
-  if (url.origin !== request.nextUrl.origin || url.search) return response;
+  if (url.origin !== request.nextUrl.origin) return response;
+  if (hasListingQuery(url.searchParams)) return response;
   const target = cachedListingPathname(url.pathname);
   if (!target) return response;
   url.pathname = target;
+  url.search = "";
   response.headers.set("x-middleware-rewrite", url.href);
   return response;
 };

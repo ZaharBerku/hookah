@@ -39,7 +39,7 @@ const RootHeader: FC<RootHeaderProps> = ({ isCloseBanner }) => {
           <div className="flex items-center gap-2 md:gap-8 border-b md:border-none py-4">
             <Logo media={DESKTOP_MEDIA} classes={{ link: "hidden md:block" }} />
             <Catalog />
-            <Sidebar isCloseBanner={isCloseBanner} />
+            <Sidebar />
             <Logo
               type="LogoIcon"
               media={MOBILE_MEDIA}

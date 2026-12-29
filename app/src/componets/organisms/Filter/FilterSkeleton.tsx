@@ -1,4 +1,4 @@
-import { Skeleton } from "@nextui-org/skeleton";
+import { Skeleton } from "@/componets/atoms/Skeleton";
 
 const FilterSkeleton = () => {
   return (

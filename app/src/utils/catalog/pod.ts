@@ -1,17 +1,8 @@
-import type { CitySlug } from "./catalogLandings";
 import type { LandingFilter } from "./filters";
 
 export const POD_TYPES = ["pod-systemy", "kartrydzhi"] as const;
 
 export type PodType = (typeof POD_TYPES)[number];
-
-export const POD_CITIES = [
-  "kyiv",
-  "kharkiv",
-  "odesa",
-  "dnipro",
-  "lviv"
-] as const satisfies readonly CitySlug[];
 
 const podFilter = (
   field: string,

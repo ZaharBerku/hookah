@@ -12,7 +12,7 @@ const TOOL_NAME = "media_upload_image";
 const CREATE = "plugin::upload.assets.create";
 const FILE_MODEL = "plugin::upload.file";
 const MAX_BYTES = 10 * 1024 * 1024;
-// The MCP request body goes through strapi::body, whose JSON limit is 1 MB.
+// A caller with a valid MCP token may send 1 MB of JSON.
 const MAX_BASE64_BYTES = 700 * 1024;
 const DOWNLOAD_TIMEOUT_MS = 20_000;
 const MAX_REDIRECTS = 3;

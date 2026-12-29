@@ -1,4 +1,12 @@
 const { catalogExecution } = require("../src/storefront/catalog-execution");
+const {
+  MAX_GRAPHQL_DEPTH,
+  MAX_GRAPHQL_TOKENS,
+  graphqlCostRule,
+  graphqlGuard,
+} = require("../src/storefront/graphql-limits");
+const { parseFailure } = require("../src/net/body-limits");
+const { PARSER_LIMIT } = require("../src/net/request-gate");
 const { BREAKPOINTS } = require("../src/media/image-sizes");
 const { MAX_INPUT_PIXELS } = require("../src/media/image-limits");
 
@@ -48,11 +56,20 @@ module.exports = ({ env }) => {
         shadowCRUD: true,
         v4CompatibilityMode: true,
         landingPage: env.bool("GRAPHQL_LANDING_PAGE", false),
-        depthLimit: 15,
+        depthLimit: MAX_GRAPHQL_DEPTH,
         maxLimit: 250,
         apolloServer: {
           introspection: env.bool("GRAPHQL_INTROSPECTION", false),
-          plugins: [catalogExecution],
+          plugins: [graphqlGuard, catalogExecution],
+          parseOptions: { maxTokens: MAX_GRAPHQL_TOKENS },
+          validationRules: [graphqlCostRule()],
+          // Apollo reads /graphql with a parser of its own, not with strapi::body.
+          bodyParserConfig: {
+            jsonLimit: PARSER_LIMIT,
+            onerror(error) {
+              throw parseFailure(error);
+            },
+          },
         },
       },
     },

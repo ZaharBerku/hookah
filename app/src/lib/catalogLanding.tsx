@@ -20,7 +20,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -54,7 +54,10 @@ import {
   getBreadcrumbProps
 } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
-import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
+import {
+  cityItemListJsonLd,
+  productItemListJsonLd
+} from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export type CatalogLandingPageProps = {
@@ -68,7 +71,9 @@ type LandingTexts = {
   Metadata: { title: string; description: string };
   sections?: TextSection[];
   delivery?: TextSection[];
+  selectionHeading?: string;
   selectionText?: string;
+  selectionAll?: string;
   faq: { title: string; subtitle: string }[];
   faqTitle?: string;
 };
@@ -76,17 +81,19 @@ type LandingTexts = {
 const filterPageOf = ({ path, brandSlug }: LandingSection) =>
   brandSlug ? `/${path.split("/")[0]}/*` : `/${path}`;
 
-async function requireLanding(
+async function loadLanding(
   locale: "uk" | "ru",
   sectionKey: LandingSectionKey,
   slug: string
 ) {
   const landing = catalogLandingOf(sectionKey, slug);
+  if (!landing) notFound();
   const messages = await getMessages({ locale });
   const texts = getCatalogLandingMessages(messages, sectionKey, slug) as
     | LandingTexts
     | undefined;
-  if (!landing || !texts) notFound();
+  if (!texts && !landing.city) notFound();
+  if (!texts) return;
   const entry = landing.city
     ? withDeliveryFacts(messages, texts, sectionKey, slug)
     : texts;
@@ -117,11 +124,21 @@ async function listingContent(
   const { category, type, brandSlug } = section;
   const filterPage = filterPageOf(section);
   const listing = { category, type, brandSlug, landing: landing.filter };
-  const [initialList, filterMissing] = await Promise.all([
-    getInitialProductList({ locale, searchParams, ...listing }),
-    brandSlug
-      ? undefined
-      : listingFilterMissing({ locale, page: filterPage, type, searchParams })
+  const [initialList, filter] = await Promise.all([
+    getInitialProductList({
+      locale,
+      searchParams,
+      ...listing,
+      path: landingPath(landing)
+    }),
+    listingFilter({
+      locale,
+      category,
+      page: filterPage,
+      type,
+      brandSlug,
+      searchParams
+    })
   ]);
   const label = await listPageHeading(
     locale,
@@ -138,6 +155,8 @@ async function listingContent(
       slugBrand={brandSlug}
       category={category}
       defaultPageFilter={encodeFilterPage(filterPage)}
+      filterMissing={filter.filterMissing}
+      initialFilter={filter.initialFilter}
     />
   ) : (
     <ProductsPage
@@ -150,20 +169,29 @@ async function listingContent(
       type={type}
       landing={landing.filter ?? undefined}
       defaultPageFilter={encodeFilterPage(filterPage)}
-      filterMissing={filterMissing}
+      filterMissing={filter.filterMissing}
+      initialFilter={filter.initialFilter}
     />
+  );
+  const promoted = !(NO_PROMO_CATEGORIES as readonly string[]).includes(
+    category
   );
   return [
     <Head
       key="item-list"
       structuredData={
-        landing.indexable &&
-        !(NO_PROMO_CATEGORIES as readonly string[]).includes(category)
-          ? productItemListJsonLd(locale, initialList)
+        !promoted && landing.city && initialList?.pagination.page === 1
+          ? cityItemListJsonLd(locale, initialList.products)
           : undefined
       }
     />,
-    content
+    content,
+    <Head
+      key="product-item-list"
+      structuredData={
+        promoted ? productItemListJsonLd(locale, initialList) : undefined
+      }
+    />
   ];
 }
 
@@ -173,12 +201,18 @@ async function selectionContent(
   searchParams: ListSearchParams
 ) {
   const products = await getLandingSelection(locale, landing, searchParams);
-  const texts = citySelectionTexts(messages, landing.section, landing.slug);
+  const texts = landing.city
+    ? citySelectionTexts(messages, landing.section, landing.slug)
+    : { heading: entry.selectionHeading, all: entry.selectionAll };
   return (
     <LandingSelection
       label={entry.title}
       heading={texts?.heading}
-      intro={entry.sections?.flatMap(({ paragraphs }) => paragraphs)}
+      intro={
+        landing.city
+          ? entry.sections?.flatMap(({ paragraphs }) => paragraphs)
+          : undefined
+      }
       locale={locale}
       text={entry.selectionText}
       products={products}
@@ -190,7 +224,7 @@ async function selectionContent(
   );
 }
 
-type Landing = Awaited<ReturnType<typeof requireLanding>>;
+type Landing = NonNullable<Awaited<ReturnType<typeof loadLanding>>>;
 
 const cityDelivery = (
   locale: "uk" | "ru",
@@ -199,13 +233,13 @@ const cityDelivery = (
   const { adultsOnly }: LandingSection = LANDING_SECTIONS[landing.section];
   const block = cityDeliveryBlock(messages, landing.section, landing.slug, {
     adultsOnly,
-    linkedInFaq: landing.indexable
+    linkedInFaq: true
   });
   if (!block) return null;
   const sameCity = sameCityText(
     messages,
     landing.slug,
-    sameCityLandings(landing).map((other) => ({
+    sameCityLandings(landing, messages).map((other) => ({
       section: other.section,
       href: `/${locale}/${landingPath(other)}`
     }))
@@ -262,7 +296,8 @@ export async function catalogLandingPage(
   const params = await props.params;
   const searchParams = await props.searchParams;
   const locale = getLocale(params);
-  const found = await requireLanding(locale, sectionKey, slug);
+  const found = await loadLanding(locale, sectionKey, slug);
+  if (!found) notFound();
   const { landing, entry, breadcrumbSegments } = found;
   const laterPage = !landing.selection && isLaterListPage(searchParams);
   const breadcrumbs = await getBreadcrumbProps(locale, breadcrumbSegments);
@@ -271,9 +306,7 @@ export async function catalogLandingPage(
     landing.selection
       ? selectionContent(locale, found, searchParams)
       : listingContent(locale, found, searchParams, breadcrumbs),
-    landing.city && landing.indexable && !laterPage
-      ? cityReviews(locale, found)
-      : null
+    landing.city && !laterPage ? cityReviews(locale, found) : null
   ]);
 
   return (
@@ -286,7 +319,7 @@ export async function catalogLandingPage(
       <Breadcrumb {...breadcrumbs} />
       {listing}
       {laterPage || !landing.city ? null : cityDelivery(locale, found)}
-      {laterPage || landing.selection ? null : (
+      {laterPage || (landing.city && landing.selection) ? null : (
         <SectionText sections={entry.sections ?? []} locale={locale} />
       )}
       {reviews}
@@ -320,11 +353,9 @@ export async function catalogLandingMetadata(
   const params = await props.params;
   const searchParams = await props.searchParams;
   const locale = getLocale(params);
-  const { landing, entry, section, breadcrumbSegments } = await requireLanding(
-    locale,
-    sectionKey,
-    slug
-  );
+  const found = await loadLanding(locale, sectionKey, slug);
+  if (!found) return { robots: { index: false, follow: true } };
+  const { landing, entry, section, breadcrumbSegments } = found;
   const { title, description } = landing.selection
     ? entry.Metadata
     : await listPageText(
@@ -335,28 +366,33 @@ export async function catalogLandingMetadata(
         { heading: entry.title }
       );
   const path = landingPath(landing);
+  const page = landing.selection ? 1 : canonicalListPage(searchParams);
   // A city page indexes its first page only; later pages repeat the section listing.
-  const robots = !landing.indexable
-    ? { index: false, follow: true }
-    : landing.selection
-      ? await selectionRobots(locale, landing, searchParams)
-      : !(landing.city && canonicalListPage(searchParams) > 1)
-        ? await getListingRobots({
-            locale,
-            searchParams,
-            category: section.category,
-            type: section.type,
-            brandSlug: section.brandSlug,
-            landing: landing.filter
-          })
-        : { index: false, follow: true };
+  const robots = landing.selection
+    ? await selectionRobots(locale, landing, searchParams)
+    : landing.city && page > 1
+      ? { index: false, follow: true }
+      : await getListingRobots({
+          locale,
+          searchParams,
+          category: section.category,
+          type: section.type,
+          brandSlug: section.brandSlug,
+          landing: landing.filter
+        });
+  const alternates = buildAlternates(locale, path, page);
+  const translated =
+    !landing.city ||
+    getCatalogLandingMessages(
+      await getMessages({ locale: locale === "uk" ? "ru" : "uk" }),
+      sectionKey,
+      slug
+    );
   return {
     title,
     description,
     robots,
-    alternates: landing.selection
-      ? buildAlternates(locale, path)
-      : buildAlternates(locale, path, canonicalListPage(searchParams)),
+    alternates: translated ? alternates : { canonical: alternates.canonical },
     openGraph: {
       title,
       description,

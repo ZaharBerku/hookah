@@ -11,6 +11,7 @@ import { FC } from "react";
 import { listArticleSitemapSafe } from "@/lib/articles";
 import { getLocale } from "@/utils/helpers";
 import { Link } from "@/utils/navigation";
+import { STORE_EMAIL } from "@/utils/seo/openGraph";
 import { NavListType } from "@/utils/types";
 
 interface RootFooterProps {
@@ -43,6 +44,12 @@ const RootFooter: FC<RootFooterProps> = async ({ params }) => {
           >
             +38 (063) 616-5809
           </Button>
+          <a
+            className="w-fit text-white text-sm font-normal hover:text-primary-hover"
+            href={`mailto:${STORE_EMAIL}`}
+          >
+            {STORE_EMAIL}
+          </a>
           <div className="flex gap-3 mt-4">
             <SocialButton
               label={tA11y("instagram")}

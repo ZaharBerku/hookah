@@ -382,6 +382,7 @@ describe("order stock locks on Postgres", { skip }, () => {
     const coal = await f.catalog.coal();
     const seen = await strapi.db.transaction(async ({ trx }) => {
       await trx.raw("set local lock_timeout = '7s'");
+      await trx.raw("set local statement_timeout = '9s'");
       await strapi.db.query(ORDER_UID).create({
         data: {
           name: "Nested",
@@ -393,7 +394,7 @@ describe("order stock locks on Postgres", { skip }, () => {
         .statement_timeout;
       return { lock, statement };
     });
-    assert.deepEqual(seen, { lock: "7s", statement: "0" });
+    assert.deepEqual(seen, { lock: "7s", statement: "9s" });
     assert.deepEqual(await f.stock(coal), [1, 1, 1, 1]);
   });
 

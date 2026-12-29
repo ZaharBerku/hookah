@@ -56,19 +56,19 @@ const line = (position, quantity = null) => ({ position, quantity });
 
 let productSequence = 0;
 const setup = async ({ quantities = [1, 3, 2], stock = 5 } = {}) => {
-  const products = [];
-  for (const [index, quantity] of quantities.entries()) {
+  const created = [];
+  for (const index of quantities.keys()) {
     productSequence += 1;
-    products.push({
-      ...(await f.createProduct({
-        name: `Item ${productSequence}`,
-        ruName: `Товар ${productSequence}`,
-        price: 100 + index * 10,
-        stock,
-      })),
-      ordered: quantity,
-    });
+    created.push(await f.createProduct({
+      name: `Item ${productSequence}`,
+      ruName: `Товар ${productSequence}`,
+      price: 100 + index * 10,
+      stock,
+    }));
   }
+  const products = created
+    .sort((a, b) => (a.compositeId < b.compositeId ? -1 : 1))
+    .map((product, index) => ({ ...product, ordered: quantities[index] }));
   const order = await f.createOrder(
     products.map((product) => ({
       compositeId: product.compositeId,
@@ -76,6 +76,7 @@ const setup = async ({ quantities = [1, 3, 2], stock = 5 } = {}) => {
     }))
   );
   const items = await f.storedItems(order);
+  assert.deepEqual(items.map((item) => item.quantity), quantities);
   const byPosition = items.map((item) =>
     products.find((product) => product.compositeId === item.compositeId)
   );
@@ -805,6 +806,166 @@ const addLine = (product, quantity = 1, compositeId = product.compositeId) =>
 const add = (order, lines, by = author()) =>
   changeOrderItems(strapi, order.id, { kind: "add", lines }, by);
 
+for (const compositeId of [undefined, "obsolete-slug"]) {
+  test(`a delayed supplier removal recognizes a legacy stock alias with ${compositeId} composite id`, async () => {
+    const { order, items: [item], at } = await setup({ quantities: [1] });
+    await f.orders().where("id", order.id).update({ order: JSON.stringify([{ ...item, compositeId }]) });
+    const earlier = author();
+    assert.equal((await add(order, [addLine(at(1))])).outcome, "changed");
+    const before = await snapshot(order, [at(1)]);
+    assert.equal((await remove(order, REASON.supplierOut, [line(1)], earlier)).outcome, "stale");
+    assert.deepEqual(await snapshot(order, [at(1)]), before);
+  });
+}
+
+test("a delayed supplier removal distinguishes exact products sharing an odId", async () => {
+  const { order, at } = await setup({ quantities: [1] });
+  const other = await f.catalog.bamboo();
+  await f.products().where("document_id", other.documentId).update({ od_id: at(1).odId });
+  const earlier = author();
+  assert.equal((await add(order, [addLine({ ...other, odId: at(1).odId })])).outcome, "changed");
+  assert.equal((await remove(order, REASON.supplierOut, [line(1)], earlier)).outcome, "changed");
+  assert.deepEqual(await f.stock(at(1)), [0, 0, 0, 0]);
+  assert.deepEqual(await f.stock(other), [4, 4, 4, 4]);
+});
+
+const afterProductRead = async (t, matches, removeItems, updateProduct) => {
+  const runner = Object.getPrototypeOf(f.db.client.runner(f.products()));
+  const { query } = runner;
+  const read = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const barrier = t.mock.method(runner, "query", async function (request) {
+    const result = await query.call(this, request);
+    if (request.sql.includes('"products"') && matches(request)) {
+      barrier.mock.restore();
+      read.resolve();
+      await resume.promise;
+    }
+    return result;
+  });
+  const removing = removeItems();
+  try {
+    await Promise.race([read.promise, removing.then(() => assert.fail("Missed the product read"))]);
+    await updateProduct();
+  } finally {
+    resume.resolve();
+  }
+  await assertRejected(removing, "STOCK_BUSY");
+};
+
+for (const renamed of [false, true]) {
+  test(`a key change between two stock lookups retries before ${renamed ? "leaving the line unmatched" : "refusing the stale zero"}`, {
+    skip: !process.env.STRAPI_TEST_PG_URL,
+  }, async (t) => {
+    const product = await f.catalog.coal(6);
+    const { documentId, odId } = product;
+    product.compositeId = String(odId);
+    await f.products().where("document_id", documentId).update({ composite_id: product.compositeId });
+    const order = await f.createOrder([{ compositeId: product.compositeId, quantity: 2 }]);
+    assert.equal((await add(order, [addLine(product)])).outcome, "changed");
+    const earlier = author();
+    const attempt = () => remove(order, REASON.supplierOut, [line(1, 1)], earlier);
+    assert.equal((await remove(order, REASON.clientRefused, [line(2)])).outcome, "changed");
+    const docs = strapi.documents("api::product.product");
+    await docs.unpublish({ documentId, locale: "*" });
+    const before = await snapshot(order, [product]);
+    await afterProductRead(t, ({ method, bindings }) => method === "first" && bindings.includes(product.compositeId),
+      attempt, () => docs.update({ documentId, locale: "uk", data: { slug: `first-${odId}`, ...(renamed && { name: "Other" }) } }));
+    assert.deepEqual(await snapshot(order, [product]), before);
+    const result = await attempt();
+    if (renamed) {
+      assert.equal(result.outcome, "changed");
+      assert.equal(result.applied[0].stockEffect, "unmatched");
+    } else {
+      assert.equal(result.outcome, "stale");
+      assert.deepEqual(await snapshot(order, [product]), before);
+    }
+    assert.deepEqual(await f.stock(product), [4, 4]);
+  });
+}
+
+for (const missing of ["target", "newer change"]) {
+  test(`a delayed zero retries if an unmatched ${missing} starts resolving during lock acquisition`, {
+    skip: !process.env.STRAPI_TEST_PG_URL,
+  }, async (t) => {
+    const { order, items: [item], at } = await setup({ quantities: [2] });
+    const product = at(1);
+    await f.orders().where("id", order.id).update({ order: JSON.stringify([{ ...item, compositeId: undefined }]) });
+    await add(order, [addLine(product)]);
+    const earlier = author();
+    const attempt = () => remove(order, REASON.supplierOut, [line(missing === "target" ? 1 : 2, 1)], earlier);
+    assert.equal((await remove(order, REASON.clientRefused, [line(missing === "target" ? 2 : 1, 1)])).outcome, "changed");
+    const rename = (name) => f.products().where("document_id", product.documentId).update({ name });
+    await rename("Other");
+    const before = await snapshot(order, [product]);
+    await afterProductRead(t, ({ sql, bindings }) => sql.includes("distinct") && bindings.includes(product.odId),
+      attempt, () => rename(item.name));
+    assert.deepEqual(await snapshot(order, [product]), before);
+    assert.equal((await attempt()).outcome, "stale");
+    assert.deepEqual(await snapshot(order, [product]), before);
+  });
+}
+
+test("a mixed supplier removal matches legacy aliases and leaves an unrelated name unmatched", async () => {
+  const { order, items: [lower, higher], at } = await setup({ quantities: [2, 2] });
+  const legacy = { ...lower, quantity: 1, compositeId: "old-slug" };
+  const missing = { ...legacy, name: "Different product" };
+  await f.orders().where("id", order.id).update({
+    order: JSON.stringify([legacy, higher, { ...lower, quantity: 1 }, missing]),
+  });
+  assert.equal((await add(order, [addLine(at(2))])).outcome, "changed");
+  const earlier = author();
+  assert.equal((await remove(order, REASON.supplierOut, [line(5)], author(new Date()))).outcome, "changed");
+  const held = await productRows(at(2));
+  const lines = [line(1), line(2, 1), line(3), line(4)];
+  const result = await remove(order, REASON.supplierOut, lines, earlier);
+  assert.equal(result.outcome, "changed");
+  assert.deepEqual(result.applied.map(({ position, stockEffect, stockBefore }) => [position, stockEffect, stockBefore]), [
+    [1, "consumed", 0],
+    [2, "consumed", 0],
+    [3, "consumed", 3],
+    [4, "unmatched", null],
+  ]);
+  assert.deepEqual(await f.stock(at(1)), [0, 0, 0, 0]);
+  assert.deepEqual(await productRows(at(2)), held);
+  assert.deepEqual(await remove(order, REASON.supplierOut, lines, earlier), { outcome: "done-before" });
+});
+
+for (const scenario of ["expired hold", "manual restock", "legacy target", "unresolved consumption", "distinct products"]) {
+  test(`a delayed client release respects a newer supplier zero (${scenario})`, async () => {
+    const { order, items: [first, second], at } = await setup({ quantities: [2, 2] });
+    const product = at(1);
+    const distinct = scenario === "distinct products";
+    const target = scenario === "legacy target" ? { ...first, compositeId: "old" } : first;
+    const alias = scenario === "unresolved consumption" ? { ...first, compositeId: undefined } : first;
+    if (distinct) await f.products().where("document_id", at(2).documentId).update({ od_id: product.odId });
+    await f.orders().where("id", order.id).update({
+      order: JSON.stringify([{ ...target, quantity: 1 }, { ...second, odId: distinct ? product.odId : second.odId },
+        { ...alias, quantity: 1 }]),
+    });
+    const earlier = author();
+    const release = () => remove(order, REASON.clientRefused, distinct ? [line(1)] : [line(2, 1), line(1)], earlier);
+    const zeroed = await remove(order, REASON.supplierOut, [line(distinct ? 2 : 3)], author(new Date()));
+    assert.equal(zeroed.applied[0].stockEffect, "consumed");
+    const rows = () => f.products().where("document_id", product.documentId);
+    if (scenario === "expired hold") await rows().update({ restock_held_until: new Date(0) });
+    if (scenario === "manual restock") await rows().update({ number_of: 8, stock_base: 8, restock_held_until: null });
+    if (scenario === "unresolved consumption") await rows().update({ name: "Changed" });
+    const before = await snapshot(order, [product, at(2)]);
+    if (distinct) {
+      assert.equal((await release()).outcome, "changed");
+      assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+      assert.deepEqual(await f.stock(at(2)), [0, 0, 0, 0]);
+    } else {
+      assert.equal((await release()).outcome, "stale");
+      assert.deepEqual(await snapshot(order, [product, at(2)]), before);
+      assert.equal((await restore(order, [line(1)])).problems[0].code, "nothing-removed");
+      assert.equal((await restore(order, [line(3)])).applied[0].stockEffect, "none");
+      assert.deepEqual(await productRows(product), before.stock[0]);
+    }
+  });
+}
+
 test("adding the same product creates a separate position and redelivery leaves it alone", async () => {
   const { order, at } = await setup({ quantities: [1, 1] });
   const product = at(1);
@@ -976,4 +1137,75 @@ test("the addition rejects a quantity above the order limit before moving stock"
     assert.rejects(add(order, [addLine(at(1), 21)]), /Invalid product or quantity/)
   );
   assert.equal((await add(order, [addLine(at(1), 20)])).applied[0].quantity, 20);
+});
+
+test("only marked cost lines keep kopecks, and packing is included once in both totals", () => {
+  const item = { price: 123.45, quantity: 2, discount: 0 };
+  const cost = { ...item, promoPricing: { status: "cost", packingKop: 2000 } };
+  assert.deepEqual(orderAmounts([item]), { amount: 246, amountWithDiscount: 246 });
+  assert.deepEqual(orderAmounts([{ price: 399, quantity: 2, discount: 12 }]), { amount: 798, amountWithDiscount: 702 });
+  assert.deepEqual(orderAmounts([cost, { ...cost, quantity: 1 }]), { amount: 390.35, amountWithDiscount: 390.35 });
+  assert.deepEqual(orderAmounts([cost, { price: 100, quantity: 1, discount: 10 }, { price: 50, quantity: 1 }]), {
+    amount: 416.9, amountWithDiscount: 406.9,
+  });
+});
+
+test("removal, restore and additions preserve the agreed scope, original prices and one packing charge", async () => {
+  const { quotePromocode } = require("../src/api/order/utils/order-pricing.js");
+  const { coal, tobacco } = await f.sharedRecords();
+  const cost = await f.createProduct({ name: "Agreed", price: 200, purchasePrice: 123.45, stock: 10 });
+  const fallback = await f.createProduct({ name: "Exception", price: 100, discount: 10 });
+  const regular = await f.createProduct({ name: "Unselected", price: 50, category: "tobacco", purchasePrice: 30, stock: 4 });
+  for (const product of [cost, fallback, regular]) await f.linkSupplier(product);
+  const promo = await f.createPromocode({ usePurchasePrice: true, categories: [coal.documentId] });
+  const items = [addLine(cost, 2), addLine(fallback), addLine(regular)];
+  const { quoteId } = await quotePromocode(strapi, { name: promo.name, items });
+  const order = await f.createOrder([{ ...items[0], promoQuoteId: quoteId }, ...items.slice(1)], { promocode: promo.name });
+  const first = await f.storedItems(order);
+  const position = first.findIndex((item) => item.compositeId === cost.compositeId) + 1;
+  assert.deepEqual(orderAmounts(first), { amount: 416.9, amountWithDiscount: 406.9 });
+  assert.deepEqual(first.find((item) => item.compositeId === fallback.compositeId).promoPricing, { status: "fallback", packingKop: 0 });
+  assert.deepEqual(first.find((item) => item.compositeId === regular.compositeId).promoPricing, { status: "regular", packingKop: 0 });
+
+  const promos = strapi.documents("api::promocode.promocode");
+  await promos.update({ documentId: promo.documentId, status: "published", data: { usePurchasePrice: false, categories: [tobacco.documentId] } });
+  await f.products().where("document_id", cost.documentId).update({ purchase_price: 112.34 });
+  strapi.config.set("order-report.packingFee", 55);
+  try {
+    assert.equal((await remove(order, REASON.clientRefused, [line(position, 1)])).totals.amountWithDiscount, 283.45);
+    assert.equal((await remove(order, REASON.clientRefused, [line(position)])).totals.amountWithDiscount, 140);
+    assert.equal((await restore(order, [line(position)])).totals.amountWithDiscount, 406.9);
+    const added = await add(order, [addLine(cost, 2), addLine(regular)]);
+    assert.deepEqual(added.applied.map((item) => item.amount), [224.68, 50]);
+    assert.equal(added.totals.amountWithDiscount, 681.58);
+    await promos.delete({ documentId: promo.documentId });
+    const next = await add(order, [addLine(cost)]);
+    assert.equal(next.missingPromocode, undefined);
+    assert.equal(next.applied[0].amount, 112.34);
+    assert.equal(next.totals.amountWithDiscount, 793.92);
+    assert.equal((await remove(order, REASON.clientRefused, [line(position), line(4), line(6)])).totals.amountWithDiscount, 190);
+    assert.equal((await restore(order, [line(4)])).totals.amountWithDiscount, 434.68);
+    const view = await loadOrderView(strapi, order.id);
+    assert.equal(view.originalTotals.amountWithDiscount, 406.9);
+    assert.deepEqual(view.positions[3].promoPricing, { status: "cost", packingKop: 2000 });
+    assert.equal(view.totals.amountWithDiscount, 434.68);
+    const restored = (await f.storedItems(order)).find((item) => item.position === 4);
+    assert.equal(restored.price, 112.34);
+    assert.deepEqual(restored.promoPricing, { status: "cost", packingKop: 2000 });
+  } finally {
+    strapi.config.set("order-report.packingFee", 20);
+  }
+});
+
+test("turning an existing code into a cost code does not change percentage orders", async () => {
+  const { coal } = await f.sharedRecords();
+  const product = await f.createProduct({ name: "Old purchase", price: 399, purchasePrice: 123.45, stock: 3 });
+  const promo = await f.createPromocode({ categories: [coal.documentId], discount: 12 });
+  const order = await f.createOrder([addLine(product)], { promocode: promo.name });
+  await strapi.documents("api::promocode.promocode").update({
+    documentId: promo.documentId, status: "published", data: { usePurchasePrice: true },
+  });
+  const result = await add(order, [addLine(product)]);
+  assert.deepEqual(result.totals, { amount: 798, amountWithDiscount: 702 });
+  assert.equal((await f.storedItems(order))[1].promoPricing, undefined);
 });

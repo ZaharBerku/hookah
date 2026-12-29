@@ -58,6 +58,8 @@ describe("supplier watch content types", () => {
       "priority",
       "lastRunAt",
       "lastRunStatus",
+      "runLeaseUntil",
+      "runOwner",
       "lastRunSummary",
       "lastFullRunAt",
       "lastFullRunStatus",
@@ -438,7 +440,7 @@ describe("supplier watch types on Strapi", { skip: SKIP_REASON }, () => {
 
   test("the new types have no content API, even for a full-access token", async () => {
     for (const path of ["/api/suppliers", "/api/supplier-watches", "/api/supplier-items", "/api/supplier-watch-settings", "/api/supplier-links", "/api/supplier-own-stocks", "/api/supplier-price-rules"]) {
-      assert.equal((await call(path)).status, 404, path);
+      assert.equal((await call(path)).status, 401, path);
       assert.equal((await call(path, { token: apiToken })).status, 404, path);
     }
     for (const query of [

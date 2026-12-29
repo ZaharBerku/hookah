@@ -67,7 +67,7 @@ const setUp = ({ purge, strapi, sitemapFails = false } = {}) => {
         waitUntil: (promise) => waited.push(promise),
         ...(purge && {
           purge: {
-            invalidateByTag: async (tags) => {
+            dangerouslyDeleteByTag: async (tags) => {
               await purge(tags);
               purged.push(tags);
             }
@@ -292,7 +292,7 @@ test("a change limited to listings touches those and pages showing its products 
   });
 });
 
-test("a limited change delivered by the CMS marks only its listings stale", async () => {
+test("a limited change delivered by the CMS deletes only its listings", async () => {
   const world = setUp({ purge: async () => {} });
   world.catalog.publish({ all: true });
   const result = await world.run(() =>
@@ -320,16 +320,12 @@ test("a limited change delivered by the CMS marks only its listings stale", asyn
   ]);
 });
 
-test("a full refresh records a publication with the CMS, stores the confirmed state, then marks pages stale", async () => {
+test("a full refresh records a publication with the CMS, stores the confirmed state, then deletes pages", async () => {
   const world = setUp({ purge: async () => {} });
   const result = await world.run(() =>
     world.publishCatalogChange({ all: true })
   );
-  assert.deepEqual(result, {
-    mode: "invalidate",
-    revision: 2,
-    scope: { all: true }
-  });
+  assert.deepEqual(result, { revision: 2, scope: { all: true } });
   assert.deepEqual(world.publications, [{ all: true }]);
   const publication = world.requests.find(({ url }) =>
     url.endsWith(PUBLICATIONS_PATH)
@@ -369,7 +365,7 @@ test("a change the CMS already published is not published again, and many tags g
   assert.equal(world.sitemap.invalidations, 1);
 });
 
-test("a settle pass marks pages stale again but leaves the sitemap", async () => {
+test("a settle pass deletes pages again but leaves the sitemap", async () => {
   const world = setUp({ purge: async () => {} });
   world.catalog.publish({ all: true });
   await world.run(() =>
@@ -392,7 +388,7 @@ test("a sitemap that cannot be marked stale fails the refresh so the CMS deliver
   );
 });
 
-test("a delivered publication the CMS state does not cover fails instead of marking pages stale", async () => {
+test("a delivered publication the CMS state does not cover fails instead of deleting pages", async () => {
   for (const request of [
     { revision: 9, epoch: "test-epoch", all: true },
     { revision: 1, epoch: "another-history", all: true }
@@ -504,7 +500,6 @@ test("a preview deployment's own refresh never publishes with the shared CMS", a
     world.publishCatalogChange({ products: [{ odId: 4, compositeId: "4-x" }] })
   );
   assert.deepEqual(result, {
-    mode: "invalidate",
     revision: before.revision,
     scope: { all: true }
   });
@@ -513,27 +508,19 @@ test("a preview deployment's own refresh never publishes with the shared CMS", a
   assert.deepEqual(world.purged, [["dpl_isolated:catalog"]]);
 });
 
-test("outside Vercel pages are deleted by tag and the result says so", async () => {
+test("outside Vercel pages are deleted by tag through the data cache", async () => {
   const world = setUp();
-  const result = await world.run(() =>
+  await world.run(() =>
     world.publishCatalogChange({ products: [{ odId: 4, compositeId: "4-x" }] })
   );
-  assert.equal(result.mode, "delete");
   assert.deepEqual(world.revalidatedTags, ["catalog:lists", "catalog:c:4-x"]);
 });
 
 test("pages are deleted before the call returns, from a render too, and never left for the end of the request", async () => {
   const world = setUp();
-  const handled = await world.run(() =>
-    world.publishCatalogChange({ all: true })
-  );
-  assert.equal(handled.mode, "delete");
+  await world.run(() => world.publishCatalogChange({ all: true }));
   assert.deepEqual(world.revalidatedTags, ["catalog"]);
-  const rendered = await world.run(
-    () => world.publishCatalogChange({ all: true }),
-    true
-  );
-  assert.equal(rendered.mode, "delete");
+  await world.run(() => world.publishCatalogChange({ all: true }), true);
   assert.deepEqual(world.revalidatedTags, ["catalog", "catalog"]);
   for (const store of world.stores) {
     assert.equal(store.revalidatedTags, undefined);
@@ -551,7 +538,7 @@ test("a failing data cache fails the deletion instead of reporting it done", asy
   );
 });
 
-test("on Vercel a missing or failing purge API fails the refresh instead of deleting warm pages", async () => {
+test("on Vercel a missing or failing purge API fails the refresh", async () => {
   process.env.VERCEL = "1";
   const missing = setUp({ purge: null });
   await assert.rejects(

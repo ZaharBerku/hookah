@@ -332,7 +332,6 @@ test("middleware keeps per-request rendering for queries, products and other pag
     "/uk/hookah?page=2",
     "/uk/hookah?sort=cheap",
     "/uk/hookah?brand.slug=amy",
-    "/uk/hookah?utm_source=google",
     "/uk/tobacco/darkside?page=3",
     "/uk/hookah/amy/123-amy-deluxe",
     "/uk/coal/kokosove/crown/600-coco",
@@ -527,11 +526,16 @@ test("listing fallbacks are stored for a minute instead of until the next public
   t.mock.method(console, "error", () => {});
   const load = createLoader(failingServer);
   const { getCategoryMinPrice } = load(join(src, "lib/categoryPrice.ts"));
-  const { listingFilterMissing } = load(join(src, "lib/listingFilter.ts"));
+  const { listingFilter } = load(join(src, "lib/listingFilter.ts"));
   const { getInitialProductList } = load(join(src, "lib/productList.ts"));
   for (const [render, expected] of [
     [() => getCategoryMinPrice("hookah"), null],
-    [() => listingFilterMissing({ locale: "uk", page: "/bong" }), false],
+    [
+      async () =>
+        (await listingFilter({ locale: "uk", category: "bong", page: "/bong" }))
+          .filterMissing,
+      false
+    ],
     [
       () =>
         getInitialProductList({

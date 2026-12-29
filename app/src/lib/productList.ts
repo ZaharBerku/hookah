@@ -1,5 +1,5 @@
 import type { DocumentNode } from "graphql";
-import { notFound } from "next/navigation";
+import { notFound, permanentRedirect } from "next/navigation";
 
 import {
   type StorePolicy,
@@ -15,16 +15,18 @@ import {
   type InitialProductList,
   type LandingFilter,
   type ListFilters,
+  PAGE_PARAM,
   buildListFilters,
   listKey,
   parseFilterParams,
   parseListPage
 } from "@/utils/catalog/filters";
+import { lastPageHref } from "@/utils/catalog/pageHref";
 import {
-  PAGE_SIZE,
   type ProductPage,
   fetchProductPage,
   leadsCheapest,
+  listPageSize,
   listSplit,
   mixesBrands
 } from "@/utils/catalog/productPage";
@@ -44,6 +46,8 @@ interface InitialProductListInput {
   defaultFilter?: ListFilters;
   landing?: LandingFilter | null;
   timeoutMs?: number;
+  // The listing's own path without the locale; a page past its end then moves to the last page.
+  path?: string;
 }
 
 type InitialListRoute = Pick<
@@ -70,7 +74,7 @@ const requestDeadlines = new WeakMap<ListSearchParams, number>();
 
 export const listingReadBudget = (searchParams: ListSearchParams = {}) => {
   const clientFallback = Object.keys(searchParams).some(
-    (key) => key !== "page"
+    (key) => key !== PAGE_PARAM
   );
   const now = Date.now();
   const deadline =
@@ -123,15 +127,17 @@ export const getInitialProductList = async ({
   searchParams,
   query,
   timeoutMs,
+  path,
   ...route
 }: InitialProductListInput): Promise<InitialProductList | null> => {
   const budget = listingReadBudget(searchParams);
-  const page = parseListPage(searchParams?.page);
+  const page = parseListPage(searchParams?.[PAGE_PARAM]);
   const sort = query ? DEFAULT_SORT : parseSort(searchParams?.[SORT_PARAM]);
   const currentLocale = getLocale({ locale });
   const urlFilters = parseFilterParams(toEntries(searchParams));
   const filters = buildListFilters({ ...route, urlFilters });
   const projection = Object.keys(urlFilters).length > 0;
+  const pageSize = listPageSize(route.category);
   const pageTags =
     !projection && isPromoList(route)
       ? PROMO_LIST_PAGE_TAGS
@@ -153,6 +159,7 @@ export const getInitialProductList = async ({
         locale: currentLocale,
         filters,
         page,
+        pageSize,
         query,
         split: listSplit(route.category, sort),
         sort,
@@ -181,10 +188,16 @@ export const getInitialProductList = async ({
     markCatalogDegraded();
     result = {
       products: [],
-      pagination: { page, pageSize: PAGE_SIZE, pageCount: 0, total: 0 }
+      pagination: { page, pageSize, pageCount: 0, total: 0 }
     };
   }
-  if (page > 1 && page > result.pagination.pageCount) notFound();
+  const { pageCount } = result.pagination;
+  if (page > 1 && page > pageCount) {
+    if (!path) notFound();
+    permanentRedirect(
+      lastPageHref(currentLocale, path, searchParams, pageCount)
+    );
+  }
   if (!result.products.length) markCatalogDegraded();
   if (!result.products.every(isRenderable)) {
     markCatalogDegraded();
@@ -203,4 +216,4 @@ export const canonicalListPage = (searchParams: ListSearchParams = {}) =>
   Object.keys(parseFilterParams(toEntries(searchParams))).length ||
   parseSort(searchParams[SORT_PARAM]) !== DEFAULT_SORT
     ? 1
-    : parseListPage(searchParams.page);
+    : parseListPage(searchParams[PAGE_PARAM]);

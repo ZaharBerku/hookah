@@ -1,6 +1,6 @@
 "use client";
 
-import { Skeleton } from "@nextui-org/skeleton";
+import { Skeleton } from "@/componets/atoms/Skeleton";
 import clsx from "clsx";
 import { FC } from "react";
 

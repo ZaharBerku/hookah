@@ -15,6 +15,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -71,14 +72,23 @@ export async function subtypeListingPage(
   const locale = getLocale(params);
   const { type } = params;
   const { entry, current } = await requireSubtype(locale, type, subtype);
-  const [brands, initialList] = await Promise.all([
+  const [brands, initialList, filter] = await Promise.all([
     loadSubtypeBrands(locale, type, subtype),
     getInitialProductList({
       locale,
       searchParams,
       category: Category.ACCESSORY,
       type,
-      subtype
+      subtype,
+      path: `accessory/${type}/${subtype}`
+    }),
+    listingFilter({
+      locale,
+      category: Category.ACCESSORY,
+      page: "/accessory/*",
+      type,
+      subtype,
+      searchParams
     })
   ]);
   const laterPage = isLaterListPage(searchParams);
@@ -96,7 +106,6 @@ export async function subtypeListingPage(
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={false}
@@ -111,7 +120,10 @@ export async function subtypeListingPage(
         type={type}
         subtype={subtype}
         defaultPageFilter="accessory:*"
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {!laterPage && Array.isArray(entry.sections) && (
         <SectionText
           sections={entry.sections as TextSection[]}

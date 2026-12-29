@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
+import { redirectOf } from "./support/next-store.mjs";
 
 const { createTranslator } = appRequire("next-intl");
 const { ApolloError } = appRequire("@apollo/client/errors");
@@ -25,12 +26,16 @@ const { LANDINGS } = createLoader({})(resolve(src, "utils/catalog/bong.ts"));
 const SLUGS = [...new Set(LANDINGS.map(({ slug }) => slug))];
 const TYPE_DIR = resolve(src, "app/[locale]/bong/[type]");
 
-const NOT_FOUND = new Error("NEXT_NOT_FOUND");
+// Carries the digest of what `notFound()` throws.
+const NOT_FOUND = Object.assign(new Error("NEXT_NOT_FOUND"), {
+  digest: "NEXT_HTTP_ERROR_FALLBACK;404"
+});
 const isNotFound = (error) => error === NOT_FOUND;
 
 const Head = () => null;
 const Breadcrumb = () => null;
 const SectionFAQ = () => null;
+const SectionText = () => null;
 const ProductsPage = () => null;
 
 const connection = (total) => ({
@@ -100,6 +105,7 @@ const loadModule = (file, answer = strapi(), calls = []) => {
     "@/componets/molecules/Head": { Head },
     "@/componets/molecules/Breadcrumb": { Breadcrumb },
     "@/componets/organisms/SectionFAQ": { SectionFAQ },
+    "@/componets/organisms/SectionText": { SectionText },
     "@/componets/pages/ProductsPage": { ProductsPage },
     "next-intl/server": {
       getMessages: async ({ locale }) => messages[locale],
@@ -109,7 +115,8 @@ const loadModule = (file, answer = strapi(), calls = []) => {
     "next/navigation": {
       notFound: () => {
         throw NOT_FOUND;
-      }
+      },
+      permanentRedirect: appRequire("next/navigation").permanentRedirect
     },
     "@/lib/server": { cachedQuery }
   })(resolve(TYPE_DIR, file));
@@ -281,11 +288,44 @@ for (const locale of LOCALES) {
       for (const filters of lists) {
         assert.deepEqual(filters.category, { name: { eq: "bong" } });
         assert.deepEqual(filters.type, { slugType: { eq: type } });
-        assert.deepEqual(filters.currentProduct.bong, {
-          [filter.field.split(".").at(-1)]: { [filter.operator]: filter.value }
-        });
+        assert.deepEqual(
+          filter.field.split(".").reduce((node, key) => node?.[key], filters),
+          { [filter.operator]: filter.value }
+        );
+        if (filter.field.startsWith("currentProduct.bong."))
+          assert.equal(Object.keys(filters.currentProduct.bong).length, 1);
       }
     }
+  });
+
+  test(`a landing shows its own text between the list and the FAQ in ${locale}`, async (t) => {
+    withBase(t);
+    const children = async (slug, searchParams) =>
+      [
+        (await loadRoute(slug).default(request(locale, searchParams))).props
+          .children
+      ]
+        .flat(Infinity)
+        .filter(Boolean);
+    const types = (list) => list.map(({ type }) => type);
+    const withText = await children("vodnyky");
+    const text = withText.find(({ type }) => type === SectionText);
+    assert.deepEqual(text.props, {
+      sections: Bong.Types.bonhy.Landings.vodnyky.sections,
+      locale
+    });
+    assert.ok(
+      types(withText).indexOf(ProductsPage) <
+        types(withText).indexOf(SectionText)
+    );
+    assert.ok(
+      types(withText).indexOf(SectionText) < types(withText).indexOf(SectionFAQ)
+    );
+    const plain = await children("sklyani");
+    assert.equal(
+      plain.find(({ type }) => type === SectionText).props.sections,
+      undefined
+    );
   });
 
   test(`a pipe landing is found only under pipes and breadcrumbs through them in ${locale}`, async (t) => {
@@ -395,20 +435,22 @@ for (const locale of LOCALES) {
     }
   });
 
-  test(`a landing page past the last one is not found in ${locale}`, async () => {
-    for (const [total, page] of [
-      [30, "5"],
-      [0, "2"]
+  test(`a landing page past the last one redirects to its last page in ${locale}`, async () => {
+    const path = `/${locale}/bong/bonhy/sklyani`;
+    // The fake Strapi counts pages of 24.
+    for (const [total, page, last] of [
+      [30, "5", `${path}?page=2`],
+      [0, "2", path]
     ]) {
       const route = loadRoute("sklyani", strapi({ total }));
       await assert.rejects(
         route.default(request(locale, { page })),
-        isNotFound
+        (error) => {
+          assert.deepEqual(redirectOf(error), { url: last, status: 308 });
+          return true;
+        }
       );
-      await assert.rejects(
-        route.generateMetadata(request(locale, { page })),
-        isNotFound
-      );
+      await route.generateMetadata(request(locale, { page }));
     }
   });
 

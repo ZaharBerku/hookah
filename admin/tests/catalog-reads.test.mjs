@@ -11,6 +11,7 @@ const require = createRequire(import.meta.url);
 const catalogMiddleware = require("../src/middlewares/catalog-reads.js");
 const { trackCatalogFields } = require("../src/storefront/catalog-execution.js");
 const { createReadQueue } = require("../src/storefront/read-queue.js");
+const { getRegistry } = require("../src/net/request-gate.js");
 const { Client } = require("pg");
 
 test("finishing a GraphQL response waits for every resolver that already started", async () => {
@@ -56,11 +57,12 @@ test("a full queue rejects immediately and skips disconnected and expired waiter
 });
 
 test("a single database connection stays available for native requests", async () => {
-  const middleware = catalogMiddleware({}, { strapi: { config: { get: () => 1 } } });
+  const middleware = catalogMiddleware({}, { strapi: fakeStrapi(1) });
   const ctx = {
     path: "/graphql",
     method: "POST",
     query: { storefront: "catalog" },
+    get: () => "Bearer shop",
     res: new EventEmitter(),
     set() {},
   };
@@ -70,24 +72,32 @@ test("a single database connection stays available for native requests", async (
   assert.equal(await middleware(ctx, () => "native"), "native");
 });
 
-const fakeStrapi = (poolMax = 10) => ({
-  config: { get: () => poolMax },
-  db: { dialect: { client: "sqlite" }, transaction: (run) => run({ trx: {} }) },
-  auth: { authenticate: async () => true },
-});
+const fakeStrapi = (poolMax = 10, authenticate = async () => true) => {
+  const strapi = {
+    config: { get: () => poolMax },
+    db: { dialect: { client: "sqlite" }, transaction: (run) => run({ trx: {} }) },
+    auth: { authenticate },
+  };
+  getRegistry(strapi).accept("shop");
+  return strapi;
+};
 
-const catalogRequest = (middleware, next, path = "/graphql") => {
+const catalogRequest = (middleware, next, path = "/graphql", { lane = "catalog", token = "shop" } = {}) => {
   const res = new EventEmitter();
   res.destroyed = false;
   const ctx = {
     path,
     method: "POST",
-    query: path === "/graphql" ? { storefront: "catalog" } : {},
+    query: path === "/graphql" ? { storefront: lane } : {},
+    get: (name) => (name === "authorization" && token ? `Bearer ${token}` : ""),
     res,
     state: {},
     headers: {},
     set(name, value) {
       this.headers[name.toLowerCase()] = value;
+    },
+    unauthorized() {
+      this.status = 401;
     },
   };
   return { res, ctx, done: Promise.resolve(middleware(ctx, next)).then(() => ctx) };
@@ -172,6 +182,90 @@ test("a catalog queue wait from the environment is capped at a minute", { timeou
   assert.equal((await waiting.done).status, 503);
   gate.resolve();
   await Promise.all(active.map(({ done }) => done));
+});
+
+const accepts = (valid, hold) => {
+  const calls = [];
+  const authenticate = async (ctx, next) => {
+    const token = ctx.get("authorization").split(" ")[1];
+    calls.push(token);
+    if (token !== "shop") await hold?.promise;
+    if (!valid.includes(token)) return ctx.unauthorized();
+    ctx.state.auth = { strategy: { name: "content-api-token" }, credentials: { lastUsedAt: new Date() } };
+    return next();
+  };
+  return { calls, authenticate };
+};
+
+test("a checkout read with an unknown token is authenticated before it takes a place in the queue", async () => {
+  const hold = Promise.withResolvers();
+  const { authenticate, calls } = accepts(["shop", "new"], hold);
+  const strapi = fakeStrapi(10, authenticate);
+  const middleware = catalogMiddleware({}, { strapi });
+  const run = Promise.withResolvers();
+  let passed = 0;
+  const next = async () => {
+    passed++;
+    await run.promise;
+  };
+  const send = (token) => catalogRequest(middleware, next, "/graphql", { lane: "checkout", token });
+  const invalid = Array.from({ length: 6 }, () => send("random"));
+  const unknown = send("new");
+  await new Promise(setImmediate);
+  const known = send("shop");
+  await new Promise(setImmediate);
+  assert.equal(passed, 1);
+  assert.equal(calls.at(-1), "shop");
+
+  hold.resolve();
+  for (const { done } of invalid) assert.equal((await done).status, 401);
+  assert.equal(passed, 1);
+  assert.equal(getRegistry(strapi).isKnown("random"), false);
+  assert.equal(getRegistry(strapi).isKnown("new"), true);
+  run.resolve();
+  await Promise.all([known.done, unknown.done]);
+  assert.equal(passed, 2);
+  assert.deepEqual(calls.filter((token) => token !== "shop"), ["random", "new", "new"]);
+});
+
+test("an invalid token gets its refusal even while the catalog queue is full", { timeout: 5000 }, async () => {
+  const { authenticate } = accepts(["shop"]);
+  const middleware = catalogMiddleware({}, { strapi: fakeStrapi(10, authenticate) });
+  const run = Promise.withResolvers();
+  const next = () => run.promise;
+  const reads = Array.from({ length: 51 }, () => catalogRequest(middleware, next));
+  assert.equal((await catalogRequest(middleware, next).done).status, 503);
+  assert.equal((await catalogRequest(middleware, next, "/graphql", { token: "random" }).done).status, 401);
+  assert.equal((await catalogRequest(middleware, next, "/graphql", { token: null }).done).status, 401);
+  run.resolve();
+  await Promise.all(reads.map(({ done }) => done));
+});
+
+test("a known token is authenticated once, inside the queue, and forgotten when Strapi refuses it", async () => {
+  const valid = ["shop"];
+  const { authenticate, calls } = accepts(valid);
+  const strapi = fakeStrapi(10, authenticate);
+  const middleware = catalogMiddleware({}, { strapi });
+  const run = Promise.withResolvers();
+  let passed = 0;
+  const next = () => {
+    passed++;
+    return run.promise;
+  };
+  const reads = Array.from({ length: 4 }, () => catalogRequest(middleware, next));
+  await new Promise(setImmediate);
+  assert.equal(passed, 3);
+  assert.equal(calls.length, 3);
+  run.resolve();
+  await Promise.all(reads.map(({ done }) => done));
+  assert.equal(passed, 4);
+  assert.equal(calls.length, 4);
+
+  valid.length = 0;
+  assert.equal((await catalogRequest(middleware, next).done).status, 401);
+  assert.equal(calls.length, 5);
+  assert.equal(passed, 4);
+  assert.equal(getRegistry(strapi).isKnown("shop"), false);
 });
 
 const catalogPath = "/graphql?storefront=catalog";

@@ -6,7 +6,7 @@ const { loadOrderView } = require("../api/order/utils/order-item-changes");
 const { ACTIVE, RECIPIENT_FIELDS } = require("../order-tracking/store");
 const { collectedPositions } = require("../order-tracking/collected");
 const {
-  dateSerial, incomeCells, marginPercent, positionRows, shippedProductIds, changeRows, paidDecision, packingDecision, partialCash,
+  dateSerial, incomeCells, marginPercent, positionRows, shippedProductIds, changeRows, markedPaid, paidDecision, packingDecision, partialCash,
 } = require("./model");
 const { readOrderReportConfig } = require("./settings");
 const { shipsFromKalyanchik } = require("./suppliers");
@@ -25,6 +25,9 @@ const ORDER_FIELDS = [
   "cancelReason",
   "promocode",
   "promocodeDiscount",
+  "paid",
+  "refund",
+  "refundAmount",
 ];
 
 const cellText = (value) => (value === undefined || value === null ? "" : String(value).trim());
@@ -111,6 +114,7 @@ const incomeBlocks = (cells) => [
   { column: "D", offset: 3, values: [cells.client, cells.items, cells.units, cells.total, cells.status] },
   { column: "P", offset: 15, values: [cells.documentId] },
   { column: "S", offset: 18, values: [cells.cancelReason] },
+  { column: "X", offset: 23, values: [cells.refunded] },
 ];
 
 const positionBlocks = (entry) => [
@@ -137,7 +141,7 @@ const changeValues = (entry) => [
 ];
 
 const SCANNED_BLOCKS = {
-  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "W"]],
+  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "X"]],
   [SHEET.positions]: [["A", "H"], ["J", "J"], ["M", "M"]],
   [SHEET.changes]: [["A", "K"]],
 };
@@ -217,7 +221,7 @@ const matchLegacy = (positions, legacy) => {
   const matched = positions.map(() => undefined);
   const take = (fits) =>
     positions.forEach((entry, index) => {
-      if (matched[index] !== undefined) return;
+      if (entry.position === "packing" || matched[index] !== undefined) return;
       const found = legacy.find(
         (candidate) => !used.has(candidate.row) && sameProduct(candidate.cells, entry) && fits(candidate.cells, entry)
       );
@@ -271,8 +275,9 @@ const syncLocked = async (strapi, client, {
   const positions = locatePositions(strapi, order, entries, sheets[SHEET.positions]);
 
   const incomeWrites = blockWrites(SHEET.income, income.row, income.current, incomeBlocks(cells));
-  const partial = collected.length > 0;
-  const paid = paidDecision({ status: cells.status, cell: income.paid, lastWritten: income.lastPaid, partial, live });
+  const payment = { status: cells.status, paid: Boolean(order.paid), refund: order.refund };
+  const partial = collected.length > 0 && !markedPaid(payment);
+  const paid = paidDecision({ ...payment, cell: income.paid, lastWritten: income.lastPaid, partial, live });
   if (paid.write) {
     incomeWrites.push({ range: writeRange(SHEET.income, "I", income.row, 1), values: [[paid.value]] });
     if (income.lastPaid !== paid.value) {
@@ -342,13 +347,14 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     const view = await loadOrderView(strapi, order.id, db);
     const changes = await loadChanges(strapi, db, order.id);
     const entries = positionRows(order, view);
-    const productIds = entries.map((entry) => Number(entry.productId));
+    const products = entries.filter((entry) => entry.position !== "packing");
+    const productIds = products.filter((entry) => entry.promoPricing?.status !== "cost").map((entry) => Number(entry.productId));
     const purchasePrices = await loadPurchasePrices(strapi, db, productIds);
     const { packingFee: fee } = readOrderReportConfig(strapi);
     const packingFee = fee > 0 && (await shipsFromKalyanchik(strapi, db, shippedProductIds(order))) ? fee : 0;
     const { live, positions } = await collectedPositions(strapi, db, order);
     const received = live && ACTIVE.includes(order.orderStatus)
-      ? entries.filter((entry) => entry.quantity > 0 && positions.includes(entry.position)) : [];
+      ? products.filter((entry) => entry.quantity > 0 && positions.includes(entry.position)) : [];
     const collected = received.map((entry) => entry.position);
     const chargePacking = await shipsFromKalyanchik(strapi, db, received.map((entry) => entry.productId));
     try {

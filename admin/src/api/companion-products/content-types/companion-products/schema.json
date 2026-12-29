@@ -23,6 +23,11 @@
       "type": "component",
       "component": "companion.rule",
       "repeatable": true
+    },
+    "excluded": {
+      "type": "component",
+      "component": "companion.pick",
+      "repeatable": true
     }
   }
 }

@@ -1,3 +1,4 @@
+import { articleFaqPlainText } from "@/utils/articleFaqText";
 import { replaceS3WithCDN } from "@/utils/helpers/replaceS3WithCDN";
 import type {
   Article,
@@ -45,7 +46,7 @@ export const articleJsonLd = (locale: ArticleLocale, article: Article) => {
   };
 };
 
-export const articleFaqJsonLd = (faq: ArticleFaq[]) =>
+export const articleFaqJsonLd = (faq: ArticleFaq[], locale: ArticleLocale) =>
   faq.length
     ? {
         "@context": "https://schema.org",
@@ -53,7 +54,10 @@ export const articleFaqJsonLd = (faq: ArticleFaq[]) =>
         mainEntity: faq.map(({ question, answer }) => ({
           "@type": "Question",
           name: question,
-          acceptedAnswer: { "@type": "Answer", text: answer }
+          acceptedAnswer: {
+            "@type": "Answer",
+            text: articleFaqPlainText(answer, locale)
+          }
         }))
       }
     : null;

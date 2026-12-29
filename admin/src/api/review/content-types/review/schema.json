@@ -92,6 +92,16 @@
           "searchable": false,
           "sortable": false
         }
+      },
+      "visibilityNote": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
       }
     }
   },
@@ -159,6 +169,10 @@
     },
     "messageText": {
       "type": "text",
+      "private": true
+    },
+    "visibilityNote": {
+      "type": "string",
       "private": true
     }
   }

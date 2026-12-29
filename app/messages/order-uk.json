@@ -1,0 +1,14 @@
+{
+  "processing": "В обробці",
+  "costMode": "за закупівельною ціною",
+  "packing": "Пакування",
+  "lineTotal": "Сума",
+  "payable": "До сплати",
+  "currency": "грн",
+  "discount": "Знижка",
+  "promo": "Промокод",
+  "noPromo": "Відсутній",
+  "gross": "Загальна сума",
+  "promoDiscount": "Знижка промокода",
+  "discountedTotal": "Загальна сума зі знижкою"
+}

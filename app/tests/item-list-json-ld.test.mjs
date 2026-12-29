@@ -8,7 +8,7 @@ const BASE = "https://hookahstore.com.ua";
 const S3 = "https://strapi-hookah-images.s3.us-east-1.amazonaws.com";
 const CDN = "https://d2l5za98n7intq.cloudfront.net";
 
-const { productItemListJsonLd } = createLoader({})(
+const { cityItemListJsonLd, productItemListJsonLd } = createLoader({})(
   resolve(src, "utils/seo/itemListJsonLd.ts")
 );
 
@@ -166,4 +166,43 @@ test("pods never enter the list, even with a discount set", (t) => {
   assert.equal(schema.numberOfItems, 1);
   assert.equal(schema.itemListElement[0].item.name, "Karma 0.2");
   assert.equal(schema.itemListElement[0].item.offers.price, 3600);
+});
+
+test("city lists keep only routable card URLs in order without offers", (t) => {
+  withBase(t);
+  const pod = product({
+    category: relation({ name: "pod" }),
+    type: relation({ slugType: "pod-systemy" }),
+    brand: relation({ slug: "elf-bar" }),
+    compositeId: "2359-elfx"
+  });
+  const list = cityItemListJsonLd("uk", [
+    pod,
+    product({ brand: null }),
+    product()
+  ]);
+  assert.equal(list["@context"], "https://schema.org");
+  assert.equal(list["@type"], "ItemList");
+  assert.equal(list.numberOfItems, 2);
+  assert.deepEqual(list.itemListElement, [
+    {
+      "@type": "ListItem",
+      position: 1,
+      url: BASE + "/uk/pod/pod-systemy/elf-bar/2359-elfx"
+    },
+    {
+      "@type": "ListItem",
+      position: 2,
+      url: BASE + "/uk/hookah/karma/12-karma-0-2"
+    }
+  ]);
+  assert.equal(cityItemListJsonLd("ru", []), undefined);
+  assert.equal(
+    cityItemListJsonLd("uk", [null, product({ compositeId: undefined })]),
+    undefined
+  );
+  assert.equal(
+    cityItemListJsonLd("ru", [pod]).itemListElement[0].url,
+    BASE + "/ru/pod/pod-systemy/elf-bar/2359-elfx"
+  );
 });

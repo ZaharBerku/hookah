@@ -115,6 +115,11 @@ export async function startStrapi({ name = "app", listen = false, seedLocalesBef
     created = createSqliteDatabase(database);
   }
 
+  const previousPassSecret = process.env.ADMIN_PASS_SECRET;
+  const restorePassSecret = () => {
+    if (previousPassSecret === undefined) delete process.env.ADMIN_PASS_SECRET;
+    else process.env.ADMIN_PASS_SECRET = previousPassSecret;
+  };
   for (const key of DATABASE_KEYS) process.env[key] = "";
   Object.assign(process.env, {
     ENV_PATH: "/dev/null",
@@ -133,6 +138,7 @@ export async function startStrapi({ name = "app", listen = false, seedLocalesBef
     STRAPI_PLUGIN_I18N_INIT_LOCALE_CODE: LOCALES[0],
     MCP_ENABLED: "false",
     BROWSER: "false",
+    ADMIN_PASS_SECRET: "",
     ...appEnv,
     ...created.env,
   });
@@ -164,12 +170,14 @@ export async function startStrapi({ name = "app", listen = false, seedLocalesBef
       url = `http://127.0.0.1:${strapi.server.httpServer.address().port}`;
     }
   } catch (error) {
+    restorePassSecret();
     await strapi.destroy().catch(() => {});
     await created.drop();
     throw error;
   }
 
   const stop = async () => {
+    restorePassSecret();
     try {
       await strapi.destroy();
     } finally {
@@ -180,8 +188,9 @@ export async function startStrapi({ name = "app", listen = false, seedLocalesBef
   return { strapi, dialect: serverUrl ? "postgres" : "sqlite", url, stop };
 }
 
-/** Creates a super admin and returns a fetch helper for the admin API. */
-export async function adminClient(strapi, url, { role } = {}) {
+/** Creates a super admin and returns a fetch helper for the admin API; `pass` is the admin pass to send, if it is on. */
+export async function adminClient(strapi, url, { role, pass } = {}) {
+  const passHeaders = pass ? { "x-admin-pass": pass } : {};
   const email = `admin-${Date.now()}-${randomBytes(4).toString("hex")}@example.com`;
   const password = "Test-password-1";
   const roleId = role ?? (await strapi.service("admin::role").getSuperAdmin()).id;
@@ -195,7 +204,7 @@ export async function adminClient(strapi, url, { role } = {}) {
   });
   const login = await fetch(`${url}/admin/login`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...passHeaders },
     body: JSON.stringify({ email, password }),
   });
   const { data } = await login.json();
@@ -207,6 +216,7 @@ export async function adminClient(strapi, url, { role } = {}) {
       headers: {
         authorization: `Bearer ${token}`,
         "content-type": "application/json",
+        ...passHeaders,
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });

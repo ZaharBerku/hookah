@@ -310,7 +310,7 @@ const totalsData = (landings) =>
   Object.fromEntries(
     [
       ...Array.from({ length: 7 }, (_, index) => `t${index}`),
-      ...Array.from({ length: 10 }, (_, index) => `l${index}`)
+      ...Array.from({ length: 11 }, (_, index) => `l${index}`)
     ].map((alias, index) => [
       alias,
       { meta: { pagination: { total: landings[index - 7] ?? 0 } } }

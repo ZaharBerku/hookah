@@ -25,5 +25,7 @@ export async function listingTypeTitle(
     category,
     type
   );
+  const phrase = entry?.brandListingTitle;
+  if (typeof phrase === "string") return phrase;
   return entry?.title as string | undefined;
 }

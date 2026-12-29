@@ -1,6 +1,7 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
 import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
+import { SectionText } from "@/componets/organisms/SectionText";
 import { ProductsPage } from "@/componets/pages/ProductsPage";
 import { GET_TYPES_BY_SLUG_QUERY } from "@/query/type";
 import { getMessages } from "next-intl/server";
@@ -11,7 +12,7 @@ import {
   listPageHeading,
   listPageText
 } from "@/lib/listPageText";
-import { listingFilterMissing } from "@/lib/listingFilter";
+import { listingFilter } from "@/lib/listingFilter";
 import { getListingRobots } from "@/lib/listingRobots";
 import {
   type ListSearchParams,
@@ -22,7 +23,10 @@ import { requireListingType } from "@/lib/requireListingType";
 import { cachedQuery } from "@/lib/server";
 import { landingOf } from "@/utils/catalog/bong";
 import { encodeFilterPage } from "@/utils/catalog/filterPageKey";
-import { getLandingMessages } from "@/utils/catalog/listingType";
+import {
+  getLandingMessages,
+  typeTextSections
+} from "@/utils/catalog/listingType";
 import { checkImageFormat, getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
@@ -46,6 +50,7 @@ type LandingTexts = {
   name: string;
   title: string;
   Metadata: { title: string; description: string };
+  sections?: unknown;
   faq: unknown;
 };
 
@@ -75,15 +80,16 @@ export async function landingListingPage(
   const { type } = params;
   const { landing, entry } = await requireLanding(locale, type, slug);
   const page = `/bong/${type}`;
-  const [initialList, filterMissing] = await Promise.all([
+  const [initialList, filter] = await Promise.all([
     getInitialProductList({
       locale,
       searchParams,
       category: Category.BONG,
       type,
-      landing: landing.filter
+      landing: landing.filter,
+      path: `bong/${type}/${slug}`
     }),
-    listingFilterMissing({ locale, page, type, searchParams })
+    listingFilter({ locale, category: Category.BONG, page, type, searchParams })
   ]);
 
   const breadcrumbs = await getBreadcrumbProps(
@@ -101,7 +107,6 @@ export async function landingListingPage(
         }
       />
       <Breadcrumb {...breadcrumbs} />
-      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       <ProductsPage
         initialList={initialList}
         loading={false}
@@ -116,8 +121,13 @@ export async function landingListingPage(
         type={type}
         landing={landing.filter}
         defaultPageFilter={encodeFilterPage(page)}
-        filterMissing={filterMissing}
+        filterMissing={filter.filterMissing}
+        initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
+      {isLaterListPage(searchParams) ? null : (
+        <SectionText sections={typeTextSections(entry)} locale={locale} />
+      )}
       {isLaterListPage(searchParams) ? null : (
         <SectionFAQ
           nameTranslations={`Bong.Types.${type}.Landings.${slug}`}

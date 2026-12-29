@@ -8,6 +8,7 @@ import { SKIP_REASON, adminClient, createTestImage, startStrapi } from "./suppor
 const require = createRequire(import.meta.url);
 const { productKind } = require("../src/companions/kind.js");
 const { marginShare } = require("../src/companions/graphql.js");
+const { getRegistry } = require("../src/net/request-gate.js");
 const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
 
 const PRODUCT = "api::product.product";
@@ -256,7 +257,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     const source = await createProduct("Кальян Private", "hookah");
     const a = await createProduct("Private A");
     await publishRules([["hookah-full", [a]]]);
-    assert.ok((await query(source, "uk", "")).errors);
+    assert.equal((await query(source, "uk", "")).errors?.[0].extensions.code, "UNAUTHORIZED");
     const viaAdmin = await query(source, "uk", null, admin);
     assert.ok(viaAdmin.status >= 400 || viaAdmin.body.errors, JSON.stringify(viaAdmin.body));
     assert.deepEqual(await names(source), ["Private A"]);
@@ -275,6 +276,9 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
       data: { username: "shopper", email: "shopper@example.com", provider: "local", confirmed: true, role: authenticated.id },
     });
     const jwt = await strapi.plugin("users-permissions").service("jwt").issue({ id: user.id });
+    assert.equal((await query(source, "uk", jwt)).errors?.[0].extensions.code, "UNAUTHORIZED");
+    // Past the gate the resolver still refuses a user on its own.
+    getRegistry(strapi).accept(jwt);
     assert.match(JSON.stringify(await query(source, "uk", jwt)), /Forbidden/);
   });
 
@@ -447,6 +451,41 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     await expectRefresh(1, () => companions.update({ status: "published", data: { rules } }));
     await expectRefresh(1, () => companions.unpublish({}));
     await expectRefresh(0, () => companions.unpublish({}));
+  });
+
+  test("a blacklisted product is never offered, not even as the pick itself", async () => {
+    const source = await createProduct("Шахта Blacklist", "hookah");
+    const cheap = await createProduct("Hose Cheap", "accessory", 2, { price: 43, purchasePrice: 19 });
+    const silicone = await createProduct("Hose Silicone", "accessory", 2, { purchasePrice: 70 });
+    const soldOut = await createProduct("Hose Sold", "accessory", 0, { purchasePrice: 90 });
+    const rules = [{ kind: "hookah-shaft", products: picks([cheap.documentId]) }];
+    const save = (excluded) =>
+      companions.update({ status: "published", data: { rules, excluded: picks(excluded.map((p) => p.documentId)) } });
+    try {
+      await save([]);
+      assert.deepEqual(await names(source), ["Hose Cheap"]);
+      await expectRefresh(1, () => save([cheap]));
+      assert.deepEqual(await names(source), ["Hose Silicone"]);
+      await save([cheap, silicone]);
+      assert.deepEqual(await names(source), []);
+      await companions.update({ data: { excluded: [] } });
+      assert.deepEqual(await names(source), [], "a draft does not change the storefront");
+
+      const path = "/content-manager/single-types/" + COMPANIONS;
+      const saved = await admin("PUT", path, { rules, excluded: picks([silicone.documentId, soldOut.documentId]) });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      const opened = (await admin("GET", path)).body.data;
+      assert.deepEqual(
+        opened.excluded.map((pick) => pick.targetDocumentId),
+        [silicone.documentId, soldOut.documentId]
+      );
+      const { contentType } = (await admin("GET", "/content-manager/content-types/" + COMPANIONS + "/configuration")).body.data;
+      assert.match(contentType.metadatas.excluded.edit.label, /Чорний список/);
+      assert.ok(contentType.layouts.edit.flat().some((field) => field.name === "excluded"));
+    } finally {
+      await save([]);
+      for (const { documentId } of [cheap, silicone, soldOut]) await products().delete({ documentId, locale: "*" });
+    }
   });
 
   test("each pick is replaced by the most profitable product of its kind in stock", async () => {

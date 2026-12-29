@@ -30,7 +30,8 @@ export default async function NewProducts(props: {
     locale: params.locale,
     searchParams,
     query: GET_NEW_PRODUCTS_QUERY,
-    defaultFilter: PROMO_LIST_FILTER
+    defaultFilter: PROMO_LIST_FILTER,
+    path: "new-products"
   });
 
   const breadcrumbs = await getBreadcrumbProps(params.locale, [

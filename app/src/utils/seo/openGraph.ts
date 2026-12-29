@@ -1,5 +1,7 @@
 export const SITE_NAME = "Hookah Store";
 
+export const STORE_EMAIL = "hookahstore.com.ua@gmail.com";
+
 export const SITE_OPEN_GRAPH_IMAGE_URL =
   "https://hookahstore.com.ua/og-image.png";
 

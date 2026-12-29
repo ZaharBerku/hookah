@@ -72,8 +72,9 @@ const Autocomplete = forwardRef<HTMLInputElement, AutocompleteProps>(
     const handleCloseOnBlur = () => {
       handleCloseList();
       const hasOption = options.some((option) => option.label === value);
-      if (!hasOption) {
+      if (!hasOption && value) {
         setValue("");
+        setCurrentValue?.("");
       }
     };
 

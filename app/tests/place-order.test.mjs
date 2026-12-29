@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { beforeEach, test } from "node:test";
+import { inspect } from "node:util";
 
+import { createFakeCms, refusedByTelegram } from "./helpers/fake-cms.mjs";
 import { load, src } from "./helpers/load-ts.mjs";
 
-const { placeOrder, sweepUnnotifiedOrders } = load(
-  resolve(src, "lib/placeOrder.ts")
-);
+const { placeOrder } = load(resolve(src, "lib/placeOrder.ts"));
+const { sweepUnnotifiedOrders } = load(resolve(src, "lib/orderNotifier.ts"));
 const { buildOrderMessages } = load(resolve(src, "lib/orderMessage.ts"));
 const HEADER = "🔄 В обробці";
 
@@ -144,19 +145,21 @@ const accepted = (notified, receipt = bambooReceipt) => ({
   ...(receipt && { receipt })
 });
 
+const BUSY = { notified: false, delivery: { state: "busy" } };
+const ALREADY_NOTIFIED = { notified: true, delivery: { state: "none" } };
+
 let calls;
 let messages;
-let notifications;
-let marked;
-let markedPosts;
-let claims;
+let cms;
 let claimResponse;
 let unnotifiedResponse;
 let createResponse;
 let catalogue;
 let lookupResponse;
 
-const deps = (extra = {}) => ({
+const registered = () => cms.registered.map(({ orderId }) => orderId);
+
+const deps = (extra = {}, delivery = {}) => ({
   graphql: async (query, variables) => {
     const text = print(query);
     calls.push({ text, variables });
@@ -186,23 +189,14 @@ const deps = (extra = {}) => ({
       ? createResponse(variables)
       : createResponse;
   },
-  notify: async (parts) => {
-    notifications.push(parts);
-    messages.push(...parts);
-    return parts.map((text, index) => ({
-      messageId: 500 + messages.length - parts.length + index,
-      text
-    }));
-  },
-  claimNotification: async (orderId) => {
-    claims.push(orderId);
-    return typeof claimResponse === "function"
-      ? claimResponse(orderId)
-      : claimResponse;
-  },
-  markNotified: async (orderId, posts) => {
-    marked.push(orderId);
-    markedPosts.push(posts);
+  delivery: {
+    claimNotification: async (orderId, claim) =>
+      claimResponse?.(orderId) ?? cms.claim(orderId, claim),
+    sendPart: async (text) => 500 + messages.push(text),
+    recordPart: cms.record,
+    callMs: 1,
+    timeLeft: () => 60_000,
+    ...delivery
   },
   now: () => new Date("2026-01-02T03:04:05.000Z"),
   ...extra
@@ -214,12 +208,9 @@ const noOrderFound = { data: { orders: { data: [] } } };
 beforeEach(() => {
   calls = [];
   messages = [];
-  notifications = [];
-  marked = [];
-  markedPosts = [];
-  claims = [];
-  claimResponse = { claimed: true, notified: false };
-  unnotifiedResponse = { data: { orders: { data: [] } } };
+  cms = createFakeCms();
+  claimResponse = undefined;
+  unnotifiedResponse = unnotified();
   createResponse = storedOrder();
   catalogue = {
     uk: [...products, legacyProduct],
@@ -255,13 +246,13 @@ test("creates the order from database ids and notifies from the stored order", a
     publishedAt: "2026-01-02T03:04:05.000Z"
   });
   assert.equal(messages.length, 1);
-  assert.deepEqual(marked, ["7"]);
+  assert.deepEqual(registered(), ["7"]);
   assert.match(
     messages[0],
     /^🔄 В обробці\n\s+№ 7\n\s+🔔 <b>Нове замовлення<\/b>/
   );
   assert.match(messages[0], /<b>Назва:<\/b> Bamboo/);
-  assert.match(messages[0], /<b>Ціна:<\/b>  300грн/);
+  assert.match(messages[0], /<b>Ціна:<\/b> {2}300грн/);
   assert.match(messages[0], /<b>Знижка:<\/b> 10%/);
   assert.match(messages[0], /Загальна сума:<\/b> 600 грн/);
   assert.match(messages[0], /Загальна сума зі знижкою:<\/b> 540 грн/);
@@ -547,11 +538,14 @@ test("a Telegram failure does not fail an order that was recorded", async (t) =>
   t.mock.method(console, "error", () => {});
   const result = await placeOrder(
     request(),
-    deps({
-      notify: async () => {
-        throw new Error("telegram down");
+    deps(
+      {},
+      {
+        sendPart: async () => {
+          throw refusedByTelegram();
+        }
       }
-    })
+    )
   );
   assert.deepEqual(result, {
     status: 200,
@@ -559,9 +553,9 @@ test("a Telegram failure does not fail an order that was recorded", async (t) =>
   });
   assert.match(
     console.error.mock.calls[0].arguments[0],
-    /Order 7 not notified/
+    /Order 7: part 1 was not sent/
   );
-  assert.deepEqual(marked, []);
+  assert.deepEqual(registered(), []);
 });
 
 test("the message keeps the layout the owner receives", () => {
@@ -830,7 +824,7 @@ test("a replay with a different item set is a conflict and creates nothing", asy
   });
   assert.equal(created().length, 0);
   assert.equal(messages.length, 1);
-  assert.deepEqual(marked, ["7"]);
+  assert.deepEqual(registered(), ["7"]);
 });
 
 test("the same items in another order or split across lines are the same request", async () => {
@@ -902,6 +896,10 @@ test("an unreserved order past the reservation window is reported as failed", as
     status: 409,
     body: { error: "ORDER_FAILED" }
   });
+  assert.deepEqual(await placeOrder(request({ replayOnly: true }), deps()), {
+    status: 409,
+    body: { error: "ORDER_FAILED" }
+  });
   lookupResponse = lookupWith("2026-01-02T03:03:35.000Z");
   assert.deepEqual(await placeOrder(request(), deps()), {
     status: 409,
@@ -909,7 +907,7 @@ test("an unreserved order past the reservation window is reported as failed", as
   });
   assert.equal(created().length, 0);
   assert.deepEqual(messages, []);
-  assert.deepEqual(claims, []);
+  assert.deepEqual(cms.claims, []);
 });
 
 test("a duplicate key whose winner is still reserving answers retry-later", async () => {
@@ -1017,8 +1015,8 @@ test("a replay of a completed order asks for a new order instead of confirming t
     assert.equal(created().length, 0);
   }
   assert.deepEqual(messages, []);
-  assert.deepEqual(claims, []);
-  assert.deepEqual(marked, []);
+  assert.deepEqual(cms.claims, []);
+  assert.deepEqual(registered(), []);
 });
 
 test("a replay of a day-old accepted order asks for a new order instead of confirming it again", async () => {
@@ -1193,7 +1191,7 @@ test("a lookup forbidden for the token is logged and does not block the order", 
     data: { orders: null },
     errors: [
       {
-        message: "Forbidden access",
+        message: "Forbidden access for private-buyer",
         extensions: {
           code: "FORBIDDEN",
           error: { name: "ForbiddenError", details: {} }
@@ -1207,6 +1205,10 @@ test("a lookup forbidden for the token is logged and does not block the order", 
   assert.ok(
     logged.some(([text]) => /lacks the Order "find" permission/.test(text))
   );
+  assert.doesNotMatch(inspect(logged, { depth: null }), /private-buyer/);
+  const lookup = await placeOrder(request({ replayOnly: true }), deps());
+  assert.deepEqual(lookup, { status: 502, body: { error: "UPSTREAM_ERROR" } });
+  assert.equal(created().length, 1);
 });
 
 test("rejected attempts that reach Strapi use a budget they never get back", async () => {
@@ -1292,7 +1294,7 @@ test("a replay of an order that was never notified sends it once and marks it", 
   const result = await placeOrder(request(), deps());
   assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.equal(messages.length, 1);
-  assert.deepEqual(marked, ["7"]);
+  assert.deepEqual(registered(), ["7"]);
 });
 
 test("a replay of a confirmed order is accepted like an open one", async () => {
@@ -1311,7 +1313,7 @@ test("a replay of an order that was already notified sends nothing", async () =>
   const result = await placeOrder(request(), deps());
   assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.deepEqual(messages, []);
-  assert.deepEqual(marked, []);
+  assert.deepEqual(registered(), []);
 });
 
 test("a conflict on an order that was already notified sends nothing", async () => {
@@ -1323,86 +1325,56 @@ test("a conflict on an order that was already notified sends nothing", async () 
   assert.equal(result.status, 409);
   assert.equal(result.body.orderId, "7");
   assert.deepEqual(messages, []);
-  assert.deepEqual(marked, []);
+  assert.deepEqual(registered(), []);
 });
 
-test("a failed notification stays unmarked and is retried once its claim expires", async (t) => {
+test("a refused notification stays unmarked and is sent by the next attempt", async (t) => {
   t.mock.method(console, "error", () => {});
   lookupReturns(existingOrder());
-  const claimTtlMs = 2 * 60 * 1000;
-  let clock = Date.parse("2026-01-02T03:04:05.000Z");
-  let claimedAt = null;
-  claimResponse = () => {
-    if (claimedAt !== null && clock - claimedAt < claimTtlMs) {
-      return { claimed: false, notified: false };
-    }
-    claimedAt = clock;
-    return { claimed: true, notified: false };
-  };
   let telegramUp = false;
-  const flaky = deps({
-    notify: async (parts) => {
-      if (!telegramUp) throw new Error("telegram down");
-      messages.push(...parts);
+  const flaky = deps(
+    {},
+    {
+      sendPart: async (text) => {
+        if (!telegramUp) throw refusedByTelegram();
+        return 500 + messages.push(text);
+      }
     }
-  });
+  );
   const first = await placeOrder(request(), flaky);
   assert.deepEqual(first.body, accepted(false));
-  assert.deepEqual(marked, []);
-  assert.match(
-    console.error.mock.calls[0].arguments[0],
-    /Order 7 not notified/
-  );
+  assert.deepEqual(registered(), []);
   telegramUp = true;
-  clock += 1000;
-  const immediate = await placeOrder(request(), flaky);
-  assert.deepEqual(immediate.body, accepted(false));
-  assert.deepEqual(messages, []);
-  assert.deepEqual(marked, []);
-  clock += claimTtlMs;
   const later = await placeOrder(request(), flaky);
   assert.deepEqual(later.body, accepted(true));
   assert.equal(messages.length, 1);
-  assert.deepEqual(marked, ["7"]);
-  assert.deepEqual(claims, ["7", "7", "7"]);
+  assert.deepEqual(registered(), ["7"]);
+  assert.deepEqual(cms.claims, ["7", "7"]);
 });
 
-test("the posts notify returned are handed to markNotified unchanged", async () => {
-  const sent = [
-    { messageId: 901, text: "first post" },
-    { messageId: 902, text: "second post" }
-  ];
-  const result = await placeOrder(
-    request(),
-    deps({
-      notify: async () => sent
-    })
-  );
-  assert.deepEqual(result, { status: 200, body: accepted(true) });
-  assert.deepEqual(marked, ["7"]);
-  assert.deepEqual(markedPosts, [sent]);
-});
-
-test("an empty list of posts still marks the order notified", async () => {
-  const result = await placeOrder(request(), deps({ notify: async () => [] }));
-  assert.deepEqual(result, { status: 200, body: accepted(true) });
-  assert.deepEqual(marked, ["7"]);
-  assert.deepEqual(markedPosts, [[]]);
-});
-
-test("a notify that throws leaves the order unmarked", async (t) => {
+test("a notification with an unknown outcome is not sent again by a replay", async (t) => {
   t.mock.method(console, "error", () => {});
-  const result = await placeOrder(
-    request(),
-    deps({
-      notify: async () => {
-        throw new Error("telegram down");
+  lookupReturns(existingOrder());
+  const lost = deps(
+    {},
+    {
+      sendPart: async (text) => {
+        messages.push(text);
+        throw new Error("Telegram request timed out");
       }
-    })
+    }
   );
-  assert.deepEqual(result.body, accepted(false));
-  assert.deepEqual(marked, []);
-  assert.deepEqual(markedPosts, []);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const result = await placeOrder(request(), lost);
+    assert.deepEqual(result, { status: 200, body: accepted(false) });
+  }
+  assert.equal(messages.length, 1);
+  assert.deepEqual(cms.claims, ["7", "7"]);
+  assert.deepEqual(registered(), []);
+  assert.match(
+    console.error.mock.calls.at(-1).arguments[0],
+    /Order 7: it is not known whether part 1 is in the channel/
+  );
 });
 
 test("the posts link to the admin page by document id", async () => {
@@ -1411,6 +1383,7 @@ test("the posts link to the admin page by document id", async () => {
     for (const url of ["https://cms.example.com", "https://cms.example.com/"]) {
       process.env.STRAPI_URL = url;
       messages = [];
+      cms = createFakeCms();
       await placeOrder(request(), deps());
       assert.match(
         messages[0],
@@ -1421,6 +1394,7 @@ test("the posts link to the admin page by document id", async () => {
     }
     delete process.env.STRAPI_URL;
     messages = [];
+    cms = createFakeCms();
     await placeOrder(request(), deps());
     assert.doesNotMatch(messages[0], /Відкрити в адмінці|<a /);
     assert.doesNotMatch(messages[0], /127\.0\.0\.1/);
@@ -1445,28 +1419,28 @@ test("a stored order without a document id gets no admin link", async () => {
   }
 });
 
-test("a failed mark does not fail the order and is logged with the order id", async (t) => {
+test("an outcome that could not be saved does not fail the order and is logged with the message id", async (t) => {
   t.mock.method(console, "error", () => {});
   const result = await placeOrder(
     request(),
-    deps({
-      markNotified: async () => {
-        throw new Error("strapi down");
+    deps(
+      {},
+      {
+        recordPart: async () => {
+          throw new Error("strapi down");
+        }
       }
-    })
+    )
   );
-  assert.deepEqual(result, { status: 200, body: accepted(true) });
-  assert.match(console.error.mock.calls[0].arguments[0], /Order 7 /);
-  assert.match(console.error.mock.calls[0].arguments[0], /notifiedAt/);
+  assert.deepEqual(result, { status: 200, body: accepted(false) });
+  assert.equal(messages.length, 1);
+  assert.match(
+    console.error.mock.calls[0].arguments[0],
+    /Order 7: .*not confirmed whether the outcome of part 1 is saved\. .*message 501\b/
+  );
 });
 
 test("a create and a replay racing on one order send it once", async () => {
-  const claimed = new Set();
-  claimResponse = (orderId) => {
-    const first = !claimed.has(orderId);
-    claimed.add(orderId);
-    return { claimed: first, notified: false };
-  };
   const replayDeps = deps();
   lookupReturns(existingOrder());
   const replay = placeOrder(request(), replayDeps);
@@ -1477,24 +1451,24 @@ test("a create and a replay racing on one order send it once", async () => {
     results.map(({ status }) => status),
     [200, 200]
   );
-  assert.equal(notifications.length, 1);
-  assert.deepEqual(marked, ["7"]);
-  assert.deepEqual(claims, ["7", "7"]);
+  assert.equal(messages.length, 1);
+  assert.deepEqual(registered(), ["7"]);
+  assert.deepEqual(cms.claims, ["7", "7"]);
 });
 
 test("a notification claimed by another request is not sent again", async () => {
-  claimResponse = { claimed: false, notified: false };
+  claimResponse = () => BUSY;
   const result = await placeOrder(request(), deps());
   assert.deepEqual(result, {
     status: 200,
     body: accepted(false)
   });
   assert.deepEqual(messages, []);
-  assert.deepEqual(marked, []);
+  assert.deepEqual(registered(), []);
 });
 
 test("a notification that another request already delivered counts as notified", async () => {
-  claimResponse = { claimed: false, notified: true };
+  claimResponse = () => ALREADY_NOTIFIED;
   const result = await placeOrder(request(), deps());
   assert.deepEqual(result.body, accepted(true));
   assert.deepEqual(messages, []);
@@ -1504,17 +1478,20 @@ test("a notification that cannot be claimed is not sent and is logged", async (t
   t.mock.method(console, "error", () => {});
   const result = await placeOrder(
     request(),
-    deps({
-      claimNotification: async () => {
-        throw new Error("strapi down");
+    deps(
+      {},
+      {
+        claimNotification: async () => {
+          throw new Error("strapi down");
+        }
       }
-    })
+    )
   );
   assert.deepEqual(result.body, accepted(false));
   assert.deepEqual(messages, []);
   assert.match(
     console.error.mock.calls[0].arguments[0],
-    /Order 7 not notified: the notification could not be claimed/
+    /Order 7 not notified: claim-notification failed\. Nothing was sent/
   );
 });
 
@@ -1523,25 +1500,27 @@ const httpError = (status) =>
     status
   });
 
-test("a claim refused for a missing permission or route still sends and marks the order", async (t) => {
+// An unclaimed post can duplicate one that another sender is delivering, so the order waits for the permission.
+test("a claim refused for a missing permission or route sends nothing and keeps the order accepted", async (t) => {
   for (const status of [403, 404, 405]) {
     t.mock.method(console, "error", () => {});
-    messages = [];
-    marked = [];
     const result = await placeOrder(
       request(),
-      deps({
-        claimNotification: async () => {
-          throw httpError(status);
+      deps(
+        {},
+        {
+          claimNotification: async () => {
+            throw httpError(status);
+          }
         }
-      })
+      )
     );
     assert.deepEqual(result, {
       status: 200,
-      body: accepted(true)
+      body: accepted(false)
     });
-    assert.equal(messages.length, 1);
-    assert.deepEqual(marked, ["7"]);
+    assert.deepEqual(messages, []);
+    assert.deepEqual(registered(), []);
     const [logged] = console.error.mock.calls.at(-1).arguments;
     assert.match(logged, new RegExp(`answered ${status}`));
     assert.match(logged, /claimNotification/);
@@ -1555,85 +1534,106 @@ test("a claim that times out or fails on the server is not sent", async (t) => {
   for (const failure of [httpError(500), httpError(503), timeout]) {
     const result = await placeOrder(
       request(),
-      deps({
-        canSweep: () => true,
-        claimNotification: async () => {
-          throw failure;
+      deps(
+        { canSweep: () => true },
+        {
+          claimNotification: async () => {
+            throw failure;
+          }
         }
-      })
+      )
     );
     assert.deepEqual(result.body, accepted(false));
   }
   assert.deepEqual(messages, []);
-  assert.deepEqual(marked, []);
+  assert.deepEqual(registered(), []);
   assert.equal(sweepCalls().length, 0);
 });
 
-test("a claim lost to another sender is not sent even when claims work", async () => {
-  claimResponse = { claimed: false, notified: false };
+test("an order that another sender holds is left to it", async () => {
+  claimResponse = () => BUSY;
   const result = await placeOrder(request(), deps({ canSweep: () => true }));
   assert.deepEqual(result.body, accepted(false));
   assert.deepEqual(messages, []);
-  assert.deepEqual(marked, []);
+  assert.deepEqual(registered(), []);
 });
 
-test("without a claim permission the sweep still recovers older orders", async (t) => {
+test("without a claim permission older orders are left for a later sweep", async (t) => {
   t.mock.method(console, "error", () => {});
   unnotifiedResponse = unnotified("3");
   const result = await placeOrder(
     request(),
-    deps({
-      canSweep: () => true,
-      claimNotification: async () => {
-        throw httpError(403);
+    deps(
+      { canSweep: () => true },
+      {
+        claimNotification: async () => {
+          throw httpError(403);
+        }
       }
-    })
+    )
   );
-  assert.deepEqual(result.body, accepted(true));
-  assert.deepEqual(marked, ["7", "3"]);
-  assert.equal(notifications.length, 2);
+  assert.deepEqual(result.body, accepted(false));
+  assert.deepEqual(registered(), []);
+  assert.deepEqual(messages, []);
 });
 
-test("the sweep is skipped when this request could not save notifiedAt", async (t) => {
+test("the sweep is skipped when this request could not save its outcome", async (t) => {
   t.mock.method(console, "error", () => {});
   unnotifiedResponse = unnotified("3");
   const result = await placeOrder(
     request(),
-    deps({
-      canSweep: () => true,
-      markNotified: async () => {
-        throw httpError(403);
+    deps(
+      { canSweep: () => true },
+      {
+        recordPart: async () => {
+          throw httpError(403);
+        }
       }
-    })
+    )
   );
-  assert.deepEqual(result.body, accepted(true));
+  assert.deepEqual(result.body, accepted(false));
   assert.equal(sweepCalls().length, 0);
-  assert.equal(notifications.length, 1);
+  assert.equal(messages.length, 1);
+  assert.match(
+    console.error.mock.calls[0].arguments[0],
+    /claim-notification answered 403.*"claimNotification" permission/
+  );
 });
 
-test("the sweep only picks reserved storefront orders still in processing", () => {
+test("the sweep looks for new reserved orders and for claimed ones in any status", () => {
   const { GET_UNNOTIFIED_ORDERS_QUERY } = load(resolve(src, "query/order.ts"));
-  const text = print(GET_UNNOTIFIED_ORDERS_QUERY);
-  assert.match(text, /notifiedAt: \{null: true\}/);
-  assert.match(text, /stockReserved: \{eq: true\}/);
-  assert.match(text, /idempotencyKey: \{notNull: true\}/);
-  assert.match(text, /orderStatus: \{eq: "В обробці"\}/);
+  const [fresh, claimed] = print(GET_UNNOTIFIED_ORDERS_QUERY).split("claimed:");
+  for (const lookup of [fresh, claimed]) {
+    assert.match(lookup, /notifiedAt: \{null: true\}/);
+    assert.match(lookup, /idempotencyKey: \{notNull: true\}/);
+    assert.match(lookup, /status: orderStatus/);
+  }
+  assert.match(fresh, /notifyClaimedAt: \{null: true\}/);
+  assert.match(fresh, /stockReserved: \{eq: true\}/);
+  assert.match(fresh, /orderStatus: \{eq: "В обробці"\}/);
+  assert.match(fresh, /sort: "createdAt:asc"/);
+  assert.match(claimed, /notifyClaimedAt: \{notNull: true\}/);
+  assert.doesNotMatch(claimed, /orderStatus: \{/);
+  assert.match(claimed, /sort: "notifyClaimedAt:asc"/);
 });
 
 const sweepCalls = () =>
   calls.filter(({ text }) => text.includes("GetUnnotifiedOrders"));
 
-const unnotified = (...ids) => ({
-  data: {
-    orders: {
-      data: ids.map((id) => ({
-        ...existingOrder(),
-        id,
-        attributes: { ...existingOrder().attributes, name: `Client ${id}` }
-      }))
-    }
+const pendingOrder = (id, overrides = {}) => ({
+  ...existingOrder(),
+  id,
+  attributes: {
+    ...existingOrder().attributes,
+    name: `Client ${id}`,
+    status: "V_obrobczi",
+    ...overrides
   }
 });
+const pendingOrders = (orders, claimed = []) => ({
+  data: { orders: { data: orders }, claimed: { data: claimed } }
+});
+const unnotified = (...ids) => pendingOrders(ids.map((id) => pendingOrder(id)));
 const sweeps = () =>
   calls.filter(({ text }) => text.includes("GetUnnotifiedOrders"));
 
@@ -1642,10 +1642,10 @@ test("a delivered order also sends up to two older orders that were never notifi
   const result = await placeOrder(request(), deps({ canSweep: () => true }));
   assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.equal(sweeps().length, 1);
-  assert.deepEqual(claims, ["7", "3", "4"]);
-  assert.deepEqual(marked, ["7", "3", "4"]);
-  assert.equal(notifications.length, 3);
-  assert.match(notifications[1][0], /<b>Ім'я:<\/b> Client 3 Petrenko/);
+  assert.deepEqual(cms.claims, ["7", "3", "4"]);
+  assert.deepEqual(registered(), ["7", "3", "4"]);
+  assert.equal(messages.length, 3);
+  assert.match(messages[1], /<b>Ім'я:<\/b> Client 3 Petrenko/);
   assert.equal(created().length, 1);
 });
 
@@ -1660,45 +1660,146 @@ test("a deferred sweep lets the order answer before older orders are sent", asyn
   );
   assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.equal(deferred.length, 1);
-  assert.deepEqual(claims, ["7"]);
+  assert.deepEqual(cms.claims, ["7"]);
   openLookup();
   await Promise.all(deferred);
-  assert.deepEqual(claims, ["7", "3", "4"]);
-  assert.deepEqual(marked, ["7", "3", "4"]);
+  assert.deepEqual(cms.claims, ["7", "3", "4"]);
+  assert.deepEqual(registered(), ["7", "3", "4"]);
 });
 
-test("the sweep tries orders never claimed first, then the least recently claimed", async () => {
-  const response = unnotified("3", "4", "5", "6");
-  const claimedAt = {
-    3: "2026-01-02T03:03:00.000Z",
-    4: "2026-01-02T02:00:00.000Z",
-    6: null
-  };
-  for (const order of response.data.orders.data) {
-    order.attributes.notifyClaimedAt = claimedAt[order.id] ?? null;
-  }
-  unnotifiedResponse = response;
+test("the sweep tries orders never claimed first, then the claimed ones", async () => {
+  const claimed = ["4", "3"].map((id) =>
+    pendingOrder(id, { notifyClaimedAt: "2026-01-02T02:00:00.000Z" })
+  );
+  unnotifiedResponse = pendingOrders([pendingOrder("5")], claimed);
   await placeOrder(request(), deps({ canSweep: () => true }));
-  assert.deepEqual(claims, ["7", "5", "6"]);
+  assert.deepEqual(cms.claims, ["7", "5", "4"]);
   assert.equal(sweeps()[0].variables.limit, 11);
-  assert.match(sweeps()[0].text, /notifyClaimedAt/);
-  calls = [];
-  claims = [];
-  for (const order of response.data.orders.data) {
-    order.attributes.notifyClaimedAt = claimedAt[order.id] ?? null;
+});
+
+test("the sweep takes new and claimed orders in turn", async () => {
+  const claimed = ["11", "12", "13"].map((id) =>
+    pendingOrder(id, { notifyClaimedAt: "2026-01-02T02:00:00.000Z" })
+  );
+  const fresh = ["21", "22", "23", "24", "25"].map((id) => pendingOrder(id));
+  const swept = async (orders, limits) => {
+    cms = createFakeCms();
+    unnotifiedResponse = pendingOrders(...orders);
+    const summary = await sweepUnnotifiedOrders(
+      deps({ canSweep: () => true }),
+      limits
+    );
+    return [cms.claims, summary.found];
+  };
+  assert.deepEqual(
+    await swept([fresh, claimed], { limit: 2, candidates: 10 }),
+    [["21", "11"], 8]
+  );
+  assert.deepEqual(await swept([fresh, claimed], { limit: 7, candidates: 7 }), [
+    ["21", "11", "22", "12", "23", "13", "24"],
+    7
+  ]);
+  assert.deepEqual(await swept([[], claimed], { limit: 2, candidates: 10 }), [
+    ["11", "12"],
+    3
+  ]);
+});
+
+test("a failed lookup leaves no customer data in the log", async (t) => {
+  const logged = [];
+  t.mock.method(console, "error", (...values) => logged.push(values));
+  const found = [pendingOrder("3")];
+  const sweep = () =>
+    sweepUnnotifiedOrders(deps({ canSweep: () => true }), {
+      limit: 2,
+      candidates: 10
+    });
+  for (const response of [
+    { data: { orders: { data: found }, claimed: null } },
+    { data: { orders: null, claimed: { data: found } } },
+    {
+      data: { orders: { data: found }, claimed: { data: [] } },
+      errors: [
+        {
+          message: "Client 3, Kyiv is not valid",
+          extensions: { code: "INTERNAL_SERVER_ERROR" }
+        }
+      ]
+    },
+    {
+      errors: [{ message: "Lookup failed", extensions: { code: "Client 3" } }]
+    },
+    () => {
+      throw Object.assign(new Error("Client 3"), {
+        name: "Kyiv",
+        cause: { code: "Petrenko" }
+      });
+    },
+    () => JSON.parse(`{"name":"Client 3","address":Kyiv}`)
+  ]) {
+    unnotifiedResponse = response;
+    assert.equal(await sweep(), null);
+    lookupResponse =
+      typeof response === "function"
+        ? response
+        : { data: { orders: { data: found[0] } }, errors: response.errors };
+    assert.equal((await placeOrder(request(), deps())).status, 502);
   }
-  response.data.orders.data[2].attributes.notifyClaimedAt =
-    "2026-01-02T03:04:05.000Z";
-  response.data.orders.data[3].attributes.notifyClaimedAt =
-    "2026-01-02T03:04:05.000Z";
-  await placeOrder(request(), deps({ canSweep: () => true }));
-  assert.deepEqual(claims, ["7", "4", "3"]);
+  assert.equal(logged.length, 12);
+  const text = logged
+    .flat()
+    .map((value) => `${inspect(value, { depth: 10 })} ${value?.stack}`)
+    .join("\n");
+  assert.doesNotMatch(text, /Client 3|Kyiv|Petrenko|\+380/);
+  assert.match(text, /INTERNAL_SERVER_ERROR/);
+  assert.match(text, /SyntaxError/);
+  assert.match(text, /claimed: false/);
+});
+
+test("the sweep only finishes what was started for an order that is closed or not reserved", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const long = Array.from({ length: 14 }, (_, index) => ({
+    ...existingOrder().attributes.order[0],
+    name: `Item ${index} ${"x".repeat(230)}`
+  }));
+  unnotifiedResponse = pendingOrders([
+    pendingOrder("3", { order: long }),
+    pendingOrder("4")
+  ]);
+  let refuse = [2, 3];
+  let lastId = 500;
+  const sendPart = async (text) => {
+    if (refuse.includes(messages.push(text))) throw refusedByTelegram();
+    return (lastId += 1);
+  };
+  const sweep = () =>
+    sweepUnnotifiedOrders(deps({ canSweep: () => true }, { sendPart }), {
+      limit: 10,
+      candidates: 20
+    });
+  assert.deepEqual(await sweep(), { found: 2, sent: 0, skipped: 0, failed: 2 });
+  assert.deepEqual(cms.partsOf("3"), ["sent", "waiting"]);
+  assert.deepEqual(cms.partsOf("4"), ["waiting"]);
+
+  refuse = [];
+  messages = [];
+  unnotifiedResponse = pendingOrders(
+    [],
+    [
+      pendingOrder("3", { order: [], status: "Vykonano" }),
+      pendingOrder("4", { stockReserved: false })
+    ]
+  );
+  assert.deepEqual(await sweep(), { found: 2, sent: 1, skipped: 1, failed: 0 });
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /№ 3 \(2\/2\)/);
+  assert.deepEqual(registered(), ["3"]);
 });
 
 test("the sweep skips the order this request already handled", async () => {
   unnotifiedResponse = unnotified("7", "3");
   await placeOrder(request(), deps({ canSweep: () => true }));
-  assert.deepEqual(claims, ["7", "3"]);
+  assert.deepEqual(cms.claims, ["7", "3"]);
 });
 
 test("nothing is swept when this request could not deliver its own message", async (t) => {
@@ -1706,12 +1807,14 @@ test("nothing is swept when this request could not deliver its own message", asy
   unnotifiedResponse = unnotified("3");
   await placeOrder(
     request(),
-    deps({
-      canSweep: () => true,
-      notify: async () => {
-        throw new Error("telegram down");
+    deps(
+      { canSweep: () => true },
+      {
+        sendPart: async () => {
+          throw refusedByTelegram();
+        }
       }
-    })
+    )
   );
   assert.equal(sweeps().length, 0);
   lookupReturns(existingOrder({ notifiedAt: "2026-01-02T03:04:05.000Z" }));
@@ -1723,7 +1826,7 @@ test("the sweep stops once the time allowance is used up", async () => {
   unnotifiedResponse = unnotified("3", "4");
   let checks = 0;
   await placeOrder(request(), deps({ canSweep: () => (checks += 1) <= 2 }));
-  assert.deepEqual(claims, ["7", "3"]);
+  assert.deepEqual(cms.claims, ["7", "3"]);
 });
 
 test("a failing sweep does not change the answer of the order", async (t) => {
@@ -1814,7 +1917,7 @@ test("a create that times out is recovered by a short lookup when it committed",
   assert.deepEqual(result, { status: 200, body: accepted(true) });
   assert.deepEqual(lookupOptions, [undefined, { recovery: true }]);
   assert.equal(messages.length, 1);
-  assert.deepEqual(marked, ["7"]);
+  assert.deepEqual(registered(), ["7"]);
 });
 
 test("a timed out create that did not commit answers an upstream error", async (t) => {
@@ -2003,8 +2106,8 @@ test("a scheduled sweep sends unnotified orders without placing one first", asyn
   });
   assert.deepEqual(summary, { found: 3, sent: 2, skipped: 0, failed: 0 });
   assert.equal(sweeps()[0].variables.limit, 20);
-  assert.deepEqual(claims, ["3", "4"]);
-  assert.deepEqual(marked, ["3", "4"]);
+  assert.deepEqual(cms.claims, ["3", "4"]);
+  assert.deepEqual(registered(), ["3", "4"]);
   assert.equal(created().length, 0);
 });
 
@@ -2012,19 +2115,19 @@ test("a scheduled sweep counts orders taken by another sender and failed claims"
   t.mock.method(console, "error", () => {});
   unnotifiedResponse = unnotified("3", "4", "5");
   claimResponse = (orderId) => {
-    if (orderId === "3") return { claimed: false, notified: true };
+    if (orderId === "3") return ALREADY_NOTIFIED;
     if (orderId === "4") throw httpError(500);
-    return { claimed: true, notified: false };
+    return undefined;
   };
   const summary = await sweepUnnotifiedOrders(deps({ canSweep: () => true }), {
     limit: 10,
     candidates: 20
   });
   assert.deepEqual(summary, { found: 3, sent: 1, skipped: 1, failed: 1 });
-  assert.deepEqual(marked, ["5"]);
+  assert.deepEqual(registered(), ["5"]);
 });
 
-test("a scheduled sweep stops when its time allowance or notifiedAt saving fails", async (t) => {
+test("a scheduled sweep stops when its time allowance is over or an outcome cannot be saved", async (t) => {
   t.mock.method(console, "error", () => {});
   unnotifiedResponse = unnotified("3", "4");
   let checks = 0;
@@ -2034,18 +2137,20 @@ test("a scheduled sweep stops when its time allowance or notifiedAt saving fails
   );
   assert.deepEqual(summary, { found: 2, sent: 1, skipped: 0, failed: 0 });
 
-  claims = [];
+  cms = createFakeCms();
   summary = await sweepUnnotifiedOrders(
-    deps({
-      canSweep: () => true,
-      markNotified: async () => {
-        throw httpError(500);
+    deps(
+      { canSweep: () => true },
+      {
+        recordPart: async () => {
+          throw httpError(500);
+        }
       }
-    }),
+    ),
     { limit: 10, candidates: 20 }
   );
-  assert.deepEqual(summary, { found: 2, sent: 1, skipped: 0, failed: 0 });
-  assert.deepEqual(claims, ["3"]);
+  assert.deepEqual(summary, { found: 2, sent: 0, skipped: 0, failed: 1 });
+  assert.deepEqual(cms.claims, ["3"]);
 });
 
 test("a scheduled sweep reports a lookup that failed or was refused", async (t) => {
@@ -2054,7 +2159,8 @@ test("a scheduled sweep reports a lookup that failed or was refused", async (t) 
     () => {
       throw new Error("strapi down");
     },
-    { errors: [{ message: "Forbidden" }] }
+    { errors: [{ message: "Forbidden" }] },
+    { data: { orders: { data: [] }, claimed: null } }
   ]) {
     unnotifiedResponse = response;
     assert.equal(
@@ -2065,7 +2171,7 @@ test("a scheduled sweep reports a lookup that failed or was refused", async (t) 
       null
     );
   }
-  assert.deepEqual(claims, []);
+  assert.deepEqual(cms.claims, []);
 });
 
 const withAcceptedHook = (extra = {}) => {
@@ -2248,6 +2354,31 @@ test("an accepted order returns a receipt of its recorded discounted lines", asy
   assert.match(messages[0], /Загальна сума зі знижкою:<\/b> 982 грн/);
 });
 
+test("a confirmed cost sale exposes only the sale receipt and its one packing charge", async () => {
+  createResponse = basketRecord({
+    order: basketLines.map((line) => ({
+      ...line,
+      price: 123.45,
+      discount: 0,
+      purchasePrice: 250,
+      promoPricing: { status: "cost", packingKop: 2000 }
+    })),
+    promocodeDiscount: 0
+  });
+  const result = await placeOrder(basketRequest(), deps());
+  assert.deepEqual(
+    result.body,
+    accepted(true, {
+      ...basketReceipt,
+      value: 637.25,
+      packing: 20,
+      items: basketReceipt.items.map((item) => ({ ...item, price: 123.45 }))
+    })
+  );
+  assert.match(messages[0], /До сплати:<\/b> 637\.25 грн/);
+  assert.doesNotMatch(JSON.stringify(cms.registered), /purchasePrice/);
+});
+
 test("the receipt comes from the recorded order, not the submitted cart", async () => {
   createResponse = storedOrder({
     order: [{ ...basketLines[0], quantity: 4, price: 310, discount: 0 }]
@@ -2344,11 +2475,14 @@ test("an accepted order whose notification failed still returns its receipt", as
   createResponse = basketRecord();
   const result = await placeOrder(
     basketRequest(),
-    deps({
-      notify: async () => {
-        throw new Error("telegram down");
+    deps(
+      {},
+      {
+        sendPart: async () => {
+          throw refusedByTelegram();
+        }
       }
-    })
+    )
   );
   assert.deepEqual(result, {
     status: 200,
@@ -2639,5 +2773,125 @@ test("the courier message keeps the owner layout without an apartment", () => {
     🏠 <b>Адреса:</b> Khreshchatyk St, буд. 22-A
     ----------------------`),
     message
+  );
+});
+
+test("checkout registers the display snapshot with the stored product ids and price", async () => {
+  const result = await placeOrder(request(), deps());
+  assert.deepEqual(result.body, accepted(true));
+  const [{ posts }] = cms.registered;
+  const [post] = posts;
+  assert.equal(posts.length, 1);
+  assert.equal(post.text, messages[0]);
+  assert.equal(post.snapshot?.version, 1);
+  const [line] = post.snapshot.lines;
+  assert.deepEqual(
+    [line.id, line.compositeId, line.odId, line.position],
+    [41, "10-bamboo", 10, 1]
+  );
+  assert.deepEqual(
+    [line.name, line.quantity, line.price, line.discount],
+    ["Bamboo", 2, 300, 10]
+  );
+  assert.doesNotMatch(JSON.stringify(result.body), /snapshot|titleLine/);
+});
+
+test("quoted orders include only the confirmation in the hash and the first merged line", async () => {
+  const promoQuoteId = "a".repeat(64);
+  const promocode = "WINTER";
+  const items = [
+    { compositeId: "20-coal", quantity: 1, promoQuoteId: "forged" },
+    { compositeId: "10-bamboo", quantity: 2, purchasePrice: 1 },
+    { compositeId: "20-coal", quantity: 1 }
+  ];
+  await placeOrder(request({ items, promocode, promoQuoteId }), deps());
+  const { order, requestHash } = created()[0].variables.data;
+  assert.deepEqual(order, [
+    { compositeId: "20-coal", odId: 20, quantity: 2, promoQuoteId },
+    { compositeId: "10-bamboo", odId: 10, quantity: 2 }
+  ]);
+  assert.equal(
+    requestHash,
+    hashOf(
+      [
+        ["10-bamboo", 2],
+        ["20-coal", 2]
+      ],
+      { promocode, promoQuoteId }
+    )
+  );
+  lookupReturns(
+    existingOrder({ requestHash, notifiedAt: "2026-01-02T03:04:05.000Z" })
+  );
+  catalogue = { uk: [], ru: [] };
+  assert.equal(
+    (
+      await placeOrder(
+        request({ items, promocode, promoQuoteId, replayOnly: true }),
+        deps()
+      )
+    ).status,
+    200
+  );
+  for (const different of ["b".repeat(64), undefined]) {
+    const response = await placeOrder(
+      request({ items, promocode, promoQuoteId: different }),
+      deps()
+    );
+    assert.equal(response.body.error, "IDEMPOTENCY_CONFLICT");
+  }
+  assert.equal(created().length, 1);
+});
+
+test("quoted attempts need a code and a valid confirmation and never create during a lookup-only retry", async () => {
+  for (const promoQuoteId of [null, 123, "a", "G".repeat(64), "a".repeat(65)]) {
+    assert.equal(
+      (await placeOrder(request({ promocode: "WINTER", promoQuoteId }), deps()))
+        .status,
+      400
+    );
+  }
+  assert.equal(
+    (await placeOrder(request({ promoQuoteId: "a".repeat(64) }), deps()))
+      .status,
+    400
+  );
+  assert.deepEqual(calls, []);
+  const answer = await placeOrder(request({ replayOnly: true }), deps());
+  assert.deepEqual(answer, { status: 409, body: { error: "ORDER_NOT_FOUND" } });
+  assert.deepEqual(created(), []);
+  assert.equal(calls.length, 1);
+});
+
+test("quoted price changes are definitive and require a fresh order confirmation", async () => {
+  const { shouldKeepIdempotencyKey } = load(
+    resolve(src, "utils/helpers/shouldKeepIdempotencyKey.ts")
+  );
+  createResponse = {
+    errors: [
+      {
+        extensions: {
+          error: { details: { code: "PROMOCODE_CHANGED", purchasePrice: 200 } }
+        }
+      }
+    ]
+  };
+  const result = await placeOrder(
+    request({ promocode: "WINTER", promoQuoteId: "a".repeat(64) }),
+    deps()
+  );
+  assert.deepEqual(result, {
+    status: 409,
+    body: { error: "PROMOCODE_CHANGED" }
+  });
+  assert.equal(
+    shouldKeepIdempotencyKey(result.status, result.body.error),
+    false
+  );
+  assert.deepEqual(messages, []);
+  assert.equal(created().length, 1);
+  assert.equal(
+    calls.filter(({ text }) => text.includes("GetOrderByKey")).length,
+    1
   );
 });

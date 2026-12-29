@@ -1,6 +1,6 @@
 "use strict";
 
-const { STALE_RUN_MS } = require("./crawl");
+const { isRunActive } = require("./crawl");
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;
@@ -51,12 +51,6 @@ const runHourOf = (supplier) => {
 
 const intervalDaysOf = (supplier) => (Number(supplier?.intervalDays) >= 1 ? Number(supplier.intervalDays) : DEFAULT_INTERVAL_DAYS);
 
-const isRunning = (supplier, now) => {
-  if (supplier?.lastRunStatus !== "running") return false;
-  const started = new Date(supplier.lastRunAt).getTime();
-  return Number.isFinite(started) && now.getTime() - started < STALE_RUN_MS;
-};
-
 const earliestRunAt = (supplier, { failedRetryMs = DEFAULT_FAILED_RETRY_MS } = {}) => {
   if (!supplier?.lastScheduledRunAt) return null;
   const last = new Date(supplier.lastScheduledRunAt).getTime();
@@ -80,7 +74,7 @@ const inNightWindow = (supplier, now) => kyivHour(now) === runHourOf(supplier);
  */
 const isDue = (supplier, now, options = {}) => {
   if (supplier?.enabled !== true) return false;
-  if (isRunning(supplier, now)) return false;
+  if (isRunActive(supplier, now)) return false;
   if (!inNightWindow(supplier, now)) return false;
   const earliest = earliestRunAt(supplier, options);
   return earliest === null || now.getTime() >= earliest.getTime();
@@ -109,7 +103,6 @@ module.exports = {
   failedRetryMsOf,
   formatKyiv,
   isDue,
-  isRunning,
   kyivHour,
   nextScheduledRunAt,
   runHourOf,

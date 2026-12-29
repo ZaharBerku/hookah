@@ -10,7 +10,10 @@ import { FC } from "react";
 import { useStores } from "@/hooks";
 import type { AddSurface } from "@/lib/storefrontAnalytics";
 import { getAvailableQuantity } from "@/utils/helpers";
-import { effectiveDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
+import {
+  cartLineDiscount,
+  effectiveDiscount
+} from "@/utils/helpers/calculeteAmountWithDiscount";
 import { imageAlt } from "@/utils/helpers/imageAlt";
 import { Link, useRouter } from "@/utils/navigation";
 import { getProductHref } from "@/utils/seo/productPath";
@@ -52,6 +55,7 @@ const ListCartCard: FC<ListCartCardProps> = observer(
               const available = getAvailableQuantity(product.numberOf);
               const quantity =
                 cart?.selectedProducts[product.compositeId]?.quantity;
+              if (!quantity) return null;
               return (
                 <List.Item
                   key={item.id}
@@ -67,7 +71,19 @@ const ListCartCard: FC<ListCartCardProps> = observer(
                       )
                     }}
                     price={product.price}
-                    discount={effectiveDiscount(product)}
+                    discount={
+                      cart.promocode
+                        ? cartLineDiscount(product, cart.promocode)
+                        : effectiveDiscount(product)
+                    }
+                    line={cart.promo.cost?.lines.find(
+                      (line) => line.compositeId === product.compositeId
+                    )}
+                    hidePrice={
+                      cart.promo.blocked ||
+                      cart.refreshing ||
+                      cart.refreshFailed
+                    }
                     name={product.name}
                     href={getProductHref(product)}
                     availabilityQuantity={available}
@@ -86,6 +102,20 @@ const ListCartCard: FC<ListCartCardProps> = observer(
             })}
           </List>
         )}
+        {cart.missingItems.map(({ compositeId, name }) => (
+          <div key={compositeId} className="w-full py-4 text-sm">
+            <p className="font-medium">{name}</p>
+            <p className="text-accent-content">{t("outOfStock")}</p>
+            <Button
+              type="button"
+              color="transparent"
+              className="underline"
+              onClick={() => cart.openRemoveModal(compositeId)}
+            >
+              {t("removeUnavailable")}
+            </Button>
+          </div>
+        ))}
         {isEmpty && !isHideButtonReturnToShopping && (
           <div className="flex flex-col items-center gap-3 pb-5 text-center">
             <p className="text-lg font-bold text-black">{t("emptyTitle")}</p>

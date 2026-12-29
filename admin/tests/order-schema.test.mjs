@@ -82,8 +82,15 @@ test("the order keeps the cancel reason, the original items and its change log",
   });
 });
 
-test("the original items snapshot and the change log are read-only on the order form", () => {
-  for (const name of ["originalItems", "changes"]) {
+test("the order keeps its payment marks", () => {
+  const { attributes } = orderSchema;
+  assert.deepEqual(attributes.paid, { type: "boolean" });
+  assert.deepEqual(attributes.refund, { type: "enumeration", enum: ["full", "partial"] });
+  assert.deepEqual(attributes.refundAmount, { type: "integer" });
+});
+
+test("the item snapshot, the change log and the payment marks are read-only on the order form", () => {
+  for (const name of ["originalItems", "changes", "paid", "refund", "refundAmount"]) {
     assert.equal(orderSchema.config.metadatas[name].edit.editable, false, name);
   }
 });

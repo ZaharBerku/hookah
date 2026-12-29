@@ -754,6 +754,98 @@ export interface ApiBongBong extends Struct.CollectionTypeSchema {
   };
 }
 
+export interface ApiBotCommandBotCommand extends Struct.CollectionTypeSchema {
+  collectionName: 'bot_commands';
+  info: {
+    description: 'A command received by a polling Telegram bot, kept until it is done and then for a day to recognise a repeated delivery';
+    displayName: 'Bot command';
+    pluralName: 'bot-commands';
+    singularName: 'bot-command';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    applied: Schema.Attribute.JSON & Schema.Attribute.Private;
+    attempts: Schema.Attribute.Integer &
+      Schema.Attribute.Private &
+      Schema.Attribute.DefaultTo<0>;
+    botId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    finishedAt: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    leaseUntil: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::bot-command.bot-command'
+    > &
+      Schema.Attribute.Private;
+    message: Schema.Attribute.JSON & Schema.Attribute.Private;
+    owner: Schema.Attribute.String & Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    receivedAt: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    updateKey: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    waiting: Schema.Attribute.JSON & Schema.Attribute.Private;
+  };
+}
+
+export interface ApiBotCursorBotCursor extends Struct.CollectionTypeSchema {
+  collectionName: 'bot_cursors';
+  info: {
+    description: 'The next update a polling Telegram bot asks for, one row per bot';
+    displayName: 'Bot cursor';
+    pluralName: 'bot-cursors';
+    singularName: 'bot-cursor';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    botId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::bot-cursor.bot-cursor'
+    > &
+      Schema.Attribute.Private;
+    nextUpdateId: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiBowlBowl extends Struct.CollectionTypeSchema {
   collectionName: 'bowls';
   info: {
@@ -1384,6 +1476,13 @@ export interface ApiOrderCommentOrderComment
     anonymous: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
     authorId: Schema.Attribute.BigInteger;
     authorName: Schema.Attribute.String;
+    commandState: Schema.Attribute.JSON &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -1409,6 +1508,63 @@ export interface ApiOrderCommentOrderComment
   };
 }
 
+export interface ApiOrderIncomingOrderIncoming
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'order_incoming';
+  info: {
+    displayName: 'Incoming order comments';
+    pluralName: 'order-incomings';
+    singularName: 'order-incoming';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    attempts: Schema.Attribute.Integer & Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    deferred: Schema.Attribute.Boolean & Schema.Attribute.Private;
+    denied: Schema.Attribute.Boolean & Schema.Attribute.Private;
+    eventAt: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    eventKey: Schema.Attribute.String &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    expected: Schema.Attribute.JSON & Schema.Attribute.Private;
+    expiresAt: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    isEdit: Schema.Attribute.Boolean & Schema.Attribute.Private;
+    kind: Schema.Attribute.String & Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-incoming.order-incoming'
+    > &
+      Schema.Attribute.Private;
+    messageId: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    notified: Schema.Attribute.Boolean & Schema.Attribute.Private;
+    orderId: Schema.Attribute.Integer & Schema.Attribute.Private;
+    owner: Schema.Attribute.String & Schema.Attribute.Private;
+    payload: Schema.Attribute.Text & Schema.Attribute.Private;
+    positions: Schema.Attribute.JSON & Schema.Attribute.Private;
+    postId: Schema.Attribute.Integer & Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    readyAt: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    scope: Schema.Attribute.String & Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    updateId: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+  };
+}
+
 export interface ApiOrderPostOrderPost extends Struct.CollectionTypeSchema {
   collectionName: 'order_posts';
   info: {
@@ -1422,10 +1578,24 @@ export interface ApiOrderPostOrderPost extends Struct.CollectionTypeSchema {
   };
   attributes: {
     baseText: Schema.Attribute.Text;
+    channelId: Schema.Attribute.BigInteger &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
     channelMessageId: Schema.Attribute.BigInteger & Schema.Attribute.Unique;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    deliveryId: Schema.Attribute.String &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
     header: Schema.Attribute.String;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<
@@ -1436,8 +1606,70 @@ export interface ApiOrderPostOrderPost extends Struct.CollectionTypeSchema {
     order: Schema.Attribute.Relation<'manyToOne', 'api::order.order'>;
     part: Schema.Attribute.Integer;
     publishedAt: Schema.Attribute.DateTime;
+    snapshot: Schema.Attribute.JSON &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
+    snapshotVersion: Schema.Attribute.Integer &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
     text: Schema.Attribute.Text;
     threadMessageId: Schema.Attribute.BigInteger;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiOrderRefreshOrderRefresh
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'order_refreshes';
+  info: {
+    displayName: 'Pending order post refreshes';
+    pluralName: 'order-refreshes';
+    singularName: 'order-refresh';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    attempts: Schema.Attribute.Integer & Schema.Attribute.Private;
+    channelId: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    expiresAt: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    leaseUntil: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-refresh.order-refresh'
+    > &
+      Schema.Attribute.Private;
+    orderId: Schema.Attribute.Integer &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    owner: Schema.Attribute.String & Schema.Attribute.Private;
+    pendingEdits: Schema.Attribute.JSON & Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    readyAt: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    recheck: Schema.Attribute.JSON & Schema.Attribute.Private;
+    revision: Schema.Attribute.String & Schema.Attribute.Private;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -1483,6 +1715,13 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     name: Schema.Attribute.String;
     notifiedAt: Schema.Attribute.DateTime;
     notifyClaimedAt: Schema.Attribute.DateTime;
+    notifyDelivery: Schema.Attribute.JSON &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
     order: Schema.Attribute.JSON;
     orderStatus: Schema.Attribute.Enumeration<
       [
@@ -1495,12 +1734,22 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     > &
       Schema.Attribute.DefaultTo<'\u0412 \u043E\u0431\u0440\u043E\u0431\u0446\u0456'>;
     originalItems: Schema.Attribute.JSON;
+    paid: Schema.Attribute.Boolean;
     phoneNumber: Schema.Attribute.String;
     postedAt: Schema.Attribute.DateTime;
     posts: Schema.Attribute.Relation<'oneToMany', 'api::order-post.order-post'>;
     promocode: Schema.Attribute.String;
     promocodeDiscount: Schema.Attribute.Integer & Schema.Attribute.DefaultTo<0>;
+    promoTerms: Schema.Attribute.JSON &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
     publishedAt: Schema.Attribute.DateTime;
+    refund: Schema.Attribute.Enumeration<['full', 'partial']>;
+    refundAmount: Schema.Attribute.Integer;
     requestHash: Schema.Attribute.String;
     statusChangedAt: Schema.Attribute.DateTime;
     statusChangedBy: Schema.Attribute.String;
@@ -2000,6 +2249,74 @@ export interface ApiPromocodePromocode extends Struct.CollectionTypeSchema {
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    usePurchasePrice: Schema.Attribute.Boolean &
+      Schema.Attribute.Private &
+      Schema.Attribute.DefaultTo<false>;
+  };
+}
+
+export interface ApiReviewReview extends Struct.CollectionTypeSchema {
+  collectionName: 'reviews';
+  info: {
+    description: 'A buyer review of a product, written by a customer with a matching order';
+    displayName: 'Review';
+    pluralName: 'reviews';
+    singularName: 'review';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    dedupeKey: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    firstName: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.SetMinMaxLength<{
+        maxLength: 50;
+      }>;
+    groupChatId: Schema.Attribute.String & Schema.Attribute.Private;
+    groupMessageId: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    hidden: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
+    hiddenAt: Schema.Attribute.DateTime;
+    hiddenBy: Schema.Attribute.String;
+    lastName: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.SetMinMaxLength<{
+        maxLength: 50;
+      }>;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::review.review'
+    > &
+      Schema.Attribute.Private;
+    messageText: Schema.Attribute.Text & Schema.Attribute.Private;
+    order: Schema.Attribute.Relation<'manyToOne', 'api::order.order'> &
+      Schema.Attribute.Private;
+    phone: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    productOdId: Schema.Attribute.Integer & Schema.Attribute.Required;
+    publishedAt: Schema.Attribute.DateTime;
+    rating: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.SetMinMax<
+        {
+          max: 5;
+          min: 1;
+        },
+        number
+      >;
+    text: Schema.Attribute.Text;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    visibilityNote: Schema.Attribute.String & Schema.Attribute.Private;
   };
 }
 
@@ -2500,6 +2817,8 @@ export interface ApiSupplierSupplier extends Struct.CollectionTypeSchema {
         number
       > &
       Schema.Attribute.DefaultTo<3>;
+    runLeaseUntil: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    runOwner: Schema.Attribute.String & Schema.Attribute.Private;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
@@ -3262,6 +3581,8 @@ declare module '@strapi/strapi' {
       'api::accessory.accessory': ApiAccessoryAccessory;
       'api::article.article': ApiArticleArticle;
       'api::bong.bong': ApiBongBong;
+      'api::bot-command.bot-command': ApiBotCommandBotCommand;
+      'api::bot-cursor.bot-cursor': ApiBotCursorBotCursor;
       'api::bowl.bowl': ApiBowlBowl;
       'api::brand.brand': ApiBrandBrand;
       'api::calaud.calaud': ApiCalaudCalaud;
@@ -3278,12 +3599,15 @@ declare module '@strapi/strapi' {
       'api::mouthpiece.mouthpiece': ApiMouthpieceMouthpiece;
       'api::order-change.order-change': ApiOrderChangeOrderChange;
       'api::order-comment.order-comment': ApiOrderCommentOrderComment;
+      'api::order-incoming.order-incoming': ApiOrderIncomingOrderIncoming;
       'api::order-post.order-post': ApiOrderPostOrderPost;
+      'api::order-refresh.order-refresh': ApiOrderRefreshOrderRefresh;
       'api::order.order': ApiOrderOrder;
       'api::personal-mouthpiece.personal-mouthpiece': ApiPersonalMouthpiecePersonalMouthpiece;
       'api::pod.pod': ApiPodPod;
       'api::product.product': ApiProductProduct;
       'api::promocode.promocode': ApiPromocodePromocode;
+      'api::review.review': ApiReviewReview;
       'api::saucer.saucer': ApiSaucerSaucer;
       'api::subtype.subtype': ApiSubtypeSubtype;
       'api::supplier-item.supplier-item': ApiSupplierItemSupplierItem;

@@ -16,7 +16,6 @@ import {
   type NavBlock,
   QUICK_LINKS,
   findNavItem,
-  isTextOnly,
   navGroups,
   searchNav
 } from "@/lib/catalogNav";
@@ -82,9 +81,10 @@ const Row: FC<RowProps> = ({
         focusRing
       )}
     >
-      {icon && !isTextOnly(item.link) && (
+      {icon && (
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-custom-accent-base">
           <CategoryIcon
+            sidebar
             link={item.link}
             size={40}
             className="h-8 w-8 object-contain"

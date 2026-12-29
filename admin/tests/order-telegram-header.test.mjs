@@ -13,10 +13,12 @@ import {
 import { startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
-const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
+const { updateOrderStatus } = require("../src/api/order/utils/order-status");
+const { ORDER_POST_UID, ORDER_REFRESH_UID } = require("../src/order-telegram/content-types.js");
 const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
 const { PostBodyError, refreshOrderHeader } = require("../src/order-telegram/header.js");
+const { TelegramError } = require("../src/supplier-watch/telegram");
 const {
   changeOrderItems,
   loadOrderView,
@@ -252,10 +254,10 @@ test("message is not modified is treated as done", async () => {
   assert.equal((await storedPost(order)).header, edits()[0].params.text.split("\n", 1)[0]);
 });
 
-test("explicit author is kept", async () => {
+test("a trusted transition keeps its explicit author", async () => {
   const order = await postedOrder();
   const at = new Date();
-  await f.updateOrder(order, {
+  await updateOrderStatus(strapi, order, {
     orderStatus: DONE,
     statusChangedBy: "Назар",
     statusChangedAt: at.toISOString(),
@@ -320,33 +322,21 @@ test("a form echo of the previous stamp is restamped as the admin panel", async 
   assert.ok(!header.includes("Назар"), header);
 });
 
-test("a stale form saved after a newer comment is restamped as the admin panel", async () => {
-  const order = await postedOrder();
-  const t0 = new Date(Date.now() - 120000);
-  const t1 = new Date(Date.now() - 60000);
-  await f.updateOrder(order, {
-    orderStatus: SHIPPED,
-    statusChangedBy: "Назар",
-    statusChangedAt: t0.toISOString(),
-    statusCommentId: 42,
+test("a stale form saved after a newer comment requires a reload without changing the header", async () => {
+  const order = await stampedOrder();
+  const staleForm = { statusChangedBy: "Назар", statusChangedAt: OLD_STAMP.toISOString(), statusCommentId: 4242 };
+  await updateOrderStatus(strapi, order, {
+    orderStatus: DONE, statusChangedBy: "Oleh", statusChangedAt: new Date(), statusCommentId: 4243,
   });
-  const staleForm = { statusChangedBy: "Назар", statusChangedAt: t0.toISOString(), statusCommentId: 42 };
-  await f.updateOrder(order, {
-    orderStatus: DONE,
-    statusChangedBy: "Олег",
-    statusChangedAt: t1.toISOString(),
-    statusCommentId: 99,
-  });
-  assert.deepEqual(await stampOf(order), { by: "Олег", at: t1.getTime(), commentId: 99 });
   await settle();
+  const current = await stampOf(order);
+  assert.equal(current.commentId, 4243);
   client.calls.length = 0;
-
-  const startedAt = Date.now();
-  await f.updateOrder(order, { orderStatus: CANCELLED, ...staleForm });
+  await assert.rejects(f.updateOrder(order, { orderStatus: CANCELLED, ...staleForm }), /reload/i);
   await settle();
-  await assertFreshAdminStamp(order, startedAt);
-  const header = edits()[0].params.text.split("\n", 1)[0];
-  assert.ok(header.startsWith(`❌ ${CANCELLED} · адмінка · `), header);
+  assert.equal(await f.statusOf(order), DONE);
+  assert.deepEqual(await stampOf(order), current);
+  assert.deepEqual(edits(), []);
 });
 
 test("an author without a time is not an explicit stamp", async () => {
@@ -761,6 +751,7 @@ test("texts that do not line up keep the bodies, refresh the header and fail", a
   const [row] = await storedPosts(order);
   assert.equal(row.text, headerOnly);
   assert.equal(row.baseText, null);
+  assert.equal(await jobs(order).first(), undefined);
 });
 
 test("an unchanged two-post order edits only the header of the first post", async () => {
@@ -834,16 +825,10 @@ test("a legacy first post with a newer header is patched from its stored text", 
 });
 
 const orderWithoutFirstPart = async (bodyOf) => {
-  const owner = await newOrder();
   const order = await itemOrder();
-  const shared = (nextMessageId += 1);
   const own = (nextMessageId += 1);
-  await registerOrderPosts(strapi, owner.id, [{ messageId: shared, text: `${HEAD}${BODY}` }]);
   const body = bodyOf(order.items);
-  await registerOrderPosts(strapi, order.id, [
-    { messageId: shared, text: `${HEAD}\nshared` },
-    { messageId: own, text: body },
-  ]);
+  await registerOrderPosts(strapi, order.id, [{ messageId: own, text: body }], { firstPart: 2 });
   await settle();
   client.calls.length = 0;
   const rows = await storedPosts(order);
@@ -985,7 +970,7 @@ test("a separate original totals part keeps both totals when the addition fits t
   assert.match(edits()[0].params.text, /Загальна сума зі знижкою:<\/b> 200 грн/);
 });
 
-test("a stale continuation without a delivery or forward is sent again and the original parts are refreshed", async () => {
+test("a stale continuation needs confirmation of non-delivery before another send", async () => {
   const order = await itemOrder([1]);
   const first = [HEAD, CLIENT, blocksOf(order.items, 0)].join("\n");
   const summary = totalsOf(order.items);
@@ -1012,7 +997,20 @@ test("a stale continuation without a delivery or forward is sent again and the o
   });
   assert.equal((await addItem(order, product)).outcome, "changed");
   await stampStatus(order, SHIPPED);
-  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /already has a delivery claim/);
+  const headerOnly = replaceHeader(first, SHIPPED_HEADER);
+  assert.deepEqual(edits().map(({ params }) => params), [editOf(firstId, headerOnly)]);
+  const [updated, totals, blocked] = await storedPosts(order);
+  assert.deepEqual([updated.header, updated.text, updated.baseText], [SHIPPED_HEADER, headerOnly, null]);
+  assert.equal(totals.text, totalsPart);
+  assert.equal(blocked.channelMessageId, null);
+  await assert.rejects(refreshOrderHeader(strapi, order.id, {
+    retryMissing: { id: claim.id, claimedAt: claim.updatedAt },
+  }), /already has a delivery claim/);
+  assert.equal(sends().length, 1);
+  assert.equal(await refreshOrderHeader(strapi, order.id, {
+    retryMissing: { id: claim.id, claimedAt: staleAt },
+  }), "updated");
 
   assert.equal(sends().length, 2);
   const [, sent] = sends();
@@ -1072,6 +1070,7 @@ for (const failure of ["Telegram timeout", "database write failure"]) {
       is_automatic_forward: true,
       forward_origin: { chat: { id: CHANNEL_ID }, message_id: channelMessageId },
     } }), "thread");
+    await settle();
 
     assert.equal(sends().length, 1);
     assert.deepEqual(await findPostByThread(strapi, threadMessageId), { id: claim.id, orderId: order.id, part: 2 });
@@ -1081,3 +1080,542 @@ for (const failure of ["Telegram timeout", "database write failure"]) {
     assert.equal(await refreshOrderHeader(strapi, order.id), "unchanged");
   });
 }
+
+const jobs = (order) => f.db("order_refreshes").where({ order_id: order.id });
+const worker = () => require("../src/order-telegram/refresh-worker.js");
+const due = async (order) => {
+  assert.equal(await jobs(order).update({ ready_at: 0 }), 1);
+};
+const replaceWorker = () => Object.create(strapi);
+
+test("a lost continuation updates the known header and keeps the late edit correction", async (t) => {
+  const order = await itemOrder([1]);
+  const base = singlePost(order.items, ["x".repeat(4060 - singlePost(order.items).length)]);
+  const [id] = await postTexts(order, [base]);
+  const log = captureErrorLogs(strapi);
+  t.after(log.restore);
+  await stampStatus(order, SHIPPED);
+  client.failWith(new TelegramError("edit timed out"));
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /edit timed out/);
+  client.failWith(null);
+  await addItem(order, order.items[0]);
+  await stampStatus(order, DONE);
+  const timeout = new TelegramError("send timed out");
+  client.failAfterSending(timeout);
+  await assert.rejects(refreshOrderHeader(strapi, order.id),
+    (error) => error instanceof PostBodyError && error.cause === timeout);
+  const [post, claim] = await storedPosts(order);
+  assert.ok(post.header.includes(DONE));
+  assert.equal(post.text, replaceHeader(base, post.header));
+  assert.equal(post.baseText, null);
+  assert.equal(claim.channelMessageId, null);
+  assert.deepEqual(edits().at(-1).params, editOf(id, post.text));
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /already has a delivery claim/);
+  assert.equal(edits().length, 2);
+  const correction = await jobs(order).first();
+  assert.ok(correction.ready_at > Date.now());
+  t.mock.timers.enable({ apis: ["Date"], now: Number(correction.ready_at) + 1 });
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.deepEqual(edits().slice(1).map(({ params }) => params), [editOf(id, post.text), editOf(id, post.text)]);
+  assert.equal(client.calls.filter(({ method }) => method === "sendMessage").length, 1);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a header fallback skips a timed-out continuation without a cached body until its layout is known", async () => {
+  const order = await itemOrder([1]);
+  const base = singlePost(order.items, ["x".repeat(4060 - singlePost(order.items).length)]);
+  const [firstId] = await postTexts(order, [base]);
+  await addItem(order, order.items[0]);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const [first, continuation] = await storedPosts(order);
+  const row = (post) => f.db("order_posts").where("id", post.id);
+  await row(continuation).update({ text: null });
+  client.failWith(new TelegramError("edit timed out"));
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /edit timed out/);
+  client.failWith(null);
+  client.calls.length = 0;
+  await row(first).update({ base_text: "missing item lines" });
+  await stampStatus(order, SHIPPED);
+  await assert.rejects(refreshOrderHeader(strapi, order.id), PostBodyError);
+  assert.deepEqual(edits().map(({ params }) => params), [editOf(firstId, replaceHeader(first.text, SHIPPED_HEADER))]);
+  assert.equal((await storedPosts(order))[1].text, null);
+  await row(first).update({ base_text: base });
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  assert.equal((await storedPosts(order))[1].text, continuation.text);
+  assert.equal(client.calls.filter(({ method }) => method === "sendMessage").length, 0);
+});
+
+test("a failed fallback edit retries the header with the last published body without resending", async (t) => {
+  const order = await itemOrder([1]);
+  const base = singlePost(order.items, ["x".repeat(3930 - singlePost(order.items).length)]);
+  const [id] = await postTexts(order, [base]);
+  await addItem(order, order.items[0]);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const previous = await storedPost(order);
+  assert.notEqual(previous.text, base);
+  await addItem(order, order.items[0], 2);
+  await stampStatus(order, SHIPPED);
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  const failed = new Error("edit failed");
+  client.failAfterSending(new TelegramError("ambiguous delivery", 502));
+  client.failFor(id, failed);
+  await assert.rejects(refreshOrderHeader(strapi, order.id), (error) => error === failed);
+  const [unchanged, claim] = await storedPosts(order);
+  assert.equal(unchanged.text, previous.text);
+  assert.equal(claim.channelMessageId, null);
+  const next = replaceWorker();
+  next.orderTelegramClient = fakeClient();
+  await due(order);
+  await worker().recoverOrderRefreshes(next, order.id);
+  const expected = replaceHeader(previous.text, SHIPPED_HEADER);
+  assert.deepEqual(next.orderTelegramClient.calls, [{ method: "editMessageText", params: editOf(id, expected) }]);
+  const [stored, pending] = await storedPosts(order);
+  assert.equal(stored.text, expected);
+  assert.equal(stored.baseText, base);
+  assert.equal(pending.id, claim.id);
+  assert.equal(pending.channelMessageId, null);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a rate-limited continuation releases its claim and respects retry_after across workers", async (t) => {
+  const order = await itemOrder([1]);
+  const base = singlePost(order.items, ["x".repeat(4060 - singlePost(order.items).length)]);
+  await postTexts(order, [base]);
+  await addItem(order, order.items[0]);
+  await jobs(order).update({ attempts: 7 });
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const limited = new TelegramError("rate limited", 429, 901);
+  client.failWith(limited);
+  await assert.rejects(refreshOrderHeader(strapi, order.id),
+    (error) => error instanceof PostBodyError && error.cause === limited);
+  assert.equal((await storedPosts(order)).length, 1);
+  assert.equal(Number((await jobs(order).first()).ready_at), now + 901_000);
+  client.failWith(null);
+  t.mock.timers.tick(900_000);
+  assert.equal(await refreshOrderHeader(replaceWorker(), order.id), "pending");
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.equal(client.calls.length, 1);
+  t.mock.timers.tick(1000);
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  const [post, continuation] = await storedPosts(order);
+  assert.match(post.text, /200 грн/);
+  assert.ok(continuation.channelMessageId);
+  assert.equal(client.calls.filter(({ method }) => method === "sendMessage").length, 2);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a failed manual refresh survives restart with carrier polling disabled", async (t) => {
+  const order = await postedOrder();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  client.failWith(new Error("private data 380000000000 test-token"));
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await settle();
+  assert.equal(edits().length, 1);
+  assert.doesNotMatch(JSON.stringify(logs.logged), /380000000000|test-token/);
+  const queued = await jobs(order).first();
+  assert.equal(queued.owner, null);
+  assert.ok(queued.ready_at > Date.now());
+  assert.doesNotMatch(JSON.stringify(queued), /Client|380000000000|test-token/);
+  client.failWith(null);
+  await due(order);
+  const next = replaceWorker();
+  const recovery = worker().startOrderRefreshes(next);
+  await recovery.tick();
+  await worker().stopOrderRefreshes(next);
+  const attempts = edits().filter(({ params }) => params.message_id === order.messageId);
+  assert.equal(attempts.length, 2);
+  const stored = await storedPost(order);
+  assert.equal(stored.text, attempts.at(-1).params.text);
+  assert.ok(stored.header.includes(SHIPPED));
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a late commit after scheduler shutdown leaves work for the next startup", async () => {
+  const { recordOrderRefresh, wakeOrderRefresh } = require("../src/order-telegram/header.js");
+  const order = await postedOrder();
+  const next = replaceWorker();
+  worker().startOrderRefreshes(next);
+  await worker().stopOrderRefreshes(next);
+  await f.db.transaction(async (trx) => {
+    await trx("orders").where({ id: order.id }).update({ status: DONE });
+    await recordOrderRefresh(next, trx, order.id);
+  });
+  await wakeOrderRefresh(next, order.id);
+  assert.ok(await jobs(order).first());
+  assert.ok((await storedPost(order)).header.includes(PROCESSING));
+  const restart = worker().startOrderRefreshes(next);
+  try {
+    await restart.tick();
+    assert.ok((await storedPost(order)).header.includes(DONE));
+    assert.equal(await jobs(order).first(), undefined);
+  } finally {
+    await worker().stopOrderRefreshes(next);
+  }
+});
+
+test("a post refresh without a commit hook is recoverable only after commit", async () => {
+  const order = await postedOrder();
+  const change = async ({ trx }) => {
+    await trx("orders").where({ id: order.id }).update({ status: DONE });
+    await strapi.service(ORDER_REFRESH_UID).schedule({ trx }, order.id);
+    assert.ok(await jobs(order).transacting(trx).first());
+    if (app.dialect === "postgres") assert.equal(await jobs(order).first(), undefined);
+    assert.deepEqual(client.calls, []);
+  };
+
+  await assert.rejects(strapi.db.transaction(async (context) => {
+    await change(context);
+    throw new Error("roll back the change");
+  }), /roll back the change/);
+  await settle();
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.equal(await jobs(order).first(), undefined);
+  assert.deepEqual(client.calls, []);
+
+  await strapi.db.transaction(change);
+  await settle();
+  assert.equal(await f.statusOf(order), DONE);
+  assert.ok(await jobs(order).first());
+  assert.deepEqual(client.calls, []);
+
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  const text = `✅ ${DONE}${BODY}`;
+  assert.deepEqual(client.calls, [{ method: "editMessageText", params: editOf(order.messageId, text) }]);
+  assert.equal((await storedPost(order)).text, text);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("rollback and rejected outer commit discard refresh work and report callbacks", {
+  skip: !process.env.STRAPI_TEST_PG_URL,
+}, async (t) => {
+  const order = await postedOrder();
+  const reports = [];
+  strapi.orderReportSinks = [{ name: "capture", run: (app, id) => reports.push(id) }];
+  t.after(() => { delete strapi.orderReportSinks; });
+  await assert.rejects(strapi.db.transaction(async ({ trx }) => {
+    await f.updateOrder(order, { orderStatus: SHIPPED });
+    assert.ok(await trx("order_refreshes").where({ order_id: order.id }).first());
+    assert.equal(await jobs(order).first(), undefined);
+    throw new Error("ordinary rollback");
+  }), /ordinary rollback/);
+  await f.db.raw(`create function reject_order_refresh() returns trigger language plpgsql as
+    $$ begin raise exception 'rejected at commit'; end $$`);
+  await f.db.raw(`create constraint trigger reject_order_refresh after update on orders
+    deferrable initially deferred for each row execute function reject_order_refresh()`);
+  try {
+    let commit;
+    await strapi.db.transaction(async ({ trx }) => {
+      commit = trx.executionPromise;
+      await strapi.db.savepoint(() => f.updateOrder(order, { orderStatus: DONE }));
+    });
+    await assert.rejects(commit, /rejected at commit/);
+    await settle();
+  } finally {
+    await f.db.raw("drop trigger reject_order_refresh on orders");
+    await f.db.raw("drop function reject_order_refresh()");
+  }
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.equal(await jobs(order).first(), undefined);
+  assert.deepEqual(reports, []);
+  assert.deepEqual(client.calls, []);
+});
+
+test("a lease lost before the first edit leaves the new owner in charge without a failure", async (t) => {
+  const order = await postedOrder();
+  await f.db("orders").where({ id: order.id }).update({ status: DONE });
+  const unsubscribe = strapi.db.lifecycles.subscribe({
+    models: [ORDER_UID],
+    async beforeFindOne({ params }) {
+      if (!params.select?.includes("statusChangedBy")) return;
+      unsubscribe();
+      assert.equal(await jobs(order).update({ owner: "replacement" }), 1);
+    },
+  });
+  t.after(unsubscribe);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "pending");
+  assert.equal((await jobs(order).first()).owner, "replacement");
+  assert.deepEqual(client.calls, []);
+  await jobs(order).update({ lease_until: 0 });
+  assert.equal(await refreshOrderHeader(replaceWorker(), order.id), "updated");
+  assert.ok((await storedPost(order)).text.includes(DONE));
+});
+
+test("binding a post assigns its channel to earlier work recorded with the bot disabled", async () => {
+  strapi.config.set("order-telegram", { ...CONFIG, channelId: "" });
+  const order = await newOrder();
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await settle();
+  assert.equal((await jobs(order).first()).channel_id, null);
+  strapi.config.set("order-telegram", { ...CONFIG, botToken: "" });
+  delete strapi.orderTelegramClient;
+  await registerOrderPosts(strapi, order.id, [{ messageId: ++nextMessageId, text: `🔄 ${PROCESSING}${BODY}` }]);
+  await settle();
+  assert.equal(Number((await jobs(order).first()).channel_id), CHANNEL_ID);
+  strapi.orderTelegramClient = client;
+  strapi.config.set("order-telegram", { ...CONFIG, channelId: "-1008888888888" });
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.deepEqual(client.calls, []);
+  strapi.config.set("order-telegram", { ...CONFIG });
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.equal(edits().length, 1);
+  assert.ok((await storedPost(order)).text.includes(SHIPPED));
+});
+
+test("a new refresh cannot retarget a registered message after its original job has drained", async () => {
+  const order = await postedOrder();
+  assert.equal(await jobs(order).first(), undefined);
+  strapi.config.set("order-telegram", { ...CONFIG, channelId: "-1008888888888" });
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await settle();
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.deepEqual(client.calls, []);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "pending");
+  assert.ok((await storedPost(order)).text.includes(PROCESSING));
+  strapi.config.set("order-telegram", { ...CONFIG });
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.equal(edits().length, 1);
+  assert.equal(client.calls[0].params.chat_id, CHANNEL_ID);
+  assert.ok((await storedPost(order)).text.includes(SHIPPED));
+});
+
+test("new revisions and direct retries cannot retarget a pending edit to another channel", async (t) => {
+  const order = await postedOrder();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  client.failWith(new Error("offline"));
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await settle();
+  assert.equal(edits().length, 1);
+  client.calls.length = 0;
+  client.failWith(null);
+  strapi.config.set("order-telegram", { ...CONFIG, channelId: "-1008888888888" });
+  await f.updateOrder(order, { orderStatus: DONE });
+  await settle();
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "pending");
+  assert.equal(Number((await jobs(order).first()).channel_id), CHANNEL_ID);
+  assert.deepEqual(client.calls, []);
+  strapi.config.set("order-telegram", { ...CONFIG });
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.equal(edits().length, 1);
+  assert.equal(client.calls[0].params.chat_id, CHANNEL_ID);
+  assert.ok((await storedPost(order)).text.includes(DONE));
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("an expired editor finishing after recovery forces the latest text even with a matching cache", async () => {
+  const order = await postedOrder();
+  const waiting = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  const chat = [];
+  const call = client.call;
+  client.call = async (method, params) => {
+    assert.equal(strapi.db.inTransaction(), false);
+    if (method === "editMessageText") {
+      if (params.text.includes(SHIPPED)) {
+        waiting.resolve();
+        await resume.promise;
+      }
+      chat.push(params.text);
+    }
+    return call(method, params);
+  };
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await waiting.promise;
+  try {
+    const { recordOrderRefresh } = require("../src/order-telegram/header.js");
+    await f.db.transaction(async (trx) => {
+      await trx("orders").where({ id: order.id }).update({ status: DONE });
+      await recordOrderRefresh(strapi, trx, order.id);
+      await trx("order_refreshes").where({ order_id: order.id }).update({ lease_until: 0 });
+    });
+    await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+    assert.ok(chat.at(-1)?.includes(DONE));
+    assert.equal((await storedPost(order)).text, chat.at(-1));
+  } finally {
+    resume.resolve();
+    await settle();
+  }
+  assert.ok(chat.at(-1).includes(DONE), JSON.stringify(chat));
+  assert.equal((await storedPost(order)).text, chat.at(-1));
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a projected multipart edit survives a lost response and a newer change during recovery", async (t) => {
+  const order = await itemOrder();
+  const bases = splitPosts(order.items);
+  const ids = await postTexts(order, bases);
+  const chat = new Map(ids.map((id, i) => [id, bases[i]]));
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  await removeLines(order, REASON.clientRefused, [{ position: 1, quantity: 1 }]);
+  const waiting = Promise.withResolvers();
+  const resume = Promise.withResolvers();
+  let reject = true;
+  client.call = async (method, { message_id: id, text }) => {
+    assert.equal(method, "editMessageText");
+    assert.equal(strapi.db.inTransaction(), false);
+    if (!reject && id === ids[0] && text !== bases[0]) {
+      waiting.resolve();
+      await resume.promise;
+    }
+    chat.set(id, text);
+    if (reject) throw new Error("response lost");
+    return true;
+  };
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /response lost/);
+  reject = false;
+  assert.notEqual(chat.get(ids[0]), bases[0]);
+  await due(order);
+  const recovery = worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  try {
+    await waiting.promise;
+    await restoreLines(order, [{ position: 1, quantity: 1 }]);
+    await removeLines(order, REASON.clientRefused, [{ position: 3, quantity: 1 }]);
+  } finally {
+    resume.resolve();
+    await recovery;
+  }
+  const rows = await storedPosts(order);
+  assert.equal(chat.get(ids[0]), bases[0]);
+  assert.match(chat.get(ids[1]), /Кількість:<\/b> 1 \(було 2/);
+  assert.deepEqual(rows.map((post) => post.text), [...chat.values()]);
+  assert.equal(rows[1].baseText, bases[1]);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("manual work recorded before a post exists survives late binding and rollback", async () => {
+  const order = await newOrder();
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await settle();
+  const pending = await jobs(order).first();
+  assert.ok(pending);
+  const { recordOrderRefresh, wakeOrderRefresh } = require("../src/order-telegram/header.js");
+  await assert.rejects(strapi.db.transaction(async ({ trx }) => {
+    await recordOrderRefresh(strapi, trx, order.id);
+    await wakeOrderRefresh(strapi, order.id);
+  }), /commit/i);
+  assert.equal((await jobs(order).first()).revision, pending.revision);
+  const messageId = ++nextMessageId;
+  await registerOrderPosts(strapi, order.id, [{ messageId, text: HEAD + BODY }]);
+  await settle();
+  assert.equal(edits().length, 1);
+  assert.ok((await storedPost(order)).header.includes(SHIPPED));
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a timed-out edit accepted after a newer edit gets one delayed correction", async (t) => {
+  const order = await postedOrder();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  let old, chat;
+  const completed = [];
+  client.call = async (method, { text }) => {
+    if (method !== "editMessageText") return true;
+    if (!old) {
+      old = text;
+      throw new TelegramError("Telegram request timed out");
+    }
+    completed.push(text);
+    chat = text;
+    return true;
+  };
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await settle();
+  await f.updateOrder(order, { orderStatus: DONE });
+  await settle();
+  assert.ok(chat.includes(DONE));
+  assert.equal((await storedPost(order)).text, chat);
+  chat = old;
+  assert.ok(chat.includes(SHIPPED));
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.equal(completed.length, 1);
+  const pending = await jobs(order).first();
+  assert.ok(pending?.ready_at > Date.now());
+  t.mock.timers.enable({ apis: ["Date"], now: Number(pending.ready_at) + 1 });
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  assert.equal(completed.length, 2);
+  assert.ok(chat.includes(DONE));
+  assert.equal((await storedPost(order)).text, chat);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a permanent rejection on one part still allows a late correction on another", async (t) => {
+  const order = await itemOrder();
+  const [first, second] = await postTexts(order, splitPosts(order.items));
+  await removeLines(order, REASON.supplierOut, [{ position: 3, quantity: null }]);
+  client.failWith(new TelegramError("Telegram request timed out"));
+  await assert.rejects(refreshOrderHeader(strapi, order.id), /timed out/);
+  assert.equal(edits()[0].params.message_id, second);
+  client.failWith(null);
+  assert.equal(await refreshOrderHeader(strapi, order.id), "updated");
+  const correction = await jobs(order).first();
+  const [, corrected] = await storedPosts(order);
+  await stampStatus(order, SHIPPED);
+  const refused = new TelegramError("message to edit not found", 400);
+  client.failFor(first, refused);
+  client.calls.length = 0;
+  t.mock.timers.enable({ apis: ["Date"], now: Number(correction.ready_at) + 1 });
+  await assert.rejects(refreshOrderHeader(strapi, order.id), (error) => error === refused);
+  assert.deepEqual(edits().map(({ params }) => params.message_id), [first, second]);
+  assert.equal(edits()[1].params.text, corrected.text);
+  assert.equal(await jobs(order).first(), undefined);
+});
+
+test("a refresh never exposes private work and drops permanent failures and expired retries", async (t) => {
+  const uid = "api::order-refresh.order-refresh";
+  for (const attr of Object.values(require("../src/api/order-refresh/content-types/order-refresh/schema.json").attributes)) {
+    assert.equal(attr.private, true);
+  }
+  assert.equal(strapi.contentType(uid).pluginOptions["content-manager"].visible, false);
+  await assert.rejects(strapi.requestContext.run({}, () => strapi.db.query(uid).findMany()), /Forbidden/i);
+  const order = await postedOrder();
+  const log = captureErrorLogs(strapi);
+  t.after(log.restore);
+  client.failWith(new TelegramError("private data 380000000000", 403));
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await settle();
+  assert.equal(await jobs(order).first(), undefined);
+  assert.match(JSON.stringify(log.logged), /HTTP 403/);
+  assert.doesNotMatch(JSON.stringify(log.logged), /380000000000/);
+  client.failWith(new Error("connection lost"));
+  await f.updateOrder(order, { orderStatus: DONE });
+  await settle();
+  assert.equal(await jobs(order).update({ expires_at: 0 }), 1);
+  delete strapi.orderTelegramClient;
+  strapi.config.set("order-telegram", {});
+  const warnings = [];
+  t.mock.method(strapi.log, "warn", (message) => warnings.push(message));
+  await worker().recoverOrderRefreshes(replaceWorker());
+  assert.equal(await jobs(order).first(), undefined);
+  assert.ok(warnings.some((message) => message.includes(`Order ${order.id} post refresh expired`)));
+});
+
+test("transient edits keep a finite backoff and never extend the original expiry", async (t) => {
+  const order = await postedOrder();
+  const log = captureErrorLogs(strapi);
+  t.after(log.restore);
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  client.failWith(new TelegramError("unavailable", 503));
+  await f.updateOrder(order, { orderStatus: SHIPPED });
+  await settle();
+  const expires = now + 24 * 60 * 60_000;
+  assert.equal(Number((await jobs(order).first()).ready_at), now + 5000);
+  await jobs(order).update({ attempts: 1024, ready_at: 0 });
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  const retry = await jobs(order).first();
+  assert.ok(retry);
+  assert.equal(Number(retry.expires_at), expires);
+  assert.ok(retry.ready_at > now && retry.ready_at <= now + 15 * 60_000);
+  t.mock.timers.tick(Number(retry.ready_at) - now);
+  client.failWith(new TelegramError("rate limited", 429, Number.MAX_SAFE_INTEGER));
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  const paused = await jobs(order).first();
+  assert.equal(Number(paused.ready_at), expires);
+  assert.equal(Number(paused.expires_at), expires);
+  assert.equal(edits().length, 3);
+});

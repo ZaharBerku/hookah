@@ -7,13 +7,13 @@ import {
   OrderAmountSkeleton
 } from "@/componets/organisms";
 import { observer } from "mobx-react-lite";
-import { useTranslations } from "next-intl";
+import { useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 
 import { useStores } from "@/hooks";
 import { markCheckoutEntry } from "@/lib/cartAnalytics";
-import { readPendingOrderKey } from "@/utils/helpers";
+import { unresolvedOrder } from "@/utils/helpers/pendingOrder";
 import { useRouter } from "@/utils/navigation";
 
 const ListCartCard = dynamic(() => import("../organisms/ListCartCard"), {
@@ -31,17 +31,24 @@ const CartPage = observer(() => {
   const { loading, refetchProductsInTheCart } = cart;
 
   const router = useRouter();
+  const locale = useLocale() as "uk" | "ru";
   const t = useTranslations();
   const [hasPendingOrder, setHasPendingOrder] = useState(false);
   const handleCheckout = () => {
+    if (
+      !hasPendingOrder &&
+      (cart.promo.syncCookie() || cart.promo.blocked || cart.refreshing)
+    )
+      return;
     markCheckoutEntry("cart_page");
     router.push("/cart/checkout");
   };
 
   useEffect(() => {
-    setHasPendingOrder(readPendingOrderKey() !== null);
-    refetchProductsInTheCart();
-  }, []);
+    setHasPendingOrder(unresolvedOrder() !== null);
+    void refetchProductsInTheCart({ locale });
+    return cart.promo.connect();
+  }, [cart.promo, locale, refetchProductsInTheCart]);
 
   return (
     <section className="relative flex flex-col gap-4 w-full">

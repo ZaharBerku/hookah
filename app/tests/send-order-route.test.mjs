@@ -3,8 +3,9 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { test } from "node:test";
+import { beforeEach, test } from "node:test";
 
+import { createFakeCms } from "./helpers/fake-cms.mjs";
 import { load, mocks, src } from "./helpers/load-ts.mjs";
 
 const require = createRequire(import.meta.url);
@@ -12,27 +13,36 @@ const { NextRequest } = require("next/server");
 
 const strapiClient = load(resolve(src, "lib/strapi.ts"));
 let graphqlCalls = 0;
-const markCalls = [];
-const claimCalls = [];
-const telegramBatches = [];
+let delivery;
+let callTimeouts;
+let sent;
+let onSend;
+beforeEach(() => {
+  delivery = createFakeCms();
+  callTimeouts = [];
+  sent = [];
+  onSend = () => {};
+});
 mocks.set("@/lib/strapi", {
   MIN_MUTATION_MS: strapiClient.MIN_MUTATION_MS,
   strapiGraphql: async () => {
     graphqlCalls += 1;
     return { errors: [{ message: "offline" }] };
   },
-  markOrderNotified: async (orderId, posts, timeoutMs) => {
-    markCalls.push({ orderId, posts, timeoutMs });
+  claimOrderNotification: (orderId, claim, timeoutMs) => {
+    callTimeouts.push(timeoutMs);
+    return delivery.claim(orderId, claim);
   },
-  claimOrderNotification: async (orderId, timeoutMs) => {
-    claimCalls.push({ orderId, timeoutMs });
-    return { claimed: true, notified: false };
+  recordOrderPart: (orderId, outcome, timeoutMs) => {
+    callTimeouts.push(timeoutMs);
+    return delivery.record(orderId, outcome);
   }
 });
 mocks.set("@/lib/telegram", {
-  sendTelegramMessages: async (messages) => {
-    telegramBatches.push(messages);
-    return messages.map((text, index) => ({ messageId: 800 + index, text }));
+  NOTIFY_TIMEOUT_MS: 8000,
+  sendTelegramMessage: async (text, timeoutMs) => {
+    onSend(timeoutMs);
+    return 799 + sent.push(text);
   }
 });
 const catalogPublications = [];
@@ -100,7 +110,7 @@ test("a body split inside multi-byte characters is decoded intact", async () => 
       text.includes("GetOrderByKey") ||
       text.includes("GetUnnotifiedOrders")
     ) {
-      return { data: { orders: { data: [] } } };
+      return { data: { orders: { data: [] }, claimed: { data: [] } } };
     }
     if (text.includes("GetOrderProducts")) {
       return {
@@ -178,7 +188,7 @@ const strapiResponse = (text, variables) => {
   }
   if (text.includes("GetUnnotifiedOrders")) {
     sweepLookups += 1;
-    return { data: { orders: { data: [] } } };
+    return { data: { orders: { data: [] }, claimed: { data: [] } } };
   }
   if (text.includes("GetOrderProducts")) {
     return {
@@ -277,8 +287,6 @@ test("accepted orders are claimed and marked notified with a short Strapi allowa
     strapiResponse(print(query), variables);
   orderOutcome = accepted;
   lookupOrders = [];
-  markCalls.length = 0;
-  claimCalls.length = 0;
   sweepLookups = 0;
   catalogPublications.length = 0;
   acceptedOrders.length = 0;
@@ -289,17 +297,104 @@ test("accepted orders are claimed and marked notified with a short Strapi allowa
   for (const product of catalogPublications[0]) {
     assert.equal(typeof product.compositeId, "string");
   }
-  assert.deepEqual(claimCalls, [{ orderId: "7", timeoutMs: 2000 }]);
-  assert.equal(markCalls.length, 1);
-  assert.equal(markCalls[0].orderId, "7");
-  assert.equal(markCalls[0].timeoutMs, 2000);
-  assert.deepEqual(
-    markCalls[0].posts,
-    telegramBatches
-      .at(-1)
-      .map((text, index) => ({ messageId: 800 + index, text }))
-  );
+  assert.deepEqual(delivery.claims, ["7"]);
+  assert.deepEqual(callTimeouts, [2000, 2000]);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(delivery.registered, [
+    {
+      orderId: "7",
+      posts: [{ messageId: 800, text: sent[0], snapshot: undefined }]
+    }
+  ]);
   assert.equal(sweepLookups, 1);
+});
+
+test("a slow Telegram leaves the rest of a long order to a later sender and the order still answers in time", async (t) => {
+  clientIp = "11.11.11.12";
+  const startedAt = Date.now();
+  let elapsed = 0;
+  t.mock.method(Date, "now", () => startedAt + elapsed);
+  t.mock.method(console, "error", () => {});
+  mocks.get("@/lib/strapi").strapiGraphql = async (query, variables) => {
+    elapsed += 1500;
+    return strapiResponse(print(query), variables);
+  };
+  orderOutcome = () => {
+    const order = accepted();
+    order.data.createOrder.data.attributes.order = Array.from(
+      { length: 14 },
+      (_, index) => ({
+        name: `Item ${index} ${"x".repeat(230)}`,
+        price: 300,
+        discount: 0,
+        quantity: 1
+      })
+    );
+    return order;
+  };
+  lookupOrders = [];
+  sweepLookups = 0;
+  const allowances = [];
+  onSend = (timeoutMs) => {
+    allowances.push(timeoutMs);
+    elapsed += timeoutMs;
+  };
+  const response = await post(validOrder(401));
+  assert.equal(response.status, 200);
+  assert.deepEqual(
+    (({ ok, notified }) => ({ ok, notified }))(await response.json()),
+    { ok: true, notified: false }
+  );
+  assert.deepEqual(allowances, [8000]);
+  assert.ok(elapsed < route.maxDuration * 1000, `${elapsed} ms`);
+  assert.deepEqual(delivery.partsOf("7"), ["sent", "waiting"]);
+  assert.deepEqual(delivery.registered, []);
+  assert.equal(sweepLookups, 0);
+});
+
+test("a body that arrived slowly takes its time from the delivery, not from the order", async (t) => {
+  clientIp = "11.11.11.13";
+  const startedAt = Date.now();
+  let elapsed = 0;
+  t.mock.method(Date, "now", () => startedAt + elapsed);
+  t.mock.method(console, "error", () => {});
+  mocks.get("@/lib/strapi").strapiGraphql = async (query, variables) => {
+    elapsed += 1500;
+    return strapiResponse(print(query), variables);
+  };
+  orderOutcome = accepted;
+  lookupOrders = [];
+  sweepLookups = 0;
+  onSend = (timeoutMs) => {
+    elapsed += timeoutMs;
+  };
+  const slowly = (ms, body) =>
+    new ReadableStream({
+      pull(controller) {
+        elapsed += ms;
+        controller.enqueue(new TextEncoder().encode(body));
+        controller.close();
+      }
+    });
+  for (const [bodyMs, notified, attempt] of [
+    [0, true, 402],
+    [8000, false, 403]
+  ]) {
+    elapsed = 0;
+    sent = [];
+    delivery = createFakeCms();
+    const response = await POST(
+      new NextRequest("http://localhost/api/sendOrder", {
+        method: "POST",
+        body: slowly(bodyMs, validOrder(attempt)),
+        duplex: "half"
+      })
+    );
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).notified, notified);
+    assert.equal(sent.length, notified ? 1 : 0);
+    assert.ok(elapsed < route.maxDuration * 1000 - 1000, `${elapsed} ms`);
+  }
 });
 
 test("replays answer past the limit of new orders until the attempts run out", async () => {
@@ -343,7 +438,7 @@ test("replays answer past the limit of new orders until the attempts run out", a
       }
     }
   ];
-  telegramBatches.length = 0;
+  sent.length = 0;
   catalogPublications.length = 0;
   const statuses = [];
   for (let index = 0; index < 24; index += 1) {
@@ -355,7 +450,7 @@ test("replays answer past the limit of new orders until the attempts run out", a
   const blocked = await post(validOrder(500));
   assert.equal(blocked.status, 429);
   assert.equal(requests.length, lookupsBefore);
-  assert.deepEqual(telegramBatches, []);
+  assert.deepEqual(sent, []);
   lookupOrders = [];
 });
 
@@ -435,8 +530,7 @@ test("rejected attempts stop reaching Strapi after thirty per window", async () 
     return strapiResponse(print(query), variables);
   };
   orderOutcome = outOfStock;
-  const outsideCalls = () =>
-    strapiCalls + claimCalls.length + markCalls.length + telegramBatches.length;
+  const outsideCalls = () => strapiCalls + callTimeouts.length + sent.length;
   const statuses = [];
   let callsBeforeLimit;
   for (let index = 500; index < 532; index += 1) {
@@ -463,9 +557,6 @@ test("paused orders get 503 before Strapi, Telegram or the rate limiter run", as
   };
   orderOutcome = accepted;
   lookupOrders = [];
-  claimCalls.length = 0;
-  markCalls.length = 0;
-  telegramBatches.length = 0;
   t.after(() => {
     delete process.env.ORDERS_PAUSED;
     ipMock.getClientIp = () => clientIp;
@@ -482,9 +573,8 @@ test("paused orders get 503 before Strapi, Telegram or the rate limiter run", as
   assert.equal((await post("{not json")).status, 503);
   assert.equal(strapiCalls, 0);
   assert.equal(ipLookups, 0);
-  assert.deepEqual(claimCalls, []);
-  assert.deepEqual(markCalls, []);
-  assert.deepEqual(telegramBatches, []);
+  assert.deepEqual(callTimeouts, []);
+  assert.deepEqual(sent, []);
 
   for (const value of ["0", "false", ""]) {
     process.env.ORDERS_PAUSED = value;
@@ -523,8 +613,6 @@ const stubCms = (t, { ip, intercept = () => undefined, callMs = 0 }) => {
   });
   clientIp = ip;
   strapi.strapiGraphql = strapiClient.strapiGraphql;
-  claimCalls.length = 0;
-  telegramBatches.length = 0;
   t.mock.method(console, "error", () => {});
   t.mock.method(console, "warn", () => {});
   t.mock.method(Date, "now", () => startedAt + cms.elapsed);
@@ -602,7 +690,7 @@ for (const [index, kind] of ["GetOrderByKey", "GetOrderProducts"].entries()) {
     assert.equal(cms.count(kind), 2);
     assert.equal(cms.count("CreateOrder"), 1);
     assert.equal(cms.orders.length, 1);
-    assert.equal(telegramBatches.length, 1);
+    assert.equal(sent.length, 1);
   });
 }
 
@@ -619,7 +707,7 @@ test("a create turned away once is sent again with the same key and makes one or
   assert.deepEqual(creates[0], creates[1]);
   assert.equal(creates[0].variables.data.idempotencyKey, "key-0000000810");
   assert.equal(cms.orders.length, 1);
-  assert.equal(telegramBatches.length, 1);
+  assert.equal(sent.length, 1);
 });
 
 test("a create that ran behind a 503 is replayed, not repeated", async (t) => {
@@ -637,11 +725,8 @@ test("a create that ran behind a 503 is replayed, not repeated", async (t) => {
   assert.equal(cms.count("CreateOrder"), 1);
   assert.equal(cms.count("GetOrderByKey"), 2);
   assert.equal(cms.orders.length, 1);
-  assert.deepEqual(
-    claimCalls.map(({ orderId }) => orderId),
-    ["7"]
-  );
-  assert.equal(telegramBatches.length, 1);
+  assert.deepEqual(delivery.claims, ["7"]);
+  assert.equal(sent.length, 1);
 });
 
 test("the lookup after a lost create answer is sent again when turned away", async (t) => {
@@ -660,7 +745,7 @@ test("the lookup after a lost create answer is sent again when turned away", asy
   assert.equal(cms.count("CreateOrder"), 1);
   assert.equal(cms.count("GetOrderByKey"), 3);
   assert.equal(cms.orders.length, 1);
-  assert.equal(telegramBatches.length, 1);
+  assert.equal(sent.length, 1);
 });
 
 test("a product lookup turned away three times answers as an upstream error", async (t) => {
@@ -742,7 +827,7 @@ test("a create refused without the not-started marker is sent once and looked up
     ["GetOrderByKey", "GetOrderProducts", "CreateOrder", "GetOrderByKey"]
   );
   assert.equal(cms.orders.length, 0);
-  assert.equal(telegramBatches.length, 0);
+  assert.equal(sent.length, 0);
 });
 
 // Three calls come before the wait, so 1000 ms each leaves exactly 1000 + 1500 ms of the budget.
@@ -832,7 +917,7 @@ test("lookups turned away once each early on still end in an order", async (t) =
   assert.equal(response.status, 200);
   assert.deepEqual(cms.createTimeouts(), [3000]);
   assert.equal(cms.orders.length, 1);
-  assert.equal(telegramBatches.length, 1);
+  assert.equal(sent.length, 1);
 });
 
 // 1350 + 1350 + 1000 ms of waiting + 300 ms for the retry leaves 1500 of the 5500 ms.
@@ -881,5 +966,80 @@ test("the lookup after a create may be sent again until the end of the budget", 
   assert.equal(cms.count("CreateOrder"), 1);
   assert.equal(cms.count("GetOrderByKey"), 3);
   assert.equal(cms.orders.length, 1);
-  assert.equal(telegramBatches.length, 1);
+  assert.equal(sent.length, 1);
+});
+
+test("a lookup-only retry distinguishes a missing order from a failed order while a timed-out create commits", async (t) => {
+  let commit;
+  const cms = stubCms(t, {
+    ip: "21.1.0.43",
+    callMs: ({ kind }) => (kind === "CreateOrder" ? 20_000 : 0),
+    intercept: ({ kind, variables, store }) => {
+      if (kind !== "CreateOrder") return;
+      commit = () => store(variables.data);
+      return refuse();
+    }
+  });
+  const order = {
+    ...JSON.parse(validOrder(903)),
+    promocode: "WINTER",
+    promoQuoteId: "a".repeat(64)
+  };
+  const lookup = () => post(JSON.stringify({ ...order, replayOnly: true }));
+  const timedOut = await post(JSON.stringify(order));
+  assert.equal(timedOut.status, 502);
+  assert.deepEqual(cms.createTimeouts(), [3000]);
+  const missing = await lookup();
+  assert.equal(missing.status, 409);
+  assert.deepEqual(await missing.json(), { error: "ORDER_NOT_FOUND" });
+  assert.equal(cms.orders.length, 0);
+  assert.equal(sent.length, 0);
+  commit();
+  const replay = await lookup();
+  assert.equal(replay.status, 200);
+  assert.equal((await replay.json()).ok, true);
+  assert.equal(cms.count("CreateOrder"), 1);
+  assert.equal(cms.orders.length, 1);
+  assert.equal(sent.length, 1);
+});
+
+test("quoted orders cannot be cached, and a changed price creates nothing until a new confirmation", async (t) => {
+  const cms = stubCms(t, {
+    ip: "21.1.0.42",
+    intercept: ({ kind, attempt }) =>
+      kind === "CreateOrder" && attempt === 1
+        ? Response.json({
+            errors: [
+              {
+                extensions: {
+                  error: {
+                    details: { code: "PROMOCODE_CHANGED", purchasePrice: 25 }
+                  }
+                }
+              }
+            ]
+          })
+        : undefined
+  });
+  const checkout = (index, extra = {}) =>
+    JSON.stringify({
+      ...JSON.parse(validOrder(index)),
+      promocode: "WINTER",
+      promoQuoteId: "a".repeat(64),
+      ...extra
+    });
+  const changed = await post(checkout(901));
+  assert.equal(changed.status, 409);
+  assert.deepEqual(await changed.json(), { error: "PROMOCODE_CHANGED" });
+  assert.equal(cms.orders.length, 0);
+  assert.equal(sent.length, 0);
+  const next = { promoQuoteId: "b".repeat(64) };
+  const response = await post(checkout(902, next));
+  assert.equal(response.status, 200);
+  assert.equal(cms.orders[0].order[0].promoQuoteId, next.promoQuoteId);
+  assert.equal(response.headers.get("cache-control"), "no-store");
+  const replay = await post(checkout(902, { ...next, replayOnly: true }));
+  assert.equal(replay.status, 200);
+  assert.equal(cms.count("CreateOrder"), 2);
+  assert.equal(cms.orders.length, 1);
 });

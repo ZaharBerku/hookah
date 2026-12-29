@@ -66,7 +66,7 @@ const anchors = (html) =>
     ([, attributes, inner]) => ({
       href: attributes.match(/href="([^"]*)"/)?.[1],
       current: /aria-current="page"/.test(attributes),
-      image: /<img/.test(inner),
+      image: inner.match(/<img\b[^>]*\bsrc="([^"]+)"/)?.[1],
       text: inner.replace(/<[^>]+>/g, "").trim()
     })
   );
@@ -166,9 +166,23 @@ for (const locale of LOCALES) {
         "/hookah",
         "/coal",
         "/accessory",
-        "/bong"
+        "/bong",
+        "/tobacco",
+        "/pod"
       ]
     );
+    for (const [href, file] of [
+      ["/tobacco", "mixtures"],
+      ["/pod", "pod"]
+    ]) {
+      const row = links.find((item) => item.href === href);
+      assert.equal(row.image, `/icons/categories/${file}.svg`);
+      assert.equal(row.text, nameOf(href));
+      assert.match(
+        readFileSync(new URL(`../public${row.image}`, import.meta.url), "utf8"),
+        /<svg\b/
+      );
+    }
     assert.ok(hrefs.every((href) => !/kyiv|lviv|\?/.test(href)));
     assert.match(
       html,
@@ -231,7 +245,7 @@ for (const locale of LOCALES) {
   });
 }
 
-test("the text-only sections never get an icon, also when the CMS has a logo", () => {
+test("outside the sidebar, mixtures and pods stay text-only even with a CMS logo", () => {
   const { categoryIconSrc } = loadFor("uk")(
     resolve(src, "componets/molecules/CategoryIcon/index.tsx")
   );

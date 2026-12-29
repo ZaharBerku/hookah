@@ -145,20 +145,29 @@ const errorCode = async (response: Response): Promise<string | undefined> => {
     if (error instanceof SyntaxError) return null;
     throw error;
   });
-  return body?.error?.details?.code;
+  const code = body?.error?.details?.code;
+  return code === "PARTS_INVALID" ||
+    code === "DELIVERY_CONFLICT" ||
+    code === "ORDER_NOT_FOUND"
+    ? code
+    : undefined;
 };
 
 const isText = (value: unknown) => typeof value === "string" && value !== "";
 const isCount = (value: unknown) =>
-  Number.isInteger(value) && Number(value) > 0;
+  Number.isSafeInteger(value) && Number(value) > 0;
+const isAttempt = (value: unknown) =>
+  typeof value === "string" && /^[a-f0-9]{24}$/.test(value);
 
 const readStep = (step: any): DeliveryStep => {
   const known =
     step?.state === "next"
-      ? [step.id, step.attempt, step.text].every(isText) &&
+      ? isText(step.id) &&
+        isAttempt(step.attempt) &&
+        isText(step.text) &&
         [step.part, step.total].every(isCount)
       : step?.state === "uncertain"
-        ? isCount(step.part) && isText(step.attempt)
+        ? isCount(step.part) && isAttempt(step.attempt)
         : ["done", "paused", "busy", "none"].includes(step?.state);
   if (!known) throw new Error("Strapi gave an unknown answer to a delivery");
   return step;

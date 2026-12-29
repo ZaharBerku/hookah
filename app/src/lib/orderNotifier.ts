@@ -2,6 +2,7 @@ import { GET_UNNOTIFIED_ORDERS_QUERY } from "@/query/order";
 import type { DocumentNode } from "graphql";
 
 import { deliverOrder, type DeliveryDeps } from "@/lib/orderDelivery";
+import { describeAnswer, describeFailure } from "@/lib/orderDiagnostics";
 import { buildOrderPosts, type StoredOrderItem } from "@/lib/orderMessage";
 import type { StrapiGraphqlResponse } from "@/lib/strapi";
 
@@ -24,24 +25,6 @@ export type NotifierDeps = {
   delivery: DeliveryDeps;
   canSweep?: () => boolean;
 };
-
-// Answers of the CMS hold customer data, and a JSON error quotes them, so the log gets only names and codes.
-export const describeFailure = (error: unknown) => {
-  const { name, cause } = Object(error) as Error & {
-    cause?: { code?: unknown };
-  };
-  return { name, code: cause?.code };
-};
-
-export const describeAnswer = (
-  { data, errors }: StrapiGraphqlResponse,
-  ...lists: string[]
-) => ({
-  codes: (errors ?? []).map(({ extensions }) => extensions?.code),
-  ...Object.fromEntries(
-    lists.map((list) => [list, Array.isArray(data?.[list]?.data)])
-  )
-});
 
 const toNumber = (value: unknown) =>
   typeof value === "number" || (typeof value === "string" && value.trim())

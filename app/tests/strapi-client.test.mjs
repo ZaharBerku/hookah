@@ -116,8 +116,10 @@ test("an answer that is not a delivery step is an error of the call", async () =
     { ...NEXT, id: 7 },
     { ...NEXT, part: 0 },
     { ...NEXT, attempt: undefined },
+    { ...NEXT, attempt: "private details" },
     { ...NEXT, text: "" },
     { state: "uncertain", part: 1 },
+    { state: "uncertain", part: 1, attempt: "private details" },
     { state: "uncertain", attempt: ATTEMPT }
   ];
   for (const delivery of broken) {
@@ -164,6 +166,25 @@ test("a refused claim is reported as an error carrying the HTTP status", async (
       (error) => {
         assert.equal(error.status, status);
         assert.match(error.message, new RegExp(String(status)));
+        return true;
+      }
+    );
+  }
+});
+
+test("only known delivery codes can appear in a Strapi error", async () => {
+  for (const code of [
+    "PARTS_INVALID",
+    "DELIVERY_CONFLICT",
+    "private details"
+  ]) {
+    globalThis.fetch = async () =>
+      Response.json({ error: { details: { code } } }, { status: 400 });
+    await assert.rejects(
+      claimOrderNotification("7", { owner: "owner-1" }),
+      (error) => {
+        assert.equal(error.code, code === "private details" ? undefined : code);
+        assert.doesNotMatch(error.message, /private/);
         return true;
       }
     );

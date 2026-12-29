@@ -201,15 +201,19 @@ const shownRuns = (cell, doubtful = false) => {
 };
 
 // The text of a cell as written, run by run: `own` marks the parts a fragment that may not show holds, tags and all.
-const writtenParts = (node, cell, runs, own = false) => {
+// Fragments side by side make one part; its `apart` text sets the letters of one apart from the letters of the next.
+const writtenParts = (node, cell, runs, own = null) => {
   const text = node.type === "text" ? node.data.replace(INVISIBLE, "") : "";
   const parts = runs[runs.length - 1];
-  if (text && parts[parts.length - 1]?.own === own) parts[parts.length - 1].text += text;
-  else if (text) parts.push({ text, own });
+  const last = parts[parts.length - 1];
+  if (text && last && !last.own === !own) {
+    const next = last.own !== own && LETTER_LAST.test(last.end) && LETTER_FIRST.test(text) ? ` ${text}` : text;
+    Object.assign(last, { text: last.text + text, apart: last.apart + next, end: text, own });
+  } else if (text) parts.push({ text, apart: text, end: text, own });
   if (node.type !== "tag") return runs;
   const inline = INLINE.test(node.name);
   if (!inline) runs.push([]);
-  const inside = own || (node !== cell && rendering(node) !== "shown");
+  const inside = own ?? (node !== cell && rendering(node) !== "shown" ? node : null);
   for (const child of node.children ?? []) writtenParts(child, cell, runs, inside);
   if (!inline) runs.push([]);
   return runs;
@@ -217,26 +221,28 @@ const writtenParts = (node, cell, runs, own = false) => {
 
 // Where letters of such a fragment meet letters beside it, the fragment is read apart. Text that runs on into a letter
 // past the fragment is no word of its own there, so a letter no label holds stands at its edge.
-const fragmentsApart = (cell) =>
-  writtenParts(cell, cell, [[]])
+const fragmentsApart = (runs, read) =>
+  runs
     .map((parts) =>
       parts
-        .map(({ text, own }, index) => {
-          if (!LETTER_LAST.test(text) || !LETTER_FIRST.test(parts[index + 1]?.text ?? "")) return text;
+        .map(({ text, own, [read]: written }, index) => {
+          if (!LETTER_LAST.test(text) || !LETTER_FIRST.test(parts[index + 1]?.text ?? "")) return written;
           const shown = parts[own ? index - 1 : index + 2]?.text ?? "";
           const edge = (own ? LETTER_LAST : LETTER_FIRST).test(shown) ? CODE_LETTER : "";
-          return own ? `${text} ${edge}` : `${text}${edge} `;
+          return own ? `${written} ${edge}` : `${written}${edge} `;
         })
         .join("")
     )
     .join(" ");
 
 // A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, and as written:
-// there once as one text and once with each fragment that may not show apart from the letters it stands against.
+// there as one text and with the fragments that may not show apart from the letters they stand against.
 const skuLevel = (cell) => {
   const { runs, unclear } = shownRuns(cell);
   const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), textRuns(cell, [""])].map((read) => read.join(" "));
-  const level = worst([...texts, fragmentsApart(cell), ...hintTexts(cell)].map((text) => moneyLevel(clean(text), true)));
+  const written = writtenParts(cell, cell, [[]]);
+  const apart = ["text", "apart"].map((read) => fragmentsApart(written, read));
+  const level = worst([...texts, ...apart, ...hintTexts(cell)].map((text) => moneyLevel(clean(text), true)));
   return level === "card" ? moneyLevel(clean(flatText(cell, null, true)), true) : level;
 };
 

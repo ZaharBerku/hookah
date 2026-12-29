@@ -1657,6 +1657,97 @@ describe("kalyanchik-opt dealer prices", () => {
     assert.deepEqual(againstWhole(paired), ["card", [null, "review"]], "another code beside the colour is a dispute about the SKU, not about the price");
   });
 
+  test("dealer variants keep an amount of a fragment that is not rendered apart from the letters of a fragment beside it", () => {
+    const read = (headers, sku) => {
+      const variants = orderedTable(headers, [["Синий", sku], ["Красный", "900"]]);
+      return [variants.status, variants.pricing, statuses(resolveVariants([variants], [blue, red]))];
+    };
+    const gone = [
+      (text) => `<span hidden>${text}</span>`,
+      (text) => `<span style="display:none">${text}</span>`,
+      (text) => `<span style="visibility:hidden">${text}</span>`,
+      (text) => `<b hidden><i>${text}</i></b>`,
+    ];
+    const others = [
+      (text) => `<i hidden>${text}</i>`,
+      (text) => `<i style="display:none">${text}</i>`,
+      (text) => `<u style="visibility:hidden"><b>${text}</b></u>`,
+    ];
+    const beside = [
+      [(hide, other) => `${hide("+20 грн")}${other("old")}AB-817`, "AB-817", "variant"],
+      [(hide, other) => `817-AB${other("old")}${hide("UAH170")}`, "817-AB", "ambiguous"],
+      [(hide) => `${hide("+20 грн")}${hide("UAH170")}AB-817`, "AB-817", "ambiguous"],
+      [(hide, other) => `${other("old")}${hide("UAH170")}AB-817`, "AB-817", "ambiguous"],
+      [(hide, other) => `817-AB${hide("+20 грн")}${other("old")}`, "817-AB", "variant"],
+      [(hide, other) => `${other("old")}${hide("+20 грн")}${other("more")}AB-817`, "AB-817", "variant"],
+      [(hide, other) => `${hide("+20 <b>гр</b>н")}${other("old")}AB-817`, "AB-817", "variant"],
+      [(hide, other) => `${hide("Доплата")}${other("old")}AB-817`, "AB-817", "variant"],
+      [(hide, other) => `${other("old")}${hide("цена 5")}AB-817`, "AB-817", "ambiguous"],
+      [(hide, other) => `AQ${other("old")}${hide("170 грн")}UAH2O-817`, "AQUAH2O-817", "ambiguous"],
+      [(hide, other) => `170${hide("грн")}${other("old")}AB`, "170AB", "ambiguous"],
+      [(hide, other) => `AB${other("old")}${hide("UAH")}170`, "AB170", "ambiguous"],
+    ];
+    // Fragments side by side that name no amount leave the code and the card price as they are.
+    const codes = [
+      [(hide, other) => `AQ${hide("old")}${other("more")}UAH2O-817`, "AQUAH2O-817"],
+      [(hide, other) => `817UAH${hide("old")}${other("more")}test`, "817UAHtest"],
+      [(hide, other) => `AB${hide("old")}${other("more")}НАЦЕНКА-817`, "ABНАЦЕНКА-817"],
+      [(hide, other) => `${hide("UAH")}${other("old")}AB-817`, "AB-817"],
+      [(hide, other) => `817-AB${other("old")}${hide("грн")}`, "817-AB"],
+      [(hide, other) => `AB-817${other("x")}${hide("20")}`, "AB-817"],
+    ];
+    for (const headers of columnOrders) {
+      for (const hide of gone) {
+        for (const other of others) {
+          for (const [cell, code, pricing] of beside) {
+            const sku = cell(hide, other);
+            assert.deepEqual(read(headers, sku), ["read", pricing, [[code, "verified"], ["900", "verified"]]], sku);
+          }
+          for (const [cell, code] of codes) {
+            const sku = cell(hide, other);
+            assert.deepEqual(read(headers, sku), ["read", "card", [[code, "verified"], ["900", "verified"]]], sku);
+          }
+        }
+      }
+      // A currency split between fragments side by side is still read as written.
+      const split = "<span hidden>+20 г</span><b hidden>р</b><span hidden>н</span>AB-817";
+      assert.deepEqual(read(headers, split), ["read", "variant", [["AB-817", "verified"], ["900", "verified"]]], split);
+      // A code the cell shows mixed with an amount still asks for a check.
+      const mixed = "<span hidden>+20 грн</span><i hidden>old</i>817 +20 грн";
+      assert.deepEqual(read(headers, mixed), ["read", "variant", [[null, "review"], ["900", "verified"]]], mixed);
+    }
+
+    const [, skuFirst] = columnOrders;
+    const charge = "<span hidden>+20 грн</span><i hidden>old</i>AB-817";
+    const amount = "817-AB<i hidden>old</i><span hidden>UAH170</span>";
+    const both = "<span hidden>+20 грн</span><span hidden>UAH170</span>AB-817";
+    for (const [cells, pricing] of [
+      [`<tr><td>${charge}</td>`, "variant"],
+      [`<tr><td>${charge}`, "variant"],
+      ["<tr><td><span hidden>+20 грн</span><i hidden>old</i>AB-8", "variant"],
+      [`<tr><td>${amount}</td>`, "ambiguous"],
+      [`<tr><td>${amount}`, "ambiguous"],
+      ["<tr><td>817-AB<i hidden>old</i><span hidden>UAH170", "ambiguous"],
+      [`<tr><td>${both}</td>`, "ambiguous"],
+      [`<tr><td>${both}`, "ambiguous"],
+      ["<tr><td>817-AB<i hidden>old</i><span hidden>UAH", "card"],
+      ["<tr><td>AQ<span hidden>old</span><i hidden>more</i>UAH2O-817</td>", "card"],
+    ]) {
+      const part = cutHose(skuFirst, cells);
+      assert.deepEqual([part.pricing, part.rows], [pricing, []], cells);
+      assert.deepEqual(againstWhole(part), [pricing, ["817", "verified"]], `a cell without its colour leaves the SKU of the whole card: ${cells}`);
+    }
+    for (const [cells, pricing, code] of [
+      [`<tr><td>${charge}</td><td>Синий</td>`, "variant", "AB-817"],
+      [`<tr><td>${amount}</td><td>Синий</td></tr>`, "ambiguous", "817-AB"],
+      [`<tr><td>${both}</td><td>Синий</td>`, "ambiguous", "AB-817"],
+    ]) {
+      const part = cutHose(skuFirst, cells);
+      assert.deepEqual([part.pricing, part.rows], [pricing, [{ optionId: null, name: "Синий", colorSku: code }]], cells);
+      assert.deepEqual(againstWhole(part), [pricing, [null, "review"]], `beside its colour the other code disputes the SKU and the amount takes the price out: ${cells}`);
+    }
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

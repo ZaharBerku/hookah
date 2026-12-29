@@ -30,7 +30,11 @@ const pickupLabel = (noun, numbers) => {
 };
 const accessUnit = /(?:поверх|[эе]таж|під[’'ʼ]?їзд|подъезд|вхід|вход|корпус)(?!\p{L})/u;
 const numberedAccess = new RegExp(String.raw`^\d+(?:-?(?:й|ій|ий|ой|го))?\s*${accessUnit.source}`, "iu");
-const unitBeforeMarker = new RegExp(numberedAccess.source + String.raw`\s*[,;–—-]\s*(?=[№#]\s*\d)`, "iu");
+const weight = /^\d+\s*(?:кг|kg)/u;
+const closedWeight = new RegExp(weight.source + String.raw`\s*\)`, "iu");
+const hoursOrEntrance = /^(?:\d{1,2}[.:]\d{2}[-–—]\d{1,2}[.:]\d{2}|(?:вхід|вход)\s+збоку)/u;
+const unitBeforeMarker = new RegExp(
+  String.raw`(?:${numberedAccess.source}|${weight.source}|${hoursOrEntrance.source})\s*[,;–—-]\s*(?=[№#]\s*\d)`, "iu");
 const closedDetail = /^[^(),;№#]*?\)\s*[,;–—-]?\s*(?=[№#]\s*\d)/u;
 const numberedComponent = new RegExp(String.raw`^${accessUnit.source}\s+(?=(?:[№#]\s*)?\d)`, "iu");
 const accessDirection = /^(?:(?:вхід|вход)\s+(?:збоку(?!\p{L})|(?:з|із|зі|с|со|через|від|от)\s+\p{L})|корпус\s+\p{L}(?![\p{L}\d]))/iu;
@@ -114,7 +118,8 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const keepPrefix = street || /[№#]/u.test(place) || brand;
   const prefix = keepPrefix ? place.replace(/[),;:\s]+$/u, "") + ", " : "";
   const [details] = description.split(/(?<!\d):|:(?!\d)/u, 1);
-  const unit = raw.trimEnd().endsWith("(") ? closedDetail.exec(details) : unitBeforeMarker.exec(details);
+  const closed = raw.trimEnd().endsWith("(") || (/\(\s*до\s+$/iu.test(raw) && closedWeight.test(details));
+  const unit = closed ? closedDetail.exec(details) : unitBeforeMarker.exec(details);
   if (comma && !beforeAccess && (house || !anchored)) {
     if (!unit) return { heading: pickupLabel(noun) };
     return { heading: prefix + pickupLabel(noun) + " " + description.slice(unit[0].length) };

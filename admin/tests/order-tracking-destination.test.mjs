@@ -324,6 +324,13 @@ test("a marked pickup after a separated description still identifies the ordered
   checkDescribedPickup("вул. Соборна 22, поштомат (2 поверх), №5", "5", "locker", "2", "77");
 });
 
+test("a marked pickup after a weight limit, hours or entrance directions retains its number and type", () => {
+  for (const detail of ["(до 30 кг)", "(до 30 кг),", "(30 кг)", "до 30 кг,", "9.00-18.00,", "вхід збоку,", "(до 30 кг) -"]) {
+    checkDescribedPickup("вул. Соборна 22, відділення " + detail + " №5", "5", "warehouse", "9", "22", "30", "77");
+  }
+  checkDescribedPickup("вул. Соборна 22, поштомат (до 30 кг) №5", "5", "locker", "30", "77");
+});
+
 test("a marked pickup separated by a comma after the city or street address precedes the entrance number", () => {
   for (const place of ["Київ", "вул. Соборна 22,"]) {
     checkDescribedPickup(place + " №5, відділення 2 вхід збоку", "5", "warehouse", "2", "22");
@@ -382,6 +389,10 @@ test("a house before an unnumbered pickup supplies neither a house nor a floor f
     ["вул. Соборна 22, відділення (2 поверх), буд. №7", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення (2 поверх): магазин №7", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення (2 поверх): поштомат №8", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення до 30 кг, буд. №7", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення 9.00-18.00: магазин №7", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення вхід збоку, магазин №7", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення (до 30 кг біля аптеки) №7", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна №22, поштомат 2 поверх", "locker", "Поштомат", "Відділення"],
   ]) {
     const recipient = { ...order, department, deliveryType: "warehouse" };
@@ -540,6 +551,7 @@ test("competing order points keep the first number for comparison only", () => {
     "вул. Соборна 22, відділення (2 поверх) №5 або №8", "Київ, Оболонь №5, відділення 9.00-18.00, або №8",
     "Київ, Оболонь №5, відділення (2 поверх) №8",
     "вул. Соборна 22, відділення (2 поверх), №5 або №8",
+    "вул. Соборна 22, відділення (до 30 кг) №5 або №8", "вул. Соборна 22, відділення 9.00-18.00, №5 або №8",
     "вул. Соборна, 22 відділення (№5 або №8, біля парку)",
     "Відділення 5 або 8 відділення",
     "Відділення номер 5 або 8", "Поштомат Нової пошти 5 або 8",

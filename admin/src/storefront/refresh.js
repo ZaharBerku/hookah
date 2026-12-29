@@ -188,7 +188,7 @@ const createStorefrontNotifier = ({
     if (stopped || !passed) return;
     const { revision, epoch, scope } = passed;
     const result = await deliver({ revision, epoch, ...scope, settle: true }, "a settle pass");
-    if (result.ok && !stopped) rebuild(scope);
+    if (result.ok && !stopped) rebuild(scope, { settle: true });
     if (result.ok || stopped || !RETRYABLE.has(result.error)) return;
     if (settle) {
       settle.scope = mergeChanges(scope, settle.scope);
@@ -331,7 +331,7 @@ const notifierFor = (strapi) => {
       load: () => loadPending(strapi),
       acknowledge: (delivered) => acknowledgeDelivery(strapi, delivered),
       deliver: (body, reason) => refreshStorefront(strapi, { reason, body }),
-      rebuild: (scope) => rebuildStorefrontPages(strapi, scope),
+      rebuild: (scope, options) => rebuildStorefrontPages(strapi, scope, options),
       log: (message) => warn(strapi, message),
       pollMs: Number(strapi.config.get("storefront.deliveryPollMs", POLL_MS)) || POLL_MS,
     });

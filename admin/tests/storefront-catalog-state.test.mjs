@@ -18,6 +18,7 @@ const {
   mergeChanges,
   normalizeChange,
   priceChangeOfDocuments,
+  stockChangeOfProducts,
   productNumbers,
   publishCatalog,
   readCatalogState,
@@ -163,6 +164,18 @@ test("a change keeps the listings it is limited to only while every one of them 
     mergeChanges({ products: [{ odId: 1 }], lists: many("a") }, { products: [{ odId: 2 }], lists: many("b") }),
     { products: [{ odId: 1 }, { odId: 2 }] }
   );
+});
+
+test("a change merged with its own repeat stays limited to its listings", () => {
+  const numbers = Array.from({ length: 110 }, (_, index) => index + 1);
+  const change = normalizeChange({
+    products: numbers.map((odId) => ({ odId })),
+    lists: ["coal", "coal:b:ember"],
+    stockLists: ["coal"],
+    stockProducts: numbers,
+  });
+  assert.deepEqual(change.stockProducts, numbers);
+  assert.deepEqual(mergeChanges(change, change), change);
 });
 
 test("a change naming more tobacco groups than it can carry refreshes everything", () => {
@@ -349,6 +362,26 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
       ),
       { all: true }
     );
+
+    const moved = (products) => stockChangeOfProducts(strapi, strapi.db.connection, products);
+    const sold = await moved([{ odId: placed.odId }, { compositeId: plain.compositeId }]);
+    assert.deepEqual(sold.products, [{ odId: placed.odId }, { compositeId: plain.compositeId }]);
+    assert.deepEqual(sold.lists, change.lists);
+    assert.deepEqual(sold.stockLists, change.lists);
+    assert.deepEqual(sold.stockProducts, [placed.odId, Number(plain.odId)].sort((a, b) => a - b));
+    assert.deepEqual(await moved([{ compositeId: draft.compositeId }]), {
+      products: [{ compositeId: draft.compositeId }],
+      lists: [],
+    });
+    assert.equal((await moved([identity(placed), identity(unplaced)])).lists, undefined);
+    const withDraft = [identity(placed), { compositeId: draft.compositeId }];
+    assert.deepEqual((await moved(withDraft)).lists, change.lists);
+    const allPublished = (products) =>
+      stockChangeOfProducts(strapi, strapi.db.connection, products, { allPublished: true });
+    assert.deepEqual(await allPublished(withDraft), { products: withDraft }, "a product without a published row");
+    assert.deepEqual(await allPublished([{ odId: placed.odId }, { compositeId: plain.compositeId }]), sold);
+    const renamed = [{ odId: placed.odId, compositeId: draft.compositeId }];
+    assert.deepEqual(await allPublished(renamed), { products: renamed }, "only another product has the number");
 
     const { scope } = await publishCatalog(strapi, restocked);
     assert.deepEqual(scope.lists, restocked.lists);

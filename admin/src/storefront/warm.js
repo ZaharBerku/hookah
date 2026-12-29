@@ -154,7 +154,16 @@ const recordFailure = (run, path, status) => {
  * Requests each path a few at a time. A failed or slow answer pauses every worker,
  * so a busy CMS behind the site is not pushed further; a long run of failures ends the run.
  */
-const runWarm = async ({ origin, paths, run, concurrency = CONCURRENCY, load = request, wait = sleep, now = Date.now }) => {
+const runWarm = async ({
+  origin,
+  paths,
+  run,
+  concurrency = CONCURRENCY,
+  load = request,
+  wait = sleep,
+  now = Date.now,
+  onServed,
+}) => {
   const queue = [...paths];
   const awaitingRetry = new Map();
   let pausedUntil = 0;
@@ -184,6 +193,7 @@ const runWarm = async ({ origin, paths, run, concurrency = CONCURRENCY, load = r
         if (failed) recordFailure(run, path, answer.status);
         else {
           run.requested += 1;
+          onServed?.(path, startedAt);
           if (answer.status === 404) {
             run.missing += 1;
             if (run.missingSample.length < SAMPLE) run.missingSample.push(path);

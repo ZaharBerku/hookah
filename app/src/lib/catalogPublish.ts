@@ -279,8 +279,20 @@ export const publishCatalogChange = async (request: PublishRequest) => {
 // Without the CMS's revision for the order, its current state is confirmed; that can predate a deferred stock move.
 const CURRENT_STATE = 0;
 
-/** The publication the CMS made, or makes now, for an accepted order's stock moves. */
-const orderPublication = async (orderId: number) => {
+// The CMS reads the order as it is now, which may no longer hold every product the storefront accepted.
+const namesEvery = (named: unknown, accepted: CatalogProduct[]) => {
+  if (!Array.isArray(named)) return false;
+  const ids = new Set(named.map((product) => product?.compositeId));
+  return accepted.every(
+    ({ compositeId }) => compositeId !== undefined && ids.has(compositeId)
+  );
+};
+
+/** The publication the CMS made, or makes now, for an accepted order's stock moves, with the listings they are limited to when it read them for every accepted product. */
+const orderPublication = async (
+  orderId: number,
+  accepted: CatalogProduct[]
+) => {
   const response = await fetchCatalog(
     `${STRAPI_URL}${ORDER_PUBLICATION_PATH}`,
     {
@@ -299,15 +311,25 @@ const orderPublication = async (orderId: number) => {
     await response.body?.cancel().catch(() => {});
     return undefined;
   }
-  const { epoch, revision } = (await response.json()) as {
-    epoch?: unknown;
-    revision?: unknown;
-  };
+  const { epoch, revision, products, lists, stockLists, stockProducts } =
+    (await response.json()) as CatalogChange & {
+      epoch?: unknown;
+      revision?: unknown;
+    };
   return typeof epoch === "string" &&
     typeof revision === "number" &&
     Number.isInteger(revision) &&
     revision > 0
-    ? { epoch, revision }
+    ? {
+        epoch,
+        revision,
+        ...(lists &&
+          namesEvery(products, accepted) && {
+            lists,
+            stockLists,
+            stockProducts
+          })
+      }
     : undefined;
 };
 
@@ -325,7 +347,9 @@ export const publishAfterOrder = (
     (async () => {
       const covering =
         Number.isInteger(order) && order > 0
-          ? await orderPublication(order).catch(() => undefined)
+          ? await orderPublication(order, scope.products ?? []).catch(
+              () => undefined
+            )
           : undefined;
       return publishCatalogChange({
         ...scope,

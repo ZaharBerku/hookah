@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { CONFIRMED, DONE, PROCESSING, SHIPPED, createOrderFixtures } from "./order-fixtures.mjs";
+import { CANCELLED, CONFIRMED, DONE, PROCESSING, SHIPPED, createOrderFixtures } from "./order-fixtures.mjs";
 import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { startStrapi } from "./support/strapi.mjs";
 
@@ -1355,3 +1355,35 @@ test("a corrected rejection awaiting retry loses its replacement instruction whe
   assert.equal(state.shipments[0].slot, 2);
   assert.equal((await current(flow)).decision, null);
 });
+
+for (const status of [DONE, CANCELLED]) {
+  test("the first bare parcel reopening a " + (status === DONE ? "completed" : "cancelled") +
+    " order warns once about its reserved slot", async () => {
+    const product = await f.catalog.coal(5);
+    const existing = await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }], {
+      phoneNumber: phone, address: "Київ", department: "Відділення №1",
+    });
+    await f.orders().where({ id: existing.id }).update({ created_at: new Date("2026-12-18T09:00:00Z") });
+    const flow = await openReviewInDiscussion({ existing });
+    const stock = await f.stock(product);
+    await click(flow, "no");
+    await terminal(flow);
+    await flow.say(status === DONE ? "✅" : "❌");
+    const before = warnings().length;
+    if (status === DONE) await flow.say("✅");
+    await flow.say("📦 відправлено о 14:30");
+    assert.equal(await f.statusOf(flow), status);
+    assert.equal(await f.isReserved(flow), status !== CANCELLED);
+    assert.equal(warnings().length, before);
+    const reopened = await manualStatus(flow, "📦", SHIPPED, /Потрібна нова ТТН/);
+    await post({ message: { message_id: reopened, message_thread_id: flow.thread, chat, date, from: user(101), text: "📦" } });
+    assert.equal(warnings().length, before + 1);
+    await manualStatus(flow, "📦", SHIPPED, /Потрібна нова ТТН/);
+    await click(flow, "yes");
+    assert.equal(await f.isReserved(flow), true);
+    assert.deepEqual(await f.stock(product), stock);
+    assert.equal((await current(flow)).decision.action, "no");
+    assert.deepEqual((await readTracking(f.db, flow.id)).shipments, []);
+    assert.equal(requests.length, 1);
+  });
+}

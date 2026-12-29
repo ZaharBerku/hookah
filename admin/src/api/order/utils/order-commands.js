@@ -83,8 +83,9 @@ const applyCommand = async (strapi, context, order, input, state, event) => {
     return { outcome: "stale" };
   }
   // Closing the order retires the review, so read its reason under the same lock first.
-  const shipmentWarning = ACTIVE.includes(order.orderStatus) && [STATUS.shipped, STATUS.done].includes(transition.status)
-    ? await reviewWarning(strapi, context.trx, order.id) : null;
+  const reopening = isClosed(order.orderStatus) && transition.status === STATUS.shipped;
+  const manualStatus = ACTIVE.includes(order.orderStatus) && [STATUS.shipped, STATUS.done].includes(transition.status);
+  const shipmentWarning = reopening || manualStatus ? await reviewWarning(strapi, context.trx, order.id) : null;
   return { ...await applyStatus(strapi, order, transition, author), emptied: items, shipmentWarning };
 };
 

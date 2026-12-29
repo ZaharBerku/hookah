@@ -843,6 +843,57 @@ test("a filter changed under the press that left a typed price keeps that price"
   );
 });
 
+test("a page link pressed under the press that left a typed price keeps that price", (t) => {
+  const previous = globalThis.window;
+  globalThis.window = {
+    location: { search: "?sort=cheap&price.between=0%2C1933" }
+  };
+  t.after(() => (globalThis.window = previous));
+  const { usePageHref } = createLoader({
+    react: { ...React, useCallback: (callback) => callback },
+    "next/navigation": {
+      useSearchParams: () => new URLSearchParams("sort=cheap")
+    },
+    "@/hooks/usePublicPathname": { usePublicPathname: () => "/uk/hookah" }
+  })(resolve(src, "hooks/usePageHref.ts"));
+  const { ProductSection } = createLoader({
+    "@/componets/atoms": { Button: () => null, Icon: () => null },
+    "@/hoc": { WrapperActionsProduct: ({ children }) => children },
+    "../ProductList": { ProductList: () => null },
+    "next-intl": { useTranslations: () => (key) => key }
+  })(resolve(src, "componets/organisms/ProductSection/index.tsx"));
+  const section = ProductSection({
+    data: [{}],
+    paginationData: { page: 1, pageCount: 3 },
+    pageHref: usePageHref()
+  });
+  const pagination = section.props.children.at(-1);
+  const anchors = (node) =>
+    [node?.props?.children]
+      .flat(Infinity)
+      .flatMap((child) => (child?.type === "a" ? [child] : anchors(child)));
+  const links = anchors(pagination.type(pagination.props));
+  assert.deepEqual(
+    links.map((link) => link.props.href),
+    [
+      "/uk/hookah?sort=cheap",
+      "/uk/hookah?sort=cheap&page=2",
+      "/uk/hookah?sort=cheap&page=3"
+    ],
+    "a link is rendered from the address the listing was rendered with"
+  );
+  const followed = links.map((link) => {
+    const pressed = { href: link.props.href };
+    link.props.onClick?.({ currentTarget: pressed });
+    return pressed.href;
+  });
+  assert.deepEqual(followed, [
+    "/uk/hookah?sort=cheap&price.between=0%2C1933",
+    "/uk/hookah?sort=cheap&price.between=0%2C1933&page=2",
+    "/uk/hookah?sort=cheap&price.between=0%2C1933&page=3"
+  ]);
+});
+
 test("the price chip names the limit and resets only the price", (t) => {
   const uk = appRequire("./messages/uk.json").Filter.price;
   const ru = appRequire("./messages/ru.json").Filter.price;

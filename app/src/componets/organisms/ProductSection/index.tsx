@@ -9,11 +9,14 @@ import { FC, MouseEvent, useState } from "react";
 import type { CardHeading } from "../Card/CardBody";
 import { ProductList } from "../ProductList";
 
+/** `search` is the address to build the link from when it is not the rendered one. */
+type PageHref = (page: number, search?: string) => string;
+
 interface ProductSectionProps {
   data: any;
   fetchPaginationProduct?: () => Promise<void>;
   paginationData?: any;
-  pageHref?: (page: number) => string;
+  pageHref?: PageHref;
   currentPage?: number;
   cardHeading?: CardHeading;
 }
@@ -89,7 +92,7 @@ const pageNumbers = (current: number, count: number) => {
 interface PaginationLinksProps {
   current: number;
   count: number;
-  pageHref: (page: number) => string;
+  pageHref: PageHref;
 }
 
 const PaginationLinks: FC<PaginationLinksProps> = ({
@@ -110,6 +113,14 @@ const PaginationLinks: FC<PaginationLinksProps> = ({
             <li key={page}>
               <a
                 href={pageHref(page)}
+                // The address bar may be ahead of the last render: a price left in its field lands
+                // under the press on this link.
+                onClick={(event: MouseEvent<HTMLAnchorElement>) => {
+                  event.currentTarget.href = pageHref(
+                    page,
+                    window.location.search
+                  );
+                }}
                 aria-current={page === current ? "page" : undefined}
                 className={clsx(
                   "flex items-center justify-center min-w-11 h-11 px-2 rounded-lg border text-sm select-none",

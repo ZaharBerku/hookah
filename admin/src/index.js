@@ -1,5 +1,6 @@
 "use strict";
 const { PRIVATE_TYPES, guardCustomerData } = require("./customer-account/types");
+const { registerCustomerPermissions, registerCustomerRoutes } = require("./customer-account/admin-routes");
 const { guardPortalOrders } = require("./api/order/utils/document-middleware");
 const { revokeBlockedSessions } = require("./customer-account/sessions");
 const { scheduleExpiry } = require("./customer-account/expiry");
@@ -106,7 +107,8 @@ const PRODUCT_UPDATE_AUTH = { scope: ["api::product.product.update"] };
 const ratingChecks = new WeakMap();
 
 module.exports = {
-  register({ strapi }) {
+  async register({ strapi }) {
+    await registerCustomerPermissions(strapi);
     strapi.get("middlewares").extend("strapi::body", withCallerLimits);
     strapi.customFields.register({ name: "document-picker", type: "string" });
     strapi.customFields.register({ name: "companion-kind", type: "string" });
@@ -192,6 +194,7 @@ module.exports = {
     revokeBlockedSessions(strapi);
     registerStorefrontRefreshRoute(strapi);
     registerOwnStockRoutes(strapi);
+    registerCustomerRoutes(strapi);
     registerPriceRuleRoutes(strapi);
     registerMediaRefresh(strapi);
     registerDeferredAvif(strapi);

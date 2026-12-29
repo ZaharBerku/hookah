@@ -5,7 +5,10 @@ const { isApiToken } = require("../net/request-gate");
 const { AccountError, AVATAR, CUSTOMER, enabled, withCustomerAccess } = require("./types");
 const { isDigest, readSession, requireSession } = require("./sessions");
 const { runAuth } = require("./auth");
-const { limitIp } = require("./limits");
+const { limitIp, limitAddress } = require("./limits");
+const { enabled: portalEnabled } = require("../order-portal/types");
+const { runTransaction } = require("../database/transaction");
+const { attachGuestOrders, closeHistory, readHistory, requestHistoryReview } = require("./claims");
 const { prepareAvatar, putAvatar, readAvatar, removeAvatar } = require("./avatar");
 const { readProfile, updateProfile } = require("./profile");
 
@@ -26,9 +29,9 @@ const digests = ["sessionDigest", "registrationDigest", "newSessionDigest"];
 const record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const only = (value, names) => record(value) && Object.keys(value).every((key) => names.includes(key));
 
-function validateBody(body, names = []) {
-  if (!only(body, ["ip", "locale", "input", ...digests]) || !isIP(body.ip) || !["uk", "ru"].includes(body.locale) ||
-    digests.some((key) => body[key] !== undefined && !isDigest(body[key])) || !only(body.input, names)) {
+function validateBody(body, names = [], proofs = digests) {
+  if (!only(body, ["ip", "locale", "input", ...proofs]) || !isIP(body.ip) || !["uk", "ru"].includes(body.locale) ||
+    proofs.some((key) => body[key] !== undefined && !isDigest(body[key])) || !only(body.input, names)) {
     throw new AccountError(400, "INVALID_INPUT");
   }
 }
@@ -45,7 +48,9 @@ function validateAction(action, body) {
   }
 }
 
-async function closeCustomer({ strapi, customerId }) {
+async function closeCustomer(actor) {
+  const { strapi, customerId } = actor;
+  await closeHistory(actor);
   await strapi.db.query(AVATAR).deleteMany({ where: { customerId } });
   await strapi.db.query(CUSTOMER).delete({ where: { customerId } });
 }
@@ -56,16 +61,33 @@ async function reader(strapi, { sessionDigest }) {
   return { strapi, ...session };
 }
 
-const change = (strapi, { sessionDigest, input }, action) => strapi.db.transaction(async ({ trx }) => {
+const change = (strapi, { sessionDigest, input, guestDigest }, action) => runTransaction(strapi, async (trx, onCommit) => {
   const { user, customerId, sessionVersion } = await requireSession(strapi, trx, sessionDigest);
   // The browser may have changed accounts since this form was filled in.
   if (input.sessionVersion !== sessionVersion) throw new AccountError(409, "SESSION_CHANGED");
-  return action({ strapi, customerId, sessionVersion, userId: user.id });
+  return action({ strapi, trx, onCommit, customerId, sessionVersion, userId: user.id, guestDigest });
 });
 
 const withSession = async (actor, profile) => ({ profile: await profile, sessionVersion: actor.sessionVersion });
 
+const history = (action, fields = []) => ({
+  fields: ["sessionVersion", ...fields],
+  proofs: ["sessionDigest", "guestDigest"],
+  run: async (strapi, body) => {
+    if (!portalEnabled(strapi)) throw new AccountError(404, "UNAVAILABLE");
+    if (action !== readHistory) await limitIp(strapi, "history", body.ip);
+    if (action === requestHistoryReview) {
+      const actor = await reader(strapi, body);
+      await limitAddress(strapi, "history", actor.customerId);
+    }
+    return change(strapi, body, (actor) => action(actor, body.input.refs, body.input.phoneRevision));
+  },
+});
+
 const operations = {
+  readHistory: history(readHistory),
+  requestHistory: history(requestHistoryReview),
+  attachHistory: history(attachGuestOrders, ["refs", "phoneRevision"]),
   readProfile: {
     fields: [],
     run: async (strapi, body) => {
@@ -120,10 +142,10 @@ function authenticate(strapi, ctx) {
   });
 }
 
-const accountHandlers = (strapi) => Object.fromEntries(Object.entries(operations).map(([name, { fields: names, run }]) => [
+const accountHandlers = (strapi) => Object.fromEntries(Object.entries(operations).map(([name, { fields: names, proofs, run }]) => [
   name,
   (ctx) => respond(strapi, ctx, false, async () => {
-    validateBody(ctx.request.body, names);
+    validateBody(ctx.request.body, names, proofs);
     return run(strapi, ctx.request.body);
   }),
 ]));

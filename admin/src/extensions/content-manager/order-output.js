@@ -76,4 +76,4 @@ function installOrderOutput(plugin) {
   }
 }
 
-module.exports = { installOrderOutput };
+module.exports = { installOrderOutput, internalFields, hasOrder };

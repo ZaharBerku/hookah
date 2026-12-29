@@ -38,7 +38,7 @@
     "keyVersion": {"type": "integer", "required": true, "private": true},
     "matchState": {"type": "enumeration", "enum": ["review", "exact"], "default": "review", "private": true},
     "customerId": {"type": "string", "private": true},
-    "source": {"type": "enumeration", "enum": ["archive", "checkout", "guest", "manager"], "default": "archive", "private": true},
+    "source": {"type": "enumeration", "enum": ["archive", "checkout", "guest", "attached", "manager"], "default": "archive", "private": true},
     "access": {"type": "enumeration", "enum": ["none", "view", "manage", "revoked"], "default": "none", "private": true},
     "revision": {"type": "integer", "required": true, "private": true}
   }

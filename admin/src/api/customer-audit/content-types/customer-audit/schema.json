@@ -1,0 +1,17 @@
+{
+  "kind": "collectionType",
+  "collectionName": "customer_audits",
+  "info": { "singularName": "customer-audit", "pluralName": "customer-audits", "displayName": "Customer Audit" },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "attributes": {
+    "customerId": { "type": "string", "required": true, "private": true },
+    "staffId": { "type": "integer", "private": true },
+    "action": { "type": "enumeration", "enum": ["approve", "reject", "revoke", "attach", "close"], "required": true, "private": true },
+    "reason": { "type": "string", "required": true, "private": true },
+    "orderIds": { "type": "json", "required": true, "private": true }
+  }
+}

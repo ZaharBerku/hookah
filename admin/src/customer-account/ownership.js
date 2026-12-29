@@ -35,4 +35,34 @@ async function requireOwner(strapi, record, customerSessionDigest) {
   return { customerId: owner.customerId, access: record.access, source: record.source, ref: record.ref };
 }
 
-module.exports = { checkoutCustomer, recordOwner, requireOwner };
+const ordersWithRights = (trx) => trx({ r: "customer_orders" })
+  .join({ o: "orders" }, "o.document_id", "r.order_document_id");
+
+const identity = { documentId: "o.document_id", number: "o.id", createdAt: "o.created_at" };
+
+async function lockPurchases(trx, ids) {
+  // Match stock edits and index backfills: primary rows first, then rights, in order id order.
+  const rows = await trx("orders").whereIn("document_id", ids).orderBy("id").forUpdate().select("id");
+  if (rows.length !== ids.length) return false;
+  const rights = await trx("customer_orders").whereIn("order_document_id", ids).orderBy("order_document_id").forUpdate().select("id");
+  return rights.length === ids.length;
+}
+
+async function grantPurchases(trx, ids, customerId, source) {
+  await trx("order_accesses").whereIn("order_document_id", ids).delete();
+  await trx("customer_orders").whereIn("order_document_id", ids).update({
+    customer_id: customerId, source, access: source === "attached" ? "manage" : "view",
+    revision: trx.raw("?? + 1", ["revision"]), updated_at: new Date(),
+  });
+}
+
+async function removePurchases(trx, ids) {
+  await trx("order_accesses").whereIn("order_document_id", ids).delete();
+  await trx("customer_orders").whereIn("order_document_id", ids).update({
+    customer_id: null, access: "revoked", revision: trx.raw("?? + 1", ["revision"]), updated_at: new Date(),
+  });
+}
+
+module.exports = {
+  checkoutCustomer, recordOwner, requireOwner, identity, ordersWithRights, lockPurchases, grantPurchases, removePurchases,
+};

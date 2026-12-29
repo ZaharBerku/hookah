@@ -4,6 +4,7 @@ import { getTranslations, unstable_setRequestLocale } from "next-intl/server";
 
 import { hasAccountSession } from "@/lib/accountPage";
 import { localReturnPath } from "@/lib/accountReturn";
+import { orderPortalEnabled } from "@/lib/strapi";
 import type { Locale } from "@/utils/helpers/requireLocale";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
@@ -31,6 +32,7 @@ export default async function Account(props: {
       />
       <AccountPage
         authenticated={await hasAccountSession(locale)}
+        historyEnabled={orderPortalEnabled()}
         returnTo={localReturnPath(returnTo)}
       />
     </>

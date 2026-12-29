@@ -1,6 +1,7 @@
 "use strict";
 
 const { installOrderOutput } = require("./order-output");
+const { installOrderQuery } = require("./order-query");
 const { managedOrderFields } = require("../../admin/order-form.mjs");
 const { ORDER_UID } = require("../../api/order/utils/order-domain");
 const { decodeCloneChoice } = require("../../compatibility/clone-choice.mjs");
@@ -134,6 +135,7 @@ module.exports = (plugin) => {
     };
   }
   installOrderOutput(plugin);
+  installOrderQuery(plugin);
   installBulkVersionCheck(plugin);
   installOwnerReview(handlers);
   return plugin;

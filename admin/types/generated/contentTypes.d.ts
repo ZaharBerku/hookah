@@ -1143,6 +1143,57 @@ export interface ApiCompatibilitySetCompatibilitySet
   };
 }
 
+export interface ApiCustomerAuditCustomerAudit
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'customer_audits';
+  info: {
+    displayName: 'Customer Audit';
+    pluralName: 'customer-audits';
+    singularName: 'customer-audit';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    action: Schema.Attribute.Enumeration<
+      ['approve', 'reject', 'revoke', 'attach', 'close']
+    > &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    customerId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::customer-audit.customer-audit'
+    > &
+      Schema.Attribute.Private;
+    orderIds: Schema.Attribute.JSON &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    reason: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    staffId: Schema.Attribute.Integer & Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiCustomerAuthLimitCustomerAuthLimit
   extends Struct.CollectionTypeSchema {
   collectionName: 'customer_auth_limits';
@@ -1231,6 +1282,59 @@ export interface ApiCustomerAvatarCustomerAvatar
       Schema.Attribute.Private;
     version: Schema.Attribute.String &
       Schema.Attribute.Required &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiCustomerClaimCustomerClaim
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'customer_claims';
+  info: {
+    displayName: 'Customer Claim';
+    pluralName: 'customer-claims';
+    singularName: 'customer-claim';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    candidates: Schema.Attribute.JSON & Schema.Attribute.Private;
+    claimId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    customerId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    lastOrderId: Schema.Attribute.Integer & Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::customer-claim.customer-claim'
+    > &
+      Schema.Attribute.Private;
+    phoneRevision: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    requestedAt: Schema.Attribute.DateTime & Schema.Attribute.Private;
+    revision: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
   };
 }
@@ -1355,7 +1459,7 @@ export interface ApiCustomerOrderCustomerOrder
       Schema.Attribute.Required &
       Schema.Attribute.Private;
     source: Schema.Attribute.Enumeration<
-      ['archive', 'checkout', 'guest', 'manager']
+      ['archive', 'checkout', 'guest', 'attached', 'manager']
     > &
       Schema.Attribute.Private &
       Schema.Attribute.DefaultTo<'archive'>;
@@ -4174,8 +4278,10 @@ declare module '@strapi/strapi' {
       'api::color.color': ApiColorColor;
       'api::companion-products.companion-products': ApiCompanionProductsCompanionProducts;
       'api::compatibility-set.compatibility-set': ApiCompatibilitySetCompatibilitySet;
+      'api::customer-audit.customer-audit': ApiCustomerAuditCustomerAudit;
       'api::customer-auth-limit.customer-auth-limit': ApiCustomerAuthLimitCustomerAuthLimit;
       'api::customer-avatar.customer-avatar': ApiCustomerAvatarCustomerAvatar;
+      'api::customer-claim.customer-claim': ApiCustomerClaimCustomerClaim;
       'api::customer-email-challenge.customer-email-challenge': ApiCustomerEmailChallengeCustomerEmailChallenge;
       'api::customer-order.customer-order': ApiCustomerOrderCustomerOrder;
       'api::customer-session.customer-session': ApiCustomerSessionCustomerSession;

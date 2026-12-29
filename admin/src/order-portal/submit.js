@@ -37,10 +37,11 @@ async function verifyAccepted(strapi, order, actor, checkout) {
   const orderDocumentId = order.documentId;
   const index = await strapi.db.query(INDEX).findOne({ where: { orderDocumentId } });
   const access = await authorize(strapi, index, actor);
-  if (!["guest", "checkout"].includes(access.source) || access.access !== "manage") throw denied();
+  if (!["guest", "attached", "checkout"].includes(access.source) || access.access !== "manage") throw denied();
   const event = await strapi.db.query(EVENT).findOne({ where: { orderDocumentId, revision: 1, kind: "created" } });
   if (!event?.receipt || event.receipt.transaction_id !== String(order.id)) throw unavailable();
-  if (!matchesAccepted(order.requestHash, checkout, access.customerId, event.receipt)) throw conflict();
+  const originalCustomer = access.source === "checkout" ? access.customerId : null;
+  if (!matchesAccepted(order.requestHash, checkout, originalCustomer, event.receipt)) throw conflict();
   return { ok: true, ref: access.ref, status: order.orderStatus, revision: order.revision, receipt: event.receipt };
 }
 

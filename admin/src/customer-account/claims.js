@@ -1,0 +1,291 @@
+"use strict";
+
+const { randomUUID } = require("node:crypto");
+const { isDeepStrictEqual } = require("node:util");
+const { afterCommit, runTransaction } = require("../database/transaction");
+const { guestSession } = require("../order-portal/access");
+const { enabled, PortalError } = require("../order-portal/types");
+const { audit } = require("./audit");
+const { fingerprint } = require("./email");
+const { normalizeBuyerPhone } = require("./phone");
+const { searchFields } = require("./order-index");
+const { grantPurchases, identity, lockPurchases, ordersWithRights, removePurchases } = require("./ownership");
+const { isDigest, lockUser } = require("./sessions");
+const { AccountError, CLAIM, CUSTOMER } = require("./types");
+
+const changed = () => new AccountError(409, "HISTORY_CHANGED");
+const invalid = () => new AccountError(400, "INVALID_INPUT");
+const profile = (strapi, customerId) => strapi.db.query(CUSTOMER).findOne({ where: { customerId } });
+const claims = (strapi) => strapi.db.query(CLAIM);
+const owned = (trx, customerId) => ordersWithRights(trx)
+  .where("r.customer_id", customerId).whereIn("r.access", ["manage", "view"]).orderBy("o.id", "desc");
+const card = { number: identity.number, createdAt: identity.createdAt, ref: "r.ref" };
+
+function exactPhone(strapi, query, phone) {
+  const { phoneDigest, keyVersion } = searchFields(phone, strapi.config.get("order-portal"));
+  return query.where({ "r.phone_digest": phoneDigest, "r.key_version": keyVersion, "r.match_state": "exact" });
+}
+
+async function guestPurchases({ strapi, trx, guestDigest }, phone, refs) {
+  if (!isDigest(guestDigest) || !phone) return [];
+  const now = Date.now();
+  const query = exactPhone(strapi, ordersWithRights(trx), phone)
+    .join({ a: "order_accesses" }, "a.order_document_id", "r.order_document_id")
+    .join({ s: "order_sessions" }, "s.session_digest", "a.session_digest")
+    .where({ "r.source": "guest", "r.access": "none", "a.session_digest": guestDigest })
+    .whereNull("r.customer_id").where("a.expires_at", ">", now).where("s.expires_at", ">", now);
+  if (refs) query.whereIn("r.ref", refs);
+  const rows = await query.orderBy("o.id", "desc").select({ ...identity, ref: "r.ref", phone: "o.phone_number" });
+  return rows.filter((row) => normalizeBuyerPhone(row.phone) === phone);
+}
+
+async function readHistory(actor) {
+  const { strapi, trx, customerId } = actor;
+  const { phoneRevision, phoneE164 } = await profile(strapi, customerId);
+  const orders = await owned(trx, customerId).select(card);
+  const eligible = await guestPurchases(actor, phoneE164);
+  return { phoneRevision, orders, eligible: eligible.map(({ ref, number, createdAt }) => ({ ref, number, createdAt })) };
+}
+
+async function attachGuestOrders(actor, refs, phoneRevision) {
+  const { strapi, trx, customerId, guestDigest } = actor;
+  if (!Array.isArray(refs) || !refs.length || new Set(refs).size !== refs.length ||
+    !refs.every((ref) => typeof ref === "string" && /^[a-zA-Z0-9_-]{43}$/.test(ref))) throw invalid();
+  const buyer = await profile(strapi, customerId);
+  if (buyer.phoneRevision !== phoneRevision) throw changed();
+  const purchases = await guestPurchases(actor, buyer.phoneE164, refs);
+  const ids = purchases.map((row) => row.documentId);
+  if (ids.length !== refs.length || !await lockPurchases(trx, ids)) throw changed();
+  try {
+    await guestSession(strapi, trx, guestDigest);
+  } catch (error) {
+    if (error instanceof PortalError) throw changed();
+    throw error;
+  }
+  const current = await guestPurchases(actor, buyer.phoneE164, refs);
+  if (!isDeepStrictEqual(ids, current.map((row) => row.documentId))) throw changed();
+  await grantPurchases(trx, ids, customerId, "attached");
+  await audit(actor, customerId, "attach", "guest_access", ids);
+  return { accepted: true };
+}
+
+async function withBuyer(strapi, customerId, work) {
+  return runTransaction(strapi, async (trx) => {
+    const buyer = await profile(strapi, customerId);
+    const user = buyer && await lockUser(strapi, trx, buyer.userId);
+    const current = user?.confirmed && !user.blocked && await profile(strapi, customerId);
+    if (!current || current.userId !== user.id) throw changed();
+    const claim = await claims(strapi).findOne({ where: { customerId } });
+    return work(trx, { ...current, email: user.email }, claim);
+  });
+}
+
+const contact = {
+  ...identity, name: "o.name", lastName: "o.last_name", phone: "o.phone_number", recipient: "o.other_recipient",
+  owner: "r.customer_id", access: "r.access", source: "r.source", revision: "r.revision",
+};
+
+const candidate = (strapi, buyer, row) => ({
+  documentId: row.documentId,
+  evidence: fingerprint(strapi, "archive", buyer.email, buyer.name, buyer.lastName,
+    row.number, row.phone, row.name, row.lastName, row.recipient,
+    row.revision, row.access, row.owner, row.source),
+});
+
+async function matchingOrders(strapi, trx, buyer, lastOrderId) {
+  if (!buyer.phoneE164) return [];
+  const query = exactPhone(strapi, ordersWithRights(trx), buyer.phoneE164);
+  if (lastOrderId !== undefined) query.where("o.id", "<=", lastOrderId);
+  const rows = await query.select(contact).orderBy("o.id");
+  return rows.filter((row) => row.owner !== buyer.customerId && normalizeBuyerPhone(row.phone) === buyer.phoneE164);
+}
+
+const draft = ({ customerId, phoneRevision }) => ({ customerId, phoneRevision, claimId: randomUUID(), revision: 1 });
+
+async function findHistoryCandidates(strapi, customerId, phoneRevision, request) {
+  if (!enabled(strapi)) return;
+  const buyer = await profile(strapi, customerId);
+  if (!buyer?.phoneE164 || buyer.phoneRevision !== phoneRevision) return;
+  const rows = await matchingOrders(strapi, strapi.db.connection, buyer, request?.lastOrderId);
+  return withBuyer(strapi, customerId, async (_, current, claim) => {
+    if (current.phoneRevision !== phoneRevision) return;
+    if (request && (claim?.claimId !== request.claimId || claim.candidates)) return;
+    if (!request && claim?.requestedAt) return;
+    const data = { candidates: rows.map((row) => candidate(strapi, current, row)) };
+    if (claim) await claims(strapi).update({ where: { customerId }, data });
+    else await claims(strapi).create({ data: { ...draft(current), ...data } });
+  });
+}
+
+function scheduleSearch(actor, phoneRevision, request) {
+  afterCommit(actor, () => findHistoryCandidates(actor.strapi, actor.customerId, phoneRevision, request)
+    .catch(() => actor.strapi.log.warn("Customer history search deferred")));
+}
+
+async function phoneChanged(actor, phone, phoneRevision) {
+  const { strapi, customerId } = actor;
+  await claims(strapi).deleteMany({ where: { customerId } });
+  if (phone && enabled(strapi)) scheduleSearch(actor, phoneRevision);
+}
+
+async function requestHistoryReview(actor) {
+  const { strapi, trx, customerId } = actor;
+  const buyer = await profile(strapi, customerId);
+  const existing = await claims(strapi).findOne({ where: { customerId }, select: ["requestedAt"] });
+  if (!existing?.requestedAt) {
+    const last = await trx("orders").orderBy("id", "desc").first("id");
+    const data = { ...draft(buyer), requestedAt: new Date(), lastOrderId: last?.id ?? 0, candidates: null };
+    if (existing) await claims(strapi).update({ where: { customerId }, data });
+    else await claims(strapi).create({ data });
+    scheduleSearch(actor, buyer.phoneRevision, data);
+  }
+  return { accepted: true };
+}
+
+function verifyClaim(claim, buyer, claimId, expectedRevision) {
+  if (!claim?.requestedAt || claim.phoneRevision !== buyer.phoneRevision ||
+    claim.claimId !== claimId || claim.revision !== expectedRevision) throw changed();
+}
+
+async function pendingRows(strapi, trx, buyer, claim) {
+  // Only a still-empty initial search may pick up a late index backfill.
+  if (claim.revision === 1 && !claim.candidates?.length) return matchingOrders(strapi, trx, buyer, claim.lastOrderId);
+  const ids = claim.candidates.map(({ documentId }) => documentId);
+  const rows = await ordersWithRights(trx).whereIn("o.document_id", ids).orderBy("o.id").select(contact);
+  return rows.filter((row) => {
+    const phone = normalizeBuyerPhone(row.phone);
+    return row.owner !== buyer.customerId && (!phone || phone === buyer.phoneE164);
+  });
+}
+
+const fullName = (row) => [row.name, row.lastName].filter(Boolean).join(" ").trim().toLocaleLowerCase("uk-UA");
+
+async function forReview(strapi, buyer, rows) {
+  const names = new Set([fullName(buyer), ...rows.map(fullName)].filter(Boolean));
+  const shared = rows.some((row) => row.owner) || Boolean(buyer.phoneE164 && await strapi.db.query(CUSTOMER).findOne({
+    select: ["id"], where: { phoneE164: buyer.phoneE164, customerId: { $ne: buyer.customerId } },
+  }));
+  return rows.map((row) => {
+    const conflicts = [];
+    if (shared) conflicts.push("shared");
+    if (!normalizeBuyerPhone(row.phone)) conflicts.push("legacy");
+    if (names.size > 1 || !fullName(row) || !fullName(buyer)) conflicts.push("name");
+    if (row.recipient) conflicts.push("recipient");
+    if (row.owner) conflicts.push("owned");
+    if (row.access === "revoked") conflicts.push("revoked");
+    const { documentId, number, name, lastName, phone, createdAt } = row;
+    return { documentId, number, name, lastName, phone, createdAt, conflicts, individual: conflicts.length > 0 };
+  });
+}
+
+async function readClaim({ strapi }, customerId) {
+  return withBuyer(strapi, customerId, async (trx, buyer, claim) => {
+    const orders = await owned(trx, customerId).select({ ...identity, revision: "r.revision", source: "r.source" });
+    const customer = { email: buyer.email, name: buyer.name, lastName: buyer.lastName, phone: buyer.phoneE164 };
+    const result = { customerId, customer, orders, claim: null };
+    if (!claim?.requestedAt || claim.phoneRevision !== buyer.phoneRevision) return result;
+    const rows = await pendingRows(strapi, trx, buyer, claim);
+    const candidates = rows.map((row) => candidate(strapi, buyer, row));
+    let { revision } = claim;
+    const previous = new Map(claim.candidates?.map((c) => [c.documentId, c.evidence]));
+    if (!claim.candidates || previous.size !== candidates.length || candidates.some((c) => previous.get(c.documentId) !== c.evidence)) {
+      if (claim.candidates) revision++;
+      await claims(strapi).update({ where: { customerId }, data: { candidates, revision } });
+    }
+    result.claim = {
+      claimId: claim.claimId, revision, requestedAt: claim.requestedAt, orders: await forReview(strapi, buyer, rows),
+    };
+    return result;
+  });
+}
+
+async function withClaim({ strapi }, claimId, revision, work) {
+  if (typeof claimId !== "string" || !Number.isSafeInteger(revision)) throw invalid();
+  const match = await claims(strapi).findOne({ where: { claimId }, select: ["customerId"] });
+  if (!match) throw changed();
+  return withBuyer(strapi, match.customerId, (trx, buyer, claim) => {
+    verifyClaim(claim, buyer, claimId, revision);
+    if (!claim.candidates) throw changed();
+    return work(trx, buyer, claim);
+  });
+}
+
+function lookupLegacyOrder(manager, claimId, expectedRevision, number) {
+  if (!Number.isSafeInteger(number) || number <= 0) throw invalid();
+  const { strapi } = manager;
+  return withClaim(manager, claimId, expectedRevision, async (trx, buyer, claim) => {
+    if (number > claim.lastOrderId) throw changed();
+    const row = await ordersWithRights(trx).where({ "o.id": number, "r.match_state": "review" }).first(contact);
+    if (!row || normalizeBuyerPhone(row.phone) || row.owner === buyer.customerId ||
+      claim.candidates.some((c) => c.documentId === row.documentId)) throw changed();
+    const candidates = [...claim.candidates, candidate(strapi, buyer, row)];
+    const revision = expectedRevision + 1;
+    await claims(strapi).update({ where: { claimId }, data: { candidates, revision } });
+    return { revision };
+  });
+}
+
+const reasons = {
+  approve: ["payment", "correspondence", "cod_buyer"],
+  reject: ["insufficient", "conflict"],
+  revoke: ["wrong_owner", "withdrawn", "dispute"],
+};
+
+function decideClaim(manager, claimId, expectedRevision, orderIds, decision, reason) {
+  if (!["approve", "reject"].includes(decision) || !reasons[decision].includes(reason) ||
+    !Array.isArray(orderIds) || new Set(orderIds).size !== orderIds.length ||
+    !orderIds.every((id) => typeof id === "string" && id.length > 0) || (decision === "approve" && !orderIds.length)) throw invalid();
+  const { strapi } = manager;
+  return withClaim(manager, claimId, expectedRevision, async (trx, buyer, claim) => {
+    const selected = new Set(orderIds);
+    const remaining = claim.candidates.filter((row) => !selected.has(row.documentId));
+    if (remaining.length + selected.size !== claim.candidates.length || (!selected.size && remaining.length)) throw changed();
+    if (!await lockPurchases(trx, orderIds)) throw changed();
+    const rows = await pendingRows(strapi, trx, buyer, claim);
+    if (!selected.size && rows.length) throw changed();
+    const chosen = rows.filter((row) => selected.has(row.documentId));
+    const expected = new Map(claim.candidates.map((row) => [row.documentId, row.evidence]));
+    if (chosen.length !== selected.size || chosen.some((row) => expected.get(row.documentId) !== candidate(strapi, buyer, row).evidence)) throw changed();
+    const review = await forReview(strapi, buyer, rows);
+    if (selected.size > 1 && review.some((row) => selected.has(row.documentId) && row.individual)) throw changed();
+    if (decision === "approve") {
+      if (chosen.some((row) => row.owner || !["none", "revoked"].includes(row.access))) throw changed();
+      await grantPurchases(trx, orderIds, buyer.customerId, "manager");
+    }
+    const revision = expectedRevision + 1;
+    if (remaining.length) await claims(strapi).update({ where: { claimId }, data: { revision, candidates: remaining } });
+    else await claims(strapi).delete({ where: { claimId } });
+    await audit(manager, buyer.customerId, decision, reason, orderIds);
+    return { revision };
+  });
+}
+
+async function revokeClaim(manager, orderId, expectedRevision, reason) {
+  if (typeof orderId !== "string" || !Number.isSafeInteger(expectedRevision) || !reasons.revoke.includes(reason)) throw invalid();
+  const { strapi } = manager;
+  const current = await strapi.db.connection("customer_orders").where({ order_document_id: orderId }).first("customer_id");
+  if (!current?.customer_id) throw changed();
+  return withBuyer(strapi, current.customer_id, async (trx, buyer) => {
+    if (!await lockPurchases(trx, [orderId])) throw changed();
+    const row = await owned(trx, buyer.customerId).where("r.order_document_id", orderId).first("r.revision");
+    if (row?.revision !== expectedRevision) throw changed();
+    await removePurchases(trx, [orderId]);
+    await audit(manager, buyer.customerId, "revoke", reason, [orderId]);
+    return { revision: expectedRevision + 1 };
+  });
+}
+
+async function closeHistory(actor) {
+  const { strapi, trx, customerId } = actor;
+  await claims(strapi).deleteMany({ where: { customerId } });
+  const ids = await trx("customer_orders").where({ customer_id: customerId }).pluck("order_document_id");
+  if (!ids.length) return;
+  await lockPurchases(trx, ids);
+  await removePurchases(trx, ids);
+  await audit(actor, customerId, "close", "account_closed", ids);
+}
+
+module.exports = {
+  phoneChanged, findHistoryCandidates, requestHistoryReview, readHistory, attachGuestOrders,
+  readClaim, lookupLegacyOrder, decideClaim, revokeClaim, closeHistory,
+};

@@ -2,6 +2,7 @@
 
 import { CustomerAvatar } from "@/componets/molecules/CustomerAvatar";
 import { AccountGate } from "@/componets/organisms/AccountGate";
+import { AccountHistory } from "@/componets/organisms/AccountHistory";
 import { useTranslations } from "next-intl";
 import type { ReactNode } from "react";
 
@@ -10,6 +11,7 @@ import { Link } from "@/utils/navigation";
 
 interface AccountPageProps {
   authenticated: boolean;
+  historyEnabled: boolean;
   returnTo?: string;
 }
 
@@ -29,7 +31,11 @@ const Section = ({
   </section>
 );
 
-export function AccountPage({ authenticated, returnTo }: AccountPageProps) {
+export function AccountPage({
+  authenticated,
+  historyEnabled,
+  returnTo
+}: AccountPageProps) {
   const t = useTranslations("Account");
   return (
     <AccountGate
@@ -38,7 +44,7 @@ export function AccountPage({ authenticated, returnTo }: AccountPageProps) {
       returnTo={returnTo}
       settings
     >
-      {({ profile }) => {
+      {({ profile, sessionVersion }) => {
         const { phone } = toDraft(profile);
         const name = [profile.name, profile.lastName].filter(Boolean).join(" ");
         return (
@@ -50,12 +56,21 @@ export function AccountPage({ authenticated, returnTo }: AccountPageProps) {
                 <p className="break-words">{profile.email}</p>
               </div>
             </div>
-            <Section title={t("active.title")}>
-              <p>{t("active.empty")}</p>
-              <Link href="/contacts" className={linkClass}>
-                {t("active.contacts")}
-              </Link>
-            </Section>
+            {historyEnabled ? (
+              <Section title={t("history.title")}>
+                <AccountHistory
+                  key={sessionVersion}
+                  sessionVersion={sessionVersion}
+                />
+              </Section>
+            ) : (
+              <Section title={t("active.title")}>
+                <p>{t("active.empty")}</p>
+                <Link href="/contacts" className={linkClass}>
+                  {t("active.contacts")}
+                </Link>
+              </Section>
+            )}
             <div className="grid md:grid-cols-2 md:gap-x-10">
               <Section title={t("profile.title")}>
                 <p>{phone || t("profile.noPhone")}</p>
@@ -71,9 +86,11 @@ export function AccountPage({ authenticated, returnTo }: AccountPageProps) {
                 <p>{t("discount.empty")}</p>
               </Section>
             </div>
-            <Section title={t("history.title")}>
-              <p>{t("history.empty")}</p>
-            </Section>
+            {!historyEnabled && (
+              <Section title={t("history.title")}>
+                <p>{t("history.empty")}</p>
+              </Section>
+            )}
             <div className="border-t border-secondary" />
           </div>
         );

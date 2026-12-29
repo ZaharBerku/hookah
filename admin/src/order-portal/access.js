@@ -105,6 +105,7 @@ async function restore(strapi, code, newSession) {
       .where("transfer_expires_at", ">", Date.now())
       .update({ session_digest: newSession, expires_at: expiresAt, transfer_digest: null, transfer_expires_at: null });
     if (moved !== 1) throw denied();
+    await table(strapi, trx, INDEX).where({ order_document_id: orderDocumentId }).increment("revision");
     return { ref: record.ref, expiresAt };
   });
 }

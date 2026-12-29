@@ -185,3 +185,47 @@ test("the native relation picker returns only permitted order fields", async () 
   const row = results.find((row) => row.id === id);
   assertStatusOnly(row, PROCESSING, undefined);
 });
+
+test("order search only matches fields the role may read across the list", async () => {
+  const { id, documentId, phone } = await checkout();
+  const path = orders + "/" + documentId;
+  const name = "UniqueBuyerSearch";
+  await request(manager, "PUT", path, { name, orderRevision: 1 });
+  const search = async (staff, value) => (await request(staff, "GET", orders + "?_q=" + encodeURIComponent(value))).results.map((row) => row.id);
+  for (const value of [name, phone]) {
+    assert.ok((await search(manager, value)).includes(id));
+    assert.deepEqual(await search(clerk, value), []);
+  }
+  assert.deepEqual(await search(manager, comment), []);
+  const conditional = await staff("Own names", [
+    permission(ORDER_UID, "read", ["orderStatus"]),
+    permission(ORDER_UID, "read", undefined, ["admin::is-creator"]),
+  ]);
+  assert.deepEqual(await search(conditional, name), []);
+  assert.ok((await search(clerk, PROCESSING)).includes(id));
+});
+
+test("order filters and sort respect visible fields including orders linked to a comment", async () => {
+  const { id, documentId } = await checkout();
+  const note = await app.strapi.documents(ORDER_COMMENT_UID).create({ data: { order: documentId, text: "Test note" } });
+  const comments = collection + ORDER_COMMENT_UID;
+  for (const [client, url, field] of [
+    [clerk, orders, "name"], [clerk, orders, "phoneNumber"], [manager, orders, "idempotencyKey"],
+    [manager, orders, "contactMode"], [clerk, comments, "order.name"],
+  ]) {
+    const filter = "?filters[$or][0][" + field.replace(".", "][") + "][$eq]=Buyer";
+    assert.equal((await client("GET", url + filter)).status, 403, url + filter);
+    assert.equal((await client("GET", url + "?sort=" + field + ":asc")).status, 403, field);
+  }
+  const permitted = await request(clerk, "GET", orders + "?sort=orderStatus:desc&filters[orderStatus][$eq]=" + encodeURIComponent(PROCESSING));
+  assert.ok(permitted.results.some((row) => row.id === id));
+  const nested = await request(manager, "GET", comments + "?filters[order][name][$eq]=Buyer");
+  assert.ok(nested.results.some((row) => row.id === note.id));
+});
+
+test("supplied order relation search uses only readable order fields", async () => {
+  const { id, phone } = await checkout();
+  const path = "/content-manager/relations/" + ORDER_COMMENT_UID + "/order?_q=" + encodeURIComponent(phone);
+  assert.deepEqual((await request(clerk, "GET", path)).results, []);
+  assert.ok((await request(manager, "GET", path)).results.some((row) => row.id === id));
+});

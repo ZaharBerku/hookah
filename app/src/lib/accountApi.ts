@@ -49,7 +49,11 @@ export const accountApi = (
   request: NextRequest,
   operation: string,
   input: Record<string, unknown>,
-  proof?: { registrationDigest?: string; newSessionDigest?: string }
+  proof?: {
+    registrationDigest?: string;
+    newSessionDigest?: string;
+    guestDigest?: string;
+  }
 ) =>
   strapiAccount(operation, {
     ip: ipAddress(request) ?? "127.0.0.1",
@@ -83,10 +87,12 @@ export async function accountOperation(
   operation: string,
   {
     input: readInput,
+    guestDigest,
     errors,
     present
   }: {
     input: ReturnType<typeof accountFields>;
+    guestDigest?: string;
     errors: string[];
     present: typeof privateJson;
   }
@@ -104,7 +110,7 @@ export async function accountOperation(
   }
   if (input instanceof NextResponse) return input;
   try {
-    const result = await accountApi(request, operation, input);
+    const result = await accountApi(request, operation, input, { guestDigest });
     const body = await result.json();
     if (!result.ok)
       return ["SIGNED_OUT", ...errors].includes(body?.error)

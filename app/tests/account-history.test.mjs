@@ -1,0 +1,246 @@
+import { NextRequest } from "next/server.js";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
+
+import { load, src } from "./helpers/load-ts.mjs";
+import { walk } from "./support/contact-form.mjs";
+import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
+import { createLoader } from "./support/load-tsx.mjs";
+
+const original = { ...process.env };
+const previousFetch = globalThis.fetch;
+const env = {
+  CUSTOMER_ACCOUNT_ENABLED: "true",
+  CUSTOMER_ACCOUNT_API_TOKEN: "customer",
+  ORDER_PORTAL_ENABLED: "true",
+  ORDER_PORTAL_API_TOKEN: "portal",
+  STRAPI_URL: "http://127.0.0.1:1337"
+};
+const version = "buyer-session";
+const account = "A".repeat(43);
+const guest = "G".repeat(43);
+const origin = "https://shop.test";
+const card = {
+  ref: "R".repeat(43),
+  number: 17,
+  createdAt: "2026-12-26T21:00:00.000Z"
+};
+const empty = { phoneRevision: 8, orders: [], eligible: [] };
+const digest = (value) => createHash("sha256").update(value).digest("hex");
+
+beforeEach(() => Object.assign(process.env, env));
+afterEach(() => {
+  globalThis.fetch = previousFetch;
+  for (const key of Object.keys(env)) {
+    if (original[key] === undefined) delete process.env[key];
+    else process.env[key] = original[key];
+  }
+});
+
+async function send(action, extra = {}, headers = {}) {
+  const { POST } = load(
+    resolve(src, "app/api/account/history/[action]/route.ts")
+  );
+  const request = new NextRequest(origin + "/api/account/history/" + action, {
+    method: "POST",
+    headers: {
+      origin,
+      "content-type": "application/json",
+      "x-customer-action": "1",
+      cookie: "__Host-customer=" + account + "; __Host-order=" + guest,
+      ...headers
+    },
+    body: JSON.stringify({ sessionVersion: version, ...extra })
+  });
+  const response = await POST(request, { params: Promise.resolve({ action }) });
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  return { status: response.status, body: await response.json() };
+}
+
+test("history only accepts server-bound sessions and actions without a supplied phone or identity", async () => {
+  const received = [];
+  globalThis.fetch = async (url, init) => {
+    received.push({ url, body: JSON.parse(init.body), init });
+    return Response.json({
+      accepted: true,
+      count: 44,
+      pending: true,
+      orders: [card]
+    });
+  };
+  for (const extra of [
+    { phone: "123" },
+    { customerId: "x" },
+    { guestDigest: digest(guest) },
+    { refs: [card.ref] }
+  ])
+    assert.equal((await send("request", extra)).status, 400);
+  assert.equal((await send("read", {}, { cookie: "" })).status, 401);
+  assert.equal(
+    (await send("attach", {}, { origin: "https://elsewhere.test" })).status,
+    403
+  );
+  assert.equal((await send("decide")).status, 404);
+  assert.equal(received.length, 0);
+  assert.deepEqual(await send("request"), {
+    status: 200,
+    body: { accepted: true }
+  });
+  assert.deepEqual(received[0].body.input, { sessionVersion: version });
+  assert.equal(received[0].body.guestDigest, undefined);
+  const choice = { refs: [card.ref], phoneRevision: 8 };
+  assert.deepEqual(await send("attach", choice), {
+    status: 200,
+    body: { accepted: true }
+  });
+  assert.equal(
+    received[1].url,
+    env.STRAPI_URL + "/api/customer/history/attach"
+  );
+  assert.equal(received[1].init.headers.Authorization, "Bearer customer");
+  assert.equal(received[1].init.cache, "no-store");
+  assert.equal(received[1].body.sessionDigest, digest(account));
+  assert.equal(received[1].body.guestDigest, digest(guest));
+  assert.deepEqual(received[1].body.input, {
+    sessionVersion: version,
+    ...choice
+  });
+  for (const key of ["CUSTOMER_ACCOUNT_ENABLED", "ORDER_PORTAL_ENABLED"]) {
+    process.env[key] = "false";
+    assert.equal((await send("read")).status, 404);
+    process.env[key] = "true";
+  }
+  assert.equal(received.length, 2);
+});
+
+test("only entitled order cards and generic failures can cross the account boundary", async () => {
+  globalThis.fetch = async () =>
+    Response.json({
+      ...empty,
+      candidates: [card],
+      claim: { owner: 17 },
+      eligible: [{ ...card, contact: "private" }]
+    });
+  assert.deepEqual(await send("read"), {
+    status: 200,
+    body: { ...empty, eligible: [card] }
+  });
+  globalThis.fetch = async () =>
+    Response.json({ error: "OTHER_OWNER" }, { status: 409 });
+  assert.deepEqual(await send("request"), {
+    status: 503,
+    body: { error: "UNAVAILABLE" }
+  });
+});
+
+function mount(t) {
+  const runner = createHookRunner();
+  const requests = [];
+  globalThis.window = new EventTarget();
+  globalThis.document = Object.assign(new EventTarget(), {
+    visibilityState: "visible"
+  });
+  t.after(() => {
+    runner.unmount();
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+  globalThis.fetch = (url, init) => {
+    const answer = deferred();
+    requests.push({
+      url,
+      body: JSON.parse(init.body),
+      signal: init.signal,
+      async reply(data, status = 200) {
+        answer.resolve(Response.json(data, { status }));
+        await flush();
+      }
+    });
+    return answer.promise;
+  };
+  const loadModule = createLoader({
+    react: runner.react,
+    "next-intl": { useLocale: () => "uk", useTranslations: () => (key) => key },
+    "@/componets/atoms/Button": { Button: "button" }
+  });
+  const { AccountHistory } = loadModule(
+    resolve(src, "componets/organisms/AccountHistory/index.tsx")
+  );
+  const elements = () => {
+    const tree = runner.render(() =>
+      AccountHistory({ sessionVersion: version })
+    );
+    const result = [];
+    walk(tree, (node) => result.push(node));
+    return result;
+  };
+  const press = (label) =>
+    elements()
+      .find((node) => node.type === "button" && node.props.children === label)
+      .props.onClick();
+  const rendered = () =>
+    JSON.stringify(elements().map((node) => node.props.children));
+  elements();
+  return {
+    requests,
+    press,
+    rendered,
+    changes: loadModule(resolve(src, "lib/accountChanges.ts"))
+  };
+}
+
+test("guest proof needs one explicit opt-in after showing the exact purchases", async (t) => {
+  const page = mount(t);
+  const eligible = [card, { ...card, number: 19, ref: "Z".repeat(43) }];
+  await page.requests[0].reply({ ...empty, eligible });
+  assert.match(page.rendered(), /17/);
+  assert.match(page.rendered(), /19/);
+  assert.equal(page.requests.length, 1);
+  page.press("attach");
+  assert.equal(page.requests[1].url, "/api/account/history/attach");
+  assert.deepEqual(page.requests[1].body, {
+    sessionVersion: version,
+    phoneRevision: 8,
+    refs: eligible.map((item) => item.ref)
+  });
+  await page.requests[1].reply({ accepted: true });
+  assert.equal(page.requests[2].url, "/api/account/history/read");
+  assert.doesNotMatch(page.rendered(), /"attach"/);
+  await page.requests[2].reply({ ...empty, orders: eligible });
+  assert.doesNotMatch(page.rendered(), /"attach"/);
+  page.press("request");
+  assert.deepEqual(page.requests[3].body, { sessionVersion: version });
+  await page.requests[3].reply({ accepted: true });
+  assert.match(page.rendered(), /requested/);
+});
+
+test("a fresh rights check removes revoked cards and supersedes stale responses across tabs", async (t) => {
+  const page = mount(t);
+  await page.requests[0].reply({ ...empty, orders: [card] });
+  assert.match(page.rendered(), /17/);
+  window.dispatchEvent(new Event("focus"));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await page.requests.at(-1).reply(empty);
+  assert.doesNotMatch(page.rendered(), /17/);
+  await page.requests[1].reply({ ...empty, orders: [card] });
+  assert.doesNotMatch(page.rendered(), /17/);
+  window.dispatchEvent(new Event("focus"));
+  page.changes.applyAccountChange("logout");
+  await page.requests.at(-1).reply({ ...empty, orders: [card] });
+  assert.doesNotMatch(page.rendered(), /17/);
+});
+
+test("a failed request stays visible after the next rights check", async (t) => {
+  const page = mount(t);
+  await page.requests[0].reply({ ...empty, orders: [card] });
+  page.press("request");
+  await page.requests[1].reply({ error: "UNAVAILABLE" }, 503);
+  await page.requests[2].reply(empty);
+  assert.doesNotMatch(page.rendered(), /17/);
+  assert.match(page.rendered(), /requestFailed/);
+  page.press("request");
+  await page.requests[3].reply({ accepted: true });
+  assert.doesNotMatch(page.rendered(), /requestFailed/);
+});

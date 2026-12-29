@@ -1,0 +1,199 @@
+"use client";
+
+import { Button } from "@/componets/atoms/Button";
+import { useLocale, useTranslations } from "next-intl";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+import {
+  applyAccountChange,
+  subscribeAccountChange
+} from "@/lib/accountChanges";
+import { requestAccount } from "@/lib/accountClient";
+
+type Purchase = { ref: string; number: number; createdAt: string | null };
+type History = {
+  phoneRevision: number;
+  eligible: Purchase[];
+  orders: Purchase[];
+};
+type Notice =
+  | "requested"
+  | "attached"
+  | "changed"
+  | "limited"
+  | "error"
+  | "requestFailed";
+
+export function AccountHistory({ sessionVersion }: { sessionVersion: string }) {
+  const t = useTranslations("Account.history");
+  const locale = useLocale();
+  const [history, setHistory] = useState<History>();
+  const [notice, setNotice] = useState<Notice>();
+  const [busy, setBusy] = useState(false);
+  const read = useRef<AbortController | null>(null);
+  const write = useRef<AbortController | null>(null);
+
+  const failure = useCallback((error: string, fallback: Notice = "error") => {
+    if (error === "SIGNED_OUT" || error === "SESSION_CHANGED") {
+      applyAccountChange(error === "SIGNED_OUT" ? "logout" : "refresh");
+      return;
+    }
+    setNotice(
+      error === "RATE_LIMITED"
+        ? "limited"
+        : error === "HISTORY_CHANGED"
+          ? "changed"
+          : fallback
+    );
+  }, []);
+
+  const reload = useCallback(() => {
+    if (write.current || document.visibilityState === "hidden") return;
+    read.current?.abort();
+    const request = new AbortController();
+    read.current = request;
+    return requestAccount<History>("history/read", {
+      method: "POST",
+      body: { sessionVersion },
+      signal: request.signal
+    }).then((answer) => {
+      if (!answer || request.signal.aborted) return;
+      if ("error" in answer) {
+        setHistory(undefined);
+        failure(answer.error);
+        return;
+      }
+      setHistory(answer);
+      setNotice((current) => (current === "error" ? undefined : current));
+    });
+  }, [sessionVersion, failure]);
+
+  useEffect(() => {
+    const clear = () => {
+      read.current?.abort();
+      write.current?.abort();
+      write.current = null;
+      setBusy(false);
+      setHistory(undefined);
+      setNotice(undefined);
+    };
+    const unsubscribe = subscribeAccountChange(clear);
+    const check = () => {
+      if (document.visibilityState === "hidden") {
+        read.current?.abort();
+        setHistory(undefined);
+      } else void reload();
+    };
+    void reload();
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    const timer = setInterval(reload, 60_000);
+    return () => {
+      read.current?.abort();
+      write.current?.abort();
+      clearInterval(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+      unsubscribe();
+    };
+  }, [reload]);
+
+  async function submit(action: "request" | "attach") {
+    if (write.current || !history) return;
+    read.current?.abort();
+    const request = new AbortController();
+    write.current = request;
+    setBusy(true);
+    setNotice(undefined);
+    const choice =
+      action === "attach"
+        ? {
+            refs: history.eligible.map(({ ref }) => ref),
+            phoneRevision: history.phoneRevision
+          }
+        : {};
+    const result = await requestAccount<{ accepted: true }>(
+      "history/" + action,
+      {
+        method: "POST",
+        body: { sessionVersion, ...choice },
+        signal: request.signal
+      }
+    );
+    if (!result || request.signal.aborted) return;
+    write.current = null;
+    setBusy(false);
+    if ("error" in result) {
+      failure(result.error, "requestFailed");
+      if (result.error === "SIGNED_OUT" || result.error === "SESSION_CHANGED")
+        return;
+    } else setNotice(action === "attach" ? "attached" : "requested");
+    if (action === "attach") setHistory(undefined);
+    await reload();
+  }
+
+  const date = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeZone: "Europe/Kyiv"
+  });
+  const list = (orders: Purchase[]) => (
+    <ul className="divide-y divide-secondary tabular-nums">
+      {orders.map(({ ref, number, createdAt }) => (
+        <li key={ref} className="flex flex-wrap justify-between gap-x-4 py-2">
+          <span className="font-medium">№{number}</span>
+          {createdAt && (
+            <time dateTime={createdAt}>{date.format(new Date(createdAt))}</time>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <div className="flex flex-col items-start gap-4" aria-busy={busy}>
+      {history ? (
+        <>
+          <div className="w-full">
+            {history.orders.length ? list(history.orders) : t("noOrders")}
+          </div>
+          {history.eligible.length > 0 && (
+            <div className="flex w-full flex-col gap-3 border-y border-secondary py-4">
+              <h3 className="font-medium">{t("guest")}</h3>
+              {list(history.eligible)}
+              <p className="max-w-prose">{t("transfer")}</p>
+              <Button
+                type="button"
+                disabled={busy}
+                className="px-5"
+                onClick={() => submit("attach")}
+              >
+                {t("attach")}
+              </Button>
+            </div>
+          )}
+          <p className="max-w-prose">{t("help")}</p>
+          <Button
+            type="button"
+            color="second"
+            className="px-5"
+            disabled={busy}
+            onClick={() => submit("request")}
+          >
+            {t("request")}
+          </Button>
+        </>
+      ) : (
+        !notice && <p role="status">{t("loading")}</p>
+      )}
+      {notice && (
+        <p role="status" className="max-w-prose">
+          {t(notice)}
+        </p>
+      )}
+      {notice === "error" && (
+        <Button type="button" color="second" className="px-5" onClick={reload}>
+          {t("retry")}
+        </Button>
+      )}
+    </div>
+  );
+}

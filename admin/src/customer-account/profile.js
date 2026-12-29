@@ -3,6 +3,7 @@
 const { AccountError, AVATAR, CUSTOMER, USER } = require("./types");
 const { cleanText, validateDelivery } = require("./delivery");
 const { normalizeBuyerPhone } = require("./phone");
+const { phoneChanged } = require("./claims");
 
 const optional = (clean, error) => (value) => {
   if (value === null || (typeof value === "string" && !value.trim())) return null;
@@ -58,6 +59,7 @@ async function updateProfile(actor, expectedRevision, patch) {
   }
   data.profileRevision = expectedRevision + 1;
   await strapi.db.query(CUSTOMER).update({ where: { customerId }, data });
+  if (data.phoneRevision !== undefined) await phoneChanged(actor, phone, data.phoneRevision);
   return readProfile(actor);
 }
 

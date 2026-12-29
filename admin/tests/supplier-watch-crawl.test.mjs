@@ -2205,15 +2205,26 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole card beside the cut copy keeps its own check");
   });
 
-  test("dealer evidence leaves out a SKU that shares its cell with an amount and keeps the card price out of the check", async () => {
-    const { urls: [url, second], stored, visit } = await hoseVisits("evidence-mixed-sku");
+  // The first card with two colours in either column order, and a copy of it cut after `mark` behind the whole neighbour.
+  const twoColourHose = async (name) => {
+    const { urls: [url, second], stored, visit } = await hoseVisits(name);
     const neighbour = hosePage(hoseCard(second, hosePrice(171)));
     const twoColours = (html) => html.replace("</tr></table>", "</tr><tr><td>Красный</td><td>900</td></tr></table>");
     const turn = (html) =>
       html.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>(Синий|Красный)<\/td><td>(.*?)<\/td>/g, "<td>$2</td><td>$1</td>");
     const asIs = (html) => html;
     const page = (sku, order = asIs) => hosePage(hoseCard(url, order(twoColours(hoseTable(130, sku)))));
+    const copy = (inner, mark) => {
+      const card = hoseCard(url, inner);
+      assert.ok(card.includes(mark), mark);
+      return hosePage(hoseCard(second, hosePrice(171)), card.slice(0, card.indexOf(mark) + mark.length));
+    };
     const read = (scope, colors) => [true, null, null, 13000, scope, true, colors, 130];
+    return { stored, visit, neighbour, turn, asIs, page, copy, read };
+  };
+
+  test("dealer evidence leaves out a SKU that shares its cell with an amount and keeps the card price out of the check", async () => {
+    const { stored, visit, neighbour, turn, asIs, page, copy, read } = await twoColourHose("evidence-mixed-sku");
     const both = [["817", "verified"], ["900", "verified"]];
     const left = [[null, "review"], ["900", "verified"]];
     const charge = "<b>817</b><div>Доплата +20 грн</div>";
@@ -2229,13 +2240,7 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       }
     }
 
-    // The second section: the whole neighbour and a copy of the first card as far as `mark`.
     const whole = page("817");
-    const copy = (inner, mark) => {
-      const card = hoseCard(url, inner);
-      assert.ok(card.includes(mark), mark);
-      return hosePage(hoseCard(second, hosePrice(171)), card.slice(0, card.indexOf(mark) + mark.length));
-    };
     assert.deepEqual(await visit(whole, copy(turn(hoseTable(130, "817")), "<td>817</td>")), read("card", both));
     assert.deepEqual(
       await visit(whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td>`)),
@@ -2247,6 +2252,43 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     assert.deepEqual(await visit(whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td><td>Синий</td>`)), read("variantRequired", left), "beside its colour it takes the SKU out too");
     assert.deepEqual(await visit(whole, copy(hoseTable(130, "817 170 грн"), "<td>817 170 грн</td>")), read("unknown", left));
     assert.deepEqual(await visit(whole, neighbour), read("card", both), "without the copy the whole card stands as before");
+    assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole card beside it keeps its own check");
+  });
+
+  test("dealer evidence reads an amount in a SKU cell as the cell shows it and keeps a code that holds the letters of a currency", async () => {
+    const { stored, visit, neighbour, turn, asIs, page, copy, read } = await twoColourHose("evidence-shown-amount");
+    const both = [["817", "verified"], ["900", "verified"]];
+    const left = [[null, "review"], ["900", "verified"]];
+    const code = (sku) => [[sku, "verified"], ["900", "verified"]];
+    const charge = "817 <b>+20</b><span hidden>old</span> грн";
+    const amount = "817 170<span hidden>old</span>грн";
+    const whole = page("817");
+    const seen = {};
+    const expected = {};
+    const check = async (label, first, second, result) => {
+      seen[label] = await visit(first, second);
+      expected[label] = result;
+    };
+
+    for (const [name, order] of [["colour first", asIs], ["SKU first", turn]]) {
+      await check(`${name}: a number alone`, page("817", order), neighbour, read("card", both));
+      await check(`${name}: a surcharge shown across a fragment that is not rendered`, page(charge, order), neighbour, read("variantRequired", left));
+      await check(`${name}: an amount shown across such a fragment`, page(amount, order), neighbour, read("unknown", left));
+      await check(`${name}: a surcharge only the markup holds`, page("817<span hidden> +20 грн</span>", order), neighbour, read("variantRequired", both));
+      for (const sku of ["AQUAH2O-817", "817UAHtest", "00817-Z"]) await check(`${name}: the code ${sku}`, page(sku, order), neighbour, read("card", code(sku)));
+      await check(`${name}: a code across inline tags`, page("AQ<b>UAH</b>2O-817", order), neighbour, read("card", code("AQUAH2O-817")));
+      for (const sku of ["817 грн170", "817 170грн", "817 UAH170", "817 170UAH"]) await check(`${name}: the amount in ${sku}`, page(sku, order), neighbour, read("unknown", left));
+      await check(`${name}: the surcharge in 817 +20грн`, page("817 +20грн", order), neighbour, read("variantRequired", left));
+    }
+    await check("a cut SKU cell with the surcharge, without its colour", whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td>`), read("variantRequired", both));
+    await check("a cut SKU cell with the amount, without its colour", whole, copy(turn(hoseTable(130, amount)), `<td>${amount}</td>`), read("unknown", both));
+    await check("a SKU cell with the surcharge that was not closed", whole, copy(hoseTable(130, charge), `<td>Синий</td><td>${charge}`), read("variantRequired", both));
+    await check("the surcharge beside its colour in a row left open", whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td><td>Синий</td>`), read("variantRequired", left));
+    await check("the amount beside its colour in a row left open", whole, copy(hoseTable(130, amount), `<td>${amount}</td>`), read("unknown", left));
+    await check("a cut code that holds the letters of a currency", whole, copy(turn(hoseTable(130, "817UAHtest")), "<td>817UAHtest</td>"), read("card", both));
+    await check("without the copy", whole, neighbour, read("card", both));
+
+    assert.deepEqual(seen, expected);
     assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole card beside it keeps its own check");
   });
 

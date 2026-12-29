@@ -756,6 +756,15 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   quantity and the link; neither the warning nor the amount is copied to the dealer. The other colours of
   the card keep their SKUs. A code with no currency, percent sign or word for a price or a surcharge beside
   it (`817`, `00817-Z`, `+50`) is a SKU as written.
+- The SKU cell is read for an amount as it shows: a fragment that is not rendered joins nothing, so
+  `817 +20<span hidden>old</span> грн` is the surcharge `+20 грн` beside the code, for the price as for the
+  SKU, on a whole card and on a cut copy alike. Where conflicting styles leave it open whether a fragment
+  shows, the cell is read both ways and the SKU asks for a check. An amount the markup holds without showing
+  it still takes the card price out and leaves the SKU, as on the rest of the card.
+- In a SKU cell the letters of a currency name are a currency only where no other letter runs on from them
+  on the side away from the number: `AQUAH2O-817` and `817UAHtest` are codes with the card price, in one
+  piece or across inline tags, while `170грн`, `грн170`, `UAH170` and `170UAH` beside a code are amounts. A
+  currency sign (`₴`, `$`, `€`) needs no such edge. Outside the SKU cell the letters are read as before.
 - A brand from `keepCostBrands` is costed by the manual `purchasePrice`: «облікова оцінка»
   (`accounting-estimate`). The dealer's site price is shown as `referencePriceKop` with
   `referenceKind: "site-price"` and is never our purchase, so `purchaseKop` stays `null`.

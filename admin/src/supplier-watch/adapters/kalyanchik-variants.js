@@ -12,9 +12,14 @@ const INVISIBLE = /[\u200b-\u200d\u2060\ufeff]/g;
 const SKU_EDGES = /^[\s\u200b-\u200d\u2060]+|[\s\u200b-\u200d\u2060]+$/g;
 const NUMBER = "\\d[\\d \\u00a0\\u2009\\u202f]*(?:[.,]\\d+)?";
 const SIGN = "[+\\u2212\\u2013-]";
-const alternatives = (values) => values.map((value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+const escaped = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const alternatives = (values) => values.map(escaped).join("|");
 const CURRENCY = alternatives(LABELS.currency);
-const MONEY = new RegExp(`(${SIGN}\\s*)?(?:${NUMBER}\\s*(?:${CURRENCY})|(?:${CURRENCY})\\s*${NUMBER})`, "giu");
+const moneyPattern = (after, before) => new RegExp(`(${SIGN}\\s*)?(?:${NUMBER}\\s*(?:${after})|(?:${before})\\s*${NUMBER})`, "giu");
+const MONEY = moneyPattern(CURRENCY, CURRENCY);
+// In a code the letters of a currency name that run on into other letters are part of the code.
+const worded = (edge) => LABELS.currency.map((name) => (/^\p{L}+$/u.test(name) ? edge(escaped(name)) : escaped(name))).join("|");
+const CODE_MONEY = moneyPattern(worded((name) => `${name}(?!\\p{L})`), worded((name) => `(?<!\\p{L})${name}`));
 const SIGNED_PERCENT = new RegExp(`${SIGN}\\s*${NUMBER}\\s*%`, "gu");
 const AMOUNT = new RegExp(`^${SIGN}?\\s*${NUMBER}$`, "u");
 const PLUS_NUMBER = /(?:^|[\s([])\+\s*\d/u;
@@ -98,11 +103,12 @@ const readColumns = (table) => {
 
 // In the text of a SKU cell (`code`) a number with a plus and nothing that names an amount is a code.
 const moneyLevel = (text, code = false) => {
-  const amounts = [...text.matchAll(MONEY)];
+  const money = code ? CODE_MONEY : MONEY;
+  const amounts = [...text.matchAll(money)];
   const levels = [];
   if (amounts.length > 0) levels.push(amounts.some(([, sign]) => !sign) ? "ambiguous" : "variant");
   if (text.match(SIGNED_PERCENT)) levels.push("variant");
-  const rest = optionKey(text.replace(MONEY, " ").replace(SIGNED_PERCENT, " "));
+  const rest = optionKey(text.replace(money, " ").replace(SIGNED_PERCENT, " "));
   const surcharge = (rest.match(WORD) ?? []).some((word) => SURCHARGE_WORDS.has(word));
   if (surcharge) levels.push("variant");
   if (PRICED_NUMBER.test(rest) || (!code && !surcharge && PLUS_NUMBER.test(rest))) levels.push("ambiguous");
@@ -124,17 +130,29 @@ const styleState = (node, property) => {
   return hiding === 0 ? "shown" : hiding === values.length ? "hidden" : "unclear";
 };
 
-const reveals = (node) => !["unset", "hidden"].includes(styleState(node, "visibility"));
+const inert = (node) => {
+  if (node.name === "template" || (node.name === "input" && (node.attribs?.type ?? "").toLowerCase() === "hidden")) return true;
+  const display = styleState(node, "display");
+  return display === "hidden" || (node.attribs?.hidden !== undefined && display === "unset");
+};
+
+// Whether a node under one hidden by `visibility` may still show: nothing in a subtree that never renders can.
+const REVEALS = new WeakMap();
+const reveals = (node) => {
+  if (!DomUtils.isTag(node)) return false;
+  if (!REVEALS.has(node)) {
+    const shows = !inert(node) && (!["unset", "hidden"].includes(styleState(node, "visibility")) || (node.children ?? []).some(reveals));
+    REVEALS.set(node, shows);
+  }
+  return REVEALS.get(node);
+};
 
 const rendering = (node) => {
-  if (node.name === "template" || (node.name === "input" && (node.attribs?.type ?? "").toLowerCase() === "hidden")) return "hidden";
-  const display = styleState(node, "display");
+  if (inert(node)) return "hidden";
   const visibility = styleState(node, "visibility");
-  const flagged = node.attribs?.hidden !== undefined;
-  if (display === "hidden" || (flagged && display === "unset")) return "hidden";
-  if (flagged || display === "unclear" || visibility === "unclear") return "unclear";
+  if (node.attribs?.hidden !== undefined || styleState(node, "display") === "unclear" || visibility === "unclear") return "unclear";
   if (visibility !== "hidden") return "shown";
-  return DomUtils.existsOne(reveals, node.children ?? []) ? "unclear" : "hidden";
+  return (node.children ?? []).some(reveals) ? "unclear" : "hidden";
 };
 
 const textRuns = (node, runs, skip, omit) => {
@@ -151,21 +169,44 @@ const textRuns = (node, runs, skip, omit) => {
 const hintTexts = (node, skip) =>
   skip?.has(node) ? [] : [...hintsOf(node), ...(node.children ?? []).flatMap((child) => hintTexts(child, skip))];
 
-const flatText = (node, skip) => {
+// `tight` leaves the text across inline tags unbroken, as it renders; without it every node stands apart.
+const flatText = (node, skip, tight) => {
   if (skip?.has(node)) return "";
   if (node.type === "text") return node.data;
-  return [...hintsOf(node), ...(node.children ?? []).map((child) => flatText(child, skip))].join(" ");
+  const texts = (node.children ?? []).map((child) => flatText(child, skip, tight));
+  if (!tight) return [...hintsOf(node), ...texts].join(" ");
+  const text = [...hintsOf(node).map((hint) => ` ${hint} `), ...texts].join("");
+  return node.type === "tag" && INLINE.test(node.name) ? text : ` ${text} `;
 };
 
-const signalLevel = (nodes, skip, code) => {
+const signalLevel = (nodes, skip) => {
   const visible = nodes.reduce((runs, node) => textRuns(node, runs, skip), [""]).join(" ");
   const hints = nodes.flatMap((node) => hintTexts(node, skip));
-  const level = worst([visible, ...hints].map((text) => moneyLevel(clean(text), code)));
-  return level === "card" ? moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" ")), code) : level;
+  const level = worst([visible, ...hints].map((text) => moneyLevel(clean(text))));
+  return level === "card" ? moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" "))) : level;
+};
+
+// The text a cell shows, block by block; `unclear` tells that conflicting styles may hide or show more.
+const shownRuns = (cell, doubtful = false) => {
+  let unclear = false;
+  const omit = (node) => {
+    const state = node.type === "tag" ? rendering(node) : "shown";
+    unclear ||= state === "unclear";
+    return state === "hidden" || (state === "unclear" && !doubtful);
+  };
+  return { runs: textRuns(cell, [""], null, omit), unclear };
+};
+
+// A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, and as written.
+const skuLevel = (cell) => {
+  const { runs, unclear } = shownRuns(cell);
+  const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), textRuns(cell, [""])].map((read) => read.join(" "));
+  const level = worst([...texts, ...hintTexts(cell)].map((text) => moneyLevel(clean(text), true)));
+  return level === "card" ? moneyLevel(clean(flatText(cell, null, true)), true) : level;
 };
 
 const cellLevel = (kind, cell) => {
-  if (kind === "sku") return signalLevel([cell], null, true);
+  if (kind === "sku") return skuLevel(cell);
   if (kind === "price" || kind === "surcharge") return "variant";
   const text = cleanText(cell);
   if (kind === "money") return text ? "ambiguous" : "card";
@@ -209,13 +250,7 @@ const cellNames = (cell) => {
 };
 
 const skuValues = (cell) => {
-  let unclear = false;
-  const omit = (node) => {
-    const state = node.type === "tag" ? rendering(node) : "shown";
-    unclear ||= state === "unclear";
-    return state !== "shown";
-  };
-  const runs = textRuns(cell, [""], null, omit);
+  const { runs, unclear } = shownRuns(cell);
   // A cell that shows an amount beside its SKU gives no SKU: where the code ends there is a guess.
   if (unclear || moneyLevel(clean(runs.join(" ")), true) !== "card") return null;
   return [...new Set(runs.map((text) => text.replace(SKU_EDGES, "")).filter(Boolean))];

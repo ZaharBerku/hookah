@@ -2750,6 +2750,45 @@ test("procurement offers leave out a SKU that shares its cell with an amount and
   assert.deepEqual(await after(null), verified, "without the copy the whole card stands, with nothing left of it");
 });
 
+test("procurement offers read an amount in a SKU cell as the cell shows it and keep a code that holds the letters of a currency", { skip: SKIP_REASON }, async () => {
+  const { whole, copy, after } = await savedHose("procurement-shown-amount");
+  const charge = "817 <b>+20</b><span hidden>old</span> грн";
+  const amount = "817 170<span hidden>old</span>грн";
+  const withSku = (piece, sku) => piece.replace("<td>817</td>", `<td>${sku}</td>`);
+  const turned = (piece) =>
+    piece.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>Синий<\/td><td>(.*?)<\/td>/, "<td>$1</td><td>Синий</td>");
+  const priced = (sku) => [13000, null, "card", sku, "verified"];
+  const noPrice = (scope, sku = [null, "review"]) => [null, null, scope, ...sku];
+  const kept = ["817", "verified"];
+  const seen = {};
+  const expected = {};
+  const check = async (label, piece, first, result) => {
+    seen[label] = await after(piece, first);
+    expected[label] = result;
+  };
+
+  for (const [name, order] of [["colour first", (piece) => piece], ["SKU first", turned]]) {
+    const first = order(whole);
+    await check(`${name}: a number alone`, null, first, priced("817"));
+    await check(`${name}: a surcharge shown across a fragment that is not rendered`, null, order(withSku(whole, charge)), noPrice("variantRequired"));
+    await check(`${name}: an amount shown across such a fragment`, null, order(withSku(whole, amount)), noPrice("unknown"));
+    await check(`${name}: a surcharge only the markup holds`, null, order(withSku(whole, "817<span hidden> +20 грн</span>")), noPrice("variantRequired", kept));
+    for (const sku of ["AQUAH2O-817", "817UAHtest", "aquah2o-817", "00817-Z"]) await check(`${name}: the code ${sku}`, null, order(withSku(whole, sku)), priced(sku));
+    await check(`${name}: a code across inline tags`, null, order(withSku(whole, "817<i>UAH</i>test")), priced("817UAHtest"));
+    for (const sku of ["817 грн170", "817 170грн", "817 UAH170", "817 170UAH"]) await check(`${name}: the amount in ${sku}`, null, order(withSku(whole, sku)), noPrice("unknown"));
+    await check(`${name}: the surcharge in 817 +20грн`, null, order(withSku(whole, "817 +20грн")), noPrice("variantRequired"));
+
+    await check(`${name}: a cut SKU cell with the surcharge, without its colour`, cutAfter(turned(withSku(copy, charge)), `<td>${charge}</td>`), first, noPrice("variantRequired", kept));
+    await check(`${name}: a cut SKU cell with the amount, without its colour`, cutAfter(turned(withSku(copy, amount)), `<td>${amount}</td>`), first, noPrice("unknown", kept));
+    await check(`${name}: a SKU cell with the surcharge that was not closed`, cutAfter(withSku(copy, charge), `<td>Синий</td><td>${charge}`), first, noPrice("variantRequired", kept));
+    await check(`${name}: the surcharge beside its colour in a row left open`, cutAfter(turned(withSku(copy, charge)), `<td>${charge}</td><td>Синий</td>`), first, noPrice("variantRequired"));
+    await check(`${name}: the amount beside its colour in a row left open`, cutAfter(withSku(copy, amount), `<td>${amount}</td>`), first, noPrice("unknown"));
+    await check(`${name}: a cut code that holds the letters of a currency`, cutAfter(turned(withSku(copy, "817UAHtest")), "<td>817UAHtest</td>"), first, priced("817"));
+  }
+  await check("without the copy", null, whole, priced("817"));
+  assert.deepEqual(seen, expected);
+});
+
 const STORM_SITE = "https://www.stormhookah.com.ua";
 const STORM_LISTING = `${STORM_SITE}/kaliany-uk?page=2`;
 const swapOnce = (text, from, to) => {

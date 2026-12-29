@@ -756,6 +756,45 @@ test("procurement MCP returns both color lists", { skip: SKIP_REASON }, async (t
         assert.ok(paired.text.includes(REVIEW) && paired.text.includes(COLOUR_PRICE), paired.text);
       }
 
+      // The cell is read as it shows, and the letters of a currency inside a code are a part of the code.
+      const shownCharge = "817 <b>+20</b><span hidden>old</span> грн";
+      const shownAmount = "817 170<span hidden>old</span>грн";
+      const seen = {};
+      const expected = {};
+      const check = async (label, page, rows, warned, line) => {
+        const draft = await after(page);
+        assert.doesNotMatch(JSON.stringify([draft.block, draft.text]), /\+20(?:<|\s*грн)|170\s*(?:грн|UAH)|(?:грн|UAH)\s*170|<span|<b>/i, label);
+        seen[label] = [draft.seen, draft.warned, draft.block.text, draft.text.includes(REVIEW), draft.text.includes(COLOUR_PRICE), draft.text.includes(UNCONFIRMED)];
+        expected[label] = [rows, warned, [line, redLine].join("\n"), warned[0], rows[0][4] === "variant-price-required", rows[0][4] === "price-unconfirmed"];
+      };
+      for (const [name, columns] of [["colour first", (page) => page], ["SKU first", turn]]) {
+        const first = columns(whole);
+        const listed = (sku) => columns(dealerListing(sku, "R-0817"));
+        await check(`${name}: a surcharge shown across a fragment that is not rendered`, listed(shownCharge), unpriced(leftOut, "variant-price-required"), [true, false], blueLine(null));
+        await check(`${name}: an amount shown across such a fragment`, listed(shownAmount), unpriced(leftOut, "price-unconfirmed"), [true, false], blueLine(null));
+        for (const sku of ["AQUAH2O-817", "817UAHtest"]) await check(`${name}: the code ${sku}`, listed(sku), priced(sku), [false, false], blueLine(sku));
+        await check(`${name}: a code across inline tags`, listed("AQ<b>UAH</b>2O-817"), priced("AQUAH2O-817"), [false, false], blueLine("AQUAH2O-817"));
+        for (const sku of ["817 грн170", "817 170грн", "817 UAH170", "817 170UAH"]) {
+          await check(`${name}: the amount in ${sku}`, listed(sku), unpriced(leftOut, "price-unconfirmed"), [true, false], blueLine(null));
+        }
+        await check(
+          `${name}: a cut SKU cell with the surcharge, without its colour`,
+          withCopy(first, turn(dealerListing(shownCharge, "R-0817")), `<td>${shownCharge}</td>`),
+          unpriced(kept, "variant-price-required"), [false, false], blueLine("817")
+        );
+        await check(
+          `${name}: a cut SKU cell with the amount, without its colour`,
+          withCopy(first, turn(dealerListing(shownAmount, "R-0817")), `<td>${shownAmount}</td>`),
+          unpriced(kept, "price-unconfirmed"), [false, false], blueLine("817")
+        );
+        await check(
+          `${name}: the surcharge beside its colour in a row left open`,
+          withCopy(first, turn(dealerListing(shownCharge, "R-0817")), `<td>${shownCharge}</td><td>Синий</td>`),
+          unpriced(leftOut, "variant-price-required"), [true, false], blueLine(null)
+        );
+      }
+      assert.deepEqual(seen, expected);
+
       const back = await after(dealerListing("00817-B", "R-0817").replace("00817-B", "00817-Z"));
       assert.deepEqual([back.seen, back.block.text], [priced("00817-Z"), [blueLine("00817-Z"), redLine].join("\n")], "the whole card alone stands as before");
     });

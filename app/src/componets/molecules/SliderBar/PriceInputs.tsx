@@ -18,7 +18,8 @@ interface PriceInputsProps {
   disabled?: boolean;
   /** The sheet follows every digit; the sidebar waits until the typing is over. */
   live: boolean;
-  onChange: (range: PriceRange) => void;
+  /** `entered` tells a price confirmed with Enter from one left in the fields. */
+  onChange: (range: PriceRange, entered?: boolean) => void;
 }
 
 interface Draft {
@@ -45,9 +46,9 @@ const PriceInputs: FC<PriceInputsProps> = ({
   const current = draft && sameRange(draft.base, range) ? draft.text : null;
   const text = current ?? priceText(range, min, max);
 
-  const commit = () => {
+  const commit = (entered: boolean) => {
     const typed = current && parsePriceText(current, min, max);
-    if (typed && !sameRange(typed, range)) onChange(typed);
+    if (typed && !sameRange(typed, range)) onChange(typed, entered);
     setDraft(null);
   };
 
@@ -59,14 +60,14 @@ const PriceInputs: FC<PriceInputsProps> = ({
   };
 
   const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget)) commit();
+    if (!event.currentTarget.contains(event.relatedTarget)) commit(false);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
     if (live) event.currentTarget.blur();
-    else commit();
+    else commit(true);
   };
 
   return (

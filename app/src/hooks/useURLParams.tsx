@@ -9,8 +9,13 @@ const useURLParams = () => {
   const pathname = usePublicPathname();
   const searchParams = useSearchParams();
 
-  const updateURLParamsMany = (changes: Record<string, ParamValue>) => {
-    const current = new URLSearchParams(Array.from(searchParams.entries()));
+  const updateURLParamsMany = (
+    changes: Record<string, ParamValue>,
+    scroll = true
+  ) => {
+    // The address bar may be ahead of the last render: a price left in its field lands under the
+    // press that changes the next filter.
+    const current = new URLSearchParams(window.location.search);
     current.delete("page");
 
     for (const [paramName, paramValue] of Object.entries(changes)) {
@@ -32,7 +37,7 @@ const useURLParams = () => {
     const query = search ? `?${search}` : "";
 
     window.history.pushState(null, "", `${pathname}${query}`);
-    window.scrollTo(0, 0);
+    if (scroll) window.scrollTo(0, 0);
   };
 
   const updateURLParams = (paramName: string, paramValue?: ParamValue) =>

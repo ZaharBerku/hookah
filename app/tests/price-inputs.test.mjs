@@ -68,6 +68,7 @@ const mountInputs = (live) => {
   let draft = null;
   let range = [MIN, MAX];
   const changes = [];
+  const entered = [];
   const blurs = [];
   const { PriceInputs } = createLoader({
     react: {
@@ -82,9 +83,10 @@ const mountInputs = (live) => {
       min: MIN,
       max: MAX,
       live,
-      onChange: (next) => {
+      onChange: (next, byEnter) => {
         range = next;
         changes.push(next);
+        entered.push(Boolean(byEnter));
       }
     });
   const input = (index) =>
@@ -93,6 +95,7 @@ const mountInputs = (live) => {
     ).props;
   return {
     changes,
+    entered,
     blurs,
     input,
     text: () => [input(0).value, input(1).value],
@@ -142,7 +145,7 @@ test("in the sheet the form follows every digit and swaps only after the pair is
 });
 
 test("in the sidebar a price applies once, on Enter or on leaving the pair", () => {
-  const { changes, text, type, blur, enter } = mountInputs(false);
+  const { changes, entered, text, type, blur, enter } = mountInputs(false);
   type(1, "1");
   type(1, "1933");
   assert.deepEqual(changes, []);
@@ -158,6 +161,7 @@ test("in the sidebar a price applies once, on Enter or on leaving the pair", () 
     [0, 1933],
     [500, 1933]
   ]);
+  assert.deepEqual(entered, [true, false], "only the first came with Enter");
 });
 
 test("a pasted price loses its kopecks and keeps its size", () => {
@@ -309,6 +313,7 @@ test("a handle moved next to a typed price leaves that price as typed", () => {
 const mountDrag = (price, width = 326, sync = false) => {
   const values = { price: { ...price } };
   const written = [];
+  const scrolled = [];
   const hooks = keptHooks();
   const { SliderBar } = createLoader({
     react: { ...React, useState: hooks.useState, useRef: hooks.useRef },
@@ -324,7 +329,10 @@ const mountDrag = (price, width = 326, sync = false) => {
     "rc-slider": { __esModule: true, default: () => null },
     "@/hooks": {
       useURLParams: () => ({
-        updateURLParamsMany: (changes) => written.push(changes)
+        updateURLParamsMany: (changes, scroll = true) => {
+          written.push(changes);
+          scrolled.push(scroll);
+        }
       })
     },
     "@/hooks/useFilterUrlSync": { useFilterUrlSync: () => sync }
@@ -425,9 +433,20 @@ const mountDrag = (price, width = 326, sync = false) => {
     leave();
   };
   const cancel = () => around().onTouchCancel?.({});
+  // A finger put on a handle. Tells whether rc-slider got the touch and began a drag with it.
+  const touch = (index) => {
+    let began = false;
+    keyEvent("onTouchStart", index, (props) => {
+      began = true;
+      props.onBeforeChange([...props.value]);
+    });
+    return began;
+  };
   // Which slider is on the page: React mounts a new one when the key of the element changes.
   const mounted = () => around().children.key;
-  const type = (range) => bar()[1].props.onChange(range);
+  // A price from the fields: confirmed with Enter, or left there when the focus went elsewhere.
+  const type = (range, byEnter = false) =>
+    bar()[1].props.onChange(range, byEnter);
   const handle = (index, value) =>
     slider().handleRender(
       React.createElement("div", { style: { left: "18%" } }),
@@ -436,6 +455,7 @@ const mountDrag = (price, width = 326, sync = false) => {
   return {
     values,
     written,
+    scrolled,
     slider,
     press: pointerDown,
     grab,
@@ -443,6 +463,7 @@ const mountDrag = (price, width = 326, sync = false) => {
     leave,
     tab,
     cancel,
+    touch,
     mounted,
     type,
     handle
@@ -678,6 +699,46 @@ test("the slider is mounted anew only to end a drag it did not end itself", () =
   assert.notEqual(mounted(), second, "a price typed during a drag");
 });
 
+test("a second finger on the slider does not begin a drag of its own", () => {
+  const { touch, cancel, mounted } = mountDrag({ between: [0, 1933] });
+  const first = mounted();
+  assert.equal(touch(0), true);
+  assert.equal(touch(1), false, "rc-slider follows one finger at a time");
+  cancel();
+  assert.notEqual(mounted(), first);
+  assert.equal(touch(1), true, "the next touch drags again");
+
+  const keyed = mountDrag({ between: [0, 1933] });
+  keyed.key(1, -1);
+  assert.equal(keyed.touch(0), true, "a key still held keeps no touch away");
+});
+
+test("a price that lands because focus left its control leaves the page where it is", () => {
+  const { scrolled, type, grab, key, leave } = mountDrag(
+    { between: [0, 9999] },
+    326,
+    true
+  );
+  type([0, 1933]);
+  key(1, -1);
+  leave();
+  assert.deepEqual(
+    scrolled,
+    [false, false],
+    "a field, then a key never released"
+  );
+  type([0, 2500], true);
+  key(1, -1).release();
+  const upper = grab(1);
+  upper.move(-33);
+  upper.drop();
+  assert.deepEqual(
+    scrolled.slice(2),
+    [true, true, true],
+    "Enter, a released key and a drag show the list from its top"
+  );
+});
+
 test("a typed price is shown as typed after a drag the slider never ended", () => {
   const { values, written, slider, grab, key, type } = mountDrag({}, 326, true);
   grab(1).move(-33);
@@ -724,6 +785,62 @@ test("the slider stands where the fields say", () => {
   assert.deepEqual(swapped.positions(), [1000, 3000]);
   assert.match(swapped.html, /--before-text-1:&quot;1000&quot;/);
   assert.match(swapped.html, /--before-text-2:&quot;3000&quot;/);
+});
+
+// The hook that writes a filter into the address, as a filter rendered with `rendered` holds it
+// while the address bar already shows `live`.
+const mountAddress = (t, rendered, live) => {
+  const pushed = [];
+  const scrolls = [];
+  const location = { search: live };
+  const previous = globalThis.window;
+  globalThis.window = {
+    location,
+    history: {
+      pushState: (_state, _title, url) => {
+        pushed.push(url);
+        location.search = url.includes("?") ? url.slice(url.indexOf("?")) : "";
+      }
+    },
+    scrollTo: (...to) => scrolls.push(to)
+  };
+  t.after(() => (globalThis.window = previous));
+  const { useURLParams: address } = createLoader({
+    "next/navigation": {
+      useSearchParams: () => new URLSearchParams(rendered)
+    },
+    "@/hooks/usePublicPathname": { usePublicPathname: () => "/uk/hookah" }
+  })(resolve(src, "hooks/useURLParams.tsx"));
+  return { ...address(), pushed, scrolls };
+};
+
+test("a filter changed under the press that left a typed price keeps that price", (t) => {
+  // The filter was rendered before the price landed in the address.
+  const { updateURLParams, updateURLParamsMany, pushed, scrolls } =
+    mountAddress(
+      t,
+      "sort=cheap&page=2",
+      "?sort=cheap&page=2&price.between=0%2C1933"
+    );
+  updateURLParams("numberOf.gt", [0]);
+  assert.deepEqual(pushed, [
+    "/uk/hookah?sort=cheap&price.between=0%2C1933&numberOf.gt=0"
+  ]);
+  assert.deepEqual(
+    scrolls,
+    [[0, 0]],
+    "a changed filter shows its list from the top"
+  );
+  updateURLParamsMany({ "price.between": [0, 2500] }, false);
+  assert.equal(
+    pushed.at(-1),
+    "/uk/hookah?sort=cheap&price.between=0%2C2500&numberOf.gt=0"
+  );
+  assert.equal(
+    scrolls.length,
+    1,
+    "a change told to stay leaves the page where it is"
+  );
 });
 
 test("the price chip names the limit and resets only the price", (t) => {

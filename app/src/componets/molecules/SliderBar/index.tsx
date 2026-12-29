@@ -9,6 +9,7 @@ import React, {
   KeyboardEvent,
   KeyboardEventHandler,
   ReactElement,
+  TouchEvent,
   cloneElement,
   useRef,
   useState
@@ -108,7 +109,11 @@ const SliderBar: FC<SliderBarProps> = ({
       ...(isPrice && {
         "aria-label": t(upper ? "priceTo" : "priceFrom"),
         onKeyDown: byKey(node.props.onKeyDown),
-        onKeyUp: byKey(node.props.onKeyUp)
+        onKeyUp: byKey(node.props.onKeyUp),
+        // rc-slider follows one touch: a second drag would leave it listening after a cancelled one.
+        onTouchStart: (event: TouchEvent) => {
+          if (began.current !== "drag") node.props.onTouchStart?.(event);
+        }
       }),
       "aria-valuetext": `${value}${open ? "+" : ""}`,
       style: {
@@ -122,9 +127,12 @@ const SliderBar: FC<SliderBarProps> = ({
     setFieldValue(PRICE_BETWEEN, between);
     setFieldValue(PRICE_FROM, gte);
   };
-  const setPriceInUrl = (range: PriceRange) => {
+  const setPriceInUrl = (range: PriceRange, scroll = true) => {
     const { between, gte } = priceRangeFilter(range, min, max);
-    updateURLParamsMany({ [PRICE_BETWEEN]: between, [PRICE_FROM]: gte });
+    updateURLParamsMany(
+      { [PRICE_BETWEEN]: between, [PRICE_FROM]: gte },
+      scroll
+    );
   };
   const handleChange = (data: number | number[]) => {
     if (!name) return;
@@ -138,11 +146,11 @@ const SliderBar: FC<SliderBarProps> = ({
     began.current = keying.current ? "key" : "drag";
     setDragStart({ marks, pushable });
   };
-  const finishPrice = () => {
+  const finishPrice = (scroll = true) => {
     began.current = null;
     setDragStart(undefined);
     // rc-slider ends a drag with the callback from its start, so only the ref knows the last range.
-    if (syncUrl && moved.current) setPriceInUrl(moved.current);
+    if (syncUrl && moved.current) setPriceInUrl(moved.current, scroll);
     moved.current = null;
   };
   const handleChangeComplete = (data: number | number[]) => {
@@ -150,10 +158,11 @@ const SliderBar: FC<SliderBarProps> = ({
     setDragStart(undefined);
     if (name && syncUrl) updateURLParams(name, data);
   };
-  // rc-slider ends a change made with a key only when the key is released on a handle.
+  // rc-slider ends a change made with a key only when the key is released on a handle. A press may
+  // have taken the focus, and a page that jumped to its top would move that press off what it aimed at.
   const handleBlur = (event: FocusEvent<HTMLDivElement>) => {
     const left = !event.currentTarget.contains(event.relatedTarget);
-    if (began.current === "key" && left) finishPrice();
+    if (began.current === "key" && left) finishPrice(false);
   };
   // Nor does rc-slider end a drag whose touch is cancelled, or one a typed price comes into.
   const dropDrag = () => setMounted((count) => count + 1);
@@ -162,14 +171,15 @@ const SliderBar: FC<SliderBarProps> = ({
     dropDrag();
     finishPrice();
   };
-  const handleTyped = (range: PriceRange) => {
+  const handleTyped = (range: PriceRange, entered = false) => {
     // A change the slider never ended does not outlive a typed price.
     if (began.current === "drag") dropDrag();
     began.current = null;
     setDragStart(undefined);
     moved.current = null;
     setPrice(range);
-    if (syncUrl) setPriceInUrl(range);
+    // A price left in its field lands when the focus goes, and that too must not move the page.
+    if (syncUrl) setPriceInUrl(range, entered);
   };
 
   // The slider reads its values on mousedown, so a price still being typed has to land before it.

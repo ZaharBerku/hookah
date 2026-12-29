@@ -113,6 +113,46 @@ test("lost checkout response is recovered with both server cookies and no repeat
   assert.deepEqual(published, []);
 });
 
+test("a protected checkout refreshes every accepted SKU even when the notification already reflects an edit", async () => {
+  const items = [
+    { compositeId: "10-coal", quantity: 1 },
+    { compositeId: "10-other", quantity: 1 }
+  ];
+  const sale = {
+    ...accepted,
+    replayed: false,
+    receipt: {
+      ...receipt,
+      value: 150,
+      items: [
+        { ...receipt.items[0], item_id: "10-coal" },
+        { item_id: "10-other", item_name: "Other", quantity: 1, price: 50 }
+      ]
+    }
+  };
+  const notification = {
+    notifiedAt: "2026-12-29T09:12:00.000Z",
+    order: [
+      { ...items[0], odId: 10, name: "Coal", salePricing: { unitKop: 10000 } }
+    ]
+  };
+  globalThis.fetch = async () => Response.json({ ...sale, notification });
+  const response = await post({
+    ...checkout,
+    items,
+    expectedTotal: undefined,
+    pricingVersion: 1,
+    quoteId: "Q".repeat(43),
+    packingState: "none",
+    expectedGoodsKop: 15000,
+    expectedTotalKop: 15000
+  });
+  assert.deepEqual(await response.json(), sale);
+  assert.deepEqual(published, [
+    [[{ compositeId: "10-coal", odId: 10 }, { compositeId: "10-other" }], "42"]
+  ]);
+});
+
 test("private submissions never downgrade when cookies, configuration or the submitted version are missing", async () => {
   for (const headers of [
     { origin: "" },

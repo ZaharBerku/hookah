@@ -86,9 +86,16 @@ export async function submitCheckout(
     const id = saved.receipt.transaction_id;
     if (saved.replayed) slot?.release();
     else {
-      const products = acceptedProducts(body.notification?.order);
+      // The notification is read after commit and can already reflect an edit.
+      const current = acceptedProducts(body.notification?.order);
+      const products = new Map(current.map((item) => [item.compositeId, item]));
+      for (const { item_id: compositeId } of saved.receipt.items) {
+        if (compositeId && !products.has(compositeId)) {
+          products.set(compositeId, { compositeId });
+        }
+      }
       try {
-        deps.onOrderAccepted?.(products, id);
+        deps.onOrderAccepted?.([...products.values()], id);
       } catch {
         console.error("Order publication could not be scheduled");
       }

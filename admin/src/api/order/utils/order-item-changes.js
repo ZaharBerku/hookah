@@ -370,7 +370,8 @@ const moveRecordStock = async (moves, context, hold) => {
         trx,
         products,
         [item],
-        limitLockWait
+        limitLockWait,
+        context.row[context.orders.columns.promoTerms] != null
       );
       shortages.push(...reservedNow.shortages);
       moved.push(...reservedNow.moved);

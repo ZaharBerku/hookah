@@ -1036,6 +1036,8 @@ defaults to 20 UAH and zero disables it. The order freezes the category scope an
 `promoTerms`. Each stored line carries `promoPricing` with its status and applicable rate.
 Removing the last qualifying line drops the charge. Restoring it brings back the same price
 and fee. An addition uses the frozen terms and the new item's current pricing and supplier.
+Items with confirmed promo prices stay locked after cancellation. If restoration cannot identify
+a product, check its catalog mapping before trying again.
 
 Receipt `value` is the payable UAH total, including any positive `packing` amount shown
 separately. Only products appear in `items`. Telegram display snapshots use version 2 for these

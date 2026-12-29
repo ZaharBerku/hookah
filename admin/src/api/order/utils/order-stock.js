@@ -202,7 +202,7 @@ const createLockWaitLimit = async (trx) => {
   };
 };
 
-const reserveInTransaction = async (trx, table, items, limitLockWait) => {
+const reserveInTransaction = async (trx, table, items, limitLockWait, hasTerms) => {
   const shortages = [];
   const moved = [];
   for (const item of items) {
@@ -216,15 +216,14 @@ const reserveInTransaction = async (trx, table, items, limitLockWait) => {
     if (rows.length === 0 && item.odId !== undefined) {
       await limitLockWait();
       const match = await matchProductByOdId(trx, table, item);
-      if (match === "ambiguous") {
-        throw invalidOrder(
-          `odId ${item.odId} matches several products. Set the compositeId of that line while the order is cancelled, then restore it.`
-        );
-      }
-      if (match === "otherProduct") {
-        throw invalidOrder(
-          `odId ${item.odId} now belongs to a product not named "${item.name}". Set the compositeId of that line while the order is cancelled, then restore it.`
-        );
+      if (match === "ambiguous" || match === "otherProduct") {
+        const problem = match === "ambiguous"
+          ? "matches several products"
+          : `now belongs to a product not named "${item.name}"`;
+        const advice = hasTerms
+          ? "Check the catalog mapping. Confirmed promo items cannot be edited."
+          : "Set the compositeId of that line while the order is cancelled, then restore it.";
+        throw invalidOrder(`odId ${item.odId} ${problem}. ${advice}`);
       }
       column = table.columns.odId;
       value = item.odId;
@@ -316,16 +315,19 @@ const moveStock = async (
     );
     return { shortages: [], unreleased, moved };
   }
+  const hasTerms = row[orders.columns.promoTerms] != null;
   if (!complete) {
-    throw invalidOrder(
-      "The order items are empty or invalid, so its stock cannot be reserved. Fix the items while the order is cancelled, then restore it."
-    );
+    const advice = hasTerms
+      ? "Confirmed promo items cannot be edited. Create a new order instead."
+      : "Fix the items while the order is cancelled, then restore it.";
+    throw invalidOrder(`The order items are empty or invalid, so its stock cannot be reserved. ${advice}`);
   }
   const { shortages, moved } = await reserveInTransaction(
     trx,
     products,
     items,
-    limitLockWait
+    limitLockWait,
+    hasTerms
   );
   return { shortages, unreleased: [], moved };
 };

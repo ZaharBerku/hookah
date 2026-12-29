@@ -221,6 +221,9 @@ const readLines = (row, { columns }) => {
     if (quantity === 0) continue;
     const revenueKop = lineAmountsKop(item).totalKop;
     if (!isKop(revenueKop)) return invalid;
+    // Only the first payment of the lines sold at cost is charged, yet a later one must be readable too.
+    const promo = item.promoPricing;
+    if (promo?.status === "cost" && promo.packingKop > 0 && !isKop(promo.packingKop)) return invalid;
     lines.push({
       position,
       ...readIdentity(item),

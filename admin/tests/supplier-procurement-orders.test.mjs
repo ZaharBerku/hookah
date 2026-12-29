@@ -485,6 +485,55 @@ test("order snapshot reads goods revenue apart from the packing the buyer paid",
   assert.deepEqual(facts(afterRemoval), [DISPOSITION.draft, ORDER_REASON.processing, 0, placed(charges.filter(([product]) => product !== cost))]);
 });
 
+const packingCases = () => {
+  const priced = (price, promoPricing, quantity = 1) => item(quantity, { price, promoPricing });
+  const sold = (price, packingKop, quantity = 1) => priced(price, { status: "cost", packingKop }, quantity);
+  const facts = (order) => [order.disposition, order.reason, order.buyerPackingKop, order.lines.map((l) => [l.position, l.revenueKop])];
+  const read = async (items, row = {}) => facts(await byId(await insert({ order: items, ...row })));
+  const edited = (pair, quantities) =>
+    read(pair.map((line, index) => ({ ...line, position: index + 1, quantity: quantities[index] })), { original_items: JSON.stringify(pair) });
+  const draft = (buyerPackingKop, lines = [[1, 12000], [2, 18000]]) => [DISPOSITION.draft, null, buyerPackingKop, lines];
+  return { priced, sold, read, edited, draft, bad: [20.5, "2000", Number.MAX_SAFE_INTEGER + 1, 1e300] };
+};
+
+test("order snapshot rejects an unreadable packing payment on any line still sold at cost", { skip: SKIP_REASON }, async () => {
+  const { sold, read, edited, bad } = packingCases();
+  const seen = {};
+  for (const value of bad) {
+    seen[`after a whole payment: ${value}`] = await read([sold(120, 2000), sold(180, value)]);
+    seen[`before a whole payment: ${value}`] = await read([sold(120, value), sold(180, 2000)]);
+    seen[`after a line with none and a whole payment: ${value}`] = await read([sold(120, 0), sold(180, 2000), sold(90, value)]);
+    seen[`between two whole payments: ${value}`] = await read([sold(120, 2000), sold(180, value), sold(90, 2000)]);
+    seen[`with a quantity stored as text: ${value}`] = await read([sold(120, 2000), sold(180, value, "2")]);
+    seen[`left alone by a removal: ${value}`] = await edited([sold(120, 2000), sold(180, value)], [0, 1]);
+  }
+  const unreadable = [DISPOSITION.review, ORDER_REASON.linesInvalid, null, []];
+  assert.deepEqual(seen, Object.fromEntries(Object.keys(seen).map((name) => [name, unreadable])));
+});
+
+test("order snapshot keeps the packing payment where an unreadable one is on no line still sold at cost", { skip: SKIP_REASON }, async () => {
+  const { priced, sold, read, edited, draft, bad } = packingCases();
+  for (const value of bad) {
+    assert.deepEqual(await edited([sold(120, 2000), sold(180, value)], [1, 0]), draft(2000, [[1, 12000]]), `removed: ${value}`);
+    assert.deepEqual(await edited([sold(120, value), sold(180, 2000)], [0, 1]), draft(2000, [[2, 18000]]), `removed first: ${value}`);
+    for (const promoPricing of [{ status: "regular", packingKop: value }, { status: "fallback", packingKop: value }, { packingKop: value }]) {
+      assert.deepEqual(await read([sold(120, 2000), priced(180, promoPricing)]), draft(2000), `${promoPricing.status}: ${value}`);
+      assert.deepEqual(await read([priced(120, promoPricing), sold(180, 2000)]), draft(2000), `${promoPricing.status} first: ${value}`);
+    }
+  }
+
+  // A payment that is not above zero is no payment in either place, and whole payments that differ keep the first.
+  for (const none of [0, -5, -20.5, null]) {
+    assert.deepEqual(await read([sold(120, 2000), sold(180, none)]), draft(2000), `after: ${none}`);
+    assert.deepEqual(await read([sold(120, none), sold(180, 2000)]), draft(2000), `before: ${none}`);
+  }
+  assert.deepEqual(await read([sold(120, 2000), sold(180, 1500)]), draft(2000));
+  assert.deepEqual(await read([sold(120, 1500), sold(180, 2000)]), draft(1500));
+  assert.deepEqual(await read([sold(120, 2000), sold(180, 2000)]), draft(2000));
+  assert.deepEqual(await read([sold(120, 2000), item(1, { price: 300, discount: 10 })]), draft(2000, [[1, 12000], [2, 27000]]));
+  assert.deepEqual(await read([item(1, { price: 300, discount: 10 }), sold(180, 2000)]), draft(2000, [[1, 27000], [2, 18000]]));
+});
+
 test("order snapshot classifies every status", { skip: SKIP_REASON }, async () => {
   const shipped = await insert();
   await registerShipment(shipped);

@@ -750,8 +750,9 @@ The draft keeps that payment apart from the goods:
   in none of them.
 - `orders[].buyerPackingKop` is the payment for the whole order in kopecks: `2000` for 20 UAH, `0` when the
   order has none, `null` for an order that is skipped or sent to review. It is read from the first line
-  still in the order that was sold at cost, as the receipt and the order report read it, so it stays while
-  one such line is left and goes with the last of them.
+  still in the order that was sold at cost and carries a payment above zero, as the receipt and the order
+  report read it: lines with `packingKop` of `0` and `2000` give `2000`, and `2000` and `1500` give `2000`.
+  It stays while one such line is left and goes with the last of them.
 - A plan that covers every line counts it once:
   `afterPackingKop = marginKop + buyerPackingKop − packingKop`, where `packingKop` is what the shop pays for
   the dispatches of that plan. With goods for 300 UAH bought for 1 400 UAH, one dispatch for 20 UAH and a
@@ -769,7 +770,9 @@ The draft keeps that payment apart from the goods:
 - An unknown packing fee or purchase price still leaves `afterPackingKop: null`;
   `totals.details.afterPackingKop.knownKop` then holds the known part with the payment in it.
 - An order whose stored payment or agreed price cannot be read as whole kopecks goes to review with
-  `lines-invalid` and gets no draft.
+  `lines-invalid` and gets no draft. Every payment above zero on a line still in the order that was sold at
+  cost is checked, not only the first: `2000` and `20.5` are refused in either order. A value that is not
+  above zero, or one on a removed line or on a line not sold at cost, is no payment and refuses nothing.
 
 ### Estimates and unknown amounts
 

@@ -95,7 +95,7 @@ export async function submitCheckout(
         }
       }
       try {
-        deps.onOrderAccepted?.([...products.values()], id);
+        deps.onOrderAccepted?.(Array.from(products.values()), id);
       } catch {
         console.error("Order publication could not be scheduled");
       }

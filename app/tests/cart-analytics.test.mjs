@@ -218,6 +218,7 @@ function openDocument({
     "next-intl": {
       useLocale: () => locale,
       useTranslations: () => (key, params) => {
+        if (key === "CheckOut.unavailable") return params.names;
         if (key !== "CheckOut.earlierOrder") return key;
         return appRequire(`./messages/${locale}.json`)
           .CheckOut.earlierOrder.replace("{orderId}", params.orderId)
@@ -335,13 +336,14 @@ function openDocument({
         "CartCard"
       )(props);
     },
-    async openCheckout({ strictMode = false } = {}) {
+    async openCheckout({ strictMode = false, portal = false } = {}) {
       const { CheckoutPage } = load(
         resolve(src, "componets/pages/CheckoutPage.tsx")
       );
       effects.length = 0;
       renderToStaticMarkup(
         React.createElement(CheckoutPage, {
+          portal,
           notices: appRequire(`./messages/${locale}.json`).CheckoutReview
         })
       );
@@ -1622,6 +1624,73 @@ const timedOut = { status: 502, body: { error: "UPSTREAM_ERROR" } };
 const missingOrder = { status: 409, body: { error: "ORDER_NOT_FOUND" } };
 const pendingOrder = () =>
   JSON.parse(window.sessionStorage.getItem("pendingOrderKey"));
+
+for (const portal of [false, true]) {
+  for (const change of ["unchanged", "edited", "replaced"]) {
+    test(`a delayed stock refusal removes all missing lines only from the submitted selection (${portal ? "V2" : "V1"}, ${change})`, async () => {
+      const bowl = product("303-bowl", "Bowl", "accessory", 150, 0, 5);
+      const hose = product("404-hose", "Hose", "accessory", 80, 0, 5);
+      const products = [...structuredClone(catalog), bowl, hose];
+      const doc = openDocument({ products });
+      addMixedBasket(doc);
+      doc.cart.addProductToCart(bowl);
+      doc.cart.addProductToCart(hose);
+      await doc.openCheckout({ portal });
+      if (portal)
+        doc.answers.push({
+          status: 200,
+          body: {
+            idempotencyKey: "v2." + "p".repeat(43),
+            expiresAt: Date.now() + 60000
+          }
+        });
+      const reply = Promise.withResolvers();
+      doc.answers.push({ status: 409, body: reply.promise });
+      const original = doc.cart.orderItems;
+      const submitting = doc.submit();
+      await setImmediate();
+      assert.equal(doc.requests.at(-1).version, portal ? 2 : undefined);
+      assert.deepEqual(doc.requests.at(-1).items, original);
+      if (change === "edited")
+        doc.cart.incrementNumberOfProductInCart("303-bowl");
+      if (change === "replaced") {
+        doc.cart.removeProductFromCart("404-hose");
+        doc.cart.addProductToCart({
+          ...hose,
+          attributes: { ...hose.attributes, name: "New hose" }
+        });
+        assert.deepEqual(doc.cart.orderItems, original);
+      }
+      const current = doc.cart.orderItems;
+      products.splice(2);
+      products[0].attributes.numberOf = 1;
+      reply.resolve({
+        error: "OUT_OF_STOCK",
+        items: [
+          { compositeId: "101-blend", available: 1 },
+          { compositeId: "303-bowl", available: 0, missing: true },
+          { compositeId: "404-hose", available: 0, missing: true }
+        ]
+      });
+      await submitting;
+      const retained = [
+        { compositeId: "202-coco", quantity: 1 },
+        { compositeId: "101-blend", quantity: 2 }
+      ];
+      assert.deepEqual(
+        doc.cart.orderItems,
+        change === "unchanged" ? retained : current
+      );
+      assert.equal(
+        doc.cart.missingItems.length,
+        change === "unchanged" ? 0 : 2
+      );
+      assert.equal(doc.toasts.at(-1), `${tobacco.attributes.name}, Bowl, Hose`);
+      assert.equal(pendingOrder(), null);
+      assert.deepEqual(doc.events("purchase"), []);
+    });
+  }
+}
 
 async function quotedTimeout(storage) {
   const doc = await checkoutWithBasket({

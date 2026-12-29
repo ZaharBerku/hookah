@@ -45,7 +45,7 @@ export async function submitOrder({
   };
   const lookup = (sentAt: number) => ({
     key,
-    identity: order,
+    identity: portal ? pending?.identity : order,
     startedAt: Math.min(previousStart, sentAt),
     replayOnly: true
   });

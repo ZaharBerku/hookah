@@ -466,11 +466,11 @@ function useOrder({
           duration: ALREADY_ACCEPTED_TOAST_MS
         });
       } else if (result.error === "OUT_OF_STOCK" && !keepKey) {
+        const unchanged = selection === cart.selectedProducts;
         const names = (result.items || []).map((item: any) => {
           const name =
-            item.name ||
-            cart.selectedProducts[item.compositeId]?.attributes.name;
-          if (item.missing && selection === cart.selectedProducts)
+            item.name || selection[item.compositeId]?.attributes.name;
+          if (item.missing && unchanged)
             cart.removeProductFromCart(item.compositeId);
           return name;
         });
@@ -659,6 +659,7 @@ function CheckoutForm({
           )}
         </div>
         <OrderAmount
+          showItems
           handleCheckout={formik.submitForm}
           title={t("CheckOut.your-order")}
           textButton={t("Button.Order.text")}

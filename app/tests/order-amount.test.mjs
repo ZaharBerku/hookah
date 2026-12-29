@@ -7,6 +7,7 @@ import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 const React = appRequire("react");
 const checkout = appRequire("./messages/checkout-read.json");
 const { renderToStaticMarkup } = appRequire("react-dom/server");
+const { prerender } = appRequire("react-dom/static");
 
 let cart;
 const load = createLoader({
@@ -130,8 +131,17 @@ const quoted = (lines, regularKop, packingKop) => {
   };
   return {
     ...cartWith(false),
-    cart: lines.map(({ compositeId }) => ({
-      attributes: { compositeId, name: "Product " + compositeId }
+    selectedProducts: Object.fromEntries(
+      lines.map(({ compositeId, quantity }) => [compositeId, { quantity }])
+    ),
+    cart: lines.map(({ compositeId, unitKop }) => ({
+      id: compositeId,
+      attributes: {
+        compositeId,
+        name: "Product " + compositeId,
+        price: unitKop / 100,
+        numberOf: 5
+      }
     })),
     promo: { cost, quote: cost, changed: true },
     amount: regularKop / 100,
@@ -139,7 +149,52 @@ const quoted = (lines, regularKop, packingKop) => {
   };
 };
 
-test("cost checkout shows fractional line totals, a named fallback, separate packing and changed terms in both locales", () => {
+function localizedPages(locale) {
+  const messages = appRequire(`./messages/${locale}.json`);
+  const organisms = { ContactForm: () => null, PromocodeField: () => null };
+  const atoms = { Icon: () => null, Typography: ({ text }) => text };
+  const localized = createLoader({
+    "@/hooks": { useStores: () => ({ cart }) },
+    "next-intl": {
+      useLocale: () => locale,
+      useTranslations: (namespace) => (key) =>
+        [namespace, key]
+          .filter(Boolean)
+          .join(".")
+          .split(".")
+          .reduce((value, k) => value[k], messages)
+    },
+    "next/dynamic": React.lazy,
+    "@/utils/navigation": {
+      locales: ["uk", "ru"],
+      useRouter: () => ({}),
+      Link: ({ href, children }) => React.createElement("a", { href }, children)
+    },
+    "@/componets/molecules": {
+      CartPageCompanions: () => null,
+      Counter: () => null
+    },
+    "@/componets/organisms": organisms,
+    "@/componets/atoms": atoms
+  });
+  atoms.Button = localized(
+    resolve(src, "componets/atoms/Button/index.tsx")
+  ).Button;
+  atoms.List = localized(resolve(src, "componets/atoms/List/index.tsx")).List;
+  organisms.CartCard = localized(
+    resolve(src, "componets/organisms/CartCard/index.tsx")
+  ).CartCard;
+  const renderPage = async (name) => {
+    const Page = localized(resolve(src, `componets/pages/${name}.tsx`))[name];
+    const { prelude } = await prerender(
+      React.createElement(Page, { notices: messages.CheckoutReview })
+    );
+    return (await new Response(prelude).text()).replaceAll("<!-- -->", "");
+  };
+  return { messages, renderPage };
+}
+
+test("cost checkout shows fractional line totals, a named fallback, separate packing and changed terms in both locales", async () => {
   cart = quoted(
     [
       {
@@ -168,24 +223,8 @@ test("cost checkout shows fractional line totals, a named fallback, separate pac
     2000
   );
   for (const locale of ["uk", "ru"]) {
-    const messages = appRequire("./messages/" + locale + ".json");
-    const localized = createLoader({
-      "@/hooks": { useStores: () => ({ cart }) },
-      "next-intl": {
-        useLocale: () => locale,
-        useTranslations: (namespace) => (key) =>
-          [namespace, key]
-            .filter(Boolean)
-            .join(".")
-            .split(".")
-            .reduce((value, k) => value[k], messages)
-      },
-      "@/componets/organisms": { PromocodeField: () => null },
-      "@/componets/atoms": { Typography: () => null, Button: () => null }
-    })(resolve(src, "componets/organisms/OrderAmount/index.tsx")).default;
-    const html = renderToStaticMarkup(
-      React.createElement(localized, { showItems: true })
-    );
+    const { messages, renderPage } = localizedPages(locale);
+    const html = await renderPage("CheckoutPage");
     assert.match(html, /Product X.*123,45.*246,90/);
     assert.match(html, /Product Y.*90.*Product Z/);
     const warning = messages.OrderAmount.fallback;
@@ -201,6 +240,44 @@ test("cost checkout shows fractional line totals, a named fallback, separate pac
       assert.ok(html.includes("₴" + amount), html);
     assert.equal(html.match(/₴20/g).length, 1);
     assert.doesNotMatch(html.replace(/<[^>]+>/g, ""), /0%/);
+    const basket = await renderPage("CartPage");
+    assert.equal(basket.replace(/<[^>]+>/g, "").split("Product X").length, 2);
+    assert.equal(basket.split("₴246,90").length, 2);
+    assert.equal(basket.split(warning).length, 2);
+    assert.ok(basket.includes(messages.OrderAmount.labels.packing));
+  }
+});
+
+test("checkout offers a cart edit for unavailable stock in both locales", async () => {
+  cart = cartWith(true);
+  for (const locale of ["uk", "ru"]) {
+    const { messages, renderPage } = localizedPages(locale);
+    const blocked = await renderPage("CheckoutPage");
+    assert.ok(blocked.includes(messages.Cart.checkoutBlocked));
+    assert.ok(blocked.includes(`href="/cart">${messages.Cart.adjust}</a>`));
+    assert.match(blocked, /<button[^>]* disabled=""/);
+  }
+});
+
+test("checkout explains a pending lookup even with unavailable stock in both locales", async (t) => {
+  const pendingOrder = JSON.stringify({ key: "v2." + "k".repeat(43) });
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (key) => (key === "pendingOrderKey" ? pendingOrder : null)
+    }
+  };
+  t.after(() => {
+    delete globalThis.window;
+  });
+  cart = cartWith(true);
+  for (const locale of ["uk", "ru"]) {
+    const { messages, renderPage } = localizedPages(locale);
+    const pending = await renderPage("CheckoutPage");
+    assert.match(pending, /<p role="status"/);
+    assert.ok(pending.includes(checkout[locale].pendingCheck));
+    assert.ok(pending.includes(messages.Button.Order.text));
+    assert.ok(!pending.includes(messages.Cart.checkoutBlocked));
+    assert.doesNotMatch(pending, /<button[^>]* disabled=""/);
   }
 });
 

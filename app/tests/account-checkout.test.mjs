@@ -1145,7 +1145,7 @@ function activeCheckout(t) {
       formRunner = createHookRunner();
       return render();
     },
-    submit: () => form.onSubmit(values),
+    submit: (overrides) => form.onSubmit({ ...values, ...overrides }),
     revoke: () => {
       active = false;
     },
@@ -1420,6 +1420,64 @@ test("unknown, unauthorized and incompatible responses keep the pending checkout
   assert.equal(checkout.events.filter((e) => e === "/api/sendOrder").length, 5);
 });
 
+for (const correction of ["promocode", "quantity"]) {
+  test(`a key-only V2 lookup accepts a corrected ${correction} on the same page without a new order`, async (t) => {
+    const checkout = activeCheckout(t);
+    const { cart, helpers, answers, submit, requests, events } = checkout;
+    const key = "v2." + "k".repeat(43);
+    helpers.savePendingOrderKey(key);
+    answers.push(Response.json({ error: "ATTEMPT_CHANGED" }, { status: 409 }));
+    await submit();
+    assert.equal(checkout.alert().children[0].props.children, "access");
+    assert.deepEqual(
+      JSON.parse(window.sessionStorage.getItem("pendingOrderKey")),
+      { key }
+    );
+
+    if (correction === "promocode") {
+      answers.push(
+        Response.json({ error: "PROMOCODE_INVALID" }, { status: 400 })
+      );
+      cart.promo.edit("WINTER");
+      cart.promo.apply();
+      await flush();
+      assert.equal(cart.promo.error, "PROMOCODE_INVALID");
+    } else {
+      cart.orderItems = [{ compositeId: "sku", quantity: 3 }];
+      cart.selectedProducts.sku.quantity = 3;
+      cart.amountWithDiscount = 300;
+    }
+
+    const ref = "r".repeat(43);
+    answers.push(Response.json({ ok: true, ref, replayed: true, receipt: {} }));
+    await submit();
+    const lookups = requests.filter(({ body }) => body.idempotencyKey);
+    assert.equal(lookups.length, 2);
+    const [first, retry] = lookups.map(({ body }) => body);
+    assert.equal(first.idempotencyKey, key);
+    assert.equal(first.version, 2);
+    assert.equal(first.replayOnly, true);
+    assert.equal(first.promocode, undefined);
+    assert.deepEqual(first.items, [{ compositeId: "sku", quantity: 2 }]);
+    assert.deepEqual(retry, {
+      ...first,
+      ...(correction === "promocode"
+        ? { promocode: "WINTER" }
+        : { items: [{ compositeId: "sku", quantity: 3 }], expectedTotal: 300 })
+    });
+    assert.equal(
+      requests.some(({ body }) => body.checkout),
+      false
+    );
+    assert.equal(checkout.completion().orderRef, ref);
+    assert.equal(helpers.readPendingOrderKey(), null);
+    assert.deepEqual(
+      events.filter((event) => ["purchase", "save", "clear"].includes(event)),
+      ["clear"]
+    );
+  });
+}
+
 test("completion keeps the exact accepted reference for the dialog and no profile data on replay", async (t) => {
   const checkout = activeCheckout(t);
   const ref = "p".repeat(43);
@@ -1471,6 +1529,17 @@ test("protected checkout binds both requests to the reviewed cost quote and keep
   cart.orderItems = [{ compositeId: "sku", quantity: 3 }];
   cart.selectedProducts.sku.quantity = 3;
   cart.amountWithDiscount = 300;
+  answers.push(Response.json({ error: "ATTEMPT_CHANGED" }, { status: 409 }));
+  await submit({ name: "Other" });
+  assert.equal(checkout.alert().children[0].props.children, "access");
+  assert.equal(helpers.readPendingOrderKey(), key);
+  assert.deepEqual(requests.at(-1).body, {
+    ...draft,
+    idempotencyKey: key,
+    name: "Other",
+    expectedTotal: 300,
+    replayOnly: true
+  });
   const ref = "x".repeat(43);
   const receipt = {
     transaction_id: "77",
@@ -1483,6 +1552,8 @@ test("protected checkout binds both requests to the reviewed cost quote and keep
   await submit();
   assert.equal(requests.at(-1).body.idempotencyKey, key);
   assert.equal(requests.at(-1).body.replayOnly, true);
+  assert.equal(requests.at(-1).body.name, draft.name);
+  assert.equal(requests.at(-1).body.promocode, "WINTER");
   assert.deepEqual(requests.at(-1).body.items, draft.items);
   assert.equal(requests.at(-1).body.promoQuoteId, promoQuoteId);
   assert.equal(checkout.completion().orderRef, ref);

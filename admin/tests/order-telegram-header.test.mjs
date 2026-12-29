@@ -14,7 +14,7 @@ import { startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { updateOrderStatus } = require("../src/api/order/utils/order-status");
-const { ORDER_POST_UID } = require("../src/order-telegram/content-types.js");
+const { ORDER_POST_UID, ORDER_REFRESH_UID } = require("../src/order-telegram/content-types.js");
 const { findPostByThread, registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { createUpdateHandler } = require("../src/order-telegram/handler.js");
 const { PostBodyError, refreshOrderHeader } = require("../src/order-telegram/header.js");
@@ -1254,6 +1254,38 @@ test("a late commit after scheduler shutdown leaves work for the next startup", 
   } finally {
     await worker().stopOrderRefreshes(next);
   }
+});
+
+test("a post refresh without a commit hook is recoverable only after commit", async () => {
+  const order = await postedOrder();
+  const change = async ({ trx }) => {
+    await trx("orders").where({ id: order.id }).update({ status: DONE });
+    await strapi.service(ORDER_REFRESH_UID).schedule({ trx }, order.id);
+    assert.ok(await jobs(order).transacting(trx).first());
+    if (app.dialect === "postgres") assert.equal(await jobs(order).first(), undefined);
+    assert.deepEqual(client.calls, []);
+  };
+
+  await assert.rejects(strapi.db.transaction(async (context) => {
+    await change(context);
+    throw new Error("roll back the change");
+  }), /roll back the change/);
+  await settle();
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.equal(await jobs(order).first(), undefined);
+  assert.deepEqual(client.calls, []);
+
+  await strapi.db.transaction(change);
+  await settle();
+  assert.equal(await f.statusOf(order), DONE);
+  assert.ok(await jobs(order).first());
+  assert.deepEqual(client.calls, []);
+
+  await worker().recoverOrderRefreshes(replaceWorker(), order.id);
+  const text = `✅ ${DONE}${BODY}`;
+  assert.deepEqual(client.calls, [{ method: "editMessageText", params: editOf(order.messageId, text) }]);
+  assert.equal((await storedPost(order)).text, text);
+  assert.equal(await jobs(order).first(), undefined);
 });
 
 test("rollback and rejected outer commit discard refresh work and report callbacks", {

@@ -11,7 +11,7 @@ module.exports = ({ strapi }) => {
 
   const schedule = async (context, orderId, { registered = false, inReply = false } = {}) => {
     await record(context.trx, orderId);
-    if (inReply) return;
+    if (inReply || typeof context.onCommit !== "function") return;
     afterCommit(context, async () => {
       if (!strapi.server?.httpServer?.listening && !strapi.orderTelegramClient) return;
       if (!registered) return wakeOrderRefresh(strapi, orderId);

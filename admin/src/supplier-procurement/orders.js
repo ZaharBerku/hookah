@@ -38,11 +38,11 @@ const ORDER_REASON = {
   confirmationUndated: "confirmation-undated",
 };
 
-const SKIPPED_STATUS = {
-  [STATUS.cancelled]: ORDER_REASON.cancelled,
-  [STATUS.shipped]: ORDER_REASON.shipped,
-  [STATUS.done]: ORDER_REASON.done,
-};
+const SKIPPED_STATUS = new Map([
+  [STATUS.cancelled, ORDER_REASON.cancelled],
+  [STATUS.shipped, ORDER_REASON.shipped],
+  [STATUS.done, ORDER_REASON.done],
+]);
 
 class SelectionError extends Error {
   constructor(code) {
@@ -154,32 +154,51 @@ const readRevisions = async (strapi, db, orderIds) => {
   return new Map(rows.map((row) => [row.id, revisionOf(row, orders)]));
 };
 
+const DIGITS = /^\d+$/;
+
+const readInteger = (value) => {
+  const number = typeof value === "string" && DIGITS.test(value) ? Number(value) : value;
+  return Number.isSafeInteger(number) ? number : null;
+};
+
+const isRecord = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
 const listOf = (value) => {
   const parsed = parseOrderItems(value);
   return Array.isArray(parsed) ? parsed : null;
+};
+
+const readStored = (value) => {
+  if (typeof value !== "string") return value ?? null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return value;
+  }
 };
 
 const readLines = (row, { columns }) => {
   const invalid = { problem: ORDER_REASON.linesInvalid };
   const current = listOf(row[columns.order]);
   if (!current) return invalid;
-  const original = listOf(row[columns.originalItems]);
+  const original = readStored(row[columns.originalItems]);
+  if (original !== null && !Array.isArray(original)) return invalid;
   const taken = new Set();
   const lines = [];
   for (const [index, item] of current.entries()) {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) return invalid;
+    if (!isRecord(item)) return invalid;
     const position = original ? toInteger(item.position) : index + 1;
     if (position === null || position < 1 || taken.has(position)) return invalid;
-    if (original && !original[position - 1]) return invalid;
+    if (original && !isRecord(original[position - 1])) return invalid;
     taken.add(position);
-    const quantity = toInteger(item.quantity);
+    const quantity = readInteger(item.quantity);
     if (quantity === null || quantity < 0) return invalid;
     if (quantity === 0) continue;
     const revenueKop = orderAmounts([item]).amountWithDiscount * 100;
     if (!Number.isSafeInteger(revenueKop) || revenueKop < 0) return invalid;
     lines.push({
       position,
-      odId: toInteger(item.odId),
+      odId: readInteger(item.odId),
       compositeId: typeof item.compositeId === "string" && item.compositeId ? item.compositeId : null,
       name: typeof item.name === "string" ? item.name : null,
       quantity,
@@ -193,7 +212,7 @@ const readLines = (row, { columns }) => {
 const decide = (row, { columns }, problem) => {
   const status = row[columns.orderStatus];
   const refund = row[columns.refund];
-  if (SKIPPED_STATUS[status]) return [DISPOSITION.skip, SKIPPED_STATUS[status]];
+  if (SKIPPED_STATUS.has(status)) return [DISPOSITION.skip, SKIPPED_STATUS.get(status)];
   if (refund === REFUND.full) return [DISPOSITION.skip, ORDER_REASON.refundFull];
   if (status !== STATUS.confirmed && status !== STATUS.processing) {
     return [DISPOSITION.review, ORDER_REASON.statusUnknown];

@@ -115,17 +115,26 @@ const addMicroseconds = (order, microseconds) =>
   );
 
 let shipmentSequence = 0;
-const registerShipment = async (order) => {
+const addShipment = (order) => {
   shipmentSequence += 1;
+  return outside.query(`insert into ${SHIPMENTS} (order_id, slot, ttn) values ($1, 1, $2)`, [
+    order.id,
+    `PRIVATE-TTN-${String(shipmentSequence).padStart(2, "0")}`,
+  ]);
+};
+
+const registerShipment = async (order) => {
   await outside.query(
     `insert into ${TRACKING} (order_id, total, version) values ($1, 1, 1)
      on conflict (order_id) do update set version = ${TRACKING}.version + 1`,
     [order.id]
   );
-  await outside.query(`insert into ${SHIPMENTS} (order_id, slot, ttn) values ($1, 1, $2)`, [
-    order.id,
-    `PRIVATE-TTN-${String(shipmentSequence).padStart(2, "0")}`,
-  ]);
+  await addShipment(order);
+};
+
+const trackingVersion = async (order) => {
+  const { rows } = await outside.query(`select version from ${TRACKING} where order_id = $1`, [order.id]);
+  return rows[0].version;
 };
 
 const load = (selection, now = NOW) =>
@@ -245,8 +254,17 @@ test("order snapshot keeps current positions", { skip: SKIP_REASON }, async () =
     { position: 3, odId: 77, compositeId: null, name: untouched[2].name, quantity: 1, revenueKop: 10000 },
   ]);
 
+  const textual = [item("0"), item("2", { price: 300 }), item(1, { odId: " " })];
+  const fromText = await byId(await insert({ order: textual, original_items: "null" }));
+  assert.deepEqual(
+    [fromText.disposition, fromText.lines.map((l) => [l.position, l.quantity, l.revenueKop, l.odId])],
+    [DISPOSITION.draft, [[2, 2, 60000, textual[1].odId], [3, 1, 10000, null]]]
+  );
+
   const original = [item(1), item(1), item(1)];
   const edited = (lines) => insert({ original_items: JSON.stringify(original), order: lines });
+  const numberedBy = (damaged, lines = [{ ...original[0], position: 1 }]) =>
+    insert({ original_items: JSON.stringify(damaged), order: lines });
   const kept = await byId(await edited([{ ...original[2], position: 3 }, { ...original[0], position: 1, quantity: 0 }]));
   assert.deepEqual([kept.disposition, kept.lines.map((l) => [l.position, l.quantity])], [DISPOSITION.draft, [[3, 1]]]);
 
@@ -258,18 +276,33 @@ test("order snapshot keeps current positions", { skip: SKIP_REASON }, async () =
     "fractional quantity": await insert({ order: [item(1.5)] }),
     "text quantity": await insert({ order: [item("many")] }),
     "missing quantity": await insert({ order: [item(null)] }),
+    "blank quantity beside a valid line": await insert({ order: [item(" "), item(1)] }),
+    "empty quantity beside a valid line": await insert({ order: [item(""), item(1)] }),
+    "padded quantity": await insert({ order: [item(" 2 ")] }),
+    "quantity in another notation": await insert({ order: [item("0x2")] }),
+    "unsafe quantity text": await insert({ order: [item("9007199254740993", { price: 0 }), item(1)] }),
+    "unsafe quantity number": await insert({ order: [item(2 ** 53, { price: 0 }), item(1)] }),
+    "original items that are an object": await numberedBy({}, [{ ...original[0], position: 4 }]),
+    "original items that are text": await numberedBy("broken"),
+    "original items that are empty text": await numberedBy(""),
+    "original items that are a number": await numberedBy(0),
+    "original items that are a flag": await numberedBy(false),
+    "original line that is not an object": await numberedBy([7]),
     "line that is not an object": await insert({ order: [null] }),
     "items that are not a list": await insert({ order: { quantity: 1 } }),
     "missing items": await insert({ order: undefined }),
   };
+  const refused = {};
   for (const [label, row] of Object.entries(invalid)) {
     const order = await byId(row);
-    assert.deepEqual(
-      [order.disposition, order.reason, order.lines],
-      [DISPOSITION.review, ORDER_REASON.linesInvalid, []],
-      label
-    );
+    refused[label] = [order.disposition, order.reason, order.lines];
   }
+  assert.deepEqual(
+    refused,
+    Object.fromEntries(
+      Object.keys(invalid).map((label) => [label, [DISPOSITION.review, ORDER_REASON.linesInvalid, []]])
+    )
+  );
   for (const lines of [[], [item(0), item(0)]]) {
     const order = await byId(await insert({ order: lines }));
     assert.deepEqual([order.disposition, order.reason, order.lines], [DISPOSITION.review, ORDER_REASON.noLines, []]);
@@ -317,6 +350,15 @@ test("order snapshot classifies every status", { skip: SKIP_REASON }, async () =
     ["empty status", await insert({ status: null }), DISPOSITION.review, ORDER_REASON.statusUnknown, 1],
     ["blank status", await insert({ status: "" }), DISPOSITION.review, ORDER_REASON.statusUnknown, 1],
     ["unknown status", await insert({ status: "Нове" }), DISPOSITION.review, ORDER_REASON.statusUnknown, 1],
+    ...(await Promise.all(
+      ["constructor", "toString", "hasOwnProperty", "__proto__"].map(async (status) => [
+        `status named ${status}`,
+        await insert({ status }),
+        DISPOSITION.review,
+        ORDER_REASON.statusUnknown,
+        1,
+      ])
+    )),
     [
       "unknown status with broken lines",
       await insert({ status: "Нове", order: [item(-1)] }),
@@ -325,11 +367,17 @@ test("order snapshot classifies every status", { skip: SKIP_REASON }, async () =
       0,
     ],
   ];
-  for (const [label, row, disposition, reason, lines] of cases) {
+  const decided = {};
+  for (const [label, row] of cases) {
     const order = await byId(row);
-    assert.deepEqual([order.disposition, order.reason, order.lines.length], [disposition, reason, lines], label);
-    assert.equal(order.orderId, row.id, label);
+    decided[label] = [order.orderId, order.disposition, order.reason, order.lines.length];
   }
+  assert.deepEqual(
+    decided,
+    Object.fromEntries(
+      cases.map(([label, row, disposition, reason, lines]) => [label, [row.id, disposition, reason, lines]])
+    )
+  );
 
   const missingId = cases.at(-1)[1].id + 1000;
   const missing = await load({ orderId: missingId });
@@ -585,6 +633,19 @@ test("order snapshot notices a concurrent shipment", { skip: SKIP_REASON }, asyn
   assert.notEqual(fresh.revision, order.revision);
   assert.deepEqual(await changedOrders(strapi, [fresh]), new Set());
 
+  const tracked = await insert();
+  await outside.query(`insert into ${TRACKING} (order_id, total, version) values ($1, 1, 7)`, [tracked.id]);
+  const awaiting = await readSnapshot(strapi, async (trx) => {
+    const { orders: [seen] } = await loadOrders(strapi, trx, { orderId: tracked.id }, NOW);
+    await addShipment(tracked);
+    return seen;
+  });
+  assert.deepEqual([awaiting.disposition, awaiting.reason], [DISPOSITION.draft, null]);
+  assert.equal(await trackingVersion(tracked), 7);
+  assert.deepEqual(await changedOrders(strapi, [awaiting]), new Set([tracked.id]));
+  const registered = await byId(tracked);
+  assert.deepEqual([registered.disposition, registered.reason], [DISPOSITION.review, ORDER_REASON.shipmentRegistered]);
+
   const table = `"${ordersTable}"`;
   const concurrent = {
     "replaced shipment number": (id) =>
@@ -593,6 +654,8 @@ test("order snapshot notices a concurrent shipment", { skip: SKIP_REASON }, asyn
       await outside.query(`delete from ${SHIPMENTS} where order_id = $1`, [id]);
       await outside.query(`update ${TRACKING} set version = version + 1, total = 0 where order_id = $1`, [id]);
     },
+    "removed shipment under the same tracking version": (id) =>
+      outside.query(`delete from ${SHIPMENTS} where order_id = $1`, [id]),
     cancellation: (id) =>
       outside.query(
         `update ${table} set status = $2, status_changed_at = status_changed_at + interval '1 minute' where id = $1`,

@@ -1,7 +1,7 @@
 import type { FormikHelpers } from "formik";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { subscribeAccountChange } from "@/lib/accountChanges";
+import { subscribeCheckoutChange } from "@/lib/accountChanges";
 import type { Profile } from "@/lib/accountClient";
 import {
   type CheckoutField,
@@ -121,15 +121,22 @@ export function useCheckoutDefaults(
 
 export type CheckoutDefaults = ReturnType<typeof useCheckoutDefaults>;
 
-export function useCheckoutSession() {
+export function useCheckoutSession(hasProfile: boolean) {
   const [scope, setScope] = useState({ key: 0, revision: 0 });
   const revision = useRef(0);
   const mounted = useRef(false);
   const local = useRef(false);
+  const privateDraft = useRef(hasProfile);
+  useEffect(() => {
+    if (hasProfile) privateDraft.current = true;
+  }, [hasProfile]);
   useEffect(() => {
     mounted.current = true;
-    const stop = subscribeAccountChange((change) => {
-      const keep = change === "login" && local.current;
+    const stop = subscribeCheckoutChange((change) => {
+      const keep =
+        !privateDraft.current &&
+        (change === "guestLogout" || (change === "login" && local.current));
+      if (!keep) privateDraft.current = false;
       local.current = false;
       const next = ++revision.current;
       setScope((previous) => ({

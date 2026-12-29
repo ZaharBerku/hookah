@@ -89,7 +89,7 @@ function CheckoutWithAccount({
   ordersPaused?: boolean;
 }) {
   const customer = useCustomer(account.authenticated);
-  const session = useCheckoutSession();
+  const session = useCheckoutSession(customer.status === "ready");
   return (
     <Checkout
       ordersPaused={ordersPaused}

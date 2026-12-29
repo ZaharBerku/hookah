@@ -460,7 +460,7 @@ test("checkout keeps a guest draft only for its own sign-in and invalidates requ
     resolve(src, "hooks/useCheckoutDefaults.ts")
   );
   const { applyAccountChange } = modules(resolve(src, "lib/accountChanges.ts"));
-  const read = () => runner.render(() => useCheckoutSession());
+  const read = () => runner.render(() => useCheckoutSession(false));
   const guest = read();
   guest.signingIn();
   applyAccountChange("login", page);
@@ -472,6 +472,143 @@ test("checkout keeps a guest draft only for its own sign-in and invalidates requ
     assert.equal(before.current(), false);
     assert.notEqual(read().key, before.key);
   }
+});
+
+test("a disposed subscription cannot unregister a later page observer", (t) => {
+  const { subscribeAccountChange, notifyAccountChange } = load(
+    resolve(src, "lib/accountChanges.ts")
+  );
+  const page = new EventTarget();
+  const stop = subscribeAccountChange(() => {}, page);
+  stop();
+  const changes = [];
+  t.after(subscribeAccountChange((change) => changes.push(change), page));
+  stop();
+  notifyAccountChange("logout", page);
+  assert.deepEqual(changes, ["logout"]);
+});
+
+test("an authentication change cannot keep a draft or completion with previous private data", (t) => {
+  const runner = createHookRunner();
+  globalThis.window = new EventTarget();
+  const modules = createLoader({
+    react: runner.react,
+    "@/utils/variables": { modalNames: { ModalCompletionOrder: "completed" } }
+  });
+  const { useCheckoutSession } = modules(
+    resolve(src, "hooks/useCheckoutDefaults.ts")
+  );
+  const { notifyAccountChange } = modules(
+    resolve(src, "lib/accountChanges.ts")
+  );
+  const { Modal } = modules(resolve(src, "stores/modal.ts"));
+  const modal = new Modal();
+  t.after(() => {
+    runner.unmount();
+    modal.closeModal("completed");
+    delete globalThis.window;
+  });
+  const read = (ready) => runner.render(() => useCheckoutSession(ready));
+  for (const event of ["guestLogout", "login"]) {
+    const privateDraft = read(true);
+    modal.openModal("completed", {
+      details: { owner: "buyer", patch: { name: "Alice" } }
+    });
+    read(false);
+    notifyAccountChange(event);
+    assert.notEqual(read(false).key, privateDraft.key);
+    assert.equal(modal.data?.completed, undefined);
+  }
+});
+
+test("a stale cookie on the first profile read keeps the draft, an expired buyer loses it", async (t) => {
+  const runner = createHookRunner();
+  globalThis.window = new EventTarget();
+  t.after(() => {
+    runner.unmount();
+    delete globalThis.window;
+  });
+  const modules = createLoader({ react: runner.react });
+  const { useCheckoutSession } = modules(
+    resolve(src, "hooks/useCheckoutDefaults.ts")
+  );
+  const { useCustomer } = modules(resolve(src, "hooks/useCustomer.ts"));
+  const { applyAccountChange } = modules(resolve(src, "lib/accountChanges.ts"));
+  const read = () =>
+    runner.render(() => {
+      const customer = useCustomer(true);
+      return {
+        customer,
+        session: useCheckoutSession(customer.status === "ready")
+      };
+    });
+  const expired = () => Response.json({ error: "SIGNED_OUT" }, { status: 401 });
+  globalThis.fetch = async () => expired();
+  const guest = read();
+  assert.equal(guest.customer.status, "loading");
+  await flush();
+  assert.equal(read().customer.status, "signedOut");
+  assert.equal(read().session.key, guest.session.key);
+  assert.equal(guest.session.current(), false);
+  globalThis.fetch = async () =>
+    Response.json({ profile, sessionVersion: "one" });
+  read().session.signingIn();
+  applyAccountChange("login");
+  await flush();
+  const buyer = read();
+  assert.equal(buyer.customer.status, "ready");
+  globalThis.fetch = async () => expired();
+  await buyer.customer.save(3, { name: "Eve" });
+  assert.equal(read().customer.status, "signedOut");
+  assert.notEqual(read().session.key, buyer.session.key);
+});
+
+test("a second purchase keeps its session listener and never echoes its own sign-in", async (t) => {
+  globalThis.window = Object.assign(new EventTarget(), { BroadcastChannel });
+  const modules = createLoader({
+    "@/utils/variables": { modalNames: { ModalCompletionOrder: "completed" } }
+  });
+  const { Modal } = modules(resolve(src, "stores/modal.ts"));
+  const { subscribeAccountChange, notifyAccountChange } = modules(
+    resolve(src, "lib/accountChanges.ts")
+  );
+  const modal = new Modal();
+  const details = { patch: { name: "Alice" } };
+  const stopFirst = subscribeAccountChange(() => {});
+  modal.openModal("completed", { details });
+  modal.closeModal("completed");
+  stopFirst();
+  const changes = [];
+  const stopSecond = subscribeAccountChange((change) => changes.push(change));
+  const tab = new BroadcastChannel("customer-session-change");
+  t.after(() => {
+    tab.close();
+    stopSecond();
+    modal.closeModal("completed");
+    delete globalThis.window;
+  });
+  modal.openModal("completed", { details });
+  const received = new Promise((done) => {
+    tab.onmessage = done;
+  });
+  modal.data.completed.signingIn();
+  notifyAccountChange("login");
+  assert.deepEqual(changes, ["login"]);
+  assert.equal((await received).data, "login");
+  await flush();
+  assert.equal(modal.data?.completed?.details.patch.name, "Alice");
+  const logout = new Promise((done) => {
+    const stop = subscribeAccountChange((event) => {
+      if (event === "logout") {
+        stop();
+        done();
+      }
+    });
+  });
+  tab.postMessage("logout");
+  await logout;
+  assert.deepEqual(changes, ["login", "logout"]);
+  assert.equal(modal.data?.completed, undefined);
 });
 
 test("success details are erased on logout, other sign-in, hide and close even outside checkout", (t) => {

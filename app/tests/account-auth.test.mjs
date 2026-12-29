@@ -308,7 +308,7 @@ test("a sign-out, a hidden page and a restored one reach every private screen", 
   assert.equal(events.length, 3);
 });
 
-function mountAuth(t, authenticated) {
+function mountAuth(t, authenticated, checkout = false) {
   const runner = createHookRunner();
   const native = globalThis.FormData;
   globalThis.window = new EventTarget();
@@ -329,18 +329,30 @@ function mountAuth(t, authenticated) {
     namespace: "AccountAuth"
   });
   const onSignedIn = t.mock.fn();
-  const { AccountAuthForm } = createLoader({
+  const modules = createLoader({
     react: runner.react,
     "./actions": load(
       resolve(src, "componets/organisms/AccountAuth/actions.ts")
     ),
     "next-intl": { useLocale: () => "uk", useTranslations: () => translate },
-    "@/componets/atoms": { Button: "button", Field: "input" }
-  })(resolve(src, "componets/organisms/AccountAuth/AccountAuthForm.tsx"));
+    "@/componets/atoms": { Button: "button", Field: "input" },
+    "@/utils/variables": { modalNames: { ModalCompletionOrder: "completed" } }
+  });
+  const { AccountAuthForm } = modules(
+    resolve(src, "componets/organisms/AccountAuth/AccountAuthForm.tsx")
+  );
   const render = () => {
     const view = { buttons: new Map() };
     walk(
-      runner.render(() => AccountAuthForm({ authenticated, onSignedIn })),
+      runner.render(() => {
+        if (checkout) {
+          const { useCheckoutSession } = modules(
+            resolve(src, "hooks/useCheckoutDefaults.ts")
+          );
+          view.session = useCheckoutSession(false);
+        }
+        return AccountAuthForm({ authenticated, onSignedIn });
+      }),
       (node) => {
         if (node.type === "button")
           view.buttons.set(node.props.children, node.props.onClick);
@@ -371,6 +383,7 @@ function mountAuth(t, authenticated) {
   };
   return {
     render,
+    modules,
     hide: move("pagehide"),
     restore: move("pageshow"),
     send,
@@ -431,6 +444,30 @@ const signOut = () =>
       newValue: "logout"
     })
   );
+
+test("a local password reset preserves only guest checkout data and still signs out other tabs", async (t) => {
+  const { modules, render, send, labels } = mountAuth(t, false, true);
+  const changes = [];
+  window.localStorage = {
+    setItem: (_, change) => changes.push(change),
+    removeItem: () => {}
+  };
+  const { Modal } = modules(resolve(src, "stores/modal.ts"));
+  const modal = new Modal();
+  const guest = render().session;
+  modal.openModal("completed", { details: { patch: { name: "Alice" } } });
+  render().buttons.get(labels.forgot)();
+  await send({ email: input.email });
+  await send({ code: activation.code, password: input.password });
+  assert.equal(render().notice, labels.resetDone);
+  assert.deepEqual(changes, ["logout"]);
+  assert.equal(render().session.key, guest.key);
+  assert.equal(guest.current(), false);
+  assert.equal(modal.data.completed.details.patch.name, "Alice");
+  signOut();
+  assert.notEqual(render().session.key, guest.key);
+  assert.equal(modal.data?.completed, undefined);
+});
 
 /** One browser: its tabs share cookies and reach a small store of codes through the real route. */
 function openBrowser() {

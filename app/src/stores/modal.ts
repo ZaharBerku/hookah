@@ -3,7 +3,7 @@ import { ModalTypes } from "@/componets/molecules/Modals";
 import { getCookie } from "cookies-next";
 import { makeObservable, observable, action } from "mobx";
 
-import { subscribeAccountChange } from "@/lib/accountChanges";
+import { subscribeCheckoutChange } from "@/lib/accountChanges";
 import type { OrderCompletion } from "@/lib/customerDelivery";
 import { cookiesKeys, modalNames } from "@/utils/variables";
 
@@ -43,8 +43,14 @@ export class Modal {
     }
   };
 
+  private clearCompletion() {
+    this.stopCompletion?.();
+    this.stopCompletion = undefined;
+    if (this.data) delete this.data[modalNames.ModalCompletionOrder];
+  }
+
   closeModal = (name: ModalType) => {
-    if (name === modalNames.ModalCompletionOrder) this.stopCompletion?.();
+    if (name === modalNames.ModalCompletionOrder) this.clearCompletion();
     if (this.types) {
       const copyTypes = { ...this.types };
       delete copyTypes[name];
@@ -65,10 +71,10 @@ export class Modal {
 
   openModal = (name: ModalType, completion?: OrderCompletion) => {
     if (name === modalNames.ModalCompletionOrder) {
-      this.stopCompletion?.();
-      if (this.data) delete this.data[name];
+      this.clearCompletion();
       if (completion) {
         let local = false;
+        let guest = !completion.details.owner;
         this.data = {
           ...this.data,
           [name]: {
@@ -78,14 +84,15 @@ export class Modal {
             }
           }
         };
-        this.stopCompletion = subscribeAccountChange(
+        this.stopCompletion = subscribeCheckoutChange(
           action((change) => {
-            if (local && change === "login") {
+            if (guest && change === "guestLogout") return;
+            if (guest && local && change === "login") {
+              guest = false;
               local = false;
               return;
             }
-            this.stopCompletion?.();
-            if (this.data) delete this.data[name];
+            this.clearCompletion();
           })
         );
       }

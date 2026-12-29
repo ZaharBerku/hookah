@@ -59,7 +59,7 @@ export function useCustomer(authenticated: boolean) {
 
   const expire = useCallback(() => {
     const expired = session.current !== undefined;
-    notifyAccountChange("logout");
+    notifyAccountChange(expired ? "logout" : "guestLogout");
     show({ status: "signedOut", expired });
   }, [show]);
 

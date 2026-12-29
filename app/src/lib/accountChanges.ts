@@ -2,15 +2,20 @@ import type { Dispatch } from "react";
 import { flushSync } from "react-dom";
 
 export type AccountChange = "login" | "logout" | "refresh" | "hide";
+type CheckoutChange = AccountChange | "guestLogout";
 type Page = Window & typeof globalThis;
-type Listener = Dispatch<AccountChange>;
+type Listener = Dispatch<CheckoutChange>;
+
+// Only checkout in the initiating tab can keep an unauthenticated draft.
+const sessionChange = (change: CheckoutChange) =>
+  change === "guestLogout" ? "logout" : change;
 
 const channel = "customer-session-change";
 const pages = new WeakMap<Page, ReturnType<typeof observe>>();
 
 /** Drops private requests and screens in this tab only. */
 export const applyAccountChange = (
-  change: AccountChange,
+  change: CheckoutChange,
   page: Page = window
 ) => pages.get(page)?.listeners.forEach((listener) => listener(change));
 
@@ -47,9 +52,10 @@ function observe(page: Page) {
 }
 
 export function notifyAccountChange(
-  change: AccountChange,
+  event: CheckoutChange,
   page: Page = window
 ) {
+  const change = sessionChange(event);
   const receiver = pages.get(page)?.receiver;
   if (page.BroadcastChannel) {
     const sender = receiver ?? new page.BroadcastChannel(channel);
@@ -63,17 +69,30 @@ export function notifyAccountChange(
       // Storage may be blocked by the browser.
     }
   }
-  applyAccountChange(change, page);
+  applyAccountChange(event, page);
 }
 
 export function subscribeAccountChange(
+  listener: Dispatch<AccountChange>,
+  page: Page = window
+) {
+  return subscribeCheckoutChange(
+    (event) => listener(sessionChange(event)),
+    page
+  );
+}
+
+export function subscribeCheckoutChange(
   listener: Listener,
   page: Page = window
 ) {
   const subscription = pages.get(page) ?? observe(page);
   pages.set(page, subscription);
   subscription.listeners.add(listener);
+  let active = true;
   return () => {
+    if (!active) return;
+    active = false;
     subscription.listeners.delete(listener);
     if (!subscription.listeners.size) subscription.dispose();
   };

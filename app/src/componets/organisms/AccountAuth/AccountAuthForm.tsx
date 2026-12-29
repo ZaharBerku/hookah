@@ -204,7 +204,13 @@ export function AccountAuthForm({
       setRequestId(result.requestId);
     } else {
       if (result.authenticated) signingIn?.();
-      notifyAccountChange(result.authenticated ? "login" : "logout");
+      notifyAccountChange(
+        result.authenticated
+          ? "login"
+          : action === "reset"
+            ? "guestLogout"
+            : "logout"
+      );
       if (result.authenticated) onSignedIn?.();
       else {
         go("login");

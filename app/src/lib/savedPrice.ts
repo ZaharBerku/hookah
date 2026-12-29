@@ -11,7 +11,8 @@ const isPrice = (value: unknown): value is number =>
 
 // Only what the price filter writes itself: two limits in order, or a lower limit alone.
 const validPrice = (name: string, value: string | undefined) => {
-  if (!value) return "";
+  // The listing reads the last of several lower limits, and the filter writes one.
+  if (!value || (name === PRICE_FROM && value.includes(","))) return "";
   const part = new URLSearchParams([[name, value]]);
   const { between, gte } = (parseFilterParams(part).price ?? {}) as {
     between?: unknown;
@@ -27,16 +28,29 @@ const validPrice = (name: string, value: string | undefined) => {
   return valid ? part.toString() : "";
 };
 
-// The listing reads the last of a repeated parameter.
-export const pricePart = (search: URLSearchParams) =>
-  validPrice(PRICE_BETWEEN, search.getAll(PRICE_BETWEEN).at(-1)) ||
-  validPrice(PRICE_FROM, search.getAll(PRICE_FROM).at(-1));
+// The listing reads the last of a repeated parameter. The filter writes one of the two, never both.
+export const pricePart = (search: URLSearchParams) => {
+  const between = validPrice(
+    PRICE_BETWEEN,
+    search.getAll(PRICE_BETWEEN).at(-1)
+  );
+  const from = validPrice(PRICE_FROM, search.getAll(PRICE_FROM).at(-1));
+  return between && from ? "" : between || from;
+};
 
 export const savePrice = (path: string, search: URLSearchParams) => {
+  const price = pricePart(search);
+  if (!price) return;
   try {
-    const price = pricePart(search);
-    if (price) window.sessionStorage.setItem(PREFIX + path, price);
-    else window.sessionStorage.removeItem(PREFIX + path);
+    window.sessionStorage.setItem(PREFIX + path, price);
+  } catch {
+    /* sessionStorage may be unavailable */
+  }
+};
+
+export const forgetPrice = (path: string) => {
+  try {
+    window.sessionStorage.removeItem(PREFIX + path);
   } catch {
     /* sessionStorage may be unavailable */
   }

@@ -124,7 +124,11 @@ test("a price the filter could not have written is neither saved nor restored", 
     "price.between=0%2Ctrue",
     "price.gte=false",
     "price.gte=-5",
-    "price.gte=0"
+    "price.gte=0",
+    "price.gte=2239%2C50",
+    "price.gte=x%2C500",
+    "price.gte=%2C1900",
+    "price.between=0%2C1933&price.gte=1500"
   ]) {
     const opened = mount(t, { search: `?${price}` });
     opened.render();
@@ -133,6 +137,23 @@ test("a price the filter could not have written is neither saved nor restored", 
     const reopened = mount(t, { saved: price });
     reopened.render();
     assert.deepEqual(reopened.replaced, [], price);
+    t.mock.timers.reset();
+  }
+});
+
+test("an address with a price the filter could not have written keeps the saved one", (t) => {
+  for (const search of [
+    "?price.between=0%2C",
+    "?price.gte=2239%2C50",
+    "?price.between=0%2C1933&price.gte=1500"
+  ]) {
+    const { render, replaced, stored } = mount(t, {
+      search,
+      saved: "price.gte=950"
+    });
+    render();
+    assert.equal(stored(), "price.gte=950", search);
+    assert.deepEqual(replaced, [], search);
     t.mock.timers.reset();
   }
 });

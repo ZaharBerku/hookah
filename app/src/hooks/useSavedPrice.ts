@@ -3,7 +3,7 @@
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 
-import { readSavedPrice, savePrice } from "@/lib/savedPrice";
+import { forgetPrice, readSavedPrice, savePrice } from "@/lib/savedPrice";
 import {
   type ListFilters,
   hasListingQuery,
@@ -39,10 +39,8 @@ export const useSavedPrice = ({
     // A saved price is forgotten only when the shopper had it here and took it away.
     const cleared = !opened && last.current?.priced && !priced;
     last.current = { path, priced };
-    if (priced || cleared) {
-      savePrice(path, params);
-      return;
-    }
+    if (priced) return savePrice(path, params);
+    if (cleared) return forgetPrice(path);
     if (!opened) return;
     const saved = readSavedPrice(path);
     if (!saved || hasListingQuery(params)) return;

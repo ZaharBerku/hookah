@@ -3,9 +3,11 @@ import { useIntl } from "react-intl";
 import { Box, Button, Field, Flex, TextInput, Typography } from "@strapi/design-system";
 import { Layouts, Page, useFetchClient, useRBAC } from "@strapi/strapi/admin";
 import { ClaimsPanel } from "./ClaimsPanel";
+import { EligibilityPanel } from "./EligibilityPanel";
+import { PriceRulePanel } from "./PriceRulePanel";
 import { message, problem } from "./translations.mjs";
 
-const permissions = [{ action: "admin::customer-account.read" }, { action: "admin::customer-account.archive" }];
+const permissions = ["read", "archive", "eligibility"].map((name) => ({ action: "admin::customer-account." + name }));
 const heading = { overflowWrap: "anywhere" };
 
 function Customer({ customer }) {
@@ -21,7 +23,7 @@ function Customer({ customer }) {
   );
 }
 
-function Directory({ canReview }) {
+function Directory({ canReview, canReviewProducts }) {
   const { formatMessage, formatDate } = useIntl();
   const t = (key) => formatMessage(message(key));
   const { post } = useFetchClient();
@@ -32,12 +34,13 @@ function Directory({ canReview }) {
   const [error, setError] = useState(null);
   const [refresh, setRefresh] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [notice, setNotice] = useState(null);
 
   useEffect(() => {
     if (!filter) return;
     let active = true;
-    const op = selected ? "detail" : filter.query ? "search" : "claims";
+    const op = selected?.pricing ? "price-rule" : selected ? "detail" :
+      filter.products ? "eligibility" : filter.query ? "search" : "claims";
     const data = selected ? { customerId: selected.customerId } : filter;
     post("/customers/" + op, data).then(
       ({ data }) => { if (active) setResult(data.data); },
@@ -48,7 +51,7 @@ function Directory({ canReview }) {
 
   const show = (nextFilter, customer = null) => {
     setError(null);
-    setSaved(false);
+    setNotice(null);
     setResult(null);
     setSelected(customer);
     setFilter(nextFilter);
@@ -57,14 +60,19 @@ function Directory({ canReview }) {
   const save = async (operation, input) => {
     if (saving) return;
     setSaving(true);
-    setSaved(false);
+    setNotice(null);
     try {
       await post("/customers/" + operation, input);
       show(filter, selected);
-      setSaved(true);
+      setNotice("saved");
     } catch (failure) {
-      setResult(null);
-      setError(problem(failure));
+      if (problem(failure) === "changed" && (selected?.pricing || filter.products)) {
+        show(filter, selected);
+        setNotice("priceChanged");
+      } else {
+        setResult(null);
+        setError(problem(failure));
+      }
     } finally {
       setSaving(false);
     }
@@ -72,7 +80,13 @@ function Directory({ canReview }) {
 
   return (
     <Flex direction="column" alignItems="stretch" gap={5} paddingBottom={8}>
-      {selected ? (
+      {filter?.products ? (
+        <Flex justifyContent="flex-end">
+          <Button variant="tertiary" disabled={saving} onClick={() => show(input.trim() ? { query: input.trim(), page: 1 } : null)}>
+            {t("backCustomers")}
+          </Button>
+        </Flex>
+      ) : selected ? (
         <Flex wrap="wrap" gap={4} justifyContent="space-between">
           {result && <Customer customer={result.customer} />}
           <Button variant="tertiary" disabled={saving} onClick={() => show(filter, selected.previous)}>
@@ -89,18 +103,28 @@ function Directory({ canReview }) {
               </Field.Root>
             </Box>
             <Button type="submit" size="L" disabled={!input.trim()}>{t("search")}</Button>
+            {canReviewProducts && (
+              <Button type="button" size="L" variant="secondary" onClick={() => show({ products: true, reviewed: true, page: 1 })}>
+                {t("products")}
+              </Button>
+            )}
             {canReview && <Button type="button" size="L" variant="secondary" onClick={() => show({ page: 1 })}>{t("requests")}</Button>}
           </Flex>
         </form>
       )}
-      {saved && <Typography role="status" textColor="success700">{t("saved")}</Typography>}
+      {notice === "saved" && <Typography role="status" textColor="success700">{t("saved")}</Typography>}
+      {notice === "priceChanged" && <Typography role="alert" textColor="warning700">{t("priceChanged")}</Typography>}
       {error ? (
         <Flex gap={3} wrap="wrap">
           <Typography role="alert" textColor="danger600">{t(error)}</Typography>
           <Button variant="secondary" onClick={() => show(filter, selected)}>{t("retry")}</Button>
         </Flex>
       ) : filter && !result && <Typography role="status">{t("load")}</Typography>}
-      {result && (selected ? (
+      {filter?.products ? (
+        <EligibilityPanel result={result} filter={filter} busy={saving} save={save} show={show} />
+      ) : result && (selected?.pricing ? (
+        <PriceRulePanel result={result} busy={saving} save={save} />
+      ) : selected ? (
         <ClaimsPanel result={result} busy={saving} save={save}
           openOwner={(customerId) => show(filter, { customerId, previous: selected })} />
       ) : (
@@ -111,7 +135,14 @@ function Directory({ canReview }) {
             <Flex key={customer.customerId} wrap="wrap" gap={3} justifyContent="space-between" background="neutral0" padding={4} hasRadius>
               <Customer customer={customer} />
               {customer.requestedAt && <Typography>{formatDate(customer.requestedAt, { timeZone: "Europe/Kyiv" })}</Typography>}
-              {canReview && result.canReview && <Button variant="secondary" onClick={() => show(filter, customer)}>{t("open")}</Button>}
+              <Flex wrap="wrap" gap={3}>
+                {!customer.blocked && (
+                  <Button variant="secondary" onClick={() => show(filter, { ...customer, pricing: true })}>
+                    {t("terms")}
+                  </Button>
+                )}
+                {canReview && result.canReview && <Button variant="secondary" onClick={() => show(filter, customer)}>{t("open")}</Button>}
+              </Flex>
             </Flex>
           ))}
           <Flex gap={3}>
@@ -133,7 +164,7 @@ export default function CustomersPage() {
     <Page.Main>
       <Layouts.Header title={formatMessage(message("title"))} />
       <Layouts.Content>
-        <Directory canReview={allowedActions.canArchive} />
+        <Directory canReview={allowedActions.canArchive} canReviewProducts={allowedActions.canEligibility} />
       </Layouts.Content>
     </Page.Main>
   );

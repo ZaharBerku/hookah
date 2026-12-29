@@ -1,3 +1,8 @@
+export type Benefit = {
+  scope: "all" | "categories";
+  categories: ("hookah" | "coal" | "accessory" | "bong")[];
+} & ({ mode: "percent"; percent: number } | { mode: "personal" });
+
 export type Profile = {
   email: string;
   name: string | null;
@@ -6,7 +11,7 @@ export type Profile = {
   defaultDelivery: Record<string, string> | null;
   avatarVersion: string | null;
   profileRevision: number;
-  benefit: null;
+  benefit: Benefit | null;
 };
 
 export type Customer = { profile: Profile; sessionVersion: string };

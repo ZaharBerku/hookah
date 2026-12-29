@@ -3,6 +3,7 @@
 const { AccountError, AVATAR, CUSTOMER, USER } = require("./types");
 const { cleanText, validateDelivery } = require("./delivery");
 const { normalizeBuyerPhone } = require("./phone");
+const { readBenefit } = require("./price-rules");
 const { phoneChanged } = require("./claims");
 
 const optional = (clean, error) => (value) => {
@@ -27,12 +28,13 @@ const findCustomer = ({ strapi, customerId }) => strapi.db.query(CUSTOMER).findO
 
 async function readProfile(actor) {
   const { strapi, customerId, userId } = actor;
-  const [customer, user, avatar] = await Promise.all([
+  const [customer, user, avatar, benefit] = await Promise.all([
     findCustomer(actor),
-    strapi.db.query(USER).findOne({ select: ["email"], where: { id: userId } }),
+    strapi.db.query(USER).findOne({ select: ["email"], where: { id: userId, confirmed: true, blocked: false } }),
     strapi.db.query(AVATAR).findOne({ select: ["version"], where: { customerId } }),
+    readBenefit(strapi, customerId),
   ]);
-  if (!customer || !user) throw new AccountError(401, "SIGNED_OUT");
+  if (customer?.userId !== userId || !user) throw new AccountError(401, "SIGNED_OUT");
   return {
     email: user.email,
     name: customer.name,
@@ -41,7 +43,7 @@ async function readProfile(actor) {
     defaultDelivery: customer.defaultDelivery,
     avatarVersion: avatar?.version ?? null,
     profileRevision: customer.profileRevision,
-    benefit: null,
+    benefit,
   };
 }
 

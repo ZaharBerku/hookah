@@ -2116,3 +2116,63 @@ test("a delayed checkout action cannot write with the next customer session", as
   assert.equal(account.requests.length, 2);
   assert.equal(await stale, null);
 });
+
+test("account discount shows only active terms in the current language", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  for (const locale of ["uk", "ru"]) {
+    const copy = appRequire(`./messages/${locale}.json`);
+    const customer = structuredClone(first);
+    const { AccountPage } = createLoader({
+      "next-intl": {
+        useTranslations: (namespace) =>
+          appRequire("next-intl").createTranslator({
+            locale,
+            messages: copy,
+            namespace
+          })
+      },
+      "@/componets/molecules/CustomerAvatar": { CustomerAvatar: () => null },
+      "@/componets/organisms/AccountGate": {
+        AccountGate: ({ children }) => children(customer)
+      },
+      "@/componets/organisms/AccountHistory": { AccountHistory: () => null },
+      "@/componets/organisms/OrderHistory": { OrderHistory: () => null },
+      "@/utils/navigation": { Link: ({ children }) => children }
+    })(resolve(src, "componets/pages/AccountPage.tsx"));
+    const show = (benefit, historyEnabled = true) => {
+      customer.profile.benefit = benefit;
+      return renderToStaticMarkup(
+        createElement(AccountPage, {
+          authenticated: true,
+          historyEnabled
+        })
+      ).replace(/<[^>]*>/g, " ");
+    };
+    const text = copy.Account.discount;
+    assert.ok(show(null).includes(text.empty));
+    const selected = show({
+      mode: "percent",
+      percent: 13,
+      scope: "categories",
+      categories: ["coal", "accessory"]
+    });
+    assert.match(selected, /13%/);
+    assert.match(selected, locale === "uk" ? /вугілля/i : /уголь/i);
+    assert.match(selected, locale === "uk" ? /аксесуари/i : /аксессуары/i);
+    assert.ok(!selected.includes(text.empty));
+    const terms = { mode: "personal", scope: "all", categories: [] };
+    assert.ok(show(terms, false).includes(text.empty));
+    const maximum = show(terms);
+    assert.match(
+      maximum,
+      locale === "uk" ? /персональна ціна/i : /персональная цена/i
+    );
+    assert.match(maximum, locale === "uk" ? /пакування/i : /упаковк/i);
+    assert.ok(maximum.includes(text.all));
+    assert.doesNotMatch(
+      maximum,
+      /13%|at_cost|purchasePrice|supplier|eligibility/
+    );
+  }
+});

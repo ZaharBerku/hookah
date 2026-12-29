@@ -1,0 +1,18 @@
+{
+  "kind": "collectionType",
+  "collectionName": "customer_price_rules",
+  "info": { "singularName": "customer-price-rule", "pluralName": "customer-price-rules", "displayName": "Customer Price Rule" },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "attributes": {
+    "customerId": { "type": "string", "required": true, "unique": true, "column": { "unique": true }, "private": true },
+    "mode": { "type": "enumeration", "enum": ["off", "percent", "at_cost"], "required": true, "private": true },
+    "percent": { "type": "integer", "min": 0, "max": 99, "required": true, "private": true },
+    "scope": { "type": "enumeration", "enum": ["all", "categories"], "required": true, "private": true },
+    "categories": { "type": "json", "required": true, "private": true },
+    "version": { "type": "integer", "required": true, "private": true }
+  }
+}

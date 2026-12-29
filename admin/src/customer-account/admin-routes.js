@@ -5,12 +5,21 @@ const { enabled: portalEnabled } = require("../order-portal/types");
 const { normalizeBuyerPhone } = require("./phone");
 const { readClaim, decideClaim, revokeClaim, lookupLegacyOrder } = require("./claims");
 
+const { priceCard, setPriceRule } = require("./price-rules");
+const { findProducts, setEligibility } = require("./eligibility");
+
 const READ = "admin::customer-account.read";
 const ARCHIVE = "admin::customer-account.archive";
+const PERCENT = "admin::customer-account.percent";
+const AT_COST = "admin::customer-account.at-cost";
+const ELIGIBILITY = "admin::customer-account.eligibility";
 
 function registerCustomerPermissions(strapi) {
   return strapi.service("admin::permission").actionProvider.registerMany([
     { uid: "customer-account.read", displayName: "Find customers" },
+    { uid: "customer-account.percent", displayName: "Change percentage discounts" },
+    { uid: "customer-account.at-cost", displayName: "Change maximum discounts" },
+    { uid: "customer-account.eligibility", displayName: "Review individual products for customer prices" },
     { uid: "customer-account.archive", displayName: "Review and revoke purchase history" },
   ].map((action) => ({
     ...action, pluginName: "admin", section: "settings", category: "Customers", subCategory: "Customer accounts",
@@ -41,7 +50,18 @@ async function customers({ strapi, canReview }, { query, page = 1 }, queue) {
 }
 
 function registerCustomerRoutes(strapi) {
+  const permissions = {
+    search: [READ],
+    "price-rule": [READ],
+    "set-price-rule": [READ],
+    eligibility: [READ, ELIGIBILITY],
+    "set-eligibility": [READ, ELIGIBILITY],
+  };
   const operations = {
+    "price-rule": (manager, { customerId }) => priceCard(manager, customerId),
+    "set-price-rule": (manager, input) => setPriceRule(manager, input.customerId, input.expectedVersion, input),
+    eligibility: findProducts,
+    "set-eligibility": setEligibility,
     search: (manager, input) => customers(manager, input, false),
     claims: (manager, input) => customers(manager, input, true),
     detail: (manager, { customerId }) => {
@@ -61,7 +81,7 @@ function registerCustomerRoutes(strapi) {
       path: "/" + name,
       config: {
         policies: ["admin::isAuthenticatedAdmin", {
-          name: "admin::hasPermissions", config: { actions: name === "search" ? [READ] : [READ, ARCHIVE] },
+          name: "admin::hasPermissions", config: { actions: permissions[name] ?? [READ, ARCHIVE] },
         }],
       },
       handler: async (ctx) => {
@@ -69,7 +89,11 @@ function registerCustomerRoutes(strapi) {
         const staffId = ctx.state.user?.id;
         if (!staffId) return ctx.forbidden();
         if (!enabled(strapi) || !portalEnabled(strapi)) return ctx.notFound();
-        const manager = { strapi, staffId, canReview: ctx.state.userAbility.can(ARCHIVE) };
+        const ability = ctx.state.userAbility;
+        const manager = {
+          strapi, staffId, canRead: ability.can(READ), canReview: ability.can(ARCHIVE),
+          canPercent: ability.can(PERCENT), canAtCost: ability.can(AT_COST), canReviewProducts: ability.can(ELIGIBILITY),
+        };
         try {
           ctx.body = { data: await withCustomerAccess(() => run(manager, ctx.request.body ?? {})) };
         } catch (error) {

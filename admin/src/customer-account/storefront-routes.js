@@ -11,6 +11,7 @@ const { runTransaction } = require("../database/transaction");
 const { attachGuestOrders, closeHistory, readHistory, requestHistoryReview } = require("./claims");
 const { prepareAvatar, putAvatar, readAvatar, removeAvatar } = require("./avatar");
 const { importDelivery } = require("./order-delivery");
+const { removePriceRule } = require("./price-rules");
 const { readProfile, updateProfile } = require("./profile");
 
 const fields = {
@@ -52,6 +53,7 @@ function validateAction(action, body) {
 async function closeCustomer(actor) {
   const { strapi, customerId } = actor;
   await closeHistory(actor);
+  await removePriceRule(actor);
   await strapi.db.query(AVATAR).deleteMany({ where: { customerId } });
   await strapi.db.query(CUSTOMER).delete({ where: { customerId } });
 }

@@ -22,7 +22,7 @@ async function role(name, ...actions) {
 }
 
 test("customer records stay outside generic editing and export", async () => {
-  for (const uid of [CLAIM, AUDIT]) {
+  for (const uid of [CLAIM, AUDIT, "api::customer-price-rule.customer-price-rule", "api::customer-price-eligibility.customer-price-eligibility"]) {
     const schema = app.strapi.getModel(uid);
     assert.equal(schema.pluginOptions["content-manager"].visible, false);
     const generic = await app.manager("GET", "/content-manager/collection-types/" + uid);
@@ -191,4 +191,53 @@ test("blocked owners remain reviewable for revocation only", async () => {
   assert.equal((await app.right(order)).access, "revoked");
   assert.equal((await users.findOne({ where: { email: owner.email } })).blocked, true);
   assert.equal((await app.admin("revoke", revoke, reviewer)).status, 409);
+});
+
+test("price permissions are independent, checked on both sides of a change and refreshed on every request", async () => {
+  const percent = "admin::customer-account.percent";
+  const cost = "admin::customer-account.at-cost";
+  const eligibility = "admin::customer-account.eligibility";
+  const buyer = await app.account();
+  const { customers: [customer] } = await app.staff("search", { query: buyer.email });
+  const { customerId, email } = customer;
+  const reader = await role("Terms reader", read, archive);
+  const card = await app.staff("price-rule", { customerId }, reader);
+  assert.equal(card.canPercent, false);
+  assert.equal(card.canAtCost, false);
+  const editor = await role("Percent terms", read, percent);
+  const approver = await role("Review products", read, eligibility);
+  const noRead = await role("Missing read", percent, cost, eligibility);
+  const roles = app.strapi.service("admin::role");
+  const { id } = await roles.create({ name: "Maximum terms", description: "" });
+  const assign = (...actions) => roles.assignPermissions(id,
+    actions.map((action) => ({ action, subject: null, properties: {}, conditions: [] })));
+  await assign(read, cost);
+  const maximum = await adminClient(app.strapi, app.url, { role: id });
+  const change = (client, fields) => app.admin("set-price-rule", {
+    customerId, email, mode: "at_cost", percent: 0, scope: "all", categories: [], expectedVersion: 0,
+    canAtCost: true, canPercent: true, ...fields,
+  }, client);
+  const rate = { mode: "percent", percent: 10 };
+  for (const client of [reader, editor, maximum, approver, noRead]) {
+    assert.equal((await app.admin("eligibility", { query: "coal" }, client)).status, client === approver ? 200 : 403);
+    if (client !== approver) assert.equal((await app.admin("set-eligibility", {}, client)).status, 403);
+    if (client !== maximum) assert.equal((await change(client)).status, 403);
+    if (client !== editor) assert.equal((await change(client, rate)).status, 403);
+    if (client !== reader) assert.equal((await app.admin("detail", { customerId }, client)).status, 403);
+  }
+  assert.equal((await app.admin("price-rule", { customerId }, noRead)).status, 403);
+  const { coal } = await app.f.sharedRecords();
+  const category = { scope: "categories", categories: [{ name: "coal", documentId: coal.documentId }] };
+  assert.equal((await change(maximum, { ...category, mode: "off" })).status, 403);
+  assert.equal((await change(maximum)).status, 200);
+  for (const fields of [{ mode: "off" }, rate, category, { ...category, ...rate }]) {
+    assert.equal((await change(editor, { ...fields, expectedVersion: 1 })).status, 403);
+  }
+  assert.equal((await change(maximum, { ...category, expectedVersion: 1 })).status, 200);
+  await assign(read, percent);
+  assert.equal((await change(maximum, { expectedVersion: 2, mode: "off" })).status, 403);
+  assert.equal((await app.staff("price-rule", { customerId }, maximum)).canAtCost, false);
+  await assign(read, cost);
+  assert.equal((await change(maximum, { expectedVersion: 2, mode: "off" })).status, 200);
+  assert.equal((await change(editor, { ...rate, expectedVersion: 3 })).status, 200);
 });

@@ -8,9 +8,12 @@
     "content-type-builder": { "visible": false }
   },
   "attributes": {
-    "customerId": { "type": "string", "required": true, "private": true },
+    "customerId": { "type": "string", "private": true },
+    "productDocumentId": { "type": "string", "private": true },
+    "previous": { "type": "json", "private": true },
+    "next": { "type": "json", "private": true },
     "staffId": { "type": "integer", "private": true },
-    "action": { "type": "enumeration", "enum": ["approve", "reject", "revoke", "attach", "close"], "required": true, "private": true },
+    "action": { "type": "enumeration", "enum": ["approve", "reject", "revoke", "attach", "close", "price_rule", "price_eligibility"], "required": true, "private": true },
     "reason": { "type": "string", "required": true, "private": true },
     "orderIds": { "type": "json", "required": true, "private": true }
   }

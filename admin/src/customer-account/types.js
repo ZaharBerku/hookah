@@ -12,8 +12,10 @@ const LIMIT = "api::customer-auth-limit.customer-auth-limit";
 const AVATAR = "api::customer-avatar.customer-avatar";
 const CLAIM = "api::customer-claim.customer-claim";
 const AUDIT = "api::customer-audit.customer-audit";
+const PRICE_RULE = "api::customer-price-rule.customer-price-rule";
+const ELIGIBILITY = "api::customer-price-eligibility.customer-price-eligibility";
 const { PRIVATE_TYPES: ORDER_TYPES } = require("../order-portal/types");
-const PRIVATE_TYPES = [CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR, CLAIM, AUDIT, ...ORDER_TYPES];
+const PRIVATE_TYPES = [CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR, CLAIM, AUDIT, PRICE_RULE, ELIGIBILITY, ...ORDER_TYPES];
 const guardedTypes = [...PRIVATE_TYPES, USER];
 
 const access = new AsyncLocalStorage();
@@ -52,6 +54,6 @@ const enabled = (strapi) => {
 };
 
 module.exports = {
-  USER, CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR, CLAIM, AUDIT, PENDING, PRIVATE_TYPES,
+  USER, CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR, CLAIM, AUDIT, PRICE_RULE, ELIGIBILITY, PENDING, PRIVATE_TYPES,
   AccountError, enabled, guardCustomerData, roleMemberAccess, withCustomerAccess,
 };

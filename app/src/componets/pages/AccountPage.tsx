@@ -8,6 +8,7 @@ import { useTranslations } from "next-intl";
 import { useState } from "react";
 import type { ReactNode } from "react";
 
+import type { Benefit } from "@/lib/accountClient";
 import { toDraft } from "@/lib/profileDraft";
 import { Link } from "@/utils/navigation";
 
@@ -32,6 +33,31 @@ const Section = ({
     {children}
   </section>
 );
+
+function Discount({ benefit }: { benefit: Benefit | null }) {
+  const t = useTranslations("Account.discount");
+  if (!benefit) return <p>{t("empty")}</p>;
+  return (
+    <>
+      <p className="font-medium">
+        {benefit.mode === "percent"
+          ? t("percent", { percent: benefit.percent })
+          : t("personal")}
+      </p>
+      <p>
+        {benefit.scope === "all"
+          ? t("all")
+          : t("selected", {
+              count: benefit.categories.length,
+              categories: benefit.categories
+                .map((name) => `«${t(`category.${name}`)}»`)
+                .join(", ")
+            })}
+      </p>
+      <p>{t(benefit.mode === "percent" ? "best" : "packing")}</p>
+    </>
+  );
+}
 
 export function AccountPage({
   authenticated,
@@ -96,7 +122,7 @@ export function AccountPage({
                 </Link>
               </Section>
               <Section title={t("discount.title")}>
-                <p>{t("discount.empty")}</p>
+                <Discount benefit={historyEnabled ? profile.benefit : null} />
               </Section>
             </div>
             {!historyEnabled && (

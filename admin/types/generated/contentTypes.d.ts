@@ -1164,25 +1164,34 @@ export interface ApiCustomerAuditCustomerAudit
   };
   attributes: {
     action: Schema.Attribute.Enumeration<
-      ['approve', 'reject', 'revoke', 'attach', 'close']
+      [
+        'approve',
+        'reject',
+        'revoke',
+        'attach',
+        'close',
+        'price_rule',
+        'price_eligibility',
+      ]
     > &
       Schema.Attribute.Required &
       Schema.Attribute.Private;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
-    customerId: Schema.Attribute.String &
-      Schema.Attribute.Required &
-      Schema.Attribute.Private;
+    customerId: Schema.Attribute.String & Schema.Attribute.Private;
     locale: Schema.Attribute.String & Schema.Attribute.Private;
     localizations: Schema.Attribute.Relation<
       'oneToMany',
       'api::customer-audit.customer-audit'
     > &
       Schema.Attribute.Private;
+    next: Schema.Attribute.JSON & Schema.Attribute.Private;
     orderIds: Schema.Attribute.JSON &
       Schema.Attribute.Required &
       Schema.Attribute.Private;
+    previous: Schema.Attribute.JSON & Schema.Attribute.Private;
+    productDocumentId: Schema.Attribute.String & Schema.Attribute.Private;
     publishedAt: Schema.Attribute.DateTime;
     reason: Schema.Attribute.String &
       Schema.Attribute.Required &
@@ -1465,6 +1474,119 @@ export interface ApiCustomerOrderCustomerOrder
       Schema.Attribute.DefaultTo<'archive'>;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiCustomerPriceEligibilityCustomerPriceEligibility
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'customer_price_eligibilities';
+  info: {
+    displayName: 'Customer Price Eligibility';
+    pluralName: 'customer-price-eligibilities';
+    singularName: 'customer-price-eligibility';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    decision: Schema.Attribute.Enumeration<
+      ['approved', 'restricted', 'revoked']
+    > &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    identity: Schema.Attribute.JSON &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::customer-price-eligibility.customer-price-eligibility'
+    > &
+      Schema.Attribute.Private;
+    productDocumentId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    publishedAt: Schema.Attribute.DateTime;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    version: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+  };
+}
+
+export interface ApiCustomerPriceRuleCustomerPriceRule
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'customer_price_rules';
+  info: {
+    displayName: 'Customer Price Rule';
+    pluralName: 'customer-price-rules';
+    singularName: 'customer-price-rule';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    categories: Schema.Attribute.JSON &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    customerId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::customer-price-rule.customer-price-rule'
+    > &
+      Schema.Attribute.Private;
+    mode: Schema.Attribute.Enumeration<['off', 'percent', 'at_cost']> &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    percent: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetMinMax<
+        {
+          max: 99;
+          min: 0;
+        },
+        number
+      >;
+    publishedAt: Schema.Attribute.DateTime;
+    scope: Schema.Attribute.Enumeration<['all', 'categories']> &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    version: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
       Schema.Attribute.Private;
   };
 }
@@ -4294,6 +4416,8 @@ declare module '@strapi/strapi' {
       'api::customer-claim.customer-claim': ApiCustomerClaimCustomerClaim;
       'api::customer-email-challenge.customer-email-challenge': ApiCustomerEmailChallengeCustomerEmailChallenge;
       'api::customer-order.customer-order': ApiCustomerOrderCustomerOrder;
+      'api::customer-price-eligibility.customer-price-eligibility': ApiCustomerPriceEligibilityCustomerPriceEligibility;
+      'api::customer-price-rule.customer-price-rule': ApiCustomerPriceRuleCustomerPriceRule;
       'api::customer-session.customer-session': ApiCustomerSessionCustomerSession;
       'api::customer.customer': ApiCustomerCustomer;
       'api::filter.filter': ApiFilterFilter;

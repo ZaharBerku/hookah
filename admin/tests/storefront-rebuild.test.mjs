@@ -422,6 +422,24 @@ describe("createPageRebuilder", () => {
     assert.equal(h.timers.find(({ fired }) => fired).at, start + MAX_WAIT_MS);
   });
 
+  test("changes closer together than the second deletion cannot postpone the run past the longest wait", async () => {
+    const h = harness();
+    const start = h.clock.now;
+    const step = DELAY_MS - 1000;
+    const end = MAX_WAIT_MS + 5 * 60_000;
+    for (let at = 0; at <= end; at += step) {
+      await h.until(start + at);
+      const tooLate = at > MAX_WAIT_MS - DELAY_MS;
+      h.rebuilder.request({ products: [product(tooLate ? 4 : 1 + ((at / step) % 3))] });
+    }
+    assert.equal(h.warmed.length, 1);
+    assert.equal(h.timers.find(({ fired }) => fired).at, start + MAX_WAIT_MS);
+    assert.deepEqual(h.resolved[0].products, [1, 2, 3].map(product));
+    await h.until(start + end + QUIET_MS);
+    assert.deepEqual(h.resolved[1].products, [product(4)], "changes too late for a run wait for the next one");
+    assert.equal(h.timers.findLast(({ fired }) => fired).at, start + end + QUIET_MS);
+  });
+
   test("no run starts right before the storefront's second deletion", async () => {
     const h = harness();
     h.rebuilder.request({ products: [product(1)] });

@@ -138,7 +138,8 @@ const createPathResolver = ({
 /**
  * Requests the pages of delivered changes one run at a time, so the storefront rebuilds them before
  * a visitor has to wait. A settle pass deletes pages again without being a new change, so it does not
- * prolong the pause a run waits for. A full refresh is left to the visitors.
+ * prolong the pause a run waits for. A delivery too close to a run's longest wait is left for the
+ * next run. A full refresh is left to the visitors.
  */
 const createPageRebuilder = ({
   resolve,
@@ -152,24 +153,34 @@ const createPageRebuilder = ({
   clearTimer = clearTimeout,
 }) => {
   const controller = new AbortController();
-  let pending = null;
-  let firstChangeAt = null;
-  let lastChangeAt = null;
-  let deletedAt = 0;
+  const empty = () => ({ scope: null, firstChangeAt: null, lastChangeAt: null, deletedAt: 0 });
+  let batch = empty();
+  let late = empty();
   let timer = null;
   let running = null;
   let stopped = false;
   const take = () => {
-    const scope = pending;
-    pending = null;
-    firstChangeAt = null;
-    lastChangeAt = null;
+    const { scope } = batch;
+    batch = late;
+    late = empty();
     return scope;
   };
+  // A later delivery would move the run past the longest wait, since its pages are deleted once more.
+  const closed = () => batch.firstChangeAt !== null && now() > batch.firstChangeAt + maxWaitMs - delayMs;
+  const collect = (into, scope, settle) => {
+    const merged = mergeChanges(into.scope, scope);
+    if (merged.all) log("Too many products changed at once to rebuild the storefront pages of the last change");
+    else into.scope = merged;
+    if (!into.scope) return;
+    into.deletedAt = now();
+    if (settle) return;
+    into.firstChangeAt ??= into.deletedAt;
+    into.lastChangeAt = into.deletedAt;
+  };
   const dueAt = () => {
-    const deleted = deletedAt + delayMs;
-    if (firstChangeAt === null) return deleted;
-    return Math.max(deleted, Math.min(lastChangeAt + quietMs, firstChangeAt + maxWaitMs));
+    const deleted = batch.deletedAt + delayMs;
+    if (batch.firstChangeAt === null) return deleted;
+    return Math.max(deleted, Math.min(batch.lastChangeAt + quietMs, batch.firstChangeAt + maxWaitMs));
   };
   const run = async () => {
     const scope = take();
@@ -188,7 +199,7 @@ const createPageRebuilder = ({
       if (stopped || running) return;
       running = run().finally(() => {
         running = null;
-        if (pending && !stopped) schedule();
+        if (batch.scope && !stopped) schedule();
       });
     }, Math.max(0, dueAt() - now()));
     timer?.unref?.();
@@ -196,21 +207,18 @@ const createPageRebuilder = ({
   return {
     request(scope, { settle = false } = {}) {
       if (stopped || !scope || scope.all) return;
-      const merged = mergeChanges(pending, scope);
-      if (merged.all) log("Too many products changed at once to rebuild the storefront pages of the last change");
-      else pending = merged;
-      if (!pending) return;
-      deletedAt = now();
-      if (!settle) {
-        firstChangeAt ??= deletedAt;
-        lastChangeAt = deletedAt;
+      if (closed()) {
+        collect(late, scope, settle);
+        return;
       }
-      if (!running) schedule();
+      collect(batch, scope, settle);
+      if (batch.scope && !running) schedule();
     },
     idle: () => running ?? Promise.resolve(),
     stop() {
       stopped = true;
-      take();
+      batch = empty();
+      late = empty();
       if (timer) clearTimer(timer);
       timer = null;
       controller.abort();

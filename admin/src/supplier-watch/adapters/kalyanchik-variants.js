@@ -24,6 +24,9 @@ const SIGNED_PERCENT = new RegExp(`${SIGN}\\s*${NUMBER}\\s*%`, "gu");
 const AMOUNT = new RegExp(`^${SIGN}?\\s*${NUMBER}$`, "u");
 const PLUS_NUMBER = /(?:^|[\s([])\+\s*\d/u;
 const WORD = /\p{L}+/gu;
+const LETTER_FIRST = /^\p{L}/u;
+const LETTER_LAST = /\p{L}$/u;
+const CODE_LETTER = "\u01c2";
 const INLINE = /^(?:a|abbr|acronym|b|bdi|bdo|big|cite|code|data|dfn|em|font|i|kbd|mark|nobr|samp|small|span|strong|time|tt|u|var|wbr)$/;
 const HIDING_VALUES = { display: ["none"], visibility: ["hidden", "collapse"] };
 const STYLE_SWITCH = /display|visibility/i;
@@ -155,14 +158,13 @@ const rendering = (node) => {
   return (node.children ?? []).some(reveals) ? "unclear" : "hidden";
 };
 
-// The text of a node standing `apart` joins nothing beside it, whatever its tag.
-const textRuns = (node, runs, skip, omit, apart) => {
+const textRuns = (node, runs, skip, omit) => {
   if (node.type === "text") runs[runs.length - 1] += node.data;
   if (node.type !== "tag") return runs;
   const skipped = Boolean(skip?.has(node));
-  const inline = !skipped && !apart?.(node) && INLINE.test(node.name);
+  const inline = !skipped && INLINE.test(node.name);
   if (!inline) runs.push("");
-  if (!skipped) for (const child of node.children ?? []) if (!omit?.(child)) textRuns(child, runs, skip, omit, apart);
+  if (!skipped) for (const child of node.children ?? []) if (!omit?.(child)) textRuns(child, runs, skip, omit);
   if (!inline) runs.push("");
   return runs;
 };
@@ -198,14 +200,43 @@ const shownRuns = (cell, doubtful = false) => {
   return { runs: textRuns(cell, [""], null, omit), unclear };
 };
 
+// The text of a cell as written, run by run: `own` marks the parts a fragment that may not show holds, tags and all.
+const writtenParts = (node, cell, runs, own = false) => {
+  const text = node.type === "text" ? node.data.replace(INVISIBLE, "") : "";
+  const parts = runs[runs.length - 1];
+  if (text && parts[parts.length - 1]?.own === own) parts[parts.length - 1].text += text;
+  else if (text) parts.push({ text, own });
+  if (node.type !== "tag") return runs;
+  const inline = INLINE.test(node.name);
+  if (!inline) runs.push([]);
+  const inside = own || (node !== cell && rendering(node) !== "shown");
+  for (const child of node.children ?? []) writtenParts(child, cell, runs, inside);
+  if (!inline) runs.push([]);
+  return runs;
+};
+
+// Where letters of such a fragment meet letters beside it, the fragment is read apart. Text that runs on into a letter
+// past the fragment is no word of its own there, so a letter no label holds stands at its edge.
+const fragmentsApart = (cell) =>
+  writtenParts(cell, cell, [[]])
+    .map((parts) =>
+      parts
+        .map(({ text, own }, index) => {
+          if (!LETTER_LAST.test(text) || !LETTER_FIRST.test(parts[index + 1]?.text ?? "")) return text;
+          const shown = parts[own ? index - 1 : index + 2]?.text ?? "";
+          const edge = (own ? LETTER_LAST : LETTER_FIRST).test(shown) ? CODE_LETTER : "";
+          return own ? `${text} ${edge}` : `${text}${edge} `;
+        })
+        .join("")
+    )
+    .join(" ");
+
 // A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, and as written:
-// there once as one text and once with every fragment that may not show apart from the code it stands against.
+// there once as one text and once with each fragment that may not show apart from the letters it stands against.
 const skuLevel = (cell) => {
   const { runs, unclear } = shownRuns(cell);
-  const apart = (node) => node !== cell && rendering(node) !== "shown";
-  const written = [textRuns(cell, [""]), textRuns(cell, [""], null, null, apart)];
-  const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), ...written].map((read) => read.join(" "));
-  const level = worst([...texts, ...hintTexts(cell)].map((text) => moneyLevel(clean(text), true)));
+  const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), textRuns(cell, [""])].map((read) => read.join(" "));
+  const level = worst([...texts, fragmentsApart(cell), ...hintTexts(cell)].map((text) => moneyLevel(clean(text), true)));
   return level === "card" ? moneyLevel(clean(flatText(cell, null, true)), true) : level;
 };
 

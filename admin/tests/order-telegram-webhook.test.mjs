@@ -118,7 +118,7 @@ const decision = async (note) => (await strapi.db.query(ORDER_COMMENT_UID).findO
   where: { messageId: note.message.message_id },
 })).statusSet;
 
-for (const [failure, expected] of [["a stock shortage", REPLIES.outOfStock], ["invalid items", REPLIES.failed]]) {
+for (const [failure, expected] of [["a stock shortage", REPLIES.outOfStock], ["invalid items", REPLIES.invalid]]) {
   test(`a shipping note with ${failure} rolls back and replies once without a 500`, async (t) => {
     const { order, coal, note } = await unreservedShippingNote();
     const items = [];
@@ -561,6 +561,138 @@ test("one write failure reply follows a failed permissions lookup across repeate
 
 const pending = () => f.db("order_incoming");
 const forMessage = (update) => pending().where({ message_id: update.message.message_id });
+
+const rejectOrderWrites = async (order, work) => {
+  await f.db.raw(`create function reject_order_write() returns trigger language plpgsql as
+    $$ begin raise exception 'write rejected'; end $$`);
+  await f.db.raw(`create constraint trigger reject_order_write after update on orders
+    deferrable initially deferred for each row when (new.id = ${order.id}) execute function reject_order_write()`);
+  try {
+    await work();
+  } finally {
+    await f.db.raw("drop trigger reject_order_write on orders");
+    await f.db.raw("drop function reject_order_write()");
+  }
+};
+
+const retryComment = async (order, update) => {
+  assert.equal(await forMessage(update).whereNotNull("payload").update({ ready_at: 0 }), 1);
+  resetOrderTelegramHandler(strapi);
+  await recoverIncomingOrders(strapi, order.id);
+  await strapi.db.settleTransactionHooks();
+};
+
+const deferredWrites = { skip: dialect !== "postgres" && "requires deferred triggers" };
+for (const [action, command, quantities, stock] of [
+  ["removal", "➖ 1 x1", [1], 5], ["addition", "➕", [2, 1], 3], ["status", "👌", [2], 4], ["payment", "💳", [2], 4],
+]) {
+  test(`a delayed ${action} warns once before automatic recovery and applies once`, deferredWrites, async (t) => {
+    const { order, product, bind, say } = await discussion();
+    await bind();
+    const update = say(action === "addition" ? `➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${product.compositeId}` : command);
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    await rejectOrderWrites(order, async () => {
+      for (let i = 0; i < 2; i++) {
+        resetOrderTelegramHandler(strapi);
+        assert.equal((await post(update)).status, 500);
+      }
+    });
+    assert.deepEqual(reactions(), []);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    const [warning] = answersTo(update);
+    assert.equal(answersTo(update).length, 1);
+    assert.match(warning, /автоматич/iu);
+    assert.match(warning, /не надсилай/iu);
+    assert.match(warning, /зачекай.*перевір/iu);
+    assert.doesNotMatch(warning, /не змінено|не записано|не виконано/iu);
+
+    await retryComment(order, update);
+    const repliesAfterRecovery = answersTo(update);
+    await delivered(update);
+    assert.deepEqual(answersTo(update), repliesAfterRecovery);
+    assert.equal(reactions().length, 1);
+    assert.deepEqual(await forMessage(update), []);
+    assert.equal(await f.statusOf(order), action === "status" ? CONFIRMED : PROCESSING);
+    assert.equal(Boolean((await f.orderRow(order)).paid), action === "payment");
+    assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), quantities);
+    assert.deepEqual(await f.stock(product), [stock, stock, stock, stock]);
+    if (action === "removal") {
+      await delivered(say(command));
+      assert.equal(await f.statusOf(order), CANCELLED);
+      assert.deepEqual(await f.stock(product), [6, 6, 6, 6]);
+    }
+  });
+}
+
+test("a failed write asks for verification only after retirement, even if the reply is lost", deferredWrites, async (t) => {
+  const { order, product, bind, say } = await discussion();
+  await bind();
+  const update = say("➖ 1 x1");
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  const atReply = [];
+  const call = client.call;
+  client.call = async function (method, params) {
+    if (method === "sendMessage") {
+      atReply.push({ locked: strapi.db.inTransaction(), retired: (await forMessage(update).first()).payload === null });
+    }
+    return call.call(this, method, params);
+  };
+  await rejectOrderWrites(order, async () => {
+    assert.equal((await post(update)).status, 500);
+    client.failures.set("sendMessage", new Error("private reply details"));
+    for (let retry = 1; retry <= 7; retry++) {
+      assert.equal(answersTo(update).length, 1);
+      await retryComment(order, update);
+    }
+  });
+  client.failures.clear();
+  await delivered(update);
+  await recoverIncomingOrders(strapi, order.id);
+  assert.deepEqual(atReply, [{ locked: false, retired: false }, { locked: false, retired: true }]);
+  const [, terminal] = answersTo(update);
+  assert.match(terminal, /спроби.*перевір/iu);
+  assert.doesNotMatch(terminal, /повторю|не змінено|не виконано/iu);
+  assert.doesNotMatch(JSON.stringify(logs.logged), /private reply details/);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual(reactions(), []);
+});
+
+for (const changed of [false, true]) {
+  test(`an interrupted final attempt ${changed ? "skips a replaced" : "notifies the original"} discussion once`, deferredWrites, async (t) => {
+    const { order, bind, say, messageId } = await discussion();
+    await bind();
+    const update = say("💳");
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    await rejectOrderWrites(order, async () => assert.equal((await post(update)).status, 500));
+    await forMessage(update).update({ attempts: 8 });
+    if (changed) await f.db("order_posts").where({ channel_message_id: messageId }).update({ thread_message_id: newId() });
+    await retryComment(order, update);
+    await recoverIncomingOrders(strapi, order.id);
+    assert.equal((await forMessage(update).first()).payload, null);
+    assert.equal(answersTo(update).length, changed ? 1 : 2);
+    assert.equal(Boolean((await f.orderRow(order)).paid), false);
+  });
+}
+
+test("a shipping note stays private through a failed final write", deferredWrites, async (t) => {
+  const { order, bind, say } = await discussion();
+  await bind();
+  const update = say("📦 private note");
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  await rejectOrderWrites(order, async () => {
+    assert.equal((await post(update)).status, 500);
+    await forMessage(update).update({ attempts: 7 });
+    await retryComment(order, update);
+  });
+  assert.equal((await forMessage(update).first()).payload, null);
+  assert.deepEqual(answersTo(update), []);
+  assert.doesNotMatch(JSON.stringify(logs.logged), /private note/);
+  assert.equal(await f.statusOf(order), PROCESSING);
+});
 
 test("an invalid membership response leaves the order command retryable until a current role is known", async (t) => {
   const { order, bind, say } = await discussion();

@@ -70,7 +70,7 @@ class UnlinkedPost extends LostClaim {}
 
 const ingressError = () => new Error("Could not store or recover an incoming order comment");
 
-const createIncoming = (strapi, config, processComment) => {
+const createIncoming = (strapi, config, processComment, notifyExhausted) => {
   const db = strapi.db.connection;
   const jobs = incoming(strapi);
   const orders = getTable(strapi, ORDER_UID, ["orderStatus", "statusChangedAt", "statusCommentId", "cancelReason"]);
@@ -254,7 +254,7 @@ const createIncoming = (strapi, config, processComment) => {
     if (!row) return;
     if (exhaustedAttempts(row)) {
       await jobs(trx).where({ id: row.id }).update(retired());
-      return { exhausted: true };
+      return { ...row, exhausted: true };
     }
     const budget = nextAttempt(row, now, { open, seal });
     if (!budget) return;
@@ -269,20 +269,36 @@ const createIncoming = (strapi, config, processComment) => {
     return { ...row, ...changes, scheduledAt, editedBeforeClaim: editedBeforeClaim(row, rows) };
   });
 
+  const currentScope = () => {
+    const current = readOrderTelegramConfig(strapi);
+    return !config.ready || (current.ready && scopeOf(current) === scope);
+  };
+
+  const boundPost = (trx, row, event) => scopedPosts(trx).where({
+    id: row.post_id, [posts.columns.threadMessageId]: event.thread, [posts.columns.channelMessageId]: event.channel,
+  }).whereIn("id", links(trx).where(orderKey, row.order_id).select(postKey)).first("id");
+
+  const reportExhaustion = async (row) => {
+    exhausted(strapi, row.order_id, "exhausted retries");
+    if (!row.notified) return;
+    try {
+      const event = open(row);
+      if (await boundPost(db, row, event) && currentScope()) await notifyExhausted(event.described.messageId);
+    } catch {
+      strapi.log.warn(`Order ${row.order_id} could not report exhausted retries`);
+    }
+  };
+
   const attempt = async (row) => {
     const { id, owner, order_id: orderId } = row;
     const owned = (trx) => jobs(trx).where({ id, owner });
     const event = open(row);
     event.expected = typeof row.expected === "string" ? JSON.parse(row.expected) : row.expected;
     const check = async (trx) => {
-      const current = readOrderTelegramConfig(strapi);
-      if (config.ready && (!current.ready || scopeOf(current) !== scope)) throw new LostClaim();
+      if (!currentScope()) throw new LostClaim();
       const live = await owned(trx).forUpdate().first("ready_at", "expires_at");
       if (!live || live.ready_at <= Date.now() || live.expires_at <= Date.now()) throw new LostClaim();
-      const post = await scopedPosts(trx).where({
-        id: row.post_id, [posts.columns.threadMessageId]: event.thread, [posts.columns.channelMessageId]: event.channel,
-      }).whereIn("id", links(trx).where(orderKey, orderId).select(postKey)).first("id");
-      if (!post) throw new UnlinkedPost();
+      if (!await boundPost(trx, row, event)) throw new UnlinkedPost();
     };
     let committed = false;
     const commit = async (work) => {
@@ -307,7 +323,12 @@ const createIncoming = (strapi, config, processComment) => {
       async deny() {
         if (!(await owned().where("ready_at", ">", Date.now()).update({ denied: true }))) throw new LostClaim();
       },
-      notify: () => owned().where({ notified: false }).where("ready_at", ">", Date.now()).update({ notified: true }),
+      async notify() {
+        const now = Date.now();
+        const first = await owned().where({ notified: false }).where("ready_at", ">", now)
+          .where("expires_at", ">", now).update({ notified: true });
+        return first && !exhaustedAttempts(row) && await boundPost(db, row, event) && currentScope();
+      },
     };
     const { described } = event;
     for (const key of ["sentAt", "editedAt"]) if (described[key]) described[key] = new Date(described[key]);
@@ -324,9 +345,12 @@ const createIncoming = (strapi, config, processComment) => {
   const retry = async (row) => {
     const now = Date.now();
     const last = exhaustedAttempts(row) || row.expires_at <= now;
-    const count = await jobs().where({ id: row.id, owner: row.owner })
-      .update(last ? retired() : { owner: null, deferred: true, ready_at: retryAt(row, now) });
-    if (last && count) exhausted(strapi, row.order_id, exhaustedAttempts(row) ? "exhausted retries" : "expired");
+    const owned = jobs().where({ id: row.id, owner: row.owner });
+    if (!last) return owned.update({ owner: null, deferred: true, ready_at: retryAt(row, now) });
+    const [saved] = await owned.update(retired()).returning("notified");
+    if (!saved) return;
+    if (exhaustedAttempts(row)) await reportExhaustion({ ...row, notified: saved.notified });
+    else exhausted(strapi, row.order_id, "expired");
   };
 
   const drain = async (orderId, receipt, signal) => {
@@ -338,7 +362,7 @@ const createIncoming = (strapi, config, processComment) => {
       }).catch(() => { throw ingressError(); });
       if (!row) break;
       if (row.exhausted) {
-        exhausted(strapi, orderId, "exhausted retries");
+        await reportExhaustion(row);
         continue;
       }
       try {

@@ -4,12 +4,14 @@ const { isIP } = require("node:net");
 const { isApiToken } = require("../net/request-gate");
 const { withCustomerAccess, AccountError } = require("../customer-account/types");
 const { isDigest } = require("../customer-account/sessions");
+const { previewDelivery } = require("../customer-account/order-delivery");
+const { listMyOrders } = require("../customer-account/history");
 const { limitIp } = require("../customer-account/limits");
 const { ORDER_UID } = require("../api/order/utils/order-domain");
 const { prepareCheckout, submitOrder } = require("./submit");
 const { openGuest, revokeGuest, readOrder, issueTransferCode, restore } = require("./access");
 const { executeOrderAction } = require("./commands");
-const { portalCall, denied, PortalError } = require("./types");
+const { portalCall, denied, enabled, PortalError } = require("./types");
 
 const operations = {
   async portalSession(strapi, body) {
@@ -36,7 +38,17 @@ const operations = {
     });
     return order ? { ...saved, notification: order } : saved;
   },
-  portalQuery: (strapi, body) => readOrder(strapi, body, body.ref),
+  portalQuery(strapi, body) {
+    if (body.kind !== undefined && !enabled(strapi)) throw denied();
+    if (body.kind === "delivery") return previewDelivery(strapi, body);
+    if (body.kind === "list" || body.kind === "overview") {
+      const { sessionDigest, customerSessionDigest, sessionVersion, filter, cursor, limit } = body;
+      return listMyOrders({ strapi, sessionDigest, customerSessionDigest, sessionVersion },
+        { filter, cursor, limit, overview: body.kind === "overview" });
+    }
+    if (body.kind !== undefined && body.kind !== "detail") throw new PortalError(400, "INVALID_QUERY");
+    return readOrder(strapi, body, body.ref, { minimal: body.kind === undefined });
+  },
   portalAction: (strapi, body) => body.command?.kind === "issueTransferCode"
     ? issueTransferCode(strapi, body.command.ref, body.sessionDigest)
     : executeOrderAction(strapi, body, body.command),
@@ -62,7 +74,8 @@ function portalHandlers(strapi) {
     try {
       const { auth } = ctx.state;
       const body = ctx.request.body;
-      if (!isApiToken(auth) || auth.credentials?.type !== "custom" || !isDigest(body?.sessionDigest) ||
+      const accountRead = name === "portalQuery" && body?.sessionDigest === undefined && isDigest(body?.customerSessionDigest);
+      if (!isApiToken(auth) || auth.credentials?.type !== "custom" || (!accountRead && !isDigest(body?.sessionDigest)) ||
           (body.customerSessionDigest !== undefined && !isDigest(body.customerSessionDigest)) || !isIP(body.ip)) throw denied();
       ctx.body = await withCustomerAccess(() => portalCall.run(true, async () => {
         if (!(name === "portalSession" && body.logout === true)) await limitIp(strapi, name, body.ip);

@@ -1,5 +1,6 @@
 "use strict";
 
+const { createHmac } = require("node:crypto");
 const { AsyncLocalStorage } = require("node:async_hooks");
 const { errors } = require("@strapi/utils");
 const { ORDER_UID, STATUS } = require("./order-domain");
@@ -14,8 +15,18 @@ const commandWillRefresh = (id) => {
   return source?.id === id && source.refreshInReply;
 };
 
-const updateOrderStatus = (strapi, order, data, { refreshInReply = false } = {}) =>
-  transitions.run({ id: order.id, ...data, refreshInReply }, () =>
+const statusActor = (id) => {
+  const source = transitions.getStore();
+  return source?.id === id ? source.actor : "admin";
+};
+
+const statusToken = (strapi, id, { orderStatus, statusChangedAt, cancelReason }) =>
+  createHmac("sha256", strapi.config.get("admin.auth.secret"))
+    .update(JSON.stringify(["order-status", id, orderStatus, instant(statusChangedAt), cancelReason]))
+    .digest("base64url");
+
+const updateOrderStatus = (strapi, order, data, { refreshInReply = false, actor = "command" } = {}) =>
+  transitions.run({ id: order.id, ...data, refreshInReply, actor }, () =>
     strapi.documents(ORDER_UID).update({ documentId: order.documentId, data })
   );
 
@@ -31,7 +42,7 @@ const statusIntent = (strapi, data) => {
   const form = ctx?.params?.model === ORDER_UID && ctx.method === "PUT";
   const version = form && ctx.state.orderStatusVersion;
   const checksTime = form || Object.hasOwn(data, "statusChangedAt");
-  const expected = instant(version ? version.at : data.statusChangedAt);
+  const expected = instant(version && typeof version === "object" ? version.at : data.statusChangedAt);
   const reason = data.cancelReason;
   const reasonOnly = data.orderStatus === undefined && !checksTime;
   const stampedReason = !ctx && expected !== null && Object.keys(data).every((key) => REASON_FIELDS.has(key));
@@ -48,8 +59,12 @@ const statusIntent = (strapi, data) => {
     const changed = data.orderStatus !== undefined && data.orderStatus !== previous.orderStatus;
     const editsReason = reason !== undefined && !metadataOnly;
     if (!trusted && (data.orderStatus !== undefined || editsReason || version)) {
-      if (checksTime && expected !== stored) conflict(ctx);
-      if (version && (version.status !== previous.orderStatus || version.reason !== previous.cancelReason)) conflict(ctx);
+      if (typeof version === "string") {
+        if (version !== statusToken(strapi, orderId, previous)) conflict(ctx);
+      } else {
+        if (checksTime && expected !== stored) conflict(ctx);
+        if (version && (version.status !== previous.orderStatus || version.reason !== previous.cancelReason)) conflict(ctx);
+      }
     }
     if (!changed) {
       if (editsReason && previous.orderStatus === STATUS.cancelled && (trusted || version || stampedReason || reasonOnly)) {
@@ -67,4 +82,4 @@ const statusIntent = (strapi, data) => {
   };
 };
 
-module.exports = { commandWillRefresh, statusIntent, updateOrderStatus };
+module.exports = { commandWillRefresh, statusToken, statusActor, statusIntent, updateOrderStatus };

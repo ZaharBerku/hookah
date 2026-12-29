@@ -3,7 +3,9 @@
 import { CustomerAvatar } from "@/componets/molecules/CustomerAvatar";
 import { AccountGate } from "@/componets/organisms/AccountGate";
 import { AccountHistory } from "@/componets/organisms/AccountHistory";
+import { OrderHistory } from "@/componets/organisms/OrderHistory";
 import { useTranslations } from "next-intl";
+import { useState } from "react";
 import type { ReactNode } from "react";
 
 import { toDraft } from "@/lib/profileDraft";
@@ -37,6 +39,7 @@ export function AccountPage({
   returnTo
 }: AccountPageProps) {
   const t = useTranslations("Account");
+  const [revision, setRevision] = useState(0);
   return (
     <AccountGate
       authenticated={authenticated}
@@ -49,6 +52,14 @@ export function AccountPage({
         const name = [profile.name, profile.lastName].filter(Boolean).join(" ");
         return (
           <div>
+            {historyEnabled && (
+              <div className="pb-6">
+                <OrderHistory
+                  key={sessionVersion + revision}
+                  sessionVersion={sessionVersion}
+                />
+              </div>
+            )}
             <div className="flex items-center gap-4 pb-6">
               <CustomerAvatar profile={profile} className="h-16 w-16" />
               <div className="min-w-0">
@@ -61,6 +72,8 @@ export function AccountPage({
                 <AccountHistory
                   key={sessionVersion}
                   sessionVersion={sessionVersion}
+                  controlsOnly
+                  onAttached={() => setRevision((value) => value + 1)}
                 />
               </Section>
             ) : (

@@ -10,7 +10,7 @@ const {
 const { deliverStorefront } = require("../../../storefront/refresh");
 
 const { ORDER_UID, STATUS } = require("./order-domain");
-const { statusIntent, commandWillRefresh } = require("./order-status");
+const { statusIntent, statusActor } = require("./order-status");
 const { recordEdit, contactFields } = require("../../../order-portal/events");
 const {
   PRODUCT_UID, NO_PROMO_CATEGORIES, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
@@ -526,7 +526,7 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
       const statusChanged = nextStatus !== undefined && nextStatus !== currentStatus;
       await recordEdit(strapi, { trx, row, orders }, data, {
         status: nextStatus, statusChanged, reasonChanged: stamp.cancelReason !== undefined && stamp.cancelReason !== previous.cancelReason,
-        itemsChanged: Object.hasOwn(changes, orders.columns.order), fromCommand: commandWillRefresh(orderId),
+        itemsChanged: Object.hasOwn(changes, orders.columns.order), actor: statusActor(orderId),
       });
       if (statusChanged) {
         await onStatusChange(trx, orderId, previous, { orderStatus: nextStatus, ...stamp });

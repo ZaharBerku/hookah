@@ -4,7 +4,7 @@ import { orderPatch } from "../src/admin/order-form.mjs";
 import { ORDER_CHANGE_UID, ORDER_COMMENT_UID } from "../src/api/order/utils/order-domain.js";
 import { claimDelivery } from "../src/order-telegram/delivery.js";
 import { CONFIRMED, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
-import { portalApp } from "./support/portal.mjs";
+import { portalApp, SCOPES } from "./support/portal.mjs";
 import { adminClient } from "./support/strapi.mjs";
 
 const collection = "/content-manager/collection-types/";
@@ -61,10 +61,10 @@ async function request(client, method, path, body) {
   return response.body;
 }
 
-function assertStatusOnly(row, status, revision) {
+function assertStatusOnly(row, status, revision, editor = false) {
   assert.equal(row.orderStatus, status);
   assert.equal(row.revision, revision);
-  assert.deepEqual(Object.keys(row).filter((key) => !statusFields.has(key)), []);
+  assert.deepEqual(Object.keys(row).filter((key) => !statusFields.has(key) && !(editor && key === "statusToken")), []);
 }
 
 test("status-only staff can read, validate and save legacy and portal orders without private fields", async () => {
@@ -88,8 +88,8 @@ test("status-only staff can read, validate and save legacy and portal orders wit
     for (const { results } of [list, validation]) {
       assertStatusOnly(results.find((row) => row.documentId === documentId), PROCESSING, revision);
     }
-    assertStatusOnly(data, PROCESSING, revision);
-    assertStatusOnly(saved.data, CONFIRMED, revision === null ? null : 2);
+    assertStatusOnly(data, PROCESSING, revision, true);
+    assertStatusOnly(saved.data, CONFIRMED, revision === null ? null : 2, true);
     assert.equal((await clerk("PUT", path, patch)).status, 409);
   }
 });
@@ -274,4 +274,52 @@ test("native author filters require permission to read admin users", async () =>
     }
     assert.equal((await clerk("GET", path)).status, 403);
   }
+});
+
+test("status-only native editor saves twice with a fresh version and rejects a stale form", async () => {
+  const { loadNativeFormTransforms } = await import("./support/admin-form.mjs");
+  const { SHIPPED } = await import("./order-fixtures.mjs");
+  const { transformDocument, handleInvisibleAttributes } = loadNativeFormTransforms();
+  const { contentTypes, components } = (await request(clerk, "GET", "/content-manager/init")).data;
+  const schema = contentTypes.find((type) => type.uid === ORDER_UID);
+  const parts = Object.fromEntries(components.map((type) => [type.uid, type]));
+  const product = await app.f.catalog.coal(10);
+  const items = [{ compositeId: product.compositeId, quantity: 1 }];
+  const old = await app.f.createOrder(items);
+  const attempt = await app.prepare({ items });
+  const saved = await attempt.submit();
+  const current = await app.f.orderRow({ id: Number(saved.receipt.transaction_id) });
+  for (const documentId of [old.documentId, current.document_id]) {
+    const path = orders + "/" + documentId;
+    const load = async () => {
+      const doc = (await request(clerk, "GET", path)).data;
+      for (const key of ["cancelReason", "phoneNumber", "comment", "statusChangedBy", "statusChangedAt"]) {
+        assert.equal(doc[key], undefined);
+      }
+      const initialValues = transformDocument(schema, parts)(doc);
+      return (orderStatus) => {
+        const { data } = handleInvisibleAttributes({ ...initialValues, orderStatus }, {
+          schema, components: parts, initialValues,
+        });
+        return clerk("PUT", path, orderPatch(initialValues, data, doc));
+      };
+    };
+    const first = await load();
+    assert.equal((await first(CONFIRMED)).status, 200);
+    const fresh = await load();
+    assert.equal((await first(SHIPPED)).status, 409);
+    assert.equal((await fresh(SHIPPED)).status, 200);
+    assert.equal((await request(manager, "GET", path)).data.orderStatus, SHIPPED);
+    const events = await app.strapi.db.query("api::order-event.order-event").findMany({
+      where: { orderDocumentId: documentId }, orderBy: { revision: "asc" },
+    });
+    assert.deepEqual(events.map((event) => event.orderStatus), documentId === old.documentId ? [] : [PROCESSING, CONFIRMED, SHIPPED]);
+    assert.ok((await app.f.stock(product)).every((n) => n === 8));
+  }
+  const detail = await app.post("query", {
+    kind: "detail", ref: saved.ref, sessionDigest: attempt.guest,
+  }, await app.makeToken(SCOPES));
+  assert.equal(detail.status, 200);
+  assert.equal(detail.body.money.totalKop, 10000);
+  assert.deepEqual(detail.body.timeline.map(({ status }) => status), [PROCESSING, CONFIRMED, SHIPPED]);
 });

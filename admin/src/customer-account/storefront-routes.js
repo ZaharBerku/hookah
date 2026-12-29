@@ -10,6 +10,7 @@ const { enabled: portalEnabled } = require("../order-portal/types");
 const { runTransaction } = require("../database/transaction");
 const { attachGuestOrders, closeHistory, readHistory, requestHistoryReview } = require("./claims");
 const { prepareAvatar, putAvatar, readAvatar, removeAvatar } = require("./avatar");
+const { importDelivery } = require("./order-delivery");
 const { readProfile, updateProfile } = require("./profile");
 
 const fields = {
@@ -80,12 +81,12 @@ const history = (action, fields = []) => ({
       const actor = await reader(strapi, body);
       await limitAddress(strapi, "history", actor.customerId);
     }
-    return change(strapi, body, (actor) => action(actor, body.input.refs, body.input.phoneRevision));
+    return change(strapi, body, (actor) => action(actor, ...fields.map((field) => body.input[field])));
   },
 });
 
 const operations = {
-  readHistory: history(readHistory),
+  readHistory: history(readHistory, ["eligibleOnly"]),
   requestHistory: history(requestHistoryReview),
   attachHistory: history(attachGuestOrders, ["refs", "phoneRevision"]),
   readProfile: {
@@ -96,9 +97,11 @@ const operations = {
     },
   },
   updateProfile: {
-    fields: ["sessionVersion", "expectedRevision", "patch"],
+    fields: ["sessionVersion", "expectedRevision", "patch", "fromOrder"],
     run: (strapi, body) => change(strapi, body, (actor) =>
-      withSession(actor, updateProfile(actor, body.input.expectedRevision, body.input.patch))),
+      withSession(actor, body.input.fromOrder !== undefined
+        ? importDelivery(actor, body.input)
+        : updateProfile(actor, body.input.expectedRevision, body.input.patch))),
   },
   readAvatar: {
     fields: ["version"],

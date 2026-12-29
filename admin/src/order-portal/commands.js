@@ -1,8 +1,8 @@
 "use strict";
 
-const { withOrderRef, authorize, guestSession } = require("./access");
+const { ORDER_UID } = require("../api/order/utils/order-domain");
+const { withOrderRef, authorize, guestSession, orderView } = require("./access");
 const { recordChange } = require("./events");
-const { presentOrder } = require("./presentation");
 const { ACTION, ACCESS, hash, denied, PortalError } = require("./types");
 
 async function executeOrderAction(strapi, session, command) {
@@ -21,7 +21,7 @@ async function executeOrderAction(strapi, session, command) {
     const saved = await actions.findOne({ where: { actionKey } });
     if (saved) {
       if (saved.fingerprint !== fingerprint) throw new PortalError(409, "ACTION_CONFLICT");
-      return { outcome: saved.outcome, view: presentOrder(actor, order) };
+      return { outcome: saved.outcome, view: await orderView(strapi, context.trx, actor, order) };
     }
     if (order.revision !== expectedRevision) throw new PortalError(409, "STALE_ORDER");
     if (kind !== "cancelTransfer" || !payload || typeof payload !== "object" || Object.keys(payload).length) {
@@ -35,7 +35,8 @@ async function executeOrderAction(strapi, session, command) {
     await recordChange(strapi, context, kind, actor.source);
     const outcome = { accepted: true };
     await actions.create({ data: { orderDocumentId, actionKey, fingerprint, outcome } });
-    return { outcome, view: presentOrder(actor, { ...order, revision: order.revision + 1 }) };
+    const current = await strapi.db.query(ORDER_UID).findOne({ where: { documentId: orderDocumentId } });
+    return { outcome, view: await orderView(strapi, context.trx, actor, current) };
   });
 }
 

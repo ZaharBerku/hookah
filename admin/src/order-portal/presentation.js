@@ -1,5 +1,10 @@
 "use strict";
 
+const { ACTIVE, STATUS, REASON } = require("../api/order/utils/order-domain");
+const { instant, timelineOf } = require("./conversation");
+const { saleOf, originalLines } = require("./money");
+const { publicProgress, parcelView } = require("./parcels");
+const { deliveryTypeOf, ownDelivery } = require("./recipient");
 const { orderAmounts } = require("../api/order/utils/order-item-changes");
 
 function orderReceipt(order) {
@@ -12,11 +17,33 @@ function orderReceipt(order) {
   };
 }
 
-function presentOrder(actor, order) {
+function orderAccess(actor, order) {
   return {
-    ref: actor.ref, status: order.orderStatus, revision: order.revision, contentRevision: order.contentRevision,
-    allowedActions: actor.source === "guest" ? ["issueTransferCode", "cancelTransfer"] : [],
+    ref: actor.ref, status: order.orderStatus ?? null, revision: order.revision ?? null, contentRevision: order.contentRevision ?? null,
+    allowedActions: actor.source === "guest" && actor.access === "manage" ? ["issueTransferCode", "cancelTransfer"] : [],
   };
 }
 
-module.exports = { orderReceipt, presentOrder };
+function summaryOf(actor, order) {
+  const { items, money } = saleOf(order);
+  const statusCode = Object.keys(STATUS).find((key) => STATUS[key] === order.orderStatus) ?? "unknown";
+  return {
+    ...orderAccess(actor, order), number: order.id, createdAt: instant(order.createdAt), updatedAt: instant(order.updatedAt),
+    paymentMethod: ["cod", "transfer"].includes(order.paymentMethod) ? order.paymentMethod : null,
+    active: ACTIVE.includes(order.orderStatus), statusCode, guest: actor.source === "guest", archived: actor.access === "view",
+    collecting: statusCode === "confirmed" && Boolean(instant(order.takenAt)),
+    items, money, progress: publicProgress(order.progress),
+  };
+}
+
+function presentOrder(actor, order) {
+  return {
+    ...summaryOf(actor, order), ...parcelView(order),
+    deliveryType: deliveryTypeOf(order), canCopyDelivery: Boolean(ownDelivery(actor, order)),
+    cancelReason: order.orderStatus === STATUS.cancelled && Object.values(REASON).includes(order.cancelReason)
+      ? order.cancelReason : null,
+    originalItems: originalLines(order), timeline: timelineOf(order),
+  };
+}
+
+module.exports = { orderReceipt, orderAccess, presentOrder, summaryOf };

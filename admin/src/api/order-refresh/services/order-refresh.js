@@ -1,5 +1,6 @@
 "use strict";
 
+const { withOrderAccess } = require("../../../order-portal/types");
 const { afterCommit } = require("../../../database/transaction");
 const { queueActiveRefresh } = require("../../../order-telegram/active-scheduler");
 const { queueOrderPin } = require("../../../order-telegram/pins");
@@ -19,7 +20,7 @@ module.exports = ({ strapi }) => {
       queueOrderPin(strapi, orderId);
       await Promise.all([
         wakeOrderRefresh(strapi, orderId),
-        recoverIncomingOrders(strapi, orderId).catch(() =>
+        withOrderAccess(() => recoverIncomingOrders(strapi, orderId)).catch(() =>
           strapi.log.error(`Order ${orderId} comment recovery deferred`)),
       ]);
     });

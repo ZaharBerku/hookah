@@ -2,6 +2,7 @@
 
 const { contentTypes, traverseEntity } = require("@strapi/utils");
 const { ORDER_UID } = require("../../api/order/utils/order-domain");
+const { statusToken } = require("../../api/order/utils/order-status");
 const { protectedFields } = require("../../order-portal/events");
 
 const internalFields = new Set([...protectedFields, "idempotencyKey", "requestHash", "notifyClaimedAt", "notifyDelivery"]);
@@ -26,10 +27,15 @@ function orderProjection(checker) {
       if (canRead("paid")) allowed.add("paymentMethod");
       if (allowed.has("contactMode") || allowed.has("paymentMethod")) allowed.add("checkoutVersion");
     }
-    return Object.fromEntries(Object.entries(data).filter(([field]) => {
+    const result = Object.fromEntries(Object.entries(data).filter(([field]) => {
       if (internalFields.has(field)) return allowed.has(field);
       return !fields.has(field) || canRead(field);
     }));
+    if (editor && Object.hasOwn(result, "orderStatus") && checker.can.update(document, "orderStatus") &&
+        (!canRead("statusChangedAt") || !canRead("cancelReason"))) {
+      result.statusToken = statusToken(strapi, document.id, document);
+    }
+    return result;
   };
 }
 

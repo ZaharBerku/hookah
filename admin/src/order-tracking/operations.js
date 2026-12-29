@@ -1,5 +1,7 @@
 "use strict";
 
+const { SHIPPING_FIELDS } = require("../order-portal/recipient");
+
 const { randomBytes } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, parseOrderItems, runLockedOrder, toInteger } = require("../api/order/utils/order-stock");
@@ -8,7 +10,7 @@ const { ORDER_COMMENT_UID, STATUS } = require("../api/order/utils/order-domain")
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { queuePushSync } = require("./push");
 const {
-  TRACKING, SHIPMENTS, COMMANDS, RECIPIENT_FIELDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
+  TRACKING, SHIPMENTS, COMMANDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
 } = require("./store");
 const { replies } = require("./uk");
 
@@ -141,7 +143,7 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
 
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
-      select: ["id", ...RECIPIENT_FIELDS, "orderStatus", "statusChangedAt"],
+      select: ["id", ...SHIPPING_FIELDS, "orderStatus", "statusChangedAt"],
     });
     const recipient = recipientKey(order);
     const state = await readTracking(trx, orderId);

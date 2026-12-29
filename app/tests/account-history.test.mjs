@@ -244,3 +244,22 @@ test("a failed request stays visible after the next rights check", async (t) => 
   await page.requests[3].reply({ accepted: true });
   assert.doesNotMatch(page.rendered(), /requestFailed/);
 });
+
+test("the overview can request guest attachment choices without copying every owned order", async () => {
+  let sent;
+  globalThis.fetch = async (url, init) => {
+    sent = JSON.parse(init.body);
+    return Response.json({ ...empty, eligible: [card], orders: [card] });
+  };
+  assert.deepEqual(await send("read", { eligibleOnly: true }), {
+    status: 200,
+    body: { ...empty, eligible: [card] }
+  });
+  assert.deepEqual(sent.input, { sessionVersion: version, eligibleOnly: true });
+  assert.equal((await send("read", { eligibleOnly: "true" })).status, 400);
+  assert.equal(
+    (await send("read", { eligibleOnly: true, customerId: "foreign" })).status,
+    400
+  );
+  assert.equal((await send("request", { eligibleOnly: true })).status, 400);
+});

@@ -36,7 +36,7 @@ async function recordChange(strapi, { trx, row, orders }, kind, actor, { content
   await recordEvent(strapi, { documentId, orderStatus: status ?? row[c.orderStatus], revision, contentRevision }, kind, actor);
 }
 
-async function recordEdit(strapi, context, data, { status, statusChanged, reasonChanged, itemsChanged, fromCommand }) {
+async function recordEdit(strapi, context, data, { status, statusChanged, reasonChanged, itemsChanged, actor }) {
   const { trx, orders, row } = context;
   const c = orders.columns;
   const touched = contactFields.filter((field) => Object.hasOwn(data, field) && !isDeepStrictEqual(row[c[field]], data[field]));
@@ -48,7 +48,7 @@ async function recordEdit(strapi, context, data, { status, statusChanged, reason
   }
   if (!touched.length && !statusChanged && !reasonChanged && !itemsChanged) return;
   const kind = statusChanged ? "status" : itemsChanged ? "items" : reasonChanged ? "reason" : "contact";
-  await recordChange(strapi, context, kind, fromCommand ? "command" : "admin", {
+  await recordChange(strapi, context, kind, actor, {
     status, content: itemsChanged || touched.length > 0,
   });
 }

@@ -4,7 +4,7 @@ import { getCookie } from "cookies-next";
 import { makeObservable, observable, action } from "mobx";
 
 import { subscribeCheckoutChange } from "@/lib/accountChanges";
-import type { OrderCompletion } from "@/lib/customerDelivery";
+import type { OrderConfirmation } from "@/lib/customerDelivery";
 import { cookiesKeys, modalNames } from "@/utils/variables";
 
 type ModalState = Partial<Record<ModalType, boolean>>;
@@ -69,12 +69,12 @@ export class Modal {
     }
   };
 
-  openModal = (name: ModalType, completion?: OrderCompletion) => {
+  openModal = (name: ModalType, completion?: OrderConfirmation) => {
     if (name === modalNames.ModalCompletionOrder) {
       this.clearCompletion();
       if (completion) {
         let local = false;
-        let guest = !completion.details.owner;
+        let guest = !completion.details?.owner;
         this.data = {
           ...this.data,
           [name]: {

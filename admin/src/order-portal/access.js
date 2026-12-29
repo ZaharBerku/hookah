@@ -1,11 +1,13 @@
 "use strict";
 
 const { runTransaction } = require("../database/transaction");
-const { isDigest } = require("../customer-account/sessions");
+const { isDigest, resolveCustomer } = require("../customer-account/sessions");
 const { requireOwner } = require("../customer-account/ownership");
 const { runLockedOrder, ORDER_UID } = require("../api/order/utils/order-stock");
-const { presentOrder } = require("./presentation");
-const { SESSION, ACCESS, INDEX, secret, hash, denied } = require("./types");
+const { orderAccess, presentOrder } = require("./presentation");
+const { getChangeTables, readChanges } = require("../api/order/utils/order-change-log");
+const { loadTracking } = require("./parcels");
+const { SESSION, ACCESS, INDEX, EVENT, secret, hash, denied, changed } = require("./types");
 
 const LIFETIME = 30 * 24 * 60 * 60_000;
 const opaque = (value) => typeof value === "string" && /^[a-zA-Z0-9_-]{43}$/.test(value);
@@ -73,8 +75,28 @@ async function withOrderRef(strapi, ref, work) {
   return result;
 }
 
-const readOrder = (strapi, session, ref) => withOrderRef(strapi, ref, async (_, record, order) =>
-  presentOrder(await authorize(strapi, record, session), order));
+async function checkIdentity(strapi, session) {
+  if (!session.sessionVersion) return;
+  const current = await resolveCustomer(strapi, session.customerSessionDigest);
+  if (current?.sessionVersion !== session.sessionVersion) throw changed();
+}
+
+async function orderView(strapi, trx, actor, order) {
+  const events = await strapi.db.query(EVENT).findMany({
+    where: { orderDocumentId: order.documentId }, orderBy: { revision: "asc" },
+    select: ["eventKey", "orderStatus", "kind", "actor", "createdAt"],
+  });
+  const changes = await readChanges(trx, getChangeTables(strapi), order.id, { timeline: true });
+  const tracking = await loadTracking(strapi, trx, order);
+  return presentOrder(actor, { ...order, events, changes, tracking });
+}
+
+const readOrder = (strapi, session, ref, { minimal = false } = {}) =>
+  withOrderRef(strapi, ref, async ({ trx }, record, order) => {
+    await checkIdentity(strapi, session);
+    const actor = await authorize(strapi, record, session);
+    return minimal ? orderAccess(actor, order) : orderView(strapi, trx, actor, order);
+  });
 
 const issueTransferCode = (strapi, ref, sessionDigest) => withOrderRef(strapi, ref, async ({ trx }, record) => {
   if (!isGuest(record)) throw denied();
@@ -111,5 +133,5 @@ async function restore(strapi, code, newSession) {
 }
 
 module.exports = {
-  guestSession, openGuest, revokeGuest, grantGuest, authorize, withOrderRef, readOrder, issueTransferCode, restore,
+  guestSession, openGuest, revokeGuest, grantGuest, authorize, withOrderRef, readOrder, orderView, issueTransferCode, restore,
 };

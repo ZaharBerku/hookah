@@ -11,10 +11,15 @@ import {
 } from "@/lib/accountApi";
 import { sessionDigest } from "@/lib/accountSession";
 import { clearOrderSession, orderSession } from "@/lib/orderSession";
+import {
+  orderDetail,
+  orderList,
+  orderQuery,
+  reference as secret
+} from "@/lib/orderView";
 import { ordersPaused } from "@/lib/ordersPaused";
 import { orderPortalEnabled, strapiOrderPortal } from "@/lib/strapi";
 
-const secret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 export const attemptKey = z.string().regex(/^v2\.[A-Za-z0-9_-]{43}$/);
 export const protectedCheckout = z
   .object({
@@ -40,7 +45,7 @@ const inputSchemas = {
       })
       .strict()
   ]),
-  query: z.object({ ref: secret }).strict(),
+  query: orderQuery,
   restore: z.object({ code: secret }).strict(),
   action: z
     .object({
@@ -64,7 +69,7 @@ const inputSchemas = {
 const expiresAt = z.number().int().positive();
 const view = z.object({
   ref: secret,
-  status: z.string(),
+  status: z.string().nullable(),
   revision: z.number().int().positive(),
   contentRevision: z.number().int().positive(),
   allowedActions: z.array(z.enum(["issueTransferCode", "cancelTransfer"]))
@@ -87,6 +92,7 @@ const outputs = {
 const errorSchema = z.object({
   error: z.enum([
     "INVALID_ORDER",
+    "INVALID_QUERY",
     "ORDER_ACCESS",
     "SESSION_CHANGED",
     "ATTEMPT_CHANGED",
@@ -121,6 +127,8 @@ const errorSchema = z.object({
 
 export function orderError(status: number, data: unknown, retry?: number) {
   const parsed = errorSchema.safeParse(data);
+  if (!parsed.success && (status === 401 || status === 403))
+    return accountError(status, "ORDER_ACCESS");
   if (!parsed.success) return accountError(503, "PORTAL_UNAVAILABLE");
   const response = privateJson(parsed.data, status);
   const seconds = parsed.data.retryAfterSeconds ?? retry;
@@ -157,30 +165,53 @@ export const orderOperation =
     if (raw instanceof NextResponse) return raw;
     const parsed = inputSchemas[operation].safeParse(raw);
     if (!parsed.success) return accountError(400, "INVALID_INPUT");
+    if (operation === "query" && raw.kind && !orderPortalEnabled())
+      return accountError(404);
     const establishing = operation === "session";
     if (establishing && raw.checkout) {
       if (!orderPortalEnabled()) return accountError(503, "PORTAL_UNAVAILABLE");
       if (ordersPaused()) return accountError(503, "ORDERS_PAUSED");
     }
     const guest = orderSession(request, establishing);
-    if (!guest) return accountError(403, "COOKIES_REQUIRED");
+    const customer = orderCustomer(request);
+    if (!guest && !(operation === "query" && customer.customerSessionDigest)) {
+      if (
+        operation === "query" &&
+        raw.kind === "list" &&
+        !raw.sessionVersion &&
+        !raw.cursor
+      )
+        return privateJson({
+          items: [],
+          nextCursor: null,
+          activeCount: 0,
+          sessionVersion: null
+        });
+      return accountError(403, "COOKIES_REQUIRED");
+    }
     try {
       const result = await strapiOrderPortal(operation, {
         ...parsed.data,
         ip: ipAddress(request) ?? "127.0.0.1",
-        sessionDigest: guest.sessionDigest,
-        ...orderCustomer(request),
-        ...(establishing && { create: guest.create })
+        sessionDigest: guest?.sessionDigest,
+        ...customer,
+        ...(establishing && { create: guest?.create })
       });
-      const body = await result.json();
+      const body = await result.json().catch(() => null);
       if (!result.ok) {
         const failure = orderError(result.status, body);
-        if (establishing && body?.error === "ORDER_ACCESS" && !guest.create)
+        if (establishing && body?.error === "ORDER_ACCESS" && !guest?.create)
           clearOrderSession(failure);
         return failure;
       }
-      const response = privateJson(outputs[operation].parse(body));
-      if (establishing) guest.commit(response);
+      const schema =
+        operation === "query" && raw.kind
+          ? raw.kind === "detail"
+            ? orderDetail
+            : orderList
+          : outputs[operation];
+      const response = privateJson(schema.parse(body));
+      if (establishing) guest?.commit(response);
       return response;
     } catch {
       return accountError(503, "PORTAL_UNAVAILABLE");

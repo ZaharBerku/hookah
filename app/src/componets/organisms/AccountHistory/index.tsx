@@ -24,7 +24,15 @@ type Notice =
   | "error"
   | "requestFailed";
 
-export function AccountHistory({ sessionVersion }: { sessionVersion: string }) {
+export function AccountHistory({
+  sessionVersion,
+  controlsOnly,
+  onAttached
+}: {
+  sessionVersion: string;
+  controlsOnly?: boolean;
+  onAttached?: () => void;
+}) {
   const t = useTranslations("Account.history");
   const locale = useLocale();
   const [history, setHistory] = useState<History>();
@@ -54,7 +62,7 @@ export function AccountHistory({ sessionVersion }: { sessionVersion: string }) {
     read.current = request;
     return requestAccount<History>("history/read", {
       method: "POST",
-      body: { sessionVersion },
+      body: { sessionVersion, ...(controlsOnly && { eligibleOnly: true }) },
       signal: request.signal
     }).then((answer) => {
       if (!answer || request.signal.aborted) return;
@@ -66,7 +74,7 @@ export function AccountHistory({ sessionVersion }: { sessionVersion: string }) {
       setHistory(answer);
       setNotice((current) => (current === "error" ? undefined : current));
     });
-  }, [sessionVersion, failure]);
+  }, [sessionVersion, failure, controlsOnly]);
 
   useEffect(() => {
     const clear = () => {
@@ -127,7 +135,10 @@ export function AccountHistory({ sessionVersion }: { sessionVersion: string }) {
       failure(result.error, "requestFailed");
       if (result.error === "SIGNED_OUT" || result.error === "SESSION_CHANGED")
         return;
-    } else setNotice(action === "attach" ? "attached" : "requested");
+    } else {
+      setNotice(action === "attach" ? "attached" : "requested");
+      if (action === "attach") onAttached?.();
+    }
     if (action === "attach") setHistory(undefined);
     await reload();
   }
@@ -152,9 +163,11 @@ export function AccountHistory({ sessionVersion }: { sessionVersion: string }) {
     <div className="flex flex-col items-start gap-4" aria-busy={busy}>
       {history ? (
         <>
-          <div className="w-full">
-            {history.orders.length ? list(history.orders) : t("noOrders")}
-          </div>
+          {!controlsOnly && (
+            <div className="w-full">
+              {history.orders.length ? list(history.orders) : t("noOrders")}
+            </div>
+          )}
           {history.eligible.length > 0 && (
             <div className="flex w-full flex-col gap-3 border-y border-secondary py-4">
               <h3 className="font-medium">{t("guest")}</h3>

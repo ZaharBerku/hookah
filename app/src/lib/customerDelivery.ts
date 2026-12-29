@@ -250,10 +250,20 @@ export async function saveOrderDefaults(
 }
 
 export type OrderCompletion = {
+  orderRef?: string;
   details: OrderDefaults;
   messages: AbstractIntlMessages;
   result?: ReturnType<typeof saveOrderDefaults>;
 };
+
+export type OrderConfirmation =
+  | OrderCompletion
+  | {
+      orderRef: string;
+      messages: AbstractIntlMessages;
+      details?: undefined;
+      result?: undefined;
+    };
 
 export function deliveryErrors(
   values: CheckoutFormValues,

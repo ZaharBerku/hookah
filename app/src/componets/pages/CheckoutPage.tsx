@@ -73,6 +73,7 @@ interface CheckoutPageProps {
   notices: typeof import("../../../messages/uk.json").CheckoutReview;
   ordersPaused?: boolean;
   portal?: boolean;
+  orderMessages?: AbstractIntlMessages;
   account?: Account;
 }
 
@@ -103,6 +104,7 @@ function useOrder({
   notices,
   ordersPaused = false,
   portal = false,
+  orderMessages,
   account,
   customer,
   session
@@ -300,6 +302,9 @@ function useOrder({
           );
         deleteCookie(cookiesKeys.promocode);
         cart.clearCart();
+        const orderRef =
+          versioned && (!session || session.current()) ? result.ref : undefined;
+        const messages = account?.messages ?? orderMessages;
         if (
           account &&
           !result.replayed &&
@@ -310,11 +315,17 @@ function useOrder({
           const details = orderDefaults(values, buyer, save);
           modal.openModal(modalNames.ModalCompletionOrder, {
             messages: account.messages,
+            orderRef,
             details,
             result:
               details.save && buyer
                 ? saveOrderDefaults(details, buyer)
                 : undefined
+          });
+        } else if (orderRef && messages) {
+          modal.openModal(modalNames.ModalCompletionOrder, {
+            messages,
+            orderRef
           });
         } else modal.openModal(modalNames.ModalCompletionOrder);
         return;

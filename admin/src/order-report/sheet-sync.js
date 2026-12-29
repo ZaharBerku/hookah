@@ -1,9 +1,11 @@
 "use strict";
 
+const { SHIPPING_FIELDS } = require("../order-portal/recipient");
+
 const { getTable, tableOf, toInteger } = require("../api/order/utils/order-stock");
 const { getChangeTables } = require("../api/order/utils/order-change-log");
 const { loadOrderView } = require("../api/order/utils/order-item-changes");
-const { ACTIVE, RECIPIENT_FIELDS } = require("../order-tracking/store");
+const { ACTIVE } = require("../order-tracking/store");
 const { collectedPositions } = require("../order-tracking/collected");
 const {
   dateSerial, incomeCells, marginPercent, positionRows, shippedProductIds, changeRows, markedPaid, paidDecision, packingDecision, partialCash,
@@ -18,7 +20,7 @@ const LOCK_KEY = 815_200_517;
 const ORDER_FIELDS = [
   "documentId",
   "createdAt",
-  ...RECIPIENT_FIELDS,
+  ...SHIPPING_FIELDS,
   "order",
   "originalItems",
   "orderStatus",

@@ -1,10 +1,12 @@
 import type { AbstractIntlMessages } from "next-intl";
 
+export const ORDER_MESSAGE_PATHS = ["Orders", "A11y"] as const;
+
 export const ACCOUNT_MESSAGE_PATHS = [
   "Account",
   "AccountAuth",
   "ContactForm",
-  "A11y"
+  ...ORDER_MESSAGE_PATHS
 ] as const;
 
 // Only shared namespaces belong in the locale layout.

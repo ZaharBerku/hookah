@@ -6,6 +6,7 @@ import { cookies } from "next/headers";
 import { sessionDigest } from "@/lib/accountSession";
 import {
   ACCOUNT_MESSAGE_PATHS,
+  ORDER_MESSAGE_PATHS,
   pickClientMessages
 } from "@/lib/clientMessages";
 import { ordersPaused } from "@/lib/ordersPaused";
@@ -52,6 +53,14 @@ export default async function Checkout(props: {
           continueGuest: review("continueGuest")
         }}
         portal={orderPortalRequested()}
+        orderMessages={
+          !account && orderPortalRequested()
+            ? pickClientMessages(
+                await getMessages({ locale: params.locale }),
+                ORDER_MESSAGE_PATHS
+              )
+            : undefined
+        }
         ordersPaused={ordersPaused()}
         account={account}
       />

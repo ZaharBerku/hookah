@@ -1,5 +1,7 @@
 "use strict";
 
+const { SHIPPING_FIELDS, deliveryRecipient } = require("../order-portal/recipient");
+
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { updateOrderStatus } = require("../api/order/utils/order-status");
@@ -12,14 +14,14 @@ const { getDocuments } = require("./nova");
 const { PROBLEM_PRIORITY, progressOf, settledEvidence } = require("./progress");
 const { notifiedCodes } = require("./push");
 const {
-  TRACKING, SHIPMENTS, RECIPIENT_FIELDS, ACTIVE, POLL_MS, SWEEP_MS, trackingConfig, readTracking, recipientKey,
+  TRACKING, SHIPMENTS, ACTIVE, POLL_MS, SWEEP_MS, trackingConfig, readTracking, recipientKey,
   statusStamp,
 } = require("./store");
 const { novaName } = require("./uk");
 
 const orderOf = (strapi, id) => strapi.db.query(ORDER_UID).findOne({
   where: { id },
-  select: ["id", "documentId", "orderStatus", "statusChangedAt", "createdAt", "updatedAt", ...RECIPIENT_FIELDS],
+  select: ["id", "documentId", "orderStatus", "statusChangedAt", "createdAt", "updatedAt", ...SHIPPING_FIELDS],
 });
 
 // An order waits for the daily sweep only while nothing but a carrier notification can move it.
@@ -121,7 +123,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
       const orderStatus = done ? STATUS.done : STATUS.shipped;
       const saved = await updateOrderStatus(strapi, order, {
         orderStatus, statusChangedBy: novaName, statusChangedAt: new Date(checkedAt), statusCommentId: null,
-      });
+      }, { actor: "carrier" });
       if (saved?.id !== id || saved.orderStatus !== orderStatus) throw new Error("Tracking transition was not saved");
       const stamp = statusStamp(saved);
       await tracking.update({ status_stamp: stamp, pending_header: stamp, failed_for: null });
@@ -156,7 +158,7 @@ const pollOrder = async (strapi, id, options, summary) => {
     const snapshot = await claim(strapi, id, now(), options);
     if (!snapshot || signal?.aborted) return { outcome: "skipped", rows };
     rows = await getDocuments({
-      apiKey, shipments: snapshot.state.shipments, phoneNumber: snapshot.order.phoneNumber, signal, fetchImpl,
+      apiKey, shipments: snapshot.state.shipments, phoneNumber: deliveryRecipient(snapshot.order).phoneNumber, signal, fetchImpl,
     });
     if (signal?.aborted) return { outcome: "skipped", rows };
     const outcome = await reconcile(strapi, snapshot, rows, options, summary);

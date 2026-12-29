@@ -23,7 +23,7 @@ import { CategoryLogosProvider } from "@/lib/categoryLogosContext";
 import { ApolloWrapper } from "@/lib/client";
 import { pickClientMessages } from "@/lib/clientMessages";
 import { LIST_VIEW_SCRIPT } from "@/lib/listView";
-import { accountEnabled } from "@/lib/strapi";
+import { accountEnabled, orderPortalEnabled } from "@/lib/strapi";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
@@ -64,6 +64,7 @@ export default async function RootLayout(
                   <SidebarPanel
                     isCloseBanner={isCloseBanner}
                     account={accountEnabled()}
+                    orders={orderPortalEnabled()}
                   />
                 </MenuOpenProvider>
               </CategoryLogosProvider>

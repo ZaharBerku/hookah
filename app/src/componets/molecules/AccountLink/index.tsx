@@ -17,4 +17,19 @@ const AccountLink = () => {
   );
 };
 
-export { AccountLink };
+const OrdersLink = () => {
+  const t = useTranslations("A11y");
+  return (
+    <Link
+      href="/orders"
+      prefetch={false}
+      aria-label={t("orders")}
+      title={t("orders")}
+      className="hidden p-2 text-white md:block"
+    >
+      <Icon type="TruckIcon" className="h-7 w-7" />
+    </Link>
+  );
+};
+
+export { AccountLink, OrdersLink };

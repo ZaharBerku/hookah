@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { EVENT, INDEX, portalApp } from "./support/portal.mjs";
-import { CONFIRMED, DONE, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
+import { EVENT, INDEX, SCOPES, portalApp } from "./support/portal.mjs";
+import { CONFIRMED, DONE, ORDER_UID, PROCESSING, SHIPPED } from "./order-fixtures.mjs";
 
 let app;
 before(async () => {
@@ -203,7 +203,8 @@ test("carrier HTTP updates perform a verified transition on a portal order", asy
   const { f, strapi } = app;
   const ttn = "20500000050100";
   const secret = "trackedTest12345".repeat(2);
-  const saved = await (await app.prepare({ phone: "+380 50 000 00 00" })).submit();
+  const attempt = await app.prepare({ phone: "+380 50 000 00 00" });
+  const saved = await attempt.submit();
   const id = Number(saved.receipt.transaction_id);
   const at = Date.parse("2026-12-20T12:00:00Z");
   await f.orders().where({ id }).update({ created_at: new Date("2026-12-18T09:00:00Z") });
@@ -211,23 +212,36 @@ test("carrier HTTP updates perform a verified transition on a portal order", asy
   await f.db(SHIPMENTS).insert({ order_id: id, slot: 1, ttn });
   strapi.config.set("order-tracking", { mode: "live", verified: true, apiKey: "test-key", webhookSecret: secret });
   strapi.config.set("order-telegram", { publicUrl: "https://shop.example.test" });
-  let delivered = false;
+  let code = 1;
   const fetchImpl = async (url) => url.startsWith("https://api.novapost.com/") ? new Response(null, { status: 503 })
     : Response.json({ success: true, data: [{
-      Number: ttn, StatusCode: delivered ? 9 : 1, OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "",
+      Number: ttn, StatusCode: code, OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "",
       DateCreated: "18-12-2026 13:00:00", PhoneRecipient: "380500000000",
-      RecipientDateTime: delivered ? "20.12.2026 12:00:00" : "",
+      RecipientDateTime: code === 9 ? "20.12.2026 12:00:00" : "",
     }] });
   try {
     const scheduler = startTracking(strapi, { now: () => at, fetchImpl });
     await scheduler.tick();
     assert.equal((await f.orderRow({ id })).status, PROCESSING);
-    delivered = true;
-    assert.equal((await post("order-tracking/webhook", { number: ttn }, { "x-np-key": secret })).status, 200);
-    await scheduler.tick();
+    for (const [next, status] of [[5, SHIPPED], [9, DONE]]) {
+      code = next;
+      assert.equal((await post("order-tracking/webhook", { number: ttn }, { "x-np-key": secret })).status, 200);
+      await scheduler.tick();
+      assert.equal((await f.orderRow({ id })).status, status);
+    }
     const row = await f.orderRow({ id });
-    assert.equal(row.status, DONE);
-    assert.equal(row.revision, 2);
+    assert.equal(row.revision, 3);
+    await f.updateOrder({ documentId: row.document_id }, { orderStatus: CONFIRMED });
+    const changes = await strapi.db.query(EVENT).findMany({
+      where: { orderDocumentId: row.document_id, kind: "status" }, orderBy: { revision: "asc" },
+    });
+    assert.deepEqual(changes.map(({ actor }) => actor), ["carrier", "carrier", "admin"]);
+    const detail = await app.post("query", {
+      kind: "detail", ref: saved.ref, sessionDigest: attempt.guest,
+    }, await app.makeToken(SCOPES));
+    assert.equal(detail.status, 200);
+    assert.deepEqual(detail.body.timeline.map(({ status, source }) => [status, source]),
+      [[PROCESSING, "guest"], [SHIPPED, "carrier"], [DONE, "carrier"], [CONFIRMED, "admin"]]);
   } finally {
     await stopTracking(strapi);
     strapi.config.set("order-tracking", {});
@@ -249,4 +263,98 @@ test("the storefront review HTTP route recognizes a completed portal purchase wi
   assert.equal(review.rating, 5);
   assert.equal(review.order, undefined);
   assert.equal(review.phone, undefined);
+});
+
+test("early Telegram approval is recovered on registration in both notification protocols", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { load, SRC } = await import("./support/storefront-modules.mjs");
+  const { buildStoredOrderPosts } = load(join(SRC, "lib/orderNotifier.ts"));
+  const { fakeClient } = await import("./support/telegram-client.mjs");
+  const { resetOrderTelegramHandler } = await import("../src/order-telegram/webhook.js");
+  const { strapi, f } = app;
+  const config = {
+    botToken: "test-token", webhookSecret: "test-secret", channelId: "-1001000000001",
+    groupId: "-1001000000002", publicUrl: "https://admin.example.test", timeoutMs: 1000,
+  };
+  const bearer = await app.makeToken(["api::order.order.claimNotification", "api::order.order.markNotified"]);
+  const client = fakeClient();
+  const fixture = (name) => JSON.parse(readFileSync(new URL("./fixtures/order-telegram/" + name + ".json", import.meta.url)));
+  const send = async (update) => {
+    const response = await post("order-telegram/webhook", update, { "x-telegram-bot-api-secret-token": config.webhookSecret });
+    assert.equal(response.status, 200);
+    await strapi.db.settleTransactionHooks();
+  };
+  let seq = 86100;
+  try {
+    strapi.config.set("order-telegram", config);
+    strapi.orderTelegramClient = client;
+    resetOrderTelegramHandler(strapi);
+    for (const [portal, multi] of [[false, false], [true, false], [true, true]]) {
+      const product = await f.catalog.coal(6);
+      const items = [{ compositeId: product.compositeId, quantity: 1 }];
+      for (let i = 0; multi && i < 15; i++) {
+        const line = await f.createProduct({ name: "Item " + i + " " + "ж".repeat(230), stock: 10 });
+        items.push({ compositeId: line.compositeId, quantity: 1 });
+      }
+      const attempt = portal && await app.prepare({ items, expectedTotal: 100 * items.length });
+      const saved = attempt && await attempt.submit();
+      const id = portal ? Number(saved.receipt.transaction_id) : (await f.createOrder(items, {
+        lastName: "Buyer", phoneNumber: "+380500000000", address: "City", department: "Branch 1",
+      })).id;
+      const order = await strapi.db.query(ORDER_UID).findOne({ where: { id } });
+      const staff = async (path, body) => {
+        const result = await post("orders/" + id + "/" + path, body, { authorization: "Bearer " + bearer });
+        assert.equal(result.status, 200);
+        return (await result.json()).data;
+      };
+      const parts = buildStoredOrderPosts(order, id);
+      if (multi) assert.ok(parts.length > 1);
+      const delivery = { version: 1, owner: "local-approval-test" };
+      const claim = await staff("claim-notification", multi ? { delivery: { ...delivery, parts } } : {});
+      const messageId = ++seq;
+      const copy = fixture("automatic-copy");
+      copy.update_id = ++seq;
+      copy.message.message_id = ++seq;
+      copy.message.forward_origin.message_id = messageId;
+      await send(copy);
+      const command = fixture("admin-comment");
+      command.update_id = ++seq;
+      Object.assign(command.message, { message_id: ++seq, message_thread_id: copy.message.message_id, text: "👌" });
+      await send(command);
+      assert.equal((await f.orderRow({ id })).status, PROCESSING);
+      if (multi) {
+        let step = claim.delivery;
+        for (let i = 0; i < parts.length; i++) {
+          const result = await staff("claim-notification", { delivery: {
+            ...delivery, id: step.id, part: step.part, outcome: "sent", messageId: i ? ++seq : messageId,
+            ...(i + 1 < parts.length && { more: true }),
+          } });
+          step = result.delivery;
+        }
+      } else {
+        await staff("mark-notified", { posts: [{ ...parts[0], messageId }] });
+      }
+      await strapi.db.settleTransactionHooks();
+      assert.equal((await f.orderRow({ id })).status, CONFIRMED);
+      await send(command);
+      const events = await strapi.db.query(EVENT).findMany({ where: { orderDocumentId: order.documentId, kind: "status" } });
+      assert.deepEqual(events.map((event) => event.actor), portal ? ["command"] : []);
+      if (portal) {
+        const detail = await app.post("query", {
+          kind: "detail", ref: saved.ref, sessionDigest: attempt.guest,
+        }, await app.makeToken(SCOPES));
+        assert.equal(detail.status, 200);
+        assert.deepEqual(detail.body.timeline.map(({ status, source }) => [status, source]),
+          [[PROCESSING, "guest"], [CONFIRMED, "command"]]);
+      }
+      assert.ok((await f.stock(product)).every((n) => n === 5));
+      assert.equal(client.calls.some(({ params }) =>
+        params.reply_parameters?.message_id === command.message.message_id && /Не вдалося/.test(params.text)), false);
+    }
+  } finally {
+    resetOrderTelegramHandler(strapi);
+    delete strapi.orderTelegramClient;
+    strapi.config.set("order-telegram", {});
+  }
 });

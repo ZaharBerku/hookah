@@ -39,10 +39,11 @@ async function guestPurchases({ strapi, trx, guestDigest }, phone, refs) {
   return rows.filter((row) => normalizeBuyerPhone(row.phone) === phone);
 }
 
-async function readHistory(actor) {
+async function readHistory(actor, eligibleOnly = false) {
+  if (typeof eligibleOnly !== "boolean") throw invalid();
   const { strapi, trx, customerId } = actor;
   const { phoneRevision, phoneE164 } = await profile(strapi, customerId);
-  const orders = await owned(trx, customerId).select(card);
+  const orders = eligibleOnly ? [] : await owned(trx, customerId).select(card);
   const eligible = await guestPurchases(actor, phoneE164);
   return { phoneRevision, orders, eligible: eligible.map(({ ref, number, createdAt }) => ({ ref, number, createdAt })) };
 }

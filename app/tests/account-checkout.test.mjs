@@ -1306,6 +1306,9 @@ function receipt(t, data) {
       );
       const view = { dismiss: modal.props.onClose };
       walk(modal, (node) => {
+        if (node.type === "button" && node.props.children === "viewOrder") {
+          view.open = node.props.onClick;
+        }
         if (node.type === "button") view.back = node.props;
         if (node.type === "after-order") view.review = node.props;
       });
@@ -1313,6 +1316,30 @@ function receipt(t, data) {
     }
   };
 }
+
+test("opening support in an order dismisses the global completion without redirecting home", (t) => {
+  const receiptModal = receipt(t, { orderRef: "z".repeat(43) });
+  receiptModal.view().open();
+  const runner = createHookRunner();
+  t.after(runner.unmount);
+  const { OrderDialog } = createLoader({
+    react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/utils/navigation": { Link: "a" },
+    "@/hooks/useOrderView": { useOrderView: () => ({}) },
+    "@/componets/atoms/Modal": {
+      Modal: Object.assign(() => null, { Header: "header" })
+    },
+    "../OrderHistory/OrderFacts": {},
+    "./OrderActions": {}
+  })(resolve(src, "componets/organisms/OrderDialog/index.tsx"));
+  const props = receiptModal.view().review;
+  const dialog = runner.render(() => OrderDialog(props));
+  walk(dialog, (node) => {
+    if (node.props?.href === "/contacts") node.props.onClick();
+  });
+  assert.deepEqual(receiptModal.events, ["close"]);
+});
 
 test("return and dismissal wait for an accepted profile save, then allow leaving even on failure", async (t) => {
   const write = deferred();
@@ -1385,4 +1412,23 @@ test("unknown, unauthorized and incompatible responses keep the pending checkout
     assert.equal(checkout.helpers.readPendingOrderKey(), old, error);
   }
   assert.equal(checkout.events.filter((e) => e === "/api/sendOrder").length, 5);
+});
+
+test("completion keeps the exact accepted reference for the dialog and no profile data on replay", async (t) => {
+  const checkout = activeCheckout(t);
+  const ref = "p".repeat(43);
+  checkout.answers.push(Response.json({ ok: true, receipt: {}, ref }));
+  await checkout.submit();
+  assert.equal(checkout.completion()?.orderRef, ref);
+  assert.equal(checkout.completion()?.details.owner, "one");
+  checkout.answers.push(
+    Response.json({ ok: true, receipt: {}, ref, replayed: true })
+  );
+  await checkout.submit();
+  assert.equal(checkout.completion()?.orderRef, ref);
+  assert.equal(checkout.completion()?.details, undefined);
+  assert.equal(
+    checkout.events.filter((value) => value === "purchase").length,
+    1
+  );
 });

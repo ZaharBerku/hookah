@@ -13,8 +13,12 @@ import ts from "typescript";
 
 import { load, src } from "./helpers/load-ts.mjs";
 
-const { ACCOUNT_MESSAGE_PATHS, CLIENT_MESSAGE_PATHS, pickClientMessages } =
-  load(resolve(src, "lib/clientMessages.ts"));
+const {
+  ACCOUNT_MESSAGE_PATHS,
+  ORDER_MESSAGE_PATHS,
+  CLIENT_MESSAGE_PATHS,
+  pickClientMessages
+} = load(resolve(src, "lib/clientMessages.ts"));
 const readMessages = (locale) =>
   JSON.parse(
     readFileSync(new URL(`../messages/${locale}.json`, import.meta.url), "utf8")
@@ -27,7 +31,11 @@ const picked = Object.fromEntries(
 const messagesFor = (locale, where = "") =>
   /^componets\/(organisms|pages)\/Account/.test(where)
     ? pickClientMessages(messages[locale], ACCOUNT_MESSAGE_PATHS)
-    : picked[locale];
+    : /^componets\/(organisms\/Order(History|Dialog)|pages\/OrdersPage)/.test(
+          where
+        )
+      ? pickClientMessages(messages[locale], ORDER_MESSAGE_PATHS)
+      : picked[locale];
 
 const lookup = (tree, path) =>
   path
@@ -411,6 +419,7 @@ test("client messages leave the server-only texts out", () => {
       "Metadata",
       "Account",
       "AccountAuth",
+      "Orders",
       "AgeGate"
     ]) {
       assert.equal(picked[locale][namespace], undefined, namespace);

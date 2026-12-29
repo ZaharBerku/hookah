@@ -1,10 +1,10 @@
 import { Button } from "@/componets/atoms/Button";
 import { Modal } from "@/componets/atoms/Modal";
-import type { CompletionProps } from "@/componets/organisms/AccountCheckout/AfterOrder";
 import { NextIntlClientProvider, useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
 import { FC, useEffect, useId, useState } from "react";
 
+import type { OrderConfirmation } from "@/lib/customerDelivery";
 import { useRouter } from "@/utils/navigation";
 
 const AfterOrder = dynamic(() =>
@@ -13,8 +13,14 @@ const AfterOrder = dynamic(() =>
   )
 );
 
+const OrderDialog = dynamic(() =>
+  import("@/componets/organisms/OrderDialog").then(
+    (module) => module.OrderDialog
+  )
+);
+
 export interface ModalCompletionOrderProps {
-  data?: CompletionProps;
+  data?: OrderConfirmation & { signingIn: () => void };
   onClose: () => void;
   open: boolean;
 }
@@ -29,6 +35,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
   const t = useTranslations("CheckOut");
   const router = useRouter();
   const [pending, setPending] = useState(data?.result);
+  const [showOrder, setShowOrder] = useState(false);
   useEffect(() => {
     if (!pending) return;
     let current = true;
@@ -45,6 +52,21 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
     onClose();
   };
   const dismiss = data && pending ? undefined : handleReturnToShopping;
+  if (open && showOrder && data?.orderRef)
+    return (
+      <NextIntlClientProvider
+        locale={locale}
+        timeZone="Europe/Kyiv"
+        messages={data.messages}
+      >
+        <OrderDialog
+          orderRef={data.orderRef}
+          sessionVersion={data.details?.owner}
+          onClose={() => setShowOrder(false)}
+          onNavigate={onClose}
+        />
+      </NextIntlClientProvider>
+    );
 
   return (
     <Modal
@@ -52,7 +74,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
       classes={{
         wrapper: "ph-no-capture ph-mask rr-block",
         container:
-          "flex flex-col items-center w-full gap-6 max-w-xl [&>*]:shrink-0"
+          "flex flex-col items-center w-full gap-6 max-w-xl md:!max-h-[90dvh] [&>*]:shrink-0"
       }}
       open={open}
       onClose={dismiss}
@@ -81,7 +103,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
           {t("accepted")} <br /> {t("managerContact")}
         </h2>
       </Modal.Body>
-      {data && (
+      {data?.details && (
         <div className="w-full">
           <NextIntlClientProvider
             locale={locale}
@@ -91,6 +113,17 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
             <AfterOrder {...data} onSaving={setPending} />
           </NextIntlClientProvider>
         </div>
+      )}
+      {data?.orderRef && (
+        <Button
+          type="button"
+          color="second"
+          disabled={!dismiss}
+          full
+          onClick={() => setShowOrder(true)}
+        >
+          {t("viewOrder")}
+        </Button>
       )}
       <Modal.Footer className="flex gap-2.5 w-full">
         <Button onClick={dismiss} disabled={!dismiss} full>

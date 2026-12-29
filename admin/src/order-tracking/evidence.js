@@ -1,5 +1,6 @@
 "use strict";
 
+const { deliveryRecipient } = require("../order-portal/recipient");
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
 const {
@@ -183,7 +184,7 @@ const assess = (order, row, now, previous, key = recipientKey(order)) => {
   const stage = stageOf(order, row, now);
   if (BLOCKED.has(stage)) return { stage };
   const direct = ["created", "accepted", "delivered"].includes(stage);
-  const checks = recipientChecks(order, row);
+  const checks = recipientChecks(deliveryRecipient(order), row);
   for (const [field, result] of Object.entries(checks)) {
     if (result === "mismatch") conflicts[field] = key;
     if (result === "masked") masked.add(field);

@@ -1194,3 +1194,33 @@ test("a rejected tracking commit does not announce a delivery", { skip: dialect 
     await f.db.raw("drop function reject_tracking()");
   }
 });
+
+test("other recipient, two parcels use that phone, name and evidence across sync and progress", async () => {
+  const { order, first, second } = await splitOrder();
+  const who = { name: "Alex", lastName: "Reed", phone: "+380 67 333 22 11" };
+  await f.orders().where({ id: order.id }).update({ other_recipient: JSON.stringify(who) });
+  const observed = [];
+  const rows = (code) => [first, second].map((n, i) =>
+    row(n, i ? code : 9, { ...direct, PhoneRecipient: "380673332211", RecipientFullName: "Reed Alex" }));
+  await poll(rows(5), (_, { body }) => observed.push(...JSON.parse(body).methodProperties.Documents));
+  assert.deepEqual(observed.map((doc) => doc.Phone), ["380673332211", "380673332211"]);
+  assert.equal((await progress(order)).delivered, 1);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  await f.orders().where({ id: order.id }).update({ phone_number: "380670000001" });
+  assert.equal((await progress(order)).delivered, 1);
+  await f.orders().where({ id: order.id }).update({ other_recipient: null });
+  assert.equal((await progress(order)).delivered, 0);
+  await f.orders().where({ id: order.id }).update({ other_recipient: JSON.stringify(who) });
+  next();
+  await poll(rows(9));
+  assert.equal(await f.statusOf(order), DONE);
+});
+
+test("legacy recipient key remains identical without a distinct recipient", async () => {
+  const { createHash } = await import("node:crypto");
+  const buyer = { name: "Buyer", lastName: null, phoneNumber: phone, address: "City", department: "Branch 1" };
+  const before = createHash("sha256").update(JSON.stringify(["Buyer", null, phone, "City", "Branch 1", null, null, null, null])).digest("hex");
+  assert.equal(recipientKey(buyer), before);
+  assert.equal(recipientKey({ ...buyer, otherRecipient: null }), before);
+  assert.notEqual(recipientKey({ ...buyer, otherRecipient: { name: "Ben", phone } }), before);
+});

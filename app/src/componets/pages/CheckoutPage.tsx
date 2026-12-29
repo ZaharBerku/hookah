@@ -38,7 +38,7 @@ import {
   type OrderIdentity,
   type PendingOrder,
   readPendingOrder,
-  savePendingOrderKey
+  savePendingOrder
 } from "@/utils/helpers/pendingOrder";
 import { modalNames } from "@/utils/variables";
 
@@ -134,7 +134,7 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
       const replayOnly =
         !matches() ||
         cart.hasUnavailableItems ||
-        Boolean(pending && !pending.identity && promo.cost);
+        Boolean(pending && (!pending.identity || pending.replayOnly));
       if (!pending && replayOnly) {
         clearPendingOrderKey();
         notifyUnconfirmed();
@@ -144,8 +144,12 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         pending && !pending.identity
           ? { items: cart.orderItems, promocode: promo.name || undefined }
           : confirmed;
-      attempt.current = { key, identity: order };
-      savePendingOrderKey(key, order);
+      const sentAt = Date.now();
+      const startedAt = replayOnly
+        ? Math.min(pending?.startedAt ?? sentAt, sentAt)
+        : sentAt;
+      attempt.current = { key, identity: order, startedAt, replayOnly };
+      savePendingOrder(attempt.current);
       const response = await fetch("/api/sendOrder", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -164,7 +168,12 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
           ? formatRetryTime(result.retryAfterSeconds, locale)
           : null;
       setLimitedUntil(retryTime);
-      if (!shouldKeepIdempotencyKey(response.status, result.error)) {
+      const keepKey = shouldKeepIdempotencyKey(
+        response.status,
+        result.error,
+        sentAt - startedAt
+      );
+      if (!keepKey) {
         attempt.current = null;
         clearPendingOrderKey();
       }
@@ -231,6 +240,10 @@ const CheckoutPage = observer(({ ordersPaused = false }: CheckoutPageProps) => {
         );
       } else if (result.error === "ORDER_FAILED") {
         toast.error(t("CheckOut.previousFailed"));
+      } else if (result.error === "ORDER_NOT_FOUND") {
+        toast.error(
+          t(keepKey ? "CheckOut.retryShortly" : "CheckOut.previousFailed")
+        );
       } else if (result.error === "IDEMPOTENCY_CONFLICT") {
         toast.error(
           t("CheckOut.alreadyAccepted", { orderId: result.orderId }),

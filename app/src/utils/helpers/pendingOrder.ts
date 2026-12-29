@@ -18,7 +18,12 @@ export type OrderIdentity = {
   promoQuoteId?: string;
 };
 
-export type PendingOrder = { key: string; identity?: OrderIdentity };
+export type PendingOrder = {
+  key: string;
+  identity?: OrderIdentity;
+  startedAt?: number;
+  replayOnly?: boolean;
+};
 
 const orderIdentity = (value?: OrderIdentity): OrderIdentity | undefined => {
   if (!Array.isArray(value?.items)) return;
@@ -32,28 +37,44 @@ const orderIdentity = (value?: OrderIdentity): OrderIdentity | undefined => {
   };
 };
 
+const pendingOrder = ({
+  key,
+  identity,
+  startedAt,
+  replayOnly
+}: PendingOrder): PendingOrder => ({
+  key,
+  identity: orderIdentity(identity),
+  ...(typeof startedAt === "number" &&
+    Number.isSafeInteger(startedAt) &&
+    startedAt >= 0 && { startedAt }),
+  ...(replayOnly === true && { replayOnly })
+});
+
 export const readPendingOrder = (): PendingOrder | null =>
   withStorage<PendingOrder | null>(() => {
     const raw = window.sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
-    const { key, identity } = JSON.parse(raw);
-    if (typeof key === "string")
-      return { key, identity: orderIdentity(identity) };
+    const value = JSON.parse(raw);
+    if (typeof value?.key === "string") return pendingOrder(value);
     window.sessionStorage.removeItem(STORAGE_KEY);
     return null;
   }, null);
 
 export const readPendingOrderKey = () => readPendingOrder()?.key ?? null;
 
-export const savePendingOrderKey = (key: string, identity?: OrderIdentity) =>
+export const savePendingOrder = (attempt: PendingOrder) =>
   withStorage(
     () =>
       window.sessionStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ key, identity: orderIdentity(identity) })
+        JSON.stringify(pendingOrder(attempt))
       ),
     undefined
   );
+
+export const savePendingOrderKey = (key: string, identity?: OrderIdentity) =>
+  savePendingOrder({ key, identity });
 
 export const clearPendingOrderKey = () =>
   withStorage(() => window.sessionStorage.removeItem(STORAGE_KEY), undefined);

@@ -25,7 +25,8 @@ import type { StrapiGraphqlError, StrapiGraphqlResponse } from "@/lib/strapi";
 import {
   getAvailableQuantity,
   MAX_ITEM_QUANTITY,
-  MAX_ORDER_ITEMS
+  MAX_ORDER_ITEMS,
+  RESERVATION_WINDOW_MS
 } from "@/utils/helpers/stock";
 
 export { MAX_ORDER_ITEMS };
@@ -39,7 +40,6 @@ const COMPLETED_STATUSES = new Set([
   "Відправлено",
   "Vidpravleno"
 ]);
-const RESERVATION_WINDOW_MS = 2 * 60 * 1000;
 const REPLAY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const LOOKUP_FAILED = Symbol("LOOKUP_FAILED");
 
@@ -482,7 +482,7 @@ export const placeOrder = async (
   try {
     const existing = await findExistingOrder();
     if (existing === null) {
-      if (request.replayOnly) return fail(409, "ORDER_FAILED");
+      if (request.replayOnly) return fail(409, "ORDER_NOT_FOUND");
       slot = deps.rateLimit?.();
       if (slot && !slot.allowed) return rateLimited(slot);
     }

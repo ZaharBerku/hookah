@@ -896,6 +896,10 @@ test("an unreserved order past the reservation window is reported as failed", as
     status: 409,
     body: { error: "ORDER_FAILED" }
   });
+  assert.deepEqual(await placeOrder(request({ replayOnly: true }), deps()), {
+    status: 409,
+    body: { error: "ORDER_FAILED" }
+  });
   lookupResponse = lookupWith("2026-01-02T03:03:35.000Z");
   assert.deepEqual(await placeOrder(request(), deps()), {
     status: 409,
@@ -2851,7 +2855,7 @@ test("quoted attempts need a code and a valid confirmation and never create duri
   );
   assert.deepEqual(calls, []);
   const answer = await placeOrder(request({ replayOnly: true }), deps());
-  assert.equal(answer.body.error, "ORDER_FAILED");
+  assert.deepEqual(answer, { status: 409, body: { error: "ORDER_NOT_FOUND" } });
   assert.deepEqual(created(), []);
   assert.equal(calls.length, 1);
 });

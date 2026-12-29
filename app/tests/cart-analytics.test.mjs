@@ -1263,9 +1263,11 @@ test("quoted checkout keeps the accepted identity on a lost response even after 
   doc.answers.push(new TypeError("Failed to fetch"));
   await doc.submit();
   const session = window.sessionStorage;
-  const raw = session.getItem("pendingOrderKey");
+  const saved = JSON.parse(session.getItem("pendingOrderKey"));
+  assert.equal(Number.isSafeInteger(saved.startedAt), true);
+  assert.deepEqual(Object.keys(saved).sort(), ["identity", "key", "startedAt"]);
   assert.doesNotMatch(
-    raw,
+    JSON.stringify(saved.identity),
     /12345|123\.45|Kop|packing|purchasePrice|phone|Ivan|Petrenko|Branch/
   );
   assert.doesNotMatch(
@@ -1289,6 +1291,125 @@ test("quoted checkout keeps the accepted identity on a lost response even after 
   assert.equal(reloaded.requests[0].promoQuoteId, offer().quoteId);
   assert.equal(session.getItem("pendingOrderKey"), null);
   assert.equal(reloaded.events("purchase").length, 1);
+});
+
+const timedOut = { status: 502, body: { error: "UPSTREAM_ERROR" } };
+const missingOrder = { status: 409, body: { error: "ORDER_NOT_FOUND" } };
+const pendingOrder = () =>
+  JSON.parse(window.sessionStorage.getItem("pendingOrderKey"));
+
+async function quotedTimeout(storage) {
+  const doc = await checkoutWithBasket({
+    storage,
+    promoCookie: "WINTER",
+    preview: () => Response.json(offer())
+  });
+  doc.answers.push(timedOut);
+  await doc.submit();
+  assert.equal(doc.requests[0].promoQuoteId, offer().quoteId);
+  return doc;
+}
+
+test("a lookup miss after removing the code keeps the original order until its receipt arrives", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const doc = await quotedTimeout();
+  const original = doc.requests[0];
+  t.mock.timers.tick(3000);
+  doc.cart.promo.edit("");
+  assert.equal(doc.cart.amountWithDiscount, 640);
+  doc.answers.push(missingOrder);
+  await doc.submit();
+  assert.deepEqual(doc.requests[1], { ...original, replayOnly: true });
+  assert.equal(doc.toasts.at(-1), "CheckOut.retryShortly");
+  assert.equal(pendingOrder().key, original.idempotencyKey);
+  assert.equal(doc.events("purchase").length, 0);
+  const sold = {
+    ...receipt,
+    value: 366.9,
+    items: [{ ...receipt.items[0], price: 123.45 }, receipt.items[1]]
+  };
+  t.mock.timers.tick(15_000);
+  doc.answers.push({ status: 200, body: { ok: true, receipt: sold } });
+  await doc.submit();
+  assert.deepEqual(doc.requests[2], doc.requests[1]);
+  assert.deepEqual(
+    doc.events("purchase").map(({ value }) => value),
+    [366.9]
+  );
+  assert.equal(pendingOrder(), null);
+  assert.equal(doc.modal.opened.at(-1), "completed");
+});
+
+test("a lookup miss after reload releases a never-created order only after the last possible write and a fresh check", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const storage = memoryStorage();
+  const doc = await quotedTimeout(storage);
+  const original = doc.requests[0];
+  t.mock.timers.tick(110_000);
+  doc.answers.push(timedOut);
+  await doc.submit();
+  assert.deepEqual(doc.requests[1], original);
+  doc.cart.promo.edit("");
+  t.mock.timers.tick(15_000);
+  doc.answers.push(missingOrder);
+  await doc.submit();
+  assert.equal(doc.toasts.at(-1), "CheckOut.retryShortly");
+  const session = window.sessionStorage;
+  const reloaded = openDocument({ storage });
+  window.sessionStorage = session;
+  await reloaded.openCheckout();
+  t.mock.timers.tick(105_000);
+  const delayed = Promise.withResolvers();
+  reloaded.answers.push({ status: 409, body: delayed.promise }, missingOrder);
+  const check = reloaded.submit();
+  await setImmediate();
+  t.mock.timers.tick(1);
+  delayed.resolve(missingOrder.body);
+  await check;
+  assert.equal(reloaded.toasts.at(-1), "CheckOut.retryShortly");
+  assert.equal(pendingOrder().key, original.idempotencyKey);
+  await reloaded.submit();
+  assert.deepEqual(reloaded.requests, [
+    { ...original, replayOnly: true },
+    { ...original, replayOnly: true }
+  ]);
+  assert.equal(reloaded.toasts.at(-1), "CheckOut.previousFailed");
+  assert.equal(pendingOrder(), null);
+  reloaded.answers.push({ status: 200, body: { ok: true } });
+  await reloaded.submit();
+  const next = reloaded.requests[2];
+  assert.notEqual(next.idempotencyKey, original.idempotencyKey);
+  assert.equal(next.replayOnly, undefined);
+  assert.equal(next.promocode, undefined);
+  assert.equal(next.promoQuoteId, undefined);
+});
+
+test("a legacy key-only entry stays lookup-only with a frozen basket across reload until a definitive failure", async () => {
+  const storage = memoryStorage();
+  const doc = await checkoutWithBasket({ storage });
+  const session = window.sessionStorage;
+  const key = "old-key-only";
+  session.setItem("pendingOrderKey", JSON.stringify({ key }));
+  doc.answers.push(missingOrder);
+  await doc.submit();
+  const first = doc.requests[0];
+  assert.equal(first.idempotencyKey, key);
+  assert.equal(first.replayOnly, true);
+  assert.equal(doc.toasts.at(-1), "CheckOut.retryShortly");
+  const reloaded = openDocument({ storage });
+  window.sessionStorage = session;
+  await reloaded.openCheckout();
+  reloaded.answers.push(missingOrder, {
+    status: 409,
+    body: { error: "ORDER_FAILED" }
+  });
+  await reloaded.submit();
+  assert.deepEqual(reloaded.requests[0], first);
+  reloaded.cart.decrementNumberOfProductInCart("101-blend");
+  await reloaded.submit();
+  assert.deepEqual(reloaded.requests[1], first);
+  assert.equal(reloaded.toasts.at(-1), "CheckOut.previousFailed");
+  assert.equal(pendingOrder(), null);
 });
 
 test("quoted checkout waits for a current preview even on keyboard submit or a failed read", async () => {

@@ -7,6 +7,7 @@ import { load, src } from "./helpers/load-ts.mjs";
 const {
   clearPendingOrderKey,
   prepareOrderAttempt,
+  readPendingOrder,
   readPendingOrderKey,
   savePendingOrderKey
 } = load(resolve(src, "utils/helpers/pendingOrder.ts"));
@@ -47,6 +48,24 @@ test("a pending key does not expire before the server gives a final answer", (t)
     JSON.stringify({ key: "saved-with-time", savedAt: 1 })
   );
   assert.equal(readPendingOrderKey(), "saved-with-time");
+});
+
+test("lookup-only recovery retains the start time across reloads and ignores invalid timestamps", () => {
+  const saved = {
+    key: "old-attempt",
+    identity: { items: [{ compositeId: "10-bamboo", quantity: 2 }] },
+    startedAt: 1000,
+    replayOnly: true
+  };
+  storage.setItem("pendingOrderKey", JSON.stringify(saved));
+  const pending = readPendingOrder();
+  assert.equal(pending.startedAt, 1000);
+  assert.equal(pending.replayOnly, true);
+  for (const startedAt of [null, -1, "1000", 1.5, { phone: "private" }]) {
+    storage.setItem("pendingOrderKey", JSON.stringify({ ...saved, startedAt }));
+    assert.equal(readPendingOrder().startedAt, undefined);
+    assert.equal(readPendingOrderKey(), saved.key);
+  }
 });
 
 test("a corrupt entry is ignored", () => {

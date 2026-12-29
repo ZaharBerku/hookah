@@ -223,7 +223,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     } else if (outcome === "rejected") {
       if (result.recovered) await refreshPosts(orderId);
       else {
-        const text = shippingNote ? trackingReplies.closedNote : productProblems ? describeProductProblems(productProblems)
+        const text = refusal === "closedNote" ? trackingReplies.closedNote : productProblems ? describeProductProblems(productProblems)
           : problems?.length ? describeProblems(problems) : REPLIES[refusal] ?? REPLIES.noPositions;
         await reply(messageId, text, { privateReply: shippingNote });
       }

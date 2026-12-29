@@ -23,6 +23,7 @@ const guardedTypes = [...PRIVATE_TYPES, USER];
 
 const access = new AsyncLocalStorage();
 const withCustomerAccess = (action) => access.run(guardedTypes, action);
+const withEligibilityAccess = (action) => access.run([ELIGIBILITY], action);
 const roleMemberAccess = (_ctx, next) => access.run([USER], next);
 
 const guardCustomerData = (strapi) => {
@@ -58,5 +59,5 @@ const enabled = (strapi) => {
 
 module.exports = {
   USER, CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR, CLAIM, AUDIT, PRICE_RULE, ELIGIBILITY, QUOTE, PRICING, PROPOSAL, PENDING, PRIVATE_TYPES,
-  AccountError, enabled, guardCustomerData, roleMemberAccess, withCustomerAccess,
+  AccountError, enabled, guardCustomerData, roleMemberAccess, withCustomerAccess, withEligibilityAccess,
 };

@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { orderPatch } from "../src/admin/order-form.mjs";
 import { ORDER_CHANGE_UID, ORDER_COMMENT_UID } from "../src/api/order/utils/order-domain.js";
 import { claimDelivery } from "../src/order-telegram/delivery.js";
-import { CONFIRMED, DONE, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
+import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING, SHIPPED } from "./order-fixtures.mjs";
 import { portalApp, SCOPES } from "./support/portal.mjs";
 import { adminClient } from "./support/strapi.mjs";
 
@@ -82,8 +82,20 @@ test("the order editor only projects the proposal state for staff with access to
   assert.equal(data.proposalState, "pending");
   assert.equal(JSON.stringify(data).includes(proposal.proposalId), false);
   assert.doesNotMatch(JSON.stringify(data), /privateTerms|purchasePrice/);
-  assertStatusOnly((await request(clerk, "GET", path)).data, PROCESSING, 2, true);
-  await app.f.updateOrder({ id, documentId: row.document_id }, { orderStatus: DONE });
+  const initial = (await request(clerk, "GET", path)).data;
+  assertStatusOnly(initial, PROCESSING, 2, true);
+  const confirmed = (await request(clerk, "PUT", path, orderPatch(initial, { orderStatus: CONFIRMED }, initial))).data;
+  assertStatusOnly(confirmed, CONFIRMED, 3, true);
+  for (const [editor, orderStatus] of [[clerk, SHIPPED], [manager, DONE]]) {
+    const current = (await request(editor, "GET", path)).data;
+    const response = await editor("PUT", path, orderPatch(current, { orderStatus }, current));
+    assert.equal(response.status, 400);
+    assert.match(response.body.error.message, /review.*manager/i);
+    assert.doesNotMatch(JSON.stringify(response.body), /contact|proposal|totalKop|privateTerms|Buyer|phone|customerId/i);
+    assertStatusOnly((await request(clerk, "GET", path)).data, CONFIRMED, 3, true);
+  }
+  assert.equal((await request(manager, "GET", path)).data.proposalState, "pending");
+  await app.f.updateOrder({ id, documentId: row.document_id }, { orderStatus: CANCELLED });
   assert.equal((await request(manager, "GET", path)).data.proposalState, "superseded");
 });
 

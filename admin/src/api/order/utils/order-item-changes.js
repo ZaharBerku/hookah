@@ -1,6 +1,6 @@
 "use strict";
 
-const { readPricing } = require("../../../customer-account/pricing-snapshot");
+const { basketRefusal, currentSale } = require("../../../order-portal/fulfillment");
 const { availableItems } = require("./order-pricing");
 const { proposeChange, commitPricing, sameOffer, missingStock, saveMissingStock, applyShortages } = require("../../../order-portal/changes");
 const { revisedPricing, variants } = require("../../../order-portal/pricing");
@@ -30,7 +30,7 @@ const {
   publishStockMove,
   priceAddedItems,
 } = require("./order-stock");
-const { ORDER_REFRESH_UID, REASON, isClosed } = require("./order-domain");
+const { ORDER_REFRESH_UID, REASON } = require("./order-domain");
 const {
   getChangeTables,
   readChanges,
@@ -511,8 +511,9 @@ const changeOrderItems = async (
       }
       const stacks = outstandingRemovals(log);
       const c = orders.columns;
-      const sale = row[c.checkoutVersion] === 2 && await readPricing(strapi, row[c.documentId], row[c.contentRevision]);
-      if (sale && isClosed(row[c.orderStatus])) return done({ outcome: "rejected" });
+      const sale = await currentSale(strapi, context);
+      const refusal = sale && await basketRefusal(strapi, context);
+      if (refusal) return done({ outcome: "rejected", refusal });
       if (approval && !sale) return done({ outcome: "stale" });
       const state = await readPositions(context, stacks, log, sale);
       if (state.edited) return done({ outcome: "edited" });
@@ -572,7 +573,7 @@ const changeOrderItems = async (
           const replaced = current.flatMap(({ productDocumentId, variantKey }, i) => {
             const original = sale.privateTerms.lines[records[i].position - 1];
             return original?.productDocumentId === productDocumentId && original.variantKey === variantKey
-              ? [] : [{ compositeId: requested[i].compositeId, code: "missing" }];
+              ? [] : [{ compositeId: requested[i].compositeId, code: "changed" }];
           });
           if (replaced.length) return unavailable(replaced);
           if (reserved) for (const record of records) Object.assign(record, { stockEffect: "reserved", move: "reserve" });
@@ -670,6 +671,8 @@ const consumeOrderStock = async (strapi, orderId, { at } = {}) => {
     if (row[orders.columns.orderStatus] === CANCELLED_STATUS) {
       return { unmatched: [], zeroed: [] };
     }
+    const refusal = await currentSale(strapi, context) && await basketRefusal(strapi, context);
+    if (refusal) return { refusal };
     const lines = listOf(row[orders.columns.order]) ?? [];
     const outcomes = new Map();
     const items = lines
@@ -716,7 +719,7 @@ const consumeOrderStock = async (strapi, orderId, { at } = {}) => {
     return { unmatched, zeroed };
   });
   if (result === null) throw new Error(`Order ${orderId} was not found`);
-  return { unmatched: result.unmatched, zeroed: result.zeroed };
+  return result;
 };
 
 const loadOrderView = async (strapi, orderId, db = strapi.db.connection) => {

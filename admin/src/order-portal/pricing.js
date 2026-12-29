@@ -5,6 +5,7 @@ const { costTerms, costOrderItems } = require("../api/order/utils/order-cost");
 const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
 const { readProducts, isEligible } = require("../customer-account/eligibility");
 const { purchaseOf, costIssue } = require("../customer-account/purchase");
+const { withEligibilityAccess } = require("../customer-account/types");
 const { hash } = require("./types");
 
 function freezePromo(strapi, promo) {
@@ -19,7 +20,8 @@ function freezePromo(strapi, promo) {
 }
 
 async function variants(strapi, items, rows, trx) {
-  const reviews = await readProducts(strapi, items.map(({ product }) => product.documentId), trx);
+  const ids = items.map(({ product }) => product.documentId);
+  const reviews = await withEligibilityAccess(() => readProducts(strapi, ids, trx));
   return reviews.map(({ product, productDocumentId, eligibility }) => {
     const identity = product ?? rows.filter((row) => row.publishedAt && row.documentId === productDocumentId)
       .map((row) => [row.locale, row.name, row.compositeId, row.odId, row.category?.documentId]).sort();

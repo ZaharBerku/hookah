@@ -27,6 +27,7 @@ const ERROR_CODES = {
   promocodeMinimum: "PROMOCODE_MIN_AMOUNT",
   promocodeChanged: "PROMOCODE_CHANGED",
   stockBusy: "STOCK_BUSY",
+  dispatchBlocked: "ORDER_DISPATCH_BLOCKED",
   orderLimit: "ORDER_LIMIT",
 };
 

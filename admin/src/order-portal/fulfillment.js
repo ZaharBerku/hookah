@@ -1,0 +1,94 @@
+"use strict";
+
+const { ORDER_REFRESH_UID, STATUS, isDispatched } = require("../api/order/utils/order-domain");
+const { readPricing } = require("../customer-account/pricing-snapshot");
+const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
+const { verifiedRecipient } = require("../order-tracking/evidence");
+const { SHIPMENTS } = require("../order-tracking/store");
+const { recordChange } = require("./events");
+const { EVENT } = require("./types");
+
+const currentSale = (strapi, { row, orders: { columns: c } }) =>
+  row[c.checkoutVersion] === 2 && readPricing(strapi, row[c.documentId], row[c.contentRevision]);
+
+const latestProposal = (strapi, orderDocumentId) => withCustomerAccess(() => strapi.db.query(PROPOSAL).findOne({
+  where: { orderDocumentId }, orderBy: { revision: "desc" }, select: ["id", "state", "payload"],
+}));
+
+const unresolved = (proposal) => proposal?.state === "pending" || !!proposal?.payload.missing?.length;
+
+async function dispatchHeld(strapi, { row, orders: { columns: c } }) {
+  return row[c.checkoutVersion] === 2 && unresolved(await latestProposal(strapi, row[c.documentId]));
+}
+
+const handoff = (event) => event.kind === "handoff" ||
+  (event.kind === "status" && event.actor === "carrier" && isDispatched(event.orderStatus));
+
+const carrierEvents = (strapi, orderDocumentId) => withCustomerAccess(() => strapi.db.query(EVENT).findMany({
+  where: { orderDocumentId, actor: "carrier" }, select: ["orderDocumentId", "kind", "actor", "orderStatus"],
+}));
+
+async function shipmentRestrictions(strapi, trx, orders) {
+  const restrictions = new Map();
+  if (!orders.length) return restrictions;
+  const documents = new Map(orders.map(({ id, documentId }) => [id, documentId]));
+  const assigned = await trx(SHIPMENTS).whereIn("order_id", [...documents.keys()]).distinct().pluck("order_id");
+  for (const id of assigned) restrictions.set(documents.get(id), "basketTracked");
+  const history = await carrierEvents(strapi, { $in: [...documents.values()] });
+  for (const event of history) {
+    if (handoff(event)) restrictions.set(event.orderDocumentId, "basketDispatched");
+  }
+  return restrictions;
+}
+
+async function basketRefusal(strapi, { trx, row, orders: { columns: c }, orderId }) {
+  const status = row[c.orderStatus];
+  if (status === STATUS.cancelled) return "orderCancelled";
+  if (status === STATUS.done) return "orderDone";
+  if (status === STATUS.shipped) return "basketDispatched";
+  const documentId = row[c.documentId];
+  return (await shipmentRestrictions(strapi, trx, [{ id: orderId, documentId }])).get(documentId);
+}
+
+const verifiedHandoff = (shipments, key, now) => shipments.some((shipment) => {
+  const { carrier } = shipment;
+  return shipment.collectedFor === key || (carrier?.recipientKey === key &&
+    Number.isSafeInteger(carrier.checkedAt) && carrier.checkedAt > 0 && carrier.checkedAt <= now &&
+    ["accepted", "delivered"].includes(carrier.stage) && verifiedRecipient(shipment, key));
+});
+
+// Corrections can erase a parcel. Keep the first verified handoff independently of its current number.
+async function recordHandoff(strapi, context, observed) {
+  const { row, orders: { columns: c }, orderId } = context;
+  const documentId = row[c.documentId];
+  if (row[c.checkoutVersion] !== 2) return;
+  const history = await carrierEvents(strapi, documentId);
+  if (history.some(({ kind }) => kind === "handoff") || (!observed && !history.some(handoff))) return;
+  if (!await currentSale(strapi, context)) return;
+  const latest = await latestProposal(strapi, documentId);
+  if (unresolved(latest)) {
+    await withCustomerAccess(() => strapi.db.query(PROPOSAL).update({
+      where: { id: latest.id },
+      data: { state: latest.state === "pending" ? "superseded" : latest.state, payload: { ...latest.payload, reconcile: true } },
+    }));
+    await strapi.service(ORDER_REFRESH_UID).schedule(context, orderId, { proposal: true });
+  }
+  await recordChange(strapi, context, "handoff", "carrier");
+}
+
+async function retireTrackedProposal(strapi, context) {
+  const { row, orders: { columns: c }, orderId } = context;
+  if (row[c.checkoutVersion] !== 2) return;
+  const { count } = await withCustomerAccess(() => strapi.db.query(PROPOSAL).updateMany({
+    where: { orderDocumentId: row[c.documentId], state: "pending" }, data: { state: "superseded" },
+  }));
+  if (count) {
+    await recordChange(strapi, context, "proposal", "command");
+    await strapi.service(ORDER_REFRESH_UID).schedule(context, orderId, { proposal: true });
+  }
+}
+
+module.exports = {
+  currentSale, latestProposal, dispatchHeld, basketRefusal, shipmentRestrictions, handoff,
+  verifiedHandoff, recordHandoff, retireTrackedProposal,
+};

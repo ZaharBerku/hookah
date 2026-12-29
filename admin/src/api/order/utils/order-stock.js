@@ -10,7 +10,8 @@ const {
 const { stockChangeOfProducts } = require("../../../storefront/catalog-state");
 const { deliverStorefront } = require("../../../storefront/refresh");
 
-const { ORDER_UID, STATUS } = require("./order-domain");
+const { ORDER_UID, STATUS, isDispatched } = require("./order-domain");
+const { dispatchHeld } = require("../../../order-portal/fulfillment");
 const { statusIntent, statusActor } = require("./order-status");
 const { missingStock, clearMissingStock } = require("../../../order-portal/changes");
 const { readPricing } = require("../../../customer-account/pricing-snapshot");
@@ -541,6 +542,13 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
         }
         changes[orders.columns.order] = JSON.stringify(nextItems);
       }
+      const statusChanged = nextStatus !== undefined && nextStatus !== currentStatus;
+      const actor = statusActor(orderId);
+      if (statusChanged && isDispatched(nextStatus) && actor !== "carrier" && await dispatchHeld(strapi, { row, orders })) {
+        throw new errors.ValidationError("Review this order with a manager before dispatch or completion.", {
+          code: ERROR_CODES.dispatchBlocked,
+        });
+      }
       if (nextStatus !== undefined) {
         const shouldHold = nextStatus !== CANCELLED_STATUS;
         const movesStock = isStockReserved(row, orders) !== shouldHold;
@@ -558,10 +566,9 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
         changes[orders.columns.orderStatus] = nextStatus;
         changes[orders.columns.stockReserved] = shouldHold;
       }
-      const statusChanged = nextStatus !== undefined && nextStatus !== currentStatus;
       await recordEdit(strapi, { trx, row, orders }, data, {
         status: nextStatus, statusChanged, reasonChanged: stamp.cancelReason !== undefined && stamp.cancelReason !== previous.cancelReason,
-        itemsChanged: Object.hasOwn(changes, orders.columns.order), actor: statusActor(orderId),
+        itemsChanged: Object.hasOwn(changes, orders.columns.order), actor,
       });
       if (statusChanged) {
         await onStatusChange(trx, orderId, previous, { orderStatus: nextStatus, ...stamp });

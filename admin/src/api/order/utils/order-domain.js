@@ -8,8 +8,10 @@ const ORDER_REFRESH_UID = "api::order-refresh.order-refresh";
 const ORDER_CHANGE_UID = "api::order-change.order-change";
 const ACTIVE = [STATUS.processing, STATUS.confirmed, STATUS.shipped];
 const advancesTracking = (from, to) => ACTIVE.includes(from) && ACTIVE.indexOf(to) > ACTIVE.indexOf(from);
+const isDispatched = (status) => status === STATUS.shipped || status === STATUS.done;
 const isClosed = (status) => status === STATUS.cancelled || status === STATUS.done;
+const isBasketClosed = (status) => isDispatched(status) || isClosed(status);
 const REASON = { clientRefused: "client_refused", supplierOut: "supplier_out" };
 const REFUND = { full: "full", partial: "partial" };
 
-module.exports = { ORDER_UID, ORDER_COMMENT_UID, ORDER_CHANGE_UID, ORDER_REFRESH_UID, STATUS, REASON, REFUND, ACTIVE, advancesTracking, isClosed };
+module.exports = { ORDER_UID, ORDER_COMMENT_UID, ORDER_CHANGE_UID, ORDER_REFRESH_UID, STATUS, REASON, REFUND, ACTIVE, advancesTracking, isDispatched, isClosed, isBasketClosed };

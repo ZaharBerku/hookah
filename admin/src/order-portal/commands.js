@@ -5,8 +5,9 @@ const { requireSession } = require("../customer-account/sessions");
 const { PROPOSAL, enabled: accountEnabled } = require("../customer-account/types");
 const { changeOrderItems } = require("../api/order/utils/order-item-changes");
 const { updateOrderStatus } = require("../api/order/utils/order-status");
-const { ORDER_UID, ORDER_REFRESH_UID, STATUS, isClosed } = require("../api/order/utils/order-domain");
+const { ORDER_UID, ORDER_REFRESH_UID, STATUS } = require("../api/order/utils/order-domain");
 const { withOrderRef, authorize, guestSession, orderView } = require("./access");
+const { basketRefusal } = require("./fulfillment");
 const { recordChange } = require("./events");
 const { checkoutOwnerKey } = require("./checkout");
 const { ACTION, ACCESS, hash, denied, enabled, PortalError } = require("./types");
@@ -27,7 +28,7 @@ async function decideProposal(strapi, session, command) {
       const accepted = decision === "accept";
       const state = accepted ? "accepted" : "declined";
       if (proposal?.state !== state) {
-        if (proposal?.state !== "pending" || order.revision !== expectedRevision || isClosed(order.orderStatus) ||
+        if (proposal?.state !== "pending" || order.revision !== expectedRevision || await basketRefusal(strapi, context) ||
             (accepted && proposal.payload.proposal.unavailable)) throw new PortalError(409, "STALE_ORDER");
         const { command: change, author, next } = proposal.payload;
         if (accepted && next.order.length) {

@@ -1,7 +1,7 @@
 "use strict";
 
 const { isDeepStrictEqual } = require("node:util");
-const { isClosed } = require("../api/order/utils/order-domain");
+const { isBasketClosed } = require("../api/order/utils/order-domain");
 const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
 const { updateBuyerIndex } = require("../customer-account/order-index");
 const { readPricing, savePricing } = require("../customer-account/pricing-snapshot");
@@ -48,8 +48,9 @@ async function recordChange(strapi, { trx, row, orders }, kind, actor, { content
       ...(content && { [c.contentRevision]: contentRevision, [c.checkedAt]: null, [c.checkedBy]: null, [c.checkedRevision]: null }),
     });
   if (saved !== 1) throw new Error("The order revision was not saved");
-  if (kind !== "proposal" && kind !== "declined" && !accepting) {
-    await advanceProposal(strapi, documentId, revision, kind === "items" || isClosed(row[c.orderStatus]) || isClosed(status));
+  if (!accepting && !["proposal", "declined", "handoff"].includes(kind)) {
+    const retire = kind === "items" || isBasketClosed(row[c.orderStatus]) || isBasketClosed(status);
+    await advanceProposal(strapi, documentId, revision, retire);
   }
   await recordEvent(strapi, { documentId, orderStatus: status ?? row[c.orderStatus], revision, contentRevision }, kind, actor);
 }

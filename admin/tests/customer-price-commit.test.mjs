@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
 import { portalApp, EVENT, INDEX } from "./support/portal.mjs";
-import { consent, priceFixture } from "./support/customer-pricing.mjs";
+import { consent, priceFixture, saleFixture } from "./support/customer-pricing.mjs";
 
 let app;
 before(async () => { app = await portalApp("customer_price_commit"); });
@@ -228,34 +228,7 @@ test("parallel buyers, guest and mixed pricing preserve the actor, price, event 
   assert.equal(await strapi.db.query(EVENT).count(), events + 3);
 });
 
-async function changeFixture(promo = false) {
-  const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
-  const { readPricing } = await import("../src/customer-account/pricing-snapshot.js");
-  const fixture = await priceFixture(app);
-  const { quoteFor, buyer, token } = fixture;
-  const promocode = promo === "cost" ? fixture.cost : promo ? fixture.promo : null;
-  const q = await quoteFor({ promocode });
-  const draft = await priced(fixture, q, { promocode });
-  const { ref, receipt } = await draft.submit();
-  const id = Number(receipt.transaction_id);
-  const order = await app.strapi.db.query(ORDER_UID).findOne({ where: { id } });
-  const snapshot = (revision) => readPricing(app.strapi, order.documentId, revision);
-  const owner = { sessionDigest: draft.guest, customerSessionDigest: buyer.sessionDigest };
-  const read = () => app.post("query", { ...owner, ref, kind: "detail", sessionVersion: buyer.sessionVersion }, token);
-  const propose = (kind, lines, reason) => changeOrderItems(app.strapi, id, { kind, lines, reason });
-  const decide = (p, decision = "accept", actor = buyer) => app.post("action", {
-    ...owner, customerSessionDigest: actor.sessionDigest, command: {
-      kind: "decideProposal", ref, sessionVersion: actor.sessionVersion, expectedRevision: p.revision,
-      proposalId: p.proposalId, decision,
-    },
-  }, token);
-  const accept = async (p) => {
-    const result = await decide(p);
-    assert.equal(result.status, 200, JSON.stringify(result.body));
-    assert.equal(result.body.outcome.accepted, true);
-  };
-  return { ...fixture, propose, decide, read, accept, q, order, snapshot, draft };
-}
+const changeFixture = (promo) => saleFixture(app, promo);
 
 async function markPaid(order) {
   const { saveComment, describeMessage } = await import("../src/order-telegram/comments.js");
@@ -331,7 +304,9 @@ for (const replaced of ["document", "variant"]) {
     }
     assert.equal((await decide(proposal)).status, 409);
     assert.equal((await read()).body.proposal.unavailable, true);
-    assert.equal((await propose("restore", change)).outcome, "rejected");
+    const refusal = await propose("restore", change);
+    assert.equal(refusal.outcome, "rejected");
+    assert.deepEqual(refusal.productProblems, [{ compositeId: coal.compositeId, code: "changed" }]);
     assert.equal(await snapshot(3), null);
     assert.deepEqual(await f.stock(coal.compositeId), Array(4).fill(19));
   });
@@ -381,7 +356,11 @@ test("a closed order retires its live proposal and cannot revive it by reopening
   for (const orderStatus of [CANCELLED, DONE]) {
     const { propose, decide, order, read } = await changeFixture();
     const { proposal } = await propose("remove", [{ position: 1, quantity: 1 }], "client_refused");
-    await f.updateOrder(order, { orderStatus });
+    if (orderStatus === DONE) {
+      await assert.rejects(f.updateOrder(order, { orderStatus }), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+      const { updateOrderStatus } = await import("../src/api/order/utils/order-status.js");
+      await updateOrderStatus(strapi, order, { orderStatus }, { actor: "carrier" });
+    } else await f.updateOrder(order, { orderStatus });
     const stored = await strapi.db.query(PROPOSAL).findOne({ where: { proposalId: proposal.proposalId } });
     assert.equal(stored.state, "superseded");
     assert.equal((await read()).body.proposal, undefined);
@@ -537,6 +516,7 @@ test("lost availability retires acceptance once, keeps quantities and permits de
     const blocked = (await read()).body.proposal;
     assert.equal(blocked.unavailable, true);
     assert.equal(await queueState(order), "unavailable");
+    await assert.rejects(f.updateOrder(order, { orderStatus: DONE }), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
     assert.equal(blocked.revision, proposal.revision + 1);
     assert.notEqual(blocked.proposalId, proposal.proposalId);
     assert.equal((await decide(proposal)).status, 409);

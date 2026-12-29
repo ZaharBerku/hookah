@@ -1,18 +1,19 @@
 "use strict";
 
 const { isDeepStrictEqual } = require("node:util");
-const { isClosed, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
+const { isClosed, isDispatched, isBasketClosed, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
 const { getTable, tableOf } = require("../api/order/utils/order-tables");
 const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
 const { savePricing } = require("../customer-account/pricing-snapshot");
 const { recordChange } = require("./events");
 const { agreement } = require("./pricing");
 const { secret } = require("./types");
+const { shipmentRestrictions, latestProposal, handoff } = require("./fulfillment");
 
 const proposals = (strapi, work) => withCustomerAccess(() => work(strapi.db.query(PROPOSAL)));
 
-async function pendingProposal(strapi, order) {
-  if (isClosed(order.orderStatus)) return;
+async function pendingProposal(strapi, order, tracking, events) {
+  if (isBasketClosed(order.orderStatus) || tracking.shipments.length || events.some(handoff)) return;
   const row = await proposals(strapi, (query) => query.findOne({
     where: { orderDocumentId: order.documentId, state: "pending", revision: order.revision },
   }));
@@ -24,35 +25,36 @@ async function staffProposalStates(strapi, orders) {
   const states = new Map();
   if (!sales.size) return states;
   const table = getTable(strapi, PROPOSAL, []);
-  const rows = await strapi.db.transaction(({ trx }) => {
+  const { rows, restricted } = await strapi.db.transaction(async ({ trx }) => {
     const latest = tableOf(trx, table).select("order_document_id").max("revision")
       .whereIn("order_document_id", [...sales.keys()]).groupBy("order_document_id");
-    return tableOf(trx, table).select("order_document_id", "revision", "state")
+    const rows = await tableOf(trx, table).select("order_document_id", "revision", "state")
+      .jsonExtract("payload", "$.reconcile", "reconcile")
       .jsonExtract("payload", "$.proposal.unavailable", "unavailable")
       .whereIn(["order_document_id", "revision"], latest);
+    const pending = rows.filter(({ state }) => state === "pending").map((row) => sales.get(row.order_document_id));
+    return { rows, restricted: await shipmentRestrictions(strapi, trx, pending) };
   });
-  for (const { order_document_id: id, revision, state, unavailable } of rows) {
+  const flag = (value) => value === true || value === "true" || value === 1;
+  for (const { order_document_id: id, revision, state, unavailable, reconcile } of rows) {
     const order = sales.get(id);
-    if (state === "pending") {
+    if (flag(reconcile) || (state === "pending" && (isDispatched(order.orderStatus) || restricted.has(id)))) {
+      states.set(id, "reconcile");
+    } else if (state === "pending") {
       const retired = revision < order.revision || isClosed(order.orderStatus);
-      const blocked = unavailable === true || unavailable === "true" || unavailable === 1;
-      states.set(id, retired ? "superseded" : blocked ? "unavailable" : "pending");
+      states.set(id, retired ? "superseded" : flag(unavailable) ? "unavailable" : "pending");
     } else if (["accepted", "declined", "superseded"].includes(state)) states.set(id, state);
   }
   return states;
 }
 
 async function missingStock(strapi, orderDocumentId) {
-  const latest = await proposals(strapi, (query) => query.findOne({
-    where: { orderDocumentId }, orderBy: { revision: "desc" }, select: ["payload"],
-  }));
+  const latest = await latestProposal(strapi, orderDocumentId);
   return latest?.payload.missing ?? [];
 }
 
 async function clearMissingStock(strapi, orderDocumentId) {
-  const latest = await proposals(strapi, (query) => query.findOne({
-    where: { orderDocumentId }, orderBy: { revision: "desc" },
-  }));
+  const latest = await latestProposal(strapi, orderDocumentId);
   if (latest?.payload.missing?.length) await saveMissingStock(strapi, latest, []);
 }
 

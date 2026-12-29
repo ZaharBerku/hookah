@@ -1,5 +1,7 @@
 "use strict";
 
+const { dispatchHeld, recordHandoff, retireTrackedProposal, verifiedHandoff } = require("../order-portal/fulfillment");
+const { REPLIES } = require("../order-telegram/texts");
 const { SHIPPING_FIELDS } = require("../order-portal/recipient");
 
 const { randomBytes } = require("node:crypto");
@@ -130,7 +132,8 @@ const mutate = async (trx, orderId, state, command, recipient, order) => {
 };
 
 const applyTracking = (strapi, orderId, command, { messageId, comment, actor, admin, now, unchecked, matchesPost, mismatch }) =>
-  runLockedOrder(strapi, orderId, async ({ trx, row, orders }) => {
+  runLockedOrder(strapi, orderId, async (context) => {
+    const { trx, row, orders } = context;
     const [event] = await trx(COMMANDS).insert({ order_id: orderId, message_id: messageId })
       .onConflict("message_id").ignore().returning("message_id");
     if (!event) return { outcome: "duplicate" };
@@ -173,6 +176,9 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
         command = { ...command, kind: "positions" };
       }
     }
+    if (["add", "replace"].includes(command.kind) && await dispatchHeld(strapi, context)) {
+      return reject(REPLIES.dispatchHeld);
+    }
     const check = await validate(trx, state, command, recipient, now, order, unchecked);
     if (check.outcome) return check;
     if (check.summary && !confirming) {
@@ -183,6 +189,15 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
     }
     const result = await mutate(trx, orderId, state, command, recipient, order);
     if (result.outcome === "tracking") {
+      if (["remove", "total", "replace", "verify"].includes(command.kind)) {
+        const shipments = command.kind === "verify"
+          ? state.shipments.map((entry) => entry.slot === command.slot ? { ...entry, confirmedFor: recipient } : entry)
+          : state.shipments;
+        await recordHandoff(strapi, context, verifiedHandoff(shipments, recipient, now().getTime()));
+        if (["remove", "total"].includes(command.kind) && !await trx(SHIPMENTS).where({ order_id: orderId }).first("slot")) {
+          await retireTrackedProposal(strapi, context);
+        }
+      }
       if (comment) {
         const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
           where: { id: comment.id },

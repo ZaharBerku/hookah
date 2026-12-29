@@ -1,6 +1,7 @@
 const en = {
   "order.title": "Checkout details",
   "order.proposal": "Proposed change",
+  "order.proposal.reconcile": "Check the shipment against the agreed items with the buyer",
   "order.proposal.pending": "Waiting for the buyer’s approval",
   "order.proposal.accepted": "The buyer approved the change",
   "order.proposal.declined": "The buyer declined the change",
@@ -19,6 +20,7 @@ const en = {
 const uk = {
   "order.title": "Дані оформлення",
   "order.proposal": "Зміна замовлення",
+  "order.proposal.reconcile": "Звірте з покупцем склад відправлення",
   "order.proposal.pending": "Чекаємо згоди покупця",
   "order.proposal.accepted": "Покупець погодив зміну",
   "order.proposal.declined": "Покупець відхилив зміну",

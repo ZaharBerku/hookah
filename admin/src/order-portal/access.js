@@ -96,7 +96,7 @@ async function orderView(strapi, trx, actor, order) {
   const tracking = await loadTracking(strapi, trx, order);
   const snapshot = order.contentRevision && await readPricing(strapi, order.documentId, order.contentRevision);
   const proposal = snapshot && actor.source === "checkout" && actor.access === "manage" &&
-    snapshot.privateTerms.ownerKey === checkoutOwnerKey(order, actor.customerId) && await pendingProposal(strapi, order);
+    snapshot.privateTerms.ownerKey === checkoutOwnerKey(order, actor.customerId) && await pendingProposal(strapi, order, tracking, events);
   return {
     ...presentOrder(actor, { ...order, events, changes, tracking, pricing: snapshot?.quote }),
     ...(proposal && { proposal: { ...proposal, sessionVersion: actor.sessionVersion } }),

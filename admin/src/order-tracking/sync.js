@@ -1,5 +1,6 @@
 "use strict";
 
+const { recordHandoff, verifiedHandoff } = require("../order-portal/fulfillment");
 const { SHIPPING_FIELDS, deliveryRecipient } = require("../order-portal/recipient");
 
 const { isDeepStrictEqual } = require("node:util");
@@ -64,7 +65,8 @@ const countPrediction = ({ stages, identities, problems }, shipments, problem) =
 const withCurrentPoll = (strapi, snapshot, { now, live, signal }, work) => {
   const { order, state, at } = snapshot;
   const id = order.id;
-  return runLockedOrder(strapi, id, async ({ trx }) => {
+  return runLockedOrder(strapi, id, async (context) => {
+    const { trx } = context;
     const tracking = trx(TRACKING).where({ order_id: id });
     const current = await tracking.clone().first();
     if (!current || (live && Number(current.poll_at) !== at) ||
@@ -73,7 +75,7 @@ const withCurrentPoll = (strapi, snapshot, { now, live, signal }, work) => {
 
     const checkedAt = now();
     if (signal?.aborted || checkedAt < at || checkedAt - at > 60_000) return "stale";
-    return work({ trx, tracking, current, checkedAt });
+    return work({ context, trx, tracking, current, checkedAt });
   });
 };
 
@@ -104,7 +106,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
   const { id } = order;
   const key = recipientKey(order);
   let transitionShipments;
-  return withCurrentPoll(strapi, snapshot, options, async ({ trx, tracking, current, checkedAt }) => {
+  return withCurrentPoll(strapi, snapshot, options, async ({ context, trx, tracking, current, checkedAt }) => {
     const shipments = state.shipments.map((shipment) => observe(shipment, order, rows, key, checkedAt));
     const manual = snapshot.stamp !== statusStamp(order);
     const { total, problem, accepted, delivered } = progressOf({ ...state, shipments }, key, checkedAt, manual);
@@ -119,6 +121,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
 
     if (done || ship) transitionShipments = shipments;
     const collectionChanged = await saveShipments(trx, id, shipments, key);
+    await recordHandoff(strapi, context, accepted > 0 || verifiedHandoff(state.shipments, key, checkedAt));
     if (done || ship) {
       const orderStatus = done ? STATUS.done : STATUS.shipped;
       const saved = await updateOrderStatus(strapi, order, {
@@ -141,8 +144,9 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
   }).catch(async (error) => {
     if (!transitionShipments) throw error;
     // The rollback released the order lock. A newer poll or manual edit may already have won.
-    await withCurrentPoll(strapi, snapshot, options, async ({ trx, tracking }) => {
+    await withCurrentPoll(strapi, snapshot, options, async ({ context, trx, tracking }) => {
       const collectionChanged = await saveShipments(trx, id, transitionShipments, key, state.shipments);
+      await recordHandoff(strapi, context, true);
       await tracking.update({ failed_for: key });
       if (collectionChanged) queueOrderReport(strapi, id);
       queueActiveRefresh(strapi);

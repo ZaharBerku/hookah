@@ -28,6 +28,7 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
   const stock = !reasonOnly && cancelReason === REASON.supplierOut
     ? await consumeOrderStock(strapi, order.id, { at: author.at })
     : { unmatched: [], zeroed: [] };
+  if (stock.refusal) return { outcome: "rejected", refusal: stock.refusal };
   const saved = await updateOrderStatus(strapi, order, reasonOnly ? { cancelReason } : {
     orderStatus: status,
     cancelReason,
@@ -119,7 +120,9 @@ const runOrderCommand = async (strapi, orderId, input) => {
     } catch (error) {
       const shortage = error?.details?.code === ERROR_CODES.outOfStock;
       if (!shortage && !(error instanceof errors.ValidationError)) throw error;
-      decision = { outcome: "failed", shortage };
+      decision = error.details?.code === ERROR_CODES.dispatchBlocked
+        ? { outcome: "rejected", refusal: "dispatchHeld", statusSet: "rejected" }
+        : { outcome: "failed", shortage };
     }
     if (decision.outcome === "payment") {
       await recordChange(strapi, context, "payment", "command");

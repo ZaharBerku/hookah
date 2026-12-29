@@ -215,6 +215,10 @@ test("legacy verification compares the named pickup point on either side of a st
     ["вул. Соборна, 22 відділення (№5)", "5", "22"],
     ["вул. Соборна, 22 відділення — №5", "5", "22"],
     ["вул. Соборна, 22 відділення номер 5", "5", "22"],
+    ["вул. Соборна 22, відділення номер 5", "5", "22"],
+    ["Відділення Нової пошти 5", "5", "77"],
+    ["5 поштомат 3-й під'їзд", "5", "3"],
+    ["Соборна, 5 відділення - 9.00-18.00", "5", "9"],
     ["вул. Соборна, 8 відділення 5 біля парку", "5", "8"],
   ]) {
     const recipient = { ...order, department };
@@ -233,6 +237,7 @@ test("status six falls back to the ordered pickup number when the carrier only s
   for (const department of [
     "НП: 8 Березня, буд. №16: відділення: №42", "42 відділення, біля школи №8",
     "вул. Соборна, 16 відділення НП №42", "НП 42 або 8 відділення",
+    "42 відділення 8-й поверх", "Відділення номер 42", "Поштомат Нової пошти 42",
   ]) {
     const recipient = { ...order, department };
     assert.equal(assess(recipient, { ...transit, Status: arrival }, at).stage, "accepted", department);

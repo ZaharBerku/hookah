@@ -265,6 +265,30 @@ test("two problems in three slots retain independent cash, prompts and reserved 
   assert.deepEqual(await collected(order), [1]);
 });
 
+test("the pinned list keeps a separate incomplete mismatch beside a pending address", async () => {
+  const order = await makeOrder();
+  const a = number(), b = number(), c = number();
+  await add(order, "1/3 " + a + ": 1");
+  await add(order, "2/3 " + b + ": 2");
+  await add(order, "3/3 " + c + ": 3");
+  const incomplete = row(c, "", { CityRecipient: "Одеса", WarehouseRecipient: "" });
+  assert.equal(await poll(order, [row(a, "1"), row(b), incomplete]), "problem");
+  assert.equal((await read(order, 2)).evidence.phase, "pending");
+  assert.equal((await read(order, 3)).evidence, null);
+  assert.deepEqual(await collected(order), [1]);
+  const active = (await loadActiveOrders(strapi, at)).find(({ id }) => id === order.id);
+  assert.equal(active.problem, "mismatch");
+  assert.equal(active.registered, 3);
+  assert.equal(active.delivered, 1);
+  const text = buildActivePages(chat.channelId, [active])[0]([]);
+  assert.match(text, /Звірити адресу · посилка 2/);
+  assert.match(text, /Розбіжність у даних доставки · посилка 3/);
+  assert.doesNotMatch(text, /Дані одержувача|Київ|Одеса|Client/);
+  for (const value of [a, b, c, phone]) assert.ok(!text.includes(value));
+  assert.deepEqual(active.mismatchSlots, [3]);
+  assert.equal(await f.statusOf(order), PROCESSING);
+});
+
 test("confirmed replacement remembers the proposal discussion and rejects superseded buttons", async () => {
   const { order, ttn } = await pending();
   const old = await prompt(order);
@@ -515,6 +539,32 @@ test("a stale keyboard acknowledgment after a terminal edit schedules repair wit
   assert.equal(await finish(buttons), false);
   assert.equal((await claim(id)).kind, "approved");
   assert.equal((await decide(args)).outcome, "stale");
+});
+
+test("a late keyboard during a leased terminal edit leaves one repair despite the older acknowledgment", async () => {
+  const { order } = await pending();
+  const [id] = await due();
+  const messageId = ++sequence;
+  await finish(await claim(id), { messageId });
+  const buttons = await claim(id);
+  assert.equal(buttons.kind, "buttons");
+  const args = { ...chat, messageId, threadId: order.threadId, actorId: 501, action: "no", now: at, token: buttons.token };
+  assert.equal((await decide(args)).outcome, "rejected");
+  const edit = await claim(id);
+  assert.equal(edit.kind, "rejected");
+  assert.equal(await finish(buttons), false);
+  assert.equal(await finish(edit), false);
+  assert.deepEqual(await due(), [id]);
+  const repair = await claim(id);
+  assert.equal(repair.kind, "rejected");
+  assert.equal(repair.messageId, messageId);
+  assert.equal(repair.token, null);
+  assert.equal((await decide(args, { action: "yes" })).outcome, "stale");
+  assert.equal(await finish(edit), false);
+  assert.equal(await claim(id), null);
+  assert.equal(await finish(repair), true);
+  assert.deepEqual(await due(), []);
+  assert.equal(await claim(id), null);
 });
 
 test("a callback rollback keeps the prompt and does not enqueue push or a post-commit check", async () => {

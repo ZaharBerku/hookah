@@ -62,7 +62,8 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
     const numbers = rows.filter((row) => row.slot != null).map((row) => row.ttn);
     const notified = await notifiedCodes(strapi, strapi.db.connection, numbers);
     const grouped = Map.groupBy(rows, (row) => row.order_id);
-    const reviews = trackingConfig(strapi).mode === "live" ? await readReviews(strapi, strapi.db.connection, ids) : new Map();
+    const live = trackingConfig(strapi).mode === "live";
+    const reviews = live ? await readReviews(strapi, strapi.db.connection, ids) : new Map();
     for (const order of orders) {
       const group = grouped.get(order.id) ?? [];
       const total = group[0]?.total ?? 0;
@@ -75,15 +76,18 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
       const daily = group[0]?.settled_at != null && settledEvidence(shipments, key) &&
         parcels.every((row) => notified.has(row.ttn));
       const progress = progressOf({ total, shipments, daily }, key, now, manual);
+      const mismatches = new Set(shipments.filter(({ carrier }) => carrier?.stage === "mismatch").map(({ slot }) => slot));
       for (const entry of reviews.get(order.id)?.values() ?? []) {
         const shipment = shipments.find((item) => item.slot === entry.slot);
         if (reserved(entry) && !shipment) (progress.replacement ??= []).push(entry.slot);
         if (!shipment || reserved(entry) || entry.evidence?.recipientKey !== key) continue;
         const phase = entry.evidence.phase;
+        if (["pending", "identity", "approved"].includes(phase)) mismatches.delete(entry.slot);
         if (phase === "pending") (progress.address ??= []).push(entry.slot);
         if (phase === "identity") progress.identity = true;
         if (phase === "approved" && !shipment.carrier?.destinationApproved) (progress.checking ??= []).push(entry.slot);
       }
+      if (live && mismatches.size) progress.mismatchSlots = [...mismatches];
       if (!manual && group[0]?.failed_for === key) progress.problem = "transition";
       result.set(order.id, progress);
     }

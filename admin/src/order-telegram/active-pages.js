@@ -62,9 +62,10 @@ const buildActivePages = (channelId, orders) => {
     const progress = total ? ACTIVE_LIST.delivered(delivered, total) : ACTIVE_LIST.noTracking;
     const warnings = [];
     const explained = (problem === "slots" && order.replacement) ||
-      (problem === "mismatch" && !order.identity && (order.address || order.checking));
+      (problem === "mismatch" && !order.identity && (order.address || order.checking || order.mismatchSlots));
     if (problem && !explained) warnings.push(ACTIVE_LIST.problems[problem]);
     if (order.identity && problem !== "mismatch") warnings.push(ACTIVE_LIST.problems.mismatch);
+    if (order.mismatchSlots) warnings.push(ACTIVE_LIST.mismatch(order.mismatchSlots));
     if (order.address) warnings.push(ACTIVE_LIST.address(order.address));
     if (order.checking) warnings.push(ACTIVE_LIST.checking(order.checking));
     if (order.replacement) warnings.push(ACTIVE_LIST.replacement(order.replacement));

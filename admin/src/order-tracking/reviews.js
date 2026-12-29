@@ -232,10 +232,12 @@ const finishReview = async (strapi, job, { messageId, failed, retryAfter, now = 
       return false;
     }
     if (entry.owner !== job.owner || entry.leaseUntil <= now || entry.delivery !== job.kind) {
-      // A late keyboard edit can land after the terminal edit, even though the token is dead.
-      if (job.kind === "buttons" && job.messageId === entry.messageId && !entry.token && !entry.delivery) {
+      // A late keyboard can overwrite an edit before its acknowledgment. Fence that owner too.
+      if (job.kind === "buttons" && job.messageId === entry.messageId && !entry.token) {
         const kind = entry.decision ? reserved(entry) ? "rejected" : "approved" : "retired";
-        await saveReview(strapi, trx, { id: entry.id, ...schedule(kind) });
+        if (!entry.delivery || (entry.delivery === kind && entry.owner)) {
+          await saveReview(strapi, trx, { id: entry.id, ...schedule(kind) });
+        }
       }
       return false;
     }

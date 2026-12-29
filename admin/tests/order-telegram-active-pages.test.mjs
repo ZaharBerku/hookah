@@ -82,3 +82,14 @@ test("a pending address and missing replacement stay visible beside a more urgen
   assert.match(text, /Відмова.*адресу.*2.*Потрібна нова ТТН.*3.*3\/4/);
   assert.doesNotMatch(text, /private|20450000000001/);
 });
+
+test("an unexplained delivery mismatch stays distinct from identity and address checks", () => {
+  const [text] = render([
+    { ...order(1, "mismatch"), checking: [1], mismatchSlots: [2] },
+    { ...order(2, "refused"), total: 4, identity: true, address: [2], mismatchSlots: [3] },
+  ]);
+  const [, urgent, checking] = text.split("\n");
+  assert.match(urgent, /Відмова.*Дані одержувача не збігаються.*Розбіжність.*посилка 3.*Звірити адресу.*посилка 2/);
+  assert.match(checking, /Розбіжність.*посилка 2.*Чекаємо на перевірку НП.*посилка 1/);
+  assert.doesNotMatch(checking, /Дані одержувача/);
+});

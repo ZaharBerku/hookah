@@ -30,15 +30,17 @@ const validPrice = (name: string, value: string | undefined) => {
 
 const isNumber = (value: unknown) => typeof value === "number";
 
-// The listing reads the last of a repeated parameter. The filter writes one price condition, so an
-// address where the listing reads a number from more than one is not saved.
+// The listing reads the last of a repeated parameter, and a bare `price` drops the conditions before
+// it. The filter writes one price condition, so an address is saved when the listing reads that one alone.
 export const pricePart = (search: URLSearchParams) => {
-  const conditions = Object.values(parseFilterParams(search).price ?? {});
-  const read = conditions.filter((value) => [value].flat().some(isNumber));
-  if (read.length > 1) return "";
+  const conditions = Object.entries(parseFilterParams(search).price ?? {});
+  const read = conditions.filter(([, value]) => [value].flat().some(isNumber));
+  const name = read.length === 1 ? `price.${read[0][0]}` : "";
+  const saved = (key: string, values: string[]) =>
+    name === key ? validPrice(key, values.at(-1)) : "";
   return (
-    validPrice(PRICE_BETWEEN, search.getAll(PRICE_BETWEEN).at(-1)) ||
-    validPrice(PRICE_FROM, search.getAll(PRICE_FROM).at(-1))
+    saved(PRICE_BETWEEN, search.getAll(PRICE_BETWEEN)) ||
+    saved(PRICE_FROM, search.getAll(PRICE_FROM))
   );
 };
 

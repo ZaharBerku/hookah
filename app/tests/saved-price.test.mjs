@@ -168,6 +168,19 @@ test("an address with a price the filter could not have written keeps the saved 
   }
 });
 
+test("the price saved is the one the listing reads, whatever else the address names", (t) => {
+  for (const [search, saved] of [
+    ["?price.between=0%2C1933&price=7&price.gte=600", "price.gte=600"],
+    ["?price.gte=600&price=7&price.between=0%2C1933", PRICE],
+    ["?price.between=0%2C1933&price=7", undefined]
+  ]) {
+    const { render, stored } = mount(t, { search });
+    render();
+    assert.equal(stored(), saved, search);
+    t.mock.timers.reset();
+  }
+});
+
 test("of a repeated price the last one is saved, the one the listing shows", (t) => {
   const { render, stored } = mount(t, {
     search: "?price.between=0%2C2000&price.between=0%2C3500"

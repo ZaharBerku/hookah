@@ -279,8 +279,19 @@ export const publishCatalogChange = async (request: PublishRequest) => {
 // Without the CMS's revision for the order, its current state is confirmed; that can predate a deferred stock move.
 const CURRENT_STATE = 0;
 
-/** The publication the CMS made, or makes now, for an accepted order's stock moves, with the listings they are limited to when it names them. */
-const orderPublication = async (orderId: number) => {
+// The CMS reads the order as it is now, which may no longer hold every product the storefront accepted.
+const namesEvery = (numbers: unknown, products: CatalogProduct[]) =>
+  Array.isArray(numbers) &&
+  products.every(({ odId, compositeId }) => {
+    const number = odId ?? (compositeId ? parseOdId(compositeId) : undefined);
+    return number !== undefined && numbers.includes(number);
+  });
+
+/** The publication the CMS made, or makes now, for an accepted order's stock moves, with the listings they are limited to when it names them for every accepted product. */
+const orderPublication = async (
+  orderId: number,
+  products: CatalogProduct[]
+) => {
   const response = await fetchCatalog(
     `${STRAPI_URL}${ORDER_PUBLICATION_PATH}`,
     {
@@ -311,7 +322,12 @@ const orderPublication = async (orderId: number) => {
     ? {
         epoch,
         revision,
-        ...(lists && { lists, stockLists, stockProducts })
+        ...(lists &&
+          namesEvery(stockProducts, products) && {
+            lists,
+            stockLists,
+            stockProducts
+          })
       }
     : undefined;
 };
@@ -330,7 +346,9 @@ export const publishAfterOrder = (
     (async () => {
       const covering =
         Number.isInteger(order) && order > 0
-          ? await orderPublication(order).catch(() => undefined)
+          ? await orderPublication(order, scope.products ?? []).catch(
+              () => undefined
+            )
           : undefined;
       return publishCatalogChange({
         ...scope,

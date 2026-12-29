@@ -1412,13 +1412,46 @@ describe("several copies of an order without its dates", () => {
     });
   }
 
-  test("old copies in different layouts are told apart by the order and the marks of their parts", async () => {
-    for (const mix of [([two, three]) => [two, three], ([two, three]) => [three, two, three]]) {
-      const order = await longOrder();
-      for (const parts of mix(await layouts(order))) await add(order, parts.map(asText), { old: true });
+  for (const [first, second, format] of [
+    [1, 2, "text"], [2, 1, "text"], [2, 3, "text"], [3, 2, "text"],
+    [1, 2, "snapshot"], [2, 3, "mixed"], [3, 2, "new delivery"],
+  ]) {
+    test(`old copies keep the first layout through recovery (${first} then ${second}, ${format})`, async () => {
+      const order = await createOrder(longItems.slice(0, Math.min(first, second) === 1 ? 6 : 14));
+      const parts = await layouts(order);
+      if (first > second) parts.reverse();
+      assert.deepEqual(parts.map((copy) => copy.length), [first, second]);
+      const original = await add(order, format === "snapshot" ? parts[0] : parts[0].map(asText), { old: true });
+      await add(order, format === "text" ? parts[1].map(asText) : parts[1], { old: format !== "new delivery" });
+      if (first === 3 && format === "text") await add(order, parts[0].map(asText), { old: true });
       await assertRecovered(order);
-    }
-  });
+      await forget(order);
+      assert.deepEqual((await claimAs(order, sender())).delivery, { state: "done", posts: first });
+      const { posts, reference } = await readPostedOrder(strapi, order.id);
+      assert.deepEqual(posts.map((post) => post.channelMessageId), original.map((post) => post.messageId));
+      assert.equal(await linesMatchPost(strapi, await read(order)), true);
+      if (format !== "text") assert.deepEqual(reference.lines.map((line) => line.compositeId),
+        (await f.storedItems(order)).map((item) => item.compositeId));
+    });
+  }
+
+  for (const damage of ["a damaged mark", "a conflicting quantity"]) {
+    test(`${damage} in another text copy blocks positional changes`, async () => {
+      const order = await longOrder();
+      const [two, three] = await layouts(order);
+      await add(order, three.map(asText), { old: true });
+      const stored = await read(order);
+      if (damage === "a damaged mark") {
+        const copy = await add(order, two.map(asText), { old: true });
+        await rowsOf([copy[0]]).update({ text: copy[0].text.replace("(1/2)", "(1/x)") });
+      } else {
+        const items = stored.order.map((item, i) => i ? item : { ...item, quantity: 2 });
+        await add(order, buildStoredOrderPosts({ ...stored, order: items }, order.id).map(asText), { old: true });
+      }
+      await assertConflict(order);
+      assert.equal(await linesMatchPost(strapi, stored), false);
+    });
+  }
 
   test("an old copy that misses a part sets no dates, also next to a whole one", async () => {
     for (const missing of [0, 1]) {
@@ -1438,6 +1471,7 @@ describe("several copies of an order without its dates", () => {
     await add(order, two.map(asText), { old: true, ids: [a, c] });
     await add(order, two.map(asText), { old: true, ids: [b, d] });
     await assertConflict(order);
+    assert.equal(await linesMatchPost(strapi, await read(order)), false);
   });
 
   for (const [name, damage] of Object.entries({

@@ -317,6 +317,20 @@ test("display snapshot header-only refunds and status changes work after a cance
 
 const legacyCopy = (items, options) => render(items, options).map(({ messageId, text }) => ({ messageId, text }));
 
+test("a single unmarked historical layout still supports position changes", async () => {
+  const order = await makeOrder();
+  const parts = legacyCopy(order.items, { split: true });
+  await registerOrderPosts(strapi, order.id, parts);
+  await f.db("order_posts").whereIn("channel_message_id", parts.map((p) => p.messageId)).update({ delivery_id: null });
+  const thread = ++sequence;
+  await recordThread(strapi, { channelMessageId: parts[1].messageId, threadMessageId: thread });
+  assert.equal(await matches(order), true);
+  assert.equal(await handle(thread, "➖ 2 x1"), "items");
+  assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), [2, 1]);
+  assert.deepEqual(await f.stock(order.products[1]), [5, 5, 5, 5]);
+  assert.match((await postsOf(strapi, order.id))[1].text, /1 \(було 2,/);
+});
+
 for (const legacyFirst of [true, false]) {
   test(`display snapshot mixed copies keep the oldest ${legacyFirst ? "legacy" : "structured"} layout and check IDs`, async () => {
     const order = await makeOrder();
@@ -366,13 +380,13 @@ for (const legacyFirst of [true, false]) {
   });
 }
 
-for (const old of [true, false]) {
-  test(`display of legacy copies ${old ? "stored before copies had an ID" : "with an ID"} follows edits and keeps the texts as sent`, async () => {
+for (const [old, split] of [[true, false], [true, true], [false, true]]) {
+  test(`display of legacy copies ${old ? "without an ID" : "with an ID"} and ${split ? "different" : "equal"} sizes follows edits and keeps the texts as sent`, async () => {
     const order = await makeOrder();
     const named = { orderId: order.id };
     const full = () => legacyCopy(order.items, { ...named, padding: "x".repeat(4040 - render(order.items, named)[0].text.length) });
     const first = full();
-    const second = old ? full() : legacyCopy(order.items, { ...named, split: true });
+    const second = split ? legacyCopy(order.items, { ...named, split }) : full();
     for (const copy of [first, second]) await registerOrderPosts(strapi, order.id, copy);
     if (old) {
       await f.db("order_posts").whereIn("channel_message_id", [...first, ...second].map((post) => post.messageId)).update({ delivery_id: null });

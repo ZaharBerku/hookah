@@ -62,27 +62,11 @@ const storedPost = (post) => ({
   }),
 });
 
-// Posts of one delivery share its ID. Older ones are told apart only by part and message ID.
-const copiesOf = (rows) => {
-  const deliveries = new Map();
-  const copies = [];
-  const counts = new Map();
-  for (const post of rows) {
-    if (post.deliveryId) {
-      if (!deliveries.has(post.deliveryId)) deliveries.set(post.deliveryId, []);
-      deliveries.get(post.deliveryId).push(storedPost(post));
-      continue;
-    }
-    const index = counts.get(post.part) ?? 0;
-    counts.set(post.part, index + 1);
-    (copies[index] ??= []).push(storedPost(post));
-  }
-  return [...deliveries.values(), ...copies];
-};
-
 /** The mark of a part. Every sender writes it on the second line, above anything the buyer has typed. */
 const markOf = (orderId, part, total) => `№ ${orderId}${total > 1 ? ` (${part}/${total})` : ""}`;
 const markLineOf = (text) => (text.split("\n", 2)[1] ?? "").trim();
+const hasMark = (post) => markLineOf(baseTextOf(post)).startsWith("№");
+const isContinuation = (post) => post.baseText === "" && !post.deliveryId && !hasSnapshot(post);
 
 /** Whether the texts are the parts of one whole copy of the order. */
 const areAllParts = (texts, orderId) =>
@@ -127,34 +111,66 @@ const readOriginals = async (trx, t, orderId) => {
     .whereNotNull(channelMessageId)
     .orderBy([part, channelMessageId])
     .select("id", Object.fromEntries(ORIGINAL_COLUMNS.map((name) => [name, t.columns[name]])));
-  return rows.filter((post) => post.baseText !== "")
+  return rows.filter((post) => !isContinuation(post))
     .map((post) => ({ ...post, channelMessageId: Number(post.channelMessageId), snapshot: parseJson(post.snapshot) }));
 };
 
-/** What a whole copy without display data shows. Its texts have to hold every line and total. */
-const readCopyText = (copy) => {
-  const inOrder = copy.every((post, index) =>
-    post.part === index + 1 && (index === 0 || post.channelMessageId > copy[index - 1].channelMessageId));
-  return inOrder ? withRightTotals(readTextDisplay(copy.map(baseTextOf))) : null;
+const inOrder = (copy) => copy.every((post, index) =>
+  post.part === index + 1 && (index === 0 || post.channelMessageId > copy[index - 1].channelMessageId));
+
+const groupCopies = (rows, orderId) => {
+  const deliveries = new Map();
+  const older = [];
+  for (const post of rows) {
+    if (!post.deliveryId) older.push(post);
+    else {
+      if (!deliveries.has(post.deliveryId)) deliveries.set(post.deliveryId, []);
+      deliveries.get(post.deliveryId).push(storedPost(post));
+    }
+  }
+  const copies = [...deliveries.values()];
+  let certain = true;
+  if (older.length && older.every((post) => !hasMark(post) && !hasSnapshot(post))) {
+    // A single unmarked layout can still be read, but cannot prove delivery.
+    const layout = older.map(storedPost);
+    certain = inOrder(layout);
+    copies.push(certain ? layout : [layout[0]]);
+  } else {
+    for (const copy of splitCopies(older, orderId)) {
+      if (!copy.certain) certain = false;
+      copies.push(copy.posts.map(storedPost));
+    }
+  }
+  copies.sort(([a], [b]) => a.part - b.part || a.channelMessageId - b.channelMessageId);
+  return { copies, certain };
+};
+
+const readCopies = (rows, orderId, { recovery = false } = {}) => {
+  const { copies, certain } = groupCopies(rows, orderId);
+  const [posts = []] = copies;
+  const displays = copies.map((copy) => readOrderDisplay(copy));
+  let reference = certain ? commonDisplay(copies, displays) : null;
+  let text;
+  for (const [index, copy] of copies.entries()) {
+    const marked = recovery || copy.some(hasMark);
+    if (marked && (!inOrder(copy) || !areAllParts(copy.map(baseTextOf), orderId))) reference = null;
+    if (displays[index] !== undefined || (!marked && copies.length === 1)) continue;
+    const parsed = withRightTotals(readTextDisplay(copy.map(baseTextOf)));
+    if (!parsed || (text && !isDeepStrictEqual(text, parsed))) reference = null;
+    text = parsed;
+  }
+  if (reference === null && copies.length > 1 && displays.some((display) => display !== undefined)) {
+    posts[0].snapshotConflict = true;
+  }
+  return { posts, display: displays[0], reference };
 };
 
 /** Returns the first copy's size, 0 for no posts or null for damaged, ambiguous or conflicting copies. */
 const countPostedParts = async (trx, t, orderId) => {
   const originals = await readOriginals(trx, t, orderId);
   if (originals.length === 0) return 0;
-  const older = splitCopies(originals.filter((post) => !post.deliveryId), orderId);
-  if (older.some(({ certain }) => !certain)) return null;
-  const copies = [
-    ...copiesOf(originals.filter((post) => post.deliveryId)),
-    ...older.map(({ posts }) => posts.map(storedPost)),
-  ];
-  // A part can show no lines, so only its own mark tells that its text is not lost.
-  if (!copies.every((copy) => areAllParts(copy.map(baseTextOf), orderId))) return null;
-  const displays = copies.map((copy) => readOrderDisplay(copy));
-  const texts = copies.filter((_, index) => displays[index] === undefined).map(readCopyText);
-  const agree = !texts.includes(null) && texts.every((text) => isDeepStrictEqual(text, texts[0])) &&
-    commonDisplay(copies, displays) !== null;
-  return agree ? copies[0].length : null;
+  const { posts, reference } = readCopies(originals, orderId, { recovery: true });
+  return reference === null ? null : posts.length;
 };
 
 const readPostedOrder = async (strapi, orderId) => {
@@ -166,20 +182,12 @@ const readPostedOrder = async (strapi, orderId) => {
   if (rows.some((post) => post.channelId != null && Number(post.channelId) !== channelId)) {
     return { posts: [], reference: null, foreignChannel: true };
   }
-  const grouped = rows.filter((post) => hasSnapshot(post) || post.deliveryId);
-  if (!grouped.length) return { posts: copiesOf(rows)[0] ?? [] };
-  const legacy = rows.filter((post) => !grouped.includes(post));
-  const copies = [
-    ...copiesOf(grouped),
-    ...copiesOf(legacy.filter((post) => post.baseText !== "")),
-  ].sort(([a], [b]) => a.part - b.part || a.channelMessageId - b.channelMessageId);
   // The oldest copy owns the pin and layout. Any structured copy can supply the product IDs.
-  const [posts] = copies;
-  posts.push(...legacy.filter((post) => post.baseText === "").map(storedPost));
-  const displays = copies.map((copy) => readOrderDisplay(copy));
-  const reference = commonDisplay(copies, displays);
-  if (reference === null && copies.length > 1) posts[0].snapshotConflict = true;
-  return { posts, display: displays[0], reference };
+  const result = readCopies(rows.filter((post) => !isContinuation(post)), orderId);
+  const continuations = rows.filter(isContinuation).map(storedPost);
+  result.posts.push(...continuations);
+  if (continuations.length && !inOrder(result.posts)) result.reference = null;
+  return result;
 };
 
 const postsOf = async (strapi, orderId) => (await readPostedOrder(strapi, orderId)).posts;

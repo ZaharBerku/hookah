@@ -57,7 +57,9 @@ const PRICED_NUMBER = new RegExp(`${wordsOf("price")}(?:${MARK}*[^\\p{L}\\d${MAR
 const CURRENCY_MARK = new RegExp(`(?<!\\p{L})(?:${CURRENCY})(?!\\p{L})`, "iu");
 // A hint names a part of an amount by a pricing term that stands as a word, or by a figure where it holds no word:
 // beside a word no pricing label names, a figure is a part of that name.
-const HINT_TERM = new RegExp(`${worded((name) => `(?<!\\p{L})${name}(?!\\p{L})`)}|(?:${wordsOf("price")}|${wordsOf("surcharge")})(?!\\p{L})`, "iu");
+const spaced = (word) => [...word].map(escaped).join("\\s*");
+const RECOMMENDED = `(?<!\\p{L})(?:${LABELS.recommendedPrice.map(spaced).join("|")})`;
+const HINT_TERM = new RegExp(`${worded((name) => `(?<!\\p{L})${name}(?!\\p{L})`)}|(?:${wordsOf("price")}|${wordsOf("surcharge")}|${RECOMMENDED})(?!\\p{L})`, "iu");
 const HINT_FIGURE = new RegExp(`[\\d%]|${SIGN}$`, "u");
 const LETTER = /\p{L}/u;
 const amountPart = (hint) => HINT_TERM.test(hint) || (!LETTER.test(hint) && HINT_FIGURE.test(hint));

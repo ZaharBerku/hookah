@@ -13,5 +13,6 @@
       "surcharge": ["доплата", "націнка"]
     }
   },
-  "currency": ["грн", "₴", "uah", "$", "€"]
+  "currency": ["грн", "₴", "uah", "$", "€"],
+  "recommendedPrice": ["ррц"]
 }

@@ -2032,6 +2032,32 @@ describe("kalyanchik-opt dealer prices", () => {
     assert.deepEqual(cutSku(`<tr><td>${charge}${code}</td><td>Синий</td>`), ["variant", ["AB-817"], ["variant", [null, "review"]]]);
   });
 
+  test("dealer variants take the recommended price label in a hint for a price term so its number is an amount", () => {
+    const labels = ["РРЦ: 170", "РРЦ 170", "ррц:170", "Р Р Ц 170", "р р ц : 170", "Р\u200bР\u200bЦ:170", "Ррц:\u200b 170"];
+    const extra = "<span hidden>+20 грн</span>";
+    for (const hint of ["alt", "title"]) {
+      for (const label of labels) {
+        const cell = `817<span hidden>(<img ${hint}="${label}"> грн)</span>`;
+        for (const headers of columnOrders) {
+          for (const sku of [cell, `${cell}${extra}`, `${extra}${cell}`, `817<span hidden><b ${hint}="${label}"></b>грн</span>`]) {
+            assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", [["817", "verified"], ["900", "verified"]]], sku);
+          }
+        }
+        for (const cells of [`<tr><td>${cell}</td>`, `<tr><td>${cell}`, `<tr><td>${cell}${extra}</td>`, `<tr><td>${cell}${extra}`]) {
+          assert.deepEqual(cutSku(cells), ["ambiguous", [], ["ambiguous", ["817", "verified"]]], cells);
+        }
+      }
+      // A name with a number and a code with nothing beside it stay what they were.
+      for (const headers of columnOrders) {
+        const named = `817<span hidden>(<img ${hint}="Blue 150">)</span>`;
+        assert.deepEqual(readSku(headers, named), ["read", "card", [["817", "verified"], ["900", "verified"]]], named);
+        assert.deepEqual(readSku(headers, `${named}${extra}`), ["read", "variant", [["817", "verified"], ["900", "verified"]]], named);
+        assert.deepEqual(readSku(headers, "817"), ["read", "card", [["817", "verified"], ["900", "verified"]]]);
+      }
+      assert.deepEqual(cutSku(`<tr><td>817<span hidden>(<img ${hint}="Blue 150">)</span></td>`), ["card", [], ["card", ["817", "verified"]]]);
+    }
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

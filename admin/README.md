@@ -816,7 +816,9 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   second amount: the price is `price-unconfirmed`, not a surcharge. A fragment that is not rendered and
   names no part of an amount is passed over where it stands inside a number or between its sign and its
   figures: `817 +20<span hidden>x</span>,50 грн` and the same with a `template` are the one surcharge
-  `+20,50 грн` (`variant-price-required`), and the cell still gives no SKU.
+  `+20,50 грн` (`variant-price-required`), and the cell still gives no SKU. A `title` or an `alt` on such a
+  fragment changes this only when it names a part of an amount: `817 +<span hidden title="Blue">x</span>20 грн`
+  is still the one surcharge, while `title="170 грн"` there is a second amount (`price-unconfirmed`).
 - In a SKU cell the letters of a currency name are a currency only where no other letter runs on from them
   on the side away from the number: `AQUAH2O-817` and `817UAHtest` are codes with the card price, in one
   piece or across inline tags, while `170грн`, `грн170`, `UAH170` and `170UAH` beside a code are amounts. A
@@ -862,9 +864,16 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   and `Blue<span style="display:block">Metallic</span>` are the first; `Blue<span>Metallic</span>`,
   `Blue<label>Metallic</label>` and `Blue<div style="display:inline">Metallic</div>` the second. Styles that
   give one tag both kinds of mode leave both spellings disputed. Only the tag's own `style` is read: no
-  stylesheet and no layout. A code or an amount is read more strictly: any tag but a plain inline one
-  (`b`, `i`, `span`, `a` and the like) may end it unless its `display` says otherwise, so `817<sup>B</sup>` and
-  `817<span style="display:block">818</span>` ask for a check while `817<b>-B</b>` is `817-B`.
+  stylesheet and no layout.
+- A price word, a surcharge word and a currency are read by the same words, in the SKU cell, in another
+  column and beside the options alike: `за 170 г<ins>рн</ins>`, `за 170 U<label>AH</label>` and
+  `ці<ins>на</ins> 170` are amounts (`price-unconfirmed`), and so is `817 за 170 г<ins>рн</ins>`, which gives
+  no SKU either; `+20 г<ins>рн</ins>` is one surcharge (`variant-price-required`). Letters a line break or a
+  block parts make no word: `за 170 г<br>рн` leaves the card price. A code is read more strictly: any tag but
+  a plain inline one (`b`, `i`, `span`, `a` and the like) may end it unless its `display` says otherwise, so
+  `817<sup>B</sup>`, `817<ins>-B</ins>` and `817<span style="display:block">818</span>` ask for a check while
+  `817<b>-B</b>` is `817-B`; the word rule joins no parts of a code. Where the words show no amount, the text
+  is read once more by the edges of a code, so `817 170 грн<ins>x</ins>` still takes the card price out.
 - A sign hidden by `visibility` keeps its room, so between two shown parts of a name it leaves open whether
   the name is one word or two (`Blue<span style="visibility:hidden">x</span>Metallic`, or `Blue` and
   `Metallic` shown again under a hidden parent). By the owner's decision of 29 December 2026 neither spelling
@@ -872,7 +881,10 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   kept only when the option ID of the row belongs to exactly one listed option and that option has one of the
   two spellings; that colour is then verified and the other is left alone. An ID of another colour, an ID no
   option carries, an ID two names claim, another name in the row or an amount in the SKU cell keep the
-  check. The other rows of the card keep their SKUs, with their leading zeros. Nothing under `display: none`,
+  check. So does a `title` or an `alt` in the row that names the other spelling
+  (`<span title="Blue Metallic">` around the name beside the ID of `BlueMetallic`): the ID proves nothing
+  against it. A hint that names the option of the ID changes nothing, and a hint with no ID picks no spelling.
+  The other rows of the card keep their SKUs, with their leading zeros. Nothing under `display: none`,
   `hidden` or a `template` takes room (`Blue<span hidden>x</span>Metallic` is `BlueMetallic`), and a hidden
   sign beside a space or at the edge of the name parts nothing more.
 - A brand from `keepCostBrands` is costed by the manual `purchasePrice`: «облікова оцінка»
@@ -987,7 +999,9 @@ card was seen at or after `runAt` or carries exactly that stamp:
 
 - `node --test --test-name-pattern='procurement MCP' tests/supplier-procurement-mcp.test.mjs` on a local
   Postgres checks the access refusals, the control example, the dealer blocks, pagination, the recheck of
-  changed orders and that no table changes.
+  changed orders and that no table changes. Tests boot Strapi with `NODE_ENV=test`, and
+  `config/env/test/server.js` turns off its update check there (`logger.updates.enabled: false`), so a fresh
+  checkout asks the npm registry nothing; no other environment reads that file.
 - After a deploy, call the tool with a known order number and compare the draft with the cards in the admin
   panel. A second call returns the same draft. Call it with a token of a role that lacks one of the fields
   above and expect the refusal for a real and for an invented number alike.

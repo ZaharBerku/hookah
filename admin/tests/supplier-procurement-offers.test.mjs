@@ -3109,6 +3109,45 @@ test("procurement offers read a dealer row by its lines, its whole words and its
   assert.deepEqual(seen, expected);
 });
 
+test("procurement offers read an amount by the words inline tags leave whole, pass a hint that names no amount inside one surcharge and take no ID for a colour against a hint", { skip: SKIP_REASON }, async () => {
+  const { whole, after } = await savedHose("procurement-words-and-hints");
+  const gap = 'Си<span style="visibility:hidden">x</span>ний';
+  const picked = (hint = "") => `<input type="radio" name="option[1]" value="7"><span${hint}>${gap}</span>`;
+  const withColour = (colour) => whole.replace("<td>Синий</td>", `<td>${colour}</td>`);
+  const withSku = (sku) => whole.replace("<td>817</td>", `<td>${sku}</td>`);
+  const withNote = (note) => whole.replace("<th>Артикул</th>", "<th>Артикул</th><th>Примітка</th>").replace("<td>817</td>", `<td>817</td><td>${note}</td>`);
+  const verified = [13000, null, "card", "817", "verified"];
+  const unchecked = [13000, null, "card", null, "review"];
+  const noPrice = (scope, sku = [null, "review"]) => [null, null, scope, ...sku];
+  const kept = ["817", "verified"];
+  const expected = {
+    "a colour with a hidden sign that the ID of its option picks": [withColour(picked()), verified],
+    "the same colour with a hint that names that option": [withColour(picked(' title="Синий"')), verified],
+    "the same colour with a hint that names the other spelling": [withColour(picked(' title="Си ний"')), unchecked],
+    "the same colour with a hint of each spelling": [withColour(`<img alt="Си ний">${picked(' title="Синий"')}`), unchecked],
+    "a hint that names the option with no ID beside it": [withColour(`<span title="Синий">${gap}</span>`), unchecked],
+    "one surcharge in the SKU cell around a hidden sign with a hint that names no amount": [withSku('817 +<span hidden title="Blue">x</span>20 грн'), noPrice("variantRequired")],
+    "the same sign with its hint inside the fraction": [withSku('817 +20<span hidden title="Blue">x</span>,50 грн'), noPrice("variantRequired")],
+    "a hidden sign whose hint names an amount inside the surcharge": [withSku('817 +20<span hidden title="170 грн">x</span>,50 грн'), noPrice("unknown")],
+    "a currency an inline tag splits": [withNote("за 170 г<ins>рн</ins>"), noPrice("unknown", kept)],
+    "a currency a label splits": [withNote("за 170 г<label>рн</label>"), noPrice("unknown", kept)],
+    "a currency code an inline tag splits": [withNote("за 170 U<ins>AH</ins>"), noPrice("unknown", kept)],
+    "a price word an inline tag splits": [withNote("ці<ins>на</ins> 170"), noPrice("unknown", kept)],
+    "such an amount beside a surcharge": [withNote("+20 грн за 170 г<ins>рн</ins>"), noPrice("unknown", kept)],
+    "one surcharge whose currency an inline tag splits": [withNote("+20 г<ins>рн</ins>"), noPrice("variantRequired", kept)],
+    "letters a line break parts": [withNote("за 170 г<br>рн"), verified],
+    "letters a block style parts": [withNote('за 170 г<ins style="display:block">рн</ins>'), verified],
+    "a currency an inline tag splits beside the code": [withSku("817 за 170 г<ins>рн</ins>"), noPrice("unknown")],
+    "a price word an inline tag splits beside the code": [withSku("817 ці<ins>на</ins> 170"), noPrice("unknown")],
+    "such an amount beside a surcharge and the code": [withSku("817 +20 грн за 170 г<ins>рн</ins>"), noPrice("unknown")],
+    "a code an inline tag splits": [withSku("817<ins>-B</ins>"), unchecked],
+    "the row whole": [whole, verified],
+  };
+  const seen = {};
+  for (const [label, [page]] of Object.entries(expected)) seen[label] = [page, await after(null, page)];
+  assert.deepEqual(seen, expected);
+});
+
 const STORM_SITE = "https://www.stormhookah.com.ua";
 const STORM_LISTING = `${STORM_SITE}/kaliany-uk?page=2`;
 const swapOnce = (text, from, to) => {

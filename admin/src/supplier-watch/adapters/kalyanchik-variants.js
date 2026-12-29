@@ -178,16 +178,16 @@ const showsAgain = (node) => {
 };
 
 // Whether a tag parts the text around it, by its `display` or else by its name; `null` where the style cannot tell.
-// Only a block parts the words of a `name`: a code or an amount ends at any tag but a plain inline one.
-const partsText = (node, name = false) => {
+// Only a block parts `words`, those of a name or of an amount: a code ends at any tag but a plain inline one.
+const partsText = (node, words = false) => {
   if (node.name === "br") return true;
   const values = styleValues(node, "display");
   if (values === null) return null;
   const modes = values.flatMap((value) => (BLOCK_DISPLAY.test(value) ? [true] : LINE_DISPLAY.test(value) ? [false] : []));
-  if (modes.length === 0) return name ? BLOCK.test(node.name) : !INLINE.test(node.name);
+  if (modes.length === 0) return words ? BLOCK.test(node.name) : !INLINE.test(node.name);
   return modes.every((mode) => mode === modes[0]) ? modes[0] : null;
 };
-const inLine = (node, name) => partsText(node, name) === false;
+const inLine = (node, words) => partsText(node, words) === false;
 
 const inert = (node) => {
   if (node.name === "template" || (node.name === "input" && (node.attribs?.type ?? "").toLowerCase() === "hidden")) return true;
@@ -228,12 +228,12 @@ const sightOf = (node, state, seen, doubtful) => {
 };
 
 // The text of a node as written, block by block, without the nodes in `passed`.
-const textRuns = (node, runs, passed) => {
+const textRuns = (node, runs, passed, words) => {
   if (node.type === "text") runs[runs.length - 1] += node.data;
   if (node.type !== "tag" || passed.has(node)) return runs;
-  const inline = inLine(node);
+  const inline = inLine(node, words);
   if (!inline) runs.push("");
-  for (const child of node.children ?? []) textRuns(child, runs, passed);
+  for (const child of node.children ?? []) textRuns(child, runs, passed, words);
   if (!inline) runs.push("");
   return runs;
 };
@@ -248,14 +248,14 @@ const flatText = (node, skip) => {
 };
 
 // The text of a cell as written with each hint where it stands; a hint that names no part of an amount is a mark there.
-const hintedText = (cell, passed) => {
+const hintedText = (cell, passed, words) => {
   const read = (node) => {
     if (node.type === "text") return node.data.replace(INVISIBLE, "");
     if (passed.has(node)) return "";
     const hints = hintsOf(node).map((hint) => hint.replace(INVISIBLE, ""));
     const placed = hints.map((hint) => (amountPart(optionKey(hint)) ? ` ${hint} ` : MARK));
     const text = [...placed, ...(node.children ?? []).map(read)].join("");
-    return node.type === "tag" && inLine(node) ? text : ` ${text} `;
+    return node.type === "tag" && inLine(node, words) ? text : ` ${text} `;
   };
   return read(cell).replace(MARK_RUN, MARK).replace(MARKED_SPACE, " ").trim();
 };
@@ -265,9 +265,8 @@ const takesRoom = (node) =>
   node.type === "text" ? node.data.replace(INVISIBLE, "") !== "" : DomUtils.isTag(node) && !inert(node) && node.children.some(takesRoom);
 
 // The text a cell shows, block by block; `unclear` tells that conflicting styles may hide, show or part more.
-// A `name` is read by its own blocks, with a `HOLE` where text hidden by `visibility` keeps its room.
-const shownRuns = (cell, doubtful = false, skip = null, runs = [""], name = false) => {
-  const hole = name ? HOLE : "";
+// `hole` stands where text hidden by `visibility` keeps its room.
+const shownRuns = (cell, doubtful = false, skip = null, runs = [""], words = false, hole = "") => {
   let unclear = false;
   const put = (text) => {
     runs[runs.length - 1] += text;
@@ -276,7 +275,7 @@ const shownRuns = (cell, doubtful = false, skip = null, runs = [""], name = fals
     if (node.type === "text") put(seen ? node.data : hole && takesRoom(node) ? hole : "");
     if (node.type !== "tag") return;
     const skipped = Boolean(skip?.has(node));
-    const parts = skipped || partsText(node, name);
+    const parts = skipped || partsText(node, words);
     unclear ||= parts === null;
     const inline = parts === null ? !doubtful : !parts;
     if (!inline) runs.push("");
@@ -295,13 +294,13 @@ const shownRuns = (cell, doubtful = false, skip = null, runs = [""], name = fals
 
 // The text nodes hold as written, block by block, each piece with whether it surely shows and the innermost fragment
 // that is not rendered around it (`part`). What never renders makes no block of its own.
-const writtenRuns = (nodes, skip = null, name = false) => {
+const writtenRuns = (nodes, skip = null, words = false) => {
   const runs = [[]];
   const read = (node, seen, boxed, part = null) => {
     if (node.type === "text") runs[runs.length - 1].push({ text: node.data.replace(INVISIBLE, ""), shown: seen === true, part });
     if (node.type !== "tag") return;
     const skipped = Boolean(skip?.has(node));
-    const inline = !skipped && (!boxed || inLine(node, name));
+    const inline = !skipped && (!boxed || inLine(node, words));
     if (!inline) runs.push([]);
     for (const child of skipped ? [] : node.children ?? []) {
       const tag = child.type === "tag";
@@ -317,7 +316,7 @@ const writtenRuns = (nodes, skip = null, name = false) => {
 
 // The text as written without what is not rendered and names no part of an amount, even in the whole word around it.
 // `apart` holds it alone, from the sign it follows or with its fragments marked off: an amount there is another one.
-const markedText = (nodes, skip) => {
+const markedText = (nodes, skip, words) => {
   const apart = [];
   const marked = (pieces) => {
     const groups = [];
@@ -336,28 +335,34 @@ const markedText = (nodes, skip) => {
       return stays ? text : "";
     }).join("");
   };
-  return { text: writtenRuns(nodes, skip).map(marked).join(" "), apart };
+  return { text: writtenRuns(nodes, skip, words).map(marked).join(" "), apart };
 };
 
 // What the nodes show, without and with what conflicting styles may hide.
-const shownTexts = (nodes, skip) =>
-  [false, true].map((doubtful) => nodes.reduce((runs, node) => shownRuns(node, doubtful, skip, runs).runs, [""]).join(" "));
+const shownTexts = (nodes, skip, words) =>
+  [false, true].map((doubtful) => nodes.reduce((runs, node) => shownRuns(node, doubtful, skip, runs, words).runs, [""]).join(" "));
+
+// The amount of a text by its whole words, else by the stricter edges of a code, else by a last reading if given.
+const wordsFirst = (level, last = () => "card") =>
+  [() => level(true), () => level(false), last].reduce((found, read) => (found === "card" ? read() : found), "card");
 
 // An amount is looked for in the text as it shows, as written, in each fragment that is not rendered and in each hint:
 // no reading hides another.
 const signalLevel = (nodes, skip) => {
-  const { text, apart } = markedText(nodes, skip);
   const hints = nodes.flatMap((node) => hintTexts(node, skip));
-  const level = worst([
-    ...[text, ...shownTexts(nodes, skip), ...hints].map((read) => moneyLevel(clean(read))),
-    ...apart.map((read) => moneyLevel(clean(read), false, false)),
-  ]);
-  return level === "card" ? moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" "))) : level;
+  const level = (words) => {
+    const { text, apart } = markedText(nodes, skip, words);
+    return worst([
+      ...[text, ...shownTexts(nodes, skip, words), ...hints].map((read) => moneyLevel(clean(read))),
+      ...apart.map((read) => moneyLevel(clean(read), false, false)),
+    ]);
+  };
+  return wordsFirst(level, () => moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" "))));
 };
 
 // The text of a cell as written, with a mark at each edge of a fragment that is not rendered and holds text. A code
 // shown on both sides of such fragments gets no word edge from them: a letter no label holds stands where letters meet.
-const writtenText = (cell, passed) => {
+const writtenText = (cell, passed, words) => {
   const runs = [[]];
   let [edge, added] = [false, 0];
   const add = (data, own) => {
@@ -372,7 +377,7 @@ const writtenText = (cell, passed) => {
   const walk = (node, own) => {
     if (node.type === "text") add(node.data, own);
     if (node.type !== "tag" || passed.has(node)) return;
-    const inline = inLine(node);
+    const inline = inLine(node, words);
     const apart = node !== cell && rendering(node) !== "shown";
     const [open, before] = [edge, added];
     if (!inline) runs.push([]);
@@ -398,20 +403,20 @@ const writtenText = (cell, passed) => {
   return runs.map(written).join(" ").replace(MARKED_SPACE, " ").trim();
 };
 
-// The fragments of a cell that are not rendered, name no part of an amount and stand inside a number or between its
-// sign and its figures: the one amount written around such a fragment runs on across it.
-const passedOver = (cell) => {
+// The fragments of a cell that are not rendered, name no part of an amount by their text or by a hint and stand inside
+// a number or between its sign and its figures: the one amount written around such a fragment runs on across it.
+const passedOver = (cell, words) => {
   const parts = [];
   const walk = (node) => {
     if (node.type === "text") parts.push({ text: node.data.replace(INVISIBLE, "") });
     if (node.type !== "tag") return;
     if (node !== cell && rendering(node) === "hidden") {
       const text = DomUtils.textContent(node).replace(INVISIBLE, "");
-      const named = hintTexts(node).length > 0 || amountPart(optionKey(text));
+      const named = [text, ...hintTexts(node)].some((read) => amountPart(optionKey(read.replace(INVISIBLE, ""))));
       if (text.trim()) parts.push({ text, node: named ? null : node });
       return;
     }
-    const apart = !inLine(node);
+    const apart = !inLine(node, words);
     if (apart) parts.push({ text: " " });
     for (const child of node.children ?? []) walk(child);
     if (apart) parts.push({ text: " " });
@@ -424,13 +429,14 @@ const passedOver = (cell) => {
 
 // A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, as written, by each hint
 // and each amount that is not rendered alone, with the hints where they stand and with what is not rendered marked off.
-const skuLevel = (cell) => {
-  const { runs, unclear } = shownRuns(cell);
-  const passed = passedOver(cell);
-  const texts = [runs, ...(unclear ? [shownRuns(cell, true).runs] : []), textRuns(cell, [""], passed)].map((read) => read.join(" "));
-  const read = [...[...texts, ...hintTexts(cell), ...markedText([cell]).apart].map(clean), hintedText(cell, passed), writtenText(cell, passed)];
-  return worst(read.map((text) => moneyLevel(text, true)));
-};
+const skuLevel = (cell) =>
+  wordsFirst((words) => {
+    const { runs, unclear } = shownRuns(cell, false, null, [""], words);
+    const passed = passedOver(cell, words);
+    const texts = [runs, ...(unclear ? [shownRuns(cell, true, null, [""], words).runs] : []), textRuns(cell, [""], passed, words)].map((read) => read.join(" "));
+    const read = [...[...texts, ...hintTexts(cell), ...markedText([cell], null, words).apart].map(clean), hintedText(cell, passed, words), writtenText(cell, passed, words)];
+    return worst(read.map((text) => moneyLevel(text, true)));
+  });
 
 const cellLevel = (kind, cell) => {
   if (kind === "sku") return skuLevel(cell);
@@ -483,16 +489,18 @@ const spellings = (text) => (text.includes(HOLE) ? [text.replaceAll(HOLE, ""), t
 // A colour is named by what its cell shows, with and without what conflicting styles may hide, and by its hints: `gap`
 // tells its only two names are such spellings. A name it holds without showing (`inert`) can only dispute the row.
 const cellNames = (cell) => {
-  const shown = [false, true].map((doubtful) => shownRuns(cell, doubtful, null, [""], true).runs.join(" "));
-  const names = newNames([...shown.flatMap(spellings), ...hintTexts(cell)]);
+  const shown = [false, true].map((doubtful) => shownRuns(cell, doubtful, null, [""], true, HOLE).runs.join(" "));
+  const hinted = newNames(hintTexts(cell));
+  const names = newNames([...shown.flatMap(spellings), ...hinted]);
   const gap = names.length === 2 && newNames(spellings(shown[0])).length === 2;
-  return { names, inert: newNames([writtenName(cell)], names), gap };
+  return { names, inert: newNames([writtenName(cell)], names), gap, hinted };
 };
 
 const skuValues = (cell) => {
   const { runs, unclear } = shownRuns(cell);
+  const shown = [runs, shownRuns(cell, false, null, [""], true).runs];
   // A cell that shows an amount beside its SKU gives no SKU: where the code ends there is a guess.
-  if (unclear || moneyLevel(clean(runs.join(" ")), true) !== "card") return null;
+  if (unclear || shown.some((read) => moneyLevel(clean(read.join(" ")), true) !== "card")) return null;
   return [...new Set(runs.map((text) => text.replace(SKU_EDGES, "")).filter(Boolean))];
 };
 
@@ -507,12 +515,13 @@ const tableRows = ({ header, exact: kinds, rows, nodes }, open) => {
     if (left ? open.closed === null || open.closed < kinds.length : open && within(nodes[index], open.row)) continue;
     if (cells.length !== kinds.length || cells.some(spans)) return null;
     const optionId = rowOptionId(cells);
-    const { names, inert, gap } = colors.length === 1 ? cellNames(cells[colors[0]]) : { names: [], inert: [], gap: false };
+    const { names, inert, gap, hinted } = colors.length === 1 ? cellNames(cells[colors[0]]) : { names: [], inert: [], gap: false, hinted: [] };
     const labelled = names.length > 0;
     if (!labelled && optionId === null && cells.every((cell) => !clean(shownText(cell, true)))) continue;
     if (optionId === undefined || (!labelled && optionId === null)) return null;
     const row = names.length > 1 ? { optionId, name: "", ambiguousNames: names } : { optionId, name: names[0] ?? "" };
     if (gap) row.gap = true;
+    if (gap && hinted.length > 0) row.hintNames = hinted;
     if (inert.length > 0) row.inertNames = inert;
     const values = skus.length === 1 ? skuValues(cells[skus[0]]) : [];
     if (values === null) read.push({ ...row, colorSku: null, skuReview: true });
@@ -575,7 +584,8 @@ const rowEvidence = (row) => {
   const keys = [...new Set(names.map(optionKey))];
   const inert = (Array.isArray(row.inertNames) ? row.inertNames : []).map(optionKey).filter((key) => key && !keys.includes(key));
   const gap = row.gap === true && keys.length === 2;
-  return { id: idOf(row.optionId), names, keys, inert, gap, sku: row.colorSku ?? null, review: row.skuReview === true };
+  const hinted = (Array.isArray(row.hintNames) ? row.hintNames : []).map(optionKey);
+  return { id: idOf(row.optionId), names, keys, inert, gap, hinted, sku: row.colorSku ?? null, review: row.skuReview === true };
 };
 
 const assign = (colors, rows) => {
@@ -591,8 +601,10 @@ const assign = (colors, rows) => {
   const spellings = new Map();
   for (const row of rows) {
     const own = new Set(listed.flatMap((color) => (row.id !== null && color.optionId === row.id ? [color.key] : [])));
-    // Of the two spellings of a name with a hidden gap, the ID of the one option that has one of them picks it.
-    if (row.gap && own.size === 1 && row.keys.includes(sole(own))) row.keys = [sole(own)];
+    // Of the two spellings of a name with a hidden gap, the ID of the one option that has one of them picks it
+    // unless a hint of the row names the other.
+    const picked = row.gap && own.size === 1 && row.keys.includes(sole(own)) && row.hinted.every((key) => key === sole(own));
+    if (picked) row.keys = [sole(own)];
     row.rivals = row.inert.filter((key) => shownKeys.has(key) && !own.has(key));
     for (const key of [...row.keys, ...row.rivals]) claim(row.id, key);
     for (const name of row.names) if (!spellings.has(optionKey(name))) spellings.set(optionKey(name), name);

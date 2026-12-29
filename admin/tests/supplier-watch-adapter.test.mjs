@@ -2681,6 +2681,181 @@ describe("kalyanchik-opt dealer prices", () => {
     }
   });
 
+  test("dealer variants let the ID of an option pick no spelling of a colour name with a hidden sign against a hint of the row", () => {
+    const [spaced, joined, green] = [{ name: "Blue Metallic", id: "7" }, { name: "BlueMetallic", id: "8" }, { name: "Green", id: "9" }];
+    const read = (cell, sku = "0817") => {
+      const table = skuTable(["Вид", "Артикул"], [[cell, sku], ["Green", "G"]]);
+      assert.equal(table.status, "read", cell);
+      return table;
+    };
+    const resolved = (cell, sku) => byName(resolveVariants([read(cell, sku)], [spaced, joined, green]));
+    const kept = ["Green", "9", "G", "verified"];
+    const neither = [["Blue Metallic", "7", null, "review"], ["BlueMetallic", "8", null, "review"], kept];
+    const first = [["Blue Metallic", "7", "0817", "verified"], ["BlueMetallic", "8", null, "missing"], kept];
+    const second = [["Blue Metallic", "7", null, "missing"], ["BlueMetallic", "8", "0817", "verified"], kept];
+    const gaps = [`Blue${unseen("x")}Metallic`, unseen(`${seenAgain("Blue")}x${seenAgain("Metallic")}`)];
+    const hints = [
+      (name, cell) => `<span title="${name}">${cell}</span>`,
+      (name, cell) => `<img alt="${name}">${cell}`,
+      (name, cell) => `${cell}<i hidden title="${name}"></i>`,
+    ];
+    for (const gap of gaps) {
+      for (const hint of hints) {
+        const [asSpaced, asJoined] = [hint("Blue Metallic", gap), hint("BlueMetallic", gap)];
+        // The hint and the ID name one option: that option keeps the SKU.
+        assert.deepEqual(resolved(`${optionSwitch("7")} ${asSpaced}`), first, asSpaced);
+        assert.deepEqual(resolved(`${optionSwitch("8")} ${asJoined}`), second, asJoined);
+        assert.deepEqual(resolved(`${optionSwitch("7")} ${hint(" blue  METALLIC ", gap)}`), first, asSpaced);
+        // The hint names the other spelling: the ID proves nothing.
+        assert.deepEqual(resolved(`${optionSwitch("8")} ${asSpaced}`), neither, asSpaced);
+        assert.deepEqual(resolved(`${optionSwitch("7")} ${asJoined}`), neither, asJoined);
+        // A hint is no ID: alone it picks nothing.
+        assert.deepEqual(resolved(asSpaced), neither, asSpaced);
+        assert.deepEqual(resolved(asJoined), neither, asJoined);
+        for (const id of ["7", "8"]) {
+          const both = `${optionSwitch(id)} ${hint("Blue Metallic", hint("BlueMetallic", gap))}`;
+          assert.deepEqual(resolved(both), neither, both);
+        }
+        // A code that shares its cell with an amount stays out with the hint as without it.
+        assert.deepEqual(resolved(`${optionSwitch("7")} ${asSpaced}`, "0817 +20 грн"), [["Blue Metallic", "7", null, "review"], ["BlueMetallic", "8", null, "missing"], kept], asSpaced);
+      }
+      assert.equal("hintNames" in read(`${optionSwitch("8")} ${gap}`).rows[0], false, gap);
+      assert.deepEqual(resolved(`${optionSwitch("8")} ${gap}`), second, gap);
+    }
+    // Without a hidden sign a hint that repeats the name changes nothing, and one that names the other colour is a dispute.
+    for (const hint of hints) {
+      assert.deepEqual(resolved(hint("Blue Metallic", "Blue Metallic")), first);
+      assert.deepEqual(resolved(`${optionSwitch("8")} ${hint("BlueMetallic", "BlueMetallic")}`), second);
+      assert.deepEqual(resolved(`${optionSwitch("8")} ${hint("Blue Metallic", "BlueMetallic")}`), neither);
+      assert.deepEqual(resolved(`${optionSwitch("7")} ${hint("BlueMetallic", "Blue Metallic")}`), neither);
+    }
+  });
+
+  test("dealer variants pass over a fragment that is not rendered inside a signed amount in a SKU cell whatever hint that names no amount it carries", () => {
+    const single = [
+      '817 +<span hidden title="Blue">x</span>20 грн',
+      '817 +20<span hidden title="Blue">x</span>,50 грн',
+      '817 +20<span hidden alt="Blue 150">x</span>,50 грн',
+      '817 +20<template><b title="Blue">x</b></template>,50 грн',
+      '817 +20<span style="display:none"><img alt="new">x</span>,50 грн',
+      '817 +20<span hidden title="Blue">x</span><i hidden title="new">y</i>,50 грн',
+    ];
+    const second = [
+      '817 +20<span hidden title="170 грн">x</span>,50 грн',
+      '817 +20<span hidden title="грн">x</span>,50 грн',
+      '817 +20<span hidden alt="РРЦ 170">x</span>,50 грн',
+      '817 +<span hidden title="+">x</span>20 грн',
+      '817 +20<span hidden><b title="Цена">x</b></span>,50 грн',
+      '817 +20<span hidden title="Blue">170 грн</span>,50 грн',
+      '817 +20<span hidden title="Blue">x</span>,50 грн <img alt="170 грн">',
+      '817 +20<span hidden title="Blue">x</span>,50 грн, РРЦ 170',
+    ];
+    for (const headers of columnOrders) {
+      for (const sku of single) {
+        assert.deepEqual(readSku(headers, sku), ["read", "variant", [[null, "review"], ["900", "verified"]]], sku);
+      }
+      for (const sku of second) {
+        assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", [[null, "review"], ["900", "verified"]]], sku);
+      }
+      for (const [sku, code] of [['8<span hidden title="Blue">x</span>17', "817"], ['AB-<span hidden title="old">x</span>817', "AB-817"]]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "card", [[code, "verified"], ["900", "verified"]]], sku);
+      }
+    }
+    for (const sku of single.slice(0, 2)) {
+      assert.deepEqual(cutSku(`<tr><td>${sku}</td>`), ["variant", [], ["variant", ["817", "verified"]]], sku);
+      assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${sku}</td>`, columnOrders[0]), ["variant", [null], ["variant", [null, "review"]]], sku);
+    }
+    for (const sku of second.slice(0, 2)) {
+      assert.deepEqual(cutSku(`<tr><td>${sku}</td>`), ["ambiguous", [], ["ambiguous", ["817", "verified"]]], sku);
+    }
+  });
+
+  test("dealer variants read a price word or a currency whole across the tags that part no words and keep a code to its own tag", () => {
+    const note = (markup) => skuTable(["Цвет", "Артикул", "Примітка"], [["Синий", "817", markup], ["Красный", "900", ""]]);
+    const loose = (markup) => readTable(`<div class="options-category">${optionRadio(2300, 5126, "Blue")} ${markup}</div>`);
+    const within = (tag) => (first, last) => `${first}<${tag}>${last}</${tag}>`;
+    const joins = [
+      ...["ins", "label", "sup", "sub", "button", "x-price"].map(within),
+      (first, last) => `${first}<div style="display:inline">${last}</div>`,
+      (first, last) => `${first}<ins style="display:inline-block">${last}</ins>`,
+      (first, last) => `<label>${first}</label><ins>${last}</ins>`,
+    ];
+    const parts = [
+      (first, last) => `${first}<br>${last}`,
+      (first, last) => `${first}<div>${last}</div>`,
+      (first, last) => `<p>${first}</p>${last}`,
+      (first, last) => `${first}<ins style="display:block">${last}</ins>`,
+      (first, last) => `${first}<label style="display:table-cell">${last}</label>`,
+      (first, last) => `<ul><li>${first}</li><li>${last}</li></ul>`,
+    ];
+    for (const join of joins) {
+      for (const [markup, pricing] of [
+        [`за 170 ${join("г", "рн")}`, "ambiguous"],
+        [`за 170 ${join("U", "AH")}`, "ambiguous"],
+        [`${join("ці", "на")} 170`, "ambiguous"],
+        [`${join("Р", "РЦ")}: 170`, "ambiguous"],
+        [`${join("варт", "ість")} — 170`, "ambiguous"],
+        [`+20 грн за 170 ${join("г", "рн")}`, "ambiguous"],
+        [`+20 ${join("г", "рн")}, 170 грн`, "ambiguous"],
+        // One signed amount stays one surcharge, and letters that make no pricing word stay a name.
+        [`+20 ${join("г", "рн")}`, "variant"],
+        [`+${join("20,", "50")} грн`, "variant"],
+        [`${join("доп", "лата")}`, "variant"],
+        [`${join("силі", "кон")} 170`, "card"],
+        [`RAL ${join("90", "05")}`, "card"],
+      ]) {
+        const table = note(markup);
+        assert.deepEqual([table.status, table.pricing], ["read", pricing], markup);
+        assert.deepEqual(statuses(resolveVariants([table], [blue, red])), [["817", "verified"], ["900", "verified"]], markup);
+        assert.deepEqual([loose(markup).status, loose(markup).pricing], ["absent", pricing], markup);
+      }
+    }
+    // A line break and a block part the letters: what stands on two lines is no word.
+    for (const part of parts) {
+      for (const markup of [`за 170 ${part("г", "рн")}`, `за 170 ${part("U", "AH")}`, `${part("ці", "на")} 170`, `${part("варт", "ість")} — 170`, `${part("доп", "лата")}`]) {
+        const table = note(markup);
+        assert.deepEqual([table.status, table.pricing], ["read", "card"], markup);
+        assert.deepEqual(statuses(resolveVariants([table], [blue, red])), [["817", "verified"], ["900", "verified"]], markup);
+        assert.deepEqual([loose(markup).status, loose(markup).pricing], ["absent", "card"], markup);
+      }
+    }
+    // Styles that leave it open whether a tag parts the letters are read both ways.
+    const open = 'за 170 г<ins style="display:inline;display:block">рн</ins>';
+    assert.deepEqual([note(open).pricing, loose(open).pricing], ["ambiguous", "ambiguous"]);
+
+    for (const headers of columnOrders) {
+      for (const join of joins.slice(0, 6)) {
+        for (const [sku, pricing] of [
+          [`817 за 170 ${join("г", "рн")}`, "ambiguous"],
+          [`817 за 170 ${join("U", "AH")}`, "ambiguous"],
+          [`817 ${join("ці", "на")} 170`, "ambiguous"],
+          [`817 ${join("Р", "РЦ")}: 170`, "ambiguous"],
+          [`817 +20 грн за 170 ${join("г", "рн")}`, "ambiguous"],
+          [`817 +20 ${join("г", "рн")}`, "variant"],
+          [`817 +${join("20,", "50")} грн`, "variant"],
+          // The edge such a tag gives a code still parts an amount from the letters after it.
+          [`817 ${join("170 грн", "x")}`, "ambiguous"],
+        ]) {
+          assert.deepEqual(readSku(headers, sku), ["read", pricing, [[null, "review"], ["900", "verified"]]], sku);
+        }
+        // No word rule joins the parts of a code: the tag may end it.
+        for (const sku of [join("817", "-B"), join("00", "817"), `817 ${join("B", "lue")}`]) {
+          assert.deepEqual(readSku(headers, sku), ["read", "card", [[null, "review"], ["900", "verified"]]], sku);
+        }
+      }
+      for (const part of parts.slice(0, 4)) {
+        for (const sku of [`817 за 170 ${part("г", "рн")}`, `817 ${part("ці", "на")} 170`]) {
+          assert.deepEqual(readSku(headers, sku), ["read", "card", [[null, "review"], ["900", "verified"]]], sku);
+        }
+      }
+      assert.deepEqual(readSku(headers, "817<b>-B</b>"), ["read", "card", [["817-B", "verified"], ["900", "verified"]]]);
+    }
+    for (const [cell, pricing] of [["817 за 170 г<ins>рн</ins>", "ambiguous"], ["817 ці<label>на</label> 170", "ambiguous"], ["817 +20 г<ins>рн</ins>", "variant"]]) {
+      assert.deepEqual(cutSku(`<tr><td>${cell}</td>`), [pricing, [], [pricing, ["817", "verified"]]], cell);
+      assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${cell}</td>`, columnOrders[0]), [pricing, [null], [pricing, [null, "review"]]], cell);
+    }
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

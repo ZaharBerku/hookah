@@ -30,20 +30,24 @@ async function staffProposalStates(strapi, orders) {
       .whereIn("order_document_id", [...sales.keys()]).groupBy("order_document_id");
     const rows = await tableOf(trx, table).select("order_document_id", "revision", "state")
       .jsonExtract("payload", "$.reconcile", "reconcile")
+      .jsonExtract("payload", "$.missing[0].quantity", "missing")
       .jsonExtract("payload", "$.proposal.unavailable", "unavailable")
       .whereIn(["order_document_id", "revision"], latest);
     const pending = rows.filter(({ state }) => state === "pending").map((row) => sales.get(row.order_document_id));
     return { rows, restricted: await shipmentRestrictions(strapi, trx, pending) };
   });
   const flag = (value) => value === true || value === "true" || value === 1;
-  for (const { order_document_id: id, revision, state, unavailable, reconcile } of rows) {
+  for (const { order_document_id: id, revision, state, unavailable, reconcile, missing } of rows) {
     const order = sales.get(id);
+    const closed = isClosed(order.orderStatus);
+    const shortage = missing != null && !closed && !flag(reconcile);
+    const set = (label) => states.set(id, shortage ? label + "Shortage" : label);
     if (flag(reconcile) || (state === "pending" && (isDispatched(order.orderStatus) || restricted.has(id)))) {
-      states.set(id, "reconcile");
+      set("reconcile");
     } else if (state === "pending") {
-      const retired = revision < order.revision || isClosed(order.orderStatus);
-      states.set(id, retired ? "superseded" : flag(unavailable) ? "unavailable" : "pending");
-    } else if (["accepted", "declined", "superseded"].includes(state)) states.set(id, state);
+      const retired = revision < order.revision || closed;
+      set(retired ? "superseded" : flag(unavailable) ? "unavailable" : "pending");
+    } else if (["accepted", "declined", "superseded"].includes(state)) set(state);
   }
   return states;
 }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 import { orderPatch } from "../src/admin/order-form.mjs";
 import { ORDER_CHANGE_UID, ORDER_COMMENT_UID } from "../src/api/order/utils/order-domain.js";
@@ -97,6 +98,38 @@ test("the order editor only projects the proposal state for staff with access to
   assert.equal((await request(manager, "GET", path)).data.proposalState, "pending");
   await app.f.updateOrder({ id, documentId: row.document_id }, { orderStatus: CANCELLED });
   assert.equal((await request(manager, "GET", path)).data.proposalState, "superseded");
+});
+
+test("the order editor shows unresolved shortages only to staff with item and status access", async () => {
+  const { orderMessage, orderTranslations } = createRequire(import.meta.url)("../src/admin/order-translations.js");
+  const { saleFixture } = await import("./support/customer-pricing.mjs");
+  const { order, propose, decide, accept, read } = await saleFixture(app, true);
+  const path = orders + "/" + order.documentId;
+  const itemReader = await staff("Item reader", [permission(ORDER_UID, "read", ["order"])]);
+  const remove = (position, reason) => propose("remove", [{ position, quantity: 1 }], reason);
+  const check = async (state) => {
+    const data = (await request(manager, "GET", path)).data;
+    assert.equal(data.proposalState, state);
+    const label = orderMessage("proposal." + data.proposalState);
+    assert.match(label.defaultMessage, /dispatch.*on hold/i);
+    assert.match(orderTranslations.uk[label.id], /відправлення.*бракує товару/iu);
+    assert.doesNotMatch(JSON.stringify(data), /proposalId|privateTerms|purchasePrice|"missing"/);
+    assert.equal((await request(itemReader, "GET", path)).data.proposalState, undefined);
+    const limited = (await request(clerk, "GET", path)).data;
+    assertStatusOnly(limited, PROCESSING, data.revision, true);
+    const refused = await clerk("PUT", path, orderPatch(limited, { orderStatus: SHIPPED }, limited));
+    assert.equal(refused.status, 400);
+    assert.doesNotMatch(JSON.stringify(refused.body), /proposal|shortage|missing|declined|accepted|totalKop/i);
+    assert.doesNotMatch(JSON.stringify((await read()).body), /proposalState|Shortage|reconcile/);
+  };
+  const { proposal } = await remove(2, "supplier_out");
+  await check("pendingShortage");
+  assert.equal((await decide(proposal, "decline")).status, 200);
+  await check("declinedShortage");
+  await accept((await remove(1, "client_refused")).proposal);
+  await check("acceptedShortage");
+  await accept((await remove(2, "client_refused")).proposal);
+  assert.equal((await request(manager, "GET", path)).data.proposalState, "accepted");
 });
 
 test("status-only staff can read, validate and save legacy and portal orders without private fields", async () => {

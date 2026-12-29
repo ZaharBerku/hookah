@@ -36,5 +36,10 @@ const uk = {
   "order.comment": "Коментар покупця",
 };
 
+for (const key of Object.keys(en).filter((key) => key.startsWith("order.proposal."))) {
+  en[key + "Shortage"] = en[key] + ". Dispatch is on hold because items are missing.";
+  uk[key + "Shortage"] = uk[key] + ". Відправлення призупинено, бо бракує товару.";
+}
+
 export const orderTranslations = { en, uk };
 export const orderMessage = (key) => ({ id: "order." + key, defaultMessage: en["order." + key] });

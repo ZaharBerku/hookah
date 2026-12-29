@@ -15,10 +15,11 @@ const latestProposal = (strapi, orderDocumentId) => withCustomerAccess(() => str
   where: { orderDocumentId }, orderBy: { revision: "desc" }, select: ["id", "state", "payload"],
 }));
 
-const unresolved = (proposal) => proposal?.state === "pending" || !!proposal?.payload.missing?.length;
+const blocksDispatch = (proposal) => proposal?.state === "pending" ||
+  (!!proposal?.payload.missing?.length && proposal.payload.reconcile !== true);
 
 async function dispatchHeld(strapi, { row, orders: { columns: c } }) {
-  return row[c.checkoutVersion] === 2 && unresolved(await latestProposal(strapi, row[c.documentId]));
+  return row[c.checkoutVersion] === 2 && blocksDispatch(await latestProposal(strapi, row[c.documentId]));
 }
 
 const handoff = (event) => event.kind === "handoff" ||
@@ -66,7 +67,7 @@ async function recordHandoff(strapi, context, observed) {
   if (history.some(({ kind }) => kind === "handoff") || (!observed && !history.some(handoff))) return;
   if (!await currentSale(strapi, context)) return;
   const latest = await latestProposal(strapi, documentId);
-  if (unresolved(latest)) {
+  if (blocksDispatch(latest)) {
     await withCustomerAccess(() => strapi.db.query(PROPOSAL).update({
       where: { id: latest.id },
       data: { state: latest.state === "pending" ? "superseded" : latest.state, payload: { ...latest.payload, reconcile: true } },

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
@@ -371,11 +372,13 @@ test("a closed order retires its live proposal and cannot revive it by reopening
   }
 });
 
-test("the staff queue and post distinguish pending, declined and retired changes without exposing the offer", async (t) => {
+test("the staff queue and post keep the shortage visible across decisions without exposing the offer", async (t) => {
+  const { load, SRC } = await import("./support/storefront-modules.mjs");
+  const { buildStoredOrderPosts } = load(join(SRC, "lib/orderNotifier.ts"));
   const { registerOrderPosts } = await import("../src/order-telegram/posts.js");
   const { loadActiveOrders, buildActivePages } = await import("../src/order-telegram/active-pages.js");
   const { f, strapi } = app;
-  const { propose, decide, order, q, other, read } = await changeFixture(true);
+  const { propose, decide, accept, order, q, pod, other, read } = await changeFixture(true);
   const channelId = -1001234567890;
   const config = strapi.config.get("order-telegram");
   const edits = [];
@@ -392,7 +395,8 @@ test("the staff queue and post distinguish pending, declined and retired changes
     botToken: "test-token", webhookSecret: "test-secret", channelId: String(channelId),
     groupId: "-1009876543210", publicUrl: "https://admin.example.test", timeoutMs: 1000,
   });
-  await registerOrderPosts(strapi, order.id, [{ messageId: 5533, text: "🔄 " + PROCESSING + "\nOriginal" }]);
+  const [post] = buildStoredOrderPosts({ ...order, name: "", phoneNumber: "" }, order.id);
+  await registerOrderPosts(strapi, order.id, [{ ...post, messageId: 5533 }]);
   await strapi.db.settleTransactionHooks();
   const lines = [{ position: q.lines.find((l) => l.compositeId === other.compositeId).lineId, quantity: 1 }];
   const { proposal } = await propose("remove", lines, "supplier_out");
@@ -400,22 +404,27 @@ test("the staff queue and post distinguish pending, declined and retired changes
     await strapi.db.settleTransactionHooks();
     const orders = (await loadActiveOrders(strapi, new Date())).filter((entry) => entry.id === order.id);
     const page = buildActivePages(channelId, orders)[0]([]);
-    if (closed) assert.equal(orders.length, 0);
-    else assert.match(page, label);
+    if (closed) {
+      assert.equal(orders.length, 0);
+      assert.doesNotMatch(edits.at(-1) ?? "", /бракує товару/iu);
+    } else assert.match(page, label);
     assert.match(edits.at(-1) ?? "", label);
     for (const text of [page, ...edits]) {
       assert.equal(text.includes(proposal.proposalId), false);
       assert.doesNotMatch(text, /purchasePrice|privateTerms|Buyer|\+380/);
     }
   };
-  await check(/Чекаємо згоди/);
+  await check(/Чекаємо згоди.*бракує товару/iu);
   assert.equal((await decide(proposal, "decline")).status, 200);
-  await check(/Зміну відхилено/);
+  await check(/Зміну відхилено.*бракує товару/iu);
   await f.updateOrder(order, { orderStatus: CONFIRMED });
   assert.equal((await read()).body.proposal, undefined);
-  await check(/Зміну відхилено/);
+  await check(/Зміну відхилено.*бракує товару/iu);
+  const position = q.lines.find((line) => line.compositeId === pod.compositeId).lineId;
+  await accept((await propose("remove", [{ position, quantity: 1 }], "client_refused")).proposal);
+  await check(/Зміну погоджено.*бракує товару/iu);
   const replacement = await propose("remove", lines, "client_refused");
-  await check(/Чекаємо згоди/);
+  await check(/Чекаємо згоди.*бракує товару/iu);
   await f.updateOrder(order, { orderStatus: CANCELLED });
   await check(/Пропозиція застаріла/, true);
   assert.equal((await decide(replacement.proposal)).status, 409);

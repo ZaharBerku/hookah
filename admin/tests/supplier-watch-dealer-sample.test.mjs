@@ -54,11 +54,28 @@ const setup = ({
   const sleeps = [];
   let time = 0;
   const tools = new Map();
+  // The supplier lock confirms dealer checks with one statement of the query builder; here it matches no row.
+  const statement = {
+    where: () => statement,
+    select: () => statement,
+    whereIn: () => statement,
+    whereRaw: () => statement,
+    update: async () => 0,
+  };
   const strapi = {
     db: {
       dialect: { client: "sqlite" },
-      transaction: (work) => work({ trx: null }),
-      query: () => ({ updateMany: async () => ({ count: 1 }), findMany: async () => [] }),
+      metadata: {
+        get: () => ({
+          tableName: "items",
+          attributes: {
+            dealerEvidence: { columnName: "dealer_evidence" },
+            supplier: { joinTable: { name: "items_supplier_lnk", joinColumn: { name: "item_id" }, inverseJoinColumn: { name: "supplier_id" } } },
+          },
+        }),
+      },
+      transaction: (work) => work({ trx: Object.assign(() => statement, { raw: () => null }) }),
+      query: () => ({ updateMany: async () => ({ count: 1 }) }),
     },
     ai: { mcp: { registerTool: (tool) => tools.set(tool.name, tool) } },
     documents(uid) {

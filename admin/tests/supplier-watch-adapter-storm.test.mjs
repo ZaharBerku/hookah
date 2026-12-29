@@ -865,8 +865,25 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
   });
 
   test("dealer evidence stays off a Storm item whose identity changed during the crawl", async (t) => {
+    // What is left on such an item: the visit under the identity the run read, with nothing checked.
+    const visit = ({ supplier }, runAt, runStatus) => ({
+      supplierDocumentId: supplier.documentId,
+      adapter: "stormhookah",
+      externalId: "1641",
+      runAt,
+      priceCheckedAt: null,
+      checkedCostKop: null,
+      priceScope: "unknown",
+      tableCheckedAt: null,
+      colors: [],
+      stormSku: null,
+      choice: null,
+      runStatus,
+    });
+
     await t.test("an unchanged item moved to another supplier", async () => {
-      const { first, edit, skuPage, run, reread, update } = await linkedSkuItem("Storm moved");
+      const site = await linkedSkuItem("Storm moved");
+      const { first, edit, skuPage, run, reread, update } = site;
       const other = await strapi.documents(SUPPLIER_UID).create({
         data: { name: "Storm moved target", baseUrl: `${SITE}/`, adapter: "stormhookah", enabled: true },
       });
@@ -874,28 +891,31 @@ describe("stormhookah crawl on Strapi", { skip: SKIP_REASON }, () => {
       const { result } = await run(skuPage('"sku": "ST-07",'));
       const moved = await reread();
       assert.equal(moved.supplier.documentId, other.documentId);
-      assert.deepEqual(moved.dealerEvidence, first.dealerEvidence);
+      assert.equal(first.dealerEvidence.checkedCostKop, 483000);
+      assert.deepEqual(moved.dealerEvidence, visit(site, result.startedAt, null), "a run cannot confirm an item that is no longer its supplier's");
       assert.equal(result.crawl.watches[0].counts.writeErrors, 0);
     });
 
     await t.test("an unchanged item whose ID changes while the crawl writes it", async () => {
-      const { first, pages, card, skuPage, monitor, reread, update } = await linkedSkuItem("Storm renumbered");
+      const site = await linkedSkuItem("Storm renumbered");
+      const { pages, card, skuPage, monitor, reread, update } = site;
       pages.set(card.url, skuPage('"sku": "ST-07",'));
       const result = await commitWhileCrawlWaits(() => update({ externalId: "1641-renumbered" }), monitor);
       const renumbered = await reread();
       assert.equal(result.status, "ok", JSON.stringify(result.reason));
       assert.equal(renumbered.externalId, "1641-renumbered");
-      assert.deepEqual(renumbered.dealerEvidence, first.dealerEvidence);
+      assert.deepEqual(renumbered.dealerEvidence, visit(site, result.startedAt, "ok"), "the visit names the ID that was read, not the new one");
       assert.deepEqual([result.crawl.watches[0].counts.updated, result.crawl.watches[0].counts.writeErrors], [0, 0]);
     });
 
     await t.test("a changed item keeps its page data without the check of the old ID", async () => {
-      const { first, edit, skuPage, run, reread, update } = await linkedSkuItem("Storm renumbered and changed");
+      const site = await linkedSkuItem("Storm renumbered and changed");
+      const { edit, skuPage, run, reread, update } = site;
       edit.next = () => update({ externalId: "1641-changed" });
       const { result } = await run(skuPage('"sku": "ST-09",'));
       const changed = await reread();
       assert.deepEqual([changed.externalId, changed.model], ["1641-changed", "ST-09"]);
-      assert.deepEqual(changed.dealerEvidence, first.dealerEvidence);
+      assert.deepEqual(changed.dealerEvidence, visit(site, result.startedAt, "ok"), "the code read from the page is not kept as a check");
       assert.deepEqual(result.crawl.watches[0].changedItems.map(({ changes }) => changes), [{ model: { from: "ST-07", to: "ST-09" } }]);
     });
   });

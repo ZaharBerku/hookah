@@ -121,12 +121,36 @@ const stockOf = (rows) => {
   return stocks.size === 1 && Number.isInteger(stock) && stock >= 0 ? stock : null;
 };
 
-const SCRIPT_SEGMENT = /\.php$/i;
+const FILE_SEGMENT = /\.(php|xml)$/i;
+
+// Addresses of a site that are not product cards, by their first part below the language: the service pages,
+// catalogue sections and brand pages the site's own pages link to. Storm marks a Ukrainian page with "-uk".
+const OTHER_PAGES = {
+  stormhookah: new Set([
+    "about_us", "delivery", "image", "informatsiia-pro-dostavku", "novynky", "opt", "optovym-kliientam-stormhookah",
+    "polityka-konfidentsiinosti", "privacy", "pro-nas", "terms", "uhoda-korystuvacha",
+    "vazhlyva-informatsiia-pro-dostavku-zamovlen", "vazhnaia-ynformatsyia-o-dostavke-zakazov",
+    "aksesuary", "beztiutiunova-sumish-swipe", "bonhy-ta-aksesuary", "chashi-dlia-kalianu", "kaliany", "kolby",
+    "kolby-ukrayna-ruchnye", "komplektuiuchi", "vuhillia-ta-kontrol-zharu",
+    "adalya-hookah-1", "blade-hookah", "chashy-grynbowls", "gusto-bowls", "lavart-hookah", "moze-amotion-hookah-1",
+    "solaris", "steamulation", "storm-hookah", "sunpipe-1", "swipe", "totem-hookah", "unltd",
+  ]),
+  "kalyanchik-retail": new Set([
+    "catalog", "contact-us", "delivery", "image", "news", "o-magazine2", "obmen-vozvrat", "zarabatyvaj-s-kaljanchik",
+    "accessories", "bongi-i-aksessuary", "component", "kaljany", "rashodniki",
+  ]),
+};
+
+const isOtherPage = (adapterName, segment) => {
+  const pages = OTHER_PAGES[adapterName];
+  const name = segment.toLowerCase();
+  return Boolean(pages) && (pages.has(name) || pages.has(name.replace(/-uk$/, "")));
+};
 
 const segmentsOf = (href) => new URL(href).pathname.split("/").filter(Boolean);
 
-// The card's own page: the address the adapter itself would store, below the site root, and for a supplier
-// whose card addresses carry the card number, with the number of this card.
+// The card's own page: the address the adapter itself would store, below the site root, not a file or a known
+// page of another kind, and for a supplier whose card addresses carry the card number, with the number of this card.
 const safeUrl = (adapterName, raw, externalId) => {
   if (typeof raw !== "string" || !ADAPTER_NAMES.includes(adapterName)) return null;
   const adapter = getAdapter(adapterName);
@@ -135,8 +159,9 @@ const safeUrl = (adapterName, raw, externalId) => {
     if (url.protocol !== "https:" || url.username || url.password || url.port || /[?#]/.test(url.href)) return null;
     if (adapter.normalizeUrl(raw) !== url.href) return null;
     const segments = segmentsOf(url.href);
-    if (segments.length <= segmentsOf(adapter.normalizeUrl(adapter.baseUrl)).length) return null;
-    if (segments.some((segment) => SCRIPT_SEGMENT.test(segment))) return null;
+    const rootDepth = segmentsOf(adapter.normalizeUrl(adapter.baseUrl)).length;
+    if (segments.length <= rootDepth) return null;
+    if (segments.some((segment) => FILE_SEGMENT.test(segment)) || isOtherPage(adapterName, segments[rootDepth])) return null;
     if (adapter.externalIdFromUrl) {
       const cardId = adapter.externalIdFromUrl(url.href);
       if (cardId === null || cardId !== String(externalId)) return null;
@@ -159,6 +184,13 @@ const ownEvidence = (link) => {
     evidence.adapter === supplier.adapter &&
     evidence.externalId === String(item.externalId);
   return sameCard && stampOf(evidence.runAt) !== null ? evidence : null;
+};
+
+// A stored check that names another supplier, adapter or card, or cannot be read, says the card was not what
+// the crawl took it for: nothing stored for it counts until a run checks the card under its own identity.
+const foreignCheck = (link) => {
+  const stored = link.item.dealerEvidence;
+  return stored !== null && stored !== undefined && ownEvidence(link) === null ? "identity-unconfirmed" : null;
 };
 
 const observedAt = (item) => Math.max(toTime(item.lastSeenAt) ?? 0, toTime(item.lastPageAt) ?? 0);
@@ -291,7 +323,7 @@ const availability = (link, time) => {
   if (!link.item || !link.supplier) return [REJECTED.unknown, "link-broken"];
   const unused = unusedReason(link, false);
   if (unused && unused !== REPORT_MODE) return [unused, null];
-  const stale = otherSupplierStaleReason(link, time) ?? unconfirmedRun(link) ?? unfinishedRun(link);
+  const stale = otherSupplierStaleReason(link, time) ?? foreignCheck(link) ?? unconfirmedRun(link) ?? unfinishedRun(link);
   const verdict = linkVerdict({ ...link, fresh: stale === null });
   if (verdict.state === "stale") return [REJECTED.unknown, stale];
   if (verdict.state === "out") return [REJECTED.out, verdict.reason];
@@ -394,12 +426,19 @@ const judgeProduct = (documentId, catalog, time) => {
   };
 };
 
-// The cards of each product the keys of an unsettled line point at, for a person to pick from.
-const namedCandidates = (named, catalog, time) =>
-  named.flatMap(({ documentId, matchedBy }) => {
-    const { available, candidates } = judgeProduct(documentId, catalog, time);
-    return [...available, ...candidates].map((candidate) => ({ ...candidate, productKey: documentId, matchedBy }));
-  });
+// The cards of each product the keys of an unsettled line point at, for a person to pick from; each says
+// which product it belongs to and which key named it.
+const namedCards = (named, catalog, time) => {
+  const candidates = [];
+  const referenceOffers = [];
+  for (const { documentId, matchedBy } of named) {
+    const judged = judgeProduct(documentId, catalog, time);
+    const label = (entry) => ({ ...entry, productKey: documentId, matchedBy });
+    candidates.push(...[...judged.available, ...judged.candidates].map(label));
+    referenceOffers.push(...judged.reportOffers.map(label));
+  }
+  return { candidates, referenceOffers };
+};
 
 const resolveProduct = ({ documentId, lines, order, catalog, time }) => {
   const { rows, purchase, linked, usable, available, candidates, ownReferences, reportOffers } = judgeProduct(documentId, catalog, time);
@@ -465,7 +504,7 @@ const resolveOffers = (order, catalog, now) => {
   const demand = new Map();
   for (const line of order.lines) {
     const { documentId, reason, named } = identify(line, catalog);
-    if (reason) leave(line, null, { reason, candidates: named ? namedCandidates(named, catalog, time) : [] });
+    if (reason) leave(line, null, { reason, ...(named ? namedCards(named, catalog, time) : {}) });
     else demand.set(documentId, [...(demand.get(documentId) ?? []), line]);
   }
   const groups = [];

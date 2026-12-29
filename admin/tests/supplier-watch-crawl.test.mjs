@@ -219,20 +219,69 @@ test("dealer evidence keeps a colour choice whatever the price check says", () =
   assert.equal(evidence({ variants: switchOnly, checkedAt: null }).choice, null, "no dealer read, no signal");
   assert.equal(evidence({ options: [{ name: "Синий", id: "7" }] }).choice, true, "listed colours are a choice");
   assert.equal(evidence({ supplier: { documentId: "supplier", adapter: "stormhookah" }, cost: 120 }).choice, null);
+
+  const known = evidence({ variants: switchOnly, cost: 120 });
+  const unread = { checkedAt: null };
+  assert.equal(evidence({ ...unread, previous: known }).choice, true, "an unread dealer view does not take back a choice the dealer showed");
+  assert.equal(evidence({ previous: known }).choice, true, "nor does a dealer view that left the card out");
+  assert.equal(evidence({ ...unread, previous: evidence({ ...unread, previous: known }) }).choice, true, "the choice lasts through several unread visits");
+  assert.equal(evidence({ variants: plain, previous: known }).choice, false, "a dealer card read without a selector ends it");
+  assert.equal(evidence({ ...unread, previous: evidence({ variants: plain }) }).choice, null);
+  const kept = evidence({ ...unread, previous: { ...known, runStatus: "ok" } });
+  assert.deepEqual(read(kept), [true, "unknown", [], null], "nothing but the choice is kept");
+  assert.deepEqual([kept.checkedCostKop, kept.priceCheckedAt, kept.tableCheckedAt], [null, null, null]);
+  const others = [
+    { externalId: "10254" },
+    { supplier: { documentId: "other", adapter: "kalyanchik-opt" } },
+    { supplier: { documentId: "supplier", adapter: "kalyanchik-retail" } },
+  ];
+  for (const other of others) {
+    const foreign = evidence({ variants: switchOnly, ...other });
+    assert.equal(foreign.choice, true);
+    assert.equal(evidence({ ...unread, previous: foreign }).choice, null, "nothing passes from another card, supplier or adapter");
+  }
+  for (const previous of [null, undefined, "true", [], { choice: true }]) assert.equal(evidence({ ...unread, previous }).choice, null);
 });
 
-test("dealer evidence that cannot be confirmed leaves the run status saved", async () => {
-  const release = async (adapter, findMany, { statusFails = false } = {}) => {
-    const writes = [];
-    const errors = [];
-    let transactions = 0;
+// The release of a run on a real SQLite database behind the few calls the supplier lock makes.
+const sqliteRelease = async (adapter, { rows = [], breakItems = false, statusFails = false, client = "sqlite" } = {}) => {
+  const db = require("knex")({ client: "better-sqlite3", connection: { filename: ":memory:" }, useNullAsDefault: true });
+  const supplier = { id: 1, documentId: `confirm-${adapter}`, adapter };
+  const writes = [];
+  const errors = [];
+  const statements = [];
+  let transactions = 0;
+  try {
+    await db.schema.createTable("items", (table) => {
+      table.integer("id");
+      table.text("dealer_evidence");
+    });
+    await db.schema.createTable("items_supplier_lnk", (table) => {
+      table.integer("item_id");
+      table.integer("supplier_id");
+    });
+    for (const [id, supplierId, evidence] of rows) {
+      await db("items").insert({ id, dealer_evidence: evidence === null ? null : JSON.stringify(evidence) });
+      await db("items_supplier_lnk").insert({ item_id: id, supplier_id: supplierId });
+    }
+    if (breakItems) await db.schema.renameTable("items", "items_gone");
+    db.on("query", ({ sql }) => /^update/i.test(sql) && statements.push(sql));
     const strapi = {
       log: { error: (message) => errors.push(message) },
       db: {
-        dialect: { client: "sqlite" },
+        dialect: { client },
+        metadata: {
+          get: () => ({
+            tableName: "items",
+            attributes: {
+              dealerEvidence: { columnName: "dealer_evidence" },
+              supplier: { joinTable: { name: "items_supplier_lnk", joinColumn: { name: "item_id" }, inverseJoinColumn: { name: "supplier_id" } } },
+            },
+          }),
+        },
         transaction: (work) => {
           transactions += 1;
-          return work({ trx: null });
+          return db.transaction((trx) => work({ trx }));
         },
         query: () => ({
           updateMany: async ({ data }) => {
@@ -240,34 +289,60 @@ test("dealer evidence that cannot be confirmed leaves the run status saved", asy
             if (statusFails && data.lastRunStatus !== "running") throw new Error("database went away");
             return { count: 1 };
           },
-          findMany,
         }),
       },
     };
-    const supplier = { id: 1, documentId: `confirm-${adapter}`, adapter };
-    const outcome = await withSupplierLock({ strapi, supplier }, async () => ({ status: "ok" }));
+    const startedAt = new Date("2026-12-27T03:00:00.000Z");
+    const outcome = await withSupplierLock({ strapi, supplier, startedAt }, async () => ({ status: "ok" }));
     assert.deepEqual(outcome, { locked: true, value: { status: "ok" } });
-    return { writes, errors, transactions };
-  };
-  const broken = async () => {
-    throw new Error("items went away");
-  };
+    const stored = breakItems ? [] : await db("items").select("id", "dealer_evidence").orderBy("id");
+    const statuses = Object.fromEntries(stored.map((row) => [row.id, row.dealer_evidence === null ? null : JSON.parse(row.dealer_evidence).runStatus]));
+    return { writes, errors, statements, transactions, statuses, supplier, runAt: startedAt.toISOString() };
+  } finally {
+    await db.destroy();
+  }
+};
 
-  const failed = await release("kalyanchik-opt", broken);
+test("dealer evidence of a run is confirmed in one statement on SQLite", async () => {
+  const runAt = "2026-12-27T03:00:00.000Z";
+  const check = (fields = {}) => ({ supplierDocumentId: "confirm-kalyanchik-opt", adapter: "kalyanchik-opt", externalId: "1", runAt, colors: [], runStatus: null, ...fields });
+  const rows = [
+    [1, 1, check()],
+    [2, 1, check({ externalId: "2" })],
+    [3, 1, check({ runAt: "2026-12-26T03:00:00.000Z" })],
+    [4, 2, check()],
+    [5, 1, check({ supplierDocumentId: "another" })],
+    [6, 1, null],
+  ];
+  const { statuses, statements, errors, writes, transactions } = await sqliteRelease("kalyanchik-opt", { rows });
+
+  assert.deepEqual(statuses, { 1: "ok", 2: "ok", 3: null, 4: null, 5: null, 6: null });
+  assert.deepEqual([statements.length, errors, writes, transactions], [1, [], ["running", "ok"], 1], "every card of the run in one statement");
+  assert.match(statements[0], /json_set/);
+});
+
+test("dealer evidence that cannot be confirmed leaves the run status saved", async () => {
+  const failed = await sqliteRelease("kalyanchik-opt", { breakItems: true });
   assert.deepEqual(failed.writes, ["running", "ok", "ok"], "the status is written again outside the failed transaction");
   assert.equal(failed.errors.length, 1);
-  assert.match(failed.errors[0], /dealer checks of confirm-kalyanchik-opt were not confirmed: items went away/);
+  assert.match(failed.errors[0], /dealer checks of confirm-kalyanchik-opt were not confirmed: .*no such table/);
 
-  const confirmed = await release("stormhookah", async () => []);
+  const confirmed = await sqliteRelease("stormhookah");
   assert.deepEqual([confirmed.writes, confirmed.errors, confirmed.transactions], [["running", "ok"], [], 1]);
 
-  const unsaved = await release("kalyanchik-opt", async () => [], { statusFails: true });
+  const unsaved = await sqliteRelease("kalyanchik-opt", { statusFails: true });
   assert.deepEqual(unsaved.writes, ["running", "ok"], "a status that could not be written is not written twice");
   assert.equal(unsaved.errors.length, 1);
   assert.match(unsaved.errors[0], /run status of confirm-kalyanchik-opt was not saved: database went away/);
 
-  const retail = await release("kalyanchik-retail", broken);
+  const retail = await sqliteRelease("kalyanchik-retail", { breakItems: true });
   assert.deepEqual([retail.writes, retail.errors, retail.transactions], [["running", "ok"], [], 0], "a supplier without dealer checks has none to confirm");
+
+  const runAt = "2026-12-27T03:00:00.000Z";
+  const row = [1, 1, { supplierDocumentId: "confirm-kalyanchik-opt", adapter: "kalyanchik-opt", externalId: "1", runAt, runStatus: null }];
+  const unsupported = await sqliteRelease("kalyanchik-opt", { rows: [row], client: "mysql" });
+  assert.deepEqual([unsupported.writes, unsupported.statuses], [["running", "ok", "ok"], { 1: null }], "an unknown database confirms nothing and keeps the status");
+  assert.match(unsupported.errors[0], /dealer checks of confirm-kalyanchik-opt were not confirmed/);
 });
 
 describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
@@ -1283,10 +1358,82 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     });
     assert.equal(movedRun.status, "ok", JSON.stringify(movedRun.reason));
     assert.equal(moved.supplier.documentId, other.documentId);
-    assert.deepEqual(moved.dealerEvidence, first.dealerEvidence, "the check of the old supplier is not attached to the moved item");
+    const visit = {
+      supplierDocumentId: supplier.documentId,
+      adapter: "kalyanchik-opt",
+      externalId: "10253",
+      runAt: movedRun.startedAt,
+      priceCheckedAt: null,
+      checkedCostKop: null,
+      priceScope: "unknown",
+      tableCheckedAt: null,
+      colors: [],
+      stormSku: null,
+      choice: true,
+      runStatus: null,
+    };
+    assert.deepEqual(
+      moved.dealerEvidence,
+      visit,
+      "the moved item carries no check of the old supplier, only the visit in its name, which that supplier's run cannot confirm"
+    );
     const spring = await evidenceOf(supplier, "10252");
     assert.deepEqual([spring.dealerEvidence.runAt, spring.dealerEvidence.checkedCostKop], [movedRun.startedAt, 1500]);
     assert.deepEqual(counts({ result: movedRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 3, changed: 0 });
+
+    const { supplier: third } = await setup({ watches: [] });
+    const spare = await evidenceOf(supplier, "10254");
+    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: spare.id }, data: { dealerEvidence: null } });
+    edit.next = () => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: spare.documentId, data: { supplier: third.documentId } });
+    const nextRun = await check(live);
+    const unchecked = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { documentId: spare.documentId } });
+    assert.deepEqual(
+      unchecked.dealerEvidence,
+      { ...visit, externalId: "10254", runAt: nextRun.startedAt, choice: null },
+      "an item that never had a check gets the same mark"
+    );
+  });
+
+  test("dealer evidence keeps a known colour choice until the dealer card is read without one", async () => {
+    const { supplier, sections, cards, dealer, run } = await setupSectionRuns("evidence-choice");
+    const [url] = cards[0];
+    const dealerCard = (inner) => `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          <div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн
+            <span class="opt-price--close">Ваша цена: 130 грн</span>
+            ${inner}
+            <a class="btn-buy">Купить</a>
+          </span></div>
+        </div>
+      </div></main>`;
+    const selector = '<div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div>';
+    const plainCard = `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          <span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 130 грн</span></span>
+          <a class="btn-buy">Купить</a>
+        </div>
+      </div></main>`;
+    const signedInWithoutCard = '<a href="/logout/">Logout</a><main class="catalog-block__right"><div id="catalog-list"></div></main>';
+    const visit = async (html, options = {}) => {
+      dealer.set(sections[0], html);
+      const result = await run({ clock: tickingClock, ...options });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      const { options: listed, dealerEvidence } = await itemOf(supplier, "10253");
+      return [listed, dealerEvidence.choice, dealerEvidence.checkedCostKop, dealerEvidence.priceScope, dealerEvidence.colors, dealerEvidence.runAt === result.startedAt];
+    };
+
+    assert.deepEqual(await visit(dealerCard(selector)), [[], true, 13000, "card", [], true], "only the dealer card shows the choice");
+    assert.deepEqual(await visit(dealerCard(selector), { loginFailed: true }), [[], true, null, "unknown", [], true], "a failed dealer login");
+    assert.deepEqual(await visit(signedInWithoutCard), [[], true, null, "unknown", [], true], "a dealer listing without the card");
+    assert.deepEqual(await visit(dealerCard(selector), { loginFailed: true }), [[], true, null, "unknown", [], true], "several unread visits in a row");
+    assert.deepEqual(await visit(plainCard), [[], false, 13000, "variant", [], true], "the dealer card read without a choice");
+    assert.deepEqual(await visit(plainCard, { loginFailed: true }), [[], null, null, "unknown", [], true], "nothing to keep after that");
   });
 
   // Two sections of one dealer with a card each; `edit.next` runs once, before the next dealer listing read.
@@ -1507,6 +1654,92 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
         assert.deepEqual([dealerEvidence.runAt, dealerEvidence.runStatus], [runAt, null]);
       }
     });
+  });
+
+  test("dealer evidence confirmation that the database refuses is rolled back and the run status is saved alone", async () => {
+    const { supplier, run, supplierRow } = await setupSectionRuns("evidence-rollback");
+    const state = async () => {
+      const rows = await Promise.all(["10253", "10254"].map((externalId) => itemOf(supplier, externalId)));
+      return rows.map(({ dealerEvidence }) => [dealerEvidence.runAt, dealerEvidence.runStatus]);
+    };
+    const first = await run({ clock: tickingClock });
+    assert.equal(first.status, "ok", JSON.stringify(first.reason));
+    assert.deepEqual(await state(), [[first.startedAt, "ok"], [first.startedAt, "ok"]]);
+
+    const knex = strapi.db.connection;
+    const items = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+    const suppliers = strapi.db.metadata.get(SUPPLIER_UID);
+    const evidenceColumn = items.attributes.dealerEvidence.columnName;
+    const statusColumn = suppliers.attributes.lastRunStatus.columnName;
+    // The second card of the confirming statement is refused, and every committed final status is recorded.
+    await knex.raw("create table release_probe (status text)");
+    await knex.raw(`create function refuse_confirmation() returns trigger language plpgsql as $$ begin
+      if new."${evidenceColumn}"->>'runStatus' is not null and new."${evidenceColumn}"->>'externalId' = '10254' then
+        raise exception 'confirmation refused';
+      end if;
+      return new;
+    end $$`);
+    await knex.raw("create trigger refuse_confirmation before update on ?? for each row execute function refuse_confirmation()", [items.tableName]);
+    await knex.raw(`create function probe_status() returns trigger language plpgsql as $$ begin
+      insert into release_probe values (new."${statusColumn}");
+      return new;
+    end $$`);
+    await knex.raw(
+      `create trigger probe_status after update on ?? for each row when (new.id = ${Number(supplier.id)} and new."${statusColumn}" <> 'running') execute function probe_status()`,
+      [suppliers.tableName]
+    );
+    const dropProbes = async () => {
+      await knex.raw("drop trigger if exists refuse_confirmation on ??", [items.tableName]);
+      await knex.raw("drop trigger if exists probe_status on ??", [suppliers.tableName]);
+      await knex.raw("drop function if exists refuse_confirmation()");
+      await knex.raw("drop function if exists probe_status()");
+      await knex.raw("drop table if exists release_probe");
+    };
+
+    const errors = [];
+    const statements = [];
+    const logError = strapi.log.error;
+    const listen = ({ sql }) => {
+      if (/^rollback/i.test(sql)) statements.push("rollback");
+      else if (/jsonb_set/.test(sql)) statements.push("confirm");
+      else if (new RegExp(`^update (?:"[^"]+"\\.)?"${suppliers.tableName}" set "${statusColumn}"`).test(sql)) statements.push("status");
+    };
+    try {
+      strapi.log.error = (message) => errors.push(String(message));
+      strapi.db.connection.client.on("query", listen);
+      let refused;
+      try {
+        refused = await run({ clock: tickingClock });
+      } finally {
+        strapi.db.connection.client.removeListener("query", listen);
+        strapi.log.error = logError;
+      }
+      assert.equal(refused.status, "ok", JSON.stringify(refused.reason));
+      assert.deepEqual(
+        statements.slice(-4),
+        ["status", "confirm", "rollback", "status"],
+        "the status and the confirmation share one transaction, then the status is written alone"
+      );
+      assert.deepEqual(
+        (await knex("release_probe").select("status")).map(({ status }) => status),
+        ["ok"],
+        "the status write of the refused transaction was rolled back, the later one committed"
+      );
+      assert.deepEqual(await state(), [[refused.startedAt, null], [refused.startedAt, null]], "no card of the refused statement is confirmed");
+      const saved = await supplierRow();
+      assert.deepEqual(
+        [saved.lastRunStatus, new Date(saved.lastRunAt).toISOString(), saved.lastFullRunStatus, new Date(saved.lastFullRunAt).toISOString()],
+        ["ok", refused.startedAt, "ok", refused.startedAt]
+      );
+      assert.equal(errors.length, 1, JSON.stringify(errors));
+      assert.match(errors[0], new RegExp(`dealer checks of ${supplier.documentId} were not confirmed: .*confirmation refused`));
+    } finally {
+      await dropProbes();
+    }
+
+    const recovered = await run({ clock: tickingClock });
+    assert.equal(recovered.status, "ok", JSON.stringify(recovered.reason));
+    assert.deepEqual(await state(), [[recovered.startedAt, "ok"], [recovered.startedAt, "ok"]], "the next run confirms its own checks as usual");
   });
 
   test("rejects dealer costs at or above the same card's RRP and keeps previous costs", async () => {

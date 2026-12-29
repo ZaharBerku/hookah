@@ -20,10 +20,21 @@ const cardScope = ({ pricing, choice }) => {
   return choice ? "card" : "variant";
 };
 
+// A choice the dealer card showed holds for that very card until a dealer read of the card finds none.
+const keptChoice = (supplier, externalId, previous) => {
+  if (previous === null || typeof previous !== "object" || Array.isArray(previous) || previous.choice !== true) return null;
+  const sameCard =
+    previous.supplierDocumentId === supplier.documentId &&
+    previous.adapter === supplier.adapter &&
+    previous.externalId === String(externalId);
+  return sameCard ? true : null;
+};
+
 // What one visit confirmed for an item: `checkedAt` is the dealer read, null without one; `cost` the stored
-// price that read confirmed; `variants` the item's dealer card tables. Nothing of an earlier visit is kept.
+// price that read confirmed; `variants` the item's dealer card tables. Of the check stored before (`previous`)
+// only a known colour choice is kept, and only while this visit did not read the dealer card.
 // `runStatus` stays null until the run that made the visit ends usable and still holds the supplier lock.
-const buildDealerEvidence = ({ supplier, runAt, checkedAt, externalId, cost, variants, options, stormSku }) => {
+const buildDealerEvidence = ({ supplier, runAt, checkedAt, externalId, cost, variants, options, stormSku, previous = null }) => {
   const readAt = isoTime(checkedAt);
   const checkedCostKop = readAt === null ? null : kopOf(cost);
   const sharedCards = adapterHasOptions(supplier.adapter);
@@ -42,7 +53,7 @@ const buildDealerEvidence = ({ supplier, runAt, checkedAt, externalId, cost, var
     tableCheckedAt: tables ? readAt : null,
     colors: resolved ? resolved.colors : [],
     stormSku: sku || null,
-    choice: tables ? resolved.choice : listedChoice,
+    choice: tables ? resolved.choice : listedChoice ?? (sharedCards ? keptChoice(supplier, externalId, previous) : null),
     runStatus: null,
   };
 };

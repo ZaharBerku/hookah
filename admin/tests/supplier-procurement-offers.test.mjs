@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { after, before, test } from "node:test";
 
@@ -10,6 +10,8 @@ const require = createRequire(import.meta.url);
 const { loadOrders } = require("../src/supplier-procurement/orders.js");
 const { readSnapshot } = require("../src/supplier-procurement/snapshot.js");
 const { READ_FIELDS, loadCatalog } = require("../src/supplier-procurement/catalog.js");
+const stormAdapter = require("../src/supplier-watch/adapters/stormhookah.js");
+const { HttpError } = require("../src/supplier-watch/http.js");
 const { resolveOffers, sourceDemand } = require("../src/supplier-procurement/offers.js");
 const { STALE_RUN_MS, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
@@ -636,9 +638,6 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       beforeFullRun: await linked(kalyanchik, { evidence: { runAt: new Date(FULL.getTime() - DAY).toISOString(), priceCheckedAt: new Date(FULL.getTime() - DAY + 2000).toISOString() } }),
       readBeforeRun: await linked(kalyanchik, { evidence: { priceCheckedAt: new Date(FULL.getTime() - 1).toISOString() } }),
       edited: await linked(kalyanchik, { costPrice: 120, evidence: { checkedCostKop: 13000 } }),
-      otherSupplier: await linked(kalyanchik, { evidence: { supplierDocumentId: other.documentId } }),
-      otherAdapter: await linked(kalyanchik, { evidence: { adapter: "stormhookah" } }),
-      otherCard: await linked(kalyanchik, { evidence: { externalId: "1" } }),
       noEvidence: await linked(kalyanchik, { evidence: null }),
       partialUnpriced: await linked(partial, { evidence: { ...unpriced, runStatus: "partial" } }),
       afterLatestRun: await linked(kalyanchik, { evidence: { runAt: TARGETED.toISOString(), priceCheckedAt: TARGETED_READ } }),
@@ -663,6 +662,12 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       neverConfirmed: await linked(kalyanchik, { evidence: { runStatus: null } }),
       unknownOutcome: await linked(kalyanchik, { evidence: { runStatus: "blocked" } }),
       partialNotRead: await linked(partial, { lastSeenAt: new Date(FULL.getTime() - DAY), lastPageAt: new Date(FULL.getTime() - DAY) }),
+      otherSupplier: await linked(kalyanchik, { evidence: { supplierDocumentId: other.documentId } }),
+      otherAdapter: await linked(kalyanchik, { evidence: { adapter: "stormhookah" } }),
+      otherCard: await linked(kalyanchik, { evidence: { externalId: "1" } }),
+      otherCardUnconfirmed: await linked(kalyanchik, { evidence: { externalId: "1", runStatus: null } }),
+      otherSupplierLaterRun: await linked(sections, { ...touched, evidence: { ...targetedEvidence, supplierDocumentId: other.documentId } }),
+      undated: await linked(kalyanchik, { evidence: { runAt: null } }),
     };
     const all = [...Object.values(current), ...Object.values(historical), ...Object.values(unfinished)];
     const result = await resolveProducts(all.map((entry) => entry.product));
@@ -693,9 +698,6 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
       beforeFullRun: [null, 13000, null, "unknown"],
       readBeforeRun: [null, 13000, null, "unknown"],
       edited: [null, 12000, null, "unknown"],
-      otherSupplier: [null, 13000, null, "unknown"],
-      otherAdapter: [null, 13000, null, "unknown"],
-      otherCard: [null, 13000, null, "unknown"],
       noEvidence: [null, 13000, null, "unknown"],
       partialUnpriced: [null, 13000, null, "unknown"],
       afterLatestRun: [null, 13000, null, "unknown"],
@@ -731,6 +733,12 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
         neverConfirmed: ["unknown", "run-failed"],
         unknownOutcome: ["unknown", "run-failed"],
         partialNotRead: ["unknown", "not-seen-this-run"],
+        otherSupplier: ["unknown", "identity-unconfirmed"],
+        otherAdapter: ["unknown", "identity-unconfirmed"],
+        otherCard: ["unknown", "identity-unconfirmed"],
+        otherCardUnconfirmed: ["unknown", "identity-unconfirmed"],
+        otherSupplierLaterRun: ["unknown", "identity-unconfirmed"],
+        undated: ["unknown", "identity-unconfirmed"],
       }
     );
   });
@@ -860,31 +868,92 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
   await t.test("a card link without a number is kept only where the supplier has such cards", async () => {
     const retail = await createSupplier("kalyanchik-retail", { priority: 30 });
     const stormUrls = {
-      slug: "https://www.stormhookah.com.ua/kolba-ukraina-drop-tonovana-4583349312",
+      slug: "https://www.stormhookah.com.ua/kolba-ukraina-drop-tonovana-9-sht-iashch-4583349312",
+      slugWithLanguageMark: "https://www.stormhookah.com.ua/kalian-aroma-charlie-black-4583349185-uk",
+      slugWithCounter: "https://www.stormhookah.com.ua/amotion-pedal-rx-pearl-mundshtuk-dlia-kaliana-4583349265-1",
+      about: "https://www.stormhookah.com.ua/pro-nas",
+      aboutOld: "https://www.stormhookah.com.ua/about_us",
+      delivery: "https://www.stormhookah.com.ua/delivery",
+      deliveryInfo: "https://www.stormhookah.com.ua/informatsiia-pro-dostavku",
+      privacy: "https://www.stormhookah.com.ua/polityka-konfidentsiinosti",
+      terms: "https://www.stormhookah.com.ua/uhoda-korystuvacha",
+      wholesale: "https://www.stormhookah.com.ua/optovym-kliientam-stormhookah",
+      news: "https://www.stormhookah.com.ua/novynky",
+      section: "https://www.stormhookah.com.ua/kaliany-uk",
+      subsection: "https://www.stormhookah.com.ua/kaliany-uk/kaliany-totem",
+      sectionInCapitals: "https://www.stormhookah.com.ua/Pro-Nas",
+      image: "https://www.stormhookah.com.ua/image/cache/catalog/storm%20hookah/Storm%20Mini/IMG_4094-1000x1000.JPG",
       root: "https://www.stormhookah.com.ua/",
       script: "https://www.stormhookah.com.ua/index.php",
-      bareHost: "https://stormhookah.com.ua/kolba-ukraina-drop-tonovana-4583349312",
-      otherLanguage: "https://www.stormhookah.com.ua/ru/kolba-ukraina-drop-tonovana-4583349312",
+      bareHost: "https://stormhookah.com.ua/kolba-ukraina-drop-tonovana-9-sht-iashch-4583349312",
+      otherLanguage: "https://www.stormhookah.com.ua/ru/kolba-ukraina-drop-tonovana-9-sht-iashch-4583349312",
       query: "https://www.stormhookah.com.ua/index.php?route=account/account",
     };
     const cases = {};
     for (const [name, url] of Object.entries(stormUrls)) cases[name] = await linked(storm, { url, evidence: { stormSku: "ST-40" } });
     const retailUrls = {
       slug: "https://kalyanchik.ua/uk/kaljan-hornet-ember/",
+      slugOfColours: "https://kalyanchik.ua/uk/kalyan-yahya-tube/",
       root: "https://kalyanchik.ua/uk/",
       noLanguage: "https://kalyanchik.ua/kaljan-hornet-ember/",
+      contacts: "https://kalyanchik.ua/uk/contact-us/",
+      sitemap: "https://kalyanchik.ua/uk/sitemap.xml",
+      delivery: "https://kalyanchik.ua/uk/delivery/",
+      returns: "https://kalyanchik.ua/uk/obmen-vozvrat/",
+      news: "https://kalyanchik.ua/uk/news/",
+      about: "https://kalyanchik.ua/uk/o-magazine2/",
+      partners: "https://kalyanchik.ua/uk/zarabatyvaj-s-kaljanchik/",
+      section: "https://kalyanchik.ua/uk/kaljany/",
+      subsection: "https://kalyanchik.ua/uk/kaljany/kaljany-hornet/",
+      brand: "https://kalyanchik.ua/uk/kaljany/karma",
+      otherSection: "https://kalyanchik.ua/uk/accessories/schiptsy/",
     };
+    // Every refused address is one the saved pages of that site link to, every kept one a product address in them.
+    const savedPages = (site) =>
+      readdirSync(new URL(`./fixtures/supplier-watch/${site}/`, import.meta.url))
+        .map((name) => fixture(`${site}/${name}`))
+        .join("\n");
+    const linkedFrom = (html, url) => {
+      const { pathname } = new URL(url);
+      return [url, pathname, pathname.slice(1)].some((href) => html.includes(`href="${href}"`));
+    };
+    const unlisted = new Set(["sectionInCapitals", "root", "script", "bareHost", "otherLanguage", "query", "noLanguage"]);
+    for (const [site, urls] of [["storm", stormUrls], ["kalyanchik-retail", retailUrls]]) {
+      const html = savedPages(site);
+      for (const [name, url] of Object.entries(urls)) {
+        if (!unlisted.has(name)) assert.ok(linkedFrom(html, url), `${site} ${name} is an address the saved pages link to`);
+      }
+    }
+    assert.equal(
+      stormAdapter.parseProduct(fixture("storm/product-in-stock.html"), "https://www.stormhookah.com.ua/kalian-storm-hookah-mini-dark-crystal-glass-82c-4583349258").externalId,
+      "1217",
+      "the number that ends a Storm address is not the card's ID"
+    );
     const shown = {};
     for (const [name, url] of Object.entries(retailUrls)) shown[name] = await linked(retail, { url, evidence: null });
-    const result = await resolveProducts([...Object.values(cases), ...Object.values(shown)].map((entry) => entry.product));
+    const listedCards = [
+      ...new Set(
+        ["listing-first-page", "listing-last-page", "dealer-listing-first-page", "dealer-listing-last-page"].flatMap((name) =>
+          stormAdapter.parseListing(fixture(`storm/${name}.html`), "https://www.stormhookah.com.ua/kaliany-uk").items.map((item) => item.url)
+        )
+      ),
+    ];
+    assert.ok(listedCards.length > 40, `the saved listings show ${listedCards.length} cards`);
+    const listed = [];
+    for (const url of listedCards) listed.push(await linked(storm, { url, evidence: { stormSku: "ST-41" } }));
+    const result = await resolveProducts([...Object.values(cases), ...Object.values(shown), ...listed].map((entry) => entry.product));
+    assert.deepEqual(
+      listed.map(({ product }) => [offerOf(result, product).url, groupOf(result, product).warnings]),
+      listedCards.map((url) => [url, []]),
+      "every card the saved listings show keeps its link"
+    );
 
     assert.deepEqual(
       Object.fromEntries(
         Object.entries(cases).map(([name, { product }]) => [name, [offerOf(result, product).url, groupOf(result, product).warnings]])
       ),
       {
-        slug: [stormUrls.slug, []],
-        ...Object.fromEntries(Object.keys(stormUrls).filter((name) => name !== "slug").map((name) => [name, [null, ["check-link"]]])),
+        ...Object.fromEntries(Object.keys(stormUrls).map((name) => [name, name.startsWith("slug") ? [stormUrls[name], []] : [null, ["check-link"]]])),
       }
     );
     assert.deepEqual(
@@ -894,12 +963,14 @@ test("procurement offers reject stale or ambiguous sources", { skip: SKIP_REASON
           return [name, [candidate.reason, candidate.url, candidate.warnings]];
         })
       ),
-      {
-        slug: ["retail-only", retailUrls.slug, []],
-        root: ["retail-only", null, ["check-link"]],
-        noLanguage: ["retail-only", null, ["check-link"]],
-      }
+      Object.fromEntries(
+        Object.keys(retailUrls).map((name) => [
+          name,
+          name.startsWith("slug") ? ["retail-only", retailUrls[name], []] : ["retail-only", null, ["check-link"]],
+        ])
+      )
     );
+    assert.doesNotMatch(JSON.stringify(result), /pro-nas|about_us|contact-us|sitemap|kaliany-uk|obmen-vozvrat/);
   });
 });
 
@@ -941,6 +1012,56 @@ test("procurement offers keep report suppliers informational", { skip: SKIP_REAS
   const soldOut = manualOf(result, soldOutReport.product);
   assert.deepEqual([soldOut.reason, soldOut.referenceOffers], ["no-eligible-source", []]);
   assert.deepEqual(soldOut.candidates.map((entry) => [entry.reason, entry.detail]), [["out", "supplier-out-of-stock"]]);
+
+  const unlinkedReport = await linked(report, { costPrice: 510, url: "https://opt.kalyanchik.ua/login/" });
+  const twin = await createProduct();
+  await productRows(twin).update({ od_id: reportOnly.odId });
+  const unsettled = await resolve(
+    await insertOrder([
+      lineOf(reportOnly, 1, { compositeId: both.compositeId }),
+      lineOf(unlinkedReport.product, 1, { compositeId: staleReport.product.compositeId }),
+      lineOf(reportOnly, 1, { compositeId: "" }),
+    ])
+  );
+  const shown = (entry) => [
+    entry.reason,
+    entry.key,
+    entry.candidates.map((c) => [c.productKey, c.matchedBy, c.source, c.reason, c.detail]),
+    entry.referenceOffers.map((o) => [o.productKey, o.matchedBy, o.source, o.itemId, o.reason, o.currentCostKop, o.url, o.warnings]),
+  ];
+  const cheaperOf = (product, matchedBy) => [product.documentId, matchedBy, "kalyanchik", cheaper.documentId, "supplier-report-mode", 50000, cheaper.url, []];
+
+  assert.deepEqual(unsettled.groups, [], "a line whose keys name two products is never resolved from a reference");
+  assert.deepEqual(shown(unsettled.manual[0]), [
+    "identity-conflict",
+    null,
+    [[both.documentId, ["compositeId"], "storm", null, null]],
+    [cheaperOf(reportOnly, ["odId"]), cheaperOf(both, ["compositeId"])],
+  ]);
+  assert.deepEqual(
+    shown(unsettled.manual[1]),
+    [
+      "identity-conflict",
+      null,
+      [
+        [staleReport.product.documentId, ["compositeId"], "storm", null, null],
+        [staleReport.product.documentId, ["compositeId"], "kalyanchik", "unknown", "not-seen-this-run"],
+      ],
+      [[unlinkedReport.product.documentId, ["odId"], "kalyanchik", unlinkedReport.card.documentId, "supplier-report-mode", 51000, null, ["check-link"]]],
+    ],
+    "a report card keeps the note about its dropped link"
+  );
+  assert.deepEqual(shown(unsettled.manual[2]), [
+    "product-ambiguous",
+    null,
+    [],
+    [cheaperOf(reportOnly, ["odId"])],
+  ]);
+  assert.deepEqual(
+    Object.keys(unsettled.manual[0].referenceOffers[0]).sort(),
+    [...OFFER_KEYS, "matchedBy", "productKey", "reason", "warnings"].sort()
+  );
+  assert.doesNotMatch(JSON.stringify(unsettled), /login/);
 });
 
 test("procurement offers separate own stock references", { skip: SKIP_REASON }, async (t) => {
@@ -1398,7 +1519,7 @@ test("procurement offers never take a check from a run that did not finish", { s
 });
 
 test("procurement offers keep a dealer colour choice that came without a price", { skip: SKIP_REASON }, async () => {
-  const { sections, cards, dealer, run, itemOf, order } = await liveDealer("procurement-choice", { selector: "" });
+  const { watches, sections, cards, dealer, run, itemOf, order } = await liveDealer("procurement-choice", { selector: "" });
   const dealerCard = ([url], price) => `
     <a href="/logout/">Logout</a>
     <main class="catalog-block__right"><div id="catalog-list">
@@ -1426,10 +1547,231 @@ test("procurement offers keep a dealer colour choice that came without a price",
   );
 
   const read = await order(null);
-  assert.deepEqual(await read(), [
-    ["no-eligible-source", [["variant-required", null]]],
-    ["no-eligible-source", [["variant-required", null]]],
-  ]);
+  const required = ["no-eligible-source", [["variant-required", null]]];
+  assert.deepEqual(await read(), [required, required]);
+
+  const sectionA = [watches[0].documentId];
+  const failedLogin = await run({ watchDocumentIds: sectionA, loginFailed: true });
+  assert.deepEqual([failedLogin.status, failedLogin.crawl.warnings.map((warning) => warning.code)], ["ok", ["dealer-login-failed"]]);
+  assert.deepEqual(
+    [(await itemOf("10253")).dealerEvidence.runAt, await read()],
+    [failedLogin.startedAt, [required, required]],
+    "a visit without the dealer view does not lift a choice the dealer card showed"
+  );
+
+  dealer.set(sections[0], dealerCard([`${dealerBase}19999_inshyi_shlang/`], '<span class="opt-price--close">Ваша цена: 90 грн</span>'));
+  const leftOut = await run({ watchDocumentIds: sectionA });
+  const unlisted = await itemOf("10253");
+  assert.equal(leftOut.status, "ok", JSON.stringify(leftOut.reason));
+  assert.deepEqual([unlisted.dealerEvidence.runAt, unlisted.dealerEvidence.choice, unlisted.dealerEvidence.runStatus], [leftOut.startedAt, true, "ok"]);
+  assert.deepEqual((await read())[0], required, "nor does a dealer listing that left the card out");
+
+  await assert.rejects(
+    run({
+      watchDocumentIds: sectionA,
+      loginFailed: true,
+      within: async (crawl) => {
+        await crawl();
+        throw new Error("failed after the card write");
+      },
+    }),
+    /failed after the card write/
+  );
+  const again = await run({ watchDocumentIds: sectionA, loginFailed: true });
+  assert.equal(again.status, "ok", JSON.stringify(again.reason));
+  assert.deepEqual((await read())[0], required, "the choice outlives a failed run between two unread visits");
+
+  dealer.set(sections[0], `
+    <a href="/logout/">Logout</a>
+    <main class="catalog-block__right"><div id="catalog-list">
+      <div class="productions-slider__card">
+        <a href="${cards[0][0]}"><span class="prod-name">Шланг Hornet</span></a>
+        <span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 120 грн</span></span>
+        <a class="btn-buy">Купить</a>
+      </div>
+    </div></main>`);
+  const lifted = await run({ watchDocumentIds: sectionA });
+  assert.equal(lifted.status, "ok", JSON.stringify(lifted.reason));
+  assert.deepEqual(
+    [(await itemOf("10253")).dealerEvidence.choice, (await read())[0]],
+    [false, [12000, null, "variant", null, null]],
+    "the dealer card read without a choice lifts it"
+  );
+});
+
+const STORM_SITE = "https://www.stormhookah.com.ua";
+const STORM_LISTING = `${STORM_SITE}/kaliany-uk?page=2`;
+const swapOnce = (text, from, to) => {
+  assert.ok(text.includes(from), `fixture contains ${from}`);
+  return text.replace(from, to);
+};
+const stormPage = (card) => {
+  let page = fixture("storm/product-in-stock.html").replaceAll(`${STORM_SITE}/kalian-storm-hookah-mini-dark-crystal-glass-82c-4583349258`, card.url);
+  page = swapOnce(page, '"productID": "1217"', `"productID": "${card.externalId}"`);
+  page = swapOnce(page, '"name": "Кальян Storm Hookah Mini DARK, Crystal Glass 82C"', `"name": ${JSON.stringify(card.name)}`);
+  page = swapOnce(page, '"price": "2600"', `"price": "${card.price}"`);
+  page = swapOnce(page, '<span class="us-price-actual" >₴2 600</span>', `<span class="us-price-actual" >₴${card.price}</span>`);
+  return swapOnce(page, '"sku": "4583349258",', '"sku": "ST-07",');
+};
+
+// One Storm section crawled by the real supplier watch on saved pages, its card 1641 linked to a product.
+// `within` and `atFirstFetch` work as for the dealer above; `duringDealerRead` runs once inside the crawl.
+const liveStorm = async (name) => {
+  const listing = fixture("storm/listing-last-page.html");
+  const cards = stormAdapter.parseListing(listing, STORM_LISTING).items;
+  const supplier = await strapi.documents(SUPPLIER_UID).create({
+    data: { name: `Storm ${name}`, baseUrl: `${STORM_SITE}/`, adapter: "stormhookah", enabled: true, mode: "apply", priority: 20 },
+  });
+  await strapi.documents(SUPPLIER_WATCH_UID).create({ data: { supplier: supplier.documentId, title: "Кальяни", listingUrl: STORM_LISTING } });
+  const time = { clock: Date.parse("2026-12-20T03:00:00.000Z") };
+  const tick = () => {
+    time.clock += 1000;
+    return new Date(time.clock);
+  };
+  const run = ({ within = null, atFirstFetch = null, duringDealerRead = null } = {}) => {
+    time.clock += DAY;
+    let observe = atFirstFetch;
+    let edit = duringDealerRead;
+    const fetchText = async (url) => {
+      const pending = observe;
+      observe = null;
+      await pending?.();
+      if (url === STORM_LISTING) return { url, status: 200, text: listing };
+      const card = cards.find((entry) => entry.url === url);
+      if (!card) throw new HttpError("HTTP 404", { url, status: 404 });
+      return { url, status: 200, text: stormPage(card) };
+    };
+    const sessionFetchText = async (url, options = {}) => {
+      if (options.form) return { url: `${STORM_SITE}/index.php?route=account/account`, status: 200, text: fixture("storm/dealer-account.html") };
+      const pending = edit;
+      edit = null;
+      await pending?.();
+      return { url, status: 200, text: fixture("storm/dealer-listing-last-page.html") };
+    };
+    const env = { STORM_DEALER_EMAIL: "dealer@example.com", STORM_DEALER_PASSWORD: "secret-pass" };
+    if (within) {
+      const startedAt = tick();
+      const crawl = () => crawlSupplier({ strapi, supplier: supplier.documentId, now: tick, lock: false, supplierRunAt: startedAt, fetchText, sessionFetchText, env });
+      return withSupplierLock({ strapi, supplier, startedAt }, () => within(crawl, startedAt));
+    }
+    return runSupplier({ strapi, supplier: supplier.documentId, now: tick, deps: { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) } });
+  };
+  const firstRun = await run();
+  assert.equal(firstRun.status, "ok", JSON.stringify(firstRun.reason));
+  const card = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId: "1641" } });
+  const product = await createProduct();
+  await link(product, card);
+  const saved = await insertOrder([lineOf(product)]);
+  const stored = () => strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { id: card.id } });
+  const update = (data) => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: card.documentId, data });
+  const supplierRow = () => strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } });
+  const read = async () => {
+    const result = await resolve(saved, new Date(time.clock + 1000));
+    const entry = manualOf(result, product);
+    if (entry) return [entry.reason, entry.candidates.map((c) => [c.reason, c.detail])];
+    const offer = offerOf(result, product);
+    return [offer.currentCostKop, offer.previousCostKop, offer.model];
+  };
+  return { supplier, card, run, stored, update, supplierRow, read };
+};
+
+test("procurement offers take no card whose check names another supplier or card", { skip: SKIP_REASON }, async (t) => {
+  const unconfirmed = ["no-eligible-source", [["unknown", "identity-unconfirmed"]]];
+  const failedRun = ["no-eligible-source", [["unknown", "run-failed"]]];
+  const failAfterWrites = async (crawl) => {
+    assert.equal((await crawl()).status, "ok");
+    throw new Error("failed after the card write");
+  };
+  const withoutCheck = (card) => strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: card.id }, data: { dealerEvidence: null } });
+
+  // A full run, then card A moves to another fresh dealer while a run of its section writes it and fails.
+  const movedDuringFailedRun = async (name, { unchecked = false, movedBack = false } = {}) => {
+    const { supplier, watches, sections, cards, dealer, run, itemOf, supplierRow, order } = await liveDealer(name);
+    const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
+    dealer.set(sections[0], dealerSection(cards[0], 130, "817"));
+    dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
+    const fullRun = await run();
+    assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+    const read = await order();
+    const goodB = [17100, null, "card", "B-01", "verified"];
+    assert.deepEqual(await read(), [[13000, null, "card", "817", "verified"], goodB]);
+
+    const card = await itemOf("10253");
+    const other = await createSupplier("kalyanchik-opt", { lastFullRunAt: new Date(fullRun.startedAt), lastRunAt: new Date(fullRun.startedAt) });
+    const moveTo = (target) => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: card.documentId, data: { supplier: target.documentId } });
+    if (unchecked) await withoutCheck(card);
+    dealer.set(sections[0], dealerSection(cards[0], 120, "00817-B"));
+    await assert.rejects(
+      run({ watchDocumentIds: sectionA, atFirstFetch: () => moveTo(other), within: failAfterWrites }),
+      /failed after the card write/
+    );
+    const written = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { id: card.id }, populate: { supplier: { select: ["documentId"] } } });
+    assert.deepEqual(
+      [written.supplier.documentId, Number(written.costPrice), new Date(written.lastSeenAt) > new Date(card.lastSeenAt)],
+      [other.documentId, 120, true],
+      "the failed run wrote the card that had just moved"
+    );
+    if (movedBack) await moveTo(supplier);
+    const expected = movedBack ? failedRun : unconfirmed;
+    assert.deepEqual(await read(), [expected, goodB]);
+
+    let whileNextRuns = null;
+    const next = await run({
+      watchDocumentIds: sectionB,
+      atFirstFetch: async () => {
+        assert.equal((await supplierRow()).lastRunStatus, "running");
+        whileNextRuns = await read();
+      },
+    });
+    assert.equal(next.status, "ok", JSON.stringify(next.reason));
+    assert.deepEqual(whileNextRuns, [expected, goodB], "the start of another run revives nothing");
+    assert.deepEqual(await read(), [expected, goodB], "nor does its good end");
+    return { run, read, sectionA, goodB };
+  };
+
+  await t.test("a card moved to another dealer while a failing run wrote it", () => movedDuringFailedRun("procurement-moved"));
+
+  await t.test("a moved card that never had a check", () => movedDuringFailedRun("procurement-moved-unchecked", { unchecked: true }));
+
+  await t.test("a card moved back keeps the failed visit, not its earlier check", async () => {
+    const { run, read, sectionA, goodB } = await movedDuringFailedRun("procurement-moved-back", { movedBack: true });
+    const again = await run({ watchDocumentIds: sectionA });
+    assert.equal(again.status, "ok", JSON.stringify(again.reason));
+    assert.deepEqual(await read(), [[12000, null, "card", "00817-B", "verified"], goodB], "a good run of its own supplier makes it usable again");
+  });
+
+  // A full run, then the card gets another number while a run writes it and fails.
+  const renumberedDuringFailedRun = async (name, { unchecked = false } = {}) => {
+    const { card, run, stored, update, supplierRow, read } = await liveStorm(name);
+    assert.deepEqual(await read(), [483000, null, "ST-07"]);
+    if (unchecked) await withoutCheck(card);
+    await assert.rejects(
+      run({ duringDealerRead: () => update({ externalId: "1641-renumbered" }), within: failAfterWrites }),
+      /failed after the card write/
+    );
+    const written = await stored();
+    assert.deepEqual(
+      [written.externalId, written.inStock, new Date(written.lastSeenAt) > new Date(card.lastSeenAt)],
+      ["1641-renumbered", true, true],
+      "the failed run wrote the card under the number it no longer has"
+    );
+    assert.deepEqual(await read(), unconfirmed);
+
+    let whileNextRuns = null;
+    const next = await run({
+      atFirstFetch: async () => {
+        assert.equal((await supplierRow()).lastRunStatus, "running");
+        whileNextRuns = await read();
+      },
+    });
+    assert.equal(next.status, "ok", JSON.stringify(next.reason));
+    assert.deepEqual(whileNextRuns, unconfirmed, "the start of another run revives nothing");
+    assert.equal((await read())[0], "no-eligible-source", "a run that did not see the card under its new number confirms nothing");
+  };
+
+  await t.test("a Storm card renumbered while a failing run wrote it", () => renumberedDuringFailedRun("procurement-renumbered"));
+
+  await t.test("a renumbered Storm card that never had a check", () => renumberedDuringFailedRun("procurement-renumbered-unchecked", { unchecked: true }));
 });
 
 test("procurement offers add up one card and variant across assigned groups", () => {

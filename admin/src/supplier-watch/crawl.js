@@ -753,7 +753,7 @@ const observedCost = (ctx, obs) => {
 };
 
 // The dealer price counts as checked only when it was found under the item's own ID and is the price stored.
-const dealerEvidenceOf = (ctx, obs, storedCost, options) => {
+const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
   const dealerCost = (ctx.wholesaleCards ? ctx.verifiedDealerCosts.get(obs.externalId) : ctx.dealerCostsById.get(obs)) ?? null;
   const confirmed = dealerCost !== null && storedCost !== null && sameValue("price", cents(dealerCost), storedCost);
   return buildDealerEvidence({
@@ -765,8 +765,24 @@ const dealerEvidenceOf = (ctx, obs, storedCost, options) => {
     variants: ctx.dealerTables.get(obs.externalId) ?? null,
     options,
     stormSku: obs.page?.sku ?? null,
+    previous,
   });
 };
+
+// An item that changed its ID or supplier under the crawl gets no check, only the mark of this visit under the
+// ID and supplier the crawl saw: whatever was checked for it before no longer describes what is stored now.
+const uncheckedVisit = (ctx, obs, previous) =>
+  buildDealerEvidence({
+    supplier: ctx.supplier,
+    runAt: ctx.supplierRunAt,
+    checkedAt: null,
+    externalId: obs.externalId,
+    cost: null,
+    variants: null,
+    options: [],
+    stormSku: null,
+    previous,
+  });
 
 const createItem = async (ctx, run, owner, obs, cost) => {
   const fields = { ...fieldsFromPage(obs.page, obs.card.url), ...(cost === null ? {} : { costPrice: cost, costChangedAt: ctx.runAt }) };
@@ -869,7 +885,13 @@ const updateItem = async (ctx, run, owner, obs, cost, stored) => {
   else if (page && item.lastPageError !== null) data.lastPageError = null;
   if (reportNew) data.reportedNewAt = ctx.runAt;
   const storedCost = Object.hasOwn(data, "costPrice") ? data.costPrice : stored.costPrice;
-  const evidence = stored.checkedItem ? { dealerEvidence: dealerEvidenceOf(ctx, obs, storedCost, candidate.options) } : null;
+  const evidence = !ctx.tracksDealerEvidence
+    ? null
+    : {
+        dealerEvidence: stored.checkedItem
+          ? dealerEvidenceOf(ctx, obs, storedCost, candidate.options, stored.dealerEvidence)
+          : uncheckedVisit(ctx, obs, stored.dealerEvidence),
+      };
 
   if (Object.keys(data).length === 0 && !ctx.wholesaleCards) {
     if (evidence) await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id: item.id }, data: evidence });
@@ -918,7 +940,7 @@ const updateItem = async (ctx, run, owner, obs, cost, stored) => {
 // the crawl decides on it; `lock` holds the row as read until the transaction ends. Null when it was deleted.
 const rereadState = async (ctx, item, { lock = false } = {}) => {
   const query = ctx.strapi.db.queryBuilder(SUPPLIER_ITEM_UID)
-    .select(["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId", "costPrice"])
+    .select(["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId", "costPrice", "dealerEvidence"])
     .where({ id: item.id });
   if (lock && ctx.strapi.db.dialect.client === "postgres") query.forUpdate();
   const row = await query.first().execute();
@@ -929,7 +951,7 @@ const rereadState = async (ctx, item, { lock = false } = {}) => {
     return null;
   }
   Object.assign(item, { state: row.state ?? "new", ignoredBy: row.ignoredBy ?? null, stateBeforeGone: row.stateBeforeGone ?? null });
-  return { costPrice: positivePrice(row.costPrice), sameItem };
+  return { costPrice: positivePrice(row.costPrice), sameItem, dealerEvidence: row.dealerEvidence ?? null };
 };
 
 const belongsToSupplier = async (ctx, item) =>
@@ -1204,20 +1226,23 @@ const acquireSupplierLock = async (strapi, supplier, startedAt, sample, signal) 
 
 const errorText = (error) => scrubCredentials(error?.message ?? error);
 
+// Sets the run status inside the stored check of every matching row, in one statement of the given database.
+const CONFIRMATION_SQL = {
+  postgres: {
+    match: "??->>'runAt' = ? and ??->>'supplierDocumentId' = ?",
+    set: "jsonb_set(??, '{runStatus}', to_jsonb(?::text))",
+  },
+  sqlite: {
+    match: "json_extract(??, '$.runAt') = ? and json_extract(??, '$.supplierDocumentId') = ?",
+    set: "json_set(??, '$.runStatus', ?)",
+  },
+};
+
 // Marks the dealer checks written under this run's start time, and only on items of this supplier.
 const confirmDealerEvidence = async (strapi, trx, supplier, startedAt, status) => {
-  const runAt = startedAt.toISOString();
-  if (strapi.db.dialect.client !== "postgres") {
-    const rows = await strapi.db.query(SUPPLIER_ITEM_UID).findMany({
-      select: ["id", "dealerEvidence"],
-      where: { supplier: { id: supplier.id }, dealerEvidence: { $notNull: true } },
-    });
-    for (const { id, dealerEvidence: evidence } of rows) {
-      if (evidence?.runAt !== runAt || evidence.supplierDocumentId !== supplier.documentId) continue;
-      await strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id }, data: { dealerEvidence: { ...evidence, runStatus: status } } });
-    }
-    return;
-  }
+  const { client } = strapi.db.dialect;
+  const sql = CONFIRMATION_SQL[client];
+  if (!sql) throw new Error(`dealer checks cannot be confirmed on a ${client} database`);
   const meta = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
   const column = meta.attributes.dealerEvidence.columnName;
   const link = meta.attributes.supplier.joinTable;
@@ -1225,8 +1250,8 @@ const confirmDealerEvidence = async (strapi, trx, supplier, startedAt, status) =
   const from = (table) => (schema ? trx(table).withSchema(schema) : trx(table));
   await from(meta.tableName)
     .whereIn("id", from(link.name).where(link.inverseJoinColumn.name, supplier.id).select(link.joinColumn.name))
-    .whereRaw("??->>'runAt' = ? and ??->>'supplierDocumentId' = ?", [column, runAt, column, supplier.documentId])
-    .update({ [column]: trx.raw("jsonb_set(??, '{runStatus}', to_jsonb(?::text))", [column, status]) });
+    .whereRaw(sql.match, [column, startedAt.toISOString(), column, supplier.documentId])
+    .update({ [column]: trx.raw(sql.set, [column, status]) });
 };
 
 // Writes the final status only while the row still carries this run's start time, so a run that lost the

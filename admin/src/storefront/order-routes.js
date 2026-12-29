@@ -16,7 +16,7 @@ const readSecret = (strapi) =>
   String(strapi.config.get("storefront.revalidateSecret", "") || "").trim();
 
 // The order's products as it holds them now and the listings they appear in, so the storefront need
-// not refresh every other one.
+// not refresh every other one; nothing when one of them is no longer published.
 const orderListings = async (strapi, orderId) => {
   try {
     return await strapi.db.transaction(async ({ trx }) => {
@@ -27,7 +27,9 @@ const orderListings = async (strapi, orderId) => {
       const order = await strapi.db.query(ORDER_UID).findOne({ select: ["order"], where: { id: orderId } });
       const items = getStockItems(order?.order);
       if (!items.length) return {};
-      const { products, lists, stockLists, stockProducts } = await stockChangeOfProducts(strapi, trx, items);
+      const { products, lists, stockLists, stockProducts } = await stockChangeOfProducts(strapi, trx, items, {
+        allPublished: true,
+      });
       return lists?.length ? { products, lists, stockLists, stockProducts } : {};
     });
   } catch (error) {

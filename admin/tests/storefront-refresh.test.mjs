@@ -2171,6 +2171,24 @@ describe("storefront refresh in a running Strapi", () => {
       }
     );
 
+    test("an order that holds a product withdrawn since gets the revision without listings", async () => {
+      const coal = await f.catalog.coal();
+      const withdrawn = await f.catalog.ukOnly();
+      const order = await f.createOrder([
+        { compositeId: coal.compositeId, quantity: 1 },
+        { compositeId: withdrawn.compositeId, quantity: 1 },
+      ]);
+      await settled();
+      const listed = await (await orderPublication({ order: order.id })).json();
+      assert.deepEqual(listed.lists, ["coal"]);
+      assert.deepEqual(listed.products.map(({ compositeId }) => compositeId).sort(), [coal.compositeId, withdrawn.compositeId].sort());
+      await strapi.documents(PRODUCT_UID).unpublish({ documentId: withdrawn.documentId, locale: "*" });
+      await settled();
+      const answer = await orderPublication({ order: order.id });
+      const state = await readCatalogState(strapi);
+      assert.deepEqual(await answer.json(), { epoch: state.epoch, revision: state.revision });
+    });
+
     test("concurrent publications get distinct consecutive revisions", async () => {
       const { publishCatalog } = require("../src/storefront/catalog-state.js");
       const before = await readCatalogState(strapi);

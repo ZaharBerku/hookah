@@ -374,6 +374,12 @@ describe("storefront publication state in PostgreSQL", { skip: SKIP_REASON }, ()
       lists: [],
     });
     assert.equal((await moved([identity(placed), identity(unplaced)])).lists, undefined);
+    const withDraft = [identity(placed), { compositeId: draft.compositeId }];
+    assert.deepEqual((await moved(withDraft)).lists, change.lists);
+    const allPublished = (products) =>
+      stockChangeOfProducts(strapi, strapi.db.connection, products, { allPublished: true });
+    assert.deepEqual(await allPublished(withDraft), { products: withDraft }, "a product without a published row");
+    assert.deepEqual(await allPublished([{ odId: placed.odId }, { compositeId: plain.compositeId }]), sold);
 
     const { scope } = await publishCatalog(strapi, restocked);
     assert.deepEqual(scope.lists, restocked.lists);

@@ -322,8 +322,11 @@ const priceChangeOfDocuments = async (strapi, documentIds, { stockDocumentIds = 
   return changeOfPlacements(products, rows, (row) => restocked.has(row.document_id));
 };
 
-/** A stock move of the named products, limited to the listings of their published rows. */
-const stockChangeOfProducts = async (strapi, db, products) => {
+/**
+ * A stock move of the named products, limited to the listings of their published rows; with
+ * `allPublished`, unlimited when one of them has no published row.
+ */
+const stockChangeOfProducts = async (strapi, db, products, { allPublished = false } = {}) => {
   const change = normalizeChange({ products });
   if (change.all) return change;
   const ids = change.products.map(({ compositeId }) => compositeId).filter(Boolean);
@@ -331,6 +334,13 @@ const stockChangeOfProducts = async (strapi, db, products) => {
   const rows = await publishedPlacements(strapi, db, (where, column) =>
     where.whereIn(column("compositeId"), ids).orWhereIn(column("odId"), numbers)
   );
+  const isPublished = ({ compositeId, odId }) =>
+    rows.some(
+      (row) =>
+        (compositeId !== undefined && row.composite_id === compositeId) ||
+        (odId !== undefined && row.od_id != null && Number(row.od_id) === odId)
+    );
+  if (allPublished && !change.products.every(isPublished)) return change;
   return changeOfPlacements(change.products, rows, () => true);
 };
 

@@ -11,6 +11,7 @@ import {
 import type { CheckoutFormValues } from "@/lib/checkoutForm";
 import type { DeliveryType } from "@/lib/delivery";
 import { isStored, toDraft } from "@/lib/profileDraft";
+import { withTimeout } from "@/lib/withTimeout";
 
 export type ResolvedDelivery = {
   deliveryType: DeliveryType;
@@ -215,6 +216,8 @@ export function sameDelivery(
   );
 }
 
+const PROFILE_SAVE_TIMEOUT_MS = 12_000;
+
 export async function saveOrderDefaults(
   { owner, revision, patch }: OrderDefaults,
   customer: Pick<ReadyCustomer, "sessionVersion" | "profile" | "save">
@@ -231,9 +234,16 @@ export async function saveOrderDefaults(
   };
   if (stored(customer.profile)) return "saved";
   if (revision !== customer.profile.profileRevision) return "stale";
-  const result = await customer.save(revision, patch);
+  const request = new AbortController();
+  const result = await withTimeout(
+    customer.save(revision, patch, request),
+    PROFILE_SAVE_TIMEOUT_MS,
+    "Profile save timed out",
+    () => request.abort()
+  ).catch(() => ({ error: "UNAVAILABLE" }));
   if (!result) return null;
-  if (result.profile && stored(result.profile)) return "saved";
+  if ("profile" in result && result.profile && stored(result.profile))
+    return "saved";
   return !("error" in result) || result.error === "STALE_PROFILE"
     ? "stale"
     : "failed";

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { afterEach, test } from "node:test";
 
-import { mountForm } from "./support/contact-form.mjs";
+import { mountForm, walk } from "./support/contact-form.mjs";
 import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
@@ -522,6 +522,22 @@ test("an offline directory can be retried and legacy text cannot select a branch
     (await resolveDefaultDelivery(saved, "uk")).selectedBranch.value,
     ref
   );
+});
+
+test("a rejected post-order write leaves a recoverable failure in the receipt", async () => {
+  const { orderDefaults, saveOrderDefaults } = delivery();
+  const customer = {
+    sessionVersion: "one",
+    profile,
+    save: async () => {
+      throw new Error("Unable to confirm the profile write");
+    }
+  };
+  const intent = orderDefaults(
+    { ...initialCheckoutValues, name: "Eve" },
+    customer
+  );
+  assert.equal(await saveOrderDefaults(intent, customer), "failed");
 });
 
 test("save after order failed retries only the reviewed profile patch and keeps its revision", async () => {
@@ -1173,4 +1189,85 @@ test("a late accepted order never offers the previous buyer's details or updates
   ]);
   assert.equal(checkout.completion(), undefined);
   assert.equal(checkout.helpers.readPendingOrderKey(), "new");
+});
+
+function receipt(t, data) {
+  const runner = createHookRunner();
+  t.after(runner.unmount);
+  const events = [];
+  const { ModalCompletionOrder } = createLoader({
+    react: runner.react,
+    "next/dynamic": () => "after-order",
+    "next-intl": {
+      useLocale: () => "uk",
+      useTranslations: () => (key) => key,
+      NextIntlClientProvider: "messages"
+    },
+    "@/utils/navigation": {
+      useRouter: () => ({ replace: (path) => events.push(path) })
+    },
+    "@/componets/atoms/Button": { Button: "button" },
+    "@/componets/atoms/Modal": {
+      Modal: Object.assign(() => null, {
+        Header: "header",
+        Body: "section",
+        Footer: "footer"
+      })
+    }
+  })(resolve(src, "componets/molecules/Modals/ModalCompletionOrder/index.tsx"));
+  return {
+    events,
+    view(details = data) {
+      const modal = runner.render(() =>
+        ModalCompletionOrder({
+          open: true,
+          data: details,
+          onClose: () => events.push("close")
+        })
+      );
+      const view = { dismiss: modal.props.onClose };
+      walk(modal, (node) => {
+        if (node.type === "button") view.back = node.props;
+        if (node.type === "after-order") view.review = node.props;
+      });
+      return view;
+    }
+  };
+}
+
+test("return and dismissal wait for an accepted profile save, then allow leaving even on failure", async (t) => {
+  const write = deferred();
+  const dialog = receipt(t, {
+    details: { owner: "one" },
+    result: write.promise
+  });
+  const pending = dialog.view();
+  pending.dismiss?.();
+  if (!pending.back.disabled) pending.back.onClick();
+  assert.deepEqual(dialog.events, []);
+  assert.ok(pending.review);
+  write.resolve("failed");
+  await flush();
+  const failed = dialog.view();
+  assert.ok(!failed.back.disabled);
+  assert.ok(failed.review);
+  const retry = deferred();
+  failed.review.onSaving(retry.promise);
+  assert.equal(dialog.view().back.disabled, true);
+  retry.resolve("saved");
+  await flush();
+  dialog.view().back.onClick();
+  assert.deepEqual(dialog.events, ["/", "close"]);
+});
+
+test("removing personal details immediately unlocks a pending completion", (t) => {
+  const dialog = receipt(t, {
+    details: { owner: "one" },
+    result: deferred().promise
+  });
+  assert.equal(dialog.view().back.disabled, true);
+  const cleared = dialog.view(null);
+  assert.equal(cleared.review, undefined);
+  cleared.dismiss();
+  assert.deepEqual(dialog.events, ["/", "close"]);
 });

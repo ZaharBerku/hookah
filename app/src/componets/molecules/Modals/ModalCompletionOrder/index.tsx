@@ -3,7 +3,7 @@ import { Modal } from "@/componets/atoms/Modal";
 import type { CompletionProps } from "@/componets/organisms/AccountCheckout/AfterOrder";
 import { NextIntlClientProvider, useLocale, useTranslations } from "next-intl";
 import dynamic from "next/dynamic";
-import { FC, useId } from "react";
+import { FC, useEffect, useId, useState } from "react";
 
 import { useRouter } from "@/utils/navigation";
 
@@ -28,10 +28,23 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
   const locale = useLocale();
   const t = useTranslations("CheckOut");
   const router = useRouter();
+  const [pending, setPending] = useState(data?.result);
+  useEffect(() => {
+    if (!pending) return;
+    let current = true;
+    const done = () => {
+      if (current) setPending(undefined);
+    };
+    pending.then(done, done);
+    return () => {
+      current = false;
+    };
+  }, [pending]);
   const handleReturnToShopping = () => {
     router.replace("/");
     onClose();
   };
+  const dismiss = data && pending ? undefined : handleReturnToShopping;
 
   return (
     <Modal
@@ -42,7 +55,7 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
           "flex flex-col items-center w-full gap-6 max-w-xl [&>*]:shrink-0"
       }}
       open={open}
-      onClose={handleReturnToShopping}
+      onClose={dismiss}
     >
       <Modal.Header
         classes={{
@@ -75,12 +88,12 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
             timeZone="Europe/Kyiv"
             messages={data.messages}
           >
-            <AfterOrder {...data} />
+            <AfterOrder {...data} onSaving={setPending} />
           </NextIntlClientProvider>
         </div>
       )}
       <Modal.Footer className="flex gap-2.5 w-full">
-        <Button onClick={handleReturnToShopping} full>
+        <Button onClick={dismiss} disabled={!dismiss} full>
           {t("backToShopping")}
         </Button>
       </Modal.Footer>

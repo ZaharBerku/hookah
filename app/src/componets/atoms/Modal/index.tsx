@@ -19,7 +19,7 @@ import { ModalHeader } from "./ModalHeader";
 
 interface ModalComponentProps {
   children: ReactNode;
-  onClose: () => void;
+  onClose?: () => void;
   open: boolean;
   classes?: {
     wrapper?: string;
@@ -46,7 +46,7 @@ const ModalComponent: FC<ModalComponentType> = ({
 }) => {
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, open, onClose);
-  useSheetDrag(dialogRef, open, sheet, onClose);
+  useSheetDrag(dialogRef, open, sheet && Boolean(onClose), onClose);
 
   const handleClick = (
     event: MouseEvent<HTMLDivElement> | TouchEvent<HTMLDivElement>

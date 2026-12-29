@@ -183,22 +183,33 @@ export function useCustomer(authenticated: boolean) {
 
   const save = async (
     expectedRevision: number,
-    patch: Record<string, unknown>
+    patch: Record<string, unknown>,
+    request?: AbortController
   ): Promise<SaveResult> => {
     const { current: time } = clock;
     const operation = begin();
     if (
       state.status !== "ready" ||
       operation.sessionVersion !== state.sessionVersion ||
-      operation.signal.aborted
+      operation.signal.aborted ||
+      request?.signal.aborted
     )
       return null;
     const sentAt = ++time.now;
-    const result = await write<Customer>(operation, "profile", "PATCH", {
-      expectedRevision,
-      patch
-    });
-    if (!result) return null;
+    const cancel = () => request?.abort();
+    if (request)
+      operation.signal.addEventListener("abort", cancel, { once: true });
+    const result = await write<Customer>(
+      request ? { ...operation, signal: request.signal } : operation,
+      "profile",
+      "PATCH",
+      {
+        expectedRevision,
+        patch
+      }
+    ).finally(() => operation.signal.removeEventListener("abort", cancel));
+    if (!result || operation.signal.aborted || request?.signal.aborted)
+      return null;
     if ("error" in result) {
       if (result.error !== "STALE_PROFILE") return result;
       time.wanted = ++time.now;

@@ -2,7 +2,7 @@
 
 import { Button } from "@/componets/atoms/Button";
 import { useTranslations } from "next-intl";
-import { useEffect, useState } from "react";
+import { type Dispatch, useEffect, useState } from "react";
 
 import { useCustomer } from "@/hooks/useCustomer";
 import {
@@ -16,8 +16,14 @@ import { AccountAuth } from "../AccountAuth";
 import { DeliveryAddress } from "./DeliveryStatus";
 
 export type CompletionProps = OrderCompletion & { signingIn: () => void };
+type TrackSave = Dispatch<ReturnType<typeof saveOrderDefaults>>;
 
-export function AfterOrder({ details, result, signingIn }: CompletionProps) {
+export function AfterOrder({
+  details,
+  result,
+  signingIn,
+  onSaving
+}: CompletionProps & { onSaving: TrackSave }) {
   const t = useTranslations("Account");
   const [status, setStatus] = useState(result ? "saving" : "offer");
   const [entered, setEntered] = useState(Boolean(details.owner));
@@ -67,6 +73,7 @@ export function AfterOrder({ details, result, signingIn }: CompletionProps) {
         <Review
           details={details}
           onSaved={() => setStatus("saved")}
+          onSaving={onSaving}
           retry={status === "failed"}
         />
       ) : (
@@ -83,10 +90,12 @@ export function AfterOrder({ details, result, signingIn }: CompletionProps) {
 function Review({
   details,
   onSaved,
+  onSaving,
   retry
 }: {
   details: OrderDefaults;
   onSaved: () => void;
+  onSaving: TrackSave;
   retry: boolean;
 }) {
   const t = useTranslations("Account");
@@ -120,10 +129,12 @@ function Review({
     if (busy) return;
     setBusy(true);
     setFailure("");
-    const answer = await saveOrderDefaults(
+    const pending = saveOrderDefaults(
       { ...details, owner: sessionVersion, revision: profile.profileRevision },
       customer
     );
+    onSaving(pending);
+    const answer = await pending;
     setBusy(false);
     if (answer === "saved") onSaved();
     else if (answer) setFailure(answer);

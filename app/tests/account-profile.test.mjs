@@ -105,6 +105,71 @@ test("logout during fetch: the answer of the first session never reaches the scr
   assert.equal(account.read().profile, undefined);
 });
 
+test("an unconfirmed order profile save times out, aborts only its PATCH and can be retried", async (t) => {
+  const { saveOrderDefaults } = load(resolve(src, "lib/customerDelivery.ts"));
+  const account = openAccount(t);
+  await account.requests[0].reply(first);
+  const intent = {
+    owner: first.sessionVersion,
+    revision: 3,
+    patch: { name: "Alice", lastName: "Winter", phone: "+380 67 123 45 67" }
+  };
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let outcome;
+  const pending = saveOrderDefaults(intent, account.read()).then((answer) => {
+    outcome = answer;
+  });
+  const request = account.requests[1];
+  t.mock.timers.tick(11_999);
+  assert.equal(request.init.signal.aborted, false);
+  assert.equal(outcome, undefined);
+  t.mock.timers.tick(1);
+  await flush();
+  assert.equal(outcome, "failed");
+  await pending;
+  assert.equal(request.init.signal.aborted, true);
+  assert.equal(account.read().status, "ready");
+  const retry = saveOrderDefaults(intent, account.read());
+  assert.equal(account.requests.length, 3);
+  assert.equal(account.requests[2].init.signal.aborted, false);
+  assert.deepEqual(account.requests[2].body, request.body);
+  const stored = {
+    ...first,
+    profile: {
+      ...first.profile,
+      name: "Alice",
+      lastName: "Winter",
+      profileRevision: 4
+    }
+  };
+  await account.requests[2].reply(stored);
+  assert.equal(await retry, "saved");
+  await request.reply({
+    ...first,
+    profile: { ...first.profile, name: "Late", profileRevision: 5 }
+  });
+  assert.equal(account.read().profile.name, "Alice");
+});
+
+test("logout still aborts a bounded post-order profile write before the timer", async (t) => {
+  const { saveOrderDefaults } = load(resolve(src, "lib/customerDelivery.ts"));
+  const account = openAccount(t);
+  await account.requests[0].reply(first);
+  const pending = saveOrderDefaults(
+    {
+      owner: first.sessionVersion,
+      revision: 3,
+      patch: { name: "Alice", lastName: "Winter", phone: "+380 67 123 45 67" }
+    },
+    account.read()
+  );
+  account.notify("logout");
+  assert.equal(account.requests[1].init.signal.aborted, true);
+  await account.requests[1].reply(first);
+  assert.equal(await pending, null);
+  assert.equal(account.read().status, "signedOut");
+});
+
 test("another buyer signing in hides the first profile at once and ignores its late answers", async (t) => {
   const account = openAccount(t);
   await account.requests[0].reply(first);

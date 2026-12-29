@@ -392,7 +392,7 @@ test("a house before an unnumbered pickup supplies neither a house nor a floor f
     ["вул. Соборна 22, відділення до 30 кг, буд. №7", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення 9.00-18.00: магазин №7", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення вхід збоку, магазин №7", "warehouse", "Відділення", "Поштомат"],
-    ["вул. Соборна 22, відділення (до 30 кг біля аптеки) №7", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22, відділення (до 30 кг біля аптеки №7)", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна №22, поштомат 2 поверх", "locker", "Поштомат", "Відділення"],
   ]) {
     const recipient = { ...order, department, deliveryType: "warehouse" };
@@ -546,7 +546,7 @@ test("competing order points keep the first number for comparison only", () => {
     "5 або 8 відділення - 2-й поверх", "5 чи 8 поштомат 9.00-18.00",
     "Київ, 5 або 8 відділення (2-й поверх)", "Київ 5 або 8 відділення (2-й поверх)",
     "Київ (Оболонь) 5 або 8 відділення 2 поверх 24/7", "5 або 8 відділення НП 2 поверх 24/7",
-    "5 відділення 2 поверх, або №8", "5 поштомат 2 поверх, поштомат №8", "5 відділення 1 поверх, інший №8",
+    "відділення 2 поверх, №5, поштомат №8", "5 відділення 2 поверх, або №8", "5 поштомат 2 поверх, поштомат №8", "5 відділення 1 поверх, інший №8",
     "5 відділення 2 поверх (відділення №8)", "5 відділення 2 поверх - №8",
     "вул. Соборна 22, відділення (2 поверх) №5 або №8", "Київ, Оболонь №5, відділення 9.00-18.00, або №8",
     "Київ, Оболонь №5, відділення (2 поверх) №8",
@@ -1107,4 +1107,87 @@ test("no known change leaves the existing missing-identity and spelling checks i
     assert.equal(provenReceipt(variant.shipment, key), false);
   }
   assert.equal(poll(initial, { CityRecipient: "смт. Київ", WarehouseRecipientNumber: "" }).review, null);
+});
+
+test("a marked number outside a complete pickup qualifier governs the point on either side of a house", () => {
+  for (const [noun, kind] of [["відділення", "warehouse"], ["поштомат", "locker"]]) {
+    for (const prefix of ["", "Київ, ", "вул. Соборна 22, ", "вул. Соборна 22 ", "вул. Соборна, 22 "]) {
+      for (const detail of [
+        "вхід з двору, №5", "вхід через арку #5", "до 30 кг №5", "30кг№5", "9:00 - 18:00, №5",
+        "9.00–18.00 #5", "(до 30 кг): №5", "(до 30 кг на одне місце) №5", "24/7 №5",
+        "корпус 2 №5", "(2 поверх). №5", "(до 30 кг біля аптеки №7) №5", "(біля кав’ярні №7) №5",
+      ]) checkDescribedPickup(prefix + noun + " " + detail, "5", kind, "2", "7", "9", "22", "24", "30", "77");
+    }
+  }
+  checkDescribedPickup("вул. Соборна 22, відділення (до 30 кг біля аптеки) №7", "7", "warehouse", "5", "22");
+  checkDescribedPickup("вул. Соборна 22; поштомат вхід з двору, #917", "917", "locker", "77");
+});
+
+test("secondary address components and landmarks preserve only the unnumbered pickup type", () => {
+  for (const [noun, kind, other] of [["відділення", "warehouse", "Поштомат"], ["поштомат", "locker", "Відділення"]]) {
+    for (const prefix of [
+      "", "Київ, ", "вул. Соборна №22а, ", "вул. Соборна 22а, ", "вул. Соборна 22/3, ", "вул. Соборна 22, кв. 3, ",
+      "вул. Соборна 22, корпус 3, ", "вул. Соборна 22, поверх 3, ",
+    ]) {
+      for (const detail of [
+        "", " 2 поверх", " (біля кав’ярні №7)", " (до 30 кг біля аптеки №7)", " (2 поверх), магазин №7",
+        " вхід №7", " 9:00-18:00, буд. №7", " вхід з двору, магазин №7",
+      ]) {
+        const department = prefix + noun + detail;
+        const recipient = { ...order, department, deliveryType: "warehouse" };
+        const same = poll(initial, { ...changed, WarehouseRecipient: noun + " №5" }, recipient);
+        assert.equal(provenReceipt(same.shipment, recipientKey(recipient)), true, department);
+        const wrong = poll(initial, { ...changed, WarehouseRecipient: other + " №5" }, recipient);
+        assert.equal(wrong.review?.summary?.order?.kind, kind, department);
+        assert.equal(wrong.review.summary.order.branch, null, department);
+        assert.equal(provenReceipt(wrong.shipment, recipientKey(recipient)), false, department);
+      }
+    }
+  }
+});
+
+test("abbreviations and a verified city retain the pickup type and number", () => {
+  for (const department of [
+    "відд. 5", "відд.5", "відд 5", "від. 5", "отд. 5", "відділення (5)", "відділення - 5",
+    "відділення н.5", "вул. Соборна 22, відд. 5", "відд. 2 поверх, №5",
+    "Київ 5 відділення", "Київ (Київська обл.) 5 відділення", "вул. Соборна 22 5 відділення",
+  ]) checkDescribedPickup(department, "5", "warehouse", "2", "22", "77");
+  checkDescribedPickup("відділення 5 поверх 2", "5", "warehouse", "2", "77");
+  checkDescribedPickup("м. Київ 5 поштомат", "5", "locker", "77");
+  const abbreviated = { ...order, department: "відд. 2 поверх" };
+  const opposite = poll(initial, { ...changed, WarehouseRecipient: "Поштомат №5" }, abbreviated);
+  assert.equal(opposite.review?.summary?.order?.kind, "warehouse");
+  assert.equal(opposite.review.summary.order.branch, null);
+  assert.equal(provenReceipt(poll(initial, changed, abbreviated).shipment, recipientKey(abbreviated)), true);
+});
+
+test("unknown details and unclear number ownership do not authorize a guessed pickup", () => {
+  for (const department of [
+    "вул. Соборна 22, відділення 2 поверх, 5", "Соборна 22а, 5, відділення 9.00-18.00",
+    "відділення з додатковим уточненням №5", "вул. Соборна 22, поштомат з додатковим уточненням №5",
+    "вул. Соборна 22 відділення", "вул. Соборна 22 відділення вхід №7", "відділення (до 30 кг №5)", "відділення (якийсь опис №5)",
+  ]) checkUncertainPickup(department);
+  for (const department of ["Оболонь 5 відділення", "Львів 5 відділення", "Оболонь 5 поштомат"]) {
+    const recipient = { ...order, department };
+    const opposite = department.endsWith("поштомат") ? "Відділення №5" : "Поштомат №5";
+    for (const fields of [{ WarehouseRecipientNumber: "77" }, { ...changed, WarehouseRecipient: opposite }]) {
+      const result = poll(initial, fields, recipient);
+      assert.equal(provenReceipt(result.shipment, recipientKey(recipient)), false, department);
+      assert.equal(result.review, null, department);
+    }
+  }
+});
+
+test("a slash or sentence boundary introduces only a competing numbered pickup", () => {
+  for (const separator of [" / ", ". ", ", "]) {
+    const department = "5 відділення 2 поверх" + separator + "поштомат №8";
+    const recipient = { ...order, department };
+    assert.equal(provenReceipt(poll(initial, changed, recipient).shipment, recipientKey(recipient)), true, department);
+    for (const number of ["5", "8"]) {
+      const other = poll(initial, { WarehouseRecipientNumber: number, WarehouseRecipient: "Поштомат №" + number }, recipient);
+      assert.equal(provenReceipt(other.shipment, recipientKey(recipient)), false, department);
+      assert.equal(other.review, null, department);
+    }
+  }
+  checkDescribedPickup("5 відділення 9.00-18.00 / буд. №8", "5", "warehouse", "8", "9");
 });

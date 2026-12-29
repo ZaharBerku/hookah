@@ -3,13 +3,24 @@
 const { adapterHasDealerCosts, getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
 const { scrubCredentials } = require("./html");
+const { runTransaction } = require("../database/transaction");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
 const { buildDealerEvidence } = require("./dealer-evidence");
 const { FRESH_RUN_STATUSES } = require("./freshness");
+const {
+  DATA_FIELDS,
+  fieldsFromPage,
+  isRuleIgnored,
+  normalizeOptions,
+  planItemChange,
+  positivePrice,
+  sameValue,
+} = require("./item-change");
 const { append, collectRetail, groupDealerCards, verifyCosts } = require("./kalyanchik-costs");
 const { cents } = require("./price-rules");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
 const { ownStockProducts, productsByItem } = require("./links");
+const { RunLostError, createRunOwnership } = require("./run-ownership");
 
 const GONE_AFTER_MISSES = 2;
 const GONE_PAGE_STATUSES = new Set([404, 410]);
@@ -17,22 +28,33 @@ const MIN_LISTING_SHARE = 0.5;
 const SHRINK_RUNS_BEFORE_ACCEPT = 2;
 const MAX_LISTING_PAGES = 500;
 const STALE_RUN_MS = 6 * 60 * 60 * 1000;
+// A run renews its lease while its process lives, so a lease that ended belongs to a run that died.
+const RUN_LEASE_MS = 5 * 60 * 1000;
+const RUN_RENEW_MS = 60 * 1000;
 const DEALER_SAMPLE_WAIT_MS = 90_000;
 const KALYANCHIK_ADAPTER = "kalyanchik-opt";
 const ID_CHUNK = 500;
-const DATA_FIELDS = ["url", "name", "brand", "model", "price", "inStock", "options"];
-const KEPT_WHEN_MISSING = ["brand", "model", "price"];
-const RESTORABLE_STATES = new Set(["new", "linked", "drafted", "ignored"]);
 const FINISHED_STATUSES = new Set(["ok", "partial", "failed", "blocked", "skipped"]);
 
 const runningSuppliers = new Map();
 let dealerSampleFinished = null;
 
+// Only legacy runs without a lease rely on status and age.
+const isRunActive = (supplier, now) => {
+  if (supplier?.runLeaseUntil != null) return new Date(supplier.runLeaseUntil).getTime() >= Number(now);
+  if (supplier?.lastRunStatus !== "running") return false;
+  return supplier.lastRunAt != null && new Date(supplier.lastRunAt).getTime() >= Number(now) - STALE_RUN_MS;
+};
+
+/** The same rule as a filter for rows whose status is `running`. */
+const overRunFilters = (at = Date.now()) => [
+  { runLeaseUntil: { $lt: new Date() } },
+  { runLeaseUntil: { $null: true }, lastRunAt: { $lt: new Date(at - STALE_RUN_MS) } },
+  { runLeaseUntil: { $null: true }, lastRunAt: { $null: true } },
+];
+
 const acquireDealerSampleLock = (supplier, now = Date.now()) => {
-  const lastRunAt = new Date(supplier.lastRunAt).getTime();
-  const running = supplier.lastRunStatus === "running" && supplier.lastRunAt != null &&
-    (!Number.isFinite(lastRunAt) || lastRunAt >= now - STALE_RUN_MS);
-  if (dealerSampleFinished || running || [...runningSuppliers.values()].includes(KALYANCHIK_ADAPTER)) return null;
+  if (dealerSampleFinished || isRunActive(supplier, now) || [...runningSuppliers.values()].includes(KALYANCHIK_ADAPTER)) return null;
   let finish;
   dealerSampleFinished = new Promise((resolve) => { finish = resolve; });
   return () => {
@@ -64,38 +86,6 @@ const withoutCredentials = (raw) => {
   }
 };
 
-const toNumber = (value) => {
-  if (value === null || value === undefined || value === "") return null;
-  const number = Number(value);
-  return Number.isFinite(number) ? number : null;
-};
-
-const positivePrice = (value) => {
-  const number = toNumber(value);
-  return number !== null && number > 0 ? number : null;
-};
-
-const normalizeOptions = (options) =>
-  (Array.isArray(options) ? options : [])
-    .filter((option) => option && typeof option.name === "string")
-    .map((option) => ({ name: option.name, id: option.id ?? null }));
-
-const optionsKey = (options) =>
-  JSON.stringify(
-    normalizeOptions(options)
-      .map(({ name, id }) => [name.normalize("NFC"), id])
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-  );
-
-const sameValue = (field, a, b) => {
-  if (field === "price") {
-    const [x, y] = [toNumber(a), toNumber(b)];
-    return x === null || y === null ? x === y : Math.abs(x - y) < 0.005;
-  }
-  if (field === "options") return optionsKey(a) === optionsKey(b);
-  return (a ?? null) === (b ?? null);
-};
-
 const toRecord = (row) => ({
   id: row.id,
   documentId: row.documentId,
@@ -118,17 +108,6 @@ const toRecord = (row) => ({
   lastChange: row.lastChange ?? null,
   reportedNewAt: row.reportedNewAt ?? null,
   lastPageError: row.lastPageError ?? null,
-});
-
-const fieldsFromPage = (page, url) => ({
-  externalId: String(page.externalId),
-  url,
-  name: page.name,
-  brand: page.brand ?? null,
-  model: page.model ?? null,
-  price: positivePrice(page.price),
-  inStock: page.inStock,
-  options: normalizeOptions(page.options),
 });
 
 const chunks = (values) => {
@@ -226,9 +205,15 @@ const index = (ctx, item) => {
   if (item.url) ctx.byUrl.set(item.url, item);
 };
 
+const whileHeld = (ownership, fetchText) => fetchText && (async (...args) => {
+  ownership.assertHeld();
+  return fetchText(...args);
+});
+
 const createCrawlContext = async ({
   strapi,
   supplier,
+  ownership,
   runAt,
   supplierRunAt,
   now,
@@ -253,9 +238,10 @@ const createCrawlContext = async ({
   const ctx = {
     strapi,
     supplier,
+    ownership,
     adapter,
-    fetchText,
-    sessionFetchText,
+    fetchText: whileHeld(ownership, fetchText),
+    sessionFetchText: whileHeld(ownership, sessionFetchText),
     env,
     wholesaleCards: verifyDealerCosts ? [] : null,
     identityChanged: new Set(),
@@ -301,8 +287,6 @@ const createCrawlContext = async ({
 const isLinked = (ctx, item) => (ctx.links.get(item.id)?.size ?? 0) > 0;
 
 const isOwnStockOnly = (ctx, item) => isLinked(ctx, item) && [...ctx.links.get(item.id)].every((product) => ctx.ownStock.has(product));
-
-const isRuleIgnored = (item) => item.state === "ignored" && item.ignoredBy === "rule";
 
 const summarize = (ctx, item, previousState = item.state) => ({
   documentId: item.documentId,
@@ -569,6 +553,7 @@ const observeCard = async (ctx, run, card) => {
 const observeWatch = async (ctx, run) => {
   try {
     for (const card of run.cards) {
+      ctx.ownership.assertHeld();
       try {
         await observeCard(ctx, run, card);
       } catch (error) {
@@ -595,6 +580,7 @@ const readWholesalePages = async (ctx, retailCards, dealerCards = []) => {
     pricedDealerUrls.add(url);
   }
   for (const observations of byUrl.values()) {
+    ctx.ownership.assertHeld();
     const request = observations.find(({ run, card }) => {
       if (run?.status !== "ok") return false;
       const item = card.externalId ? ctx.byExternalId.get(card.externalId) : ctx.byUrl.get(card.url);
@@ -656,24 +642,6 @@ const reasonsFor = (ctx, candidate, owner, obs) => {
   if (banned && !reasons.some((reason) => reason.code === "banned-category")) reasons.push({ code: "banned-category", value: banned });
   return reasons;
 };
-
-const nextStateFor = (ctx, owner, obs, state, candidate) => {
-  const { item } = obs;
-  if (isLinked(ctx, item)) {
-    const kept = state === "drafted" || (state === "ignored" && !isRuleIgnored(item));
-    return { state: kept ? state : "linked", reasons: null };
-  }
-  if (state === "drafted") return { state, reasons: null };
-  if (state === "ignored" && !isRuleIgnored(item)) return { state, reasons: null };
-  const reasons = reasonsFor(ctx, candidate, owner, obs);
-  return reasons.length > 0 ? { state: "ignored", reasons } : { state: "new", reasons: null };
-};
-
-const restoredState = (item) => (RESTORABLE_STATES.has(item.stateBeforeGone) ? item.stateBeforeGone : "new");
-
-const reasonsKey = (reasons) =>
-  (Array.isArray(reasons) ? reasons : []).map((reason) => `${reason?.code}:${reason?.value ?? ""}`).join("|");
-const sameReasons = (a, b) => reasonsKey(a) === reasonsKey(b);
 
 const differentProductId = (cardId, confirmedId) => cardId != null && confirmedId != null && String(cardId) !== String(confirmedId);
 
@@ -759,6 +727,7 @@ const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null) => {
   return buildDealerEvidence({
     supplier: ctx.supplier,
     runAt: ctx.supplierRunAt,
+    runOwner: ctx.ownership.token,
     checkedAt: ctx.dealerCheckedAt,
     externalId: obs.externalId,
     cost: confirmed ? storedCost : null,
@@ -775,6 +744,7 @@ const uncheckedVisit = (ctx, externalId, previous = null) =>
   buildDealerEvidence({
     supplier: ctx.supplier,
     runAt: ctx.supplierRunAt,
+    runOwner: ctx.ownership.token,
     checkedAt: null,
     externalId,
     cost: null,
@@ -784,6 +754,8 @@ const uncheckedVisit = (ctx, externalId, previous = null) =>
     previous,
   });
 
+// A function that writes an item inside a transaction returns the change of what the run remembers and counts.
+// The caller applies it after the COMMIT, so a refused write leaves no trace in the run.
 const createItem = async (ctx, run, owner, obs, cost) => {
   const fields = { ...fieldsFromPage(obs.page, obs.card.url), ...(cost === null ? {} : { costPrice: cost, costChangedAt: ctx.runAt }) };
   if (obs.retailInvalid) fields.price = null;
@@ -813,90 +785,65 @@ const createItem = async (ctx, run, owner, obs, cost) => {
       ...(ctx.tracksDealerEvidence ? { dealerEvidence: dealerEvidenceOf(ctx, obs, cost, fields.options) } : {}),
     },
   });
-  const item = toRecord({
-    ...created,
-    ...fields,
-    state,
-    ignoredBy: state === "ignored" ? "rule" : null,
-    missedRuns: 0,
-    lastChange,
-    reportedNewAt,
-    watch: { id: owner.id, documentId: owner.documentId },
-  });
-  ctx.items.push(item);
-  index(ctx, item);
-  ctx.seen.add(item.id);
-  ctx.written.add(item.id);
-  run.counts.created += 1;
-  if (state === "new") run.newItems.push(summarize(ctx, item, null));
-  else run.ignoredItems.push({ ...summarize(ctx, item, null), reasons });
-  return item;
+  return () => {
+    const item = toRecord({
+      ...created,
+      ...fields,
+      state,
+      ignoredBy: state === "ignored" ? "rule" : null,
+      missedRuns: 0,
+      lastChange,
+      reportedNewAt,
+      watch: { id: owner.id, documentId: owner.documentId },
+    });
+    ctx.items.push(item);
+    index(ctx, item);
+    ctx.seen.add(item.id);
+    ctx.written.add(item.id);
+    run.counts.created += 1;
+    if (state === "new") run.newItems.push(summarize(ctx, item, null));
+    else run.ignoredItems.push({ ...summarize(ctx, item, null), reasons });
+    return item;
+  };
 };
 
 const keepGone = async (ctx, run, item, obs) => {
   await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { lastPageError: obs.pageError } });
-  item.lastPageError = obs.pageError;
-  run.counts.unchanged += 1;
+  return () => {
+    item.lastPageError = obs.pageError;
+    run.counts.unchanged += 1;
+    return null;
+  };
 };
 
 const updateItem = async (ctx, run, owner, obs, cost, stored) => {
-  const { item, card, page } = obs;
-  const data = {};
-  const fieldChanges = {};
-  const next = page ? fieldsFromPage(page, card.url) : { url: card.url };
-  if (obs.retailInvalid) {
-    delete next.price;
-    data.lastPageAt = null;
-  }
-  if (page) for (const field of KEPT_WHEN_MISSING) if (next[field] === null) next[field] = item[field];
-  for (const field of DATA_FIELDS) {
-    if (!Object.hasOwn(next, field) || sameValue(field, item[field], next[field])) continue;
-    fieldChanges[field] = { from: item[field], to: next[field] };
-    data[field] = next[field];
-  }
-
-  if (cost !== null && !sameValue("price", item.costPrice, cost)) Object.assign(data, { costPrice: cost, costChangedAt: ctx.runAt });
-
-  const candidate = { ...item, ...data };
-  if (ctx.dealerCostsRead && cost === null && !ctx.rejectedRetailCosts.has(obs.externalId) &&
-      item.costPrice !== null && candidate.inStock === true && isLinked(ctx, item)) ctx.keptCosts += 1;
+  const { item, card, page, pageError, retailInvalid } = obs;
   const previousState = item.state;
-  const fromState = previousState === "gone" ? restoredState(item) : previousState;
-  const { state, reasons } = nextStateFor(ctx, owner, obs, fromState, candidate);
-  const stateChanged = state !== previousState;
-  const reasonsChanged = state === "ignored" && reasons !== null && !sameReasons(reasons, item.lastChange?.ignoredReasons);
-  const hasFieldChanges = Object.keys(fieldChanges).length > 0;
-  const returned = previousState === "gone";
-  const reportNew = state === "new" && !item.reportedNewAt;
-  if (stateChanged) data.state = state;
-  const ignoredBy = state === "ignored" ? (reasons ? "rule" : item.ignoredBy ?? "person") : null;
-  if (stateChanged || ignoredBy !== item.ignoredBy) data.ignoredBy = ignoredBy;
-  if (returned || item.stateBeforeGone !== null) data.stateBeforeGone = null;
-  if (hasFieldChanges || stateChanged || reasonsChanged) {
-    data.lastChange = {
-      at: ctx.runAt.toISOString(),
-      fields: fieldChanges,
-      ...(stateChanged ? { state: { from: previousState, to: state } } : {}),
-      ...(state === "ignored" && reasons ? { ignoredReasons: reasons } : {}),
-    };
-  }
-  if (owner.id !== item.watchId) data.watch = owner.documentId;
-  if (obs.pageError) data.lastPageError = obs.pageError;
-  else if (page && item.lastPageError !== null) data.lastPageError = null;
-  if (reportNew) data.reportedNewAt = ctx.runAt;
+  const { data, changes, changed, state, stateChanged, reasons, returned, reportNew, inStock } = planItemChange({
+    item,
+    url: card.url,
+    page,
+    pageError,
+    retailInvalid,
+    cost,
+    owner,
+    linked: isLinked(ctx, item),
+    runAt: ctx.runAt,
+    reasonsFor: (candidate) => reasonsFor(ctx, candidate, owner, obs),
+  });
+  const costKept = ctx.dealerCostsRead && cost === null && !ctx.rejectedRetailCosts.has(obs.externalId) &&
+    item.costPrice !== null && inStock === true && isLinked(ctx, item);
   const storedCost = Object.hasOwn(data, "costPrice") ? data.costPrice : stored.costPrice;
+  const options = Object.hasOwn(data, "options") ? data.options : item.options;
   const evidence = !ctx.tracksDealerEvidence
     ? null
     : {
         dealerEvidence: stored.checkedItem
-          ? dealerEvidenceOf(ctx, obs, storedCost, candidate.options, stored.dealerEvidence)
+          ? dealerEvidenceOf(ctx, obs, storedCost, options, stored.dealerEvidence)
           : uncheckedVisit(ctx, obs.externalId, stored.dealerEvidence),
       };
-
-  if (Object.keys(data).length === 0 && !ctx.wholesaleCards) {
-    if (evidence) await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id: item.id }, data: evidence });
-    run.counts.unchanged += 1;
-  } else {
+  const writes = Object.keys(data).length > 0 || Boolean(ctx.wholesaleCards);
+  if (writes) {
     await ctx.strapi.documents(SUPPLIER_ITEM_UID).update({
       documentId: item.documentId,
       data: {
@@ -907,33 +854,43 @@ const updateItem = async (ctx, run, owner, obs, cost, stored) => {
         ...(ctx.wholesaleCards && page && !obs.retailInvalid ? { lastPageAt: ctx.runAt } : {}),
       },
     });
-    if (data.url && data.url !== item.url && ctx.byUrl.get(item.url) === item) ctx.byUrl.delete(item.url);
-    for (const field of DATA_FIELDS) if (Object.hasOwn(data, field)) item[field] = data[field];
-    for (const field of ["costPrice", "costChangedAt", "lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone", "ignoredBy"]) {
-      if (Object.hasOwn(data, field)) item[field] = data[field];
-    }
-    if (data.watch) Object.assign(item, { watchId: owner.id, watchDocumentId: owner.documentId });
-    item.state = state;
-    item.missedRuns = 0;
-    index(ctx, item);
-    ctx.written.add(item.id);
-    if (hasFieldChanges || stateChanged || reasonsChanged) run.counts.updated += 1;
-    else run.counts.unchanged += 1;
+  } else if (evidence) {
+    await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id: item.id }, data: evidence });
   }
 
-  const summary = summarize(ctx, item, previousState);
-  if (hasFieldChanges) run.changedItems.push({ ...summary, changes: fieldChanges });
-  if (returned) run.returnedItems.push(state === "ignored" ? { ...summary, reasons: reasons ?? [] } : summary);
-  else if (reportNew) run.newItems.push(summary);
-  else if (stateChanged && state === "ignored") run.ignoredItems.push({ ...summary, reasons: reasons ?? [] });
-  if (isLinked(ctx, item) && !summary.ownStockOnly) {
-    run.linkedItems.push({
-      ...summary,
-      stale: obs.pageError !== null || obs.retailInvalid === true,
-      ...(obs.retailInvalid && !obs.pageError ? { retailInvalid: true } : {}),
-    });
-  }
-  if (page && !ctx.wholesaleCards && !obs.retailInvalid) ctx.pageRead.add(item.id);
+  return () => {
+    if (costKept) ctx.keptCosts += 1;
+    if (writes) {
+      if (data.url && data.url !== item.url && ctx.byUrl.get(item.url) === item) ctx.byUrl.delete(item.url);
+      for (const field of DATA_FIELDS) if (Object.hasOwn(data, field)) item[field] = data[field];
+      for (const field of ["costPrice", "costChangedAt", "lastChange", "lastPageError", "reportedNewAt", "stateBeforeGone", "ignoredBy"]) {
+        if (Object.hasOwn(data, field)) item[field] = data[field];
+      }
+      if (data.watch) Object.assign(item, { watchId: owner.id, watchDocumentId: owner.documentId });
+      item.state = state;
+      item.missedRuns = 0;
+      index(ctx, item);
+      ctx.written.add(item.id);
+    }
+    if (changed) run.counts.updated += 1;
+    else run.counts.unchanged += 1;
+
+    const summary = summarize(ctx, item, previousState);
+    if (Object.keys(changes).length > 0) run.changedItems.push({ ...summary, changes });
+    if (returned) run.returnedItems.push(state === "ignored" ? { ...summary, reasons: reasons ?? [] } : summary);
+    else if (reportNew) run.newItems.push(summary);
+    else if (stateChanged && state === "ignored") run.ignoredItems.push({ ...summary, reasons: reasons ?? [] });
+    if (isLinked(ctx, item) && !summary.ownStockOnly) {
+      run.linkedItems.push({
+        ...summary,
+        stale: obs.pageError !== null || obs.retailInvalid === true,
+        ...(obs.retailInvalid && !obs.pageError ? { retailInvalid: true } : {}),
+      });
+    }
+    if (page && !ctx.wholesaleCards && !obs.retailInvalid) ctx.pageRead.add(item.id);
+    ctx.seen.add(item.id);
+    return item;
+  };
 };
 
 // An item that changed its ID under the crawl and has no check gets the mark of this visit under the ID the
@@ -947,13 +904,12 @@ const markChangedIdentity = async (ctx, item, row) => {
 };
 
 // A person may ignore or unignore an item while the crawl runs, so its state is read again right before
-// the crawl decides on it; `lock` holds the row as read until the transaction ends. Null when it was deleted.
-const rereadState = async (ctx, item, { lock = false } = {}) => {
-  const query = ctx.strapi.db.queryBuilder(SUPPLIER_ITEM_UID)
-    .select(["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId", "costPrice", "dealerEvidence"])
-    .where({ id: item.id });
-  if (lock && ctx.strapi.db.dialect.client === "postgres") query.forUpdate();
-  const row = await query.first().execute();
+// the crawl decides on it. Returns what is stored for the item now, null when it was deleted meanwhile.
+const rereadState = async (ctx, item) => {
+  const row = await ctx.strapi.db.query(SUPPLIER_ITEM_UID).findOne({
+    select: ["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId", "costPrice", "dealerEvidence"],
+    where: { id: item.id },
+  });
   if (!row) return null;
   const sameItem = row.externalId === item.externalId && row.documentId === item.documentId;
   if (!sameItem) await markChangedIdentity(ctx, item, row);
@@ -968,23 +924,19 @@ const rereadState = async (ctx, item, { lock = false } = {}) => {
 const belongsToSupplier = async (ctx, item) =>
   (await ctx.strapi.db.query(SUPPLIER_ITEM_UID).count({ where: { id: item.id, supplier: { id: ctx.supplier.id } } })) === 1;
 
-const writeObservation = async (ctx, run, owner, obs, lock) => {
-  let { item } = obs;
-  const stored = item ? await rereadState(ctx, item, { lock }) : null;
+const writeObservation = async (ctx, run, owner, obs) => {
+  const { item } = obs;
+  const stored = item ? await rereadState(ctx, item) : null;
   if (item && !stored) return null;
-  if (item?.state === "gone" && !obs.page) {
-    await keepGone(ctx, run, item, obs);
-    return null;
-  }
+  if (item?.state === "gone" && !obs.page) return keepGone(ctx, run, item, obs);
 
   const cost = observedCost(ctx, obs);
-  if (!item) item = await createItem(ctx, run, owner, obs, cost);
-  else {
-    stored.checkedItem = ctx.tracksDealerEvidence && stored.sameItem && (await belongsToSupplier(ctx, item));
-    await updateItem(ctx, run, owner, obs, cost, stored);
-    ctx.seen.add(item.id);
-  }
-  return cost === null ? null : { item, cost };
+  if (item) stored.checkedItem = ctx.tracksDealerEvidence && stored.sameItem && (await belongsToSupplier(ctx, item));
+  const remember = item ? await updateItem(ctx, run, owner, obs, cost, stored) : await createItem(ctx, run, owner, obs, cost);
+  return () => {
+    const saved = remember();
+    return cost === null ? null : { item: saved, cost };
+  };
 };
 
 const writeObservations = async (ctx) => {
@@ -995,15 +947,23 @@ const writeObservations = async (ctx) => {
     const owner = settleOwner(ctx, obs.item, listers);
     const run = listers.find((candidate) => candidate.watch.id === owner.id) ?? listers[0];
     try {
-      // A dealer check is stored against the identity and cost read under the row lock of this transaction.
-      const lock = Boolean(obs.item) && (Boolean(ctx.wholesaleCards) || ctx.tracksDealerEvidence);
-      const write = () => writeObservation(ctx, run, owner, obs, lock);
-      const confirmed = lock ? await ctx.strapi.db.transaction(write) : await write();
+      const remember = await ctx.ownership.write(async (trx) => {
+        if ((ctx.wholesaleCards || ctx.tracksDealerEvidence) && obs.item) {
+          // Keep the identity and cost read by rereadState stable through the write.
+          const { tableName } = ctx.strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+          const row = ctx.strapi.db.getConnection(tableName).where({ id: obs.item.id }).transacting(trx);
+          if (ctx.strapi.db.dialect.client === "postgres") row.forUpdate();
+          await row.first("id");
+        }
+        return writeObservation(ctx, run, owner, obs);
+      });
+      const confirmed = remember?.();
       if (!confirmed) continue;
       const { item, cost } = confirmed;
       ctx.confirmedCosts.set(item.documentId, { externalId: obs.externalId, price: cost, changedAt: item.costChangedAt });
       for (const lister of listers) lister.counts.costPricesRead += 1;
     } catch (error) {
+      if (error instanceof RunLostError) throw error;
       run.counts.writeErrors += 1;
       run.errors.push({
         code: "write",
@@ -1017,50 +977,47 @@ const writeObservations = async (ctx) => {
 };
 
 const markSeen = async (ctx) => {
-  const ids = [...ctx.seen].filter((id) => !ctx.written.has(id));
-  for (const chunk of chunks(ids)) {
-    await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({
-      where: { id: { $in: chunk } },
-      data: { lastSeenAt: ctx.runAt, missedRuns: 0 },
-    });
-  }
+  const updateItems = async (ids, data) => {
+    for (const chunk of chunks(ids)) {
+      await ctx.ownership.write(() => ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id: { $in: chunk } }, data }));
+    }
+  };
+  await updateItems([...ctx.seen].filter((id) => !ctx.written.has(id)), { lastSeenAt: ctx.runAt, missedRuns: 0 });
   const presentWithMisses = ctx.items
     .filter((item) => item.missedRuns > 0 && item.state !== "gone" && ctx.listedItems.has(item.id) && !ctx.seen.has(item.id) && !ctx.identityChanged.has(item.id));
-  for (const chunk of chunks(presentWithMisses.map(({ id }) => id))) {
-    await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({
-      where: { id: { $in: chunk } },
-      data: { missedRuns: 0 },
-    });
-  }
-  for (const chunk of chunks([...ctx.pageRead])) {
-    await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id: { $in: chunk } }, data: { lastPageAt: ctx.runAt } });
-  }
+  await updateItems(presentWithMisses.map(({ id }) => id), { missedRuns: 0 });
+  await updateItems([...ctx.pageRead], { lastPageAt: ctx.runAt });
   for (const item of ctx.items) if (ctx.seen.has(item.id)) item.missedRuns = 0;
 };
 
 const clearPageError = async (ctx, item) => {
   await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { lastPageError: null } });
-  item.lastPageError = null;
+  return () => {
+    item.lastPageError = null;
+  };
 };
 
 const recordMiss = async (ctx, run, item) => {
   const missedRuns = item.missedRuns + 1;
   if (missedRuns < GONE_AFTER_MISSES) {
     await ctx.strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: item.id }, data: { missedRuns, lastPageError: null } });
-    item.missedRuns = missedRuns;
-    item.lastPageError = null;
-    run.counts.missed += 1;
-    run.missedItems.push(summarize(ctx, item));
-    return;
+    return () => {
+      item.missedRuns = missedRuns;
+      item.lastPageError = null;
+      run.counts.missed += 1;
+      run.missedItems.push(summarize(ctx, item));
+    };
   }
   const previousState = item.state;
   const stateBeforeGone = isRuleIgnored(item) ? "new" : previousState;
   const lastChange = { at: ctx.runAt.toISOString(), fields: {}, state: { from: previousState, to: "gone" } };
   const data = { state: "gone", ignoredBy: null, missedRuns, lastChange, stateBeforeGone, lastPageError: null };
   await ctx.strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: item.documentId, data });
-  Object.assign(item, data);
-  run.counts.gone += 1;
-  run.goneItems.push(summarize(ctx, item, previousState));
+  return () => {
+    Object.assign(item, data);
+    run.counts.gone += 1;
+    run.goneItems.push(summarize(ctx, item, previousState));
+  };
 };
 
 const recordMisses = async (ctx, { okRunsOnly = false } = {}) => {
@@ -1069,13 +1026,15 @@ const recordMisses = async (ctx, { okRunsOnly = false } = {}) => {
     const run = ctx.runsByWatchId.get(item.watchId);
     if (!run || (okRunsOnly && run.status !== "ok")) continue;
     try {
-      if (item.state === "gone") {
-        if (item.lastPageError !== null) await clearPageError(ctx, item);
-        continue;
-      }
-      if (!(await rereadState(ctx, item)) || item.state === "gone") continue;
-      await recordMiss(ctx, run, item);
+      const gone = item.state === "gone";
+      if (gone && item.lastPageError === null) continue;
+      const remember = await ctx.ownership.write(async () => {
+        if (gone) return clearPageError(ctx, item);
+        return (await rereadState(ctx, item)) && item.state !== "gone" ? recordMiss(ctx, run, item) : null;
+      });
+      remember?.();
     } catch (error) {
+      if (error instanceof RunLostError) throw error;
       run.counts.writeErrors += 1;
       run.errors.push({ code: "write", url: item.url, externalId: item.externalId, itemState: item.state, ...errorDetails(error) });
     }
@@ -1101,8 +1060,9 @@ const storeListedCounts = async (ctx, runs) => {
     const data = listingState(run);
     if (!data) continue;
     try {
-      await ctx.strapi.db.query(SUPPLIER_WATCH_UID).update({ where: { id: run.watch.id }, data });
+      await ctx.ownership.write(() => ctx.strapi.db.query(SUPPLIER_WATCH_UID).update({ where: { id: run.watch.id }, data }));
     } catch (error) {
+      if (error instanceof RunLostError) throw error;
       run.errors.push({ code: "write", url: withoutCredentials(run.watch.listingUrl), externalId: null, itemState: null, ...errorDetails(error) });
     }
   }
@@ -1130,6 +1090,8 @@ const SKIP_MESSAGES = {
   "supplier-disabled": "the supplier is disabled",
   "no-watches": "no enabled watch matches this run",
   "already-running": "another run of this supplier is in progress",
+  "dealer-sample-running": "a sample of the dealer prices is still being read",
+  "run-cancelled": "the server is stopping",
 };
 
 const skippedResult = (supplier, startedAt, now, code) => ({
@@ -1180,6 +1142,8 @@ const runCrawl = async (options) => {
       for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
       await loadCosts(ctx, runs);
     }
+    // With nothing to write, a lost run would otherwise pass for one that only could not read the site.
+    await ctx.ownership.write(async () => {});
     await writeObservations(ctx);
     if (ctx.keptCosts > 0 && !ctx.warnings.some((warning) => warning.code === "kalyanchik-dealer-listing-incomplete")) {
       ctx.warnings.push({ code: "dealer-cost-missing", count: ctx.keptCosts, message: `${ctx.keptCosts} linked items in stock have no dealer price this run; their last cost is kept` });
@@ -1190,7 +1154,7 @@ const runCrawl = async (options) => {
     if (missesCounted) await recordMisses(ctx, { okRunsOnly: productPages });
     await storeListedCounts(ctx, runs);
   } catch (error) {
-    reason = { code: "unexpected-error", ...errorDetails(error) };
+    reason = { code: error instanceof RunLostError ? error.code : "unexpected-error", ...errorDetails(error) };
   }
   return {
     supplier: supplierSummary(supplier),
@@ -1208,49 +1172,68 @@ const runCrawl = async (options) => {
   };
 };
 
-const acquireSupplierLock = async (strapi, supplier, startedAt, sample, signal) => {
-  if (runningSuppliers.has(supplier.documentId)) return false;
+const errorText = (error) => scrubCredentials(error?.message ?? error);
+
+const runLease = () => new Date(Date.now() + RUN_LEASE_MS);
+
+/** Resolves the reason the lock was not taken, null when it was. */
+const acquireSupplierLock = async (strapi, supplier, ownership, startedAt, { sample, signal, lockWith }) => {
+  if (runningSuppliers.has(supplier.documentId)) return "already-running";
   runningSuppliers.set(supplier.documentId, supplier.adapter);
   let acquired = false;
   try {
-    if (sample && !(await waitWithTimeout(sample, DEALER_SAMPLE_WAIT_MS, signal))) return false;
-    if (signal?.aborted) return false;
+    const sampleOver = !sample || (await waitWithTimeout(sample, DEALER_SAMPLE_WAIT_MS, signal));
+    if (signal?.aborted) return "run-cancelled";
+    if (!sampleOver) return "dealer-sample-running";
 
-    const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
-      where: {
-        id: supplier.id,
-        $or: [
-          { lastRunStatus: { $null: true } },
-          { lastRunStatus: { $ne: "running" } },
-          { lastRunAt: { $null: true } },
-          { lastRunAt: { $lt: new Date(startedAt.getTime() - STALE_RUN_MS) } },
-        ],
-      },
-      data: { lastRunStatus: "running", lastRunAt: startedAt },
-    });
-    acquired = count === 1;
-    return acquired;
+    const take = async () => {
+      const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
+        where: {
+          id: supplier.id,
+          $or: [
+            { runLeaseUntil: { $null: true }, lastRunStatus: { $null: true } },
+            { runLeaseUntil: { $null: true }, lastRunStatus: { $ne: "running" } },
+            ...overRunFilters(startedAt.getTime()),
+          ],
+        },
+        data: { lastRunStatus: "running", lastRunAt: startedAt, runLeaseUntil: runLease(), runOwner: ownership.token },
+      });
+      return count === 1;
+    };
+    acquired = await (lockWith ? lockWith(take) : take());
+    return acquired ? null : "already-running";
   } finally {
     if (!acquired) runningSuppliers.delete(supplier.documentId);
   }
 };
 
-const errorText = (error) => scrubCredentials(error?.message ?? error);
+/** A run whose lock was taken over renews nothing. */
+const renewSupplierLock = (strapi, supplier, ownership) => {
+  const timer = setInterval(() => {
+    ownership.update({ runLeaseUntil: runLease() }).then(
+      (kept) => kept || clearInterval(timer),
+      (error) => strapi.log.warn(`Supplier watch: the run lock of ${supplier.documentId} was not renewed: ${errorText(error)}`)
+    );
+  }, RUN_RENEW_MS);
+  timer.unref?.();
+  return timer;
+};
 
-// Sets the run status inside the stored check of every matching row, in one statement of the given database.
+// Ends the stored check of every matching row in one statement of the given database: the run status is set
+// and the mark of the run that made the check is taken off.
 const CONFIRMATION_SQL = {
   postgres: {
-    match: "??->>'runAt' = ? and ??->>'supplierDocumentId' = ?",
-    set: "jsonb_set(??, '{runStatus}', to_jsonb(?::text))",
+    match: "??->>'runOwner' = ? and ??->>'runAt' = ? and ??->>'supplierDocumentId' = ?",
+    set: "jsonb_set(??, '{runStatus}', to_jsonb(?::text)) - 'runOwner'",
   },
   sqlite: {
-    match: "json_extract(??, '$.runAt') = ? and json_extract(??, '$.supplierDocumentId') = ?",
-    set: "json_set(??, '$.runStatus', ?)",
+    match: "json_extract(??, '$.runOwner') = ? and json_extract(??, '$.runAt') = ? and json_extract(??, '$.supplierDocumentId') = ?",
+    set: "json_remove(json_set(??, '$.runStatus', ?), '$.runOwner')",
   },
 };
 
-// Marks the dealer checks written under this run's start time, and only on items of this supplier.
-const confirmDealerEvidence = async (strapi, trx, supplier, startedAt, status) => {
+// Confirms the dealer checks this very run wrote while it held the supplier, and only on items of this supplier.
+const confirmDealerEvidence = async (strapi, trx, supplier, ownership, startedAt, status) => {
   const { client } = strapi.db.dialect;
   const sql = CONFIRMATION_SQL[client];
   if (!sql) throw new Error(`dealer checks cannot be confirmed on a ${client} database`);
@@ -1261,22 +1244,20 @@ const confirmDealerEvidence = async (strapi, trx, supplier, startedAt, status) =
   const from = (table) => (schema ? trx(table).withSchema(schema) : trx(table));
   await from(meta.tableName)
     .whereIn("id", from(link.name).where(link.inverseJoinColumn.name, supplier.id).select(link.joinColumn.name))
-    .whereRaw(sql.match, [column, startedAt.toISOString(), column, supplier.documentId])
+    .whereRaw(sql.match, [column, ownership.token, column, startedAt.toISOString(), column, supplier.documentId])
     .update({ [column]: trx.raw(sql.set, [column, status]) });
 };
 
-// Writes the final status only while the row still carries this run's start time, so a run that lost the
-// lock to a stale takeover does not overwrite the run that took it. A usable run of a dealer supplier confirms
-// its dealer checks in the same transaction; if only that fails, the status is still saved.
-const releaseSupplierLock = async (strapi, supplier, startedAt, status, { full, scheduled }) => {
+// A run that lost the lock does not overwrite the status of the run that took it. A usable run of a dealer supplier
+// confirms its checks in the transaction that gives the supplier back; if only that fails, the status is still saved.
+const releaseSupplierLock = async (strapi, supplier, ownership, startedAt, status, { full, scheduled }) => {
   const finish = () =>
-    strapi.db.query(SUPPLIER_UID).updateMany({
-      where: { id: supplier.id, lastRunAt: startedAt },
-      data: {
-        lastRunStatus: status,
-        ...(full ? { lastFullRunAt: startedAt, lastFullRunStatus: status } : {}),
-        ...(full && scheduled ? { lastScheduledRunAt: startedAt, lastScheduledRunStatus: status } : {}),
-      },
+    ownership.update({
+      lastRunStatus: status,
+      runLeaseUntil: null,
+      runOwner: null,
+      ...(full ? { lastFullRunAt: startedAt, lastFullRunStatus: status } : {}),
+      ...(full && scheduled ? { lastScheduledRunAt: startedAt, lastScheduledRunStatus: status } : {}),
     });
   try {
     if (!FRESH_RUN_STATUSES.has(status) || !adapterHasDealerCosts(supplier.adapter)) {
@@ -1285,10 +1266,10 @@ const releaseSupplierLock = async (strapi, supplier, startedAt, status, { full, 
     }
     let statusWritten = false;
     try {
-      await strapi.db.transaction(async ({ trx }) => {
-        const { count } = await finish();
+      await runTransaction(strapi, async (trx) => {
+        const held = await finish();
         statusWritten = true;
-        if (count === 1) await confirmDealerEvidence(strapi, trx, supplier, startedAt, status);
+        if (held) await confirmDealerEvidence(strapi, trx, supplier, ownership, startedAt, status);
       });
     } catch (error) {
       if (!statusWritten) throw error;
@@ -1318,26 +1299,32 @@ const taskStatus = (strapi, supplier, value) => {
 };
 
 // `full` marks a run of all watches in the supplier's own mode; only a full run started by the scheduler
-// (`scheduled`) moves the night schedule.
-const withSupplierLock = async ({ strapi, supplier, startedAt = new Date(), full = false, scheduled = false }, task) => {
+// (`scheduled`) moves the night schedule. `lockWith` can commit the lock and the caller's write together.
+const withSupplierLock = async (
+  { strapi, supplier, startedAt = new Date(), full = false, scheduled = false, lockWith = null },
+  task
+) => {
   const sample = supplier.adapter === KALYANCHIK_ADAPTER ? dealerSampleFinished : null;
   const controller = sample ? new AbortController() : null;
+  const ownership = createRunOwnership(strapi, supplier);
   if (controller) waitingForSample.set(controller, strapi);
   const work = (async () => {
-    const locked = await acquireSupplierLock(strapi, supplier, startedAt, sample, controller?.signal);
-    if (!locked) return { locked: false, value: null };
+    const refusal = await acquireSupplierLock(strapi, supplier, ownership, startedAt, { sample, signal: controller?.signal, lockWith });
+    if (refusal) return { locked: false, value: null, refusal };
+    const renewal = renewSupplierLock(strapi, supplier, ownership);
     let status = "failed";
     try {
       if (controller?.signal.aborted) {
         status = "skipped";
-        return { locked: false, value: null };
+        return { locked: false, value: null, refusal: "run-cancelled" };
       }
       waitingForSample.delete(controller);
-      const value = await task();
+      const value = await task(ownership);
       status = taskStatus(strapi, supplier, value);
       return { locked: true, value };
     } finally {
-      await releaseSupplierLock(strapi, supplier, startedAt, status, { full: full && !controller?.signal.aborted, scheduled });
+      clearInterval(renewal);
+      await releaseSupplierLock(strapi, supplier, ownership, startedAt, status, { full: full && !controller?.signal.aborted, scheduled });
     }
   })();
   inFlight.add(work);
@@ -1372,12 +1359,13 @@ const waitForSupplierRuns = (timeoutMs) => inFlight.size === 0
 
 const isSupplierRunning = (documentId) => runningSuppliers.has(documentId);
 
+/** Marks failed the runs whose process died. A run that is still going, here or in another process, is left alone. */
 const resetInterruptedRuns = async (strapi) => {
   const { count } = await strapi.db.query(SUPPLIER_UID).updateMany({
-    where: { lastRunStatus: "running" },
-    data: { lastRunStatus: "failed" },
+    where: { lastRunStatus: "running", $or: overRunFilters() },
+    data: { lastRunStatus: "failed", runLeaseUntil: null, runOwner: null },
   });
-  if (count > 0) strapi.log.warn(`Supplier watch: ${count} run(s) interrupted by a restart were marked failed`);
+  if (count > 0) strapi.log.warn(`Supplier watch: ${count} interrupted run(s) were marked failed`);
   return count;
 };
 
@@ -1398,7 +1386,7 @@ const crawlSupplier = async ({
   now = () => new Date(),
   minListingShare = MIN_LISTING_SHARE,
   maxListingPages = MAX_LISTING_PAGES,
-  lock = true,
+  ownership = null,
   supplierRunAt = null,
 }) => {
   const startedAt = now();
@@ -1414,10 +1402,11 @@ const crawlSupplier = async ({
   const watches = watchDocumentIds ? enabled.filter((watch) => watchDocumentIds.includes(watch.documentId)) : enabled;
   if (watches.length === 0) return skippedResult(supplier, startedAt, now, "no-watches");
 
-  const run = () =>
+  const run = (held) =>
     runCrawl({
       strapi,
       supplier,
+      ownership: held,
       runAt: startedAt,
       supplierRunAt: supplierRunAt ?? startedAt,
       now,
@@ -1432,12 +1421,13 @@ const crawlSupplier = async ({
       minListingShare,
       maxListingPages,
     });
-  if (!lock) return run();
+  if (ownership) return run(ownership);
   const outcome = await withSupplierLock({ strapi, supplier, startedAt }, run);
-  return outcome.locked ? outcome.value : skippedResult(supplier, startedAt, now, "already-running");
+  return outcome.locked ? outcome.value : skippedResult(supplier, startedAt, now, outcome.refusal);
 };
 
 module.exports = {
+  RUN_LEASE_MS,
   GONE_AFTER_MISSES,
   MIN_LISTING_SHARE,
   STALE_RUN_MS,
@@ -1445,6 +1435,7 @@ module.exports = {
   acquireDealerSampleLock,
   cancelDealerSampleWaits,
   crawlSupplier,
+  isRunActive,
   isSupplierRunning,
   resetInterruptedRuns,
   waitForSupplierRuns,

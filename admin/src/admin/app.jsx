@@ -1,3 +1,4 @@
+import { installOrderSave } from "./OrderSave";
 import { installVersionedActions } from "./compatibility/VersionedActions";
 import { UsagePanel, installOwnerReview } from "./compatibility/UsagePanel";
 import { ArrowClockwise } from "@strapi/icons";
@@ -50,6 +51,7 @@ export default {
   },
   bootstrap(app) {
     installVersionedActions(app);
+    installOrderSave(app);
     installOwnerReview(app);
     app.getPlugin("content-manager").apis.addEditViewSidePanel([StorefrontPanel, OwnStockPanel, PriceRulePanel, UsagePanel]);
   },

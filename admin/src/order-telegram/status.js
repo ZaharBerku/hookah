@@ -1,24 +1,11 @@
 "use strict";
 
 const { EMOJI_BY_STATUS, PAYMENT_HEADER, REASON_HEADER, REFUND, STATUS } = require("./texts");
+const { formatTime } = require("../api/order/utils/order-uk");
 
 const HEADER_MAX = 120;
 const SEPARATOR = " · ";
 const ESCAPES = { "&": "&amp;", "<": "&lt;", ">": "&gt;" };
-
-const timeFormat = new Intl.DateTimeFormat("en-GB", {
-  timeZone: "Europe/Kyiv",
-  day: "2-digit",
-  month: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
-
-function formatTime(at) {
-  const parts = Object.fromEntries(timeFormat.formatToParts(at).map((part) => [part.type, part.value]));
-  return `${parts.day}.${parts.month} ${parts.hour}:${parts.minute}`;
-}
 
 function escapeWithin(text, limit) {
   let result = "";

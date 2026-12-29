@@ -33,12 +33,9 @@ const knownChoice = (supplier, externalId, previous) => {
   return previous.choice === true || (previous.choiceBefore === true && !FRESH_RUN_STATUSES.has(previous.runStatus));
 };
 
-// What one visit confirmed for an item: `checkedAt` is the dealer read, null without one; `cost` the stored
-// price that read confirmed; `variants` the item's dealer card tables. Of the check stored before (`previous`)
-// only a known colour choice is kept, as `choice` while this visit did not read the dealer card and as
-// `choiceBefore` when it read the card without one.
-// `runStatus` stays null until the run that made the visit ends usable and still holds the supplier lock.
-const buildDealerEvidence = ({ supplier, runAt, checkedAt, externalId, cost, variants, options, stormSku, previous = null }) => {
+// What one visit confirmed for an item; of the check stored before (`previous`) only a known colour choice is kept.
+// `runOwner` names the run that made the visit, and `runStatus` stays null, until that run ends usable while it holds the supplier.
+const buildDealerEvidence = ({ supplier, runAt, runOwner = null, checkedAt, externalId, cost, variants, options, stormSku, previous = null }) => {
   const readAt = isoTime(checkedAt);
   const checkedCostKop = readAt === null ? null : kopOf(cost);
   const sharedCards = adapterHasOptions(supplier.adapter);
@@ -61,6 +58,7 @@ const buildDealerEvidence = ({ supplier, runAt, checkedAt, externalId, cost, var
     stormSku: sku || null,
     choice,
     ...(known && choice === false ? { choiceBefore: true } : {}),
+    ...(typeof runOwner === "string" && runOwner !== "" ? { runOwner } : {}),
     runStatus: null,
   };
 };

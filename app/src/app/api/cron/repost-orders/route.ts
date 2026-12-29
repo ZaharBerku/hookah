@@ -3,24 +3,35 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { hasBearerToken } from "@/lib/bearerAuth";
+import { deliveryDeps } from "@/lib/orderDelivery";
 import { repostOrders } from "@/lib/repostOrders";
-import { markOrderNotified, strapiGraphql } from "@/lib/strapi";
-import { sendTelegramMessages, telegramConfigured } from "@/lib/telegram";
+import { strapiGraphql } from "@/lib/strapi";
+import { telegramConfigured } from "@/lib/telegram";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const STRAPI_TIMEOUT_MS = 5000;
-const STRAPI_MARK_TIMEOUT_MS = 5000;
+const STRAPI_NOTIFICATION_TIMEOUT_MS = 5000;
+const DELIVERY_BUDGET_MS = 58_000;
 const DEFAULT_PAUSE_MS = 3200;
 
-const BodySchema = z.object({
-  ids: z
-    .array(z.string().regex(/^[a-z0-9]{1,64}$/))
-    .min(1)
-    .max(10)
-    .refine((ids) => new Set(ids).size === ids.length)
-});
+const BodySchema = z
+  .object({
+    ids: z
+      .array(z.string().regex(/^[a-z0-9]{1,64}$/))
+      .min(1)
+      .max(10)
+      .refine((ids) => new Set(ids).size === ids.length),
+    resolve: z
+      .object({
+        part: z.number().int().positive(),
+        attempt: z.string().regex(/^[a-f0-9]{24}$/),
+        messageId: z.number().int().positive().nullable()
+      })
+      .optional()
+  })
+  .refine(({ ids, resolve }) => !resolve || ids.length === 1);
 
 const pauseMs = () => {
   const configured = Number(process.env.REPOST_PAUSE_MS);
@@ -43,6 +54,7 @@ const loadOrder = async (documentId: string) => {
 };
 
 export async function POST(request: NextRequest) {
+  const startedAt = Date.now();
   const secret = process.env.CRON_SECRET;
   if (!secret) {
     console.error("CRON_SECRET is not configured, order reposting is disabled");
@@ -64,14 +76,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "INVALID_BODY" }, { status: 400 });
   }
 
-  const results = await repostOrders(body.data.ids, {
-    loadOrder,
-    send: sendTelegramMessages,
-    markPosted: (orderId, posts) =>
-      markOrderNotified(orderId, posts, STRAPI_MARK_TIMEOUT_MS),
-    pauseMs: pauseMs(),
-    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    now: Date.now
-  });
+  const results = await repostOrders(
+    body.data.ids,
+    {
+      loadOrder,
+      delivery: deliveryDeps(
+        STRAPI_NOTIFICATION_TIMEOUT_MS,
+        startedAt + DELIVERY_BUDGET_MS
+      ),
+      pauseMs: pauseMs(),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+    },
+    body.data.resolve
+  );
   return NextResponse.json({ results });
 }

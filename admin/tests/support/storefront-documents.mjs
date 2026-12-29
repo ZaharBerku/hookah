@@ -1,55 +1,13 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join, relative, resolve } from "node:path";
-import { runInThisContext } from "node:vm";
+import { join, relative } from "node:path";
 
-import { APP_DIR } from "./strapi.mjs";
+import { SRC, load } from "./storefront-modules.mjs";
 
 const require = createRequire(import.meta.url);
-const ts = require("typescript");
 const { Kind, parse, print, visit } = require("graphql");
 
-const SRC = resolve(APP_DIR, "../app/src");
 const PREVIOUS = join(SRC, "lib/previousGraphqlDocuments.json");
-
-// Like graphql-tag: embedded documents are inlined and a repeated definition is kept once.
-const gql = (strings, ...values) => {
-  const text = strings.reduce((sum, part, index) => {
-    const value = values[index - 1];
-    return sum + (value?.kind === Kind.DOCUMENT ? print(value) : value) + part;
-  });
-  const document = parse(text);
-  const seen = new Set();
-  return {
-    ...document,
-    definitions: document.definitions.filter((definition) => {
-      const key = print(definition);
-      return !seen.has(key) && seen.add(key);
-    }),
-  };
-};
-
-const modules = new Map();
-
-const load = (filename) => {
-  if (modules.has(filename)) return modules.get(filename).exports;
-  const module = { exports: {} };
-  modules.set(filename, module);
-  const requireFrom = (specifier) => {
-    if (specifier === "@apollo/client") return { gql };
-    if (specifier === "graphql") return require("graphql");
-    const local = specifier.startsWith("@/")
-      ? resolve(SRC, specifier.slice(2))
-      : specifier.startsWith(".") && resolve(dirname(filename), specifier);
-    if (!local) throw new Error(`${relative(SRC, filename)} imports ${specifier}, which this loader does not know`);
-    return local.endsWith(".json") ? { __esModule: true, default: require(local) } : load(`${local}.ts`);
-  };
-  const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
-  });
-  runInThisContext(`(function(require,module,exports){${outputText}\n})`, { filename })(requireFrom, module, module.exports);
-  return module.exports;
-};
 
 const isOperation = ({ kind }) => kind === Kind.OPERATION_DEFINITION;
 

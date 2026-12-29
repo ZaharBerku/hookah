@@ -5,6 +5,7 @@ import { after, before, test } from "node:test";
 
 import { CONFIRMED, createOrderFixtures } from "./order-fixtures.mjs";
 import { SKIP_REASON, startStrapi } from "./support/strapi.mjs";
+import { takeOver } from "./support/supplier-runs.mjs";
 
 const require = createRequire(import.meta.url);
 const { loadOrders } = require("../src/supplier-procurement/orders.js");
@@ -15,7 +16,7 @@ const { HttpError } = require("../src/supplier-watch/http.js");
 const { resolveOffers, sourceDemand } = require("../src/supplier-procurement/offers.js");
 const { packingFees } = require("../src/supplier-procurement/money.js");
 const { allocate } = require("../src/supplier-procurement/allocate.js");
-const { STALE_RUN_MS, crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
+const { crawlSupplier, resetInterruptedRuns, withSupplierLock } = require("../src/supplier-watch/crawl.js");
 const { runSupplier } = require("../src/supplier-watch/run.js");
 const { setOwnStock } = require("../src/supplier-watch/own-stock.js");
 const {
@@ -1436,9 +1437,8 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
     time.clock += 1000;
     return new Date(time.clock);
   };
-  // `within` runs the crawl under the real supplier lock and decides how the run ends, `interrupted` runs it
-  // under a lock nobody releases; `atFirstFetch` reads mid-run.
-  const run = ({ watchDocumentIds = null, loginFailed = false, within = null, interrupted = null, atFirstFetch = null } = {}) => {
+  // `within` runs the crawl in a run that really holds the supplier and decides how that run ends; `atFirstFetch` reads mid-run.
+  const run = ({ watchDocumentIds = null, loginFailed = false, within = null, atFirstFetch = null } = {}) => {
     time.clock += DAY;
     let pending = atFirstFetch;
     const fetchText = async (url) => {
@@ -1453,12 +1453,11 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
       return { url, text: dealer.get(url) };
     };
     const env = { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" };
-    const crawlAt = (supplierRunAt) =>
-      crawlSupplier({ strapi, supplier: supplier.documentId, watchDocumentIds, now: tick, lock: false, supplierRunAt, fetchText, sessionFetchText, env });
-    if (interrupted) return crawlAt(interrupted);
     if (within) {
       const startedAt = tick();
-      return withSupplierLock({ strapi, supplier, startedAt }, () => within(() => crawlAt(startedAt), startedAt));
+      const crawlHeld = (ownership) => () =>
+        crawlSupplier({ strapi, supplier: supplier.documentId, watchDocumentIds, now: tick, ownership, supplierRunAt: startedAt, fetchText, sessionFetchText, env });
+      return withSupplierLock({ strapi, supplier, startedAt }, (ownership) => within(crawlHeld(ownership), startedAt));
     }
     return runSupplier({
       strapi,
@@ -1472,6 +1471,17 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
     strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { supplier: { documentId: supplier.documentId }, externalId } });
   const supplierRow = () => strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } });
   const setSupplier = (data) => strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data });
+  // A run whose lease ended: a restart marks it failed after its card writes, then its own process ends the crawl.
+  const interrupted = (options, beforeRestart = async () => {}) => run({
+    ...options,
+    within: async (crawl) => {
+      const result = await crawl();
+      await beforeRestart();
+      await setSupplier({ runLeaseUntil: new Date(Date.now() - 1000) });
+      assert.ok((await resetInterruptedRuns(strapi)) >= 1);
+      return result;
+    },
+  });
 
   // Links one product to each card and reads what the purchase would get for it right now.
   const order = async (option = "Синий") => {
@@ -1490,7 +1500,7 @@ const liveDealer = async (name, { selector = colourSelector } = {}) => {
     };
   };
 
-  return { supplier, watches, sections, cards, guest, dealer, time, run, itemOf, supplierRow, setSupplier, order };
+  return { supplier, watches, sections, cards, guest, dealer, run, interrupted, itemOf, supplierRow, order };
 };
 
 test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, async () => {
@@ -1550,7 +1560,7 @@ test("procurement offers follow real dealer checks", { skip: SKIP_REASON }, asyn
 });
 
 test("procurement offers never take a check from a run that did not finish", { skip: SKIP_REASON }, async (t) => {
-  const { watches, sections, cards, guest, dealer, time, run, itemOf, supplierRow, setSupplier, order } = await liveDealer("procurement-lifecycle");
+  const { supplier, watches, sections, cards, guest, dealer, run, interrupted, itemOf, supplierRow, order } = await liveDealer("procurement-lifecycle");
   const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
   const failedA = ["no-eligible-source", [["unknown", "run-failed"]]];
   const unfinishedA = ["no-eligible-source", [["unknown", "run-unfinished"]]];
@@ -1628,29 +1638,30 @@ test("procurement offers never take a check from a run that did not finish", { s
     assert.deepEqual(await read(), [failedA, goodB]);
   });
 
-  await t.test("a run that lost its lock to a takeover confirms nothing", async () => {
+  await t.test("a run that lost its lock to a takeover confirms nothing, and neither does the run that took it", async () => {
+    let endTaker = null;
     const outcome = await run({
       watchDocumentIds: sectionA,
       within: async (crawl, startedAt) => {
         const result = await crawl();
-        await setSupplier({ lastRunAt: new Date(startedAt.getTime() + STALE_RUN_MS + 1), lastRunStatus: "running" });
+        endTaker = await takeOver(strapi, supplier, { startedAt });
         return result;
       },
     });
     assert.equal(outcome.value.status, "ok");
-    assert.deepEqual(await read(), [failedA, goodB], "the taker's run is not the one that read the card");
-    await setSupplier({ lastRunStatus: "ok" });
+    assert.equal((await supplierRow()).lastRunStatus, "running");
+    assert.deepEqual(await read(), [unfinishedA, goodB], "the taker that started at the very same time is not the run that read the card");
+    await endTaker();
+    assert.equal((await supplierRow()).lastRunStatus, "ok");
     assert.deepEqual(await read(), [failedA, goodB], "the taker's good end confirms only its own reads");
-    time.clock += STALE_RUN_MS;
   });
 
   await t.test("a run interrupted by a restart confirms nothing", async () => {
-    const startedAt = new Date(time.clock + DAY + 1000);
-    await setSupplier({ lastRunAt: startedAt, lastRunStatus: "running" });
-    const crawled = await run({ watchDocumentIds: sectionA, interrupted: startedAt });
-    assert.equal(crawled.status, "ok");
-    assert.deepEqual(await read(), [unfinishedA, goodB]);
-    assert.ok((await resetInterruptedRuns(strapi)) >= 1);
+    const outcome = await interrupted({ watchDocumentIds: sectionA }, async () => {
+      assert.deepEqual(await read(), [unfinishedA, goodB]);
+    });
+    assert.equal(outcome.value.status, "ok");
+    assert.equal((await supplierRow()).lastRunStatus, "failed", "the run that ended after the restart does not overwrite it");
     assert.deepEqual(await read(), [failedA, goodB]);
   });
 
@@ -1756,7 +1767,7 @@ test("procurement offers keep a dealer colour choice that came without a price",
 });
 
 test("procurement offers lift a dealer colour choice only after a confirmed dealer read without one", { skip: SKIP_REASON }, async () => {
-  const { watches, sections, cards, dealer, time, run, itemOf, setSupplier, order } = await liveDealer("procurement-choice-lift", { selector: "" });
+  const { watches, sections, cards, dealer, run, interrupted, itemOf, order } = await liveDealer("procurement-choice-lift", { selector: "" });
   const sectionA = [watches[0].documentId];
   const card = ([url], inner) => `
     <a href="/logout/">Logout</a>
@@ -1797,10 +1808,7 @@ test("procurement offers lift a dealer colour choice only after a confirmed deal
   assert.deepEqual(await read(), [required, required], "a read of a run that failed does not lift the choice for the next visit");
 
   await assert.rejects(run({ watchDocumentIds: sectionA, within: failAfterWrites }), /failed after the card write/);
-  const startedAt = new Date(time.clock + DAY + 1000);
-  await setSupplier({ lastRunAt: startedAt, lastRunStatus: "running" });
-  assert.equal((await run({ watchDocumentIds: sectionA, interrupted: startedAt })).status, "ok");
-  assert.ok((await resetInterruptedRuns(strapi)) >= 1);
+  assert.equal((await interrupted({ watchDocumentIds: sectionA })).value.status, "ok");
   const blocked = await run({ watchDocumentIds: sectionA, within: async (crawl) => ({ ...(await crawl()), status: "blocked" }) });
   assert.equal(blocked.value.status, "blocked");
   assert.deepEqual([await choiceOf(), await read()], [false, [failedRun, required]], "failed, interrupted and blocked reads in a row");
@@ -1868,8 +1876,9 @@ const liveStorm = async (name) => {
     const env = { STORM_DEALER_EMAIL: "dealer@example.com", STORM_DEALER_PASSWORD: "secret-pass" };
     if (within) {
       const startedAt = tick();
-      const crawl = () => crawlSupplier({ strapi, supplier: supplier.documentId, now: tick, lock: false, supplierRunAt: startedAt, fetchText, sessionFetchText, env });
-      return withSupplierLock({ strapi, supplier, startedAt }, () => within(crawl, startedAt));
+      const crawlHeld = (ownership) => () =>
+        crawlSupplier({ strapi, supplier: supplier.documentId, now: tick, ownership, supplierRunAt: startedAt, fetchText, sessionFetchText, env });
+      return withSupplierLock({ strapi, supplier, startedAt }, (ownership) => within(crawlHeld(ownership), startedAt));
     }
     return runSupplier({ strapi, supplier: supplier.documentId, now: tick, deps: { fetchText, sessionFetchText, env, refresh: async () => ({ ok: true }) } });
   };

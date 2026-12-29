@@ -169,7 +169,7 @@ export class CartPromo {
 
   private async check() {
     this.cancel();
-    if (!this.name || this.cart.refreshing || this.cart.refreshFailed) return;
+    if (!this.name || this.cart.pricingContext === null) return;
     const items = this.cart.orderItems;
     if (!items.length) return;
     const itemKey = JSON.stringify(items);

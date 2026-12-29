@@ -35,7 +35,11 @@ export class Cart {
   store: RootStore;
   private startedRefetch = 0;
   private appliedRefetch = 0;
-  private lastRefresh: { at: number; ids: string } | null = null;
+  private lastRefresh: {
+    at: number;
+    ids: string;
+    checked: Set<string>;
+  } | null = null;
 
   constructor(store: RootStore) {
     this.store = store;
@@ -122,27 +126,25 @@ export class Cart {
         products.map(({ attributes }: any) => attributes.compositeId)
       );
       const missing = selected.filter((id) => !found.has(id));
-      if (
-        missing.length &&
-        request === this.startedRefetch &&
-        ids === this.selectedIdsKey()
-      ) {
+      if (missing.length && request !== this.startedRefetch) return false;
+      if (missing.length && ids === this.selectedIdsKey()) {
         products = products.concat(
           await fetchProducts(locale === "uk" ? "ru" : "uk", missing)
         );
       }
 
+      if (ids !== this.selectedIdsKey()) {
+        if (request === this.startedRefetch && this.orderItems.length)
+          void this.refetchProductsInTheCart({ ...options, locale });
+        return false;
+      }
       return runInAction(() => {
-        if (
-          request <= this.appliedRefetch ||
-          locale !== this.locale ||
-          ids !== this.selectedIdsKey()
-        )
+        if (request <= this.appliedRefetch || locale !== this.locale)
           return false;
         this.appliedRefetch = request;
         this.cart = products;
         if (request === this.startedRefetch) this.refreshFailed = false;
-        this.lastRefresh = { at: Date.now(), ids };
+        this.lastRefresh = { at: Date.now(), ids, checked: new Set(selected) };
         return true;
       });
     } catch {
@@ -161,6 +163,14 @@ export class Cart {
   private selectedIdsKey = () =>
     JSON.stringify(Object.keys(this.selectedProducts).sort());
 
+  private coversSelection = () => {
+    const checked = this.lastRefresh?.checked;
+    return Boolean(
+      checked &&
+        Object.keys(this.selectedProducts).every((id) => checked.has(id))
+    );
+  };
+
   get refreshId() {
     return this.startedRefetch;
   }
@@ -169,7 +179,8 @@ export class Cart {
     !this.refreshFailed &&
     this.lastRefresh !== null &&
     Date.now() - this.lastRefresh.at < maxAgeMs &&
-    this.lastRefresh.ids === this.selectedIdsKey();
+    this.lastRefresh.ids === this.selectedIdsKey() &&
+    this.coversSelection();
 
   clearCart = ({ keepPromo = false } = {}) => {
     if (!keepPromo) this.promo.edit("");
@@ -216,7 +227,8 @@ export class Cart {
   }
 
   get pricingContext() {
-    if (this.refreshing || this.refreshFailed) return null;
+    if (this.refreshing || this.refreshFailed || !this.coversSelection())
+      return null;
     return JSON.stringify([
       this.locale,
       this.orderItems,
@@ -286,6 +298,7 @@ export class Cart {
   removeProductFromCart = (compositeId: string) => {
     const copyCart = { ...this.selectedProducts };
     delete copyCart[compositeId];
+    this.lastRefresh?.checked.delete(compositeId);
     this.selectedProducts = copyCart;
     this.cart = this.cart.filter(
       (product: any) => product.attributes.compositeId !== compositeId
@@ -373,7 +386,8 @@ export class Cart {
   }
 
   get missingItems() {
-    if (this.refreshing || this.refreshFailed || !this.lastRefresh) return [];
+    if (this.refreshing || this.refreshFailed || !this.coversSelection())
+      return [];
     const found = new Set(
       this.cart.map(({ attributes }: any) => attributes.compositeId)
     );

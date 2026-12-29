@@ -456,6 +456,160 @@ test("a quiet refresh finishing ahead of the page refresh cannot leave the cart 
   f.disconnect();
 });
 
+async function changeDuringRefresh(cookie = "") {
+  const f = fixture({ cookie });
+  f.refreshes[0].answer();
+  await f.refresh;
+  if (cookie) {
+    f.previews[0].answer(cost());
+    await setImmediate();
+  }
+  f.cart.addProductToCart(row("202-b", 198, 20));
+  const pending = f.cart.refetchProductsInTheCart({ quiet: true });
+  f.cart.removeProductFromCart("101-x");
+  assert.equal(f.cart.promo.quote, null);
+  assert.equal(f.cart.pricingContext, null);
+  assert.equal(f.cart.loading, false);
+  return { f, pending };
+}
+
+test("a quiet read for the old basket cannot mark a new item missing", async () => {
+  const f = fixture();
+  f.refreshes[0].answer();
+  await f.refresh;
+  f.previews[0].answer(cost());
+  await setImmediate();
+  f.cart.addProductToCart(row("202-b", 198, 20));
+  assert.deepEqual(f.cart.missingItems, []);
+  assert.equal(f.cart.promo.quote, null);
+  assert.equal(f.previews.length, 1);
+  f.disconnect();
+});
+
+for (const [cookie, fallback] of [
+  ["", false],
+  ["WINTER", true]
+]) {
+  test(`a quiet read discarded after removing a line checks the remaining item (${cookie || "regular"})`, async () => {
+    const { f, pending } = await changeDuringRefresh(cookie);
+    f.refreshes[1].answer([row("101-x"), row("202-b", 100, 0)]);
+    assert.equal(await pending, false);
+    assert.equal(f.cart.refreshing, true);
+    assert.equal(f.cart.loading, false);
+    assert.equal(f.cart.pricingContext, null);
+    assert.deepEqual(f.cart.missingItems, []);
+    assert.deepEqual(f.refreshes[2].variables, {
+      locale: "uk",
+      compositeIds: ["202-b"]
+    });
+    const available = row("202-b", 198, 20);
+    if (fallback) {
+      f.refreshes[2].answer([]);
+      await setImmediate();
+      assert.deepEqual(f.refreshes[3].variables, {
+        locale: "ru",
+        compositeIds: ["202-b"]
+      });
+      assert.equal(f.cart.refreshing, true);
+      f.refreshes[3].answer([available]);
+    } else f.refreshes[2].answer([available]);
+    await setImmediate();
+    if (cookie) {
+      const quote = cost(cookie, 1);
+      quote.lines[0].compositeId = "202-b";
+      quote.regularKop = 19800;
+      f.previews.at(-1).answer(quote);
+      await setImmediate();
+    }
+    assert.equal(f.cart.amountWithDiscount, cookie ? 143.45 : 198);
+    assert.equal(f.cart.promo.blocked, false);
+    assert.equal(f.cart.hasUnavailableItems, false);
+    assert.equal(f.cart.refreshedWithin(60_000), true);
+    assert.equal(f.refreshes.length, fallback ? 4 : 3);
+    f.disconnect();
+  });
+}
+
+test("a second read distinguishes a truly absent item from a failed refresh and allows a manual retry", async () => {
+  const { f, pending } = await changeDuringRefresh();
+  f.refreshes[1].answer([]);
+  await pending;
+  assert.equal(f.refreshes.length, 3);
+  f.refreshes[2].reject(new Error("offline"));
+  await setImmediate();
+  assert.equal(f.cart.refreshFailed, true);
+  assert.equal(f.cart.pricingContext, null);
+  assert.equal(f.refreshes.length, 3);
+  assert.deepEqual(f.cart.missingItems, []);
+  const retry = f.cart.refetchProductsInTheCart();
+  f.refreshes[3].answer([]);
+  await setImmediate();
+  f.refreshes[4].answer([]);
+  assert.equal(await retry, true);
+  assert.equal(f.refreshes.length, 5);
+  assert.equal(f.cart.refreshFailed, false);
+  assert.equal(f.cart.hasUnavailableItems, true);
+  assert.deepEqual(f.cart.missingItems, [
+    { compositeId: "202-b", name: "Item 202-b", available: 0 }
+  ]);
+  f.cart.removeProductFromCart("202-b");
+  assert.equal(f.cart.hasUnavailableItems, false);
+  f.disconnect();
+});
+
+test("a quiet read rechecks the latest selection even if the first locale already answered", async () => {
+  const f = fixture({ cookie: "" });
+  f.refreshes[0].answer();
+  await f.refresh;
+  f.cart.addProductToCart(row("202-b", 198, 20));
+  const pending = f.cart.refetchProductsInTheCart({
+    quiet: true,
+    locale: "ru"
+  });
+  f.refreshes[1].answer([row("101-x")]);
+  await setImmediate();
+  f.cart.removeProductFromCart("101-x");
+  f.refreshes[2].answer([]);
+  assert.equal(await pending, false);
+  assert.deepEqual(f.refreshes[3].variables, {
+    locale: "ru",
+    compositeIds: ["202-b"]
+  });
+  f.refreshes[3].answer([row("202-b", 198, 20)]);
+  await setImmediate();
+  assert.equal(f.cart.amountWithDiscount, 198);
+  f.cart.removeProductFromCart("202-b");
+  f.cart.addProductToCart(row("202-b", 198, 20));
+  assert.deepEqual(f.cart.missingItems, []);
+  assert.equal(f.cart.refreshedWithin(60_000), false);
+  f.disconnect();
+});
+
+test("a discarded quiet read never supersedes a newer request or loops on clear, empty or failure", async () => {
+  for (const reason of ["clear", "empty", "superseded", "failure"]) {
+    const { f, pending } = await changeDuringRefresh();
+    if (reason === "clear") f.cart.clearCart();
+    if (reason === "empty") f.cart.removeProductFromCart("202-b");
+    const latest =
+      reason === "superseded"
+        ? f.cart.refetchProductsInTheCart({ locale: "ru" })
+        : null;
+    if (reason === "failure") f.refreshes[1].reject(new Error("offline"));
+    else f.refreshes[1].answer([row("101-x")]);
+    assert.equal(await pending, false);
+    assert.equal(f.refreshes.length, latest ? 3 : 2);
+    if (latest) {
+      assert.equal(f.cart.refreshing, true);
+      f.refreshes[2].answer([row("202-b", 155, 10)]);
+      assert.equal(await latest, true);
+      assert.equal(f.cart.amountWithDiscount, 155);
+    }
+    assert.equal(f.cart.refreshing, false);
+    assert.equal(f.cart.refreshFailed, reason === "failure");
+    f.disconnect();
+  }
+});
+
 test("a delisted line cannot disappear from the checkout total and leave the buyer unable to adjust it", async () => {
   const f = fixture({ rows: [row("101-x"), row("missing")] });
   f.refreshes[0].answer();

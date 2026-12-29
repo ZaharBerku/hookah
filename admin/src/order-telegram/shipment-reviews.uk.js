@@ -8,6 +8,15 @@ const answers = {
   stale: "Це запитання вже неактуальне.",
   failed: "Не вдалося підтвердити відповідь. Спробуйте ще раз.",
 };
+const manualWarnings = {
+  identity: "⚠️ Дані одержувача не збігаються. Перевірте ТТН.",
+  deleted: "⚠️ Накладну видалено.",
+  old: "⚠️ Накладну створено до замовлення.",
+  mismatch: "⚠️ Дані доставки не збігаються. Перевірте ТТН.",
+  redirected: "⚠️ Нова пошта ще не підтвердила пункт отримання після переадресування.",
+  address: "⚠️ Зміну адреси ще не підтверджено.",
+  replacement: "⚠️ Потрібна нова ТТН.",
+};
 
 const point = ({ city, region, kind, branch }, showRegion) => {
   const name = kind === "locker" ? "поштомат" : kind === "warehouse" ? "відділення" : "пункт отримання";
@@ -62,4 +71,4 @@ const reviewText = (job) => {
   return "⚠️ Адреси не збігаються · " + reference + "\n" + question(job);
 };
 
-module.exports = { answers, buttons, reviewText };
+module.exports = { answers, buttons, manualWarnings, reviewText };

@@ -2,7 +2,8 @@
 
 const { randomUUID } = require("node:crypto");
 const { errors } = require("@strapi/utils");
-const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_REFRESH_UID, REASON, STATUS, isClosed } = require("./order-domain");
+const { reviewWarning } = require("../../../order-tracking/reviews");
+const { ACTIVE, ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_REFRESH_UID, REASON, STATUS, isClosed } = require("./order-domain");
 const { decisionQueries, hasNewerDecision, newerPaymentWhere } = require("./order-decisions");
 const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stock");
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
@@ -81,7 +82,10 @@ const applyCommand = async (strapi, context, order, input, state, event) => {
   if (await newerDecision(strapi, order, event, state.expected, transition.status === STATUS.cancelled)) {
     return { outcome: "stale" };
   }
-  return { ...await applyStatus(strapi, order, transition, author), emptied: items };
+  // Closing the order retires the review, so read its reason under the same lock first.
+  const shipmentWarning = ACTIVE.includes(order.orderStatus) && [STATUS.shipped, STATUS.done].includes(transition.status)
+    ? await reviewWarning(strapi, context.trx, order.id) : null;
+  return { ...await applyStatus(strapi, order, transition, author), emptied: items, shipmentWarning };
 };
 
 const repeatOutcome = (state, input) => {

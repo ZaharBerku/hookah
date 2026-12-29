@@ -83,6 +83,11 @@ test("a pending address and missing replacement stay visible beside a more urgen
   assert.doesNotMatch(text, /private|20450000000001/);
 });
 
+test("the registered count stays with the missing waybill while another parcel awaits a carrier check", () => {
+  const [text] = render([{ ...order(1, "slots"), total: 3, registered: 2, checking: [3] }]);
+  assert.match(text, /Бракує ТТН 2\/3 · Чекаємо на перевірку НП · посилка 3$/);
+});
+
 test("an unexplained delivery mismatch stays distinct from identity and address checks", () => {
   const [text] = render([
     { ...order(1, "mismatch"), checking: [1], mismatchSlots: [2] },

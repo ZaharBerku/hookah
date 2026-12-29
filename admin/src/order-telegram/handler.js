@@ -18,6 +18,7 @@ const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header"
 const { createIncoming, LostClaim } = require("./incoming");
 const { linesMatchPost, recordThread } = require("./posts");
 const { handleReviewCallback, wakeShipmentReviews } = require("./shipment-reviews");
+const { manualWarnings } = require("./shipment-reviews.uk");
 const {
   PAYMENT_REPLIES,
   REPLIES,
@@ -112,6 +113,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
   const answerStatus = async (orderId, messageId, result) => {
     await thumbsUp(messageId);
+    const reminder = manualWarnings[result.shipmentWarning];
+    if (reminder && trackingConfig(strapi).mode === "live") void reply(messageId, reminder, { privateReply: true });
     if (result.outcome === "same") return;
     const { reasonOnly, emptied, zeroed, unmatched, statusSet } = result;
     const zeroedText = describeZeroed(zeroed);

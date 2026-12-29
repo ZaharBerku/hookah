@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { after, afterEach, before, beforeEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { PROCESSING, createOrderFixtures } from "./order-fixtures.mjs";
+import { CONFIRMED, DONE, PROCESSING, SHIPPED, createOrderFixtures } from "./order-fixtures.mjs";
+import { createFakeSheet } from "./support/fake-sheet.mjs";
 import { startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
@@ -108,8 +109,8 @@ const post = async (body, status = 200, secret = config.webhookSecret) => {
   assert.equal(response.status, status);
   return response.json();
 };
-const discussion = async () => {
-  const order = await f.insertOrder({
+const discussion = async (existing) => {
+  const order = existing ?? await f.insertOrder({
     status: PROCESSING, name: "Іван", last_name: "Петренко", phone_number: phone, created_at: new Date("2026-12-18T09:00:00Z"),
     address: "Київ, Київська обл.", department: "Відділення №1: вул. Соборна, 22", delivery_type: "warehouse",
     order: [{ name: "Coal", quantity: 1, price: 100 }],
@@ -129,8 +130,8 @@ const discussion = async () => {
   };
   return { ...order, channelMessageId, thread, say };
 };
-const register = async ({ slot = 1, total = 1 } = {}) => {
-  const order = await discussion();
+const register = async ({ slot = 1, total = 1, existing } = {}) => {
+  const order = await discussion(existing);
   const ttn = number();
   const commentId = await order.say("📦 " + (total > 1 ? slot + "/" + total + " " : "") + ttn);
   assert.ok(calls("sendMessage").some((reply) => reply.text.includes("Зареєстровано ТТН") &&
@@ -880,4 +881,199 @@ test("a redirect without a new point is informational until the carrier names it
   assert.match(saved.prompt.text, /Одеська обл\./);
   assert.doesNotMatch(saved.prompt.text, /Звірте|Петренко|Іван/);
   assert.equal(warnings().length, 2);
+});
+
+const manualStatus = async (flow, text, status, reason) => {
+  const id = await flow.say(text);
+  assert.equal(await f.statusOf(flow), status);
+  const comment = await strapi.db.query(ORDER_COMMENT_UID).findOne({ where: { messageId: id } });
+  assert.equal(comment.statusSet, status);
+  assert.doesNotMatch(JSON.stringify(comment.commandState), /warning|address|identity|replacement|⚠️/i);
+  const reactions = calls("setMessageReaction").filter((reaction) => reaction.message_id === id);
+  assert.deepEqual(reactions.map((reaction) => reaction.reaction), [[{ type: "emoji", emoji: "👍" }]]);
+  const replies = calls("sendMessage").filter((reply) => reply.reply_parameters?.message_id === id);
+  assert.equal(replies.length, 1, "one reminder in reply to the manual command");
+  const [reply] = replies;
+  assert.equal(reply.chat_id, groupId);
+  assert.equal(reply.reply_markup, undefined);
+  assert.ok(!reply.reply_parameters.allow_sending_without_reply);
+  assert.match(reply.text, /^⚠️/);
+  assert.match(reply.text, reason);
+  const visible = JSON.stringify([comment.commandState, reply.text]);
+  assert.doesNotMatch(visible, /38050000000|Петренко|Іван|Андрій|Шевчук|Галицька|Соборна/);
+  assert.ok(!visible.includes(flow.ttn));
+  assert.ok(client.calls.every((call) => !call.locked));
+  return id;
+};
+
+test("manual status keeps stock and reporting intact and fences an older poll during address review", async (t) => {
+  const product = await f.createProduct({ name: "Coal", stock: 4 });
+  const existing = await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }], {
+    phoneNumber: phone, address: "Київ", department: "Відділення №1",
+  });
+  await f.orders().where({ id: existing.id }).update({ created_at: new Date("2026-12-18T09:00:00Z") });
+  const flow = await openReviewInDiscussion({ existing });
+  const reserved = await f.stock(product);
+  const sheet = createFakeSheet();
+  strapi.orderReportClient = sheet.client;
+  t.after(() => { delete strapi.orderReportClient; });
+  const pending = Promise.withResolvers();
+  carrier = async ([ttn]) => {
+    await pending.promise;
+    return [row(ttn, { StatusCode: "9", RecipientDateTime: "20.12.2026 12:00:00", PhoneRecipient: phone })];
+  };
+  const poll = refreshTracking(strapi, flow.id);
+  try {
+    await waitFor(() => requests.length === 2, "carrier check before shipping");
+    await manualStatus(flow, "📦 відправлено о 14:30", SHIPPED, /адрес/);
+    assert.equal((await current(flow)).decision, null);
+    await waitFor(() => sheet.cell("Доходи", "H2") === SHIPPED, "shipment report");
+    assert.equal(sheet.cell("Доходи", "I2"), "Перевірити");
+    assert.equal(sheet.cell("Доходи", "W2"), undefined);
+    await manualStatus(flow, "✅", DONE, /адрес/);
+    await waitFor(() => sheet.cell("Доходи", "H2") === DONE, "completion report");
+    assert.equal(sheet.cell("Доходи", "I2"), "Так");
+    assert.equal(sheet.cell("Доходи", "W2"), undefined);
+  } finally {
+    pending.resolve();
+  }
+  assert.equal((await poll).outcome, "stale");
+  assert.equal(requests.length, 2);
+  assert.equal((await readTracking(f.db, flow.id)).shipments[0].collectedFor, null);
+  assert.equal(await f.isReserved(flow), true);
+  assert.deepEqual(await f.stock(product), reserved);
+  assert.ok(!(await f.orderRow(flow)).paid);
+  assert.match(await terminal(flow), /неактуальне/);
+  await click(flow, "yes");
+  assert.match(answers().at(-1).text, /неактуальне/);
+  assert.equal((await current(flow)).decision, null);
+  assert.equal(warnings().length, 3);
+});
+
+test("manual status leaves the question actionable after shipping and warns once per command after rejection", async () => {
+  const flow = await openReviewInDiscussion();
+  const shipped = await manualStatus(flow, "📦", SHIPPED, /адрес/);
+  await click(flow, "no");
+  assert.match(await terminal(flow), /Потрібна нова ТТН/);
+  const same = await manualStatus(flow, "📦", SHIPPED, /Потрібна нова ТТН/);
+  await post({ message: { message_id: same, message_thread_id: flow.thread, chat, date, from: user(101), text: "📦" } });
+  assert.equal(Number((await f.orderRow(flow)).status_comment_id), shipped);
+  const done = await manualStatus(flow, "✅", DONE, /Потрібна нова ТТН/);
+  assert.deepEqual(calls("setMessageReaction").map((reaction) => reaction.message_id), [shipped, same, done]);
+  await flow.say("✅");
+  await flow.say("📦 відправлено о 14:30");
+  assert.match(calls("sendMessage").at(-1).text, /Замовлення закрите/);
+  assert.deepEqual(targets(), [flow.commentId, shipped, same, done]);
+  assert.equal(await f.statusOf(flow), DONE);
+  assert.equal((await current(flow)).decision.action, "no");
+  const state = await readTracking(f.db, flow.id);
+  assert.equal(state.total, 1);
+  assert.deepEqual(state.shipments, []);
+  assert.equal(requests.length, 1);
+});
+
+test("manual status can ship after rejection without a number and a failed command earns no reminder", async () => {
+  const flow = await openReviewInDiscussion();
+  await click(flow, "no");
+  await terminal(flow);
+  const items = await f.storedItems(flow);
+  await f.orders().where({ id: flow.id }).update({ stock_reserved: false, order: "[]" });
+  await flow.say("📦");
+  assert.match(calls("sendMessage").at(-1).text, /Команду не виконано/);
+  assert.equal(await f.statusOf(flow), PROCESSING);
+  assert.equal(calls("setMessageReaction").length, 0);
+  assert.deepEqual(targets(), [flow.commentId]);
+  await f.orders().where({ id: flow.id }).update({ stock_reserved: true, order: JSON.stringify(items) });
+  await manualStatus(flow, "📦 відправлено о 14:30", SHIPPED, /Потрібна нова ТТН/);
+  assert.deepEqual((await readTracking(f.db, flow.id)).shipments, []);
+});
+
+for (const [field, fields] of [
+  ["phone", { PhoneRecipient: "380500000009" }],
+  ["name", { RecipientFullName: "Андрій Шевчук" }],
+]) {
+  test("manual status warns about a " + field + " conflict without changing payment or confirming receipt", async () => {
+    carrier = ([ttn]) => [row(ttn, fields)];
+    const flow = await register();
+    await waitFor(() => warnings()[0], "identity notice");
+    await flow.say("💳");
+    const shipped = await manualStatus(flow, "📦", SHIPPED, /одержувача/);
+    const done = await manualStatus(flow, "✅", DONE, /одержувача/);
+    assert.deepEqual(targets(), [flow.commentId, shipped, done]);
+    assert.ok((await f.orderRow(flow)).paid);
+    const [shipment] = (await readTracking(f.db, flow.id)).shipments;
+    assert.equal(shipment.confirmedFor, null);
+    assert.equal(shipment.collectedFor, null);
+    assert.equal(buttons().length, 0);
+    assert.equal(requests.length, 1);
+  });
+}
+
+for (const [stage, fields, reason] of [
+  ["deleted", { StatusCode: "2" }, /видалено/],
+  ["old", { DateCreated: "17.12.2026 14:00:00" }, /до замовлення/],
+  ["redirected", { StatusCode: "104", WarehouseRecipientNumber: "", WarehouseRecipient: "" }, /переадрес/iu],
+  ["mismatch", { WarehouseRecipientNumber: "", WarehouseRecipient: "" }, /доставки/],
+]) {
+  test("manual status names the unresolved " + stage + " problem on completion", async () => {
+    carrier = ([ttn]) => [row(ttn, fields)];
+    const flow = await register();
+    await waitFor(async () => (await readTracking(f.db, flow.id)).shipments[0]?.carrier?.stage === stage, stage);
+    await manualStatus(flow, "✅", DONE, reason);
+    assert.equal((await readTracking(f.db, flow.id)).shipments[0].collectedFor, null);
+  });
+}
+
+test("manual status reminders skip stale and denied commands and stay silent outside live mode", async () => {
+  const flow = await openReviewInDiscussion();
+  await flow.say("👌");
+  await post({ message: {
+    message_id: next(), message_thread_id: flow.thread, chat, date: date - 1, from: user(101), text: "✅",
+  } });
+  assert.match(calls("sendMessage").at(-1).text, /новіше рішення/);
+  client.member = (id) => ({ user: user(id), status: id === 105 ? "member" : "administrator" });
+  await flow.say("📦", 105);
+  assert.match(calls("sendMessage").at(-1).text, /лише адміни/);
+  assert.equal(await f.statusOf(flow), CONFIRMED);
+  for (const mode of ["off", "dry-run"]) {
+    strapi.config.set("order-tracking", { ...live, mode });
+    await flow.say("📦");
+    assert.equal(await f.statusOf(flow), SHIPPED);
+  }
+  assert.deepEqual(targets(), [flow.commentId]);
+  assert.equal((await current(flow)).decision, null);
+});
+
+test("manual status skips the reminder if tracking stops while Telegram acknowledges the reaction", async () => {
+  const flow = await openReviewInDiscussion();
+  client.intercept = (method) => {
+    if (method === "setMessageReaction") strapi.config.set("order-tracking", { mode: "off" });
+  };
+  await flow.say("📦");
+  assert.equal(await f.statusOf(flow), SHIPPED);
+  assert.equal(calls("setMessageReaction").length, 1);
+  assert.deepEqual(targets(), [flow.commentId]);
+});
+
+test("manual status and post refresh finish during a private reminder outage without leaking the Telegram error", async (t) => {
+  const flow = await openReviewInDiscussion();
+  const logs = [];
+  t.mock.method(strapi.log, "error", (...args) => logs.push(args));
+  const pending = Promise.withResolvers();
+  client.intercept = async (method, params) => {
+    if (sending(method, params)) {
+      await pending.promise;
+      throw new Error("private-text " + phone + " " + flow.ttn + " " + config.botToken);
+    }
+  };
+  let id;
+  try {
+    id = await manualStatus(flow, "📦", SHIPPED, /адрес/);
+    assert.ok(calls("editMessageText").some((edit) => edit.message_id === flow.channelMessageId && edit.text.includes(SHIPPED)));
+  } finally {
+    pending.resolve();
+  }
+  await waitFor(() => logs.some((args) => String(args).includes("Order comment " + id)), "private send failure");
+  for (const value of ["private-text", phone, flow.ttn, config.botToken]) assert.ok(!JSON.stringify(logs).includes(value));
+  assert.deepEqual(targets(), [flow.commentId, id]);
 });

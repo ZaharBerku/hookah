@@ -20,6 +20,7 @@ class Node extends FakeElement {
   text = "";
   properties = new Map();
   passive = new Map();
+  captured = new Set();
   style = {
     setProperty: (name, value) => this.properties.set(name, value)
   };
@@ -36,7 +37,7 @@ class Node extends FakeElement {
       if (name.startsWith("data-")) this.dataset[name.slice(5)] = value;
     }
     this.id = attributes.id ?? "";
-    this.hash = attributes.href ?? "";
+    this.hash = attributes.href === "#" ? "" : attributes.href ?? "";
     this.value = attributes.value ?? "";
     this.checked = "checked" in attributes;
     this.classes = new Set((attributes.class ?? "").split(/\s+/));
@@ -59,6 +60,36 @@ class Node extends FakeElement {
   getAttribute(name) {
     return this.attributes.get(name) ?? null;
   }
+  get enabled() {
+    return (
+      this.getAttribute("disabled") === null &&
+      (!this.parent ||
+        this.parent.localName !== "fieldset" ||
+        this.parent.enabled)
+    );
+  }
+  get tree() {
+    return this.parent ? this.parent.tree : this;
+  }
+  get form() {
+    const owner = this.getAttribute("form");
+    if (owner !== null) return this.tree.querySelector(`form#${owner}`);
+    let node = this.parent;
+    while (node && node.localName !== "form") node = node.parent;
+    return node;
+  }
+  get labels() {
+    return this.tree.querySelectorAll("label").filter((label) => {
+      const target = label.getAttribute("for");
+      return target === null
+        ? label.descendants().includes(this)
+        : target === this.id;
+    });
+  }
+  matches(selector) {
+    const [, excluded] = selector.match(/^:not\((.*)\)$/) ?? [];
+    return excluded ? !this.fits(excluded) : this.fits(selector);
+  }
   append(child) {
     child.parent = this;
     this.children.push(child);
@@ -73,13 +104,14 @@ class Node extends FakeElement {
   }
   fits(compound) {
     return [
-      ...compound.matchAll(/([.#]?)([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)
+      ...compound.matchAll(/([.#:]?)([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)
     ].every(([, kind, name, attribute, value]) => {
       if (attribute) {
         const actual = this.getAttribute(attribute);
         return value === undefined ? actual !== null : actual === value;
       }
       if (kind === ".") return this.classes.has(name);
+      if (kind === ":") return this[name];
       return name === (kind === "#" ? this.id : this.localName);
     });
   }
@@ -108,13 +140,13 @@ class Node extends FakeElement {
     this.emit("click");
   }
   setPointerCapture(pointer) {
-    this.captured = pointer;
+    this.captured.add(pointer);
   }
   hasPointerCapture(pointer) {
-    return this.captured === pointer;
+    return this.captured.has(pointer);
   }
-  releasePointerCapture() {
-    this.captured = undefined;
+  releasePointerCapture(pointer) {
+    assert.ok(this.captured.delete(pointer), `no capture of ${pointer}`);
   }
 }
 
@@ -148,6 +180,13 @@ class Text extends Node {
     this.text = text;
   }
 }
+
+let registered = 0;
+const { addEventListener } = FakeTarget.prototype;
+FakeTarget.prototype.addEventListener = function (...args) {
+  registered++;
+  return addEventListener.apply(this, args);
+};
 
 const open = (markup = html, { reduced = false, header = "80px" } = {}) => {
   const view = installPage();
@@ -226,11 +265,11 @@ test("the draw runtime starts with the usual draw and leaves nothing behind", ()
     pointerId: 7,
     preventDefault() {}
   });
-  assert.equal(at("#handle").captured, 7);
+  assert.deepEqual([...at("#handle").captured], [7]);
   assert.ok(listeners() > 0);
   cleanup();
   cleanup();
-  assert.equal(at("#handle").captured, undefined);
+  assert.equal(at("#handle").captured.size, 0);
   assert.equal(listeners(), 0);
 });
 
@@ -400,6 +439,52 @@ test("a touch drag of the water level keeps the page still, a touch without a dr
   assert.equal(handle.count(), 0);
 });
 
+test("two pointers held at once are both released, a finished one is left alone", () => {
+  for (const [first, second] of [
+    [1, 2],
+    [2, 1]
+  ]) {
+    const hold = () => {
+      const { at, cleanup } = start();
+      const handle = at("#handle");
+      for (const pointerId of [first, second]) {
+        handle.emit("pointerdown", {
+          isPrimary: true,
+          button: 0,
+          pointerId,
+          preventDefault() {}
+        });
+      }
+      assert.deepEqual([...handle.captured], [first, second]);
+      return { handle, cleanup };
+    };
+    const { handle, cleanup } = hold();
+    cleanup();
+    assert.deepEqual([...handle.captured], []);
+
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      const { handle: other, cleanup: leave } = hold();
+      other.emit(type, { pointerId: second });
+      // A capture that outlives its press is not the guide's to release.
+      leave();
+      assert.deepEqual([...other.captured], [second], type);
+    }
+  }
+});
+
+test("a draw guide left during its questions can be mounted again on the same nodes", () => {
+  for (const answers of [0, 1, 3]) {
+    const { root, at, cleanup } = start();
+    at("#diagnose").click();
+    for (let index = 0; index < answers; index++) at("#choices button").click();
+    cleanup();
+    assert.equal(root.querySelectorAll("#choices button").length, 0);
+    at("#level").value = "4.5";
+    mount(root, strings)();
+    assert.equal(at("#depth").value, strings.depth.replace("{depth}", "4,5"));
+  }
+});
+
 test("a question under the site header is brought back into view", () => {
   const scrolled = (top, header) => {
     const { at } = start({ header });
@@ -423,7 +508,31 @@ const swapped = (part, other) => {
   return html.replace(part, other);
 };
 
-test("a draw fragment that lacks a part or has a control that cannot work fails whole", () => {
+const failsWhole = async (t, cases) => {
+  for (const [markup, expected] of cases) {
+    await t.test(String(expected), () => {
+      const { root, listeners } = open(markup);
+      const before = registered;
+      assert.throws(
+        () => mount(root, strings),
+        (error) => {
+          assert.match(error.message, /^The guide has no /);
+          if (expected instanceof RegExp) {
+            assert.match(error.message, expected);
+          } else {
+            assert.equal(error.message, `The guide has no ${expected}`);
+          }
+          return true;
+        }
+      );
+      assert.equal(registered, before);
+      assert.equal(listeners(), 0);
+      assert.equal(root.classes.has("enhanced"), false);
+    });
+  }
+};
+
+test("a draw fragment that lacks a part or has a control that cannot work fails whole", async (t) => {
   const cases = [
     [swapped('id="simulate"', 'id="other"'), /\.modes #simulate$/],
     [swapped('id="airflow"', 'id="other"'), /#airflow$/],
@@ -460,17 +569,219 @@ test("a draw fragment that lacks a part or has a control that cannot work fails 
     [swapped('<nav class="toc">', '<nav class="other">'), /\.toc a$/],
     [swapped('<section id="heat">', '<section id="other">'), /#heat$/]
   ];
-  for (const [markup, message] of cases) {
-    const { root, listeners } = open(markup);
-    assert.throws(
-      () => mount(root, strings),
-      (error) => {
-        assert.match(error.message, /^The guide has no /);
-        assert.match(error.message, message);
-        return true;
-      }
-    );
-    assert.equal(listeners(), 0, String(message));
-    assert.equal(root.classes.has("enhanced"), false, String(message));
-  }
+  await failsWhole(t, cases);
+});
+
+const LEVEL =
+  '<input type="range" id="level" min="0" max="5" step="0.5" value="2" aria-describedby="scale-note">';
+const level = (part, other) => {
+  assert.ok(LEVEL.includes(part), part);
+  return swapped(LEVEL, LEVEL.replace(part, other));
+};
+
+test("a draw fragment with a field that would show or read a wrong state fails whole", async (t) => {
+  const on = "on #settings input";
+  await failsWhole(t, [
+    [level('type="range"', 'type="text"'), `[type="range"] ${on}#level`],
+    [level(' type="range"', ""), `[type="range"] ${on}#level`],
+    [level(' min="0"', ""), `[min="0"] ${on}#level`],
+    [level('min="0"', 'min="1"'), `[min="0"] ${on}#level`],
+    [level(' max="5"', ""), `[max="5"] ${on}#level`],
+    [level('max="5"', 'max="2"'), `[max="5"] ${on}#level`],
+    [level('max="5"', 'max="8"'), `[max="5"] ${on}#level`],
+    [level(' step="0.5"', ""), `[step="0.5"] ${on}#level`],
+    [level('step="0.5"', 'step="1"'), `[step="0.5"] ${on}#level`],
+    [level(' value="2"', ""), `[value="2"] ${on}#level`],
+    [level('value="2"', 'value="99"'), `[value="2"] ${on}#level`],
+    [level("<input", "<input disabled"), `:enabled ${on}#level`],
+    [
+      level("<input", '<input form="unknown"'),
+      `form#settings for #settings input#level`
+    ],
+    [
+      swapped(
+        'type="radio" name="diffuser" value="clean"',
+        'type="checkbox" name="diffuser" value="clean"'
+      ),
+      `[type="radio"] ${on}[name="diffuser"][value="clean"]`
+    ],
+    [
+      swapped(
+        'type="radio" name="valve" value="open"',
+        'type="text" name="valve" value="open"'
+      ),
+      `[type="radio"] ${on}[name="valve"][value="open"]`
+    ],
+    [
+      swapped(
+        'name="diffuser" value="off" checked',
+        'name="diffuser" value="off"'
+      ),
+      `[checked] ${on}[name="diffuser"][value="off"]`
+    ],
+    [
+      swapped(
+        'name="valve" value="normal" checked',
+        'name="valve" value="normal"'
+      ),
+      `[checked] ${on}[name="valve"][value="normal"]`
+    ],
+    [
+      swapped('name="valve" value="shut"', 'name="valve" value="shut" checked'),
+      `:not([checked]) ${on}[name="valve"][value="shut"]`
+    ],
+    [
+      swapped(
+        'name="valve" value="shut"',
+        'name="valve" value="shut" disabled'
+      ),
+      `:enabled ${on}[name="valve"][value="shut"]`
+    ],
+    [
+      swapped(
+        'name="valve" value="shut"',
+        'name="valve" value="shut" form="unknown"'
+      ),
+      'form#settings for #settings input[name="valve"][value="shut"]'
+    ],
+    [
+      swapped(
+        'type="checkbox" role="switch" name="hose"',
+        'type="text" role="switch" name="hose"'
+      ),
+      `[type="checkbox"] ${on}[name="hose"]`
+    ],
+    [
+      swapped(
+        'role="switch" name="bowl"',
+        'role="switch" name="bowl" form="unknown"'
+      ),
+      'form#settings for #settings input[name="bowl"]'
+    ],
+    [
+      swapped(
+        'type="checkbox" id="pause-motion"',
+        'type="radio" id="pause-motion"'
+      ),
+      '[type="checkbox"] on #pause-motion'
+    ],
+    [
+      swapped(
+        'type="checkbox" id="pause-motion"',
+        'type="checkbox" id="pause-motion" disabled'
+      ),
+      ":enabled on #pause-motion"
+    ]
+  ]);
+});
+
+test("a draw fragment with a broken binding fails whole", async (t) => {
+  const button = 'button[type="button"] on';
+  await failsWhole(t, [
+    ...["bowl", "valve", "seal", "diffuser", "hose"].map((part) => [
+      swapped(` data-part="${part}"`, ""),
+      `[data-part="${part}"]`
+    ]),
+    [swapped('data-part="hose"', 'data-part="seal"'), '[data-part="hose"]'],
+    [
+      swapped('<circle class="hose-tag"', '<circle class="seal-tag"'),
+      ".leaders circle.hose-tag"
+    ],
+    [
+      html.replaceAll('class="bowl-tag"', 'class="other"'),
+      ".leaders .bowl-tag"
+    ],
+    [swapped('data-focus="mouth" ', ""), '#airflow .focus[data-focus="mouth"]'],
+    [
+      swapped("<i></i></span><strong", "</span><strong"),
+      ".bars i for the resistance 5"
+    ],
+    [
+      swapped('<form id="settings"', '<div id="settings"').replace(
+        "</form>",
+        "</div>"
+      ),
+      "form#settings"
+    ],
+    [
+      swapped('<button type="reset"', '<button form="unknown" type="reset"'),
+      'form#settings for #settings button[type="reset"]'
+    ],
+    [
+      swapped('<button type="reset"', '<button disabled type="reset"'),
+      ':enabled on #settings button[type="reset"]'
+    ],
+    ...["simulate", "diagnose"].flatMap((id) => [
+      [
+        swapped(`type="button" id="${id}"`, `id="${id}"`),
+        `${button} .modes #${id}`
+      ],
+      [
+        swapped(
+          `type="button" id="${id}"`,
+          `type="button" id="${id}" disabled`
+        ),
+        `:enabled on .modes #${id}`
+      ]
+    ]),
+    [
+      html.replace(
+        /<button type="button" id="diagnose"([^]*?)<\/button>/,
+        '<span type="button" id="diagnose"$1</span>'
+      ),
+      `${button} .modes #diagnose`
+    ],
+    ...["start-over", "previous", "try-it"].map((id) => [
+      swapped(`type="button" id="${id}"`, `type="submit" id="${id}"`),
+      `${button} #quiz #${id}`
+    ]),
+    [
+      swapped(
+        'type="button" data-change="water"',
+        'type="submit" data-change="water"'
+      ),
+      `${button} .tag[data-change="water"]`
+    ],
+    [
+      swapped(
+        'type="button" class="example interactive" data-case="hose"',
+        'class="example interactive" data-case="hose"'
+      ),
+      `${button} .example[data-case="hose"]`
+    ],
+    [
+      swapped(
+        'type="button" class="example interactive" data-case="hose"',
+        'type="button" disabled class="example interactive" data-case="hose"'
+      ),
+      ':enabled on .example[data-case="hose"]'
+    ],
+    [
+      swapped('<label for="level">', '<label for="unknown">'),
+      "label for #settings input#level"
+    ],
+    [
+      swapped(
+        '<label><input type="checkbox" role="switch" name="hose">',
+        '<label for="unknown"><input type="checkbox" role="switch" name="hose">'
+      ),
+      'label for #settings input[name="hose"]'
+    ],
+    [
+      swapped('<label class="pause">', '<label for="unknown" class="pause">'),
+      "label for #pause-motion"
+    ],
+    [
+      swapped('<output for="level"', '<output for="unknown"'),
+      '#settings output#depth[for="level"]'
+    ],
+    [
+      level(' aria-describedby="scale-note"', ""),
+      '[aria-describedby="scale-note"] on #settings input#level'
+    ],
+    [swapped('id="scale-note"', 'id="other"'), "#settings #scale-note"],
+    [swapped('id="model" tabindex="-1"', 'id="model"'), "#model[tabindex]"],
+    [swapped('<a href="#heat">', "<a>"), 'href="#…" on a .toc a'],
+    [swapped('<a href="#heat">', '<a href="#">'), 'href="#…" on a .toc a']
+  ]);
 });

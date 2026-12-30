@@ -5,15 +5,7 @@ type Strings = (typeof content)["strings"];
 type QuestionId = keyof Strings["questions"];
 type FindingId = keyof Strings["findings"];
 type StepId = QuestionId | FindingId;
-type Part =
-  | "bowl"
-  | "diffuser"
-  | "hose"
-  | "mouth"
-  | "seal"
-  | "stem"
-  | "valve"
-  | "water";
+type Part = (typeof PARTS)[number];
 type Toggle = "hose" | "seal" | "bowl";
 type Changeable = Toggle | "diffuser" | "valve" | "water";
 
@@ -31,6 +23,16 @@ interface Tip {
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const NARROW_SCREEN = "(max-width:767px)";
 
+const PARTS = [
+  "bowl",
+  "diffuser",
+  "hose",
+  "mouth",
+  "seal",
+  "stem",
+  "valve",
+  "water"
+] as const;
 const USUAL: State = {
   level: 2,
   diffuser: "off",
@@ -42,6 +44,7 @@ const USUAL: State = {
 const LEVELS = [0, 1, 2, 3.5, 5];
 const DIFFUSERS: readonly State["diffuser"][] = ["off", "clean", "clog"];
 const VALVES: readonly State["valve"][] = ["normal", "open", "shut"];
+const GRADES = 5;
 
 // The next steps follow the order of the answers in the strings.
 const QUESTIONS: Record<QuestionId, { part?: Part; next: readonly StepId[] }> =
@@ -133,7 +136,7 @@ const describe = (state: State, { titles, notes, reports }: Strings) => {
   if (clogged) resistance += 1.9;
   if (leak) resistance = Math.min(1, resistance * 0.32);
   if (hose) resistance += 2.3;
-  const grade = clamp(Math.round(resistance), 1, 5);
+  const grade = clamp(Math.round(resistance), 1, GRADES);
 
   const active = new Set<Part>();
   const found: string[] = [];
@@ -186,11 +189,52 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     if (!found.length) throw new Error(`The guide has no ${selector}`);
     return found;
   };
-  const input = (selector: string) =>
-    find<HTMLInputElement>(`#settings input${selector}`);
-  const choice = <T extends string>(name: string, values: readonly T[]) => {
+  const demand = (node: Element, name: string, ...rules: string[]) => {
+    for (const rule of rules) {
+      if (!node.matches(rule)) {
+        throw new Error(`The guide has no ${rule} on ${name}`);
+      }
+    }
+  };
+  const push = (selector: string) => {
+    const button = find<HTMLButtonElement>(selector);
+    demand(button, selector, 'button[type="button"]', ":enabled");
+    return button;
+  };
+  const input = (selector: string, ...rules: string[]) => {
+    const field = find<HTMLInputElement>(selector);
+    demand(field, selector, ...rules, ":enabled");
+    if (!field.labels?.length) {
+      throw new Error(`The guide has no label for ${selector}`);
+    }
+    return field;
+  };
+
+  const settings = find<HTMLFormElement>("form#settings");
+  const owned = <T extends HTMLInputElement | HTMLButtonElement>(
+    control: T,
+    selector: string
+  ) => {
+    if (control.form !== settings) {
+      throw new Error(`The guide has no form#settings for ${selector}`);
+    }
+    return control;
+  };
+  const setting = (own: string, ...rules: string[]) => {
+    const selector = `#settings input${own}`;
+    return owned(input(selector, ...rules), selector);
+  };
+  const choice = <T extends string>(
+    name: string,
+    values: readonly T[],
+    usual: T
+  ) => {
     const inputs = values.map((value) =>
-      input(`[name="${name}"][value="${value}"]`)
+      setting(
+        `[name="${name}"][value="${value}"]`,
+        '[type="radio"]',
+        value === usual ? "[checked]" : ":not([checked])"
+      )
     );
     return {
       inputs,
@@ -201,8 +245,10 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
         })
     };
   };
+  const toggle = (name: Toggle) =>
+    setting(`[name="${name}"]`, '[type="checkbox"]');
   const tag = (part: Changeable) => {
-    const button = find<HTMLButtonElement>(`.tag[data-change="${part}"]`);
+    const button = push(`.tag[data-change="${part}"]`);
     if (!button.getAttribute("aria-label")) {
       throw new Error(`The guide has no aria-label on the .tag of ${part}`);
     }
@@ -211,10 +257,10 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
 
   const lab = find(".lab");
   const modes = find(".modes");
-  const simulate = find(".modes #simulate");
-  const diagnose = find(".modes #diagnose");
+  const simulate = push(".modes #simulate");
+  const diagnose = push(".modes #diagnose");
   const panel = find("#control-panel");
-  const model = find("#model");
+  const model = find("#model[tabindex]");
   const svg = find<SVGSVGElement>("#airflow");
   const airSummary = find<SVGElement>("#air-desc");
   const waterHandle = find<SVGGElement>("#handle");
@@ -230,22 +276,38 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   const hoseLine = find<SVGElement>(".leaders path.hose-tag");
   const hoseDot = find<SVGElement>(".leaders circle.hose-tag");
   const marks = findAll<SVGElement>("#airflow .focus");
+  for (const part of PARTS) find(`#airflow .focus[data-focus="${part}"]`);
 
-  const settings = find<HTMLFormElement>("#settings");
-  const reset = find('#settings button[type="reset"]');
-  const levelInput = input("#level");
-  const depthOutput = find<HTMLOutputElement>("#settings #depth");
-  const diffuserInput = choice("diffuser", DIFFUSERS);
-  const valveInput = choice("valve", VALVES);
+  const resetSelector = '#settings button[type="reset"]';
+  const reset = owned(find<HTMLButtonElement>(resetSelector), resetSelector);
+  demand(reset, resetSelector, ":enabled");
+  const levelInput = setting(
+    "#level",
+    '[type="range"]',
+    '[min="0"]',
+    '[max="5"]',
+    '[step="0.5"]',
+    `[value="${USUAL.level}"]`,
+    '[aria-describedby="scale-note"]'
+  );
+  find("#settings #scale-note");
+  const depthOutput = find<HTMLOutputElement>(
+    '#settings output#depth[for="level"]'
+  );
+  const diffuserInput = choice("diffuser", DIFFUSERS, USUAL.diffuser);
+  const valveInput = choice("valve", VALVES, USUAL.valve);
   const toggles: Record<Toggle, HTMLInputElement> = {
-    hose: input('[name="hose"]'),
-    seal: input('[name="seal"]'),
-    bowl: input('[name="bowl"]')
+    hose: toggle("hose"),
+    seal: toggle("seal"),
+    bowl: toggle("bowl")
   };
-  const pause = find<HTMLInputElement>("#pause-motion");
+  const pause = input("#pause-motion", '[type="checkbox"]');
 
   const resistance = find("#resistance");
   const bars = findAll(".bars i");
+  if (bars.length !== GRADES) {
+    throw new Error(`The guide has no .bars i for the resistance ${GRADES}`);
+  }
   const reportTitle = find("#report-title");
   const report = find("#report");
 
@@ -253,9 +315,9 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   const stepNumber = find("#quiz #q-number");
   const questionBody = find("#quiz #q-body");
   const choices = find("#quiz #choices");
-  const startOver = find("#quiz #start-over");
-  const previous = find("#quiz #previous");
-  const tryIt = find("#quiz #try-it");
+  const startOver = push("#quiz #start-over");
+  const previous = push("#quiz #previous");
+  const tryIt = push("#quiz #try-it");
 
   const tags: Record<Changeable, HTMLButtonElement> = {
     bowl: tag("bowl"),
@@ -277,11 +339,23 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     }
     return { shape, trigger: tags[part] };
   });
+  for (const { part } of changeables) {
+    // The water has a handle of its own instead.
+    if (part === "water") continue;
+    find(`[data-part="${part}"]`);
+    find(`.leaders .${part}-tag`);
+  }
   const examples = findAll(".example").map((button) => {
     const id = button.dataset.case;
     if (!hasKey(FINDINGS, id)) {
       throw new Error(`The guide has no example for data-case="${id}"`);
     }
+    demand(
+      button,
+      `.example[data-case="${id}"]`,
+      'button[type="button"]',
+      ":enabled"
+    );
     return { button, id };
   });
 
@@ -299,9 +373,12 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   }
 
   const links = findAll<HTMLAnchorElement>(".toc a");
-  const sections = links.map(({ hash }) =>
-    find(`#${CSS.escape(hash.slice(1))}`)
-  );
+  const sections = links.map(({ hash }) => {
+    if (hash.length < 2) {
+      throw new Error('The guide has no href="#…" on a .toc a');
+    }
+    return find(`#${CSS.escape(hash.slice(1))}`);
+  });
 
   const texts = strings as Strings;
   const reducedMotion = window.matchMedia(REDUCED_MOTION);
@@ -524,6 +601,9 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     }
   };
 
+  // The answers would be foreign controls to another mount on the same nodes.
+  onCleanup(() => choices.replaceChildren());
+
   const setMode = (diagnosing: boolean) => {
     inspecting = diagnosing;
     lab.classList.toggle("testing", diagnosing);
@@ -654,6 +734,8 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   }
 
   let tracking: number | null = null;
+  // A mouse and a touch can hold the handle at once; the last one moves it.
+  const captured = new Set<number>();
   waterHandle.addEventListener(
     "pointerdown",
     (event) => {
@@ -662,13 +744,16 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
       beginChanges();
       tracking = event.pointerId;
       waterHandle.setPointerCapture(tracking);
+      captured.add(tracking);
     },
     { signal }
   );
   onCleanup(() => {
-    if (tracking !== null && waterHandle.hasPointerCapture(tracking)) {
-      waterHandle.releasePointerCapture(tracking);
-    }
+    captured.forEach((pointer) => {
+      if (waterHandle.hasPointerCapture(pointer)) {
+        waterHandle.releasePointerCapture(pointer);
+      }
+    });
   });
   waterHandle.addEventListener(
     "pointermove",
@@ -690,6 +775,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     waterHandle.addEventListener(
       type,
       (event) => {
+        captured.delete(event.pointerId);
         if (tracking === event.pointerId) tracking = null;
       },
       { signal }

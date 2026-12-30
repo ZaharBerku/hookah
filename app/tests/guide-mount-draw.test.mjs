@@ -12,6 +12,8 @@ const { strings } = JSON.parse(read("uk.json"));
 const { mount } = createLoader({})(resolve(src, "guides/draw/runtime.ts"));
 
 const VOID_TAGS = new Set(["br", "input"]);
+const HTML = "http://www.w3.org/1999/xhtml";
+const SVG = "http://www.w3.org/2000/svg";
 
 // A node of the real fragment: enough of a tree for the selectors and properties of the runtime.
 class Node extends FakeElement {
@@ -37,7 +39,6 @@ class Node extends FakeElement {
       if (name.startsWith("data-")) this.dataset[name.slice(5)] = value;
     }
     this.id = attributes.id ?? "";
-    this.hash = attributes.href === "#" ? "" : attributes.href ?? "";
     this.value = attributes.value ?? "";
     this.checked = "checked" in attributes;
     this.classes = new Set((attributes.class ?? "").split(/\s+/));
@@ -46,6 +47,16 @@ class Node extends FakeElement {
   addEventListener(type, listener, options) {
     this.passive.set(type, options?.passive);
     super.addEventListener(type, listener, options);
+  }
+  get namespaceURI() {
+    if (this.localName === "svg") return SVG;
+    if (!this.parent || this.parent.localName === "foreignObject") return HTML;
+    return this.parent.namespaceURI;
+  }
+  get hash() {
+    if (this.namespaceURI === SVG) return undefined;
+    const [hash = ""] = this.getAttribute("href")?.match(/#.+$/) ?? [];
+    return hash;
   }
   get valueAsNumber() {
     return Number(this.value);
@@ -93,6 +104,13 @@ class Node extends FakeElement {
   append(child) {
     child.parent = this;
     this.children.push(child);
+  }
+  remove() {
+    if (!this.parent) return;
+    this.parent.children = this.parent.children.filter(
+      (child) => child !== this
+    );
+    this.parent = null;
   }
   replaceChildren(...children) {
     this.text = "";
@@ -485,6 +503,44 @@ test("a draw guide left during its questions can be mounted again on the same no
   }
 });
 
+test("a draw guide mounted again keeps the choices a visitor made", () => {
+  const { root, at, cleanup } = start();
+  const choose = (name, value) => {
+    for (const radio of root.querySelectorAll(`input[name="${name}"]`)) {
+      radio.checked = radio.value === value;
+    }
+  };
+  choose("valve", "shut");
+  choose("diffuser", "clean");
+  cleanup();
+  mount(root, strings);
+  const label = (part) =>
+    at(`.tag[data-change="${part}"]`).getAttribute("aria-label");
+  assert.ok(label("valve").endsWith(strings.states.valve.shut));
+  assert.ok(label("diffuser").endsWith(strings.states.diffuser.clean));
+
+  choose("valve", null);
+  at("#settings").emit("input");
+  assert.ok(label("valve").endsWith(strings.states.valve.normal));
+});
+
+test("a draw guide takes only its own answers away", () => {
+  const foreign = () => new Node("span");
+  const early = start();
+  const before = foreign();
+  early.at("#choices").append(before);
+  early.cleanup();
+  assert.deepEqual(early.at("#choices").children, [before]);
+
+  const { at, cleanup } = start();
+  at("#diagnose").click();
+  const after = foreign();
+  at("#choices").append(after);
+  assert.ok(at("#choices").children.length > 1);
+  cleanup();
+  assert.deepEqual(at("#choices").children, [after]);
+});
+
 test("a question under the site header is brought back into view", () => {
   const scrolled = (top, header) => {
     const { at } = start({ header });
@@ -509,9 +565,10 @@ const swapped = (part, other) => {
 };
 
 const failsWhole = async (t, cases) => {
-  for (const [markup, expected] of cases) {
+  for (const [markup, expected, prepare] of cases) {
     await t.test(String(expected), () => {
       const { root, listeners } = open(markup);
+      prepare?.(root);
       const before = registered;
       assert.throws(
         () => mount(root, strings),
@@ -572,6 +629,7 @@ test("a draw fragment that lacks a part or has a control that cannot work fails 
   await failsWhole(t, cases);
 });
 
+const drawing = "#model svg#airflow";
 const LEVEL =
   '<input type="range" id="level" min="0" max="5" step="0.5" value="2" aria-describedby="scale-note">';
 const level = (part, other) => {
@@ -663,14 +721,14 @@ test("a draw fragment with a field that would show or read a wrong state fails w
         'type="checkbox" id="pause-motion"',
         'type="radio" id="pause-motion"'
       ),
-      '[type="checkbox"] on #pause-motion'
+      '[type="checkbox"] on input#pause-motion'
     ],
     [
       swapped(
         'type="checkbox" id="pause-motion"',
         'type="checkbox" id="pause-motion" disabled'
       ),
-      ":enabled on #pause-motion"
+      ":enabled on input#pause-motion"
     ]
   ]);
 });
@@ -680,18 +738,24 @@ test("a draw fragment with a broken binding fails whole", async (t) => {
   await failsWhole(t, [
     ...["bowl", "valve", "seal", "diffuser", "hose"].map((part) => [
       swapped(` data-part="${part}"`, ""),
-      `[data-part="${part}"]`
+      `${drawing} .targets [data-part="${part}"]`
     ]),
-    [swapped('data-part="hose"', 'data-part="seal"'), '[data-part="hose"]'],
+    [
+      swapped('data-part="hose"', 'data-part="seal"'),
+      `${drawing} .targets [data-part="hose"]`
+    ],
     [
       swapped('<circle class="hose-tag"', '<circle class="seal-tag"'),
-      ".leaders circle.hose-tag"
+      `${drawing} .leaders circle.hose-tag`
     ],
     [
       html.replaceAll('class="bowl-tag"', 'class="other"'),
-      ".leaders .bowl-tag"
+      `${drawing} .leaders path.bowl-tag`
     ],
-    [swapped('data-focus="mouth" ', ""), '#airflow .focus[data-focus="mouth"]'],
+    [
+      swapped('data-focus="mouth" ', ""),
+      `${drawing} .focus[data-focus="mouth"]`
+    ],
     [
       swapped("<i></i></span><strong", "</span><strong"),
       ".bars i for the resistance 5"
@@ -769,7 +833,7 @@ test("a draw fragment with a broken binding fails whole", async (t) => {
     ],
     [
       swapped('<label class="pause">', '<label for="unknown" class="pause">'),
-      "label for #pause-motion"
+      "label for input#pause-motion"
     ],
     [
       swapped('<output for="level"', '<output for="unknown"'),
@@ -780,8 +844,98 @@ test("a draw fragment with a broken binding fails whole", async (t) => {
       '[aria-describedby="scale-note"] on #settings input#level'
     ],
     [swapped('id="scale-note"', 'id="other"'), "#settings #scale-note"],
-    [swapped('id="model" tabindex="-1"', 'id="model"'), "#model[tabindex]"],
+    [
+      swapped('id="model" tabindex="-1"', 'id="model"'),
+      '#model[tabindex="-1"]'
+    ],
     [swapped('<a href="#heat">', "<a>"), 'href="#…" on a .toc a'],
     [swapped('<a href="#heat">', '<a href="#">'), 'href="#…" on a .toc a']
+  ]);
+});
+
+test("a draw fragment without exactly one selected radio in a group fails whole", async (t) => {
+  const select = (name, wanted) => (root) => {
+    for (const radio of root.querySelectorAll(`input[name="${name}"]`)) {
+      radio.checked = wanted.includes(radio.value);
+    }
+  };
+  await failsWhole(
+    t,
+    [
+      ["valve", []],
+      ["valve", ["normal", "shut"]],
+      ["diffuser", []],
+      ["diffuser", ["clean", "clog"]]
+    ].map(([name, wanted]) => [
+      html,
+      `single :checked on #settings input[name="${name}"]`,
+      select(name, wanted)
+    ])
+  );
+});
+
+test("a draw fragment with another element in place of the one it drives fails whole", async (t) => {
+  const hose = /<path data-part="hose"[^>]*>/;
+  assert.match(html, hose);
+  const target = `${drawing} .targets [data-part`;
+  const outside = (markup) =>
+    swapped('<div class="finding"', `${markup}<div class="finding"`);
+  await failsWhole(t, [
+    [
+      outside('<p data-part="hose"></p>').replace(hose, ""),
+      `${target}="hose"]`
+    ],
+    [
+      html.replace(
+        hose,
+        '<foreignObject><p data-part="hose"></p></foreignObject>'
+      ),
+      `${target}]`
+    ],
+    [
+      swapped(
+        '<desc id="air-desc"',
+        '<desc data-part="hose" id="air-desc"'
+      ).replace(hose, ""),
+      `${target}="hose"]`
+    ],
+    [
+      outside('<p class="leaders"><i class="seal-tag"></i></p>').replaceAll(
+        'class="seal-tag"',
+        (match, offset, all) =>
+          all.slice(offset - 3, offset) === "<i " ? match : ""
+      ),
+      `${drawing} .leaders path.seal-tag`
+    ],
+    [
+      swapped('<circle class="seal-tag"', "<circle"),
+      `${drawing} .leaders circle.seal-tag`
+    ],
+    [
+      outside('<p id="handle"></p>').replace('<g id="handle"', "<g"),
+      `${drawing} #handle`
+    ],
+    [
+      outside('<p id="bubbles"></p>').replace('<g id="bubbles"', "<g"),
+      `${drawing} #bubbles`
+    ],
+    [
+      html.replace(
+        /<a href="#start">([^]*?)<\/a>/,
+        '<svg><a href="#start">$1</a></svg>'
+      ),
+      ".toc a"
+    ],
+    [
+      swapped('<a href="#heat">', '<a href="/uk/blog#heat">'),
+      'href="#…" on a .toc a'
+    ],
+    [
+      swapped(
+        /<input type="checkbox" id="pause-motion"[^>]*>/.exec(html)[0],
+        '<button type="checkbox" id="pause-motion"></button>'
+      ),
+      "input#pause-motion"
+    ]
   ]);
 });

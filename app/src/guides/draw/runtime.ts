@@ -22,6 +22,9 @@ interface Tip {
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const NARROW_SCREEN = "(max-width:767px)";
+const HTML = "http://www.w3.org/1999/xhtml";
+const SVG = "http://www.w3.org/2000/svg";
+const DRAWING = "#model svg#airflow";
 
 const PARTS = [
   "bowl",
@@ -179,16 +182,23 @@ const describe = (state: State, { titles, notes, reports }: Strings) => {
 };
 
 export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
-  const find = <T extends Element = HTMLElement>(selector: string): T => {
-    const found = root.querySelector<T>(selector);
-    if (!found) throw new Error(`The guide has no ${selector}`);
-    return found;
-  };
-  const findAll = <T extends Element = HTMLElement>(selector: string): T[] => {
+  const select = <T extends Element>(selector: string, namespace: string) => {
     const found = Array.from(root.querySelectorAll<T>(selector));
-    if (!found.length) throw new Error(`The guide has no ${selector}`);
+    if (
+      !found.length ||
+      found.some(({ namespaceURI }) => namespaceURI !== namespace)
+    ) {
+      throw new Error(`The guide has no ${selector}`);
+    }
     return found;
   };
+  const findAll = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    select<T>(selector, HTML);
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    findAll<T>(selector)[0];
+  const drawnAll = (selector: string) =>
+    select<SVGElement>(`${DRAWING} ${selector}`, SVG);
+  const drawn = (selector: string) => drawnAll(selector)[0];
   const demand = (node: Element, name: string, ...rules: string[]) => {
     for (const rule of rules) {
       if (!node.matches(rule)) {
@@ -236,9 +246,14 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
         value === usual ? "[checked]" : ":not([checked])"
       )
     );
+    if (inputs.filter(({ checked }) => checked).length !== 1) {
+      throw new Error(
+        `The guide has no single :checked on #settings input[name="${name}"]`
+      );
+    }
     return {
       inputs,
-      read: () => values[inputs.findIndex(({ checked }) => checked)],
+      read: () => values.find((_, index) => inputs[index].checked) ?? usual,
       write: (value: T) =>
         inputs.forEach((radio, index) => {
           radio.checked = values[index] === value;
@@ -260,23 +275,32 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   const simulate = push(".modes #simulate");
   const diagnose = push(".modes #diagnose");
   const panel = find("#control-panel");
-  const model = find("#model[tabindex]");
-  const svg = find<SVGSVGElement>("#airflow");
-  const airSummary = find<SVGElement>("#air-desc");
-  const waterHandle = find<SVGGElement>("#handle");
-  const bubbles = find<SVGGElement>("#bubbles");
-  const liquids = findAll<SVGElement>("#airflow .liquid");
-  const chamberPaths = findAll<SVGElement>("#chamber path");
+  const model = find('#model[tabindex="-1"]');
+  const [svg] = select<SVGSVGElement>(DRAWING, SVG);
+  const airSummary = drawn("#air-desc");
+  const waterHandle = drawn("#handle");
+  const bubbles = drawn("#bubbles");
+  const liquids = drawnAll(".liquid");
+  const chamberPaths = drawnAll("#chamber path");
   const intakePaths = [
-    ...findAll<SVGElement>(".intake path.track"),
-    ...findAll<SVGElement>(".intake path.current")
+    ...drawnAll(".intake path.track"),
+    ...drawnAll(".intake path.current")
   ];
-  const bypassPaths = findAll<SVGElement>(".bypass-water path");
-  const valveBall = find<SVGElement>(".valve-ball");
-  const hoseLine = find<SVGElement>(".leaders path.hose-tag");
-  const hoseDot = find<SVGElement>(".leaders circle.hose-tag");
-  const marks = findAll<SVGElement>("#airflow .focus");
-  for (const part of PARTS) find(`#airflow .focus[data-focus="${part}"]`);
+  const bypassPaths = drawnAll(".bypass-water path");
+  const valveBall = drawn(".valve-ball");
+  const leader = (part: Changeable) => ({
+    line: drawn(`.leaders path.${part}-tag`),
+    dot: drawn(`.leaders circle.${part}-tag`)
+  });
+  const leaders = {
+    bowl: leader("bowl"),
+    valve: leader("valve"),
+    seal: leader("seal"),
+    hose: leader("hose"),
+    diffuser: leader("diffuser")
+  };
+  const marks = drawnAll(".focus");
+  for (const part of PARTS) drawn(`.focus[data-focus="${part}"]`);
 
   const resetSelector = '#settings button[type="reset"]';
   const reset = owned(find<HTMLButtonElement>(resetSelector), resetSelector);
@@ -301,7 +325,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     seal: toggle("seal"),
     bowl: toggle("bowl")
   };
-  const pause = input("#pause-motion", '[type="checkbox"]');
+  const pause = input("input#pause-motion", '[type="checkbox"]');
 
   const resistance = find("#resistance");
   const bars = findAll(".bars i");
@@ -330,20 +354,17 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   const changeables = Object.entries(tags).map(([key, button]) => ({
     part: key as Changeable,
     button,
-    leaders: Array.from(root.querySelectorAll(`.leaders .${key}-tag`))
+    pointers: hasKey(leaders, key) ? Object.values(leaders[key]) : []
   }));
-  const targets = findAll<SVGElement>("[data-part]").map((shape) => {
+  const targets = drawnAll(".targets [data-part]").map((shape) => {
     const { part } = shape.dataset;
     if (!hasKey(tags, part)) {
       throw new Error(`The guide has no .tag for data-part="${part}"`);
     }
     return { shape, trigger: tags[part] };
   });
-  for (const { part } of changeables) {
-    // The water has a handle of its own instead.
-    if (part === "water") continue;
-    find(`[data-part="${part}"]`);
-    find(`.leaders .${part}-tag`);
+  for (const part of Object.keys(leaders)) {
+    drawn(`.targets [data-part="${part}"]`);
   }
   const examples = findAll(".example").map((button) => {
     const id = button.dataset.case;
@@ -373,8 +394,9 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   }
 
   const links = findAll<HTMLAnchorElement>(".toc a");
-  const sections = links.map(({ hash }) => {
-    if (hash.length < 2) {
+  const sections = links.map((link) => {
+    const { hash } = link;
+    if (hash.length < 2 || link.getAttribute("href") !== hash) {
       throw new Error('The guide has no href="#…" on a .toc a');
     }
     return find(`#${CSS.escape(hash.slice(1))}`);
@@ -451,11 +473,11 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
       "transform",
       valve === "open" ? "translate(-4 -8)" : "translate(0 0)"
     );
-    hoseLine.setAttribute(
+    leaders.hose.line.setAttribute(
       "d",
       hose ? "M410 155V175L390 196" : "M410 155V198L390 238"
     );
-    hoseDot.setAttribute("cy", hose ? "196" : "238");
+    leaders.hose.dot.setAttribute("cy", hose ? "196" : "238");
 
     const flags = {
       bent: hose,
@@ -497,7 +519,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
       bowl: states.bowl[bowl ? "on" : "off"],
       water: depth
     };
-    for (const { part, button, leaders } of changeables) {
+    for (const { part, button, pointers } of changeables) {
       button.dataset.label ||= button.getAttribute("aria-label") ?? "";
       button.setAttribute(
         "aria-label",
@@ -508,7 +530,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
       );
       const lit = active.has(part);
       button.classList.toggle("lit", lit);
-      for (const leader of leaders) leader.classList.toggle("lit", lit);
+      for (const pointer of pointers) pointer.classList.toggle("lit", lit);
     }
 
     const scale = texts.resistance[grade - 1];
@@ -544,6 +566,10 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     }
   };
 
+  let options: HTMLButtonElement[] = [];
+  // The answers would be foreign controls to another mount on the same nodes.
+  onCleanup(() => options.forEach((option) => option.remove()));
+
   const showQuestion = (moveFocus: boolean) => {
     const step = path[path.length - 1];
     const title = element(
@@ -555,6 +581,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     title.tabIndex = -1;
     questionBody.replaceChildren(title);
     choices.replaceChildren();
+    options = [];
     startOver.hidden = path.length === 1;
     previous.hidden = path.length === 1;
     tryIt.hidden = isQuestion(step);
@@ -575,6 +602,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
           },
           { signal }
         );
+        options.push(option);
         choices.append(option);
       });
       paint(USUAL, part, part ? texts.tips.question : texts.tips.start);
@@ -600,9 +628,6 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
       }
     }
   };
-
-  // The answers would be foreign controls to another mount on the same nodes.
-  onCleanup(() => choices.replaceChildren());
 
   const setMode = (diagnosing: boolean) => {
     inspecting = diagnosing;

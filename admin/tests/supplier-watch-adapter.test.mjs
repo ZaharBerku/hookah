@@ -3596,6 +3596,111 @@ describe("kalyanchik-opt dealer prices", () => {
     }
   });
 
+  test("dealer variants end a hidden price at the end of its line, keep a word that only begins like a currency, give no SKU where a currency shows in part or a price hint stands on its hidden letters, and take one surcharge whose fraction the cell shows", () => {
+    const loose = (markup) => readTable(`<div class="options-category">${optionRadio(2300, 5126, "Blue")} ${markup}</div>`).pricing;
+    const first = (code) => [[code, "verified"], ["900", "verified"]];
+    const lines = [
+      (inner) => `<div hidden>${inner}</div>`,
+      (inner) => `<p hidden>${inner}</p>`,
+      (inner) => `<span hidden>${inner}<br></span>`,
+      (inner) => `<span style="display:none"><div>${inner}</div></span>`,
+      (inner) => `<template><p>${inner}</p></template>`,
+    ];
+    const inline = [
+      (inner) => `<span hidden>${inner}</span>`,
+      (inner) => `<span style="display:none">${inner}</span>`,
+      (inner) => `<b hidden><i>${inner}</i></b>`,
+    ];
+    const hidden = [...inline, (inner) => `<template>${inner}</template>`, (inner) => `<span style="visibility:hidden">${inner}</span>`];
+    const figures = ["<i hidden>7</i>0", "<i hidden>7</i><u hidden>,5</u>0"];
+    for (const headers of columnOrders) {
+      // The end of a hidden line or block ends the number of its price: only inside one line do hidden figures run on.
+      for (const price of ["ціна 170", "грн1", "UAH 1 700", "РРЦ: 170,5"]) {
+        for (const tail of figures) {
+          for (const line of lines) assert.deepEqual(readSku(headers, `8${line(price)}${tail}`), ["read", "ambiguous", first("80")], `8${line(price)}${tail}`);
+          for (const hide of inline) assert.deepEqual(readSku(headers, `8${hide(price)}${tail}`), ["read", "ambiguous", firstUnchecked], `8${hide(price)}${tail}`);
+        }
+      }
+      const lastLine = "8<span hidden>опт<br>ціна 170</span><i hidden>7</i>0";
+      assert.deepEqual(readSku(headers, lastLine), ["read", "ambiguous", firstUnchecked], lastLine);
+
+      // The letters shown after hidden figures are a word of the code unless they are a whole currency.
+      for (const [sku, code] of [
+        ["817<span hidden>old1</span>UAHtest", "817UAHtest"],
+        ["817<span hidden>old1</span>грнx", "817грнx"],
+        ["817<span hidden>170</span>UAHtest", "817UAHtest"],
+        ["817 <div hidden>old1</div>UAHtest", "817 UAHtest"],
+      ]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "card", first(code)], sku);
+      }
+      for (const sku of ["AB <span hidden>old1</span> UAH", "AB <span hidden>old1</span>₴test", "817<span hidden>old1</span>UAH"]) {
+        assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", firstUnchecked], sku);
+      }
+
+      // A currency that shows in part after a hidden amount is the end of that amount.
+      for (const hide of hidden) {
+        for (const sku of [
+          `${hide("ціна 170")} гр<i hidden>н</i>`,
+          `${hide("ціна 170")} г<i hidden>рн</i>`,
+          `${hide("ціна 170")} UA<i hidden>H</i>`,
+          `AB ${hide("грн1")} гр<i hidden>н</i>`,
+          `817 ${hide("ціна 170,5")}гр<u hidden>н</u>`,
+          `${hide("ціна 170")} гр<i hidden>x</i>н`,
+          `AB ${hide("ціна 20")} UAH<i hidden>test</i>`,
+        ]) {
+          assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", firstUnchecked], sku);
+        }
+      }
+
+      for (const attr of ["title", "alt"]) {
+        // A hidden currency makes an amount with the digits shown before it under a hint that holds no figure.
+        for (const sku of [
+          `817 <span hidden ${attr}="ціна">гр</span><i hidden>н</i>`,
+          `817 <span hidden ${attr}="ціна">грн</span>`,
+          `817<span hidden><b ${attr}="РРЦ"></b>грн</span>`,
+          `817 <span hidden ${attr}="РРЦ">UA</span><i hidden>H</i>`,
+          `817 <span hidden ${attr}="Blue">гр</span><i hidden>н</i>`,
+        ]) {
+          assert.deepEqual(readSku(headers, sku), ["read", "ambiguous", firstUnchecked], sku);
+        }
+        for (const [sku, pricing] of [
+          [`817<span hidden ${attr}="ціна">170 гр</span><i hidden>н</i>`, "ambiguous"],
+          // The figures of a hint and the hidden currency under it are an amount that stands whole.
+          [`817<span hidden ${attr}="170">гр</span><i hidden>н</i>`, "ambiguous"],
+          [`817 <span hidden ${attr}="Blue">опис</span>`, "card"],
+        ]) {
+          assert.deepEqual(readSku(headers, sku), ["read", pricing, first("817")], sku);
+        }
+      }
+    }
+    for (const [hide, before] of inline.flatMap((hide) => [[hide, "<i hidden>old</i>"], [hide, ""]])) {
+      for (const [note, pricing] of [
+        // A signed number a hidden fragment leaves open at its decimal separator ends in the figures shown after it.
+        [`${before}${hide("ціна +20,")}50 грн`, "variant"],
+        [`${before}${hide("ціна +20.")}50 UAH`, "variant"],
+        [`${before}${hide("ціна +20")},50 грн`, "variant"],
+        [`${before}${hide("РРЦ: +20,")}50%`, "variant"],
+        [`${before}${hide("ціна +20,")}<b>5</b>0 грн`, "variant"],
+        [`${before}${hide("ціна +20,")}50 грн та 170 грн`, "ambiguous"],
+        [`170 грн, ${before}${hide("ціна +20,")}50 грн`, "ambiguous"],
+        [`${before}${hide("ціна +20,")}50 грн, РРЦ 170`, "ambiguous"],
+        [`${before}${hide("ціна 170 +20,")}50 грн`, "ambiguous"],
+        [`${before}${hide("ціна 20,")}50 грн`, "ambiguous"],
+        [`${before}${hide("ціна +20,")}50 шт`, "ambiguous"],
+        [`${before}<div hidden>ціна +20,</div>50 грн`, "ambiguous"],
+      ]) {
+        assert.deepEqual(noteLevel(note), ["read", pricing, bothKept], note);
+        assert.equal(loose(note), pricing, note);
+      }
+    }
+    const ended = "8<div hidden>ціна 170</div><i hidden>7</i>17";
+    assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${ended}</td>`, columnOrders[0]), ["ambiguous", ["817"], ["ambiguous", ["817", "verified"]]], ended);
+    for (const sku of ["<span hidden>ціна 170</span> гр<i hidden>н</i>", '817 <span hidden title="ціна">гр</span><i hidden>н</i>']) {
+      assert.deepEqual(cutSku(`<tr><td>${sku}</td>`), ["ambiguous", [], ["ambiguous", ["817", "verified"]]], sku);
+      assert.deepEqual(cutSku(`<tr><td>Синий</td><td>${sku}</td>`, columnOrders[0]), ["ambiguous", [null], ["ambiguous", [null, "review"]]], sku);
+    }
+  });
+
   test("requires one labelled, unambiguous dealer price per card", () => {
     const span = '<span class="opt-price--close">Ваша цена: 15 грн </span>';
     for (const replacement of [

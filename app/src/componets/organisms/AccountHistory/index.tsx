@@ -10,6 +10,9 @@ import {
 } from "@/lib/accountChanges";
 import { requestAccount } from "@/lib/accountClient";
 import { observeOrderTab } from "@/lib/orderClient";
+import { Link } from "@/utils/navigation";
+
+import { linkClass } from "../OrderHistory/OrderFacts";
 
 type Purchase = { ref: string; number: number; createdAt: string | null };
 type History = {
@@ -42,6 +45,33 @@ export function AccountHistory({
   const [busy, setBusy] = useState(false);
   const read = useRef<AbortController | null>(null);
   const write = useRef<AbortController | null>(null);
+  const attachButton = useRef<HTMLButtonElement>(null);
+  const requestButton = useRef<HTMLButtonElement>(null);
+  const focusPause = useRef(false);
+
+  const pause = useCallback((latest?: History) => {
+    const active = document.activeElement;
+    focusPause.current = Boolean(
+      active &&
+        (active === attachButton.current || active === requestButton.current)
+    );
+    setHistory((current) => {
+      const data = latest ?? current;
+      return data && { ...data, claimsEnabled: false, eligible: [] };
+    });
+  }, []);
+
+  const revealPause = (notice: HTMLParagraphElement | null) => {
+    if (!notice || !focusPause.current) return;
+    focusPause.current = false;
+    if (
+      document.activeElement !== document.body ||
+      document.visibilityState === "hidden"
+    )
+      return;
+    notice.focus({ preventScroll: true });
+    notice.scrollIntoView({ block: "center" });
+  };
 
   const failure = useCallback((error: string, writing = false) => {
     if (error === "SIGNED_OUT" || error === "SESSION_CHANGED") {
@@ -76,10 +106,11 @@ export function AccountHistory({
         failure(answer.error);
         return;
       }
-      setHistory(answer);
+      if (answer.claimsEnabled === true) setHistory(answer);
+      else pause(answer);
       setReadError(undefined);
     });
-  }, [sessionVersion, failure, controlsOnly]);
+  }, [sessionVersion, failure, controlsOnly, pause]);
 
   useEffect(() => {
     const clear = () => {
@@ -136,10 +167,7 @@ export function AccountHistory({
     setBusy(false);
     if ("error" in result) {
       if (result.error === "CLAIMS_PAUSED") {
-        setHistory(
-          (current) =>
-            current && { ...current, claimsEnabled: false, eligible: [] }
-        );
+        pause();
         await reload();
         return;
       }
@@ -185,9 +213,10 @@ export function AccountHistory({
               {list(history.eligible)}
               <p className="max-w-prose">{t("transfer")}</p>
               <Button
+                ref={attachButton}
                 type="button"
-                disabled={busy}
-                className="px-5"
+                aria-disabled={busy}
+                className="px-5 aria-disabled:opacity-60"
                 onClick={() => submit("attach")}
               >
                 {t("attach")}
@@ -198,19 +227,30 @@ export function AccountHistory({
             <>
               <p className="max-w-prose">{t("help")}</p>
               <Button
+                ref={requestButton}
                 type="button"
                 color="second"
-                className="px-5"
-                disabled={busy}
+                className="px-5 aria-disabled:opacity-60"
+                aria-disabled={busy}
                 onClick={() => submit("request")}
               >
                 {t("request")}
               </Button>
             </>
           ) : (
-            <p role="status" className="max-w-prose">
-              {t("paused")}
-            </p>
+            <div>
+              <p
+                ref={revealPause}
+                role="status"
+                tabIndex={-1}
+                className="max-w-prose focus-visible:outline-offset-4"
+              >
+                {t("paused")}
+              </p>
+              <Link href="/contacts" prefetch={false} className={linkClass}>
+                {t("contact")}
+              </Link>
+            </div>
           )}
         </>
       ) : (

@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { load, src } from "./helpers/load-ts.mjs";
 import { walk } from "./support/contact-form.mjs";
 import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
-import { createLoader } from "./support/load-tsx.mjs";
+import { appRequire, createLoader } from "./support/load-tsx.mjs";
 
 const original = { ...process.env };
 const previousFetch = globalThis.fetch;
@@ -144,13 +146,15 @@ test("only entitled order cards and generic failures can cross the account bound
   });
 });
 
-function mount(t) {
+function mount(t, locale) {
   const runner = createHookRunner();
   const requests = [];
   globalThis.window = new EventTarget();
   globalThis.document = Object.assign(new EventTarget(), {
-    visibilityState: "visible"
+    visibilityState: "visible",
+    body: {}
   });
+  document.activeElement = document.body;
   t.after(() => {
     runner.unmount();
     delete globalThis.window;
@@ -171,7 +175,20 @@ function mount(t) {
   };
   const loadModule = createLoader({
     react: runner.react,
-    "next-intl": { useLocale: () => "uk", useTranslations: () => (key) => key },
+    "next-intl": {
+      useLocale: () => locale ?? "uk",
+      useTranslations: (namespace) =>
+        locale
+          ? appRequire("next-intl").createTranslator({
+              locale,
+              namespace,
+              messages: appRequire(`./messages/${locale}.json`)
+            })
+          : (key) => key
+    },
+    "@/utils/navigation": createLoader({})(
+      resolve(src, "utils/navigation/index.ts")
+    ),
     "@/componets/atoms/Button": { Button: "button" }
   });
   const { AccountHistory } = loadModule(
@@ -194,6 +211,7 @@ function mount(t) {
   elements();
   return {
     requests,
+    elements,
     press,
     rendered,
     changes: loadModule(resolve(src, "lib/accountChanges.ts"))
@@ -392,3 +410,100 @@ test("a paused action cannot restore cleared order cards in a hidden tab", async
   await page.requests[2].reply({ ...empty, claimsEnabled: false });
   assert.match(page.rendered(), /"paused"/);
 });
+
+function focusControl(page, label) {
+  const button = () =>
+    page
+      .elements()
+      .find(({ type, props }) => type === "button" && props.children === label)
+      .props;
+  const control = {};
+  const { ref } = button();
+  if (ref) ref.current = control;
+  document.activeElement = control;
+  return { button, control };
+}
+
+function mountPause(page, control) {
+  const notice = page
+    .elements()
+    .find(
+      ({ props }) => props.role === "status" && props.children === "paused"
+    );
+  assert.ok(notice);
+  if (document.activeElement === control)
+    document.activeElement = document.body;
+  const target = {
+    focus() {
+      document.activeElement = target;
+    },
+    scrollIntoView() {}
+  };
+  notice.props.ref?.(target);
+  return target;
+}
+
+for (const action of ["request", "attach"]) {
+  for (const moved of [false, true]) {
+    test(`archive pause after ${action} ${moved ? "respects focus moved elsewhere" : "returns focus to the notice once"}`, async (t) => {
+      const page = mount(t);
+      await page.requests[0].reply({ ...empty, eligible: [card] });
+      const { button, control } = focusControl(page, action);
+      page.press(action);
+      const busy = button();
+      if (busy.disabled) document.activeElement = document.body;
+      page.press(action);
+      assert.equal(page.requests.length, 2);
+      const other = {};
+      if (moved) document.activeElement = other;
+      await page.requests[1].reply({ error: "CLAIMS_PAUSED" }, 409);
+      const notice = mountPause(page, control);
+      assert.equal(document.activeElement, moved ? other : notice);
+      assert.equal(busy["aria-disabled"], true);
+      document.activeElement = other;
+      await page.requests[2].reply({ ...empty, claimsEnabled: false });
+      mountPause(page, control);
+      assert.equal(document.activeElement, other);
+      assert.equal(page.requests.length, 3);
+    });
+  }
+}
+
+for (const focused of [true, false]) {
+  test(`a background archive pause ${focused ? "replaces the focused control" : "does not take focus"}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setInterval"] });
+    const page = mount(t);
+    await page.requests[0].reply(empty);
+    const control = focused ? focusControl(page, "request").control : null;
+    t.mock.timers.tick(60_000);
+    await page.requests[1].reply({ ...empty, claimsEnabled: false });
+    const notice = mountPause(page, control);
+    assert.equal(document.activeElement, focused ? notice : document.body);
+  });
+}
+
+for (const locale of ["uk", "ru"]) {
+  test(`a paused archive gives conditional guidance and a localized store contact in ${locale}`, async (t) => {
+    const page = mount(t, locale);
+    await page.requests[0].reply({ ...empty, claimsEnabled: false });
+    const nodes = page.elements();
+    const link = nodes.find(({ props }) => props.href);
+    assert.ok(link);
+    const html = renderToStaticMarkup(
+      createElement(
+        appRequire("next-intl").NextIntlClientProvider,
+        { locale, messages: {}, timeZone: "Europe/Kyiv" },
+        link
+      )
+    );
+    assert.match(html, new RegExp(`href="/${locale}/contacts"`));
+    assert.match(html, /магазин/iu);
+    const notice = nodes.find(({ props }) => props.role === "status");
+    assert.equal(notice.props.tabIndex, -1);
+    assert.match(
+      notice.props.children,
+      locale === "uk" ? /якщо.*запит/iu : /если.*запрос/iu
+    );
+    assert.equal(page.requests.length, 1);
+  });
+}

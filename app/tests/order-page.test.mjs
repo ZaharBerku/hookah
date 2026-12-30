@@ -445,6 +445,74 @@ test("a proposal decision sends only the reviewed version, stale availability al
   assert.equal(refreshed, 2);
 });
 
+test("a declined packing amount keeps only fresh owner actions and reconfirms cancellation", async (t) => {
+  const { walk } = await import("./support/contact-form.mjs");
+  const runner = createHookRunner();
+  t.after(() => runner.unmount());
+  const commands = [];
+  const { OrderProposal } = createLoader({
+    react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/lib/orderClient": {
+      requestOrder: async (_, { command }) => {
+        commands.push(command);
+        return { data: { outcome: { accepted: false } } };
+      }
+    },
+    "@/componets/atoms/Button": { Button: "button" }
+  })(resolve(src, "componets/organisms/OrderDialog/OrderProposal.tsx"));
+  const followUp = { proposalId: "P".repeat(43), sessionVersion: "v" };
+  const order = {
+    ...view,
+    proposal: {
+      ...followUp,
+      kind: "packing",
+      revision: 3,
+      lines: [{ name: "Coal" }]
+    }
+  };
+  function render(sessionVersion = "v") {
+    const page = {};
+    walk(
+      runner.render(() =>
+        OrderProposal({ order, sessionVersion, reload: () => {} })
+      ),
+      ({ type, props }) => {
+        if (type === "button") page[props.children] = props.onClick;
+        if (props.role === "status") page.notice = props.children;
+      }
+    );
+    return page;
+  }
+  render().cancelOrder();
+  assert.ok(render().cancelPurchase);
+  await render().declineChanges();
+  assert.equal(render().notice, "heldDeclined");
+  delete order.proposal;
+  order.packing = { pending: true, decision: "decline", followUp };
+  order.revision++;
+  assert.equal(render("stale").cancelOrder, undefined);
+  const page = render();
+  assert.ok(page.changeOrder && page.cancelOrder);
+  assert.equal(page.cancelPurchase, undefined);
+  assert.equal(page.acceptAmount, undefined);
+  assert.equal(page.declineChanges, undefined);
+  page.cancelOrder();
+  await render().cancelPurchase({});
+  assert.deepEqual(
+    commands.map(({ decision, expectedRevision }) => [
+      decision,
+      expectedRevision
+    ]),
+    [
+      ["decline", 3],
+      ["cancel", 4]
+    ]
+  );
+  assert.equal(render().changeOrder, undefined);
+  assert.equal(render().notice, "orderCancelled");
+});
+
 test("a proposal answer returns keyboard focus once, notices expire and background updates never take focus", async (t) => {
   const { walk } = await import("./support/contact-form.mjs");
   const runner = createHookRunner();

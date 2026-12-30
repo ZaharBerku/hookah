@@ -38,9 +38,15 @@ export const pricePending = ({
   packingState === "estimated" ||
   packingState === "unknown";
 
-export function Settlement({ money }: { money: OrderSummary["money"] }) {
+export function Settlement({
+  money,
+  cancelled = false
+}: {
+  money: OrderSummary["money"];
+  cancelled?: boolean;
+}) {
   const t = useTranslations("Orders");
-  const pending = pricePending(money);
+  const pending = !cancelled && pricePending(money);
   const verifying = money.awaitingPaymentVerification;
   return (
     <span className="flex flex-wrap gap-x-4 gap-y-1">

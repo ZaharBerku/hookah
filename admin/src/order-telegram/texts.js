@@ -85,6 +85,8 @@ const PAYMENT_HEADER = {
   refundDue: (amount) => `повернути ${amount} грн`,
   due: (amount) => `доплата ${amount} грн`,
   pending: "суму не погоджено",
+  packingAction: "перевір пакування в картці",
+  noCall: "без дзвінка",
   contents: "перевір комплектацію",
   paid: `${PAYMENT_EMOJI.paid} оплачено`,
   full: `${PAYMENT_EMOJI.refund} гроші повернуто`,

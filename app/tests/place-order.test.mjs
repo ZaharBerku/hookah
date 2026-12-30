@@ -1610,7 +1610,8 @@ test("the sweep looks for new reserved orders and for claimed ones in any status
   }
   assert.match(fresh, /notifyClaimedAt: \{null: true\}/);
   assert.match(fresh, /stockReserved: \{eq: true\}/);
-  assert.match(fresh, /orderStatus: \{eq: "В обробці"\}/);
+  assert.match(fresh, /orderStatus: \{in: \["В обробці", "Підтверджено"\]\}/);
+  assert.doesNotMatch(fresh + claimed, /contactMode|checkoutVersion/);
   assert.match(fresh, /sort: "createdAt:asc"/);
   assert.match(claimed, /notifyClaimedAt: \{notNull: true\}/);
   assert.doesNotMatch(claimed, /orderStatus: \{/);

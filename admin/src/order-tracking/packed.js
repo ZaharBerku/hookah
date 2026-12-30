@@ -32,8 +32,13 @@ async function packingAssignment(strapi, context, shipments, command, parcels) {
   const available = parcels.filter((parcel) => !occupied.has(parcel.parcelId));
   // A known label follows its parcel across slots. Replacement preserves the outgoing parcel.
   const known = assigned.get(ttn) ?? (kind === "replace" && current ? assigned.get(current.ttn) : null);
-  const parcel = known ? available.find((item) => item.parcelId === known) :
+  let parcel = known ? available.find((item) => item.parcelId === known) :
     available.length === 1 ? available[0] : parcels[slot - 1];
+  if (!known && positions && occupied.has(parcel?.parcelId)) {
+    const matches = available.filter((item) => isDeepStrictEqual(positionsOf(item), positions));
+    if (matches.length !== 1) return null;
+    [parcel] = matches;
+  }
   if (!parcel || occupied.has(parcel.parcelId) || (positions && !isDeepStrictEqual(positions, positionsOf(parcel)))) return null;
   const { parcelId } = parcel;
   const actionKey = labelKey(orderDocumentId, parcels, ttn);

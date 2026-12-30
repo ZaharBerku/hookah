@@ -18,7 +18,7 @@ const conflict = () => { throw new AccountError(409, "STALE_ORDER"); };
 const inputs = (parcels) => parcels?.map(({ parcelId, allocations, costKop, paidBy }) =>
   ({ parcelId, allocations, costKop, paidBy }));
 
-async function packingView(strapi, current, sale, context, money) {
+async function packingView(strapi, current, sale, context, money, dispatched = false) {
   const { quote, privateTerms } = sale;
   const latest = await latestProposal(strapi, current.documentId);
   const optional = latest?.state === "pending" && latest.payload.command.kind !== "packing" && !latest.payload.missing?.length;
@@ -34,12 +34,13 @@ async function packingView(strapi, current, sale, context, money) {
       lines: quote.lines.map(({ lineId, quantity, benefitLabel }, index) => ({
         lineId, quantity, name: current.order[index].name, chargeable: benefitLabel === "at_cost",
       })),
-      canEdit: personal && !locked && (!latest || latest.state !== "pending" || latest.payload.command.kind === "packing"),
+      canEdit: (personal || !!parcels) && !locked && (!latest || latest.state !== "pending" || latest.payload.command.kind === "packing"),
       canWithdraw: optional && !locked,
-      canCheck: !locked && !held && finalPrice(quote) && current.orderStatus === STATUS.confirmed && current.stockReserved &&
+      canCheck: (!locked || dispatched) && !held && finalPrice(quote) && current.orderStatus === STATUS.confirmed && current.stockReserved &&
         current.checkedRevision !== current.contentRevision && (quote.requiresCheck || personal),
       state: latest?.state === "superseded" ? latest.state : latest?.payload.decision ?? latest?.state ?? null,
-      reconcile: !!(latest?.payload.reconcile || (["basketDispatched", "orderDone"].includes(locked) && (held || current.checkedRevision !== current.contentRevision))),
+      reconcile: !!(latest?.payload.reconcile || (["basketDispatched", "orderDone"].includes(locked) &&
+        (held || (!dispatched && current.checkedRevision !== current.contentRevision)))),
       proposedTotalKop: latest?.state === "pending" ? latest.payload.proposal.totalKop : null,
     },
     ...(parcels && { packingCostKop: parcels.reduce((sum, parcel) => sum + expense(parcel), 0) }),
@@ -63,7 +64,8 @@ async function settlePacking(strapi, context, next, actor) {
 async function recordPacking({ strapi, staffId }, context, sale, parcels, latest) {
   const { row, orders: { columns: c } } = context;
   const { quote, privateTerms } = sale;
-  if (!quote.lines.some(atCost) || (latest?.state === "pending" && latest.payload.command.kind !== "packing")) conflict();
+  const personal = quote.lines.some(atCost);
+  if ((!personal && !privateTerms.parcels) || (latest?.state === "pending" && latest.payload.command.kind !== "packing")) conflict();
   const allocation = normalizeParcels(quote.lines, parcels);
   const totals = calculatePacking(quote.lines, allocation);
   const same = isDeepStrictEqual(allocation, inputs(privateTerms.parcels));
@@ -75,6 +77,10 @@ async function recordPacking({ strapi, staffId }, context, sale, parcels, latest
   const terms = { ...privateTerms, parcels: measured };
   const { packingPending, ...previous } = quote;
   const order = parseOrderItems(row[c.order]);
+  if (!personal) {
+    await settlePacking(strapi, context, { order, quote, privateTerms: terms }, "admin");
+    return { ...totals, proposalId: null };
+  }
   const next = {
     privateTerms: terms,
     quote: { ...previous, ...totals, minimumLost: !!quote.minimumLost, requiresCheck: true, previousTotalKop: quote.totalKop },
@@ -86,7 +92,8 @@ async function recordPacking({ strapi, staffId }, context, sale, parcels, latest
   };
   const regular = ordinaryPricing(next);
   const ordinary = totals.totalKop > regular.quote.totalKop ? regular : null;
-  if (ordinary || quote.totalKop === null || totals.totalKop > quote.totalKop) {
+  const chosen = ordinary && isDeepStrictEqual(privateTerms.declinedOrdinary, ordinary.quote);
+  if ((ordinary && !chosen) || quote.totalKop === null || totals.totalKop > quote.totalKop) {
     await commitPricing(strapi, context, {
       privateTerms: terms, quote: { ...quote, requiresCheck: true, packingPending: true },
     });
@@ -104,7 +111,7 @@ async function recordPacking({ strapi, staffId }, context, sale, parcels, latest
 async function packingAction(manager, context, sale, current, input, view) {
   const { strapi, staffId } = manager;
   const { orderId, trx, orders } = context;
-  if (!current.stockReserved || await basketRefusal(strapi, context)) conflict();
+  if (!current.stockReserved || (input.kind !== "checkContents" && await basketRefusal(strapi, context))) conflict();
   const latest = await latestProposal(strapi, current.documentId);
   if (input.kind === "recordPacking") return recordPacking(manager, context, sale, input.parcels, latest);
   if (input.kind === "checkContents") {

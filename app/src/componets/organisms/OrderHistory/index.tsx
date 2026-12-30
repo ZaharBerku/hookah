@@ -29,6 +29,7 @@ type Selected = { ref: string; sessionVersion?: string };
 function Summary({ order }: { order: Item }) {
   const t = useTranslations("Orders");
   const { goodsKop, packingKop, totalKop } = order.money;
+  const cancelled = order.statusCode === "cancelled";
   return (
     <>
       <span className="flex flex-col items-start gap-1">
@@ -57,7 +58,7 @@ function Summary({ order }: { order: Item }) {
             · {t("moreItems", { count: order.itemCount - order.items.length })}
           </>
         )}
-        {order.money.packingState === "estimated" && (
+        {!cancelled && order.money.packingState === "estimated" && (
           <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
             <span>
               {t("packingEstimate")} <Money value={packingKop} />
@@ -67,7 +68,7 @@ function Summary({ order }: { order: Item }) {
             </span>
           </span>
         )}
-        {order.money.packingState === "unknown" && (
+        {!cancelled && order.money.packingState === "unknown" && (
           <span className="block">{t("packingUnknown")}</span>
         )}
         {packingKop !== null && !pricePending(order.money) && (
@@ -80,7 +81,9 @@ function Summary({ order }: { order: Item }) {
             </span>
           </span>
         )}
-        {order.money.paidKop != null && <Settlement money={order.money} />}
+        {order.money.paidKop != null && (
+          <Settlement money={order.money} cancelled={cancelled} />
+        )}
       </span>
       <span className="col-span-2 flex items-center gap-3 font-bold md:col-span-1 md:justify-end">
         <span className="sr-only">

@@ -167,6 +167,20 @@ test("order lists show the goods, one packing charge and the accepted cost total
       assert.match(text, /total\s*266,90 ₴/);
       assert.equal(text.match(/20 ₴/g).length, 1);
     }
+    for (const packingState of ["estimated", "unknown"]) {
+      const item = data.items[0];
+      Object.assign(item, { active: false, statusCode: "cancelled" });
+      item.money = { ...money, packingState, paidKop: 0, collectibleKop: 0 };
+      const html = renderToStaticMarkup(
+        createElement(OrderHistory, { sessionVersion })
+      );
+      assert.match(html, /status.cancelled/);
+      assert.doesNotMatch(
+        html,
+        /pendingAmount|packingUnknown|packingEstimate|estimatedTotal/
+      );
+    }
+    data.items[0] = { ...list.items[0], money };
   }
 });
 
@@ -576,6 +590,18 @@ test("customer settlement shows exact money without requesting a returned amount
   const { renderToStaticMarkup } = await import("react-dom/server");
   const { createLoader } = await import("./support/load-tsx.mjs");
   const { orderDetail } = load(resolve(src, "lib/orderView.ts"));
+  const followUp = { proposalId: "P".repeat(43), sessionVersion };
+  const packing = {
+    checked: false,
+    pending: true,
+    decision: "decline",
+    previousTotalKop: null,
+    followUp
+  };
+  assert.deepEqual(
+    orderDetail.parse({ ...detail, packing }).packing.followUp,
+    followUp
+  );
   for (const locale of ["uk", "ru"]) {
     const { Settlement } = createLoader({
       "next-intl": {

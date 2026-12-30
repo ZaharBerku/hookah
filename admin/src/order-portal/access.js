@@ -7,7 +7,7 @@ const { runLockedOrder, ORDER_UID } = require("../api/order/utils/order-stock");
 const { pendingProposal } = require("./changes");
 const { checkoutOwnerKey } = require("./checkout");
 const { transferWindow } = require("./delivery");
-const { handoff, blocksDispatch, latestProposal } = require("./fulfillment");
+const { handoff, blocksDispatch, canFollowUp, latestProposal } = require("./fulfillment");
 const { readPayments } = require("./settlement");
 const { readPricing } = require("../customer-account/pricing-snapshot");
 const { orderAccess, presentOrder } = require("./presentation");
@@ -104,8 +104,8 @@ async function orderView(strapi, trx, actor, order) {
       snapshot.privateTerms.ownerKey !== checkoutOwnerKey(order, actor.customerId)) return view;
   const proposal = await pendingProposal(strapi, order, tracking, events);
   const latest = snapshot.quote.requiresCheck && await latestProposal(strapi, order.documentId);
-  const transfer = transferWindow(strapi, order, snapshot.quote, view.money,
-    tracking.shipments.length || events.some(handoff) || blocksDispatch(latest));
+  const tracked = tracking.shipments.length || events.some(handoff);
+  const transfer = transferWindow(strapi, order, snapshot.quote, view.money, tracked || blocksDispatch(latest));
   return {
     ...view,
     ...(transfer && { transfer: { ...transfer, sessionVersion: actor.sessionVersion } }),
@@ -113,6 +113,9 @@ async function orderView(strapi, trx, actor, order) {
       packing: {
         checked: order.checkedRevision === order.contentRevision,
         pending: !!snapshot.quote.packingPending,
+        ...(!tracked && snapshot.quote.packingPending && canFollowUp(latest, order) && {
+          followUp: { proposalId: latest.proposalId, sessionVersion: actor.sessionVersion },
+        }),
         decision: latest?.state === "superseded" ? null : latest?.payload?.decision ?? null,
         previousTotalKop: snapshot.quote.previousTotalKop ?? null,
       },

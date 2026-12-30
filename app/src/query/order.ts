@@ -1,5 +1,7 @@
 import { gql } from "@apollo/client";
 
+import orderUk from "../../messages/order-uk.json";
+
 export const CREATE_ORDER_MUTATION = gql`
   mutation CreateOrder($data: OrderInput!) {
     createOrder(data: $data) {
@@ -92,7 +94,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
         notifyClaimedAt: { null: true }
         stockReserved: { eq: true }
         idempotencyKey: { notNull: true }
-        orderStatus: { eq: "В обробці" }
+        orderStatus: { in: ${JSON.stringify([orderUk.processing, orderUk.confirmed])} }
       }
       sort: "createdAt:asc"
       pagination: { limit: $limit }
@@ -118,6 +120,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
           notifiedAt
           notifyClaimedAt
           status: orderStatus
+          statusChangedBy
         }
       }
     }
@@ -151,6 +154,7 @@ export const GET_UNNOTIFIED_ORDERS_QUERY = gql`
           notifiedAt
           notifyClaimedAt
           status: orderStatus
+          statusChangedBy
         }
       }
     }
@@ -185,6 +189,7 @@ export const GET_ORDER_BY_DOCUMENT_ID_QUERY = gql`
           notifyClaimedAt
           postedAt
           status: orderStatus
+          statusChangedBy
           createdAt
         }
       }

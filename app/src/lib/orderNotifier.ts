@@ -10,9 +10,21 @@ import orderUk from "../../messages/order-uk.json";
 
 // Strapi GraphQL answers with the transliterated enum name, the database keeps the label.
 const OPEN_STATUSES = new Set([orderUk.processing, "V_obrobczi"]);
+const CONFIRMED_STATUSES = new Set([orderUk.confirmed, "Pidtverdzheno"]);
 
-export const isOpenOrder = (status: unknown) =>
-  OPEN_STATUSES.has(status as string);
+export const isOpenOrder = ({
+  status,
+  statusChangedBy,
+  stockReserved
+}: {
+  status: string;
+  statusChangedBy?: string | null;
+  stockReserved?: boolean | null;
+}) =>
+  OPEN_STATUSES.has(status) ||
+  (CONFIRMED_STATUSES.has(status) &&
+    statusChangedBy === "system" &&
+    stockReserved === true);
 
 export type GraphqlOptions = { recovery?: boolean };
 
@@ -91,6 +103,7 @@ export const buildStoredOrderPosts = (
 ) =>
   buildOrderPosts({
     orderId: String(orderId),
+    confirmed: CONFIRMED_STATUSES.has(stored.status ?? stored.orderStatus),
     firstName: stored.name,
     lastName: stored.lastName ?? "",
     city: stored.address,
@@ -202,7 +215,7 @@ export const createOrderNotifier = (deps: NotifierDeps) => {
       if (state.markFailed || !deps.canSweep?.()) break;
       const outcome = await notify(attributes, String(id), {
         finishOnly:
-          !isOpenOrder(attributes.status) || attributes.stockReserved !== true
+          !isOpenOrder(attributes) || attributes.stockReserved !== true
       });
       if (outcome === "sent") summary.sent += 1;
       else if (outcome === "failed") summary.failed += 1;

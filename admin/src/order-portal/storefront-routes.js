@@ -50,7 +50,7 @@ const operations = {
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: Number(saved.receipt.transaction_id), ...(saved.replayed && { notifiedAt: { $null: true } }) },
       select: ["documentId", "name", "lastName", "phoneNumber", "address", "department", "deliveryType", "street",
-        "house", "apartment", "order", "originalItems", "promocode", "promocodeDiscount", "notifiedAt"],
+        "house", "apartment", "order", "originalItems", "promocode", "promocodeDiscount", "notifiedAt", "orderStatus"],
     });
     return order ? { ...saved, notification: order } : saved;
   },

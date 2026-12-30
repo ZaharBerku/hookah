@@ -26,8 +26,8 @@ const paymentChange = ({ action, amount }, order, total) => {
   return { data: { refund: REFUND.partial, refundAmount: amount }, notice: "partial" };
 };
 
-async function applyMarker(strapi, context, quote, { action, amount }, messageId) {
-  const state = await paymentState(strapi, context, quote);
+async function applyMarker(strapi, context, sale, { action, amount }, messageId) {
+  const state = await paymentState(strapi, context, sale);
   const { paidKop, refundedKop } = state.money;
   const total = paidKop / 100;
   const reject = (refusal) => ({ outcome: "rejected", statusSet: "rejected", refusal, total });
@@ -53,7 +53,7 @@ async function applyMarker(strapi, context, quote, { action, amount }, messageId
 
 const applyPayment = async (strapi, context, order, command, messageId) => {
   const sale = await currentSale(strapi, context);
-  if (sale) return applyMarker(strapi, context, sale.quote, command, messageId);
+  if (sale) return applyMarker(strapi, context, sale, command, messageId);
   const { trx, orders } = context;
   const total = orderAmounts(parseOrderItems(order.order)).amountWithDiscount;
   const { data, notice, refusal } = paymentChange(command, order, total);

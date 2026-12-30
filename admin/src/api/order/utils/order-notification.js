@@ -11,7 +11,6 @@ const {
   withOrder,
 } = require("../../../order-telegram/delivery");
 const { registerInTransaction } = require("../../../order-telegram/post-registration");
-const { STATUS } = require("./order-domain");
 
 const NOTHING_FOUND = { found: false, marked: false };
 
@@ -42,7 +41,7 @@ const claimOrderNotification = async (strapi, orderId, now = new Date()) => {
   const result = await withOrder(strapi, orderId, async (context) => {
     const { order, save } = context;
     const notified = Boolean(order.notifiedAt);
-    const free = !notified && order.reserved === true && order.status === STATUS.processing &&
+    const free = !notified && order.reserved === true && order.open &&
       !isStarted(order.delivery) && !isLeased(order, now);
     const recovered = free ? await recoverPosted(context, orderId, now) : 0;
     const claimed = free && recovered === 0;

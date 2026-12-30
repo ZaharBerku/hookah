@@ -2,6 +2,7 @@
 
 const { errors } = require("@strapi/utils");
 const { ORDER_UID, ERROR_CODES } = require("./order-stock");
+const { STATUS, AUTO_CONFIRMED } = require("./order-domain");
 const { isApiToken } = require("../../../net/request-gate");
 const { portalCall } = require("../../../order-portal/types");
 
@@ -22,7 +23,15 @@ const guardPortalOrders = (strapi) => {
   const visible = ({ params }) => {
     const ctx = strapi.requestContext.get();
     if (ctx?.state?.route?.info?.type !== "content-api" || portalCall.getStore()) return;
-    if (staffDelivery(ctx, params.where)) return;
+    if (staffDelivery(ctx, params.where)) {
+      if (ctx.path === "/graphql" && params.where.notifyClaimedAt?.$null === true) {
+        // Apply private eligibility before pagination. Started deliveries can finish in any status.
+        params.where = { $and: [params.where, { $or: [
+          { orderStatus: STATUS.processing }, { ...AUTO_CONFIRMED, stockReserved: true, postedAt: { $null: true } },
+        ] }] };
+      }
+      return;
+    }
     params.where = { $and: [params.where ?? {}, { checkoutVersion: { $null: true } }] };
   };
   strapi.db.lifecycles.subscribe({

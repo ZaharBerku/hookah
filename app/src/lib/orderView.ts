@@ -117,6 +117,7 @@ export const orderDetail = summary.extend({
     .object({
       checked: z.boolean(),
       pending: z.boolean(),
+      followUp: z.object({ proposalId: reference, sessionVersion }).optional(),
       previousTotalKop: count.nullable(),
       decision: z
         .enum(["accept", "decline", "ordinary", "change", "cancel"])

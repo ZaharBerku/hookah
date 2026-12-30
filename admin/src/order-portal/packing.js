@@ -30,6 +30,7 @@ function normalizeParcels(lines, parcels) {
     return { parcelId, allocations, costKop, paidBy };
   });
   if ([...remaining.values()].some((quantity) => quantity !== 0)) invalid();
+  if (!kop(result.reduce((total, parcel) => total + expense(parcel), 0))) invalid();
   return result;
 }
 
@@ -47,8 +48,6 @@ function calculatePacking(lines, parcels, estimate) {
   if (!charged.size) return totals("none", 0);
   if (parcels === undefined) return kop(estimate) && estimate > 0 ? totals("estimated", estimate) : totals("unknown", null);
   const normalized = normalizeParcels(lines, parcels);
-  const cost = normalized.reduce((total, parcel) => total + expense(parcel), 0);
-  if (!kop(cost)) invalid();
   return totals("final", parcelCharges(lines, normalized).reduce((total, part) => total + part.packingKop, 0));
 }
 

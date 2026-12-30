@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
-import { CANCELLED, CONFIRMED, ORDER_UID, SHIPPED } from "./order-fixtures.mjs";
+import { CANCELLED, CONFIRMED, DONE, ORDER_UID, SHIPPED } from "./order-fixtures.mjs";
 import { claimsApp } from "./support/claims.mjs";
 import { consent, priceFixture } from "./support/customer-pricing.mjs";
 import { createPricedSheet } from "./support/priced-sheet.mjs";
@@ -20,14 +20,14 @@ after(() => app?.stop());
 const portion = (lineId, quantity = 1) => ({ lineId, quantity });
 const pack = (parcelId, costKop, allocations, paidBy = "store") => ({ parcelId, costKop, allocations, paidBy });
 
-async function basket({ floor = false, unknown = false, paymentMethod = "cod", usePromo = false } = {}) {
+async function basket({ floor = false, unknown = false, paymentMethod = "cod", usePromo = false, mixed = false } = {}) {
   const { f, strapi } = app;
   const fixture = await priceFixture(app);
   const { buyer, quoteFor, rule, coal, other, token } = fixture;
   await rule("at_cost");
   await f.products().where({ document_id: coal.documentId }).update({ purchase_price: 300 });
   await f.products().where({ document_id: other.documentId }).update({ purchase_price: 200 });
-  const items = fixture.items.slice(0, 2);
+  const items = fixture.items.slice(0, mixed ? 3 : 2);
   if (unknown) items.shift();
   if (floor) {
     const product = await f.createProduct({ name: "Low", ruName: "Low", price: 200, purchasePrice: 194.05, stock: 20 });
@@ -303,7 +303,7 @@ async function packingTracking({ id }) {
     assert.equal(pending.outcome, "pending");
     assert.equal((await track(pending.text.match(/confirm [a-f0-9]+$/)[0])).outcome, "tracking");
   };
-  const observe = async (codes) => {
+  const observe = async (codes, phone) => {
     const previous = strapi.config.get("order-tracking");
     strapi.config.set("order-tracking", { mode: "live", apiKey: "test", verified: true });
     try {
@@ -312,7 +312,7 @@ async function packingTracking({ id }) {
         fetchImpl: async (_, options) => {
           const { Documents } = JSON.parse(options.body).methodProperties;
           return Response.json({ success: true, data: Documents.map(({ DocumentNumber, Phone }, i) => ({
-            Number: DocumentNumber, PhoneRecipient: Phone, StatusCode: String(codes[i]),
+            Number: DocumentNumber, PhoneRecipient: phone ?? Phone, StatusCode: String(codes[i]),
             OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "", DateCreated: "18-12-2026 13:00:00",
             RecipientDateTime: codes[i] === 9 ? "20.12.2026 12:00:00" : "",
           })) });
@@ -327,6 +327,134 @@ async function packingTracking({ id }) {
   const number = () => String(99000000000000 + ++messageId);
   return { track, correct, observe, first: number(), second: number(), third: number() };
 }
+
+async function checkedParcels(split = false) {
+  const sale = await (await basket()).reserve();
+  const { record, one, decide, read, staff, current, documentId } = sale;
+  const tracking = await packingTracking(sale);
+  await record(1, split ? sale.split : one(1500));
+  if (split) await decide((await read()).proposal);
+  await staff("checkContents", (await current()).revision);
+  const { track, first, second } = tracking;
+  assert.equal((await track(split ? "1/2 " + first : first)).outcome, "tracking");
+  if (split) assert.equal((await track("2/2 " + second)).outcome, "tracking");
+  const ledger = async () => (await app.strapi.db.query("api::order-payment-entry.order-payment-entry").findMany({
+    where: { orderDocumentId: documentId }, orderBy: { id: "asc" },
+  })).map((row) => [row.kind, Number(row.amountKop)]);
+  const edit = (data) => app.f.updateOrder(sale.order, data);
+  return { ...sale, ...tracking, ledger, edit };
+}
+
+test("a corrected recipient after handoff requires fresh carrier evidence and collects once", async () => {
+  const { edit, observe, ledger, read, current, staff } = await checkedParcels();
+  assert.equal(await observe([5]), "shipped");
+  await edit({ lastName: "Corrected" });
+  assert.equal((await read()).parcels[0].ttn, undefined);
+  assert.equal(await observe([9], "380671111111"), "problem");
+  assert.deepEqual(await ledger(), []);
+  await edit({ lastName: "Verified" });
+  assert.equal(await observe([9]), "done");
+  await observe([9]);
+  assert.deepEqual(await ledger(), [["collection", 81500]]);
+  assert.equal((await current()).orderStatus, DONE);
+  assert.equal((await staff()).money.paid, true);
+});
+
+test("a corrected recipient after dispatch permits manual completion and actual payment", async () => {
+  const { edit, observe, staff, current, ledger } = await checkedParcels();
+  assert.equal(await observe([5]), "shipped");
+  await edit({ lastName: "Corrected" });
+  await edit({ orderStatus: DONE });
+  assert.deepEqual(await ledger(), []);
+  await staff("payment", (await current()).revision, { amountKop: 81500 });
+  assert.deepEqual(await ledger(), [["payment", 81500]]);
+});
+
+test("a partial handoff preserves checked allocations across a correction and cancellation", async () => {
+  const { edit, observe, ledger, staff, current, ship, correct } = await checkedParcels(true);
+  assert.equal(await observe([5, 1]), "waiting");
+  await edit({ lastName: "Corrected" });
+  await assert.rejects(ship(), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+  await observe([9, 1]);
+  assert.deepEqual(await ledger(), [["collection", 32000]]);
+  await edit({ orderStatus: CANCELLED });
+  await edit({ orderStatus: CONFIRMED });
+  await correct("resume");
+  await observe([9, 5]);
+  assert.equal((await staff()).packing.canEdit, false);
+  assert.equal(await observe([9, 9]), "done");
+  assert.equal((await current()).paid, true);
+  assert.deepEqual(await ledger(), [["collection", 32000], ["collection", 51500]]);
+});
+
+test("a later contents check cannot erase an earlier verified handoff during a second correction", async () => {
+  const { edit, observe, ledger, staff, current, ship } = await checkedParcels(true);
+  assert.equal(await observe([5, 1]), "waiting");
+  await edit({ lastName: "Corrected" });
+  assert.equal((await staff()).packing.canCheck, true);
+  await staff("checkContents", (await current()).revision);
+  await edit({ lastName: "Verified" });
+  await assert.rejects(ship(), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+  await observe([9, 1]);
+  assert.deepEqual(await ledger(), [["collection", 32000]]);
+  await observe([9, 9]);
+  assert.deepEqual(await ledger(), [["collection", 32000], ["collection", 51500]]);
+});
+
+test("an unverified label cannot preserve payment or dispatch permissions on a recipient edit", async () => {
+  const { edit, observe, staff, ship, current, ledger, documentId } = await checkedParcels();
+  assert.equal(await observe([5], "380671111111"), "problem");
+  await edit({ lastName: "Corrected" });
+  await assert.rejects(ship(), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+  assert.equal((await app.admin("order-money", { documentId, kind: "payment", actionId: randomUUID(),
+    expectedRevision: (await current()).revision, amountKop: 5 })).status, 400);
+  assert.equal((await staff()).packing.checked, false);
+  assert.deepEqual(await ledger(), []);
+});
+
+test("ordinary terms allow measured parcels to change without moving the agreed sale", async () => {
+  const sale = await (await basket({ usePromo: true })).reserve();
+  const { record, split, one, read, decide, staff, current, snapshot } = sale;
+  const { track, first, observe } = await packingTracking(sale);
+  await record(1, [{ ...split[0], costKop: 40000 }, split[1]]);
+  await decide((await read()).proposal, "ordinary");
+  const ordinary = await snapshot((await current()).contentRevision);
+  await staff("checkContents", (await current()).revision);
+  assert.equal((await app.admin("order-money", {
+    documentId: sale.documentId, expectedRevision: (await current()).revision, kind: "recordPacking", actionId: randomUUID(),
+    parcels: [{ ...split[0], costKop: Number.MAX_SAFE_INTEGER }, split[1]],
+  })).status, 400);
+  const revised = await record((await current()).revision, one(2150));
+  assert.equal(revised.packing.canEdit, true);
+  assert.equal(revised.proposalId, null);
+  assert.equal(revised.packingCostKop, 2150);
+  assert.equal((await current()).checkedRevision, null);
+  assert.deepEqual((await snapshot((await current()).contentRevision)).quote, ordinary.quote);
+  assert.equal((await read()).money.packingKop, 0);
+  assert.equal((await track(first)).outcome, "rejected");
+  await staff("checkContents", revised.revision);
+  assert.equal((await track(first)).outcome, "tracking");
+  assert.equal(await observe([9]), "done");
+  assert.equal((await read()).money.paidKop, 118700);
+});
+
+test("an explicit personal choice keeps a decrease over the same ordinary alternative", async () => {
+  const { record, read, decide, one, staff, current } = await (await basket({ floor: true })).reserve();
+  await record(1, one(2000));
+  const { proposal } = await read();
+  assert.equal(proposal.ordinary.totalKop, 20000);
+  await decide(proposal);
+  await staff("checkContents", (await current()).revision);
+  for (const cost of [1500, 1300]) {
+    const updated = await record((await current()).revision, one(cost));
+    assert.equal(updated.proposalId, null);
+    assert.equal(updated.packing.canCheck, true);
+    assert.equal((await read()).money.totalKop, 19405 + cost);
+    assert.equal((await read()).proposal, undefined);
+  }
+  await record((await current()).revision, one(1700));
+  assert.equal((await read()).proposal.ordinary.totalKop, 20000);
+});
 
 for (const [issued, firstKop, secondKop] of [[1, 32000, 51500], [2, 51500, 32000]]) {
   test("split quantities follow the physical parcel through a corrected and moved waybill, first " + issued, async () => {
@@ -504,4 +632,166 @@ test("recovery with only a private attempt key retains the original transfer and
   assert.equal(replay.body.noCall, true);
   assert.equal((await lookup({ city: "Other" })).status, 409);
   assert.equal((await lookup({}, false)).status, 409);
+});
+
+test("an unchecked sale remains held for staff after the last at-cost line is removed", async () => {
+  const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
+  const { id, record, one, decide, split, staff, current } = await (await basket({ mixed: true })).reserve();
+  await record(1, one(1500));
+  await staff("checkContents", 2);
+  const { proposal } = await changeOrderItems(app.strapi, id, {
+    kind: "remove", reason: "client_refused",
+    lines: [{ position: split[0].allocations[0].lineId, quantity: 2 },
+      { position: split[1].allocations[1].lineId, quantity: 1 }],
+  });
+  assert.equal((await decide(proposal)).status, 200);
+  const view = await staff();
+  assert.equal(view.packing.personal, false);
+  assert.deepEqual(view.packing.parcels, []);
+  assert.equal(view.paymentHeld, true);
+  await staff("checkContents", (await current()).revision);
+  assert.equal((await staff()).paymentHeld, false);
+  assert.equal((await staff("payment", (await current()).revision, { amountKop: 25000 })).money.paid, true);
+});
+
+for (const decision of ["change", "cancel"]) {
+  test("a simple packing decline allows only a fresh owner request to " + decision, async () => {
+    const { record, split, read, decide, other, current } = await (await basket()).reserve();
+    await record(1, split);
+    const { proposal } = await read();
+    assert.equal((await decide(proposal, "decline")).status, 200);
+    const declined = await read();
+    assert.equal(declined.proposal, undefined);
+    assert.equal(declined.packing.followUp.proposalId, proposal.proposalId);
+    const follow = { ...declined.packing.followUp, revision: declined.revision };
+    assert.equal((await decide(proposal, decision)).status, 409);
+    assert.equal((await decide(follow)).status, 409);
+    assert.equal((await decide(follow, decision, await app.account())).status, 403);
+    for (let i = 0; i < 2; i++) assert.equal((await decide(follow, decision)).status, 200);
+    assert.equal((await read()).packing.followUp, undefined);
+    assert.equal((await decide(follow, decision === "change" ? "cancel" : "change")).status, 409);
+    assert.equal((await current()).orderStatus, decision === "cancel" ? CANCELLED : CONFIRMED);
+    assert.deepEqual(await app.f.stock(other), Array(4).fill(decision === "cancel" ? 20 : 19));
+  });
+}
+
+test("a later packing offer invalidates all follow-up actions from the earlier decline", async () => {
+  const { record, split, read, decide, one } = await (await basket()).reserve();
+  await record(1, split);
+  const { proposal } = await read();
+  await decide(proposal, "decline");
+  const declined = await read();
+  await record(declined.revision, one(2700));
+  const current = await read();
+  assert.equal(current.packing.followUp, undefined);
+  for (const revision of [declined.revision, current.revision]) {
+    for (const action of ["change", "cancel", "accept", "ordinary"]) {
+      assert.equal((await decide({ ...proposal, revision }, action)).status, 409);
+    }
+  }
+  assert.equal((await decide(current.proposal)).status, 200);
+});
+
+test("a moved label leaves its old slot open only to unambiguous free positions", async () => {
+  const sale = await (await basket({ mixed: true })).reserve();
+  const { record, read, decide, staff, current, split } = sale;
+  const { track, first, second, third, correct } = await packingTracking(sale);
+  const a = split[0].allocations[0].lineId;
+  const b = split[1].allocations[1].lineId;
+  const c = sale.order.order.find((item) => item.compositeId === sale.pod.compositeId).lineId;
+  await record(1, [pack("a", 2000, [portion(a, 2)]), pack("b", 1000, [portion(b)]), pack("c", 100, [portion(c)])]);
+  await decide((await read()).proposal);
+  await staff("checkContents", (await current()).revision);
+  assert.equal((await track("1/3 " + first)).outcome, "tracking");
+  await correct("remove 1");
+  assert.equal((await track("2/3 " + first)).outcome, "tracking");
+  assert.equal((await track("1/3 " + second)).outcome, "rejected");
+  assert.equal((await track("1/3 " + second + ":" + a)).outcome, "rejected");
+  assert.equal((await track("1/3 " + second + ":" + b)).outcome, "tracking");
+  assert.equal((await track("3/3 " + third + ":" + b)).outcome, "rejected");
+  assert.equal((await track("3/3 " + third + ":" + c)).outcome, "tracking");
+});
+
+test("a moved label cannot select between two free parcels with the same positions", async () => {
+  const sale = await (await basket()).reserve();
+  const { record, read, decide, staff, current, split } = sale;
+  const { track, first, second, correct } = await packingTracking(sale);
+  const a = split[0].allocations[0].lineId;
+  const b = split[1].allocations[1].lineId;
+  await record(1, [pack("b", 1000, [portion(b)]), pack("a1", 1000, [portion(a)]), pack("a2", 1000, [portion(a)])]);
+  await decide((await read()).proposal);
+  await staff("checkContents", (await current()).revision);
+  assert.equal((await track("1/3 " + first)).outcome, "tracking");
+  await correct("remove 1");
+  assert.equal((await track("2/3 " + first)).outcome, "tracking");
+  assert.equal((await track("1/3 " + second + ":" + a)).outcome, "rejected");
+});
+
+test("only one sender can claim a new reserved noCall order without parts", async () => {
+  const { claimOrderNotification } = await import("../src/api/order/utils/order-notification.js");
+  const { id } = await (await basket()).reserve();
+  const claim = () => claimOrderNotification(app.strapi, id);
+  const results = await Promise.all([claim(), claim()]);
+  assert.equal(results.filter((result) => result.claimed).length, 1);
+});
+
+test("noCall recovery sends the correct pending staff post once with the original receipt", async () => {
+  const { join } = await import("node:path");
+  const { load, SRC } = await import("./support/storefront-modules.mjs");
+  const { createOrderNotifier } = load(join(SRC, "lib/orderNotifier.ts"));
+  const { claimDelivery, recordPart } = await import("../src/order-telegram/delivery.js");
+  const { postsOf } = await import("../src/order-telegram/post-reads.js");
+  const { fakeClient } = await import("./support/telegram-client.mjs");
+  const { strapi } = app;
+  strapi.orderTelegramClient = fakeClient();
+  strapi.config.set("order-telegram", { channelId: -100101, groupId: -100102 });
+  const { buyer, draft, token, reserve } = await basket({ paymentMethod: "transfer" });
+  const submit = async () => (await app.post("submit", {
+    checkout: draft.checkout, sessionDigest: draft.guest, customerSessionDigest: buyer.sessionDigest,
+  }, token)).body;
+  const first = await submit();
+  const id = Number(first.receipt.transaction_id);
+  const messages = [];
+  const notify = () => createOrderNotifier({
+    delivery: {
+      claimNotification: (key, data) => claimDelivery(strapi, Number(key), data),
+      recordPart: (key, data) => recordPart(strapi, Number(key), data),
+      timeLeft: () => 60000, callMs: 2000,
+      sendPart: async (text) => { messages.push(text); return ++messageId; },
+    },
+  }).notifyOrder(first.notification, id);
+  const recovered = await submit();
+  assert.deepEqual(recovered.receipt, first.receipt);
+  assert.deepEqual(recovered.notification, first.notification);
+  await Promise.all([notify(), notify()]);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /^👌 Підтверджено.*без дзвінка.*суму не погоджено/);
+  assert.match(messages[0], /пакування.*картці/i);
+  assert.match(messages[0], /Зарезервовані товари.*800 грн/);
+  assert.doesNotMatch(messages[0], /До сплати/);
+  assert.equal((await submit()).notification, undefined);
+  await strapi.db.settleTransactionHooks();
+  assert.equal((await postsOf(strapi, id)).length, 1);
+  const { refreshOrderHeader } = await import("../src/order-telegram/header.js");
+  const header = async () => {
+    await strapi.db.settleTransactionHooks();
+    await refreshOrderHeader(strapi, id);
+    const [post] = await postsOf(strapi, id);
+    const firstLine = post.text.split("\n")[0];
+    assert.match(firstLine, /^👌 Підтверджено · без дзвінка/);
+    assert.doesNotMatch(firstLine, /system/);
+    assert.ok(firstLine.length <= 120);
+    return firstLine;
+  };
+  assert.match(await header(), /суму не погоджено.*пакування.*картці/);
+  const { record, read, decide, split, staff } = await reserve();
+  await record(1, split);
+  await decide((await read()).proposal);
+  assert.match(await header(), /перевір комплектацію/);
+  await staff("checkContents", (await read()).revision);
+  assert.doesNotMatch(await header(), /не погоджено|перевір/);
+  await record((await read()).revision, [{ ...split[0], costKop: 2500 }, split[1]]);
+  const pending = await header();
+  assert.match(pending, /Чекаємо згоди/);
+  assert.doesNotMatch(pending, /перевір комплектацію/);
 });

@@ -39,9 +39,13 @@ function paymentLabels({ paid, refund, refundAmount, paidKop, refundedKop, colle
   ];
 }
 
-function formatHeader({ status, by = null, at = null, reason = null, payment, proposalState }) {
+function formatHeader({ status, by = null, at = null, reason = null, payment, proposalState, noCall = false }) {
   const labels = paymentLabels(payment).filter(Boolean);
-  const compose = () => [`${EMOJI_BY_STATUS[status]} ${status}`, reasonLabel(status, reason), ...labels, proposalLabel(proposalState)]
+  if (payment?.collectibleKop === null && !proposalState && [STATUS.processing, STATUS.confirmed].includes(status)) {
+    labels.push(PAYMENT_HEADER.packingAction);
+  }
+  const compose = () => [`${EMOJI_BY_STATUS[status]} ${status}`, noCall && PAYMENT_HEADER.noCall,
+    reasonLabel(status, reason), ...labels, proposalLabel(proposalState)]
     .filter(Boolean)
     .join(SEPARATOR);
   let head = compose();
@@ -52,7 +56,7 @@ function formatHeader({ status, by = null, at = null, reason = null, payment, pr
   if (!by && !at) return head;
   const time = at ? `${SEPARATOR}${formatTime(at)}` : "";
   if (head.length + time.length > HEADER_MAX) return head;
-  if (!by) return head + time;
+  if (noCall || !by) return head + time;
   const room = HEADER_MAX - head.length - SEPARATOR.length - time.length;
   const author = escapeWithin(by, Math.max(room, 0));
   return author ? `${head}${SEPARATOR}${author}${time}` : head + time;

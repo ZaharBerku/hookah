@@ -3,6 +3,7 @@
 const { readPricing } = require("../customer-account/pricing-snapshot");
 const { agreedMoney, readPayments } = require("../order-portal/settlement");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { AUTO_CONFIRMED } = require("../api/order/utils/order-domain");
 const { orderViewOf } = require("../api/order/utils/order-item-changes");
 const { staffProposalStates } = require("../order-portal/changes");
 const { TelegramError } = require("../telegram/client");
@@ -110,7 +111,7 @@ const readProjection = async (strapi, orderId, trx) => {
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
     select: ["id", "documentId", "checkoutVersion", "revision", "contentRevision", "checkedRevision", "order", "originalItems", "orderStatus",
-      "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
+      "statusChangedBy", "statusChangedAt", "statusCommentId", "contactMode", "cancelReason", "paid", "refund", "refundAmount"],
   });
   if (!order) return "gone";
   if (!Object.hasOwn(EMOJI_BY_STATUS, order.orderStatus ?? "")) return "unchanged";
@@ -119,12 +120,14 @@ const readProjection = async (strapi, orderId, trx) => {
   if (posts.length === 0) return "no-post";
   const sale = order.checkoutVersion === 2 && await readPricing(strapi, order.documentId, order.contentRevision);
   const payment = sale ? agreedMoney(order, sale.quote, (await readPayments(strapi, [order])).get(order.documentId)) : order;
-  if (sale && sale.quote.requiresCheck && order.contentRevision !== order.checkedRevision && order.orderStatus === STATUS.confirmed) {
+  if (sale && sale.quote.requiresCheck && !sale.quote.packingPending &&
+      order.contentRevision !== order.checkedRevision && order.orderStatus === STATUS.confirmed) {
     payment.needsCheck = true;
   }
   const header = formatHeader({
     status: order.orderStatus,
     proposalState: (await staffProposalStates(strapi, [order])).get(order.documentId),
+    noCall: Object.entries(AUTO_CONFIRMED).every(([field, value]) => order[field] === value),
     by: order.statusChangedBy,
     at: order.statusChangedAt ? new Date(order.statusChangedAt) : null,
     reason: order.cancelReason,

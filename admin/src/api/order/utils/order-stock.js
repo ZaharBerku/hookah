@@ -548,7 +548,7 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
       if (statusChanged && isDispatched(nextStatus) && actor !== "carrier" &&
           ((row[orders.columns.checkedRevision] != null && contactFields.some((field) =>
             Object.hasOwn(data, field) && !isDeepStrictEqual(row[orders.columns[field]], data[field]))) ||
-          await dispatchHeld(strapi, { row, orders }))) {
+          await dispatchHeld(strapi, { row, orders, completing: nextStatus === STATUS.done }))) {
         throw new errors.ValidationError("Review this order with a manager before dispatch or completion.", {
           code: ERROR_CODES.dispatchBlocked,
         });

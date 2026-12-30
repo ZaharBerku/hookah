@@ -202,7 +202,7 @@ async function addedPricing(strapi, trx, products, rows, sale) {
 }
 
 function revisedPricing(sale, nextLines, additions, reason) {
-  const { quote, privateTerms: { parcels, ...privateTerms } } = sale;
+  const { quote, privateTerms: { parcels, declinedOrdinary, ...privateTerms } } = sale;
   const lines = privateTerms.lines.concat(additions);
   const applicable = nextLines.reduce((total, line) => {
     const terms = lines[line.lineId - 1];

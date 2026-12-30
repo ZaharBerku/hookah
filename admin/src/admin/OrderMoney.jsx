@@ -62,7 +62,7 @@ function Settlement({ documentId, revision }) {
   const amountKop = orderAmountKop(amount);
   const packingKop = packing.trim() ? orderAmountKop(packing) : undefined;
   const byParcel = view.packing?.personal || view.packing?.parcels.length;
-  const held = byParcel && (!view.packing.checked || view.packing.proposedTotalKop != null);
+  const held = view.paymentHeld;
   const valid = kind === "payment" && held ? false : undo ? kind === "undoRefund" ? money.refundedKop > 0 : money.paidKop > 0 && !money.refundedKop
     : amountKop !== null && (kind === "packingCost" || (amountKop > 0 &&
       (kind === "payment" ? amountKop <= money.collectibleKop : amountKop <= money.netReceivedKop &&
@@ -136,13 +136,13 @@ function Settlement({ documentId, revision }) {
           {operations.filter((value) => !byParcel || value !== "packingCost").map((value) => <SingleSelectOption key={value} value={value}>{t(value)}</SingleSelectOption>)}
         </SingleSelect>
       </Field.Root>
-      {!undo && field(kind === "packingCost" ? "totalCost" : "amount", amount, setAmount)}
+      {!undo && !(kind === "payment" && held) && field(kind === "packingCost" ? "totalCost" : "amount", amount, setAmount)}
       {kind === "refund" && field("packing", packing, setPacking)}
       {kind === "refund" && money.collectibleKop > 0 && money.netReceivedKop > 0 && (
         <Typography textColor="neutral700">{t("advance")}</Typography>
       )}
       {undo && <Typography>{t("correction")}</Typography>}
-      {!valid && (amount || undo) && <Typography role="alert" textColor="danger600">{t("invalid")}</Typography>}
+      {!valid && !(kind === "payment" && held) && (amount || undo) && <Typography role="alert" textColor="danger600">{t("invalid")}</Typography>}
       {review ? (
         <>
           <Typography role="status">{t(kind)} · {print(undo ? money[kind === "undoRefund" ? "refundedKop" : "paidKop"] : amountKop)}</Typography>

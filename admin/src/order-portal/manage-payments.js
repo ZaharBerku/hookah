@@ -30,10 +30,11 @@ async function managePayment(manager, input) {
     if (!current || !["order", "orderStatus", "paid", "refund"].every((field) => checker.can.read(current, field))) throw denied();
     const sale = await currentSale(strapi, context);
     if (!sale) throw new AccountError(404, "NOT_PRICED");
-    const state = await paymentState(strapi, context, sale.quote);
+    const state = await paymentState(strapi, context, sale);
     const { revision } = current;
     const view = async (money = state.money, packingCostKop = state.totals.packingCostKop, version = revision) => ({
-      revision: version, money, packingCostKop, ...await packingView(strapi, current, sale, context, money),
+      revision: version, money, packingCostKop, paymentHeld: state.paymentHeld,
+      ...await packingView(strapi, current, sale, context, money, state.dispatched),
     });
     if (kind === undefined && Object.keys(input).length === 1) return view();
     const packing = packingActions.has(kind);

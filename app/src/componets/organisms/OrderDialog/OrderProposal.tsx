@@ -11,6 +11,7 @@ import { Money, linkClass } from "../OrderHistory/OrderFacts";
 type Result =
   | "offerAccepted"
   | "offerDeclined"
+  | "heldDeclined"
   | "changeRequested"
   | "orderCancelled"
   | "offerChanged"
@@ -28,8 +29,18 @@ export function OrderProposal({
   deny: () => void;
 }) {
   const t = useTranslations("Orders");
-  const { proposal, ref } = order;
-  const session = sessionVersion ?? proposal?.sessionVersion;
+  const { proposal, ref, packing } = order;
+  const held = !proposal && order.active && packing?.pending;
+  const followUp =
+    held &&
+    packing.decision === "decline" &&
+    packing.followUp &&
+    order.revision !== null
+      ? { ...packing.followUp, revision: order.revision }
+      : undefined;
+  const action = proposal ?? followUp;
+  const session = sessionVersion ?? action?.sessionVersion;
+  const actionId = action && action.proposalId + ":" + action.revision;
   const [cancelId, setCancelId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{
@@ -42,7 +53,8 @@ export function OrderProposal({
   useEffect(() => () => pending.current?.abort(), []);
   const closed =
     result &&
-    result.id === proposal?.proposalId &&
+    result.id === action?.proposalId &&
+    result.revision === action.revision &&
     result.notice !== "actionFailed";
   const showResult =
     result &&
@@ -58,14 +70,35 @@ export function OrderProposal({
       node.scrollIntoView({ block: "nearest" });
     }
   };
-  const showOffer = proposal && session && !closed;
-  if (!showResult && !showOffer) return null;
+  const showActions =
+    action &&
+    session &&
+    !closed &&
+    order.revision === action.revision &&
+    (!action.sessionVersion || session === action.sessionVersion);
+  const notice = showResult
+    ? result.notice
+    : held && packing.decision === "decline"
+      ? "heldDeclined"
+      : held && packing.decision === "change"
+        ? "changeRequested"
+        : null;
+  if (!notice && !showActions) return null;
+  const acceptLabel =
+    proposal &&
+    t(
+      proposal.kind
+        ? "acceptAmount"
+        : proposal.lines.length
+          ? "acceptChanges"
+          : "cancelPurchase"
+    );
   const decide = async (
     decision: "accept" | "decline" | "change" | "cancel" | "ordinary",
     trigger?: HTMLElement
   ) => {
-    if (pending.current || !proposal || !session) return;
-    const { proposalId, revision } = proposal;
+    if (pending.current || !action || !showActions || !session) return;
+    const { proposalId, revision } = action;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
@@ -99,7 +132,9 @@ export function OrderProposal({
             ? "changeRequested"
             : decision === "cancel"
               ? "orderCancelled"
-              : "offerDeclined";
+              : proposal?.kind
+                ? "heldDeclined"
+                : "offerDeclined";
     focus.current = Boolean(trigger && trigger === document.activeElement);
     setResult({ id: proposalId, revision, notice: message });
     reload();
@@ -110,17 +145,17 @@ export function OrderProposal({
       className="flex flex-col gap-3 border-t border-secondary pt-5"
       aria-busy={busy}
     >
-      {showResult && (
+      {notice && (
         <p
           role="status"
           tabIndex={-1}
           ref={focusNotice}
           className="scroll-my-6 focus-visible:outline-offset-4"
         >
-          {t(result.notice)}
+          {t(notice)}
         </p>
       )}
-      {showOffer && proposal && (
+      {showActions && proposal && (
         <>
           <h3 className="text-base-lg font-bold">
             {t(proposal.kind ? "packingOffer" : "proposal")}
@@ -277,8 +312,12 @@ export function OrderProposal({
           ) : (
             <p>{t("noGoods")}</p>
           )}
+        </>
+      )}
+      {showActions && (
+        <>
           <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {!proposal.unavailable && (
+            {proposal && !proposal.unavailable && (
               <Button
                 type="button"
                 className="flex-wrap gap-x-2 px-5"
@@ -286,17 +325,16 @@ export function OrderProposal({
                 aria-disabled={busy}
                 onClick={(event) => decide("accept", event?.currentTarget)}
               >
-                {t(
-                  proposal.kind
-                    ? "acceptAmount"
-                    : proposal.lines.length
-                      ? "acceptChanges"
-                      : "cancelPurchase"
+                {proposal.ordinary ? (
+                  <>
+                    {acceptLabel} <Money value={proposal.totalKop} />
+                  </>
+                ) : (
+                  acceptLabel
                 )}
-                {proposal.ordinary && <Money value={proposal.totalKop} />}
               </Button>
             )}
-            {proposal.kind && (
+            {(proposal?.kind || followUp) && (
               <button
                 type="button"
                 className={linkClass}
@@ -306,16 +344,18 @@ export function OrderProposal({
                 {t("changeOrder")}
               </button>
             )}
-            <button
-              type="button"
-              className={linkClass}
-              aria-disabled={busy}
-              onClick={(event) => decide("decline", event?.currentTarget)}
-            >
-              {t("declineChanges")}
-            </button>
-            {proposal.kind &&
-              (cancelId === proposal.proposalId ? (
+            {proposal && (
+              <button
+                type="button"
+                className={linkClass}
+                aria-disabled={busy}
+                onClick={(event) => decide("decline", event?.currentTarget)}
+              >
+                {t("declineChanges")}
+              </button>
+            )}
+            {(proposal?.kind || followUp) &&
+              (cancelId === actionId ? (
                 <div className="w-full">
                   <p>{t("cancelWarning")}</p>
                   <div className="flex flex-wrap gap-x-5">
@@ -342,7 +382,7 @@ export function OrderProposal({
                   type="button"
                   className={linkClass}
                   disabled={busy}
-                  onClick={() => setCancelId(proposal.proposalId)}
+                  onClick={() => setCancelId(actionId)}
                 >
                   {t("cancelOrder")}
                 </button>

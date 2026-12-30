@@ -59,7 +59,7 @@ async function recordReceipts(strapi, context, order, complete) {
   const sale = await currentSale(strapi, context);
   if (!sale || !finalPrice(sale.quote) || (await latestProposal(strapi, order.documentId))?.payload.reconcile) return;
   const locked = await afterHandoff(context);
-  const state = await paymentState(strapi, locked, sale.quote);
+  const state = await paymentState(strapi, locked, sale);
   const current = { ...order, revision: state.order.revision };
   if (state.paymentHeld) return;
   const allocation = await receiptAllocation(strapi, trx, current, state.entries, { complete, parcels: sale.privateTerms.parcels });

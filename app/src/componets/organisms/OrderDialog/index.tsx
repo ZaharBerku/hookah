@@ -58,6 +58,7 @@ function Lines({ items }: { items: OrderView["items"] }) {
 function Totals({ order }: { order: OrderView }) {
   const t = useTranslations("Orders");
   const { money, paymentMethod } = order;
+  const cancelled = order.statusCode === "cancelled";
   const row = "flex flex-wrap justify-between gap-x-4 gap-y-1";
   return (
     <dl className="flex flex-col gap-2">
@@ -75,7 +76,7 @@ function Totals({ order }: { order: OrderView }) {
           <Money value={money.goodsKop} />
         </dd>
       </div>
-      {money.packingState === "estimated" && (
+      {!cancelled && money.packingState === "estimated" && (
         <>
           <div className={row}>
             <dt>{t("packingEstimate")}</dt>
@@ -91,10 +92,10 @@ function Totals({ order }: { order: OrderView }) {
           </div>
         </>
       )}
-      {money.packingState === "unknown" && (
-        <div>
-          <dt>{t("packingUnknown")}</dt>
-          <dd />
+      {!cancelled && money.packingState === "unknown" && (
+        <div className={row}>
+          <dt>{t("packing")}</dt>
+          <dd>{t("notCalculated")}</dd>
         </div>
       )}
       {money.packingKop !== null && !pricePending(money) && (
@@ -134,8 +135,8 @@ function Totals({ order }: { order: OrderView }) {
       <div className={row}>
         <dt>{t("payment")}</dt>
         <dd>
-          {money.paidKop != null || pricePending(money) ? (
-            <Settlement money={money} />
+          {money.paidKop != null || (!cancelled && pricePending(money)) ? (
+            <Settlement money={money} cancelled={cancelled} />
           ) : (
             t(money.paid === null ? "unknown" : money.paid ? "paid" : "unpaid")
           )}
@@ -313,17 +314,18 @@ export function OrderDialog({
               <Lines items={order.items} />
               <Totals order={order} />
               {order.active &&
+                order.statusCode !== "shipped" &&
                 order.packing &&
                 !order.proposal &&
+                !(
+                  order.packing.pending &&
+                  ["decline", "change"].includes(order.packing.decision ?? "")
+                ) &&
                 !order.packing.checked && (
                   <p role="status">
                     {t(
                       order.packing.pending
-                        ? order.packing.decision === "change"
-                          ? "changeRequested"
-                          : order.packing.decision === "decline"
-                            ? "heldDeclined"
-                            : "awaitingAgreement"
+                        ? "awaitingAgreement"
                         : "waitingForCheck"
                     )}
                   </p>
@@ -337,13 +339,15 @@ export function OrderDialog({
                 </details>
               )}
             </section>
-            <OrderProposal
-              key={order.ref}
-              order={order}
-              sessionVersion={sessionVersion}
-              reload={reload}
-              deny={deny}
-            />
+            {!error && (
+              <OrderProposal
+                key={order.ref}
+                order={order}
+                sessionVersion={sessionVersion}
+                reload={reload}
+                deny={deny}
+              />
+            )}
             {!error && order.transfer && (
               <TransferDetails
                 key={order.ref + ":" + order.revision}

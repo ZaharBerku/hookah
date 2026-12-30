@@ -10,7 +10,7 @@ const { withOrderRef, authorize, guestSession, orderView } = require("./access")
 const { originalReceipt } = require("./commerce");
 const { readPricing } = require("../customer-account/pricing-snapshot");
 const { finalPrice } = require("./settlement");
-const { basketRefusal } = require("./fulfillment");
+const { basketRefusal, canFollowUp } = require("./fulfillment");
 const { details } = require("./delivery");
 const { settlePacking } = require("./packing-actions");
 const { recordChange } = require("./events");
@@ -28,26 +28,35 @@ async function decideProposal(strapi, session, command) {
     return withOrderRef(strapi, ref, async (context, record, order) => {
       if (record.source !== "checkout" || record.access !== "manage" || record.customerId !== buyer.customerId) throw denied();
       const proposals = strapi.db.query(PROPOSAL);
-      const proposal = await proposals.findOne({ where: { orderDocumentId: order.documentId, proposalId, revision: expectedRevision } });
-      if (proposal && proposal.payload.next.privateTerms.ownerKey !== checkoutOwnerKey(order, buyer.customerId)) throw denied();
-      const packing = proposal?.payload.command.kind === "packing";
+      const proposal = await proposals.findOne({ where: { orderDocumentId: order.documentId, proposalId } });
+      if (!proposal) throw new PortalError(409, "STALE_ORDER");
+      if (proposal.payload.next.privateTerms.ownerKey !== checkoutOwnerKey(order, buyer.customerId)) throw denied();
+      const packing = proposal.payload.command.kind === "packing";
+      const followUp = ["change", "cancel"].includes(decision) && canFollowUp(proposal, order);
+      if (!followUp && (proposal.payload.followUpRevision ?? proposal.revision) !== expectedRevision) {
+        throw new PortalError(409, "STALE_ORDER");
+      }
       if (!packing && !["accept", "decline"].includes(decision)) throw new PortalError(409, "STALE_ORDER");
       const accepted = decision === "accept" || decision === "ordinary";
       const state = accepted ? "accepted" : "declined";
-      if (proposal?.state === state) {
+      if (!followUp && proposal.state === state) {
         if ((proposal.payload.decision ?? (accepted ? "accept" : "decline")) !== decision) throw new PortalError(409, "STALE_ORDER");
       } else {
-        if (proposal?.state !== "pending" || order.revision !== expectedRevision || await basketRefusal(strapi, context) ||
+        if ((!followUp && proposal.state !== "pending") || order.revision !== expectedRevision || await basketRefusal(strapi, context) ||
             (accepted && proposal.payload.proposal.unavailable)) throw new PortalError(409, "STALE_ORDER");
         const { command: change, author, next } = proposal.payload;
         if (packing) {
           const selected = decision === "ordinary" ? proposal.payload.ordinary : next;
           if (!selected || !order.stockReserved) throw new PortalError(409, "STALE_ORDER");
           await proposals.update({ where: { id: proposal.id }, data: {
-            state, payload: { ...proposal.payload, decision, decidedAt: new Date().toISOString() },
+            state, payload: { ...proposal.payload, decision, decidedAt: new Date().toISOString(),
+              ...(followUp && { followUpRevision: expectedRevision }) },
           } });
-          if (accepted) await settlePacking(strapi, context, selected, "checkout");
-          else if (decision === "cancel") {
+          if (accepted) {
+            const privateTerms = decision === "accept" && proposal.payload.ordinary
+              ? { ...selected.privateTerms, declinedOrdinary: proposal.payload.ordinary.quote } : selected.privateTerms;
+            await settlePacking(strapi, context, { ...selected, privateTerms }, "checkout");
+          } else if (decision === "cancel") {
             await updateOrderStatus(strapi, order, { orderStatus: STATUS.cancelled, cancelReason: "client_refused" }, { actor: "checkout" });
           } else {
             await recordChange(strapi, context, "declined", "checkout");

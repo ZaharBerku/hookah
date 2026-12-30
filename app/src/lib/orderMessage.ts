@@ -54,6 +54,7 @@ export type RenderedOrderPost = Readonly<{
 }>;
 
 export type OrderMessageInput = {
+  confirmed?: boolean;
   pendingPacking?: boolean;
   orderId?: string;
   firstName: string;
@@ -102,7 +103,6 @@ export const escapeMessageText = (value: string | number) =>
 const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
-const STATUS_HEADER = `🔄 ${orderUk.processing}`;
 const HEADER_RESERVE = 120;
 const ADMIN_LINK_LABEL = "Відкрити в адмінці";
 const ORDER_DATE_LABEL = "📅 Замовлення від";
@@ -349,7 +349,13 @@ export const buildOrderPosts = (
     ? `<a href="${escapeAttribute(input.adminUrl)}">${ADMIN_LINK_LABEL}</a>`
     : "";
 
-  const head = (part: number, total: number) => `${STATUS_HEADER}
+  const status = input.confirmed
+    ? `👌 ${orderUk.confirmed} · ${orderUk.noCall}`
+    : `🔄 ${orderUk.processing}`;
+  const header = input.pendingPacking
+    ? `${status} · ${orderUk.packingAction}`
+    : status;
+  const head = (part: number, total: number) => `${header}
 ${orderNumber(partMark(part, total))}${dateLine}    🔔 <b>Нове замовлення</b>
 
     👤 <b>Ім'я:</b> ${escapeMessageText(input.firstName)} ${escapeMessageText(input.lastName)}
@@ -373,7 +379,7 @@ ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
       💵 <b>${input.pendingPacking ? orderUk.reservedGoods : costMode || priced ? orderUk.payable : orderUk.discountedTotal}:</b> ${formatAmount(amountWithDiscount)} ${orderUk.currency}${adminLink ? `\n${adminLink}` : "\n    "}`;
   const tail = `\n${summary}`;
 
-  const headerExtra = HEADER_RESERVE - STATUS_HEADER.length;
+  const headerExtra = HEADER_RESERVE - header.length;
   const lineCount = (value: string) => value.split("\n").length;
   const render = (
     prefix: string,

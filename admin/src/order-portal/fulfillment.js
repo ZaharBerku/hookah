@@ -1,8 +1,9 @@
 "use strict";
 
+const { isDeepStrictEqual } = require("node:util");
 const { errors } = require("@strapi/utils");
 const { parseOrderItems } = require("../api/order/utils/order-pricing");
-const { ORDER_REFRESH_UID, STATUS, isDispatched } = require("../api/order/utils/order-domain");
+const { ORDER_REFRESH_UID, STATUS, isBasketClosed, isDispatched } = require("../api/order/utils/order-domain");
 const { readPricing } = require("../customer-account/pricing-snapshot");
 const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
 const { verifiedRecipient } = require("../order-tracking/evidence");
@@ -21,23 +22,45 @@ async function currentSale(strapi, { row, orders: { columns: c } }) {
 }
 
 const latestProposal = (strapi, orderDocumentId) => withCustomerAccess(() => strapi.db.query(PROPOSAL).findOne({
-  where: { orderDocumentId }, orderBy: { revision: "desc" }, select: ["id", "state", "payload"],
+  where: { orderDocumentId }, orderBy: { revision: "desc" }, select: ["id", "state", "payload", "revision", "proposalId"],
 }));
+
+const canFollowUp = (proposal, order) => proposal?.state === "declined" && proposal.payload.command.kind === "packing" &&
+  proposal.payload.decision === "decline" && proposal.revision + 1 === order.revision &&
+  order.stockReserved && !isBasketClosed(order.orderStatus);
 
 const blocksDispatch = (proposal) => proposal?.state === "pending" ||
   (!!proposal?.payload.missing?.length && proposal.payload.reconcile !== true);
 
 const awaitsCheck = (order, quote) => quote?.requiresCheck && order.checkedRevision !== order.contentRevision;
 
+// A recipient correction invalidates dispatch permission, but not a checked sale already in transit.
+async function checkedDispatch(strapi, order, sale) {
+  if (!awaitsCheck(order, sale.quote) || order.orderStatus === STATUS.cancelled) return false;
+  const history = await withCustomerAccess(() => strapi.db.query(EVENT).findMany({
+    where: { orderDocumentId: order.documentId, kind: { $in: ["checkContents", "handoff", "status"] } },
+    select: ["kind", "actor", "orderStatus", "contentRevision"], orderBy: { revision: "asc" },
+  }));
+  const movement = history.findLastIndex((event) => handoff(event) ||
+    (isDispatched(order.orderStatus) && event.kind === "status" && isDispatched(event.orderStatus)));
+  if (movement < 1) return false;
+  const check = history.slice(0, movement).findLast((event) => event.kind === "checkContents");
+  if (!check) return false;
+  const revision = check.contentRevision;
+  if (revision === order.contentRevision) return true;
+  const checked = await readPricing(strapi, order.documentId, revision);
+  return isDeepStrictEqual(checked?.quote, sale.quote) && isDeepStrictEqual(checked.privateTerms, sale.privateTerms);
+}
+
 async function dispatchHeld(strapi, context, snapshot) {
-  const { row, orders: { columns: c } } = context;
+  const { row, orders: { columns: c }, completing } = context;
   if (row[c.checkoutVersion] !== 2) return false;
   const sale = snapshot === undefined ? await currentSale(strapi, context) : snapshot;
   if (sale && (!finalPrice(sale.quote) || sale.quote.packingPending)) return true;
   if (blocksDispatch(await latestProposal(strapi, row[c.documentId]))) return true;
   if (!sale?.quote.requiresCheck) return false;
   const order = Object.fromEntries(Object.entries(c).map(([field, column]) => [field, row[column]]));
-  if (!order.stockReserved || awaitsCheck(order, sale.quote)) return true;
+  if (!order.stockReserved || (awaitsCheck(order, sale.quote) && !(completing && await checkedDispatch(strapi, order, sale)))) return true;
   const payments = (await readPayments(strapi, [order])).get(order.documentId);
   const money = agreedMoney(order, sale.quote, payments);
   return money.refundDueKop > 0 || (order.paymentMethod === "transfer" && money.collectibleKop > 0);
@@ -115,6 +138,6 @@ async function retireTrackedProposal(strapi, context) {
 }
 
 module.exports = {
-  currentSale, latestProposal, dispatchHeld, basketRefusal, shipmentRestrictions, handoff, awaitsCheck, blocksDispatch,
-  verifiedHandoff, recordCarrierProgress, retireTrackedProposal,
+  currentSale, latestProposal, dispatchHeld, basketRefusal, shipmentRestrictions, handoff, awaitsCheck, checkedDispatch, blocksDispatch,
+  canFollowUp, verifiedHandoff, recordCarrierProgress, retireTrackedProposal,
 };

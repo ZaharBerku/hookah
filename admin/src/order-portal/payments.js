@@ -6,7 +6,7 @@ const { withCustomerAccess } = require("../customer-account/types");
 const { SHIPMENTS } = require("../order-tracking/store");
 const { refundEvent } = require("./commerce");
 const { EVENT, PAYMENT, hash, secret } = require("./types");
-const { awaitsCheck, blocksDispatch, latestProposal } = require("./fulfillment");
+const { awaitsCheck, checkedDispatch, blocksDispatch, latestProposal } = require("./fulfillment");
 const { agreedMoney, paymentTarget, paymentTotals, readPayments, finalPrice, kop } = require("./settlement");
 
 const paymentStore = (strapi, work) => withCustomerAccess(() => work(strapi.db.query(PAYMENT)));
@@ -15,7 +15,8 @@ function lockedOrder({ row, orders: { columns: c } }) {
   return Object.fromEntries(Object.entries(c).map(([field, column]) => [field, row[column]]));
 }
 
-async function paymentState(strapi, context, quote) {
+async function paymentState(strapi, context, sale) {
+  const { quote } = sale;
   const order = lockedOrder(context);
   const entries = (await readPayments(strapi, [order])).get(order.documentId);
   const money = agreedMoney(order, quote, entries);
@@ -30,9 +31,10 @@ async function paymentState(strapi, context, quote) {
       select: ["id"],
     })) &&
     !(await context.trx(SHIPMENTS).where({ order_id: context.orderId }).whereNotNull("collected_for").first("slot"));
-  const paymentHeld = quote.packingPending || awaitsCheck(order, quote) ||
-    (quote.requiresCheck && blocksDispatch(await latestProposal(strapi, order.documentId)));
-  return { order, quote, entries, totals: paymentTotals(entries), money, advance, paymentHeld };
+  const dispatched = await checkedDispatch(strapi, order, sale);
+  const paymentHeld = Boolean(!finalPrice(quote) || quote.packingPending || (awaitsCheck(order, quote) && !dispatched) ||
+    (quote.requiresCheck && blocksDispatch(await latestProposal(strapi, order.documentId))));
+  return { order, quote, entries, totals: paymentTotals(entries), money, advance, paymentHeld, dispatched };
 }
 
 async function projectFlags({ trx, orders, orderId }, { paid, refund }) {

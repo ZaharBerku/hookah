@@ -126,7 +126,7 @@ const sameOffer = (proposal, next, frozenLines) => isDeepStrictEqual(
 async function commitPricing(strapi, context, next) {
   const { row, orders: { columns: c } } = context;
   await savePricing(strapi, row[c.documentId], row[c.contentRevision] + 1, next.quote, next.privateTerms);
-  const { money } = await paymentState(strapi, context, next.quote);
+  const { money } = await paymentState(strapi, context, next);
   await projectFlags(context, money);
 }
 

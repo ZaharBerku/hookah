@@ -1056,7 +1056,12 @@ function addressActions(t, save) {
     "../AccountAuth": { AccountAuth: "auth" },
     "../AccountAuth/actions": {},
     "@/hooks/useCheckoutDefaults": { useCheckoutDefaults: () => defaults },
-    formik: { useFormik: () => ({ values: initialCheckoutValues }) }
+    formik: {
+      useFormik: ({ onSubmit }) => ({
+        values: initialCheckoutValues,
+        handleSubmit: onSubmit
+      })
+    }
   });
   const folder = resolve(src, "componets/organisms");
   const { DeliveryForm } = load(
@@ -1066,7 +1071,7 @@ function addressActions(t, save) {
     resolve(folder, "AccountCheckout/index.tsx")
   );
   let replaced = 0;
-  globalThis.document = { activeElement: null };
+  globalThis.document = { activeElement: null, body: {} };
   t.after(() => {
     delete globalThis.document;
     runner.unmount();
@@ -1075,12 +1080,16 @@ function addressActions(t, save) {
     runner.render(() => {
       const buttons = new Map();
       const descriptions = new Map();
+      let form;
+      let disabled;
       const tree = save
         ? DeliveryForm({ customer })
         : AccountCheckout({ customer, defaults, onReplace: () => replaced++ });
       const collect = ({ type, props }) => {
         if (typeof type === "function" && type.name === "Editor")
           return walk(type(props), collect);
+        if (type === "form") form = props;
+        if (type === "fieldset") disabled = props.disabled;
         if (props.id) descriptions.set(props.id, props.children);
         if (type !== "button" && !props.role) return;
         const control = {
@@ -1093,11 +1102,76 @@ function addressActions(t, save) {
           }
         };
         if (typeof props.ref === "function") props.ref(control);
+        else if (props.ref) props.ref.current = control;
         buttons.set(props.children, control);
       };
       walk(tree, collect);
-      return { get: (key) => buttons.get(key), descriptions, replaced };
+      return {
+        get: (key) => buttons.get(key),
+        descriptions,
+        replaced,
+        form,
+        disabled
+      };
     });
+}
+
+for (const outcome of ["saved", "failed", "moved"]) {
+  test(
+    "implicit courier submission keeps keyboard focus after the field is disabled: " +
+      outcome,
+    async (t) => {
+      const answer = deferred();
+      const render = addressActions(t, () => answer.promise);
+      const { form } = render();
+      const input = { name: "house" };
+      const other = { name: "lastName" };
+      document.activeElement = input;
+      form.ref.current = {
+        querySelector: () => (document.activeElement === input ? input : null)
+      };
+      const pending = form.onSubmit({
+        ...initialCheckoutValues,
+        deliveryType: "courier",
+        selectedCity: kyiv,
+        city: kyiv.label,
+        street: "Elm",
+        house: "17"
+      });
+      const saving = render();
+      assert.equal(saving.disabled, true);
+      assert.equal(saving.get("profile.saving")["aria-disabled"], true);
+      if (document.activeElement === input)
+        document.activeElement = document.body;
+      if (outcome === "moved") document.activeElement = other;
+      answer.resolve(
+        outcome === "failed"
+          ? { error: "UNAVAILABLE" }
+          : {
+              profile: {
+                ...profile,
+                defaultDelivery: {
+                  deliveryType: "courier",
+                  settlementRef: kyiv.value,
+                  deliveryCityRef: kyiv.deliveryCity,
+                  cityLabel: kyiv.label,
+                  street: "Elm",
+                  house: "17"
+                }
+              }
+            }
+      );
+      await pending;
+      const result = render().get(
+        outcome === "failed" ? "errors.UNAVAILABLE" : "delivery.saved"
+      );
+      assert.ok(result);
+      assert.equal(
+        document.activeElement,
+        outcome === "moved" ? other : result
+      );
+    }
+  );
 }
 
 test("checkout replacement focuses the safe choice and returns to the original control", (t) => {

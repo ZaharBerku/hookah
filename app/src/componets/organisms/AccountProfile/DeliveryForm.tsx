@@ -19,7 +19,8 @@ import {
 } from "../AccountCheckout/DeliveryStatus";
 import { ContactForm } from "../ContactForm";
 
-const link = "min-h-11 font-medium underline underline-offset-4";
+const link =
+  "min-h-11 font-medium underline underline-offset-4 aria-disabled:opacity-60";
 
 export function DeliveryForm({ customer }: { customer: ReadyCustomer }) {
   const t = useTranslations("Account");
@@ -86,7 +87,9 @@ function Editor({
     trigger?: HTMLElement
   ) => {
     if (busy) return;
-    const origin = trigger ?? form.current?.querySelector(":focus");
+    const origin = trigger ?? submit.current;
+    if (!trigger && form.current?.querySelector("fieldset :focus"))
+      origin?.focus({ preventScroll: true });
     clearNotice();
     setBusy(true);
     setError("");
@@ -216,7 +219,7 @@ function Editor({
             type="submit"
             full
             aria-disabled={busy}
-            className="!text-base"
+            className="!text-base aria-disabled:opacity-60"
           >
             {t(
               busy

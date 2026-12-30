@@ -105,8 +105,8 @@ const SearchSheet = () => {
       labelledBy={titleId}
       avoidKeyboard
       classes={{
-        container:
-          "flex flex-col gap-4 w-full max-w-2xl !h-[var(--sheet-height)] !max-h-[var(--sheet-height)] !overflow-hidden"
+        wrapper: "h-[var(--sheet-height)]",
+        container: "flex flex-col gap-4 w-full max-w-2xl !h-full !max-h-full"
       }}
     >
       <div className="flex items-center justify-between gap-3">
@@ -150,7 +150,7 @@ const SearchSheet = () => {
           )}
         </div>
       </form>
-      <div className="-mx-2 min-h-0 flex-1 overflow-y-auto overscroll-contain px-2">
+      <div className="-mx-2 min-h-24 flex-1 overflow-y-auto overscroll-contain px-2">
         {typed ? (
           <>
             {loading ? (
@@ -254,7 +254,7 @@ const SearchSheet = () => {
         <button
           type="button"
           onClick={() => submit(value)}
-          className="flex h-12 w-full items-center justify-center rounded-md bg-primary font-bold text-black md:hover:bg-primary-hover"
+          className="flex h-12 w-full shrink-0 items-center justify-center rounded-md bg-primary font-bold text-black md:hover:bg-primary-hover"
         >
           {t("allResults")}
         </button>

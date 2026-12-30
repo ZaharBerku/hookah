@@ -91,7 +91,7 @@ const ModalComponent: FC<ModalComponentType> = ({
         onClick={() => onClose && onClose()}
         className={clsx(
           sheet
-            ? "fixed inset-x-0 bottom-[var(--keyboard-inset,0px)] [--sheet-height:min(90dvh,var(--visible-height,90dvh))] flex justify-center items-end z-[1001] transition-[bottom] duration-200 ease-out motion-reduce:transition-none md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-full md:items-center md:px-4 md:-translate-x-1/2 md:-translate-y-1/2"
+            ? "fixed inset-x-0 bottom-[var(--keyboard-inset,0px)] [--sheet-height:min(90dvh,var(--visible-height,90dvh))] flex justify-center items-end z-[1001] transition-[bottom,height] duration-200 ease-out motion-reduce:transition-none md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-full md:items-center md:px-4 md:-translate-x-1/2 md:-translate-y-1/2"
             : "fixed left-1/2 top-1/2 w-full flex justify-center items-center px-4 -translate-x-1/2 -translate-y-1/2 z-[1001]",
           classes?.wrapper
         )}
@@ -104,7 +104,7 @@ const ModalComponent: FC<ModalComponentType> = ({
           // onTouchStart={handleClick}
           className={clsx(
             sheet
-              ? "w-full max-h-[var(--sheet-height)] pt-7 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] rounded-t-3xl overscroll-contain transition-[height,max-height] duration-200 ease-out animate-sheet-up motion-reduce:transition-none motion-reduce:animate-none md:animate-none md:max-h-11/12 md:px-12 md:py-8 md:rounded-3xl"
+              ? "w-full max-h-[var(--sheet-height)] pt-7 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] rounded-t-3xl overscroll-contain animate-sheet-up motion-reduce:animate-none md:animate-none md:max-h-11/12 md:px-12 md:py-8 md:rounded-3xl"
               : "w-11/12 md:w-full max-h-11/12 py-6 px-8 md:px-12 md:py-8 rounded-3xl",
             "relative bg-white overflow-auto outline-none",
             classes?.container

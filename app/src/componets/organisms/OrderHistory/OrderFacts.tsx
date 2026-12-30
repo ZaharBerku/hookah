@@ -36,10 +36,12 @@ export const pricePending = ({ packingState }: OrderSummary["money"]) =>
 export function Settlement({ money }: { money: OrderSummary["money"] }) {
   const t = useTranslations("Orders");
   const pending = pricePending(money);
+  const verifying = money.awaitingPaymentVerification;
   return (
     <span className="flex flex-wrap gap-x-4 gap-y-1">
       {pending && <span>{t("pendingAmount")}</span>}
-      {money.paidKop != null && (
+      {verifying && <span>{t("verifyingPayment")}</span>}
+      {money.paidKop != null && (!verifying || money.paidKop > 0) && (
         <span>
           {t("paymentReceived")} <Money value={money.paidKop} />
         </span>
@@ -49,7 +51,7 @@ export function Settlement({ money }: { money: OrderSummary["money"] }) {
           {t("paymentReturned")} <Money value={money.refundedKop} />
         </span>
       )}
-      {!pending && !!money.collectibleKop && (
+      {!pending && !verifying && !!money.collectibleKop && (
         <span>
           {t("balanceDue")} <Money value={money.collectibleKop} />
         </span>

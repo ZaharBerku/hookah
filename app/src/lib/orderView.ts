@@ -94,6 +94,7 @@ const summary = access.extend({
     balanceKop: z.number().int().nullish(),
     dueKop: count.nullish(),
     collectibleKop: count.nullish(),
+    awaitingPaymentVerification: z.boolean().optional(),
     refundDueKop: count.nullish(),
     paid: z.boolean().nullable(),
     refund: z.enum(["partial", "full"]).nullable(),

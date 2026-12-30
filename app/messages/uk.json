@@ -65,6 +65,7 @@
     "payment": "Оплата",
     "paid": "Оплачено",
     "paymentReceived": "Сплачено",
+    "verifyingPayment": "Звіряємо оплату",
     "paymentReturned": "Повернено",
     "balanceDue": "Залишилось сплатити",
     "overpayment": "Переплата",

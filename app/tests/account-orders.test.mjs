@@ -614,6 +614,22 @@ test("customer settlement shows exact money without requesting a returned amount
     );
     assert.doesNotMatch(render({}), /balanceDue|overpayment|14,50/);
     assert.match(render({ collectibleKop: 4505 }), /balanceDue\s*45,05 ₴/);
+    const unverified = {
+      awaitingPaymentVerification: true,
+      paidKop: 0,
+      refundedKop: 0,
+      collectibleKop: 19405
+    };
+    assert.match(render(unverified), /verifyingPayment/);
+    assert.doesNotMatch(render(unverified), /balanceDue|paymentReceived/);
+    const partial = render({
+      ...unverified,
+      paidKop: 5100,
+      collectibleKop: 14305
+    });
+    assert.match(partial, /paymentReceived\s*51 ₴/);
+    assert.match(partial, /verifyingPayment/);
+    assert.doesNotMatch(partial, /balanceDue/);
     assert.match(render({ refundDueKop: 120 }), /overpayment\s*1,20 ₴/);
     assert.match(
       render({ packingState: "estimated", collectibleKop: null }),

@@ -446,6 +446,10 @@ function useOrder({
           ? "temporaryLookup"
           : "submit";
       if (mode === "submit") promo.acknowledge();
+      const purchaseCart = {
+        cart: cart.cart,
+        selectedProducts: cart.selectedProducts
+      };
       const { response, result, keepKey } = await submitOrder({
         key,
         order,
@@ -495,7 +499,10 @@ function useOrder({
           )
             .then((claimed) => {
               if (claimed && current())
-                trackPurchase({ ...receipt, transaction_id: purchaseId }, cart);
+                trackPurchase(
+                  { ...receipt, transaction_id: purchaseId },
+                  purchaseCart
+                );
             })
             .catch(() => {});
         } else if (currentSession && !purchaseId && !result.replayed)
@@ -503,7 +510,7 @@ function useOrder({
             versioned
               ? { ...result.receipt, transaction_id: createIdempotencyKey() }
               : result.receipt,
-            cart
+            purchaseCart
           );
         let basketChanged =
           selection !== cart.selectedProducts ||

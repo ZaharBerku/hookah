@@ -354,7 +354,7 @@ function claimPurchase(transactionId: string) {
   return true;
 }
 
-/** Reports a server-accepted order once; call before the cart is cleared. */
+/** Uses the submitted cart even when the purchase claim finishes after checkout. */
 export function trackPurchase(serverReceipt: unknown, cart: CartFacts) {
   try {
     const receipt = readReceipt(serverReceipt);

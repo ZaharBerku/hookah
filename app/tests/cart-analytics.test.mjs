@@ -1181,10 +1181,14 @@ test("a mounted product page sends view_item once per product across re-renders"
   );
 });
 
+const cartRow = ({ attributes }) => {
+  const row = { ...attributes };
+  delete row.additionalInfo;
+  delete row.product;
+  return { attributes: row };
+};
+
 test("brand and variant follow a product from add_to_cart through begin_checkout to purchase", async () => {
-  const cartRow = ({ attributes: { additionalInfo, product, ...rest } }) => ({
-    attributes: rest
-  });
   const doc = openDocument({
     products: [blackHookah, brandedTobacco].map(cartRow)
   });
@@ -1255,6 +1259,49 @@ test("brand and variant follow a product from add_to_cart through begin_checkout
   assert.equal(purchase.transaction_id, "91");
   assert.equal(purchase.value, 8820);
   assert.deepEqual(fields(purchase.items), expected);
+});
+
+test("a delayed purchase claim keeps the submitted brand and variant after the cart clears", async () => {
+  const doc = openDocument({ products: [cartRow(blackHookah)] });
+  doc.buy(blackHookah.attributes, "product_page");
+  await doc.openCheckout({ portal: true });
+  const purchaseId = "p".repeat(43);
+  const claim = Promise.withResolvers();
+  doc.answers.push(
+    { status: 200, body: { idempotencyKey: "v2." + "k".repeat(43) } },
+    {
+      status: 200,
+      body: {
+        ok: true,
+        ref: "r".repeat(43),
+        receipt: {
+          transaction_id: "92",
+          purchaseId,
+          currency: "UAH",
+          value: 8550,
+          items: [
+            {
+              item_id: "303-alpha-black",
+              item_name: "Alpha X",
+              price: 8550,
+              quantity: 1
+            }
+          ]
+        }
+      }
+    },
+    { status: 200, body: claim.promise }
+  );
+  await doc.submit();
+  assert.equal(doc.requests.at(-1).command.kind, "claimPurchase");
+  assert.deepEqual(doc.cart.orderItems, []);
+  assert.deepEqual(doc.events("purchase"), []);
+  claim.resolve({ purchase: true });
+  await setImmediate();
+  const [purchase] = doc.events("purchase");
+  assert.equal(purchase.transaction_id, purchaseId);
+  assert.equal(purchase.items[0].item_brand, "Alpha Hookah");
+  assert.equal(purchase.items[0].item_variant, "Black");
 });
 
 const offer = (quoteId = "a".repeat(64)) => ({

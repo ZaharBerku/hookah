@@ -5,7 +5,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CANCELLED, CONFIRMED, DONE, ORDER_UID, SHIPPED } from "./order-fixtures.mjs";
 import { saleFixture } from "./support/customer-pricing.mjs";
 import { portalApp, EVENT } from "./support/portal.mjs";
-import { dialect } from "./support/strapi.mjs";
+import { adminClient, dialect } from "./support/strapi.mjs";
+import { createPricedSheet } from "./support/priced-sheet.mjs";
+import { syncOrderToSheet } from "../src/order-report/sheet-sync.js";
+import { SHEET } from "../src/order-report/layout.js";
 import { fakeClient } from "./support/telegram-client.mjs";
 import { LIMIT, PROPOSAL } from "../src/customer-account/types.js";
 import { staffProposalStates } from "../src/order-portal/changes.js";
@@ -22,8 +25,8 @@ before(async () => { app = await portalApp("customer_shipment"); });
 beforeEach(() => app.strapi.db.query(LIMIT).deleteMany({ where: {} }));
 after(() => app?.stop());
 
-async function confirmed(promo = true) {
-  const sale = await saleFixture(app, promo);
+async function confirmed(promo = true, paymentMethod) {
+  const sale = await saleFixture(app, promo, paymentMethod);
   const { order, q, propose } = sale;
   const { id, documentId } = order;
   const { f, strapi } = app;
@@ -466,7 +469,7 @@ async function staffInbox(t, order) {
   await registerOrderPosts(strapi, order.id, [{ ...post, messageId: channelMessageId }]);
   await recordThread(strapi, { channelMessageId, threadMessageId });
   await strapi.db.settleTransactionHooks();
-  return async (text, { from = 501, rejected = false } = {}) => {
+  return async (text, { from = 501, rejected = false, expectedReplies = 1 } = {}) => {
     const body = JSON.stringify({
       update_id: ++serial, message: {
         message_id: ++serial, message_thread_id: threadMessageId, date: Math.floor(Date.now() / 1000),
@@ -484,8 +487,8 @@ async function staffInbox(t, order) {
     const calls = client.calls.slice(offset);
     if (rejected) assert.ok(calls.every(({ method }) => ["getChatMember", "sendMessage"].includes(method)));
     const replies = calls.filter(({ method }) => method === "sendMessage");
-    assert.equal(replies.length, 1);
-    return replies[0].params.text;
+    assert.equal(replies.length, expectedReplies);
+    return replies[0]?.params.text;
   };
 }
 
@@ -590,15 +593,29 @@ test("staff HTTP explains a completed sale without suggesting tracking correctio
   }
 });
 
-async function payPart({ order, read }) {
-  const { adminClient } = await import("./support/strapi.mjs");
+async function paymentDesk({ order, read }) {
   const manager = await adminClient(app.strapi, app.url);
-  const result = await manager("POST", "/customers/order-money", {
-    documentId: order.documentId, expectedRevision: (await read()).body.revision,
-    actionId: "first-payment", kind: "payment", amountKop: 5105,
-  });
-  assert.equal(result.status, 200);
-  assert.equal(result.body.data.money.paidKop, 5105);
+  return async (kind, amountKop, packingKop) => {
+    const result = await manager("POST", "/customers/order-money", {
+      documentId: order.documentId,
+      ...(kind && { expectedRevision: (await read()).body.revision, actionId: "payment-" + ++serial, kind, amountKop, packingKop }),
+    });
+    assert.equal(result.status, 200);
+    return result.body.data.money;
+  };
+}
+
+async function payPart(sale) {
+  const record = await paymentDesk(sale);
+  assert.equal((await record("payment", 5105)).paidKop, 5105);
+}
+
+function reportFor(id) {
+  const sheet = createPricedSheet(app.strapi);
+  return async (...columns) => {
+    await syncOrderToSheet(app.strapi, sheet.client, id);
+    return columns.map((column) => sheet.cell(SHEET.income, column + "2"));
+  };
 }
 
 test("cancelling after a partial payment warns staff about the precise amount still held", async (t) => {
@@ -633,9 +650,6 @@ test("confirmed COD positions count once on repeat and completion, without charg
 test("a confirmed COD collection survives rollback of shipping and a later reporting run while tracking is off", async () => {
   const { id, order, position, numbers, track, read, coal, other, pod } = await confirmed();
   const { strapi, f } = app;
-  const { createPricedSheet } = await import("./support/priced-sheet.mjs");
-  const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
-  const { SHEET } = await import("../src/order-report/layout.js");
   assert.equal((await track("1/2 " + numbers[0] + ":" + position(other))).outcome, "tracking");
   assert.equal((await track("2/2 " + numbers[1] + ":" + [position(coal), position(pod)].join(","))).outcome, "tracking");
   await f.orders().where({ id }).update({ stock_reserved: false });
@@ -656,4 +670,219 @@ test("a confirmed COD collection survives rollback of shipping and a later repor
   await syncOrderToSheet(strapi, sheet.client, id);
   assert.equal(sheet.cell(SHEET.income, "W2"), undefined);
   assert.equal((await read()).body.money.paidKop, 140200);
+});
+
+test("manual COD completion requests verification without recording a payment", async (t) => {
+  const sale = await confirmed();
+  const send = await staffInbox(t, sale.order);
+  const record = await paymentDesk(sale);
+  const report = reportFor(sale.id);
+  const reply = await send("✅");
+  assert.match(reply, /1402 грн.*💳/su);
+  assert.equal(await app.f.statusOf(sale.order), DONE);
+  const { money } = (await sale.read()).body;
+  assert.equal(money.paidKop, 0);
+  assert.equal(money.awaitingPaymentVerification, true);
+  assert.equal((await record()).awaitingPaymentVerification, true);
+  assert.deepEqual(await report("I", "AE"), ["Перевірити", 0]);
+  await send("💳", { expectedReplies: 0 });
+  const verified = (await sale.read()).body.money;
+  assert.equal(verified.paidKop, 140200);
+  assert.ok(!verified.awaitingPaymentVerification);
+  assert.deepEqual(await report("I", "AE"), ["Так", 1402]);
+});
+
+test("a verified delivery with no payment method still needs manual reconciliation", async () => {
+  const { id, numbers, track, read } = await confirmed(true, null);
+  assert.equal((await track(numbers[0])).outcome, "tracking");
+  assert.equal(await observe(id, [9]), "done");
+  const { paymentMethod, money } = (await read()).body;
+  assert.equal(paymentMethod, null);
+  assert.equal(money.paidKop, 0);
+  assert.equal(money.awaitingPaymentVerification, true);
+  assert.deepEqual(await reportFor(id)("I", "AE"), ["Перевірити", 0]);
+});
+
+test("staff get the exact unresolved amount on manual completion without a payment method", async (t) => {
+  const sale = await confirmed(true, null);
+  const send = await staffInbox(t, sale.order);
+  await payPart(sale);
+  assert.match(await send("✅"), /1350\.95 грн.*💳/su);
+  const { money } = (await sale.read()).body;
+  assert.equal(money.paidKop, 5105);
+  assert.equal(money.awaitingPaymentVerification, true);
+});
+
+test("a single full COD receipt without positions survives stock rollback and manual completion", async () => {
+  const { id, order, numbers, track, read, coal, status } = await confirmed();
+  const report = reportFor(id);
+  assert.equal((await track(numbers[0])).outcome, "tracking");
+  await app.f.orders().where({ id }).update({ stock_reserved: false });
+  await app.f.setStock(coal, 0);
+  assert.equal(await observe(id, [9]), "failed");
+  assert.equal((await read()).body.money.paidKop, 140200);
+  assert.equal(await observe(id, [9]), "failed");
+  await app.f.setStock(coal, 2);
+  await status(DONE);
+  assert.deepEqual(await report("I", "W", "AB", "AE"), ["Так", undefined, 310, 1402]);
+  const { money } = (await read()).body;
+  assert.equal(money.dueKop, 0);
+  assert.ok(!money.awaitingPaymentVerification);
+  assert.equal(await app.strapi.db.query("api::order-payment-entry.order-payment-entry").count({
+    where: { orderDocumentId: order.documentId, kind: "collection" },
+  }), 1);
+});
+
+test("a fully returned advance does not reduce the first confirmed COD receipt or margin", async () => {
+  const sale = await confirmed();
+  const { id, numbers, track, read } = sale;
+  const record = await paymentDesk(sale);
+  const report = reportFor(id);
+  await record("payment", 50000);
+  await record("refund", 50000);
+  assert.equal((await track(numbers[0])).outcome, "tracking");
+  assert.equal(await observe(id, [9]), "done");
+  const { money } = (await read()).body;
+  assert.deepEqual([money.paidKop, money.refundedKop, money.netReceivedKop, money.dueKop], [190200, 50000, 140200, 0]);
+  assert.deepEqual(await report("I", "X", "AB", "AC", "AE", "AF"), ["Так", 500, 310, 0, 1902, 500]);
+  assert.equal(await observe(id, [9]), "skipped");
+  assert.equal((await record()).netReceivedKop, 140200);
+});
+
+test("an advance returned in installments leaves the full COD amount for the carrier", async () => {
+  const sale = await confirmed();
+  const { id, numbers, track, read } = sale;
+  const record = await paymentDesk(sale);
+  await record("payment", 50000);
+  const remaining = await record("refund", 14975);
+  await record("refund", 35025);
+  await track(numbers[0]);
+  assert.equal(await observe(id, [9]), "done");
+  const { money } = (await read()).body;
+  assert.deepEqual([money.paidKop, money.refundedKop, money.netReceivedKop], [190200, 50000, 140200]);
+  assert.deepEqual([remaining.netReceivedKop, remaining.collectibleKop], [35025, 105175]);
+  assert.deepEqual(await reportFor(id)("AB", "AC", "AE", "AF"), [310, 0, 1902, 500]);
+});
+
+for (const goodsFirst of [true, false]) {
+  test("a goods refund stays separate from a returned advance with " + (goodsFirst ? "goods" : "advance") + " first", async () => {
+    const sale = await confirmed();
+    const record = await paymentDesk(sale);
+    await record("payment", 50000);
+    const goods = () => record("refund", 14975, 0);
+    const advance = () => record("refund", 35025);
+    for (const refund of goodsFirst ? [goods, advance] : [advance, goods]) await refund();
+    await sale.track(sale.numbers[0]);
+    assert.equal(await observe(sale.id, [9]), "done");
+    const { money } = (await sale.read()).body;
+    assert.deepEqual([money.paidKop, money.netReceivedKop, money.collectibleKop], [175225, 125225, 0]);
+    assert.deepEqual(await reportFor(sale.id)("AB", "AC", "AD", "AE", "AF"), [160.25, 149.75, 0, 1752.25, 350.25]);
+  });
+}
+
+test("explicit goods and packing refunds remain returns even before delivery", async () => {
+  for (const packing of [0, 1605]) {
+    const sale = await confirmed("cost");
+    const record = await paymentDesk(sale);
+    await record("payment", 50000);
+    await record("refund", 50000, packing);
+    await sale.track(sale.numbers[0]);
+    assert.equal(await observe(sale.id, [9]), "done");
+    const { money } = (await sale.read()).body;
+    assert.deepEqual([money.paidKop, money.netReceivedKop, money.collectibleKop], [132050, 82050, 0]);
+    assert.deepEqual(await reportFor(sale.id)("AB", "AC", "AD", "AF"),
+      [-271.5, (50000 - packing) / 100, packing / 100, 0]);
+  }
+});
+
+async function firstParcel(sale, first) {
+  const { id, numbers, position, track } = sale;
+  assert.equal((await track("1/2 " + numbers[0] + ":" + position(first))).outcome, "tracking");
+  assert.equal((await track("2/2 " + numbers[1])).outcome, "tracking");
+  assert.equal(await observe(id, [9, 5]), "shipped");
+}
+
+test("a manual payment correction preserves confirmed partial cash and does not reset carrier proof", async () => {
+  const sale = await confirmed();
+  const { id, other, read } = sale;
+  const record = await paymentDesk(sale);
+  const report = reportFor(id);
+  await firstParcel(sale, other);
+  assert.deepEqual(await report("I", "W", "AE"), ["Частково", 78.5, 450]);
+  await record("undoPayment");
+  assert.deepEqual(await report("W", "AE"), [undefined, 0]);
+  await record("payment", 45000);
+  assert.deepEqual(await report("I", "W", "AE"), ["Частково", 78.5, 450]);
+  await observe(id, [9, 5]);
+  assert.equal((await read()).body.money.paidKop, 45000);
+  await record("refund", 1425);
+  assert.deepEqual(await report("W", "X"), [64.25, 14.25]);
+  assert.equal(await observe(id, [9, 9]), "done");
+  const { money } = (await read()).body;
+  assert.deepEqual([money.paidKop, money.netReceivedKop, money.collectibleKop], [140200, 138775, 0]);
+  assert.deepEqual(await report("W", "AB", "AE"), [undefined, 295.75, 1402]);
+});
+
+test("manual completion keeps the verified partial margin while the remaining payment is being checked", async () => {
+  const sale = await confirmed();
+  await firstParcel(sale, sale.other);
+  await sale.status(DONE);
+  const { money } = (await sale.read()).body;
+  assert.equal(money.awaitingPaymentVerification, true);
+  assert.deepEqual(await reportFor(sale.id)("I", "W", "AB", "AE"), ["Частково", 78.5, 310, 450]);
+});
+
+test("a refund after an advance covered a whole parcel cannot be collected again", async () => {
+  const sale = await confirmed();
+  const record = await paymentDesk(sale);
+  await record("payment", 45000);
+  await firstParcel(sale, sale.other);
+  await record("refund", 45000);
+  assert.equal(await observe(sale.id, [9, 9]), "done");
+  const { money } = (await sale.read()).body;
+  assert.deepEqual([money.paidKop, money.netReceivedKop, money.collectibleKop], [140200, 95200, 0]);
+  assert.deepEqual(await reportFor(sale.id)("AB", "AC", "AE", "AF"), [-140, 450, 1402, 0]);
+});
+
+test("a new delivery cannot overwrite a manual correction to an earlier collection", async () => {
+  const sale = await confirmed();
+  const record = await paymentDesk(sale);
+  await firstParcel(sale, sale.other);
+  await record("undoPayment");
+  await record("payment", 40000);
+  assert.equal(await observe(sale.id, [9, 9]), "done");
+  const { money } = (await sale.read()).body;
+  assert.deepEqual([money.paidKop, money.collectibleKop], [135200, 5000]);
+  assert.equal(money.awaitingPaymentVerification, true);
+});
+
+test("corrected contents replace the partial margin even with tracking off, without a second collection", async () => {
+  const sale = await confirmed();
+  const { id, numbers, position, confirm, other, pod, read } = sale;
+  const report = reportFor(id);
+  await firstParcel(sale, other);
+  await confirm("1/2 " + numbers[0] + ":" + position(pod));
+  const previous = app.strapi.config.get("order-tracking");
+  try {
+    for (const mode of ["live", "off"]) {
+      app.strapi.config.set("order-tracking", { mode, verified: true, apiKey: "local" });
+      assert.deepEqual(await report("W", "AB", "AE"), [150, 310, 450]);
+    }
+  } finally {
+    app.strapi.config.set("order-tracking", previous);
+  }
+  await observe(id, [9, 5]);
+  assert.equal((await read()).body.money.paidKop, 45000);
+  assert.deepEqual(await report("W", "AE"), [150, 450]);
+});
+
+test("reconfirming the same credited parcel with a more expensive line cannot add money", async () => {
+  const sale = await confirmed();
+  const { id, numbers, position, confirm, other, pod, read } = sale;
+  await firstParcel(sale, pod);
+  await confirm("1/2 " + numbers[0] + ":" + position(other));
+  await confirm("replace 1/2 " + String(99000000000000 + ++serial));
+  await observe(id, [9, 5]);
+  assert.equal((await read()).body.money.paidKop, 25000);
+  assert.deepEqual(await reportFor(id)("W", "AE"), [78.5, 250]);
 });

@@ -26,6 +26,13 @@ test("formatHeader escapes HTML in the author name", () => {
   assert.equal(header, "✅ Виконано · A&amp;B &lt;i&gt; · 14.12 15:30");
 });
 
+test("a completed COD header asks for verification without declaring extra debt", () => {
+  const payment = { paidKop: 5105, collectibleKop: 135095, awaitingPaymentVerification: true };
+  const header = formatHeader({ status: "Виконано", payment });
+  assert.match(header, /51\.05 грн.*звір.*оплат/iu);
+  assert.doesNotMatch(header, /доплата/iu);
+});
+
 test("formatHeader keeps a long name within HEADER_MAX", () => {
   for (const name of ["x".repeat(200), "<".repeat(200)]) {
     const header = formatHeader({ status: "Відправлено", by: name, at: new Date() });

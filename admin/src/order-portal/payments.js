@@ -1,10 +1,12 @@
 "use strict";
 
 const { tableOf } = require("../api/order/utils/order-tables");
+const { ACTIVE } = require("../api/order/utils/order-domain");
 const { withCustomerAccess } = require("../customer-account/types");
+const { SHIPMENTS } = require("../order-tracking/store");
 const { refundEvent } = require("./commerce");
 const { PAYMENT, hash, secret } = require("./types");
-const { agreedMoney, paymentTotals, readPayments, finalPrice, kop } = require("./settlement");
+const { agreedMoney, paymentTarget, paymentTotals, readPayments, finalPrice, kop } = require("./settlement");
 
 const paymentStore = (strapi, work) => withCustomerAccess(() => work(strapi.db.query(PAYMENT)));
 
@@ -15,7 +17,12 @@ function lockedOrder({ row, orders: { columns: c } }) {
 async function paymentState(strapi, context, quote) {
   const order = lockedOrder(context);
   const entries = (await readPayments(strapi, [order])).get(order.documentId);
-  return { order, quote, entries, totals: paymentTotals(entries), money: agreedMoney(order, quote, entries) };
+  const money = agreedMoney(order, quote, entries);
+  const advance = order.paymentMethod === "cod" && ACTIVE.includes(order.orderStatus) &&
+    money.netReceivedKop > 0 && money.collectibleKop > 0 &&
+    !entries.some(({ kind }) => kind === "collection") &&
+    !(await context.trx(SHIPMENTS).where({ order_id: context.orderId }).whereNotNull("collected_for").first("slot"));
+  return { order, quote, entries, totals: paymentTotals(entries), money, advance };
 }
 
 async function projectFlags({ trx, orders, orderId }, { paid, refund }) {
@@ -25,7 +32,7 @@ async function projectFlags({ trx, orders, orderId }, { paid, refund }) {
   if (updated !== 1) throw new Error("The order payment was not saved");
 }
 
-function movement({ money, quote, totals }, { kind, amountKop, packingKop }) {
+function movement({ order, money, quote, totals, advance }, { kind, amountKop, packingKop }) {
   const { netReceivedKop, paidKop, refundedKop } = money;
   if (kind === "packingCost") {
     if (!kop(amountKop)) return { refusal: "invalidPaid" };
@@ -52,7 +59,9 @@ function movement({ money, quote, totals }, { kind, amountKop, packingKop }) {
   if (!paidKop) return { refusal: "notPaid" };
   if (!kop(amountKop) || amountKop > netReceivedKop) return { refusal: "tooMuch" };
   if (!amountKop) return null;
-  const adjustmentKop = Math.min(amountKop, finalPrice(quote) ? Math.max(0, paidKop - totals.adjustmentKop - quote.totalKop) : 0);
+  const target = paymentTarget(order, quote);
+  const excess = target === null ? 0 : Math.max(0, paidKop - totals.adjustmentKop - target);
+  const adjustmentKop = advance && packingKop === undefined ? amountKop : Math.min(amountKop, excess);
   const returned = amountKop - adjustmentKop;
   const remainingPacking = Math.max(0, (quote.packingKop ?? 0) - totals.refundedPackingKop);
   const remainingGoods = Math.max(0, quote.goodsKop - totals.refundedGoodsKop);

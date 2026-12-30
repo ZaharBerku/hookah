@@ -24,12 +24,12 @@ function reasonLabel(status, reason) {
 
 const uah = (kop) => kop % 100 ? (kop / 100).toFixed(2) : String(kop / 100);
 
-function paymentLabels({ paid, refund, refundAmount, paidKop, refundedKop, collectibleKop, refundDueKop } = {}) {
+function paymentLabels({ paid, refund, refundAmount, paidKop, refundedKop, collectibleKop, refundDueKop, awaitingPaymentVerification } = {}) {
   if (paidKop != null) return [
     paidKop > 0 && PAYMENT_HEADER.received(uah(paidKop)),
     refundedKop > 0 && PAYMENT_HEADER.partial(uah(refundedKop)),
     refundDueKop > 0 && PAYMENT_HEADER.refundDue(uah(refundDueKop)),
-    paidKop > 0 && collectibleKop > 0 && PAYMENT_HEADER.due(uah(collectibleKop)),
+    awaitingPaymentVerification ? PAYMENT_HEADER.verify : paidKop > 0 && collectibleKop > 0 && PAYMENT_HEADER.due(uah(collectibleKop)),
     collectibleKop === null && PAYMENT_HEADER.pending,
   ];
   if (refund === REFUND.full) return [PAYMENT_HEADER.full];

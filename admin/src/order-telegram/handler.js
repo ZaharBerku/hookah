@@ -2,7 +2,8 @@
 
 const { ORDER_UID, REFUND, STATUS } = require("../api/order/utils/order-domain");
 const { runOrderCommand, verifyCommand } = require("../api/order/utils/order-commands");
-const { readPayments, paymentTotals } = require("../order-portal/settlement");
+const { readPricing } = require("../customer-account/pricing-snapshot");
+const { agreedMoney, readPayments, paymentTotals } = require("../order-portal/settlement");
 const { queueOrderReport } = require("../order-report/events");
 const { applyTracking } = require("../order-tracking/operations");
 const { refreshTracking } = require("../order-tracking/scheduler");
@@ -79,22 +80,34 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       ?.statusSet ?? null;
 
   // Runs after a committed change, so a failed read must not cost the report about that change.
-  const paymentWarning = async (orderId, cancelled) => {
+  const paymentWarning = async (orderId, status) => {
+    const completed = status === STATUS.done;
+    const cancelled = status === STATUS.cancelled;
     try {
       const payment = await strapi.db.query(ORDER_UID).findOne({
-        where: { id: orderId }, select: ["paid", "refund", "checkoutVersion", "documentId", "revision", "order"],
+        where: { id: orderId },
+        select: ["paid", "refund", "checkoutVersion", "documentId", "revision", "order", "contentRevision",
+          ...(completed ? ["orderStatus"] : [])],
       });
+      if (completed && payment?.orderStatus !== STATUS.done) return null;
       if (payment?.checkoutVersion === 2 && payment.order?.some((line) => line.salePricing)) {
-        if (!cancelled) return null;
+        if (!cancelled && !completed) return null;
         const entries = (await readPayments(strapi, [payment])).get(payment.documentId);
+        if (completed) {
+          const sale = await readPricing(strapi, payment.documentId, payment.contentRevision);
+          if (!sale) return PAYMENT_REPLIES.verifyFailed;
+          const money = agreedMoney(payment, sale.quote, entries);
+          return money.awaitingPaymentVerification ? PAYMENT_REPLIES.verify(money.collectibleKop / 100) : null;
+        }
         const { paidKop, refundedKop } = paymentTotals(entries);
         return paidKop > refundedKop ? PAYMENT_REPLIES.returnBalance((paidKop - refundedKop) / 100) : null;
       }
+      if (completed) return null;
       if (cancelled) return holdsMoney(payment) ? PAYMENT_REPLIES.returnMoney : null;
       return payment?.refund === REFUND.partial ? PAYMENT_REPLIES.itemsChanged : null;
     } catch (error) {
       strapi.log.error(`Order ${orderId} payment could not be read: ${errorText(error)}`);
-      return PAYMENT_REPLIES.unknown;
+      return completed ? PAYMENT_REPLIES.verifyFailed : PAYMENT_REPLIES.unknown;
     }
   };
 
@@ -121,6 +134,10 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
   const answerStatus = async (orderId, messageId, result) => {
     await thumbsUp(messageId);
+    if (result.statusSet === STATUS.done) {
+      const warning = await paymentWarning(orderId, STATUS.done);
+      if (warning) await reply(messageId, warning);
+    }
     if (result.outcome === "same") return;
     const { reasonOnly, emptied, zeroed, unmatched, statusSet } = result;
     const zeroedText = describeZeroed(zeroed);
@@ -129,7 +146,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       : reasonOnly ? REPLIES.reasonOnly : zeroedText;
     if (summary) await reply(messageId, summary);
     if (statusSet === STATUS.cancelled && !reasonOnly) {
-      const warning = await paymentWarning(orderId, true);
+      const warning = await paymentWarning(orderId, STATUS.cancelled);
       if (warning) await reply(messageId, warning);
     }
     if (unmatched.length) await reply(messageId, describeUnmatched(unmatched));
@@ -160,7 +177,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     await thumbsUp(messageId);
     const summary = describeChange({ ...result, kind: command.kind, reason: command.reason });
     const warning = command.kind === "remove"
-      ? await paymentWarning(orderId, false)
+      ? await paymentWarning(orderId)
       : null;
     await reply(messageId, [summary, warning].filter(Boolean).join("\n"));
     if (await refreshPosts(orderId)) await reply(messageId, REPLIES.postFailed);

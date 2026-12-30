@@ -58,14 +58,14 @@ export const consent = (quote) => ({
   expectedTotalKop: quote.totalKop, packingState: quote.packingState,
 });
 
-export async function saleFixture(app, promo = false) {
+export async function saleFixture(app, promo = false, paymentMethod = "cod") {
   const { changeOrderItems } = await import("../../src/api/order/utils/order-item-changes.js");
   const { readPricing } = await import("../../src/customer-account/pricing-snapshot.js");
   const fixture = await priceFixture(app);
   const { quoteFor, buyer, token } = fixture;
   const promocode = promo === "cost" ? fixture.cost : promo ? fixture.promo : null;
   const q = await quoteFor({ promocode });
-  const draft = await app.prepare({ items: fixture.items, expectedTotal: undefined, ...consent(q), promocode }, undefined, buyer);
+  const draft = await app.prepare({ items: fixture.items, expectedTotal: undefined, ...consent(q), promocode, paymentMethod }, undefined, buyer);
   const { ref, receipt } = await draft.submit();
   const id = Number(receipt.transaction_id);
   const order = await app.strapi.db.query(ORDER_UID).findOne({ where: { id } });

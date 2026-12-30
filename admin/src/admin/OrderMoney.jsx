@@ -92,7 +92,7 @@ function Settlement({ documentId, revision }) {
   const numbers = [
     ["agreed", money.collectibleKop === null ? null : money.totalKop],
     ["received", money.paidKop], ["returned", money.refundedKop],
-    ["held", money.netReceivedKop], ["due", money.collectibleKop],
+    ["held", money.netReceivedKop], [money.awaitingPaymentVerification ? "unverified" : "due", money.collectibleKop],
     ["refundDue", money.refundDueKop], ["cost", view.packingCostKop],
   ];
   const field = (key, value, update) => (
@@ -114,6 +114,7 @@ function Settlement({ documentId, revision }) {
           </Flex>
         ))}
       </Flex>
+      {money.awaitingPaymentVerification && <Typography role="status">{t("verify")}</Typography>}
       {notice && <Typography role="status" textColor={notice === "saved" ? "success700" : "danger600"}>{t(notice)}</Typography>}
       <Field.Root name="paymentOperation">
         <Field.Label>{t("operation")}</Field.Label>
@@ -123,6 +124,9 @@ function Settlement({ documentId, revision }) {
       </Field.Root>
       {!undo && field(kind === "packingCost" ? "totalCost" : "amount", amount, setAmount)}
       {kind === "refund" && field("packing", packing, setPacking)}
+      {kind === "refund" && money.collectibleKop > 0 && money.netReceivedKop > 0 && (
+        <Typography textColor="neutral700">{t("advance")}</Typography>
+      )}
       {undo && <Typography>{t("correction")}</Typography>}
       {modified && <Typography role="status">{t("unsaved")}</Typography>}
       {!valid && (amount || undo) && <Typography role="alert" textColor="danger600">{t("invalid")}</Typography>}

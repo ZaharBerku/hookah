@@ -11,6 +11,9 @@ const finalPrice = (quote) => ["none", "fixed", "final"].includes(quote?.packing
   quote.goodsKop + quote.packingKop === quote.totalKop &&
   (quote.packingState !== "none" || quote.packingKop === 0);
 
+const paymentTarget = (order, quote) =>
+  order.orderStatus === STATUS.cancelled ? 0 : finalPrice(quote) ? quote.totalKop : null;
+
 function paymentTotals(entries) {
   let paidKop = 0, refundedKop = 0, packingCostKop = null, refundedPackingKop = 0, adjustmentKop = 0;
   for (const { kind, amountKop, details } of entries) {
@@ -35,19 +38,18 @@ function paymentTotals(entries) {
 
 function agreedMoney(order, quote, entries) {
   const { goodsKop, packingKop, totalKop, packingState, savingsKop } = quote;
-  const agreed = finalPrice(quote);
-  const cancelled = order.orderStatus === STATUS.cancelled;
-  const target = cancelled ? 0 : agreed ? totalKop : null;
+  const target = paymentTarget(order, quote);
   const { paidKop, refundedKop, refundedGoodsKop, refundedPackingKop, adjustmentKop } = paymentTotals(entries);
   const netReceivedKop = paidKop - refundedKop;
   const balanceKop = target === null ? null : target - netReceivedKop;
+  const collectibleKop = target === null ? null : Math.max(0, target - (paidKop - adjustmentKop));
   const refund = !refundedKop ? null : refundedKop === paidKop ? REFUND.full : REFUND.partial;
   return {
     goodsKop, packingKop, totalKop, packingState, savingsKop, paidKop, refundedKop, refundedGoodsKop, refundedPackingKop,
     netReceivedKop, balanceKop, dueKop: balanceKop === null ? null : Math.max(0, balanceKop),
-    collectibleKop: target === null ? null : Math.max(0, target - (paidKop - adjustmentKop)),
+    collectibleKop, awaitingPaymentVerification: order.orderStatus === STATUS.done && collectibleKop > 0,
     refundDueKop: balanceKop === null ? null : Math.max(0, -balanceKop),
-    paid: paidKop > 0 && (cancelled || (agreed && paidKop - adjustmentKop >= totalKop)),
+    paid: paidKop > 0 && collectibleKop === 0,
     refund, refundKop: refundedKop || null,
   };
 }
@@ -67,4 +69,4 @@ async function readPayments(strapi, orders) {
   return result;
 }
 
-module.exports = { kop, finalPrice, paymentTotals, agreedMoney, readPayments };
+module.exports = { kop, finalPrice, paymentTarget, paymentTotals, agreedMoney, readPayments };

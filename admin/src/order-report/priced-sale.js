@@ -52,10 +52,10 @@ function positionValues(sale, entry, current, previous) {
 function salePayment(order, { money }, income, partial) {
   const cancelled = order.orderStatus === STATUS.cancelled;
   let value = PAID.check;
-  if (money.refund === REFUND.full) value = PAID.refunded;
+  if (money.refund === REFUND.full && (cancelled || money.refundedGoodsKop || money.refundedPackingKop)) value = PAID.refunded;
   else if (cancelled) value = PAID.no;
   else if (money.paid) value = PAID.yes;
-  else if (partial || money.paidKop) value = PAID.partial;
+  else if (partial || money.netReceivedKop) value = PAID.partial;
   const owned = !income.paid || income.paid === income.lastPaid;
   return { value, write: owned && income.paid !== value };
 }

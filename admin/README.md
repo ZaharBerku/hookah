@@ -1063,10 +1063,20 @@ refund or expense already made outside Strapi. It never moves funds.
 - Enter a payment or refund as the **new amount** in UAH. The optional packing portion is
   part of the refund. An excess payment after a price cut is returned first. The packing
   expense field replaces the actual total paid by the shop, including zero.
+- Before the first delivery, leave the packing portion blank when returning a partial
+  cash-on-delivery advance, even in several transfers. For a refund on the goods or
+  packing, enter the packing portion explicitly. Enter **0** for goods alone.
+- Completing an order manually (✅) records its status only. Check the actual receipts
+  before marking the remaining amount with 💳. Use the sidebar for a partial payment.
+  The buyer sees that payment is being checked until reconciliation. A verified carrier
+  receipt counts automatically only for an explicit cash-on-delivery order. An unset
+  payment method still requires staff verification.
 - The staff commands have cumulative semantics. 💳 confirms the unpaid part of an agreed
   sale, 💸 with a whole-UAH amount marks the cumulative refund, and 💸 alone returns the
-  remaining money held. Repeating a mark leaves the ledger unchanged. A return does not
-  authorize another collection. A confirmed price increase can create a new balance.
+  remaining money held. Repeating a mark leaves the ledger unchanged. A goods or packing
+  refund never authorizes another collection. A confirmed price increase can create a
+  new balance. Cancellation sets the target to zero. After reopening, record only money
+  actually received again, excluding any earlier goods and packing refunds.
 - To correct a mistaken entry, reverse the recorded refunds first, then payments if needed,
   and enter the right amounts. Reversals remain in the audit trail. After a lost response
   or a conflicting edit, reload and check the latest totals before entering another amount.
@@ -1086,9 +1096,12 @@ header or formula for that order. Existing orders without snapshots keep the rul
    in the structure defined in `src/order-report/layout.js`.
 2. Income G already includes the buyer's packing charge. Y is that charge, Z the actual
    shop expense when recorded, AA the `sale-v1` revision, AB the net margin, AC and AD
-   returned goods and packing amounts, AE gross receipts and AF the returned price
-   difference. X includes all returns. I/T and U/V track the last automatic status and
-   fee so manual overrides survive. Z takes priority over U. W uses the collected part only.
+   returned goods and packing amounts, AE gross receipts and AF the amounts returned
+   for price reductions, cancellations and advances before delivery. X includes all returns.
+   I/T and U/V track the last automatic status and fee so manual overrides survive. Z takes
+   priority over U. W uses the current confirmed parcel contents during partial collection,
+   even after a payment correction or when tracking stops. Correcting the contents of an
+   already credited parcel never records another payment.
 3. Position N and O hold the exact unit and line amounts. P tracks the last automatic
    share in J. Check position formulas I, K and L against O and the manual share. Check
    income formulas Q and N against AB for priced rows and W for partial collections.

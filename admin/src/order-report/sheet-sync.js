@@ -366,12 +366,12 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     const { packingFee: fee } = readOrderReportConfig(strapi);
     const packingFee = sale ? sale.portion.storePackingKop / 100 : fee > 0 && (await shipsFromKalyanchik(strapi, db, shippedProductIds(order))) ? fee : 0;
     const { live, positions } = await collectedPositions(strapi, db, order);
-    const confirmed = new Set(live ? positions : []);
-    for (const entry of sale?.payments ?? []) {
-      if (entry.kind === "undoPayment") confirmed.clear();
-      if (entry.kind === "collection") for (const position of entry.details.positions) confirmed.add(position);
+    const confirmed = new Set(live || sale ? positions : []);
+    if (sale && !confirmed.size) {
+      const last = sale.payments.findLast(({ kind }) => kind === "collection" || kind === "undoPayment");
+      if (last?.kind === "collection") for (const position of last.details.positions) confirmed.add(position);
     }
-    const received = ACTIVE.includes(order.orderStatus)
+    const received = ACTIVE.includes(order.orderStatus) || sale?.money.awaitingPaymentVerification
       ? products.filter((entry) => entry.quantity > 0 && confirmed.has(entry.position)) : [];
     const collected = received.map((entry) => entry.position);
     const chargePacking = !sale && await shipsFromKalyanchik(strapi, db, received.map((entry) => entry.productId));

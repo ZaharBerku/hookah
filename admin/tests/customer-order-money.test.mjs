@@ -175,6 +175,47 @@ test("cancelling keeps the agreement and only returns money actually received", 
   }
 });
 
+test("reopening restores only the amount returned for cancellation, preserving earlier goods returns", async () => {
+  const { CANCELLED, PROCESSING } = await import("./order-fixtures.mjs");
+  const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+  const { createPricedSheet } = await import("./support/priced-sheet.mjs");
+  const { SHEET: { income } } = await import("../src/order-report/layout.js");
+  for (const prior of [0, 5100]) {
+    const { order, read, draft, receipt } = await floorSale();
+    const sheet = createPricedSheet(app.strapi);
+    const sync = () => syncOrderToSheet(app.strapi, sheet.client, order.id);
+    const cells = (...columns) => columns.map((column) => sheet.cell(income, column + "2"));
+    await marker(order, "💳");
+    if (prior) await marker(order, "💸 51");
+    await app.f.updateOrder(order, { orderStatus: CANCELLED });
+    await marker(order, "💸");
+    assert.equal((await marker(order, "💸")).outcome, "same");
+    const balance = 19405 - prior;
+    assert.equal((await ledger(order)).at(-1).details.adjustmentKop, balance);
+    await sync();
+    assert.deepEqual(cells("G", "X", "AB", "AC", "AF"), [194.05, 194.05, 0, prior / 100, balance / 100]);
+    await app.f.updateOrder(order, { orderStatus: PROCESSING });
+    const { money, revision } = await read();
+    assert.equal(money.collectibleKop, balance);
+    assert.equal(money.dueKop, 19405);
+    await sync();
+    if (!prior) {
+      assert.deepEqual(cells("I", "AB"), ["Перевірити", 0]);
+      assert.equal((await marker(order, "💳")).outcome, "payment");
+    } else {
+      await app.staff("order-money", {
+        documentId: order.documentId, expectedRevision: revision, actionId: "reopened-payment", kind: "payment", amountKop: balance,
+      });
+    }
+    assert.equal((await marker(order, "💳")).outcome, "same");
+    assert.deepEqual(amounts((await read()).money), [19405, 19405 + balance, 19405, balance, prior, 0]);
+    await sync();
+    assert.deepEqual(cells("I", "AB", "AE", "AF"), ["Так", prior ? -51 : 0, (19405 + balance) / 100, balance / 100]);
+    assert.equal((await sync()).income, "unchanged");
+    assert.deepEqual((await draft.submit()).receipt, receipt);
+  }
+});
+
 test("a fresh sheet cannot write an unapproved extension or a mismatched column", async () => {
   const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
   const { createFakeSheet } = await import("./support/fake-sheet.mjs");

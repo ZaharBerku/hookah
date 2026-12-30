@@ -46,7 +46,8 @@ test("receipt retry once keeps the exact original price and valid structured del
 });
 
 test("legacy totals untouched, including integer line floors without a discount", () => {
-  const { salePricing, ...old } = item;
+  const old = { ...item };
+  delete old.salePricing;
   assert.equal(buildOrderReceipt(9, [old]).value, 194);
   assert.equal(
     buildStoredOrderPosts(

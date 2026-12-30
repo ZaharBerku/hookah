@@ -150,10 +150,17 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, unc
     const outdated = (incomingAt > 0 && saved?.outcome === "tracking") ||
       incomingAt < storedAt || (incomingAt === storedAt && storedAt > 0 &&
       updateId != null && saved?.updateId != null && updateId < saved.updateId);
+    const pendingEdits = storedAt && incomingAt && !hasDecision({ state: saved, statusSet: row[c.statusSet] });
+    const interrupted = pendingEdits && (saved?.statusInterrupted ||
+      parseComment(previousText)?.type !== "status" || parseComment(described.text)?.type !== "status");
     const unchangedDecision = incomingAt && saved?.settled && saved.outcome && previousText === described.text;
     if (outdated || unchangedDecision || (incomingAt === storedAt && (previousText === described.text || !incomingAt))) {
       const redelivered = !incomingAt || updateId == null || updateId === saved?.updateId;
-      if (!outdated && incomingAt && saved && (incomingAt > storedAt || (updateId != null && updateId !== saved.updateId))) {
+      if (outdated && interrupted && saved && !saved.statusInterrupted) {
+        // A late edit can break the chain of status corrections without replacing the latest text.
+        saved.statusInterrupted = true;
+        await t.comments(trx).where("id", row.id).update({ [c.commandState]: JSON.stringify(saved) });
+      } else if (!outdated && incomingAt && saved && (incomingAt > storedAt || (updateId != null && updateId !== saved.updateId))) {
         saved.decision = committedDecision();
         saved.updateId = updateId;
         if (!saved.settled) saved.unchangedStatus = unchangedStatus;
@@ -166,6 +173,7 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, unc
         state: saved, statusSet: row[c.statusSet], editedAt: outdated ? storedAt : incomingAt,
       };
     }
+    if (interrupted) state.statusInterrupted = true;
     if (saved?.settled) state.settled = true;
     if (!row[c.statusSet] && saved?.settled && ["rejected", "denied"].includes(saved.outcome)) {
       state.outcome = saved.outcome;

@@ -824,6 +824,129 @@ for (const timing of ["authorization", "backoff"]) {
   }
 }
 
+for (const timing of ["authorization", "backoff"]) {
+  for (const [interruption, first, last, reversed, description] of [
+    ["call back", "🚫", "🚫", false, "a note replaces a supplier cancellation"],
+    ["💳", "❌", "❌", false, "a payment replaces a cancellation"],
+    ["call back", "📦", "📦", true, "a delayed note interrupts a caption"],
+    ["💳", "🚫", "🚫", true, "a delayed payment interrupts a supplier cancellation"],
+    ["➖ 1", "👌", "🚫", false, "a removal precedes another status"],
+    ["📦 20450000003991", "📦", "❌", true, "a delayed waybill interrupts a correction"],
+  ]) {
+    test(`a pending status stays inert after ${description} during ${timing}`, {
+      timeout: 12000,
+    }, async (t) => {
+      const { product, order, bind, say } = await discussion();
+      await bind();
+      const original = say(first);
+      const change = edit(original, interruption);
+      const back = edit(original, last);
+      for (const update of [change, back]) update.edited_message.edit_date += 1;
+      if (first === "📦") {
+        for (const update of [original, change, back]) asCaption(update);
+      }
+      const revisions = reversed ? [back, change] : [change, back];
+      const before = await f.orderRow(order);
+      if (timing === "authorization") {
+        await editDuringAuthorization(original, ...revisions);
+      } else {
+        await interruptCommand(t, original);
+        for (const revision of revisions) {
+          resetOrderTelegramHandler(strapi);
+          await delivered(revision);
+        }
+      }
+      await resumeCommand(order, original);
+      resetOrderTelegramHandler(strapi);
+      for (const update of [original, back, change, original]) await delivered(update);
+      assert.deepEqual(await f.orderRow(order), before);
+      assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+      assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+      assert.equal(await trackingReceipt(original), undefined);
+      assert.deepEqual(await forMessage(original), []);
+      const saved = await readComment(original);
+      assert.equal(saved.text, last);
+      assert.equal(saved.commandState.updateId, back.update_id);
+      assert.equal(saved.commandState.outcome, "rejected");
+      assert.equal(saved.statusSet, null);
+      assert.deepEqual(reactions(), []);
+      assert.deepEqual(replies(), [REPLIES.edited]);
+      assert.doesNotMatch(JSON.stringify([saved, replies()]), /20450000003991|call back/);
+    });
+  }
+}
+
+for (const loss of ["already saved", "purged after admission", "retired before recovery"]) {
+  test(`a late status cannot skip a nonstatus edit that was ${loss}`, async (t) => {
+    const { product, order, bind, say } = await discussion();
+    const original = say("👌");
+    const interruption = edit(original, "call back");
+    const correction = edit(original, "🚫");
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    if (loss === "already saved") await bind();
+    if (loss === "retired before recovery") await delivered(original);
+    await delivered(correction);
+    await delivered(interruption);
+    if (loss !== "retired before recovery") await delivered(original);
+    if (loss !== "already saved") {
+      const prior = () => forMessage(original).where({ update_id: interruption.update_id });
+      assert.equal(await prior().update({ expires_at: 0 }), 1);
+      await pruneIncoming(strapi);
+      if (loss === "purged after admission") {
+        await prior().update({ expires_at: 0 });
+        await pruneIncoming(strapi);
+        assert.deepEqual(await prior(), []);
+      }
+      await bind({ offline: true });
+    }
+    resetOrderTelegramHandler(strapi);
+    await recoverIncomingOrders(strapi, order.id);
+    await delivered(original);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.equal((await readComment(original)).text, "🚫");
+    assert.deepEqual(reactions(), []);
+    assert.deepEqual(replies(), [REPLIES.edited]);
+  });
+}
+
+test("an interrupted pending completion cannot delay a separate refund", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  const original = say("✅");
+  await interruptCommand(t, original);
+  await delivered(edit(original, "wait"));
+  await delivered(metadataUpdate(original));
+  const refund = say("💸 10");
+  await delivered(refund);
+  assert.deepEqual(answersTo(refund), [PAYMENT_REPLIES.notPaid]);
+  await resumeCommand(order, original);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(answersTo(original), [REPLIES.edited]);
+});
+
+test("a delayed note during authorization still interrupts a later status saved without an update id", {
+  timeout: 12000,
+}, async () => {
+  const { order, product, say, bind } = await discussion();
+  await bind();
+  const original = say("👌");
+  const note = edit(original, "call back");
+  const latest = edit(original, "🚫");
+  note.edited_message.edit_date += 1;
+  latest.edited_message.edit_date += 2;
+  delete latest.update_id;
+  await delivered(latest);
+  await editDuringAuthorization(original, note);
+  await resumeCommand(order, original);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.equal((await readComment(original)).text, "🚫");
+  assert.deepEqual(replies(), [REPLIES.edited]);
+  assert.deepEqual(reactions(), []);
+});
+
 test("a same-second correction without update ids can supersede one received before the original", async () => {
   const { order, product, say, bind } = await discussion();
   const original = say("🚫");

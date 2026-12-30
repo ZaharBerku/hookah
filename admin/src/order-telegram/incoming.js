@@ -114,10 +114,12 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
   const keyFor = (postId, { channel, thread, described }, edit) =>
     hash([scope, postId, channel, thread, described.messageId, edit]);
 
+  // An older edit can interrupt a pending status even if its payload has already expired.
   const latestEdit = (trx, postId, messageId) => jobs(trx)
     .where({ scope, post_id: postId, message_id: messageId, is_edit: true })
     .orderBy("event_at", "desc").orderBy("update_id", "desc").orderBy("id", "desc")
-    .first("id", "event_at", "update_id", "event_key", "expires_at", trx.raw("payload is not null as live"));
+    .first("id", "event_at", "update_id", "event_key", "expires_at", trx.raw("payload is not null as live"),
+      trx.raw("max(case when kind = 'status' then 0 else 1 end) over () as interrupted"));
 
   const revisionOf = (edit) => edit && ({
     id: edit.id, at: Number(edit.event_at), updateId: edit.update_id == null ? null : Number(edit.update_id),
@@ -191,7 +193,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       } else {
         // The original can outlive both the correction and its retired row.
         data.commandKey = key;
-        if (command.type === "status") data.requiredEdit = revisionOf(edit);
+        if (command.type === "status" && !edit?.interrupted) data.requiredEdit = revisionOf(edit);
         else if (edit) data.priorEdit = true;
       }
     }
@@ -391,8 +393,9 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
         transaction = trx;
         await check(trx);
         const edit = await latestEdit(trx, row.post_id, row.message_id);
-        if (!row.is_edit && edit && (edit.id !== row.edit?.id ||
-          (row.kind === "status" && edit.live && edit.expires_at > Date.now()))) {
+        const pendingCorrection = edit && row.kind === "status" &&
+          (edit.interrupted !== row.edit?.interrupted || (edit.live && edit.expires_at > Date.now()));
+        if (!row.is_edit && edit && (edit.id !== row.edit?.id || pendingCorrection)) {
           // A revision arrived during authorization. Yield to it without spending a retry.
           await owned(trx).update({
             owner: null, deferred: true, ready_at: 0, attempts: row.attempts - (row.scheduledAt ? 0 : 1),
@@ -410,8 +413,8 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const context = {
       check, commit, refresh: row.deferred, denied: row.denied,
       editedBeforeClaim: Boolean(row.edit) || event.priorEdit === true,
-      hasRequiredEdit: (comment) => hasRequiredEdit(row.post_id, event, comment,
-        requiredRevision(event.requiredEdit, revisionOf(row.edit))),
+      hasRequiredEdit: (comment) => !event.priorEdit && !row.edit?.interrupted && !comment.state?.statusInterrupted &&
+        hasRequiredEdit(row.post_id, event, comment, requiredRevision(event.requiredEdit, revisionOf(row.edit))),
       async deny() {
         if (!(await owned().where("ready_at", ">", Date.now()).update({ denied: true }))) throw new LostClaim();
       },

@@ -18,7 +18,7 @@ const editedBeforeClaim = (row, rows) => !row.is_edit && rows.some((other) => ot
 
 const commandFacts = (input) => {
   const { described, priorEdit, updateId } = input;
-  if (priorEdit) return { changesItems: false };
+  if (priorEdit) return { changesItems: false, priorEdit };
   const command = eventCommand(input);
   if (command?.type === "tracking") {
     const { kind, slot, positions, token } = command;
@@ -124,6 +124,7 @@ const supersededCancellation = (saved, command, { order, cancellationHistory }) 
 };
 
 const pendingStatus = (saved, command, { order, comments }) => {
+  if (command?.priorEdit || saved?.commandState?.statusInterrupted) return;
   if (!saved) return command;
   const current = comments.get(messageKey(order?.statusCommentId));
   if (current && current !== saved && current.statusSet === order.orderStatus && current.commandState?.decision) {

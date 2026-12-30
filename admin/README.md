@@ -1072,9 +1072,19 @@ refund or expense already made outside Strapi. It never moves funds.
   It does not confirm the recipient or payment. The rule still applies after a tracking
   number changes or tracking stops. The 💸 reply shows how much was recorded
   for goods, packing, an advance or an overpayment. Check the breakdown before recording
-  another payment. Carrier responses classified as `linked` or `unknown` do not establish
-  transit for this rule. Check the refund breakdown manually in those cases.
-  Use the sidebar to correct a mistake.
+  another payment.
+- A recent carrier scan can suggest movement while the carrier status remains
+  `linked` or `unknown`. For a partial transfer or cash-on-delivery payment, check
+  the two balances in the sidebar. With UAH 450 received on a UAH 1,402 order,
+  refunding UAH 450 for goods leaves UAH 952 to collect. Returning the advance
+  leaves UAH 1,402 to collect. Choose the reason and confirm the amount.
+  You can include packing in a goods refund.
+- In Telegram, send 💸 with the cumulative amount, or 💸 alone for the money still
+  held. If a choice is needed, the bot shows the two balances without posting a
+  refund. Copy one complete command (`💸 goods #…` or `💸 advance #…`) into the same
+  discussion from the same account. An order revision invalidates both commands.
+  To correct a mistake, 💸 ні reverses all refund records. Re-enter each actual
+  refund in the sidebar. The ledger keeps the original choice and the reversal.
 - Completing an order manually (✅) records its status only. Check the actual receipts
   before marking the remaining amount with 💳. Use the sidebar for a partial payment.
   The buyer sees that payment is being checked until reconciliation. A verified carrier
@@ -1112,9 +1122,15 @@ refund or expense already made outside Strapi. It never moves funds.
   and enter the right amounts. Reversals remain in the audit trail. After a lost response
   or a conflicting edit, reload and check the latest totals before entering another amount.
 - Estimated or unknown prices block payment and manual dispatch. A retry returns the
-  original checkout receipt even after an amendment. The storefront claims the purchase
-  once by its opaque transaction ID. Refunds have their own internal event IDs.
+  original checkout receipt even after an amendment. Once the first amount is
+  final, opening the order as the original buyer lets the storefront claim that
+  sale once across devices. A later price change leaves the first amount and
+  opaque transaction ID intact. Refunds have separate internal event IDs.
   No customer, staff or procurement data belongs in these events.
+- On cancellation before agreement, G and Y stay blank. Z retains any measured
+  store expense and AB shows the loss. Both stay blank when the cost is unknown.
+  If the buyer had agreed to a price, G and Y keep that agreement even when a
+  later packing proposal was still open. Cancellation creates no receipt of funds.
 
 ### Approving a report layout for agreed prices
 
@@ -1124,17 +1140,23 @@ header or formula for that order. Existing orders without snapshots keep the rul
 
 1. Verify that the new columns are free, including rows below the headers. Compare the
    headers to `src/order-report/pricing-uk.js`. Keep the income, position and change tabs
-   in the structure defined in `src/order-report/layout.js`.
+   in the structure defined in `src/order-report/layout.js`. On a copy of a previously
+   approved priced sheet, update the titles in W, AB, AE and AF. Review the formulas
+   again and obtain a fresh fingerprint. The old approval cannot authorize this
+   layout. Legacy rows can share the sheet with the updated W heading.
 2. Income G already includes the buyer's packing charge. Y is that charge, Z the actual
    shop expense when recorded, AA the `sale-v1` revision, AB the net margin, AC and AD
    returned goods and packing amounts, AE gross receipts and AF the amounts returned
    for price reductions, cancellations and advances before dispatch. X includes all returns.
    I/T and U/V track the last automatic status and fee so manual overrides survive. Z takes
-   priority over U. Once a payment is recorded, W uses the last confirmed contents of
-   received parcels, including those covered by an advance or a transfer. These receipts
-   survive label removal and disabling tracking. A return deducts the refund once and
-   keeps the cost already incurred. W remains available on active orders and after
-   completion while payment still needs verification.
+   priority over U. W shows the margin on the last confirmed contents of received
+   parcels once a payment is recorded. Those contents survive label removal and
+   disabling tracking. A return deducts the refund once and keeps the cost already
+   incurred. W remains available on active orders and after completion while payment
+   still needs verification. Use AE minus X for cash retained. For example, with
+   all goods delivered and only UAH 450 of UAH 1,402 received by transfer, I shows
+   partial payment. W can show UAH 310 of margin while AE stays at UAH 450. Verify
+   the remaining UAH 952 against the bank before confirming payment.
 3. Position N and O hold the exact unit and line amounts. P tracks the last automatic
    share in J. Check position formulas I, K and L against O and the manual share. Check
    income formulas Q and N against AB for priced rows and W for partial collections.

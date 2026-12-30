@@ -15,26 +15,33 @@ function lockedOrder({ row, orders: { columns: c } }) {
   return Object.fromEntries(Object.entries(c).map(([field, column]) => [field, row[column]]));
 }
 
+const partial = (money) => money.netReceivedKop > 0 && money.collectibleKop > 0;
+const needsRefundChoice = (state, money = state.money) => state.uncertain && partial(money);
+
 async function paymentState(strapi, context, sale) {
   const { quote } = sale;
   const order = lockedOrder(context);
   const entries = (await readPayments(strapi, [order])).get(order.documentId);
   const money = agreedMoney(order, quote, entries);
-  const advance = order.paymentMethod === "cod" && [STATUS.processing, STATUS.confirmed].includes(order.orderStatus) &&
-    money.netReceivedKop > 0 && money.collectibleKop > 0 &&
-    !entries.some(({ kind }) => kind === "collection") &&
-    !await withCustomerAccess(() => strapi.db.query(EVENT).findOne({
-      where: {
-        orderDocumentId: order.documentId,
-        $or: [{ kind: { $in: ["handoff", "carrierMovement"] } }, { orderStatus: { $in: [STATUS.shipped, STATUS.done] } }],
-      },
-      select: ["id"],
-    })) &&
+  const possible = ["cod", "transfer"].includes(order.paymentMethod) &&
+    [STATUS.processing, STATUS.confirmed].includes(order.orderStatus) &&
+    !entries.some(({ kind }) => kind === "collection");
+  const signals = possible ? await withCustomerAccess(() => strapi.db.query(EVENT).findMany({
+    where: {
+      orderDocumentId: order.documentId,
+      $or: [{ kind: { $in: ["handoff", "carrierMovement", "refundUncertain"] } },
+        { orderStatus: { $in: [STATUS.shipped, STATUS.done] } }],
+    },
+    select: ["kind"],
+  })) : [];
+  const beforeDispatch = possible && signals.every(({ kind }) => kind === "refundUncertain") &&
     !(await context.trx(SHIPMENTS).where({ order_id: context.orderId }).whereNotNull("collected_for").first("slot"));
+  const uncertain = beforeDispatch && signals.length > 0;
+  const advance = beforeDispatch && !uncertain && order.paymentMethod === "cod" && partial(money);
   const dispatched = await checkedDispatch(strapi, order, sale);
-  const paymentHeld = Boolean(!finalPrice(quote) || quote.packingPending || (awaitsCheck(order, quote) && !dispatched) ||
+  const paymentHeld = Boolean(order.orderStatus === STATUS.cancelled || !finalPrice(quote) || quote.packingPending || (awaitsCheck(order, quote) && !dispatched) ||
     (quote.requiresCheck && blocksDispatch(await latestProposal(strapi, order.documentId))));
-  return { order, quote, entries, totals: paymentTotals(entries), money, advance, paymentHeld, dispatched };
+  return { order, quote, entries, totals: paymentTotals(entries), money, advance, uncertain, paymentHeld, dispatched };
 }
 
 async function projectFlags({ trx, orders, orderId }, { paid, refund }) {
@@ -44,7 +51,12 @@ async function projectFlags({ trx, orders, orderId }, { paid, refund }) {
   if (updated !== 1) throw new Error("The order payment was not saved");
 }
 
-function movement({ order, money, quote, totals, advance, paymentHeld }, { kind, amountKop, packingKop }) {
+function movement(state, { kind, amountKop, packingKop, refundKind }) {
+  const { order, money, quote, totals, advance, paymentHeld } = state;
+  if (refundKind !== undefined && (kind !== "refund" || !needsRefundChoice(state) ||
+      !["goods", "advance"].includes(refundKind) || (refundKind === "advance" && packingKop !== undefined))) {
+    return { refusal: "invalidRefund" };
+  }
   const { netReceivedKop, paidKop, refundedKop } = money;
   if (kind === "packingCost") {
     if (!kop(amountKop)) return { refusal: "invalidPaid" };
@@ -71,9 +83,11 @@ function movement({ order, money, quote, totals, advance, paymentHeld }, { kind,
   if (!paidKop) return { refusal: "notPaid" };
   if (!kop(amountKop) || amountKop > netReceivedKop) return { refusal: "tooMuch" };
   if (!amountKop) return null;
+  if (needsRefundChoice(state) && !refundKind) return { refusal: "chooseRefund" };
   const target = paymentTarget(order, quote);
   const excess = target === null ? 0 : Math.max(0, paidKop - totals.adjustmentKop - target);
-  const adjustmentKop = advance && packingKop === undefined ? amountKop : Math.min(amountKop, excess);
+  const reverseAdvance = refundKind === "advance" || (advance && packingKop === undefined);
+  const adjustmentKop = reverseAdvance ? amountKop : Math.min(amountKop, excess);
   const returned = amountKop - adjustmentKop;
   const remainingPacking = Math.max(0, (quote.packingKop ?? 0) - totals.refundedPackingKop);
   const remainingGoods = Math.max(0, quote.goodsKop - totals.refundedGoodsKop);
@@ -81,7 +95,7 @@ function movement({ order, money, quote, totals, advance, paymentHeld }, { kind,
   if (!kop(packing) || packing > returned || packing > remainingPacking || returned - packing > remainingGoods) {
     return { refusal: "invalidRefund" };
   }
-  return { kind, amountKop, adjustmentKop, packingKop: packing };
+  return { kind, amountKop, adjustmentKop, packingKop: packing, ...(refundKind && { refundKind }) };
 }
 
 async function appendPayment(strapi, context, state, change, { actor, key, ...details }) {
@@ -100,4 +114,4 @@ async function appendPayment(strapi, context, state, change, { actor, key, ...de
   return { money, packingCostKop: paymentTotals(next).packingCostKop };
 }
 
-module.exports = { paymentState, projectFlags, movement, appendPayment };
+module.exports = { paymentState, needsRefundChoice, projectFlags, movement, appendPayment };

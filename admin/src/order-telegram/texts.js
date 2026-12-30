@@ -102,14 +102,24 @@ const PAYMENT_REPLIES = {
   returnBalance: (amount) => `Поверни клієнту решту ${amount} грн. Після повернення напиши 💸.`,
   pricePending: "Суму ще не погоджено. Оплату не записано.",
   undoRefundFirst: "Перевір повернення у картці замовлення. Щоб виправити помилкову позначку повернення, напиши 💸 ні.",
-  returned: ({ returnedKop, adjustmentKop, packingKop, advance, money }) => {
+  staleRefund: "Запис не змінено. Надішли суму повернення ще раз у потрібному замовленні й вибери нову команду.",
+  chooseRefund: ({ token, amountKop, dueKop }) => [
+    `Повернення ${amountKop / 100} грн ще не записано. Перевізник не підтвердив рух посилки. Надішли одну команду в цьому обговоренні.`,
+    `За товар. Залишиться отримати ${dueKop / 100} грн.`,
+    `💸 goods #${token}`,
+    `Повернення авансу. Залишиться отримати ${(dueKop + amountKop) / 100} грн.`,
+    `💸 advance #${token}`,
+    "Частину за пакування можна вказати в картці замовлення.",
+  ].join("\n"),
+  returned: ({ returnedKop, adjustmentKop, packingKop, advance, money, refundKind }) => {
     const goodsKop = returnedKop - adjustmentKop - packingKop;
     const parts = [
       adjustmentKop && `${advance ? "аванс" : "переплата"} ${adjustmentKop / 100} грн`,
       goodsKop && `за товар ${goodsKop / 100} грн`,
       packingKop && `за пакування ${packingKop / 100} грн`,
     ];
-    return `Повернено ${returnedKop / 100} грн (${parts.filter(Boolean).join(", ")}). Загалом повернено ${money.refundedKop / 100} грн.`;
+    const summary = `Повернено ${returnedKop / 100} грн (${parts.filter(Boolean).join(", ")}). Загалом повернено ${money.refundedKop / 100} грн.`;
+    return refundKind ? summary + ` Залишилось отримати ${money.collectibleKop / 100} грн. Для виправлення напиши 💸 ні, щоб скасувати всі записи повернень, і внеси їх знову.` : summary;
   },
   edited: "Оплату й повернення не змінено, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
   notAdmin: "Оплату можуть відмічати лише адміни групи.",

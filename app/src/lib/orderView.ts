@@ -109,6 +109,9 @@ export const orderList = z.object({
   sessionVersion: sessionVersion.nullable()
 });
 export const orderDetail = summary.extend({
+  settledPurchase: z
+    .object({ purchaseId: reference, sessionVersion, claimed: z.boolean() })
+    .optional(),
   proposal: proposal.optional(),
   transfer: z
     .object({ sessionVersion, amountKop: positive, reminder: z.boolean() })

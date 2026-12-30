@@ -191,7 +191,9 @@ const patchDisplayPart = (part, view, annotations, additions = [], moveTotals) =
         rows[index] = rows[index].replace("<b>" + from + ":</b>", "<b>" + to + ":</b>");
       };
       rename(totalsLine - 1, pending ? labels.packing : labels.pendingPacking, pending ? labels.pendingPacking : labels.packing);
-      rename(totalsLine + 1, pending ? labels.payable : labels.reservedGoods, pending ? labels.reservedGoods : labels.payable);
+      const total = view.cancelled ? pending ? labels.goods : labels.agreed : pending ? labels.reservedGoods : labels.payable;
+      rename(totalsLine + 1, labels.payable, total);
+      rename(totalsLine + 1, labels.reservedGoods, total);
     }
     const update = (index, current, original) => {
       const pattern = costMode ? MONEY_VALUE : TOTAL_VALUE;
@@ -199,7 +201,8 @@ const patchDisplayPart = (part, view, annotations, additions = [], moveTotals) =
       if (moveTotals) moveTotals.push(line.trim());
       rows[index] = moveTotals ? null : line;
     };
-    if (costMode) update(totalsLine - 1, packingKopOf(view.positions) / 100, part.summary.packingKop / 100);
+    if (view.cancelled && pending) rows[totalsLine - 1] = null;
+    else if (costMode) update(totalsLine - 1, packingKopOf(view.positions) / 100, part.summary.packingKop / 100);
     update(totalsLine, view.totals.amount, view.originalTotals.amount);
     update(totalsLine + 1, view.totals.amountWithDiscount, view.originalTotals.amountWithDiscount);
   }

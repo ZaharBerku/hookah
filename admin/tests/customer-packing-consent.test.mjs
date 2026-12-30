@@ -3,10 +3,10 @@ import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { CANCELLED, CONFIRMED, DONE, ORDER_UID, SHIPPED } from "./order-fixtures.mjs";
 import { claimsApp } from "./support/claims.mjs";
-import { consent, priceFixture } from "./support/customer-pricing.mjs";
+import { consent } from "./support/customer-pricing.mjs";
 import { createPricedSheet } from "./support/priced-sheet.mjs";
 import { LIMIT } from "../src/customer-account/types.js";
-import { readPricing } from "../src/customer-account/pricing-snapshot.js";
+import { pack, packingBasket, portion } from "./support/packing-basket.mjs";
 import { reconcileOrders } from "../src/order-report/reconcile.js";
 
 let app;
@@ -17,59 +17,7 @@ beforeEach(async () => {
 });
 after(() => app?.stop());
 
-const portion = (lineId, quantity = 1) => ({ lineId, quantity });
-const pack = (parcelId, costKop, allocations, paidBy = "store") => ({ parcelId, costKop, allocations, paidBy });
-
-async function basket({ floor = false, unknown = false, paymentMethod = "cod", usePromo = false, mixed = false } = {}) {
-  const { f, strapi } = app;
-  const fixture = await priceFixture(app);
-  const { buyer, quoteFor, rule, coal, other, token } = fixture;
-  await rule("at_cost");
-  await f.products().where({ document_id: coal.documentId }).update({ purchase_price: 300 });
-  await f.products().where({ document_id: other.documentId }).update({ purchase_price: 200 });
-  const items = fixture.items.slice(0, mixed ? 3 : 2);
-  if (unknown) items.shift();
-  if (floor) {
-    const product = await f.createProduct({ name: "Low", ruName: "Low", price: 200, purchasePrice: 194.05, stock: 20 });
-    await fixture.approve(product);
-    await f.linkSupplier(product);
-    items.splice(0, items.length, { compositeId: product.compositeId, quantity: 1 });
-  }
-  const promocode = usePromo ? fixture.promo : null;
-  const quote = await quoteFor({ lines: items, promocode });
-  const prepare = (price) => app.prepare({
-    items, promocode, expectedTotal: undefined, ...consent(price), contactMode: "noCall", paymentMethod,
-  }, undefined, buyer);
-  const draft = await prepare(quote);
-  const reserve = async () => {
-    const { ref, receipt } = await draft.submit();
-    const id = Number(receipt.transaction_id);
-    const current = () => strapi.db.query(ORDER_UID).findOne({ where: { id } });
-    const order = await current();
-    const { documentId } = order;
-    const snapshot = (revision) => readPricing(strapi, documentId, revision);
-    const read = async () => (await app.post("query", {
-      ref, sessionVersion: buyer.sessionVersion, kind: "detail", customerSessionDigest: buyer.sessionDigest,
-    }, token)).body;
-    const staff = (kind, expectedRevision, fields = {}) => app.staff("order-money", {
-      documentId, kind, expectedRevision, ...(kind && { actionId: randomUUID() }), ...fields,
-    });
-    const record = (expectedRevision, parcels) => staff("recordPacking", expectedRevision, { parcels });
-    const decide = (p, decision = "accept", actor = buyer) => app.post("action", {
-      customerSessionDigest: actor.sessionDigest, command: {
-        kind: "decideProposal", ref, sessionVersion: actor.sessionVersion, expectedRevision: p.revision,
-        proposalId: p.proposalId, decision,
-      },
-    }, token);
-    const a = quote.lines.find((line) => line.compositeId === coal.compositeId)?.lineId;
-    const b = quote.lines.find((line) => line.compositeId === other.compositeId)?.lineId;
-    const split = [pack("first", 2000, [portion(a)]), pack("second", 1500, [portion(a), portion(b)])];
-    const one = (cost, payer) => [pack("first", cost, quote.lines.map(({ lineId, quantity }) => portion(lineId, quantity)), payer)];
-    const ship = () => f.updateOrder(order, { orderStatus: SHIPPED });
-    return { ...fixture, receipt, id, documentId, order, current, snapshot, ref, draft, read, staff, record, decide, split, one, ship };
-  };
-  return { ...fixture, items, quote, prepare, draft, reserve };
-}
+const basket = (options) => packingBasket(app, options);
 
 test("split after estimate requires one decision and a fresh contents check before COD dispatch", async () => {
   const checkout = await basket();
@@ -475,6 +423,12 @@ for (const [issued, firstKop, secondKop] of [[1, 32000, 51500], [2, 51500, 32000
     assert.equal((await track("2/2 " + second + ":" + split[1].allocations.map((item) => item.lineId))).outcome, "tracking");
     await observe(issued === 1 ? [9, 5] : [5, 9]);
     assert.deepEqual(await ledger(), [firstKop]);
+    const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+    const { SHEET: { income } } = await import("../src/order-report/layout.js");
+    const sheet = createPricedSheet(app.strapi);
+    await syncOrderToSheet(app.strapi, sheet.client, sale.id);
+    assert.deepEqual(["G", "I", "W", "Y", "Z", "AB", "AE", "AF"].map((key) => sheet.cell(income, key + "2")),
+      [835, "Частково", 0, 35, 35, 0, firstKop / 100, 0]);
     await correct("replace " + issued + "/2 " + third);
     await observe(issued === 1 ? [9, 5] : [5, 9]);
     assert.deepEqual(await ledger(), [firstKop]);
@@ -491,6 +445,8 @@ for (const [issued, firstKop, secondKop] of [[1, 32000, 51500], [2, 51500, 32000
     assert.deepEqual(await ledger(), [firstKop, secondKop]);
     const detail = await read();
     assert.equal(detail.money.paidKop, 83500);
+    await syncOrderToSheet(app.strapi, sheet.client, sale.id);
+    assert.deepEqual(["I", "W", "AB", "AE"].map((key) => sheet.cell(income, key + "2")), ["Так", undefined, 0, 835]);
     assert.doesNotMatch(JSON.stringify(detail), /parcelId|confirmedBy|confirmedAt|costKop|privateTerms/);
     assert.deepEqual((await draft.submit()).receipt, receipt);
   });
@@ -735,63 +691,189 @@ test("only one sender can claim a new reserved noCall order without parts", asyn
   assert.equal(results.filter((result) => result.claimed).length, 1);
 });
 
-test("noCall recovery sends the correct pending staff post once with the original receipt", async () => {
-  const { join } = await import("node:path");
-  const { load, SRC } = await import("./support/storefront-modules.mjs");
-  const { createOrderNotifier } = load(join(SRC, "lib/orderNotifier.ts"));
-  const { claimDelivery, recordPart } = await import("../src/order-telegram/delivery.js");
-  const { postsOf } = await import("../src/order-telegram/post-reads.js");
-  const { fakeClient } = await import("./support/telegram-client.mjs");
-  const { strapi } = app;
-  strapi.orderTelegramClient = fakeClient();
-  strapi.config.set("order-telegram", { channelId: -100101, groupId: -100102 });
-  const { buyer, draft, token, reserve } = await basket({ paymentMethod: "transfer" });
-  const submit = async () => (await app.post("submit", {
-    checkout: draft.checkout, sessionDigest: draft.guest, customerSessionDigest: buyer.sessionDigest,
-  }, token)).body;
-  const first = await submit();
-  const id = Number(first.receipt.transaction_id);
-  const messages = [];
-  const notify = () => createOrderNotifier({
-    delivery: {
-      claimNotification: (key, data) => claimDelivery(strapi, Number(key), data),
-      recordPart: (key, data) => recordPart(strapi, Number(key), data),
-      timeLeft: () => 60000, callMs: 2000,
-      sendPart: async (text) => { messages.push(text); return ++messageId; },
-    },
-  }).notifyOrder(first.notification, id);
-  const recovered = await submit();
-  assert.deepEqual(recovered.receipt, first.receipt);
-  assert.deepEqual(recovered.notification, first.notification);
-  await Promise.all([notify(), notify()]);
-  assert.equal(messages.length, 1);
-  assert.match(messages[0], /^👌 Підтверджено.*без дзвінка.*суму не погоджено/);
-  assert.match(messages[0], /пакування.*картці/i);
-  assert.match(messages[0], /Зарезервовані товари.*800 грн/);
-  assert.doesNotMatch(messages[0], /До сплати/);
-  assert.equal((await submit()).notification, undefined);
-  await strapi.db.settleTransactionHooks();
-  assert.equal((await postsOf(strapi, id)).length, 1);
-  const { refreshOrderHeader } = await import("../src/order-telegram/header.js");
-  const header = async () => {
+for (const accepted of [true, false]) {
+  test("noCall recovery sends the correct pending staff post once, agreement " + accepted, async () => {
+    const { join } = await import("node:path");
+    const { load, SRC } = await import("./support/storefront-modules.mjs");
+    const { createOrderNotifier } = load(join(SRC, "lib/orderNotifier.ts"));
+    const { claimDelivery, recordPart } = await import("../src/order-telegram/delivery.js");
+    const { postsOf } = await import("../src/order-telegram/post-reads.js");
+    const { fakeClient } = await import("./support/telegram-client.mjs");
+    const { strapi } = app;
+    strapi.orderTelegramClient = fakeClient();
+    strapi.config.set("order-telegram", { channelId: -100101, groupId: -100102 });
+    const { buyer, draft, token, reserve } = await basket({ paymentMethod: "transfer" });
+    const submit = async () => (await app.post("submit", {
+      checkout: draft.checkout, sessionDigest: draft.guest, customerSessionDigest: buyer.sessionDigest,
+    }, token)).body;
+    const first = await submit();
+    const id = Number(first.receipt.transaction_id);
+    const messages = [];
+    const notify = () => createOrderNotifier({
+      delivery: {
+        claimNotification: (key, data) => claimDelivery(strapi, Number(key), data),
+        recordPart: (key, data) => recordPart(strapi, Number(key), data),
+        timeLeft: () => 60000, callMs: 2000,
+        sendPart: async (text) => { messages.push(text); return ++messageId; },
+      },
+    }).notifyOrder(first.notification, id);
+    const recovered = await submit();
+    assert.deepEqual(recovered.receipt, first.receipt);
+    assert.deepEqual(recovered.notification, first.notification);
+    await Promise.all([notify(), notify()]);
+    assert.equal(messages.length, 1);
+    assert.match(messages[0], /^👌 Підтверджено.*без дзвінка.*суму не погоджено/);
+    assert.match(messages[0], /пакування.*картці/i);
+    assert.match(messages[0], /Зарезервовані товари.*800 грн/);
+    assert.doesNotMatch(messages[0], /До сплати/);
+    assert.equal((await submit()).notification, undefined);
     await strapi.db.settleTransactionHooks();
-    await refreshOrderHeader(strapi, id);
-    const [post] = await postsOf(strapi, id);
-    const firstLine = post.text.split("\n")[0];
-    assert.match(firstLine, /^👌 Підтверджено · без дзвінка/);
-    assert.doesNotMatch(firstLine, /system/);
-    assert.ok(firstLine.length <= 120);
-    return firstLine;
-  };
-  assert.match(await header(), /суму не погоджено.*пакування.*картці/);
-  const { record, read, decide, split, staff } = await reserve();
+    assert.equal((await postsOf(strapi, id)).length, 1);
+    const { refreshOrderHeader } = await import("../src/order-telegram/header.js");
+    const header = async () => {
+      await strapi.db.settleTransactionHooks();
+      await refreshOrderHeader(strapi, id);
+      const [post] = await postsOf(strapi, id);
+      const firstLine = post.text.split("\n")[0];
+      assert.match(firstLine, /^👌 Підтверджено · без дзвінка/);
+      assert.doesNotMatch(firstLine, /system/);
+      assert.ok(firstLine.length <= 120);
+      return firstLine;
+    };
+    assert.match(await header(), /суму не погоджено.*пакування.*картці/);
+    const { record, read, decide, split, staff } = await reserve();
+    await record(1, split);
+    if (accepted) {
+      await decide((await read()).proposal);
+      assert.match(await header(), /перевір комплектацію/);
+      await staff("checkContents", (await read()).revision);
+      assert.doesNotMatch(await header(), /не погоджено|перевір/);
+      await record((await read()).revision, [{ ...split[0], costKop: 2500 }, split[1]]);
+      const pending = await header();
+      assert.match(pending, /Чекаємо згоди/);
+      assert.doesNotMatch(pending, /перевір комплектацію/);
+    }
+    await decide((await read()).proposal, "cancel");
+    for (let i = 0; i < 2; i++) {
+      await strapi.db.settleTransactionHooks();
+      await refreshOrderHeader(strapi, id);
+      const [cancelled] = await postsOf(strapi, id);
+      assert.match(cancelled.text, /Скасовано/);
+      assert.match(cancelled.text, accepted ? /Погоджено.*835 грн/ : /Товари.*800 грн/);
+      assert.doesNotMatch(cancelled.text, /Пакування уточнюється|system/);
+      assert.doesNotMatch(cancelled.text, /До сплати|Зарезервовані товари|Чекаємо згоди|перевір комплектацію/);
+      assert.deepEqual(cancelled.baseText.split("\n").slice(1), messages[0].split("\n").slice(1));
+    }
+  });
+}
+
+for (const decision of ["change", "cancel"]) {
+  test("a contact correction keeps only the current unpaid decline open to " + decision, async () => {
+    const { order, current, split, record, read, decide, coal, draft, receipt } = await (await basket()).reserve();
+    await record(1, split);
+    const { proposal } = await read();
+    await decide(proposal, "decline");
+    const stale = { ...proposal, revision: (await read()).revision };
+    await app.f.updateOrder(order, { lastName: "Corrected" });
+    const fresh = await read();
+    assert.equal(fresh.revision, stale.revision + 1);
+    assert.equal(fresh.packing.followUp?.proposalId, proposal.proposalId);
+    const follow = { ...fresh.packing.followUp, revision: fresh.revision };
+    assert.equal((await decide(stale, decision)).status, 409);
+    assert.equal((await decide(follow, decision, await app.account())).status, 403);
+    assert.equal((await decide(follow)).status, 409);
+    assert.equal((await decide(follow, decision)).status, 200);
+    assert.equal((await decide(follow, decision)).status, 200);
+    assert.equal((await current()).revision, fresh.revision + 1);
+    assert.equal((await read()).packing.followUp, undefined);
+    assert.deepEqual(await app.f.stock(coal), Array(4).fill(decision === "cancel" ? 20 : 18));
+    assert.deepEqual((await draft.submit()).receipt, receipt);
+  });
+}
+
+test("a refused amendment to a paid sale cannot revive cancellation after a contact edit", async () => {
+  const { staff, order, record, read, decide, one, split } = await (await basket()).reserve();
+  await record(1, one(1500));
+  await staff("checkContents", (await read()).revision);
+  await staff("payment", (await read()).revision, { amountKop: 81500 });
+  await record((await read()).revision, split);
+  const { proposal } = await read();
+  await decide(proposal, "decline");
+  await app.f.updateOrder(order, { lastName: "Corrected" });
+  const detail = await read();
+  assert.equal(detail.packing.followUp, undefined);
+  assert.equal((await decide({ ...proposal, revision: detail.revision }, "cancel")).status, 409);
+  assert.equal(detail.money.paidKop, 81500);
+});
+
+for (const scenario of ["cancel", "decline", "revised", "unknown", "unmeasured"]) {
+  test("cancelled packing keeps only agreed charges and real expenses after " + scenario, async () => {
+    const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+    const { buildReportAmounts } = await import("../src/order-report/model.js");
+    const { SHEET: { income } } = await import("../src/order-report/layout.js");
+    const { record, read, decide, order, one, split, staff, receipt, draft, current, snapshot } =
+      await (await basket({ unknown: scenario === "unknown" })).reserve();
+    const sheet = createPricedSheet(app.strapi);
+    const sync = () => syncOrderToSheet(app.strapi, sheet.client, order.id);
+    const cells = (...cols) => cols.map((key) => sheet.cell(income, key + "2") ?? "");
+    const agreed = scenario === "revised";
+    if (scenario !== "unmeasured") {
+      const mixed = [{ ...split[0], costKop: 2350 }, { ...split[1], costKop: 4900, paidBy: "carrier" }];
+      await record(1, scenario === "unknown" ? one(0) : scenario === "decline" ? mixed : split);
+      assert.equal((await sync()).income, "deferred");
+      if (agreed) {
+        await decide((await read()).proposal);
+        await record((await read()).revision, [{ ...split[0], costKop: 3000 }, split[1]]);
+      }
+    }
+    if (scenario === "decline" || scenario === "unmeasured") {
+      if (scenario === "decline") await decide((await read()).proposal, "decline");
+      await app.f.updateOrder(order, { orderStatus: CANCELLED, cancelReason: "client_refused" });
+    } else assert.equal((await decide((await read()).proposal, "cancel")).status, 200);
+    const view = await read();
+    const admin = await staff();
+    assert.equal(view.settledPurchase, undefined);
+    const expense = { cancel: 3500, decline: 2350, revised: 4500, unknown: 0, unmeasured: null }[scenario];
+    assert.deepEqual(view.money, admin.money);
+    assert.deepEqual([view.money.totalKop, view.money.packingKop], agreed ? [83500, 3500] : [null, null]);
+    assert.equal(view.money.collectibleKop, 0);
+    assert.equal(view.money.paidKop, 0);
+    assert.equal(admin.packingCostKop, expense);
+    assert.equal(admin.packing.state, null);
+    assert.equal((await sync()).income, "created");
+    assert.deepEqual(cells("G", "Y", "Z", "AB", "AE"), [
+      agreed ? 835 : "", agreed ? 35 : "", expense == null ? "" : expense / 100, expense == null ? "" : (0 - expense) / 100, 0,
+    ]);
+    const cancelled = await current();
+    assert.equal(cancelled.stockReserved, false);
+    assert.deepEqual(buildReportAmounts(cancelled, await snapshot(cancelled.contentRevision), null), {
+      goodsCostKop: 0, revenueKop: 0, packingCostKop: expense, netKop: expense === null ? null : 0 - expense,
+    });
+    sheet.setCell(income, "I2", "manual");
+    sheet.setCell(income, "J2", 203);
+    sheet.setCell(income, "U2", 21);
+    assert.equal((await sync()).income, "unchanged");
+    assert.deepEqual(cells("I", "J", "U"), ["manual", 203, 21]);
+    assert.deepEqual((await draft.submit()).receipt, receipt);
+  });
+}
+
+test("switching to ordinary terms clears the previous packing row but preserves actual expense", async () => {
+  const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+  const { SHEET: { income, positions } } = await import("../src/order-report/layout.js");
+  const { id, documentId, record, read, decide, one, split, receipt, draft } = await (await basket({ usePromo: true })).reserve();
+  const sheet = createPricedSheet(app.strapi);
+  const sync = () => syncOrderToSheet(app.strapi, sheet.client, id);
   await record(1, split);
   await decide((await read()).proposal);
-  assert.match(await header(), /перевір комплектацію/);
-  await staff("checkContents", (await read()).revision);
-  assert.doesNotMatch(await header(), /не погоджено|перевір/);
-  await record((await read()).revision, [{ ...split[0], costKop: 2500 }, split[1]]);
-  const pending = await header();
-  assert.match(pending, /Чекаємо згоди/);
-  assert.doesNotMatch(pending, /перевір комплектацію/);
+  await sync();
+  const row = sheet.findRow(positions, "M", documentId + ":packing");
+  const packing = () => ["F", "N", "O"].map((key) => sheet.cell(positions, key + row));
+  assert.deepEqual(packing(), [1, 35, 35]);
+  await record((await read()).revision, one(40000));
+  assert.equal((await decide((await read()).proposal, "ordinary")).status, 200);
+  await sync();
+  assert.deepEqual(packing(), [0, 0, 0]);
+  assert.deepEqual(["G", "Y", "Z", "AB"].map((key) => sheet.cell(income, key + "2")), [1187, 0, 400, -13]);
+  assert.deepEqual((await draft.submit()).receipt, receipt);
 });

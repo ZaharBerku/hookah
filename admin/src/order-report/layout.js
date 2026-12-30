@@ -156,7 +156,7 @@ const checkLayout = async (client, grids) => {
   for (const [sheet, added] of Object.entries(ADDED_HEADERS)) {
     for (const [column, title] of Object.entries(added)) {
       const found = cellText(rows[sheet][columnIndex(column)]);
-      if (found === title) continue;
+      if (found === title || found === PRICING_HEADERS[sheet]?.[column]) continue;
       if (found !== "") {
         throw new Error(`The order report needs ${sheet}!${column}1 for "${title}", found "${found}"`);
       }

@@ -663,3 +663,52 @@ test("customer settlement shows exact money without requesting a returned amount
     );
   }
 });
+
+test("only private detail and the winning purchase allow the settled receipt fields", async () => {
+  const purchaseId = "p".repeat(43);
+  const settledPurchase = { purchaseId, sessionVersion, claimed: false };
+  const receipt = {
+    transaction_id: purchaseId,
+    currency: "UAH",
+    value: 200,
+    items: [{ item_id: "item", item_name: "Name", price: 200, quantity: 1 }]
+  };
+  globalThis.fetch = async (_, { body }) => {
+    const { command, kind } = JSON.parse(body);
+    if (command) {
+      return Response.json({
+        purchase: true,
+        receipt: {
+          ...receipt,
+          items: [{ ...receipt.items[0], purchasePrice: 100 }],
+          contact: "private"
+        }
+      });
+    }
+    return Response.json(
+      kind === "detail"
+        ? {
+            ...detail,
+            archived: false,
+            settledPurchase: { ...settledPurchase, ownerKey: "private" }
+          }
+        : { ...list, items: [{ ...list.items[0], settledPurchase }] }
+    );
+  };
+  assert.deepEqual((await call({ kind: "list", sessionVersion })).body, list);
+  assert.deepEqual(
+    (await call({ kind: "detail", ref, sessionVersion })).body.settledPurchase,
+    settledPurchase
+  );
+  const command = {
+    kind: "claimPurchase",
+    sessionVersion,
+    ref,
+    purchaseId,
+    actionId: "fresh-claim"
+  };
+  assert.deepEqual((await call({ command }, cookie, "action")).body, {
+    purchase: true,
+    receipt
+  });
+});

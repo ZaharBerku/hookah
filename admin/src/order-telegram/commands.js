@@ -131,7 +131,9 @@ function parsePayment(emoji, rest) {
     if (unclear || LEADING_NUMBER.test(text) || (undo && hasNumber)) return payment("invalid-paid");
     return payment(undo ? "unpaid" : "paid");
   }
-  if (unclear) return payment("invalid-refund");
+  const choice = /^\s*(goods|advance)\s+#([a-f0-9]{16})\s*$/.exec(text);
+  if (choice) return { ...payment("refund"), refundKind: choice[1], token: choice[2] };
+  if (unclear || /#|\b(?:advance|goods)\b/i.test(text)) return payment("invalid-refund");
   if (!hasNumber) return payment(undo ? "unrefund" : "refund");
   const match = REFUND_AMOUNT.exec(text);
   if (!match || /\p{N}/u.test(text.slice(match[0].length))) return payment("invalid-refund");

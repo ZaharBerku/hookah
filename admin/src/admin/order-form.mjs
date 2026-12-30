@@ -26,6 +26,11 @@ export function orderAmountKop(input) {
   return Number.isSafeInteger(value) ? value : null;
 }
 
+export function refundBalances({ refundChoice, money }, amountKop) {
+  if (!refundChoice || !Number.isSafeInteger(amountKop) || amountKop <= 0 || amountKop > money.netReceivedKop) return null;
+  return { goods: money.collectibleKop, advance: money.collectibleKop + amountKop };
+}
+
 export function paymentIssue(error) {
   const status = error?.status ?? error?.response?.status;
   if (status === 403 || status === 404) return "hidden";

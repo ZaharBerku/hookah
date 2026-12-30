@@ -34,6 +34,17 @@ export const orderAmount = z
     const kop = Math.round(amount * 100);
     return Number.isSafeInteger(kop) && kop / 100 === amount;
   });
+export const receiptItems = z
+  .array(
+    z.object({
+      item_id: z.string(),
+      item_name: z.string(),
+      item_category: z.string().optional(),
+      quantity: z.number().int().positive(),
+      price: z.number().nonnegative()
+    })
+  )
+  .min(1);
 const common = z
   .object({
     version: z.literal(2),
@@ -174,7 +185,18 @@ const outputs = {
   restore: z.object({ ref: secret, expiresAt }),
   action: z.union([
     z.object({ code: secret, expiresAt }),
-    z.object({ purchase: z.boolean() }),
+    z.object({ purchase: z.literal(false) }),
+    z.object({
+      purchase: z.literal(true),
+      receipt: z
+        .object({
+          transaction_id: secret,
+          currency: z.literal("UAH"),
+          value: orderAmount,
+          items: receiptItems
+        })
+        .optional()
+    }),
     z.object({ outcome: z.object({ accepted: z.boolean() }), view })
   ])
 };

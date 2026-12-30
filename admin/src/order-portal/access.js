@@ -3,11 +3,13 @@
 const { runTransaction } = require("../database/transaction");
 const { isDigest, resolveCustomer } = require("../customer-account/sessions");
 const { requireOwner } = require("../customer-account/ownership");
+const { STATUS } = require("../api/order/utils/order-domain");
 const { runLockedOrder, ORDER_UID } = require("../api/order/utils/order-stock");
 const { pendingProposal } = require("./changes");
 const { checkoutOwnerKey } = require("./checkout");
 const { transferWindow } = require("./delivery");
 const { handoff, blocksDispatch, canFollowUp, latestProposal } = require("./fulfillment");
+const { settledPurchase } = require("./commerce");
 const { readPayments } = require("./settlement");
 const { readPricing } = require("../customer-account/pricing-snapshot");
 const { orderAccess, presentOrder } = require("./presentation");
@@ -106,18 +108,20 @@ async function orderView(strapi, trx, actor, order) {
   const latest = snapshot.quote.requiresCheck && await latestProposal(strapi, order.documentId);
   const tracked = tracking.shipments.length || events.some(handoff);
   const transfer = transferWindow(strapi, order, snapshot.quote, view.money, tracked || blocksDispatch(latest));
+  const purchase = !proposal && await settledPurchase(strapi, order, snapshot.quote, actor.sessionVersion);
   return {
     ...view,
+    ...(purchase && { settledPurchase: purchase }),
     ...(transfer && { transfer: { ...transfer, sessionVersion: actor.sessionVersion } }),
     ...(snapshot.quote.requiresCheck && {
       packing: {
         checked: order.checkedRevision === order.contentRevision,
-        pending: !!snapshot.quote.packingPending,
-        ...(!tracked && snapshot.quote.packingPending && canFollowUp(latest, order) && {
+        pending: !!view.money.packingPending,
+        ...(!tracked && canFollowUp(latest, order, snapshot.quote, view.money) && {
           followUp: { proposalId: latest.proposalId, sessionVersion: actor.sessionVersion },
         }),
-        decision: latest?.state === "superseded" ? null : latest?.payload?.decision ?? null,
-        previousTotalKop: snapshot.quote.previousTotalKop ?? null,
+        decision: order.orderStatus === STATUS.cancelled || latest?.state === "superseded" ? null : latest?.payload?.decision ?? null,
+        previousTotalKop: order.orderStatus === STATUS.cancelled ? null : snapshot.quote.previousTotalKop ?? null,
       },
     }),
     ...(proposal && { proposal: { ...proposal, sessionVersion: actor.sessionVersion } }),

@@ -24,7 +24,7 @@ export function OrderPacking({ view, disabled, editing, setEditing, submit, prin
     <Flex direction="column" alignItems="stretch" gap={3}>
       <Typography tag="h3" variant="delta">{t("parcels")}</Typography>
       <Typography>{t("goods")} · {print(money.goodsKop)}</Typography>
-      {packing.personal && <Typography>
+      {packing.personal && money.packingKop != null && <Typography>
         {t(money.packingState === "estimated" ? "estimate" : "charge")} · {print(money.packingKop)}
       </Typography>}
       {proposedTotalKop != null && <Typography role="status" fontWeight="bold">

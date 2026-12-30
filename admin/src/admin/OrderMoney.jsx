@@ -1,15 +1,50 @@
 import { useEffect, useState } from "react";
 import { useIntl } from "react-intl";
 import { useDispatch } from "react-redux";
+import { styled } from "styled-components";
 import { Button, Field, Flex, SingleSelect, SingleSelectOption, TextInput, Typography } from "@strapi/design-system";
 import { adminApi, useFetchClient, useForm, useRBAC } from "@strapi/strapi/admin";
-import { orderAmountKop, paymentIssue } from "./order-form.mjs";
+import { orderAmountKop, paymentIssue, refundBalances } from "./order-form.mjs";
 import { OrderPacking } from "./OrderPacking";
 import { orderMessage } from "./order-translations";
 
 const permissions = [{ action: "admin::customer-account.payments" }];
 const operations = ["payment", "refund", "packingCost", "undoRefund", "undoPayment"];
 const endpoint = "/customers/order-money";
+
+const PaymentFields = styled(Flex)`
+  width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+
+  & :is(div, label, input, button, span) {
+    min-width: 0;
+  }
+
+  & input, & button, & [role="combobox"] {
+    max-width: 100%;
+  }
+
+  & button, & [role="combobox"] {
+    height: auto;
+    min-height: 3.2rem;
+  }
+
+  & [role="combobox"] {
+    width: 100%;
+    gap: 0.8rem;
+    padding-inline: 0.8rem;
+  }
+
+  & [role="combobox"] > span:last-child {
+    flex-shrink: 0;
+  }
+
+  & button, & button span, & [role="combobox"] span, & label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+`;
 
 function Settlement({ documentId, revision }) {
   const { formatMessage, formatNumber } = useIntl();
@@ -22,6 +57,7 @@ function Settlement({ documentId, revision }) {
   const [kind, setKind] = useState("payment");
   const [amount, setAmount] = useState("");
   const [packing, setPacking] = useState("");
+  const [refundKind, setRefundKind] = useState();
   const [notice, setNotice] = useState();
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -32,6 +68,8 @@ function Settlement({ documentId, revision }) {
     let active = true;
     setEditing(false);
     setReview(null);
+    setRefundKind(undefined);
+    setPacking("");
     post(endpoint, { documentId }).then(
       ({ data }) => { if (active) setView(data.data); },
       (error) => {
@@ -60,14 +98,25 @@ function Settlement({ documentId, revision }) {
   const { money } = view;
   const undo = kind.startsWith("undo");
   const amountKop = orderAmountKop(amount);
+  const choosing = kind === "refund" && view.refundChoice;
+  const balances = choosing && refundBalances(view, amountKop);
   const packingKop = packing.trim() ? orderAmountKop(packing) : undefined;
+  const changeAmount = (value) => {
+    if (choosing) {
+      setRefundKind(undefined);
+      setPacking("");
+    }
+    setAmount(value);
+  };
   const byParcel = view.packing?.personal || view.packing?.parcels.length;
   const held = view.paymentHeld;
-  const valid = kind === "payment" && held ? false : undo ? kind === "undoRefund" ? money.refundedKop > 0 : money.paidKop > 0 && !money.refundedKop
+  const validAmount = kind === "payment" && held ? false : undo ? kind === "undoRefund" ? money.refundedKop > 0 : money.paidKop > 0 && !money.refundedKop
     : amountKop !== null && (kind === "packingCost" || (amountKop > 0 &&
       (kind === "payment" ? amountKop <= money.collectibleKop : amountKop <= money.netReceivedKop &&
         (packingKop === undefined || (packingKop !== null && packingKop <= amountKop)))));
+  const valid = validAmount && (!choosing || (balances && !!refundKind));
   const select = (next) => {
+    setRefundKind(undefined);
     setKind(next);
     setAmount("");
     setPacking("");
@@ -100,6 +149,8 @@ function Settlement({ documentId, revision }) {
   const numbers = [
     ["agreed", money.collectibleKop === null ? null : money.totalKop],
     ["received", money.paidKop], ["returned", money.refundedKop],
+    ...(money.refundedKop ? [["returnedGoods", money.refundedGoodsKop], ["returnedPacking", money.refundedPackingKop],
+      ["returnedAdjustment", money.refundedKop - money.refundedGoodsKop - money.refundedPackingKop]] : []),
     ["held", money.netReceivedKop], [money.awaitingPaymentVerification ? "unverified" : "due", money.collectibleKop],
     ["refundDue", money.refundDueKop], ["cost", view.packingCostKop],
   ];
@@ -112,13 +163,13 @@ function Settlement({ documentId, revision }) {
     </Field.Root>
   );
   return (
-    <Flex direction="column" alignItems="stretch" gap={3}>
+    <PaymentFields direction="column" alignItems="stretch" gap={3}>
       <Typography tag="h3" variant="delta">{t("title")}</Typography>
       <Flex tag="dl" direction="column" alignItems="stretch" gap={1}>
         {numbers.map(([label, value]) => (
           <Flex tag="div" key={label} justifyContent="space-between" gap={1} wrap="wrap">
             <Typography tag="dt" textColor="neutral700">{t(label)}</Typography>
-            <Typography tag="dd" fontWeight="bold">{print(value)}</Typography>
+            <Typography tag="dd" fontWeight="bold">{label === "agreed" && value == null ? t("notAgreed") : print(value)}</Typography>
           </Flex>
         ))}
       </Flex>
@@ -136,27 +187,50 @@ function Settlement({ documentId, revision }) {
           {operations.filter((value) => !byParcel || value !== "packingCost").map((value) => <SingleSelectOption key={value} value={value}>{t(value)}</SingleSelectOption>)}
         </SingleSelect>
       </Field.Root>
-      {!undo && !(kind === "payment" && held) && field(kind === "packingCost" ? "totalCost" : "amount", amount, setAmount)}
-      {kind === "refund" && field("packing", packing, setPacking)}
-      {kind === "refund" && money.collectibleKop > 0 && money.netReceivedKop > 0 && (
+      {!undo && !(kind === "payment" && held) && field(kind === "packingCost" ? "totalCost" : "amount", amount, changeAmount)}
+      {choosing && <Typography textColor="neutral700">{t("uncertain")}</Typography>}
+      {balances && (
+        <Flex direction="column" alignItems="stretch" gap={2}>
+          <Flex direction="column" alignItems="stretch" role="status" gap={1}>
+            <Typography>{t("goodsDue")}</Typography>
+            <Typography fontWeight="bold">{print(balances.goods)}</Typography>
+            <Typography>{t("advanceDue")}</Typography>
+            <Typography fontWeight="bold">{print(balances.advance)}</Typography>
+          </Flex>
+          <Field.Root name="refundKind">
+            <Field.Label>{t("refundKind")}</Field.Label>
+            <SingleSelect placeholder={t("chooseRefund")} value={refundKind ?? ""} disabled={busy || !!review}
+              onChange={(value) => { setRefundKind(value); setPacking(""); setNotice(null); }}>
+              <SingleSelectOption value="goods">{t("refundGoods")}</SingleSelectOption>
+              <SingleSelectOption value="advance">{t("refundAdvance")}</SingleSelectOption>
+            </SingleSelect>
+          </Field.Root>
+        </Flex>
+      )}
+      {kind === "refund" && (!choosing || refundKind === "goods") && field("packing", packing, setPacking)}
+      {kind === "refund" && !choosing && money.collectibleKop > 0 && money.netReceivedKop > 0 && (
         <Typography textColor="neutral700">{t("advance")}</Typography>
       )}
+      {kind === "refund" && (choosing || money.refundedKop > 0) && <Typography textColor="neutral700">{t("fixRefund")}</Typography>}
       {undo && <Typography>{t("correction")}</Typography>}
-      {!valid && !(kind === "payment" && held) && (amount || undo) && <Typography role="alert" textColor="danger600">{t("invalid")}</Typography>}
+      {!validAmount && !(kind === "payment" && held) && (amount || undo) && <Typography role="alert" textColor="danger600">{t("invalid")}</Typography>}
       {review ? (
         <>
           <Typography role="status">{t(kind)} · {print(undo ? money[kind === "undoRefund" ? "refundedKop" : "paidKop"] : amountKop)}</Typography>
+          {balances && review.refundKind && <Typography fontWeight="bold">
+            {t(review.refundKind === "advance" ? "advanceDue" : "goodsDue")} {print(balances[review.refundKind])}
+          </Typography>}
           <Button type="button" onClick={() => save(review)} loading={busy} disabled={modified || !valid}>{t("confirm")}</Button>
           <Button type="button" variant="tertiary" onClick={() => setReview(null)} disabled={busy}>{t("cancel")}</Button>
         </>
       ) : (
         <Button type="button" variant="secondary" disabled={modified || !valid} onClick={() => setReview({
           documentId, kind, expectedRevision: view.revision, actionId: crypto.randomUUID(),
-          ...(!undo && { amountKop }), ...(kind === "refund" && { packingKop }),
+          ...(!undo && { amountKop }), ...(kind === "refund" && { packingKop }), ...(choosing && { refundKind }),
         })}>{t("review")}</Button>
       )}
       </>}
-    </Flex>
+    </PaymentFields>
   );
 }
 

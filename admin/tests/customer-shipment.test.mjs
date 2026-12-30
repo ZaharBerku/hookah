@@ -63,7 +63,7 @@ const stale = async (result) => {
   assert.equal(body.error, "STALE_ORDER");
 };
 
-async function observe(id, codes, phone, { mode = "live", beforeReply, recipientNames } = {}) {
+async function observe(id, codes, phone, { mode = "live", beforeReply, recipientNames, fields } = {}) {
   const { strapi } = app;
   const previous = strapi.config.get("order-tracking");
   strapi.config.set("order-tracking", { mode, apiKey: "local", verified: true });
@@ -79,7 +79,7 @@ async function observe(id, codes, phone, { mode = "live", beforeReply, recipient
           Number: DocumentNumber, PhoneRecipient: phone ?? Phone, StatusCode: String(codes[i]),
           RecipientFullName: recipientNames?.[i],
           OwnerDocumentType: "", LastCreatedOnTheBasisDocumentType: "", DateCreated: "18-12-2026 13:00:00",
-          RecipientDateTime: codes[i] === 9 ? "20.12.2026 12:00:00" : "",
+          RecipientDateTime: codes[i] === 9 ? "20.12.2026 12:00:00" : "", ...fields,
         })) });
       },
     };
@@ -2192,4 +2192,150 @@ test("reconfirming the same credited parcel with a more expensive line cannot ad
   await observe(id, [9, 5]);
   assert.equal((await read()).body.money.paidKop, 25000);
   assert.deepEqual(await reportFor(id)("W", "AE"), [78.5, 250]);
+});
+
+for (const channel of ["admin", "telegram"]) {
+  for (const refundKind of ["advance", "goods"]) {
+    for (const paymentMethod of ["cod", "transfer"]) {
+      test("ambiguous parcel refund requires a choice: " + [channel, refundKind, paymentMethod].join(" "), async (t) => {
+        const sale = await confirmed(true, paymentMethod);
+        const { order, id, read, handoffs, draft, coal } = sale;
+        const { documentId } = order;
+        const { receipt } = await draft.submit();
+        const send = await staffInbox(t, order);
+        const manager = await adminClient(app.strapi, app.url);
+        const post = (fields) => manager("POST", "/customers/order-money", { documentId, ...fields });
+        await (await paymentDesk(sale))("payment", 45000);
+        await assignParcels(sale);
+        const original = (await read()).body;
+        const stock = await app.f.stock(coal);
+        const fields = refundKind === "goods" ? { Redelivery: 1 } : { Status: "Unfamiliar status" };
+        await observe(id, [9, 5], "", { fields });
+        const seen = (await read()).body;
+        assert.deepEqual(seen.money, original.money);
+        assert.equal(seen.statusCode, "confirmed");
+        assert.equal(await handoffs(), 0);
+        assert.deepEqual(await app.f.stock(coal), stock);
+        assert.deepEqual(seen.timeline, original.timeline);
+        assert.doesNotMatch(JSON.stringify(seen), /refundChoice|refundKind|refundUncertain/);
+        await observe(id, [9, 5], "", { fields });
+        await observe(id, null);
+        const expectedRevision = (await read()).body.revision;
+        assert.equal(expectedRevision, seen.revision);
+        const command = { expectedRevision, kind: "refund", amountKop: 45000, actionId: "return-cash" };
+        if (channel === "admin") {
+          assert.equal((await post(command)).status, 400);
+          assert.equal((await post()).body.data.refundChoice, true);
+          assert.equal((await post({ ...command, refundKind: "other" })).status, 400);
+          assert.equal((await post({ ...command, refundKind: "advance", packingKop: 1 })).status, 400);
+          assert.equal((await post({ ...command, refundKind, expectedRevision: original.revision })).status, 409);
+          assert.equal((await read()).body.money.refundedKop, 0);
+          for (let i = 0; i < 2; i++) assert.equal((await post({ ...command, refundKind })).status, 200);
+          assert.equal((await post({ ...command, refundKind: refundKind === "goods" ? "advance" : "goods" })).status, 409);
+        } else {
+          const prompt = await send(refundKind === "goods" ? "💸 450" : "💸");
+          assert.match(prompt, /952 грн/);
+          assert.match(prompt, /1402 грн/);
+          const choice = prompt.split("\n").find((line) => line.startsWith("💸 " + refundKind + " #"));
+          assert.ok(choice, prompt);
+          await send(choice.replace(refundKind, "other"), { rejected: true });
+          await send(choice, { from: 502, rejected: true });
+          assert.equal((await read()).body.money.refundedKop, 0);
+          const reply = await send(choice);
+          assert.match(reply, refundKind === "goods" ? /за товар/iu : /аванс/iu);
+          await send(choice, { rejected: true });
+        }
+        const goods = refundKind === "goods";
+        const due = goods ? 95200 : 140200;
+        const { money } = (await read()).body;
+        assert.deepEqual([money.netReceivedKop, money.refundedGoodsKop, money.collectibleKop], [0, goods ? 45000 : 0, due]);
+        const entries = await app.strapi.db.query("api::order-payment-entry.order-payment-entry").findMany({
+          where: { orderDocumentId: documentId, kind: "refund" },
+        });
+        assert.equal(entries.length, 1);
+        assert.equal(entries[0].details.refundKind, refundKind);
+        assert.equal(entries[0].details.commerce.transaction_id, receipt.purchaseId);
+        assert.equal((await post()).body.data.refundChoice, undefined);
+        assert.equal(await observe(id, [9, 5]), "shipped");
+        assert.equal(await observe(id, [9, 9]), "done");
+        assert.deepEqual(await collections(sale), paymentMethod === "transfer" ? [] : goods ? [95200] : [45000, 95200]);
+        const received = paymentMethod === "cod" ? 450 + due / 100 : 450;
+        assert.deepEqual(await reportFor(id)("X", "AC", "AD", "AE", "AF"), [450, goods ? 450 : 0, 0, received, goods ? 0 : 450]);
+        assert.equal((await read()).body.money.collectibleKop, paymentMethod === "cod" ? 0 : due);
+        assert.deepEqual((await draft.submit()).receipt, receipt);
+      });
+    }
+  }
+}
+
+test("a verified handoff invalidates both ambiguous parcel refund choices without recording money", async (t) => {
+  const sale = await confirmed();
+  const { order, id, read } = sale;
+  const send = await staffInbox(t, order);
+  await (await paymentDesk(sale))("payment", 45000);
+  await assignParcels(sale);
+  await observe(id, [9, 5], undefined, { fields: { Redelivery: 1 } });
+  const choices = (await send("💸 200")).split("\n").filter((line) => line.startsWith("💸 "));
+  assert.equal(choices.length, 2);
+  await observe(id, [5, 5]);
+  for (const choice of choices) await send(choice, { rejected: true });
+  assert.equal((await read()).body.money.refundedKop, 0);
+  assert.match(await send("💸 200"), /за товар/iu);
+  assert.equal((await read()).body.money.collectibleKop, 95200);
+});
+
+test("discarded or unreliable responses do not trigger an ambiguous parcel refund choice", async () => {
+  const sale = await confirmed();
+  const { id } = sale;
+  const record = await paymentDesk(sale);
+  await record("payment", 45000);
+  await assignParcels(sale);
+  const fields = { Redelivery: 1 };
+  await observe(id, [9, 5], "", { fields, mode: "dry-run" });
+  await observe(id, [9, 5], "", { fields, mode: "off" });
+  await observe(id, [1, 1], "", { fields });
+  await observe(id, [9, 5], "", { fields: { ...fields, DateCreated: "18-12-2026 01:00:00" } });
+  await observe(id, [9, 5], "", { fields: { ...fields, DateCreated: "21-12-2026 01:00:00" } });
+  await observe(id, [9, 5], "380501111111", { fields });
+  assert.equal((await record("refund", 45000)).collectibleKop, 140200);
+});
+
+test("partial transfer with all parcels delivered separates margin, gross cash and the unpaid balance", async () => {
+  const sale = await confirmed(true, "transfer");
+  const { id, read } = sale;
+  await (await paymentDesk(sale))("payment", 45000);
+  await assignParcels(sale);
+  assert.equal(await observe(id, [9, 9]), "done");
+  const { money } = (await read()).body;
+  assert.deepEqual([money.netReceivedKop, money.collectibleKop, money.awaitingPaymentVerification], [45000, 95200, true]);
+  assert.deepEqual(await collections(sale), []);
+  const sheet = createPricedSheet(app.strapi);
+  await syncOrderToSheet(app.strapi, sheet.client, id);
+  assert.deepEqual(["G", "I", "W", "X", "AE", "AF"].map((col) => sheet.cell(SHEET.income, col + "2")),
+    [1402, "Частково", 310, 0, 450, 0]);
+  assert.match(sheet.cell(SHEET.income, "W1"), /маржа/iu);
+  assert.match(sheet.cell(SHEET.income, "AF1"), /аванс/iu);
+});
+
+test("an ambiguous return can be corrected with an explicit packing portion before a later payment", async () => {
+  const sale = await confirmed("cost");
+  const { order, id, read } = sale;
+  const record = await paymentDesk(sale);
+  await assignParcels(sale);
+  await observe(id, [9, 5], "", { fields: { Redelivery: 1 } });
+  const manager = await adminClient(app.strapi, app.url);
+  const post = async (kind, amountKop, extra) => manager("POST", "/customers/order-money", {
+    documentId: order.documentId, actionId: "refund-" + ++serial, expectedRevision: (await read()).body.revision,
+    kind, amountKop, ...extra,
+  });
+  assert.equal((await post("payment", 50000)).body.data.refundChoice, true);
+  assert.equal((await post("refund", 5123, { refundKind: "advance" })).body.data.money.collectibleKop, 87173);
+  await record("undoRefund");
+  assert.equal((await post("refund", 5123, { packingKop: 1500 })).status, 400);
+  const { money } = (await post("refund", 5123, { refundKind: "goods", packingKop: 1500 })).body.data;
+  assert.deepEqual([money.refundedGoodsKop, money.refundedPackingKop, money.collectibleKop], [3623, 1500, 82050]);
+  assert.deepEqual(await reportFor(id)("X", "AC", "AD", "AE", "AF"), [51.23, 36.23, 15, 500, 0]);
+  await record("payment", 82050);
+  assert.equal((await post("refund", 50, { refundKind: "advance" })).status, 400);
+  assert.equal((await record("refund", 50)).collectibleKop, 0);
 });

@@ -1,7 +1,7 @@
 "use strict";
 
 const { isDeepStrictEqual } = require("node:util");
-const { isClosed, isDispatched, isBasketClosed, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
+const { STATUS, isClosed, isDispatched, isBasketClosed, ORDER_REFRESH_UID } = require("../api/order/utils/order-domain");
 const { getTable, tableOf } = require("../api/order/utils/order-tables");
 const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
 const { paymentState, projectFlags } = require("./payments");
@@ -46,6 +46,10 @@ async function staffProposalStates(strapi, orders) {
   const flag = (value) => value === true || value === "true" || value === 1;
   for (const { order_document_id: id, revision, state, decision, unavailable, reconcile, missing } of rows) {
     const order = sales.get(id);
+    if (order.orderStatus === STATUS.cancelled) {
+      if (state === "superseded") states.set(id, state);
+      continue;
+    }
     const closed = isClosed(order.orderStatus);
     const shortage = missing != null && !closed && !flag(reconcile);
     const set = (label) => states.set(id, shortage ? label + "Shortage" : label);

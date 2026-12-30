@@ -1,6 +1,7 @@
 "use strict";
 
 const { paymentTotals, kop } = require("../order-portal/settlement");
+const { expense } = require("../order-portal/packing");
 const { salePortion } = require("../order-portal/portion");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
 const { lineAmountsKop, orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
@@ -107,7 +108,7 @@ const incomeCells = (order) => {
   };
 };
 
-const positionRows = (order, view) => {
+const positionRows = (order, view, money) => {
   const original = parseOrderItems(order?.originalItems);
   const base = Array.isArray(original) ? original : linesOf(order?.order);
   const current = linesOf(order?.order);
@@ -132,8 +133,10 @@ const positionRows = (order, view) => {
       ...(baseLine?.promoPricing && { promoPricing: baseLine.promoPricing }),
     };
   });
-  const rate = packingKopOf(base);
-  if (rate) {
+  const originalRate = packingKopOf(base);
+  const rate = money ? money.packingKop ?? 0 : originalRate;
+  const cleared = money?.packingKop === 0 && base.some((line) => line?.packingPending);
+  if (rate || originalRate || cleared) {
     rows.push({
       key: `${textOf(order.documentId)}:packing`,
       position: "packing",
@@ -142,7 +145,7 @@ const positionRows = (order, view) => {
       name: PACKING,
       productId: "",
       category: "",
-      quantity: order.orderStatus !== STATUS.cancelled && packingKopOf(current) > 0 ? 1 : 0,
+      quantity: order.orderStatus !== STATUS.cancelled && (money ? rate : packingKopOf(current)) > 0 ? 1 : 0,
       price: rate / 100,
       discount: 0,
     });
@@ -245,12 +248,42 @@ const packingDecision = ({ status, fee, cell, lastWritten }) => {
   return { write: owned && (current !== textOf(value) || last !== textOf(value)), value };
 };
 
+function awaitingPacking({ quote, privateTerms }) {
+  if (!kop(quote.goodsKop) || !quote.lines?.length) return false;
+  const terms = new Map(privateTerms.lines.map((line) => [line.lineId, line.compositeId]));
+  let total = 0;
+  for (const { lineId, compositeId, quantity, lineKop } of quote.lines) {
+    if (!kop(lineKop) || !kop(quantity) || !quantity || terms.get(lineId) !== compositeId || !terms.delete(lineId)) return false;
+    total += lineKop;
+  }
+  if (total !== quote.goodsKop) return false;
+  if (quote.packingState === "unknown") return quote.packingKop === null && quote.totalKop === null;
+  return quote.packingState === "estimated" && kop(quote.packingKop) && kop(quote.totalKop) &&
+    quote.totalKop === total + quote.packingKop;
+}
+
+function reportPortion(order, sale, received) {
+  const portion = salePortion(sale, received);
+  if (portion) return portion;
+  if (!awaitingPacking(sale)) throw new Error("Order price is pending approval");
+  if (order.orderStatus !== STATUS.cancelled) return null;
+  const { quote, privateTerms } = sale;
+  return {
+    lines: quote.lines, totalKop: null, packingKop: null,
+    storePackingKop: privateTerms.parcels?.reduce((sum, parcel) => sum + expense(parcel), 0) ?? null,
+  };
+}
+
 function buildReportAmounts(order, snapshot, received, payments = [], overrides = {}) {
-  const part = salePortion(snapshot, received);
+  const part = reportPortion(order, snapshot, received);
   const paid = paymentTotals(payments);
   const pending = { revenueKop: null, goodsCostKop: null, packingCostKop: paid.packingCostKop, netKop: null };
   if (!part) return pending;
   const cancelled = order.orderStatus === STATUS.cancelled;
+  if (cancelled && part.totalKop === null) {
+    const packingCostKop = part.storePackingKop ?? paid.packingCostKop;
+    return { revenueKop: 0, goodsCostKop: 0, packingCostKop, netKop: packingCostKop === null ? null : 0 - packingCostKop };
+  }
   const goodsCostKop = cancelled ? 0 : part.lines.reduce((sum, line) =>
     sum === null || !kop(line.purchaseKop) || !line.purchaseKop ? null : sum + line.purchaseKop * line.quantity, 0);
   const charged = received == null || part.storePackingKop || part.packingKop;
@@ -279,6 +312,7 @@ function buildReportAmounts(order, snapshot, received, payments = [], overrides 
 
 module.exports = {
   PAID,
+  reportPortion,
   buildReportAmounts,
   marginPercent,
   CATEGORY_LABELS,

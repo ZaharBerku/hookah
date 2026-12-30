@@ -25,8 +25,9 @@ const latestProposal = (strapi, orderDocumentId) => withCustomerAccess(() => str
   where: { orderDocumentId }, orderBy: { revision: "desc" }, select: ["id", "state", "payload", "revision", "proposalId"],
 }));
 
-const canFollowUp = (proposal, order) => proposal?.state === "declined" && proposal.payload.command.kind === "packing" &&
-  proposal.payload.decision === "decline" && proposal.revision + 1 === order.revision &&
+const canFollowUp = (proposal, order, quote, money) => proposal?.state === "declined" &&
+  proposal.payload.command.kind === "packing" && proposal.payload.decision === "decline" &&
+  quote?.packingPending && !finalPrice(quote) && money.paidKop === 0 &&
   order.stockReserved && !isBasketClosed(order.orderStatus);
 
 const blocksDispatch = (proposal) => proposal?.state === "pending" ||
@@ -103,17 +104,23 @@ const verifiedHandoff = (shipments, key, now) => shipments.some((shipment) => {
 });
 
 // A label correction can erase a parcel. Only a verified handoff can release a dispatch hold.
-async function recordCarrierProgress(strapi, context, { verified, unverifiedMovement }) {
+async function recordCarrierProgress(strapi, context, { verified, unverifiedMovement, uncertain }) {
   const { row, orders: { columns: c }, orderId } = context;
   const documentId = row[c.documentId];
   if (row[c.checkoutVersion] !== 2) return;
   const history = await carrierEvents(strapi, documentId);
   if (history.some(({ kind }) => kind === "handoff")) return;
   const confirmed = verified || history.some(handoff);
-  if (!confirmed && (!unverifiedMovement || row[c.paymentMethod] !== "cod" || isDispatched(row[c.orderStatus]) ||
-    history.some(({ kind }) => kind === "carrierMovement"))) return;
+  if (!confirmed) {
+    if (isDispatched(row[c.orderStatus]) || history.some(({ kind }) => kind === "carrierMovement")) return;
+    const ambiguous = history.some(({ kind }) => kind === "refundUncertain");
+    const method = row[c.paymentMethod];
+    if (unverifiedMovement) {
+      if (method !== "cod" && !ambiguous) return;
+    } else if (!uncertain || ambiguous || !["cod", "transfer"].includes(method)) return;
+  }
   if (!await currentSale(strapi, context)) return;
-  if (!confirmed) return recordChange(strapi, context, "carrierMovement", "carrier");
+  if (!confirmed) return recordChange(strapi, context, unverifiedMovement ? "carrierMovement" : "refundUncertain", "carrier");
   const latest = await latestProposal(strapi, documentId);
   if (blocksDispatch(latest)) {
     await withCustomerAccess(() => strapi.db.query(PROPOSAL).update({

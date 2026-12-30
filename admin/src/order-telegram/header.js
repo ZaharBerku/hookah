@@ -53,6 +53,10 @@ const partAt = (posts, index) => posts[index]?.part ?? posts.at(-1).part + index
 
 const planTexts = async (strapi, { posts, display, reference }, header, order, db) => {
   const view = await orderViewOf(strapi, order, db);
+  if (order.orderStatus === STATUS.cancelled && view?.positions.some((line) => line.salePricing)) {
+    view.cancelled = true;
+    view.changed = true;
+  }
   const bases = posts.map((post) => post.baseText ?? post.text ?? "");
   if (reference === null ||
       (reference && view?.changed && !(await displayMatchesOrder(strapi, reference, order, { view, db })))) {
@@ -128,7 +132,7 @@ const readProjection = async (strapi, orderId, trx) => {
     status: order.orderStatus,
     proposalState: (await staffProposalStates(strapi, [order])).get(order.documentId),
     noCall: Object.entries(AUTO_CONFIRMED).every(([field, value]) => order[field] === value),
-    by: order.statusChangedBy,
+    by: sale && order.statusChangedBy === "system" ? null : order.statusChangedBy,
     at: order.statusChangedAt ? new Date(order.statusChangedAt) : null,
     reason: order.cancelReason,
     payment,

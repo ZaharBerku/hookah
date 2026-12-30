@@ -156,6 +156,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   const answerPayment = async (orderId, messageId, command, result) => {
     const { outcome, refusal, notice, total, itemsChanged, noStatus } = result;
     if (outcome === "denied") return reply(messageId, PAYMENT_REPLIES.notAdmin);
+    if (refusal === "chooseRefund") return reply(messageId, PAYMENT_REPLIES.chooseRefund(result));
     if (refusal) {
       const text = ["tooMuch", "abovePayment"].includes(refusal) ? PAYMENT_REPLIES[refusal](total) : PAYMENT_REPLIES[refusal];
       return reply(messageId, text);

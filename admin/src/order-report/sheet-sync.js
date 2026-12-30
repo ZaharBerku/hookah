@@ -276,7 +276,7 @@ const syncLocked = async (strapi, client, {
   const sheets = await readSheets(client, grids, sale);
 
   const cells = incomeCells(order);
-  if (sale) cells.total = sale.quote.totalKop / 100;
+  if (sale) cells.total = sale.money.totalKop === null ? "" : sale.money.totalKop / 100;
   const income = locateIncome(order, sheets[SHEET.income]);
   const positions = locatePositions(strapi, order, entries, sheets[SHEET.positions]);
 
@@ -360,7 +360,7 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     if (sale?.deferred) return { income: "deferred" };
     const view = await loadOrderView(strapi, order.id, db);
     const changes = await loadChanges(strapi, db, order.id);
-    const entries = positionRows(order, view);
+    const entries = positionRows(order, view, sale?.money);
     const products = entries.filter((entry) => entry.position !== "packing");
     const productIds = products.filter((entry) => entry.promoPricing?.status !== "cost").map((entry) => Number(entry.productId));
     const purchasePrices = sale ? null : await loadPurchasePrices(strapi, db, productIds);

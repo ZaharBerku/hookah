@@ -25,6 +25,7 @@ const PAYMENT_SET = {
 const ADMIN_PANEL = "адмінка";
 const PACKING = "Пакування";
 const PRICE_LABELS = {
+  agreed: "Погоджено", goods: "Товари",
   packing: PACKING, pendingPacking: "Пакування уточнюється, враховано", reservedGoods: "Зарезервовані товари", payable: "До сплати",
   price: "Ціна", discount: "Знижка", total: "Сума", currency: "грн", before: "було" };
 

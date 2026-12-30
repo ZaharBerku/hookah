@@ -37,3 +37,14 @@ test("parcel editing preserves ids, requires a confirmed expense and matches all
   assert.equal(packingInput(lines, draft)[0].costKop, 371);
   assert.equal(packingInput(lines, packingDraft({ lines, parcels: [] })), null);
 });
+
+test("the two refund balances use the proposed increment and no default choice", async () => {
+  const { refundBalances } = await import("../src/admin/order-form.mjs");
+  const view = { refundChoice: true, money: { collectibleKop: 95200, netReceivedKop: 45000 } };
+  assert.equal(refundBalances(view, 0), null);
+  assert.equal(refundBalances(view, null), null);
+  assert.equal(refundBalances(view, 45001), null);
+  assert.equal(refundBalances({ ...view, refundChoice: false }, 2345), null);
+  assert.deepEqual(refundBalances(view, 2345), { goods: 95200, advance: 97545 });
+  assert.deepEqual(refundBalances(view, 45000), { goods: 95200, advance: 140200 });
+});

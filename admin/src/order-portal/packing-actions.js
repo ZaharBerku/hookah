@@ -20,7 +20,7 @@ const inputs = (parcels) => parcels?.map(({ parcelId, allocations, costKop, paid
 
 async function packingView(strapi, current, sale, context, money, dispatched = false) {
   const { quote, privateTerms } = sale;
-  const latest = await latestProposal(strapi, current.documentId);
+  const latest = current.orderStatus === STATUS.cancelled ? null : await latestProposal(strapi, current.documentId);
   const optional = latest?.state === "pending" && latest.payload.command.kind !== "packing" && !latest.payload.missing?.length;
   const personal = quote.lines.some(atCost);
   const { parcels } = privateTerms;

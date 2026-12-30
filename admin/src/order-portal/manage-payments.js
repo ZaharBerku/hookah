@@ -8,7 +8,7 @@ const { readPricing } = require("../customer-account/pricing-snapshot");
 const { currentSale } = require("./fulfillment");
 const { recordChange } = require("./events");
 const { ACTION, hash } = require("./types");
-const { paymentState, movement, appendPayment } = require("./payments");
+const { paymentState, needsRefundChoice, movement, appendPayment } = require("./payments");
 const { packingAction, packingView } = require("./packing-actions");
 const { kop } = require("./settlement");
 
@@ -19,7 +19,7 @@ const packingActions = new Set(["recordPacking", "checkContents", "withdrawPropo
 
 async function managePayment(manager, input) {
   const { strapi, staffId, ability } = manager;
-  const { documentId, actionId, expectedRevision, kind, amountKop, packingKop } = input;
+  const { documentId, actionId, expectedRevision, kind, amountKop, packingKop, refundKind } = input;
   if (typeof documentId !== "string" || !documentId || !staffId || !ability.can("admin::customer-account.payments")) throw denied();
   const checker = strapi.plugin("content-manager").service("permission-checker").create({ model: ORDER_UID, userAbility: ability });
   const orders = strapi.db.query(ORDER_UID);
@@ -34,6 +34,7 @@ async function managePayment(manager, input) {
     const { revision } = current;
     const view = async (money = state.money, packingCostKop = state.totals.packingCostKop, version = revision) => ({
       revision: version, money, packingCostKop, paymentHeld: state.paymentHeld,
+      ...(needsRefundChoice(state, money) && { refundChoice: true }),
       ...await packingView(strapi, current, sale, context, money, state.dispatched),
     });
     if (kind === undefined && Object.keys(input).length === 1) return view();
@@ -42,9 +43,11 @@ async function managePayment(manager, input) {
         typeof actionId !== "string" || !/^[a-zA-Z0-9_-]{8,100}$/.test(actionId) ||
         (packing || kind.startsWith("undo") ? amountKop !== undefined : !kop(amountKop) || (!amountKop && kind !== "packingCost")) ||
         (packingKop !== undefined && (kind !== "refund" || !kop(packingKop))) ||
+        (refundKind !== undefined && (kind !== "refund" || !["goods", "advance"].includes(refundKind))) ||
         (kind !== "recordPacking" && input.parcels !== undefined)) throw invalid();
     const actionKey = hash(JSON.stringify(["payment", documentId, actionId]));
-    const fingerprint = hash(JSON.stringify([staffId, expectedRevision, kind, amountKop, packingKop, ...(packing ? [input.parcels] : [])]));
+    const fingerprint = hash(JSON.stringify([staffId, expectedRevision, kind, amountKop, packingKop,
+      ...(packing ? [input.parcels] : []), ...(refundKind ? [refundKind] : [])]));
     const log = strapi.db.query(ACTION);
     const prior = await log.findOne({ where: { actionKey } });
     if (prior) {

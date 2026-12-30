@@ -267,7 +267,17 @@ const observe = (shipment, order, rows, key, checkedAt) => {
   return { ...shipment, confirmedFor, carrier };
 };
 
+function uncertainMovement({ ttn, carrier }, order, rows, now) {
+  if (!["linked", "unknown"].includes(carrier.stage)) return false;
+  const row = rows?.get(ttn);
+  if (!row || !(typeof row.StatusCode === "string" || Number.isInteger(row.StatusCode))) return false;
+  const code = String(row.StatusCode);
+  const created = carrierTime(row.DateCreated);
+  const placed = order.createdAt ? new Date(order.createdAt).getTime() : NaN;
+  return (ACCEPTED.has(code) || RECEIVED.has(code)) && created >= Math.floor(placed / 1000) * 1000 && created <= now;
+}
+
 const provenReceipt = (shipment, key) =>
   shipment.carrier.stage === "delivered" && verifiedRecipient(shipment, key);
 
-module.exports = { assess, observe, BLOCKED, SETTLED, buyerObservation, verifiedRecipient, provenReceipt, uncertainContents };
+module.exports = { assess, observe, BLOCKED, SETTLED, buyerObservation, verifiedRecipient, provenReceipt, uncertainContents, uncertainMovement };

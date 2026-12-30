@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { subscribeAccountChange } from "@/lib/accountChanges";
 import { requestOrder } from "@/lib/orderClient";
 import type { OrderFilter, OrderList, OrderView } from "@/lib/orderView";
+import { claimSettledPurchase } from "@/lib/purchaseClaim";
 
 type Reading = OrderView | OrderList;
 type State<T> = {
@@ -105,7 +106,15 @@ function useOrderRead<T extends Reading>(input: object | null) {
         show({ ...current, loading: false, error: "failed" });
       } else {
         version = versionOf(result.data);
-        show({ key, loading: false, data: result.data, checkedAt: Date.now() });
+        const { data } = result;
+        show({ key, loading: false, data, checkedAt: Date.now() });
+        if (query.kind === "detail" && "ref" in data && data.settledPurchase) {
+          void claimSettledPurchase(
+            data.ref,
+            data.settledPurchase,
+            () => current.data === data && controls.current?.read === read
+          ).catch(() => {});
+        }
       }
       if (version?.active) timer = setTimeout(read, 60_000);
     }

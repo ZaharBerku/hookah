@@ -37,7 +37,9 @@ function paymentTotals(entries) {
 }
 
 function agreedMoney(order, quote, entries) {
-  const { goodsKop, packingKop, totalKop, packingState, savingsKop } = quote;
+  const { goodsKop, packingState, savingsKop } = quote;
+  const cancelled = order.orderStatus === STATUS.cancelled;
+  const unagreed = cancelled && !finalPrice(quote);
   const target = paymentTarget(order, quote);
   const { paidKop, refundedKop, refundedGoodsKop, refundedPackingKop, adjustmentKop } = paymentTotals(entries);
   const netReceivedKop = paidKop - refundedKop;
@@ -45,8 +47,9 @@ function agreedMoney(order, quote, entries) {
   const collectibleKop = target === null ? null : Math.max(0, target - (paidKop - adjustmentKop));
   const refund = !refundedKop ? null : refundedKop === paidKop ? REFUND.full : REFUND.partial;
   return {
-    ...(quote.packingPending && { packingPending: true }),
-    goodsKop, packingKop, totalKop, packingState, savingsKop, paidKop, refundedKop, refundedGoodsKop, refundedPackingKop,
+    ...(!cancelled && quote.packingPending && { packingPending: true }),
+    packingKop: unagreed ? null : quote.packingKop, totalKop: unagreed ? null : quote.totalKop,
+    goodsKop, packingState, savingsKop, paidKop, refundedKop, refundedGoodsKop, refundedPackingKop,
     netReceivedKop, balanceKop, dueKop: balanceKop === null ? null : Math.max(0, balanceKop),
     collectibleKop, awaitingPaymentVerification: order.orderStatus === STATUS.done && collectibleKop > 0,
     refundDueKop: balanceKop === null ? null : Math.max(0, -balanceKop),

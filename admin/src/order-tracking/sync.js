@@ -11,7 +11,7 @@ const { queueOrderReport } = require("../order-report/events");
 const { repairTrackingHeaders } = require("../order-telegram/refresh-worker");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { STATUS } = require("../api/order/utils/order-domain");
-const { BLOCKED, observe, provenReceipt } = require("./evidence");
+const { BLOCKED, observe, provenReceipt, uncertainMovement } = require("./evidence");
 const { getDocuments } = require("./nova");
 const { PROBLEM_PRIORITY, progressOf, settledEvidence } = require("./progress");
 const { notifiedCodes } = require("./push");
@@ -124,6 +124,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     const collectionChanged = await saveShipments(trx, id, shipments, key);
     await recordCarrierProgress(strapi, context, {
       verified: accepted > 0 || verifiedHandoff(state.shipments, key, checkedAt),
+      uncertain: shipments.some((shipment) => uncertainMovement(shipment, order, rows, checkedAt)),
       unverifiedMovement: shipments.some(({ carrier }) =>
         carrier.identity === "missing" && ["accepted", "delivered"].includes(carrier.stage)),
     });

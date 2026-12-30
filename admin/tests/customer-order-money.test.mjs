@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { claimsApp } from "./support/claims.mjs";
+import { pack, packingBasket, portion } from "./support/packing-basket.mjs";
 import { consent, priceFixture, saleFixture } from "./support/customer-pricing.mjs";
 
 let app;
@@ -538,3 +539,206 @@ test("a missing versioned sale cannot fall back to legacy payment or dispatch", 
   await assert.rejects(app.f.updateOrder(order, { orderStatus: SHIPPED }), /agreed order price|review.*manager/i);
   assert.equal((await ledger(order)).length, 0);
 });
+
+test("835 across all views from one split quantity and two actual fees", async () => {
+  const { buildReportAmounts } = await import("../src/order-report/model.js");
+  const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+  const { createPricedSheet } = await import("./support/priced-sheet.mjs");
+  const { SHEET: { income, positions } } = await import("../src/order-report/layout.js");
+  const { read, staff, record, split, decide, draft, receipt, current, snapshot, coal } = await (await packingBasket(app)).reserve();
+  assert.equal(receipt.totalKop, 82000);
+  await record(1, split);
+  assert.equal((await decide((await read()).proposal)).status, 200);
+  await staff("checkContents", (await read()).revision);
+  const order = await current();
+  const sale = await snapshot(order.contentRevision);
+  const paid = await staff("payment", order.revision, { amountKop: 83500 });
+  assert.equal(paid.packingCostKop, 3500);
+  assert.equal(paid.money.totalKop, 83500);
+  assert.deepEqual((await read()).money, paid.money);
+  const entries = await ledger(order);
+  const report = buildReportAmounts(order, sale, split, entries);
+  assert.equal(report.revenueKop, 83500);
+  assert.equal(report.netKop, 0);
+  assert.equal(report.goodsCostKop, 80000);
+  assert.equal(report.packingCostKop, 3500);
+  assert.deepEqual(buildReportAmounts(order, sale, [split[0]], entries), {
+    revenueKop: 32000, goodsCostKop: 30000, packingCostKop: 2000, netKop: 0,
+  });
+  const sheet = createPricedSheet(app.strapi);
+  const sync = () => syncOrderToSheet(app.strapi, sheet.client, order.id);
+  const cells = (...cols) => cols.map((col) => sheet.cell(income, col + "2"));
+  await app.f.products().where({ document_id: coal.documentId }).update({ purchase_price: 123.45 });
+  await sync();
+  assert.deepEqual(cells("G", "Y", "Z", "AB", "AE"), [835, 35, 35, 0, 835]);
+  const row = sheet.findRow(positions, "M", order.documentId + ":" + split[0].allocations[0].lineId);
+  assert.deepEqual(["F", "N", "O", "J"].map((col) => sheet.cell(positions, col + row)), [2, 300, 600, 0]);
+  const packingRow = sheet.findRow(positions, "M", order.documentId + ":packing");
+  assert.deepEqual(["F", "N", "O"].map((col) => sheet.cell(positions, col + packingRow)), [1, 35, 35]);
+  for (const [amountKop, packingKop] of [[5123, 1500], [1501, 501]]) {
+    await staff("refund", (await read()).revision, { amountKop, packingKop });
+  }
+  assert.equal((await read()).money.netReceivedKop, 76876);
+  await sync();
+  assert.deepEqual(cells("G", "Y", "Z", "AB", "AC", "AD", "AE"), [835, 35, 35, -66.24, 46.23, 20.01, 835]);
+  assert.equal((await sync()).income, "unchanged");
+  assert.deepEqual((await draft.submit()).receipt, receipt);
+});
+
+for (const [scenario, value] of [
+  ["split", 835], ["lower", 815], ["same", 820], ["free", 800], ["unknown", 200],
+  ["ordinary", 200], ["edit before claim", 835],
+]) {
+  test("first settled purchase uses only agreed terms across two devices: " + scenario, async () => {
+    const { LIMIT } = await import("../src/customer-account/types.js");
+    await app.strapi.db.query(LIMIT).deleteMany({ where: {} });
+    const { order, buyer, ref, token, receipt, read, record, one, split, decide, staff, draft } =
+      await (await packingBasket(app, { floor: scenario === "ordinary", unknown: scenario === "unknown" })).reserve();
+    const { purchaseId } = receipt;
+    const claim = (actor, actionId) => app.post("action", {
+      customerSessionDigest: actor.sessionDigest,
+      command: { kind: "claimPurchase", ref, purchaseId, actionId, sessionVersion: actor.sessionVersion },
+    }, token);
+    assert.equal((await read()).settledPurchase, undefined);
+    assert.equal((await claim(buyer, "waiting-sale")).status, 403);
+    const fee = { lower: 1500, same: 2000, free: 0, unknown: 0, ordinary: 2000 }[scenario];
+    await record(1, fee === undefined ? split : one(fee));
+    const { proposal } = await read();
+    if (proposal) {
+      assert.equal((await claim(buyer, "not-agreed")).status, 403);
+      assert.equal((await read()).settledPurchase, undefined);
+      assert.equal((await decide(proposal, scenario === "ordinary" ? "ordinary" : "accept")).status, 200);
+    }
+    await staff("checkContents", (await read()).revision);
+    const amend = async () => {
+      await record((await read()).revision, [split[0], { ...split[1], costKop: 1501 }]);
+      assert.equal((await read()).settledPurchase, undefined);
+      assert.equal((await decide((await read()).proposal)).status, 200);
+      await staff("checkContents", (await read()).revision);
+      assert.equal((await read()).money.totalKop, 83501);
+    };
+    if (scenario === "edit before claim") await amend();
+    assert.deepEqual((await read()).settledPurchase, { purchaseId, claimed: false, sessionVersion: buyer.sessionVersion });
+    const sessionDigest = await app.login(buyer.email);
+    const { sessionVersion } = (await app.request("profile/read", {}, { sessionDigest })).body;
+    const devices = [buyer, { sessionDigest, sessionVersion }];
+    const ids = ["claim-from-browser", "claim-from-phone"];
+    assert.equal((await claim({ ...buyer, sessionVersion: "expired" }, ids[0])).status, 403);
+    assert.equal((await claim(await app.buyer(draft.checkout.phone), ids[0])).status, 403);
+    const results = await Promise.all(devices.map((actor, i) => claim(actor, ids[i])));
+    assert.deepEqual(results.map(({ body }) => body.purchase).sort(), [false, true]);
+    const index = results.findIndex(({ body }) => body.purchase);
+    const won = results[index].body;
+    assert.deepEqual(results[1 - index].body, { purchase: false });
+    assert.deepEqual(won.receipt, {
+      transaction_id: purchaseId, currency: "UAH", value,
+      items: receipt.items.map((item) => scenario === "ordinary" ? { ...item, price: 200 } : item),
+    });
+    assert.deepEqual((await read()).settledPurchase, { purchaseId, claimed: true, sessionVersion: buyer.sessionVersion });
+    if (scenario === "split") {
+      await amend();
+      const move = async (kind, amountKop, packingKop) => staff(kind, (await read()).revision, { amountKop, packingKop });
+      await move("payment", 83501);
+      await move("refund", 5123, 1500);
+      await move("refund", 78378, 2001);
+      const events = (await ledger(order)).filter((e) => e.kind === "refund").map((e) => e.details.commerce);
+      assert.deepEqual(events.map((event) => [event.transaction_id, event.value]), [[purchaseId, 51.23], [purchaseId, 783.78]]);
+      assert.notEqual(events[0].event_id, events[1].event_id);
+      const { money } = await read();
+      assert.deepEqual([money.refundedGoodsKop, money.refundedPackingKop, money.collectibleKop], [80000, 3501, 0]);
+    }
+    assert.deepEqual((await claim(devices[index], ids[index])).body, won);
+    assert.deepEqual((await claim(devices[1 - index], ids[index])).body, { purchase: false });
+    assert.deepEqual((await claim(buyer, "after-amendment")).body, { purchase: false });
+    assert.deepEqual((await draft.submit()).receipt, receipt);
+  });
+}
+
+test("a previously approved priced layout cannot write until the new headings and fingerprint agree", async () => {
+  const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+  const { createPricedSheet } = await import("./support/priced-sheet.mjs");
+  const { SHEET, PRICING_HEADERS, quoteSheet, layoutFingerprint } = await import("../src/order-report/layout.js");
+  const { strapi } = app;
+  const { order } = await saleFixture(app, true);
+  const sheet = createPricedSheet(strapi);
+  const sync = () => syncOrderToSheet(strapi, sheet.client, order.id);
+  const old = {
+    W: "Каса за отримані посилки, грн", AB: "Дохід після пакування та повернень, грн",
+    AE: "Отримано платежів, грн", AF: "Повернено різницю після зміни замовлення, грн",
+  };
+  const replace = (titles) => {
+    for (const col of Object.keys(old)) sheet.setCell(SHEET.income, col + "1", titles[col]);
+  };
+  replace(old);
+  const ranges = Object.values(SHEET).map((tab, i) => quoteSheet(tab) + "!A1:" + ["AF", "P", "K"][i] + "1");
+  const prior = layoutFingerprint(await sheet.client.batchGet(ranges), await sheet.client.batchGet(ranges, { render: "FORMULA" }));
+  strapi.config.set("order-report.pricingLayout", prior);
+  await assert.rejects(sync(), { code: "REPORT_LAYOUT" });
+  assert.equal(sheet.writes().length, 0);
+  replace(PRICING_HEADERS[SHEET.income]);
+  await assert.rejects(sync(), { code: "REPORT_LAYOUT" });
+  assert.equal(sheet.writes().length, 0);
+  strapi.config.set("order-report.pricingLayout", sheet.approval);
+  assert.equal((await sync()).income, "created");
+  const product = await app.f.catalog.coal(10);
+  const legacy = await app.f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]);
+  assert.equal((await syncOrderToSheet(strapi, sheet.client, legacy.id)).income, "created");
+  assert.equal(sheet.cell(SHEET.income, "W1"), PRICING_HEADERS[SHEET.income].W);
+});
+
+test("a rolled-back late purchase claim leaves the same checkout eligible for retry", async () => {
+  const { ACTION } = await import("../src/order-portal/types.js");
+  const { executeOrderAction } = await import("../src/order-portal/commands.js");
+  const { strapi } = app;
+  const { buyer, ref, receipt, record, one, read } = await (await packingBasket(app)).reserve();
+  await record(1, one(1504));
+  const command = { kind: "claimPurchase", ref, purchaseId: receipt.purchaseId, sessionVersion: buyer.sessionVersion, actionId: "retry-claim" };
+  const claim = () => executeOrderAction(strapi, { customerSessionDigest: buyer.sessionDigest }, command);
+  const stop = strapi.db.lifecycles.subscribe({ models: [ACTION], afterCreate() { throw new Error("rollback"); } });
+  try {
+    await assert.rejects(claim(), /rollback/);
+  } finally {
+    stop();
+  }
+  assert.equal((await read()).settledPurchase.claimed, false);
+  const result = await claim();
+  assert.equal(result.receipt.value, 815.04);
+  assert.deepEqual(await claim(), result);
+  assert.equal((await read()).settledPurchase.claimed, true);
+});
+
+for (const paidBy of ["store", "carrier"]) {
+  test("a regular parcel costs the store but only the mixed parcel can be charged: " + paidBy, async () => {
+    const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+    const { createPricedSheet } = await import("./support/priced-sheet.mjs");
+    const { SHEET: { income } } = await import("../src/order-report/layout.js");
+    const { buyer, token, rule, accessory, quoteFor, items, promo, coal, pod, other } = await priceFixture(app);
+    await rule("at_cost", [{ documentId: accessory.documentId, name: "accessory" }]);
+    const quote = await quoteFor({ promocode: promo });
+    assert.equal(quote.goodsKop, 132350);
+    const draft = await app.prepare({ items, expectedTotal: undefined, ...consent(quote), promocode: promo }, undefined, buyer);
+    const { ref, receipt } = await draft.submit();
+    const order = await app.strapi.db.query("api::order.order").findOne({ where: { id: Number(receipt.transaction_id) } });
+    const line = ({ compositeId }) => portion(quote.lines.find((item) => item.compositeId === compositeId).lineId);
+    const { proposalId, revision } = await app.staff("order-money", {
+      documentId: order.documentId, expectedRevision: 1, actionId: "pack-mixed", kind: "recordPacking",
+      parcels: [pack("regular", 1000, [line(coal)]), pack("mixed", 1321, [line(coal), line(other), line(pod)], paidBy)],
+    });
+    const result = await app.post("action", {
+      customerSessionDigest: buyer.sessionDigest, command: {
+        kind: "decideProposal", ref, sessionVersion: buyer.sessionVersion, expectedRevision: revision, proposalId, decision: "accept",
+      },
+    }, token);
+    assert.equal(result.status, 200);
+    const staff = await app.staff("order-money", { documentId: order.documentId });
+    const fee = paidBy === "store" ? 1321 : 0;
+    assert.equal(staff.packingCostKop, 1000 + fee);
+    assert.equal(staff.money.totalKop, 132350 + fee);
+    assert.deepEqual(staff.money, result.body.view.money);
+    const sheet = createPricedSheet(app.strapi);
+    await syncOrderToSheet(app.strapi, sheet.client, order.id);
+    assert.deepEqual(["G", "Y", "Z", "AB"].map((col) => sheet.cell(income, col + "2")),
+      [(132350 + fee) / 100, fee / 100, (1000 + fee) / 100, 241.5]);
+    assert.deepEqual((await draft.submit()).receipt, receipt);
+  });
+}

@@ -28,7 +28,7 @@ async function advanceProposal(strapi, orderDocumentId, revision, { kind, retire
     if (!pending) return;
     const { payload } = pending;
     const current = pending.revision === revision - 1;
-    if (!current && ["carrierMovement", "parcelAllocation"].includes(kind)) return;
+    if (!current && ["carrierMovement", "refundUncertain", "parcelAllocation"].includes(kind)) return;
     const data = retire || !current
       ? { state: "superseded" }
       : { revision, payload: { ...payload, proposal: { ...payload.proposal, revision } } };

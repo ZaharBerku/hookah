@@ -7,7 +7,8 @@ import {
   orderAmount,
   orderCustomer,
   orderError,
-  protectedCheckout
+  protectedCheckout,
+  receiptItems
 } from "@/lib/orderPortal";
 import { orderSession } from "@/lib/orderSession";
 import { ordersPaused } from "@/lib/ordersPaused";
@@ -34,17 +35,7 @@ const accepted = z.object({
       .optional(),
     totalKop: z.number().int().nonnegative().nullish(),
     packing: orderAmount.optional(),
-    items: z
-      .array(
-        z.object({
-          item_id: z.string(),
-          item_name: z.string(),
-          item_category: z.string().optional(),
-          quantity: z.number().int().positive(),
-          price: z.number().nonnegative()
-        })
-      )
-      .min(1)
+    items: receiptItems
   }),
   status: z.string(),
   ref: z.string().regex(/^[A-Za-z0-9_-]{43}$/),

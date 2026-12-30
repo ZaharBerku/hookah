@@ -17,7 +17,16 @@ const view = {
 function mount(t) {
   const runner = createHookRunner();
   const requests = [];
-  globalThis.window = new EventTarget();
+  const events = [];
+  const storage = new Map();
+  globalThis.window = Object.assign(new EventTarget(), {
+    crypto: globalThis.crypto,
+    sessionStorage: {
+      getItem: (key) => storage.get(key),
+      setItem: (key, value) => storage.set(key, value),
+      removeItem: (key) => storage.delete(key)
+    }
+  });
   globalThis.document = Object.assign(new EventTarget(), {
     visibilityState: "visible"
   });
@@ -32,7 +41,10 @@ function mount(t) {
   globalThis.fetch = (url, init) => {
     const answer = deferred();
     assert.equal(init.cache, "no-store");
-    assert.equal(url, "/api/orders/query");
+    assert.equal(
+      url,
+      JSON.parse(init.body).command ? "/api/orders/action" : "/api/orders/query"
+    );
     assert.equal(init.headers["x-customer-action"], "1");
     requests.push({
       body: JSON.parse(init.body),
@@ -44,7 +56,12 @@ function mount(t) {
     });
     return answer.promise;
   };
-  const load = createLoader({ react: runner.react });
+  const load = createLoader({
+    react: runner.react,
+    "@/lib/storefrontAnalytics": {
+      trackCommerceEvent: (...args) => events.push(args)
+    }
+  });
   const { useOrderView } = load(resolve(src, "hooks/useOrderView.ts"));
   const render = (orderRef = ref) =>
     runner.render(() => useOrderView(orderRef, "v"));
@@ -52,6 +69,8 @@ function mount(t) {
   return {
     render,
     requests,
+    events,
+    storage,
     change: load(resolve(src, "lib/accountChanges.ts")).applyAccountChange,
     visibility(visibilityState) {
       document.visibilityState = visibilityState;
@@ -595,3 +614,79 @@ test("a proposal answer returns keyboard focus once, notices expire and backgrou
   render();
   assert.deepEqual(focus, ["offerChanged", "offerDeclined"]);
 });
+
+const purchaseId = "p".repeat(43);
+const settledPurchase = { purchaseId, sessionVersion: "v", claimed: false };
+const receipt = {
+  transaction_id: purchaseId,
+  currency: "UAH",
+  value: 835.03,
+  items: [{ item_id: "product", item_name: "Name", quantity: 2, price: 400 }]
+};
+
+test("a fresh settled detail retries a lost registration using the same action and reports only sale data once", async (t) => {
+  const { requests, render, events, storage } = mount(t);
+  await requests[0].reply({ ...view, money: { totalKop: 82000 } });
+  assert.equal(requests.length, 1);
+  render().reload();
+  await requests[1].reply({ ...view, settledPurchase });
+  assert.equal(requests.length, 3);
+  const { command } = requests[2].body;
+  assert.deepEqual(command, {
+    kind: "claimPurchase",
+    ref,
+    sessionVersion: "v",
+    purchaseId,
+    actionId: command.actionId
+  });
+  assert.ok(command.actionId);
+  await requests[2].reply({}, 503);
+  assert.deepEqual(requests[3].body, { command });
+  await requests[3].reply({}, 503);
+  assert.deepEqual(events, []);
+  const claimed = {
+    ...view,
+    settledPurchase: { ...settledPurchase, claimed: true }
+  };
+  render().reload();
+  await requests[4].reply(claimed);
+  assert.deepEqual(requests[5].body, { command });
+  await requests[5].reply({
+    purchase: true,
+    receipt: { ...receipt, customerId: "private", ref }
+  });
+  assert.deepEqual(events, [["purchase", receipt]]);
+  assert.equal(storage.size, 0);
+  render().reload();
+  await requests[6].reply(claimed);
+  assert.equal(requests.length, 7);
+  assert.equal(events.length, 1);
+});
+
+for (const reason of [
+  "logout",
+  "denial",
+  "hidden",
+  "another device",
+  "mismatched receipt"
+]) {
+  test("a pending late purchase stays silent after " + reason, async (t) => {
+    const { requests, events, change, visibility } = mount(t);
+    await requests[0].reply({ ...view, settledPurchase });
+    assert.equal(requests.length, 2);
+    if (reason === "logout") change("logout");
+    if (reason === "hidden") visibility("hidden");
+    await requests[1].reply(
+      {
+        purchase: reason !== "another device",
+        receipt:
+          reason === "mismatched receipt"
+            ? { ...receipt, transaction_id: ref }
+            : receipt
+      },
+      reason === "denial" ? 403 : 200
+    );
+    assert.equal(requests.length, 2);
+    assert.deepEqual(events, []);
+  });
+}

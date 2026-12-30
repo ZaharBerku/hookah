@@ -1084,12 +1084,15 @@ refund or expense already made outside Strapi. It never moves funds.
   and adding a new number can leave the original shipment pending reconciliation.
   Specify the positions when moving a parcel. The service matches known numbers before
   using the slot. If the old and new numbers are both active, it tracks two parcels.
+  If you add the old number back without a list, it does not inherit the other
+  parcel's positions.
   Correcting a number or an earlier receipt alone never records another payment.
 - For cash on delivery, each parcel counts once, after allowing for advances and goods
   already received. If all labels list positions, only those goods count. Otherwise,
   delivery of all active parcels can cover the full order unless a missing shipment
-  casts doubt on what arrived. An outage or unknown status preserves earlier evidence
-  of transit. That evidence alone cannot confirm the recipient or delivery.
+  casts doubt on what arrived. Check any removed parcel that was in transit or returned,
+  even after a recipient correction, outage or unknown status. Its earlier tracking
+  history cannot confirm delivery to the current recipient.
 - You can discard an unused empty label. If you remove one of several labels with
   assigned goods, record where those goods went, even before the first scan. Only items
   still in the agreed order count. Check missing goods, reshipments and payment

@@ -13,6 +13,7 @@ const ACCEPTED = new Set(["4", "41", "5", "6", "7", "8", "101"]);
 const RECEIVED = new Set(["9", "10", "11"]);
 const MAX_DAY = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const BLOCKED = new Set(["mismatch", "old", "return", "refused", "deleted", "redirected"]);
+const permanent = (stage) => BLOCKED.has(stage) && stage !== "mismatch";
 const SETTLED = new Set(["created", "accepted", "delivered"]);
 const kyiv = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Kyiv", dateStyle: "short", timeStyle: "medium" });
 
@@ -212,22 +213,23 @@ const parcelKey = (shipment, key) => hash("sha256", key + ":" + shipment.ttn);
 const inTransit = (observation) => ["accepted", "delivered"].includes(observation?.stage) &&
   ["matched", "missing"].includes(observation.identity);
 
-function movementAt(shipment, key, now) {
+// A recipient edit invalidates display and handoff evidence, but cannot rule out goods on this label.
+function movementAt(shipment, now) {
   const { carrier } = shipment;
-  if (carrier?.recipientKey !== key || !dated(carrier.checkedAt, now)) return null;
+  if (!carrier?.recipientKey || !dated(carrier.checkedAt, now)) return null;
   if (inTransit(carrier)) return carrier.checkedAt;
   const saved = carrier.earlierMovement ??
     (carrier.stage === "retry" && inTransit(carrier.lastVerified) ? carrier.lastVerified : null);
-  return saved && dated(saved.checkedAt, carrier.checkedAt) && saved.parcelKey === parcelKey(shipment, key)
+  return saved && dated(saved.checkedAt, carrier.checkedAt) && saved.parcelKey === parcelKey(shipment, carrier.recipientKey)
     ? saved.checkedAt : null;
 }
 
-const uncertainContents = (shipment, key, now) => {
+const uncertainContents = (shipment, now) => {
   const { carrier } = shipment;
   if (["return", "refused", "redirected", "linked"].includes(carrier?.stage)) {
-    return carrier.recipientKey === key && dated(carrier.checkedAt, now);
+    return dated(carrier.checkedAt, now);
   }
-  return movementAt(shipment, key, now) != null;
+  return movementAt(shipment, now) != null;
 };
 
 const buyerObservation = (shipment, key, now) => {
@@ -243,16 +245,14 @@ const buyerObservation = (shipment, key, now) => {
 
 const observe = (shipment, order, rows, key, checkedAt) => {
   const previous = shipment.carrier;
-  const permanent = BLOCKED.has(previous?.stage) && previous.stage !== "mismatch";
-  if (permanent) return { ...shipment, confirmedFor: null };
+  if (permanent(previous?.stage)) return { ...shipment, confirmedFor: null };
   const row = rows?.get(shipment.ttn);
   const result = assess(order, row, checkedAt, previous, key);
   const confirmedFor = !BLOCKED.has(result.stage) && shipment.confirmedFor === key ? key : null;
   if (!row && result.stage === "mismatch") return { ...shipment, confirmedFor, carrier: result };
   const carrier = { ...result, identity: result.identity ?? null, recipientKey: key, checkedAt };
-  if (!BLOCKED.has(carrier.stage) && !inTransit(carrier)) {
-    // A discarded label may still have goods. This is never a display or handoff observation.
-    const earlier = movementAt(shipment, key, checkedAt);
+  if (!permanent(carrier.stage) && !inTransit(carrier)) {
+    const earlier = movementAt(shipment, checkedAt);
     if (earlier != null) carrier.earlierMovement = { parcelKey: parcelKey(shipment, key), checkedAt: earlier };
   }
   if (result.stage === "retry") {

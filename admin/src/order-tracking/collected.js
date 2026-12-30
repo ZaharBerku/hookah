@@ -34,7 +34,7 @@ function allocate(order, previous, shipments, complete, now) {
     const { ttn, slot, positions, collectedFor } = shipment;
     const reference = hash(order.documentId + ":" + ttn);
     const current = { reference, slot, positions: positions ?? [] };
-    if (shipment.carrier && uncertainContents(shipment, key, now)) current.uncertain = true;
+    if (shipment.carrier && uncertainContents(shipment, now)) current.uncertain = true;
     active.set(reference, current);
     slots.set(slot, current);
     if (collectedFor === key && (complete || positions?.length)) delivered.add(reference);
@@ -55,7 +55,10 @@ function allocate(order, previous, shipments, complete, now) {
     const aliases = references.filter((ref) => !active.has(ref));
     if (aliases.length) next.aliases = aliases;
     else delete next.aliases;
-    if (current.positions.length && (!received || delivered.has(current.reference))) next.positions = current.positions;
+    const split = !received && references.length - aliases.length > 1;
+    if (split || (current.positions.length && (!received || delivered.has(current.reference)))) {
+      next.positions = current.positions;
+    }
     if (!received && current.uncertain) next.uncertain = true;
     return next;
   }

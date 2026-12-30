@@ -4,7 +4,7 @@ const { runTransaction } = require("../database/transaction");
 const { ORDER_UID } = require("../api/order/utils/order-domain");
 const { isDigest } = require("../customer-account/sessions");
 const { checkoutCustomer, recordOwner } = require("../customer-account/ownership");
-const { authorize, guestSession, grantGuest } = require("./access");
+const { authorize, guestSession, guestPurchaseBinding, grantGuest } = require("./access");
 const { matchesAccepted, normalizeCheckout, orderData, requestHash } = require("./checkout");
 const { pricingContext } = require("../customer-account/quote");
 const { readPricing, savePricing } = require("../customer-account/pricing-snapshot");
@@ -27,6 +27,7 @@ async function prepareCheckout(strapi, input, sessionDigest, customerSessionDige
     await strapi.db.query(ATTEMPT).create({
       data: {
         attemptKey: idempotencyKey, sessionDigest, sessionVersion, customerId, asGuest, requestHash: requestHash(checkout, customerId),
+        purchaseBinding: asGuest ? guestPurchaseBinding(strapi, idempotencyKey, { sessionDigest, customerSessionDigest }) : null,
         expiresAt: Date.now() + ATTEMPT_LIFETIME,
       },
     });
@@ -109,7 +110,12 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
     if (stored?.id !== order.id || !stored.stockReserved) throw unavailable();
     if (context.sale) await savePricing(strapi, stored.documentId, 1, context.sale.quote, context.sale.privateTerms);
     const owner = await recordOwner(strapi, stored, customerId);
-    if (!customerId) await grantGuest(strapi, stored.documentId, sessionDigest, expiresAt);
+    if (!customerId) {
+      const current = attempt.as_guest ? guestPurchaseBinding(strapi, idempotencyKey, actor) : null;
+      // Null allows an ordinary guest claim. A changed pair must stay ineligible even without a customer cookie.
+      const binding = current !== attempt.purchase_binding ? "changed" : current && guestPurchaseBinding(strapi, owner.ref, actor);
+      await grantGuest(strapi, stored.documentId, sessionDigest, expiresAt, binding);
+    }
     await recordEvent(strapi, stored, "created", checkout.contactMode === "noCall" ? "system" : owner.source, {
       ...orderReceipt(stored, context.sale?.quote), purchaseId: secret(),
     });

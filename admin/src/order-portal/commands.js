@@ -111,10 +111,10 @@ async function claimPurchase(strapi, session, command) {
   const { actionId, ref, purchaseId, sessionVersion } = command;
   if (!enabled(strapi) || typeof actionId !== "string" || !/^[A-Za-z0-9_-]{8,100}$/.test(actionId) ||
       typeof purchaseId !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(purchaseId)) throw denied();
-  return withOrderRef(strapi, ref, async (_context, record, order) => {
-    const actor = await authorize(strapi, record, session);
+  return withOrderRef(strapi, ref, async ({ trx }, record, order) => {
+    const actor = await authorize(strapi, record, session, { purchase: true, trx });
     if (actor.access !== "manage" || !["checkout", "guest"].includes(actor.source) ||
-        actor.sessionVersion !== sessionVersion || (actor.source === "guest" && session.customerSessionDigest)) throw denied();
+        actor.sessionVersion !== sessionVersion) throw denied();
     const orderDocumentId = order.documentId;
     const receipt = await originalReceipt(strapi, orderDocumentId);
     if (!receipt || receipt.purchaseId !== purchaseId || receipt.transaction_id !== String(order.id)) throw denied();

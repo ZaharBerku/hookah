@@ -2053,6 +2053,7 @@ export interface ApiOrderAccessOrderAccess extends Struct.CollectionTypeSchema {
       Schema.Attribute.Private &
       Schema.Attribute.Unique;
     publishedAt: Schema.Attribute.DateTime;
+    purchaseBinding: Schema.Attribute.String & Schema.Attribute.Private;
     sessionDigest: Schema.Attribute.String & Schema.Attribute.Private;
     transferDigest: Schema.Attribute.String &
       Schema.Attribute.Private &
@@ -2154,6 +2155,7 @@ export interface ApiOrderAttemptOrderAttempt
     > &
       Schema.Attribute.Private;
     publishedAt: Schema.Attribute.DateTime;
+    purchaseBinding: Schema.Attribute.String & Schema.Attribute.Private;
     requestHash: Schema.Attribute.String &
       Schema.Attribute.Required &
       Schema.Attribute.Private;

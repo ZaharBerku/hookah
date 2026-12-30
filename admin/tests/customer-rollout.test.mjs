@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, afterEach, before, test } from "node:test";
+import { CANCELLED } from "./order-fixtures.mjs";
 import { CLAIM, claimsApp, decision } from "./support/claims.mjs";
 import { consent, priceFixture, saleFixture } from "./support/customer-pricing.mjs";
 import { digest } from "./support/customer.mjs";
+import { ACCESS, EVENT, INDEX, SCOPES } from "./support/portal.mjs";
 
 let app, saved;
 before(async () => {
@@ -73,6 +75,150 @@ test("guest works during account outage and a signed draft cannot silently becom
   }
   assert.equal((await app.request("profile/read", {}, proof)).status, 200);
   assert.equal((await draft.submit()).receipt.value, 100);
+});
+
+async function guestSale(actor, { asGuest = true, submitter = actor } = {}) {
+  const { ACTION } = await import("../src/order-portal/types.js");
+  const token = await app.makeToken(SCOPES);
+  const checkout = await app.form();
+  const draft = await app.post("session", { ...actor, create: true, asGuest, checkout }, token);
+  assert.equal(draft.status, 200);
+  checkout.idempotencyKey = draft.body.idempotencyKey;
+  const submit = (session = submitter) => app.post("submit", { ...session, checkout }, token);
+  const saved = await submit();
+  assert.equal(saved.status, 200);
+  const { ref, receipt } = saved.body;
+  const index = await app.strapi.db.query(INDEX).findOne({ where: { ref } });
+  assert.equal(index.source, "guest");
+  assert.equal(index.customerId, null);
+  const orderDocumentId = index.orderDocumentId;
+  const grant = await app.strapi.db.query(ACCESS).findOne({ where: { orderDocumentId } });
+  for (const value of [actor.sessionDigest, actor.customerSessionDigest, grant.purchaseBinding].filter(Boolean)) {
+    assert.ok(!JSON.stringify(saved.body).includes(value));
+  }
+  const actions = () => app.strapi.db.query(ACTION).findMany({ where: { orderDocumentId } });
+  const claim = (session = actor, patch) => app.post("action", {
+    ...session, command: { kind: "claimPurchase", ref, purchaseId: receipt.purchaseId, actionId: "guest-claim", ...patch },
+  }, token);
+  return { ref, receipt, orderDocumentId, submit, claim, actions };
+}
+
+test("explicit guest checkout during a pause grants one purchase to the original browser pair", async () => {
+  const { strapi, f } = app;
+  const buyer = await app.account();
+  const actor = { sessionDigest: digest(), customerSessionDigest: buyer.sessionDigest };
+  const before = await f.orderCount();
+  set("enabled", false);
+  const { ref, receipt, orderDocumentId, submit, claim, actions } = await guestSale(actor);
+  assert.equal(receipt.value, 100);
+  assert.equal((await claim(actor, { ref: "r".repeat(43) })).status, 403);
+  assert.equal((await claim(actor, { purchaseId: "p".repeat(43) })).status, 403);
+  assert.equal((await claim(actor, { sessionVersion: buyer.sessionVersion })).status, 403);
+  assert.deepEqual(await actions(), []);
+  const replay = await submit();
+  assert.equal(replay.body.replayed, true);
+  assert.equal(replay.body.ref, ref);
+  assert.deepEqual(replay.body.receipt, receipt);
+  const ids = ["guest-purchase-a", "guest-purchase-b"];
+  const results = await Promise.all(ids.map((actionId) => claim(actor, { actionId })));
+  assert.deepEqual(results.map((result) => result.status), [200, 200]);
+  assert.deepEqual(results.map((result) => result.body.purchase).sort(), [false, true]);
+  const actionId = ids[results.findIndex((result) => result.body.purchase)];
+  assert.deepEqual((await claim(actor, { actionId })).body, { purchase: true });
+  assert.equal((await claim({ sessionDigest: actor.sessionDigest }, { actionId })).status, 403);
+  const grants = await actions();
+  assert.deepEqual(grants.map(({ outcome }) => outcome), [
+    { event: "purchase", transaction_id: receipt.purchaseId, currency: "UAH", value: 100 },
+  ]);
+  assert.equal(await f.orderCount(), before + 1);
+  assert.equal(await strapi.db.query(EVENT).count({ where: { orderDocumentId, kind: "created" } }), 1);
+  assert.deepEqual(await f.stock(receipt.items[0].item_id), [1, 1, 1, 1]);
+  await f.updateOrder({ documentId: orderDocumentId }, { orderStatus: CANCELLED });
+  assert.deepEqual((await claim(actor, { actionId })).body, { purchase: true });
+  assert.deepEqual((await claim()).body, { purchase: false });
+  set("enabled", true);
+  assert.equal((await buyer.read()).sessionVersion, buyer.sessionVersion);
+});
+
+test("a paused guest purchase rejects a changed or missing cookie and a resumed account", async () => {
+  const buyer = await app.account();
+  const other = await app.account();
+  const actor = { sessionDigest: digest(), customerSessionDigest: buyer.sessionDigest };
+  const switched = { ...actor, customerSessionDigest: other.sessionDigest };
+  const guest = { sessionDigest: actor.sessionDigest };
+  set("enabled", false);
+  const { claim, actions, submit, receipt } = await guestSale(actor);
+  for (const session of [switched, { ...actor, sessionDigest: digest() }, { customerSessionDigest: buyer.sessionDigest },
+    guest, { ...guest, accountCookiePresent: true }]) {
+    assert.equal((await claim(session)).status, 403);
+  }
+  set("enabled", true);
+  for (const session of [actor, switched, guest]) assert.equal((await claim(session)).status, 403);
+  assert.deepEqual((await submit(switched)).body.receipt, receipt);
+  assert.deepEqual(await actions(), []);
+  set("enabled", false);
+  assert.deepEqual((await claim()).body, { purchase: true });
+});
+
+test("a change between guest review and acceptance cannot authorize a purchase event", async () => {
+  const actor = { sessionDigest: digest(), customerSessionDigest: digest() };
+  const guest = { sessionDigest: actor.sessionDigest };
+  const switched = { ...guest, customerSessionDigest: digest() };
+  set("enabled", false);
+  for (const [review, submitter] of [[actor, switched], [actor, guest], [guest, actor]]) {
+    const { claim, actions } = await guestSale(review, { submitter });
+    for (const session of [actor, switched, guest]) assert.equal((await claim(session)).status, 403);
+    assert.deepEqual(await actions(), []);
+  }
+});
+
+test("ordinary guest claims still reject an added customer cookie during a pause", async () => {
+  set("enabled", false);
+  for (const asGuest of [false, true]) {
+    const actor = { sessionDigest: digest(), accountCookiePresent: asGuest };
+    const { claim } = await guestSale(actor, { asGuest });
+    assert.equal((await claim({ sessionDigest: actor.sessionDigest, customerSessionDigest: digest(), asGuest: true })).status, 403);
+    assert.deepEqual((await claim()).body, { purchase: true });
+  }
+});
+
+test("a transferred or cancelled guest purchase cannot receive a new grant during a pause", async () => {
+  const { issueTransferCode, restore, readOrder } = await import("../src/order-portal/access.js");
+  const { f, strapi } = app;
+  const actor = { sessionDigest: digest(), customerSessionDigest: digest() };
+  set("enabled", false);
+  const transferred = await guestSale(actor);
+  const { code } = await issueTransferCode(strapi, transferred.ref, actor.sessionDigest);
+  const next = { sessionDigest: (await app.prepare()).guest };
+  await restore(strapi, code, next.sessionDigest);
+  assert.equal((await readOrder(strapi, next, transferred.ref)).ref, transferred.ref);
+  for (const session of [actor, next, { ...actor, ...next }]) assert.equal((await transferred.claim(session)).status, 403);
+  const back = await issueTransferCode(strapi, transferred.ref, next.sessionDigest);
+  await restore(strapi, back.code, actor.sessionDigest);
+  assert.equal((await transferred.claim()).status, 403);
+  assert.deepEqual(await transferred.actions(), []);
+  const cancelled = await guestSale(actor);
+  await f.updateOrder({ documentId: cancelled.orderDocumentId }, { orderStatus: CANCELLED });
+  assert.equal((await cancelled.claim()).status, 403);
+  assert.deepEqual(await cancelled.actions(), []);
+});
+
+test("a rolled-back guest purchase grant can be retried with the original pair", async () => {
+  const { ACTION } = await import("../src/order-portal/types.js");
+  const { executeOrderAction } = await import("../src/order-portal/commands.js");
+  const actor = { sessionDigest: digest(), customerSessionDigest: digest() };
+  set("enabled", false);
+  const { ref, receipt, claim, actions } = await guestSale(actor);
+  const command = { kind: "claimPurchase", ref, purchaseId: receipt.purchaseId, actionId: "guest-claim" };
+  const stop = app.strapi.db.lifecycles.subscribe({ models: [ACTION], afterCreate() { throw new Error("rollback"); } });
+  try {
+    await assert.rejects(executeOrderAction(app.strapi, actor, command), /rollback/);
+  } finally {
+    stop();
+  }
+  assert.deepEqual(await actions(), []);
+  assert.deepEqual((await claim()).body, { purchase: true });
+  assert.equal((await actions()).length, 1);
 });
 
 test("extension switches default to off and a configured empty or malformed pilot filter never admits a buyer", async () => {

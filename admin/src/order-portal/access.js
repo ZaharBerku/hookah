@@ -3,6 +3,7 @@
 const { randomUUID } = require("node:crypto");
 const { runTransaction } = require("../database/transaction");
 const { isDigest, resolveCustomer } = require("../customer-account/sessions");
+const { enabled: accountEnabled } = require("../customer-account/types");
 const { requireOwner } = require("../customer-account/ownership");
 const { STATUS } = require("../api/order/utils/order-domain");
 const { runLockedOrder, ORDER_UID } = require("../api/order/utils/order-stock");
@@ -50,8 +51,13 @@ async function revokeGuest(strapi, sessionDigest) {
   });
 }
 
-const grantGuest = (strapi, orderDocumentId, sessionDigest, expiresAt) =>
-  strapi.db.query(ACCESS).create({ data: { orderDocumentId, sessionDigest, expiresAt } });
+const guestPurchaseBinding = (strapi, scope, { sessionDigest, customerSessionDigest }) =>
+  isDigest(customerSessionDigest) && !accountEnabled(strapi)
+    ? hash(JSON.stringify([scope, sessionDigest, customerSessionDigest]))
+    : null;
+
+const grantGuest = (strapi, orderDocumentId, sessionDigest, expiresAt, purchaseBinding) =>
+  strapi.db.query(ACCESS).create({ data: { orderDocumentId, sessionDigest, expiresAt, purchaseBinding } });
 
 const isGuest = (record) => record?.source === "guest" && !record.customerId && record.access === "none";
 
@@ -59,14 +65,21 @@ const activeGuest = (strapi, sessionDigest) => isDigest(sessionDigest) && strapi
   where: { sessionDigest, expiresAt: { $gt: Date.now() } }, select: ["id"],
 });
 
-async function authorize(strapi, record, { sessionDigest, customerSessionDigest }) {
+async function authorize(strapi, record, session, { purchase = false, trx } = {}) {
+  const { sessionDigest, customerSessionDigest } = session;
   if (!isGuest(record)) return requireOwner(strapi, record, customerSessionDigest);
   if (!isDigest(sessionDigest)) throw denied();
   const guest = await strapi.db.query(ACCESS).findOne({
     where: { orderDocumentId: record.orderDocumentId, sessionDigest, expiresAt: { $gt: Date.now() } },
   });
   if (!guest) throw denied();
-  if (!await activeGuest(strapi, sessionDigest)) throw denied();
+  if (purchase && guest.purchaseBinding != null) {
+    if (record.revision !== 1 || guest.purchaseBinding !== guestPurchaseBinding(strapi, record.ref, session)) throw denied();
+    await guestSession(strapi, trx, sessionDigest);
+  } else {
+    if (purchase && customerSessionDigest) throw denied();
+    if (!await activeGuest(strapi, sessionDigest)) throw denied();
+  }
   return {
     ref: record.ref, access: "manage", source: "guest",
     transferActive: Boolean(guest.transferDigest && Number(guest.transferExpiresAt) > Date.now()),
@@ -181,5 +194,6 @@ async function restore(strapi, code, newSession) {
 }
 
 module.exports = {
-  guestSession, activeGuest, openGuest, revokeGuest, grantGuest, authorize, withOrderRef, readOrder, orderView, issueTransferCode, restore,
+  guestSession, activeGuest, openGuest, revokeGuest, guestPurchaseBinding, grantGuest, authorize,
+  withOrderRef, readOrder, orderView, issueTransferCode, restore,
 };

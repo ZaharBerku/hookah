@@ -253,33 +253,89 @@ test("each guide has a runtime made by the shared helper that mounts whole or no
   }
 });
 
+const REACHES_OUTSIDE = [
+  "document.querySelector",
+  "document.getElementById",
+  "document.body",
+  "documentElement",
+  "eval(",
+  "new Function",
+  "atob(",
+  "fetch(",
+  "XMLHttpRequest",
+  "localStorage",
+  "sessionStorage",
+  "document.cookie",
+  "<script"
+];
+// A document under any of its names gives a runtime only what makes nodes or listens:
+// anything else, an alias of the document included, reads the page around the guide.
+const FROM_A_DOCUMENT = [
+  "createElement",
+  "createElementNS",
+  "fonts",
+  "addEventListener",
+  "hidden"
+];
+const READS_A_PAGE = new RegExp(
+  String.raw`(?<![\w$])(?:(?:document|ownerDocument|contentDocument)(?![\w$])(?!\s*\.\s*(?:${FROM_A_DOCUMENT.join("|")})(?![\w$]))|getRootNode(?![\w$]))`
+);
+const outsideReachIn = (code) =>
+  REACHES_OUTSIDE.find((word) => code.includes(word)) ??
+  code.match(READS_A_PAGE)?.[0];
+
+test("the guard against a runtime that reads the page takes a document under any name", () => {
+  const rejected = [
+    'document.querySelector("main")',
+    'document.getElementById("cart")',
+    "document.body.append(node)",
+    "document.documentElement.lang",
+    'root.ownerDocument.querySelector("[data-store-header]")',
+    'root.ownerDocument.querySelectorAll("a")',
+    'root.ownerDocument.getElementById("cart")',
+    "root.ownerDocument.body",
+    "root.ownerDocument?.body",
+    "root.ownerDocument!.body",
+    'root.ownerDocument\n    .querySelector("main")',
+    'document["body"]',
+    "document.title",
+    "document.forms",
+    "const { body } = document",
+    "const page = root.ownerDocument",
+    "const { ownerDocument } = root",
+    "frame.contentDocument.body",
+    "root.getRootNode()",
+    "// document.body is not exempt in a comment"
+  ];
+  const accepted = [
+    'root.ownerDocument.createElement("button")',
+    'root.ownerDocument.createElementNS(SVG_NAMESPACE, "use")',
+    'root.ownerDocument\n    .createElement("li")',
+    "document.createElement(tag)",
+    "document.fonts.ready.then(measure)",
+    'document.addEventListener("visibilitychange", pause, { signal })',
+    "if (document.hidden && sequence !== null) pause()",
+    'root.querySelector("#model")',
+    'root.querySelectorAll(".toc a")',
+    "const documents = [first, second]",
+    "const body = part === 1 ? model.basin : definition",
+    "report.textContent = tip ? tip.body : body"
+  ];
+  for (const code of rejected) assert.ok(outsideReachIn(code), code);
+  for (const code of accepted)
+    assert.equal(outsideReachIn(code), undefined, code);
+});
+
 test("runtime code holds no page text and reaches nothing outside its guide", () => {
   const files = [
     "guides/runtimes.ts",
     "guides/mount.ts",
     ...GUIDE_IDS.map((id) => join("guides", id, "runtime.ts"))
   ];
-  const forbidden = [
-    "document.querySelector",
-    "document.getElementById",
-    "document.body",
-    "documentElement",
-    "eval(",
-    "new Function",
-    "atob(",
-    "fetch(",
-    "XMLHttpRequest",
-    "localStorage",
-    "sessionStorage",
-    "document.cookie",
-    "<script"
-  ];
   for (const file of files) {
     const code = read(file);
     assert.doesNotMatch(code, /\p{Script=Cyrillic}/u, file);
-    for (const word of forbidden) {
-      assert.ok(!code.includes(word), `${word} in ${file}`);
-    }
+    assert.equal(outsideReachIn(code), undefined, file);
   }
   assert.deepEqual(
     sources
@@ -293,7 +349,7 @@ test("runtime code holds no page text and reaches nothing outside its guide", ()
 });
 
 // Whole names: a word that only contains one of them is another word. The bare
-// "scroll" is also the name of an event, so it counts only where it is called.
+// "scroll" is also an event and a verb, so it counts as a member, a key, a call or a name taken from an object.
 const MOVES_A_PAGE = [
   "scrollIntoView",
   "scrollIntoViewIfNeeded",
@@ -306,7 +362,13 @@ const MOVES_A_PAGE = [
   "scrollingElement"
 ];
 const PAGE_SCROLL = new RegExp(
-  String.raw`(?<![\w$])(?:(?:${MOVES_A_PAGE.join("|")})(?![\w$])|scroll["'\`]?\s*\]?\s*(?:\?\.)?\s*\()`
+  [
+    String.raw`(?<![\w$])(?:${MOVES_A_PAGE.join("|")})(?![\w$])`,
+    String.raw`\.\s*scroll(?![\w$])`,
+    String.raw`\[\s*["'\`]scroll["'\`]\s*\]`,
+    String.raw`(?<![\w$"'\`])scroll\s*(?:\?\.|!)?\s*\(`,
+    String.raw`[{,]\s*scroll\s*(?::\s*[\w$]+\s*)?[,}]`
+  ].join("|")
 );
 const pageScrollIn = (code) => code.match(PAGE_SCROLL)?.[0];
 
@@ -331,7 +393,16 @@ test("the scroll guard takes a name for a scroll only as a whole word", () => {
     "scroll({ top: 0 })",
     'window["scroll"](0, 0)',
     "window.scroll?.(0, 0)",
-    "// scrollTo is not exempt in a comment"
+    "// scrollTo is not exempt in a comment",
+    "const move = window.scroll",
+    "(window.scroll)(0, 20)",
+    "window.scroll!(0, 20)",
+    "scroll!(0, 20)",
+    "view?.scroll",
+    "window\n    .scroll(0, 20)",
+    'const move = window["scroll"]',
+    "const { scroll } = window",
+    "const { scrollX, scroll: move } = window"
   ];
   const accepted = [
     "const scrollToStart = () => moveToStart()",
@@ -345,7 +416,11 @@ test("the scroll guard takes a name for a scroll only as a whole word", () => {
     "target.focus({ preventScroll: true })",
     "const top = window.scrollY + window.scrollX",
     "if (scrolled) bringIntoView(target, { behavior: 'smooth' })",
-    "// the browser would scroll the page instead"
+    "// the browser would scroll the page instead",
+    'if (event.type === "scroll") highlight()',
+    'for (const type of ["scroll", "resize"]) listen(type)',
+    'panel.style.overflowY = "scroll"',
+    "const scrolls = window.scrollY > 0"
   ];
   for (const code of rejected) assert.ok(pageScrollIn(code), code);
   for (const code of accepted)

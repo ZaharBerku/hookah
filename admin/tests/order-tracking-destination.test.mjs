@@ -234,6 +234,31 @@ test("units and opening hours after a numbered pickup cannot replace its number 
   }
 });
 
+const checkHeldPickup = (recipient, WarehouseRecipientNumber, WarehouseRecipient) => {
+  const held = poll(initial, { WarehouseRecipientNumber, WarehouseRecipient }, recipient);
+  assert.equal(held.shipment.carrier.stage, "mismatch", recipient.department);
+  assert.equal(held.review, null, recipient.department);
+};
+
+test("round-the-clock hours between pickup types preserve the first numbered branch", () => {
+  for (const department of ["5 відділення 24/7 поштомат", "5 відділення 24 / 7 поштомат"]) {
+    const recipient = { ...order, department };
+    checkHeldPickup(recipient, "24", "Відділення №24");
+    checkHeldPickup(recipient, "7", "Поштомат №7");
+    checkHeldPickup(recipient, "5", "Поштомат №5");
+    const same = poll(initial, { ...changed, WarehouseRecipient: "Відділення №5" }, recipient);
+    assert.equal(provenReceipt(same.shipment, recipientKey(recipient)), true, department);
+  }
+});
+
+test("round-the-clock hours before a different numbered pickup cannot identify the first point", () => {
+  const recipient = { ...order, department: "Поштомат 24/7 відділення №5" };
+  checkHeldPickup(recipient, "24", "Поштомат №24");
+  checkHeldPickup(recipient, "7", "Відділення №7");
+  checkHeldPickup(recipient, "5", "Відділення №5");
+  checkHeldPickup(recipient, "", "");
+});
+
 const checkDescribedPickup = (department, branch, kind, ...otherNumbers) => {
   const recipient = { ...order, department };
   const currentKey = recipientKey(recipient);
@@ -257,6 +282,10 @@ const checkDescribedPickup = (department, branch, kind, ...otherNumbers) => {
     }
   }
 };
+
+test("round-the-clock hours do not supply a second number before a repeated branch type", () => {
+  checkDescribedPickup("5 відділення 24/7 відділення", "5", "warehouse", "7", "24");
+});
 
 test("a city prefix keeps the numbered pickup distinct from a parenthetical unit or distance", () => {
   checkDescribedPickup("Київ 5 відділення (2-й поверх)", "5", "warehouse", "2");
@@ -1323,12 +1352,50 @@ test("a prefix or tight separator cannot promote the second named pickup", () =>
   checkDescribedPickup("Київ НП 42 поштомат: всередині відділення №8", "42", "locker", "8", "77");
 });
 
+test("a street without a house number keeps the first typed pickup before a second heading", () => {
+  for (const department of [
+    "вул. Тестова, 42 відділення / Відділення №8", "вул. Тестова, НП 42 відділення. Відділення №8",
+    "вул. Тестова, НП 42 відділення / Поштомат №8",
+  ]) checkCompetingPickups(department);
+  checkUncertainPickup("вул. Тестова 22 відділення / Відділення №8");
+  checkUncertainPickup("вул. Тестова 22, відділення, Відділення №8");
+});
+
+test("a comma with a conjunction or a branded second heading keeps the first pickup for comparison", () => {
+  for (const department of [
+    "Київ НП 42 відділення, або 8 відділення", "Київ НП 42 відділення / НП відділення №8",
+    "Київ НП 42 відділення, чи Нова Пошта поштомат №8",
+  ]) checkCompetingPickups(department);
+});
+
+test("an explicit number marker in a tight pickup pair preserves the first type", () => {
+  for (const department of ["Відділення №24/7 поштомат", "Відділення номер 24/7 поштомат"]) {
+    const recipient = { ...order, department };
+    checkHeldPickup(recipient, "24", "Поштомат №24");
+    checkHeldPickup(recipient, "7", "Поштомат №7");
+    const branch = poll(initial, { WarehouseRecipientNumber: "24", WarehouseRecipient: "Відділення №24" }, recipient);
+    assert.equal(provenReceipt(branch.shipment, recipientKey(recipient)), true, department);
+  }
+});
+
 test("an unmarked number alternative after a pickup noun prevents blind consent", () => {
   for (const department of ["Нова Пошта відділення 42 або 8", "відділення 42 або 8", "відділення 42 чи 8."]) {
     checkCompetingPickups(department);
   }
   checkDescribedPickup("відділення 42 або 42", "42", "warehouse", "8");
   checkDescribedPickup("відділення 42 або 8 поверх", "42", "warehouse", "8");
+});
+
+test("a branch abbreviation before a quoted brand retains the pickup number and type", () => {
+  for (const department of [
+    "відд. «Нова Пошта» 42", "від. «Нова Пошта» №42", 'відд. "Нова Пошта" №42', "від. 'Нова Пошта' 42",
+    "відд. «Нова Пошта» 42, магазин №8", "від. “Нова Пошта” 42, магазин №8",
+  ]) {
+    checkDescribedPickup(department, "42", "warehouse", "8", "77");
+    const recipient = { ...order, department };
+    const branch = poll(initial, { WarehouseRecipientNumber: "42", WarehouseRecipient: "Відділення №42" }, recipient);
+    assert.equal(provenReceipt(branch.shipment, recipientKey(recipient)), true, department);
+  }
 });
 
 test("a branded branch abbreviation requires consent for a locker with the same number", () => {

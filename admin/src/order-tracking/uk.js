@@ -102,7 +102,8 @@ const detailPrefix = new RegExp(String.raw`^[\s,;:–—-]*(?:${orderBrand.sourc
 const explicitNumber = /^(?:[№#]|н\.|номер\s*:?)\s*\d/iu;
 const addressComponent = /(?:^|[\s,;])(?:кв(?:артира)?|буд(?:инок)?|оф(?:іс)?|корпус|поверх|[эе]таж|під[’'ʼ]?їзд|подъезд)\.?\s*$/iu;
 const landmark = /^(?:буд(?:инок)?|магазин|маг|аптека|вхід|вход|кв(?:артира)?|офіс|тц|трц)\.?\s*[№#]?\s*\d+\p{L}?$/iu;
-const openingHours = /^(?:24\s*\/\s*7|\d{1,2}[.:]\d{2}\s*[-–—]\s*\d{1,2}[.:]\d{2})(?!\d)/u;
+const allDay = /24\s*\/\s*7(?!\d)/u;
+const openingHours = new RegExp(String.raw`^(?:${allDay.source}|\d{1,2}[.:]\d{2}\s*[-–—]\s*\d{1,2}[.:]\d{2}(?!\d))`, "u");
 const weight = /^(?:до\s*)?\d+\s*(?:кг|kg)(?!\p{L})/iu;
 const entrance = /^(?:вхід|вход)\s+(?:збоку|(?:з|із|зі|с|со|через|від|от)\s+[\p{L}’'ʼ-]+)(?!\p{L})/iu;
 const component = new RegExp(String.raw`^${accessUnit.source}\s+(?:[№#]\s*)?(?:\d+|\p{L})(?![\p{L}\d])`, "iu");
@@ -132,10 +133,15 @@ const afterQualifier = (text) => {
   if (/^\s*:/u.test(rest) || landmark.test(suffix) || !/\d/u.test(suffix)) return {};
   return { uncertain: true };
 };
-const typedPickup = String.raw`(?:${pickupNoun.source}\s*(?:[№#]|номер)?\s*\d+|${orderNumber.source}\s+${pickupNoun.source}(?!\p{L}))`;
-const typedAlternative = new RegExp(String.raw`[/.]\s*(?=${typedPickup})`, "iu");
-const adjacentPickups = new RegExp(String.raw`(?<![\p{L}\d])(${typedPickup})\s*${typedAlternative.source}`, "giu");
-const followingPickup = new RegExp(String.raw`^(?:\s*[,;]|\s+${conjunction.source}\s)\s*${typedPickup}`, "iu");
+const typedPickup = String.raw`(?:(?:${orderBrand.source}\s+)?${pickupNoun.source}\s*(?!${allDay.source})` +
+  String.raw`(?:(?:[№#]|номер)\s*)?\d+|${orderNumber.source}\s+${pickupNoun.source}(?!\p{L}))`;
+const typedAlternative = String.raw`[/.]\s*(?=${typedPickup})`;
+const adjacentPickups = new RegExp(String.raw`(?<![\p{L}\d])(${typedPickup})\s*${typedAlternative}`, "giu");
+// Keep the type after 24/7 without assigning it the trailing 7 as a pickup number.
+const detailAlternative = new RegExp(
+  String.raw`(?<!\d)${allDay.source}\s+(?=${pickupNoun.source}(?!\p{L}))|${typedAlternative}`, "iu");
+const followingPickup = new RegExp(
+  String.raw`^(?:\s*[,;]\s*(?:${conjunction.source}\s+)?|\s+${conjunction.source}\s+)${typedPickup}`, "iu");
 const separateDescribedPoint = (value, isOrderCity) => {
   const name = namedPickup.exec(value);
   if (!name) return;
@@ -179,6 +185,7 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const keepPrefix = street || /[№#]/u.test(place) || brand;
   const prefix = keepPrefix ? place.replace(/[),;:\s]+$/u, "") + ", " : "";
   const separatedNumber = /[,;:]\s*$/u.test(left.slice(0, left.lastIndexOf(numbers)));
+  const competing = followingPickup.test(suffix);
   if (!beforeAccess && (house || (comma && !anchored))) {
     if (detail?.marker) return { heading: prefix + pickupLabel(noun) + " " + detail.marker };
     if (house && !comma && !separatedNumber && detail) return { uncertain: true };
@@ -186,9 +193,8 @@ const separateDescribedPoint = (value, isOrderCity) => {
     if (comma && (detail || !right || landmark.test(right))) {
       return detail?.uncertain ? detail : { heading: pickupLabel(noun) };
     }
-    if (!detail && unexplained) return { uncertain: true };
+    if (!detail && unexplained && (comma || !competing)) return { uncertain: true };
   }
-  const competing = followingPickup.test(suffix);
   const nested = /^\s*:/u.test(suffix) && /^\p{L}/u.test(right) && !explicitNumber.test(right) && namedPickup.test(right);
   if (!description || competing || nested) {
     const located = afterPlace || (street && /\d$/u.test(place));
@@ -200,7 +206,7 @@ const separateDescribedPoint = (value, isOrderCity) => {
   }
   if (!numberedDetail && !dateOrMeasure(description) && !accessClause(description) && !detail) return;
   const [details] = description.split(/(?<!\d):|:(?!\d)/u, 1);
-  const next = competingPoint.exec(details) || typedAlternative.exec(details);
+  const next = competingPoint.exec(details) || detailAlternative.exec(details);
   const alternative = detail?.marker ?? (next && description.slice(next.index + next[0].length));
   const pickup = beforeAccess && house ? pickupLabel(noun, /^\d+/u.exec(description)[0]) : numbers + " " + noun;
   return { heading: prefix + pickup + (alternative ? ", " + alternative : "") };
@@ -284,11 +290,14 @@ const lockerLabel = /поштомат|почтомат/iu;
 const branchLabel = /відділення|отделение/iu;
 const headingPrefix = String.raw`(?:[\p{L}’'ʼ. -]+[,:]\s*)?`;
 const headingType = `(?:${branchLabel.source}|${lockerLabel.source})`;
-const headingBrand = String.raw`(?:${orderBrand.source}|(?<quote>["'])${orderBrand.source}\k<quote>|«${orderBrand.source}»|“${orderBrand.source}”)`;
+const quotedBrand = String.raw`(?:(?<quote>["'])${orderBrand.source}\k<quote>|«${orderBrand.source}»|“${orderBrand.source}”)`;
+const headingBrand = `(?:${orderBrand.source}|${quotedBrand})`;
+const abbreviatedBranch = new RegExp(
+  String.raw`(?<!\p{L})(?:відд\.?|отд\.?|від\.)(?:\s*${quotedBrand})?(?=\s*[\d№#(])`, "giu");
 const brandBeforeType = new RegExp(String.raw`^(${headingPrefix})${headingBrand}\s+(?=${headingType}(?:$|[\s:№#]))`, "iu");
 const brandAfterType = new RegExp(String.raw`^(${headingPrefix}${headingType})\s+${headingBrand}(?=$|[\s:№#])`, "iu");
 const warehousePoint = (value, ordered, isOrderCity) => {
-  const expanded = ordered ? value.replace(/(?<!\p{L})(?:відд\.?|отд\.?|від\.)(?=\s*[\d№#(])/giu, "відділення ") : value;
+  const expanded = ordered ? value.replace(abbreviatedBranch, "відділення ") : value;
   const normalized = expanded.replace(brandBeforeType, "$1")
     .replace(/(["'])нова пошта\1|«нова пошта»/giu, " ")
     .replace(/^(\d+)-ше\s+відділення(?=$|[\s:;,().])/iu, "Відділення №$1");

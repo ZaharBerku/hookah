@@ -91,7 +91,7 @@ function portalHandlers(strapi) {
     try {
       const { auth } = ctx.state;
       const body = ctx.request.body;
-      const accountOnly = (name === "portalQuery" || (name === "portalAction" && ["decideProposal", "claimPurchase"].includes(body?.command?.kind))) &&
+      const accountOnly = (name === "portalQuery" || (name === "portalAction" && ["decideProposal", "claimPurchase", "paymentDetails"].includes(body?.command?.kind))) &&
         body?.sessionDigest === undefined && isDigest(body?.customerSessionDigest);
       if (!isApiToken(auth) || auth.credentials?.type !== "custom" || !isIP(body?.ip)) throw denied();
       if ((!accountOnly && !isDigest(body.sessionDigest)) ||

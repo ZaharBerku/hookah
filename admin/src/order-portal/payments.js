@@ -6,6 +6,7 @@ const { withCustomerAccess } = require("../customer-account/types");
 const { SHIPMENTS } = require("../order-tracking/store");
 const { refundEvent } = require("./commerce");
 const { EVENT, PAYMENT, hash, secret } = require("./types");
+const { awaitsCheck, blocksDispatch, latestProposal } = require("./fulfillment");
 const { agreedMoney, paymentTarget, paymentTotals, readPayments, finalPrice, kop } = require("./settlement");
 
 const paymentStore = (strapi, work) => withCustomerAccess(() => work(strapi.db.query(PAYMENT)));
@@ -29,7 +30,9 @@ async function paymentState(strapi, context, quote) {
       select: ["id"],
     })) &&
     !(await context.trx(SHIPMENTS).where({ order_id: context.orderId }).whereNotNull("collected_for").first("slot"));
-  return { order, quote, entries, totals: paymentTotals(entries), money, advance };
+  const paymentHeld = quote.packingPending || awaitsCheck(order, quote) ||
+    (quote.requiresCheck && blocksDispatch(await latestProposal(strapi, order.documentId)));
+  return { order, quote, entries, totals: paymentTotals(entries), money, advance, paymentHeld };
 }
 
 async function projectFlags({ trx, orders, orderId }, { paid, refund }) {
@@ -39,7 +42,7 @@ async function projectFlags({ trx, orders, orderId }, { paid, refund }) {
   if (updated !== 1) throw new Error("The order payment was not saved");
 }
 
-function movement({ order, money, quote, totals, advance }, { kind, amountKop, packingKop }) {
+function movement({ order, money, quote, totals, advance, paymentHeld }, { kind, amountKop, packingKop }) {
   const { netReceivedKop, paidKop, refundedKop } = money;
   if (kind === "packingCost") {
     if (!kop(amountKop)) return { refusal: "invalidPaid" };
@@ -54,7 +57,7 @@ function movement({ order, money, quote, totals, advance }, { kind, amountKop, p
     return paidKop ? { kind, amountKop: paidKop } : null;
   }
   if (kind === "payment" || kind === "collection") {
-    if (!finalPrice(quote)) return { refusal: "pricePending" };
+    if (!finalPrice(quote) || paymentHeld) return { refusal: "pricePending" };
     // A paid marker confirms the agreed price. An actual return is not a request to collect it again.
     const outstanding = money.collectibleKop;
     if (amountKop === undefined && outstanding <= 0) return null;

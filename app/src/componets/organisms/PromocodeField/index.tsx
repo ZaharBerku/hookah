@@ -26,7 +26,8 @@ export const PromocodeField = observer(
       promo.cost &&
       price &&
       (price.choice === "ordinary" ||
-        (price.choice === "personal" && !price.canSubmit));
+        (price.choice === "personal" &&
+          (price.excludesCostCode || !price.canSubmit)));
     const stock = promo.error === "OUT_OF_STOCK";
     const error =
       promo.error === "PROMOCODE_INVALID"

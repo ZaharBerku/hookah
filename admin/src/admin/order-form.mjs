@@ -32,3 +32,31 @@ export function paymentIssue(error) {
   if (status === 409) return "stale";
   return status === 400 ? "invalid" : "error";
 }
+
+export function packingDraft({ lines, parcels }) {
+  const initial = parcels.length ? parcels : [{ parcelId: crypto.randomUUID(), allocations: lines, paidBy: "store" }];
+  return initial.map(({ parcelId, paidBy, costKop, allocations }) => ({
+    parcelId, paidBy, cost: costKop == null ? "" : (costKop / 100).toFixed(2),
+    quantities: Object.fromEntries(allocations.map(({ lineId, quantity }) => [lineId, String(quantity)])),
+  }));
+}
+
+export function packingInput(lines, draft) {
+  const remaining = new Map(lines.map(({ lineId, quantity }) => [lineId, quantity]));
+  const parcels = [];
+  for (const { parcelId, cost, paidBy, quantities } of draft) {
+    const costKop = orderAmountKop(cost);
+    if (costKop === null) return null;
+    const allocations = [];
+    for (const { lineId } of lines) {
+      const input = quantities[lineId] || "0";
+      if (!/^\d+$/.test(input) || Number(input) > remaining.get(lineId)) return null;
+      const quantity = Number(input);
+      if (quantity) allocations.push({ lineId, quantity });
+      remaining.set(lineId, remaining.get(lineId) - quantity);
+    }
+    if (!allocations.length) return null;
+    parcels.push({ parcelId, paidBy, costKop, allocations });
+  }
+  return [...remaining.values()].some(Boolean) ? null : parcels;
+}

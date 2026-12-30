@@ -27,7 +27,7 @@ const purchaseKop = (product, rows, regular) => {
   return consistent ? kop : null;
 };
 
-const costOrderItems = async (strapi, db, items, rows, regular, terms) => {
+const costOrderItems = async (strapi, db, items, rows, regular, terms, supplied) => {
   const candidates = [];
   const order = items.map(({ product }, index) => {
     const line = regular[index];
@@ -40,7 +40,7 @@ const costOrderItems = async (strapi, db, items, rows, regular, terms) => {
     return { ...line, price: kop / 100, discount: 0, promoPricing: { status: "cost", packingKop: 0 } };
   });
   if (terms.packingKop > 0 && candidates.length) {
-    const shipped = await kalyanchikDocuments(strapi, db, candidates);
+    const shipped = supplied ?? await kalyanchikDocuments(strapi, db, candidates);
     for (const [index, line] of order.entries()) {
       if (line.promoPricing.status === "cost" && shipped.has(items[index].product.documentId)) {
         line.promoPricing.packingKop = terms.packingKop;

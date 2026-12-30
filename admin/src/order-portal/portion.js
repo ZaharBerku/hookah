@@ -1,9 +1,25 @@
 "use strict";
 
 const { finalPrice, kop } = require("./settlement");
+const { expense, atCost } = require("./packing");
+
+function parcelPortion(sale, received) {
+  const ids = new Set(received.map(({ parcelId }) => parcelId));
+  const selected = sale.privateTerms.parcels.filter(({ parcelId }) => ids.has(parcelId));
+  if (ids.size !== selected.length) throw new Error("Unknown received parcel");
+  const part = salePortion(sale, selected.flatMap(({ allocations }) => allocations));
+  const chargeable = new Set(sale.quote.lines.filter(atCost).map(({ lineId }) => lineId));
+  let storePackingKop = 0, packingKop = 0;
+  for (const parcel of selected) {
+    storePackingKop += expense(parcel);
+    if (parcel.allocations.some(({ lineId }) => chargeable.has(lineId))) packingKop += expense(parcel);
+  }
+  return { ...part, packingKop, storePackingKop, totalKop: part.goodsKop + packingKop };
+}
 
 function salePortion({ quote, privateTerms }, received) {
   if (!finalPrice(quote)) return null;
+  if (received?.[0]?.parcelId) return parcelPortion({ quote, privateTerms }, received);
   const quantities = new Map();
   for (const { lineId, quantity } of received ?? quote.lines) {
     if (!kop(quantity) || !quantity) throw new Error("Invalid collected quantity");
@@ -28,8 +44,11 @@ function salePortion({ quote, privateTerms }, received) {
   if (quantities.size) throw new Error("Unknown collected position");
   const goodsKop = lines.reduce((sum, line) => sum + line.lineKop, 0);
   if (received == null && goodsKop !== quote.goodsKop) throw new Error("Invalid agreed order total");
-  if (received == null) packingKop = quote.packingKop;
+  if (received == null) {
+    packingKop = quote.packingKop;
+    if (privateTerms.parcels) storePackingKop = privateTerms.parcels.reduce((sum, parcel) => sum + expense(parcel), 0);
+  }
   return { lines, goodsKop, packingKop, totalKop: goodsKop + packingKop, storePackingKop };
 }
 
-module.exports = { salePortion };
+module.exports = { salePortion, parcelPortion };

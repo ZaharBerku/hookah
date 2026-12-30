@@ -76,14 +76,16 @@ test("another session, a changed delivery, expiry and an inactive rule force rev
   assert.equal(await f.orderCount(), before);
 });
 
-test("maximum pricing cannot reserve until packing consent exists, code and ordinary remain independent", async () => {
+test("maximum pricing reserves with an estimate, code and ordinary remain independent", async () => {
   const { quoteFor, buyer, rule, items, cost } = await priceFixture(app);
   await rule("at_cost");
   const attempt = async (choice) => {
     const q = await quoteFor({ promocode: cost, choice });
     return app.prepare({ items, expectedTotal: undefined, ...consent(q), promocode: cost }, undefined, buyer);
   };
-  await assert.rejects((await attempt("personal")).submit(), /TOTAL_CHANGED/);
+  const { receipt } = await (await attempt("personal")).submit();
+  assert.equal(receipt.packingState, "estimated");
+  assert.equal(receipt.totalKop, 124200);
   assert.equal((await (await attempt("code")).submit()).receipt.value, 1355.5);
   assert.equal((await (await attempt("ordinary")).submit()).receipt.value, 1493);
 });

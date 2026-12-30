@@ -103,9 +103,15 @@ const ModalCompletionOrder: FC<ModalCompletionOrderProps> = ({
       <Modal.Body>
         <h2 id={titleId} className="text-black text-xl text-center font-bold">
           {data?.confirmation ?? t("accepted")} <br />
+          {data?.noCall && (
+            <>
+              {messages.followOrder}
+              {data.basketChanged && <br />}
+            </>
+          )}
           {data?.basketChanged
             ? messages.previousBasketAccepted
-            : t("managerContact")}
+            : !data?.noCall && t("managerContact")}
         </h2>
       </Modal.Body>
       {data?.details && (

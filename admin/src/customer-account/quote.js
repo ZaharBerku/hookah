@@ -84,6 +84,7 @@ async function pricingContext(actor, checkout) {
     }
     const promo = privateTerms.promo;
     data.order = order;
+    if (["estimated", "unknown"].includes(quote.packingState)) order[0].packingPending = true;
     data.promocode = promo?.name ?? null;
     data.promocodeDiscount = promo?.discount ?? 0;
     data.promoTerms = promo?.terms ?? null;

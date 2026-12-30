@@ -57,7 +57,7 @@ function pricingFields(input) {
   }
   if (pricingVersion !== 1 || expectedTotal !== undefined || promoQuoteId !== undefined ||
       typeof quoteId !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(quoteId) || !kop(expectedGoodsKop) ||
-      !["none", "fixed", "unknown"].includes(packingState) ||
+      !["none", "fixed", "estimated", "unknown"].includes(packingState) ||
       (packingState === "unknown" ? expectedTotalKop !== null : !kop(expectedTotalKop) ||
         (packingState === "none" ? expectedTotalKop !== expectedGoodsKop : expectedTotalKop < expectedGoodsKop))) {
     invalid("pricingVersion");

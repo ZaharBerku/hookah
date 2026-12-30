@@ -54,6 +54,7 @@ export type RenderedOrderPost = Readonly<{
 }>;
 
 export type OrderMessageInput = {
+  pendingPacking?: boolean;
   orderId?: string;
   firstName: string;
   lastName: string;
@@ -362,14 +363,14 @@ ${orderNumber(partMark(part, total))}${dateLine}    🔔 <b>Нове замов�
 ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
         `;
   const promoDetails = priced
-    ? `\n      📦 <b>${orderUk.packing}:</b> ${formatAmount(packingKop / 100)} ${orderUk.currency}`
+    ? `\n      📦 <b>${input.pendingPacking ? orderUk.pendingPacking : orderUk.packing}:</b> ${formatAmount(packingKop / 100)} ${orderUk.currency}`
     : costMode
-      ? ` (${orderUk.costMode})\n      📦 <b>${orderUk.packing}:</b> ${formatAmount(packingKop / 100)} ${orderUk.currency}`
+      ? ` (${orderUk.costMode})\n      📦 <b>${input.pendingPacking ? orderUk.pendingPacking : orderUk.packing}:</b> ${formatAmount(packingKop / 100)} ${orderUk.currency}`
       : `\n      <b>${orderUk.promoDiscount}:</b> ${input.promocodeDiscount || 0}%`;
   const summary = `      ----------------------
       <b>${orderUk.promo}:</b> ${input.promocode ? escapeMessageText(input.promocode) : orderUk.noPromo}${promoDetails}
       💵 <b>${orderUk.gross}:</b> ${formatAmount(amount)} ${orderUk.currency}
-      💵 <b>${costMode || priced ? orderUk.payable : orderUk.discountedTotal}:</b> ${formatAmount(amountWithDiscount)} ${orderUk.currency}${adminLink ? `\n${adminLink}` : "\n    "}`;
+      💵 <b>${input.pendingPacking ? orderUk.reservedGoods : costMode || priced ? orderUk.payable : orderUk.discountedTotal}:</b> ${formatAmount(amountWithDiscount)} ${orderUk.currency}${adminLink ? `\n${adminLink}` : "\n    "}`;
   const tail = `\n${summary}`;
 
   const headerExtra = HEADER_RESERVE - STATUS_HEADER.length;

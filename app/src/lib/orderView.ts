@@ -83,6 +83,7 @@ const summary = access.extend({
     savingsKop: count.nullable(),
     packingKop: count.nullable(),
     totalKop: count.nullable(),
+    packingPending: z.boolean().optional(),
     packingState: z
       .enum(["none", "fixed", "final", "estimated", "unknown"])
       .optional(),
@@ -109,6 +110,19 @@ export const orderList = z.object({
 });
 export const orderDetail = summary.extend({
   proposal: proposal.optional(),
+  transfer: z
+    .object({ sessionVersion, amountKop: positive, reminder: z.boolean() })
+    .optional(),
+  packing: z
+    .object({
+      checked: z.boolean(),
+      pending: z.boolean(),
+      previousTotalKop: count.nullable(),
+      decision: z
+        .enum(["accept", "decline", "ordinary", "change", "cancel"])
+        .nullable()
+    })
+    .optional(),
   originalItems: z.array(line),
   trackingCheckedAt: instant,
   trackingVersion: count,

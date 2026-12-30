@@ -6,7 +6,7 @@ const { tableOf } = require("../api/order/utils/order-tables");
 const { currentSale, latestProposal } = require("../order-portal/fulfillment");
 const { recordChange } = require("../order-portal/events");
 const { appendPayment, paymentState } = require("../order-portal/payments");
-const { salePortion } = require("../order-portal/portion");
+const { salePortion, parcelPortion } = require("../order-portal/portion");
 const { finalPrice, paymentTotals, readPayments } = require("../order-portal/settlement");
 const { receiptAllocation, receiptSnapshot } = require("./collected");
 
@@ -16,7 +16,12 @@ async function afterHandoff(context) {
   return { ...context, row: await tableOf(trx, orders).where("id", orderId).first() };
 }
 
-function amountForReceipt(sale, { paidKop, adjustmentKop }, { covered, positions }) {
+function amountForReceipt(sale, { paidKop, adjustmentKop }, { covered, positions, packed, known, fresh }) {
+  if (packed) {
+    const previous = parcelPortion(sale, known).totalKop;
+    const total = parcelPortion(sale, [...known, ...fresh]).totalKop;
+    return total - Math.max(previous, paidKop - adjustmentKop);
+  }
   const selected = sale.quote.lines.filter(({ lineId }) => positions.has(lineId));
   const portion = salePortion(sale, selected.length === sale.quote.lines.length ? null : selected);
   // A new parcel cannot make up a manual correction or a changed allocation on an earlier receipt.
@@ -27,7 +32,7 @@ function amountForReceipt(sale, { paidKop, adjustmentKop }, { covered, positions
 async function correctReceipt(strapi, context, order, before, now) {
   const { row, orders: { columns: c }, trx } = context;
   const sale = await currentSale(strapi, context);
-  if (!finalPrice(sale?.quote)) return false;
+  if (!finalPrice(sale?.quote) || sale.privateTerms.parcels) return false;
   const current = { ...order, documentId: row[c.documentId], revision: row[c.revision] };
   const entries = (await readPayments(strapi, [current])).get(current.documentId);
   const cod = row[c.paymentMethod] === "cod";
@@ -56,7 +61,8 @@ async function recordReceipts(strapi, context, order, complete) {
   const locked = await afterHandoff(context);
   const state = await paymentState(strapi, locked, sale.quote);
   const current = { ...order, revision: state.order.revision };
-  const allocation = await receiptAllocation(strapi, trx, current, state.entries, { complete });
+  if (state.paymentHeld) return;
+  const allocation = await receiptAllocation(strapi, trx, current, state.entries, { complete, parcels: sale.privateTerms.parcels });
   const { previous, known, pending, fresh, positions } = allocation;
   if (!fresh.length && isDeepStrictEqual(previous?.parcels ?? [], known)) return;
   // Completing all active labels proves the whole basket only if no allocation contradicts it.

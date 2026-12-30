@@ -184,6 +184,15 @@ const patchDisplayPart = (part, view, annotations, additions = [], moveTotals) =
       rows[startLine] = "\n" + blocks.join("\n\n") + "\n\n" + rows[startLine];
     }
     const costMode = part.summary.packingKop !== undefined;
+    const pending = view.positions.some((item) => item.packingPending);
+    if (costMode && view.positions.some((item) => item.salePricing)) {
+      const labels = PRICE_LABELS;
+      const rename = (index, from, to) => {
+        rows[index] = rows[index].replace("<b>" + from + ":</b>", "<b>" + to + ":</b>");
+      };
+      rename(totalsLine - 1, pending ? labels.packing : labels.pendingPacking, pending ? labels.pendingPacking : labels.packing);
+      rename(totalsLine + 1, pending ? labels.payable : labels.reservedGoods, pending ? labels.reservedGoods : labels.payable);
+    }
     const update = (index, current, original) => {
       const pattern = costMode ? MONEY_VALUE : TOTAL_VALUE;
       const [line] = patchAmount([rows[index]], pattern, current, original, annotations);

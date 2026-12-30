@@ -19,6 +19,7 @@ import {
 } from "../OrderHistory/OrderFacts";
 import { OrderActions } from "./OrderActions";
 import { OrderProposal } from "./OrderProposal";
+import { TransferDetails } from "./TransferDetails";
 
 const sectionClass = "flex flex-col gap-3 border-t border-secondary pt-5";
 const headingClass = "text-base-lg font-bold";
@@ -74,6 +75,28 @@ function Totals({ order }: { order: OrderView }) {
           <Money value={money.goodsKop} />
         </dd>
       </div>
+      {money.packingState === "estimated" && (
+        <>
+          <div className={row}>
+            <dt>{t("packingEstimate")}</dt>
+            <dd>
+              <Money value={money.packingKop} />
+            </dd>
+          </div>
+          <div className={row}>
+            <dt>{t("estimatedTotal")}</dt>
+            <dd>
+              <Money value={money.totalKop} />
+            </dd>
+          </div>
+        </>
+      )}
+      {money.packingState === "unknown" && (
+        <div>
+          <dt>{t("packingUnknown")}</dt>
+          <dd />
+        </div>
+      )}
       {money.packingKop !== null && !pricePending(money) && (
         <div className={row}>
           <dt>{t("packing")}</dt>
@@ -88,6 +111,17 @@ function Totals({ order }: { order: OrderView }) {
             <dt>{t("total")}</dt>
             <dd>
               <Money value={money.totalKop} />
+            </dd>
+          </div>
+        )}
+      {order.packing?.previousTotalKop != null &&
+        money.totalKop !== null &&
+        !pricePending(money) &&
+        order.packing.previousTotalKop > money.totalKop && (
+          <div className={row}>
+            <dt>{t("reducedFrom")}</dt>
+            <dd>
+              <Money value={order.packing.previousTotalKop} />
             </dd>
           </div>
         )}
@@ -278,6 +312,22 @@ export function OrderDialog({
               <h3 className={headingClass}>{t("items")}</h3>
               <Lines items={order.items} />
               <Totals order={order} />
+              {order.active &&
+                order.packing &&
+                !order.proposal &&
+                !order.packing.checked && (
+                  <p role="status">
+                    {t(
+                      order.packing.pending
+                        ? order.packing.decision === "change"
+                          ? "changeRequested"
+                          : order.packing.decision === "decline"
+                            ? "heldDeclined"
+                            : "awaitingAgreement"
+                        : "waitingForCheck"
+                    )}
+                  </p>
+                )}
               {order.originalItems.length > 0 && (
                 <details>
                   <summary className="cursor-pointer py-3 font-medium">
@@ -294,6 +344,14 @@ export function OrderDialog({
               reload={reload}
               deny={deny}
             />
+            {!error && order.transfer && (
+              <TransferDetails
+                key={order.ref + ":" + order.revision}
+                order={order}
+                deny={deny}
+                reload={reload}
+              />
+            )}
             <Timeline events={order.timeline} />
             <OrderActions
               key={order.contentRevision}

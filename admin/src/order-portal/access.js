@@ -6,6 +6,8 @@ const { requireOwner } = require("../customer-account/ownership");
 const { runLockedOrder, ORDER_UID } = require("../api/order/utils/order-stock");
 const { pendingProposal } = require("./changes");
 const { checkoutOwnerKey } = require("./checkout");
+const { transferWindow } = require("./delivery");
+const { handoff, blocksDispatch, latestProposal } = require("./fulfillment");
 const { readPayments } = require("./settlement");
 const { readPricing } = require("../customer-account/pricing-snapshot");
 const { orderAccess, presentOrder } = require("./presentation");
@@ -97,10 +99,24 @@ async function orderView(strapi, trx, actor, order) {
   const tracking = await loadTracking(strapi, trx, order);
   const snapshot = order.contentRevision && await readPricing(strapi, order.documentId, order.contentRevision);
   const payments = snapshot && (await readPayments(strapi, [order])).get(order.documentId);
-  const proposal = snapshot && actor.source === "checkout" && actor.access === "manage" &&
-    snapshot.privateTerms.ownerKey === checkoutOwnerKey(order, actor.customerId) && await pendingProposal(strapi, order, tracking, events);
+  const view = presentOrder(actor, { ...order, events, changes, tracking, payments, pricing: snapshot?.quote });
+  if (!snapshot || actor.source !== "checkout" || actor.access !== "manage" ||
+      snapshot.privateTerms.ownerKey !== checkoutOwnerKey(order, actor.customerId)) return view;
+  const proposal = await pendingProposal(strapi, order, tracking, events);
+  const latest = snapshot.quote.requiresCheck && await latestProposal(strapi, order.documentId);
+  const transfer = transferWindow(strapi, order, snapshot.quote, view.money,
+    tracking.shipments.length || events.some(handoff) || blocksDispatch(latest));
   return {
-    ...presentOrder(actor, { ...order, events, changes, tracking, payments, pricing: snapshot?.quote }),
+    ...view,
+    ...(transfer && { transfer: { ...transfer, sessionVersion: actor.sessionVersion } }),
+    ...(snapshot.quote.requiresCheck && {
+      packing: {
+        checked: order.checkedRevision === order.contentRevision,
+        pending: !!snapshot.quote.packingPending,
+        decision: latest?.state === "superseded" ? null : latest?.payload?.decision ?? null,
+        previousTotalKop: snapshot.quote.previousTotalKop ?? null,
+      },
+    }),
     ...(proposal && { proposal: { ...proposal, sessionVersion: actor.sessionVersion } }),
   };
 }

@@ -5,7 +5,7 @@ import { promoRequest } from "@/lib/promoQuote";
 const choice = z.enum(["personal", "ordinary", "code"]);
 const kop = z.number().int().nonnegative().safe();
 const id = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
-const packing = z.enum(["none", "fixed", "unknown"]);
+const packing = z.enum(["none", "fixed", "estimated", "unknown"]);
 export const quoteInput = z
   .object({
     sessionVersion: z.string().min(1).max(100),
@@ -64,11 +64,15 @@ const totals = z.object({
 });
 const option = totals.extend({
   canSubmit: z.boolean(),
+  excludesCostCode: z.boolean().optional(),
   lines: z.array(line).min(1)
 });
 
 function consistent(
-  value: z.infer<typeof totals> & { lines: z.infer<typeof line>[] }
+  value: Omit<z.infer<typeof totals>, "packingState"> & {
+    packingState: z.infer<typeof packing> | "final";
+    lines: z.infer<typeof line>[];
+  }
 ) {
   const { lines, goodsKop, packingState, packingKop, totalKop } = value;
   return (
@@ -77,23 +81,90 @@ function consistent(
     (packingState === "unknown"
       ? packingKop === null && totalKop === null
       : packingKop !== null &&
-        (packingState === "fixed" || packingKop === 0) &&
+        (packingState !== "none" || packingKop === 0) &&
         totalKop === goodsKop + packingKop)
   );
 }
+
+const positive = z.number().int().positive();
+const charge = z.object({
+  carrierPaid: z.boolean(),
+  packingKop: kop,
+  allocations: z
+    .array(z.object({ lineId: positive, quantity: positive }))
+    .min(1)
+});
+const ordinary = totals
+  .extend({
+    choice: z.literal("ordinary"),
+    lines: z.array(line).min(1),
+    packingState: z.literal("none"),
+    packingKop: z.literal(0),
+    totalKop: kop
+  })
+  .refine(consistent);
 
 export const proposal = totals
   .extend({
     sessionVersion: z.string().min(1).max(100).optional(),
     proposalId: id,
     revision: z.number().int().positive(),
-    previousTotalKop: kop,
+    kind: z.literal("packing").optional(),
+    previousTotalKop: kop.nullable(),
+    previousPackingKop: kop.nullable().optional(),
+    packingState: z.enum(["none", "fixed", "estimated", "unknown", "final"]),
+    parcels: z.array(charge).min(1).optional(),
+    ordinary: ordinary.optional(),
     pricingVersion: z.literal(1),
     minimumLost: z.boolean(),
     unavailable: z.boolean(),
     lines: z.array(line.extend({ name: z.string() }))
   })
-  .refine(consistent);
+  .refine(consistent)
+  .refine((value) => {
+    if (!value.kind) return !value.ordinary && !value.parcels;
+    if (
+      value.packingState !== "final" ||
+      !value.parcels ||
+      value.totalKop === null
+    )
+      return false;
+    const remaining = new Map(
+      value.lines.map((item) => [item.lineId, item.quantity])
+    );
+    let sum = 0;
+    for (const parcel of value.parcels) {
+      const ids = new Set<number>();
+      for (const { lineId, quantity } of parcel.allocations) {
+        if (ids.has(lineId) || (remaining.get(lineId) ?? 0) < quantity)
+          return false;
+        ids.add(lineId);
+        remaining.set(lineId, remaining.get(lineId)! - quantity);
+      }
+      if (
+        parcel.packingKop &&
+        (parcel.carrierPaid ||
+          !value.lines.some(
+            (item) => ids.has(item.lineId) && item.benefitLabel === "at_cost"
+          ))
+      )
+        return false;
+      sum += parcel.packingKop;
+    }
+    const other = value.ordinary;
+    return (
+      ![...remaining.values()].some(Boolean) &&
+      sum === value.packingKop &&
+      (!other ||
+        (other.totalKop < value.totalKop &&
+          other.lines.length === value.lines.length &&
+          other.lines.every(
+            (item, i) =>
+              item.compositeId === value.lines[i].compositeId &&
+              item.quantity === value.lines[i].quantity
+          )))
+    );
+  });
 
 export const customerQuote = option
   .extend({

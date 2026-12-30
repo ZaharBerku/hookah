@@ -155,9 +155,12 @@ const displayMatchesOrder = async (strapi, display, order, { view, db = strapi.d
       const quoted = sale.quote.lines.find((line) => line.lineId === index + 1);
       const terms = sale.privateTerms.lines[index];
       const prices = sale.quote.minimumLost ? terms?.withoutCode : terms?.withCode;
+      const agreed = prices ?? source;
+      const expectedPrice = sale.quote.packingState === "final" && active === 1
+        ? { ...agreed, salePricing: { ...agreed.salePricing, packingKop: sale.quote.packingKop } } : agreed;
       if (!quoted || quoted.lineId !== item.lineId || quoted.compositeId !== item.compositeId ||
           quoted.quantity !== item.quantity || quoted.unitKop !== item.salePricing?.unitKop ||
-          quoted.lineKop !== lineAmountsKop(item).totalKop || !samePricing(prices ?? source, item)) return false;
+          quoted.lineKop !== lineAmountsKop(item).totalKop || !samePricing(expectedPrice, item)) return false;
     } else if (!samePricing(source, item)) return false;
     if (sameIdentifiers(source, item)) {
       if (source.added && source.name !== item.name) return false;

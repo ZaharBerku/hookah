@@ -3,6 +3,7 @@
 const { getTable, tableOf } = require("../api/order/utils/order-tables");
 const { EVENT, hash } = require("../order-portal/types");
 const { uncertainContents } = require("./evidence");
+const { packedReceipts } = require("./packed");
 const { SHIPMENTS, recipientKey, trackingConfig } = require("./store");
 
 async function lastReceipt(strapi, db, order, payments) {
@@ -148,7 +149,7 @@ function receiptSnapshot({ known, pending, fresh, covered, positions }, defer = 
   };
 }
 
-async function receiptAllocation(strapi, db, order, payments, { complete = false, before, defer = false, now } = {}) {
+async function receiptAllocation(strapi, db, order, payments, { complete = false, before, defer = false, now, parcels } = {}) {
   const previous = await lastReceipt(strapi, db, order, payments);
   // Capture sibling identities and their latest contents before a correction removes their rows.
   const base = before ? receiptSnapshot(allocate(order, previous, before, false, now), defer) : previous;
@@ -157,15 +158,16 @@ async function receiptAllocation(strapi, db, order, payments, { complete = false
   const shipments = rows.map((row) => ({
     slot: row.slot, ttn: row.ttn, positions: JSON.parse(row.positions), collectedFor: row.collected_for,
   }));
+  if (parcels) return packedReceipts(strapi, db, order, previous, shipments, parcels);
   return { previous, ...allocate(order, base, shipments, complete) };
 }
 
-const collectedPositions = async (strapi, db, order, payments) => {
+const collectedPositions = async (strapi, db, order, payments, parcels) => {
   const live = trackingConfig(strapi).mode === "live";
   if (!(await db.schema.hasTable(SHIPMENTS))) return { live, positions: [] };
   if (payments) {
-    const { positions } = await receiptAllocation(strapi, db, order, payments);
-    return { live, positions: [...positions] };
+    const { positions, known, fresh } = await receiptAllocation(strapi, db, order, payments, { parcels });
+    return { live, positions: [...positions], ...(parcels && { received: [...known, ...fresh] }) };
   }
   const lists = await db(SHIPMENTS).where({ order_id: order.id, collected_for: recipientKey(order) })
     .whereNotNull("positions").pluck("positions");

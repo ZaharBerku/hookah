@@ -30,8 +30,13 @@ export function Money({ value }: { value: number | null }) {
   return <span className="whitespace-nowrap tabular-nums">{text} ₴</span>;
 }
 
-export const pricePending = ({ packingState }: OrderSummary["money"]) =>
-  packingState === "estimated" || packingState === "unknown";
+export const pricePending = ({
+  packingState,
+  packingPending
+}: OrderSummary["money"]) =>
+  !!packingPending ||
+  packingState === "estimated" ||
+  packingState === "unknown";
 
 export function Settlement({ money }: { money: OrderSummary["money"] }) {
   const t = useTranslations("Orders");

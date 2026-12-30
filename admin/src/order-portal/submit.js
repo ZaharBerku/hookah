@@ -34,7 +34,7 @@ async function prepareCheckout(strapi, input, sessionDigest, customerSessionDige
   });
 }
 
-async function verifyAccepted(strapi, order, actor, checkout) {
+async function verifyAccepted(strapi, order, actor, checkout, replayOnly) {
   if (!order || order.checkoutVersion !== 2) throw denied();
   const orderDocumentId = order.documentId;
   const index = await strapi.db.query(INDEX).findOne({ where: { orderDocumentId } });
@@ -44,9 +44,14 @@ async function verifyAccepted(strapi, order, actor, checkout) {
   if (!event?.receipt || event.receipt.transaction_id !== String(order.id)) throw unavailable();
   const originalCustomer = access.source === "checkout" ? access.customerId : null;
   const initial = originalCustomer && await readPricing(strapi, orderDocumentId, 1);
+  if (replayOnly && !checkout.pricingVersion && ["estimated", "unknown"].includes(initial?.quote.packingState)) {
+    checkout = { ...checkout, contactMode: order.contactMode, paymentMethod: order.paymentMethod };
+  }
   if (!matchesAccepted(order.requestHash, checkout, originalCustomer, event.receipt,
     order.promocodeSnapshot?.quoteId, initial?.privateTerms.consent)) throw conflict();
-  return { ok: true, ref: access.ref, status: order.orderStatus, revision: order.revision, receipt: event.receipt };
+  const noCall = order.contactMode === "noCall" && ["estimated", "unknown"].includes(initial?.quote.packingState);
+  return { ok: true, ref: access.ref, status: order.orderStatus, revision: order.revision, receipt: event.receipt,
+    ...(noCall && { noCall: true }) };
 }
 
 const orderByKey = (strapi, idempotencyKey) => strapi.db.query(ORDER_UID).findOne({ where: { idempotencyKey } });
@@ -65,7 +70,7 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
     const attempt = await trx(table).where({ attempt_key: idempotencyKey }).forUpdate().first();
     const existing = await orderByKey(strapi, idempotencyKey);
     if (existing) {
-      await verifyAccepted(strapi, existing, actor, checkout);
+      await verifyAccepted(strapi, existing, actor, checkout, options.replayOnly);
       return { replayed: true };
     }
     if (!attempt || attempt.session_digest !== sessionDigest) throw denied();
@@ -117,7 +122,7 @@ async function submitOrder(strapi, input, sessionDigest, customerSessionDigest, 
   if (result?.failure) throw result.failure;
   const stored = await orderByKey(strapi, idempotencyKey);
   if (!stored || (created && created.documentId !== stored.documentId)) throw unavailable();
-  const saved = await verifyAccepted(strapi, stored, actor, checkout);
+  const saved = await verifyAccepted(strapi, stored, actor, checkout, options.replayOnly);
   if (created && created.ref !== saved.ref) throw unavailable();
   return { ...saved, replayed: result?.replayed ?? !created };
 }

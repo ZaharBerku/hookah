@@ -8,6 +8,7 @@ const { paymentState, projectFlags } = require("./payments");
 const { savePricing } = require("../customer-account/pricing-snapshot");
 const { recordChange } = require("./events");
 const { agreement } = require("./pricing");
+const { parcelCharges } = require("./packing");
 const { secret } = require("./types");
 const { shipmentRestrictions, latestProposal, handoff } = require("./fulfillment");
 
@@ -18,6 +19,10 @@ async function pendingProposal(strapi, order, tracking, events) {
   const row = await proposals(strapi, (query) => query.findOne({
     where: { orderDocumentId: order.documentId, state: "pending", revision: order.revision },
   }));
+  if (row?.payload.command.kind === "packing") {
+    const { proposal, next } = row.payload;
+    return { ...proposal, parcels: parcelCharges(next.quote.lines, next.privateTerms.parcels) };
+  }
   return row?.payload.proposal;
 }
 
@@ -31,6 +36,7 @@ async function staffProposalStates(strapi, orders) {
       .whereIn("order_document_id", [...sales.keys()]).groupBy("order_document_id");
     const rows = await tableOf(trx, table).select("order_document_id", "revision", "state")
       .jsonExtract("payload", "$.reconcile", "reconcile")
+      .jsonExtract("payload", "$.decision", "decision")
       .jsonExtract("payload", "$.missing[0].quantity", "missing")
       .jsonExtract("payload", "$.proposal.unavailable", "unavailable")
       .whereIn(["order_document_id", "revision"], latest);
@@ -38,7 +44,7 @@ async function staffProposalStates(strapi, orders) {
     return { rows, restricted: await shipmentRestrictions(strapi, trx, pending) };
   });
   const flag = (value) => value === true || value === "true" || value === 1;
-  for (const { order_document_id: id, revision, state, unavailable, reconcile, missing } of rows) {
+  for (const { order_document_id: id, revision, state, decision, unavailable, reconcile, missing } of rows) {
     const order = sales.get(id);
     const closed = isClosed(order.orderStatus);
     const shortage = missing != null && !closed && !flag(reconcile);
@@ -48,6 +54,8 @@ async function staffProposalStates(strapi, orders) {
     } else if (state === "pending") {
       const retired = revision < order.revision || closed;
       set(retired ? "superseded" : flag(unavailable) ? "unavailable" : "pending");
+    } else if (state === "declined" && (decision === "change" || decision === '"change"')) {
+      set("changeRequested");
     } else if (["accepted", "declined", "superseded"].includes(state)) set(state);
   }
   return states;
@@ -82,13 +90,17 @@ function applyShortages(records, missing) {
   });
 }
 
-async function proposeChange(strapi, context, sale, next, command, author, missing, unavailable = false) {
+async function proposeChange(strapi, context, sale, next, command, author, missing, unavailable = false, ordinary) {
   const { row, orders: { columns: c } } = context;
   const orderDocumentId = row[c.documentId];
   const proposalId = secret();
   const revision = row[c.revision] + 1;
   const proposal = {
-    proposalId, revision, unavailable, previousTotalKop: sale.quote.totalKop, ...next.quote,
+    proposalId, revision, unavailable, ...next.quote, previousTotalKop: sale.quote.totalKop,
+    ...(command.kind === "packing" && {
+      kind: "packing", previousPackingKop: sale.quote.packingKop,
+      ...(ordinary && { ordinary: ordinary.quote }),
+    }),
     lines: next.quote.lines.map((line, i) => ({ ...line, name: next.order[i].name })),
   };
   await proposals(strapi, async (query) => {
@@ -96,11 +108,13 @@ async function proposeChange(strapi, context, sale, next, command, author, missi
     await query.create({
       data: {
         orderDocumentId, proposalId, revision, state: "pending",
-        payload: { command, author, previous: sale.quote, next, proposal, missing },
+        payload: { command, author, previous: sale.quote, next, proposal, missing, ...(ordinary && { ordinary }) },
       },
     });
   });
-  await recordChange(strapi, context, "proposal", "command");
+  await recordChange(strapi, context, "proposal", command.kind === "packing" ? "admin" : "command", {
+    content: command.kind === "packing",
+  });
   await strapi.service(ORDER_REFRESH_UID).schedule(context, context.orderId, { proposal: true });
   return { outcome: "proposed", proposal };
 }

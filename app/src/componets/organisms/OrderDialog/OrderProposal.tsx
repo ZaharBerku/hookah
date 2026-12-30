@@ -11,6 +11,8 @@ import { Money, linkClass } from "../OrderHistory/OrderFacts";
 type Result =
   | "offerAccepted"
   | "offerDeclined"
+  | "changeRequested"
+  | "orderCancelled"
   | "offerChanged"
   | "actionFailed";
 
@@ -28,6 +30,7 @@ export function OrderProposal({
   const t = useTranslations("Orders");
   const { proposal, ref } = order;
   const session = sessionVersion ?? proposal?.sessionVersion;
+  const [cancelId, setCancelId] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{
     id: string;
@@ -58,7 +61,7 @@ export function OrderProposal({
   const showOffer = proposal && session && !closed;
   if (!showResult && !showOffer) return null;
   const decide = async (
-    decision: "accept" | "decline",
+    decision: "accept" | "decline" | "change" | "cancel" | "ordinary",
     trigger?: HTMLElement
   ) => {
     if (pending.current || !proposal || !session) return;
@@ -92,7 +95,11 @@ export function OrderProposal({
           : "actionFailed"
         : reply.data.outcome.accepted
           ? "offerAccepted"
-          : "offerDeclined";
+          : decision === "change"
+            ? "changeRequested"
+            : decision === "cancel"
+              ? "orderCancelled"
+              : "offerDeclined";
     focus.current = Boolean(trigger && trigger === document.activeElement);
     setResult({ id: proposalId, revision, notice: message });
     reload();
@@ -115,7 +122,10 @@ export function OrderProposal({
       )}
       {showOffer && proposal && (
         <>
-          <h3 className="text-base-lg font-bold">{t("proposal")}</h3>
+          <h3 className="text-base-lg font-bold">
+            {t(proposal.kind ? "packingOffer" : "proposal")}
+          </h3>
+          {proposal.kind && <p>{t("awaitingAgreement")}</p>}
           {proposal.unavailable && (
             <p role="status" className="text-accent-content">
               {t("offerUnavailable")}
@@ -137,6 +147,29 @@ export function OrderProposal({
                   </li>
                 ))}
               </ul>
+              {proposal.parcels && (
+                <ol className="flex flex-col gap-3">
+                  {proposal.parcels.map((parcel, index) => (
+                    <li key={index} className="text-sm">
+                      <div className="flex flex-wrap justify-between gap-2 font-medium">
+                        <span>{t("parcelCharge", { number: index + 1 })}</span>
+                        <Money value={parcel.packingKop} />
+                      </div>
+                      {parcel.allocations.map((item) => (
+                        <p key={item.lineId} className="break-words">
+                          {
+                            proposal.lines.find(
+                              (line) => line.lineId === item.lineId
+                            )?.name
+                          }{" "}
+                          × {item.quantity}
+                        </p>
+                      ))}
+                      {parcel.carrierPaid && <p>{t("paidCarrier")}</p>}
+                    </li>
+                  ))}
+                </ol>
+              )}
               {proposal.minimumLost && (
                 <p className="text-accent-content">{t("minimumLost")}</p>
               )}
@@ -144,7 +177,11 @@ export function OrderProposal({
                 <div className="flex flex-wrap justify-between gap-2">
                   <dt>{t("previousAmount")}</dt>
                   <dd>
-                    <Money value={proposal.previousTotalKop} />
+                    {proposal.previousTotalKop === null ? (
+                      t("notCalculated")
+                    ) : (
+                      <Money value={proposal.previousTotalKop} />
+                    )}
                   </dd>
                 </div>
                 {proposal.savingsKop > 0 && (
@@ -161,35 +198,113 @@ export function OrderProposal({
                     <Money value={proposal.goodsKop} />
                   </dd>
                 </div>
-                {proposal.packingKop !== 0 && (
+                {(proposal.kind || proposal.packingKop !== 0) && (
                   <div className="flex flex-wrap justify-between gap-2">
-                    <dt>{t("packing")}</dt>
+                    <dt>
+                      {t(
+                        proposal.packingState === "estimated"
+                          ? "packingEstimate"
+                          : "packing"
+                      )}
+                    </dt>
                     <dd>
-                      <Money value={proposal.packingKop} />
+                      {proposal.packingKop === null ? (
+                        t("notCalculated")
+                      ) : (
+                        <Money value={proposal.packingKop} />
+                      )}
                     </dd>
                   </div>
                 )}
                 <div className="flex flex-wrap justify-between gap-2 font-bold">
-                  <dt>{t("newAmount")}</dt>
+                  <dt>
+                    {t(
+                      proposal.packingState === "estimated"
+                        ? "estimatedTotal"
+                        : "newAmount"
+                    )}
+                  </dt>
                   <dd>
-                    <Money value={proposal.totalKop} />
+                    {proposal.totalKop === null ? (
+                      t("notCalculated")
+                    ) : (
+                      <Money value={proposal.totalKop} />
+                    )}
                   </dd>
                 </div>
               </dl>
+              {proposal.ordinary && proposal.totalKop !== null && (
+                <div className="flex flex-col gap-1 rounded-lg bg-secondary p-3">
+                  <p className="font-bold">
+                    {t("ordinaryTotal")}{" "}
+                    <Money value={proposal.ordinary.totalKop} />
+                  </p>
+                  <p>
+                    {t("ordinaryDifference")}{" "}
+                    <Money
+                      value={proposal.totalKop - proposal.ordinary.totalKop}
+                    />
+                  </p>
+                  <Button
+                    type="button"
+                    full
+                    className="mt-2 min-h-11 flex-wrap gap-x-2 px-3 py-1"
+                    disabled={busy}
+                    onClick={(event) => decide("ordinary", event.currentTarget)}
+                  >
+                    {t("ordinaryChoice")}
+                    <Money value={proposal.ordinary.totalKop} />
+                  </Button>
+                </div>
+              )}
+              {proposal.totalKop !== null && !!order.money?.netReceivedKop && (
+                <p>
+                  {t("alreadyReceived")}{" "}
+                  <Money value={order.money.netReceivedKop} />.{" "}
+                  {t(
+                    proposal.totalKop >= order.money.netReceivedKop
+                      ? "ifAcceptedDue"
+                      : "ifAcceptedReturn"
+                  )}{" "}
+                  <Money
+                    value={Math.abs(
+                      proposal.totalKop - order.money.netReceivedKop
+                    )}
+                  />
+                </p>
+              )}
             </>
           ) : (
             <p>{t("noGoods")}</p>
           )}
           <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {!proposal.unavailable && proposal.totalKop !== null && (
+            {!proposal.unavailable && (
               <Button
                 type="button"
-                className="px-5"
+                className="flex-wrap gap-x-2 px-5"
+                color={proposal.ordinary ? "second" : "default"}
                 aria-disabled={busy}
                 onClick={(event) => decide("accept", event?.currentTarget)}
               >
-                {t(proposal.lines.length ? "acceptChanges" : "cancelPurchase")}
+                {t(
+                  proposal.kind
+                    ? "acceptAmount"
+                    : proposal.lines.length
+                      ? "acceptChanges"
+                      : "cancelPurchase"
+                )}
+                {proposal.ordinary && <Money value={proposal.totalKop} />}
               </Button>
+            )}
+            {proposal.kind && (
+              <button
+                type="button"
+                className={linkClass}
+                disabled={busy}
+                onClick={(event) => decide("change", event.currentTarget)}
+              >
+                {t("changeOrder")}
+              </button>
             )}
             <button
               type="button"
@@ -199,6 +314,39 @@ export function OrderProposal({
             >
               {t("declineChanges")}
             </button>
+            {proposal.kind &&
+              (cancelId === proposal.proposalId ? (
+                <div className="w-full">
+                  <p>{t("cancelWarning")}</p>
+                  <div className="flex flex-wrap gap-x-5">
+                    <button
+                      type="button"
+                      className={linkClass}
+                      disabled={busy}
+                      onClick={(event) => decide("cancel", event.currentTarget)}
+                    >
+                      {t("cancelPurchase")}
+                    </button>
+                    <button
+                      type="button"
+                      className={linkClass}
+                      disabled={busy}
+                      onClick={() => setCancelId(undefined)}
+                    >
+                      {t("keepOrder")}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  className={linkClass}
+                  disabled={busy}
+                  onClick={() => setCancelId(proposal.proposalId)}
+                >
+                  {t("cancelOrder")}
+                </button>
+              ))}
           </div>
           {busy && <p role="status">{t("checking")}</p>}
         </>

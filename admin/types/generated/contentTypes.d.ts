@@ -2375,6 +2375,73 @@ export interface ApiOrderIncomingOrderIncoming
   };
 }
 
+export interface ApiOrderPackingOrderPacking
+  extends Struct.CollectionTypeSchema {
+  collectionName: 'order_packings';
+  info: {
+    displayName: 'Order Packing';
+    pluralName: 'order-packings';
+    singularName: 'order-packing';
+  };
+  options: {
+    draftAndPublish: false;
+  };
+  pluginOptions: {
+    'content-manager': {
+      visible: false;
+    };
+    'content-type-builder': {
+      visible: false;
+    };
+  };
+  attributes: {
+    allocations: Schema.Attribute.JSON &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    confirmedAt: Schema.Attribute.DateTime &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    confirmedBy: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    contentRevision: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    costKop: Schema.Attribute.BigInteger &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    createdAt: Schema.Attribute.DateTime;
+    createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+    locale: Schema.Attribute.String & Schema.Attribute.Private;
+    localizations: Schema.Attribute.Relation<
+      'oneToMany',
+      'api::order-packing.order-packing'
+    > &
+      Schema.Attribute.Private;
+    orderDocumentId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    packingKey: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private &
+      Schema.Attribute.Unique;
+    paidBy: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    parcelId: Schema.Attribute.String &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    publishedAt: Schema.Attribute.DateTime;
+    slot: Schema.Attribute.Integer &
+      Schema.Attribute.Required &
+      Schema.Attribute.Private;
+    updatedAt: Schema.Attribute.DateTime;
+    updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
+      Schema.Attribute.Private;
+  };
+}
+
 export interface ApiOrderPaymentEntryOrderPaymentEntry
   extends Struct.CollectionTypeSchema {
   collectionName: 'order_payment_entries';
@@ -4658,6 +4725,7 @@ declare module '@strapi/strapi' {
       'api::order-comment.order-comment': ApiOrderCommentOrderComment;
       'api::order-event.order-event': ApiOrderEventOrderEvent;
       'api::order-incoming.order-incoming': ApiOrderIncomingOrderIncoming;
+      'api::order-packing.order-packing': ApiOrderPackingOrderPacking;
       'api::order-payment-entry.order-payment-entry': ApiOrderPaymentEntryOrderPaymentEntry;
       'api::order-post.order-post': ApiOrderPostOrderPost;
       'api::order-pricing.order-pricing': ApiOrderPricingOrderPricing;

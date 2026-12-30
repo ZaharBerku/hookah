@@ -11,6 +11,8 @@ const { originalReceipt } = require("./commerce");
 const { readPricing } = require("../customer-account/pricing-snapshot");
 const { finalPrice } = require("./settlement");
 const { basketRefusal } = require("./fulfillment");
+const { details } = require("./delivery");
+const { settlePacking } = require("./packing-actions");
 const { recordChange } = require("./events");
 const { checkoutOwnerKey } = require("./checkout");
 const { ACTION, ACCESS, hash, denied, enabled, PortalError } = require("./types");
@@ -18,7 +20,7 @@ const { ACTION, ACCESS, hash, denied, enabled, PortalError } = require("./types"
 async function decideProposal(strapi, session, command) {
   const { ref, sessionVersion, expectedRevision, proposalId, decision } = command;
   if (!enabled(strapi) || !accountEnabled(strapi)) throw denied();
-  if (!["accept", "decline"].includes(decision) || !Number.isSafeInteger(expectedRevision) ||
+  if (!["accept", "decline", "ordinary", "change", "cancel"].includes(decision) || !Number.isSafeInteger(expectedRevision) ||
       typeof proposalId !== "string" || !/^[a-zA-Z0-9_-]{43}$/.test(proposalId)) throw new PortalError(400, "INVALID_ACTION");
   const result = await runTransaction(strapi, async (trx) => {
     const buyer = await requireSession(strapi, trx, session.customerSessionDigest);
@@ -28,31 +30,63 @@ async function decideProposal(strapi, session, command) {
       const proposals = strapi.db.query(PROPOSAL);
       const proposal = await proposals.findOne({ where: { orderDocumentId: order.documentId, proposalId, revision: expectedRevision } });
       if (proposal && proposal.payload.next.privateTerms.ownerKey !== checkoutOwnerKey(order, buyer.customerId)) throw denied();
-      const accepted = decision === "accept";
+      const packing = proposal?.payload.command.kind === "packing";
+      if (!packing && !["accept", "decline"].includes(decision)) throw new PortalError(409, "STALE_ORDER");
+      const accepted = decision === "accept" || decision === "ordinary";
       const state = accepted ? "accepted" : "declined";
-      if (proposal?.state !== state) {
+      if (proposal?.state === state) {
+        if ((proposal.payload.decision ?? (accepted ? "accept" : "decline")) !== decision) throw new PortalError(409, "STALE_ORDER");
+      } else {
         if (proposal?.state !== "pending" || order.revision !== expectedRevision || await basketRefusal(strapi, context) ||
             (accepted && proposal.payload.proposal.unavailable)) throw new PortalError(409, "STALE_ORDER");
         const { command: change, author, next } = proposal.payload;
-        if (accepted && next.order.length) {
+        if (packing) {
+          const selected = decision === "ordinary" ? proposal.payload.ordinary : next;
+          if (!selected || !order.stockReserved) throw new PortalError(409, "STALE_ORDER");
+          await proposals.update({ where: { id: proposal.id }, data: {
+            state, payload: { ...proposal.payload, decision, decidedAt: new Date().toISOString() },
+          } });
+          if (accepted) await settlePacking(strapi, context, selected, "checkout");
+          else if (decision === "cancel") {
+            await updateOrderStatus(strapi, order, { orderStatus: STATUS.cancelled, cancelReason: "client_refused" }, { actor: "checkout" });
+          } else {
+            await recordChange(strapi, context, "declined", "checkout");
+            await strapi.service(ORDER_REFRESH_UID).schedule(context, order.id, { proposal: true });
+          }
+        } else if (accepted && next.order.length) {
           const outcome = await changeOrderItems(strapi, order.id, change, { ...author, at: new Date(author.at) }, proposal);
           if (outcome.outcome === "proposed") return { stale: true };
           if (outcome.outcome !== "changed") throw new PortalError(409, "STALE_ORDER");
         }
-        await proposals.update({ where: { id: proposal.id }, data: { state } });
-        if (!accepted) {
+        if (!packing) await proposals.update({ where: { id: proposal.id }, data: { state } });
+        if (!packing && !accepted) {
           await recordChange(strapi, context, "declined", "checkout");
           await strapi.service(ORDER_REFRESH_UID).schedule(context, order.id, { proposal: true });
-        } else if (!next.order.length) {
+        } else if (!packing && !next.order.length) {
           await updateOrderStatus(strapi, order, { orderStatus: STATUS.cancelled, cancelReason: change.reason }, { actor: "checkout" });
         }
       }
       const current = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
-      return { outcome: { accepted }, view: await orderView(strapi, trx, record, current) };
+      return { outcome: { accepted }, view: await orderView(strapi, trx, { ...record, sessionVersion }, current) };
     });
   });
   if (result.stale) throw new PortalError(409, "STALE_ORDER");
   return result;
+}
+
+async function paymentDetails(strapi, session, { ref, expectedRevision, sessionVersion, intent }) {
+  if (!enabled(strapi) || !accountEnabled(strapi)) throw denied();
+  if (!["copy", "view"].includes(intent) || !Number.isSafeInteger(expectedRevision)) throw new PortalError(400, "INVALID_ACTION");
+  return runTransaction(strapi, async (trx) => {
+    const buyer = await requireSession(strapi, trx, session.customerSessionDigest);
+    if (buyer.sessionVersion !== sessionVersion) throw denied();
+    return withOrderRef(strapi, ref, async (_context, record, order) => {
+      if (record.source !== "checkout" || record.access !== "manage" || record.customerId !== buyer.customerId) throw denied();
+      const view = await orderView(strapi, trx, { ...record, sessionVersion }, order);
+      if (order.revision !== expectedRevision || !view.transfer) throw new PortalError(409, "STALE_ORDER");
+      return { details: details(strapi), amountKop: view.transfer.amountKop, revision: order.revision };
+    });
+  });
 }
 
 async function claimPurchase(strapi, session, command) {
@@ -86,6 +120,7 @@ async function claimPurchase(strapi, session, command) {
 }
 
 async function executeOrderAction(strapi, session, command) {
+  if (command?.kind === "paymentDetails") return paymentDetails(strapi, session, command);
   if (command?.kind === "claimPurchase") return claimPurchase(strapi, session, command);
   if (command?.kind === "decideProposal") return decideProposal(strapi, session, command);
   const { ref, kind, actionId, expectedRevision, payload } = command ?? {};

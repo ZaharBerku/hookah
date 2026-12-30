@@ -17,6 +17,7 @@ import { orderPortalEnabled, strapiOrderPortal } from "@/lib/strapi";
 const requestSchema = protectedCheckout(true);
 const accepted = z.object({
   ok: z.literal(true),
+  noCall: z.literal(true).optional(),
   receipt: z.object({
     transaction_id: z.string().regex(/^[1-9]\d*$/),
     currency: z.literal("UAH"),

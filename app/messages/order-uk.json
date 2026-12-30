@@ -1,6 +1,8 @@
 {
   "processing": "В обробці",
   "costMode": "за закупівельною ціною",
+  "pendingPacking": "Пакування уточнюється, враховано",
+  "reservedGoods": "Зарезервовані товари",
   "packing": "Пакування",
   "price": "Ціна",
   "lineTotal": "Сума",

@@ -79,6 +79,10 @@ const reconcileOrders = async (
     if (index > 0 && pauseMs > 0) await sleep(pauseMs);
     try {
       const result = await syncOrderToSheet(strapi, client, id);
+      if (result.income === "deferred") {
+        summary.deferred = (summary.deferred ?? 0) + 1;
+        continue;
+      }
       summary[changed(result) ? "synced" : "unchanged"] += 1;
       failedInRow = 0;
     } catch (error) {

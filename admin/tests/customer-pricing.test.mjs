@@ -69,10 +69,10 @@ test("cost in kopecks, independent choices and one fixed charge", async () => {
   const q = await quoteFor();
   assert.equal(q.goodsKop, 122200);
   assert.equal(q.lines.find((l) => l.compositeId === coal.compositeId).lineKop, 60050);
-  assert.equal(q.totalKop, null);
-  assert.equal(q.packingKop, null);
-  assert.equal(q.packingState, "unknown");
-  assert.equal(q.canSubmit, false);
+  assert.equal(q.totalKop, 124200);
+  assert.equal(q.packingKop, 2000);
+  assert.equal(q.packingState, "estimated");
+  assert.equal(q.canSubmit, true);
   const options = await quoteFor({ promocode: cost });
   assert.equal(options.goodsKop, 122200);
   assert.equal(options.alternatives.find((a) => a.choice === "code").totalKop, 135550);

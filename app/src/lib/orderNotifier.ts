@@ -47,23 +47,28 @@ const readStoredItems = (order: unknown): any[] => {
 const parseStoredItems = (
   order: unknown,
   originalItems: unknown
-): StoredOrderItem[] => {
+): { items: StoredOrderItem[]; pendingPacking: boolean } => {
   const current = readStoredItems(order);
   const items =
     originalItems != null && current.some((item) => item?.salePricing)
       ? readStoredItems(originalItems).filter((item) => !item?.added)
       : current;
-  return items.map((item: any) => ({
-    id: item?.id == null ? null : Number(item.id),
-    compositeId: item?.compositeId || null,
-    odId: item?.odId == null ? null : Number(item.odId),
-    name: typeof item?.name === "string" ? item.name : "",
-    price: toNumber(item?.price),
-    discount: item?.discount ? toNumber(item.discount) : 0,
-    quantity: toNumber(item?.quantity),
-    salePricing: item?.salePricing,
-    promoPricing: item?.promoPricing
-  }));
+  return {
+    pendingPacking: items.some(
+      (item) => item?.packingPending === true && item?.salePricing
+    ),
+    items: items.map((item: any) => ({
+      id: item?.id == null ? null : Number(item.id),
+      compositeId: item?.compositeId || null,
+      odId: item?.odId == null ? null : Number(item.odId),
+      name: typeof item?.name === "string" ? item.name : "",
+      price: toNumber(item?.price),
+      discount: item?.discount ? toNumber(item.discount) : 0,
+      quantity: toNumber(item?.quantity),
+      salePricing: item?.salePricing,
+      promoPricing: item?.promoPricing
+    }))
+  };
 };
 
 const inTurn = <T>(first: T[], second: T[]): T[] =>
@@ -95,7 +100,7 @@ export const buildStoredOrderPosts = (
     street: stored.street,
     house: stored.house,
     apartment: stored.apartment,
-    items: parseStoredItems(stored.order, stored.originalItems),
+    ...parseStoredItems(stored.order, stored.originalItems),
     promocode: stored.promocode,
     promocodeDiscount: stored.promocodeDiscount,
     adminUrl: adminOrderUrl(stored.documentId),

@@ -18,3 +18,22 @@ test("permission, stale and lost responses use Strapi and nested response status
   assert.equal(paymentIssue({ status: 400 }), "invalid");
   assert.equal(paymentIssue(new Error("lost")), "error");
 });
+
+test("parcel editing preserves ids, requires a confirmed expense and matches all sold quantities", async () => {
+  const { packingInput, packingDraft } = await import("../src/admin/order-form.mjs");
+  const lines = [{ lineId: 4, quantity: 2 }, { lineId: 8, quantity: 1 }];
+  const left = { parcelId: "a", costKop: 1505, paidBy: "store", allocations: [{ lineId: 4, quantity: 1 }] };
+  const right = { parcelId: "b", costKop: 0, paidBy: "carrier", allocations: [{ lineId: 4, quantity: 1 }, { lineId: 8, quantity: 1 }] };
+  const draft = packingDraft({ lines, parcels: [left, right] });
+  assert.deepEqual(packingInput(lines, draft), [left, right]);
+  assert.equal(packingInput(lines, [draft[0]]), null);
+  assert.equal(packingInput(lines, [{ ...draft[0], cost: "" }, draft[1]]), null);
+  draft[0].quantities[4] = "1.5";
+  assert.equal(packingInput(lines, draft), null);
+  draft[0].quantities[4] = "2";
+  assert.equal(packingInput(lines, draft), null);
+  draft[1].quantities[4] = "0";
+  draft[0].cost = "3,71";
+  assert.equal(packingInput(lines, draft)[0].costKop, 371);
+  assert.equal(packingInput(lines, packingDraft({ lines, parcels: [] })), null);
+});

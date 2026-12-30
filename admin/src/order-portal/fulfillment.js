@@ -7,7 +7,7 @@ const { readPricing } = require("../customer-account/pricing-snapshot");
 const { PROPOSAL, withCustomerAccess } = require("../customer-account/types");
 const { verifiedRecipient } = require("../order-tracking/evidence");
 const { SHIPMENTS } = require("../order-tracking/store");
-const { finalPrice } = require("./settlement");
+const { finalPrice, agreedMoney, readPayments } = require("./settlement");
 const { recordChange } = require("./events");
 const { EVENT } = require("./types");
 
@@ -27,11 +27,20 @@ const latestProposal = (strapi, orderDocumentId) => withCustomerAccess(() => str
 const blocksDispatch = (proposal) => proposal?.state === "pending" ||
   (!!proposal?.payload.missing?.length && proposal.payload.reconcile !== true);
 
-async function dispatchHeld(strapi, context) {
+const awaitsCheck = (order, quote) => quote?.requiresCheck && order.checkedRevision !== order.contentRevision;
+
+async function dispatchHeld(strapi, context, snapshot) {
   const { row, orders: { columns: c } } = context;
   if (row[c.checkoutVersion] !== 2) return false;
-  const sale = await currentSale(strapi, context);
-  return (sale && !finalPrice(sale.quote)) || blocksDispatch(await latestProposal(strapi, row[c.documentId]));
+  const sale = snapshot === undefined ? await currentSale(strapi, context) : snapshot;
+  if (sale && (!finalPrice(sale.quote) || sale.quote.packingPending)) return true;
+  if (blocksDispatch(await latestProposal(strapi, row[c.documentId]))) return true;
+  if (!sale?.quote.requiresCheck) return false;
+  const order = Object.fromEntries(Object.entries(c).map(([field, column]) => [field, row[column]]));
+  if (!order.stockReserved || awaitsCheck(order, sale.quote)) return true;
+  const payments = (await readPayments(strapi, [order])).get(order.documentId);
+  const money = agreedMoney(order, sale.quote, payments);
+  return money.refundDueKop > 0 || (order.paymentMethod === "transfer" && money.collectibleKop > 0);
 }
 
 const handoff = (event) => event.kind === "handoff" ||
@@ -106,6 +115,6 @@ async function retireTrackedProposal(strapi, context) {
 }
 
 module.exports = {
-  currentSale, latestProposal, dispatchHeld, basketRefusal, shipmentRestrictions, handoff,
+  currentSale, latestProposal, dispatchHeld, basketRefusal, shipmentRestrictions, handoff, awaitsCheck, blocksDispatch,
   verifiedHandoff, recordCarrierProgress, retireTrackedProposal,
 };

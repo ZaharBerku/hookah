@@ -259,6 +259,7 @@ export type OrderCompletion = {
 export type OrderConfirmation = {
   confirmation?: string;
   basketChanged?: boolean;
+  noCall?: boolean;
 } & (
   | OrderCompletion
   | {

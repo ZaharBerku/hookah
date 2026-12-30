@@ -14,7 +14,7 @@ const { readPostedOrder } = require("./post-reads");
 const { claimContinuation, displayMatchesOrder, finishContinuation, releaseContinuation } = require("./posts");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 const { formatHeader, replaceHeader } = require("./status");
-const { EMOJI_BY_STATUS, TEXT_MAX, continuationTitle } = require("./texts");
+const { EMOJI_BY_STATUS, TEXT_MAX, continuationTitle, STATUS } = require("./texts");
 
 class PostBodyError extends Error {
   constructor(message, options) {
@@ -109,7 +109,7 @@ const readProjection = async (strapi, orderId, trx) => {
   if (strapi.db.dialect.client === "postgres") await trx.raw("set transaction isolation level repeatable read");
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
-    select: ["id", "documentId", "checkoutVersion", "revision", "contentRevision", "order", "originalItems", "orderStatus",
+    select: ["id", "documentId", "checkoutVersion", "revision", "contentRevision", "checkedRevision", "order", "originalItems", "orderStatus",
       "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
   });
   if (!order) return "gone";
@@ -119,6 +119,9 @@ const readProjection = async (strapi, orderId, trx) => {
   if (posts.length === 0) return "no-post";
   const sale = order.checkoutVersion === 2 && await readPricing(strapi, order.documentId, order.contentRevision);
   const payment = sale ? agreedMoney(order, sale.quote, (await readPayments(strapi, [order])).get(order.documentId)) : order;
+  if (sale && sale.quote.requiresCheck && order.contentRevision !== order.checkedRevision && order.orderStatus === STATUS.confirmed) {
+    payment.needsCheck = true;
+  }
   const header = formatHeader({
     status: order.orderStatus,
     proposalState: (await staffProposalStates(strapi, [order])).get(order.documentId),

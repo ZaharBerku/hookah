@@ -21,10 +21,11 @@ type Submission = {
   pending: PendingOrder | null;
   mode: "submit" | "lookup" | "temporaryLookup";
   recoveryOnly?: boolean;
-  portal?: { version: 2; contactMode: "call" } & (
-    | { expectedTotal: number }
-    | PricingConsent
-  );
+  portal?: {
+    version: 2;
+    contactMode: "call" | "noCall";
+    paymentMethod?: "cod" | "transfer";
+  } & ({ expectedTotal: number } | PricingConsent);
   remember: (attempt: PendingOrder | null) => void;
 };
 

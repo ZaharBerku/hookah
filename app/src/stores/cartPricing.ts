@@ -63,13 +63,21 @@ export class CartPricing {
     return this.session !== null;
   }
 
+  get needsChoice() {
+    return Boolean(
+      this.quote?.excludesCostCode &&
+        this.preference?.choice !== this.quote.choice
+    );
+  }
+
   get blocked() {
-    return this.active && !this.quote?.canSubmit;
+    return this.active && (!this.quote?.canSubmit || this.needsChoice);
   }
 
   current(version: string, delivery: DeliveryType) {
     return this.session?.version === version &&
       this.session.delivery === delivery &&
+      !this.needsChoice &&
       this.quote?.canSubmit &&
       this.deadline > performance.now()
       ? this.quote

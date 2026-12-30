@@ -198,9 +198,11 @@ const ModalProductAddToCart: FC<ModalProductAddToCartProps> = observer(
               )}
               <div className="flex items-center gap-1 justify-end">
                 <span className="text-lg font-bold">
-                  {quote
-                    ? t("OrderAmount.labels.withCode")
-                    : t("ModalProductAddToCart.common-sum")}
+                  {personal?.quote?.packingState === "estimated"
+                    ? messages.estimate
+                    : quote
+                      ? t("OrderAmount.labels.withCode")
+                      : t("ModalProductAddToCart.common-sum")}
                   :
                 </span>{" "}
                 <span className="text-primary-text font-bold text-base-xl-serif">

@@ -223,7 +223,11 @@ const OrderAmount: FC<OrderAmountProps> = observer(
             aria-live="polite"
           >
             <span className="text-lg">
-              {quote ? t("labels.withCode") : t("labels.totalSum")}
+              {personal?.quote?.packingState === "estimated"
+                ? messages.estimate
+                : quote
+                  ? t("labels.withCode")
+                  : t("labels.totalSum")}
             </span>
             <span className="text-xl font-bold text-black">
               ₴

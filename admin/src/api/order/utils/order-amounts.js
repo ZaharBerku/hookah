@@ -26,6 +26,7 @@ const lineAmountsKop = (item) => {
 
 const packingKopOf = (items) => {
   for (const item of items ?? []) {
+    if (item?.quantity > 0 && item?.salePricing?.packingKop > 0) return item.salePricing.packingKop;
     const promo = item?.promoPricing;
     if (item?.quantity > 0 && promo?.status === "cost" && promo.packingKop > 0) return promo.packingKop;
   }

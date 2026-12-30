@@ -751,6 +751,7 @@ const orderViewOf = async (strapi, { id, order, originalItems }, db) => {
       discount: Number(line?.discount) || 0,
       ...(line?.promoPricing && { promoPricing: line.promoPricing }),
       ...(line?.salePricing && { salePricing: line.salePricing }),
+      ...(now?.packingPending && { packingPending: true }),
       ...(now?.salePricing && { currentPricing: {
         price: now.price, discount: now.discount, salePricing: now.salePricing, promoPricing: now.promoPricing,
       } }),

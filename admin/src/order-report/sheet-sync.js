@@ -357,6 +357,7 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     const order = await loadOrder(strapi, db, orderId);
     if (!order) return { income: "missing" };
     const sale = await reportSale(strapi, db, order);
+    if (sale?.deferred) return { income: "deferred" };
     const view = await loadOrderView(strapi, order.id, db);
     const changes = await loadChanges(strapi, db, order.id);
     const entries = positionRows(order, view);
@@ -365,7 +366,8 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     const purchasePrices = sale ? null : await loadPurchasePrices(strapi, db, productIds);
     const { packingFee: fee } = readOrderReportConfig(strapi);
     const packingFee = sale ? sale.portion.storePackingKop / 100 : fee > 0 && (await shipsFromKalyanchik(strapi, db, shippedProductIds(order))) ? fee : 0;
-    const { live, positions } = await collectedPositions(strapi, db, order, sale?.payments);
+    const { live, positions, received: parcels } = await collectedPositions(strapi, db, order, sale?.payments, sale?.privateTerms.parcels);
+    if (parcels) sale.received = parcels;
     const confirmed = new Set(live || sale ? positions : []);
     const received = ACTIVE.includes(order.orderStatus) || sale?.money.awaitingPaymentVerification
       ? products.filter((entry) => entry.quantity > 0 && confirmed.has(entry.position)) : [];

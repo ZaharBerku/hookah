@@ -1,6 +1,7 @@
 "use strict";
 
-const { dispatchHeld, recordCarrierProgress, retireTrackedProposal, verifiedHandoff } = require("../order-portal/fulfillment");
+const { currentSale, dispatchHeld, recordCarrierProgress, retireTrackedProposal, verifiedHandoff } = require("../order-portal/fulfillment");
+const { packingAssignment } = require("./packed");
 const { REPLIES } = require("../order-telegram/texts");
 const { SHIPPING_FIELDS } = require("../order-portal/recipient");
 
@@ -167,19 +168,28 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
     if (command.kind !== "remove" && !ACTIVE.includes(status)) {
       return reject(status === STATUS.cancelled ? replies.closed : replies.inactive);
     }
+    const assigning = ["add", "replace", "positions", "total"].includes(command.kind);
+    const sale = assigning ? await currentSale(strapi, context) : null;
+    const parcels = sale?.privateTerms.parcels;
+    let binding;
+    if (parcels) {
+      binding = await packingAssignment(strapi, context, state.shipments, command, parcels);
+      if (!binding) return reject(replies.packing);
+    }
     if (command.positions) {
       if (matchesPost && !(await matchesPost({
         id: orderId, orderStatus: status, order: row[orders.columns.order], originalItems: row[orders.columns.originalItems],
       }))) return reject(mismatch);
-      const problem = validatePositions(row, orders.columns, state.shipments, command);
+      const problem = !parcels && validatePositions(row, orders.columns, state.shipments, command);
       if (problem) return problem;
       if (state.shipments.some(({ slot, ttn }) => slot === command.slot && ttn === command.ttn)) {
         command = { ...command, kind: "positions" };
       }
     }
-    if (["add", "replace"].includes(command.kind) && await dispatchHeld(strapi, context)) {
+    if (["add", "replace"].includes(command.kind) && await dispatchHeld(strapi, context, sale)) {
       return reject(REPLIES.dispatchHeld);
     }
+    if (binding) command = { ...command, positions: binding.positions };
     const check = await validate(trx, state, command, recipient, now, order, unchecked);
     if (check.outcome) return check;
     if (check.summary && !confirming) {
@@ -190,6 +200,7 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
     }
     const result = await mutate(trx, orderId, state, command, recipient, order);
     if (result.outcome === "tracking") {
+      await binding?.save();
       if (["remove", "total", "replace", "verify"].includes(command.kind)) {
         const shipments = command.kind === "verify"
           ? state.shipments.map((entry) => entry.slot === command.slot ? { ...entry, confirmedFor: recipient } : entry)

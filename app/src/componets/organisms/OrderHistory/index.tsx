@@ -57,6 +57,19 @@ function Summary({ order }: { order: Item }) {
             · {t("moreItems", { count: order.itemCount - order.items.length })}
           </>
         )}
+        {order.money.packingState === "estimated" && (
+          <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+            <span>
+              {t("packingEstimate")} <Money value={packingKop} />
+            </span>
+            <span>
+              {t("estimatedTotal")} <Money value={totalKop} />
+            </span>
+          </span>
+        )}
+        {order.money.packingState === "unknown" && (
+          <span className="block">{t("packingUnknown")}</span>
+        )}
         {packingKop !== null && !pricePending(order.money) && (
           <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
             <span>

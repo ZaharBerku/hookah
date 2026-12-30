@@ -254,7 +254,8 @@ function buildReportAmounts(order, snapshot, received, payments = [], overrides 
   const goodsCostKop = cancelled ? 0 : part.lines.reduce((sum, line) =>
     sum === null || !kop(line.purchaseKop) || !line.purchaseKop ? null : sum + line.purchaseKop * line.quantity, 0);
   const charged = received == null || part.storePackingKop || part.packingKop;
-  const packingCostKop = charged ? paid.packingCostKop ?? (cancelled ? 0 : overrides.packingKop ?? part.storePackingKop) : 0;
+  const packingCostKop = snapshot.privateTerms.parcels ? part.storePackingKop :
+    charged ? paid.packingCostKop ?? (cancelled ? 0 : overrides.packingKop ?? part.storePackingKop) : 0;
   // A return made before a price cut can already cover part of the difference.
   const creditKop = Math.max(paid.adjustmentKop, paid.paidKop - snapshot.quote.totalKop);
   const returnsKop = Math.max(0, paid.refundedKop - creditKop);

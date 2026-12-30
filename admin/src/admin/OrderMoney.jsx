@@ -4,6 +4,7 @@ import { useDispatch } from "react-redux";
 import { Button, Field, Flex, SingleSelect, SingleSelectOption, TextInput, Typography } from "@strapi/design-system";
 import { adminApi, useFetchClient, useForm, useRBAC } from "@strapi/strapi/admin";
 import { orderAmountKop, paymentIssue } from "./order-form.mjs";
+import { OrderPacking } from "./OrderPacking";
 import { orderMessage } from "./order-translations";
 
 const permissions = [{ action: "admin::customer-account.payments" }];
@@ -23,11 +24,13 @@ function Settlement({ documentId, revision }) {
   const [packing, setPacking] = useState("");
   const [notice, setNotice] = useState();
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [review, setReview] = useState(null);
   const print = (kop) => kop == null ? t("unknown") : formatNumber(kop / 100, { style: "currency", currency: "UAH" });
 
   useEffect(() => {
     let active = true;
+    setEditing(false);
     setReview(null);
     post(endpoint, { documentId }).then(
       ({ data }) => { if (active) setView(data.data); },
@@ -58,7 +61,9 @@ function Settlement({ documentId, revision }) {
   const undo = kind.startsWith("undo");
   const amountKop = orderAmountKop(amount);
   const packingKop = packing.trim() ? orderAmountKop(packing) : undefined;
-  const valid = undo ? kind === "undoRefund" ? money.refundedKop > 0 : money.paidKop > 0 && !money.refundedKop
+  const byParcel = view.packing?.personal || view.packing?.parcels.length;
+  const held = byParcel && (!view.packing.checked || view.packing.proposedTotalKop != null);
+  const valid = kind === "payment" && held ? false : undo ? kind === "undoRefund" ? money.refundedKop > 0 : money.paidKop > 0 && !money.refundedKop
     : amountKop !== null && (kind === "packingCost" || (amountKop > 0 &&
       (kind === "payment" ? amountKop <= money.collectibleKop : amountKop <= money.netReceivedKop &&
         (packingKop === undefined || (packingKop !== null && packingKop <= amountKop)))));
@@ -68,12 +73,15 @@ function Settlement({ documentId, revision }) {
     setPacking("");
     setNotice(null);
   };
-  const save = async () => {
-    if (!valid || busy || modified || !review) return;
+  const save = async (command) => {
+    if (!command || busy || modified) return;
     setBusy(true);
     try {
-      const { data } = await post(endpoint, review);
-      setView(data.data);
+      const { data } = await post(endpoint, command);
+      if (view.packing || !data.data.money) {
+        setEditing(false);
+        reload();
+      } else setView(data.data);
       select("payment");
       setNotice("saved");
       dispatch(adminApi.util.invalidateTags([{ type: "Document", id: "api::order.order_" + documentId }]));
@@ -116,10 +124,16 @@ function Settlement({ documentId, revision }) {
       </Flex>
       {money.awaitingPaymentVerification && <Typography role="status">{t("verify")}</Typography>}
       {notice && <Typography role="status" textColor={notice === "saved" ? "success700" : "danger600"}>{t(notice)}</Typography>}
+      {view.packing && !editing && !review && <Button type="button" variant="tertiary" disabled={busy} onClick={reload}>{t("reload")}</Button>}
+      {view.packing && <OrderPacking key={view.revision} view={view} disabled={modified || busy || !!review}
+        editing={editing} setEditing={setEditing} t={t} print={print}
+        submit={(kind, parcels) => save({ documentId, kind, expectedRevision: view.revision, actionId: crypto.randomUUID(), parcels })} />}
+      {modified && <Typography role="status">{t("unsaved")}</Typography>}
+      {!editing && <>
       <Field.Root name="paymentOperation">
         <Field.Label>{t("operation")}</Field.Label>
         <SingleSelect value={kind} onChange={select} disabled={busy || !!review}>
-          {operations.map((value) => <SingleSelectOption key={value} value={value}>{t(value)}</SingleSelectOption>)}
+          {operations.filter((value) => !byParcel || value !== "packingCost").map((value) => <SingleSelectOption key={value} value={value}>{t(value)}</SingleSelectOption>)}
         </SingleSelect>
       </Field.Root>
       {!undo && field(kind === "packingCost" ? "totalCost" : "amount", amount, setAmount)}
@@ -128,12 +142,11 @@ function Settlement({ documentId, revision }) {
         <Typography textColor="neutral700">{t("advance")}</Typography>
       )}
       {undo && <Typography>{t("correction")}</Typography>}
-      {modified && <Typography role="status">{t("unsaved")}</Typography>}
       {!valid && (amount || undo) && <Typography role="alert" textColor="danger600">{t("invalid")}</Typography>}
       {review ? (
         <>
           <Typography role="status">{t(kind)} · {print(undo ? money[kind === "undoRefund" ? "refundedKop" : "paidKop"] : amountKop)}</Typography>
-          <Button type="button" onClick={save} loading={busy} disabled={modified || !valid}>{t("confirm")}</Button>
+          <Button type="button" onClick={() => save(review)} loading={busy} disabled={modified || !valid}>{t("confirm")}</Button>
           <Button type="button" variant="tertiary" onClick={() => setReview(null)} disabled={busy}>{t("cancel")}</Button>
         </>
       ) : (
@@ -142,6 +155,7 @@ function Settlement({ documentId, revision }) {
           ...(!undo && { amountKop }), ...(kind === "refund" && { packingKop }),
         })}>{t("review")}</Button>
       )}
+      </>}
     </Flex>
   );
 }

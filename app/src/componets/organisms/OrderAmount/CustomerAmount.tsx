@@ -104,7 +104,10 @@ export const CustomerAmount = observer(
           {item.packingState === "unknown" && <span>{m.unknownPacking}</span>}
           {Boolean(item.packingKop) && (
             <span>
-              {t("labels.goods")} {money(item.goodsKop)} · {m.onePacking}{" "}
+              {t("labels.goods")} {money(item.goodsKop)} ·{" "}
+              {item.packingState === "estimated"
+                ? m.packingEstimate
+                : m.onePacking}{" "}
               {money(item.packingKop!)}
             </span>
           )}
@@ -119,7 +122,9 @@ export const CustomerAmount = observer(
     const codeApplied =
       promo.cost &&
       (quote.choice === "code" ||
-        (quote.choice === "personal" && quote.canSubmit));
+        (quote.choice === "personal" &&
+          !quote.excludesCostCode &&
+          quote.canSubmit));
     return (
       <div className="ph-no-capture flex flex-col gap-4 text-sm tabular-nums">
         {personal.changed && (
@@ -155,7 +160,9 @@ export const CustomerAmount = observer(
                   className="mt-1 size-4 shrink-0 accent-primary-text"
                   name={name}
                   value={item.choice}
-                  checked={quote.choice === item.choice}
+                  checked={
+                    !personal.needsChoice && quote.choice === item.choice
+                  }
                   onChange={() => personal.choose(item.choice)}
                 />
                 <span className="min-w-0 flex-1 flex flex-col gap-1 break-words">
@@ -167,11 +174,16 @@ export const CustomerAmount = observer(
                         : money(item.totalKop)}
                     </span>
                   </span>
-                  {item !== quote && comparison(item)}
+                  {(item !== quote || personal.needsChoice) && comparison(item)}
                 </span>
               </label>
             ))}
           </fieldset>
+        )}
+        {personal.needsChoice && (
+          <p role="status" className="font-medium">
+            {m.selectTerms}
+          </p>
         )}
         {showItems && (
           <ul className="flex flex-col gap-3">
@@ -207,7 +219,12 @@ export const CustomerAmount = observer(
           {row(t("labels.goods"), money(quote.goodsKop))}
           {quote.packingKop !== null &&
             quote.packingKop > 0 &&
-            row(m.onePacking, money(quote.packingKop))}
+            row(
+              quote.packingState === "estimated"
+                ? m.packingEstimate
+                : m.onePacking,
+              money(quote.packingKop)
+            )}
           {quote.packingKop === null && (
             <div>
               <dt className="sr-only">{t("labels.packing")}</dt>
@@ -230,6 +247,25 @@ export const CustomerAmount = observer(
             <p role="status" className="text-accent-content">
               {quote.packingKop ? m.packingOffset : m.noReduction}
             </p>
+          )}
+        {(quote.packingState === "estimated" ||
+          quote.packingState === "unknown") &&
+          !personal.needsChoice && (
+            <div className="flex flex-col gap-2">
+              <p>{m.actualPacking}</p>
+              <p>{m.packingApproval}</p>
+              {quote.totalKop !== null &&
+                options.some(
+                  (item) =>
+                    item.choice === "ordinary" &&
+                    item.totalKop !== null &&
+                    item.totalKop < quote.totalKop!
+                ) && (
+                  <p role="status" className="font-medium">
+                    {m.preferOrdinary}
+                  </p>
+                )}
+            </div>
           )}
         {!quote.canSubmit && (
           <p role="status" className="font-medium text-accent-content">

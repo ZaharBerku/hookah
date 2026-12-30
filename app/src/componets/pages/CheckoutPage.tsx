@@ -208,7 +208,11 @@ function useOrder({
     void refetchProductsInTheCart();
   };
 
-  const handleSubmit = async (values: CheckoutFormValues, save: boolean) => {
+  const handleSubmit = async (
+    values: CheckoutFormValues,
+    save: boolean,
+    { noCall, paymentMethod }: ReturnType<typeof usePackingPreferences>
+  ) => {
     if (isSubmitting.current || (session && !session.current())) return;
     let saved = attempt.current ?? readPendingOrder();
     const pending = unresolvedOrder(saved);
@@ -293,6 +297,12 @@ function useOrder({
           ? ({
               version: 2,
               contactMode: "call",
+              ...(!pending &&
+                (quote?.packingState === "estimated" ||
+                  quote?.packingState === "unknown") && {
+                  contactMode: noCall ? ("noCall" as const) : ("call" as const),
+                  paymentMethod
+                }),
               ...(consent() ?? { expectedTotal })
             } as const)
           : undefined;
@@ -529,13 +539,17 @@ function useOrder({
         const total = receipt && Math.round(receipt.value * 100);
         const showReceipt =
           pending || basketChanged || keepPromo || result.replayed;
-        const confirmation =
-          showReceipt &&
-          receipt &&
-          isOrderId(receipt.transaction_id) &&
-          total !== null &&
-          Number.isSafeInteger(total) &&
-          total / 100 === receipt.value
+        const reservation =
+          orderRef &&
+          ["estimated", "unknown"].includes(result.receipt?.packingState);
+        const confirmation = reservation
+          ? messagesForRead.reserved
+          : showReceipt &&
+              receipt &&
+              isOrderId(receipt.transaction_id) &&
+              total !== null &&
+              Number.isSafeInteger(total) &&
+              total / 100 === receipt.value
             ? t("CheckOut.earlierOrder", {
                 orderId: receipt.transaction_id,
                 total: formatKop(total)
@@ -545,7 +559,14 @@ function useOrder({
               : undefined;
         const summary =
           confirmation || basketChanged
-            ? { confirmation, basketChanged }
+            ? {
+                confirmation,
+                basketChanged,
+                ...(reservation &&
+                  (result.noCall || (!result.replayed && noCall)) && {
+                    noCall: true
+                  })
+              }
             : undefined;
         if (
           account &&
@@ -718,6 +739,59 @@ function focusReview(element: HTMLDivElement | null) {
   element.scrollIntoView({ block: "center" });
 }
 
+function usePackingPreferences() {
+  const [paymentMethod, setPaymentMethod] = useState<"cod" | "transfer">("cod");
+  const [noCall, setNoCall] = useState(false);
+  return { paymentMethod, setPaymentMethod, noCall, setNoCall };
+}
+
+const PackingPreferences = observer(
+  ({ order }: { order: ReturnType<typeof usePackingPreferences> }) => {
+    const { cart } = useStores();
+    const messagesForRead = useCheckoutReadMessages();
+    const state = cart.personal?.quote?.packingState;
+    if (state !== "estimated" && state !== "unknown") return null;
+    return (
+      <fieldset className="min-w-0 border-t border-secondary pt-2">
+        <legend className="font-bold">{messagesForRead.paymentMethod}</legend>
+        {(["cod", "transfer"] as const).map((method) => (
+          <label
+            key={method}
+            className="flex min-h-11 cursor-pointer items-center gap-3"
+          >
+            <input
+              type="radio"
+              name="paymentMethod"
+              value={method}
+              checked={method === order.paymentMethod}
+              onChange={() => order.setPaymentMethod(method)}
+              className="size-4 accent-primary-text"
+            />
+            {messagesForRead[method]}
+          </label>
+        ))}
+        <p className="text-sm text-black/70">
+          {order.paymentMethod === "transfer"
+            ? messagesForRead.transferInfo
+            : messagesForRead.codInfo}
+        </p>
+        <label className="mt-2 flex min-h-11 cursor-pointer items-center gap-3">
+          <input
+            type="checkbox"
+            className="size-4 accent-primary-text"
+            checked={order.noCall}
+            onChange={(event) => order.setNoCall(event.target.checked)}
+          />
+          {messagesForRead.noCall}
+        </label>
+        {order.noCall && (
+          <p className="text-sm">{messagesForRead.noCallInfo}</p>
+        )}
+      </fieldset>
+    );
+  }
+);
+
 function CheckoutForm({
   notices,
   account,
@@ -731,6 +805,7 @@ function CheckoutForm({
   const locale = useLocale();
   const messagesForRead = useCheckoutReadMessages();
   const [save, setSave] = useState(false);
+  const preferences = usePackingPreferences();
   const submitButton = useRef<HTMLButtonElement>(null);
   const buyer = customer?.status === "ready" ? customer : null;
 
@@ -748,7 +823,7 @@ function CheckoutForm({
 
   const formik = useFormik({
     initialValues: initialCheckoutValues,
-    onSubmit: (values) => handleSubmit(values, save),
+    onSubmit: (values) => handleSubmit(values, save, preferences),
     validationSchema
   });
   const locked = sending || formik.isSubmitting;
@@ -830,6 +905,9 @@ function CheckoutForm({
               setSave(false);
             }}
           />
+          {buyer && !hasPendingOrder && (
+            <PackingPreferences order={preferences} />
+          )}
           {buyer && account && (
             <NextIntlClientProvider
               locale={locale}

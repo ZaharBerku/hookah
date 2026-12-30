@@ -6,6 +6,9 @@ const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amoun
 const { readProducts, isEligible } = require("../customer-account/eligibility");
 const { purchaseOf, costIssue } = require("../customer-account/purchase");
 const { withEligibilityAccess } = require("../customer-account/types");
+const { readOrderReportConfig } = require("../order-report/settings");
+const { kalyanchikDocuments } = require("../order-report/suppliers");
+const { calculatePacking, atCost } = require("./packing");
 const { hash } = require("./types");
 
 function freezePromo(strapi, promo) {
@@ -31,8 +34,13 @@ async function variants(strapi, items, rows, trx) {
 
 async function inputs(strapi, { trx, lock }, items, rows, rule, promo) {
   const reviews = await variants(strapi, items, rows, lock ? trx : undefined);
-  const codes = promo?.terms && await costOrderItems(strapi, trx ?? strapi.db.connection, items, rows, buildOrderItems(items), promo.terms);
+  const db = trx ?? strapi.db.connection;
+  const supplied = (rule?.mode === "at_cost" || promo?.terms) &&
+    await kalyanchikDocuments(strapi, db, items.map(({ product }) => product.documentId));
+  const codes = promo?.terms && await costOrderItems(strapi, db, items, rows, buildOrderItems(items), promo.terms, supplied);
+  const rate = supplied && readOrderReportConfig(strapi).packingFee * 100;
   return items.map(({ product }, i) => ({
+    ...(supplied && { storePackingKop: supplied.has(product.documentId) ? rate : 0 }),
     ...purchaseOf(product, rows), eligible: isEligible(reviews[i].product, rule, reviews[i].eligibility),
     variantKey: reviews[i].variantKey, eligibilityVersion: reviews[i].eligibility?.version ?? null,
     code: codes?.[i] ?? null,
@@ -90,6 +98,10 @@ function priceLines(items, promo, rule, eligibility, offset = 0) {
       exception: selected.exception ?? state.exception, source: selected.source,
       notice: selected.notice ?? null, comparisonUnitKop: selected.comparisonUnitKop ?? null,
       originalPrice: base.price, productDiscount: base.discount,
+      ...(state.storePackingKop !== undefined && { storePackingKop: state.storePackingKop }),
+      ...(rule?.mode === "at_cost" && {
+        ordinary: { price: base.price, discount: (discounted ?? base).discount, source: discounted ? "promo" : base.discount ? "product" : "base" },
+      }),
     });
     return {
       ...selected.line, lineId, salePricing: { exact, unitKop: agreed, baseKop: Math.round(base.price * 100) },
@@ -123,12 +135,16 @@ function summarize(order, decisions) {
     }
     return { lineId, compositeId, quantity, unitKop, lineKop, benefitLabel: decision.source, notice: decision.notice };
   });
-  const unknown = lines.some(({ benefitLabel }) => benefitLabel === "at_cost");
-  const packingKop = unknown ? null : packingKopOf(order);
+  if (lines.some(atCost)) {
+    const eligible = new Set(lines.filter(atCost).map(({ lineId }) => lineId));
+    const estimate = decisions.find((line) => eligible.has(line.lineId) && line.storePackingKop)?.storePackingKop;
+    return { lines, goodsKop, savingsKop, personalSavingsKop, ...calculatePacking(lines, undefined, estimate) };
+  }
+  const packingKop = packingKopOf(order);
   return {
     lines, goodsKop, savingsKop, personalSavingsKop,
-    packingState: unknown ? "unknown" : packingKop ? "fixed" : "none",
-    packingKop, totalKop: unknown ? null : goodsKop + packingKop,
+    packingState: packingKop ? "fixed" : "none",
+    packingKop, totalKop: goodsKop + packingKop,
   };
 }
 
@@ -140,7 +156,7 @@ function selection(items, promo, rule, eligibility, requested) {
     const appliedRule = kind === "personal" ? rule : null;
     const appliedPromo = promo?.terms && (kind === "ordinary" || (conflict && appliedRule)) ? null : promo;
     const { order, decisions } = priceLines(items, appliedPromo, appliedRule, eligibility);
-    const value = { choice: kind, canSubmit: appliedRule?.mode !== "at_cost", ...summarize(order, decisions) };
+    const value = { choice: kind, canSubmit: true, ...(conflict && appliedRule && { excludesCostCode: true }), ...summarize(order, decisions) };
     return { value, order, decisions, appliedPromo, appliedRule };
   });
   const { value, order, decisions, appliedPromo, appliedRule } = options.find((entry) => entry.value.choice === choice);
@@ -186,7 +202,7 @@ async function addedPricing(strapi, trx, products, rows, sale) {
 }
 
 function revisedPricing(sale, nextLines, additions, reason) {
-  const { privateTerms, quote } = sale;
+  const { quote, privateTerms: { parcels, ...privateTerms } } = sale;
   const lines = privateTerms.lines.concat(additions);
   const applicable = nextLines.reduce((total, line) => {
     const terms = lines[line.lineId - 1];
@@ -194,7 +210,11 @@ function revisedPricing(sale, nextLines, additions, reason) {
   }, 0);
   const minimumLost = Boolean(privateTerms.promo && applicable < privateTerms.promo.minAmount &&
     (privateTerms.minimumLost || reason === "client_refused"));
-  const order = nextLines.map((line) => {
+  const order = nextLines.map(({ packingPending, ...line }) => {
+    if (line.salePricing?.packingKop !== undefined) {
+      const { packingKop, ...salePricing } = line.salePricing;
+      line = { ...line, salePricing };
+    }
     if (!privateTerms.promo) return line;
     const terms = lines[line.lineId - 1];
     const { price, discount, salePricing, promoPricing } = minimumLost ? terms.withoutCode : terms.withCode;
@@ -204,10 +224,36 @@ function revisedPricing(sale, nextLines, additions, reason) {
     return current;
   });
   const prices = minimumLost ? lines.map((line) => ({ ...line, ...line.withoutCode })) : lines;
+  const value = summarize(order, prices);
+  if (["estimated", "unknown"].includes(value.packingState)) order[0].packingPending = true;
   return {
-    order, quote: { pricingVersion: 1, choice: quote.choice, minimumLost, ...summarize(order, prices) },
+    order, quote: { pricingVersion: 1, choice: quote.choice, minimumLost, ...value,
+      ...((parcels || quote.requiresCheck) && { requiresCheck: true }) },
     privateTerms: { ...privateTerms, lines, minimumLost },
   };
 }
 
-module.exports = { inputs, variants, freezePromo, priceLines, summarize, selection, ruleTerms, agreement, addedPricing, revisedPricing };
+function ordinaryPricing({ quote, order, privateTerms }) {
+  const lines = privateTerms.lines.map((line) => {
+    const price = ({ price, discount, source }) => {
+      const { unitKop } = lineAmountsKop({ price, discount, quantity: 1 });
+      return { price, discount, source, notice: null, comparisonUnitKop: null,
+        salePricing: { exact: false, unitKop, baseKop: Math.round(price * 100) } };
+    };
+    const regular = price({ price: line.originalPrice, discount: line.productDiscount, source: line.productDiscount ? "product" : "base" });
+    const standard = price(line.ordinary);
+    return { ...line, source: standard.source, notice: null, withCode: standard, withoutCode: regular };
+  });
+  const prices = lines.map((line) => quote.minimumLost ? line.withoutCode : line.withCode);
+  const items = order.map((line) => {
+    const { price, discount, salePricing } = prices[line.lineId - 1];
+    return { ...line, price, discount, salePricing };
+  });
+  const decisions = lines.map((line, i) => ({ ...line, ...prices[i] }));
+  return {
+    order: items, privateTerms: { ...privateTerms, rule: null, lines },
+    quote: { pricingVersion: 1, choice: "ordinary", minimumLost: !!quote.minimumLost, requiresCheck: true, ...summarize(items, decisions) },
+  };
+}
+
+module.exports = { inputs, variants, freezePromo, priceLines, summarize, selection, ruleTerms, agreement, addedPricing, revisedPricing, ordinaryPricing };

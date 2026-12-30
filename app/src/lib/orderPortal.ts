@@ -68,7 +68,18 @@ export const protectedCheckout = (submit: boolean) => {
       expectedTotal: orderAmount,
       promoQuoteId: promoQuoteId.optional()
     }),
-    base.extend(pricingConsent.shape).refine(validConsent)
+    base
+      .extend({
+        ...pricingConsent.shape,
+        contactMode: z.enum(["call", "noCall"]),
+        paymentMethod: z.enum(["cod", "transfer"]).nullish()
+      })
+      .refine(validConsent)
+      .refine(
+        (data) =>
+          ["estimated", "unknown"].includes(data.packingState) ||
+          (data.contactMode === "call" && data.paymentMethod == null)
+      )
   ]);
 };
 
@@ -99,12 +110,27 @@ const inputSchemas = {
           .strict(),
         z
           .object({
+            kind: z.literal("paymentDetails"),
+            ref: secret,
+            expectedRevision: z.number().int().positive(),
+            sessionVersion: z.string().min(1).max(100),
+            intent: z.enum(["copy", "view"])
+          })
+          .strict(),
+        z
+          .object({
             kind: z.literal("decideProposal"),
             ref: secret,
             expectedRevision: z.number().int().positive(),
             sessionVersion: z.string().min(1).max(100),
             proposalId: secret,
-            decision: z.enum(["accept", "decline"])
+            decision: z.enum([
+              "accept",
+              "decline",
+              "ordinary",
+              "change",
+              "cancel"
+            ])
           })
           .strict(),
         z
@@ -130,6 +156,11 @@ const view = z.object({
   revision: z.number().int().positive(),
   contentRevision: z.number().int().positive(),
   allowedActions: z.array(z.enum(["issueTransferCode", "cancelTransfer"]))
+});
+const paymentDetails = z.object({
+  details: z.string().trim().min(1),
+  amountKop: z.number().int().positive().safe(),
+  revision: z.number().int().positive()
 });
 const outputs = {
   session: z.object({ expiresAt, idempotencyKey: attemptKey.optional() }),
@@ -236,7 +267,7 @@ export const orderOperation =
     const customer = orderCustomer(request);
     const customerAction =
       operation === "action" &&
-      ["decideProposal", "claimPurchase"].includes(
+      ["decideProposal", "claimPurchase", "paymentDetails"].includes(
         (raw.command as { kind: string }).kind
       );
     if (customerAction && !orderPortalEnabled()) return accountError(404);
@@ -281,7 +312,10 @@ export const orderOperation =
           ? raw.kind === "detail"
             ? orderDetail
             : orderList
-          : outputs[operation];
+          : operation === "action" &&
+              (raw.command as { kind: string }).kind === "paymentDetails"
+            ? paymentDetails
+            : outputs[operation];
       const response = privateJson(schema.parse(body));
       if (establishing) guest?.commit(response);
       return response;

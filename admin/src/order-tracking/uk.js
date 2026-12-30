@@ -156,7 +156,7 @@ const detailAlternative = new RegExp(
   String.raw`${hoursBeforePickup}(?=${pickupNoun.source}(?!\p{L}))|${typedAlternative}`, "iu");
 const pickupSeparator = String.raw`(?:[,;](?:\s*${conjunction.source}\s)?|\s${conjunction.source}\s)`;
 const bankBranch = /^\s*банк[уа]?(?!\p{L})/iu;
-const civicNumber = /\p{L}[\s,]+\d+\p{L}?[.,;]?$/u;
+const civicNumber = /\p{L}[\s,]+\d+([- ]?\p{L}|\/\d+)?[.,;]?$/u;
 const headingNumber = new RegExp(String.raw`^${pickupLink}(${numberMarker.source}\s*)?([1-9]\d{0,5})(?=$|[\s,;:./()])`, "iu");
 const followingPickup = new RegExp(
   String.raw`^(?:\s+${orderBrand.source})?\s*(${pickupSeparator}|[/.])\s*(?:${hoursBeforePickup})?` +
@@ -171,7 +171,8 @@ const pickupAlternative = (text) => {
   if (bankBranch.test(tail)) return { noun, landmark: true };
   const number = point.match(/\d+/u)[0];
   const detail = secondaryNumber(number + tail) || openingHours.test(number + tail);
-  return { noun, kind: noun && pickupKind(pickupLabel(noun)), number: detail ? null : number };
+  const standalone = !/\p{L}/u.test(separator) && !tail.trim();
+  return { noun, kind: noun && pickupKind(pickupLabel(noun)), number: detail ? null : number, standalone };
 };
 const distinctPickup = (next, kind, first) => next &&
   ((next.number && next.number !== first) || (next.kind && next.kind !== kind));
@@ -189,8 +190,9 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const kind = pickupKind(pickupLabel(noun));
   const detail = afterQualifier(right, competing);
   const description = right.replace(/^\(?\s*/u, "");
+  const marked = explicitNumber.test(description);
   const unexplained = /^\p{L}/u.test(description) && /\d/u.test(description) &&
-    !explicitNumber.test(description) && !orderStreet.test(description);
+    !marked && !orderStreet.test(description);
   const match = !trailingHours.test(left) && precedingNumber.exec(left);
   const [, place = left, numbers = "", comma] = match || [];
   const numberedDetail = numberedAccess.test(description);
@@ -211,22 +213,26 @@ const separateDescribedPoint = (value, isOrderCity) => {
     calendarStreet.exec(address)?.[0] === address);
   const separatedNumber = /[,;:]\s*$/u.test(left.slice(0, left.lastIndexOf(numbers)));
   const after = headingNumber.exec(suffix);
-  const civic = civicNumber.test(place);
-  const possibleHouse = house || (!anchored && !(civic && separatedNumber));
+  const civic = !allDay.test(place) && civicNumber.exec(place.trimEnd());
+  const afterCivic = civic && (separatedNumber || civic[1]);
+  const possibleHouse = house || (!anchored && !afterCivic);
   const earlier = brand || /[№#]\s*\d/u.test(place) || (!street && /\d/u.test(place) && !civic);
+  const numberedPlace = !marked && /^(\D+?)(?:[№#]\s*|\s)\d/u.exec(description);
   const locationDetail = nextPoint?.landmark || landmark.test(right) || nearby.test(description) ||
-    bankBranch.test(right.replace(namedPickup, ""));
+    bankBranch.test(right.replace(namedPickup, "")) || (numberedPlace && locationNumberPrefix.test(numberedPlace[1]));
   const single = kind && !earlier && !multiple;
   let own;
   if (single && after && !openingHours.test(right)) {
     const [, marker, first] = after;
     const tail = suffix.slice(after[0].length);
-    const pair = /^\s*\/\s*\d/u.test(tail);
+    const spacedSlash = /^\s+\/\s+/u.exec(tail);
+    const spacedDetail = spacedSlash && qualifier(tail.slice(spacedSlash[0].length))?.trim() === "";
+    const pair = !spacedDetail && /^\s*\/\s*\d/u.test(tail);
     if (pair && !marker && match && possibleHouse) return { uncertain: true };
     const bound = !match || (possibleHouse && (marker || comma));
     if (bound && (pair ? marker : !secondaryNumber(first + tail, !!marker))) {
       if (distinctPickup(pickupAlternative(tail), kind, first)) return comparison(noun, first);
-      if (!match && (!address || city)) own = first;
+      if (!match && (!address || city || (civic && marker))) own = first;
     }
   } else if (single && match && !comma && !after) {
     const first = numbers.match(/\d+/u)[0];
@@ -235,13 +241,15 @@ const separateDescribedPoint = (value, isOrderCity) => {
       return comparison(noun, first);
     }
     if (possibleHouse && !separatedNumber && locationDetail && !detail?.marker) return { uncertain: true };
-    if (!possibleHouse && !explicitNumber.test(description)) own = first;
+    if (!possibleHouse && !marked) own = first;
+  } else if (single && !match && nextPoint?.kind === kind && nextPoint.standalone) {
+    own = nextPoint.number;
   }
   const fallback = own && { bound: { first: own, kind, numbers: [] }, landmark: locationDetail };
   if (!match) {
     const compoundHouse = orderStreet.test(left) && /\d+(?:\p{L}|\/\d+)[,;]\s*$/u.test(left);
     if (numberedBrand.test(left.replace(unmarkedHours, " ")) || (!compoundHouse && /[№#]\s*\d/u.test(left))) return;
-    if (competing && distinctPickup(nextPoint, kind)) return { uncertain: true };
+    if (competing) return fallback || { uncertain: true };
     if (numberedAccess.test(right) && pickupBeforeAccess(right)) return;
     if (detail?.uncertain) return detail;
     if (detail?.marker) return { heading: pickupLabel(noun) + " " + detail.marker };
@@ -271,7 +279,7 @@ const separateDescribedPoint = (value, isOrderCity) => {
     if (!comma && !house && (afterPlace || afterHouse || (competing && numberedBrand.test(numbers)))) {
       return { heading: prefix + numbers + " " + noun + (competing ? suffix : "") };
     }
-    if (!comma && (house || !anchored) && !separatedNumber) return { uncertain: true };
+    if (!comma && possibleHouse && !separatedNumber) return { uncertain: true };
     return fallback;
   }
   if (!numberedDetail && !dateOrMeasure(description) && !accessClause(description) && !detail) return fallback;
@@ -404,8 +412,9 @@ const warehousePoint = (value, ordered, isOrderCity) => {
   const text = heading.slice(prefix.length);
   const match = /^[№#]?\s*([1-9]\d{0,5})(?=$|[\s;,.()])/u.exec(text);
   if (bound) {
-    const lostType = first === bound.first && (!match || kind !== bound.kind);
-    if (!first || lostType || (parsed.landmark && first !== bound.first)) return bound;
+    const lostType = first === bound.first && (!kind || match?.[1] !== first);
+    const displaced = parsed.landmark && (first !== bound.first || kind !== bound.kind);
+    if (!first || lostType || displaced) return bound;
   }
   if (mixedPickupTypes(heading)) {
     const point = { first, numbers, ambiguous: true };

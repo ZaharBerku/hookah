@@ -1545,8 +1545,14 @@ test("a current branch and contacts suppress both save offers even after localiz
   assert.equal(checkout.saveOffer().available, true);
   values.lastName = profile.lastName;
   values.selectedBranch.value = "other";
+  assert.equal(checkout.saveOffer().available, false);
+  assert.equal(checkout.saveOffer().unverified, true);
+  values.selectedBranch = delivery().warehouseOption(
+    { ...branch, Ref: "other" },
+    "ru"
+  );
   assert.equal(checkout.saveOffer().available, true);
-  values.selectedBranch.value = ref;
+  values.selectedBranch = delivery().warehouseOption(branch, "ru");
   const orderRef = "k".repeat(43);
   checkout.answers.push(
     Response.json({ ok: true, receipt: {}, ref: orderRef })

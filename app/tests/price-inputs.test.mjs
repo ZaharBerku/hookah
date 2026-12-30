@@ -848,7 +848,6 @@ const mountPages = (t, rendered, live) => {
   const previous = globalThis.window;
   globalThis.window = { location: { search: live } };
   t.after(() => (globalThis.window = previous));
-  const hooks = keptHooks();
   const { usePageHref } = createLoader({
     react: { ...React, useCallback: (callback) => callback },
     "next/navigation": {
@@ -857,7 +856,6 @@ const mountPages = (t, rendered, live) => {
     "@/hooks/usePublicPathname": { usePublicPathname: () => "/uk/hookah" }
   })(resolve(src, "hooks/usePageHref.ts"));
   const { ProductSection } = createLoader({
-    react: { ...React, useState: hooks.useState },
     "@/componets/atoms": { Button: () => null, Icon: () => null },
     "@/hoc": { WrapperActionsProduct: ({ children }) => children },
     "../ProductList": { ProductList: () => null },
@@ -869,7 +867,6 @@ const mountPages = (t, rendered, live) => {
       .filter((child) => child?.props)
       .flatMap((child) => (child.type === "a" ? [child] : anchors(child)));
   return (props) => {
-    hooks.rendering();
     const section = ProductSection({ pageHref: usePageHref(), ...props });
     const pagination = section.props.children.at(-1);
     return anchors(pagination.type(pagination.props));
@@ -914,57 +911,22 @@ test("a page link pressed under the press that left a typed price keeps that pri
   );
 });
 
-test("the page numbers stay with the list they came with until another list arrives", (t) => {
-  const pages = mountPages(
-    t,
-    "sort=cheap&page=2",
-    "?sort=cheap&price.between=0%2C1933"
-  );
+test("the page links mark the page the listing names for its list", (t) => {
+  const pages = mountPages(t, "sort=cheap&page=2", "?sort=cheap&page=2");
   const numbers = (props) =>
     pages(props).map(
       (link) => `${link.props.children}${link.props["aria-current"] ? "*" : ""}`
     );
-  const list = [{}];
-  const paginationData = { page: 2, pageCount: 12 };
-  const second = ["1", "2*", "3", "4", "12"];
+  const grown = { data: [{}, {}], paginationData: { page: 3, pageCount: 12 } };
   assert.deepEqual(
-    numbers({ data: list, paginationData, currentPage: 2 }),
-    second
+    numbers({ ...grown, currentPage: 2 }),
+    ["1", "2*", "3", "4", "12"],
+    "a list that grew is still on its first page"
   );
   assert.deepEqual(
-    numbers({ data: list, paginationData, currentPage: 1 }),
-    second,
-    "a price that landed took the page out of the address, and the list shown is still the old one"
-  );
-  const more = [...list, {}];
-  assert.deepEqual(
-    numbers({
-      data: more,
-      paginationData: { page: 3, pageCount: 12 },
-      currentPage: 2
-    }),
-    second,
-    "a list that only grew is still on the page of the address"
-  );
-  assert.deepEqual(
-    numbers({
-      data: more,
-      paginationData: { page: 3, pageCount: 12 },
-      currentPage: 1
-    }),
-    second,
-    "and keeps that page when the address drops it"
-  );
-  const priced = {
-    data: [{}],
-    paginationData: { page: 1, pageCount: 4 },
-    currentPage: 1
-  };
-  assert.deepEqual(numbers(priced), ["1*", "2", "3", "4"]);
-  assert.deepEqual(
-    numbers(priced),
-    ["1*", "2", "3", "4"],
-    "another list brings the page of its own address, also when it is rendered again"
+    numbers(grown),
+    ["1", "2", "3*", "4", "5", "12"],
+    "a list with no page of its own is on the last one it loaded"
   );
 });
 

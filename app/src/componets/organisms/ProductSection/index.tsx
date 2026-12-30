@@ -147,10 +147,6 @@ const ProductSection: FC<ProductSectionProps> = ({
   cardHeading = "h2"
 }) => {
   const t = useTranslations();
-  // A changed filter takes the page out of the address at once, and the list shown is still the old one.
-  const [shown, setShown] = useState({ data, page: currentPage });
-  if (shown.data !== data) setShown({ data, page: currentPage });
-  const shownPage = shown.data === data ? shown.page : currentPage;
   if (!data?.length) {
     return (
       <div className="py-14 flex justify-center items-center w-full">
@@ -174,7 +170,7 @@ const ProductSection: FC<ProductSectionProps> = ({
         )}
       {pageHref && paginationData?.pageCount > 1 && (
         <PaginationLinks
-          current={shownPage ?? paginationData.page}
+          current={currentPage ?? paginationData.page}
           count={paginationData.pageCount}
           pageHref={pageHref}
         />

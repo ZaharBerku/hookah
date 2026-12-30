@@ -163,7 +163,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     queueOrderReport(strapi, orderId);
     if (outcome === "payment") {
       await thumbsUp(messageId);
-      const answer = result.returnedKop ? PAYMENT_REPLIES.returned(result.returnedKop / 100, result.money.refundedKop / 100)
+      const answer = result.returnedKop ? PAYMENT_REPLIES.returned(result)
         : notice === "partial" ? PAYMENT_REPLIES.partial(command.amount, total)
         : notice === "full" ? PAYMENT_REPLIES.full(total) : PAYMENT_REPLIES[notice];
       const lines = [answer, itemsChanged && PAYMENT_REPLIES.itemsChanged, noStatus && PAYMENT_REPLIES.noStatus];

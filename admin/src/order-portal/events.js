@@ -34,7 +34,7 @@ async function advanceProposal(strapi, orderDocumentId, revision, retire) {
   });
 }
 
-async function recordChange(strapi, { trx, row, orders }, kind, actor, { content = false, status, accepting = false } = {}) {
+async function recordChange(strapi, { trx, row, orders }, kind, actor, { content = false, status, accepting = false, receipt } = {}) {
   const c = orders.columns;
   if (row[c.checkoutVersion] !== 2) return;
   const revision = row[c.revision] + 1;
@@ -52,7 +52,7 @@ async function recordChange(strapi, { trx, row, orders }, kind, actor, { content
     const retire = kind === "items" || isBasketClosed(row[c.orderStatus]) || isBasketClosed(status);
     await advanceProposal(strapi, documentId, revision, retire);
   }
-  await recordEvent(strapi, { documentId, orderStatus: status ?? row[c.orderStatus], revision, contentRevision }, kind, actor);
+  await recordEvent(strapi, { documentId, orderStatus: status ?? row[c.orderStatus], revision, contentRevision }, kind, actor, receipt);
 }
 
 async function recordEdit(strapi, context, data, { status, statusChanged, reasonChanged, itemsChanged, actor }) {

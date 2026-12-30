@@ -1,11 +1,11 @@
 "use strict";
 
 const { tableOf } = require("../api/order/utils/order-tables");
-const { ACTIVE } = require("../api/order/utils/order-domain");
+const { STATUS } = require("../api/order/utils/order-domain");
 const { withCustomerAccess } = require("../customer-account/types");
 const { SHIPMENTS } = require("../order-tracking/store");
 const { refundEvent } = require("./commerce");
-const { PAYMENT, hash, secret } = require("./types");
+const { EVENT, PAYMENT, hash, secret } = require("./types");
 const { agreedMoney, paymentTarget, paymentTotals, readPayments, finalPrice, kop } = require("./settlement");
 
 const paymentStore = (strapi, work) => withCustomerAccess(() => work(strapi.db.query(PAYMENT)));
@@ -18,9 +18,13 @@ async function paymentState(strapi, context, quote) {
   const order = lockedOrder(context);
   const entries = (await readPayments(strapi, [order])).get(order.documentId);
   const money = agreedMoney(order, quote, entries);
-  const advance = order.paymentMethod === "cod" && ACTIVE.includes(order.orderStatus) &&
+  const advance = order.paymentMethod === "cod" && [STATUS.processing, STATUS.confirmed].includes(order.orderStatus) &&
     money.netReceivedKop > 0 && money.collectibleKop > 0 &&
     !entries.some(({ kind }) => kind === "collection") &&
+    !await withCustomerAccess(() => strapi.db.query(EVENT).findOne({
+      where: { orderDocumentId: order.documentId, $or: [{ kind: "handoff" }, { orderStatus: { $in: [STATUS.shipped, STATUS.done] } }] },
+      select: ["id"],
+    })) &&
     !(await context.trx(SHIPMENTS).where({ order_id: context.orderId }).whereNotNull("collected_for").first("slot"));
   return { order, quote, entries, totals: paymentTotals(entries), money, advance };
 }

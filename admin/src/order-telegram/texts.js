@@ -97,7 +97,15 @@ const PAYMENT_REPLIES = {
   returnBalance: (amount) => `Поверни клієнту решту ${amount} грн. Після повернення напиши 💸.`,
   pricePending: "Суму ще не погоджено. Оплату не записано.",
   undoRefundFirst: "Перевір повернення у картці замовлення. Щоб виправити помилкову позначку повернення, напиши 💸 ні.",
-  returned: (amount, total) => `Повернено ${amount} грн. Загалом повернено ${total} грн.`,
+  returned: ({ returnedKop, adjustmentKop, packingKop, advance, money }) => {
+    const goodsKop = returnedKop - adjustmentKop - packingKop;
+    const parts = [
+      adjustmentKop && `${advance ? "аванс" : "переплата"} ${adjustmentKop / 100} грн`,
+      goodsKop && `за товар ${goodsKop / 100} грн`,
+      packingKop && `за пакування ${packingKop / 100} грн`,
+    ];
+    return `Повернено ${returnedKop / 100} грн (${parts.filter(Boolean).join(", ")}). Загалом повернено ${money.refundedKop / 100} грн.`;
+  },
   edited: "Оплату й повернення не змінено, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
   notAdmin: "Оплату можуть відмічати лише адміни групи.",
   invalidPaid: "Не зрозумів команду. Оплачено повністю: 💳. Зняти позначку: 💳 ні. Часткової передоплати бот не веде. Примітка не може починатися з числа чи містити «не», «немає».",

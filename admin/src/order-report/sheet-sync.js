@@ -282,7 +282,7 @@ const syncLocked = async (strapi, client, {
 
   const incomeWrites = blockWrites(SHEET.income, income.row, income.current, incomeBlocks(cells, sale));
   const payment = { status: cells.status, paid: Boolean(order.paid), refund: order.refund };
-  const partial = collected.length > 0 && (sale ? !sale.money.paid && sale.money.netReceivedKop > 0 : !markedPaid(payment));
+  const partial = collected.length > 0 && (sale ? sale.totals.paidKop > sale.totals.adjustmentKop : !markedPaid(payment));
   const paid = sale ? salePayment(order, sale, income, partial) : paidDecision({ ...payment, cell: income.paid, lastWritten: income.lastPaid, partial, live });
   if (paid.write) {
     incomeWrites.push({ range: writeRange(SHEET.income, "I", income.row, 1), values: [[paid.value]] });
@@ -365,12 +365,8 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     const purchasePrices = sale ? null : await loadPurchasePrices(strapi, db, productIds);
     const { packingFee: fee } = readOrderReportConfig(strapi);
     const packingFee = sale ? sale.portion.storePackingKop / 100 : fee > 0 && (await shipsFromKalyanchik(strapi, db, shippedProductIds(order))) ? fee : 0;
-    const { live, positions } = await collectedPositions(strapi, db, order);
+    const { live, positions } = await collectedPositions(strapi, db, order, sale?.payments);
     const confirmed = new Set(live || sale ? positions : []);
-    if (sale && !confirmed.size) {
-      const last = sale.payments.findLast(({ kind }) => kind === "collection" || kind === "undoPayment");
-      if (last?.kind === "collection") for (const position of last.details.positions) confirmed.add(position);
-    }
     const received = ACTIVE.includes(order.orderStatus) || sale?.money.awaitingPaymentVerification
       ? products.filter((entry) => entry.quantity > 0 && confirmed.has(entry.position)) : [];
     const collected = received.map((entry) => entry.position);

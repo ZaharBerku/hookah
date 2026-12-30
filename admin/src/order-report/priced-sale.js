@@ -24,9 +24,9 @@ async function reportSale(strapi, db, order) {
   const ledger = getTable(strapi, PAYMENT, ["orderDocumentId", "revision", "kind", "amountKop", "details"]);
   const c = ledger.columns;
   const entries = await tableOf(db, ledger).where(c.orderDocumentId, order.documentId)
-    .where(c.revision, "<=", order.revision).orderBy("id").select(c.kind, c.amountKop, c.details);
+    .where(c.revision, "<=", order.revision).orderBy("id").select(c.kind, c.amountKop, c.details, c.revision);
   const payments = entries.map((entry) => ({
-    kind: entry[c.kind], amountKop: entry[c.amountKop], details: parseOrderItems(entry[c.details]),
+    kind: entry[c.kind], amountKop: entry[c.amountKop], details: parseOrderItems(entry[c.details]), revision: entry[c.revision],
   }));
   return {
     ...sale, portion, payments, totals: paymentTotals(payments), shares: new Map(),

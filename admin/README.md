@@ -1063,9 +1063,14 @@ refund or expense already made outside Strapi. It never moves funds.
 - Enter a payment or refund as the **new amount** in UAH. The optional packing portion is
   part of the refund. An excess payment after a price cut is returned first. The packing
   expense field replaces the actual total paid by the shop, including zero.
-- Before the first delivery, leave the packing portion blank when returning a partial
-  cash-on-delivery advance, even in several transfers. For a refund on the goods or
-  packing, enter the packing portion explicitly. Enter **0** for goods alone.
+- Before dispatch, leave the packing portion blank when returning a partial cash-on-delivery
+  advance, even in several transfers. To credit goods or packing instead, enter the packing
+  portion explicitly. Enter **0** for goods alone.
+- Once staff have marked the order shipped or completed, or the carrier has accepted even
+  one parcel, a blank field credits goods first, then packing. This still applies after
+  a tracking number changes or tracking stops. The 💸 reply shows how much was recorded
+  for goods, packing, an advance or an overpayment. Check the breakdown before recording
+  another payment. Use the sidebar to correct a mistake.
 - Completing an order manually (✅) records its status only. Check the actual receipts
   before marking the remaining amount with 💳. Use the sidebar for a partial payment.
   The buyer sees that payment is being checked until reconciliation. A verified carrier
@@ -1097,11 +1102,13 @@ header or formula for that order. Existing orders without snapshots keep the rul
 2. Income G already includes the buyer's packing charge. Y is that charge, Z the actual
    shop expense when recorded, AA the `sale-v1` revision, AB the net margin, AC and AD
    returned goods and packing amounts, AE gross receipts and AF the amounts returned
-   for price reductions, cancellations and advances before delivery. X includes all returns.
+   for price reductions, cancellations and advances before dispatch. X includes all returns.
    I/T and U/V track the last automatic status and fee so manual overrides survive. Z takes
-   priority over U. W uses the current confirmed parcel contents during partial collection,
-   even after a payment correction or when tracking stops. Correcting the contents of an
-   already credited parcel never records another payment.
+   priority over U. For active orders W uses the last confirmed contents of each received
+   parcel, including one covered by an advance. A return deducts the refund once and
+   keeps the cost already incurred. Correcting the contents or replacing a tracking number
+   preserves the receipt without recording another payment. After manual completion W
+   remains available until the outstanding payment is verified.
 3. Position N and O hold the exact unit and line amounts. P tracks the last automatic
    share in J. Check position formulas I, K and L against O and the manual share. Check
    income formulas Q and N against AB for priced rows and W for partial collections.

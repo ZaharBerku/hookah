@@ -45,7 +45,9 @@ async function applyMarker(strapi, context, quote, { action, amount }, messageId
   const { money } = await appendPayment(strapi, context, state, change, { actor: "command", key: messageId, messageId });
   return {
     outcome: "payment", statusSet: PAYMENT_SET[action], total, money,
-    ...(kind === "refund" && { returnedKop: change.amountKop }),
+    ...(kind === "refund" && {
+      returnedKop: change.amountKop, adjustmentKop: change.adjustmentKop, packingKop: change.packingKop, advance: state.advance,
+    }),
   };
 }
 

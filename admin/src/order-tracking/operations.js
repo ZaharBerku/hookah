@@ -11,6 +11,7 @@ const { queueOrderReport } = require("../order-report/events");
 const { ORDER_COMMENT_UID, STATUS } = require("../api/order/utils/order-domain");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { queuePushSync } = require("./push");
+const { correctReceipt } = require("./collection");
 const {
   TRACKING, SHIPMENTS, COMMANDS, ACTIVE, trackingConfig, freshEvidence, readTracking, recipientKey, statusStamp,
 } = require("./store");
@@ -198,6 +199,10 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
           await retireTrackedProposal(strapi, context);
         }
       }
+      const mayHaveMoved = ["add", "replace"].includes(command.kind) && state.version > 0;
+      const edited = command.kind === "positions" &&
+        state.shipments.some(({ slot, collectedFor }) => slot === command.slot && collectedFor === recipient);
+      const corrected = (mayHaveMoved || edited) && await correctReceipt(strapi, context, order);
       if (comment) {
         const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
           where: { id: comment.id },
@@ -208,7 +213,7 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
       queueActiveRefresh(strapi);
       queuePushSync(strapi);
       // Commands can clear a receipt, but only a carrier poll can create one.
-      if (state.shipments.some(({ collectedFor }) => collectedFor != null) && trackingConfig(strapi).mode === "live") {
+      if (corrected || (state.shipments.some(({ collectedFor }) => collectedFor != null) && trackingConfig(strapi).mode === "live")) {
         queueOrderReport(strapi, orderId);
       }
     }

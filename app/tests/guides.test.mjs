@@ -273,18 +273,69 @@ test("runtime code holds no page text and reaches nothing outside its guide", ()
   );
 });
 
-test("a runtime never scrolls the page itself", () => {
-  const scrolling = [
-    "scrollIntoView",
-    "scrollTo",
-    "scrollBy",
-    "scrollingElement"
+// Whole names: a word that only contains one of them is another word. The bare
+// "scroll" is also the name of an event, so it counts only where it is called.
+const MOVES_A_PAGE = [
+  "scrollIntoView",
+  "scrollIntoViewIfNeeded",
+  "scrollTo",
+  "scrollBy",
+  "scrollByLines",
+  "scrollByPages",
+  "scrollTop",
+  "scrollLeft",
+  "scrollingElement"
+];
+const PAGE_SCROLL = new RegExp(
+  String.raw`(?<![\w$])(?:(?:${MOVES_A_PAGE.join("|")})(?![\w$])|scroll["'\`]?\s*\]?\s*(?:\?\.)?\s*\()`
+);
+const pageScrollIn = (code) => code.match(PAGE_SCROLL)?.[0];
+
+test("the scroll guard takes a name for a scroll only as a whole word", () => {
+  const rejected = [
+    "root.scrollIntoView({ block: 'start' })",
+    "node.scrollIntoViewIfNeeded()",
+    "x.scrollTo(0, 0)",
+    "scrollTo({ top: 0 })",
+    'window["scrollTo"](0, 0)',
+    "window['scrollBy'](0, 10)",
+    "window[`scrollTo`](0, 0)",
+    "view?.scrollBy?.(0, 1)",
+    "const { scrollTo } = window",
+    "const move = window.scrollTo",
+    "window.scrollByLines(1)",
+    "window.scrollByPages(1)",
+    "document.scrollingElement",
+    "document.documentElement.scrollTop = 0",
+    "document.body.scrollLeft += 10",
+    "window.scroll(0, 0)",
+    "scroll({ top: 0 })",
+    'window["scroll"](0, 0)',
+    "window.scroll?.(0, 0)",
+    "// scrollTo is not exempt in a comment"
   ];
+  const accepted = [
+    "const scrollToStart = () => moveToStart()",
+    "scrollToStart()",
+    "const scrollByHand = scrollIntoViewport + autoscrollTo",
+    "const _scrollTo = $scrollBy",
+    "scrollingElements.scrollTopMost",
+    "let options: scrollToOptions",
+    'window.addEventListener("scroll", highlight, { passive: true, signal })',
+    "window.removeEventListener('scroll', highlight)",
+    "target.focus({ preventScroll: true })",
+    "const top = window.scrollY + window.scrollX",
+    "if (scrolled) bringIntoView(target, { behavior: 'smooth' })",
+    "// the browser would scroll the page instead"
+  ];
+  for (const code of rejected) assert.ok(pageScrollIn(code), code);
+  for (const code of accepted)
+    assert.equal(pageScrollIn(code), undefined, code);
+});
+
+test("a runtime never scrolls the page itself", () => {
   for (const id of GUIDE_IDS) {
     const file = join("guides", id, "runtime.ts");
-    const code = read(file);
-    for (const word of scrolling) {
-      assert.ok(!code.includes(word), `${word} in ${file}`);
-    }
+    assert.equal(pageScrollIn(read(file)), undefined, file);
   }
 });

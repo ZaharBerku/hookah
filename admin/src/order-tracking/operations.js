@@ -199,10 +199,10 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
           await retireTrackedProposal(strapi, context);
         }
       }
-      const mayHaveMoved = ["add", "replace"].includes(command.kind) && state.version > 0;
+      const mayHaveMoved = ["add", "replace", "remove", "total"].includes(command.kind) && state.version > 0;
       const edited = command.kind === "positions" &&
         state.shipments.some(({ slot, collectedFor }) => slot === command.slot && collectedFor === recipient);
-      const corrected = (mayHaveMoved || edited) && await correctReceipt(strapi, context, order);
+      const corrected = (mayHaveMoved || edited) && await correctReceipt(strapi, context, order, state.shipments);
       if (comment) {
         const marked = await strapi.db.query(ORDER_COMMENT_UID).update({
           where: { id: comment.id },

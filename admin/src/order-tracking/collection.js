@@ -7,8 +7,8 @@ const { currentSale, latestProposal } = require("../order-portal/fulfillment");
 const { recordChange } = require("../order-portal/events");
 const { appendPayment, paymentState } = require("../order-portal/payments");
 const { salePortion } = require("../order-portal/portion");
-const { finalPrice, readPayments } = require("../order-portal/settlement");
-const { receiptAllocation } = require("./collected");
+const { finalPrice, paymentTotals, readPayments } = require("../order-portal/settlement");
+const { receiptAllocation, receiptSnapshot } = require("./collected");
 
 // A handoff in this transaction may already have advanced the locked order revision.
 async function afterHandoff(context) {
@@ -16,40 +16,54 @@ async function afterHandoff(context) {
   return { ...context, row: await tableOf(trx, orders).where("id", orderId).first() };
 }
 
-async function correctReceipt(strapi, context, order) {
-  const { row, orders: { columns: c }, trx } = context;
-  if (row[c.checkoutVersion] !== 2 || row[c.paymentMethod] !== "cod") return false;
-  const current = { ...order, documentId: row[c.documentId], revision: row[c.revision] };
-  const entries = (await readPayments(strapi, [current])).get(current.documentId);
-  if (!entries.length) return false;
-  const { previous, known, covered } = await receiptAllocation(strapi, trx, current, entries);
-  if (!previous?.parcels || isDeepStrictEqual(previous.parcels, known)) return false;
-  await recordChange(strapi, await afterHandoff(context), "parcelReceipt", "command", {
-    receipt: { parcels: known, positions: [...covered] },
-  });
-  return true;
+function amountForReceipt(sale, { paidKop, adjustmentKop }, { covered, positions }) {
+  const selected = sale.quote.lines.filter(({ lineId }) => positions.has(lineId));
+  const portion = salePortion(sale, selected.length === sale.quote.lines.length ? null : selected);
+  // A new parcel cannot make up a manual correction or a changed allocation on an earlier receipt.
+  const priorKop = salePortion(sale, selected.filter(({ lineId }) => covered.has(lineId))).totalKop;
+  return portion.totalKop - Math.max(priorKop, paidKop - adjustmentKop);
 }
 
-async function collectCOD(strapi, context, order, complete) {
+async function correctReceipt(strapi, context, order, before) {
+  const { row, orders: { columns: c }, trx } = context;
+  const sale = await currentSale(strapi, context);
+  if (!finalPrice(sale?.quote)) return false;
+  const current = { ...order, documentId: row[c.documentId], revision: row[c.revision] };
+  const entries = (await readPayments(strapi, [current])).get(current.documentId);
+  const cod = row[c.paymentMethod] === "cod";
+  const allocation = await receiptAllocation(strapi, trx, current, entries, { before, defer: cod });
+  const { previous, known, pending, fresh } = allocation;
+  if (!previous && !known.length && !fresh.length && !pending.some((parcel) => parcel.uncertain)) return false;
+  // Assigning contents after delivery cannot post cash or count an unpaid portion as settled.
+  const defer = cod && fresh.length > 0 && amountForReceipt(sale, paymentTotals(entries), allocation) > 0;
+  const receipt = receiptSnapshot(allocation, defer);
+  if (isDeepStrictEqual(previous, receipt)) return false;
+  const kind = receipt.parcels.length ? "parcelReceipt" : "parcelAllocation";
+  await recordChange(strapi, await afterHandoff(context), kind, "command", { receipt });
+  return !isDeepStrictEqual(previous?.positions ?? [], receipt.positions);
+}
+
+async function recordReceipts(strapi, context, order, complete) {
   const { trx, row, orders, orderId } = context;
   const c = orders.columns;
-  if (row[c.checkoutVersion] !== 2 || row[c.paymentMethod] !== "cod") return;
+  if (row[c.checkoutVersion] !== 2) return;
   const sale = await currentSale(strapi, context);
   if (!sale || !finalPrice(sale.quote) || (await latestProposal(strapi, order.documentId))?.payload.reconcile) return;
   const locked = await afterHandoff(context);
   const state = await paymentState(strapi, locked, sale.quote);
   const current = { ...order, revision: state.order.revision };
-  const { previous, known, fresh, covered, positions } = await receiptAllocation(strapi, trx, current, state.entries, complete);
+  const allocation = await receiptAllocation(strapi, trx, current, state.entries, { complete });
+  const { previous, known, pending, fresh, positions } = allocation;
   if (!fresh.length && isDeepStrictEqual(previous?.parcels ?? [], known)) return;
-  const selected = sale.quote.lines.filter(({ lineId }) => complete || positions.has(lineId));
-  if (!selected.length) return;
-  const portion = salePortion(sale, complete ? null : selected);
-  // A new parcel cannot make up a manual correction or a changed allocation on an earlier receipt.
-  const priorKop = salePortion(sale, selected.filter(({ lineId }) => covered.has(lineId))).totalKop;
-  const amountKop = portion.totalKop - Math.max(priorKop, state.totals.paidKop - state.totals.adjustmentKop);
-  const receipt = { parcels: [...known, ...fresh], positions: selected.map((line) => line.lineId) };
-  if (!fresh.length || amountKop <= 0) {
-    // Preserve the receipt even when a prior payment covered the entire parcel.
+  // Completing all active labels proves the whole basket only if no allocation contradicts it.
+  const missing = pending.some((parcel) => parcel.positions.length
+    ? parcel.positions.some((position) => !positions.has(position)) : parcel.uncertain);
+  if (complete && !missing && fresh.some((parcel) => !parcel.positions.length)) {
+    for (const { lineId } of sale.quote.lines) positions.add(lineId);
+  }
+  const receipt = receiptSnapshot(allocation);
+  const amountKop = row[c.paymentMethod] === "cod" && fresh.length ? amountForReceipt(sale, state.totals, allocation) : 0;
+  if (amountKop <= 0) {
     await recordChange(strapi, locked, "parcelReceipt", "carrier", { receipt });
     return;
   }
@@ -60,4 +74,4 @@ async function collectCOD(strapi, context, order, complete) {
   await strapi.service(ORDER_REFRESH_UID).schedule(locked, orderId);
 }
 
-module.exports = { collectCOD, correctReceipt };
+module.exports = { recordReceipts, correctReceipt };

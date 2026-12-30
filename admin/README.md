@@ -911,7 +911,7 @@ One sequential request per order covers at most 99 numbers, with a ten-second ti
 
 Carrier calls run outside the order lock. Each status transition checks the previous status and timestamp under the same order lock, invalidates pending confirmations and advances or clears the tracking stamp. An in-flight poll must still match its original claim, status stamp, order, recipient and complete shipment snapshot. Temporary errors retry on the next sweep. Status changes use the normal stock lifecycle, Telegram header refresh and sheet paid rule. The next live sweep repairs missed header updates, including completed orders.
 
-In `live` mode the report counts each collected parcel independently. Codes 9–11 with valid collection times and a matching or verified recipient establish receipt even if another slot is missing, another parcel has a problem or automatic transitions are paused. A missing response or a failed poll preserves the receipt. A blocking state, replacing or removing the number, dropping its slot or changing the recipient stops that parcel from contributing cash. Changes to receipts or parcel positions queue a report after commit. Completing the order still requires fresh evidence for all parcels in one poll.
+In `live` mode the report counts each collected parcel independently. Codes 9–11 with valid collection times and a matching or verified recipient establish receipt even if another slot is missing, another parcel has a problem or automatic transitions are paused. A missing response or a failed poll preserves the receipt. For orders without an agreed price snapshot, a blocking state, replacing or removing the number, dropping its slot or changing the recipient stops that parcel from contributing cash. [Orders with an agreed price snapshot](#orders-with-an-agreed-price-snapshot) keep recorded receipts. Changes to receipts or parcel positions queue a report after commit. Completing the order still requires fresh evidence for all parcels in one poll.
 
 After a transition rolls back, the worker repeats the same checks under the order lock before recording a warning and keeping proven receipts for the report. The active list shows `Не вдалося змінити статус` for that recipient and tracking state. The next successful reconciliation clears the warning. A changed recipient, status or parcel set invalidates it. The warning carries no carrier response or exception text.
 
@@ -1072,12 +1072,26 @@ refund or expense already made outside Strapi. It never moves funds.
   It does not confirm the recipient or payment. The rule still applies after a tracking
   number changes or tracking stops. The 💸 reply shows how much was recorded
   for goods, packing, an advance or an overpayment. Check the breakdown before recording
-  another payment. Use the sidebar to correct a mistake.
+  another payment. Carrier responses classified as `linked` or `unknown` do not establish
+  transit for this rule. Check the refund breakdown manually in those cases.
+  Use the sidebar to correct a mistake.
 - Completing an order manually (✅) records its status only. Check the actual receipts
   before marking the remaining amount with 💳. Use the sidebar for a partial payment.
   The buyer sees that payment is being checked until reconciliation. A verified carrier
-  receipt counts automatically only for an explicit cash-on-delivery order. An unset
-  payment method still requires staff verification.
+  receipt counts automatically only for an explicit cash-on-delivery order. Transfers
+  and orders with no payment method still require staff verification.
+- When moving a parcel to another slot, specify its positions. The service matches known
+  waybill numbers, including previous numbers of a corrected parcel, before treating a new
+  number in the same slot as a correction. Replacing a label or correcting the contents
+  of an earlier receipt cannot trigger another collection. Check reshipments and manual
+  payment differences against the actual receipts.
+- For cash on delivery, a new parcel counts only once, after allowing for advances and
+  goods already received. If all labels have positions, only those goods count. When some
+  contents are unspecified, completing all labels can cover the whole order unless a
+  missing parcel has assigned goods or carrier evidence suggesting a separate shipment.
+  An unused empty label can be discarded. A completed order can still need reconciliation.
+  Check the missing goods and payments before acting on a difference. Do not request
+  payment for undelivered goods.
 - The staff commands have cumulative semantics. 💳 confirms the unpaid part of an agreed
   sale, 💸 with a whole-UAH amount marks the cumulative refund, and 💸 alone returns the
   remaining money held. Repeating a mark leaves the ledger unchanged. A goods or packing
@@ -1106,11 +1120,11 @@ header or formula for that order. Existing orders without snapshots keep the rul
    returned goods and packing amounts, AE gross receipts and AF the amounts returned
    for price reductions, cancellations and advances before dispatch. X includes all returns.
    I/T and U/V track the last automatic status and fee so manual overrides survive. Z takes
-   priority over U. For active orders W uses the last confirmed contents of each received
-   parcel, including one covered by an advance. A return deducts the refund once and
-   keeps the cost already incurred. Correcting the contents or replacing a tracking number
-   preserves the receipt without recording another payment. After manual completion W
-   remains available until the outstanding payment is verified.
+   priority over U. Once a payment is recorded, W uses the last confirmed contents of
+   received parcels, including those covered by an advance or a transfer. These receipts
+   survive label removal and disabling tracking. A return deducts the refund once and
+   keeps the cost already incurred. W remains available on active orders and after
+   completion while payment still needs verification.
 3. Position N and O hold the exact unit and line amounts. P tracks the last automatic
    share in J. Check position formulas I, K and L against O and the manual share. Check
    income formulas Q and N against AB for priced rows and W for partial collections.

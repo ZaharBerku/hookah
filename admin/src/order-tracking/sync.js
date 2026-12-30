@@ -1,6 +1,6 @@
 "use strict";
 
-const { collectCOD } = require("./collection");
+const { recordReceipts } = require("./collection");
 const { recordCarrierProgress, verifiedHandoff } = require("../order-portal/fulfillment");
 const { SHIPPING_FIELDS, deliveryRecipient } = require("../order-portal/recipient");
 
@@ -127,7 +127,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
       unverifiedMovement: shipments.some(({ carrier }) =>
         carrier.identity === "missing" && ["accepted", "delivered"].includes(carrier.stage)),
     });
-    if (collectionChanged || done) await collectCOD(strapi, context, order, done);
+    if (collectionChanged || done) await recordReceipts(strapi, context, order, done);
     if (done || ship) {
       const orderStatus = done ? STATUS.done : STATUS.shipped;
       const saved = await updateOrderStatus(strapi, order, {
@@ -153,7 +153,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     await withCurrentPoll(strapi, snapshot, options, async ({ context, trx, tracking }) => {
       const collectionChanged = await saveShipments(trx, id, transition.shipments, key, state.shipments);
       await recordCarrierProgress(strapi, context, { verified: true });
-      if (collectionChanged || transition.done) await collectCOD(strapi, context, order, transition.done);
+      if (collectionChanged || transition.done) await recordReceipts(strapi, context, order, transition.done);
       await tracking.update({ failed_for: key });
       if (collectionChanged) queueOrderReport(strapi, id);
       queueActiveRefresh(strapi);

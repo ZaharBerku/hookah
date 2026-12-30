@@ -906,7 +906,7 @@ test("procurement MCP shows the agreed packing charge once per order", { skip: S
       assert.equal(primary.totals.uncoveredRevenueKop, 0);
       assert.deepEqual(primary.totals.details.afterPackingKop, { quality: "confirmed", knownKop: goodsKop - 140000, missing: [] });
 
-      // The payment is in no goods line, list or dealer text, and adds no row, unit or dispatch.
+      // The charge stays out of goods and dealer lists and adds no row, unit or dispatch.
       assert.deepEqual(primary.lists.map((list) => [list.source, list.packing, list.totals.revenueKop]), [
         ["kalyanchik", { amountKop: 2000, origin: "input" }, goodsKop],
       ]);
@@ -944,7 +944,7 @@ test("procurement MCP shows the agreed packing charge once per order", { skip: S
       assert.doesNotMatch(text, /не включено/);
       assert.doesNotMatch(text, UNTRANSLATED);
 
-      await sold.test("another dealer and an unknown fee keep the payment", async () => {
+      await sold.test("the agreed charge survives a dealer change or an unknown fee", async () => {
         await setInStock([cards.kHose, cards.kFlask], false);
         const { order: storm, text: stormText } = await draftOf(order);
         assert.deepEqual([storm.buyerPackingKop, storm.alternative, storm.comparison], [2000, null, null]);
@@ -965,7 +965,7 @@ test("procurement MCP shows the agreed packing charge once per order", { skip: S
         await setInStock([cards.kHose, cards.kFlask], true);
       });
 
-      await sold.test("a partial result leaves the payment out and shows it for the order", async () => {
+      await sold.test("a partial plan excludes the charge but still shows it on the order", async () => {
         await setInStock([cards.kHose, cards.sHose, cards.sFlask], false);
         const { order: partial, text: partialText } = await draftOf(order);
         assert.deepEqual([partial.buyerPackingKop, partial.manual.map((line) => [line.position, line.revenueKop, line.reason])], [
@@ -998,7 +998,7 @@ test("procurement MCP shows the agreed packing charge once per order", { skip: S
         await setInStock(Object.values(cards), true);
       });
 
-      await sold.test("a removed line leaves the payment of the line that is left", async () => {
+      await sold.test("removing a line preserves the remaining line's charge", async () => {
         const removal = await changeOrderItems(
           strapi,
           order.id,
@@ -1017,7 +1017,7 @@ test("procurement MCP shows the agreed packing charge once per order", { skip: S
     });
   }
 
-  await t.test("a repeated product and a line at the usual price share one payment", async () => {
+  await t.test("an order with a repeated product and a regular-price line has one packing charge", async () => {
     const { hose, flask, order: plain } = await controlExample();
     const atCost = { promoPricing: { status: "cost", packingKop: 2000 } };
     const order = await insertOrder([lineOf(hose, 120, 1, atCost), lineOf(hose, 120, 1, atCost), lineOf(flask, 800, 2, { discount: 10 })]);

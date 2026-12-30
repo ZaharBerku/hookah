@@ -190,7 +190,7 @@ const present = (variant, backups) => {
   };
 };
 
-// The agreed packing charge affects the order margin equally for both variants.
+// The agreed charge adds the same amount to afterPackingKop for every complete plan.
 const allocate = ({ groups, manual, buyerPackingKop = 0 }, fees) => {
   if (groups.length === 0) return nothing();
   const bits = new Map();

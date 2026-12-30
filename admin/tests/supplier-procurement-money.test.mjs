@@ -812,7 +812,7 @@ test("procurement money counts the agreed packing charge once per order", async 
     assert.deepEqual(summarizePlan(assignments(), fees, [], 0), plain);
   });
 
-  await suite.test("every dealer the order is bought from leaves the same payment", () => {
+  await suite.test("the agreed packing charge stays the same across dealers", () => {
     const [one, other] = [hose(), bowl()];
     const split = summarizePlan([assign(one, 1), assign(other)], fees, [], 2000);
     const storm = summarizePlan([assign(one, 1), assign(other, 1)], fees, [], 2000);
@@ -851,7 +851,7 @@ test("procurement money counts the agreed packing charge once per order", async 
     assert.deepEqual([estimated.totals.afterPackingKop, estimated.totals.details.afterPackingKop.quality], [-110000, "estimated"]);
   });
 
-  await suite.test("a sum the payment takes out of range is not given", () => {
+  await suite.test("the result is null when the agreed charge takes it beyond the safe integer range", () => {
     const top = Number.MAX_SAFE_INTEGER;
     const rich = group("rich", [[1, 1, top]], [stock(0)]);
     const plan = summarizePlan([assign(rich)], { own: fee(0) }, [], 2000);

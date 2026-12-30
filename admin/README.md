@@ -34,6 +34,9 @@ yarn build
 
 ## ⚙️ Deployment
 
+For customer accounts and guest orders, follow the [operator guide](CUSTOMER_ACCOUNT.md).
+It covers server settings, staged enrollment, staff permissions, packing and recovery.
+
 Strapi gives you many possible deployment options for your project including [Strapi Cloud](https://cloud.strapi.io). Browse the [deployment section of the documentation](https://docs.strapi.io/dev-docs/deployment) to find the best solution for your use case.
 
 ## 📚 Learn more
@@ -758,46 +761,38 @@ whether the buyer has paid.
 
 Purchase-price promo codes keep their single fixed charge. The draft separates packing from goods in both cases.
 
-- Revenue and margin of a line, a row, a list and a plan are for the goods alone, after discounts, in the
-  exact kopecks the buyer agreed to: lines at 50.10 and 120.11 UAH give `revenueKop: 17021`. The payment is
-  in none of them.
+- `revenueKop` and `marginKop` cover goods alone at the agreed prices after discounts. Lines at 50.10 and
+  120.11 UAH give `revenueKop: 17021`. The packing charge stays out of goods totals at every level.
 - `orders[].buyerPackingKop` is the agreed charge for the whole order in kopecks. It is `2000` for 20 UAH,
   `0` when there is no charge and `null` for an order that is skipped or sent to review. For promo codes
   the draft, receipt and report all use the first remaining at-cost line with a positive charge.
   Lines with `packingKop` of `0` and `2000` give `2000`, and `2000` and `1500` give `2000`.
   It stays while one such line is left and goes with the last of them.
-- A plan that covers every line counts it once:
+- A complete plan includes the agreed charge once in
   `afterPackingKop = marginKop + buyerPackingKop − packingKop`, where `packingKop` is what the shop pays for
-  the dispatches of that plan. With goods for 300 UAH bought for 1 400 UAH, one dispatch for 20 UAH and a
-  payment of 20 UAH, the margin is −1 100 UAH and the result after packing is −1 100 UAH; the split with two
-  dispatches for 35 UAH that buys for 1 300 UAH ends at −1 015 UAH.
-- A partial plan (`partial: true`, a line is left in `manual`) leaves the payment out of
-  `afterPackingKop`, because the payment is for the whole order and part of it is not bought yet. The order
-  still shows `buyerPackingKop`.
-- The payment changes no choice: dealers, the split, `comparison`, the lists, the number of dispatches and
-  `dealerBlocks` are the same with it and without it, since every variant of one order receives the same
-  amount.
+  dispatches. For goods selling at 300 UAH and costing 1,400 UAH, a 20 UAH charge covers a single
+  20 UAH dispatch. Both margins are −1,100 UAH. Buying for 1,300 UAH and splitting into two dispatches
+  costing 35 UAH gives −1,015 UAH after packing. None of these figures establishes cash received.
+- A partial plan (`partial: true`, a line left in `manual`) excludes the whole-order charge from
+  `afterPackingKop`. The order still shows `buyerPackingKop`.
+- Every complete variant includes the same agreed charge. It leaves the dealers, split, `comparison`,
+  lists, dispatch count and `dealerBlocks` unchanged.
 - The text names it once per order («Плата покупця за пакування: 20 грн — одна на все замовлення, від
   джерела закупівлі не залежить.»), repeats the amount in the sums of each full variant between «пакування»
   and «після пакування», and under a partial variant says that it is not included.
-- An unknown packing fee or purchase price still leaves `afterPackingKop: null`;
-  `totals.details.afterPackingKop.knownKop` then holds the known part with the payment in it.
-- An order whose stored payment or agreed price cannot be read as whole kopecks goes to review with
-  `lines-invalid` and gets no draft; the other orders of the same page are read as usual. On a line still
-  in the order the check refuses:
-  - an object or a list, empty ones too (`{}`, `[]`, `[10]`, `{"amount": 10}`), in `price`; in `discount`
-    of a line not sold at cost; in `packingKop` of a line sold at cost. A line sold at cost takes no
-    discount, so its `discount` is not read and refuses nothing;
-  - a line total that is not a whole number of kopecks from zero up: a price below zero or a number too
-    large to count;
-  - a payment above zero that is not a whole number of kopecks. Every such payment on a line sold at cost
-    is checked, not only the first: `2000` and `20.5` are refused in either order, and so is the text
+- An unknown packing fee or purchase price leaves `afterPackingKop: null`. For a complete plan,
+  `totals.details.afterPackingKop.knownKop` includes the agreed charge in the known part.
+- An unreadable charge or agreed price sends the order to review with `lines-invalid`. Other orders
+  on the page still get processed. The following values on remaining lines prevent a draft.
+  - Objects or lists (including `{}`, `[]`, `[10]` and `{"amount": 10}`) in `price`, in `discount`
+    on a regular line or in `packingKop` on an at-cost line. The draft ignores `discount` on at-cost lines.
+  - A negative line total or a total outside the safe integer range in kopecks.
+  - A positive charge outside the safe integer range or with fractional kopecks. Every positive charge
+    on an at-cost line is checked. The pair `2000` and `20.5` fails in either order, as does the string
     `"2000"`.
-- The check goes no further than that. A `packingKop` of `0`, a negative number, `null` or a text that is
-  no number is not above zero, so it is no payment and refuses nothing; the rule covers no object and no
-  list. A `price` or a `discount` that is `null`, missing or a text that is no number counts as zero, and
-  `true` as one, as the checkout and the order report count them, and is not refused: a value that is no
-  object and no list is not checked for being a number. The amounts of a removed line
+- Zero, negative numbers, `null` and nonnumeric text in `packingKop` contribute no charge. Objects and
+  lists still fail. For `price` and `discount`, missing values, `null` and nonnumeric text count as zero
+  and `true` as one, as in checkout and reporting. The amounts of a removed line
   (`quantity: 0`) are not read, whatever they hold. Only lines sold at cost under a promo code contribute
   to that code's packing charge.
 
@@ -1343,6 +1338,10 @@ Preserve the private `order_telegram_pins` table across restarts. It records the
 
 ### Commands in the order comments
 
+For [orders with an agreed price snapshot](#orders-with-an-agreed-price-snapshot), check the
+current revision and settlement before using these commands. Item edits can require buyer approval.
+The ledger rules below take precedence over the legacy payment marks in this table.
+
 Only group administrators can run commands; anyone else gets a reply and nothing changes. A command is the emoji at the start of a new comment. Positions are the 1-based item numbers of the order's first posts (`1️⃣`, `2️⃣`, …); `№` or `#` before a number is accepted, and `х2` (Latin or Cyrillic `x`, `×` or `*`) after a position limits the quantity. Numbers can also be typed as the keycap emoji the post uses (`1️⃣0️⃣` or `🔟` is position 10) or in other Unicode digits. Text after the positions is a free note. A quantity of 0 or of three or more digits rejects the whole command, and so do more than 20 positions.
 
 | Comment | What it does | Stock |
@@ -1561,10 +1560,11 @@ are unchanged.
 
 ## Orders with an agreed price snapshot
 
-The order sidebar shows the settlement to staff with `admin::customer-account.payments`
-and permission to read the order, status, payment and refund fields. Both customer account
-and order portal must be enabled. Save other edits first. The sidebar confirms a payment,
-refund or expense already made outside Strapi. It never moves funds.
+The order sidebar requires `admin::customer-account.payments` and permission to read
+`order`, `orderStatus`, `paid` and `refund` on this order. Keep the Strapi order portal
+enabled with a valid index configuration. Staff can still settle orders during an
+[account pause](CUSTOMER_ACCOUNT.md#pause-and-recover). Save other edits first.
+The sidebar records payments, refunds and expenses made outside Strapi. It never moves funds.
 
 - Enter a payment or refund as the **new amount** in UAH. The optional packing portion is
   part of the refund. An excess payment after a price cut is returned first. The packing
@@ -1627,16 +1627,18 @@ refund or expense already made outside Strapi. It never moves funds.
 - To correct a mistaken entry, reverse the recorded refunds first, then payments if needed,
   and enter the right amounts. Reversals remain in the audit trail. After a lost response
   or a conflicting edit, reload and check the latest totals before entering another amount.
-- Estimated or unknown prices block payment and manual dispatch. A retry returns the
-  original checkout receipt even after an amendment. Once the first amount is
-  final, opening the order as the original buyer lets the storefront claim that
-  sale once across devices. A later price change leaves the first amount and
-  opaque transaction ID intact. Refunds have separate internal event IDs.
-  No customer, staff or procurement data belongs in these events.
-- On cancellation before agreement, G and Y stay blank. Z retains any measured
+- Estimated or unknown prices block payment and manual dispatch. See
+  [packing and buyer decisions](CUSTOMER_ACCOUNT.md#pack-and-settle-an-order).
+  A retry returns the original checkout receipt even after an amendment. Purchase
+  analytics are best effort. After the first final amount, the original buyer can
+  trigger a deduplicated event. A later price change leaves that amount and opaque
+  transaction ID intact. Refunds have separate internal event IDs. Keep customer,
+  staff and procurement data out of events. Reconcile against orders and payments.
+- On cancellation before agreement, G and Y stay blank. Z retains any recorded
   store expense and AB shows the loss. Both stay blank when the cost is unknown.
   If the buyer had agreed to a price, G and Y keep that agreement even when a
   later packing proposal was still open. Cancellation creates no receipt of funds.
+  After removal of the last personal at-cost item, [check for a missing shop expense](CUSTOMER_ACCOUNT.md#reconcile-the-report).
 
 ### Approving a report layout for agreed prices
 
@@ -1677,7 +1679,10 @@ header or formula for that order. Existing orders without snapshots keep the rul
 
 ## Order report in Google Sheets
 
-Every order is mirrored into the shop's report spreadsheet. Strapi writes only its own cells; everything else in the spreadsheet belongs to people and formulas. Code lives in `src/order-report/`.
+Strapi writes only its own report cells. People and formulas control the rest.
+The rules below describe orders without a price snapshot. For priced orders apply the
+[approved layout and settlement rules](#approving-a-report-layout-for-agreed-prices),
+including the separate treatment of margins and receipts. Code lives in `src/order-report/`.
 
 What is written where:
 

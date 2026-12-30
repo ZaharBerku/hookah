@@ -19,23 +19,18 @@ export const wantsSmoothJump = (click: Click, reducedMotion: boolean) =>
   !click.metaKey &&
   !click.shiftKey;
 
-const nothingToCancel = () => {};
-
 // The browser still performs the anchor jump itself (URL, scroll margin, focus
 // starting point); smooth scrolling is switched on for this one jump only.
-export const jumpSmoothly = (event: MouseEvent<HTMLElement>): (() => void) => {
+export const jumpSmoothly = (event: MouseEvent<HTMLAnchorElement>) => {
   const { defaultView: view, documentElement } =
     event.currentTarget.ownerDocument;
-  if (!view) return nothingToCancel;
+  if (!view) return;
   if (!wantsSmoothJump(event, view.matchMedia(REDUCED_MOTION_QUERY).matches))
-    return nothingToCancel;
+    return;
   cancelPending?.();
   const { style } = documentElement;
   style.scrollBehavior = "smooth";
-  let pending = true;
   const restore = () => {
-    if (!pending) return;
-    pending = false;
     view.removeEventListener("scrollend", restore);
     view.removeEventListener("pointerdown", restore);
     view.removeEventListener("keydown", restore);
@@ -48,7 +43,6 @@ export const jumpSmoothly = (event: MouseEvent<HTMLElement>): (() => void) => {
   view.addEventListener("pointerdown", restore);
   view.addEventListener("keydown", restore);
   cancelPending = restore;
-  return restore;
 };
 
 const READER_INPUT = ["wheel", "pointerdown", "keydown"] as const;

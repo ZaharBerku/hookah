@@ -135,7 +135,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
       const { rows } = await f.db.raw(
         `select count(*)::int as waiting from pg_stat_activity
           where wait_event_type = 'Lock' and datname = current_database()
-            and query like '%"products"%for no key update%' and ? = any(pg_blocking_pids(pid))`,
+            and query ilike '%"products"%for no key update%' and ? = any(pg_blocking_pids(pid))`,
         [holderPid]
       );
       if (rows[0].waiting > 0) return;
@@ -166,6 +166,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
       await waitForLockWaiter(holderPid);
     } finally {
       release();
+      await Promise.all([holder, waiter]);
     }
     return { holder: await holder, waiter: await waiter };
   };
@@ -550,8 +551,12 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     ).finally(() => ready());
     await started;
     const waiter = outcome(second());
-    await waitForLockWaiter(holderPid);
-    release();
+    try {
+      await waitForLockWaiter(holderPid);
+    } finally {
+      release();
+      await Promise.all([holder, waiter]);
+    }
     return { holder: await holder, waiter: await waiter };
   };
 

@@ -370,8 +370,7 @@ test("a click the browser handles alone makes no entry of the guide's own", () =
 const guideClickHandler = () => {
   const react = {
     useRef: (current) => ({ current }),
-    useLayoutEffect: () => {},
-    useSyncExternalStore: (subscribe, read) => read()
+    useLayoutEffect: () => {}
   };
   const { GuideRuntime } = createLoader({ react })(
     resolve(src, "componets/organisms/GuideArticle/GuideRuntime.tsx")

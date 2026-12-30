@@ -71,9 +71,10 @@ test("a rendered guide page has the one global sheet and its own scoped one", (t
     assert.equal(article.match(/<div data-guide="/g)?.length, 1, page);
     assert.equal(article.match(/<h1[ >]/g)?.length, 1, page);
     assert.match(
-      html,
-      /<\/div><script>document\.currentScript\.previousElementSibling\.classList\.add\("enhanced"\)<\/script>/,
+      article,
+      /<div data-guide="[a-z]+"><script>document\.currentScript\.parentElement\.classList\.add\("enhanced"\)<\/script><svg/,
       page
     );
+    assert.equal(article.match(/<script/g)?.length, 1, page);
   }
 });

@@ -384,7 +384,12 @@ export function OrderDialog({
           <>
             {!error && order.transfer && (
               <TransferDetails
-                key={order.ref + ":" + order.revision}
+                key={[
+                  order.ref,
+                  order.revision,
+                  order.transfer.sessionVersion,
+                  order.transfer.amountKop
+                ].join(":")}
                 order={order}
                 deny={deny}
                 reload={reload}

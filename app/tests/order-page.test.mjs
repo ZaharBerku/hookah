@@ -15,6 +15,161 @@ const view = {
   trackingVersion: 10,
   active: true
 };
+
+const instructions = {
+  details: "Bank\nAccount 001",
+  amountKop: 24200,
+  revision: 3
+};
+
+async function copyTransfer(t, support = "modern") {
+  const runner = createHookRunner();
+  const { TransferDetails } = createLoader({
+    react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key },
+    "../OrderHistory/OrderFacts": {}
+  })(resolve(src, "componets/organisms/OrderDialog/TransferDetails.tsx"));
+  const original = globalThis.fetch;
+  const originalItem = globalThis.ClipboardItem;
+  const previous = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  t.after(() => {
+    runner.unmount();
+    globalThis.fetch = original;
+    if (previous) Object.defineProperty(navigator, "clipboard", previous);
+    else delete navigator.clipboard;
+    if (originalItem) globalThis.ClipboardItem = originalItem;
+    else delete globalThis.ClipboardItem;
+  });
+  const pending = deferred();
+  const calls = [];
+  const writes = [];
+  const events = [];
+  globalThis.fetch = async (_, init) => {
+    const { command } = JSON.parse(init.body);
+    calls.push(command);
+    return command.intent === "view"
+      ? Response.json(instructions)
+      : pending.promise;
+  };
+  globalThis.ClipboardItem = class {
+    constructor(data) {
+      this.text = data["text/plain"];
+    }
+  };
+  const clipboard = {
+    async writeText(text) {
+      writes.push(text);
+    }
+  };
+  if (support !== "legacy")
+    clipboard.write = ([item]) => {
+      events.push("started");
+      if (support === "blocked") throw new Error("Clipboard unavailable");
+      assert.equal(typeof item.text.then, "function");
+      return item.text.then(async (blob) => {
+        assert.equal(blob.type, "text/plain");
+        writes.push(await blob.text());
+      });
+    };
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: clipboard
+  });
+  const order = {
+    ...view,
+    transfer: { sessionVersion: "v", amountKop: instructions.amountKop }
+  };
+  const render = () => {
+    const page = {};
+    walk(
+      runner.render(() =>
+        TransferDetails({
+          order,
+          deny: (reason) => events.push(reason),
+          reload: () => events.push("reload")
+        })
+      ),
+      ({ type, props }) => {
+        if (type === "button") page[props.children] = props.onClick;
+        if (props.role === "status") page.notice = props.children;
+      }
+    );
+    return page;
+  };
+  await render().transferDetails();
+  assert.deepEqual(events, []);
+  const copying = render().copyDetails();
+  assert.deepEqual(
+    calls.map((command) => command.intent),
+    ["view", "copy"]
+  );
+  assert.equal(calls[1].sessionVersion, "v");
+  assert.equal(calls[1].expectedRevision, view.revision);
+  assert.deepEqual(writes, []);
+  return {
+    unmount: runner.unmount,
+    writes,
+    events,
+    render,
+    async reply(body = instructions, status = 200) {
+      pending.resolve(Response.json(body, { status }));
+      await copying;
+      await flush();
+    }
+  };
+}
+
+test("transfer copy starts a promised write during the click and waits for validation", async (t) => {
+  const copy = await copyTransfer(t);
+  assert.deepEqual(copy.events, ["started"]);
+  await copy.reply();
+  assert.deepEqual(copy.writes, [instructions.details]);
+  assert.equal(copy.render().notice, "detailsCopied");
+});
+
+for (const [scenario, body, status, event] of [
+  ["revised", { ...instructions, revision: 4 }, 200, "reload"],
+  ["repriced", { ...instructions, amountKop: 10 }, 200, "reload"],
+  ["changed details", { ...instructions, details: "Other" }, 200],
+  ["denied", {}, 403, "denied"],
+  ["limited", {}, 429, "failed"],
+  ["conflict", {}, 409, "reload"],
+  ["offline", {}, 503, "reload"],
+  ["unmounted", instructions, 200]
+]) {
+  test(`transfer copy never supplies clipboard text when ${scenario}`, async (t) => {
+    const copy = await copyTransfer(t);
+    if (scenario === "unmounted") copy.unmount();
+    await copy.reply(body, status);
+    assert.deepEqual(copy.writes, []);
+    assert.deepEqual(copy.events, event ? ["started", event] : ["started"]);
+    if (scenario === "changed details")
+      assert.equal(copy.render().notice, "offerChanged");
+  });
+}
+
+test("transfer copy on a text-only clipboard still checks the visible details first", async (t) => {
+  const copy = await copyTransfer(t, "legacy");
+  await copy.reply();
+  assert.deepEqual(copy.writes, [instructions.details]);
+  assert.equal(copy.render().notice, "detailsCopied");
+});
+
+test("a blocked clipboard leaves validated details available for manual copy", async (t) => {
+  const copy = await copyTransfer(t, "blocked");
+  await copy.reply();
+  assert.deepEqual(copy.writes, []);
+  assert.equal(copy.render().notice, "copyFailed");
+  assert.ok(copy.render().hideDetails);
+});
+
+test("a rejected clipboard and rejected validation do not leak a rejection", async (t) => {
+  const copy = await copyTransfer(t, "blocked");
+  await copy.reply({}, 403);
+  assert.deepEqual(copy.writes, []);
+  assert.deepEqual(copy.events, ["started", "denied"]);
+});
+
 function mount(t, storage = new Map(), screen = "detail") {
   const runner = createHookRunner();
   const requests = [];

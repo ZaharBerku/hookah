@@ -1,7 +1,7 @@
 "use strict";
 
 const { collectCOD } = require("./collection");
-const { recordHandoff, verifiedHandoff } = require("../order-portal/fulfillment");
+const { recordCarrierProgress, verifiedHandoff } = require("../order-portal/fulfillment");
 const { SHIPPING_FIELDS, deliveryRecipient } = require("../order-portal/recipient");
 
 const { isDeepStrictEqual } = require("node:util");
@@ -122,7 +122,11 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
 
     if (done || ship) transition = { shipments, done };
     const collectionChanged = await saveShipments(trx, id, shipments, key);
-    await recordHandoff(strapi, context, accepted > 0 || verifiedHandoff(state.shipments, key, checkedAt));
+    await recordCarrierProgress(strapi, context, {
+      verified: accepted > 0 || verifiedHandoff(state.shipments, key, checkedAt),
+      unverifiedMovement: shipments.some(({ carrier }) =>
+        carrier.identity === "missing" && ["accepted", "delivered"].includes(carrier.stage)),
+    });
     if (collectionChanged || done) await collectCOD(strapi, context, order, done);
     if (done || ship) {
       const orderStatus = done ? STATUS.done : STATUS.shipped;
@@ -148,7 +152,7 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     // The rollback released the order lock. A newer poll or manual edit may already have won.
     await withCurrentPoll(strapi, snapshot, options, async ({ context, trx, tracking }) => {
       const collectionChanged = await saveShipments(trx, id, transition.shipments, key, state.shipments);
-      await recordHandoff(strapi, context, true);
+      await recordCarrierProgress(strapi, context, { verified: true });
       if (collectionChanged || transition.done) await collectCOD(strapi, context, order, transition.done);
       await tracking.update({ failed_for: key });
       if (collectionChanged) queueOrderReport(strapi, id);

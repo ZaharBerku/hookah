@@ -70,14 +70,18 @@ const verifiedHandoff = (shipments, key, now) => shipments.some((shipment) => {
     ["accepted", "delivered"].includes(carrier.stage) && verifiedRecipient(shipment, key));
 });
 
-// Corrections can erase a parcel. Keep the first verified handoff independently of its current number.
-async function recordHandoff(strapi, context, observed) {
+// A label correction can erase a parcel. Only a verified handoff can release a dispatch hold.
+async function recordCarrierProgress(strapi, context, { verified, unverifiedMovement }) {
   const { row, orders: { columns: c }, orderId } = context;
   const documentId = row[c.documentId];
   if (row[c.checkoutVersion] !== 2) return;
   const history = await carrierEvents(strapi, documentId);
-  if (history.some(({ kind }) => kind === "handoff") || (!observed && !history.some(handoff))) return;
+  if (history.some(({ kind }) => kind === "handoff")) return;
+  const confirmed = verified || history.some(handoff);
+  if (!confirmed && (!unverifiedMovement || row[c.paymentMethod] !== "cod" || isDispatched(row[c.orderStatus]) ||
+    history.some(({ kind }) => kind === "carrierMovement"))) return;
   if (!await currentSale(strapi, context)) return;
+  if (!confirmed) return recordChange(strapi, context, "carrierMovement", "carrier");
   const latest = await latestProposal(strapi, documentId);
   if (blocksDispatch(latest)) {
     await withCustomerAccess(() => strapi.db.query(PROPOSAL).update({
@@ -103,5 +107,5 @@ async function retireTrackedProposal(strapi, context) {
 
 module.exports = {
   currentSale, latestProposal, dispatchHeld, basketRefusal, shipmentRestrictions, handoff,
-  verifiedHandoff, recordHandoff, retireTrackedProposal,
+  verifiedHandoff, recordCarrierProgress, retireTrackedProposal,
 };

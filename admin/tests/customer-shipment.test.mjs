@@ -16,7 +16,7 @@ import { parseTracking } from "../src/order-tracking/commands.js";
 import { applyTracking } from "../src/order-tracking/operations.js";
 import { readTrackingProgress } from "../src/order-tracking/progress.js";
 import { statusStamp, TRACKING, SHIPMENTS } from "../src/order-tracking/store.js";
-import { syncOrder } from "../src/order-tracking/sync.js";
+import { syncOrder, syncTracking } from "../src/order-tracking/sync.js";
 
 let app;
 let serial = 710000;
@@ -63,15 +63,17 @@ const stale = async (result) => {
   assert.equal(body.error, "STALE_ORDER");
 };
 
-async function observe(id, codes, phone) {
+async function observe(id, codes, phone, { mode = "live", beforeReply } = {}) {
   const { strapi } = app;
   const previous = strapi.config.get("order-tracking");
-  strapi.config.set("order-tracking", { mode: "live", apiKey: "local", verified: true });
+  strapi.config.set("order-tracking", { mode, apiKey: "local", verified: true });
   try {
-    const result = await syncOrder(strapi, id, {
+    const poll = {
       now: () => time,
       fetchImpl: async (_, options) => {
         assert.equal(strapi.db.inTransaction(), false);
+        await beforeReply?.();
+        if (!codes) return new Response(null, { status: 503 });
         const { Documents } = JSON.parse(options.body).methodProperties;
         return Response.json({ success: true, data: Documents.map(({ DocumentNumber, Phone }, i) => ({
           Number: DocumentNumber, PhoneRecipient: phone ?? Phone, StatusCode: String(codes[i]),
@@ -79,7 +81,9 @@ async function observe(id, codes, phone) {
           RecipientDateTime: codes[i] === 9 ? "20.12.2026 12:00:00" : "",
         })) });
       },
-    });
+    };
+    if (mode === "dry-run") return await syncTracking(strapi, poll);
+    const result = await syncOrder(strapi, id, poll);
     await strapi.db.settleTransactionHooks();
     return result.outcome;
   } finally {
@@ -304,11 +308,11 @@ test("a failed carrier transition preserves one private handoff and retires the 
   }
 });
 
-for (const scenario of ["accepted", "mismatch", "created", "verified"]) {
+for (const scenario of ["accepted", "mismatch", "created", "unverified", "verified"]) {
   test("removing all numbers after carrier evidence: " + scenario, async () => {
     const { id, overlap, confirm, handoffs, shortage, other, numbers, status } = await confirmed();
     await overlap();
-    const phone = scenario === "mismatch" ? "380671111111" : scenario === "verified" ? "" : undefined;
+    const phone = scenario === "mismatch" ? "380671111111" : ["unverified", "verified"].includes(scenario) ? "" : undefined;
     const result = await observe(id, [scenario === "created" ? 1 : 5, 1], phone);
     assert.equal(result, phone == null ? "waiting" : "problem");
     if (scenario === "verified") {
@@ -1043,6 +1047,122 @@ for (const code of [5, 9]) {
     assert.deepEqual(await reportFor(id)("AB", "AC", "AE", "AF"), [-140, 450, 1402, 0]);
   });
 }
+
+for (const [label, codes, phone, returned] of [
+  ["delivery with no phone", [9, 5], "", 45000],
+  ["transit with a masked phone", [5, 1], "************", 1400],
+]) {
+  test("a COD refund before recipient verification stays credited after " + label, async () => {
+    const sale = await confirmed();
+    const { id, read, confirm, numbers, handoffs, draft } = sale;
+    const { receipt } = await draft.submit();
+    const record = await paymentDesk(sale);
+    await record("payment", 45000);
+    await assignParcels(sale);
+    const before = (await read()).body;
+    assert.equal(await observe(id, codes, phone), "problem");
+    const observed = (await read()).body;
+    assert.equal(observed.statusCode, "confirmed");
+    assert.deepEqual(observed.timeline, before.timeline);
+    assert.deepEqual(observed.money, before.money);
+    assert.equal(observed.contentRevision, before.contentRevision);
+    assert.ok(observed.parcels.every((parcel) => parcel.stage === "pending" && !parcel.ttn));
+    assert.equal(await observe(id, codes, phone), "problem");
+    assert.equal((await read()).body.revision, observed.revision);
+    const refund = await record("refund", returned);
+    assert.equal(await handoffs(), 0);
+    assert.deepEqual(await collections(sale), []);
+    await confirm("verify 1 " + numbers[0]);
+    await confirm("verify 2 " + numbers[1]);
+    assert.equal(await observe(id, [9, 5], phone), "shipped");
+    assert.equal(await observe(id, [9, 5], phone), "waiting");
+    assert.equal(await observe(id, [9, 9], phone), "done");
+    assert.equal(await handoffs(), 1);
+    const { money } = (await read()).body;
+    assert.deepEqual([money.paidKop, money.netReceivedKop, money.collectibleKop], [140200, 140200 - returned, 0]);
+    assert.deepEqual(await collections(sale), [95200]);
+    assert.deepEqual([refund.refundedGoodsKop, refund.collectibleKop], [returned, 95200]);
+    assert.deepEqual(await reportFor(id)("AB", "AC", "AE", "AF"), [310 - returned / 100, returned / 100, 1402, 0]);
+    assert.deepEqual((await draft.submit()).receipt, receipt);
+  });
+}
+
+for (const change of ["replace", "remove", "retry"]) {
+  test("unverified carrier movement still protects a goods refund after " + change, async (t) => {
+    const sale = await confirmed();
+    const { id, order, confirm, track, position, other, handoffs } = sale;
+    const send = await staffInbox(t, order);
+    const record = await paymentDesk(sale);
+    await record("payment", 45000);
+    await assignParcels(sale);
+    assert.equal(await observe(id, [change === "replace" ? 9 : 5, 1], ""), "problem");
+    const replacement = String(99000000000000 + ++serial);
+    if (change === "replace") await confirm("replace 1/2 " + replacement);
+    if (change === "remove") {
+      await confirm("remove 1");
+      assert.equal((await track("1/2 " + replacement + ":" + position(other))).outcome, "tracking");
+    }
+    if (change === "retry") assert.equal(await observe(id, null), "problem");
+    assert.equal(await observe(id, [1, 1], ""), "problem");
+    assert.equal(await observe(id, [9, 9], undefined, { mode: "off" }), "skipped");
+    assert.equal(await handoffs(), 0);
+    assert.match(await send("💸 450"), /за товар/iu);
+    assert.equal((await record()).collectibleKop, 95200);
+    assert.equal(await observe(id, [9, 5]), "shipped");
+    assert.equal(await observe(id, [9, 9]), "done");
+    assert.deepEqual(await collections(sale), [95200]);
+    assert.deepEqual(await reportFor(id)("AC", "AE", "AF"), [450, 1402, 0]);
+  });
+}
+
+test("a COD refund after unverified transit keeps a pending change on hold", async () => {
+  const sale = await confirmed();
+  const { id, remove, overlap, handoffs, status, read, decide, track } = sale;
+  const record = await paymentDesk(sale);
+  await record("payment", 45000);
+  const { proposal } = await remove();
+  await overlap();
+  assert.equal(await observe(id, [5, 1], ""), "problem");
+  const refund = await record("refund", 1400);
+  assert.equal(await handoffs(), 0);
+  await assert.rejects(status(SHIPPED), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+  assert.equal((await track("replace 1/2 " + String(99000000000000 + ++serial))).outcome, "rejected");
+  const detail = (await read()).body;
+  assert.equal(detail.proposal, undefined);
+  await stale(decide({ ...proposal, revision: detail.revision }));
+  assert.deepEqual([refund.refundedGoodsKop, refund.collectibleKop], [1400, 95200]);
+});
+
+test("unverified transit alone cannot release a dispatch hold on an older proposal", async () => {
+  const { id, remove, overlap, status, handoffs } = await confirmed();
+  const { proposal } = await remove();
+  await overlap();
+  await app.f.db("order_proposals").where({ proposal_id: proposal.proposalId }).decrement("revision");
+  await assert.rejects(status(SHIPPED), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+  assert.equal(await observe(id, [5, 1], ""), "problem");
+  assert.equal(await handoffs(), 0);
+  await assert.rejects(status(SHIPPED), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+});
+
+test("a label, prediction, stale poll or recipient conflict cannot turn a COD advance into a goods refund", async () => {
+  const sale = await confirmed();
+  const { id, handoffs, confirm } = sale;
+  const record = await paymentDesk(sale);
+  await record("payment", 45000);
+  await assignParcels(sale);
+  assert.equal(await observe(id, [9, 5], "", { mode: "off" }), "skipped");
+  const prediction = await observe(id, [9, 5], "", { mode: "dry-run" });
+  assert.ok(prediction.stages.delivered > 0);
+  assert.equal(await observe(id, [9, 5], "", {
+    beforeReply: () => confirm("replace 1/2 " + String(99000000000000 + ++serial)),
+  }), "stale");
+  assert.equal(await observe(id, [1, 1], ""), "problem");
+  assert.equal(await observe(id, [9, 5], "380501111111"), "problem");
+  assert.equal(await handoffs(), 0);
+  const refund = await record("refund", 45000);
+  assert.deepEqual([refund.refundedGoodsKop, refund.collectibleKop], [0, 140200]);
+  assert.deepEqual(await reportFor(id)("AC", "AE", "AF"), [0, 450, 450]);
+});
 
 test("staff can distinguish an advance reversal before dispatch from a goods refund", async (t) => {
   const sale = await confirmed();

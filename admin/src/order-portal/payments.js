@@ -22,7 +22,10 @@ async function paymentState(strapi, context, quote) {
     money.netReceivedKop > 0 && money.collectibleKop > 0 &&
     !entries.some(({ kind }) => kind === "collection") &&
     !await withCustomerAccess(() => strapi.db.query(EVENT).findOne({
-      where: { orderDocumentId: order.documentId, $or: [{ kind: "handoff" }, { orderStatus: { $in: [STATUS.shipped, STATUS.done] } }] },
+      where: {
+        orderDocumentId: order.documentId,
+        $or: [{ kind: { $in: ["handoff", "carrierMovement"] } }, { orderStatus: { $in: [STATUS.shipped, STATUS.done] } }],
+      },
       select: ["id"],
     })) &&
     !(await context.trx(SHIPMENTS).where({ order_id: context.orderId }).whereNotNull("collected_for").first("slot"));

@@ -1067,8 +1067,10 @@ refund or expense already made outside Strapi. It never moves funds.
   advance, even in several transfers. To credit goods or packing instead, enter the packing
   portion explicitly. Enter **0** for goods alone.
 - Once staff have marked the order shipped or completed, or the carrier has accepted even
-  one parcel, a blank field credits goods first, then packing. This still applies after
-  a tracking number changes or tracking stops. The 💸 reply shows how much was recorded
+  one parcel, a blank field credits goods first, then packing. A live report of transit
+  or delivery counts for this rule while a missing or masked phone awaits verification.
+  It does not confirm the recipient or payment. The rule still applies after a tracking
+  number changes or tracking stops. The 💸 reply shows how much was recorded
   for goods, packing, an advance or an overpayment. Check the breakdown before recording
   another payment. Use the sidebar to correct a mistake.
 - Completing an order manually (✅) records its status only. Check the actual receipts

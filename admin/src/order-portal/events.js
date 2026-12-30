@@ -21,13 +21,15 @@ const recordEvent = (strapi, { documentId, orderStatus, revision, contentRevisio
     },
   }));
 
-async function advanceProposal(strapi, orderDocumentId, revision, retire) {
+async function advanceProposal(strapi, orderDocumentId, revision, { kind, retire }) {
   await withCustomerAccess(async () => {
     const proposals = strapi.db.query(PROPOSAL);
     const pending = await proposals.findOne({ where: { orderDocumentId, state: "pending" } });
     if (!pending) return;
     const { payload } = pending;
-    const data = retire || pending.revision !== revision - 1
+    const current = pending.revision === revision - 1;
+    if (!current && kind === "carrierMovement") return;
+    const data = retire || !current
       ? { state: "superseded" }
       : { revision, payload: { ...payload, proposal: { ...payload.proposal, revision } } };
     await proposals.update({ where: { id: pending.id }, data });
@@ -50,7 +52,7 @@ async function recordChange(strapi, { trx, row, orders }, kind, actor, { content
   if (saved !== 1) throw new Error("The order revision was not saved");
   if (!accepting && !["proposal", "declined", "handoff"].includes(kind)) {
     const retire = kind === "items" || isBasketClosed(row[c.orderStatus]) || isBasketClosed(status);
-    await advanceProposal(strapi, documentId, revision, retire);
+    await advanceProposal(strapi, documentId, revision, { kind, retire });
   }
   await recordEvent(strapi, { documentId, orderStatus: status ?? row[c.orderStatus], revision, contentRevision }, kind, actor, receipt);
 }

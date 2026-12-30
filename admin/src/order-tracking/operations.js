@@ -1,6 +1,6 @@
 "use strict";
 
-const { dispatchHeld, recordHandoff, retireTrackedProposal, verifiedHandoff } = require("../order-portal/fulfillment");
+const { dispatchHeld, recordCarrierProgress, retireTrackedProposal, verifiedHandoff } = require("../order-portal/fulfillment");
 const { REPLIES } = require("../order-telegram/texts");
 const { SHIPPING_FIELDS } = require("../order-portal/recipient");
 
@@ -194,7 +194,7 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
         const shipments = command.kind === "verify"
           ? state.shipments.map((entry) => entry.slot === command.slot ? { ...entry, confirmedFor: recipient } : entry)
           : state.shipments;
-        await recordHandoff(strapi, context, verifiedHandoff(shipments, recipient, now().getTime()));
+        await recordCarrierProgress(strapi, context, { verified: verifiedHandoff(shipments, recipient, now().getTime()) });
         if (["remove", "total"].includes(command.kind) && !await trx(SHIPMENTS).where({ order_id: orderId }).first("slot")) {
           await retireTrackedProposal(strapi, context);
         }

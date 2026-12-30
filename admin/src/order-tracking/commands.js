@@ -4,8 +4,10 @@ const { ttnLabel, ttnAttemptLabel, ttnWord } = require("./uk");
 
 const operation = /^(?:replace|remove|resume|verify|total|confirm)(?:\s+|$)/;
 const proposalCode = /(?:confirm|(?<![\p{L}\p{N}])(?=\d{0,11}[a-f]))[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
+const numericProposalCode = /(?<![\p{L}\p{N}])confirm\s*\d(?:[+:]*\d){11}(?![\p{L}\p{N}])/iu;
 const hasLongNumber = (text) => /\p{N}{12}/u.test(text.replace(/[\s\p{Pd}−\p{Cf}_]/gu, ""));
 const compactNumber = /\p{N}(?:[+:]*\p{N}){11,}/gu;
+const compactWaybill = /(?<!\d)[1-9](?:[+:]*\d){13}(?!\d)/;
 const groupedWaybill = /(?<![+\d])[1-9]\d{3}(?: ?\d){10}(?!\d)/;
 const phone = /(?<![\p{L}\p{N}]|\d-)(?:\+?38[ -]?)?(?:\(0\d\d\)|0[ -]?(?:\(\d\d\)|\d\d))[ -]?\d{3}[ -]?\d\d[ -]?\d\d(?!-?\d)/gu;
 const day = /(?:0[1-9]|[12]\d|3[01])/;
@@ -15,12 +17,13 @@ const date = new RegExp("(?<!\\d[./-]?)(?:20\\d{2}-" + month.source + "-" + day.
 const time = /(?<!\p{N})(?:[01]?\d|2[0-3]):[0-5]\d(?!\p{N})/gu;
 
 const containsTrackingData = (text, operand = false) => {
-  if (proposalCode.test(text)) return true;
-  if (text.match(compactNumber)?.some((number) => /[+:]/.test(number))) return true;
-  const note = operand ? text
-    : text.replace(/\p{Zs}/gu, " ").replace(/[\p{Pd}−]/gu, "-").replace(date, "|").replace(time, "|");
+  if (proposalCode.test(text) || numericProposalCode.test(text)) return true;
   const box = text.indexOf("📦");
   const strict = operand || box !== -1 || ttnWord.test(text);
+  if (text.match(compactNumber)?.some((number) =>
+    /[+:]/.test(number) && (strict || compactWaybill.test(number)))) return true;
+  const note = operand ? text
+    : text.replace(/\p{Zs}/gu, " ").replace(/[\p{Pd}−]/gu, "-").replace(date, "|").replace(time, "|");
   const separateFields = (value) => strict ? value : value.replace(/\p{P}\s|\s\p{P}/gu, "|");
   // A fourteen-digit waybill can end in a complete local phone number.
   const groups = separateFields(note).replace(/(?<=\d)\+(?=\d)|[\s\p{P}\p{Cf}−]+/gu, " ");

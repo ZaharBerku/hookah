@@ -120,6 +120,46 @@ test("internal plus signs and colons cannot turn a parcel identifier into a phon
   }
 });
 
+test("compact sums and contacts stay visible unless whole groups form a waybill", () => {
+  const notes = [
+    "Сума 1250+1300+1450=4000 грн", "500+500+500+500=2000", "Оплата 1200+2900+1450+1900",
+    "НП 25:0671234567", "Телефон 1:+380501234567", "Телефон 1:380501234567", "Телефони 0501234567+0671234567",
+    "0501234567+1500", "1250 + 1300 + 450 + 990", "НП 25: +380671234567",
+  ];
+  const sensitive = [
+    "номер 20450+671234567", "номер 2045+067-123-45-67", "номер 2045+067 1234567", "номер 20+45+0671234567+1",
+    "500+20:45:06:71:23:45:67", "20:45:06:71:23:45:67:1", "1:20:45:06:71:23:45:67", "20:45:06:71:23:45:67+500",
+    "1250+1300+450+990", "1250+1300+450+990+80", "НП 25:+380671234567", "1250+20450000000001",
+    "20450000000001:1", "1250+123456789012345", "1250+ab122234567f", "ТТН 1250+1300+1450", "📦 1250+1300+1450 later",
+  ];
+  for (const text of [...notes, ...sensitive]) assert.equal(parseComment(text), null, text);
+  assert.deepEqual(notes.filter((text) => classifyComment(text).masked), []);
+  assert.deepEqual(sensitive.filter((text) => !classifyComment(text).masked), []);
+});
+
+test("an exact confirm marker protects phone-shaped proposal codes without authorizing a note", () => {
+  for (const text of ["confirm 380501234567", "confirm 3801:2345:6789", "confirm 380501234567+500"]) {
+    assert.deepEqual(classifyComment(text), { command: null, masked: true }, text);
+  }
+  for (const text of ["reconfirm 380501234567", "confirm later 380501234567", "confirm 0501234567"]) {
+    assert.deepEqual(classifyComment(text), { command: null }, text);
+  }
+  assert.deepEqual(classifyComment("📦 confirm 380501234567"),
+    { command: { type: "tracking", kind: "confirm", token: "380501234567" }, masked: true });
+});
+
+test("compact numeric mistakes in command operands stay masked and rejected", () => {
+  for (const text of ["📦 1250+1300+1450", "📦 confirm 1234+5678+9012", "📦 00000:71334:85219"]) {
+    assert.deepEqual(classifyComment(text), { command: { type: "tracking", kind: "invalid" }, masked: true }, text);
+  }
+  const removal = classifyComment("➖ 1250+1300+1450");
+  assert.equal(removal.masked, true);
+  assert.equal(removal.command.kind, "remove");
+  assert.deepEqual(removal.command.lines, []);
+  assert.deepEqual(classifyComment("💸 1250+1300+1450"),
+    { command: { type: "payment", action: "invalid-refund", amount: null }, masked: true });
+});
+
 test("waybills accept optional position ranges and return unique sorted positions", () => {
   assert.deepEqual(parseTracking("1/2 20451623812242: 1-4"),
     { type: "tracking", kind: "add", slot: 1, total: 2, ttn: "20451623812242", positions: [1, 2, 3, 4] });

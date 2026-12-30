@@ -739,8 +739,10 @@ Drain pending payloads before changing that key or switching between the two sou
 original key before retrying unreadable work. Do not copy payloads or buyer details into logs.
 Tracking commands, proposal codes and long waybill-like numbers appear as `[tracking]` in the
 order history, even in a note or a rejected command. Ordinary phone numbers, dates, time ranges
-and prices stay in notes. A number that looks like a proposal code can also be hidden. Send
-ordinary item positions and refund amounts separately from tracking information.
+and prices stay in notes. Adjacent digit groups can look like a waybill and get hidden, so put
+spaces around `+` in sums and after `:` before a phone number. A number that looks like a
+proposal code can also be hidden. Send ordinary item positions and refund amounts separately
+from tracking information.
 
 - Each sweep visits up to 20 orders and handles up to 20 events per order. A worker claims work
   for 60 seconds. Failed attempts become eligible again after 5, 10, 20, 40, 80, 160 and 320 seconds.

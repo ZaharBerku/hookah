@@ -367,7 +367,7 @@ const asCaption = (update) => {
 };
 
 test("ordinary numbers survive in note text, captions and summaries without a reply", async () => {
-  const { order, bind, say } = await discussion();
+  const { order, product, bind, say } = await discussion();
   await bind();
   const before = await f.orderRow(order);
   for (const text of [
@@ -387,8 +387,12 @@ test("ordinary numbers survive in note text, captions and summaries without a re
     "Ціни 1250, 1300, 450, 990", "Замовлення 12, 13, 14, 15, 16, 17, 18", "Сума 1487; 0501234567",
     "Заявка 1024 — 0501234567", "НП 2501, +380671234567", "Телефон 28.12, 067 123 45 67",
     "Суми 3500, 4500, 1200, 65", "1. 1250\n2. 1300\n3. 450", "Ціни 1250 — 1300 — 450 — 990",
+    "Сума 1250+1300+1450=4000 грн", "500+500+500+500=2000", "Оплата 1200+2900+1450+1900",
+    "НП 25:0671234567", "Телефон 1:+380501234567", "Телефон 1:380501234567", "Телефони 0501234567+0671234567",
+    "1250 + 1300 + 450 + 990", "НП 25: +380671234567",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
+      await delivered(update);
       await delivered(update);
       const saved = await readComment(update);
       assert.equal(saved.text, text);
@@ -398,6 +402,8 @@ test("ordinary numbers survive in note text, captions and summaries without a re
     }
   }
   assert.deepEqual(await f.orderRow(order), before);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
   assert.deepEqual(client.calls, []);
 });
 
@@ -417,6 +423,10 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
     "номер 2045,0671234567", "номер 20450000000001, 0671234567", "номер 0671234567, 20450000000001",
     "📦 2045, 0671234567 later", "ТТН 2045, 0000, 0000, 01", "звір ттн: 2045, 0671234567",
     "📦 2045+0671234567 later", "📦 20:45:06:71:23:45:67 later",
+    "номер 20450+671234567", "номер 2045+067-123-45-67", "номер 2045+067 1234567", "номер 2045+0671234567:1",
+    "500+20:45:06:71:23:45:67", "20:45:06:71:23:45:67:1", "20:45:06:71:23:45:67+500", "1:20:45:06:71:23:45:67",
+    "confirm 380501234567", "confirm 3801:2345:6789", "confirm 380501234567+500", "1250+1300+450+990",
+    "Сума 1250+1300+1450=4000 грн, 20450000000001",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
       await delivered(update);
@@ -429,7 +439,7 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
       assert.equal(await trackingReceipt(update), undefined);
       assert.deepEqual(await forMessage(update), []);
       assert.doesNotMatch(JSON.stringify([saved, logs.logged, replies()]).replace(/[^a-z0-9]/gi, ""),
-        /20450000000001|20450671234567|ab122234567f|abcdefabcdef|380123456789|000071334852190/);
+        /20450000000001|20450671234567|ab122234567f|abcdefabcdef|380123456789|000071334852190|380501234567|12501300450990/);
     }
   }
   assert.deepEqual(await f.orderRow(order), before);
@@ -438,17 +448,20 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
   assert.deepEqual(client.calls, []);
 });
 
-test("masked parcel label mistakes get one format hint and never register", async () => {
+test("masked parcel label mistakes and broken operands get one format hint and never register", async () => {
   const { order, bind, say } = await discussion();
   await bind();
-  for (const label of ["№", "#", "ТТН: ", "ТТН №"]) {
-    const update = asCaption(say("📦 " + label + "20450000000001"));
+  const labels = ["№", "#", "ТТН: ", "ТТН №"].map((label) => asCaption(say("📦 " + label + "20450000000001")));
+  for (const update of [...labels, say("📦 confirm 1234+5678+9012"), asCaption(say("📦 00000:71334:85219"))]) {
     await delivered(update);
     await delivered(update);
     assert.deepEqual(answersTo(update), [trackingReplies.invalid]);
     const comment = await readComment(update);
     assert.equal(comment.text, "[tracking]");
-    assert.doesNotMatch(JSON.stringify([comment, replies(), await trackingReceipt(update)]), /20450000000001/);
+    assert.ok(comment.summary.endsWith("[tracking]"));
+    assert.equal(comment.statusSet, null);
+    assert.doesNotMatch(JSON.stringify([comment, replies(), await trackingReceipt(update)]).replace(/[+:]/g, ""),
+      /20450000000001|123456789012|000007133485219/);
   }
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
@@ -459,7 +472,7 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
   const { order, product, bind, say } = await discussion();
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
-  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567/;
+  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567|1250\+?1300\+?1450/;
   const cases = [
     ["➖ 20450000000001", REPLIES.noPositions], ["➕ 20450000000001", REPLIES.noPositions],
     ["🚫 1, 20450000000001", REPLIES.noPositions], ["💳 20450000000001", PAYMENT_REPLIES.invalidPaid],
@@ -470,6 +483,7 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
     ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-%32%30%34%35%30%30%30%30%30%30%30%30%30%31", REPLIES.noPositions],
     ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-20450000000001", REPLIES.noPositions],
     ["звір 2045-0000-0000-01"], ["📦 confirm 123456789012 later"], ["💳 abc123ab456c"], ["✅ 2045 0000 0000 01"],
+    ["➖ 1250+1300+1450", REPLIES.noPositions], ["💸 1250+1300+1450", PAYMENT_REPLIES.invalidRefund],
   ].map(([text, answer], index) => [index % 2 ? asCaption(say(text)) : say(text), answer]);
   for (const [update] of cases) {
     await delivered(update);

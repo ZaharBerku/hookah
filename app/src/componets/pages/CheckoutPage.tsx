@@ -824,6 +824,7 @@ function CheckoutForm({
   const messagesForRead = useCheckoutReadMessages();
   const [save, setSave] = useState(false);
   const preferences = usePackingPreferences();
+  const summary = useRef<HTMLDivElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
   const buyer = customer?.status === "ready" ? customer : null;
 
@@ -949,6 +950,7 @@ function CheckoutForm({
         <OrderAmount
           showItems
           handleCheckout={formik.submitForm}
+          summaryRef={summary}
           submitButton={submitButton}
           title={t("CheckOut.your-order")}
           textButton={t("Button.Order.text")}
@@ -978,7 +980,17 @@ function CheckoutForm({
                   type="button"
                   className="min-h-11 font-medium underline underline-offset-4 disabled:opacity-60"
                   disabled={sending || customer?.status === "loading"}
-                  onClick={order.startNew}
+                  onClick={(event) => {
+                    const target = summary.current;
+                    if (
+                      !buyer &&
+                      target &&
+                      !target.ownerDocument.hidden &&
+                      target.ownerDocument.activeElement === event.currentTarget
+                    )
+                      focusReview(target);
+                    order.startNew();
+                  }}
                 >
                   {buyer ? notices.startNew : notices.continueGuest}
                 </button>

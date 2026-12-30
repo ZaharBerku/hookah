@@ -23,6 +23,7 @@ import { CustomerAmount } from "./CustomerAmount";
 interface OrderAmountProps extends PropsWithChildren {
   title: string;
   handleCheckout: () => void;
+  summaryRef?: Ref<HTMLDivElement>;
   submitButton?: Ref<HTMLButtonElement>;
   textButton: string;
   pendingText?: string;
@@ -46,6 +47,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     children,
     title,
     handleCheckout,
+    summaryRef,
     submitButton,
     textButton,
     pendingText,
@@ -117,7 +119,13 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     if (failure && !hasPrices && !hasPendingOrder) return failure;
 
     return (
-      <div className="ph-no-capture min-w-0 px-6 py-5 border-black border w-full border-opacity-10 flex flex-col gap-6 justify-between rounded-3xl flex-[40%]">
+      <div
+        ref={summaryRef}
+        role={summaryRef ? "group" : undefined}
+        aria-label={summaryRef ? title : undefined}
+        tabIndex={summaryRef ? -1 : undefined}
+        className="ph-no-capture min-w-0 px-6 py-5 border-black border w-full border-opacity-10 flex flex-col gap-6 justify-between rounded-3xl flex-[40%] focus-visible:outline-offset-4"
+      >
         <Typography tag="h3" text={title} />
         {failure}
         {children}

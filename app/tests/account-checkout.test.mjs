@@ -3188,6 +3188,85 @@ async function chooseGuest(checkout) {
   assert.equal(checkout.requests.length, before);
 }
 
+test("choosing guest prices focuses the order summary and waits for separate confirmation", async (t) => {
+  const checkout = activeCheckout(t);
+  const { cart, customer, requests, answers, events } = checkout;
+  customer.status = "error";
+  Object.assign(cart, {
+    cart: [cart.selectedProducts.sku],
+    amount: 200,
+    missingItems: []
+  });
+  const runner = createHookRunner();
+  const OrderAmount = createLoader({
+    react: runner.react,
+    "mobx-react-lite": { observer: (component) => component },
+    "@/hooks": { useStores: () => ({ cart }) },
+    "next-intl": { useTranslations: () => (key) => key, useLocale: () => "uk" },
+    "@/componets/organisms": { PromocodeField: "input" },
+    "@/componets/atoms": { Typography: "h3", Button: "button" }
+  })(resolve(src, "componets/organisms/OrderAmount/index.tsx")).default;
+  const summary = () => {
+    let props;
+    walk(checkout.view(), (node) => {
+      if (node.props && "handleCheckout" in node.props) props = node.props;
+    });
+    return runner.render(() => OrderAmount(props)).props;
+  };
+  checkout.view();
+  await checkout.submit();
+  const choice = checkout.alert().children[1];
+  const ownerDocument = { activeElement: choice };
+  const moves = [];
+  const target = {
+    ownerDocument,
+    focus: () => (ownerDocument.activeElement = target),
+    scrollIntoView: ({ block }) => moves.push(block)
+  };
+  const before = summary();
+  if (before.ref) before.ref.current = target;
+  assert.equal(choice.props.type, "button");
+  choice.props.onClick({ currentTarget: choice });
+  assert.ok(!checkout.alert());
+  assert.equal(ownerDocument.activeElement, target);
+  assert.deepEqual(moves, ["center"]);
+  const after = summary();
+  assert.equal(after.role, "group");
+  assert.equal(after.tabIndex, -1);
+  assert.equal(after["aria-label"], "CheckOut.your-order");
+  assert.equal(after.ref, before.ref);
+  assert.equal(requests.length, 0);
+  const field = {};
+  ownerDocument.activeElement = field;
+  cart.refreshing = true;
+  summary();
+  cart.refreshing = false;
+  summary();
+  assert.equal(ownerDocument.activeElement, field);
+  const purchaseId = "p".repeat(43);
+  answers.push(
+    Response.json({
+      ...lateSale,
+      receipt: {
+        ...lateSale.receipt,
+        value: 200,
+        items: [{ ...lateSale.receipt.items[0], price: 100 }],
+        purchaseId
+      }
+    }),
+    Response.json({ purchase: true })
+  );
+  await checkout.submit();
+  await flush();
+  assert.equal(requests.length, 3);
+  assert.equal(requests[0].body.asGuest, true);
+  assert.equal(requests[1].body.expectedTotal, 200);
+  assert.equal(requests[2].body.command.kind, "claimPurchase");
+  assert.equal(requests[2].body.command.purchaseId, purchaseId);
+  assert.equal(requests[2].body.command.sessionVersion, undefined);
+  assert.equal(events.filter((event) => event === "purchase").length, 1);
+});
+
 for (const portal of [true, false]) {
   const mode = portal ? "portal" : "legacy";
   for (const reviewGuest of [true, false]) {

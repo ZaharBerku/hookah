@@ -336,9 +336,12 @@ const Filter: FC<FilterProps> = ({
     debouncedFetch.clear();
     onClose && onClose();
     const address = new URLSearchParams(window.location.search);
-    // A landing is one choice alone, so a price of this address was taken away, and the address
-    // never shows this listing without it.
-    if (parseFilterParams(address).price !== undefined) forgetPrice(pathname);
+    // A landing is one choice alone, so a price this listing had was taken away. The sidebar takes
+    // it out of the address first, and the listing is never rendered without it.
+    const priced = [parseFilterParams(address), initialValues].some(
+      (filters) => appliedValues(filters).price !== undefined
+    );
+    if (priced) forgetPrice(pathname);
     const sort = address.get(SORT_PARAM);
     router.push(
       sort

@@ -116,6 +116,8 @@ const stepTo = (view: Window, from: Place, to: Place): (() => void) => {
       signal: input.signal
     });
   }
+  // A move through history can put the page back within a pixel of the last step.
+  view.addEventListener("popstate", end, { signal: input.signal });
   endSteps = end;
   return end;
 };

@@ -241,7 +241,8 @@ const PLAIN_CLICK = {
   defaultPrevented: false
 };
 
-// A page whose browser follows a fragment at once, as it does when a script assigns the address.
+// A page whose browser follows a fragment at once, as it does when a script assigns the address:
+// the history event of that navigation is over before the assignment returns.
 const linkedPage = ({ lands = 1000, reduced = false } = {}) => {
   const page = scrollingPage();
   const { view } = page;
@@ -251,6 +252,7 @@ const linkedPage = ({ lands = 1000, reduced = false } = {}) => {
     assign(href) {
       followed.push(href);
       view.scrollY = lands;
+      view.emit("popstate");
     }
   };
   const link = new FakeElement({ matches: ['a[href^="#"]'] });
@@ -352,9 +354,10 @@ test("a link jump and a scroll of the guide replace each other", () => {
   const { guide } = mountedGuide();
   guide.bringIntoView(first.at(1000), SMOOTH);
   first.frame();
+  const listeners = first.view.count();
   first.click();
   assert.equal(first.pending(), 1);
-  assert.equal(first.view.count(), 3);
+  assert.equal(first.view.count(), listeners);
   first.frame(2000);
   assert.equal(first.view.scrollY, 3000);
   assert.equal(first.pending() + first.view.count(), 0);
@@ -365,10 +368,76 @@ test("a link jump and a scroll of the guide replace each other", () => {
   second.frame();
   other.guide.bringIntoView(second.at(1000), SMOOTH);
   assert.equal(second.pending(), 1);
-  assert.equal(second.view.count(), 3);
+  assert.equal(second.view.count(), listeners);
   second.frame(2000);
   assert.equal(second.view.scrollY, 1000);
   assert.equal(second.pending() + second.view.count(), 0);
+});
+
+// The browser tells the page about a move through history and then puts it where that entry was left.
+const goBack = ({ view }, restored = 100) => {
+  view.emit("popstate");
+  view.scrollY = restored;
+};
+const MOMENTS = {
+  "before the first step": () => {},
+  "after a step of 1 px": ({ view, frame }) => {
+    frame(8);
+    const moved = view.scrollY - 100;
+    assert.ok(moved > 0 && moved <= 1, String(moved));
+  },
+  "mid-way": ({ view, frame }) => {
+    frame();
+    frame(200);
+    assert.ok(view.scrollY > 300 && view.scrollY < 1000, String(view.scrollY));
+  }
+};
+
+for (const [moment, reach] of Object.entries(MOMENTS)) {
+  test(`a move through history ${moment} of a link jump ends it where the browser put the page`, () => {
+    const page = linkedPage();
+    page.click();
+    reach(page);
+    goBack(page);
+    page.frame();
+    page.frame(2000);
+    assert.equal(page.view.scrollY, 100);
+    assert.equal(page.pending() + page.view.count(), 0);
+  });
+
+  test(`a move through history ${moment} of a scroll of the guide ends it where the browser put the page`, () => {
+    const page = scrollingPage();
+    mountedGuide().guide.bringIntoView(page.at(1000), SMOOTH);
+    reach(page);
+    goBack(page);
+    page.frame();
+    page.frame(2000);
+    assert.equal(page.view.scrollY, 100);
+    assert.equal(page.pending() + page.view.count(), 0);
+  });
+}
+
+test("a move through history ends a movement at once, before the browser has put the page anywhere", () => {
+  const page = linkedPage();
+  page.click();
+  page.frame();
+  const reached = page.view.scrollY;
+  page.view.emit("popstate");
+  assert.equal(page.pending() + page.view.count(), 0);
+  page.frame(2000);
+  assert.equal(page.view.scrollY, reached);
+});
+
+test("a move through history after a movement has ended finds nothing listening", () => {
+  const page = linkedPage();
+  page.click();
+  page.frame(2000);
+  assert.equal(page.view.scrollY, 1000);
+  assert.equal(page.pending() + page.view.count(), 0);
+  goBack(page);
+  page.frame(2000);
+  assert.equal(page.view.scrollY, 100);
+  assert.equal(page.pending() + page.view.count(), 0);
 });
 
 const purgeRoot = ({

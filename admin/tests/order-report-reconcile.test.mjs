@@ -18,6 +18,7 @@ const { TRACKING, SHIPMENTS, trackingConfig } = require("../src/order-tracking/s
 const { resetLayoutCache } = require("../src/order-report/layout.js");
 const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
 const { REASON } = require("../src/order-telegram/texts.js");
+const { ORDER_COMMENT_UID } = require("../src/api/order/utils/order-domain.js");
 
 const INCOME = "Доходи";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -38,6 +39,7 @@ beforeEach(async () => {
   resetLayoutCache();
   const old = new Date("2000-01-01T00:00:00.000Z");
   await f.orders().update({ created_at: old, updated_at: old });
+  await strapi.db.query(ORDER_COMMENT_UID).updateMany({ where: {}, data: { sentAt: old } });
 });
 
 const daysAgo = (days) => new Date(NOW.getTime() - days * DAY_MS);
@@ -165,6 +167,26 @@ test("removal and restoration bring an old order back into sheet reconciliation"
     assert.deepEqual(summary, { ...SUMMARY, total: 1, synced: 1 });
     assert.equal(fake.cell(INCOME, "G2"), total);
   }
+});
+
+test("a delivery loss command inside the window brings an old order back into sheet reconciliation", async () => {
+  const [recorded, cleared, outside] = await Promise.all([1, 2, 3].map(() => createOrder({ created: daysAgo(90) })));
+  await f.orders().whereIn("id", [recorded.id, outside.id]).update({ delivery_loss: 180 });
+  const comment = (order, messageId, sentAt, statusSet) => strapi.db.query(ORDER_COMMENT_UID).create({
+    data: { order: order.id, messageId, text: "↩️", sentAt, statusSet },
+  });
+  await comment(recorded, 910001, daysAgo(1), "Доставка назад");
+  await comment(cleared, 910002, daysAgo(2), "Без доставки назад");
+  await comment(outside, 910003, daysAgo(30), "Доставка назад");
+  await comment(outside, 910004, daysAgo(1), "rejected");
+
+  const fake = createFakeSheet();
+  const summary = await reconcileOrders(strapi, { now: NOW, client: fake.client, pauseMs: 0 });
+
+  assert.deepEqual(summary, { ...SUMMARY, total: 2, synced: 2 });
+  const rows = new Map([2, 3].map((row) => [fake.cell(INCOME, `B${row}`), fake.cell(INCOME, `Y${row}`)]));
+  assert.equal(rows.get(recorded.id), 180);
+  assert.ok(rows.has(cleared.id) && !rows.get(cleared.id));
 });
 
 test("one failing order is logged and the others are still synced", async () => {

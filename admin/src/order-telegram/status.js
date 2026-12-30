@@ -36,8 +36,8 @@ function formatHeader({ status, by = null, at = null, reason = null, payment }) 
   const head = [`${EMOJI_BY_STATUS[status]} ${status}`, reasonLabel(status, reason), ...paymentLabels(payment)]
     .filter(Boolean)
     .join(SEPARATOR);
-  if (!by && !at) return head;
   const time = at ? `${SEPARATOR}${formatTime(at)}` : "";
+  if (head.length + time.length > HEADER_MAX) return head;
   if (!by) return head + time;
   const room = HEADER_MAX - head.length - SEPARATOR.length - time.length;
   const author = escapeWithin(by, Math.max(room, 0));

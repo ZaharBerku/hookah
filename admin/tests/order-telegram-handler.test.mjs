@@ -2221,10 +2221,10 @@ test("↩️ records the delivery of an uncollected parcel and leaves the order 
   assert.equal(row.delivery_loss, 180);
   for (const column of [
     "status", "status_changed_at", "status_comment_id", "stock_reserved", "paid", "refund", "refund_amount", "order",
+    "updated_at",
   ]) {
     assert.deepEqual(row[column], before[column], column);
   }
-  assert.ok(new Date(row.updated_at) > new Date(before.updated_at));
   assert.deepEqual(await f.stock(order.coal), stock);
   assert.equal((await commentRow(messageOf(comment).message_id)).statusSet, "Доставка назад");
   assertThumbsUp(messageOf(comment).message_id);
@@ -2263,24 +2263,31 @@ test("↩️ works on a cancelled order and stays through a reopening and anothe
 
 test("cancelling a shipped order reminds to record the delivery back unless it is recorded", async () => {
   const order = await postedOrder();
+  const answers = async (update, outcome = "changed") => {
+    client.calls.length = 0;
+    assert.equal(await handle(update), outcome);
+    return replies().map((call) => call.text);
+  };
+  await handle(say(order, "📦"));
+  const cancel = say(order, "❌");
+  assert.deepEqual(await answers(cancel), [LOSS_REPLIES.remind]);
+  assert.deepEqual(await answers(cancel, "duplicate"), []);
+  assert.deepEqual(await answers(say(order, "🚫")), [REPLIES.reasonOnly]);
+
+  await handle(say(order, "🔄"));
   await handle(say(order, "💳"));
   await handle(say(order, "📦"));
-  client.calls.length = 0;
-  assert.equal(await handle(say(order, "❌")), "changed");
-  assert.deepEqual(replies().map((call) => call.text), [`${PAYMENT_REPLIES.returnMoney}\n${LOSS_REPLIES.remind}`]);
+  assert.deepEqual(await answers(say(order, "❌")), [`${PAYMENT_REPLIES.returnMoney}\n${LOSS_REPLIES.remind}`]);
 
-  client.calls.length = 0;
-  assert.equal(await handle(say(order, "🚫")), "changed");
-  assert.deepEqual(replies().map((call) => call.text), [REPLIES.reasonOnly]);
-
-  await handle(say(order, "💳 ні"));
   await handle(say(order, "🔄"));
   await handle(say(order, "📦"));
   await handle(say(order, "↩️ 180"));
-  client.calls.length = 0;
-  assert.equal(await handle(say(order, "❌")), "changed");
-  assert.deepEqual(replies(), []);
+  assert.deepEqual(await answers(say(order, "❌")), [PAYMENT_REPLIES.returnMoney]);
   assert.equal(await lossOf(order), 180);
+
+  const unshipped = await postedOrder();
+  await handle(say(unshipped, "👌"));
+  assert.deepEqual(await answers(say(unshipped, "❌")), []);
 });
 
 test("a ↩️ command that makes no sense is explained and changes nothing", async () => {
@@ -2369,6 +2376,47 @@ test("a newer ↩️ does not block a delayed cancellation", async () => {
   assert.deepEqual(replies(), []);
 });
 
+const waitingAfterRightsFailure = async (...updates) => {
+  const waiting = makeHandler();
+  client.fail("getChatMember", new Error("unavailable"));
+  for (const update of updates) await assert.rejects(waiting.handle(update), { retryable: true });
+  client.fail("getChatMember", null);
+  return waiting;
+};
+
+test("a ↩️ after a reason change leaves a newer waiting ❌ in force", async () => {
+  const order = await postedOrder();
+  await handle(say(order, "❌"));
+  const reason = { ...say(order, "🚫"), update_id: 100004 };
+  const refusal = { ...say(order, "❌"), update_id: 100005 };
+  const waiting = await waitingAfterRightsFailure(reason, refusal);
+  assert.equal(await handle(reason, waiting), "changed");
+  const before = await f.orderRow(order);
+  assert.equal(before.cancel_reason, REASON.supplierOut);
+
+  assert.equal(await handle({ ...say(order, "↩️ 180"), update_id: 100006 }), "payment");
+  assert.deepEqual((await f.orderRow(order)).updated_at, before.updated_at);
+
+  assert.equal(await handle(refusal, waiting), "changed");
+  const row = await f.orderRow(order);
+  assert.equal(row.cancel_reason, REASON.clientRefused);
+  assert.equal(row.delivery_loss, 180);
+});
+
+test("a ↩️ does not vouch for a manual reason change that a waiting ❌ has not seen", async () => {
+  const order = await postedOrder();
+  await handle(say(order, "❌"));
+  const refusal = { ...say(order, "❌"), update_id: 100004 };
+  await waitingAfterRightsFailure(refusal);
+  await f.updateOrder(order, { cancelReason: REASON.supplierOut });
+  assert.equal(await handle({ ...say(order, "↩️ 180"), update_id: 100005 }), "payment");
+
+  await assertStaleOnce(refusal);
+  const row = await f.orderRow(order);
+  assert.equal(row.cancel_reason, REASON.supplierOut);
+  assert.equal(row.delivery_loss, 180);
+});
+
 test("↩️ and the payment marks are judged apart, in either order of delivery", async () => {
   const order = await postedOrder();
   const paid = { ...say(order, "💳"), update_id: 100004 };
@@ -2413,7 +2461,12 @@ test("a ↩️ whose post update or commit fails is reported with its own text",
   client.fail("editMessageText", new Error("post update failed"));
   assert.equal(await handle(say(order, "↩️ 180")), "payment");
   assert.deepEqual(replies().map((call) => call.text), [LOSS_REPLIES.recorded(180), LOSS_REPLIES.postFailed]);
+  client.calls.length = 0;
+  assert.equal(await handle(say(order, "↩️ ні")), "payment");
+  assert.equal(await lossOf(order), null);
+  assert.deepEqual(replies().map((call) => call.text), [LOSS_REPLIES.clearFailed]);
   client.fail("editMessageText", null);
+  await handle(say(order, "↩️ 180"));
 
   client.calls.length = 0;
   failNextMark(t, (data) => data.commandState?.outcome === "payment");

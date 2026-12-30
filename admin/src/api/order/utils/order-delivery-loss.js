@@ -14,8 +14,8 @@ const applyDeliveryLoss = async ({ trx, orders }, order, { action, amount }) => 
   if (!Object.hasOwn(LOSS_SET, action)) throw new TypeError("Unknown delivery loss command");
   const recorded = action === "loss" ? amount : null;
   if (recorded > MAX_DELIVERY_LOSS) return refused("tooMuch");
-  const updated = await tableOf(trx, orders).where("id", order.id)
-    .update({ [orders.columns.deliveryLoss]: recorded, [orders.columns.updatedAt]: new Date() });
+  // The order's update time proves the order of cancellation reason changes, so this write leaves it alone.
+  const updated = await tableOf(trx, orders).where("id", order.id).update({ [orders.columns.deliveryLoss]: recorded });
   if (updated !== 1) throw new Error("The delivery loss was not saved");
   return { outcome: "payment", statusSet: LOSS_SET[action], amount: recorded, noStatus: !order.orderStatus };
 };

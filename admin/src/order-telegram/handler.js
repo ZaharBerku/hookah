@@ -162,7 +162,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       return reply(messageId, text);
     }
     const lines = [amount && LOSS_REPLIES.recorded(amount), noStatus && PAYMENT_REPLIES.noStatus];
-    await settlePayment(orderId, messageId, outcome, lines, LOSS_REPLIES.postFailed);
+    await settlePayment(orderId, messageId, outcome, lines, amount ? LOSS_REPLIES.postFailed : LOSS_REPLIES.clearFailed);
   };
 
   const answerItems = async (orderId, messageId, command, result) => {

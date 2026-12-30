@@ -141,3 +141,20 @@ test("formatHeader drops the author when the labels leave no room for a name", (
   const roomy = formatHeader({ status: "Скасовано", by: "Олег", at, reason: "supplier_out", payment: { deliveryLoss: 10000 } });
   assert.ok(roomy.length <= HEADER_MAX && roomy.includes(" · Олег · "), roomy);
 });
+
+test("formatHeader leaves the time out when huge amounts fill the line", () => {
+  const at = new Date("2026-12-15T08:20:00Z");
+  const header = (refundAmount, extra = {}) => formatHeader({
+    status: "Скасовано", reason: "supplier_out", ...extra,
+    payment: { paid: true, refund: "partial", refundAmount, deliveryLoss: 10000 },
+  });
+  const fitting = header(9999999, { by: "Олег", at });
+  assert.equal(fitting, `${header(9999999)} · 15.12 10:20`);
+  assert.equal(fitting.length, HEADER_MAX);
+  for (const refundAmount of [10000000, 123456789012, Number.MAX_SAFE_INTEGER]) {
+    const labels = header(refundAmount);
+    assert.ok(labels.length <= HEADER_MAX, labels);
+    assert.equal(header(refundAmount, { at }), labels);
+    assert.equal(header(refundAmount, { by: "Олег", at }), labels);
+  }
+});

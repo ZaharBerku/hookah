@@ -812,7 +812,8 @@ const mountListingFilter = (
     isMobile = true,
     isDesktopFilter = false,
     isDesktop = !isMobile,
-    saved = {}
+    saved = {},
+    rendered = {}
   }
 ) => {
   const previousWindow = globalThis.window;
@@ -857,7 +858,7 @@ const mountListingFilter = (
     "@/componets/molecules/CloseButton": { CloseButton: () => null },
     "@/componets/organisms/ComponentsFilter": { ComponentsFilter: {} },
     "@/hooks": {
-      useGetAllSearchParams: () => ({}),
+      useGetAllSearchParams: () => rendered,
       useStores: () => ({ localization: { locale: "uk" } })
     },
     "@/hooks/useDialogFocus": { useDialogFocus() {} },
@@ -980,6 +981,43 @@ test("a price taken away in the form that opens a landing is forgotten with it",
     Object.entries(saved),
     "a price that was not applied here was not taken away"
   );
+
+  const glass = "currentProduct.bong.material.in=glass";
+  const typed = mountListingFilter(t, {
+    pathname: "/bong/bonhy",
+    search: `?${glass}`,
+    isMobile: false,
+    isDesktopFilter: true,
+    rendered: { ...bong("material", "glass"), price: { between: [0, 1933] } },
+    saved
+  });
+  await typed.submit(bong("material", "glass"));
+  assert.deepEqual(typed.pushed, ["/bong/bonhy/sklyani"]);
+  assert.deepEqual(
+    [...typed.stored],
+    [],
+    "the sidebar took the price out of the address before the listing rendered it"
+  );
+
+  for (const [empty, rendered] of [
+    ["price=", { price: "" }],
+    ["price.gte=", { price: { gte: "" } }],
+    ["price.lte=", { price: { lte: "" } }]
+  ]) {
+    const named = mountListingFilter(t, {
+      pathname: "/bong/bonhy",
+      search: `?${empty}`,
+      rendered,
+      saved
+    });
+    await named.submit(bong("material", "glass"));
+    assert.deepEqual(named.pushed, ["/bong/bonhy/sklyani"]);
+    assert.deepEqual(
+      [...named.stored],
+      Object.entries(saved),
+      `${empty} names no price, so none was taken away`
+    );
+  }
 });
 
 test("a bong filter wider than one landing stays on the listing with URL parameters", async (t) => {

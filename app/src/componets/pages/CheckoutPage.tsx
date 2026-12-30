@@ -41,9 +41,9 @@ import {
   toOrderContact
 } from "@/lib/checkoutForm";
 import {
+  defaultsStored,
   orderDefaults,
-  saveOrderDefaults,
-  toDefaultDelivery
+  saveOrderDefaults
 } from "@/lib/customerDelivery";
 import type { PricingConsent } from "@/lib/customerQuote";
 import { formatKop } from "@/lib/formatKop";
@@ -568,14 +568,19 @@ function useOrder({
                   })
               }
             : undefined;
-        if (
+        const details =
           account &&
           !result.replayed &&
           (versioned || !protect) &&
           session?.current() &&
           (buyer || customer?.status === "signedOut")
+            ? orderDefaults(values, buyer, save)
+            : null;
+        if (
+          account &&
+          details &&
+          (!buyer || !defaultsStored(buyer.profile, details.patch))
         ) {
-          const details = orderDefaults(values, buyer, save);
           modal.openModal(modalNames.ModalCompletionOrder, {
             ...summary,
             messages: account.messages,
@@ -827,6 +832,7 @@ function CheckoutForm({
     validationSchema
   });
   const locked = sending || formik.isSubmitting;
+  const patch = buyer && orderDefaults(formik.values, buyer).patch;
   const lookupOnly =
     order.lookupOnly ||
     (hasPendingOrder && formik.values?.mapCheck?.status === "checking");
@@ -908,19 +914,23 @@ function CheckoutForm({
           {buyer && !hasPendingOrder && (
             <PackingPreferences order={preferences} />
           )}
-          {buyer && account && (
-            <NextIntlClientProvider
-              locale={locale}
-              timeZone="Europe/Kyiv"
-              messages={account.messages}
-            >
-              <SaveDefault
-                checked={save}
-                available={Boolean(toDefaultDelivery(formik.values))}
-                onChange={setSave}
-              />
-            </NextIntlClientProvider>
-          )}
+          {buyer &&
+            account &&
+            patch &&
+            (!patch.defaultDelivery ||
+              !defaultsStored(buyer.profile, patch)) && (
+              <NextIntlClientProvider
+                locale={locale}
+                timeZone="Europe/Kyiv"
+                messages={account.messages}
+              >
+                <SaveDefault
+                  checked={save}
+                  available={Boolean(patch.defaultDelivery)}
+                  onChange={setSave}
+                />
+              </NextIntlClientProvider>
+            )}
         </fieldset>
         <OrderAmount
           showItems

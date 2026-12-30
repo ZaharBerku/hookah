@@ -216,6 +216,23 @@ export function sameDelivery(
   );
 }
 
+export function defaultsStored(
+  profile: Profile,
+  { defaultDelivery, ...contacts }: OrderDefaults["patch"]
+) {
+  if (!isStored(toDraft(profile), contacts)) return false;
+  if (!defaultDelivery) return true;
+  const saved = profile.defaultDelivery;
+  if (!saved) return false;
+  const address = (delivery: Record<string, string>) =>
+    Object.fromEntries(
+      Object.entries(delivery).filter(
+        ([key]) => key !== "cityLabel" && key !== "warehouseLabel"
+      )
+    );
+  return sameDelivery(address(defaultDelivery), address(saved));
+}
+
 const PROFILE_SAVE_TIMEOUT_MS = 12_000;
 
 export async function saveOrderDefaults(
@@ -224,15 +241,7 @@ export async function saveOrderDefaults(
 ) {
   if (!owner || customer.sessionVersion !== owner || revision === undefined)
     return null;
-  const stored = (profile: Profile) => {
-    const { defaultDelivery, ...contacts } = patch;
-    return (
-      isStored(toDraft(profile), contacts) &&
-      (!defaultDelivery ||
-        sameDelivery(defaultDelivery, profile.defaultDelivery))
-    );
-  };
-  if (stored(customer.profile)) return "saved";
+  if (defaultsStored(customer.profile, patch)) return "saved";
   if (revision !== customer.profile.profileRevision) return "stale";
   const request = new AbortController();
   const result = await withTimeout(
@@ -242,7 +251,11 @@ export async function saveOrderDefaults(
     () => request.abort()
   ).catch(() => ({ error: "UNAVAILABLE" }));
   if (!result) return null;
-  if ("profile" in result && result.profile && stored(result.profile))
+  if (
+    "profile" in result &&
+    result.profile &&
+    defaultsStored(result.profile, patch)
+  )
     return "saved";
   return !("error" in result) || result.error === "STALE_PROFILE"
     ? "stale"

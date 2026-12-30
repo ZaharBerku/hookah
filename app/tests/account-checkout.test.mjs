@@ -1033,7 +1033,7 @@ function activeCheckout(t, loading = false, basket) {
   const customer = {
     status: "ready",
     sessionVersion: "one",
-    profile,
+    profile: { ...profile, name: "Previous" },
     save: async () => {
       events.push("save");
       return { error: "UNAVAILABLE" };
@@ -1177,6 +1177,7 @@ function activeCheckout(t, loading = false, basket) {
   return {
     cart,
     events,
+    saveOffer: render,
     answers,
     requests,
     customer,
@@ -1204,6 +1205,62 @@ function activeCheckout(t, loading = false, basket) {
     completion: () => completion
   };
 }
+
+test("a current branch and contacts suppress both save offers even after localized prefill", async (t) => {
+  const checkout = activeCheckout(t);
+  checkout.customer.profile = profile;
+  const { values } = checkout.form;
+  values.name = " Alice ";
+  assert.equal(checkout.saveOffer(), undefined);
+  values.selectedBranch = {
+    ...values.selectedBranch,
+    label: branch.DescriptionRu
+  };
+  values.warehouses = branch.DescriptionRu;
+  assert.equal(checkout.saveOffer(), undefined);
+  values.lastName = "Summer";
+  assert.equal(checkout.saveOffer().available, true);
+  values.lastName = profile.lastName;
+  values.selectedBranch.value = "other";
+  assert.equal(checkout.saveOffer().available, true);
+  values.selectedBranch.value = ref;
+  const orderRef = "k".repeat(43);
+  checkout.answers.push(
+    Response.json({ ok: true, receipt: {}, ref: orderRef })
+  );
+  await checkout.submit();
+  assert.equal(checkout.completion().orderRef, orderRef);
+  assert.equal(checkout.completion().details, undefined);
+  assert.equal(checkout.events.includes("save"), false);
+});
+
+test("a current courier address omits both offers but a new apartment retains the choice", async (t) => {
+  const checkout = activeCheckout(t);
+  const { values } = checkout.form;
+  Object.assign(values, {
+    deliveryType: "courier",
+    street: "Pine St",
+    house: "4",
+    apartment: "3"
+  });
+  checkout.customer.profile = {
+    ...profile,
+    defaultDelivery: delivery().toDefaultDelivery(values)
+  };
+  values.street = " Pine  St ";
+  assert.equal(checkout.saveOffer(), undefined);
+  values.apartment = "4";
+  assert.equal(checkout.saveOffer().available, true);
+  checkout.saveOffer().onChange(false);
+  assert.equal(checkout.saveOffer().checked, false);
+  checkout.answers.push(Response.json({ ok: true, receipt: {} }));
+  await checkout.submit();
+  assert.equal(
+    checkout.completion().details.patch.defaultDelivery.apartment,
+    "4"
+  );
+  assert.equal(checkout.events.includes("save"), false);
+});
 
 const mapPick = {
   externalId: ref,

@@ -393,6 +393,9 @@ test("ordinary numbers survive in note text, captions and summaries without a re
     "🛒 додати 67001, 67002, 67003", "🛒 клієнт просить передзвонити +380671234567",
     "🛒 Доставка 28.12.2026 14:30-18:00", "🛒 Ціни 1250, 1300, 450, 990", "🛒 Сума 1487; 0501234567",
     "🛒 67001 передзвонити +380501234567", "🛒 Телефон 1:380501234567", "🛒 add 67001, 67002, 67003",
+    "🛒 додати 67001, 67002, 67003 і зробити нову ТТН", "🛒 ТТН ще немає, клієнт просить передзвонити +380671234567",
+    "🛒 Доставка 28.12.2026 14:30-18:00, ТТН потім", "🛒 ттн очікую. Звірка о 08:35, 10:00, 12:00 та 12:15",
+    "🛒 Стара ТТН неактуальна, передзвонити +380671234567, нова Ттн пізніше",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
       await delivered(update);
@@ -434,6 +437,9 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
     "🛒 2045, 0671234567 later", "🛒 2 х 000,071,334,852,190 later", "🛒 confirm 3801,2345,6789",
     "🛒 перевір ab12, 2234, 567f", "🛒 1234,56ab789a", "🛒 ТТН 000,071,334,852,190",
     "🛒 перевір ab_12,2234,567f", "🛒 ab-12,2234,567f",
+    "🛒 000,071,334,852,190 текст ТТН", "🛒 Нова ТТН потім, стара ттн: 000,071,334,852,190",
+    "🛒 Стара Ттн №000,071,334,852,190, нова ТТН пізніше", "🛒 ТТН пізніше, перевір confirmab12,2234,567f",
+    "🛒 ТТН ще немає, код confirm 3801,2345,6789", "🛒 Доставка 28.12.2026, ТТН 2045.0000.0000.01",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
       await delivered(update);
@@ -479,7 +485,7 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
   const { order, product, bind, say } = await discussion();
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
-  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567|1250\+?1300\+?1450|000071334852190|31365020552303|20451234567890/;
+  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567|1250\+?1300\+?1450|000071334852190|31365020552303|20451234567890|1072\*1/;
   const cases = [
     ["➖ 20450000000001", REPLIES.noPositions], ["➕ 20450000000001", REPLIES.noPositions],
     ["🚫 1, 20450000000001", REPLIES.noPositions], ["💳 20450000000001", PAYMENT_REPLIES.invalidPaid],
@@ -496,6 +502,7 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
     ["звір 2045-0000-0000-01"], ["📦 confirm 123456789012 later"], ["💳 abc123ab456c"], ["✅ 2045 0000 0000 01"],
     ["➖ 1250+1300+1450", REPLIES.noPositions], ["💸 1250+1300+1450", PAYMENT_REPLIES.invalidRefund],
     ["🛒 313, 650, 2055, 2303", REPLIES.articleQuantities], ["🛒 2045, 1234, 5678, 90", REPLIES.articleQuantities],
+    ["🛒 1072*1, 1180*1, 2260*1", REPLIES.articleQuantities],
   ].map(([text, answer], index) => [index % 2 ? asCaption(say(text)) : say(text), answer]);
   for (const [update] of cases) {
     await delivered(update);

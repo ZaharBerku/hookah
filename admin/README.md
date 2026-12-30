@@ -1361,7 +1361,7 @@ Payment commands leave the status, items and tracking unchanged. Use `💳` alon
 
 For `🛒`, use the first number in the last part of the product URL. For example, `/67001-bamboo` gives the catalog article `67001` (`odId`). Separate articles with commas. A space alone is ambiguous. Each addition accepts up to 20 entries and 20 units per product in total. If any entry is invalid, unavailable or matches multiple published products, the whole request fails. Translations of one product count as a single match.
 
-If the digits could form a 14-digit waybill, the bot hides the list and adds nothing. Send a new comment with the quantity after every article, even for one unit. For example, use `🛒 67001 ✖️ 1, 67002 ✖️ 1, 7001 ✖️ 1`.
+An article list can look like a 14-digit waybill even if you use `*` for quantities. The bot hides these lists and adds nothing. Send a new comment with `✖️` and the quantity after each article, even for one unit. For example, use `🛒 67001 ✖️ 1, 67002 ✖️ 1, 7001 ✖️ 1`.
 
 To select a specific variant, use `➕ <product URL>` or `➕ <product URL> ✖️ 2` with its full store link. Leave a space before the multiplier. A product slug ending in Latin or Cyrillic `x`, with or without digits, must match the catalog exactly. Separate links with spaces, commas or semicolons. Keep links, article numbers and position numbers in separate commands.
 

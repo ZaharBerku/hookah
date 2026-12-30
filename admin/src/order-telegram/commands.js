@@ -191,9 +191,11 @@ function parseCommand(text) {
 
 const hasPrivateCartOperand = (text) => {
   const compact = text.replace(/(?<=\d)[\p{P}\s]+(?=\d)/gu, "");
-  // Only the leading operand is numeric input. A marked waybill or a legacy code can occur inside a note.
-  const [operand] = compact.split(/(?![x\u0445])\p{L}/iu, 1);
-  if (containsTrackingData(ttnWord.test(text) ? compact : operand, true)) return true;
+  // Only numbers directly after the cart or a waybill label need the stricter operand check.
+  for (const part of compact.split(ttnWord)) {
+    const [operand] = part.split(/(?![x\u0445])\p{L}/iu, 1);
+    if (containsTrackingData(operand, true)) return true;
+  }
   const codes = compact.match(/(?<![\p{L}\p{N}])(?:confirm\s*)?[\da-f+:\p{Cf}_./-]+(?![\p{L}\p{N}])/giu) ?? [];
   return codes.some((code) => /[a-f]/i.test(code) && containsTrackingData(code, true));
 };

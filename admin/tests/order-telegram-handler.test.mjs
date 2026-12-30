@@ -1703,14 +1703,12 @@ test("numeric article refusals preserve the complete order, journal and stock on
   await refused(say(order, `🛒 ${first}`), "rejected", /міняли в адмінці/);
 });
 
-test("masked numeric article lists get one quantity example and can be resubmitted explicitly", async (t) => {
+const checkMaskedArticleRetry = async (t, articles, text, correction) => {
   const order = await itemOrder([1]);
-  const articles = [313, 650, 2055, 2303];
   const products = [];
   for (const id of articles) products.push(await f.createProduct({ name: `Coal ${id}`, stock: 4 }));
   for (const [index, id] of articles.entries()) await catalogKey(t, products[index], id, `${id}-coal`);
   const before = await snapshotOf(order);
-  const text = "🛒 313, 650, 2055, 2303";
   const denied = say(order, text, "member-comment");
   assert.equal(await handle(denied), "denied");
   assertReply(messageOf(denied).message_id, REPLIES.notAdmin);
@@ -1726,16 +1724,27 @@ test("masked numeric article lists get one quantity example and can be resubmitt
   assert.equal(replies().length, 1);
   const hint = replies()[0].text;
   assert.match(hint, /не додано/i);
+  assert.match(hint.split("🛒")[0], /✖️/u);
   assert.match(hint, /🛒 \d+ ✖️ 1, \d+ ✖️ 1(?!\d)/u);
-  assert.doesNotMatch(hint, /313|650|2055|2303|🚫|➕|➖|📦|❌/u);
+  assert.doesNotMatch(hint, /313|650|2055|2303|1072|1180|2260|🚫|➕|➖|📦|❌/u);
 
-  const corrected = say(order, "🛒 313 ✖️ 1, 650 ✖️ 1, 2055 ✖️ 1, 2303 ✖️ 1");
+  const corrected = say(order, correction);
   assert.equal(await handle(corrected), "items");
   assert.equal(await handle(corrected), "duplicate");
   const added = (await f.storedItems(order)).slice(1);
   assert.deepEqual(added.map(({ odId, quantity }) => [odId, quantity]), articles.map((id) => [id, 1]));
-  assert.equal((await changesOf(order)).length, 4);
+  assert.equal((await changesOf(order)).length, articles.length);
   for (const product of products) assert.deepEqual(await f.stock(product), [3, 3]);
+};
+
+test("masked numeric article lists get one quantity example and can be resubmitted explicitly", async (t) => {
+  await checkMaskedArticleRetry(t, [313, 650, 2055, 2303], "🛒 313, 650, 2055, 2303",
+    "🛒 313 ✖️ 1, 650 ✖️ 1, 2055 ✖️ 1, 2303 ✖️ 1");
+});
+
+test("masked numeric article lists with asterisks explain which multiplier to use", async (t) => {
+  await checkMaskedArticleRetry(t, [1072, 1180, 2260], "🛒 1072*1, 1180*1, 2260*1",
+    "🛒 1072 ✖️ 1, 1180 ✖️ 1, 2260 ✖️ 1");
 });
 
 test("numeric article ambiguity includes bare numeric keys and identical keys on different documents", async (t) => {

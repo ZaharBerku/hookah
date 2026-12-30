@@ -909,6 +909,11 @@ test("a page link pressed under the press that left a typed price keeps that pri
     priced,
     "the middle button opens the same address"
   );
+  assert.deepEqual(
+    followed("onContextMenu"),
+    priced,
+    "the menu of a link offers the same address"
+  );
 });
 
 test("the page links mark the page the listing names for its list", (t) => {

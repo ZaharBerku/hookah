@@ -120,6 +120,7 @@ const PaginationLinks: FC<PaginationLinksProps> = ({
                 href={pageHref(page)}
                 onClick={follow(page)}
                 onAuxClick={follow(page)}
+                onContextMenu={follow(page)}
                 aria-current={page === current ? "page" : undefined}
                 className={clsx(
                   "flex items-center justify-center min-w-11 h-11 px-2 rounded-lg border text-sm select-none",

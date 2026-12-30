@@ -107,9 +107,16 @@ test("a sheet follows the keyboard only when it is open and asks for it", () => 
     wrapper.props.className,
     /bottom-\[var\(--keyboard-inset,0px\)\]/
   );
+  assert.match(wrapper.props.className, /md:top-\[calc\(.*--visible-height/);
   assert.doesNotMatch(wrapper.props.className, /md:top-1\/2/);
 
-  assert.equal(loadModal()({ open: true }).call[1], false);
+  const plain = loadModal()({ open: true });
+  assert.equal(plain.call[1], false);
+  const centered = plain.nodes.find(
+    (node) => node.props?.ref === plain.call[0]
+  );
+  assert.match(centered.props.className, /md:top-1\/2/);
+  assert.doesNotMatch(centered.props.className, /md:top-\[calc/);
   assert.equal(
     loadModal()({ open: false, avoidKeyboard: true }).call[1],
     false

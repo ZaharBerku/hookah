@@ -64,6 +64,8 @@ export async function customerApp(name, enabled = true) {
     MCP_ENABLED: "true",
     CUSTOMER_ACCOUNT_ENABLED: String(enabled),
     CUSTOMER_ACCOUNT_SECRET: digest(),
+    ORDER_PORTAL_ENABLED: "true",
+    CUSTOMER_ORDER_INDEX_SECRET: digest(),
     CUSTOMER_EMAIL_FROM: "shop@example.test",
     CUSTOMER_SMTP_HOST: "127.0.0.1",
     CUSTOMER_SMTP_PORT: String(server.address().port),

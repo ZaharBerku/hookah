@@ -6,7 +6,7 @@ import { digest, USER } from "./support/customer.mjs";
 import { adminClient, SKIP_REASON } from "./support/strapi.mjs";
 
 let app;
-before(async () => { app = await claimsApp("claim_races"); });
+before(async () => { app = await claimsApp("claim_races", { claims: true }); });
 after(() => app?.stop());
 
 test("parallel approval on shared phone has one winner across accounts and managers", async () => {

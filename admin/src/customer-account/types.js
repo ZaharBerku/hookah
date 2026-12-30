@@ -18,7 +18,7 @@ const PACKING = "api::order-packing.order-packing";
 const PRICING = "api::order-pricing.order-pricing";
 const PRICE_RULE = "api::customer-price-rule.customer-price-rule";
 const ELIGIBILITY = "api::customer-price-eligibility.customer-price-eligibility";
-const { PRIVATE_TYPES: ORDER_TYPES } = require("../order-portal/types");
+const { PRIVATE_TYPES: ORDER_TYPES, enabled: portalEnabled } = require("../order-portal/types");
 const PRIVATE_TYPES = [CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR, CLAIM, AUDIT, PRICE_RULE, ELIGIBILITY, QUOTE, PRICING, PACKING, PROPOSAL, ...ORDER_TYPES];
 const guardedTypes = [...PRIVATE_TYPES, USER];
 
@@ -54,11 +54,27 @@ class AccountError extends Error {
 
 const enabled = (strapi) => {
   const config = strapi.config.get("customer-account");
-  return Boolean(config?.enabled && config.secret.length >= 32 && config.from &&
+  return Boolean(config?.enabled === true && config.secret?.length >= 32 && config.from?.trim() &&
     strapi.config.get("plugin::email.provider") === "nodemailer");
 };
 
+const customerKey = (id) => typeof id === "string" &&
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(id);
+
+function accountCapabilities({ strapi, customerId }) {
+  const account = enabled(strapi) && portalEnabled(strapi);
+  const { pilotIds, claimsEnabled, percentEnabled, atCostEnabled } = strapi.config.get("customer-account") ?? {};
+  const eligible = account && customerKey(customerId) && (pilotIds === undefined ||
+    (Array.isArray(pilotIds) && pilotIds.every(customerKey) && pilotIds.includes(customerId)));
+  return {
+    account,
+    claims: eligible && claimsEnabled === true,
+    percent: eligible && percentEnabled === true,
+    atCost: eligible && atCostEnabled === true,
+  };
+}
+
 module.exports = {
   USER, CUSTOMER, SESSION, CHALLENGE, LIMIT, AVATAR, CLAIM, AUDIT, PRICE_RULE, ELIGIBILITY, QUOTE, PRICING, PACKING, PROPOSAL, PENDING, PRIVATE_TYPES,
-  AccountError, enabled, guardCustomerData, roleMemberAccess, withCustomerAccess, withEligibilityAccess,
+  AccountError, enabled, accountCapabilities, guardCustomerData, roleMemberAccess, withCustomerAccess, withEligibilityAccess,
 };

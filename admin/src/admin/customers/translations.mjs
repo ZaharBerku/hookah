@@ -80,6 +80,7 @@ const en = {
   backToRequest: "Back to request",
   back: "Back to list",
   noClaim: "No open history request for this customer.",
+  claimsPaused: "History reviews are paused. The request is still open. You can still revoke access to an order.",
   matches: "Purchases to verify",
   evidence: "Verify the buyer in the original messages or match proof of payment to the purchase. For cash on delivery, check the receipt against the parcel and confirm who bought it.",
   caution: "A name, phone, address or tracking number alone is insufficient. Do not store payment documents here.",
@@ -203,6 +204,7 @@ const uk = {
   backToRequest: "До запиту",
   back: "До списку",
   noClaim: "У цього клієнта немає відкритого запиту на історію.",
+  claimsPaused: "Розгляд запитів на історію призупинено. Запит залишається відкритим. Доступ до замовлення можна відкликати.",
   matches: "Покупки для перевірки",
   evidence: "Звірте покупця в давньому листуванні або перевірте документ про оплату конкретної покупки. За післяплати звірте квитанцію з посилкою й переконайтеся, хто був покупцем.",
   caution: "Самого імені, телефона, адреси чи ТТН недостатньо. Не зберігайте тут платіжні документи.",
@@ -249,6 +251,7 @@ export const translations = { en: prefix(en), uk: prefix(uk) };
 export const message = (key) => ({ id: "customers." + key, defaultMessage: en[key] });
 export const problem = (error) => {
   const status = error?.status ?? error?.response?.status;
+  if (status === 409 && error?.response?.data?.error?.code === "CLAIMS_PAUSED") return "claimsPaused";
   if (status === 404 && error?.response?.data?.error?.code === "LEGACY_NOT_FOUND") return "legacyMissing";
   return ({ 403: "denied", 404: "disabled", 409: "changed" })[status] || "error";
 };

@@ -332,7 +332,7 @@ test("own delivery preview is bound to the same account, permission and unchange
 
 test("guest attachment does not load the unpaginated purchase history for the overview", async (t) => {
   const { claimsApp } = await import("./support/claims.mjs");
-  const app = await claimsApp("history_eligibility");
+  const app = await claimsApp("history_eligibility", { claims: true });
   t.after(() => app.stop());
   const phone = "+380 67 000 12 12";
   const buyer = await app.buyer(phone);

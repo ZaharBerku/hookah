@@ -1,8 +1,7 @@
 "use strict";
 
 const { runTransaction } = require("../database/transaction");
-const { enabled: portalEnabled } = require("../order-portal/types");
-const { AccountError, CUSTOMER, USER, PRICE_RULE, enabled } = require("./types");
+const { AccountError, CUSTOMER, USER, PRICE_RULE, accountCapabilities } = require("./types");
 const { canChangePrice } = require("./price-permissions.mjs");
 const { auditPrice } = require("./audit");
 const { allowedCategories, matchesCategory, validRule } = require("./eligibility");
@@ -93,10 +92,10 @@ async function removePriceRule(actor) {
 
 async function activeRule({ strapi, customerId }) {
   if (!customerId) return null;
-  const { percentEnabled, atCostEnabled } = strapi.config.get("customer-account");
-  if ((!percentEnabled && !atCostEnabled) || !enabled(strapi) || !portalEnabled(strapi)) return null;
+  const { percent, atCost } = accountCapabilities({ strapi, customerId });
+  if (!percent && !atCost) return null;
   const rule = await getPriceRule(strapi, customerId);
-  if (!validRule(rule) || !(rule.mode === "percent" ? percentEnabled : atCostEnabled)) return null;
+  if (!validRule(rule) || !(rule.mode === "percent" ? percent : atCost)) return null;
   const { scope } = rule;
   const categories = scope === "all" ? [] : (await allowedCategories(strapi))
     .filter((category) => rule.categories.some((item) => matchesCategory(category, item)));

@@ -8,7 +8,7 @@ import { ORDER_UID } from "./order-fixtures.mjs";
 const read = "admin::customer-account.read";
 const archive = "admin::customer-account.archive";
 let app;
-before(async () => { app = await claimsApp("customer_admin"); });
+before(async () => { app = await claimsApp("customer_admin", { claims: true }); });
 after(() => app?.stop());
 
 async function role(name, ...actions) {
@@ -245,6 +245,9 @@ test("staff see specific Strapi fetch errors for stale decisions, disabled featu
     for (const messages of Object.values(translations)) assert.ok(messages["customers." + key]);
   }
   assert.equal(problem(new Error()), "error");
+  const paused = { status: 409, response: { data: { error: { code: "CLAIMS_PAUSED" } } } };
+  assert.equal(problem(paused), "claimsPaused");
+  for (const messages of Object.values(translations)) assert.ok(messages["customers.claimsPaused"]);
 });
 
 test("only archive reviewers can follow a disputed purchase to its owner after a phone change", async () => {
@@ -258,7 +261,7 @@ test("only archive reviewers can follow a disputed purchase to its owner after a
 
   const buyer = await app.buyer(phone);
   assert.deepEqual((await buyer.review()).body, { accepted: true });
-  assert.deepEqual(await buyer.read(), { phoneRevision: 1, orders: [], eligible: [] });
+  assert.deepEqual(await buyer.read(), { phoneRevision: 1, claimsEnabled: true, orders: [], eligible: [] });
   const reader = await role("Directory", read);
   const reviewer = await role("Disputes", read, archive);
   const { customers } = await app.staff("search", { query: phone }, reader);

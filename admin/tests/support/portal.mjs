@@ -9,8 +9,6 @@ export const SCOPES = ["portalSession", "portalSubmit", "portalQuery", "portalAc
   .map((action) => "api::order.order." + action);
 
 export async function portalApp(name) {
-  process.env.ORDER_PORTAL_ENABLED = "true";
-  process.env.CUSTOMER_ORDER_INDEX_SECRET = digest();
   const app = await customerApp(name);
   const { strapi } = app;
   const f = createOrderFixtures(strapi);

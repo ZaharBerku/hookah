@@ -6,8 +6,6 @@ import { createOrderFixtures } from "./order-fixtures.mjs";
 let app;
 let f;
 before(async () => {
-  process.env.ORDER_PORTAL_ENABLED = "true";
-  process.env.CUSTOMER_ORDER_INDEX_SECRET = digest();
   app = await customerApp("customer_ownership");
   f = createOrderFixtures(app.strapi);
 });

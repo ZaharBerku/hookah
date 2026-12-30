@@ -7,9 +7,10 @@ export const CLAIM = "api::customer-claim.customer-claim";
 export const AUDIT = "api::customer-audit.customer-audit";
 export const actions = ["readHistory", "requestHistory", "attachHistory"].map((name) => "api::customer.customer." + name);
 
-export async function claimsApp(name) {
+export async function claimsApp(name, { claims = false } = {}) {
   const app = await portalApp(name);
   const { strapi } = app;
+  if (claims) strapi.config.set("customer-account.claimsEnabled", true);
   const token = await app.makeToken(actions).catch(async (error) => { await app.stop(); throw error; });
   const manager = await adminClient(strapi, app.url);
   const admin = (op, input = {}, client = manager) => client("POST", "/customers/" + op, input);

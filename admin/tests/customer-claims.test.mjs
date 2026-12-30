@@ -6,7 +6,7 @@ import { DONE } from "./order-fixtures.mjs";
 import { ACCESS } from "./support/portal.mjs";
 
 let app;
-before(async () => { app = await claimsApp("customer_claims"); });
+before(async () => { app = await claimsApp("customer_claims", { claims: true }); });
 after(() => app?.stop());
 
 test("indistinguishable search with no matches and another owner, including repeats", async () => {
@@ -22,7 +22,7 @@ test("indistinguishable search with no matches and another owner, including repe
   assert.deepEqual([noMatches.status, noMatches.cache], [200, "private, no-store"]);
   assert.deepEqual(await empty.review(), noMatches);
   assert.deepEqual(await other.review(), noMatches);
-  assert.deepEqual(await empty.read(), { phoneRevision: 1, eligible: [], orders: [] });
+  assert.deepEqual(await empty.read(), { phoneRevision: 1, claimsEnabled: true, eligible: [], orders: [] });
   assert.deepEqual(await other.read(), await empty.read());
   assert.equal((await other.history("request", { phone })).status, 400);
   const claims = await app.strapi.db.query(CLAIM).findMany({ where: { requestedAt: { $notNull: true } } });

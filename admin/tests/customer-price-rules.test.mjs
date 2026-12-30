@@ -50,7 +50,9 @@ test("percent for one category stays private and only active terms reach the buy
     const personal = { mode: "personal", scope: "categories", categories: ["coal"] };
     assert.deepEqual((await buyer.read()).profile.benefit, personal);
     config.set("order-portal.enabled", false);
-    assert.equal((await buyer.read()).profile.benefit, null);
+    const stopped = await app.request("profile/read", {}, { sessionDigest: buyer.sessionDigest });
+    assert.equal(stopped.status, 404);
+    assert.equal(stopped.body.profile, undefined);
   } finally {
     config.set("customer-account.percentEnabled", false);
     config.set("customer-account.atCostEnabled", false);

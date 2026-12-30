@@ -4,14 +4,14 @@ const { randomUUID } = require("node:crypto");
 const { isDeepStrictEqual } = require("node:util");
 const { afterCommit, runTransaction } = require("../database/transaction");
 const { guestSession } = require("../order-portal/access");
-const { enabled, PortalError } = require("../order-portal/types");
+const { PortalError } = require("../order-portal/types");
 const { audit } = require("./audit");
 const { fingerprint } = require("./email");
 const { normalizeBuyerPhone } = require("./phone");
 const { searchFields } = require("./order-index");
 const { grantPurchases, identity, lockPurchases, ordersWithRights, removePurchases } = require("./ownership");
 const { isDigest, lockUser } = require("./sessions");
-const { AccountError, CLAIM, CUSTOMER } = require("./types");
+const { AccountError, CLAIM, CUSTOMER, accountCapabilities } = require("./types");
 
 const changed = () => new AccountError(409, "HISTORY_CHANGED");
 const invalid = () => new AccountError(400, "INVALID_INPUT");
@@ -20,6 +20,10 @@ const claims = (strapi) => strapi.db.query(CLAIM);
 const owned = (trx, customerId) => ordersWithRights(trx)
   .where("r.customer_id", customerId).whereIn("r.access", ["manage", "view"]).orderBy("o.id", "desc");
 const card = { number: identity.number, createdAt: identity.createdAt, ref: "r.ref" };
+
+function requireClaims(actor) {
+  if (!accountCapabilities(actor).claims) throw new AccountError(409, "CLAIMS_PAUSED");
+}
 
 function exactPhone(strapi, query, phone) {
   const { phoneDigest, keyVersion } = searchFields(phone, strapi.config.get("order-portal"));
@@ -44,11 +48,20 @@ async function readHistory(actor, eligibleOnly = false) {
   const { strapi, trx, customerId } = actor;
   const { phoneRevision, phoneE164 } = await profile(strapi, customerId);
   const orders = eligibleOnly ? [] : await owned(trx, customerId).select(card);
-  const eligible = await guestPurchases(actor, phoneE164);
-  return { phoneRevision, orders, eligible: eligible.map(({ ref, number, createdAt }) => ({ ref, number, createdAt })) };
+  const claimsEnabled = accountCapabilities(actor).claims;
+  if (claimsEnabled && phoneE164) {
+    const current = await trx("customer_claims").where({ customer_id: customerId })
+      .first("claim_id", "last_order_id", trx.raw("candidates is not null as searched"));
+    if (!current?.searched) scheduleSearch(actor, phoneRevision, current && {
+      claimId: current.claim_id, lastOrderId: current.last_order_id,
+    });
+  }
+  const eligible = claimsEnabled ? await guestPurchases(actor, phoneE164) : [];
+  return { phoneRevision, orders, claimsEnabled, eligible: eligible.map(({ ref, number, createdAt }) => ({ ref, number, createdAt })) };
 }
 
 async function attachGuestOrders(actor, refs, phoneRevision) {
+  requireClaims(actor);
   const { strapi, trx, customerId, guestDigest } = actor;
   if (!Array.isArray(refs) || !refs.length || new Set(refs).size !== refs.length ||
     !refs.every((ref) => typeof ref === "string" && /^[a-zA-Z0-9_-]{43}$/.test(ref))) throw invalid();
@@ -65,6 +78,7 @@ async function attachGuestOrders(actor, refs, phoneRevision) {
   }
   const current = await guestPurchases(actor, buyer.phoneE164, refs);
   if (!isDeepStrictEqual(ids, current.map((row) => row.documentId))) throw changed();
+  requireClaims(actor);
   await grantPurchases(trx, ids, customerId, "attached");
   await audit(actor, customerId, "attach", "guest_access", ids);
   return { accepted: true };
@@ -106,15 +120,15 @@ async function matchingOrders(strapi, trx, buyer, lastOrderId) {
 const draft = ({ customerId, phoneRevision }) => ({ customerId, phoneRevision, claimId: randomUUID(), revision: 1 });
 
 async function findHistoryCandidates(strapi, customerId, phoneRevision, request) {
-  if (!enabled(strapi)) return;
-  const buyer = await profile(strapi, customerId);
-  if (!buyer?.phoneE164 || buyer.phoneRevision !== phoneRevision) return;
-  const rows = await matchingOrders(strapi, strapi.db.connection, buyer, request?.lastOrderId);
+  const permitted = () => accountCapabilities({ strapi, customerId }).claims;
+  if (!permitted()) return;
   return withBuyer(strapi, customerId, async (trx, current, claim) => {
-    if (current.phoneRevision !== phoneRevision) return;
+    if (!permitted() || !current.phoneE164 || current.phoneRevision !== phoneRevision) return;
     if (request && (claim?.claimId !== request.claimId || claim.candidates)) return;
-    if (!request && claim?.requestedAt) return;
+    if (!request && claim) return;
+    const rows = await matchingOrders(strapi, trx, current, request?.lastOrderId);
     const reviewed = await reviewRows(strapi, trx, current, rows);
+    if (!permitted()) return;
     const data = { candidates: reviewed.map((row) => candidate(strapi, current, row)) };
     if (claim) await claims(strapi).update({ where: { customerId }, data });
     else await claims(strapi).create({ data: { ...draft(current), ...data } });
@@ -129,15 +143,17 @@ function scheduleSearch(actor, phoneRevision, request) {
 async function phoneChanged(actor, phone, phoneRevision) {
   const { strapi, customerId } = actor;
   await claims(strapi).deleteMany({ where: { customerId } });
-  if (phone && enabled(strapi)) scheduleSearch(actor, phoneRevision);
+  if (phone && accountCapabilities(actor).claims) scheduleSearch(actor, phoneRevision);
 }
 
 async function requestHistoryReview(actor) {
+  requireClaims(actor);
   const { strapi, trx, customerId } = actor;
   const buyer = await profile(strapi, customerId);
   const existing = await claims(strapi).findOne({ where: { customerId }, select: ["requestedAt"] });
   if (!existing?.requestedAt) {
     const last = await trx("orders").orderBy("id", "desc").first("id");
+    requireClaims(actor);
     const data = { ...draft(buyer), requestedAt: new Date(), lastOrderId: last?.id ?? 0, candidates: null };
     if (existing) await claims(strapi).update({ where: { customerId }, data });
     else await claims(strapi).create({ data });
@@ -233,6 +249,10 @@ async function readClaim({ strapi }, customerId) {
       return result;
     }
     if (!claim?.requestedAt || claim.phoneRevision !== buyer.phoneRevision) return result;
+    if (!accountCapabilities({ strapi, customerId }).claims) {
+      result.claim = { paused: true, requestedAt: claim.requestedAt, orders: [] };
+      return result;
+    }
     const rows = await pendingReview(strapi, trx, buyer, claim);
     const candidates = rows.map((row) => candidate(strapi, buyer, row));
     let { revision } = claim;
@@ -253,6 +273,7 @@ async function withClaim({ strapi }, claimId, revision, work) {
   if (!match) throw changed();
   return withBuyer(strapi, match.customerId, (trx, buyer, claim) => {
     verifyClaim(claim, buyer, claimId, revision);
+    requireClaims({ strapi, customerId: buyer.customerId });
     if (!claim.candidates) throw changed();
     return work(trx, buyer, claim);
   });
@@ -271,6 +292,7 @@ function lookupLegacyOrder(manager, claimId, expectedRevision, number) {
     });
     const candidates = rows.map((entry) => candidate(strapi, buyer, entry));
     const revision = expectedRevision + 1;
+    requireClaims({ strapi, customerId: buyer.customerId });
     await claims(strapi).update({ where: { claimId }, data: { candidates, revision } });
     return { revision };
   });
@@ -298,6 +320,7 @@ function decideClaim(manager, claimId, expectedRevision, orderIds, decision, rea
     if (chosen.length > 1 && chosen.some((row) => row.conflicts.length)) throw changed();
     if (decision === "approve") {
       if (chosen.some((row) => row.owner || !["none", "revoked"].includes(row.access))) throw changed();
+      requireClaims({ strapi, customerId: buyer.customerId });
       await grantPurchases(trx, orderIds, buyer.customerId, "manager");
     }
     const revision = expectedRevision + 1;

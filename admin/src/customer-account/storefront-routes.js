@@ -2,12 +2,11 @@
 
 const { isIP } = require("node:net");
 const { isApiToken } = require("../net/request-gate");
-const { AccountError, AVATAR, CUSTOMER, enabled, withCustomerAccess } = require("./types");
+const { AccountError, AVATAR, CUSTOMER, accountCapabilities, withCustomerAccess } = require("./types");
 const { isDigest, readSession, requireSession } = require("./sessions");
 const { runAuth } = require("./auth");
 const { quoteCart } = require("./quote");
 const { limitIp, limitAddress, limitOrderReadIp, limitOrderReader } = require("./limits");
-const { enabled: portalEnabled } = require("../order-portal/types");
 const { runTransaction } = require("../database/transaction");
 const { attachGuestOrders, closeHistory, readHistory, requestHistoryReview } = require("./claims");
 const { prepareAvatar, putAvatar, readAvatar, removeAvatar } = require("./avatar");
@@ -75,10 +74,10 @@ const change = (strapi, { sessionDigest, input, guestDigest }, action) => runTra
 const withSession = async (actor, profile) => ({ profile: await profile, sessionVersion: actor.sessionVersion });
 
 const history = (action, fields = []) => ({
-  fields: ["sessionVersion", ...fields],
+  fields: ["sessionVersion", ...fields, ...(action === readHistory ? [] : ["claimsVersion"])],
   proofs: ["sessionDigest", "guestDigest"],
   run: async (strapi, body) => {
-    if (!portalEnabled(strapi)) throw new AccountError(404, "UNAVAILABLE");
+    if (body.input.claimsVersion !== undefined && body.input.claimsVersion !== 1) throw new AccountError(400, "INVALID_INPUT");
     if (action !== readHistory) await limitIp(strapi, "history", body.ip);
     if (action === requestHistoryReview) {
       const actor = await reader(strapi, body);
@@ -139,7 +138,7 @@ async function respond(strapi, ctx, available, action) {
   ctx.set("Cache-Control", "private, no-store");
   try {
     if (!isApiToken(ctx.state.auth) || ctx.state.auth.credentials?.type !== "custom") throw new AccountError(403, "FORBIDDEN");
-    if (!available && !enabled(strapi)) throw new AccountError(404, "UNAVAILABLE");
+    if (!available && !accountCapabilities({ strapi }).account) throw new AccountError(404, "UNAVAILABLE");
     ctx.body = await withCustomerAccess(action);
   } catch (error) {
     const known = error instanceof AccountError;

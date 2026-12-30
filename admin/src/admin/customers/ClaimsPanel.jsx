@@ -146,7 +146,9 @@ export function ClaimsPanel({ result, busy, save, openOwner }) {
   const { formatMessage } = useIntl();
   return (
     <>
-      {result.claim ? (
+      {result.claim?.paused ? (
+        <Typography role="status">{formatMessage(message("claimsPaused"))}</Typography>
+      ) : result.claim ? (
         <Decision claim={result.claim} busy={busy} save={save} openOwner={openOwner} />
       ) : !result.customer.blocked && !result.customer.unconfirmed && <Typography>{formatMessage(message("noClaim"))}</Typography>}
       <Granted orders={result.orders} busy={busy} save={save} />

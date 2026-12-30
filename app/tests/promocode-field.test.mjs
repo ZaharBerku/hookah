@@ -421,10 +421,10 @@ test("insufficient stock keeps the promo cookie, refreshes once and rechecks aft
 
 test("a rejected code or minimum is distinct from stock, retains the typed value and requires a decision", async () => {
   for (const error of ["PROMOCODE_INVALID", "PROMOCODE_MIN_AMOUNT"]) {
-    const f = fixture({ rows: [row("101-x"), row("pod", 1000, 1, "pod")] });
+    const f = fixture({ rows: [row("101-x"), row("pod", 100, 1, "pod")] });
     f.refreshes[0].answer();
     await f.refresh;
-    assert.equal(f.cart.promocodeAmount, 798);
+    assert.equal(f.cart.promocodeAmount, 898);
     f.previews[0].answer({ error, minAmount: 1000 }, 400);
     await setImmediate();
     assert.equal(f.field().value, "WINTER");

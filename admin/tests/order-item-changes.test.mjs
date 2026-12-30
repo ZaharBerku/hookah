@@ -1006,8 +1006,7 @@ test("adding the same product creates a separate position and redelivery leaves 
 test("addition uses server prices and the original promo rate for eligible products", async () => {
   const bamboo = await f.catalog.bamboo();
   const coal = await f.createProduct({ name: "Discounted coal", discount: 10 });
-  const pod = await f.createProduct({ name: "Discounted pod", category: "pod" });
-  await f.products().where("document_id", pod.documentId).update({ discount: 30 });
+  const pod = await f.createProduct({ name: "Discounted pod", category: "pod", discount: 30 });
   const { tobacco } = await f.sharedRecords();
   const promo = await f.createPromocode({ categories: [tobacco.documentId] });
   const order = await f.createOrder([addLine(bamboo)], { promocode: promo.name });
@@ -1022,9 +1021,9 @@ test("addition uses server prices and the original promo rate for eligible produ
   assert.equal(result.outcome, "changed");
   const stored = await f.storedItems(order);
   assert.deepEqual(stored.slice(1).map(({ compositeId, price, discount }) => [compositeId, price, discount]), [
-    [bamboo.compositeId, 300, 20], [coal.compositeId, 100, 10], [pod.compositeId, 100, 0],
+    [bamboo.compositeId, 300, 20], [coal.compositeId, 100, 10], [pod.compositeId, 100, 30],
   ]);
-  assert.deepEqual(result.totals, { amount: 800, amountWithDiscount: 670 });
+  assert.deepEqual(result.totals, { amount: 800, amountWithDiscount: 640 });
 });
 
 test("one unresolved URL or one shortage rolls back the entire addition", async () => {
@@ -1273,6 +1272,41 @@ test("removal, restore and additions preserve the agreed scope, original prices 
   } finally {
     strapi.config.set("order-report.packingFee", 20);
   }
+});
+
+test("a pod added after the code gains its category gets the original percentage", async () => {
+  const { coal, pod } = await f.sharedRecords();
+  const product = await f.createProduct({ name: "Coal", price: 100 });
+  const promo = await f.createPromocode({ categories: [coal.documentId], discount: 20 });
+  const order = await f.createOrder([addLine(product)], { promocode: promo.name });
+  await strapi.documents("api::promocode.promocode").update({
+    documentId: promo.documentId, status: "published",
+    data: { categories: [coal.documentId, pod.documentId], discount: 50 },
+  });
+  const device = await f.createProduct({ name: "Device", category: "pod", price: 200, discount: 10 });
+  const result = await add(order, [addLine(device)]);
+  assert.equal(result.applied[0].amount, 160);
+  assert.deepEqual(result.totals, { amount: 300, amountWithDiscount: 240 });
+  const [original, added] = await f.storedItems(order);
+  assert.deepEqual([original.discount, added.discount], [20, 20]);
+});
+
+test("adding pods to a code later leaves earlier purchase-price orders in their original scope", async () => {
+  const { order } = await f.createCostOrder();
+  const { pod, coal } = await f.sharedRecords();
+  const promos = strapi.documents("api::promocode.promocode");
+  const promo = await promos.findFirst({ filters: { name: order.data.promocode }, status: "published" });
+  await promos.update({
+    documentId: promo.documentId, status: "published", data: { categories: [coal.documentId, pod.documentId] },
+  });
+  const product = await f.createProduct({ name: "New device", category: "pod", price: 200, purchasePrice: 80, discount: 10 });
+  await f.linkSupplier(product);
+  const before = await f.storedItems(order);
+  const result = await add(order, [addLine(product)]);
+  assert.equal(result.applied[0].amount, 180);
+  const after = await f.storedItems(order);
+  assert.deepEqual(after.slice(0, before.length), before.map((item, index) => ({ ...item, position: index + 1 })));
+  assert.deepEqual(after.at(-1).promoPricing, { status: "regular", packingKop: 0 });
 });
 
 test("turning an existing code into a cost code does not change percentage orders", async () => {

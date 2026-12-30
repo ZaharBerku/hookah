@@ -209,6 +209,7 @@ test("a change limited to listings touches those and pages showing its products 
     [
       "catalog:lists:any",
       "catalog:lists:stock",
+      "catalog:lists:promo",
       "catalog:s:pod",
       "catalog:s:pod:t:pod-systemy",
       "catalog:l:hookah",

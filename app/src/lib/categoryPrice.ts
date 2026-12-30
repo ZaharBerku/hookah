@@ -12,24 +12,18 @@ type PricedProduct = {
   attributes?: { price?: number | string; discount?: number | string | null };
 };
 
-const effectivePrice = ({ attributes }: PricedProduct, category: string) => {
+const effectivePrice = ({ attributes }: PricedProduct) => {
   const price = Number(attributes?.price);
   if (!Number.isFinite(price) || price <= 0) return undefined;
-  return calculeteAmountWithDiscount(
-    price,
-    effectiveDiscount(attributes, category)
-  );
+  return calculeteAmountWithDiscount(price, effectiveDiscount(attributes));
 };
 
 type PriceRange = { min: number; max: number | null };
 
-const pricesOf = (
-  category: string,
-  ...lists: (PricedProduct[] | undefined)[]
-) =>
+const pricesOf = (...lists: (PricedProduct[] | undefined)[]) =>
   lists
     .flatMap((list) => list ?? [])
-    .map((product) => effectivePrice(product, category))
+    .map(effectivePrice)
     .filter((price): price is number => price !== undefined);
 
 type PriceScope = { subtype?: string; withShafts?: boolean };
@@ -66,14 +60,9 @@ export const getCategoryPriceRange = async (
       pageTags: listPageTags({ category, type, brandSlug })
     });
     const data = result?.data;
-    const lowest = pricesOf(
-      category,
-      data?.cheapest?.data,
-      data?.discounted?.data
-    );
+    const lowest = pricesOf(data?.cheapest?.data, data?.discounted?.data);
     if (!lowest.length) return null;
     const highest = pricesOf(
-      category,
       data?.priciest?.data,
       data?.priciestDiscounted?.data
     );

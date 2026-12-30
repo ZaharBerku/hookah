@@ -154,6 +154,25 @@ test("closed parcels distinguish dated exceptions from missing evidence without 
   assert.deepEqual(view("delivered").progress, { total: 1, delivered: 1, problem: null });
 });
 
+test("manual completion keeps dated carrier facts without claiming zero receipts", async () => {
+  const { recipientKey } = await import("../src/order-tracking/store.js");
+  const checkedAt = Date.now() - 86400000;
+  const tracking = {
+    total: 2, stamp: null,
+    shipments: [1, 2].map((slot) => ({
+      slot, ttn: String(99000001234000 + slot),
+      carrier: { stage: "accepted", checkedAt, recipientKey: recipientKey(order), identity: "matched" },
+    })),
+  };
+  const view = (orderStatus) => presentOrder(archived, { ...order, orderStatus, tracking });
+  assert.deepEqual(view(STATUS.done).progress, { total: 2, delivered: null, problem: null });
+  assert.equal(view(STATUS.shipped).progress.delivered, 0);
+  assert.equal(view(STATUS.done).parcels[0].stage, "accepted");
+  assert.equal(view(STATUS.done).parcels[0].checkedAt, new Date(checkedAt).toISOString());
+  tracking.shipments[0].carrier.stage = "delivered";
+  assert.equal(view(STATUS.done).progress.delivered, 1);
+});
+
 test("list and detail retain dated receipts after polling stops without changing operational freshness", async (t) => {
   const { portalApp, SCOPES } = await import("./support/portal.mjs");
   const { TRACKING, SHIPMENTS, statusStamp, recipientKey } = await import("../src/order-tracking/store.js");

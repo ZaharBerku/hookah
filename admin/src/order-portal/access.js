@@ -66,7 +66,10 @@ async function authorize(strapi, record, { sessionDigest, customerSessionDigest 
   });
   if (!guest) throw denied();
   if (!await activeGuest(strapi, sessionDigest)) throw denied();
-  return { ref: record.ref, access: "manage", source: "guest" };
+  return {
+    ref: record.ref, access: "manage", source: "guest",
+    transferActive: Boolean(guest.transferDigest && Number(guest.transferExpiresAt) > Date.now()),
+  };
 }
 
 async function withOrderRef(strapi, ref, work) {

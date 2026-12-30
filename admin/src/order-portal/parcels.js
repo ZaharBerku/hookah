@@ -1,6 +1,6 @@
 "use strict";
 
-const { ACTIVE } = require("../api/order/utils/order-domain");
+const { ACTIVE, STATUS } = require("../api/order/utils/order-domain");
 const { buyerObservation, verifiedRecipient } = require("../order-tracking/evidence");
 const { PROBLEM_PRIORITY, SETTLED, settledEvidence } = require("../order-tracking/progress");
 const { notifiedCodes } = require("../order-tracking/push");
@@ -49,7 +49,7 @@ function parcelView(order, now = Date.now()) {
   const exception = PROBLEM_PRIORITY.find((stage) => exceptions.has(stage) && stages.has(stage));
   const incomplete = stages.has("pending") || stages.has("missing");
   const received = parcels.filter((parcel) => parcel.stage === "delivered").length;
-  const delivered = !received && (incomplete || exception) ? null : received;
+  const delivered = !received && (incomplete || exception || order.orderStatus === STATUS.done) ? null : received;
   const problem = exception ?? (active && (incomplete || pending) ? "pending" : incomplete ? "missing" : null);
   return { ...empty, parcels, progress: { total: tracking.total, delivered, problem }, trackingCheckedAt: latest };
 }

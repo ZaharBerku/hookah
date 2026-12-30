@@ -187,7 +187,7 @@ async function executeOrderAction(strapi, session, command) {
     const outcome = { accepted: true };
     await actions.create({ data: { orderDocumentId, actionKey, fingerprint, outcome } });
     const current = await strapi.db.query(ORDER_UID).findOne({ where: { documentId: orderDocumentId } });
-    return { outcome, view: await orderView(strapi, context.trx, actor, current) };
+    return { outcome, view: await orderView(strapi, context.trx, { ...actor, transferActive: false }, current) };
   });
 }
 

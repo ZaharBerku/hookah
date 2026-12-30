@@ -247,13 +247,19 @@ test("restore once transfers only one guest order, supersedes earlier codes and 
   const other = digest();
   await app.prepare({}, next);
   await app.prepare({}, other);
+  const read = (sessionDigest) => readOrder(strapi, { sessionDigest }, first.ref);
+  assert.ok(!(await read(guest)).transferActive);
   const prior = await issueTransferCode(strapi, first.ref, guest);
   const current = await issueTransferCode(strapi, first.ref, guest);
+  const issued = await read(guest);
+  assert.equal(issued.transferActive, true);
+  assert.ok(!JSON.stringify(issued).includes(current.code));
   assert.match(current.code, /^[a-zA-Z0-9_-]{43}$/);
   await assert.rejects(restore(strapi, prior.code, next), /ORDER_ACCESS/);
   const responses = await Promise.allSettled([restore(strapi, current.code, next), restore(strapi, current.code, other)]);
   assert.equal(responses.filter((r) => r.status === "fulfilled").length, 1);
   const winner = responses[0].status === "fulfilled" ? next : other;
+  assert.ok(!(await read(winner)).transferActive);
   await assert.rejects(readOrder(strapi, { sessionDigest: guest }, first.ref), /ORDER_ACCESS/);
   assert.equal((await readOrder(strapi, { sessionDigest: winner }, first.ref)).ref, first.ref);
   assert.equal((await readOrder(strapi, { sessionDigest: guest }, second.ref)).ref, second.ref);
@@ -299,6 +305,7 @@ test("versioned commands check rights and stale revisions, and replay only the s
   await assert.rejects(run(digest()), /ORDER_ACCESS/);
   const accepted = await run(guest);
   assert.equal(accepted.view.revision, revision + 1);
+  assert.ok(!accepted.view.transferActive);
   assert.deepEqual(await run(guest), accepted);
   await assert.rejects(run(guest, { payload: { ref } }), /ACTION_CONFLICT/);
   await assert.rejects(run(guest, { actionId: digest() }), /STALE_ORDER/);

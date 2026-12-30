@@ -260,6 +260,7 @@ export function OrderDialog({
     reload,
     verifyingDecision,
     verifyDecision,
+    verifyTransfer,
     deny
   } = useOrderView(orderRef, sessionVersion);
   useEffect(() => {
@@ -399,6 +400,7 @@ export function OrderDialog({
               order={order}
               sessionVersion={sessionVersion}
               deny={deny}
+              verifyTransfer={verifyTransfer}
               reload={reload}
             />
           </>

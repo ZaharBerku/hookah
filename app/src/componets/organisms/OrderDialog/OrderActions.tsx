@@ -2,7 +2,7 @@ import { Button } from "@/componets/atoms/Button";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 
-import type { ClearOrder } from "@/hooks/useOrderView";
+import type { ClearOrder, VerifyTransfer } from "@/hooks/useOrderView";
 import { requestOrder } from "@/lib/orderClient";
 import type { OrderView } from "@/lib/orderView";
 import type { DeliveryPreview } from "@/lib/resolveOrderDelivery";
@@ -10,6 +10,10 @@ import type { DeliveryPreview } from "@/lib/resolveOrderDelivery";
 import { linkClass, OrderTime } from "../OrderHistory/OrderFacts";
 
 type Issue = { code: string; expiresAt: number; transferVersion?: string };
+type Cancellation = {
+  outcome: { accepted: boolean };
+  view?: { ref: string; revision: number };
+};
 type LocalTransfer = {
   order: OrderView;
   sessionVersion?: string;
@@ -24,15 +28,20 @@ type Notice =
   | "invalidDelivery"
   | "changed";
 
+const confirms = (order: OrderView, version?: string) =>
+  Boolean(order.transferActive && version && order.transferVersion === version);
+
 export function OrderActions({
   order,
   sessionVersion,
   deny,
+  verifyTransfer,
   reload
 }: {
   order: OrderView;
   sessionVersion?: string;
   deny: ClearOrder;
+  verifyTransfer: VerifyTransfer;
   reload: () => void;
 }) {
   const t = useTranslations("Orders");
@@ -43,7 +52,7 @@ export function OrderActions({
   const write = useRef<AbortController | null>(null);
   useEffect(() => () => write.current?.abort(), []);
   const { ref, allowedActions, revision } = order;
-  // A write supersedes its original snapshot. Each later read must confirm the same issue.
+  // A write supersedes earlier reads. Each later read must confirm the same issue.
   const current = local?.order === order;
   const valid =
     local &&
@@ -52,13 +61,12 @@ export function OrderActions({
     order.guest &&
     !order.archived &&
     allowedActions.includes("issueTransferCode") &&
-    (current ||
-      (order.transferActive &&
-        order.transferVersion &&
-        order.transferVersion === local.issue?.transferVersion));
+    (current || confirms(order, local.issue?.transferVersion));
   if (local && !valid) setLocal(undefined);
   const issue = valid ? local.issue : undefined;
-  const hasCode = issue || (!current && order.transferActive);
+  const hasCode = Boolean(issue || (!current && order.transferActive));
+  const feedback = hasCode && notice === "cancelledCode" ? undefined : notice;
+  if (feedback !== notice) setNotice(feedback);
 
   useEffect(() => {
     if (!issue) return;
@@ -87,7 +95,7 @@ export function OrderActions({
     write.current = request;
     setBusy(true);
     setNotice(undefined);
-    if (kind === "issueTransferCode") setLocal(undefined);
+    if (kind === "issueTransferCode" && issue) setLocal(undefined);
     const result =
       kind === "preview" || kind === "save"
         ? await requestOrder<DeliveryPreview | { saved: true }>(
@@ -100,7 +108,7 @@ export function OrderActions({
             },
             request.signal
           )
-        : await requestOrder<Issue | { outcome: { accepted: boolean } }>(
+        : await requestOrder<Issue | Cancellation>(
             "action",
             {
               command: {
@@ -137,14 +145,44 @@ export function OrderActions({
     }
     const { data } = result;
     if ("code" in data) {
-      if (data.expiresAt > Date.now())
-        setLocal({ order, sessionVersion, issue: data });
-      else setNotice("actionFailed");
+      const latest = verifyTransfer(order, {
+        kind: "issue",
+        version: data.transferVersion
+      });
+      if (!latest) return;
+      const unchanged = hasCode
+        ? confirms(
+            latest,
+            issue ? issue.transferVersion : order.transferVersion
+          )
+        : !latest.transferActive;
+      const conflict =
+        latest !== order &&
+        !unchanged &&
+        !confirms(latest, data.transferVersion);
+      if (conflict || data.expiresAt <= Date.now()) {
+        if (focus.current === "code") focus.current = "notice";
+        setNotice(conflict ? "changed" : "actionFailed");
+      } else setLocal({ order: latest, sessionVersion, issue: data });
     }
     if ("outcome" in data) {
-      setLocal({ order, sessionVersion });
-      setNotice("cancelledCode");
-      reload();
+      if (data.view && data.view.ref !== ref) return deny("denied");
+      const latest = verifyTransfer(order, {
+        kind: "cancel",
+        revision: data.view?.revision
+      });
+      if (!latest) return;
+      if (
+        data.view &&
+        latest.transferActive &&
+        (latest.revision ?? 0) >= data.view.revision
+      ) {
+        setLocal(undefined);
+        setNotice("changed");
+      } else {
+        setLocal({ order: latest, sessionVersion });
+        setNotice("cancelledCode");
+      }
     }
     if ("delivery" in data) setPreview(data);
     if ("saved" in data) {
@@ -269,9 +307,9 @@ export function OrderActions({
           </div>
         </>
       )}
-      {(notice || busy) && (
+      {(feedback || busy) && (
         <p role="status" tabIndex={-1} ref={focusOnMount("notice")}>
-          {busy ? t("checking") : t(String(notice))}
+          {busy ? t("checking") : t(String(feedback))}
         </p>
       )}
     </section>

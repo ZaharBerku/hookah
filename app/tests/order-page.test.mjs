@@ -104,7 +104,7 @@ function mount(t, storage = new Map(), screen = "detail") {
           page.notice = props.children;
         if (props.children === "checking") page.busy = props;
         if (type?.name === "OrderActions") {
-          page.actions = true;
+          page.actions = props;
           page.actionKey = key;
         }
         if (type === "a" && props.href.startsWith("/account"))
@@ -686,38 +686,17 @@ test("restore associates an error with the editable code and clears it when corr
   assert.ok(!render().input["aria-invalid"]);
 });
 
-function mountGuestActions(t) {
+function guestPanel(focus) {
   const runner = createHookRunner();
-  const original = globalThis.fetch;
-  const sent = [];
-  globalThis.document = { activeElement: null };
-  t.after(() => {
-    runner.unmount();
-    globalThis.fetch = original;
-    delete globalThis.document;
-  });
-  globalThis.fetch = (_, init) => {
-    const answer = deferred();
-    sent.push({ ...answer, command: JSON.parse(init.body).command });
-    return answer.promise;
-  };
   const { OrderActions } = createLoader({
     react: runner.react,
     "next-intl": { useTranslations: () => (key) => key },
     "@/componets/atoms/Button": { Button: "button" }
   })(resolve(src, "componets/organisms/OrderDialog/OrderActions.tsx"));
-  const order = {
-    ...view,
-    guest: true,
-    allowedActions: ["issueTransferCode", "cancelTransfer"]
-  };
-  const focus = [];
-  function render(current = order, sessionVersion) {
+  function render(input) {
     const actions = {};
     walk(
-      runner.render(() =>
-        OrderActions({ order: current, sessionVersion, reload() {} })
-      ),
+      runner.render(() => OrderActions(input)),
       ({ type, props }) => {
         const target = {
           focus: () => focus.push(props.role || props.children),
@@ -725,6 +704,8 @@ function mountGuestActions(t) {
         };
         if (typeof props.ref === "function") props.ref(target);
         if (type === "code") actions.code = props.children;
+        if (type === "p" && props.role === "status")
+          actions.feedback = props.children;
         if (type === "button")
           actions[props.children] = {
             ...props,
@@ -737,6 +718,37 @@ function mountGuestActions(t) {
     );
     return actions;
   }
+  return { render, unmount: runner.unmount };
+}
+
+function mountGuestActions(t) {
+  const original = globalThis.fetch;
+  const sent = [];
+  const focus = [];
+  const panel = guestPanel(focus);
+  globalThis.document = { activeElement: null };
+  t.after(() => {
+    panel.unmount();
+    globalThis.fetch = original;
+    delete globalThis.document;
+  });
+  globalThis.fetch = (_, init) => {
+    const answer = deferred();
+    sent.push({ ...answer, command: JSON.parse(init.body).command });
+    return answer.promise;
+  };
+  const order = {
+    ...view,
+    guest: true,
+    allowedActions: ["issueTransferCode", "cancelTransfer"]
+  };
+  const render = (current = order, sessionVersion) =>
+    panel.render({
+      order: current,
+      sessionVersion,
+      verifyTransfer: () => current,
+      reload() {}
+    });
   async function issue(patch = {}) {
     const issued = {
       code: "A".repeat(43),
@@ -823,6 +835,245 @@ test("the guest transfer panel stays mounted across content edits but resets on 
   });
   assert.notEqual(render().actionKey, edited.actionKey);
 });
+
+const guestOrder = {
+  ...view,
+  originalItems: [],
+  number: 121,
+  money: { totalKop: 24200 },
+  guest: true,
+  archived: false,
+  canCopyDelivery: false,
+  allowedActions: ["issueTransferCode", "cancelTransfer"]
+};
+const guestIssue = () => ({
+  code: "A".repeat(43),
+  expiresAt: Date.now() + 120000,
+  transferVersion: crypto.randomUUID()
+});
+const withTransfer = ({ transferVersion }) => ({
+  ...guestOrder,
+  transferActive: true,
+  transferVersion
+});
+const cancellation = {
+  outcome: { accepted: true },
+  view: { ref, revision: 4 }
+};
+
+function mountGuestDialog(t) {
+  const page = mount(t, undefined, "dialog");
+  const focus = [];
+  let panel;
+  let key;
+  t.after(() => panel?.unmount());
+  function render(orderRef, sessionVersion) {
+    const dialog = page.render(orderRef, sessionVersion);
+    if (dialog.actionKey !== key) {
+      panel?.unmount();
+      panel = dialog.actions && guestPanel(focus);
+      key = dialog.actionKey;
+    }
+    return { ...dialog, ...panel?.render(dialog.actions) };
+  }
+  return { ...page, focus, render };
+}
+
+for (const source of ["manual", "automatic"]) {
+  for (const first of ["read", "write"]) {
+    for (const action of ["issueCode", "cancelCode"]) {
+      test(`guest transfer race keeps ${action} during ${source} refresh with the ${first} first`, async (t) => {
+        const { render, requests, focus } = mountGuestDialog(t);
+        const issue = guestIssue();
+        const issuing = action === "issueCode";
+        const before = issuing ? guestOrder : withTransfer(guestIssue());
+        const after = issuing
+          ? withTransfer(issue)
+          : { ...guestOrder, revision: 4 };
+        await requests[0].reply(before);
+        if (source === "manual") render().reload();
+        const pending = render()[action].press();
+        const write = requests.at(-1);
+        if (source === "automatic") t.mock.timers.tick(60000);
+        const read = requests[source === "manual" ? 1 : 2];
+        assert.equal(read.body.kind, "detail");
+        const previous = { ...before, trackingVersion: 11 };
+        if (first === "read") {
+          await read.reply(previous);
+          if (source === "manual")
+            assert.equal(render().data.trackingVersion, 11);
+        }
+        await write.reply(issuing ? issue : cancellation);
+        await pending;
+        const check = () => {
+          const state = render();
+          assert.equal(state.code, issuing ? issue.code : undefined);
+          assert.equal(Boolean(state.cancelCode && state.newCode), issuing);
+          assert.equal(Boolean(state.issueCode), !issuing);
+          assert.equal(state.feedback, issuing ? undefined : "cancelledCode");
+        };
+        check();
+        assert.deepEqual(focus, ["status"]);
+        if (first === "write") {
+          await read.reply(previous);
+          check();
+          assert.ok(read.signal.aborted);
+        }
+        assert.equal(requests.length, 4);
+        assert.equal(requests[3].body.kind, "detail");
+        await requests[3].reply({}, 503);
+        check();
+        render().failure.retry();
+        await requests[4].reply({ ...after, trackingVersion: 12 });
+        check();
+        assert.equal(render().failure, undefined);
+        assert.equal(render().data.trackingVersion, 12);
+        assert.deepEqual(focus, ["status"]);
+      });
+    }
+  }
+}
+
+test("guest transfer race never revives a delayed issue over a different version", async (t) => {
+  const { render, requests } = mountGuestDialog(t);
+  const delayed = guestIssue();
+  await requests[0].reply(withTransfer(guestIssue()));
+  const pending = render().newCode.press();
+  render().reload();
+  await requests[2].reply(withTransfer(guestIssue()));
+  assert.equal(render().code, undefined);
+  await requests[1].reply(delayed);
+  await pending;
+  assert.equal(render().code, undefined);
+  assert.equal(render().feedback, "changed");
+  assert.ok(render().newCode && render().cancelCode);
+  await requests[3].reply(withTransfer(delayed));
+  assert.equal(render().code, undefined);
+});
+
+test("guest transfer race accepts a matching read during renewal and discards the code on a later replacement", async (t) => {
+  const { render, requests } = mountGuestDialog(t);
+  const replacement = guestIssue();
+  await requests[0].reply(withTransfer(guestIssue()));
+  const pending = render().newCode.press();
+  render().reload();
+  await requests[2].reply(withTransfer(replacement));
+  await requests[1].reply(replacement);
+  await pending;
+  assert.equal(render().code, replacement.code);
+  assert.equal(requests.length, 4);
+  await requests[3].reply(withTransfer(guestIssue()));
+  assert.equal(render().code, undefined);
+  render().reload();
+  await requests[4].reply(withTransfer(replacement));
+  assert.equal(render().code, undefined);
+});
+
+test("guest transfer race rejects a pre-cancel revision and drops the notice for a new issue", async (t) => {
+  const { render, requests } = mountGuestDialog(t);
+  const previous = withTransfer(guestIssue());
+  await requests[0].reply(previous);
+  const pending = render().cancelCode.press();
+  await requests[1].reply(cancellation);
+  await pending;
+  await requests[2].reply(previous);
+  assert.equal(render().cancelCode, undefined);
+  assert.equal(render().feedback, "cancelledCode");
+  render().failure.retry();
+  await requests[3].reply({ ...withTransfer(guestIssue()), revision: 4 });
+  assert.ok(render().cancelCode && render().newCode);
+  assert.equal(render().feedback, undefined);
+});
+
+test("guest transfer race keeps a newer active grant when cancellation arrives late", async (t) => {
+  const { render, requests } = mountGuestDialog(t);
+  await requests[0].reply(withTransfer(guestIssue()));
+  const pending = render().cancelCode.press();
+  render().reload();
+  await requests[2].reply({ ...withTransfer(guestIssue()), revision: 4 });
+  await requests[1].reply(cancellation);
+  await pending;
+  await requests[3].reply({}, 503);
+  assert.ok(render().newCode && render().cancelCode);
+  assert.equal(render().feedback, "changed");
+  assert.equal(render().code, undefined);
+});
+
+test("guest transfer race can reissue while the cancellation refresh is pending", async (t) => {
+  const { render, requests } = mountGuestDialog(t);
+  const issue = guestIssue();
+  await requests[0].reply(withTransfer(guestIssue()));
+  const cancel = render().cancelCode.press();
+  await requests[1].reply(cancellation);
+  await cancel;
+  const pending = render().issueCode.press();
+  assert.equal(render().cancelCode, undefined);
+  await requests[2].reply({ ...guestOrder, revision: 4 });
+  await requests[3].reply(issue);
+  await pending;
+  assert.equal(render().code, issue.code);
+  await requests[4].reply({ ...withTransfer(issue), revision: 4 });
+  assert.equal(render().code, issue.code);
+});
+
+test("guest transfer race leaves a legacy issue available until the next scheduled or requested read", async (t) => {
+  const { render, requests } = mountGuestDialog(t);
+  const issue = { ...guestIssue(), transferVersion: undefined };
+  await requests[0].reply(guestOrder);
+  const pending = render().issueCode.press();
+  await requests[1].reply(issue);
+  await pending;
+  assert.equal(render().code, issue.code);
+  assert.equal(requests.length, 2);
+  t.mock.timers.tick(60000);
+  await requests[2].reply({ ...guestOrder, transferActive: true });
+  assert.equal(render().code, undefined);
+  assert.ok(render().cancelCode);
+});
+
+for (const event of [
+  "hide",
+  "logout",
+  "session",
+  "order",
+  "rights",
+  "denial",
+  "limit"
+]) {
+  test(
+    "guest transfer race cannot carry an issue across " + event,
+    async (t) => {
+      const { render, requests, visibility, change } = mountGuestDialog(t);
+      const issue = guestIssue();
+      await requests[0].reply(guestOrder);
+      const pending = render().issueCode.press();
+      if (event === "hide") visibility("hidden");
+      else if (event === "logout") change("logout");
+      else if (event === "session") render(ref, "another");
+      else if (event === "order") render("Y".repeat(43));
+      else {
+        render().reload();
+        if (event === "rights")
+          await requests[2].reply({ ...guestOrder, allowedActions: [] });
+        else await requests[2].reply({}, event === "limit" ? 429 : 403);
+      }
+      const count = requests.length;
+      if (event !== "session" && event !== "order") render();
+      await requests[1].reply(issue);
+      await pending;
+      assert.equal(requests[1].signal.aborted, true);
+      assert.equal(requests.length, count);
+      if (event === "hide") visibility("visible");
+      else if (event === "rights") render().reload();
+      else if (event === "logout" || event === "denial" || event === "limit")
+        render().failure.retry();
+      else render();
+      await requests.at(-1).reply(withTransfer(issue));
+      assert.equal(render().code, undefined);
+      assert.ok(render().cancelCode);
+    }
+  );
+}
 
 for (const [reason, update, session] of [
   ["a cancelled transfer", { transferActive: undefined }],

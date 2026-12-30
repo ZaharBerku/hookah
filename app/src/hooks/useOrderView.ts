@@ -13,6 +13,10 @@ type Reading = OrderView | OrderList;
 type ReadError = "denied" | "failed";
 export type ClearOrder = Dispatch<ReadError>;
 export type VerifyDecision = Dispatch<number | undefined>;
+type TransferChange =
+  | { kind: "issue"; version?: string }
+  | { kind: "cancel"; revision?: number };
+type OrderChange = TransferChange | { kind: "decision"; revision?: number };
 type State<T> = {
   key: string;
   data?: T;
@@ -73,13 +77,32 @@ function useOrderRead<T extends Reading>(input: object | null) {
   const [state, setState] = useState<State<T>>({ key, loading: true });
   const controls = useRef<{
     read: () => void;
-    verifyDecision: VerifyDecision;
+    snapshot: () => State<T>;
+    verify: Dispatch<OrderChange>;
     deny: ClearOrder;
   } | null>(null);
   const reload = useCallback(() => controls.current?.read(), []);
   const verifyDecision = useCallback(
-    (revision?: number) => controls.current?.verifyDecision(revision),
+    (revision?: number) =>
+      controls.current?.verify({ kind: "decision", revision }),
     []
+  );
+  const verifyTransfer = useCallback(
+    (order: OrderView, change: TransferChange) => {
+      if (!controls.current) return;
+      const { key: source, data: latest } = controls.current.snapshot();
+      if (
+        source !== key ||
+        !latest ||
+        !("ref" in latest) ||
+        latest.ref !== order.ref ||
+        orderAccessKey(latest) !== orderAccessKey(order)
+      )
+        return;
+      controls.current.verify(change);
+      return latest;
+    },
+    [key]
   );
   const deny = useCallback(
     (error: ReadError = "denied") => controls.current?.deny(error),
@@ -154,15 +177,19 @@ function useOrderRead<T extends Reading>(input: object | null) {
       }
       if (version?.active) timer = setTimeout(read, 60_000);
     }
-    function verifyDecision(revision = 0) {
+    function verify(change: OrderChange) {
       if (!current.data || !("ref" in current.data)) return;
+      // A legacy issue cannot be confirmed by a boolean-only detail response.
+      if (change.kind === "issue" && !change.version && !pending) return;
       pending?.abort();
       pending = undefined;
-      minimumRevision = Math.max(minimumRevision, revision);
-      show({ key, loading: true, verifyingDecision: true });
+      if (change.kind !== "issue")
+        minimumRevision = Math.max(minimumRevision, change.revision ?? 0);
+      if (change.kind === "decision")
+        show({ key, loading: true, verifyingDecision: true });
       void read();
     }
-    controls.current = { read, deny: clear, verifyDecision };
+    controls.current = { read, deny: clear, verify, snapshot: () => current };
     show(current);
     if (!query) return;
     const stop = subscribeAccountChange((event) => {
@@ -189,12 +216,15 @@ function useOrderRead<T extends Reading>(input: object | null) {
     ...(state.key === key ? state : ({ key, loading: true } as State<T>)),
     reload,
     verifyDecision,
+    verifyTransfer,
     deny
   };
 }
 
 export const useOrderView = (ref: string, sessionVersion?: string) =>
   useOrderRead<OrderView>({ kind: "detail", ref, sessionVersion });
+
+export type VerifyTransfer = ReturnType<typeof useOrderView>["verifyTransfer"];
 
 export const useOrderList = (
   input: {

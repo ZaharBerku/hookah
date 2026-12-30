@@ -1333,7 +1333,8 @@ export const mount = defineMount(({ root, strings, signal, bringIntoView }) => {
         showRound(true);
       }
       const box = game.getBoundingClientRect();
-      if (box.top < -20 || box.bottom > window.innerHeight + 30) shift(game);
+      if (box.top < viewTop() - 20 || box.bottom > window.innerHeight + 30)
+        shift(game);
     },
     { signal }
   );

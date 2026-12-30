@@ -209,6 +209,27 @@ test("choosing a model on a phone brings back a diagram whose top is under the s
   }
 });
 
+test("the next round brings back a quiz whose top is under the site header", () => {
+  for (const [top, moved] of [
+    [-30, true],
+    [8, true],
+    [59, true],
+    [60, false],
+    [100, false]
+  ]) {
+    const { root } = fixture();
+    root.querySelector(".game").top = top;
+    const cleanup = mount(root, strings);
+    root.querySelector("button#next").emit("click");
+    assert.equal(
+      root.querySelector(".game").scrolledWith?.block,
+      moved ? "start" : undefined,
+      `${top}`
+    );
+    cleanup();
+  }
+});
+
 test("the introduction follows the active mode even when hidden controls fire", () => {
   const { root } = fixture();
   root.querySelector(".lead").textContent = "Original introduction";

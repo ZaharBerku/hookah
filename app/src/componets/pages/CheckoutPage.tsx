@@ -34,6 +34,7 @@ import {
 } from "@/hooks/useCheckoutDefaults";
 import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 import { type UseCustomer, useCustomer } from "@/hooks/useCustomer";
+import { useTabVisibility } from "@/hooks/useTabVisibility";
 import {
   readReceipt,
   takeCheckoutEntry,
@@ -888,6 +889,7 @@ function CheckoutForm({
   const [save, setSave] = useState(false);
   const preferences = usePackingPreferences();
   const summary = useRef<HTMLDivElement>(null);
+  const section = useTabVisibility();
   const submitButton = useRef<HTMLButtonElement>(null);
   const guardRestart = useRestartGuard();
   const buyer = customer?.status === "ready" ? customer : null;
@@ -929,7 +931,7 @@ function CheckoutForm({
   );
 
   return (
-    <section className="ph-no-capture flex flex-col gap-6 w-full">
+    <section ref={section} className="ph-no-capture flex flex-col gap-6 w-full">
       <Typography tag="h1" text={t("CheckOut.contact")} />
       <span
         role={locked ? "status" : undefined}

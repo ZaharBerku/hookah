@@ -7,6 +7,7 @@ import { useTranslations } from "next-intl";
 import { type ConsumerProps, useEffect, useRef } from "react";
 
 import { type ReadyCustomer, useCustomer } from "@/hooks/useCustomer";
+import { useTabVisibility } from "@/hooks/useTabVisibility";
 import { useRouter } from "@/utils/navigation";
 
 interface AccountGateProps extends ConsumerProps<ReadyCustomer> {
@@ -29,6 +30,7 @@ export function AccountGate({
   const customer = useCustomer(authenticated);
   const { status, retry } = customer;
   const heading = useRef<HTMLHeadingElement>(null);
+  const section = useTabVisibility();
   const entered = useRef(false);
 
   useEffect(() => {
@@ -43,7 +45,10 @@ export function AccountGate({
   };
 
   return (
-    <section className="ph-no-capture ph-mask rr-block flex w-full max-w-4xl flex-col gap-8 text-base text-primary-content">
+    <section
+      ref={section}
+      className="ph-no-capture ph-mask rr-block flex w-full max-w-4xl flex-col gap-8 text-base text-primary-content"
+    >
       <h1
         ref={heading}
         tabIndex={-1}

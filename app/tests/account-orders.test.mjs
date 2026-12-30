@@ -145,6 +145,21 @@ test("a new device reads a list and detail with only an account cookie and versi
   }
 });
 
+test("guest detail exposes active transfer state but never the private code", async () => {
+  globalThis.fetch = async () =>
+    Response.json({
+      ...detail,
+      guest: true,
+      archived: false,
+      allowedActions: ["issueTransferCode", "cancelTransfer"],
+      transferActive: true,
+      transferDigest: "secret"
+    });
+  const { body } = await call({ kind: "detail", ref });
+  assert.equal(body.transferActive, true);
+  assert.equal(body.transferDigest, undefined);
+});
+
 test("order lists show the goods, one packing charge and the accepted cost total in either locale", async () => {
   const { createElement } = await import("react");
   const { renderToStaticMarkup } = await import("react-dom/server");

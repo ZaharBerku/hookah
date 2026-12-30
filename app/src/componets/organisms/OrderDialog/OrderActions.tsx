@@ -11,7 +11,7 @@ import { linkClass, OrderTime } from "../OrderHistory/OrderFacts";
 
 type Issue = { code: string; expiresAt: number };
 type Action = "issueTransferCode" | "cancelTransfer" | "preview" | "save";
-type Focus = "preview" | "review" | "notice";
+type Focus = "preview" | "review" | "notice" | "code";
 type Notice =
   | "saved"
   | "cancelledCode"
@@ -31,19 +31,24 @@ export function OrderActions({
   reload: () => void;
 }) {
   const t = useTranslations("Orders");
-  const [issue, setIssue] = useState<Issue>();
+  const [issued, setIssue] = useState<
+    Issue & { revision: OrderView["revision"] }
+  >();
   const [preview, setPreview] = useState<DeliveryPreview>();
   const [notice, setNotice] = useState<Notice>();
   const [busy, setBusy] = useState(false);
   const write = useRef<AbortController | null>(null);
   useEffect(() => () => write.current?.abort(), []);
   const { ref, allowedActions, revision } = order;
+  const issue = issued && issued.revision === revision ? issued : undefined;
+  const hasCode = issue || (order.transferActive && notice !== "cancelledCode");
 
   const focus = useRef<Focus | undefined>(undefined);
   const focusOnMount = (target: Focus) => (node: HTMLElement | null) => {
     if (node && focus.current === target) {
       focus.current = undefined;
-      node.focus();
+      node.focus({ preventScroll: true });
+      node.scrollIntoView?.({ block: "center", behavior: "instant" });
     }
   };
 
@@ -53,6 +58,7 @@ export function OrderActions({
     write.current = request;
     setBusy(true);
     setNotice(undefined);
+    if (kind === "issueTransferCode") setIssue(undefined);
     const result =
       kind === "preview" || kind === "save"
         ? await requestOrder<DeliveryPreview | { saved: true }>(
@@ -85,7 +91,11 @@ export function OrderActions({
     setBusy(false);
     if (trigger === document.activeElement)
       focus.current =
-        "data" in result && kind === "preview" ? "review" : "notice";
+        "data" in result && kind === "preview"
+          ? "review"
+          : "data" in result && kind === "issueTransferCode"
+            ? "code"
+            : "notice";
     if ("error" in result) {
       if (result.error === "denied") return deny("denied");
       if (result.limited) return deny("failed");
@@ -97,7 +107,7 @@ export function OrderActions({
       return;
     }
     const { data } = result;
-    if ("code" in data) setIssue(data);
+    if ("code" in data) setIssue({ ...data, revision });
     if ("outcome" in data) {
       setIssue(undefined);
       setNotice("cancelledCode");
@@ -186,6 +196,8 @@ export function OrderActions({
             <div
               className="w-full rounded-xl bg-custom-accent-base p-4"
               role="status"
+              tabIndex={-1}
+              ref={focusOnMount("code")}
             >
               <code className="block select-all break-all text-base">
                 {issue.code}
@@ -201,18 +213,22 @@ export function OrderActions({
                 color="second"
                 type="button"
                 className="px-5"
-                disabled={busy}
-                onClick={() => submit("issueTransferCode")}
+                aria-disabled={busy}
+                onClick={(event) =>
+                  submit("issueTransferCode", event.currentTarget)
+                }
               >
-                {t(issue ? "newCode" : "issueCode")}
+                {t(hasCode ? "newCode" : "issueCode")}
               </Button>
             )}
-            {allowedActions.includes("cancelTransfer") && (
+            {hasCode && allowedActions.includes("cancelTransfer") && (
               <button
                 type="button"
-                disabled={busy}
+                aria-disabled={busy}
                 className={linkClass}
-                onClick={() => submit("cancelTransfer")}
+                onClick={(event) =>
+                  submit("cancelTransfer", event.currentTarget)
+                }
               >
                 {t("cancelCode")}
               </button>

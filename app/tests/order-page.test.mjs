@@ -421,6 +421,118 @@ test("restore renews an expired guest session once before redeeming one transfer
   ]);
 });
 
+test("restore associates an error with the editable code and clears it when corrected", async (t) => {
+  const runner = createHookRunner();
+  globalThis.window = new EventTarget();
+  globalThis.document = new EventTarget();
+  const original = globalThis.fetch;
+  t.after(() => {
+    runner.unmount();
+    globalThis.fetch = original;
+    delete globalThis.window;
+    delete globalThis.document;
+  });
+  const { RestoreAccess } = createLoader({
+    react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/componets/atoms/Button": { Button: "button" }
+  })(resolve(src, "componets/organisms/OrderHistory/RestoreAccess.tsx"));
+  globalThis.fetch = async () => Response.json({}, { status: 403 });
+  function render() {
+    const page = {};
+    walk(
+      runner.render(() => RestoreAccess({})),
+      ({ type, props }) => {
+        if (type === "input") page.input = props;
+        if (type === "form") page.submit = props.onSubmit;
+        if (props.role === "alert") page.alert = props;
+      }
+    );
+    return page;
+  }
+  render().input.onChange({ target: { value: "old" } });
+  render().submit({ preventDefault() {} });
+  await flush();
+  const failed = render();
+  assert.equal(failed.input["aria-invalid"], true);
+  assert.ok(failed.alert.id);
+  assert.equal(failed.input["aria-describedby"], failed.alert.id);
+  failed.input.onChange({ target: { value: "new" } });
+  assert.equal(render().alert, undefined);
+  assert.ok(!render().input["aria-invalid"]);
+});
+
+test("only a live transfer offers cancellation and its actions keep keyboard feedback", async (t) => {
+  const runner = createHookRunner();
+  const original = globalThis.fetch;
+  const sent = [];
+  globalThis.document = { activeElement: null };
+  t.after(() => {
+    runner.unmount();
+    globalThis.fetch = original;
+    delete globalThis.document;
+  });
+  globalThis.fetch = (_, init) => {
+    const answer = deferred();
+    sent.push({ ...answer, command: JSON.parse(init.body).command });
+    return answer.promise;
+  };
+  const { OrderActions } = createLoader({
+    react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/componets/atoms/Button": { Button: "button" }
+  })(resolve(src, "componets/organisms/OrderDialog/OrderActions.tsx"));
+  const order = {
+    ...view,
+    guest: true,
+    allowedActions: ["issueTransferCode", "cancelTransfer"]
+  };
+  const focus = [];
+  function render() {
+    const actions = {};
+    walk(
+      runner.render(() => OrderActions({ order, reload() {} })),
+      ({ type, props }) => {
+        const target = {
+          focus: () => focus.push(props.role || props.children),
+          scrollIntoView() {}
+        };
+        if (typeof props.ref === "function") props.ref(target);
+        if (type === "button")
+          actions[props.children] = {
+            ...props,
+            press: () => {
+              document.activeElement = target;
+              return props.onClick({ currentTarget: target });
+            }
+          };
+      }
+    );
+    return actions;
+  }
+  assert.equal(render().cancelCode, undefined);
+  order.transferActive = true;
+  assert.ok(render().cancelCode);
+  delete order.transferActive;
+  const issue = render().issueCode.press();
+  assert.equal(render().issueCode["aria-disabled"], true);
+  sent[0].resolve(
+    Response.json({ code: "A".repeat(43), expiresAt: Date.now() + 120000 })
+  );
+  await issue;
+  const cancel = render().cancelCode.press();
+  assert.deepEqual(focus, ["status"]);
+  assert.equal(render().cancelCode["aria-disabled"], true);
+  sent[1].resolve(Response.json({ outcome: { accepted: true } }));
+  await cancel;
+  assert.equal(render().cancelCode, undefined);
+  assert.deepEqual(focus, ["status", "status"]);
+  assert.deepEqual(
+    sent.map(({ command }) => command.kind),
+    ["issueTransferCode", "cancelTransfer"]
+  );
+});
+
 test("closing a deep order restores a visible row or the heading after revocation", async (t) => {
   const { walk } = await import("./support/contact-form.mjs");
   const runner = createHookRunner();

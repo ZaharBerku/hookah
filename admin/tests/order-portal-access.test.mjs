@@ -271,6 +271,18 @@ test("restore once transfers only one guest order, supersedes earlier codes and 
   await assert.rejects(issueTransferCode(strapi, own.ref, next), /ORDER_ACCESS/);
 });
 
+test("expired transfer no longer offers cancellation when reopening a guest order", async () => {
+  const { issueTransferCode, readOrder } = await import("../src/order-portal/access.js");
+  const { submit, guest } = await app.prepare();
+  const { ref } = await submit();
+  const read = () => readOrder(app.strapi, { sessionDigest: guest }, ref);
+  await issueTransferCode(app.strapi, ref, guest);
+  assert.equal((await read()).transferActive, true);
+  await app.f.db("order_accesses").where({ session_digest: guest }).update({ transfer_expires_at: Date.now() - 1 });
+  assert.ok(!(await read()).transferActive);
+  assert.ok((await read()).allowedActions.includes("issueTransferCode"));
+});
+
 test("a scoped portal cannot be replaced with order.find or a generic mutation", async () => {
   const { f, makeToken, url } = app;
   const { checkout, submit } = await app.prepare();

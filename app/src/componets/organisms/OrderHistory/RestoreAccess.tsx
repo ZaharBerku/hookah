@@ -11,6 +11,7 @@ export function RestoreAccess({ open }: { open: Dispatch<string> }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  const input = useRef<HTMLInputElement>(null);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => {
     const clear = () => {
@@ -34,6 +35,7 @@ export function RestoreAccess({ open }: { open: Dispatch<string> }) {
   async function submit() {
     if (pending.current) return;
     const request = new AbortController();
+    const trigger = document.activeElement;
     pending.current = request;
     setBusy(true);
     setError(false);
@@ -41,7 +43,11 @@ export function RestoreAccess({ open }: { open: Dispatch<string> }) {
     if (!result || request.signal.aborted) return;
     pending.current = null;
     setBusy(false);
-    if ("error" in result) return setError(true);
+    if ("error" in result) {
+      setError(true);
+      if (trigger === document.activeElement) input.current?.focus();
+      return;
+    }
     setCode("");
     open(result.data.ref);
   }
@@ -62,6 +68,7 @@ export function RestoreAccess({ open }: { open: Dispatch<string> }) {
           {t("code")}
         </label>
         <input
+          ref={input}
           id={id}
           type="text"
           required
@@ -70,12 +77,26 @@ export function RestoreAccess({ open }: { open: Dispatch<string> }) {
           autoCapitalize="none"
           autoCorrect="off"
           value={code}
-          onChange={(event) => setCode(event.target.value)}
-          disabled={busy}
+          onChange={(event) => {
+            setError(false);
+            setCode(event.target.value);
+          }}
+          aria-invalid={error}
+          aria-describedby={error ? id + "-error" : undefined}
+          readOnly={busy}
           className="ph-no-capture h-12 w-full rounded-lg border border-primary-base px-3 text-base"
         />
-        {error && <p role="alert">{t("restoreFailed")}</p>}
-        <Button type="submit" disabled={busy || !code.trim()} className="px-5">
+        {error && (
+          <p id={id + "-error"} role="alert">
+            {t("restoreFailed")}
+          </p>
+        )}
+        <Button
+          type="submit"
+          disabled={!code.trim()}
+          aria-disabled={busy}
+          className="px-5"
+        >
           {t(busy ? "checking" : "restoreAction")}
         </Button>
       </form>

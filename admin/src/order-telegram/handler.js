@@ -12,7 +12,7 @@ const { TelegramError, scrub } = require("../telegram/client");
 const { failureText, toSafeError } = require("../telegram/failure");
 const { describeMessage, hasDecision, itemChangeExists, refuseEditedCommand, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
-const { parseComment } = require("./commands");
+const { eventCommand, parseComment } = require("./commands");
 const { confirmForward } = require("./delivery");
 const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header");
 const { createIncoming, LostClaim } = require("./incoming");
@@ -132,10 +132,10 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
 
   const answerPayment = async (orderId, messageId, command, result) => {
     const { outcome, refusal, notice, total, itemsChanged, noStatus } = result;
-    if (outcome === "denied") return reply(messageId, PAYMENT_REPLIES.notAdmin);
+    if (outcome === "denied") return reply(messageId, PAYMENT_REPLIES.notAdmin, { privateReply: true });
     if (refusal) {
       const text = refusal === "tooMuch" ? PAYMENT_REPLIES.tooMuch(total) : PAYMENT_REPLIES[refusal];
-      return reply(messageId, text);
+      return reply(messageId, text, { privateReply: true });
     }
     queueOrderReport(strapi, orderId);
     if (outcome === "payment") {
@@ -289,13 +289,13 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
   };
 
   const handleComment = async (orderId, event, context) => {
-    const { described, isEdit, senderChatId, updateId, expected, tracking } = event;
+    const { described, isEdit, senderChatId, updateId, expected } = event;
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
       select: ["id", "orderStatus", "statusCommentId", "statusChangedAt", "cancelReason"],
     });
     if (!order) return "ignored";
-    const incoming = tracking ?? parseComment(described.text);
+    const incoming = eventCommand(event);
     if (await trackingEvent(strapi, described.messageId)) {
       return isEdit ? "note" : "duplicate";
     }

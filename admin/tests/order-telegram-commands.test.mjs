@@ -153,6 +153,16 @@ test("parseComment rejects more than 20 positions in one command", () => {
   assert.deepEqual(parseComment(`➖ ${twenty.join(" ")} 1`), remove("client_refused", []));
 });
 
+test("waybill and proposal operands cannot become item positions or refund amounts", () => {
+  for (const digits of ["20450000000001", "00000000000001", "000000000000001", "000000000001",
+    "２０４５０００００００００１", "20 450 000 000 001", "2045 1234 5678 90"]) {
+    for (const emoji of ["➖", "🚫", "➕"]) {
+      assert.deepEqual(parseComment(`${emoji} 1, ${digits}`).lines, []);
+    }
+    assert.deepEqual(parseComment("💸 " + digits), { type: "payment", action: "invalid-refund", amount: null });
+  }
+});
+
 test("parseComment reads keycap and other Unicode digits", () => {
   assert.deepEqual(parseComment("🚫 1️⃣0️⃣"), remove("supplier_out", [line(10)]));
   assert.deepEqual(parseComment("➖ 3️⃣ х1"), remove("client_refused", [line(3, 1)]));

@@ -358,6 +358,104 @@ const readComment = (update) => strapi.db.query(ORDER_COMMENT_UID).findOne({
   where: { messageId: update.message.message_id },
 });
 
+const asCaption = (update) => {
+  const message = update.message ?? update.edited_message;
+  message.photo = [{ file_id: "photo" }];
+  message.caption = message.text;
+  delete message.text;
+  return update;
+};
+
+test("ordinary numbers survive in note text, captions and summaries without a reply", async () => {
+  const { order, bind, say } = await discussion();
+  await bind();
+  const before = await f.orderRow(order);
+  for (const text of [
+    "Передзвонити 0501234567", "❌ 3 дні не бере трубку 0501234567", "Доставка 28.12.2026 14:30-18:00",
+    "Замовлення 12, 13, 14, 15, 16", "Кількості 112, 322, 343, 544, 6", "Ціна 1 234,50, знижка 125.75",
+    "Звірка о 08:35, 10:00, 12:00 та 12:15", "На 29.12.2026 19:00 ще чекаю", "Зателефонувати 050-123-45-67",
+    "✅ Не сьогодні, 031 000 00 00", "Оновлений телефон +380 (50) 123-45-67", "Контакт +380501234567",
+    "📦 зателефонувати 0501234567", "📦 доставка 2026-12-28 14:30-18:00", "📦 дзвонити +380501234567",
+    "Графік 28-12-2026 - 30-12-2026", "Вартість 12345,67 + 12345,67 грн",
+  ]) {
+    for (const update of [say(text), asCaption(say(text))]) {
+      await delivered(update);
+      const saved = await readComment(update);
+      assert.equal(saved.text, text);
+      assert.ok(saved.summary.endsWith(text));
+      assert.equal(saved.statusSet, null);
+      assert.equal(saved.commandState.outcome, undefined);
+    }
+  }
+  assert.deepEqual(await f.orderRow(order), before);
+  assert.deepEqual(client.calls, []);
+});
+
+test("masked parcel label mistakes get one format hint and never register", async () => {
+  const { order, bind, say } = await discussion();
+  await bind();
+  for (const label of ["№", "#", "ТТН: ", "ТТН №"]) {
+    const update = asCaption(say("📦 " + label + "20450000000001"));
+    await delivered(update);
+    await delivered(update);
+    assert.deepEqual(answersTo(update), [trackingReplies.invalid]);
+    const comment = await readComment(update);
+    assert.equal(comment.text, "[tracking]");
+    assert.doesNotMatch(JSON.stringify([comment, replies(), await trackingReceipt(update)]), /20450000000001/);
+  }
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+  assert.deepEqual(reactions(), []);
+});
+
+test("other commands cannot expose waybills in the queue, receipts, logs or replies", async (t) => {
+  const { order, product, bind, say } = await discussion();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012/;
+  const cases = [
+    ["➖ 20450000000001", REPLIES.noPositions], ["➕ 20450000000001", REPLIES.noPositions],
+    ["🚫 1, 20450000000001", REPLIES.noPositions], ["💳 20450000000001", PAYMENT_REPLIES.invalidPaid],
+    ["💸 90 000 000 000 009", PAYMENT_REPLIES.invalidRefund], ["💸 20450000000001", PAYMENT_REPLIES.invalidRefund],
+    ["➖ 000000000000001", REPLIES.noPositions], ["💸 000000000000001", PAYMENT_REPLIES.invalidRefund],
+    ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-%32%30%34%35%30%30%30%30%30%30%30%30%30%31", REPLIES.noPositions],
+    ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-20450000000001", REPLIES.noPositions],
+    ["звір 2045-0000-0000-01"], ["📦 confirm 123456789012 later"], ["💳 abc123ab456c"], ["✅ 2045 0000 0000 01"],
+  ].map(([text, answer], index) => [index % 2 ? asCaption(say(text)) : say(text), answer]);
+  for (const [update] of cases) {
+    await delivered(update);
+    const queued = await forMessage(update).first();
+    assert.equal(queued.positions, null);
+    assert.doesNotMatch(JSON.stringify(queued), secrets);
+  }
+  await bind({ offline: true });
+  const before = await f.orderRow(order);
+  await recoverIncomingOrders(strapi, order.id);
+  for (const [update, answer] of cases) {
+    await delivered(update);
+    const comment = await readComment(update);
+    assert.equal(comment.text, "[tracking]");
+    assert.ok(comment.summary.endsWith("[tracking]"));
+    assert.equal(comment.commandState.outcome, answer ? "rejected" : undefined);
+    assert.deepEqual(answersTo(update), answer ? [answer] : []);
+    assert.doesNotMatch(JSON.stringify([comment, replies(), logs.logged]).replace(/[ -]/g, ""), secrets);
+  }
+  assert.deepEqual(await f.orderRow(order), before);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual(reactions(), []);
+});
+
+test("a failed payment format hint never logs the private operand", async (t) => {
+  const { bind, say } = await discussion();
+  await bind();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  client.failures.set("sendMessage", new Error("private 20450000000001"));
+  await delivered(say("💳 20450000000001"));
+  assert.equal(replies().length, 1);
+  assert.doesNotMatch(JSON.stringify(logs.logged), /20450000000001/);
+});
+
 test("early duplicate decrements run before the first bound command and never move stock twice", async () => {
   const { product, order, bind, say } = await discussion();
   const remove = say("➖ 1 x1");

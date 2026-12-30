@@ -3,7 +3,7 @@
 const { ACTIVE, STATUS, advancesTracking, isClosed } = require("../api/order/utils/order-domain");
 const { hasNewerDecision, laterThan, messageKey, newerMessage, statusVersion } = require("../api/order/utils/order-decisions");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-pricing");
-const { parseComment } = require("./commands");
+const { eventCommand } = require("./commands");
 
 const PAYMENT_KINDS = ["payment", "partial-refund"];
 
@@ -16,10 +16,14 @@ const kindOf = (command) => {
 const editedBeforeClaim = (row, rows) => !row.is_edit && rows.some((other) => other.is_edit &&
   other.message_id === row.message_id);
 
-const commandFacts = ({ tracking, described, priorEdit, updateId }) => {
+const commandFacts = (input) => {
+  const { described, priorEdit, updateId } = input;
   if (priorEdit) return { changesItems: false };
-  if (tracking) return { kind: tracking.kind, slot: tracking.slot, positions: tracking.positions, token: tracking.token };
-  const command = parseComment(described.text);
+  const command = eventCommand(input);
+  if (command?.type === "tracking") {
+    const { kind, slot, positions, token } = command;
+    return { kind, slot, positions, token };
+  }
   if (command?.type === "items") {
     const changesItems = command.lines.length > 0;
     if (!changesItems || command.kind !== "remove") return { changesItems };

@@ -8,8 +8,7 @@ const { decisionQueries, messageKey, newerMessage, newerPaymentWhere, statusVers
 const { COMMANDS, SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("../order-tracking/store");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { inPostChannel } = require("./post-tables");
-const { parseComment } = require("./commands");
-const { containsTrackingData } = require("../order-tracking/commands");
+const { classifyComment } = require("./commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
 const { exhaustedAttempts, nextAttempt, retryAt } = require("./incoming-retries");
 const { readOrderTelegramConfig } = require("./settings");
@@ -148,7 +147,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const revision = isEdit ? [editedAt?.getTime(), updateId ?? hash(text)] : null;
     const data = { ...event, channel };
     const eventKey = keyFor(post.id, data, revision);
-    const command = parseComment(text);
+    const { command, masked } = classifyComment(text);
     if (isEdit) {
       // Match the claim lock order. The decision holds its inbox row through the business commit.
       await jobs(trx).where({ scope, post_id: post.id, message_id: messageId })
@@ -159,9 +158,10 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       if (command.type === "status") data.requiredEdit = revisionOf(edit);
       else if (edit) data.priorEdit = true;
     }
-    if (command?.type === "tracking" || (!command && containsTrackingData(text))) {
+    if (masked) {
       data.described = { ...described, text: "[tracking]" };
-      if (command) data.tracking = command;
+      if (command?.type === "tracking") data.tracking = command;
+      else if (command) data.rejection = command;
     }
     const positions = !isEdit && command?.type === "items" && command.kind !== "add"
       ? command.lines.map(({ position }) => position) : [];

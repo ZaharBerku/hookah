@@ -50,6 +50,13 @@ test("malformed tracking input must never mark an order shipped", () => {
   ]) assert.deepEqual(parseComment(`📦 ${text}`), { type: "tracking", kind: "invalid" }, text);
 });
 
+test("unsupported parcel labels get format guidance only for numeric attempts", () => {
+  for (const prefix of ["№", "#", "ТТН: ", "ТТН №", "ттн#", "2/3 ТТН: "]) {
+    assert.deepEqual(parseComment(`📦 ${prefix}${ttn}`), { type: "tracking", kind: "invalid" });
+    assert.equal(parseComment(`📦 ${prefix}${ttn} later`), null);
+  }
+});
+
 test("waybills accept optional position ranges and return unique sorted positions", () => {
   assert.deepEqual(parseTracking("1/2 20451623812242: 1-4"),
     { type: "tracking", kind: "add", slot: 1, total: 2, ttn: "20451623812242", positions: [1, 2, 3, 4] });

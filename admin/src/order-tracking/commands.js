@@ -1,12 +1,30 @@
 "use strict";
 
-const { ttnLabel } = require("./uk");
+const { ttnLabel, ttnAttemptLabel } = require("./uk");
 
 const operation = /^(?:replace|remove|resume|verify|total|confirm)(?:\s+|$)/;
-const containsTrackingData = (text) => /[a-f0-9]{12}/i.test(text) ||
-  /(?:\p{N}[^\p{L}\p{N}]*){10}/u.test(text) ||
-  (text.includes("📦") && ((text.match(/\p{N}/gu)?.length ?? 0) >= 10 ||
-    operation.test(text.slice(text.indexOf("📦") + "📦".length).replace(/^[\uFE0E\uFE0F]?\s*/, ""))));
+const proposalCode = /(?<![\p{L}\p{N}])(?=\d*[a-f])[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
+const brokenWaybill = /(?:\p{N}{4}[\s./\p{Pd}−]+){2}\p{N}{4}|\p{N}(?:\p{L}?\p{N}){12}/u;
+const numericGroup = /\p{N}+(?:(?:\s+|[\p{Pd}−])\p{N}+)*/gu;
+const datedTime = /^(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4}) \d{1,2}$/;
+const containsTrackingData = (text, operand = false) => {
+  if (proposalCode.test(text)) return true;
+  const box = text.indexOf("📦");
+  if (box !== -1) {
+    const input = text.slice(box + "📦".length).replace(/^[\uFE0E\uFE0F]?\s*/, "");
+    if (operation.test(input) || brokenWaybill.test(text)) return true;
+  }
+  for (const match of text.matchAll(numericGroup)) {
+    const [group] = match;
+    const digits = group.replace(/[^\p{N}]/gu, "");
+    if (digits.length >= 13) return true;
+    if (digits.length === 12) {
+      const phone = digits.startsWith("380") && (box === -1 || text[match.index - 1] === "+");
+      if (operand || !phone) return true;
+    } else if (box !== -1 && digits.length >= 10 && !/^0\d{9}$/.test(digits) && !datedTime.test(group)) return true;
+  }
+  return false;
+};
 
 const parcel = /^(replace\s+)?(?:([1-9]\d?)\/([1-9]\d?)\s+)?([^:\r\n]+)(?::(.*))?$/;
 const remove = /^remove\s+([1-9]\d?)$/;
@@ -55,8 +73,8 @@ const parseTracking = (rest) => {
   if (count) return { type: "tracking", kind: "total", total: Number(count[1]) };
   const confirmation = confirm.exec(text);
   if (confirmation) return { type: "tracking", kind: "confirm", token: confirmation[1] };
-  const operands = text.replace(operation, "").replace(ttnLabel, "");
-  const numeric = /\p{N}/u.test(operands) && /^[\p{N}\s.,?!:/+–—−-]+$/u.test(operands);
+  const operands = text.replace(operation, "").replace(ttnAttemptLabel, "");
+  const numeric = /\p{N}/u.test(operands) && /^[\p{N}\s.,?!:/+№#–—−-]+$/u.test(operands);
   if (!numeric && !(operation.test(text) && !operands) && !/^confirm\s+[a-fA-F0-9]+$/.test(text)) return null;
   return { type: "tracking", kind: "invalid" };
 };

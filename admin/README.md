@@ -737,7 +737,10 @@ The private `order_incoming` queue stores just the event data needed for recover
 `ENCRYPTION_KEY` stable on all servers. When unset, the CMS uses the first key in `APP_KEYS`.
 Drain pending payloads before changing that key or switching between the two sources. Restore the
 original key before retrying unreadable work. Do not copy payloads or buyer details into logs.
-Tracking comments use a placeholder in the order history.
+Tracking commands, proposal codes and long waybill-like numbers appear as `[tracking]` in the
+order history, even in a note or a rejected command. Ordinary phone numbers, dates, time ranges
+and prices stay in notes. A number that looks like a proposal code can also be hidden. Send
+ordinary item positions and refund amounts separately from tracking information.
 
 - Each sweep visits up to 20 orders and handles up to 20 events per order. A worker claims work
   for 60 seconds. Failed attempts become eligible again after 5, 10, 20, 40, 80, 160 and 320 seconds.

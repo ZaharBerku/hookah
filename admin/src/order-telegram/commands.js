@@ -1,6 +1,6 @@
 "use strict";
 
-const { parseTracking } = require("../order-tracking/commands");
+const { containsTrackingData, parseTracking } = require("../order-tracking/commands");
 const {
   PAYMENT_EMOJI, PAYMENT_INPUT, PAYMENT_UNDO, REFUND_AMOUNT, REASON, STATUS, STATUS_BY_EMOJI,
 } = require("./texts");
@@ -111,7 +111,7 @@ function parsePayment(emoji, rest) {
   return Number.isSafeInteger(amount) && amount > 0 ? payment("refund", amount) : payment("invalid-refund");
 }
 
-function parseComment(text) {
+function parseCommand(text) {
   if (typeof text !== "string") return null;
   const trimmed = text.trim();
   if (/[\r\n\u2028\u2029]/.test(trimmed)) return null;
@@ -147,4 +147,25 @@ function parseComment(text) {
   return { type: "items", kind: "remove", reason, lines };
 }
 
-module.exports = { parseComment };
+const classifyComment = (text) => {
+  const command = parseCommand(text);
+  if (command?.type === "tracking") return { command, masked: true };
+  if (typeof text !== "string" || command?.type === "status") return { command };
+  const digits = normalizeDigits(text);
+  if (command?.type === "items" && command.kind !== "add" && command.lines.length && !/\d{3}/.test(digits)) {
+    return { command };
+  }
+  const privateProduct = command?.kind === "add" &&
+    command.lines.some(({ compositeId }) => containsTrackingData(compositeId, true));
+  if (!privateProduct && !containsTrackingData(digits, Boolean(command))) return { command };
+  if (command?.type === "items") return { command: { ...command, lines: [] }, masked: true };
+  if (command?.action === "refund") {
+    return { command: { type: "payment", action: "invalid-refund", amount: null }, masked: true };
+  }
+  return { command, masked: true };
+};
+
+const parseComment = (text) => classifyComment(text).command;
+const eventCommand = ({ tracking, rejection, described }) => tracking ?? rejection ?? parseComment(described.text);
+
+module.exports = { classifyComment, eventCommand, parseComment };

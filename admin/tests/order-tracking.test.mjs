@@ -578,6 +578,7 @@ test("free notes mask tracking numbers and proposal codes even in mixed input", 
   for (const text of [
     "📦 20450000000001: 1 ще не відправлено", "📦 confirm tomorrow",
     "📦 note 2045 0000 0000 01", "📦 note 2045-0000-0000-0", "📦 20450000000001 later",
+    "📦 2045 - 0000 - 0000 - 01 later", "📦 2045.0000.0000.01 later", "📦 20450O00000001 later",
     "📦 confirm abcd1234abcd later", "📦 confrim abcdefabcdef", "📦 👍 000071334852190 check",
     "see 📦 20450000000001", "✅\n📦 confirm 12ab1234abcd", "note 20450000000001", "20450000000001",
   ]) {

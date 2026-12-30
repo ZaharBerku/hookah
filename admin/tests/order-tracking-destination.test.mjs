@@ -240,6 +240,13 @@ const checkHeldPickup = (recipient, WarehouseRecipientNumber, WarehouseRecipient
   assert.equal(held.review, null, recipient.department);
 };
 
+const checkHeldHours = (department) => {
+  for (const number of ["7", "24"]) {
+    checkHeldPickup({ ...order, department }, number, "Відділення №" + number);
+    checkHeldPickup({ ...order, department }, number, "Поштомат №" + number);
+  }
+};
+
 test("round-the-clock hours between pickup types preserve the first numbered branch", () => {
   for (const department of ["5 відділення 24/7 поштомат", "5 відділення 24 / 7 поштомат"]) {
     const recipient = { ...order, department };
@@ -257,6 +264,17 @@ test("round-the-clock hours before a different numbered pickup cannot identify t
   checkHeldPickup(recipient, "7", "Відділення №7");
   checkHeldPickup(recipient, "5", "Відділення №5");
   checkHeldPickup(recipient, "", "");
+});
+
+test("an abbreviated branch after hours still competes with the first locker", () => {
+  for (const department of ["5 поштомат 24/7 відд.", "Поштомат №5 24 / 7 відд."]) {
+    const recipient = { ...order, department };
+    const same = poll(initial, { ...changed, WarehouseRecipient: "Поштомат №5" }, recipient);
+    assert.equal(provenReceipt(same.shipment, recipientKey(recipient)), true, department);
+    checkHeldPickup(recipient, "5", "Відділення №5");
+    checkHeldPickup(recipient, "8", "Відділення №8");
+    checkHeldHours(department);
+  }
 });
 
 const checkDescribedPickup = (department, branch, kind, ...otherNumbers) => {
@@ -285,6 +303,18 @@ const checkDescribedPickup = (department, branch, kind, ...otherNumbers) => {
 
 test("round-the-clock hours do not supply a second number before a repeated branch type", () => {
   checkDescribedPickup("5 відділення 24/7 відділення", "5", "warehouse", "7", "24");
+});
+
+test("leading hours leave a numbered locker available for a scoped decision", () => {
+  for (const department of [
+    "24/7 поштомат №5", "24 / 7 поштомат №5", "24/7, поштомат №5", "24/7 Нова Пошта поштомат №5",
+    "Київ НП 24/7 поштомат №5", "Київ 24 / 7, поштомат №5", "вул. Тестова 22 НП 24/7 поштомат №5",
+  ]) {
+    checkDescribedPickup(department, "5", "locker", "7", "24");
+    const recipient = { ...order, department };
+    const same = poll(initial, { ...changed, WarehouseRecipient: "Поштомат №5" }, recipient);
+    assert.equal(provenReceipt(same.shipment, recipientKey(recipient)), true, department);
+  }
 });
 
 test("a city prefix keeps the numbered pickup distinct from a parenthetical unit or distance", () => {
@@ -421,6 +451,8 @@ test("a house before an unnumbered pickup supplies neither a house nor a floor f
     ["вул. Соборна 22, відділення (2 поверх): поштомат №8", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення до 30 кг, буд. №7", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення 9.00-18.00: магазин №7", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22 24/7 відділення", "warehouse", "Відділення", "Поштомат"],
+    ["вул. Соборна 22 24 / 7 поштомат", "locker", "Поштомат", "Відділення"],
     ["вул. Соборна 22, відділення вхід збоку, магазин №7", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна 22, відділення (до 30 кг біля аптеки №7)", "warehouse", "Відділення", "Поштомат"],
     ["вул. Соборна №22, поштомат 2 поверх", "locker", "Поштомат", "Відділення"],
@@ -466,6 +498,16 @@ const checkUncertainPickup = (department) => {
   assert.equal(poll(initial, { ...visible, PhoneRecipient: "380500000001" }, recipient).review?.phase, "identity");
   assert.equal(poll(prior, { ...visible, StatusCode: 105 }, recipient).shipment.carrier.stage, "return");
 };
+
+test("hours alone or with conflicting unnumbered types cannot establish a pickup", () => {
+  for (const department of [
+    "24/7", "24 / 7", "24/7 НП", "24/7 магазин №5", "Київ НП 24 / 7 магазин №5",
+    "Відділення 24/7 поштомат", "Поштомат 24 / 7 відд.", "Поштомат/відділення 24/7", "Відділення 24 / 7 поштомат №5",
+  ]) {
+    checkUncertainPickup(department);
+    checkHeldHours(department);
+  }
+});
 
 test("a two-way pickup ambiguity blocks both candidates, missing points and prior consent", () => {
   checkUncertainPickup("Соборна, 22 відділення 5 вхід збоку");
@@ -1253,7 +1295,7 @@ test("secondary address components and landmarks preserve only the unnumbered pi
     ]) {
       for (const detail of [
         "", " 2 поверх", " (біля кав’ярні №7)", " (до 30 кг біля аптеки №7)", " (2 поверх), магазин №7",
-        " вхід №7", " 9:00-18:00, буд. №7", " вхід з двору, магазин №7",
+        " вхід №7", " 9:00-18:00, буд. №7", " вхід з двору, магазин №7", " 24/7", " 24 / 7",
       ]) {
         const department = prefix + noun + detail;
         const recipient = { ...order, department, deliveryType: "warehouse" };
@@ -1368,7 +1410,24 @@ test("a comma with a conjunction or a branded second heading keeps the first pic
   ]) checkCompetingPickups(department);
 });
 
+test("a conjunction touching punctuation still separates competing pickup numbers", () => {
+  checkCompetingPickups("Київ НП 42 відділення,або 8 відділення");
+  checkCompetingPickups("Київ НП 42 відділення;або 8 відділення");
+});
+
+test("hours on a second pickup preserve only the first branch and its type", () => {
+  for (const department of [
+    "42 відділення/поштомат 24/7", "Київ НП 42 відділення, поштомат 24/7",
+    "Відділення №42/поштомат 24/7", "Київ НП №42 відділення, поштомат 24/7",
+    "вул. Тестова 22 НП 42 відділення або поштомат 24 / 7", "Київ 42 відділення. поштомат 24 / 7",
+  ]) {
+    checkCompetingPickups(department);
+    checkHeldHours(department);
+  }
+});
+
 test("an explicit number marker in a tight pickup pair preserves the first type", () => {
+  checkCompetingPickups("Відділення №42/8 поштомат");
   for (const department of ["Відділення №24/7 поштомат", "Відділення номер 24/7 поштомат"]) {
     const recipient = { ...order, department };
     checkHeldPickup(recipient, "24", "Поштомат №24");

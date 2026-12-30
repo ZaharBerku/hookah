@@ -52,7 +52,9 @@ function Settlement({ documentId, revision }) {
   const { post } = useFetchClient();
   const dispatch = useDispatch();
   const modified = useForm("Settlement", (state) => state.modified);
-  const [view, setView] = useState();
+  const [loaded, setLoaded] = useState();
+  const view = loaded?.revision === revision ? loaded?.view : undefined;
+  const [readStatus, setReadStatus] = useState("loading");
   const [refresh, setRefresh] = useState(0);
   const [kind, setKind] = useState("payment");
   const [amount, setAmount] = useState("");
@@ -66,17 +68,27 @@ function Settlement({ documentId, revision }) {
 
   useEffect(() => {
     let active = true;
+    setReadStatus("loading");
     setEditing(false);
     setReview(null);
     setRefundKind(undefined);
     setPacking("");
     post(endpoint, { documentId }).then(
-      ({ data }) => { if (active) setView(data.data); },
+      ({ data }) => {
+        if (!active) return;
+        setLoaded({ revision, view: data.data });
+        setReadStatus("ready");
+        setNotice((previous) => previous === "saved" ? previous : null);
+      },
       (error) => {
         if (!active) return;
-        const issue = paymentIssue(error);
-        setView(issue === "hidden" ? null : undefined);
-        setNotice(issue);
+        if (paymentIssue(error) === "hidden") {
+          setLoaded({ revision, view: null });
+          setNotice(null);
+        } else {
+          setLoaded(undefined);
+          setReadStatus("failed");
+        }
       }
     );
     return () => { active = false; };
@@ -84,15 +96,19 @@ function Settlement({ documentId, revision }) {
 
   if (view === null) return null;
   const reload = () => {
-    setNotice(null);
-    setView(undefined);
+    setReadStatus("loading");
+    setLoaded(undefined);
     setRefresh((count) => count + 1);
   };
-  if (!view && !notice) return <Typography role="status">{t("loading")}</Typography>;
+  const verifyWrite = notice === "error" || notice === "stale";
   if (!view) return (
     <Flex direction="column" alignItems="stretch" gap={2}>
-      <Typography role="alert" textColor="danger600">{t(notice)}</Typography>
-      <Button variant="secondary" type="button" onClick={reload}>{t("reload")}</Button>
+      {notice === "saved" && <Typography role="status" textColor="success700">{t("saved")}</Typography>}
+      {verifyWrite && <Typography role="alert" textColor="danger600">{t(notice)}</Typography>}
+      {readStatus === "failed" && <Typography role="alert" textColor="danger600">{t("readFailed")}</Typography>}
+      {readStatus === "failed" || (verifyWrite && readStatus !== "loading")
+        ? <Button variant="secondary" type="button" onClick={reload}>{t("reload")}</Button>
+        : <Typography role="status">{t("loading")}</Typography>}
     </Flex>
   );
   const { money } = view;
@@ -130,21 +146,22 @@ function Settlement({ documentId, revision }) {
       if (view.packing || !data.data.money) {
         setEditing(false);
         reload();
-      } else setView(data.data);
+      } else setLoaded({ revision, view: data.data });
       select("payment");
       setNotice("saved");
-      dispatch(adminApi.util.invalidateTags([{ type: "Document", id: "api::order.order_" + documentId }]));
     } catch (error) {
       const issue = paymentIssue(error);
       if (issue !== "invalid") {
         select("payment");
-        setView(issue === "hidden" ? null : undefined);
+        setLoaded(issue === "hidden" ? { revision, view: null } : undefined);
       }
       setNotice(issue);
+      return;
     } finally {
       setReview(null);
       setBusy(false);
     }
+    dispatch(adminApi.util.invalidateTags([{ type: "Document", id: "api::order.order_" + documentId }]));
   };
   const numbers = [
     ["agreed", money.collectibleKop === null ? null : money.totalKop],

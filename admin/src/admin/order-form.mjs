@@ -33,7 +33,7 @@ export function refundBalances({ refundChoice, money }, amountKop) {
 
 export function paymentIssue(error) {
   const status = error?.status ?? error?.response?.status;
-  if (status === 403 || status === 404) return "hidden";
+  if (status === 401 || status === 403 || status === 404) return "hidden";
   if (status === 409) return "stale";
   return status === 400 ? "invalid" : "error";
 }

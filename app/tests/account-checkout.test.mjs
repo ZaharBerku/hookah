@@ -1458,6 +1458,7 @@ function activeCheckout(t, { loading = false, basket, ...props } = {}) {
           reviewUnused: "unused",
           reviewAccess: "access",
           reviewSession: "session",
+          reviewCurrent: "current",
           reviewGuest: "guest",
           startNew: "startNew",
           continueGuest: "continueGuest"
@@ -3788,6 +3789,24 @@ async function restoredCheckout(t) {
   show("ready");
   return { checkout, show };
 }
+
+test("session review guides a restored buyer without submitting or assuming sign-out", async (t) => {
+  const { checkout, show } = await restoredCheckout(t);
+  checkout.sessionAnswers.push(
+    Response.json({ error: "SESSION_CHANGED" }, { status: 409 })
+  );
+  await checkout.submit();
+  show("error");
+  assert.equal(checkout.alert().children[0].props.children, "guest");
+  checkout.customer.retry();
+  show("ready");
+  const [message, action] = checkout.alert().children;
+  assert.equal(message.props.children, "current");
+  assert.equal(action.props.children, "startNew");
+  action.props.onClick({ detail: 0 });
+  assert.ok(!checkout.alert());
+  assert.equal(checkout.requests.length, 1);
+});
 
 test("restored personal prices require fresh guest consent on a second outage after SESSION_CHANGED", async (t) => {
   const { checkout, show } = await restoredCheckout(t);

@@ -754,7 +754,9 @@ function useOrder({
         unused: notices.reviewUnused,
         session: accountUnavailable
           ? notices.reviewGuest
-          : notices.reviewSession,
+          : buyer || customer?.status === "loading"
+            ? notices.reviewCurrent
+            : notices.reviewSession,
         access: notices.reviewAccess
       }[review],
     startNew

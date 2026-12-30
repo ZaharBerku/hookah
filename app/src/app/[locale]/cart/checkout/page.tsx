@@ -51,6 +51,7 @@ export default async function Checkout(props: {
           cookiesRequired: review("cookiesRequired"),
           portalUnavailable: review("portalUnavailable"),
           reviewSession: review("reviewSession"),
+          reviewCurrent: review("reviewCurrent"),
           reviewGuest: review("reviewGuest"),
           reviewAccess: review("reviewAccess"),
           reviewUnused: review("reviewUnused"),

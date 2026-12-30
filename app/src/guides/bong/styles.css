@@ -386,3 +386,6 @@
   [data-guide="bong"] .diagram,[data-guide="bong"] .specimen,[data-guide="bong"] .sample,[data-guide="bong"] tr,[data-guide="bong"] .guide-note{break-inside:avoid}
   [data-guide="bong"] *{print-color-adjust:exact;-webkit-print-color-adjust:exact}
 }
+
+/* Site integration: sticky offsets below the site header */
+@media(min-width:768px) and (max-width:1130px){[data-guide="bong"] .diagram{top:calc(var(--guide-top) + 20px)}}

@@ -291,3 +291,6 @@
   [data-guide="assembly"] .actions button{font-size:.89rem;padding:9px}
   [data-guide="assembly"] #back{max-width:39%}
 }
+
+/* Site integration: sticky offsets below the site header */
+@media(min-width:768px){[data-guide="assembly"] .copy .toc{top:calc(var(--guide-top) + 36px)}}

@@ -15,6 +15,26 @@ const resolveFile = (base) =>
     existsSync
   );
 
+// A raw file is its text; a stylesheet list is the text of its files in order.
+const RAW_FILE = /\.(html|inline-css)$/;
+const readRaw = (file) => {
+  const text = readFileSync(file, "utf8");
+  if (!file.endsWith(".inline-css")) return text;
+  return text
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) =>
+      readFileSync(
+        line.startsWith(".")
+          ? resolve(dirname(file), line)
+          : appRequire.resolve(line),
+        "utf8"
+      )
+    )
+    .join("\n");
+};
+
 // A stub for a component layer also answers direct imports of its modules.
 const COMPONENT_LAYER = /^(@\/componets\/[^/]+)\//;
 
@@ -32,6 +52,13 @@ export const createLoader = (
       if (specifier in stubs) return stubs[specifier];
       const layer = specifier.match(COMPONENT_LAYER)?.[1];
       if (layer && layer in stubs) return stubs[layer];
+      if (RAW_FILE.test(specifier)) {
+        return readRaw(
+          specifier.startsWith("@/")
+            ? resolve(root, specifier.slice(2))
+            : resolve(dirname(filename), specifier)
+        );
+      }
       if (specifier.startsWith("@/") && specifier.endsWith(".json")) {
         return appRequire(resolve(root, specifier.slice(2)));
       }

@@ -12,3 +12,13 @@ declare module "*.svg?url" {
   const image: StaticImageData;
   export default image;
 }
+
+declare module "*.html" {
+  const html: string;
+  export default html;
+}
+
+declare module "*.inline-css" {
+  const css: string;
+  export default css;
+}

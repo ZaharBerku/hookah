@@ -29,6 +29,8 @@ const nextConfig = {
 
     fileLoaderRule.exclude = /\.svg$/i;
 
+    config.module.rules.push({ test: /\.html$/, type: "asset/source" });
+
     config.module.rules.push({
       test: /\.inline-css$/,
       use: [

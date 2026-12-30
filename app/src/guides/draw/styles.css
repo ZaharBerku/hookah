@@ -331,3 +331,6 @@
   [data-guide="draw"] #scale-note{font-size:.8rem}
   [data-guide="draw"] .settings-foot button{font-size:.88rem}
 }
+
+/* Site integration: sticky offsets below the site header */
+@media(min-width:768px) and (max-width:1130px){[data-guide="draw"] .visual{top:calc(var(--guide-top) + 16px)}}

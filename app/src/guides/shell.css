@@ -1,0 +1,40 @@
+[data-guide] {
+  all: initial;
+  display: block;
+  --guide-top: var(--site-header-height, 81px);
+}
+
+@media (min-width: 768px) {
+  [data-guide] {
+    --guide-top: var(--site-header-height, 80px);
+  }
+}
+
+[data-guide] :where(:not(svg, svg *)),
+[data-guide] ::before,
+[data-guide] ::after {
+  all: revert;
+}
+
+[data-guide] :where(svg, svg *) {
+  box-sizing: revert;
+  border: revert;
+  display: revert;
+  vertical-align: revert;
+}
+
+[data-guide] div.wrap {
+  width: 100%;
+}
+
+[data-guide] .tail div.wrap {
+  padding-inline: clamp(16px, 2vw, 24px);
+}
+
+[data-guide] nav.toc {
+  top: calc(var(--guide-top) + 44px);
+}
+
+[data-guide]:not(.enhanced) :target {
+  scroll-margin-top: calc(var(--guide-top) + 30px) !important;
+}

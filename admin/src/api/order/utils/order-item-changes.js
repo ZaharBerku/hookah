@@ -513,14 +513,15 @@ const changeOrderItems = async (
         if (!lines?.length || lines.length > MAX_ORDER_ITEMS) {
           return done({ outcome: "rejected" });
         }
+        const articles = lines.every(({ compositeId }) => compositeId === undefined);
         if (lines.some(({ compositeId, odId, quantity }) =>
-          typeof compositeId !== "string" || !compositeId || compositeId.length > MAX_COMPOSITE_ID_LENGTH ||
+          (!articles && (typeof compositeId !== "string" || !compositeId || compositeId.length > MAX_COMPOSITE_ID_LENGTH)) ||
           !Number.isInteger(odId) || odId < 1 || odId > 2147483647 ||
           !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ITEM_QUANTITY
         )) {
           throw new TypeError("Invalid product or quantity for an order addition");
         }
-        const priced = await priceAddedItems(strapi, lines, row, orders, trx);
+        const priced = await priceAddedItems(strapi, lines, row, orders, trx, reserved);
         if (priced.productProblems) return done({ outcome: "rejected", productProblems: priced.productProblems });
         const { items } = priced;
         missingPromocode = priced.missingPromocode;

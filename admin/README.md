@@ -1252,8 +1252,8 @@ from tracking information.
   a resume request can still proceed during a forward status change. A new shipment on a live line
   can register in a free slot and invalidate a pending confirmation.
 - If a newer decision overrides a pending removal of the last item, the bot may wait for that
-  removal to finish before adding a product by link or restoring a position with `➕`.
-  Check the order in Strapi and wait for recovery. Do not resend `➕`. Each comment counts as a
+  removal to finish before adding a product by number or link, or restoring a position with `➕`.
+  Check the order in Strapi and wait for recovery. Do not resend `🛒` or `➕`. Each comment counts as a
   separate command and can add the product twice.
 - A Telegram metadata update preserves a pending command when the bot can verify the original
   sender, message, text or caption and attachment. It never counts as a second command.
@@ -1353,12 +1353,15 @@ Use the position numbers on the original order posts. `№` and `#` are optional
 | `➖ 3`, `➖ 3 х1` | Removes position 3, or one unit of it, as a client refusal. | Returns the removed units. |
 | `🚫 2`, `🚫 2 х1` | Removes position 2, or one unit of it, because the supplier is out. | Sets the product to 0 and holds it. |
 | `➕ 3`, `➕ 3 х1` | Restores what was removed from position 3, latest removal first. | Reserves the restored units again when they had been returned; nothing is restored without enough stock. |
+| `🛒 67001`, `🛒 67001 ✖️ 2, 67002` | Adds new positions by catalog article number. The second example adds two units of 67001 and one of 67002. | Uses the same prices, promo terms and stock checks as adding by link. |
 | `💳` | Marks the order as paid in full and clears any refund. `💳↩️` clears both marks. | Unchanged. |
 | `💸`, `💸 200` | Records that all the money, or 200 UAH in total, went back to the client. A new amount replaces the earlier one. `💸↩️` clears the refund. | Unchanged. |
 
 Payment commands leave the status, items and tracking unchanged. Use `💳` alone for payment. The bot refuses partial prepayments. A partial refund takes one positive amount in whole hryvnias (`200`, `200 грн`, `1 500 ₴`). Zero never clears a mark. The exact commands `💳 ні` and `💸 ні` still work as undo. Phrases such as `💳 не оплачено` or `💸 200 грн за колбу` are notes. A partial refund needs an order that is paid, completed or already refunded, and not cancelled, and cannot exceed the total; an amount equal to the total is a full refund. A full refund works in any status. Editing a comment never runs a payment command. The first line of the post shows `💳 оплачено`, `💸 гроші повернуто` or `💸 повернено 200 грн`. Cancelling a paid order gets a reminder to return the money. The marks live in `paid`, `refund` and `refundAmount` of the order, are read-only in the admin panel and are dropped from every create or update request.
 
-To add products by link, use `➕ <product URL>` or `➕ <product URL> ✖️ 2`. Leave a space before the multiplier. A product slug ending in Latin or Cyrillic `x`, with or without digits, must match the catalog exactly. Separate links with spaces, commas or semicolons. Keep links and position numbers in separate commands.
+For `🛒`, use the first number in the last part of the product URL. For example, `/67001-bamboo` gives the catalog article `67001` (`odId`). Separate articles with commas. A space alone is ambiguous. Each addition accepts up to 20 entries and 20 units per product in total. If any entry is invalid, unavailable or matches multiple published products, the whole request fails. Translations of one product count as a single match.
+
+To select a specific variant, use `➕ <product URL>` or `➕ <product URL> ✖️ 2` with its full store link. Leave a space before the multiplier. A product slug ending in Latin or Cyrillic `x`, with or without digits, must match the catalog exactly. Separate links with spaces, commas or semicolons. Keep links, article numbers and position numbers in separate commands.
 
 Several positions fit in one comment (`➖ 1 3 х2`). If any position is unknown, already removed or asks for more than is left, nothing changes and the reply lists the problems. A removal of everything that is left cancels the order instead, as `❌` for `➖` and as `🚫` for `🚫`, and the reply says so. `❌` or `🚫` on an order that is already cancelled only changes its reason; stock does not move, and the reply says so. Item commands need an order that is not cancelled. A successful item command gets 👍 and a reply with the changed positions and the new total; the order posts strike out removed positions, show reduced quantities and the new totals. Every item change is stored as an `order-change` record with the position, quantity, reason, author, comment and stock effect (a removal that empties the order becomes a cancel and writes none), and the original items are kept in `originalItems`. When `🚫` sets a product to 0, its line in the reply ends with "(на сайті було N)" when the product had N > 0 on the site, and the `order-change` record keeps that number in `stockBefore`, so the stock can be put back by hand if the command was a mistake. When no product matches a line, its stock is not changed and the reply names the line so stock can be fixed by hand. Edits of a comment never run an item command, and a redelivered comment is applied once.
 

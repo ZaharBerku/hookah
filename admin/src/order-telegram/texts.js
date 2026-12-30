@@ -1,6 +1,7 @@
 "use strict";
 
 const { STATUS, REASON, REFUND } = require("../api/order/utils/order-domain");
+const { MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("../api/order/utils/order-limits");
 const { ACTION_LABELS, ADMIN_PANEL, PAYMENT_SET, REASON_HEADER } = require("../api/order/utils/order-uk");
 
 const TEXT_MAX = 4096;
@@ -40,7 +41,10 @@ const REPLIES = {
   headerFailed: "Статус змінено, але шапку поста не оновлено.",
   bodyFailed: "Статус змінено, але склад у пості не оновлено.",
   noPositions:
-    "Щоб додати товар, напиши ➕ і посилання на нього. Щоб прибрати позицію, напиши ➖ 3 або 🚫 2 ✖️ 1. Окремий 🚫 скасовує все замовлення.",
+    "Щоб додати товар, напиши 🛒 67001 або 🛒 67001 ✖️ 2, 67002. Вкажи артикул — перше число в останній частині посилання. " +
+    `За раз можна додати до ${MAX_ORDER_ITEMS} позицій і до ${MAX_ITEM_QUANTITY} одиниць кожного товару. ` +
+    "Для конкретного варіанта надішли ➕ і повне посилання. " +
+    "Щоб відновити позицію, напиши ➕ 3, щоб прибрати — ➖ 3 або 🚫 2 ✖️ 1. Окремий 🚫 скасовує все замовлення.",
   orderCancelled: "Замовлення скасоване. Спершу поверни статус (🔄), потім міняй склад.",
   itemsEdited: "Склад цього замовлення міняли в адмінці, команди для нього не працюють.",
   itemsFailed: retryWarning("зміну складу замовлення"),
@@ -94,15 +98,19 @@ const describeProblems = (problems) =>
   `Нічого не змінено: ${problems.map(({ position, code }) => PROBLEM[code](position)).join("; ")}.`;
 
 const PRODUCT_PROBLEM = {
-  missing: (ids) => `не знайдено товар за посиланням (${ids})`,
+  "too-many": (ids) => `за раз можна додати до ${MAX_ITEM_QUANTITY} одиниць кожного товару (${ids})`,
+  missing: (ids, articles) => `не знайдено товар за ${articles ? "артикулом" : "посиланням"} (${ids})`,
   unpublished: (ids) => `товар не опубліковано (${ids})`,
-  ambiguous: (ids) => `посилання вказує на кілька товарів (${ids}), дай повне посилання на товар`,
+  ambiguous: (ids, articles) => articles
+    ? `за артикулом (${ids}) є кілька товарів. Надішли ➕ і повне посилання на потрібний варіант`
+    : `посилання вказує на кілька товарів (${ids}), дай повне посилання на товар`,
 };
 
 const describeProductProblems = (problems) => {
+  const articles = problems[0]?.odId !== undefined;
   const descriptions = Object.entries(PRODUCT_PROBLEM).flatMap(([code, describe]) => {
-    const ids = problems.filter((problem) => problem.code === code).map(({ compositeId }) => compositeId);
-    return ids.length ? [describe(ids.join(", "))] : [];
+    const ids = problems.filter((problem) => problem.code === code).map(({ compositeId, odId }) => compositeId ?? odId);
+    return ids.length ? [describe(ids.join(", "), articles)] : [];
   });
   return `Нічого не змінено: ${descriptions.join("; ")}.`;
 };

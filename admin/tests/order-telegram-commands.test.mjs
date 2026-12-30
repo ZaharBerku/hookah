@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { parseComment } = require("../src/order-telegram/commands.js");
+const { classifyComment, parseComment } = require("../src/order-telegram/commands.js");
 
 const remove = (reason, lines) => ({ type: "items", kind: "remove", reason, lines });
 const line = (position, quantity = null) => ({ position, quantity });
@@ -57,6 +57,42 @@ test("parseComment parses restore commands", () => {
   assert.deepEqual(parseComment("➕ 2 х1"), { type: "items", kind: "restore", reason: null, lines: [line(2, 1)] });
   assert.deepEqual(parseComment("➕ 3"), { type: "items", kind: "restore", reason: null, lines: [line(3)] });
   assert.deepEqual(parseComment("➕ 101"), { type: "items", kind: "restore", reason: null, lines: [line(101)] });
+});
+
+test("numeric article commands use comma-separated catalog numbers and bounded quantities", () => {
+  const article = (odId, quantity = 1) => ({ odId, quantity });
+  const addition = (...lines) => ({ type: "items", kind: "add", lines });
+  assert.deepEqual(parseComment("🛒 67001 ✖️ 2"), addition(article(67001, 2)));
+  assert.deepEqual(parseComment("🛒️６７００１✖2️⃣, 67002"), addition(article(67001, 2), article(67002)));
+  assert.deepEqual(classifyComment("🛒 67001, 67002, 67003"), {
+    command: addition(article(67001), article(67002), article(67003)),
+  });
+  assert.deepEqual(parseComment("🛒 2147483647×20"), addition(article(2147483647, 20)));
+  assert.deepEqual(parseComment("🛒 1 x 19, 1"), addition(article(1, 19), article(1)));
+  assert.deepEqual(parseComment("➕ 67001"), { type: "items", kind: "restore", reason: null, lines: [line(67001)] });
+  const twenty = Array.from({ length: 20 }, (_, i) => 67001 + i);
+  assert.deepEqual(parseComment("🛒 " + twenty.join(",")), addition(...twenty.map((id) => article(id))));
+  for (const text of [
+    "", "67001 2", "67001 67002", "67001;67002", "67001,,67002", ",67001", "67001,", "67001, ,67002",
+    "0", "67001, 0", "2147483648", "667000000000000001", "1.5", "-1", "67001 x", "67001 ✖️ 0",
+    "67001 x2.5", "67001 ✖️ 21", "67001, 67002 ✖️", "67001 *2, 67002 ✖️ 3?", "67001 x2 x3",
+    "67001×11, 67002, 67001×10", "67001 x20, 67001", twenty.join(",") + ",67021",
+  ]) assert.deepEqual(parseComment("🛒 " + text), addition(), text);
+  for (const text of ["67001 later", "67001, ➕ 2", "67001, https://hookahstore.com.ua/coal/a/b/67002-c"]) {
+    assert.equal(parseComment("🛒 " + text), null, text);
+  }
+});
+
+test("numeric article attempts cannot use or expose fragmented waybills and proposal codes", () => {
+  for (const text of [
+    "20450000000001", "000000000000001", "67001,2045,0671234567", "2045, 1234, 5678, 90",
+    "2045, 0671234567 later", "2045+0671234567", "20:45:06:71:23:45:67", "confirmab122234567f",
+    "000,071,334,852,190", "00000.71334.85219", "00000,71334,85219 later",
+  ]) {
+    const { command, masked } = classifyComment("🛒 " + text);
+    assert.equal(masked, true, text);
+    if (command) assert.deepEqual(command.lines, [], text);
+  }
 });
 
 test("parseComment accepts storefront URLs in any locale and reads each quantity", () => {

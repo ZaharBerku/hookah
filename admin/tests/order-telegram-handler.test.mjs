@@ -1619,6 +1619,110 @@ test("a redelivered cancel comment after a crash refreshes the header", async ()
 
 const linkTo = (product) => `https://hookahstore.com.ua/uk/coal/coconut/brand/${product.compositeId}`;
 
+const catalogKey = async (t, product, odId, compositeId) => {
+  const rows = () => f.products().where("document_id", product.documentId);
+  t.after(async () => {
+    await rows().update({ od_id: product.odId, composite_id: product.compositeId });
+  });
+  await rows().update({ od_id: odId, composite_id: compositeId });
+};
+
+test("numeric article lists reserve canonical products once and keep prices on positional restore", async (t) => {
+  const { tobacco } = await f.sharedRecords();
+  const promo = await f.createPromocode({ categories: [tobacco.documentId] });
+  const order = await itemOrder([1], null, { promocode: promo.name });
+  const first = await f.catalog.bamboo();
+  const second = await f.catalog.coal(3);
+  const third = await f.catalog.ukOnly();
+  const draft = await f.createProduct({ name: "Unpublished variant", publish: false });
+  await catalogKey(t, first, 67001, "67001-bamboo");
+  await catalogKey(t, second, 67002, "67002-coal");
+  await catalogKey(t, third, 67003, "67003");
+  await catalogKey(t, draft, 67001, "67001-draft");
+  const canonical = (await f.rowsOf(first.documentId)).find((row) => row.locale === "uk" && row.published_at);
+  const update = say(order, "🛒 67001 ✖️ 2, 67002, 67003");
+  assert.equal(await handle(update), "items");
+  const added = (await f.storedItems(order)).slice(1);
+  assert.deepEqual(added.map(({ position, compositeId, odId, name, quantity, price, discount }) =>
+    [position, compositeId, odId, name, quantity, price, discount]), [
+    [2, "67001-bamboo", 67001, "Bamboo", 2, 300, 20],
+    [3, "67002-coal", 67002, "Coal", 1, 100, 0],
+    [4, "67003", 67003, "Uk only", 1, 100, 0],
+  ]);
+  assert.equal(added[0].id, canonical.id);
+  assert.deepEqual((await orderRow(order)).originalItems.slice(1), added.map((item) => ({ ...item, added: true })));
+  assert.match(replies()[0].text, /780 грн/);
+  assert.match(postEdits()[0].text, /2️⃣ .*Bamboo.*➕/);
+  assert.equal(await handle(update), "duplicate");
+  assert.deepEqual((await changesOf(order)).map((row) =>
+    [row.position, row.action, row.compositeId, row.quantity, Number(row.price), row.discount, row.stockEffect]), [
+    [2, "added", "67001-bamboo", 2, 300, 20, "reserved"],
+    [3, "added", "67002-coal", 1, 100, 0, "reserved"],
+    [4, "added", "67003", 1, 100, 0, "reserved"],
+  ]);
+  assert.deepEqual(await f.stock(first), [3, 3, 3, 3]);
+  assert.deepEqual(await f.stock(second), [2, 2, 2, 2]);
+  assert.deepEqual(await f.stock(third), [3, 3]);
+  assert.deepEqual(await f.stock(draft), [2]);
+  assert.equal(await handle(say(order, "➖ 2")), "items");
+  assert.deepEqual(await f.stock(first), [5, 5, 5, 5]);
+  await f.products().where("document_id", first.documentId).update({ price: 400 });
+  assert.equal(await handle(say(order, "➕ 2")), "items");
+  assert.deepEqual((await f.storedItems(order)).slice(1), added);
+  assert.deepEqual(await f.stock(first), [3, 3, 3, 3]);
+});
+
+test("numeric article refusals preserve the complete order, journal and stock on replay", async () => {
+  const order = await itemOrder([1, 1]);
+  const draft = await f.createProduct({ name: "Draft article", publish: false });
+  const first = order.at(1).odId;
+  const second = order.at(2).odId;
+  const refused = async (update, outcome, expected) => {
+    const before = await snapshotOf(order);
+    client.calls.length = 0;
+    assert.equal(await handle(update), outcome);
+    await handle(update);
+    await assertUntouched(order, before);
+    assert.equal(replies().length, 1);
+    assert.match(replies()[0].text, expected);
+  };
+  await refused(say(order, `🛒 ${first}`, "member-comment"), "denied", /адміни/);
+  await refused(say(order, `🛒 ${first}, ${second} ✖️`), "rejected", /🛒.*артикул/);
+  await refused(say(order, `🛒 ${first}, 2147483647`), "rejected", /артикул.*2147483647/);
+  await refused(say(order, `🛒 ${first}, ${draft.odId}`), "rejected", /не опубліковано/);
+  assert.deepEqual(await f.stock(draft), [2]);
+  await refused(say(order, `🛒 ${first}, ${second} ✖️ 5`), "failed", /бракує товару/);
+  await f.setStock(order.at(2), 0);
+  const empty = say(order, `🛒 ${first}, ${second}`);
+  await refused(empty, "failed", /бракує товару/);
+  await f.setStock(order.at(2), 4);
+  const replenished = await snapshotOf(order);
+  await handle(empty);
+  await assertUntouched(order, replenished);
+  await f.orders().where("id", order.id).update({ order: JSON.stringify(order.items.slice(1)) });
+  await refused(say(order, `🛒 ${first}`), "rejected", /міняли в адмінці/);
+});
+
+test("numeric article ambiguity includes bare numeric keys and identical keys on different documents", async (t) => {
+  const order = await itemOrder([1, 1]);
+  const first = order.at(1);
+  const other = await f.catalog.ukOnly();
+  for (const key of [String(first.odId), first.compositeId]) {
+    await catalogKey(t, other, first.odId, key);
+    const before = await snapshotOf(order);
+    const update = say(order, `🛒 ${order.at(2).odId}, ${first.odId}`);
+    assert.equal(await handle(update), "rejected");
+    assert.match(replies().at(-1).text, /артикул.*➕.*посилання/i);
+    if (key === first.compositeId) assert.equal(await handle(say(order, `➕ ${linkTo(first)}`)), "rejected");
+    await assertUntouched(order, before);
+    assert.deepEqual(await f.stock(other), [4, 4]);
+  }
+  await catalogKey(t, other, first.odId, String(first.odId));
+  assert.equal(await handle(say(order, `➕ ${linkTo(first)}`)), "items");
+  assert.deepEqual(await f.stock(first), [3, 3, 3, 3]);
+  assert.deepEqual(await f.stock(other), [4, 4]);
+});
+
 test("an admin can add a product by URL and a later position command can remove it", async () => {
   const order = await itemOrder([1, 2]);
   const product = order.at(1);
@@ -1779,7 +1883,7 @@ test("a long product rejection is sent as bounded replies to the same comment", 
   await f.products().where("document_id", duplicate.documentId).update({ od_id: odId });
   const before = await snapshotOf(order);
   const absent = Array.from({ length: 19 }, (_, index) => `${900000 + index}-${"x".repeat(193)}`);
-  const ambiguous = (odId + "-").padEnd(200, "x");
+  const ambiguous = (odId + "-").padEnd(200, "z");
   const update = say(order, `➕ ${[...absent, ambiguous].map((compositeId) => linkTo({ compositeId })).join(" ")}`);
   assert.equal(await handle(update), "rejected");
   assert.equal(replies().length, 2);

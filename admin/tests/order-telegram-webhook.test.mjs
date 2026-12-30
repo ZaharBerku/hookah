@@ -8,7 +8,7 @@ import { adminClient, dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { LOCK_WAIT } = require("../src/api/order/utils/order-stock.js");
-const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
+const { ORDER_CHANGE_UID, ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
 const { pruneIncoming } = require("../src/order-telegram/incoming.js");
 const { registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { PAYMENT_HEADER, PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
@@ -472,7 +472,7 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
   const { order, product, bind, say } = await discussion();
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
-  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567|1250\+?1300\+?1450/;
+  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567|1250\+?1300\+?1450|000071334852190/;
   const cases = [
     ["➖ 20450000000001", REPLIES.noPositions], ["➕ 20450000000001", REPLIES.noPositions],
     ["🚫 1, 20450000000001", REPLIES.noPositions], ["💳 20450000000001", PAYMENT_REPLIES.invalidPaid],
@@ -480,6 +480,10 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
     ["➖ 000000000000001", REPLIES.noPositions], ["💸 000000000000001", PAYMENT_REPLIES.invalidRefund],
     ["➖ 2045,0671234567", REPLIES.noPositions], ["💸 20,450,000,000,001", PAYMENT_REPLIES.invalidRefund],
     ["➖ 2045, 0671234567", REPLIES.noPositions],
+    ["🛒 20450000000001", REPLIES.noPositions], ["🛒 2045, 0671234567", REPLIES.noPositions],
+    ["🛒 2045, 0671234567 later"], ["🛒 123456789012 ✖️ 2", REPLIES.noPositions],
+    ["🛒 1250+1300+1450", REPLIES.noPositions], ["🛒 confirm 123456789012 later"],
+    ["🛒 000,071,334,852,190", REPLIES.noPositions], ["🛒 00000,71334,85219 later"],
     ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-%32%30%34%35%30%30%30%30%30%30%30%30%30%31", REPLIES.noPositions],
     ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-20450000000001", REPLIES.noPositions],
     ["звір 2045-0000-0000-01"], ["📦 confirm 123456789012 later"], ["💳 abc123ab456c"], ["✅ 2045 0000 0000 01"],
@@ -641,6 +645,41 @@ const metadataUpdate = ({ message }) => ({
   update_id: newId(),
   edited_message: { ...message, edit_date: message.date, has_protected_content: true },
 });
+
+for (const format of ["text", "caption"]) {
+  test(`a queued numeric article in a ${format} survives metadata only and refuses a real edit`, async () => {
+    const { product, order, say, bind } = await discussion();
+    const message = `🛒 ${product.odId} ✖️ 2`;
+    const original = say(message);
+    const changed = say(message);
+    const correction = edit(changed, `🛒 ${product.odId}`);
+    if (format === "caption") [original, changed, correction].forEach(asCaption);
+    const metadata = metadataUpdate(original);
+    for (const event of [changed, correction, original, metadata, metadata]) await delivered(event);
+    const queued = await forMessage(original).first();
+    assert.equal(queued.kind, "addition");
+    assert.equal(queued.positions, null);
+    await bind({ offline: true });
+    await recoverIncomingOrders(strapi, order.id);
+    const receipt = (await readComment(original)).commandState.receipt;
+    assert.ok(receipt);
+    resetOrderTelegramHandler(strapi);
+    for (const event of [original, changed, metadata, correction, original]) await delivered(event);
+    const saved = await readComment(original);
+    assert.equal(saved.text, message);
+    assert.equal(saved.commandState.outcome, "items");
+    assert.equal(saved.commandState.receipt, receipt);
+    assert.equal((await readComment(changed)).commandState.outcome, "rejected");
+    assert.deepEqual(answersTo(changed), [REPLIES.edited]);
+    const journal = await strapi.db.query(ORDER_CHANGE_UID).findMany({ where: { order: { id: order.id } } });
+    assert.deepEqual(journal.map(({ commentMessageId }) => Number(commentMessageId)), [original.message.message_id]);
+    assert.deepEqual((await f.storedItems(order)).map(({ position, quantity }) => [position, quantity]), [[1, 2], [2, 2]]);
+    assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+    assert.equal(reactions().length, 1);
+    assert.deepEqual(await forMessage(original), []);
+    assert.deepEqual(await forMessage(changed), []);
+  });
+}
 
 for (const [kind, text] of [["items", "➖ 1 x1"], ["payment", "💳"], ["tracking", "📦 20450000003456"]]) {
   for (const timing of ["authorization", "backoff"]) {

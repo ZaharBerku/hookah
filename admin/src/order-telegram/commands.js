@@ -4,13 +4,13 @@ const { containsTrackingData, parseTracking } = require("../order-tracking/comma
 const {
   PAYMENT_EMOJI, PAYMENT_INPUT, PAYMENT_UNDO, REFUND_AMOUNT, REASON, STATUS, STATUS_BY_EMOJI,
 } = require("./texts");
-const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY } = require("../api/order/utils/order-limits");
+const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("../api/order/utils/order-limits");
 
 const REMOVE_CLIENT = "➖";
 const RESTORE = "➕";
+const CART = "🛒";
 const REMOVE_SUPPLIER = "🚫";
 const VARIATION_SELECTOR = /^[\uFE0E\uFE0F]/;
-const MAX_POSITIONS = 20;
 
 const KEYCAP = /([0-9])\uFE0F?\u20E3/g;
 const KEYCAP_TEN = /\u{1F51F}/gu;
@@ -18,7 +18,6 @@ const UNICODE_DIGIT = /\p{Nd}/gu;
 const SINGLE_DIGIT = /^\p{Nd}$/u;
 const POSITION = /^[№#]?(\d+)/;
 const QUANTITY = /^(\s*)(?:[xX\u0445\u0425×*]|✖[\uFE0E\uFE0F]?)\s*([^\s,;]+)/u;
-const URL_TOKEN = /^https?:\/\/[^\s,;]+/i;
 const LINK = /[a-z][a-z\d+.-]*:\/\/[^\s,;]*/gi;
 const STOREFRONT_HOSTS = new Set(["hookahstore.com.ua", "www.hookahstore.com.ua"]);
 const PRODUCT_DEPTH = new Map([
@@ -57,6 +56,11 @@ const wasItemCancellation = (statusSet, text) => {
   return Number.isSafeInteger(position) && position > 0;
 };
 
+const articleOf = (digits) => {
+  const odId = Number(digits);
+  return Number.isInteger(odId) && odId > 0 && odId <= 2147483647 ? { odId } : null;
+};
+
 function productOf(url) {
   try {
     if (/\\|:\/\//.test(url.slice(url.indexOf("://") + 3))) return null;
@@ -73,32 +77,58 @@ function productOf(url) {
     const compositeId = path.at(-1);
     if (compositeId.length > MAX_COMPOSITE_ID_LENGTH || normalizeDigits(compositeId) !== compositeId) return null;
     const match = /^(\d{1,10})(?:-[\p{L}\d_.-]+)?$/u.exec(compositeId);
-    const odId = Number(match?.[1]);
-    return Number.isSafeInteger(odId) && odId > 0 && odId <= 2147483647
-      ? { compositeId, odId }
-      : null;
+    const article = articleOf(match?.[1]);
+    return article && { compositeId, ...article };
   } catch {
     return null;
   }
 }
 
-function parseLines(rest, links) {
+const LINE_FORMATS = {
+  position: {
+    token: POSITION,
+    separator: /^(?:\s*,\s*|\s+)/,
+    read: ([, digits]) => {
+      const position = Number(digits);
+      return Number.isSafeInteger(position) && position > 0 ? { position } : null;
+    },
+  },
+  article: {
+    token: /^([1-9]\d{0,9})/,
+    separator: /^\s*,\s*/,
+    read: ([, digits]) => articleOf(digits),
+  },
+  link: {
+    token: /^https?:\/\/[^\s,;]+/i,
+    separator: /^(?:\s*[,;]\s*|\s+)/,
+    read: ([url]) => productOf(url),
+  },
+};
+
+function parseLines(rest, format) {
+  const { token, separator, read } = LINE_FORMATS[format];
   const lines = [];
-  const separator = links ? /^(?:\s*[,;]\s*|\s+)/ : /^(?:\s*,\s*|\s+)/;
-  let remaining = links ? rest : normalizeDigits(rest);
+  const quantities = new Map();
+  let remaining = format === "link" ? rest : normalizeDigits(rest);
   while (remaining) {
-    const match = (links ? URL_TOKEN : POSITION).exec(remaining);
-    if (!match || lines.length === MAX_POSITIONS) return [];
-    const item = links ? productOf(match[0]) : { position: Number(match[1]) };
-    if (!item || (!links && (!Number.isSafeInteger(item.position) || !item.position))) return [];
+    const match = token.exec(remaining);
+    if (!match || lines.length === MAX_ORDER_ITEMS) return [];
+    const item = read(match);
+    if (!item) return [];
     remaining = remaining.slice(match[0].length);
     const multiplier = QUANTITY.exec(remaining);
-    let quantity = links ? 1 : null;
+    let quantity = format === "position" ? null : 1;
     if (multiplier) {
       const digits = normalizeDigits(multiplier[2]);
       quantity = Number(digits);
-      if (!/^\d{1,2}$/.test(digits) || !quantity || (links && (!multiplier[1] || quantity > MAX_ITEM_QUANTITY))) return [];
+      if (!/^\d{1,2}$/.test(digits) || !quantity) return [];
+      if (format === "link" && (!multiplier[1] || quantity > MAX_ITEM_QUANTITY)) return [];
       remaining = remaining.slice(multiplier[0].length);
+    }
+    if (format === "article") {
+      const total = (quantities.get(item.odId) ?? 0) + quantity;
+      if (total > MAX_ITEM_QUANTITY) return [];
+      quantities.set(item.odId, total);
     }
     lines.push({ ...item, quantity });
     if (!remaining) break;
@@ -127,7 +157,7 @@ function parseCommand(text) {
   const trimmed = text.trim();
   if (/[\r\n\u2028\u2029]/.test(trimmed)) return null;
   const emoji = [
-    REMOVE_CLIENT, RESTORE, REMOVE_SUPPLIER, ...Object.values(PAYMENT_EMOJI), ...Object.keys(STATUS_BY_EMOJI),
+    REMOVE_CLIENT, RESTORE, CART, REMOVE_SUPPLIER, ...Object.values(PAYMENT_EMOJI), ...Object.keys(STATUS_BY_EMOJI),
   ].find((candidate) => trimmed.startsWith(candidate));
   if (!emoji) return null;
   const suffix = trimmed.slice(emoji.length).replace(VARIATION_SELECTOR, "");
@@ -151,8 +181,8 @@ function parseCommand(text) {
   const digits = normalizeDigits(operands);
   if (/[\p{L}\p{Extended_Pictographic}]/u.test(digits.replace(/[xX\u0445\u0425✖]/gu, ""))) return null;
   if (emoji === REMOVE_SUPPLIER && !/\p{N}/u.test(digits)) return null;
-  const lines = parseLines(rest, links);
-  if (links) return { type: "items", kind: "add", lines };
+  if (links || emoji === CART) return { type: "items", kind: "add", lines: parseLines(rest, links ? "link" : "article") };
+  const lines = parseLines(rest, "position");
   if (emoji === RESTORE) return { type: "items", kind: "restore", reason: null, lines };
   const reason = emoji === REMOVE_SUPPLIER ? REASON.supplierOut : REASON.clientRefused;
   return { type: "items", kind: "remove", reason, lines };
@@ -167,8 +197,10 @@ const classifyComment = (text) => {
     return { command };
   }
   const privateProduct = command?.kind === "add" &&
-    command.lines.some(({ compositeId }) => containsTrackingData(compositeId, true));
-  if (!privateProduct && !containsTrackingData(digits, Boolean(command))) return { command };
+    command.lines.some(({ compositeId }) => compositeId && containsTrackingData(compositeId, true));
+  const malformedCart = digits.trimStart().startsWith(CART) && !command?.lines?.length;
+  const privateCart = malformedCart && containsTrackingData(digits.replace(/(?<=\d)[\p{P}\s]+(?=\d)/gu, ""), true);
+  if (!privateProduct && !privateCart && !containsTrackingData(digits, Boolean(command))) return { command };
   if (command?.type === "items") return { command: { ...command, lines: [] }, masked: true };
   if (command?.action === "refund") {
     return { command: { type: "payment", action: "invalid-refund", amount: null }, masked: true };

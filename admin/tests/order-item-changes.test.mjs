@@ -1139,6 +1139,84 @@ test("the addition rejects a quantity above the order limit before moving stock"
   assert.equal((await add(order, [addLine(at(1), 20)])).applied[0].quantity, 20);
 });
 
+test("numeric article additions enforce identity and the quantity limit across repeated lines", async () => {
+  const { order, at } = await setup({ quantities: [1, 1], stock: 50 });
+  const products = [at(1), at(2)];
+  const article = { odId: at(1).odId, quantity: 1 };
+  for (const invalid of [
+    { odId: 0 }, { odId: 2147483648 }, { odId: String(article.odId) }, { odId: 1.5 },
+    { quantity: 0 }, { quantity: 21 }, { quantity: 1.5 }, { compositeId: "" }, { compositeId: null },
+  ]) {
+    await assertUnchanged(order, products, () =>
+      assert.rejects(add(order, [article, { ...article, ...invalid }]), /Invalid product or quantity/));
+  }
+  for (const lines of [
+    Array(21).fill(article),
+    [{ ...article, quantity: 20 }, article],
+    [addLine(at(1), 20), addLine(at(1), 1, `${article.odId}-old`)],
+    [{ ...article, compositeId: at(2).compositeId }],
+  ]) {
+    const result = await assertUnchanged(order, products, () => add(order, lines));
+    assert.equal(result.outcome, "rejected");
+  }
+  assert.equal((await add(order, [{ ...article, quantity: 19 }, article])).outcome, "changed");
+  assert.deepEqual(await f.stock(at(1)), [29, 29, 29, 29]);
+});
+
+test("a draft numeric article cannot borrow a published product through its composite key", async (t) => {
+  const { order, at } = await setup({ quantities: [1] });
+  const draft = await f.createProduct({ name: "Draft key", publish: false });
+  t.after(async () => {
+    await f.products().where("document_id", draft.documentId).update({ composite_id: draft.compositeId });
+  });
+  await f.products().where("document_id", draft.documentId).update({ composite_id: at(1).compositeId });
+  const result = await assertUnchanged(order, [at(1), draft], () =>
+    add(order, [{ odId: at(1).odId, quantity: 1 }, { odId: draft.odId, quantity: 1 }]));
+  assert.equal(result.outcome, "rejected");
+  assert.ok(result.productProblems.some(({ code }) => code === "unpublished"));
+});
+
+test("numeric article additions check availability even when the order holds no stock", async () => {
+  const { order, at } = await setup({ quantities: [1] });
+  await consumeOrderStock(strapi, order.id);
+  const article = { odId: at(1).odId, quantity: 1 };
+  await assertUnchanged(order, [at(1)], () => assertRejected(add(order, [article]), "OUT_OF_STOCK"));
+  await f.setStock(at(1), 1);
+  await assertUnchanged(order, [at(1)], () => assertRejected(add(order, [article, article]), "OUT_OF_STOCK"));
+  assert.equal((await add(order, [article])).applied[0].stockEffect, "none");
+  assert.deepEqual(await f.stock(at(1)), [1, 1, 1, 1]);
+});
+
+test("a numeric article and its link cannot reserve another document under a shared stock key", async (t) => {
+  const { order, at } = await setup({ quantities: [1, 1] });
+  const other = () => f.products().where("document_id", at(2).documentId);
+  t.after(async () => {
+    await other().update({ composite_id: at(2).compositeId });
+  });
+  await other().update({ composite_id: at(1).compositeId });
+  for (const request of [addLine(at(1)), { odId: at(1).odId, quantity: 1 }]) {
+    const result = await assertUnchanged(order, [at(1), at(2)], () => add(order, [request]));
+    assert.equal(result.outcome, "rejected");
+    assert.equal(result.productProblems[0].code, "ambiguous");
+  }
+});
+
+test("numeric article additions use the agreed cost terms after promo deletion and keep the snapshot", async () => {
+  const { order, cost } = await f.createCostOrder();
+  const [promo] = await strapi.db.query("api::promocode.promocode").findMany({ where: { name: order.data.promocode } });
+  await strapi.documents("api::promocode.promocode").delete({ documentId: promo.documentId });
+  await f.products().where("document_id", cost.documentId).update({ purchase_price: 112.34 });
+  const result = await add(order, [{ odId: cost.odId, quantity: 2 }]);
+  assert.equal(result.outcome, "changed");
+  assert.equal(result.applied[0].amount, 224.68);
+  assert.equal(result.totals.amountWithDiscount, 631.58);
+  const lines = (await f.storedItems(order)).filter(({ odId }) => odId === cost.odId);
+  assert.deepEqual(lines.map(({ price, promoPricing }) => [price, promoPricing]), [
+    [123.45, { status: "cost", packingKop: 2000 }], [112.34, { status: "cost", packingKop: 2000 }],
+  ]);
+  assert.deepEqual(await f.stock(cost), [4, 4]);
+});
+
 test("only marked cost lines keep kopecks, and packing is included once in both totals", () => {
   const item = { price: 123.45, quantity: 2, discount: 0 };
   const cost = { ...item, promoPricing: { status: "cost", packingKop: 2000 } };

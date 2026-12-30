@@ -320,20 +320,62 @@ const buildOrderItems = (items, promocode) =>
     };
   });
 
-const priceAddedItems = async (strapi, requested, row, orders, trx) => {
-  const terms = parseOrderItems(row[orders.columns.promoTerms]);
-  const { rows, matches } = await matchItems(strapi, requested, {
-    canUseOdId: ({ compositeId }) => !/[x\u0445]\d*$/iu.test(compositeId),
-    lock: Boolean(terms),
+const matchArticles = async (strapi, requested) => {
+  const rows = await loadProductRows(strapi, requested, true);
+  const matches = requested.map((item) => {
+    const candidates = rows.filter((row) => row.odId === item.odId);
+    const published = candidates.filter((row) => row.publishedAt);
+    if (!published.length) return { item, unpublished: candidates.length > 0 };
+    const [first] = published;
+    if (published.some((row) => row.documentId !== first.documentId || row.compositeId !== first.compositeId)) {
+      return { item, ambiguous: true };
+    }
+    return { item, product: pickCanonicalRows(published).get(first.compositeId) };
   });
-  const productProblems = matches
-    .filter(({ product }) => !product)
-    .map(({ item, unpublished, ambiguous }) => ({
-      compositeId: item.compositeId,
-      code: unpublished ? "unpublished" : ambiguous ? "ambiguous" : "missing",
-    }));
-  if (productProblems.length) return { productProblems };
+  return { rows, matches };
+};
 
+const checkAddedItems = async (strapi, rows, matches, { articles, reserved }) => {
+  // Stock moves by compositeId across all locales and drafts, including rows outside an odId lookup.
+  const stockRows = matches.some(({ product, item }) => product && product.compositeId !== item.compositeId)
+    ? await strapi.db.query(PRODUCT_UID).findMany({
+      where: { compositeId: { $in: matches.flatMap(({ product }) => product?.compositeId ?? []) } },
+      select: ["compositeId", "documentId"],
+    })
+    : rows;
+  const totals = new Map();
+  const productProblems = [];
+  for (const { item, product, unpublished, ambiguous } of matches) {
+    const key = articles ? { odId: item.odId } : { compositeId: item.compositeId };
+    const shared = product && stockRows.some((row) =>
+      row.compositeId === product.compositeId && row.documentId !== product.documentId);
+    if (!product || shared || product.odId !== item.odId) {
+      const code = unpublished ? "unpublished" : ambiguous || shared ? "ambiguous" : "missing";
+      productProblems.push({ ...key, code });
+      continue;
+    }
+    const quantity = (totals.get(product.compositeId)?.quantity ?? 0) + item.quantity;
+    if (quantity > MAX_ITEM_QUANTITY) productProblems.push({ ...key, code: "too-many" });
+    totals.set(product.compositeId, { product, quantity });
+  }
+  if (!productProblems.length && articles && !reserved) {
+    const short = findShortItems(rows, [...totals.values()]);
+    if (short.length) throw outOfStockError(short);
+  }
+  return productProblems;
+};
+
+const priceAddedItems = async (strapi, requested, row, orders, trx, reserved) => {
+  const terms = parseOrderItems(row[orders.columns.promoTerms]);
+  const articles = requested[0].compositeId === undefined;
+  const { rows, matches } = articles
+    ? await matchArticles(strapi, requested)
+    : await matchItems(strapi, requested, {
+      canUseOdId: ({ compositeId }) => !/[x\u0445]\d*$/iu.test(compositeId),
+      lock: Boolean(terms),
+    });
+  const productProblems = await checkAddedItems(strapi, rows, matches, { articles, reserved });
+  if (productProblems.length) return { productProblems };
   const products = matches.map(({ product, item }) => ({ product, quantity: item.quantity }));
   if (terms) {
     const items = await costOrderItems(strapi, trx, products, rows, buildOrderItems(products), terms);

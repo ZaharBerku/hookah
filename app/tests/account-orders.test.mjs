@@ -160,6 +160,45 @@ test("guest detail exposes active transfer state but never the private code", as
   assert.equal(body.transferDigest, undefined);
 });
 
+test("guest transfer versions pass through issuance and detail without granting access or exposing secrets", async () => {
+  const guest = "__Host-order=" + "G".repeat(43);
+  const command = { kind: "issueTransferCode", ref };
+  const transferVersion = crypto.randomUUID();
+  const issued = { code: "B".repeat(43), expiresAt: Date.now() + 1000 };
+  for (const version of [{ transferVersion }, {}]) {
+    const response = { ...issued, ...version };
+    globalThis.fetch = async () => Response.json(response);
+    assert.deepEqual(await call({ command }, guest, "action"), {
+      status: 200,
+      body: response
+    });
+    const view = {
+      ...detail,
+      guest: true,
+      archived: false,
+      allowedActions: ["issueTransferCode", "cancelTransfer"],
+      transferActive: true,
+      ...version
+    };
+    globalThis.fetch = async () =>
+      Response.json({
+        ...view,
+        ...issued,
+        transferDigest: "private",
+        sessionDigest: "private",
+        orderDocumentId: "private"
+      });
+    assert.deepEqual(await call({ kind: "detail", ref }, guest), {
+      status: 200,
+      body: view
+    });
+  }
+  assert.equal(
+    (await call({ code: transferVersion }, guest, "restore")).status,
+    400
+  );
+});
+
 test("order lists show the goods, one packing charge and the accepted cost total in either locale", async () => {
   const { createElement } = await import("react");
   const { renderToStaticMarkup } = await import("react-dom/server");

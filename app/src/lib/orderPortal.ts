@@ -184,7 +184,11 @@ const outputs = {
   ),
   restore: z.object({ ref: secret, expiresAt }),
   action: z.union([
-    z.object({ code: secret, expiresAt }),
+    z.object({
+      code: secret,
+      expiresAt,
+      transferVersion: z.string().uuid().optional()
+    }),
     z.object({ purchase: z.literal(false) }),
     z.object({
       purchase: z.literal(true),

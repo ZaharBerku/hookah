@@ -2058,6 +2058,7 @@ export interface ApiOrderAccessOrderAccess extends Struct.CollectionTypeSchema {
       Schema.Attribute.Private &
       Schema.Attribute.Unique;
     transferExpiresAt: Schema.Attribute.BigInteger & Schema.Attribute.Private;
+    transferVersion: Schema.Attribute.String & Schema.Attribute.Private;
     updatedAt: Schema.Attribute.DateTime;
     updatedBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;

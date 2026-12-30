@@ -30,6 +30,7 @@
     "sessionDigest": {"type": "string", "private": true},
     "expiresAt": {"type": "biginteger", "required": true, "private": true},
     "transferDigest": {"type": "string", "unique": true, "column": {"unique": true}, "private": true},
-    "transferExpiresAt": {"type": "biginteger", "private": true}
+    "transferExpiresAt": {"type": "biginteger", "private": true},
+    "transferVersion": {"type": "string", "private": true}
   }
 }

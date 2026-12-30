@@ -180,7 +180,7 @@ async function executeOrderAction(strapi, session, command) {
     }
     const updated = await strapi.db.query(ACCESS).update({
       where: { orderDocumentId, sessionDigest: session.sessionDigest },
-      data: { transferDigest: null, transferExpiresAt: null },
+      data: { transferDigest: null, transferExpiresAt: null, transferVersion: null },
     });
     if (!updated) throw denied();
     await recordChange(strapi, context, kind, actor.source);

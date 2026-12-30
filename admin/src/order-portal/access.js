@@ -1,5 +1,6 @@
 "use strict";
 
+const { randomUUID } = require("node:crypto");
 const { runTransaction } = require("../database/transaction");
 const { isDigest, resolveCustomer } = require("../customer-account/sessions");
 const { requireOwner } = require("../customer-account/ownership");
@@ -69,6 +70,7 @@ async function authorize(strapi, record, { sessionDigest, customerSessionDigest 
   return {
     ref: record.ref, access: "manage", source: "guest",
     transferActive: Boolean(guest.transferDigest && Number(guest.transferExpiresAt) > Date.now()),
+    transferVersion: guest.transferVersion,
   };
 }
 
@@ -148,13 +150,14 @@ const issueTransferCode = (strapi, ref, sessionDigest) => withOrderRef(strapi, r
   await guestSession(strapi, trx, sessionDigest);
   await authorize(strapi, record, { sessionDigest });
   const code = secret();
+  const transferVersion = randomUUID();
   const expiresAt = Date.now() + LIFETIME;
   const saved = await strapi.db.query(ACCESS).update({
     where: { orderDocumentId: record.orderDocumentId, sessionDigest },
-    data: { transferDigest: hash(code), transferExpiresAt: expiresAt },
+    data: { transferDigest: hash(code), transferExpiresAt: expiresAt, transferVersion },
   });
   if (!saved) throw denied();
-  return { code, expiresAt };
+  return { code, expiresAt, transferVersion };
 });
 
 async function restore(strapi, code, newSession) {
@@ -170,7 +173,7 @@ async function restore(strapi, code, newSession) {
     const moved = await table(strapi, trx, ACCESS)
       .where({ order_document_id: orderDocumentId, transfer_digest: transferDigest })
       .where("transfer_expires_at", ">", Date.now())
-      .update({ session_digest: newSession, expires_at: expiresAt, transfer_digest: null, transfer_expires_at: null });
+      .update({ session_digest: newSession, expires_at: expiresAt, transfer_digest: null, transfer_expires_at: null, transfer_version: null });
     if (moved !== 1) throw denied();
     await table(strapi, trx, INDEX).where({ order_document_id: orderDocumentId }).increment("revision");
     return { ref: record.ref, expiresAt };

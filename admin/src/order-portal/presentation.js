@@ -29,7 +29,9 @@ function summaryOf(actor, order, { progress = null, trackingCheckedAt = null } =
 function presentOrder(actor, order) {
   return {
     ...summaryOf(actor, order), ...parcelView(order),
-    ...(actor.source === "guest" && actor.transferActive && { transferActive: true }),
+    ...(actor.source === "guest" && actor.transferActive && {
+      transferActive: true, ...(actor.transferVersion && { transferVersion: actor.transferVersion }),
+    }),
     deliveryType: deliveryTypeOf(order), canCopyDelivery: Boolean(ownDelivery(actor, order)),
     cancelReason: order.orderStatus === STATUS.cancelled && Object.values(REASON).includes(order.cancelReason)
       ? order.cancelReason : null,

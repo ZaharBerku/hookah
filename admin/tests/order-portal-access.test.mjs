@@ -237,6 +237,49 @@ test("foreign session cannot use an attempt, reference, phone or customer token 
   assert.equal(own.body.customerId, undefined);
 });
 
+test("a guest transfer version survives order edits and changes on same-millisecond reissue", async (t) => {
+  const token = await app.makeToken(SCOPES);
+  const { guest, submit } = await app.prepare();
+  const { ref, receipt } = await submit();
+  const post = (operation, body) => app.post(operation, { sessionDigest: guest, ...body }, token);
+  const issue = async () => {
+    const reply = await post("action", { command: { kind: "issueTransferCode", ref } });
+    assert.equal(reply.status, 200);
+    return reply.body;
+  };
+  const read = async () => {
+    const reply = await post("query", { kind: "detail", ref });
+    assert.equal(reply.status, 200);
+    assert.equal(reply.cache, "private, no-store");
+    return reply.body;
+  };
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const first = await issue();
+  assert.match(first.transferVersion, /^[0-9a-f-]{36}$/);
+  const initial = await read();
+  assert.equal(initial.transferVersion, first.transferVersion);
+  await app.f.orders().where({ id: Number(receipt.transaction_id) }).increment("revision");
+  const edited = await read();
+  assert.equal(edited.revision, initial.revision + 1);
+  assert.equal(edited.transferVersion, first.transferVersion);
+  const next = await issue();
+  assert.equal(next.expiresAt, first.expiresAt);
+  assert.notEqual(next.transferVersion, first.transferVersion);
+  const current = await read();
+  assert.equal(current.transferVersion, next.transferVersion);
+  const row = await app.f.db("order_accesses").where({ session_digest: guest }).first();
+  for (const value of [next.code, row.transfer_digest, guest, row.order_document_id]) {
+    assert.ok(!JSON.stringify(current).includes(value));
+  }
+  assert.equal((await post("query", { ref })).body.transferVersion, undefined);
+  assert.equal((await post("query", { kind: "list" })).body.items[0].transferVersion, undefined);
+  await app.f.db("order_accesses").where({ session_digest: guest }).update({ transfer_version: null });
+  const legacy = await read();
+  assert.equal(legacy.transferActive, true);
+  assert.equal(legacy.transferVersion, undefined);
+});
+
 test("restore once transfers only one guest order, supersedes earlier codes and respects logout", async () => {
   const { strapi } = app;
   const { issueTransferCode, restore, revokeGuest, readOrder } = await import("../src/order-portal/access.js");
@@ -260,6 +303,7 @@ test("restore once transfers only one guest order, supersedes earlier codes and 
   assert.equal(responses.filter((r) => r.status === "fulfilled").length, 1);
   const winner = responses[0].status === "fulfilled" ? next : other;
   assert.ok(!(await read(winner)).transferActive);
+  assert.equal((await read(winner)).transferVersion, undefined);
   await assert.rejects(readOrder(strapi, { sessionDigest: guest }, first.ref), /ORDER_ACCESS/);
   assert.equal((await readOrder(strapi, { sessionDigest: winner }, first.ref)).ref, first.ref);
   assert.equal((await readOrder(strapi, { sessionDigest: guest }, second.ref)).ref, second.ref);
@@ -280,6 +324,7 @@ test("expired transfer no longer offers cancellation when reopening a guest orde
   assert.equal((await read()).transferActive, true);
   await app.f.db("order_accesses").where({ session_digest: guest }).update({ transfer_expires_at: Date.now() - 1 });
   assert.ok(!(await read()).transferActive);
+  assert.equal((await read()).transferVersion, undefined);
   assert.ok((await read()).allowedActions.includes("issueTransferCode"));
 });
 
@@ -318,6 +363,7 @@ test("versioned commands check rights and stale revisions, and replay only the s
   const accepted = await run(guest);
   assert.equal(accepted.view.revision, revision + 1);
   assert.ok(!accepted.view.transferActive);
+  assert.equal(accepted.view.transferVersion, undefined);
   assert.deepEqual(await run(guest), accepted);
   await assert.rejects(run(guest, { payload: { ref } }), /ACTION_CONFLICT/);
   await assert.rejects(run(guest, { actionId: digest() }), /STALE_ORDER/);

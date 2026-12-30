@@ -108,7 +108,6 @@ export const ownsRoute = ({ defaultFilter = {}, landing }: InitialListRoute) =>
     (field) => field in defaultFilter || landing?.field.split(".")[0] === field
   );
 
-// Top, new and discounted products: in stock, across every category but the excluded ones.
 const isPromoList = ({
   category,
   type,
@@ -120,7 +119,7 @@ const isPromoList = ({
   !type &&
   !brandSlug &&
   !landing &&
-  defaultFilter?.category === PROMO_LIST_FILTER.category;
+  defaultFilter?.numberOf === PROMO_LIST_FILTER.numberOf;
 
 export const getInitialProductList = async ({
   locale,

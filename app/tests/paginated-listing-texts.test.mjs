@@ -265,14 +265,7 @@ const texts = (tree) => [
 const render = (file, locale, params, searchParams) =>
   loadRoute(file).default({ params: { locale, ...params }, searchParams });
 
-const WITHOUT_ITEM_LIST = [
-  "pod hub",
-  "pod type",
-  "pod brand",
-  "top products",
-  "new products",
-  "discount products"
-];
+const WITHOUT_ITEM_LIST = ["top products", "new products", "discount products"];
 for (const [name, file, params] of ROUTES.filter(
   ([name]) => !WITHOUT_ITEM_LIST.includes(name)
 )) {

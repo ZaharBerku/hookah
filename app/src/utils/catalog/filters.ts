@@ -1,11 +1,9 @@
-import { NO_PROMO_CATEGORIES } from "./categories";
 import { SORT_PARAM } from "./sort";
 
 export type ListFilters = Record<string, unknown>;
 
 export const PROMO_LIST_FILTER: ListFilters = {
-  numberOf: { gt: 0 },
-  category: { name: { notIn: [...NO_PROMO_CATEGORIES] } }
+  numberOf: { gt: 0 }
 };
 
 export interface InitialProductList {

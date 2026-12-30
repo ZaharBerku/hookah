@@ -32,13 +32,13 @@ test("the filter page key gives the category of its brands", () => {
   assert.deepEqual(brandFiltersForPage("/category"), {
     products: {
       category: {
-        name: { in: ["hookah", "tobacco", "coal", "accessory", "bong"] }
+        name: { in: ["hookah", "tobacco", "coal", "accessory", "bong", "pod"] }
       }
     }
   });
 });
 
-test("the pod scope returns pod brands and shared pages never ask for pod", () => {
+test("pod brands appear in both scoped and shared filters", () => {
   assert.deepEqual(brandFiltersForPage("/pod/pod-systemy", "pod-systemy"), {
     products: {
       category: { name: { eq: "pod" } },
@@ -47,7 +47,7 @@ test("the pod scope returns pod brands and shared pages never ask for pod", () =
   });
   for (const page of ["/category", "/new-products", "/search"])
     assert.ok(
-      !brandFiltersForPage(page).products.category.name.in.includes("pod"),
+      brandFiltersForPage(page).products.category.name.in.includes("pod"),
       page
     );
 });

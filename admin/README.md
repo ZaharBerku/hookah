@@ -1526,7 +1526,7 @@ codes keep their percentage behavior. A positive use count is checked but never 
 
 The server verifies the quote again at checkout. Eligible products sell at the agreed unit
 price in kopiykas without a further discount. Items with no usable cost and items outside the
-selected categories keep their ordinary pricing and rounding. Pods remain excluded. The buyer
+selected categories keep their ordinary pricing and rounding. The buyer
 pays `ORDER_REPORT_PACKING_FEE` once if any active at-cost line ships from Kalyanchik. The rate
 defaults to 20 UAH and zero disables it. The order freezes the category scope and rate in
 `promoTerms`. Each stored line carries `promoPricing` with its status and applicable rate.

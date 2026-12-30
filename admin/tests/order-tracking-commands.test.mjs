@@ -35,7 +35,10 @@ test("shipment shortcuts keep the exact operations, slot bounds and position lis
     ["👍", " 000000000000123", { kind: "confirm", token: "00000000007b" }],
   ];
   for (const [symbol, args, operation] of commands) {
-    for (const text of [`📦${symbol}${args}`, `📦️  ${symbol}︎${args}`, ` 📦︎${symbol}️${args} `]) {
+    for (const text of [
+      `📦${symbol}${args}`, `📦️  ${symbol}︎${args}`, ` 📦︎${symbol}️${args} `,
+      `📦${symbol}${args.trimStart()}`, `📦️ ${symbol}︎${args.trimStart()}`,
+    ]) {
       assert.deepEqual(classifyComment(text), { command: { type: "tracking", ...operation }, masked: true }, text);
       for (const extra of [" later", " 📦", "\n✅"]) assert.equal(parseComment(text + extra), null, text + extra);
     }
@@ -49,10 +52,15 @@ test("shipment shortcuts keep the exact operations, slot bounds and position lis
     `🔁 ${ttn}`, `🔁 2/1 ${ttn}`, `🔁 1/2 ${ttn}0`, `🔁 1/2 ${ttn}: 1,0`, `🔁 1/2 ${ttn}: 2,`,
     "➖ 0", "➖ 01", "➖ 1 2", "🔢 100", "🔢 1.5", "🔍 1", `🔍 1 ${ttn}0`, `🔍 0 ${ttn}`, "▶️ 1",
     "🔁", "➖", "🔢", "🔍", "🔢 ➖ 1", "🔢 2 🔢 3", "▶️️", "🔁 replace 1/1 " + ttn,
+    `🔁1/2${ttn}`, `🔁12 ${ttn}`, `🔍1${ttn}`, `🔍1,${ttn}`, `🔁2/1 ${ttn}`, `🔁1/2 ${ttn}: 1,`,
+    "🔢100", "➖01", "➖1 2", "➖１", "🔢1️⃣", "🔢3 ➖1",
   ]) {
     const command = parseComment("📦" + input);
     assert.ok(!command || command.kind === "invalid", input);
   }
+  for (const input of [
+    "▶1", "▶️1", "resume1", "remove1", "total3", `replace1/2 ${ttn}`, `verify1 ${ttn}`, "confirm00000000007b",
+  ]) assert.equal(parseComment("📦" + input), null, input);
 });
 
 test("numeric confirmation converts exactly one complete line at both unsigned 48-bit limits", () => {
@@ -66,6 +74,7 @@ test("numeric confirmation converts exactly one complete line at both unsigned 4
     assert.match(prompt, /10 хвилин/);
     assert.equal(parseComment(prompt), null);
     assert.deepEqual(parseComment(command), { type: "tracking", kind: "confirm", token });
+    assert.deepEqual(parseComment("📦👍️" + digits), { type: "tracking", kind: "confirm", token });
   }
 });
 
@@ -79,6 +88,8 @@ test("numeric confirmation cannot consume a waybill, partial token, free note or
     "📦👍 123", "📦👍 000000000123", "📦👍 20450000000001", "📦👍 0000000000000123",
     "📦👍 281474976710656", "📦👍 999999999999999", "📦👍 +000000000000123", "📦👍 0000000 00000123",
     "📦👍 000000000000123.", "📦 confirm 000000000000123", "📦 000000000000123",
+    "📦👍281474976710656", "📦👍00000000000123", "📦👍0000000000000123", "📦👍0000000 00000123",
+    "📦👍000000000000１２３", "📦👍000000000000123.", "📦👍🏽000000000000123",
   ]) {
     const { command, masked } = classifyComment(text);
     assert.ok(!command || command.kind === "invalid", text);
@@ -91,10 +102,26 @@ test("shipment shortcut typos keep short operands private without turning prose 
     "📦👍 12345 later", "📦️ 🔍︎ 1 0501234567 later", "📦🔁 1/2 1234 check", "📦👍1234 later",
     "📦👍 000,071,334,852,190", "see 📦👍 000000000000123", "📦👍 000000000000123!",
     "📦👍🏽 00000 0501234567", "📦👍️️ 00000 0501234567", "📦️️ 👍 00000 0501234567",
+    "📦👍 12?", "📦👍 1 2", "📦👍🏽2", "📦👍 №12", "📦👍 1/2_3.4-5 later",
   ]) assert.deepEqual(classifyComment(text), { command: null, masked: true }, text);
-  for (const text of ["📦 👍", "📦👍 дякую", "📦 відправлено о 14:30", "📦👍 дзвонити 0501234567"]) {
-    assert.deepEqual(classifyComment(text), { command: null }, text);
-  }
+});
+
+test("shipment shortcuts protect grouped codes and waybills even with a phone-shaped suffix", () => {
+  for (const text of [
+    "📦👍 № 12345 0501234567", "📦👍 №1234 5 0501234567", "📦👍 №1234.5 0501234567",
+    "📦🔁 №1/2 204-5_0501234567", "📦👍 № 12345-0501234567", "📦👍 12345 0501234567",
+    "see 📦👍️ № 1/2_3.4+5 0501234567 later", "📦👍 2 boxes 📦👍 №1234.5 0501234567",
+  ]) assert.deepEqual(classifyComment(text), { command: null, masked: true }, text);
+});
+
+test("shipment shortcuts leave small counts, amounts and times in free notes visible", () => {
+  for (const text of [
+    "📦 👍", "📦👍 дякую", "📦 відправлено о 14:30", "📦👍 дзвонити 0501234567",
+    "📦👍 2 коробки передав водію", "📦👍 14:30 забрав кур’єр", "📦 ➖ 500 грн доставка",
+    "📦🔍 3 коробки перевірено", "📦➖ 2 пізніше", "📦🔢 2 завтра", "📦👍 3 пакунки",
+    "📦👍 2 коробки, дзвонити 0501234567 о 14:30", "📦➖2 пізніше", "📦️ 🔢︎2 завтра",
+    "📦 ➖ 99,50 грн доставка", "📦👍 14:30, забрав кур’єр",
+  ]) assert.deepEqual(classifyComment(text), { command: null }, text);
 });
 
 test("free notes about parcels never set a status or guess a command", () => {

@@ -1430,7 +1430,7 @@ The numbers below are examples. Telegram group members can read tracking comment
 
 When the bot asks for confirmation, check the proposed change and copy the entire last line, including all 15 digits and any leading zeros. The same administrator must send that line as a new comment under the same order within ten minutes. A code works once and expires if the order status, recipient or shipment changes. A reaction, a lone `👍` or digits alone cannot confirm anything. Telegram identifies anonymous administrators by the sending chat, so those posting as the same chat share one identity.
 
-Spaces between the two emoji and standard presentation selectors are optional. Leave a space before the arguments. The exact older commands `📦 replace`, `📦 remove`, `📦 total`, `📦 verify`, `📦 resume` and `📦 confirm <12 hex digits>` still work with their original arguments, as does the optional `ТТН` label before a waybill. The 15 decimal digits represent the same unsigned 48-bit code stored as 12 hexadecimal digits. Both forms use the original deadline.
+Spaces between the two emoji and standard presentation selectors are optional. The first digit can follow `🔁`, `➖`, `🔢`, `🔍` or `👍` directly. Keep a space before the waybill in `📦🔁2/3 20450000000002` and `📦🔍2 20450000000001`. The exact older commands `📦 replace`, `📦 remove`, `📦 total`, `📦 verify`, `📦 resume` and `📦 confirm <12 hex digits>` still work with their original arguments, as does the optional `ТТН` label before a waybill. The 15 decimal digits represent the same unsigned 48-bit code stored as 12 hexadecimal digits. Both forms use the original deadline.
 
 Removing the last number or reducing the total clears tracking when no registered number or reserved replacement slot remains.
 

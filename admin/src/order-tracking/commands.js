@@ -3,8 +3,10 @@
 const { ttnLabel, ttnAttemptLabel, ttnWord } = require("./uk");
 
 const shortcuts = { "🔁": "replace", "➖": "remove", "🔢": "total", "🔍": "verify", "▶": "resume" };
+const attachedNumber = /^([🔁➖🔢🔍👍][\uFE0E\uFE0F]?)(?=\d)/u;
 const shortcut = /^(\p{Extended_Pictographic})[\uFE0E\uFE0F]?(?=\s|$)/u;
-const shortcutOperand = /📦[\s\p{M}\p{Cf}\p{Emoji_Modifier}]*[🔁➖🔢🔍▶👍][\s\p{M}\p{Cf}\p{Emoji_Modifier}\p{P}+−]*\p{N}/u;
+const shortcutOperand = /📦[\s\p{M}\p{Cf}\p{Emoji_Modifier}]*[🔁➖🔢🔍▶👍][\uFE0E\uFE0F]?([^\p{L}📦]*)(\p{L}?)/gu;
+const shortNoteNumber = /^\s*(?:\d{1,3}(?:[.,]\d{1,2})?|\d{1,2}:\d{2})[\s\p{P}]*$/u;
 const operation = /^(?:replace|remove|resume|verify|total|confirm)(?:\s+|$)/;
 const proposalCode = /(?:confirm|(?<![\p{L}\p{N}])(?=\d{0,11}[a-f]))[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
 const numericProposalCode = /(?<![\p{L}\p{N}])confirm\s*\d(?:[+:]*\d){11}(?![\p{L}\p{N}])/iu;
@@ -20,7 +22,11 @@ const date = new RegExp("(?<!\\d[./-]?)(?:20\\d{2}-" + month.source + "-" + day.
 const time = /(?<!\p{N})(?:[01]?\d|2[0-3]):[0-5]\d(?!\p{N})/gu;
 
 const containsTrackingData = (text, operand = false) => {
-  if (proposalCode.test(text) || numericProposalCode.test(text) || shortcutOperand.test(text)) return true;
+  if (proposalCode.test(text) || numericProposalCode.test(text)) return true;
+  for (const [, prefix, letter] of text.matchAll(shortcutOperand)) {
+    if (letter && shortNoteNumber.test(prefix)) continue;
+    if (/\p{N}/u.test(prefix)) return true;
+  }
   const box = text.indexOf("📦");
   const strict = operand || box !== -1 || ttnWord.test(text);
   if (text.match(compactNumber)?.some((number) =>
@@ -65,7 +71,8 @@ const parsePositions = (list) => {
 };
 
 const parseTracking = (rest) => {
-  const text = rest.trim().replace(shortcut, (match, symbol) => shortcuts[symbol] ?? match);
+  const text = rest.trim().replace(attachedNumber, "$1 ")
+    .replace(shortcut, (match, symbol) => shortcuts[symbol] ?? match);
   if (/[\r\n\u2028\u2029]/.test(text)) return null;
   if (text === "resume") return { type: "tracking", kind: "resume" };
   const code = decimalConfirm.exec(text)?.[1];

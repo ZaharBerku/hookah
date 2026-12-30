@@ -381,6 +381,8 @@ test("ordinary numbers survive in note text, captions and summaries without a re
     "Звірка о 08:35, 10:00, 12:00 та 12:15", "На 29.12.2026 19:00 ще чекаю", "Зателефонувати 050-123-45-67",
     "✅ Не сьогодні, 031 000 00 00", "Оновлений телефон +380 (50) 123-45-67", "Контакт +380501234567",
     "📦 зателефонувати 0501234567", "📦 доставка 2026-12-28 14:30-18:00", "📦 дзвонити +380501234567",
+    "📦👍 2 коробки передав водію", "📦👍 14:30 забрав кур’єр", "📦 ➖ 500 грн доставка", "📦👍 3 пакунки",
+    "📦🔍 3 коробки перевірено", "📦➖ 2 пізніше", "📦🔢 2 завтра", "📦🔢2 завтра", "📦👍 2 коробки, тел. 0501234567",
     "Графік 28-12-2026 - 30-12-2026", "Вартість 12345,67 + 12345,67 грн",
     "Передзвонити 0501234567 14:30", "відділення 25 0671234567", "0501234567 200 грн", "0501234567 1500 грн",
     "Телефони 0501234567 0671234567", "Контакти 0501234567\n0671234567", "номери 050-123-45-67 067-123-45-67",
@@ -431,6 +433,9 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
     "📦 👍 000,071,334,852,190", "📦 2045 0671234567 помилка", "номер 2045 0671234567", "звір 2045 067 123 45 67",
     "📦👍 000071334852190 later", "📦👍 71334 later", "📦 🔍️ 1 0501234567 later", "📦🔁 1/2 1234 later",
     "📦👍🏽 00000 0501234567", "📦👍️️ 00000 0501234567",
+    "📦👍 № 12345 0501234567", "📦👍 №1234 5 0501234567", "📦👍 №1234.5 0501234567",
+    "📦🔁 №1/2 204-5_0501234567", "📦👍 № 12345-0501234567", "📦👍 12345 0501234567",
+    "📦👍1234 later", "📦👍 №12", "📦👍🏽2", "📦️️ 👍 00000 0501234567",
     "📦 2/3 2045 0671234567 later", "📦 2045 0671234567: 1 later", "📦 2045-00-00 000001 later",
     "номер 2045,0000,0000,01", "пізніше confirmab122234567f", "перевір ab12_2234_567f",
     "номер 2045,0671234567", "номер 20450000000001, 0671234567", "номер 0671234567, 20450000000001",
@@ -459,7 +464,7 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
       assert.equal(await trackingReceipt(update), undefined);
       assert.deepEqual(await forMessage(update), []);
       assert.doesNotMatch(JSON.stringify([saved, logs.logged, replies()]).replace(/[^a-z0-9]/gi, ""),
-        /20450000000001|20450671234567|ab122234567f|abcdefabcdef|380123456789|000071334852190|380501234567|12501300450990|123456ab789a/);
+        /20450000000001|20450671234567|0501234567|ab122234567f|abcdefabcdef|380123456789|000071334852190|380501234567|12501300450990|123456ab789a/);
     }
   }
   assert.deepEqual(await f.orderRow(order), before);
@@ -3691,6 +3696,36 @@ const trackedDiscussion = async ({ paused = false, split = false, positioned = f
   };
   return { order, say, add, first, second, tracking, shipments, registered, propose };
 };
+
+test("compact shipment shortcuts still require a separate confirmation from the proposing admin", async () => {
+  const { say, second, registered, tracking } = await trackedDiscussion();
+  const request = asCaption(say(`📦🔁1/1 ${second}`));
+  await delivered(request);
+  assert.equal(answersTo(request).length, 1);
+  const approval = confirmationFor(request).replace(" ", "");
+  const other = say(approval);
+  other.message.from.id = 502;
+  await delivered(other);
+  assert.deepEqual(answersTo(other), [trackingReplies.stale]);
+  const notes = [say(approval + " later"), asCaption(say(approval.slice(0, -10) + " " + approval.slice(-10)))];
+  for (const note of notes) {
+    await delivered(note);
+    assert.deepEqual(answersTo(note), []);
+  }
+  assert.deepEqual(await registered(), ["first"]);
+  const confirm = say(approval);
+  await delivered(confirm);
+  await delivered(confirm);
+  assert.deepEqual(await registered(), ["second"]);
+  assert.equal((await tracking()).version, 2);
+  assert.equal(answersTo(confirm).length, 1);
+  assert.equal((await trackingReceipt(request)).token, null);
+  for (const update of [request, other, ...notes, confirm]) {
+    const saved = await readComment(update);
+    assert.equal(saved.text, "[tracking]");
+    assert.ok(saved.summary.endsWith("[tracking]"));
+  }
+});
 
 for (const [name, action, prior, status, answer, active] of [
   ["completion", "remove", "✅", DONE, "closed", false],

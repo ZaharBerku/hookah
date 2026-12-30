@@ -52,9 +52,14 @@ export const mount = defineMount(({ root, signal, bringIntoView }) => {
     { signal }
   );
 
+  // The site header covers the top of the window.
+  const viewTop = () =>
+    parseFloat(window.getComputedStyle(root).getPropertyValue("--guide-top")) ||
+    0;
   let previous = -1;
   const indicate = () => {
-    const cursor = Math.min(180, window.innerHeight * 0.32);
+    const start = viewTop();
+    const cursor = start + Math.min(180, (window.innerHeight - start) * 0.32);
     const active = sections.reduce(
       (current, section, index) =>
         section.getBoundingClientRect().top <= cursor ? index : current,

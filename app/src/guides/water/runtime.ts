@@ -549,11 +549,16 @@ export const mount = defineMount((guide) => {
     { signal }
   );
 
+  // The site header covers the top of the window.
+  const viewTop = () =>
+    parseFloat(window.getComputedStyle(root).getPropertyValue("--guide-top")) ||
+    0;
   let current = -1;
   const markSection = () => {
+    const start = viewTop();
+    const line = start + (window.innerHeight - start) * 0.35;
     const passed = sections.filter(
-      (section) =>
-        section.getBoundingClientRect().top < window.innerHeight * 0.35
+      (section) => section.getBoundingClientRect().top < line
     ).length;
     const next = Math.max(0, passed - 1);
     if (next === current) return;

@@ -19,7 +19,8 @@ const walk = (dir) =>
 test("guide content stays out of the client chunks", (t) => {
   const buildDir = freshBuildDir(t);
   if (!buildDir) return;
-  const markers = ["article-title", "[data-guide", "--guide-top"];
+  // A runtime reads --guide-top by name, so the sheet is known by its declaration.
+  const markers = ["article-title", "[data-guide", "--guide-top:"];
   for (const id of GUIDE_IDS) {
     const { css, faq } = guideContent(id, "uk");
     if (css.includes(`@keyframes guide-${id}-`)) markers.push(`guide-${id}-`);
@@ -71,9 +72,10 @@ test("a rendered guide page has the one global sheet and its own scoped one", (t
     assert.equal(article.match(/<div data-guide="/g)?.length, 1, page);
     assert.equal(article.match(/<h1[ >]/g)?.length, 1, page);
     assert.match(
-      html,
-      /<\/div><script>document\.currentScript\.previousElementSibling\.classList\.add\("enhanced"\)<\/script>/,
+      article,
+      /<div data-guide="[a-z]+"><script>document\.currentScript\.parentElement\.classList\.add\("enhanced"\)<\/script><svg/,
       page
     );
+    assert.equal(article.match(/<script/g)?.length, 1, page);
   }
 });

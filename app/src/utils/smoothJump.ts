@@ -153,11 +153,14 @@ export const jumpInSteps = (event: MouseEvent<HTMLElement>): (() => void) => {
   const view = link?.ownerDocument.defaultView;
   if (!link || !href || !view || link.hasAttribute("target"))
     return nothingToEnd;
-  if (!wantsSmoothJump(event, view.matchMedia(REDUCED_MOTION_QUERY).matches))
-    return nothingToEnd;
+  if (!wantsSmoothJump(event, false)) return nothingToEnd;
   endSteps();
   const from = placeOf(view);
+  const { state } = view.history;
   event.preventDefault();
   view.location.assign(href);
+  // The new entry has no state, and the router shows a page again only from an entry that has one.
+  if (state !== null) view.history.replaceState(state, "");
+  if (view.matchMedia(REDUCED_MOTION_QUERY).matches) return nothingToEnd;
   return stepTo(view, from, placeOf(view));
 };

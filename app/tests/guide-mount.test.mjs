@@ -241,17 +241,32 @@ const PLAIN_CLICK = {
   defaultPrevented: false
 };
 
+const PAGE_STATE = { router: "what it needs to show this page again" };
+
 // A page whose browser follows a fragment at once, as it does when a script assigns the address:
-// the history event of that navigation is over before the assignment returns.
-const linkedPage = ({ lands = 1000, reduced = false } = {}) => {
+// the new history entry has no state, and its history event is over before the assignment returns.
+const linkedPage = ({
+  lands = 1000,
+  reduced = false,
+  state = PAGE_STATE
+} = {}) => {
   const page = scrollingPage();
   const { view } = page;
   const followed = [];
+  const replaced = [];
   view.matchMedia = () => ({ matches: reduced });
+  view.history = {
+    state,
+    replaceState(...given) {
+      replaced.push(given);
+      [this.state] = given;
+    }
+  };
   view.location = {
     assign(href) {
       followed.push(href);
       view.scrollY = lands;
+      view.history.state = null;
       view.emit("popstate");
     }
   };
@@ -267,7 +282,7 @@ const linkedPage = ({ lands = 1000, reduced = false } = {}) => {
     });
     return result;
   };
-  return { ...page, link, followed, click };
+  return { ...page, link, followed, replaced, click };
 };
 
 test("a link of a guide is followed by the browser at once and the page gets there in steps", () => {
@@ -292,7 +307,6 @@ test("a click the browser should handle alone is left to it", () => {
     "a pressed modifier": [{}, { metaKey: true }],
     "another button": [{}, { button: 1 }],
     "a click somebody has handled": [{}, { defaultPrevented: true }],
-    "a reader who asked for less motion": [{ reduced: true }, {}],
     "a click outside a link": [{}, { target: new FakeElement() }],
     "a click on something that is not an element": [{}, { target: {} }]
   };
@@ -310,6 +324,81 @@ test("a click the browser should handle alone is left to it", () => {
   elsewhere.link.setAttribute("target", "_blank");
   assert.equal(elsewhere.click().prevented, false);
   assert.deepEqual(elsewhere.followed, []);
+});
+
+test("the history entry of a link keeps the state of the entry it was clicked on", () => {
+  for (const reduced of [false, true]) {
+    const { view, followed, replaced, click } = linkedPage({ reduced });
+
+    assert.equal(click().prevented, true, String(reduced));
+    assert.deepEqual(followed, ["#questions"]);
+    assert.equal(view.history.state, PAGE_STATE);
+    assert.deepEqual(replaced, [[PAGE_STATE, ""]]);
+  }
+});
+
+test("a link clicked on an entry without a state leaves the new entry without one", () => {
+  const { view, followed, replaced, click } = linkedPage({ state: null });
+
+  assert.equal(click().prevented, true);
+  assert.deepEqual(followed, ["#questions"]);
+  assert.equal(view.history.state, null);
+  assert.deepEqual(replaced, []);
+});
+
+test("a reader who asked for less motion is taken to a link by the browser alone", () => {
+  const { view, pending, followed, click } = linkedPage({ reduced: true });
+
+  const { prevented, end } = click();
+  assert.equal(prevented, true);
+  assert.deepEqual(followed, ["#questions"]);
+  assert.equal(view.scrollY, 1000);
+  assert.equal(pending() + view.count(), 0);
+  end();
+});
+
+test("a click the browser handles alone makes no entry of the guide's own", () => {
+  for (const overrides of [{ metaKey: true }, { defaultPrevented: true }]) {
+    const { view, replaced, click } = linkedPage({ reduced: true });
+    assert.equal(click(overrides).prevented, false);
+    assert.deepEqual(replaced, []);
+    assert.equal(view.history.state, PAGE_STATE);
+  }
+});
+
+// The component called by hand, to reach the handler it puts on the root of a guide.
+const guideClickHandler = () => {
+  const react = {
+    useRef: (current) => ({ current }),
+    useLayoutEffect: () => {}
+  };
+  const { GuideRuntime } = createLoader({ react })(
+    resolve(src, "componets/organisms/GuideArticle/GuideRuntime.tsx")
+  );
+  const handlers = [];
+  const collect = (node) => {
+    if (!node?.props) return;
+    if (node.props.onClick) handlers.push(node.props.onClick);
+    [node.props.children].flat().forEach(collect);
+  };
+  collect(GuideRuntime({ id: "purge", html: "", strings: {} }));
+  assert.equal(handlers.length, 1);
+  return handlers[0];
+};
+
+test("a click on a link inside a guide reaches the history through the guide's own handler", () => {
+  for (const reduced of [false, true]) {
+    const { view, link, followed } = linkedPage({ reduced });
+    let prevented = false;
+    guideClickHandler()({
+      ...PLAIN_CLICK,
+      target: link,
+      preventDefault: () => (prevented = true)
+    });
+    assert.equal(prevented, true);
+    assert.deepEqual(followed, ["#questions"]);
+    assert.equal(view.history.state, PAGE_STATE);
+  }
 });
 
 test("a link whose target is where the page stands changes the address and moves nothing", () => {
@@ -475,6 +564,30 @@ const purgeRoot = ({
   const at = (id) => (byId.get(`#${id}`) ?? byId.get(`input#${id}`))[0];
   return { root, finder, buttons, links, at };
 };
+
+test("purge marks the section a contents link opened in a low window", () => {
+  installPage({ innerHeight: 320, guideTop: "80px" });
+  const { root, links, at } = purgeRoot();
+  at("symptoms").top = 110;
+  mountPurge(root, {})();
+  assert.deepEqual(
+    links.map((link) => link.attributes.has("aria-current")),
+    [false, true]
+  );
+});
+
+test("purge takes the next section 180 px below the site header at most", () => {
+  for (const [top, marked] of [
+    [260, true],
+    [261, false]
+  ]) {
+    installPage({ innerHeight: 1000, guideTop: "80px" });
+    const { root, links, at } = purgeRoot();
+    at("symptoms").top = top;
+    mountPurge(root, {})();
+    assert.equal(links[1].attributes.has("aria-current"), marked, `${top}`);
+  }
+});
 
 test("the purge runtime marks the section in view, answers a symptom and leaves nothing behind", () => {
   const view = installPage();

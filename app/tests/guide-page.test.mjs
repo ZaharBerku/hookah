@@ -34,6 +34,10 @@ const linkText = (guide) =>
     new RegExp(`<a class="related" href="guide:${guide}">([^<]+)</a>`)
   )[1];
 
+// Runs as the parser reaches it, so the guide is never painted without its enhanced state.
+const ENHANCE_FIRST =
+  '<script>document.currentScript.parentElement.classList.add("enhanced")</script>';
+
 const SLUG = "assembled-somewhere";
 const SIBLINGS = new Map([
   ["water", "water-somewhere"],
@@ -70,7 +74,7 @@ const cmsArticle = (guide, extra = {}) =>
 // A component with hooks has to be rendered by React, not called as a function.
 const stubs = { "./GuideRuntime": { GuideRuntime: React.memo(GuideRuntime) } };
 
-const pages = (guide, locale = "uk") =>
+const pages = (guide, locale = "uk", extra = {}) =>
   setup({
     extra: stubs,
     strapi: {
@@ -85,7 +89,7 @@ const pages = (guide, locale = "uk") =>
       ],
       details: {
         ...defaultStrapi.details,
-        [locale]: { [SLUG]: cmsArticle(guide) }
+        [locale]: { [SLUG]: cmsArticle(guide, extra) }
       }
     }
   }).detail;
@@ -104,7 +108,7 @@ test("an article that names a guide shows the guide in place of its own text", a
   assert.equal(count(html, /<h1\b/g), 1);
   assert.ok(
     html.includes(
-      `<div data-guide="assembly">${resolved}</div><script>document.currentScript.previousElementSibling.classList.add("enhanced")</script></article>`
+      `<div data-guide="assembly">${ENHANCE_FIRST}${resolved}</div></article>`
     )
   );
   const style = html.match(
@@ -133,6 +137,29 @@ test("an article that names a guide shows the guide in place of its own text", a
   assert.ok(!html.includes("Title assembled-somewhere</h1>"));
   assert.ok(!html.includes(CMS_FAQ[0].question));
   assert.ok(!html.includes(`>${messages.uk.Blog.faq}</h2>`));
+});
+
+test("the script that marks a guide as enhanced is its first child and takes nothing from the CMS", async () => {
+  const hostile = '</script><script>alert("cms")</script>';
+  const html = await render(
+    pages("assembly", "uk", {
+      title: hostile,
+      metaTitle: hostile,
+      metaDescription: hostile,
+      body: hostile,
+      faq: [{ question: hostile, answer: hostile }]
+    }).default({ params: { locale: "uk", slug: SLUG } })
+  );
+  const guide = html.slice(
+    html.indexOf('<div data-guide="assembly">'),
+    html.indexOf("</article>")
+  );
+  assert.ok(
+    guide.startsWith(`<div data-guide="assembly">${ENHANCE_FIRST}<svg`)
+  );
+  assert.equal(count(guide, /<script/g), 1);
+  assert.equal(count(html, /currentScript/g), 1);
+  assert.doesNotMatch(guide, /alert/);
 });
 
 test("the blocks after a guide are the ones of any article, with the links of the guide", async () => {

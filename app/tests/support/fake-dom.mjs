@@ -72,9 +72,16 @@ export class FakeElement extends FakeTarget {
   }
 }
 
-export const installPage = ({ innerHeight = 800, narrow = false } = {}) => {
+export const installPage = ({
+  innerHeight = 800,
+  narrow = false,
+  guideTop = ""
+} = {}) => {
   const view = new FakeTarget();
   view.innerHeight = innerHeight;
+  view.getComputedStyle = () => ({
+    getPropertyValue: (name) => (name === "--guide-top" ? guideTop : "")
+  });
   view.matchMedia = (query) => ({
     matches: narrow && query.includes("max-width")
   });

@@ -373,9 +373,14 @@ export const mount = defineMount((guide) => {
       block: "start"
     });
   }
+  // The site header covers the top of the window.
+  const viewTop = () =>
+    parseFloat(window.getComputedStyle(root).getPropertyValue("--guide-top")) ||
+    0;
   function keepVisible() {
     const bounds = simulator.getBoundingClientRect();
-    if (bounds.top < -10 && bounds.bottom > -230 && mobile.matches)
+    const top = viewTop();
+    if (bounds.top < top - 10 && bounds.bottom > top - 230 && mobile.matches)
       moveToStart(simulator);
   }
   function setStage(next: number, instant = false) {
@@ -627,10 +632,11 @@ export const mount = defineMount((guide) => {
       );
   }
   function highlight() {
+    const start = viewTop();
+    const line = start + (window.innerHeight - start) * 0.3;
     let current = menu[0];
     for (const item of menu)
-      if (item.section.getBoundingClientRect().top <= window.innerHeight * 0.3)
-        current = item;
+      if (item.section.getBoundingClientRect().top <= line) current = item;
     if (root.getBoundingClientRect().bottom < window.innerHeight + 3)
       current = menu[menu.length - 1];
     for (const item of menu) {

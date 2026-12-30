@@ -2,21 +2,15 @@
 
 import type { GuideId } from "@/guides/ids";
 import { GUIDE_RUNTIMES } from "@/guides/runtimes";
-import {
-  type FC,
-  type MouseEvent,
-  useLayoutEffect,
-  useRef,
-  useSyncExternalStore
-} from "react";
+import { type FC, type MouseEvent, useLayoutEffect, useRef } from "react";
 
 import { jumpInSteps } from "@/utils/smoothJump";
 
 const ENHANCED = "enhanced";
-const ENHANCE_SCRIPT = `document.currentScript.previousElementSibling.classList.add(${JSON.stringify(ENHANCED)})`;
+// Runs while the server markup is parsed, before a child of the guide can be painted.
+// Put there by the browser it never runs, so the layout effect sets the class as well.
+const ENHANCE_FIRST = `<script>document.currentScript.parentElement.classList.add(${JSON.stringify(ENHANCED)})</script>`;
 const HEADER_HEIGHT = "--site-header-height";
-
-const subscribeToNothing = () => () => {};
 
 interface GuideRuntimeProps {
   id: GuideId;
@@ -28,12 +22,6 @@ const GuideRuntime: FC<GuideRuntimeProps> = ({ id, html, strings }) => {
   const root = useRef<HTMLDivElement>(null);
   const latestStrings = useRef(strings);
   const endJump = useRef<() => void>(undefined);
-  // A script created in the browser never runs, so only server markup has it.
-  const isServerMarkup = useSyncExternalStore(
-    subscribeToNothing,
-    () => false,
-    () => true
-  );
 
   useLayoutEffect(() => {
     latestStrings.current = strings;
@@ -94,18 +82,13 @@ const GuideRuntime: FC<GuideRuntimeProps> = ({ id, html, strings }) => {
   };
 
   return (
-    <>
-      <div
-        ref={root}
-        data-guide={id}
-        suppressHydrationWarning
-        onClick={jumpWithinGuide}
-        dangerouslySetInnerHTML={{ __html: html }}
-      />
-      {isServerMarkup && (
-        <script dangerouslySetInnerHTML={{ __html: ENHANCE_SCRIPT }} />
-      )}
-    </>
+    <div
+      ref={root}
+      data-guide={id}
+      suppressHydrationWarning
+      onClick={jumpWithinGuide}
+      dangerouslySetInnerHTML={{ __html: ENHANCE_FIRST + html }}
+    />
   );
 };
 

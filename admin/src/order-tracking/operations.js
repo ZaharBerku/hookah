@@ -187,7 +187,7 @@ const applyTracking = (strapi, orderId, command, { messageId, comment, actor, ad
       }
     }
     if (["add", "replace"].includes(command.kind) && await dispatchHeld(strapi, context, sale)) {
-      return reject(REPLIES.dispatchHeld);
+      return reject(status === STATUS.shipped ? replies.shippedHold : REPLIES.dispatchHeld);
     }
     if (binding) command = { ...command, positions: binding.positions };
     const check = await validate(trx, state, command, recipient, now, order, unchecked);

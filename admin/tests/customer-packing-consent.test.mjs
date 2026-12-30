@@ -294,10 +294,19 @@ async function checkedParcels(split = false) {
 }
 
 test("a corrected recipient after handoff requires fresh carrier evidence and collects once", async () => {
-  const { edit, observe, ledger, read, current, staff } = await checkedParcels();
+  const { edit, observe, staff, current, ledger, read, track, second } = await checkedParcels();
   assert.equal(await observe([5]), "shipped");
   await edit({ lastName: "Corrected" });
   assert.equal((await read()).parcels[0].ttn, undefined);
+  assert.equal((await staff()).packing.canCheck, false);
+  const replies = [];
+  for (const command of [second, "replace 1/1 " + second]) {
+    const result = await track(command);
+    assert.equal(result.outcome, "rejected");
+    replies.push(result.text);
+    assert.equal((await current()).orderStatus, SHIPPED);
+    assert.equal((await read()).parcels[0].ttn, undefined);
+  }
   assert.equal(await observe([9], "380671111111"), "problem");
   assert.deepEqual(await ledger(), []);
   await edit({ lastName: "Verified" });
@@ -306,6 +315,11 @@ test("a corrected recipient after handoff requires fresh carrier evidence and co
   assert.deepEqual(await ledger(), [["collection", 81500]]);
   assert.equal((await current()).orderStatus, DONE);
   assert.equal((await staff()).money.paid, true);
+  for (const text of replies) {
+    assert.match(text, /ТТН не змінено/);
+    assert.match(text, /отримувача.*менеджером.*перевізником/);
+    assert.doesNotMatch(text, /зніми|поверни статус/);
+  }
 });
 
 test("a corrected recipient after dispatch permits manual completion and actual payment", async () => {

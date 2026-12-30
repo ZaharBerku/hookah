@@ -1,8 +1,8 @@
 import { Button } from "@/componets/atoms/Button";
 import { useTranslations } from "next-intl";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 
-import type { ClearOrder } from "@/hooks/useOrderView";
+import type { ClearOrder, VerifyDecision } from "@/hooks/useOrderView";
 import { requestOrder } from "@/lib/orderClient";
 import type { OrderView } from "@/lib/orderView";
 
@@ -16,27 +16,30 @@ type Result =
   | "changeRequested"
   | "orderCancelled"
   | "offerChanged"
-  | "actionFailed";
+  | "decisionUnconfirmed";
 
 export function OrderProposal({
   order,
+  readOnly,
   sessionVersion,
   reload,
   deny
 }: {
-  order: OrderView;
+  order?: OrderView;
+  readOnly?: boolean;
   sessionVersion?: string;
-  reload: () => void;
+  reload: VerifyDecision;
   deny: ClearOrder;
 }) {
   const t = useTranslations("Orders");
-  const { proposal, ref, packing } = order;
-  const held = !proposal && order.active && packing?.pending;
+  const warningId = useId();
+  const { proposal, ref, packing } = order ?? {};
+  const held = !proposal && order?.active && packing?.pending;
   const followUp =
     held &&
     packing.decision === "decline" &&
     packing.followUp &&
-    order.revision !== null
+    order?.revision != null
       ? { ...packing.followUp, revision: order.revision }
       : undefined;
   const action = proposal ?? followUp;
@@ -49,33 +52,48 @@ export function OrderProposal({
     revision: number;
     notice: Result;
   }>();
-  const focus = useRef(false);
+  const focus = useRef<"notice" | "keep" | "cancel" | null>(null);
+  const revealAfterReload = useRef(false);
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
   const closed =
     result &&
     result.id === action?.proposalId &&
     result.revision === action.revision &&
-    result.notice !== "actionFailed";
+    result.notice !== "decisionUnconfirmed";
   const showResult =
     result &&
-    order.revision !== null &&
-    order.revision <= result.revision + 1 &&
-    (!proposal ||
-      result.id === proposal.proposalId ||
-      result.notice === "offerChanged");
-  const focusNotice = (node: HTMLElement | null) => {
-    if (node && focus.current) {
-      focus.current = false;
-      node.focus({ preventScroll: true });
-      node.scrollIntoView({ block: "nearest" });
-    }
-  };
+    (!order ||
+      (order.revision !== null &&
+        order.revision <=
+          result.revision + (result.notice === "decisionUnconfirmed" ? 0 : 1) &&
+        (!proposal ||
+          result.id === proposal.proposalId ||
+          result.notice === "offerChanged")));
+  const focusOnMount =
+    (target: typeof focus.current) => (node: HTMLElement | null) => {
+      if (node && focus.current === target) {
+        focus.current = null;
+        revealAfterReload.current = !order;
+        node.focus({ preventScroll: true });
+        node.scrollIntoView({ block: "nearest" });
+      } else if (
+        node &&
+        target === "notice" &&
+        order &&
+        revealAfterReload.current
+      ) {
+        revealAfterReload.current = false;
+        if (node === document.activeElement)
+          node.scrollIntoView({ block: "nearest" });
+      }
+    };
   const showActions =
     action &&
     session &&
+    !readOnly &&
     !closed &&
-    order.revision === action.revision &&
+    order?.revision === action.revision &&
     (!action.sessionVersion || session === action.sessionVersion);
   const notice = showResult
     ? result.notice
@@ -98,13 +116,16 @@ export function OrderProposal({
     decision: "accept" | "decline" | "change" | "cancel" | "ordinary",
     trigger?: HTMLElement
   ) => {
-    if (pending.current || !action || !showActions || !session) return;
+    if (pending.current || !action || !showActions || !session || !ref) return;
     const { proposalId, revision } = action;
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
     setResult(undefined);
-    const reply = await requestOrder<{ outcome: { accepted: boolean } }>(
+    const reply = await requestOrder<{
+      outcome: { accepted: boolean };
+      view: { ref: string; revision: number };
+    }>(
       "action",
       {
         command: {
@@ -123,23 +144,28 @@ export function OrderProposal({
     setBusy(false);
     if ("error" in reply && reply.error === "denied") return deny("denied");
     if ("error" in reply && reply.limited) return deny("failed");
+    if ("data" in reply && reply.data.view && reply.data.view.ref !== ref)
+      return deny("denied");
     const message =
       "error" in reply
         ? reply.error === "changed"
           ? "offerChanged"
-          : "actionFailed"
-        : reply.data.outcome.accepted
-          ? "offerAccepted"
-          : decision === "change"
-            ? "changeRequested"
-            : decision === "cancel"
-              ? "orderCancelled"
-              : proposal?.kind
-                ? "heldDeclined"
-                : "offerDeclined";
-    focus.current = Boolean(trigger && trigger === document.activeElement);
+          : "decisionUnconfirmed"
+        : decision === "accept" && !proposal?.lines.length
+          ? "orderCancelled"
+          : reply.data.outcome.accepted
+            ? "offerAccepted"
+            : decision === "change"
+              ? "changeRequested"
+              : decision === "cancel"
+                ? "orderCancelled"
+                : proposal?.kind
+                  ? "heldDeclined"
+                  : "offerDeclined";
+    focus.current =
+      trigger && trigger === document.activeElement ? "notice" : null;
     setResult({ id: proposalId, revision, notice: message });
-    reload();
+    reload("data" in reply ? reply.data.view?.revision : undefined);
   };
 
   return (
@@ -151,7 +177,7 @@ export function OrderProposal({
         <p
           role="status"
           tabIndex={-1}
-          ref={focusNotice}
+          ref={focusOnMount("notice")}
           className="scroll-my-6 focus-visible:outline-offset-4"
         >
           {t(notice)}
@@ -286,7 +312,7 @@ export function OrderProposal({
                     type="button"
                     full
                     className="mt-2 min-h-11 flex-wrap gap-x-2 px-3 py-1"
-                    disabled={busy}
+                    aria-disabled={busy}
                     onClick={(event) => decide("ordinary", event.currentTarget)}
                   >
                     {t("ordinaryChoice")}
@@ -294,7 +320,7 @@ export function OrderProposal({
                   </Button>
                 </div>
               )}
-              {proposal.totalKop !== null && !!order.money?.netReceivedKop && (
+              {proposal.totalKop !== null && !!order?.money?.netReceivedKop && (
                 <p>
                   {t("alreadyReceived")}{" "}
                   <Money value={order.money.netReceivedKop} />.{" "}
@@ -340,7 +366,7 @@ export function OrderProposal({
               <button
                 type="button"
                 className={linkClass}
-                disabled={busy}
+                aria-disabled={busy}
                 onClick={(event) => decide("change", event.currentTarget)}
               >
                 {t("changeOrder")}
@@ -359,12 +385,13 @@ export function OrderProposal({
             {(proposal?.kind || followUp) &&
               (cancelId === actionId ? (
                 <div className="w-full">
-                  <p>{t("cancelWarning")}</p>
+                  <p id={warningId}>{t("cancelWarning")}</p>
                   <div className="flex flex-wrap gap-x-5">
                     <button
                       type="button"
                       className={linkClass}
-                      disabled={busy}
+                      aria-disabled={busy}
+                      aria-describedby={warningId}
                       onClick={(event) => decide("cancel", event.currentTarget)}
                     >
                       {t("cancelPurchase")}
@@ -372,8 +399,14 @@ export function OrderProposal({
                     <button
                       type="button"
                       className={linkClass}
-                      disabled={busy}
-                      onClick={() => setCancelId(undefined)}
+                      aria-disabled={busy}
+                      aria-describedby={warningId}
+                      ref={focusOnMount("keep")}
+                      onClick={() => {
+                        if (pending.current) return;
+                        focus.current = "cancel";
+                        setCancelId(undefined);
+                      }}
                     >
                       {t("keepOrder")}
                     </button>
@@ -383,8 +416,13 @@ export function OrderProposal({
                 <button
                   type="button"
                   className={linkClass}
-                  disabled={busy}
-                  onClick={() => setCancelId(actionId)}
+                  aria-disabled={busy}
+                  ref={focusOnMount("cancel")}
+                  onClick={() => {
+                    if (pending.current) return;
+                    focus.current = "keep";
+                    setCancelId(actionId);
+                  }}
                 >
                   {t("cancelOrder")}
                 </button>

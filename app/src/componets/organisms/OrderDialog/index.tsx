@@ -2,7 +2,7 @@
 
 import { Modal } from "@/componets/atoms/Modal";
 import { useTranslations } from "next-intl";
-import { useId } from "react";
+import { useEffect, useId, useRef } from "react";
 
 import { useOrderView } from "@/hooks/useOrderView";
 import { orderAccessKey } from "@/lib/orderClient";
@@ -249,6 +249,8 @@ export function OrderDialog({
   onNavigate?: () => void;
 }) {
   const title = useId();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastFocus = useRef<Element | null>(null);
   const t = useTranslations("Orders");
   const {
     data: order,
@@ -256,8 +258,23 @@ export function OrderDialog({
     checkedAt,
     error,
     reload,
+    verifyingDecision,
+    verifyDecision,
     deny
   } = useOrderView(orderRef, sessionVersion);
+  useEffect(() => {
+    const previous = lastFocus.current;
+    if (
+      !loading &&
+      previous &&
+      !previous.isConnected &&
+      document.visibilityState !== "hidden" &&
+      document.activeElement === document.body
+    ) {
+      lastFocus.current = null;
+      heading.current?.focus();
+    }
+  }, [order, error, loading]);
   return (
     <Modal
       open
@@ -268,12 +285,22 @@ export function OrderDialog({
         container: "max-w-2xl md:!max-h-[90dvh] text-base text-primary-content"
       }}
     >
-      <div className="flex flex-col gap-5">
+      <div
+        className="flex flex-col gap-5"
+        onFocusCapture={(event) => {
+          lastFocus.current = event.target;
+        }}
+      >
         <Modal.Header
           onClose={onClose}
           classes={{ close: "p-2.5", wrapperHeader: "pr-10" }}
         >
-          <h2 id={title} className="text-2xl font-bold">
+          <h2
+            id={title}
+            tabIndex={-1}
+            ref={heading}
+            className="text-2xl font-bold"
+          >
             {order ? t("number", { number: order.number }) : t("detail")}
           </h2>
           {order?.createdAt && (
@@ -295,7 +322,7 @@ export function OrderDialog({
               <button
                 className={linkClass}
                 type="button"
-                disabled={loading}
+                aria-disabled={loading}
                 onClick={reload}
               >
                 {t(loading ? "checking" : "reload")}
@@ -322,11 +349,11 @@ export function OrderDialog({
                   order.packing.pending &&
                   ["decline", "change"].includes(order.packing.decision ?? "")
                 ) &&
-                !order.packing.checked && (
+                (order.packing.pending || !order.packing.checked) && (
                   <p role="status">
                     {t(
                       order.packing.pending
-                        ? "awaitingAgreement"
+                        ? "packingOnHold"
                         : "waitingForCheck"
                     )}
                   </p>
@@ -340,15 +367,20 @@ export function OrderDialog({
                 </details>
               )}
             </section>
-            {!error && (
-              <OrderProposal
-                key={order.ref}
-                order={order}
-                sessionVersion={sessionVersion}
-                reload={reload}
-                deny={deny}
-              />
-            )}
+          </>
+        )}
+        {(verifyingDecision || (order && !order.archived && !order.guest)) && (
+          <OrderProposal
+            key={orderRef + ":" + sessionVersion}
+            order={order}
+            readOnly={Boolean(error)}
+            sessionVersion={sessionVersion}
+            reload={verifyDecision}
+            deny={deny}
+          />
+        )}
+        {order && (
+          <>
             {!error && order.transfer && (
               <TransferDetails
                 key={order.ref + ":" + order.revision}

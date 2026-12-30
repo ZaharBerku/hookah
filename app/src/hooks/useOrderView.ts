@@ -12,11 +12,13 @@ import { claimSettledPurchase } from "@/lib/purchaseClaim";
 type Reading = OrderView | OrderList;
 type ReadError = "denied" | "failed";
 export type ClearOrder = Dispatch<ReadError>;
+export type VerifyDecision = Dispatch<number | undefined>;
 type State<T> = {
   key: string;
   data?: T;
   checkedAt?: number;
   loading: boolean;
+  verifyingDecision?: boolean;
   error?: ReadError;
 };
 
@@ -71,9 +73,14 @@ function useOrderRead<T extends Reading>(input: object | null) {
   const [state, setState] = useState<State<T>>({ key, loading: true });
   const controls = useRef<{
     read: () => void;
+    verifyDecision: VerifyDecision;
     deny: ClearOrder;
   } | null>(null);
   const reload = useCallback(() => controls.current?.read(), []);
+  const verifyDecision = useCallback(
+    (revision?: number) => controls.current?.verifyDecision(revision),
+    []
+  );
   const deny = useCallback(
     (error: ReadError = "denied") => controls.current?.deny(error),
     []
@@ -84,6 +91,7 @@ function useOrderRead<T extends Reading>(input: object | null) {
     let current: State<T> = { key, loading: true };
     let version: ReturnType<typeof versionOf>;
     let pending: AbortController | undefined;
+    let minimumRevision = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     function show(next: State<T>) {
       current = next;
@@ -121,7 +129,11 @@ function useOrderRead<T extends Reading>(input: object | null) {
             query.sessionVersion !== result.data.sessionVersion
       ) {
         return clear("denied");
-      } else if (older(version, result.data)) {
+      } else if (
+        ("ref" in result.data &&
+          (result.data.revision ?? 0) < minimumRevision) ||
+        older(version, result.data)
+      ) {
         const sameAccess = version?.access === versionOf(result.data)?.access;
         show({
           ...(sameAccess ? current : { key }),
@@ -142,7 +154,15 @@ function useOrderRead<T extends Reading>(input: object | null) {
       }
       if (version?.active) timer = setTimeout(read, 60_000);
     }
-    controls.current = { read, deny: clear };
+    function verifyDecision(revision = 0) {
+      if (!current.data || !("ref" in current.data)) return;
+      pending?.abort();
+      pending = undefined;
+      minimumRevision = Math.max(minimumRevision, revision);
+      show({ key, loading: true, verifyingDecision: true });
+      void read();
+    }
+    controls.current = { read, deny: clear, verifyDecision };
     show(current);
     if (!query) return;
     const stop = subscribeAccountChange((event) => {
@@ -168,6 +188,7 @@ function useOrderRead<T extends Reading>(input: object | null) {
   return {
     ...(state.key === key ? state : ({ key, loading: true } as State<T>)),
     reload,
+    verifyDecision,
     deny
   };
 }

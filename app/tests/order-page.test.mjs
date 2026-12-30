@@ -96,6 +96,13 @@ function mount(t, storage = new Map(), screen = "detail") {
       }),
       ({ type, props }) => {
         if (props.order) page.data = props.order;
+        if (type?.name === "OrderProposal") page.proposal = props;
+        if (type?.name === "TransferDetails") page.transfer = props;
+        if (props.onFocusCapture) page.focus = props.onFocusCapture;
+        if (type === "h2" && props.ref) page.title = props.ref;
+        if (props.role === "status" && typeof props.children === "string")
+          page.notice = props.children;
+        if (props.children === "checking") page.busy = props;
         if (type?.name === "OrderActions") page.actions = true;
         if (type === "a" && props.href.startsWith("/account"))
           page.link = props;
@@ -125,6 +132,187 @@ const purchases = {
   activeCount: 1,
   sessionVersion: "v"
 };
+
+const offered = {
+  ...view,
+  originalItems: [],
+  allowedActions: [],
+  number: 121,
+  statusCode: "confirmed",
+  money: { packingState: "estimated", totalKop: 82000 },
+  proposal: {
+    proposalId: "P".repeat(43),
+    revision: 3,
+    sessionVersion: "v",
+    kind: "packing",
+    lines: [{ name: "Item" }],
+    totalKop: 83500,
+    packingKop: 3500
+  }
+};
+
+function mountBuyer(t) {
+  const page = mount(t, undefined, "dialog");
+  const runner = createHookRunner();
+  t.after(runner.unmount);
+  const { OrderProposal } = createLoader({
+    react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/componets/atoms/Button": { Button: "button" }
+  })(resolve(src, "componets/organisms/OrderDialog/OrderProposal.tsx"));
+  const focus = [];
+  function render() {
+    const dialog = page.render();
+    const buttons = {};
+    const messages = [];
+    if (dialog.proposal)
+      walk(
+        runner.render(() => OrderProposal(dialog.proposal)),
+        ({ type, props }) => {
+          const label = props.children;
+          const node = {
+            focus() {
+              document.activeElement = node;
+              focus.push(label);
+            },
+            scrollIntoView() {}
+          };
+          if (props.role === "status") messages.push(label);
+          if (typeof props.ref === "function") props.ref(node);
+          if (type === "button" && !props.disabled && !props["aria-disabled"])
+            buttons[label] = () => {
+              document.activeElement = node;
+              return props.onClick({ currentTarget: node });
+            };
+        }
+      );
+    return { ...dialog, buttons, messages };
+  }
+  return { ...page, render, focus };
+}
+
+for (const decision of ["accept", "cancel"]) {
+  test(
+    decision +
+      " acknowledgement survives a failed detail refresh without obsolete actions or amounts",
+    async (t) => {
+      const { render, requests, focus } = mountBuyer(t);
+      await requests[0].reply(offered);
+      render().reload();
+      const cancelling = decision === "cancel";
+      if (cancelling) {
+        render().buttons.cancelOrder();
+        render().buttons.keepOrder();
+        render().buttons.cancelOrder();
+        assert.deepEqual(focus, ["keepOrder", "cancelOrder"]);
+      }
+      const done =
+        render().buttons[cancelling ? "cancelPurchase" : "acceptAmount"]();
+      assert.equal(requests[2].body.command.decision, decision);
+      await requests[2].reply({
+        outcome: { accepted: !cancelling },
+        view: { ref, revision: 4 }
+      });
+      await done;
+      assert.equal(requests[1].signal.aborted, true);
+      assert.equal(requests[3].body.kind, "detail");
+      assert.equal(render().data, undefined);
+      await requests[3].reply({}, 503);
+      await requests[1].reply(offered);
+      const failed = render();
+      assert.equal(failed.data, undefined);
+      assert.equal(failed.actions, undefined);
+      assert.equal(failed.transfer, undefined);
+      assert.deepEqual(failed.buttons, {});
+      const notice = cancelling ? "orderCancelled" : "offerAccepted";
+      assert.deepEqual(failed.messages, [notice]);
+      assert.equal(focus.at(-1), notice);
+      failed.failure.retry();
+      await requests[4].reply(offered);
+      assert.equal(render().data, undefined);
+      render().failure.retry();
+      await requests[5].reply({
+        ...offered,
+        revision: 4,
+        proposal: undefined,
+        money: { totalKop: 83500 },
+        statusCode: cancelling ? "cancelled" : "confirmed"
+      });
+      assert.equal(render().data.revision, 4);
+      assert.equal(requests.filter((r) => r.body.command).length, 1);
+      render().reload();
+      await requests[6].reply({}, 403);
+      assert.equal(render().proposal, undefined);
+      assert.equal(render().data, undefined);
+    }
+  );
+}
+
+test("an uncertain decision gets a fresh read without a success notice", async (t) => {
+  const { requests, render } = mountBuyer(t);
+  await requests[0].reply(offered);
+  const done = render().buttons.acceptAmount();
+  await requests[1].reply({}, 503);
+  await done;
+  await requests[2].reply({}, 503);
+  assert.deepEqual(render().messages, ["decisionUnconfirmed"]);
+  assert.equal(render().data, undefined);
+  render().failure.retry();
+  await requests[3].reply(offered);
+  assert.ok(render().buttons.acceptAmount);
+  assert.equal(requests.length, 4);
+});
+
+test("a held packing change without an active proposal points back to staff", async (t) => {
+  const { requests, render } = mountBuyer(t);
+  const hold = {
+    ...offered,
+    proposal: undefined,
+    packing: { pending: true, checked: false, decision: null }
+  };
+  await requests[0].reply(hold);
+  assert.equal(render().notice, "packingOnHold");
+  assert.deepEqual(render().buttons, {});
+  render().reload();
+  await requests[1].reply({
+    ...hold,
+    revision: 4,
+    packing: { pending: false, checked: false }
+  });
+  assert.equal(render().notice, "waitingForCheck");
+});
+
+test("removing a focused refresh control moves to the dialog title unless focus has moved", async (t) => {
+  const { requests, render } = mount(t, undefined, "dialog");
+  await requests[0].reply(offered);
+  const dialog = render();
+  const focused = [];
+  const target = { isConnected: true };
+  document.body = {};
+  document.activeElement = target;
+  assert.ok(dialog.title);
+  dialog.title.current = {
+    focus() {
+      focused.push("title");
+    }
+  };
+  dialog.focus({ target });
+  dialog.reload();
+  assert.equal(render().busy["aria-disabled"], true);
+  await requests[1].reply({}, 429);
+  target.isConnected = false;
+  document.activeElement = document.body;
+  render().failure.retry();
+  assert.deepEqual(focused, ["title"]);
+  await requests[2].reply(offered);
+  const next = render();
+  next.focus({ target });
+  next.reload();
+  document.activeElement = {};
+  await requests[3].reply({}, 403);
+  render();
+  assert.deepEqual(focused, ["title"]);
+});
 
 test("a quota response hides the open detail and its actions but a fresh authorized retry works", async (t) => {
   const { requests, render } = mount(t, undefined, "dialog");

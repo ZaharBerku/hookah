@@ -66,33 +66,25 @@ const ease = (time: number) => {
   return 3 * (1 - low) * low ** 2 + low ** 3;
 };
 
-type IntoViewOptions = Exclude<
-  Parameters<Element["scrollIntoView"]>[0],
-  boolean | undefined
->;
+type Place = { left: number; top: number };
+
+const placeOf = (view: Window): Place => ({
+  left: view.scrollX,
+  top: view.scrollY
+});
+
+const nothingToEnd = () => {};
+let endSteps = nothingToEnd;
 
 // The browser's own smooth scroll cannot be stopped in step with a navigation and
-// goes on moving the next page, so the browser only says where to stop.
-export const bringIntoView = (
-  target: Element,
-  options: IntoViewOptions
-): (() => void) => {
-  const view = target.ownerDocument.defaultView;
-  if (!view) return nothingToCancel;
-  const position = () => ({ left: view.scrollX, top: view.scrollY });
-  const from = position();
-  target.scrollIntoView(options);
-  if (options.behavior !== "smooth") return nothingToCancel;
-  const jumped = position();
-  if (jumped.left !== from.left || jumped.top !== from.top)
-    return nothingToCancel;
-  target.scrollIntoView({ ...options, behavior: "instant" });
-  const to = position();
+// goes on moving the next page. So the browser only says where to stop: the page
+// is put back and gets there in steps, one movement at a time.
+const stepTo = (view: Window, from: Place, to: Place): (() => void) => {
   const distance = Math.max(
     Math.abs(to.left - from.left),
     Math.abs(to.top - from.top)
   );
-  if (!distance) return nothingToCancel;
+  if (!distance) return nothingToEnd;
   view.scrollTo({ ...from, behavior: "instant" });
   const duration = Math.sqrt(distance) * FRAME_MS;
   const started = view.performance.now();
@@ -104,7 +96,7 @@ export const bringIntoView = (
     view.cancelAnimationFrame(frame);
   };
   const step = (now: number) => {
-    const found = position();
+    const found = placeOf(view);
     const moved = Math.max(
       Math.abs(found.left - placed.left),
       Math.abs(found.top - placed.top)
@@ -118,7 +110,7 @@ export const bringIntoView = (
       top: from.top + (to.top - from.top) * share,
       behavior: "instant"
     });
-    placed = position();
+    placed = placeOf(view);
     if (progress < 1) frame = view.requestAnimationFrame(step);
     else end();
   };
@@ -130,5 +122,47 @@ export const bringIntoView = (
       signal: input.signal
     });
   }
+  endSteps = end;
   return end;
+};
+
+type IntoViewOptions = Exclude<
+  Parameters<Element["scrollIntoView"]>[0],
+  boolean | undefined
+>;
+
+export const bringIntoView = (
+  target: Element,
+  options: IntoViewOptions
+): (() => void) => {
+  const view = target.ownerDocument.defaultView;
+  if (!view) return nothingToEnd;
+  endSteps();
+  const from = placeOf(view);
+  target.scrollIntoView(options);
+  if (options.behavior !== "smooth") return nothingToEnd;
+  const jumped = placeOf(view);
+  if (jumped.left !== from.left || jumped.top !== from.top) return nothingToEnd;
+  target.scrollIntoView({ ...options, behavior: "instant" });
+  return stepTo(view, from, placeOf(view));
+};
+
+// The browser follows the fragment itself (address, history, :target, focus
+// starting point) within the click, so nothing is painted at the destination.
+export const jumpInSteps = (event: MouseEvent<HTMLElement>): (() => void) => {
+  const link =
+    event.target instanceof Element
+      ? event.target.closest('a[href^="#"]')
+      : null;
+  const href = link?.getAttribute("href");
+  const view = link?.ownerDocument.defaultView;
+  if (!link || !href || !view || link.hasAttribute("target"))
+    return nothingToEnd;
+  if (!wantsSmoothJump(event, view.matchMedia(REDUCED_MOTION_QUERY).matches))
+    return nothingToEnd;
+  endSteps();
+  const from = placeOf(view);
+  event.preventDefault();
+  view.location.assign(href);
+  return stepTo(view, from, placeOf(view));
 };

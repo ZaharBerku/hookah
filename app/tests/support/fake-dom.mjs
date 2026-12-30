@@ -46,6 +46,12 @@ export class FakeElement extends FakeTarget {
   removeAttribute(name) {
     this.attributes.delete(name);
   }
+  getAttribute(name) {
+    return this.attributes.get(name) ?? null;
+  }
+  hasAttribute(name) {
+    return this.attributes.has(name);
+  }
   getBoundingClientRect() {
     return { top: this.top };
   }

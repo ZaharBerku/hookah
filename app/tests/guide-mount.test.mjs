@@ -7,6 +7,7 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
 const { defineMount } = load(resolve(src, "guides/mount.ts"));
+const { jumpInSteps } = load(resolve(src, "utils/smoothJump.ts"));
 const { mount: mountPurge } = load(resolve(src, "guides/purge/runtime.ts"));
 
 test("a setup that throws half way leaves no listener and has its cleanups run once", () => {
@@ -229,6 +230,145 @@ test("a browser that jumps instead of scrolling smoothly is left alone", () => {
   assert.deepEqual(target.scrolledWith, SMOOTH);
   assert.equal(view.scrollY, 1000);
   assert.equal(pending() + view.count(), 0);
+});
+
+const PLAIN_CLICK = {
+  button: 0,
+  altKey: false,
+  ctrlKey: false,
+  metaKey: false,
+  shiftKey: false,
+  defaultPrevented: false
+};
+
+// A page whose browser follows a fragment at once, as it does when a script assigns the address.
+const linkedPage = ({ lands = 1000, reduced = false } = {}) => {
+  const page = scrollingPage();
+  const { view } = page;
+  const followed = [];
+  view.matchMedia = () => ({ matches: reduced });
+  view.location = {
+    assign(href) {
+      followed.push(href);
+      view.scrollY = lands;
+    }
+  };
+  const link = new FakeElement({ matches: ['a[href^="#"]'] });
+  link.setAttribute("href", "#questions");
+  const click = (overrides = {}) => {
+    const result = { prevented: false };
+    result.end = jumpInSteps({
+      ...PLAIN_CLICK,
+      target: link,
+      ...overrides,
+      preventDefault: () => (result.prevented = true)
+    });
+    return result;
+  };
+  return { ...page, link, followed, click };
+};
+
+test("a link of a guide is followed by the browser at once and the page gets there in steps", () => {
+  const { view, frame, pending, followed, click } = linkedPage();
+
+  assert.equal(click().prevented, true);
+  assert.deepEqual(followed, ["#questions"]);
+  assert.equal(view.scrollY, 100);
+  assert.equal(pending(), 1);
+  frame();
+  const early = view.scrollY;
+  assert.ok(early > 100 && early < 1000, String(early));
+  frame();
+  assert.ok(view.scrollY > early && view.scrollY < 1000);
+  frame(2000);
+  assert.deepEqual([view.scrollX, view.scrollY], [0, 1000]);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a click the browser should handle alone is left to it", () => {
+  const cases = {
+    "a pressed modifier": [{}, { metaKey: true }],
+    "another button": [{}, { button: 1 }],
+    "a click somebody has handled": [{}, { defaultPrevented: true }],
+    "a reader who asked for less motion": [{ reduced: true }, {}],
+    "a click outside a link": [{}, { target: new FakeElement() }],
+    "a click on something that is not an element": [{}, { target: {} }]
+  };
+  for (const [name, [options, overrides]] of Object.entries(cases)) {
+    const { view, pending, followed, click } = linkedPage(options);
+    const { prevented, end } = click(overrides);
+    assert.equal(prevented, false, name);
+    assert.deepEqual(followed, [], name);
+    assert.equal(view.scrollY, 100, name);
+    assert.equal(pending() + view.count(), 0, name);
+    end();
+  }
+
+  const elsewhere = linkedPage();
+  elsewhere.link.setAttribute("target", "_blank");
+  assert.equal(elsewhere.click().prevented, false);
+  assert.deepEqual(elsewhere.followed, []);
+});
+
+test("a link whose target is where the page stands changes the address and moves nothing", () => {
+  const { view, pending, followed, click } = linkedPage({ lands: 100 });
+
+  assert.equal(click().prevented, true);
+  assert.deepEqual(followed, ["#questions"]);
+  assert.equal(view.scrollY, 100);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a link jump in flight is ended by its starter, by the reader and by anything else that moves the page", () => {
+  const ends = {
+    "its starter": (page, jump) => jump.end(),
+    "a wheel": ({ view }) => view.emit("wheel"),
+    "a pointer": ({ view }) => view.emit("pointerdown"),
+    "a key": ({ view }) => view.emit("keydown")
+  };
+  for (const [name, stop] of Object.entries(ends)) {
+    const page = linkedPage();
+    const jump = page.click();
+    page.frame();
+    const reached = page.view.scrollY;
+    stop(page, jump);
+    assert.equal(page.pending() + page.view.count(), 0, name);
+    page.frame(2000);
+    assert.equal(page.view.scrollY, reached, name);
+    jump.end();
+  }
+
+  const moved = linkedPage();
+  moved.click();
+  moved.frame();
+  moved.view.scrollY = 5000;
+  moved.frame();
+  assert.equal(moved.view.scrollY, 5000);
+  assert.equal(moved.pending() + moved.view.count(), 0);
+});
+
+test("a link jump and a scroll of the guide replace each other", () => {
+  const first = linkedPage({ lands: 3000 });
+  const { guide } = mountedGuide();
+  guide.bringIntoView(first.at(1000), SMOOTH);
+  first.frame();
+  first.click();
+  assert.equal(first.pending(), 1);
+  assert.equal(first.view.count(), 3);
+  first.frame(2000);
+  assert.equal(first.view.scrollY, 3000);
+  assert.equal(first.pending() + first.view.count(), 0);
+
+  const second = linkedPage({ lands: 3000 });
+  const other = mountedGuide();
+  second.click();
+  second.frame();
+  other.guide.bringIntoView(second.at(1000), SMOOTH);
+  assert.equal(second.pending(), 1);
+  assert.equal(second.view.count(), 3);
+  second.frame(2000);
+  assert.equal(second.view.scrollY, 1000);
+  assert.equal(second.pending() + second.view.count(), 0);
 });
 
 const purgeRoot = ({

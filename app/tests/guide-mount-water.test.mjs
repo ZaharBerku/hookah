@@ -100,11 +100,14 @@ const waterRoot = () => {
   const found = new Map(PLAIN.map((selector) => [selector, [new Part()]]));
   const radios = (name, values, checked) =>
     values.map(
-      (value) => new Part({ name, value, checked: value === checked })
+      (value) =>
+        new Part({ type: "radio", name, value, checked: value === checked })
     );
-  found.set("input#level", [new Part({ value: "60" })]);
-  found.set(DIFFUSER, [new Part({ checked: true })]);
-  found.set(TUBE, [new Part({ checked: false })]);
+  found.set("input#level", [
+    new Part({ type: "range", min: "0", max: "100", step: "1", value: "60" })
+  ]);
+  found.set(DIFFUSER, [new Part({ type: "radio", checked: true })]);
+  found.set(TUBE, [new Part({ type: "radio", checked: false })]);
   found.set(PRESET, radios("preset", ["40", "60", "80"], "60"));
   found.set(AMOUNT, radios("amount", ["300", "500", "700"], "500"));
   found.set(".demo-link", [
@@ -308,8 +311,22 @@ test("a water fragment whose parts cannot all work fails whole", () => {
     [({ at }) => (at(".demo-link").dataset.mode = "other"), "data-mode"],
     [({ at }) => delete at(".demo-link").dataset.level, "data-level"],
     [({ at }) => (at(".demo-link").dataset.level = "full"), "data-level"],
-    [({ at }) => (at(PRESET, 1).value = ""), "preset"],
+    ...["", " ", "-1", "40.5", "101", "201", "1e2"].flatMap((level) => [
+      [({ at }) => (at(".demo-link").dataset.level = level), "data-level"],
+      [({ at }) => (at(PRESET, 1).value = level), "preset"]
+    ]),
+    [({ at }) => (at("input#level").type = "text"), 'type="range"'],
+    [({ at }) => (at("input#level").min = ""), 'min="0"'],
+    [({ at }) => (at("input#level").min = "10"), 'min="0"'],
+    [({ at }) => (at("input#level").max = "50"), 'max="100"'],
+    [({ at }) => (at("input#level").step = "20"), 'step="1"'],
+    [({ at }) => (at("input#level").step = "any"), 'step="1"'],
+    [({ at }) => (at(DIFFUSER).type = "text"), 'type="radio"'],
+    [({ at }) => (at(PRESET, 1).type = "checkbox"), 'type="radio"'],
+    [({ at }) => (at(AMOUNT, 1).type = "text"), 'type="radio"'],
     [({ at }) => (at(AMOUNT, 1).value = "much"), "amount"],
+    [({ at }) => (at(AMOUNT, 1).value = " "), "amount"],
+    [({ at }) => (at(".toc a", 1).hash = ""), "hash"],
     [({ at }) => (at(AMOUNT, 1).checked = false), "amount"],
     [({ at }) => (at(".toc a", 1).hash = "#nowhere"), "#nowhere"],
     [({ messages }) => messages.pop(), "printAmount"]
@@ -326,4 +343,16 @@ test("a water fragment whose parts cannot all work fails whole", () => {
     assert.equal(view.count() + guide.listeners() + frames.size, 0, name);
     assert.equal(guide.root.classes.has("enhanced"), false, name);
   }
+});
+
+test("a second mount of the same nodes marks one section only", () => {
+  openPage();
+  const { root, found, at } = waterRoot();
+  mount(root, {})();
+  at("#guide").top = 100;
+  mount(root, {});
+  assert.deepEqual(
+    found.get(".toc a").map((link) => link.attributes.has("aria-current")),
+    [false, true]
+  );
 });

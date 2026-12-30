@@ -131,11 +131,30 @@ export const mount = defineMount(({ root, signal, onCleanup }) => {
     if (!elements.length) throw new Error(`The guide has no ${selector}`);
     return elements;
   };
-  const numberFrom = (text: string | undefined, name: string) => {
-    if (!text || !Number.isFinite(Number(text))) {
-      throw new Error(`The guide has no number in ${name}`);
+  const wholeNumber = (
+    text: string | undefined,
+    name: string,
+    max = Infinity
+  ) => {
+    if (!text || !/^\d+$/.test(text) || Number(text) > max) {
+      throw new Error(`The guide has no usable ${name}`);
     }
     return Number(text);
+  };
+  const demand = (
+    input: HTMLInputElement,
+    selector: string,
+    values: object
+  ) => {
+    for (const [name, value] of Object.entries(values)) {
+      if (input[name as keyof HTMLInputElement] === value) continue;
+      throw new Error(`The guide has no ${selector}[${name}="${value}"]`);
+    }
+  };
+  const findRadios = (selector: string) => {
+    const inputs = findAll<HTMLInputElement>(selector);
+    for (const input of inputs) demand(input, selector, { type: "radio" });
+    return inputs;
   };
 
   const diagram = find<SVGSVGElement>("#vessel");
@@ -161,6 +180,12 @@ export const mount = defineMount(({ root, signal, onCleanup }) => {
   const diagramNote = find("#diagram-note");
 
   const level = find<HTMLInputElement>("input#level");
+  demand(level, "input#level", {
+    type: "range",
+    min: "0",
+    max: String(FULL_MM),
+    step: "1"
+  });
   const heightValue = find("#height-value");
   const decrease = find<HTMLButtonElement>("button#decrease");
   const increase = find<HTMLButtonElement>("button#increase");
@@ -172,24 +197,26 @@ export const mount = defineMount(({ root, signal, onCleanup }) => {
   for (const symbol of ["#airBubble", "#check", "#info"]) find(symbol);
 
   const modes: Record<Mode, HTMLInputElement> = {
-    diffuser: find('input[name="mode"][value="diffuser"]'),
-    plain: find('input[name="mode"][value="plain"]')
+    diffuser: findRadios('input[name="mode"][value="diffuser"]')[0],
+    plain: findRadios('input[name="mode"][value="plain"]')[0]
   };
-  const presets = findAll<HTMLInputElement>('input[name="preset"]').map(
-    (input) => ({ input, height: numberFrom(input.value, input.name) })
-  );
+  const presets = findRadios('input[name="preset"]').map((input) => ({
+    input,
+    height: wholeNumber(input.value, 'input[name="preset"]', FULL_MM)
+  }));
   const demos = findAll<HTMLElement>(".demo-link").map((button) => {
     const mode = button.dataset.mode;
     if (mode !== "diffuser" && mode !== "plain") {
       throw new Error("The guide has no known data-mode on a .demo-link");
     }
-    const height = numberFrom(button.dataset.level, "data-level");
+    const height = wholeNumber(button.dataset.level, "data-level", FULL_MM);
     return { button, mode: modes[mode], height };
   });
 
-  const amounts = findAll<HTMLInputElement>('input[name="amount"]').map(
-    (input) => ({ input, ml: numberFrom(input.value, input.name) })
-  );
+  const amounts = findRadios('input[name="amount"]').map((input) => ({
+    input,
+    ml: wholeNumber(input.value, 'input[name="amount"]')
+  }));
   if (!amounts.some(({ input }) => input.checked)) {
     throw new Error('The guide has no checked input[name="amount"]');
   }
@@ -201,9 +228,10 @@ export const mount = defineMount(({ root, signal, onCleanup }) => {
   const volumeLegend = find(".amounts legend");
 
   const links = findAll<HTMLAnchorElement>(".toc a");
-  const sections = links.map(({ hash }) =>
-    find(`#${CSS.escape(hash.slice(1))}`)
-  );
+  const sections = links.map(({ hash }) => {
+    if (hash.length < 2) throw new Error("The guide has no hash on a .toc a");
+    return find(`#${CSS.escape(hash.slice(1))}`);
+  });
 
   const texts = new Map(
     Array.from(
@@ -537,6 +565,7 @@ export const mount = defineMount(({ root, signal, onCleanup }) => {
     { signal }
   );
 
+  for (const link of links) link.removeAttribute("aria-current");
   markSection();
   renderVolume();
   render();

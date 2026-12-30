@@ -1,3 +1,3 @@
-import type { GuideMount } from "../runtimes";
+import { defineMount } from "../mount";
 
-export const mount: GuideMount = () => () => {};
+export const mount = defineMount(() => {});

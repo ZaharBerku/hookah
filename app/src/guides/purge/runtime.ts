@@ -1,9 +1,9 @@
-import type { GuideMount } from "../runtimes";
+import { defineMount } from "../mount";
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const NARROW_SCREEN = "(max-width: 767px)";
 
-export const mount: GuideMount = (root) => {
+export const mount = defineMount(({ root, signal }) => {
   const find = <T extends Element>(selector: string): T => {
     const element = root.querySelector<T>(selector);
     if (!element) throw new Error(`The guide has no ${selector}`);
@@ -14,22 +14,32 @@ export const mount: GuideMount = (root) => {
 
   const diagram = byId("model");
   const finder = find(".finder");
+  const answers = new Map(
+    Array.from(
+      finder.querySelectorAll<HTMLElement>("button[data-mode]"),
+      (button) => [
+        button,
+        {
+          mode: byId<HTMLInputElement>(button.dataset.mode),
+          ball: byId<HTMLInputElement>(button.dataset.ball)
+        }
+      ]
+    )
+  );
   const links = Array.from(root.querySelectorAll<HTMLAnchorElement>(".toc a"));
+  if (!links.length) throw new Error("The guide has no .toc a");
   const sections = links.map((link) => byId(link.hash.slice(1)));
   const reduced = window.matchMedia(REDUCED_MOTION);
-  const controller = new AbortController();
-  const { signal } = controller;
 
   finder.addEventListener(
     "click",
     (event) => {
       if (!(event.target instanceof Element)) return;
       const button = event.target.closest<HTMLElement>("button[data-mode]");
-      if (!button) return;
-      const mode = byId<HTMLInputElement>(button.dataset.mode);
-      const ball = byId<HTMLInputElement>(button.dataset.ball);
-      mode.checked = ball.checked = true;
-      mode.focus({ preventScroll: true });
+      const answer = button && answers.get(button);
+      if (!answer) return;
+      answer.mode.checked = answer.ball.checked = true;
+      answer.mode.focus({ preventScroll: true });
       diagram.scrollIntoView({
         behavior: reduced.matches ? "instant" : "smooth",
         block: window.matchMedia(NARROW_SCREEN).matches ? "start" : "center"
@@ -55,6 +65,4 @@ export const mount: GuideMount = (root) => {
   window.addEventListener("resize", indicate, { signal });
   indicate();
   root.classList.add("enhanced");
-
-  return () => controller.abort();
-};
+});

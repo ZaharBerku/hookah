@@ -1,6 +1,5 @@
 import type { GuideId } from "./ids";
-
-export type GuideMount = (root: HTMLElement, strings: unknown) => () => void;
+import type { GuideMount } from "./mount";
 
 export const GUIDE_RUNTIMES: Record<
   GuideId,

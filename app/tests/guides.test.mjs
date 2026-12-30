@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { test } from "node:test";
 
+import { FakeElement, installPage } from "./support/fake-dom.mjs";
 import { createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
@@ -205,18 +206,34 @@ test("the guide content is imported by server modules only", () => {
   }
 });
 
-test("each guide has a runtime that mounts and gives a cleanup back", async () => {
+test("each guide has a runtime made by the shared helper that mounts whole or not at all", async () => {
   assert.deepEqual(Object.keys(GUIDE_RUNTIMES), [...GUIDE_IDS]);
   for (const id of GUIDE_IDS) {
     const { mount } = await GUIDE_RUNTIMES[id]();
-    assert.equal(typeof mount, "function", id);
     assert.equal(mount, load(resolve(src, "guides", id, "runtime.ts")).mount);
+    assert.match(
+      read("guides", id, "runtime.ts"),
+      /^export const mount = defineMount\(/m,
+      id
+    );
+
+    const view = installPage();
+    let cleanup;
+    try {
+      cleanup = mount(new FakeElement(), {});
+    } catch (error) {
+      assert.match(error.message, /^The guide has no /, id);
+    }
+    cleanup?.();
+    cleanup?.();
+    assert.equal(view.count(), 0, id);
   }
 });
 
 test("runtime code holds no page text and reaches nothing outside its guide", () => {
   const files = [
     "guides/runtimes.ts",
+    "guides/mount.ts",
     ...GUIDE_IDS.map((id) => join("guides", id, "runtime.ts"))
   ];
   const forbidden = [

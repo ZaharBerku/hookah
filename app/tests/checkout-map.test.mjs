@@ -157,6 +157,74 @@ function expectUnverified(form, profile = false) {
   );
 }
 
+const exactVillage = { ...listedVillage, DeliveryCity: NOVE_KYIV.deliveryCity };
+
+for (const [locale, matchPage] of [
+  ["uk", 1],
+  ["ru", 2]
+]) {
+  test(
+    "map settlement search stops on the first exact pair in " + locale,
+    async () => {
+      const form = mountForm({
+        locale,
+        privateLookup: locale === "ru",
+        settlementLookup: ({ page }) => {
+          if (Number(page) > matchPage) return { success: false };
+          if (Number(page) === matchPage)
+            return pageOf([exactVillage, ...namesakes.slice(1)], "800");
+          return pageOf(
+            [
+              { ...namesakes[0], DeliveryCity: NOVE_KYIV.deliveryCity },
+              { ...listedVillage, Present: "Fallback" },
+              ...namesakes.slice(2)
+            ],
+            "800"
+          );
+        }
+      });
+      form.map.options.onSelect(noveDivision);
+      await form.answerLookup(confirmedBranch);
+      assert.equal(form.requests.length, matchPage + 1);
+      assert.equal(form.formik.values.mapCheck, null);
+      assert.equal(form.formik.values.city, NOVE_KYIV.label);
+      assert.equal(form.formik.values.selectedBranch.value, NOVE_BRANCH);
+      assert.equal(form.estimate.cityRef, NOVE_KYIV.deliveryCity);
+    }
+  );
+}
+
+test("map settlement search accepts an exact pair despite a translated area", async () => {
+  const form = mountForm({ locale: "ru", deliveryOnly: true });
+  form.settlements.push(exactVillage);
+  form.map.options.onSelect(noveDivision);
+  await form.answerLookup({
+    ...confirmedBranch,
+    SettlementAreaDescription: "Киевская область"
+  });
+  assert.equal(form.formik.values.city, NOVE_KYIV.label);
+  assert.equal(form.formik.values.selectedBranch.value, NOVE_BRANCH);
+  assert.equal(form.formik.values.mapCheck, null);
+});
+
+test("map settlement search rejects conflicting exact labels on the same page", async () => {
+  const form = mountForm({
+    settlementLookup: () =>
+      pageOf(
+        [
+          exactVillage,
+          ...namesakes.slice(2),
+          { ...exactVillage, Present: "Another label" }
+        ],
+        150
+      )
+  });
+  form.map.options.onSelect(noveDivision);
+  await form.answerLookup(confirmedBranch);
+  expectUnverified(form);
+  assert.equal(form.requests.length, 2);
+});
+
 for (const [locale, Area, warehouseArea] of [
   ["uk", "Київська область", "Київська"],
   ["ru", "Київська", "Київська обл."]

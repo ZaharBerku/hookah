@@ -2085,6 +2085,7 @@ test("a stalled session preparation unlocks the current form and cannot send lat
 
 test("submitting closes the delivery picker and stops a late map lookup from editing the order", async () => {
   const form = mountForm({ phone: true });
+  form.settlements.push(address);
   form.view().pickers.city.onOpen();
   assert.ok(form.view().sheet);
   form.formik.isSubmitting = true;
@@ -2106,6 +2107,7 @@ test("submitting closes the delivery picker and stops a late map lookup from edi
   assert.deepEqual(form.formik.values, frozen);
   form.formik.isSubmitting = false;
   form.view();
+  assert.equal(form.formik.values.city, kyiv.label);
   assert.equal(form.formik.values.selectedBranch.value, ref);
   assert.equal(form.formik.values.mapCheck, null);
 });

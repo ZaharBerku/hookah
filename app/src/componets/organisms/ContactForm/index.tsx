@@ -315,14 +315,17 @@ const ContactForm: FC<ContactFormProps> = ({
           seen.add(JSON.stringify([row.Ref, row.DeliveryCity, row.Present]));
           if (row.Ref === city.value) matches.push(row);
         }
-        if (
+        if (total !== undefined && seen.size > total) break;
+        const complete =
           total === undefined
             ? result.Addresses.length < LOOKUP_PAGE_SIZE
-            : seen.size === total
+            : seen.size === total;
+        if (
+          complete ||
+          matches.some((row) => row.DeliveryCity === city.deliveryCity)
         )
           return listedMapCity(city, matches);
-        if (seen.size === before || (total !== undefined && seen.size > total))
-          break;
+        if (seen.size === before) break;
       }
       return null;
     });

@@ -97,8 +97,11 @@ export function listedMapCity(city: City, matches: Settlement[]): City | null {
     candidates.some(
       (row) =>
         clean(row.Present) !== label ||
-        (!exact.length && clean(row.MainDescription) !== city.name) ||
-        (row.Area && city.area && areaName(row.Area) !== areaName(city.area))
+        (!exact.length &&
+          (clean(row.MainDescription) !== city.name ||
+            (row.Area &&
+              city.area &&
+              areaName(row.Area) !== areaName(city.area))))
     )
   )
     return null;

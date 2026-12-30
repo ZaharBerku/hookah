@@ -8,24 +8,37 @@ const { parseComment } = require("../src/order-telegram/commands.js");
 const remove = (reason, lines) => ({ type: "items", kind: "remove", reason, lines });
 const line = (position, quantity = null) => ({ position, quantity });
 
-test("parseComment maps status emojis to status results", () => {
-  assert.deepEqual(parseComment("🔄 повернули"), { type: "status", status: "В обробці", cancelReason: null });
-  assert.deepEqual(parseComment("👌 клієнт підтвердив"), { type: "status", status: "Підтверджено", cancelReason: null });
-  assert.deepEqual(parseComment("👌🏽"), { type: "status", status: "Підтверджено", cancelReason: null });
-  assert.deepEqual(parseComment("📦 ТТН 1"), { type: "status", status: "Відправлено", cancelReason: null });
+test("standalone controls accept only an optional selector and one hand tone", () => {
+  assert.deepEqual(parseComment(" 🔄 "), { type: "status", status: "В обробці", cancelReason: null });
+  for (const emoji of ["👌", "👌🏽", "👌️🏿"]) {
+    assert.deepEqual(parseComment(emoji), { type: "status", status: "Підтверджено", cancelReason: null });
+  }
+  assert.deepEqual(parseComment("📦️"), { type: "status", status: "Відправлено", cancelReason: null });
   assert.deepEqual(parseComment("✅"), { type: "status", status: "Виконано", cancelReason: null });
   assert.deepEqual(parseComment("❌"), { type: "status", status: "Скасовано", cancelReason: "client_refused" });
-  assert.deepEqual(parseComment("❌ 3 дні не бере трубку"), {
-    type: "status",
-    status: "Скасовано",
-    cancelReason: "client_refused",
-  });
+  assert.deepEqual(parseComment("🚫"), { type: "status", status: "Скасовано", cancelReason: "supplier_out" });
 });
 
-test("parseComment treats a bare or note-only 🚫 as a supplier cancellation", () => {
-  const expected = { type: "status", status: "Скасовано", cancelReason: "supplier_out" };
-  assert.deepEqual(parseComment("🚫"), expected);
-  assert.deepEqual(parseComment("🚫 нема нічого"), expected);
+test("free notes and mixed commands cannot act on a leading control", () => {
+  for (const note of [
+    "🔄 повернули", "👌 клієнт підтвердив", "👌🏽🏿", "👌 🏽", "✅🏽", "✅✅", "❌?", "✅ 1",
+    "❌ 3 дні не бере трубку", "✅ ще не отримано", "🚫 нема нічого", "🚫 2шт", "🚫 2 банки нема",
+    "🚫 2, 5х1 нема", "➕ 3 відновимо", "➖ 2? зачекай", "➖ 2х2abc", "📦 не відправлено", "📦 ✅",
+    "✅\n💳", "🚫\nще чекаю", "💳 очікую оплату", "💳 💸 20", "💳 ні, чекаю", "💸 200 грн за колбу",
+  ]) assert.equal(parseComment(note), null, note);
+});
+
+test("whole command validation rejects any malformed position, quantity or separator", () => {
+  for (const tail of [
+    "2 0 3", "2 × 0", "2 x 0 3", "2 3 х0", "10-12", "2 ✖️", "2 ✖", "2x", "2 ✖️ 2?",
+    "2 3.", "2x2.", "2x2x2", "2.3", "1#3", "2#3x2", "2,,3", "2 , ,3", "2,", ",2", "2;3", "2 x 1, 0",
+    "2 ✖️️ 1", "2 × 1 3*100", "2 9999999999999999999", "2 3, 4 #",
+  ]) {
+    for (const emoji of ["➖", "🚫", "➕"]) assert.deepEqual(parseComment(emoji + " " + tail).lines, [], tail);
+  }
+  for (const sign of ["✖", "✖️", "✖︎", "×", "х", "X", "Х", "x", "*"]) {
+    assert.deepEqual(parseComment("➖ 3️⃣ " + sign + " 2, #4"), remove("client_refused", [line(3, 2), line(4)]));
+  }
 });
 
 test("parseComment reads positions and quantities", () => {
@@ -36,8 +49,7 @@ test("parseComment reads positions and quantities", () => {
   assert.deepEqual(parseComment("🚫 3 × 2"), remove("supplier_out", [line(3, 2)]));
   assert.deepEqual(parseComment("🚫 3 X 2"), remove("supplier_out", [line(3, 2)]));
   assert.deepEqual(parseComment("🚫 3*2"), remove("supplier_out", [line(3, 2)]));
-  assert.deepEqual(parseComment("🚫 2, 5х1 нема"), remove("supplier_out", [line(2), line(5, 1)]));
-  assert.deepEqual(parseComment("🚫 2 банки нема"), remove("supplier_out", [line(2)]));
+  assert.deepEqual(parseComment("🚫 2, 5х1"), remove("supplier_out", [line(2), line(5, 1)]));
 });
 
 test("parseComment parses restore commands", () => {
@@ -52,7 +64,7 @@ test("parseComment accepts storefront URLs in any locale and reads each quantity
   const ru = "https://www.hookahstore.com.ua/ru/coal/coconut/brand/77-coal";
   const plain = "https://hookahstore.com.ua/accessory/tongs/brand/85-tongs/";
   const urlLine = (compositeId, odId, quantity) => ({ compositeId, odId, quantity });
-  assert.deepEqual(parseComment(`➕ ${uk} x2,${ru}; ${plain} × 4.`), {
+  assert.deepEqual(parseComment(`➕ ${uk} x2,${ru}; ${plain} ✖️ 4`), {
     type: "items", kind: "add", lines: [urlLine("313-lotus", 313, 2), urlLine("77-coal", 77, 1), urlLine("85-tongs", 85, 4)],
   });
   assert.deepEqual(parseComment(`➕ ${plain}`), {
@@ -74,11 +86,13 @@ test("parseComment rejects malformed additions as a whole", () => {
     `${url};https://example.org/77-coal`,
     `${url}/https://example.org/77-coal`,
     `${url} https://example.com/12-coal`,
-    `${url} junk`,
     `${url} x0`,
     `${url} х100`,
     `${url} x21`,
-    `${url}×2`,
+    ...["×2", "✖2", "✖️2", "✖️", "✖ 2", "×", "?", ".", " x", " ✖️ 2.", " ✖️ 2?", " x 2 x 3",
+      " ✖️ 21", " *0", " х20;", ",", "?view=1✖️2", "#details×2", "%E2%9C%96%EF%B8%8F2", "✅",
+    ].map((tail) => url + tail),
+    url + ",," + url, url + " ; ," + url, url + " x2" + url,
     `${url}Х2`,
     `${url}*2`,
     `${url}x2\uFE0F\u20E3`,
@@ -89,18 +103,20 @@ test("parseComment rejects malformed additions as a whole", () => {
   ]) {
     assert.deepEqual(parseComment(`➕ ${rest}`), rejected);
   }
+  assert.equal(parseComment("➕ " + url + " junk"), null);
+  assert.equal(parseComment("➕ " + url + " ✖️ 2 tomorrow"), null);
   assert.equal(parseComment(`➕ ${Array(20).fill(url).join(" ")}`).lines.length, 20);
-  assert.equal(parseComment(`➕ ${url} х20;`).lines[0].quantity, 20);
+  assert.equal(parseComment(`➕ ${url} х20`).lines[0].quantity, 20);
 });
 
 test("parseComment ignores leading whitespace and a variation selector", () => {
   assert.deepEqual(parseComment("  ➖️ 1"), remove("client_refused", [line(1)]));
-  assert.deepEqual(parseComment("\n📦️ ок"), { type: "status", status: "Відправлено", cancelReason: null });
+  assert.deepEqual(parseComment("\n📦️ "), { type: "status", status: "Відправлено", cancelReason: null });
 });
 
-test("parseComment stops at a zero position and rejects a zero quantity", () => {
+test("parseComment rejects a zero position and rejects a zero quantity", () => {
   assert.deepEqual(parseComment("➖ 0"), remove("client_refused", []));
-  assert.deepEqual(parseComment("➖ 2 0 3"), remove("client_refused", [line(2)]));
+  assert.deepEqual(parseComment("➖ 2 0 3"), remove("client_refused", []));
   assert.deepEqual(parseComment("➖ 2 х0 3"), remove("client_refused", []));
   assert.deepEqual(parseComment("➖ 1 2 х0"), remove("client_refused", []));
   assert.deepEqual(parseComment("➖"), remove("client_refused", []));
@@ -145,7 +161,7 @@ test("parseComment reads keycap and other Unicode digits", () => {
   assert.deepEqual(parseComment("🚫 ３"), remove("supplier_out", [line(3)]));
   assert.deepEqual(parseComment("🚫 ٣"), remove("supplier_out", [line(3)]));
   assert.deepEqual(parseComment("🚫 ¹"), remove("supplier_out", []));
-  assert.deepEqual(parseComment("🚫 ① нема"), remove("supplier_out", []));
+  assert.equal(parseComment("🚫 ① нема"), null);
   assert.deepEqual(parseComment("🚫 2️⃣х1️⃣"), remove("supplier_out", [line(2, 1)]));
   assert.deepEqual(parseComment("🚫 3\u20E3"), remove("supplier_out", [line(3)]));
   assert.deepEqual(parseComment("➕ ２ x ２"), { type: "items", kind: "restore", reason: null, lines: [line(2, 2)] });
@@ -153,74 +169,47 @@ test("parseComment reads keycap and other Unicode digits", () => {
 
 test("parseComment never cancels the whole order on a 🚫 with any kind of digit", () => {
   assert.deepEqual(parseComment("🚫 ０"), remove("supplier_out", []));
-  assert.deepEqual(parseComment("🚫 нема 𝟘"), remove("supplier_out", []));
-  assert.deepEqual(parseComment("🚫 поз 0️⃣"), remove("supplier_out", []));
+  assert.equal(parseComment("🚫 нема 𝟘"), null);
+  assert.equal(parseComment("🚫 поз 0️⃣"), null);
 });
 
 test("parseComment does not cancel the order when a 🚫 command has digits but no position", () => {
   assert.deepEqual(parseComment("🚫 3 х0"), remove("supplier_out", []));
   assert.deepEqual(parseComment("🚫 3 х 0"), remove("supplier_out", []));
   assert.deepEqual(parseComment("🚫 0"), remove("supplier_out", []));
-  assert.deepEqual(parseComment("🚫 поз 2"), remove("supplier_out", []));
-  assert.deepEqual(parseComment("🚫 п.2"), remove("supplier_out", []));
-  assert.deepEqual(parseComment("🚫 нема до 20 грудня"), remove("supplier_out", []));
+  assert.equal(parseComment("🚫 поз 2"), null);
+  assert.equal(parseComment("🚫 п.2"), null);
+  assert.equal(parseComment("🚫 нема до 20 грудня"), null);
 });
 
-test("parseComment reads digits glued to text as a position", () => {
-  assert.deepEqual(parseComment("🚫 2шт"), remove("supplier_out", [line(2)]));
-  assert.deepEqual(parseComment("🚫 10-12"), remove("supplier_out", [line(10)]));
-});
-
-test("💳 marks the order paid, 💸 marks a refund and ні takes the mark back", () => {
+test("whole command payment controls accept only exact undo and whole hryvnia amounts", () => {
   const payment = (action, amount = null) => ({ type: "payment", action, amount });
   const cases = [
-    ["💳", payment("paid")],
-    ["💳 на рахунок 27.12", payment("paid")],
-    ["💳 ні", payment("unpaid")],
-    ["💳 не оплачено", payment("unpaid")],
-    ["💳 Ніна оплатила", payment("paid")],
-    ["💳 200", payment("invalid-paid")],
-    ["💳 2️⃣0️⃣0️⃣", payment("invalid-paid")],
-    ["💸", payment("refund")],
-    ["💸 розбита колба", payment("refund")],
-    ["💸 ні", payment("unrefund")],
-    ["💸 200", payment("refund", 200)],
-    ["💸200 грн", payment("refund", 200)],
-    ["💸 200 грн. за колбу", payment("refund", 200)],
-    ["💸 1 500₴", payment("refund", 1500)],
-    ["💸 0", payment("invalid-refund")],
-    ["💸 200.50", payment("invalid-refund")],
-    ["💸 200 гривень за колбу", payment("refund", 200)],
-    ["💸 200 гривень за 2 колби", payment("invalid-refund")],
-    ["💸 200 грн за колбу + 100 за доставку", payment("invalid-refund")],
-    ["💸 200 грн і ще 100", payment("invalid-refund")],
-    ["💸 не оплачена доставка", payment("invalid-refund")],
-    ["💸 не оплачено", payment("invalid-refund")],
-    ["💳 не оплачена доставка", payment("invalid-paid")],
-    ["💳 ні 200", payment("invalid-paid")],
-    ["💸 не 200", payment("invalid-refund")],
-    ["💸 0.5 грн", payment("invalid-refund")],
-    ["💸 2 колби", payment("invalid-refund")],
-    ["💸 повернув 200 грн", payment("invalid-refund")],
-    ["💸 -200", payment("invalid-refund")],
-    ["💸 ні, не підійшов розмір", payment("unrefund")],
-    ["💸 не підійшов розмір", payment("invalid-refund")],
-    ["💸 не було в наявності", payment("invalid-refund")],
-    ["💳 немає оплати", payment("invalid-paid")],
-    ["💳 ще не оплачено", payment("invalid-paid")],
-    ["💳 не оплачено доставку", payment("invalid-paid")],
-    ["💳 Немирів, на рахунок", payment("paid")],
-    ["💸 немає повернення", payment("invalid-refund")],
-    ["💸 гроші не повернули", payment("invalid-refund")],
-    ["💸 200 грн не повернули", payment("invalid-refund")],
-    ["💳 не той рахунок", payment("invalid-paid")],
-    ["💳\uFE0E ні", payment("unpaid")],
-    ["💸\uFE0F ні", payment("unrefund")],
-    ["💸 200 грн + 100 грн", payment("invalid-refund")],
-    ["💸 200 грн, 50 коп.", payment("invalid-refund")],
-    ["💸 200 грн/300 грн", payment("invalid-refund")],
-    ["💸 200 грн за колбу і 100 грн за доставку", payment("invalid-refund")],
+    ["💳", payment("paid")], ["💸", payment("refund")],
+    ["💳↩️", payment("unpaid")], ["💳 ↩", payment("unpaid")], ["💳︎ ні", payment("unpaid")],
+    ["💸 ↩️", payment("unrefund")], ["💸↩", payment("unrefund")], ["💸️ ні", payment("unrefund")],
+    ["💸 200", payment("refund", 200)], ["💸200 грн", payment("refund", 200)],
+    ["💸 1 500₴", payment("refund", 1500)], ["💸 1 500 000 гривень", payment("refund", 1500000)],
+    ["💸 ３ гривні", payment("refund", 3)], ["💸 1️⃣ гривня", payment("refund", 1)],
   ];
   for (const [text, expected] of cases) assert.deepEqual(parseComment(text), expected, text);
-  assert.equal(parseComment("Оплачено 💳"), null);
+  for (const amount of ["200", "2️⃣0️⃣0️⃣", "0", "200 грн", "ні 200", "↩️ 200"]) {
+    assert.deepEqual(parseComment("💳 " + amount), payment("invalid-paid"), amount);
+  }
+  for (const amount of [
+    "0", "0.5 грн", "200.50", "-200", "200.", "200?", "200 грн.", "200 грн + 100 грн",
+    "1 50", "1  500", "1,000", "200 грн/300 грн", "9007199254740992", "↩ 100",
+  ]) assert.deepEqual(parseComment("💸 " + amount), payment("invalid-refund"), amount);
+});
+
+test("free notes about payments and refunds are silent regardless of amounts or wording", () => {
+  for (const text of [
+    "Оплачено 💳", "💳 на рахунок 27.12", "💳 не оплачено", "💳 Ніна оплатила", "💳 немає оплати",
+    "💳 ще не оплачено", "💳 не оплачено доставку", "💳 Немирів, на рахунок", "💳 не той рахунок",
+    "💸 розбита колба", "💸 200 грн. за колбу", "💸 200 гривень за 2 колби", "💸 200 грн і ще 100",
+    "💸 не оплачена доставка", "💸 не оплачено", "💸 не 200", "💸 2 колби", "💸 повернув 200 грн",
+    "💸 ні, не підійшов розмір", "💸 не було в наявності", "💸 немає повернення", "💸 гроші не повернули",
+    "💸 200 грн не повернули", "💸 200 грн, 50 коп.", "💸 200 грн за колбу і 100 грн за доставку",
+    "💳↩️ потім", "💸 ні\nбудь ласка", "💸 200\n💳",
+  ]) assert.equal(parseComment(text), null, text);
 });

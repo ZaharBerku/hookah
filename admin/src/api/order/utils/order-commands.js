@@ -61,14 +61,12 @@ const applyItems = async (strapi, order, command, author, matchesPost) => {
 };
 
 const applyCommand = async (strapi, context, order, input, state, event) => {
-  const { command, author, admin, isEdit, shippingNote, matchesPost } = input;
+  const { command, author, admin, isEdit, matchesPost } = input;
   const messageId = author.commentMessageId;
-  const closed = shippingNote && (isClosed(state.expected?.status) || isClosed(order.orderStatus));
-  if (isEdit && (Number(order.statusCommentId) !== messageId || closed)) return { outcome: "note" };
+  if (isEdit && Number(order.statusCommentId) !== messageId) return { outcome: "note" };
   if (!admin) {
-    return { outcome: "denied", statusSet: !isEdit && (shippingNote || command.type === "payment") ? "rejected" : undefined };
+    return { outcome: "denied", statusSet: !isEdit && command.type === "payment" ? "rejected" : undefined };
   }
-  if (closed) return { outcome: "rejected", refusal: "closedNote", statusSet: "rejected" };
   if (command.type === "payment") {
     if (await newerPayment(strapi, order, messageId)) return { outcome: "stale" };
     return applyPayment(context, order, command);
@@ -91,7 +89,7 @@ const applyCommand = async (strapi, context, order, input, state, event) => {
 
 const repeatOutcome = (state, input) => {
   if (state.outcome === "failed") return "failed";
-  if (state.outcome === "denied" && !input.shippingNote && input.command.type !== "payment") return "denied";
+  if (state.outcome === "denied" && input.command.type !== "payment") return "denied";
   return "duplicate";
 };
 
@@ -132,7 +130,9 @@ const runOrderCommand = async (strapi, orderId, input) => {
       data: {
         commandState: {
           revision: state.revision, updateId: state.updateId, settled: true, outcome: decision.outcome, receipt,
-          decision: applied ? { at: event.at, updateId: event.updateId, ...decision.reasonStamp } : state.decision,
+          decision: applied ? {
+            at: event.at, updateId: event.updateId, ...decision.reasonStamp, ...(decision.emptied && { emptied: true }),
+          } : state.decision,
         },
         ...(decision.statusSet && { statusSet: decision.statusSet }),
       },

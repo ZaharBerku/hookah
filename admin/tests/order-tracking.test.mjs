@@ -111,7 +111,7 @@ test("registration uses the line numbers shown before the first item change", as
 
 test("a malformed position list gets its own guidance only after a valid waybill", async () => {
   const order = await parcelOrder();
-  for (const list of ["4-1", "100", "a", ""]) {
+  for (const list of ["4-1", "100", "1,,2", ""]) {
     assert.equal(await send(order, `${number()}: ${list}`), "rejected");
     assert.match(replies().at(-1), /: 1-4, 7/);
   }
@@ -356,7 +356,7 @@ test("cancelled orders only release a link with fresh approval and leave order, 
     assert.equal(await send(order, input), "rejected", input);
   }
   const approval = await propose(order, "remove 1");
-  assert.equal(await send(order, approval.replace("confirm", "confrim")), "rejected");
+  assert.equal(await send(order, approval.replace("confirm", "confrim")), "note");
   assert.equal((await state(order)).shipments[0].ttn, ttn);
   members[501] = "member";
   assert.equal(await send(order, approval), "denied");
@@ -399,12 +399,12 @@ for (const [name, emoji, status] of [
     const stock = await f.stock(product);
     const tracked = await state(order);
     const inputs = ["куьщму 1", "remve 1", "totl 2", "confrim 3fa9b1c2d4e5", "куігьу", "куыгьу"];
-    if (status !== CONFIRMED) inputs.push("ok", "👍", "відправлено 2 посилки", "ТТН 1");
+    inputs.push("ok", "👍", "відправлено 2 посилки", "📦 завтра");
     let editDate = original.date;
     for (const input of inputs) {
       const edited_message = { ...original, text: `📦️ ${input}`, edit_date: ++editDate };
       assert.equal(await handler.handle({ edited_message }), "note", input);
-      assert.equal(await send(order, input), "rejected", input);
+      assert.equal(await send(order, input), "note", input);
     }
     assert.deepEqual(await f.orderRow(order), row);
     assert.deepEqual(await f.stock(product), stock);
@@ -420,16 +420,15 @@ const reopen = async (order) => {
   assert.equal(await f.statusOf(order), PROCESSING);
 };
 
-test("a rejected shipping note stays readable and cannot be replayed after reopening", async () => {
+test("a shipping note stays readable and silent even after reopening", async () => {
   const order = await postedOrder();
   const note = { message: message(order, "ok") };
   await f.updateOrder(order, { orderStatus: DONE });
-  assert.equal(await handler.handle(note), "rejected");
+  assert.equal(await handler.handle(note), "note");
   await reopen(order);
-  assert.equal(await makeHandler().handle(note), "duplicate");
+  assert.equal(await makeHandler().handle(note), "note");
   assert.equal(await f.statusOf(order), PROCESSING);
-  assert.equal(replies().length, 1);
-  assert.match(replies()[0], /закрите.*окремий 📦/);
+  assert.deepEqual(replies(), []);
   const saved = await strapi.db.query(ORDER_COMMENT_UID).findOne({ where: { messageId: note.message.message_id } });
   assert.equal(saved.text, note.message.text);
   assert.match(saved.summary, /📦 ok/);
@@ -443,7 +442,7 @@ test("an older tracking rejection stays terminal while edits of the current stat
   assert.equal(await f.statusOf(order), PROCESSING);
   const original = { ...message(order, ""), text: "👌" };
   assert.equal(await handler.handle({ message: original }), "changed");
-  const edit = { ...original, edit_date: original.date + 1, text: "📦 ok" };
+  const edit = { ...original, edit_date: original.date + 1, text: "📦" };
   time += 1000;
   assert.equal(await handler.handle({ edited_message: edit }), "changed");
   assert.equal(await f.statusOf(order), SHIPPED);
@@ -464,8 +463,8 @@ test("a cancellation during the admin check prevents shipping on the first and l
     }
     return call(method, params);
   };
-  const note = { message: message(order, "ok") };
-  assert.equal(await makeHandler().handle(note), "rejected");
+  const note = { message: message(order, "") };
+  assert.equal(await makeHandler().handle(note), "stale");
   client.call = call;
   assert.equal(await f.statusOf(order), CANCELLED);
   assert.deepEqual(await f.stock(product), stock);
@@ -474,12 +473,12 @@ test("a cancellation during the admin check prevents shipping on the first and l
   assert.equal(await makeHandler().handle(note), "duplicate");
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.equal(replies().length, 2);
-  assert.match(replies().at(-1), /окремий 📦/);
+  assert.match(replies().at(-1), /новіше рішення/);
 });
 
 test("a slow handler cannot undo another handler's terminal rejection after reopening", async () => {
   const order = await postedOrder();
-  const note = { message: message(order, "ok") };
+  const note = { message: message(order, "") };
   const call = client.call;
   const checking = Promise.withResolvers();
   const resume = Promise.withResolvers();
@@ -495,7 +494,7 @@ test("a slow handler cannot undo another handler's terminal rejection after reop
   await checking.promise;
   try {
     await f.updateOrder(order, { orderStatus: DONE });
-    assert.equal(await makeHandler().handle(note), "rejected");
+    assert.equal(await makeHandler().handle(note), "stale");
     await reopen(order);
   } finally {
     resume.resolve();
@@ -503,10 +502,10 @@ test("a slow handler cannot undo another handler's terminal rejection after reop
   assert.equal(await slow, "duplicate");
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.equal(replies().length, 1);
-  assert.match(replies()[0], /окремий 📦/);
+  assert.match(replies()[0], /новіше рішення/);
 });
 
-test("shipping notes respect closure on entry, retry temporary failures and keep denials terminal", async () => {
+test("standalone shipping respects a newer decision, retries temporary failures and keeps denials terminal", async () => {
   const order = await postedOrder();
   await f.updateOrder(order, { orderStatus: DONE });
   const call = client.call;
@@ -517,14 +516,14 @@ test("shipping notes respect closure on entry, retry temporary failures and keep
     }
     return call(method, params);
   };
-  const closed = { message: message(order, "ok") };
-  assert.equal(await handler.handle(closed), "rejected");
+  const closed = { message: message(order, "") };
+  assert.equal(await handler.handle(closed), "stale");
   assert.equal(await makeHandler().handle(closed), "duplicate");
-  const denied = { message: message(order, "ok", 502) };
+  const denied = { message: message(order, "", 502) };
   assert.equal(await handler.handle(denied), "denied");
   members[502] = "administrator";
-  assert.equal(await makeHandler().handle(denied), "duplicate");
-  const note = { message: message(order, "ok") };
+  assert.equal(await makeHandler().handle(denied), "denied");
+  const note = { message: message(order, "") };
   client.fail("getChatMember", new Error("temporary"));
   await assert.rejects(makeHandler().handle(note));
   client.fail("getChatMember", null);
@@ -574,14 +573,26 @@ test("shrinking away all registered slots clears the expected count and frees th
   assert.equal(await send(order, "3/3 " + ttn), "tracking");
 });
 
-test("notes still ship orders while malformed tracking commands are redacted and cannot ship", async () => {
+test("free notes mask tracking numbers and proposal codes even in mixed input", async () => {
   const order = await postedOrder();
-  const malformed = "note 2045 0000 0000 01";
-  assert.equal(await send(order, malformed), "rejected");
+  for (const text of [
+    "📦 20450000000001: 1 ще не відправлено", "📦 confirm tomorrow",
+    "📦 note 2045 0000 0000 01", "📦 note 2045-0000-0000-0", "📦 20450000000001 later",
+    "📦 confirm abcd1234abcd later", "📦 confrim abcdefabcdef", "📦 👍 000071334852190 check",
+    "see 📦 20450000000001", "✅\n📦 confirm 12ab1234abcd", "note 20450000000001", "20450000000001",
+  ]) {
+    const original = { ...message(order, ""), text };
+    assert.equal(await handler.handle({ message: original }), "note", text);
+    const saved = await strapi.db.query(ORDER_COMMENT_UID).findOne({ where: { messageId: original.message_id } });
+    assert.equal(saved.text, "[tracking]");
+    assert.ok(saved.summary.endsWith("[tracking]"));
+    assert.equal(saved.statusSet, null);
+    assert.equal(saved.commandState.outcome, undefined);
+  }
+  assert.equal(await send(order, "відправлено 2 посилки"), "note");
+  assert.deepEqual(replies(), []);
   assert.equal(await f.statusOf(order), PROCESSING);
-  const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({ where: { order: { id: order.id } } });
-  assert.equal(comments[0].text, "[tracking]");
-  assert.equal(await send(order, "відправлено 2 посилки"), "changed");
+  assert.equal(await send(order, ""), "changed");
   assert.equal(await f.statusOf(order), SHIPPED);
 });
 

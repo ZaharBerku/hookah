@@ -3,7 +3,7 @@
 const { ACTIVE, STATUS, advancesTracking, isClosed } = require("../api/order/utils/order-domain");
 const { hasNewerDecision, laterThan, messageKey, newerMessage, statusVersion } = require("../api/order/utils/order-decisions");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-pricing");
-const { isShippingNote, parseComment } = require("./commands");
+const { parseComment } = require("./commands");
 
 const PAYMENT_KINDS = ["payment", "partial-refund"];
 
@@ -14,18 +14,19 @@ const kindOf = (command) => {
 };
 
 const editedBeforeClaim = (row, rows) => !row.is_edit && rows.some((other) => other.is_edit &&
-  other.message_id === row.message_id && (other.id < row.id || PAYMENT_KINDS.includes(row.kind)));
+  other.message_id === row.message_id);
 
 const commandFacts = ({ tracking, described, priorEdit, updateId }) => {
+  if (priorEdit) return { changesItems: false };
   if (tracking) return { kind: tracking.kind, slot: tracking.slot, positions: tracking.positions, token: tracking.token };
   const command = parseComment(described.text);
   if (command?.type === "items") {
-    const changesItems = !priorEdit && command.lines.length > 0;
+    const changesItems = command.lines.length > 0;
     if (!changesItems || command.kind !== "remove") return { changesItems };
     const event = { messageId: described.messageId, at: new Date(described.sentAt).getTime(), updateId };
     return { changesItems, removals: command.lines, event };
   }
-  return { status: command?.status, action: command?.action, shippingNote: isShippingNote(command, described.text) };
+  return { status: command?.status, action: command?.action };
 };
 
 const orderPositions = (order) => {
@@ -124,15 +125,13 @@ const pendingStatus = (saved, command, { order, comments }) => {
   if (current && current !== saved && current.statusSet === order.orderStatus && current.commandState?.decision) {
     if (laterThan(current, savedEvent(saved))) return;
   }
-  const effective = saved.editedAt ? commandFacts({ described: saved }) : command;
-  if (effective?.shippingNote && isClosed(saved.commandState?.expected?.status)) return;
-  return effective;
+  return saved.editedAt ? commandFacts({ described: saved }) : command;
 };
 
 const rememberStatus = (saved, command, pending, dependencies) => {
   const { order, trackingPaused } = dependencies;
   const effective = pendingStatus(saved, command, dependencies);
-  if (!effective?.status || (effective.shippingNote && isClosed(order?.orderStatus))) return;
+  if (!effective?.status) return;
   const current = pending.trackingStatus ?? order?.orderStatus;
   const next = effective.status;
   if (next !== current) {
@@ -191,12 +190,12 @@ const selectNext = (rows, target, now, dependencies) => {
   const active = rows.filter((row) => row.owner && row.ready_at > now);
   const direct = rows.find((row) => row.id === target);
   const originals = new Map(rows.filter((row) => !row.is_edit).map((row) => [row.message_id, row]));
-  // Row ids identify edits admitted before the original. Drain those edits in Telegram order.
+  // Save all pending edits before deciding which status the original can apply.
   const corrections = new Map();
   for (const row of rows) {
     if (!row.is_edit) continue;
     const original = originals.get(row.message_id);
-    if (original?.kind === "status" && row.id < original.id && !corrections.has(original)) {
+    if (original && !corrections.has(original)) {
       corrections.set(original, row);
     }
   }
@@ -211,7 +210,7 @@ const selectNext = (rows, target, now, dependencies) => {
   const pending = { positions: new Set(), registrations: new Set() };
   for (const row of rows) {
     const correction = corrections.get(row);
-    if (correction) {
+    if (row.kind === "status" && correction) {
       if (correction.ready_at <= now || correction === direct) return correction;
       continue;
     }
@@ -225,7 +224,7 @@ const selectNext = (rows, target, now, dependencies) => {
     } else if (ready && !needsEarlierCommand(row, command, pending, dependencies)) {
       return row;
     }
-    remember(row, command, pending, dependencies);
+    if (!correction) remember(row, command, pending, dependencies);
   }
 };
 

@@ -323,7 +323,7 @@ const buildOrderItems = (items, promocode) =>
 const priceAddedItems = async (strapi, requested, row, orders, trx) => {
   const terms = parseOrderItems(row[orders.columns.promoTerms]);
   const { rows, matches } = await matchItems(strapi, requested, {
-    canUseOdId: ({ compositeId }) => !/x\d+$/i.test(compositeId),
+    canUseOdId: ({ compositeId }) => !/[x\u0445]\d*$/iu.test(compositeId),
     lock: Boolean(terms),
   });
   const productProblems = matches

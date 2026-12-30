@@ -760,10 +760,13 @@ Tracking comments use a placeholder in the order history.
   removal to finish before adding a product by link or restoring a position with `➕`.
   Check the order in Strapi and wait for recovery. Do not resend `➕`. Each comment counts as a
   separate command and can add the product twice.
-- Telegram timestamps and update IDs distinguish status corrections, including edits in the same
-  second. Without IDs some same-second edits are indistinguishable. An edit cannot apply a new
-  payment, item or tracking command. If the bot refuses an edited command, check the order and
-  send the intended change in a fresh comment.
+- Before a command commits, an edit can only correct an exact status to another exact status.
+  The bot uses the latest correction, even while it checks permissions or waits to retry. Changing
+  a status to a note or a different kind of command stops the original. Editing a payment, item
+  or tracking command stops both versions. After commit, edits cannot undo those operations.
+  Only the active status comment can correct an existing status. Telegram timestamps and update
+  IDs distinguish edits in the same second. Without IDs some edits are indistinguishable.
+  Check the order after a refusal and send the intended command in a new comment.
 - Incoming work expires after 24 hours. Exhaustion or expiry clears the payload and leaves a
   duplicate marker for another 24 hours. Each cleanup pass retires up to 100 expired payloads and
   removes up to 100 expired markers. Older versions may already have discarded evidence of an edit.
@@ -839,22 +842,26 @@ Preserve the private `order_telegram_pins` table across restarts. It records the
 
 ### Commands in the order comments
 
-Only group administrators can run commands; anyone else gets a reply and nothing changes. A command is the emoji at the start of a new comment. Positions are the 1-based item numbers of the order's first posts (`1️⃣`, `2️⃣`, …); `№` or `#` before a number is accepted, and `х2` (Latin or Cyrillic `x`, `×` or `*`) after a position limits the quantity. Numbers can also be typed as the keycap emoji the post uses (`1️⃣0️⃣` or `🔟` is position 10) or in other Unicode digits. Text after the positions is a free note. A quantity of 0 or of three or more digits rejects the whole command, and so do more than 20 positions.
+Only group administrators can run commands. Send one complete command in a new comment or media caption. Surrounding whitespace, a presentation selector and one skin tone on `👌` are allowed. Extra words, a second command or another line of text make the message a note. The bot gives notes no reaction or reply. Editing a note cannot turn it into a command. Send a fresh comment instead. A malformed number, position or quantity can trigger an error reply.
+
+Use the position numbers on the original order posts. `№` and `#` are optional. Keycaps (`1️⃣0️⃣` or `🔟` for 10) and other decimal digits work too. Separate up to 20 positions with spaces or commas. To limit a position to two units, use `➖ 3 ✖️ 2`. The bot also accepts `×`, `*` and Latin or Cyrillic `x` in either case. A zero, a missing quantity after a multiplier, a quantity over two digits, a stray separator or extra punctuation invalidates the entire list.
 
 | Comment | What it does | Stock |
 | --- | --- | --- |
 | `🔄`, `👌`, `📦`, `✅` | Sets `В обробці`, `Підтверджено` (the client confirmed the order, it is not shipped yet), `Відправлено` or `Виконано` and clears the cancel reason. | Leaving `Скасовано` reserves the items again; without enough stock the status stays. |
 | `❌` | Cancels the order with the reason "клієнт відмовився". | Returns the reserved stock. |
-| `🚫` with no digits at all | Cancels the order with the reason "немає у постачальника". Any digit after `🚫`, even in a note, makes it an item command instead. | Sets every product of the order to 0 and holds it (see below); the reply lists the products that had stock on the site and how much. |
+| `🚫` alone | Cancels the order with the reason "немає у постачальника". | Sets every product of the order to 0 and holds it (see below); the reply lists the products that had stock on the site and how much. |
 | `➖ 3`, `➖ 3 х1` | Removes position 3, or one unit of it, as a client refusal. | Returns the removed units. |
 | `🚫 2`, `🚫 2 х1` | Removes position 2, or one unit of it, because the supplier is out. | Sets the product to 0 and holds it. |
 | `➕ 3`, `➕ 3 х1` | Restores what was removed from position 3, latest removal first. | Reserves the restored units again when they had been returned; nothing is restored without enough stock. |
-| `💳` | Marks the order as paid in full and clears any refund. `💳 ні` clears both marks. | Unchanged. |
-| `💸`, `💸 200` | Records that all the money, or 200 UAH in total, went back to the client. A new amount replaces the earlier one. `💸 ні` clears the refund. | Unchanged. |
+| `💳` | Marks the order as paid in full and clears any refund. `💳↩️` clears both marks. | Unchanged. |
+| `💸`, `💸 200` | Records that all the money, or 200 UAH in total, went back to the client. A new amount replaces the earlier one. `💸↩️` clears the refund. | Unchanged. |
 
-Payment commands never change the status, the items or the tracking. Text after them is a free note, but `💳` followed by a number is refused because partial prepayments are not tracked, and `💸` accepts one amount in whole hryvnias (`200`, `200 грн`, `1 500 ₴`) and no other number in the note. A note with a negation (`не`, `ні`, `немає`) is refused as unclear, except a command that starts with `ні` and a bare `💳 не оплачено`, which works like `💳 ні`. A partial refund needs an order that is paid, completed or already refunded, and not cancelled, and cannot exceed the total; an amount equal to the total is a full refund. A full refund works in any status. Editing a comment never runs a payment command. The first line of the post shows `💳 оплачено`, `💸 гроші повернуто` or `💸 повернено 200 грн`. Cancelling a paid order gets a reminder to return the money. The marks live in `paid`, `refund` and `refundAmount` of the order, are read-only in the admin panel and are dropped from every create or update request.
+Payment commands leave the status, items and tracking unchanged. Use `💳` alone for payment. The bot refuses partial prepayments. A partial refund takes one positive amount in whole hryvnias (`200`, `200 грн`, `1 500 ₴`). Zero never clears a mark. The exact commands `💳 ні` and `💸 ні` still work as undo. Phrases such as `💳 не оплачено` or `💸 200 грн за колбу` are notes. A partial refund needs an order that is paid, completed or already refunded, and not cancelled, and cannot exceed the total; an amount equal to the total is a full refund. A full refund works in any status. Editing a comment never runs a payment command. The first line of the post shows `💳 оплачено`, `💸 гроші повернуто` or `💸 повернено 200 грн`. Cancelling a paid order gets a reminder to return the money. The marks live in `paid`, `refund` and `refundAmount` of the order, are read-only in the admin panel and are dropped from every create or update request.
 
-Several positions fit in one comment (`➖ 1 3 х2`). A command is all or nothing: if any position is unknown, already removed or asks for more than is left, nothing changes and the reply lists the problems. A removal of everything that is left cancels the order instead, as `❌` for `➖` and as `🚫` for `🚫`, and the reply says so. `❌` or `🚫` on an order that is already cancelled only changes its reason; stock does not move, and the reply says so. Item commands need an order that is not cancelled. A successful item command gets 👍 and a reply with the changed positions and the new total; the order posts strike out removed positions, show reduced quantities and the new totals. Every item change is stored as an `order-change` record with the position, quantity, reason, author, comment and stock effect (a removal that empties the order becomes a cancel and writes none), and the original items are kept in `originalItems`. When `🚫` sets a product to 0, its line in the reply ends with "(на сайті було N)" when the product had N > 0 on the site, and the `order-change` record keeps that number in `stockBefore`, so the stock can be put back by hand if the command was a mistake. When no product matches a line, its stock is not changed and the reply names the line so stock can be fixed by hand. Edits of a comment never run an item command, and a redelivered comment is applied once.
+To add products by link, use `➕ <product URL>` or `➕ <product URL> ✖️ 2`. Leave a space before the multiplier. A product slug ending in Latin or Cyrillic `x`, with or without digits, must match the catalog exactly. Separate links with spaces, commas or semicolons. Keep links and position numbers in separate commands.
+
+Several positions fit in one comment (`➖ 1 3 х2`). If any position is unknown, already removed or asks for more than is left, nothing changes and the reply lists the problems. A removal of everything that is left cancels the order instead, as `❌` for `➖` and as `🚫` for `🚫`, and the reply says so. `❌` or `🚫` on an order that is already cancelled only changes its reason; stock does not move, and the reply says so. Item commands need an order that is not cancelled. A successful item command gets 👍 and a reply with the changed positions and the new total; the order posts strike out removed positions, show reduced quantities and the new totals. Every item change is stored as an `order-change` record with the position, quantity, reason, author, comment and stock effect (a removal that empties the order becomes a cancel and writes none), and the original items are kept in `originalItems`. When `🚫` sets a product to 0, its line in the reply ends with "(на сайті було N)" when the product had N > 0 on the site, and the `order-change` record keeps that number in `stockBefore`, so the stock can be put back by hand if the command was a mistake. When no product matches a line, its stock is not changed and the reply names the line so stock can be fixed by hand. Edits of a comment never run an item command, and a redelivered comment is applied once.
 
 A product set to 0 by `🚫` keeps a restock hold for seven days in `restockHeldUntil`. Supplier watch keeps its stock at zero during the hold and shows the hold in the MCP report. Any stock change made by hand in the admin panel ends the hold.
 
@@ -883,11 +890,11 @@ Known limits:
 
 The Strapi HTTP process checks open orders at startup and every 15 minutes when polling is enabled. Private tracking tables live outside the public order schema. Telegram commands work with polling disabled. Only `live` mode sends shipment warnings and accepts button decisions.
 
-**Manual status commands take priority.** An administrator can ship an active order with `📦` or a shipping note such as `📦 відправлено о 14:30`, or complete it with `✅`. The usual stock, payment and report rules apply. Shipping leaves an open question actionable. Completion or cancellation invalidates the buttons. A manual status never approves the address or records a carrier receipt.
+**Manual status commands take priority.** An administrator can ship an order with `📦` alone or complete it with `✅` alone. A note such as `📦 відправлено о 14:30` leaves both the status and any open address question unchanged. The usual stock, payment and report rules apply. Shipping leaves an open question actionable. Completion or cancellation invalidates the buttons. A manual status never approves the address or records a carrier receipt.
 
 In live mode, after a successful command the bot gives 👍 and attempts one reminder for the first applicable issue in this order. It checks for a conflicting name or phone, a deleted waybill, a waybill created before the order, a delivery mismatch, a redirect on hold, an unanswered address question and a reserved slot awaiting a replacement. This also applies to a repeated status on an active order. A lost reminder does not undo the command. Telegram redelivery sends no second reminder.
 
-On a completed or cancelled order, the bot saves a shipping note and explains how to reopen with a bare `📦`. Successful reopening includes the reminder if an issue remains. Repeating `✅` on a completed order sends no reminder. The order lock protects the decision, including a refusal. Replaying the message after reopening cannot apply a rejected note. Temporary failures remain retryable.
+A standalone `📦` can reopen a completed or cancelled order. The bot includes the reminder if an issue remains. Repeating `✅` on a completed order sends no reminder. The order lock protects the decision, including a refusal. Replaying the message after reopening cannot apply a rejected command. Temporary failures remain retryable.
 
 | Server setting | Effect |
 | --- | --- |

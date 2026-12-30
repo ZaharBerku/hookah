@@ -989,6 +989,27 @@ const manualStatus = async (flow, text, status, reason) => {
   return id;
 };
 
+test("free notes, captions and replays leave a pending address decision actionable", async () => {
+  const flow = await openReviewInDiscussion();
+  const review = await current(flow);
+  const before = await f.orderRow(flow);
+  const tracked = await readTracking(f.db, flow.id);
+  const callCount = client.calls.length;
+  for (const text of ["📦 відправлено о 14:30", "✅ ще не отримано", "🚫 1шт", "💳 не оплачено", "📦 ✅"]) {
+    const message_id = next();
+    const message = { message_id, message_thread_id: flow.thread, chat, date, from: user(101), caption: text, photo: [] };
+    await post({ message });
+    await post({ edited_message: { ...message, caption: "✅", edit_date: date + 1 } });
+    await post({ message });
+  }
+  assert.equal(client.calls.length, callCount);
+  assert.deepEqual(await f.orderRow(flow), before);
+  assert.deepEqual(await readTracking(f.db, flow.id), tracked);
+  assert.deepEqual(await current(flow), review);
+  await click(flow, "yes");
+  assert.equal((await current(flow)).decision.action, "yes");
+});
+
 test("manual status keeps stock and reporting intact and fences an older poll during address review", async (t) => {
   const product = await f.createProduct({ name: "Coal", stock: 4 });
   const existing = await f.createOrder([{ compositeId: product.compositeId, quantity: 1 }], {
@@ -1008,7 +1029,7 @@ test("manual status keeps stock and reporting intact and fences an older poll du
   const poll = refreshTracking(strapi, flow.id);
   try {
     await waitFor(() => requests.length === 2, "carrier check before shipping");
-    await manualStatus(flow, "📦 відправлено о 14:30", SHIPPED, /адрес/);
+    await manualStatus(flow, "📦", SHIPPED, /адрес/);
     assert.equal((await current(flow)).decision, null);
     await waitFor(() => sheet.cell("Доходи", "H2") === SHIPPED, "shipment report");
     assert.equal(sheet.cell("Доходи", "I2"), "Перевірити");
@@ -1044,8 +1065,9 @@ test("manual status leaves the question actionable after shipping and warns once
   const done = await manualStatus(flow, "✅", DONE, /Потрібна нова ТТН/);
   assert.deepEqual(calls("setMessageReaction").map((reaction) => reaction.message_id), [shipped, same, done]);
   await flow.say("✅");
+  const messages = calls("sendMessage").length;
   await flow.say("📦 відправлено о 14:30");
-  assert.match(calls("sendMessage").at(-1).text, /Замовлення закрите/);
+  assert.equal(calls("sendMessage").length, messages);
   assert.deepEqual(targets(), [flow.commentId, shipped, same, done]);
   assert.equal(await f.statusOf(flow), DONE);
   assert.equal((await current(flow)).decision.action, "no");
@@ -1067,7 +1089,7 @@ test("manual status can ship after rejection without a number and a failed comma
   assert.equal(calls("setMessageReaction").length, 0);
   assert.deepEqual(targets(), [flow.commentId]);
   await f.orders().where({ id: flow.id }).update({ stock_reserved: true, order: JSON.stringify(items) });
-  await manualStatus(flow, "📦 відправлено о 14:30", SHIPPED, /Потрібна нова ТТН/);
+  await manualStatus(flow, "📦", SHIPPED, /Потрібна нова ТТН/);
   assert.deepEqual((await readTracking(f.db, flow.id)).shipments, []);
 });
 

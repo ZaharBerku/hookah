@@ -1,7 +1,6 @@
 "use strict";
 
 const ttnLabel = /^ТТН\s+/iu;
-const resumeLayout = /^ку[іы]гьу$/iu;
 const novaName = "Нова пошта";
 const cityPrefix = /^(?:м|місто|г|город|с|село|смт|с-ще|сел|селище)(?:\.\s*|\s+)/iu;
 const cityLabel = /^(?!невідомо$|немає даних$|unknown$)[а-яіїєґa-z]+(?:[’'ʼ -][а-яіїєґa-z]+)*$/iu;
@@ -360,7 +359,6 @@ const replies = {
   invalidPositions: "Після двокрапки вкажи номери позицій або діапазони, наприклад «: 1-4, 7».",
   denied: "Змінювати ТТН можуть лише адміністратори групи.",
   closed: "Замовлення закрите. ТТН не змінено.",
-  closedNote: "Замовлення закрите. Щоб вручну поставити «Відправлено», напиши окремий 📦.",
   inactive: "Спершу встанови активний статус замовлення. Якщо клієнт підтвердив замовлення, напиши 👌, а потім додай ТТН.",
   occupied: "Місце зайняте. Для заміни напиши 📦 replace 1/2 номер зі своїм місцем і кількістю.",
   conflict: "Кількість посилок не збігається. Для зміни напиши 📦 total і нову кількість.",
@@ -396,6 +394,6 @@ const replies = {
 };
 
 module.exports = {
-  ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, isCityLabel, regionName, regions,
+  ttnLabel, replies, positionList, novaName, cityPrefix, isCityLabel, regionName, regions,
   warehousePoint, spellingVariant, redirectLabel, differentDeliveryBranch, statusConflict,
 };

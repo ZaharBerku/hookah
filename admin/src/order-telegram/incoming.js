@@ -9,6 +9,7 @@ const { COMMANDS, SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { inPostChannel } = require("./post-tables");
 const { parseComment } = require("./commands");
+const { containsTrackingData } = require("../order-tracking/commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
 const { exhaustedAttempts, nextAttempt, retryAt } = require("./incoming-retries");
 const { readOrderTelegramConfig } = require("./settings");
@@ -17,6 +18,7 @@ const RETENTION_MS = 24 * 60 * 60_000;
 const LEASE_MS = 60_000;
 const BATCH = 20;
 const CLAIM_LOCK = 815_200_407;
+const EVENT_ORDER = ["event_at", "update_id", "message_id", "id"];
 
 const hash = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 const scopeOf = ({ botToken, channelId, groupId }) =>
@@ -101,8 +103,24 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
   const keyFor = (postId, { channel, thread, described }, edit) =>
     hash([scope, postId, channel, thread, described.messageId, edit]);
 
-  const hasRequiredEdit = (postId, event, { editedAt, state, text }) => {
-    const edit = event.requiredEdit;
+  const latestEdit = (trx, postId, messageId) => jobs(trx)
+    .where({ scope, post_id: postId, message_id: messageId, is_edit: true })
+    .orderBy("event_at", "desc").orderBy("update_id", "desc").orderBy("id", "desc")
+    .first("id", "event_at", "update_id", "event_key", "expires_at", trx.raw("payload is not null as live"));
+
+  const revisionOf = (edit) => edit && ({
+    id: edit.id, at: Number(edit.event_at), updateId: edit.update_id == null ? null : Number(edit.update_id),
+    key: edit.update_id == null ? edit.event_key : undefined,
+  });
+
+  const requiredRevision = (original, latest) => {
+    if (!original || latest?.at > original.at) return latest;
+    if (!latest || latest.at < original.at) return original;
+    if (latest.updateId != null && original.updateId != null) return latest.updateId > original.updateId ? latest : original;
+    return latest.id > original.id ? latest : original;
+  };
+
+  const hasRequiredEdit = (postId, event, { editedAt, state, text }, edit) => {
     if (!edit) return true;
     if (editedAt !== edit.at) return editedAt > edit.at;
     if (edit.updateId == null) return keyFor(postId, event, [editedAt, hash(text)]) === edit.key;
@@ -130,26 +148,20 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const revision = isEdit ? [editedAt?.getTime(), updateId ?? hash(text)] : null;
     const data = { ...event, channel };
     const eventKey = keyFor(post.id, data, revision);
-    if (isEdit) {
-      // Serialize admission with the retry's final check for edits.
-      await jobs(trx).where({ event_key: keyFor(post.id, data, null) })
-        .whereIn("kind", PAYMENT_KINDS).forUpdate().first("id");
-    }
     const command = parseComment(text);
-    if (!isEdit && command) {
+    if (isEdit) {
+      // Match the claim lock order. The decision holds its inbox row through the business commit.
+      await jobs(trx).where({ scope, post_id: post.id, message_id: messageId })
+        .whereNotNull("payload").orderBy(EVENT_ORDER).forUpdate().select("id");
+    } else if (command) {
       // The original can outlive both the correction and its retired row.
-      const edits = jobs(trx).where({ scope, post_id: post.id, message_id: messageId, is_edit: true });
-      if (command.type === "status") {
-        const edit = await edits.orderBy("event_at", "desc").orderBy("update_id", "desc").orderBy("id", "desc")
-          .first("event_at", "update_id", "event_key");
-        if (edit) data.requiredEdit = {
-          at: Number(edit.event_at), updateId: edit.update_id, key: edit.update_id == null ? edit.event_key : undefined,
-        };
-      } else if (await edits.first("id")) data.priorEdit = true;
+      const edit = await latestEdit(trx, post.id, messageId);
+      if (command.type === "status") data.requiredEdit = revisionOf(edit);
+      else if (edit) data.priorEdit = true;
     }
-    if (command?.type === "tracking") {
+    if (command?.type === "tracking" || (!command && containsTrackingData(text))) {
       data.described = { ...described, text: "[tracking]" };
-      data.tracking = command;
+      if (command) data.tracking = command;
     }
     const positions = !isEdit && command?.type === "items" && command.kind !== "add"
       ? command.lines.map(({ position }) => position) : [];
@@ -265,7 +277,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       .whereIn("post_id", links(trx).where(orderKey, orderId).select(postKey))
       .where((q) => q.whereNull("order_id").orWhere("order_id", orderId));
     const rows = await pending().where("expires_at", ">", now).forUpdate()
-      .orderBy(["event_at", "update_id", "message_id", "id"])
+      .orderBy(EVENT_ORDER)
       .select("id", "kind", "positions", "owner", "message_id", "is_edit", "deferred", "ready_at", "denied");
     if (visit && rows.length) {
       // Move visited orders behind unvisited work even when every due row is blocked.
@@ -293,7 +305,8 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     };
     if (!row.order_id) changes.expected = await version(trx, orderId, row.created_at);
     await jobs(trx).where({ id: row.id }).update(changes);
-    return { ...row, ...changes, scheduledAt, editedBeforeClaim: editedBeforeClaim(row, rows) };
+    const edit = !row.is_edit && row.kind !== "note" && await latestEdit(trx, row.post_id, row.message_id);
+    return { ...row, ...changes, scheduledAt, edit };
   });
 
   const currentScope = () => {
@@ -327,14 +340,30 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       if (!live || live.ready_at <= Date.now() || live.expires_at <= Date.now()) throw new LostClaim();
       if (!await boundPost(trx, row, event)) throw new UnlinkedPost();
     };
+    const finish = (trx, outcome) => {
+      // Without update ids, a replay of a superseded same-second status looks like a fresh edit.
+      if (row.is_edit && row.kind === "status" && row.update_id == null && outcome === "note") {
+        return owned(trx).update(retired());
+      }
+      return owned(trx).delete();
+    };
     let committed = false;
     const commit = async (work) => {
       let transaction;
       const result = await strapi.db.transaction(async ({ trx }) => {
         transaction = trx;
         await check(trx);
-        const result = await work(trx);
-        await owned(trx).delete();
+        const edit = await latestEdit(trx, row.post_id, row.message_id);
+        if (!row.is_edit && edit && (edit.id !== row.edit?.id ||
+          (row.kind === "status" && edit.live && edit.expires_at > Date.now()))) {
+          // A revision arrived during authorization. Yield to it without spending a retry.
+          await owned(trx).update({
+            owner: null, deferred: true, ready_at: 0, attempts: row.attempts - (row.scheduledAt ? 0 : 1),
+          });
+          return;
+        }
+        const result = row.is_edit && edit?.id !== id ? { outcome: "note" } : await work(trx);
+        await finish(trx, result?.outcome);
         return result;
       });
       await transaction.executionPromise;
@@ -343,10 +372,9 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     };
     const context = {
       check, commit, refresh: row.deferred, denied: row.denied,
-      editedBeforeClaim: row.editedBeforeClaim || event.priorEdit === true,
-      hasRequiredEdit: (comment) => hasRequiredEdit(row.post_id, event, comment),
-      editedOnRetry: async (trx) => row.deferred && Boolean(await jobs(trx)
-        .where({ scope, post_id: row.post_id, message_id: row.message_id, is_edit: true }).first("id")),
+      editedBeforeClaim: Boolean(row.edit) || event.priorEdit === true,
+      hasRequiredEdit: (comment) => hasRequiredEdit(row.post_id, event, comment,
+        requiredRevision(event.requiredEdit, revisionOf(row.edit))),
       async deny() {
         if (!(await owned().where("ready_at", ">", Date.now()).update({ denied: true }))) throw new LostClaim();
       },
@@ -360,12 +388,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const { described } = event;
     for (const key of ["sentAt", "editedAt"]) if (described[key]) described[key] = new Date(described[key]);
     const outcome = await processComment(orderId, event, context);
-    if (!committed) {
-      // Without update ids, a replay of a superseded same-second status looks like a fresh edit.
-      if (row.is_edit && row.kind === "status" && row.update_id == null && outcome === "note") {
-        await owned().update(retired());
-      } else await owned().delete();
-    }
+    if (!committed) await finish(db, outcome);
     return outcome;
   };
 

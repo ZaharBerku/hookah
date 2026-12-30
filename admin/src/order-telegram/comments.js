@@ -4,6 +4,7 @@ const { randomBytes, randomUUID } = require("node:crypto");
 const { senderOf } = require("../telegram/sender");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID } = require("./content-types");
 const { formatTime } = require("./status");
+const { parseComment } = require("./commands");
 
 const MEDIA_KINDS = [
   "photo",
@@ -161,6 +162,9 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, che
     state.decision = saved?.decision;
     if (!state.decision && row[c.statusSet]) {
       state.decision = { at: storedAt || new Date(row[c.sentAt]).getTime(), updateId: saved?.updateId };
+    }
+    if (!storedAt && row[c.statusSet] && !state.decision.emptied && parseComment(previousText)?.type === "items") {
+      state.decision.emptied = true;
     }
     changes[c.commandState] = JSON.stringify(state);
     await t.comments(trx).where("id", row.id).update(changes);

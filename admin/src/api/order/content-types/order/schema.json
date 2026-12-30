@@ -42,6 +42,14 @@
         "edit": {
           "editable": false
         }
+      },
+      "deliveryLossChangedAt": {
+        "edit": { "visible": false, "editable": false },
+        "list": { "searchable": false, "sortable": false }
+      },
+      "deliveryLossMessageId": {
+        "edit": { "visible": false, "editable": false },
+        "list": { "searchable": false, "sortable": false }
       }
     }
   },

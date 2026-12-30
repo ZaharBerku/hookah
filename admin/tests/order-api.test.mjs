@@ -1345,6 +1345,18 @@ describe("admin edits through the Content Manager and MCP", () => {
     assert.deepEqual(await f.stock(bamboo), [4, 4, 4, 4]);
   });
 
+  test("the order form shows the delivery loss read-only and has no control for the stamps of its last command", async () => {
+    const form = await request(`/content-manager/content-types/${ORDER_UID}/configuration`, { token: adminToken, method: "GET" });
+    assert.equal(form.status, 200, form.text);
+    const { metadatas, layouts } = form.body.data.contentType;
+    assert.deepEqual([metadatas.deliveryLoss.edit.visible, metadatas.deliveryLoss.edit.editable], [true, false]);
+    for (const field of ["deliveryLossChangedAt", "deliveryLossMessageId"]) {
+      assert.deepEqual([metadatas[field].edit.visible, metadatas[field].edit.editable], [false, false], field);
+      assert.deepEqual([metadatas[field].list.searchable, metadatas[field].list.sortable], [false, false], field);
+      assert.equal(layouts.list.includes(field), false, field);
+    }
+  });
+
   test("the Content Manager shows, sorts and filters the order status", async () => {
     const coal = await f.catalog.coal();
     const order = await f.createOrder(

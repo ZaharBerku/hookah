@@ -2383,6 +2383,23 @@ test("an older ↩️ cannot move the amount back after the newer comment is del
   assert.equal(await lossOf(order), null);
 });
 
+test("a ↩️ delivered again after its comment was deleted is not applied twice", async () => {
+  const order = await postedOrder();
+  for (const [text, amount] of [["↩️ 180", 180], ["↩️ ні", null]]) {
+    const update = say(order, text);
+    assert.equal(await handle(update), "payment");
+    const applied = await f.orderRow(order);
+    await strapi.db.query(ORDER_COMMENT_UID).delete({ where: { messageId: messageOf(update).message_id } });
+    client.calls.length = 0;
+    assert.equal(await handle(update, makeHandler()), "duplicate", text);
+    const row = await f.orderRow(order);
+    assert.equal(row.delivery_loss, amount);
+    assert.deepEqual(row.delivery_loss_changed_at, applied.delivery_loss_changed_at, text);
+    assert.deepEqual(replies(), [], text);
+    assert.deepEqual(callsOf("setMessageReaction"), [], text);
+  }
+});
+
 test("↩️ and ↩️ ні stamp the order with their message and the time they ran, however old the message is", async () => {
   const order = await postedOrder();
   const sentLongAgo = Math.floor(Date.now() / 1000) - 60 * 24 * 60 * 60;

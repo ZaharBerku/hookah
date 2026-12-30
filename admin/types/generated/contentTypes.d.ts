@@ -1705,6 +1705,20 @@ export interface ApiOrderOrder extends Struct.CollectionTypeSchema {
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
     deliveryLoss: Schema.Attribute.Integer;
+    deliveryLossChangedAt: Schema.Attribute.DateTime &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
+    deliveryLossMessageId: Schema.Attribute.BigInteger &
+      Schema.Attribute.Private &
+      Schema.Attribute.SetPluginOptions<{
+        'content-manager': {
+          visible: false;
+        };
+      }>;
     deliveryType: Schema.Attribute.Enumeration<['warehouse', 'courier']>;
     department: Schema.Attribute.Text;
     house: Schema.Attribute.String;

@@ -1,7 +1,7 @@
 "use strict";
 
 const { LOSS_SET } = require("./order-uk");
-const { newerMessage } = require("./order-decisions");
+const { messageKey, newerMessage } = require("./order-decisions");
 const { tableOf } = require("./order-stock");
 
 const MAX_DELIVERY_LOSS = 10_000;
@@ -10,8 +10,10 @@ const LOSS_ACTIONS = ["loss", "unloss", "invalid-loss"];
 const isDeliveryLoss = (command) => command?.type === "payment" && LOSS_ACTIONS.includes(command.action);
 
 const applyDeliveryLoss = async ({ trx, orders }, order, { action, amount }, messageId) => {
-  // The order names the last command applied, so a comment removed later cannot let an older one win.
-  if (newerMessage(order.deliveryLossMessageId, messageId)) return { outcome: "stale" };
+  // The order names the last command applied, so a removed comment lets no older one win and no repeat run twice.
+  const last = order.deliveryLossMessageId;
+  if (last != null && messageKey(last) === messageKey(messageId)) return { outcome: "duplicate" };
+  if (newerMessage(last, messageId)) return { outcome: "stale" };
   const refused = (refusal) => ({ outcome: "rejected", statusSet: "rejected", refusal });
   if (action === "invalid-loss") return refused("invalid");
   if (!Object.hasOwn(LOSS_SET, action)) throw new TypeError("Unknown delivery loss command");

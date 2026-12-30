@@ -94,6 +94,12 @@ test("the order keeps which ↩️ command set its delivery loss and when, hidde
   const hidden = { private: true, configurable: false, pluginOptions: { "content-manager": { visible: false } } };
   assert.deepEqual(orderSchema.attributes.deliveryLossChangedAt, { type: "datetime", ...hidden });
   assert.deepEqual(orderSchema.attributes.deliveryLossMessageId, { type: "biginteger", ...hidden });
+  for (const name of ["deliveryLossChangedAt", "deliveryLossMessageId"]) {
+    assert.deepEqual(orderSchema.config.metadatas[name], {
+      edit: { visible: false, editable: false },
+      list: { searchable: false, sortable: false },
+    }, name);
+  }
 });
 
 test("the item snapshot, the change log and the payment marks are read-only on the order form", () => {
@@ -104,8 +110,14 @@ test("the item snapshot, the change log and the payment marks are read-only on t
 
 test("the order form leaves the marks set from Telegram out of its patch", async () => {
   const { orderPatch } = await import("../src/admin/order-form.mjs");
-  const initial = { name: "Old", paid: null, refund: null, refundAmount: null, deliveryLoss: null };
-  const data = { name: "New", paid: true, refund: "full", refundAmount: 5, deliveryLoss: 180 };
+  const initial = {
+    name: "Old", paid: null, refund: null, refundAmount: null, deliveryLoss: null,
+    deliveryLossChangedAt: null, deliveryLossMessageId: null,
+  };
+  const data = {
+    name: "New", paid: true, refund: "full", refundAmount: 5, deliveryLoss: 180,
+    deliveryLossChangedAt: "2026-01-01T00:00:00.000Z", deliveryLossMessageId: "7",
+  };
   assert.deepEqual(orderPatch(initial, data), { name: "New" });
 });
 

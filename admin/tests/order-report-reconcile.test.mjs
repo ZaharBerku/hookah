@@ -94,6 +94,12 @@ const deferred = () => {
   return { promise, resolve };
 };
 
+const createOldOrders = async (count) => {
+  const orders = [];
+  for (let index = 0; index < count; index += 1) orders.push(await createOrder({ created: daysAgo(90) }));
+  return orders;
+};
+
 const SUMMARY = { total: 0, synced: 0, unchanged: 0, failed: 0, stopped: false };
 
 test("syncs orders created or updated within the window, oldest first, and pauses between them", async () => {
@@ -168,7 +174,7 @@ test("removal and restoration bring an old order back into sheet reconciliation"
 });
 
 test("a delivery loss recorded or cleared inside the window brings an old order back into sheet reconciliation", async () => {
-  const [recorded, cleared, outside] = await Promise.all([1, 2, 3].map(() => createOrder({ created: daysAgo(90) })));
+  const [recorded, cleared, outside] = await createOldOrders(3);
   const loss = (order, amount, changedAt) =>
     f.orders().where("id", order.id).update({ delivery_loss: amount, delivery_loss_changed_at: changedAt });
   await loss(recorded, 180, daysAgo(1));
@@ -183,6 +189,30 @@ test("a delivery loss recorded or cleared inside the window brings an old order 
   assert.equal(rows.get(recorded.id), 180);
   assert.ok(rows.has(cleared.id) && !rows.get(cleared.id));
 });
+
+for (const reconcileDays of [1, 2]) {
+  test(`a delivery loss saved while a nightly run was reading is reconciled by the next run, window setting ${reconcileDays}`, async () => {
+    const [recorded, cleared] = await createOldOrders(2);
+    const loss = (order, amount, changedAt) =>
+      f.orders().where("id", order.id).update({ delivery_loss: amount, delivery_loss_changed_at: changedAt });
+    await loss(cleared, 180, daysAgo(0.5));
+    const fake = createFakeSheet();
+    const nightly = (now) => reconcileOrders(strapi, { now, client: fake.client, pauseMs: 0 });
+
+    await withConfig({ reconcileDays }, async () => {
+      assert.deepEqual(await nightly(NOW), { ...SUMMARY, total: 1, synced: 1 });
+      // Both commands took their time just before that run read the orders and committed after it.
+      const stamped = new Date(NOW.getTime() - 7);
+      await loss(recorded, 180, stamped);
+      await loss(cleared, null, stamped);
+      assert.deepEqual(await nightly(new Date(NOW.getTime() + DAY_MS)), { ...SUMMARY, total: 2, synced: 2 });
+    });
+
+    const lossCell = (order) => fake.cell(INCOME, `Y${fake.findRow(INCOME, "B", order.id)}`);
+    assert.equal(lossCell(recorded), 180);
+    assert.ok(!lossCell(cleared));
+  });
+}
 
 test("one failing order is logged and the others are still synced", async () => {
   const first = await createOrder({ created: daysAgo(3) });

@@ -1,6 +1,8 @@
 import type { GuideId } from "./ids";
 import type { GuideMount } from "./mount";
 
+export type { GuideMount } from "./mount";
+
 export const GUIDE_RUNTIMES: Record<
   GuideId,
   () => Promise<{ mount: GuideMount }>

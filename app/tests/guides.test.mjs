@@ -208,6 +208,10 @@ test("the guide content is imported by server modules only", () => {
 
 test("each guide has a runtime made by the shared helper that mounts whole or not at all", async () => {
   assert.deepEqual(Object.keys(GUIDE_RUNTIMES), [...GUIDE_IDS]);
+  assert.match(
+    read("guides/runtimes.ts"),
+    /^export type \{ GuideMount \} from "\.\/mount";$/m
+  );
   for (const id of GUIDE_IDS) {
     const { mount } = await GUIDE_RUNTIMES[id]();
     assert.equal(mount, load(resolve(src, "guides", id, "runtime.ts")).mount);

@@ -117,6 +117,25 @@ test("the shared layer stays inside a guide and never resets a drawing", () => {
   }
 });
 
+test("the contents of a guide scroll in their own box in a window lower than the list", () => {
+  const [, menu] = read("guides/shell.css").match(
+    /\[data-guide\] nav\.toc \{([^}]*)\}/
+  );
+  const value = (property) =>
+    menu.match(new RegExp(`\\n  ${property}: ([^;]+);`))?.[1];
+  assert.equal(value("overflow-y"), "auto");
+  assert.equal(value("box-sizing"), "border-box");
+  assert.equal(value("max-height"), "calc(100vh - var(--guide-top) - 44px)");
+  // The room for a focus outline: the box grows by it, sticks higher by it and scrolls a link clear of it.
+  const [, room] = value("padding").match(/^(\d+px)$/);
+  assert.equal(value("margin"), `-${room}`);
+  assert.equal(value("scroll-padding"), room);
+  assert.equal(
+    value("--guide-top"),
+    `calc(var(--site-header-height, 80px) - ${room})`
+  );
+});
+
 test("a sticky block of a guide stays below the site header", () => {
   assert.ok(
     read("guides/shell.css").includes(

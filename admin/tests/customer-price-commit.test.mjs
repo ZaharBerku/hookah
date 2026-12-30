@@ -313,6 +313,60 @@ for (const replaced of ["document", "variant"]) {
   });
 }
 
+for (const edit of ["published color", "document", "name", "draft color", "price"]) {
+  test(`reopening a priced order checks the agreed variant under a change to ${edit}`, async () => {
+    const { f, strapi } = app;
+    const { order, coal, other, q, snapshot } = await changeFixture();
+    const { documentId, compositeId } = coal;
+    const original = await snapshot(1);
+    await f.updateOrder(order, { orderStatus: CANCELLED });
+    const before = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
+    const events = await strapi.db.query(EVENT).count();
+    if (edit === "document") {
+      await f.products().where({ document_id: documentId }).update({ document_id: "differentskudocument" });
+    } else {
+      const color = edit.endsWith("color") && await strapi.documents("api::color.color").create({
+        data: { name: edit, slug: edit.replace(" ", "-") }, status: "published",
+      });
+      const data = color ? { additionalInfo: [{ __component: "additional.color", colors: [color.documentId] }] }
+        : edit === "name" ? { name: "Renamed" } : { price: 620, purchasePrice: 400 };
+      for (const locale of ["uk", "ru"]) {
+        await strapi.documents("api::product.product").update({
+          documentId, locale, data, status: edit === "draft color" ? "draft" : "published",
+        });
+      }
+    }
+    assert.deepEqual(await f.stock(compositeId), Array(4).fill(20));
+    const reopen = () => f.updateOrder(order, { orderStatus: PROCESSING });
+    if (edit === "price" || edit === "draft color") {
+      await reopen();
+      assert.deepEqual(await f.stock(compositeId), Array(4).fill(18));
+      assert.equal((await snapshot(1)).quote.totalKop, q.totalKop);
+    } else {
+      await assert.rejects(reopen(), /new order/i);
+      assert.deepEqual(await f.stock(compositeId), Array(4).fill(20));
+      assert.deepEqual(await f.stock(other), Array(4).fill(20));
+      assert.deepEqual(await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } }), before);
+      assert.equal(await strapi.db.query(EVENT).count(), events);
+    }
+    assert.deepEqual(await snapshot(1), original);
+  });
+}
+
+test("reopening checks each active agreement before combining quantities of the same stock item", async () => {
+  const { f } = app;
+  const { order, other, propose, accept, approve, snapshot } = await changeFixture();
+  const { documentId, compositeId, odId } = other;
+  await f.products().where({ document_id: documentId, locale: "ru" }).update({ name: "Another variant" });
+  await approve(other);
+  await accept((await propose("add", [{ compositeId, odId, quantity: 1 }])).proposal);
+  const terms = (await snapshot(2)).privateTerms.lines.filter((line) => line.compositeId === compositeId);
+  assert.notEqual(terms[0].variantKey, terms[1].variantKey);
+  await f.updateOrder(order, { orderStatus: CANCELLED });
+  await assert.rejects(f.updateOrder(order, { orderStatus: PROCESSING }), /new order/i);
+  assert.deepEqual(await f.stock(other), Array(4).fill(20));
+});
+
 async function queueState(order) {
   const { loadActiveOrders } = await import("../src/order-telegram/active-pages.js");
   const active = await loadActiveOrders(app.strapi, new Date());

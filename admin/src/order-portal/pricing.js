@@ -1,6 +1,6 @@
 "use strict";
 
-const { buildOrderItems } = require("../api/order/utils/order-pricing");
+const { availableItems, buildOrderItems } = require("../api/order/utils/order-pricing");
 const { costTerms, costOrderItems } = require("../api/order/utils/order-cost");
 const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
 const { readProducts, isEligible } = require("../customer-account/eligibility");
@@ -29,6 +29,19 @@ async function variants(strapi, items, rows, trx) {
     const identity = product ?? rows.filter((row) => row.publishedAt && row.documentId === productDocumentId)
       .map((row) => [row.locale, row.name, row.compositeId, row.odId, row.category?.documentId]).sort();
     return { product, productDocumentId, eligibility, variantKey: hash(JSON.stringify(identity)) };
+  });
+}
+
+async function restorationProblems(strapi, { trx, row, orders }, sale, requested, options) {
+  const { productProblems, products, rows } = await availableItems(strapi, requested, row, orders, sale, options);
+  if (productProblems) return productProblems;
+  const current = await variants(strapi, products, rows, trx);
+  return current.flatMap(({ productDocumentId, variantKey }, i) => {
+    const { lineId, compositeId } = requested[i];
+    const original = sale.privateTerms.lines[lineId - 1];
+    return original?.lineId === lineId && original.compositeId === compositeId &&
+      original.productDocumentId === productDocumentId && original.variantKey === variantKey
+      ? [] : [{ compositeId, code: "changed" }];
   });
 }
 
@@ -260,4 +273,4 @@ function ordinaryPricing({ quote, order, privateTerms }) {
   };
 }
 
-module.exports = { inputs, variants, freezePromo, priceLines, summarize, selection, ruleTerms, agreement, addedPricing, revisedPricing, ordinaryPricing };
+module.exports = { inputs, restorationProblems, freezePromo, priceLines, summarize, selection, ruleTerms, agreement, addedPricing, revisedPricing, ordinaryPricing };

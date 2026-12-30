@@ -126,6 +126,8 @@ The packing panel appears for orders with personal at-cost items, recorded parce
 6. Verify reserved items and previous payments. If a contents check is required, resolve any holds and choose **Confirm contents** on the current confirmed revision before labeling. Recheck after corrections. Only the original signed-in buyer can request configured bank details for a checked transfer order with a balance. A refund due, hold or tracking blocks this option. The 24-hour unpaid reminder prompts a bank check. Settle transfers and overpayments before dispatch.
 7. Follow [tracking](README.md#nova-poshta-tracking) and [settlement](README.md#orders-with-an-agreed-price-snapshot) for partial delivery, reshipment and returns. Use `replace` to correct a label. Identify contents on each shipment. Reconcile receipts without counting reshipments twice. Record actual payment and refund increments in the sidebar. Reverse mistaken refunds before payments. Recheck the balance before collecting.
 
+For cancelled orders with a price snapshot, reopening reserves the agreed variants at their original prices even if catalog prices changed. If a published variant changes, including its color or either localized name, leave the order cancelled. Ask the buyer to confirm a new order with the current items and prices.
+
 ### Reconcile the report
 
 Orders and the payment ledger are authoritative. [Procurement drafts](README.md#the-buyers-packing-charge) use agreed charges. Analytics are best effort. A lost response followed by a guest session change can lose an event. Never repeat a sale or bypass access checks for analytics.

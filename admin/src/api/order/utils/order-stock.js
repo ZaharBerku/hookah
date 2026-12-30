@@ -11,10 +11,10 @@ const { stockChangeOfProducts } = require("../../../storefront/catalog-state");
 const { deliverStorefront } = require("../../../storefront/refresh");
 
 const { ORDER_UID, STATUS, isDispatched } = require("./order-domain");
-const { dispatchHeld } = require("../../../order-portal/fulfillment");
+const { currentSale, dispatchHeld } = require("../../../order-portal/fulfillment");
+const { restorationProblems } = require("../../../order-portal/pricing");
 const { statusIntent, statusActor } = require("./order-status");
 const { missingStock, clearMissingStock } = require("../../../order-portal/changes");
-const { readPricing } = require("../../../customer-account/pricing-snapshot");
 const { recordEdit, contactFields } = require("../../../order-portal/events");
 const { getTable, tableOf } = require("./order-tables");
 const {
@@ -478,6 +478,18 @@ const reserveStockForOrder = async (strapi, orderId) => {
   }
 };
 
+async function verifyReservation(strapi, context, sale) {
+  const lines = parseOrderItems(context.row[context.orders.columns.order]);
+  const active = new Map(sale.quote.lines.map((line) => [line.lineId, line]));
+  const matches = Array.isArray(lines) && lines.length === sale.quote.lines.length && lines.every((line) => {
+    const agreed = active.get(line?.lineId);
+    return agreed && agreed.compositeId === line.compositeId && agreed.quantity === line.quantity && active.delete(line.lineId);
+  });
+  if (!matches || (await restorationProblems(strapi, context, sale, lines, { checkStock: false })).length) {
+    throw invalidOrder("The agreed items have changed or are unavailable. Create a new order with the buyer's approval.");
+  }
+}
+
 const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) => {
   const nextStatus =
     typeof data.orderStatus === "string" ? data.orderStatus : undefined;
@@ -499,9 +511,9 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
     orderId,
     async ({ trx, row, orders, products, limitLockWait, onCommit }) => {
       const currentStatus = row[orders.columns.orderStatus];
-      const hasSale = row[orders.columns.checkoutVersion] === 2 && (hasItems || hasPromo) &&
-        await readPricing(strapi, row[orders.columns.documentId], row[orders.columns.contentRevision]);
-      const hasTerms = hasSale || row[orders.columns.promoTerms] != null;
+      const restoring = nextStatus !== undefined && nextStatus !== CANCELLED_STATUS && !isStockReserved(row, orders);
+      const sale = (hasItems || hasPromo || restoring) && await currentSale(strapi, { row, orders });
+      const hasTerms = sale || row[orders.columns.promoTerms] != null;
       if (hasTerms) {
         delete data.promocode;
         delete data.promocodeDiscount;
@@ -556,6 +568,7 @@ const syncOrderUpdate = async (strapi, where, data, onStatusChange, onRefresh) =
       if (nextStatus !== undefined) {
         const shouldHold = nextStatus !== CANCELLED_STATUS;
         const movesStock = isStockReserved(row, orders) !== shouldHold;
+        if (restoring && sale) await verifyReservation(strapi, { trx, row, orders }, sale);
         const moved = await moveStock(
           strapi, trx,
           products,

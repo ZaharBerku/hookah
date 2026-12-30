@@ -319,7 +319,7 @@ const buildOrderItems = (items, promocode) =>
     };
   });
 
-const availableItems = async (strapi, requested, row, orders, sale) => {
+const availableItems = async (strapi, requested, row, orders, sale, { checkStock = true } = {}) => {
   const terms = parseOrderItems(row[orders.columns.promoTerms]);
   const { rows, matches } = await matchItems(strapi, requested, {
     canUseOdId: ({ compositeId }) => !sale && !/x\d+$/i.test(compositeId),
@@ -334,7 +334,7 @@ const availableItems = async (strapi, requested, row, orders, sale) => {
   if (productProblems.length) return { productProblems };
 
   const products = matches.map(({ product, item }) => ({ product, quantity: item.quantity }));
-  if (sale) {
+  if (sale && checkStock) {
     const totals = new Map();
     for (const { product, quantity } of products) {
       const count = (totals.get(product.compositeId)?.quantity ?? 0) + quantity;

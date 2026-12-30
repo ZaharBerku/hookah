@@ -1,9 +1,8 @@
 "use strict";
 
 const { basketRefusal, currentSale } = require("../../../order-portal/fulfillment");
-const { availableItems } = require("./order-pricing");
 const { proposeChange, commitPricing, sameOffer, missingStock, saveMissingStock, applyShortages } = require("../../../order-portal/changes");
-const { revisedPricing, variants } = require("../../../order-portal/pricing");
+const { revisedPricing, restorationProblems } = require("../../../order-portal/pricing");
 const { recordChange } = require("../../../order-portal/events");
 const { isDeepStrictEqual } = require("node:util");
 const { lineAmountsKop, orderAmounts } = require("./order-amounts");
@@ -566,15 +565,8 @@ const changeOrderItems = async (
       }
       if (sale) {
         if (kind === "restore") {
-          const requested = records.map(({ line, quantity }) => stockItemOf(line, quantity));
-          const { productProblems, products, rows } = await availableItems(strapi, requested, row, orders, sale);
-          if (productProblems) return unavailable(productProblems);
-          const current = await variants(strapi, products, rows, trx);
-          const replaced = current.flatMap(({ productDocumentId, variantKey }, i) => {
-            const original = sale.privateTerms.lines[records[i].position - 1];
-            return original?.productDocumentId === productDocumentId && original.variantKey === variantKey
-              ? [] : [{ compositeId: requested[i].compositeId, code: "changed" }];
-          });
+          const requested = records.map(({ line, quantity, position }) => ({ ...stockItemOf(line, quantity), lineId: position }));
+          const replaced = await restorationProblems(strapi, context, sale, requested);
           if (replaced.length) return unavailable(replaced);
           if (reserved) for (const record of records) Object.assign(record, { stockEffect: "reserved", move: "reserve" });
         }

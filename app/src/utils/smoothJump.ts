@@ -70,9 +70,8 @@ const placeOf = (view: Window): Place => ({
 const nothingToEnd = () => {};
 let endSteps = nothingToEnd;
 
-// The browser's own smooth scroll cannot be stopped in step with a navigation and
-// goes on moving the next page. So the browser only says where to stop: the page
-// is put back and gets there in steps, one movement at a time.
+// The browser's own smooth scroll goes on moving the page a navigation leads to,
+// so the browser only says where to stop and the page gets there in steps.
 const stepTo = (view: Window, from: Place, to: Place): (() => void) => {
   const distance = Math.max(
     Math.abs(to.left - from.left),

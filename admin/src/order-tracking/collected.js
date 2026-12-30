@@ -39,10 +39,22 @@ function latestAssignments(parcels) {
   return owners;
 }
 
+function pendingLabel(current, previous) {
+  const next = { ...previous, ...current };
+  if (current.positions.length) delete next.unlisted;
+  else if (previous?.positions.length) {
+    next.positions = previous.positions;
+    next.unlisted = true;
+  }
+  return next;
+}
+
 function allocate(order, previous, shipments, complete, now) {
   const key = recipientKey(order);
   const prior = previous?.parcels ?? [];
-  const waiting = previous?.pending ?? [];
+  const waiting = (previous?.pending ?? []).filter((parcel) => !parcel.correction);
+  const corrections = new Map((previous?.pending ?? []).filter((parcel) => parcel.correction)
+    .map((parcel) => [parcel.reference, { ...parcel, slot: null }]));
   const reserved = new Set();
   for (const parcel of [...prior, ...waiting]) {
     reserved.add(parcel.reference);
@@ -86,11 +98,27 @@ function allocate(order, previous, shipments, complete, now) {
   }
 
   const known = prior.map((parcel) => follow(parcel, true));
+  // A corrected label cannot collect again, but it can still be carrying other goods.
+  for (const { reference, receivedAs } of known) {
+    const current = active.get(reference);
+    if (!current || reference === receivedAs) continue;
+    if (delivered.has(reference)) corrections.delete(reference);
+    else if (current.positions.length || current.uncertain || corrections.has(reference)) {
+      corrections.set(reference, { ...pendingLabel(current, corrections.get(reference)), correction: true });
+    }
+  }
   const assigned = new Set(prior.flatMap((parcel) => parcel.positions));
   const covered = new Set(previous?.positions?.filter((position) => !assigned.has(position)));
   for (const parcel of known) for (const position of parcel.positions) covered.add(position);
 
-  const remaining = [...waiting.map((parcel) => follow(parcel, false)), ...unmatched.values()];
+  const remaining = waiting.map((parcel) => follow(parcel, false));
+  for (const current of unmatched.values()) {
+    const next = pendingLabel(current, corrections.get(current.reference));
+    corrections.delete(current.reference);
+    delete next.correction;
+    remaining.push(next);
+  }
+  remaining.push(...corrections.values());
   const owners = latestAssignments(remaining);
   const fresh = [];
   const pending = [];

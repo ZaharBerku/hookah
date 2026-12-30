@@ -1376,6 +1376,46 @@ async function expectReassignment(sale, { before = [], amounts, due, margin, cou
   assert.deepEqual(await collections(sale), amounts);
 }
 
+for (const [scenario, code, held] of [
+  ["other goods", 5, true], ["old list", 5, true], ["moving without a list", 5, true],
+  ["unused", 1, false], ["covered goods", 5, false], ["reassigned", 5, false],
+  ["no new label", null, false], ["replacement", 5, true], ["return", 105, true],
+]) {
+  test("a reused received slot preserves evidence for " + scenario, async () => {
+    const sale = await reassignment();
+    const { id, numbers: [b, a], third, other, coal, pod, position, add, confirm } = sale;
+    if (scenario === "old list") {
+      await add("2/2", a, other);
+      await observe(id, [5]);
+      await confirm("remove 2");
+    }
+    await add("1/2", b, other);
+    await add("2/2", a);
+    await observe(id, [9, 5]);
+    assert.deepEqual(await collections(sale), [45000]);
+    if (scenario === "replacement") {
+      await confirm(`replace 1/2 ${third}:${position(coal)},${position(pod)}`);
+    } else {
+      await confirm("remove 1");
+      if (code) {
+        const items = scenario === "covered goods" ? [other] :
+          ["moving without a list", "unused"].includes(scenario) ? [] : [coal, pod];
+        await add("1/2", third, ...items);
+      }
+    }
+    if (code) {
+      await observe(id, [code, 5]);
+      await confirm("remove 1");
+    }
+    await confirm("remove 2");
+    await add("1/1", a, ...(scenario === "reassigned" ? [coal, pod] : []));
+    await expectReassignment(sale, {
+      before: [45000], amounts: held ? [45000] : [45000, 95200],
+      due: held ? 95200 : 0, margin: held ? 78.5 : undefined, count: 1,
+    });
+  });
+}
+
 for (const [code, afterRemoval] of [[105, false], [5, true]]) {
   test(`reassigned goods cannot explain a removed unlisted shipment, carrier code ${code}, assigned after removal ${afterRemoval}`, async () => {
     const sale = await reassignment();

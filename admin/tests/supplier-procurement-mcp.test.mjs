@@ -866,7 +866,7 @@ const PACKING_WORDS = /грн|пакуван|покуп|виторг|марж|PR
 const paidLines = (text) => linesWith(text, /^Плата покупця за пакування: /);
 const sumsOf = ({ totals: t }) => [t.revenueKop, t.purchaseKop, t.marginKop, t.packingKop, t.afterPackingKop];
 
-test("procurement MCP shows the packing the buyer paid once for the order", { skip: SKIP_REASON }, async (t) => {
+test("procurement MCP shows the agreed packing charge once per order", { skip: SKIP_REASON }, async (t) => {
   const { lineAmountsKop, orderAmounts, packingKopOf } = require("../src/api/order/utils/order-amounts.js");
   const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
   const { REASON: REMOVAL } = require("../src/order-telegram/texts.js");
@@ -1273,13 +1273,13 @@ test("procurement MCP keeps a pending composition notice out of dealer blocks an
   } });
   const current = await draftOf(order);
   assert.deepEqual(current.order, { ...original, warnings: ["composition-pending"] });
-  assert.equal(linesWith(current.text, /змін[аи] складу.*погоджен/iu).length, 1);
+  assert.equal(linesWith(current.text, /зміну складу.*не погоджено.*менеджером/iu).length, 1);
   assert.doesNotMatch(current.text, /composition-pending/);
   await row().update({ status: CONFIRMED });
   const list = await prepared({ confirmedUndated: true });
   assert.deepEqual(list.structuredContent.undated.find(({ orderId }) => orderId === order.id),
     { orderId: order.id, status: CONFIRMED, reason: "confirmation-undated" });
-  assert.doesNotMatch(JSON.stringify(list), /composition-pending|змін[аи] складу/iu);
+  assert.doesNotMatch(JSON.stringify(list), /composition-pending|змін[аиу] складу/iu);
   await row().update({ status: PROCESSING, revision: 4 });
   assert.deepEqual((await draftOf(order)).order, original);
 });

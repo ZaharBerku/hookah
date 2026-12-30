@@ -237,10 +237,9 @@ const goodsTotals = ({ revenue, purchase, cost, margin }) => {
   };
 };
 
-// `assignments` are `{ group, offer }` with the offer priced by `priceOffer`; `manual` lines are only set apart.
-// `buyerPackingKop`, paid by the buyer for the whole order, is added once after packing when no line is set apart.
+// Only a complete plan can account for the agreed packing charge on the whole order.
 const summarizePlan = (assignments, fees, manual, buyerPackingKop = 0) => {
-  if (!isKop(buyerPackingKop)) throw new TypeError("The packing a buyer paid is whole kopecks from zero up");
+  if (!isKop(buyerPackingKop)) throw new TypeError("The agreed packing charge must be a nonnegative integer in kopecks");
   const counted = new Set();
   const count = ({ position }) => {
     if (counted.has(position)) throw new TypeError("An order line can be counted only once");
@@ -271,9 +270,9 @@ const summarizePlan = (assignments, fees, manual, buyerPackingKop = 0) => {
       missing: [{ source, key: null, positions: [], reason: REASON.packingUnknown }],
     }))
   );
-  const paid = manual.length === 0 && buyerPackingKop > 0;
-  const received = { kop: buyerPackingKop, quality: QUALITY.confirmed, knownKop: buyerPackingKop, missing: [] };
-  const afterPacking = subtract(goods.margin, paid ? subtract(packing, received) : packing);
+  const includeCharge = manual.length === 0 && buyerPackingKop > 0;
+  const agreedCharge = { kop: buyerPackingKop, quality: QUALITY.confirmed, knownKop: buyerPackingKop, missing: [] };
+  const afterPacking = subtract(goods.margin, includeCharge ? subtract(packing, agreedCharge) : packing);
   const { sums, details } = goodsTotals(goods);
   const flagged = [["revenue", goods.revenue], ["purchase", goods.purchase], ["cost", goods.cost], ["packing", packing]];
 

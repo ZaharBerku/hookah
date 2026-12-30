@@ -692,8 +692,11 @@ Exactly one of three selectors, and no other keys:
 { "confirmedUndated": true }
 ```
 
-- `orderId` is the order number from the admin panel. An order in «В обробці» is calculated with the warning
-  «склад замовлення ще може змінитися». A cancelled, shipped or finished order and a full refund are skipped
+- `orderId` is the order number from the admin panel. Orders in «В обробці» normally carry a warning that
+  the items may change. If an item change is still open, the draft shows `composition-pending` in place
+  of the general warning. Check the items with the manager before buying, even if the buyer can no longer
+  accept the change. The warning stays out of dealer messages.
+  A cancelled, shipped or finished order and a full refund are skipped
   with the reason. A partial refund, a registered shipment, an unknown status, unreadable lines or a pending
   packing charge give `disposition: "review"`. The tool shows the items for a manual check when it can read
   the full order. It omits plans, sums and dealer text.
@@ -749,7 +752,9 @@ awaiting the buyer's first approval. Even a zero fee in `packingUah` applies onl
 
 Run the tool again once the total is final. Two parcels at 20 and 15 UAH give one charge of `3500` kopecks.
 Confirmed free packing gives `0`. If the shop proposes a higher charge for the same basket, the draft keeps
-the agreed amount until the buyer accepts the increase. A change of items can put the order back in review.
+the agreed amount until the buyer accepts the increase. An open item change also leaves the agreed items
+and charge in the draft. Accepting it can put the order back in review. The charge alone does not establish
+whether the buyer has paid.
 
 Purchase-price promo codes keep their single fixed charge. The draft separates packing from goods in both cases.
 

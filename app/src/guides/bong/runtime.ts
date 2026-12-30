@@ -913,6 +913,10 @@ export const mount = defineMount(({ root, strings, signal, bringIntoView }) => {
     part: "basin",
     paused: reduced.matches
   };
+  // The site header covers the top of the window.
+  const viewTop = () =>
+    parseFloat(window.getComputedStyle(root).getPropertyValue("--guide-top")) ||
+    0;
   function shift(target: HTMLElement) {
     bringIntoView(target, {
       behavior: reduced.matches ? "instant" : "smooth",
@@ -1035,7 +1039,7 @@ export const mount = defineMount(({ root, strings, signal, bringIntoView }) => {
       model.name + " · " + cm(forms[key].h).replace(" ", "\u00a0");
     if (focus && narrow.matches) {
       const top = figure.getBoundingClientRect().top;
-      if (top > window.innerHeight * 0.22 || top < 0) shift(figure);
+      if (top > window.innerHeight * 0.22 || top < viewTop()) shift(figure);
     }
   }
   function setMode(mode: typeof state.mode, move = false) {
@@ -1335,10 +1339,7 @@ export const mount = defineMount(({ root, strings, signal, bringIntoView }) => {
   );
   function highlight() {
     let current = 0;
-    const top =
-      parseFloat(
-        window.getComputedStyle(root).getPropertyValue("--guide-top")
-      ) || 0;
+    const top = viewTop();
     const cursor = top + (window.innerHeight - top) * 0.32;
     sections.forEach((section, i) => {
       if (section.getBoundingClientRect().top <= cursor) current = i;

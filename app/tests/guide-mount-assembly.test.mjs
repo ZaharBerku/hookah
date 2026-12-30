@@ -23,8 +23,8 @@ const buttons = [
 ];
 const parts = ["shaft", "tray", "hose", "mouth", "seal", "bowl", "base"];
 
-function fragment() {
-  const view = installPage();
+function fragment(page) {
+  const view = installPage(page);
   globalThis.document = Object.assign(new FakeTarget(), {
     fonts: { ready: Promise.resolve() }
   });
@@ -181,6 +181,28 @@ test("assembly preserves the build stage across a quiz and releases a live drag 
   cleanup();
   assert.equal(captured, null);
   assert.equal(count(), 0);
+});
+
+test("a step on a phone brings back a diagram whose top is under the site header", () => {
+  for (const [top, guideTop, moved] of [
+    [40, "80px", true],
+    [-9, "80px", true],
+    [75, "80px", false],
+    [40, "", false],
+    [-11, "", true]
+  ]) {
+    const { root, at } = fragment({ guideTop });
+    window.matchMedia = () => ({ matches: true });
+    at("#simulator").getBoundingClientRect = () => ({ top, bottom: top + 415 });
+    const cleanup = mount(root, strings);
+    at("button#advance").emit("click");
+    assert.equal(
+      at("#simulator").scrolledWith?.block,
+      moved ? "start" : undefined,
+      `${top} under "${guideTop}"`
+    );
+    cleanup();
+  }
 });
 
 test("assembly prevents cancelable touch moves only on the piece being dragged", () => {

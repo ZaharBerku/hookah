@@ -373,9 +373,14 @@ export const mount = defineMount((guide) => {
       block: "start"
     });
   }
+  // The site header covers the top of the window.
+  const viewTop = () =>
+    parseFloat(window.getComputedStyle(root).getPropertyValue("--guide-top")) ||
+    0;
   function keepVisible() {
     const bounds = simulator.getBoundingClientRect();
-    if (bounds.top < -10 && bounds.bottom > -230 && mobile.matches)
+    const top = viewTop();
+    if (bounds.top < top - 10 && bounds.bottom > top - 230 && mobile.matches)
       moveToStart(simulator);
   }
   function setStage(next: number, instant = false) {

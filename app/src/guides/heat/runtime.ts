@@ -230,11 +230,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     sections.forEach((section, i) => {
       if (section.getBoundingClientRect().top < cursor) index = i;
     });
-    const height = root.ownerDocument.scrollingElement?.scrollHeight;
-    if (
-      height !== undefined &&
-      window.innerHeight + window.scrollY >= height - 2
-    )
+    if (root.getBoundingClientRect().bottom <= window.innerHeight + 2)
       index = sections.length - 1;
     anchors.forEach((link, i) => {
       if (i === index) link.setAttribute("aria-current", "location");

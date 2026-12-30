@@ -28,7 +28,7 @@ function fragment() {
 
   const root = new FakeElement({
     ownerDocument: { scrollingElement: { scrollHeight: 3000 } },
-    getBoundingClientRect: () => ({ bottom: 780 })
+    getBoundingClientRect: () => ({ bottom: 3000 })
   });
   const add = (selector, props) => {
     const node = new FakeElement(props);
@@ -166,18 +166,20 @@ test("the heat guide measures the reading position below the sticky header", () 
   cleanup();
 });
 
-test("the heat guide only forces the last section at the end of page scrolling", () => {
+test("the heat guide marks the last section within two pixels of its own end", () => {
   const { root, view, link, frames } = fragment();
   const last = new FakeElement({ hash: "#questions" });
   root.found.get(".toc a").push(last);
   root.found.set("#questions", [new FakeElement({ top: 350 })]);
-  view.scrollY = 1200;
+  let bottom = view.innerHeight + 3;
+  root.getBoundingClientRect = () => ({ bottom });
   const cleanup = mount(root, strings);
   assert.equal(link.attributes.get("aria-current"), "location");
-  view.scrollY = 2198;
+  bottom = view.innerHeight + 2;
   view.emit("scroll");
   for (const callback of frames) callback();
   assert.equal(last.attributes.get("aria-current"), "location");
+  assert.equal(link.attributes.has("aria-current"), false);
   cleanup();
 });
 

@@ -979,24 +979,38 @@ test("➖ 3 х1 returns one unit and ➕ 3 takes it back", async () => {
   );
 });
 
-for (const legacy of [false, true]) {
-  test(`an edit of an item command that emptied the order cannot reopen it (legacy: ${legacy})`, async () => {
+for (const [receipt, metadata] of [
+  ["current", false], ["missing flag", false], ["current", true], ["missing flag", true], ["missing decision", true],
+]) {
+  test(`an edit of an item command that emptied the order cannot reopen it (${receipt}, metadata: ${metadata})`, async () => {
     const order = await itemOrder([1]);
     const original = say(order, "➖ 1");
     assert.equal(await handle(original), "changed");
     assert.equal(await f.statusOf(order), CANCELLED);
-    if (legacy) {
-      const { id, commandState } = await commentRow(messageOf(original).message_id);
-      delete commandState.decision.emptied;
+    const messageId = original.message.message_id;
+    const { id, commandState } = await commentRow(messageId);
+    const decision = { at: original.message.date * 1000, updateId: original.update_id, emptied: true };
+    assert.deepEqual(commandState.decision, decision);
+    if (receipt !== "current") {
+      if (receipt === "missing flag") delete commandState.decision.emptied;
+      else delete commandState.decision;
       await strapi.db.query(ORDER_COMMENT_UID).update({ where: { id }, data: { commandState } });
     }
     const before = await snapshotOf(order);
     client.calls.length = 0;
     orderUpdates.length = 0;
-    await handle(editOf(original, "🔄", 100004, 1));
-    await handle(editOf(original, "📦", 100005, 2));
+    if (metadata) {
+      const update = editOf(original, original.message.text, 100004, 1);
+      update.edited_message.has_protected_content = true;
+      await handle(update, makeHandler());
+    }
+    const saved = await commentRow(messageId);
+    await handle(editOf(original, "🔄", 100005, 2), makeHandler());
+    await handle(editOf(original, "📦", 100006, 3), makeHandler());
     await handle(original, makeHandler());
     await assertUntouched(order, before);
+    if (metadata) assert.deepEqual(saved.commandState.decision, decision);
+    assert.deepEqual((await commentRow(messageId)).commandState.decision, decision);
     assert.deepEqual(replies(), []);
   });
 }

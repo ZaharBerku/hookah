@@ -140,6 +140,13 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, unc
     const saved = typeof raw === "string" ? JSON.parse(raw) : raw;
     const storedAt = row[c.editedAt] == null ? 0 : new Date(row[c.editedAt]).getTime();
     const incomingAt = described.editedAt?.getTime() ?? 0;
+    // Older receipts rely on the original text and timestamp, even for a metadata-only edit.
+    const committedDecision = () => {
+      if (!row[c.statusSet]) return saved?.decision;
+      const decision = saved?.decision ?? { at: storedAt || new Date(row[c.sentAt]).getTime(), updateId: saved?.updateId };
+      if (!storedAt && !decision.emptied && parseComment(previousText)?.type === "items") decision.emptied = true;
+      return decision;
+    };
     const outdated = (incomingAt > 0 && saved?.outcome === "tracking") ||
       incomingAt < storedAt || (incomingAt === storedAt && storedAt > 0 &&
       updateId != null && saved?.updateId != null && updateId < saved.updateId);
@@ -147,6 +154,7 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, unc
     if (outdated || unchangedDecision || (incomingAt === storedAt && (previousText === described.text || !incomingAt))) {
       const redelivered = !incomingAt || updateId == null || updateId === saved?.updateId;
       if (!outdated && incomingAt && saved && (incomingAt > storedAt || (updateId != null && updateId !== saved.updateId))) {
+        saved.decision = committedDecision();
         saved.updateId = updateId;
         if (!saved.settled) saved.unchangedStatus = unchangedStatus;
         await t.comments(trx).where("id", row.id).update({
@@ -162,14 +170,7 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, unc
     if (!row[c.statusSet] && saved?.settled && ["rejected", "denied"].includes(saved.outcome)) {
       state.outcome = saved.outcome;
     }
-    // Editing the text does not supersede the last committed decision.
-    state.decision = saved?.decision;
-    if (!state.decision && row[c.statusSet]) {
-      state.decision = { at: storedAt || new Date(row[c.sentAt]).getTime(), updateId: saved?.updateId };
-    }
-    if (!storedAt && row[c.statusSet] && !state.decision.emptied && parseComment(previousText)?.type === "items") {
-      state.decision.emptied = true;
-    }
+    state.decision = committedDecision();
     changes[c.commandState] = JSON.stringify(state);
     await t.comments(trx).where("id", row.id).update(changes);
     return { id: row.id, created: false, previousText, text: described.text, state };

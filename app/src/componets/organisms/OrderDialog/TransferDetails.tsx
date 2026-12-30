@@ -1,6 +1,7 @@
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 
+import type { ClearOrder } from "@/hooks/useOrderView";
 import { requestOrder } from "@/lib/orderClient";
 import type { OrderView } from "@/lib/orderView";
 
@@ -14,7 +15,7 @@ export function TransferDetails({
   reload
 }: {
   order: OrderView;
-  deny: () => void;
+  deny: ClearOrder;
   reload: () => void;
 }) {
   const t = useTranslations("Orders");
@@ -53,7 +54,8 @@ export function TransferDetails({
         reply.data.amountKop !== amountKop
       ) {
         setDetails(undefined);
-        if ("error" in reply && reply.error === "denied") return deny();
+        if ("error" in reply && reply.error === "denied") return deny("denied");
+        if ("error" in reply && reply.limited) return deny("failed");
         setNotice(
           "error" in reply && reply.error === "failed"
             ? "actionFailed"

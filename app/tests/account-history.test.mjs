@@ -221,6 +221,7 @@ test("a fresh rights check removes revoked cards and supersedes stale responses 
   await page.requests[0].reply({ ...empty, orders: [card] });
   assert.match(page.rendered(), /17/);
   window.dispatchEvent(new Event("focus"));
+  assert.doesNotMatch(page.rendered(), /17/);
   document.dispatchEvent(new Event("visibilitychange"));
   await page.requests.at(-1).reply(empty);
   assert.doesNotMatch(page.rendered(), /17/);
@@ -230,6 +231,18 @@ test("a fresh rights check removes revoked cards and supersedes stale responses 
   page.changes.applyAccountChange("logout");
   await page.requests.at(-1).reply({ ...empty, orders: [card] });
   assert.doesNotMatch(page.rendered(), /17/);
+});
+
+test("limited history hides the old cards and allows a later fresh check", async (t) => {
+  const page = mount(t);
+  await page.requests[0].reply({ ...empty, eligible: [card] });
+  window.dispatchEvent(new Event("focus"));
+  await page.requests[1].reply({ error: "RATE_LIMITED" }, 429);
+  assert.doesNotMatch(page.rendered(), /17|"attach"/);
+  assert.match(page.rendered(), /retry/);
+  page.press("retry");
+  await page.requests[2].reply(empty);
+  assert.doesNotMatch(page.rendered(), /limited/);
 });
 
 test("a failed request stays visible after the next rights check", async (t) => {

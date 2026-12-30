@@ -1,10 +1,24 @@
+import type { OrderView } from "@/lib/orderView";
+
 type Operation = "query" | "action" | "delivery" | "session" | "restore";
+
+export const orderAccessKey = (order: OrderView) =>
+  JSON.stringify([
+    order.guest,
+    order.archived,
+    order.canCopyDelivery,
+    order.allowedActions
+  ]);
 
 export async function requestOrder<T>(
   operation: Operation,
   body: object,
   signal: AbortSignal
-): Promise<{ data: T } | { error: "denied" | "changed" | "failed" } | null> {
+): Promise<
+  | { data: T }
+  | { error: "denied" | "changed" | "failed"; limited?: true }
+  | null
+> {
   try {
     const response = await fetch("/api/orders/" + operation, {
       method: "POST",
@@ -23,6 +37,7 @@ export async function requestOrder<T>(
     )
       return { error: "denied" };
     if (response.status === 409) return { error: "changed" };
+    if (response.status === 429) return { error: "failed", limited: true };
   } catch {
     if (signal.aborted) return null;
   }

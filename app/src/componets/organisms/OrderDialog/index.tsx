@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { useId } from "react";
 
 import { useOrderView } from "@/hooks/useOrderView";
+import { orderAccessKey } from "@/lib/orderClient";
 import type { OrderView } from "@/lib/orderView";
 import { Link } from "@/utils/navigation";
 
@@ -358,7 +359,7 @@ export function OrderDialog({
             )}
             <Timeline events={order.timeline} />
             <OrderActions
-              key={order.contentRevision}
+              key={order.contentRevision + ":" + orderAccessKey(order)}
               order={order}
               sessionVersion={sessionVersion}
               deny={deny}

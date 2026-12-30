@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 
 import { src } from "./helpers/load-ts.mjs";
+import { walk } from "./support/contact-form.mjs";
 import { createHookRunner, deferred, flush } from "./support/hook-runner.mjs";
 import { createLoader } from "./support/load-tsx.mjs";
 
@@ -14,7 +15,7 @@ const view = {
   trackingVersion: 10,
   active: true
 };
-function mount(t, storage = new Map()) {
+function mount(t, storage = new Map(), screen = "detail") {
   const runner = createHookRunner();
   const requests = [];
   const events = [];
@@ -61,13 +62,50 @@ function mount(t, storage = new Map()) {
   };
   const load = createLoader({
     react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/utils/navigation": { Link: "a" },
+    "@/componets/atoms": { Button: "button", Icon: "icon" },
+    "@/componets/atoms/Modal": {
+      Modal: Object.assign(() => null, { Header: "header" })
+    },
+    "../OrderDialog": { OrderDialog: "dialog" },
     "@/lib/storefrontAnalytics": {
       trackCommerceEvent: (...args) => events.push(args)
     }
   });
   const { useOrderView } = load(resolve(src, "hooks/useOrderView.ts"));
-  const render = (orderRef = ref) =>
-    runner.render(() => useOrderView(orderRef, "v"));
+  const render = (orderRef = ref) => {
+    if (screen === "detail")
+      return runner.render(() => useOrderView(orderRef, "v"));
+    const page = {};
+    walk(
+      runner.render(() => {
+        if (screen === "dialog") {
+          const { OrderDialog } = load(
+            resolve(src, "componets/organisms/OrderDialog/index.tsx")
+          );
+          return OrderDialog({ orderRef, sessionVersion: "v" });
+        }
+        const { OrderHistory } = load(
+          resolve(src, "componets/organisms/OrderHistory/index.tsx")
+        );
+        return OrderHistory({
+          accountEnabled: screen !== "guest",
+          sessionVersion: screen === "overview" ? "v" : undefined
+        });
+      }),
+      ({ type, props }) => {
+        if (props.order) page.data = props.order;
+        if (type?.name === "OrderActions") page.actions = true;
+        if (type === "a" && props.href.startsWith("/account"))
+          page.link = props;
+        if (props["aria-haspopup"] === "dialog") page.open = props.onClick;
+        if (props.children === "reload") page.reload = props.onClick;
+        if (props.retry) page.failure = props;
+      }
+    );
+    return page;
+  };
   render();
   return {
     render,
@@ -81,6 +119,126 @@ function mount(t, storage = new Map()) {
     }
   };
 }
+
+const purchases = {
+  items: [{ ref, guest: false }],
+  activeCount: 1,
+  sessionVersion: "v"
+};
+
+test("a quota response hides the open detail and its actions but a fresh authorized retry works", async (t) => {
+  const { requests, render } = mount(t, undefined, "dialog");
+  const order = {
+    ...view,
+    number: 121,
+    money: { totalKop: 24200 },
+    canCopyDelivery: true,
+    originalItems: [],
+    allowedActions: []
+  };
+  await requests[0].reply(order);
+  assert.ok(render().actions);
+  render().reload();
+  await requests[1].reply({ error: "RATE_LIMITED" }, 429);
+  assert.equal(render().data, undefined);
+  assert.equal(render().actions, undefined);
+  assert.equal(render().failure.checkedAt, undefined);
+  assert.equal(render().failure.error, "failed");
+  render().failure.retry();
+  await requests[2].reply(order);
+  assert.deepEqual(render().data, order);
+  assert.ok(render().actions);
+});
+
+for (const screen of ["list", "overview"]) {
+  test(
+    screen +
+      " drops private rows on throttling and ignores a late read after page restoration",
+    async (t) => {
+      const { requests, render } = mount(t, undefined, screen);
+      await requests[0].reply(purchases);
+      assert.ok(render().open);
+      if (screen === "list") render().reload();
+      else window.dispatchEvent(new Event("focus"));
+      await requests[1].reply({ error: "RATE_LIMITED" }, 429);
+      assert.equal(render().open, undefined);
+      assert.equal(render().failure.error, "failed");
+      render().failure.retry();
+      window.dispatchEvent(new Event("pagehide"));
+      window.dispatchEvent(
+        Object.assign(new Event("pageshow"), { persisted: true })
+      );
+      assert.ok(requests[2].signal.aborted);
+      await requests[3].reply({}, 403);
+      await requests[2].reply(purchases);
+      assert.equal(render().open, undefined);
+      assert.equal(render().failure.error, "denied");
+      render().failure.retry();
+      await requests[4].reply(purchases);
+      assert.ok(render().open);
+    }
+  );
+}
+
+test("a denied list offers login with a return path and refreshes when the buyer comes back", async (t) => {
+  const { requests, render, change } = mount(t, undefined, "list");
+  await requests[0].reply({}, 403);
+  assert.equal(render().link?.href, "/account?returnTo=%2Forders");
+  assert.equal(render().link.prefetch, false);
+  change("login");
+  await requests[1].reply(purchases);
+  assert.equal(render().link.href, "/account");
+  assert.ok(render().open);
+});
+
+test("a denied guest list has no login when accounts are disabled", async (t) => {
+  const { requests, render } = mount(t, undefined, "guest");
+  await requests[0].reply({}, 403);
+  assert.equal(render().link, undefined);
+});
+
+test("a bound overview rejects another session even on a successful response", async (t) => {
+  const { requests, render } = mount(t, undefined, "overview");
+  await requests[0].reply({ ...purchases, sessionVersion: "another" });
+  assert.equal(render().open, undefined);
+  assert.equal(render().failure.error, "denied");
+});
+
+test("a slow initial read cannot restore a revoked order after focus", async (t) => {
+  const { requests, render } = mount(t);
+  window.dispatchEvent(new Event("focus"));
+  assert.ok(requests[0].signal.aborted);
+  await requests[1].reply({}, 403);
+  await requests[0].reply();
+  assert.equal(render().data, undefined);
+});
+
+test("a change in rights cannot keep a richer order when tracking is older", async (t) => {
+  const { requests, render } = mount(t);
+  await requests[0].reply({
+    ...view,
+    guest: true,
+    allowedActions: ["issueTransferCode"]
+  });
+  render().reload();
+  const archive = {
+    ...view,
+    guest: false,
+    archived: true,
+    trackingVersion: 9,
+    allowedActions: []
+  };
+  await requests[1].reply(archive);
+  assert.equal(render().data, undefined);
+  assert.equal(render().error, "failed");
+  render().reload();
+  const fresh = { ...archive, trackingVersion: 11 };
+  await requests[2].reply(fresh);
+  assert.deepEqual(render().data, fresh);
+  render().reload();
+  await requests[3].reply({ ...view, guest: true, revision: 2 });
+  assert.equal(render().data, undefined);
+});
 
 test("open active order reads do not overlap and track carrier progress independent of order revision", async (t) => {
   const { requests, render } = mount(t);
@@ -316,10 +474,17 @@ test("delivery preview moves keyboard focus through review, cancel and save with
   })(resolve(src, "componets/organisms/OrderDialog/OrderActions.tsx"));
   const order = { ...view, allowedActions: [], canCopyDelivery: true };
   const focused = [];
+  const denied = [];
   const render = () => {
     const page = {};
     walk(
-      runner.render(() => OrderActions({ order, sessionVersion: "v" })),
+      runner.render(() =>
+        OrderActions({
+          order,
+          sessionVersion: "v",
+          deny: (reason) => denied.push(reason)
+        })
+      ),
       (node) => {
         const { children, ref: assign, onClick } = node.props;
         if (typeof children !== "string") return;
@@ -365,7 +530,13 @@ test("delivery preview moves keyboard focus through review, cancel and save with
   (await show()).cancel();
   render();
   assert.deepEqual(focused, ["previewTitle", "preview"]);
-  const save = (await show()).save();
+  const limited = (await show()).save();
+  answers
+    .shift()
+    .resolve(Response.json({ error: "RATE_LIMITED" }, { status: 429 }));
+  await limited;
+  assert.deepEqual(denied, ["failed"]);
+  const save = render().save();
   answers.shift().resolve(Response.json({ saved: true }));
   await save;
   render();

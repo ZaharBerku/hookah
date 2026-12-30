@@ -72,7 +72,9 @@ export function AccountHistory({
         return;
       }
       setHistory(answer);
-      setNotice((current) => (current === "error" ? undefined : current));
+      setNotice((current) =>
+        current === "error" || current === "limited" ? undefined : current
+      );
     });
   }, [sessionVersion, failure, controlsOnly]);
 
@@ -87,10 +89,9 @@ export function AccountHistory({
     };
     const unsubscribe = subscribeAccountChange(clear);
     const check = () => {
-      if (document.visibilityState === "hidden") {
-        read.current?.abort();
-        setHistory(undefined);
-      } else void reload();
+      setHistory(undefined);
+      if (document.visibilityState === "hidden") read.current?.abort();
+      else void reload();
     };
     void reload();
     window.addEventListener("focus", check);
@@ -202,7 +203,7 @@ export function AccountHistory({
           {t(notice)}
         </p>
       )}
-      {notice === "error" && (
+      {(notice === "error" || notice === "limited") && (
         <Button type="button" color="second" className="px-5" onClick={reload}>
           {t("retry")}
         </Button>

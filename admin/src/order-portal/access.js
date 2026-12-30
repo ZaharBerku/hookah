@@ -132,7 +132,12 @@ const readOrder = (strapi, session, ref, { minimal = false } = {}) =>
   withOrderRef(strapi, ref, async ({ trx }, record, order) => {
     await checkIdentity(strapi, session);
     const actor = await authorize(strapi, record, session);
-    return minimal ? orderAccess(actor, order) : orderView(strapi, trx, actor, order);
+    if (minimal) return orderAccess(actor, order);
+    const view = await orderView(strapi, trx, actor, order);
+    // The order lock protects the grant, but a session can end while the view loads.
+    const current = await authorize(strapi, record, session);
+    if (current.sessionVersion !== actor.sessionVersion) throw denied();
+    return view;
   });
 
 const issueTransferCode = (strapi, ref, sessionDigest) => withOrderRef(strapi, ref, async ({ trx }, record) => {

@@ -20,11 +20,19 @@ async function limitedQuery(strapi, body) {
   const guest = await activeGuest(strapi, sessionDigest);
   if (customer) await limitOrderReader(strapi, "customer", customer.sessionVersion);
   if (guest) await limitOrderReader(strapi, "guest", guest.id);
+  if (!customer && !guest) {
+    await limitIp(strapi, "portalQuery", ip);
+    throw denied();
+  }
   try {
-    if (!customer && !guest) throw denied();
     return await operations.portalQuery(strapi, body);
   } catch (error) {
-    await limitIp(strapi, "portalQuery", ip);
+    try {
+      await limitIp(strapi, "portalQuery", ip);
+    } catch (limit) {
+      const lostAccess = error instanceof PortalError && ["ORDER_ACCESS", "SESSION_CHANGED"].includes(error.message);
+      if (!lostAccess || !(limit instanceof AccountError) || limit.status !== 429) throw limit;
+    }
     throw error;
   }
 }

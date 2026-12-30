@@ -27,7 +27,7 @@ async function previewDelivery(strapi, { ref, customerSessionDigest, sessionVers
     const buyer = await strapi.db.query(CUSTOMER).findOne({
       where: { customerId: customer.customerId }, select: ["profileRevision"],
     });
-    if (!buyer) throw denied();
+    if (!buyer || (await resolveCustomer(strapi, customerSessionDigest))?.sessionVersion !== sessionVersion) throw denied();
     return { delivery, version, profileRevision: buyer.profileRevision };
   });
 }

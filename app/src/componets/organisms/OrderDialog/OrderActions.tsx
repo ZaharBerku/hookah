@@ -2,6 +2,7 @@ import { Button } from "@/componets/atoms/Button";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 
+import type { ClearOrder } from "@/hooks/useOrderView";
 import { requestOrder } from "@/lib/orderClient";
 import type { OrderView } from "@/lib/orderView";
 import type { DeliveryPreview } from "@/lib/resolveOrderDelivery";
@@ -26,7 +27,7 @@ export function OrderActions({
 }: {
   order: OrderView;
   sessionVersion?: string;
-  deny: () => void;
+  deny: ClearOrder;
   reload: () => void;
 }) {
   const t = useTranslations("Orders");
@@ -86,7 +87,8 @@ export function OrderActions({
       focus.current =
         "data" in result && kind === "preview" ? "review" : "notice";
     if ("error" in result) {
-      if (result.error === "denied") return deny();
+      if (result.error === "denied") return deny("denied");
+      if (result.limited) return deny("failed");
       if (result.error === "changed") {
         setPreview(undefined);
         setNotice(kind === "preview" ? "invalidDelivery" : "changed");

@@ -2,6 +2,7 @@ import { Button } from "@/componets/atoms/Button";
 import { useTranslations } from "next-intl";
 import { useEffect, useRef, useState } from "react";
 
+import type { ClearOrder } from "@/hooks/useOrderView";
 import { requestOrder } from "@/lib/orderClient";
 import type { OrderView } from "@/lib/orderView";
 
@@ -26,7 +27,7 @@ export function OrderProposal({
   order: OrderView;
   sessionVersion?: string;
   reload: () => void;
-  deny: () => void;
+  deny: ClearOrder;
 }) {
   const t = useTranslations("Orders");
   const { proposal, ref, packing } = order;
@@ -120,7 +121,8 @@ export function OrderProposal({
     if (!reply || controller.signal.aborted) return;
     pending.current = null;
     setBusy(false);
-    if ("error" in reply && reply.error === "denied") return deny();
+    if ("error" in reply && reply.error === "denied") return deny("denied");
+    if ("error" in reply && reply.limited) return deny("failed");
     const message =
       "error" in reply
         ? reply.error === "changed"

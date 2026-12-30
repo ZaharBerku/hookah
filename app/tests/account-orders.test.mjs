@@ -101,6 +101,16 @@ async function call(body, cookies = cookie, action = "query") {
   return { status: response.status, body: await response.json() };
 }
 
+test("order reads keep access failures and quotas distinct even when the upstream sends no body", async () => {
+  for (const status of [401, 403, 404, 429]) {
+    globalThis.fetch = async () => new Response(null, { status });
+    assert.deepEqual(await call({ kind: "detail", ref, sessionVersion }), {
+      status,
+      body: { error: status === 429 ? "RATE_LIMITED" : "ORDER_ACCESS" }
+    });
+  }
+});
+
 test("a new device reads a list and detail with only an account cookie and version", async () => {
   const received = [];
   globalThis.fetch = async (url, init) => {

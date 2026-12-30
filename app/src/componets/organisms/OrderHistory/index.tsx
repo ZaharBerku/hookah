@@ -328,17 +328,17 @@ export function OrderHistory({
             <Link href="/contacts" className={linkClass}>
               {t("contacts")}
             </Link>
-            {!overview && accountEnabled && data && (
+            {!overview && accountEnabled && (data || error) && (
               <Link
                 href={
-                  data.sessionVersion
+                  data?.sessionVersion
                     ? "/account"
                     : "/account?returnTo=%2Forders"
                 }
                 prefetch={false}
                 className={linkClass}
               >
-                {t(data.sessionVersion ? "account" : "login")}
+                {t(data?.sessionVersion ? "account" : "login")}
               </Link>
             )}
           </div>

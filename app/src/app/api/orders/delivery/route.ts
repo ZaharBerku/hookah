@@ -12,7 +12,7 @@ import {
   validAccountWrite
 } from "@/lib/accountApi";
 import { sessionDigest } from "@/lib/accountSession";
-import { orderError } from "@/lib/orderPortal";
+import { orderReadError } from "@/lib/orderPortal";
 import { reference } from "@/lib/orderView";
 import {
   deliveryPreview,
@@ -54,13 +54,13 @@ export async function POST(request: NextRequest) {
       });
     const order = await read();
     if (!order.ok)
-      return orderError(order.status, await order.json().catch(() => null));
+      return orderReadError(order.status, await order.json().catch(() => null));
     const preview = await resolveOrderDelivery(await order.json());
     if (!preview) return accountError(409, "INVALID_DELIVERY");
     if (parsed.data.kind === "preview") {
       const current = await read();
       if (!current.ok)
-        return orderError(
+        return orderReadError(
           current.status,
           await current.json().catch(() => null)
         );

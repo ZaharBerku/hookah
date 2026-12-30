@@ -250,6 +250,21 @@ export function orderError(status: number, data: unknown, retry?: number) {
   return response;
 }
 
+export function orderReadError(status: number, data: unknown) {
+  if ([401, 403, 404].includes(status))
+    return accountError(status, "ORDER_ACCESS");
+  if (status === 429) {
+    const parsed = errorSchema.safeParse(data);
+    return orderError(status, {
+      error: "RATE_LIMITED",
+      retryAfterSeconds: parsed.success
+        ? parsed.data.retryAfterSeconds
+        : undefined
+    });
+  }
+  return orderError(status, data);
+}
+
 export function orderCustomer(request: NextRequest) {
   const digest = sessionDigest(request);
   if (digest && !accountEnabled()) return { accountCookiePresent: true };
@@ -324,6 +339,7 @@ export const orderOperation =
       });
       const body = await result.json().catch(() => null);
       if (!result.ok) {
+        if (operation === "query") return orderReadError(result.status, body);
         const failure = orderError(result.status, body);
         if (establishing && body?.error === "ORDER_ACCESS" && !guest?.create)
           clearOrderSession(failure);

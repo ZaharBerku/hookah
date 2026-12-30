@@ -75,12 +75,123 @@ test("invalid sessions and access failures keep the original IP quota separately
   }
   for (const credentials of [
     {}, { sessionDigest: "invalid" }, { sessionDigest: digest() }, { customerSessionDigest: digest() },
-    { sessionDigest: expired.guest }, { sessionDigest: other.guest, ref },
+    { sessionDigest: expired.guest },
   ]) {
-    const reply = await post({ kind: credentials.ref ? "detail" : "list", ...credentials });
+    const reply = await post({ kind: "list", ...credentials });
     assert.equal(reply.status, 429);
   }
+  assert.equal((await post({ kind: "detail", sessionDigest: other.guest, ref })).status, 403);
   assert.equal((await post({ sessionDigest: active.guest, ref })).status, 200);
+});
+
+test("revoked access remains a denial under an exhausted IP denial quota for customers and guests", async (t) => {
+  const { limitIp } = await import("../src/customer-account/limits.js");
+  const { issueTransferCode, restore } = await import("../src/order-portal/access.js");
+  const buyer = await app.account();
+  const token = await app.makeToken(SCOPES);
+  const ip = "192.0.2.66";
+  const account = { customerSessionDigest: buyer.sessionDigest, sessionVersion: buyer.sessionVersion };
+  const signed = await (await app.prepare({}, undefined, buyer)).submit();
+  const guest = await app.prepare();
+  const local = await guest.submit();
+  const other = await app.prepare();
+  const query = (actor, body) => app.post("query", { ip, ...actor, ...body }, token);
+  const now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  for (let i = 0; i < 60; i++) await limitIp(app.strapi, "portalQuery", ip);
+  const browser = { sessionDigest: guest.guest };
+  const own = { kind: "detail", ref: signed.ref };
+  const independent = { kind: "detail", ref: local.ref };
+  assert.equal((await query(account, own)).body.ref, signed.ref);
+  assert.equal((await query(browser, independent)).body.ref, local.ref);
+  assert.deepEqual(await query({ ...account, sessionVersion: "stale" }, { kind: "overview" }), {
+    status: 409, body: { error: "SESSION_CHANGED" }, cache: "private, no-store",
+  });
+  await app.f.db("customer_orders").where({ ref: signed.ref }).update({ access: "revoked", customer_id: null });
+  for (const body of [own, { ...own, ref: "a".repeat(43) }, { ...own, kind: "delivery" }, { kind: "list", cursor: signed.ref }]) {
+    assert.deepEqual(await query(account, body), { status: 403, body: { error: "ORDER_ACCESS" }, cache: "private, no-store" });
+  }
+  assert.deepEqual((await query(account, { kind: "overview" })).body.items, []);
+  assert.deepEqual((await query(account, { kind: "list" })).body.items, []);
+  assert.equal((await query({ ...account, ...browser }, independent)).body.ref, local.ref);
+  const { code } = await issueTransferCode(app.strapi, local.ref, guest.guest);
+  await restore(app.strapi, code, other.guest);
+  assert.equal((await query(browser, independent)).status, 403);
+  assert.equal((await query({ sessionDigest: other.guest }, independent)).body.ref, local.ref);
+  await assert.rejects(limitIp(app.strapi, "portalQuery", ip), /RATE_LIMITED/);
+});
+
+test("a second device ending the session during a detail read hides the result and preserves separate guest access", async () => {
+  const token = await app.makeToken(SCOPES);
+  const account = await app.account();
+  const device = await app.login(account.email);
+  const draft = await app.prepare({}, undefined, account);
+  const { ref } = await draft.submit();
+  const guest = await (await app.prepare({}, draft.guest)).submit();
+  const customer = { customerSessionDigest: account.sessionDigest, sessionVersion: account.sessionVersion };
+  const detail = { kind: "detail", ref };
+  const query = (body) => app.post("query", body, token);
+  assert.equal((await query({ ...customer, ...detail })).body.ref, ref);
+  let ended = false;
+  const stop = app.strapi.db.lifecycles.subscribe({
+    models: ["api::order-event.order-event"],
+    async afterFindMany() {
+      if (ended) return;
+      ended = true;
+      await app.ok("logoutAll", {}, { sessionDigest: device });
+    },
+  });
+  try {
+    const result = await query({ ...customer, ...detail });
+    assert.ok(ended);
+    assert.equal(result.status, 403);
+    assert.deepEqual(result.body, { error: "ORDER_ACCESS" });
+  } finally {
+    stop();
+  }
+  const browser = { sessionDigest: draft.guest, customerSessionDigest: account.sessionDigest };
+  for (const kind of ["list", "overview"]) {
+    assert.equal((await query({ ...browser, ...customer, kind })).status, 409);
+  }
+  assert.deepEqual((await query({ ...browser, kind: "list" })).body.items.map((row) => row.ref), [guest.ref]);
+  assert.equal((await query({ ...browser, ...detail })).status, 403);
+  const fresh = await app.login(account.email);
+  assert.equal((await query({ customerSessionDigest: fresh, ...detail })).body.ref, ref);
+});
+
+test("an expired guest or delivery session cannot finish a slow private read", async () => {
+  const token = await app.makeToken(SCOPES);
+  const account = await app.account();
+  const customer = { customerSessionDigest: account.sessionDigest, sessionVersion: account.sessionVersion };
+  const signed = await (await app.prepare({}, undefined, account)).submit();
+  const draft = await app.prepare();
+  const { ref } = await draft.submit();
+  for (const [body, model, event, expire] of [
+    [{ kind: "detail", ref, sessionDigest: draft.guest }, "api::order-event.order-event", "afterFindMany",
+      () => app.post("session", { sessionDigest: draft.guest, logout: true }, token)],
+    [{ kind: "delivery", ref: signed.ref, ...customer }, "api::customer.customer", "afterFindOne",
+      () => app.ok("logout", {}, { sessionDigest: account.sessionDigest })],
+  ]) {
+    const read = () => app.post("query", body, token);
+    assert.equal((await read()).status, 200);
+    let expired = false;
+    const stop = app.strapi.db.lifecycles.subscribe({
+      models: [model],
+      async [event]() {
+        if (expired) return;
+        expired = true;
+        await expire();
+      },
+    });
+    try {
+      const result = await read();
+      assert.ok(expired);
+      assert.equal(result.status, 403);
+      assert.deepEqual(result.body, { error: "ORDER_ACCESS" });
+    } finally {
+      stop();
+    }
+  }
 });
 
 test("order queries retain an aggregate IP limit even across distinct valid sessions", async (t) => {

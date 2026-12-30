@@ -55,8 +55,9 @@ function allocate(order, previous, shipments, complete, now) {
     const aliases = references.filter((ref) => !active.has(ref));
     if (aliases.length) next.aliases = aliases;
     else delete next.aliases;
-    const split = !received && references.length - aliases.length > 1;
-    if (split || (current.positions.length && (!received || delivered.has(current.reference)))) {
+    const splitWithList = !received && references.length - aliases.length > 1 &&
+      references.some((ref) => active.get(ref)?.positions.length);
+    if (splitWithList || (current.positions.length && (!received || delivered.has(current.reference)))) {
       next.positions = current.positions;
     }
     if (!received && current.uncertain) next.uncertain = true;

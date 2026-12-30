@@ -1296,6 +1296,59 @@ for (const restored of [true, false]) {
   });
 }
 
+async function expectPartialCollection(sale, amountKop, margin) {
+  const { id, read } = sale;
+  assert.deepEqual(await collections(sale), []);
+  assert.equal(await observe(id, [9, 9]), "done");
+  assert.deepEqual(await collections(sale), [amountKop]);
+  const { money, revision } = (await read()).body;
+  assert.deepEqual([money.paid, money.netReceivedKop, money.collectibleKop, money.awaitingPaymentVerification],
+    [false, amountKop, 140200 - amountKop, true]);
+  const staff = await paymentDesk(sale);
+  assert.deepEqual(await staff(), money);
+  assert.deepEqual(await reportFor(id)("G", "I", "W", "AE"), [1402, "Частково", margin, amountKop / 100]);
+  assert.equal(await observe(id, [9, 9]), "skipped");
+  assert.equal((await read()).body.revision, revision);
+  assert.deepEqual(await collections(sale), [amountKop]);
+}
+
+for (const [remaining, amountKop, margin] of [["corrected", 25000, 150], ["original", 70000, 228.5]]) {
+  test(`two active labels without lists keep the last assignment when only the ${remaining} label remains`, async () => {
+    const sale = await confirmed();
+    const { id, numbers: [first, original], track, confirm, status, position, pod, other } = sale;
+    const corrected = String(99000000000000 + ++serial);
+    await status(SHIPPED);
+    assert.equal((await track(`1/3 ${first}:${position(pod)}`)).outcome, "tracking");
+    assert.equal((await track(`2/3 ${original}:${position(other)}`)).outcome, "tracking");
+    assert.equal(await observe(id, [5, 1]), "problem");
+    await confirm("replace 2/3 " + corrected);
+    await confirm("remove 2");
+    assert.equal((await track("2/3 " + corrected)).outcome, "tracking");
+    assert.equal((await track("3/3 " + original)).outcome, "tracking");
+    if (remaining === "original") await confirm("remove 2");
+    await confirm("remove 3");
+    if (remaining === "original") assert.equal((await track("2/3 " + original)).outcome, "tracking");
+    await confirm("total 2");
+    await expectPartialCollection(sale, amountKop, margin);
+  });
+}
+
+test("two active labels without lists count the last assignment once when both arrive", async () => {
+  const sale = await confirmed();
+  const { id, numbers: [first, original], track, confirm, status, position, coal, other } = sale;
+  const corrected = String(99000000000000 + ++serial);
+  await status(SHIPPED);
+  assert.equal((await track("1/3 " + first)).outcome, "tracking");
+  assert.equal(await observe(id, [5]), "problem");
+  assert.equal((await track(`3/3 ${original}:${position(coal)},${position(other)}`)).outcome, "tracking");
+  await confirm("replace 3/3 " + corrected);
+  await confirm("total 2");
+  await confirm("remove 1");
+  assert.equal((await track("1/2 " + corrected)).outcome, "tracking");
+  assert.equal((await track("2/2 " + original)).outcome, "tracking");
+  await expectPartialCollection(sale, 115200, 160);
+});
+
 test("two active labels after moving a receipt leave the original payment with its waybill", async () => {
   const sale = await confirmed();
   const { id, numbers, position, confirm, track, other, coal, pod, read } = sale;

@@ -19,7 +19,8 @@ const walk = (dir) =>
 test("guide content stays out of the client chunks", (t) => {
   const buildDir = freshBuildDir(t);
   if (!buildDir) return;
-  const markers = ["article-title", "[data-guide", "--guide-top"];
+  // A runtime reads --guide-top by name, so the sheet is known by its declaration.
+  const markers = ["article-title", "[data-guide", "--guide-top:"];
   for (const id of GUIDE_IDS) {
     const { css, faq } = guideContent(id, "uk");
     if (css.includes(`@keyframes guide-${id}-`)) markers.push(`guide-${id}-`);

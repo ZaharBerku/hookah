@@ -960,6 +960,32 @@ test("a photo that cannot be prepared or sent is explained", async (t) => {
 });
 
 const labels = messages.Account;
+test("photo removal restores keyboard focus only when the buyer stayed on the control", async (t) => {
+  const remove = {};
+  globalThis.document = { body: {}, activeElement: remove };
+  t.after(() => delete globalThis.document);
+  for (const outcome of [{ avatarVersion: null }, { error: "STALE_AVATAR" }]) {
+    for (const moved of [true, false]) {
+      const reply = deferred();
+      const view = mountPart(t, "ProfilePhoto", {
+        ...first,
+        changePhoto: () => reply.promise
+      })();
+      const field = {};
+      const choose = { focus: () => (document.activeElement = choose) };
+      view.buttons.get(labels.photo.change).ref.current = choose;
+      document.activeElement = remove;
+      const pending = view.buttons
+        .get(labels.photo.remove)
+        .onClick({ currentTarget: remove });
+      if (moved) document.activeElement = field;
+      reply.resolve(outcome);
+      await pending;
+      assert.equal(document.activeElement, moved ? field : choose);
+    }
+  }
+});
+
 const until = async (ready) => {
   for (let turn = 0; !ready() && turn < 50; turn++) await flush();
   assert.ok(ready());

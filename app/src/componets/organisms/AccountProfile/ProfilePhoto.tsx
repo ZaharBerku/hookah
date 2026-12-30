@@ -42,8 +42,9 @@ export function ProfilePhoto({
   else if (outcome?.error && (current || outcome.error !== "UNAVAILABLE"))
     alert = "errors." + outcome.error;
 
-  const update = async (file?: File) => {
+  const update = async (file?: File, remove?: HTMLButtonElement) => {
     if (busy) return;
+    const restore = remove && document.activeElement === remove;
     setBusy("pending");
     setOutcome(undefined);
     const result = await changePhoto(file && (() => compressPhoto(file)));
@@ -62,7 +63,12 @@ export function ProfilePhoto({
       });
       if (result.error !== "STALE_AVATAR") return;
     }
-    if (!file) choose.current?.focus();
+    if (
+      restore &&
+      (document.activeElement === remove ||
+        (!remove.isConnected && document.activeElement === document.body))
+    )
+      choose.current?.focus();
   };
 
   const check = async () => {
@@ -112,7 +118,9 @@ export function ProfilePhoto({
               type="button"
               aria-disabled={Boolean(working)}
               className="min-h-11 text-sm font-medium underline underline-offset-4 hover:text-primary-text aria-disabled:opacity-60"
-              onClick={() => !working && update()}
+              onClick={(event) =>
+                !working && update(undefined, event?.currentTarget)
+              }
             >
               {t("photo.remove")}
             </button>

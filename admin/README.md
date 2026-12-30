@@ -763,6 +763,10 @@ ordinary item positions and refund amounts separately from tracking information.
   removal to finish before adding a product by link or restoring a position with `➕`.
   Check the order in Strapi and wait for recovery. Do not resend `➕`. Each comment counts as a
   separate command and can add the product twice.
+- A Telegram metadata update preserves a pending command when the bot can verify the original
+  sender, message, text or caption and attachment. It never counts as a second command.
+  After changing a payment, item or tracking command, restoring the original text still
+  requires a new comment.
 - Before a command commits, an edit can only correct an exact status to another exact status.
   The bot uses the latest correction, even while it checks permissions or waits to retry. Changing
   a status to a note or a different kind of command stops the original. Editing a payment, item

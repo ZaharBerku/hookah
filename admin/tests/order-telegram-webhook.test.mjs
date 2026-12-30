@@ -574,6 +574,188 @@ const editDuringAuthorization = async (original, ...edits) => {
   client.call = call;
 };
 
+const metadataUpdate = ({ message }) => ({
+  update_id: newId(),
+  edited_message: { ...message, edit_date: message.date, has_protected_content: true },
+});
+
+for (const [kind, text] of [["items", "➖ 1 x1"], ["payment", "💳"], ["tracking", "📦 20450000003456"]]) {
+  for (const timing of ["authorization", "backoff"]) {
+    test(`unchanged metadata preserves ${kind} during ${timing}`, { timeout: 12000 }, async (t) => {
+      const { product, order, say, bind } = await discussion();
+      await bind();
+      const ttn = String(20450000000000 + newId());
+      const original = say(kind === "tracking" ? "📦 " + ttn : text);
+      if (kind === "payment") asCaption(original);
+      const metadata = metadataUpdate(original);
+      if (timing === "authorization") {
+        await editDuringAuthorization(original, metadata, metadata);
+      } else {
+        await interruptCommand(t, original);
+        metadata.edited_message.edit_date += 1;
+        await delivered(metadata);
+        await resumeCommand(order, original);
+      }
+      const saved = await readComment(original);
+      assert.equal(saved.commandState.outcome, kind);
+      assert.deepEqual(await forMessage(original), []);
+      resetOrderTelegramHandler(strapi);
+      for (const update of [metadata, original, metadata, original]) await delivered(update);
+      const replayed = await readComment(original);
+      assert.equal(replayed.commandState.outcome, kind);
+      assert.equal(replayed.commandState.receipt, saved.commandState.receipt);
+      assert.deepEqual(replayed.commandState.decision, saved.commandState.decision);
+      assert.equal(Boolean((await f.orderRow(order)).paid), kind === "payment");
+      assert.equal((await f.storedItems(order))[0].quantity, kind === "items" ? 1 : 2);
+      assert.deepEqual(await f.stock(product), Array(4).fill(kind === "items" ? 5 : 4));
+      const { shipments } = await readTracking(f.db, order.id);
+      assert.deepEqual(shipments.map(({ ttn }) => ttn), kind === "tracking" ? [ttn] : []);
+      assert.equal(reactions().length, kind === "tracking" ? 0 : 1);
+      assert.equal(answersTo(original).length, kind === "payment" ? 0 : 1);
+      assert.doesNotMatch(JSON.stringify([saved, replayed, replies()]), new RegExp(ttn));
+    });
+  }
+
+  test(`returning to the original ${kind} after a real edit cannot revive it`, async () => {
+    const { order, say, bind } = await discussion();
+    const original = say(text);
+    const change = edit(original, kind === "tracking" ? "📦 20450000003457" : "stop");
+    const back = metadataUpdate(original);
+    for (const event of [original, change, back, back]) await delivered(event);
+    await bind({ offline: true });
+    const before = await f.orderRow(order);
+    await recoverIncomingOrders(strapi, order.id);
+    for (const event of [original, change, back]) await delivered(event);
+    assert.deepEqual(await f.orderRow(order), before);
+    assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+    assert.equal((await readComment(original)).commandState.outcome, "rejected");
+    assert.deepEqual(replies(), [kind === "payment" ? PAYMENT_REPLIES.edited : REPLIES.edited]);
+    assert.doesNotMatch(JSON.stringify([await readComment(original), replies()]), /2045000000345/);
+  });
+}
+
+test("matching text without proof of the same submitted command still needs a fresh message", async () => {
+  const { order, say, bind } = await discussion();
+  const early = say("💳");
+  await delivered(metadataUpdate(early));
+  await delivered(early);
+  const otherAuthor = say("💳");
+  const otherPhoto = asCaption(say("💳"));
+  const otherSource = say("💳");
+  const otherTime = say("💳");
+  const newFormat = say("📦 20450000003458");
+  for (const [original, changes] of [
+    [otherAuthor, { from: { id: 502, first_name: "Member" } }],
+    [otherPhoto, { photo: [{ file_id: "another" }] }],
+    [otherSource, { text: undefined, caption: "💳", photo: [{ file_id: "photo" }] }],
+    [otherTime, { date: otherTime.message.date - 1 }],
+    [newFormat, { text: "📦 2045 0000 0034 58" }],
+  ]) {
+    await delivered(original);
+    const update = metadataUpdate(original);
+    Object.assign(update.edited_message, changes);
+    await delivered(update);
+  }
+  await bind();
+  await recoverIncomingOrders(strapi, order.id);
+  for (const original of [early, otherAuthor, otherPhoto, otherSource, otherTime, newFormat]) {
+    await delivered(original);
+    assert.equal((await readComment(original)).commandState.outcome, "rejected");
+    assert.equal(answersTo(original).length, 1);
+  }
+  assert.equal(Boolean((await f.orderRow(order)).paid), false);
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+  assert.deepEqual(reactions(), []);
+});
+
+test("unchanged metadata in an unlinked discussion preserves the original sender and checks current rights", async () => {
+  const { order, say, bind } = await discussion();
+  const payment = asCaption(say("💳"));
+  const remove = say("➖ 1 x1");
+  remove.message.from.id = 502;
+  for (const command of [payment, remove]) {
+    await delivered(command);
+    await delivered(metadataUpdate(command));
+  }
+  client.member = (id) => id === 501 ? nonAdmin(id) : { status: "administrator", user: { id } };
+  await bind();
+  await recoverIncomingOrders(strapi, order.id);
+  client.member = (id) => ({ status: "administrator", user: { id } });
+  await delivered(payment);
+  assert.equal(Boolean((await f.orderRow(order)).paid), false);
+  assert.deepEqual(answersTo(payment), [PAYMENT_REPLIES.notAdmin]);
+  assert.equal((await f.storedItems(order))[0].quantity, 1);
+  assert.deepEqual(reactions().map(({ params }) => params.message_id), [remove.message.message_id]);
+});
+
+test("unchanged metadata cannot move a pending cancellation past a newer decision", async (t) => {
+  const { order, say, bind, product } = await discussion();
+  await bind();
+  const original = say("🚫");
+  await interruptCommand(t, original);
+  await delivered(say("👌"));
+  const metadata = metadataUpdate(original);
+  metadata.edited_message.edit_date += 1;
+  await delivered(metadata);
+  await resumeCommand(order, original);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual(answersTo(original), [REPLIES.stale]);
+});
+
+test("matching text without proof cannot validate a pending cancellation", async () => {
+  const { order, product, say, bind } = await discussion();
+  const early = say("🚫");
+  const otherAuthor = say("🚫");
+  const changed = metadataUpdate(otherAuthor);
+  changed.edited_message.from = { id: 502, first_name: "Member" };
+  for (const event of [metadataUpdate(early), early, otherAuthor, changed]) await delivered(event);
+  await bind();
+  await recoverIncomingOrders(strapi, order.id);
+  for (const original of [early, otherAuthor]) {
+    await delivered(original);
+    assert.deepEqual(answersTo(original), [REPLIES.edited]);
+  }
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual(reactions(), []);
+});
+
+test("unchanged metadata keeps the committed status receipt and fences a delayed same-second edit", async () => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  const original = say("👌");
+  await delivered(original);
+  const receipt = (await readComment(original)).commandState;
+  const delayed = edit(original, "❌");
+  const metadata = metadataUpdate(original);
+  for (const event of [metadata, delayed, original, metadata]) await delivered(event);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal(reactions().length, 1);
+  const saved = (await readComment(original)).commandState;
+  assert.equal(saved.receipt, receipt.receipt);
+  assert.deepEqual(saved.decision, receipt.decision);
+  await delivered(edit(original, "📦"));
+  assert.equal(await f.statusOf(order), SHIPPED);
+});
+
+for (const late of [true, false]) {
+  test(`unchanged metadata during authorization fences an older status edit ${late ? "after" : "before"} commit`, async () => {
+    const { order, say, bind, product } = await discussion();
+    await bind();
+    const original = say("👌");
+    const delayed = edit(original, "🚫");
+    const metadata = metadataUpdate(original);
+    await editDuringAuthorization(original, metadata, ...(late ? [] : [delayed]));
+    await recoverIncomingOrders(strapi, order.id);
+    await delivered(delayed);
+    assert.equal(await f.statusOf(order), CONFIRMED);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.equal(reactions().length, 1);
+    assert.equal((await readComment(original)).commandState.decision.updateId, original.update_id);
+  });
+}
+
 for (const [name, first, replacement] of [
   ["supplier cancellation", "🚫", "waiting"], ["shipping", "📦", "📦 не відправлено"],
   ["caption", "✅", "later"], ["undated edit", "🚫", "waiting"],
@@ -1490,12 +1672,13 @@ test("a failed receipt cannot turn a terminal refusal into a cancellation after 
   });
   try {
     await recoverIncomingOrders(strapi, order.id);
-    assert.equal((await forMessage(cancel).first()).denied, true);
+    assert.equal((await forMessage(cancel).first()).denied, storedBoolean(true));
   } finally {
     unsubscribe();
     client.call = call;
   }
   resetOrderTelegramHandler(strapi);
+  await delivered(metadataUpdate(cancel));
   await delivered(cancel);
   await delivered(cancel);
   assert.equal((await readComment(cancel)).commandState.outcome, "denied");

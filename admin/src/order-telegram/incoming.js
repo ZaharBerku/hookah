@@ -24,6 +24,17 @@ const hash = (data) => createHash("sha256").update(JSON.stringify(data)).digest(
 const scopeOf = ({ botToken, channelId, groupId }) =>
   hash([/^(\d+):/.exec(botToken)?.[1] ?? botToken, channelId, groupId]);
 
+const commandKey = (message, { anonymous, authorId, media, sentAt }, command) => {
+  const sender = anonymous ? message.sender_chat?.id : authorId;
+  if (!Number.isSafeInteger(sender) || !sentAt) return;
+  const content = media && message[media];
+  const attachment = Array.isArray(content) ? content.at(-1) : content;
+  const file = attachment?.file_unique_id ?? attachment?.file_id;
+  if (media && !file) return;
+  return hash([message.from?.id, message.sender_chat?.id, anonymous, sentAt, media, file,
+    message.text, message.caption, command]);
+};
+
 const codec = (strapi) => {
   const secret = strapi.config.get("admin.secrets.encryptionKey") || strapi.config.get("server.app.keys")?.[0];
   const key = hkdfSync("sha256", secret, "", "order-telegram-incoming-v1", 32);
@@ -133,7 +144,20 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     return JSON.stringify(statusVersion(order, receivedAt));
   };
 
-  const admit = (event) => db.transaction(async (trx) => {
+  const matchesOriginal = async (trx, postId, orderId, event, key) => {
+    if (!key) return false;
+    const row = await jobs(trx).where({ event_key: keyFor(postId, event, null), is_edit: false })
+      .whereNotNull("payload").where("expires_at", ">", Date.now()).first("order_id", "event_key", "payload");
+    if (!row || (row.order_id && row.order_id !== orderId)) return false;
+    try {
+      const original = open(row);
+      return !original.priorEdit && !original.requiredEdit && original.commandKey === key;
+    } catch {
+      return false;
+    }
+  };
+
+  const admit = (event, message) => db.transaction(async (trx) => {
     const { described, thread, isEdit, updateId } = event;
     const { messageId, editedAt, sentAt, text } = described;
     const now = new Date();
@@ -155,11 +179,21 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const data = { ...event, channel };
     const eventKey = keyFor(post.id, data, revision);
     const { command, masked } = classifyComment(text);
-    if (!isEdit && command) {
-      // The original can outlive both the correction and its retired row.
+    if (command) {
+      const key = commandKey(message, described, command);
       const edit = await latestEdit(trx, post.id, messageId);
-      if (command.type === "status") data.requiredEdit = revisionOf(edit);
-      else if (edit) data.priorEdit = true;
+      if (isEdit) {
+        if (await matchesOriginal(trx, post.id, orderId, data, key)) {
+          // Keep the edit order for correctable statuses without advancing the business decision.
+          if (command.type === "status") data.unchangedStatus = true;
+          else if (!edit) return { orderId };
+        }
+      } else {
+        // The original can outlive both the correction and its retired row.
+        data.commandKey = key;
+        if (command.type === "status") data.requiredEdit = revisionOf(edit);
+        else if (edit) data.priorEdit = true;
+      }
     }
     if (masked) {
       data.described = { ...described, text: "[tracking]" };
@@ -438,8 +472,8 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
   };
 
   return {
-    async submit(event) {
-      const receipt = await admit(event).catch(() => { throw ingressError(); });
+    async submit(event, message) {
+      const receipt = await admit(event, message).catch(() => { throw ingressError(); });
       if (receipt?.ambiguous) strapi.log.warn(`Order discussion ${event.thread} matches multiple posts`);
       if (!receipt || receipt.ambiguous) return "ignored";
       if (!receipt.orderId) return receipt.inserted ? "queued" : "duplicate";

@@ -94,7 +94,7 @@ const repeatOutcome = (state, input) => {
 };
 
 const runOrderCommand = async (strapi, orderId, input) => {
-  const { comment, isEdit } = input;
+  const { comment, isEdit, submission } = input;
   const result = await runLockedOrder(strapi, orderId, async (context) => {
     const { trx, row, orders } = context;
     const order = { id: orderId };
@@ -109,10 +109,11 @@ const runOrderCommand = async (strapi, orderId, input) => {
     if (state.outcome || (!isEdit && (state.settled || saved[c.statusSet]))) {
       return { outcome: repeatOutcome(state, input), repeated: true };
     }
+    if (submission) state.expected = submission.expected;
     const event = {
       messageId: input.author.commentMessageId,
-      at: new Date(saved[c.editedAt] ?? saved[c.sentAt]).getTime(),
-      updateId: state.updateId,
+      at: submission?.at ?? new Date(saved[c.editedAt] ?? saved[c.sentAt]).getTime(),
+      updateId: submission ? submission.updateId : state.updateId,
     };
     let decision;
     try {

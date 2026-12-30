@@ -85,11 +85,11 @@ const getCommentTables = (strapi) => {
   };
 };
 
-const saveComment = async (strapi, orderId, described, { updateId, expected, check } = {}) => {
+const saveComment = async (strapi, orderId, described, { updateId, expected, unchangedStatus, check } = {}) => {
   const t = getCommentTables(strapi);
   const c = t.columns;
   const now = new Date();
-  const state = { revision: randomUUID(), updateId, expected };
+  const state = { revision: randomUUID(), updateId, expected, unchangedStatus };
   const changes = {
     [c.text]: described.text,
     [c.commandState]: JSON.stringify(state),
@@ -143,15 +143,19 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, che
     const outdated = (incomingAt > 0 && saved?.outcome === "tracking") ||
       incomingAt < storedAt || (incomingAt === storedAt && storedAt > 0 &&
       updateId != null && saved?.updateId != null && updateId < saved.updateId);
-    if (outdated || (incomingAt === storedAt && (previousText === described.text || !incomingAt))) {
+    const unchangedDecision = incomingAt && saved?.settled && saved.outcome && previousText === described.text;
+    if (outdated || unchangedDecision || (incomingAt === storedAt && (previousText === described.text || !incomingAt))) {
       const redelivered = !incomingAt || updateId == null || updateId === saved?.updateId;
-      if (!outdated && incomingAt && updateId != null && saved && updateId !== saved.updateId) {
+      if (!outdated && incomingAt && saved && (incomingAt > storedAt || (updateId != null && updateId !== saved.updateId))) {
         saved.updateId = updateId;
-        await t.comments(trx).where("id", row.id).update({ [c.commandState]: JSON.stringify(saved) });
+        if (!saved.settled) saved.unchangedStatus = unchangedStatus;
+        await t.comments(trx).where("id", row.id).update({
+          [c.commandState]: JSON.stringify(saved), [c.editedAt]: described.editedAt,
+        });
       }
       return {
         id: row.id, created: false, previousText, text: previousText ?? "", outdated, redelivered,
-        state: saved, statusSet: row[c.statusSet], editedAt: storedAt,
+        state: saved, statusSet: row[c.statusSet], editedAt: outdated ? storedAt : incomingAt,
       };
     }
     if (saved?.settled) state.settled = true;

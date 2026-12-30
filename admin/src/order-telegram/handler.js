@@ -165,7 +165,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return "committed";
   });
 
-  const handleCommand = async (orderId, comment, described, command, isEdit, context) => {
+  const handleCommand = async (orderId, comment, event, command, context) => {
+    const { described, isEdit, updateId, expected } = event;
     const { messageId, authorName, authorId } = described;
     const payment = command.type === "payment";
     const items = command.type === "items";
@@ -176,6 +177,8 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     try {
       result = await context.commit(() => runOrderCommand(strapi, orderId, {
         comment, command, admin, isEdit,
+        submission: !isEdit && comment.state?.unchangedStatus && comment.text === described.text
+          ? { at: described.sentAt.getTime(), updateId, expected } : null,
         author: { authorName, authorId, commentMessageId: messageId, at: now() },
         matchesPost: (current) => linesMatchPost(strapi, current),
       }));
@@ -303,24 +306,28 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       const actor = described.anonymous ? `chat:${senderChatId}` : `user:${described.authorId}`;
       return handleTracking(order, event, incoming, actor, context);
     }
-    const comment = await saveComment(strapi, order.id, described, { updateId, expected, check: context.check });
+    const comment = await saveComment(strapi, order.id, described, {
+      updateId, expected, unchangedStatus: event.unchangedStatus, check: context.check,
+    });
     if (comment.ignored) return "ignored";
     const { messageId } = described;
-    if (!incoming || (isEdit && (comment.outdated || comment.state?.decision?.emptied ||
+    if (!incoming || (isEdit && (event.unchangedStatus || comment.outdated || comment.state?.decision?.emptied ||
       Number(order.statusCommentId) !== messageId))) return "note";
-    const command = comment.text === described.text ? incoming : parseComment(comment.text);
+    const sameText = comment.text === described.text;
+    const command = sameText ? incoming : parseComment(comment.text);
+    const unverifiedRepeat = sameText && !comment.state?.unchangedStatus && !hasDecision(comment);
     const editedStatus = incoming?.type === "status" &&
-      ((comment.outdated && command?.type !== "status") || !context.hasRequiredEdit(comment));
+      ((comment.outdated && (command?.type !== "status" || unverifiedRepeat)) || !context.hasRequiredEdit(comment));
     const editedCommand = ["items", "payment"].includes(incoming?.type) && (comment.outdated || context.editedBeforeClaim);
     if (!isEdit && (editedStatus || editedCommand)) {
       return handleEditedOriginal(order, comment, described, incoming, context);
     }
     if (command?.type === "tracking" || (isEdit && command?.type !== "status")) return "note";
-    if (comment.text !== described.text && [incoming?.type, command?.type].includes("payment")) {
+    if (!sameText && [incoming?.type, command?.type].includes("payment")) {
       return handleEditedPayment(order, comment);
     }
     if (!command || (comment.outdated && (command.type !== "status" || incoming?.type !== "status"))) return "note";
-    return handleCommand(orderId, comment, described, command, isEdit, context);
+    return handleCommand(orderId, comment, event, command, context);
   };
 
   const incoming = createIncoming(strapi, config, handleComment,
@@ -358,7 +365,7 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return incoming.submit({
       described, thread: message.message_thread_id, isEdit: !update.message,
       senderChatId: message.sender_chat?.id, updateId: update.update_id,
-    });
+    }, message);
   };
 
   return {

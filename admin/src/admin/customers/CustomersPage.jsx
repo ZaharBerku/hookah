@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Box, Button, Field, Flex, TextInput, Typography } from "@strapi/design-system";
 import { Layouts, Page, useFetchClient, useRBAC } from "@strapi/strapi/admin";
@@ -36,6 +36,16 @@ function Directory({ canReview, canReviewProducts }) {
   const [refresh, setRefresh] = useState(0);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState(null);
+  const inactiveHint = useId();
+  const focusResult = useRef(false);
+  const focusNotice = (element) => {
+    if (!element || !focusResult.current) return;
+    focusResult.current = false;
+    if (document.activeElement === document.body) element.focus();
+  };
+  const focusSearch = useCallback((input) => {
+    if (input && error === "inactive" && document.activeElement === document.body) input.focus();
+  }, [error]);
 
   useEffect(() => {
     if (!filter) return;
@@ -45,7 +55,14 @@ function Directory({ canReview, canReviewProducts }) {
     const data = selected ? { customerId: selected.customerId } : filter;
     post("/customers/" + op, data).then(
       ({ data }) => { if (active) setResult(data.data); },
-      (failure) => { if (active) setError(problem(failure)); }
+      (failure) => {
+        if (!active) return;
+        const issue = problem(failure);
+        if (op === "price-rule" && issue === "changed") {
+          show(null);
+          setError("inactive");
+        } else setError(issue);
+      }
     );
     return () => { active = false; };
   }, [filter, selected, post, refresh]);
@@ -58,8 +75,9 @@ function Directory({ canReview, canReviewProducts }) {
     setFilter(nextFilter);
     setRefresh((current) => current + 1);
   };
-  const save = async (operation, input) => {
+  const save = async (operation, input, trigger) => {
     if (saving) return;
+    focusResult.current = operation === "set-eligibility" && trigger === document.activeElement;
     setSaving(true);
     setNotice(null);
     try {
@@ -103,7 +121,8 @@ function Directory({ canReview, canReviewProducts }) {
             <Box style={{ flex: "1 1 28rem", minWidth: 0 }}>
               <Field.Root name="customer">
                 <Field.Label>{t("searchLabel")}</Field.Label>
-                <TextInput autoComplete="off" value={input} onChange={(event) => setInput(event.target.value)} />
+                <TextInput ref={focusSearch} aria-describedby={error === "inactive" ? inactiveHint : undefined}
+                  autoComplete="off" value={input} onChange={(event) => setInput(event.target.value)} />
               </Field.Root>
             </Box>
             <Button type="submit" size="L" disabled={!input.trim()}>{t("search")}</Button>
@@ -116,11 +135,15 @@ function Directory({ canReview, canReviewProducts }) {
           </Flex>
         </form>
       )}
-      {notice === "saved" && <Typography role="status" textColor="success700">{t("saved")}</Typography>}
-      {notice === "priceChanged" && <Typography role="alert" textColor="warning700">{t("priceChanged")}</Typography>}
-      {error ? (
+      {notice === "saved" && <Typography ref={focusNotice} tabIndex={-1} role="status" textColor="success700">{t("saved")}</Typography>}
+      {notice === "priceChanged" && result && (
+        <Typography ref={focusNotice} tabIndex={-1} role="alert" textColor="warning700">{t("priceChanged")}</Typography>
+      )}
+      {error === "inactive" ? (
+        <Typography id={inactiveHint} role="alert" textColor="warning700">{t("inactive")}</Typography>
+      ) : error ? (
         <Flex gap={3} wrap="wrap">
-          <Typography role="alert" textColor="danger600">{t(error)}</Typography>
+          <Typography ref={focusNotice} tabIndex={-1} role="alert" textColor="danger600">{t(error)}</Typography>
           <Button variant="secondary" onClick={() => show(filter, selected)}>{t("retry")}</Button>
         </Flex>
       ) : filter && !result && <Typography role="status">{t("load")}</Typography>}

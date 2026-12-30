@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { Box, Button, Field, Flex, TextInput, Typography } from "@strapi/design-system";
 import { message } from "./translations.mjs";
@@ -7,6 +7,18 @@ function ProductDecision({ product, busy, save }) {
   const { formatMessage } = useIntl();
   const t = (key, values) => formatMessage(message(key), values);
   const [choice, setChoice] = useState(null);
+  const focus = useRef(null);
+  const hint = useId();
+  const focusOnMount = (target) => (element) => {
+    if (element && focus.current === target) {
+      focus.current = null;
+      element.focus();
+    }
+  };
+  const choose = (action) => {
+    focus.current = action ? "question" : choice;
+    setChoice(action);
+  };
   const { productDocumentId, name, compositeId, category, version, reviewKey, decision, canApprove, eligible } = product;
   const categoryName = ["hookah", "coal", "accessory", "bong", "pod", "tobacco"].includes(category) ? t(category) : category;
   const stale = decision === "approved" && !eligible;
@@ -31,21 +43,22 @@ function ProductDecision({ product, busy, save }) {
       {!canApprove && <Typography textColor="warning700">{t("cannotApprove")}</Typography>}
       {choice ? (
         <Flex direction="column" alignItems="flex-start" gap={3}>
-          <Typography role="status" style={{ overflowWrap: "anywhere" }}>
+          <Typography ref={focusOnMount("question")} tabIndex={-1} tag="h4" fontWeight="bold"
+            aria-describedby={choice === "approved" ? hint : undefined} style={{ overflowWrap: "anywhere" }}>
             {t("confirmProduct", { sku: compositeId, decision: t("action_" + choice) })}
           </Typography>
-          {choice === "approved" && <Typography>{t("verifyProduct")}</Typography>}
+          {choice === "approved" && <Typography id={hint}>{t("verifyProduct")}</Typography>}
           <Flex gap={3} wrap="wrap">
-            <Button type="button" disabled={busy} onClick={() => save("set-eligibility", {
+            <Button type="button" disabled={busy} onClick={(event) => save("set-eligibility", {
               productDocumentId, expectedVersion: version, reviewKey, decision: choice,
-            })}>{t(choice === "approved" ? "approveProduct" : "saveProduct")}</Button>
-            <Button type="button" variant="tertiary" disabled={busy} onClick={() => setChoice(null)}>{t("cancel")}</Button>
+            }, event.currentTarget)}>{t(choice === "approved" ? "approveProduct" : "saveProduct")}</Button>
+            <Button type="button" variant="tertiary" disabled={busy} onClick={() => choose(null)}>{t("cancel")}</Button>
           </Flex>
         </Flex>
       ) : (
         <Flex gap={3} wrap="wrap">
           {actions.map((action) => (
-            <Button key={action} type="button" variant="secondary" disabled={busy} onClick={() => setChoice(action)}
+            <Button key={action} ref={focusOnMount(action)} type="button" variant="secondary" disabled={busy} onClick={() => choose(action)}
               aria-label={t("action_" + action) + " " + compositeId}>{t("action_" + action)}</Button>
           ))}
         </Flex>

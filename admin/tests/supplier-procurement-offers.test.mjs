@@ -3186,9 +3186,12 @@ test("procurement offers read a hidden fragment line by line, keep an amount of 
   assert.deepEqual(seen, expected);
 });
 
-test("procurement offers send the dealer no SKU where a price mark that is not rendered makes an amount with the digits its cell shows", { skip: SKIP_REASON }, async () => {
-  const { whole, copy, after, draft } = await savedHose("procurement-hidden-mark");
+// A saved hose page whose first card is read again with another SKU cell or note, in either order of its columns.
+const hoseDrafts = async (name) => {
+  const { whole, copy, after, draft } = await savedHose(name);
   const withSku = (piece, sku) => piece.replace("<td>817</td>", `<td>${sku}</td>`);
+  const withNote = (piece, note) =>
+    piece.replace("<th>Артикул</th>", "<th>Артикул</th><th>Примітка</th>").replace("<td>817</td>", `<td>817</td><td>${note}</td>`);
   const turned = (piece) =>
     piece.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>Синий<\/td><td>(.*?)<\/td>/, "<td>$1</td><td>Синий</td>");
   const url = `${dealerBase}10253_shlang_hornet_silikon/`;
@@ -3206,9 +3209,15 @@ test("procurement offers send the dealer no SKU where a price mark that is not r
     return [offer, [item.model, item.color, item.sku, item.quantity, item.url], row.offer.warnings, row.offer.reason, plan.totals.purchaseKop];
   };
   const sent = (sku) => ["21653", "Синий", sku, 1, url];
-  const clean = [[13000, null, "card", "817", "verified"], sent("817"), [], "card-price", 30100];
+  const clean = (sku = "817") => [[13000, null, "card", sku, "verified"], sent(sku), [], "card-price", 30100];
   const review = (scope = "unknown", reason = "price-unconfirmed") => [[null, null, scope, null, "review"], sent(null), ["color-sku-review"], reason, null];
-  const kept = [[null, null, "unknown", "817", "verified"], sent("817"), [], "price-unconfirmed", null];
+  const kept = (scope = "unknown", reason = "price-unconfirmed") => [[null, null, scope, "817", "verified"], sent("817"), [], reason, null];
+  return { whole, copy, withSku, withNote, turned, drafted, clean, review, kept };
+};
+
+test("procurement offers send the dealer no SKU where a price mark that is not rendered makes an amount with the digits its cell shows", { skip: SKIP_REASON }, async () => {
+  const { whole, copy, withSku, turned, drafted, review, ...rows } = await hoseDrafts("procurement-hidden-mark");
+  const [clean, kept] = [rows.clean(), rows.kept()];
   const marks = {
     "a hidden currency between the digits": "817,<span hidden>грн</span>170",
     "a hidden currency code between the digits": "817.<span hidden>UAH</span>170",
@@ -3248,6 +3257,65 @@ test("procurement offers send the dealer no SKU where a price mark that is not r
     await check(`${name}: a cut row with an amount hidden whole`, cutAfter(withSku(copy, amount), `<td>${amount}</td>`), first, kept);
   }
   await check("the whole card alone again", null, whole, clean);
+  assert.deepEqual(seen, expected);
+});
+
+test("procurement offers send the dealer no SKU where a cell may show a part of an amount, a sign of one or digits a price hint names", { skip: SKIP_REASON }, async () => {
+  const { whole, copy, withSku, withNote, turned, drafted, clean, review, kept } = await hoseDrafts("procurement-amount-parts");
+  const surcharge = ["variantRequired", "variant-price-required"];
+  const part = "817,<span hidden>грн1</span>70";
+  const hint = '817,<span hidden title="грн">x</span>170';
+  const cells = {
+    "a hidden currency in fragments a space parts": ["817,<span hidden>гр</span> <i hidden>н</i>170", review()],
+    "a hidden currency code in fragments a no-break space parts": ["817,<span hidden>U</span>&nbsp;<i hidden>AH</i>170", review()],
+    "a hidden price word in fragments a space parts": ["817,<span hidden>ці</span> <i hidden>на:</i>170", review()],
+    "a hidden currency beside a hint that names no amount": ['817,<span hidden>гр</span><i hidden title="Blue">н</i>170', review()],
+    "a hidden price left open by its comma before shown digits": ["817 <span hidden>ціна 170,</span>50", review()],
+    "a hidden recommended price left open by its point": ["817 <span hidden>РРЦ 170.</span>50", review()],
+    "a hidden surcharge left open by its comma after a shown plus": ["817 +<span hidden>₴20,</span>50", review(...surcharge)],
+    "a shown surcharge whose fraction and currency are hidden": ["817 +20,<span hidden>50 грн</span>", review(...surcharge)],
+    "digits shown after a hidden currency and digit": [part, review()],
+    "a plus shown before a hidden surcharge": ["817 +<span hidden>20 грн</span>", review(...surcharge)],
+    "a number shown before a hidden word for a surcharge": ["817 20<span hidden> доплата</span>", review(...surcharge)],
+    "a hint of a currency on a hidden sign between the digits": [hint, review()],
+    "a hint of a currency on hidden words between the digits": ['817,<span hidden title="грн">опис товару</span>170', review()],
+    "a hint of a currency on shown digits": ['817<span title="грн">170</span>', review()],
+    "a picture whose hint names a currency between the digits": ['817,<img alt="грн">170', review()],
+    "a hidden amount whose currency carries a hint that names no amount": ['<span hidden>170 <abbr title="Українська гривня">грн</abbr></span>817', kept()],
+    "a hidden price that is whole": ["817 <span hidden>ціна 170,50</span>", kept()],
+    "a hidden recommended price before the code": ["<span hidden>РРЦ 170</span>817", kept()],
+    "a hint that is a whole price of its own": ['817<span title="грн 170"></span>', kept()],
+    "a hidden word for a surcharge beside one code": ["817<span hidden>доплата</span>", kept(...surcharge)],
+    "hidden letters of a currency a tag joins to other letters": ["817<span hidden>UAH<b>test</b></span>", clean()],
+    "a hint that names no amount between the digits": ['817,<span hidden title="Blue">x</span>55', clean("817,55")],
+    "a code with a plus and no price mark": ["+50", clean("+50")],
+  };
+  const notes = {
+    "one surcharge with its price word across a hidden sign": ["ціна +20,<span hidden>x</span>50 грн", kept(...surcharge)],
+    "the same beside a recommended price": ["ціна +20,<span hidden>x</span>50 грн, РРЦ 170", kept()],
+    "a hidden currency in fragments a space parts": ["за 170 <span hidden>гр</span> <i hidden>н</i>", kept()],
+    "a hint of a currency on shown digits": ['за <span title="грн">170</span>', kept()],
+    "hidden words in fragments a space parts": ["за 170 <span hidden>оп</span> <i hidden>ис</i>", clean()],
+  };
+  const expected = {};
+  const seen = {};
+  const check = async (label, piece, first, result) => {
+    seen[label] = await drafted(piece, first);
+    expected[label] = result;
+  };
+  for (const [name, order] of [["colour first", (piece) => piece], ["SKU first", turned]]) {
+    const first = order(whole);
+    await check(`${name}: the row whole`, null, first, clean());
+    for (const [label, [sku, result]] of Object.entries(cells)) await check(`${name}: ${label}`, null, order(withSku(whole, sku)), result);
+    for (const [label, [note, result]] of Object.entries(notes)) await check(`${name}: a note with ${label}`, null, order(withNote(whole, note)), result);
+
+    // A copy of the card cut inside its table, behind the whole card that shows 817.
+    for (const [label, sku] of [["digits after a hidden currency", part], ["a hint of a currency", hint]]) {
+      await check(`${name}: a cut row with ${label} beside its colour`, cutAfter(withSku(copy, sku), `<td>${sku}</td>`), first, review());
+      await check(`${name}: a cut SKU cell with ${label}, without its colour`, cutAfter(turned(withSku(copy, sku)), `<td>${sku}</td>`), first, kept());
+    }
+  }
+  await check("the whole card alone again", null, whole, clean());
   assert.deepEqual(seen, expected);
 });
 

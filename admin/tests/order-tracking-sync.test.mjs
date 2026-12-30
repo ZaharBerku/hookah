@@ -181,7 +181,10 @@ test("a partial receipt queues one report and survives missing, linked and repea
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.deepEqual((await state(order)).shipments.map((s) => s.collectedFor), [key, null]);
   assert.deepEqual(reports, [order.id]);
-  for (const rows of [[transit], [row(first, 106), transit], [delivery, transit]]) {
+  for (const rows of [
+    [transit], [row(first, 106), transit], [row(first, 106, { Status: "Часткове повернення товару" }), transit],
+    [row(first, 9, { Status: "Відправлення отримано відправником" }), transit], [delivery, transit],
+  ]) {
     next();
     await poll(rows);
     assert.equal((await state(order)).shipments[0].collectedFor, key);
@@ -193,6 +196,60 @@ test("a partial receipt queues one report and survives missing, linked and repea
   assert.deepEqual(reports, [order.id, order.id]);
 });
 
+test("carrier wording cannot grant new credit or revoke earlier cash and recipient confirmation", async () => {
+  const items = [];
+  for (const name of ["First", "Second"]) {
+    const { compositeId } = await f.createProduct({ name, price: 100, purchasePrice: 60 });
+    items.push({ compositeId, quantity: 1 });
+  }
+  const order = await f.createOrder(items, { phoneNumber: phone });
+  await f.orders().where({ id: order.id }).update({ created_at: placed });
+  await settle();
+  const first = number(), second = number();
+  await add(order, "1/2 " + first + ": 1");
+  await add(order, "2/2 " + second + ": 2");
+  strapi.orderReportClient = report.client;
+  const key = recipientKey(await recipient(order));
+  const hidden = row(first, 9, { PhoneRecipient: "", Status: "Посилку отримано" });
+  const partial = row(second, 9, { Status: "Відправлення отримано частково" });
+  const sender = row(second, 9, { Status: "Відправлення отримано відправником" });
+  await poll([hidden, sender]);
+  assert.deepEqual((await state(order)).shipments.map((item) => item.collectedFor), [null, null]);
+  assert.deepEqual(report.calls, []);
+  await confirm(order, "verify 1 " + first);
+  assert.equal((await state(order)).shipments[0].collectedFor, null);
+  await poll([hidden, partial]);
+  assert.deepEqual((await state(order)).shipments.map((item) => item.collectedFor), [key, null]);
+  assert.equal((await progress(order)).delivered, 1);
+  assert.equal(report.cell(sheet, "W2"), 40);
+  for (const fields of [
+    { Status: "Відправлення отримано частково" }, { Status: "Відправлення отримано відправником" },
+    { Status: "Відправлення повернуто" }, { Status: "Відмовився від отримання" },
+    { StatusCode: 106, Status: "Часткове повернення товару" }, { StatusCode: 106, Status: "Переадресовано" }, null,
+  ]) {
+    next();
+    await poll(fields ? [{ ...hidden, ...fields }, sender] : []);
+    const { shipments } = await state(order);
+    assert.deepEqual(shipments.map((item) => item.collectedFor), [key, null]);
+    assert.deepEqual(shipments.map((item) => item.positions), [[1], [2]]);
+    assert.equal(shipments[0].confirmedFor, key);
+    assert.equal((await progress(order)).delivered, 0);
+    assert.equal(report.cell(sheet, "I2"), "Частково");
+    assert.equal(report.cell(sheet, "W2"), 40);
+    assert.equal(await f.statusOf(order), PROCESSING);
+  }
+  next();
+  await poll([hidden, row(second, 11, { Status: "Грошовий переказ видано одержувачу.", Redelivery: 1 })]);
+  assert.equal((await progress(order)).delivered, 1);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  next();
+  await poll([hidden, row(second, 11, { Status: "Відправлення отримано. Грошовий переказ видано одержувачу." })]);
+  assert.deepEqual((await state(order)).shipments.map((item) => item.collectedFor), [key, key]);
+  assert.equal(await f.statusOf(order), DONE);
+  assert.equal(report.cell(sheet, "I2"), "Так");
+  assert.equal(report.cell(sheet, "W2"), undefined);
+});
+
 test("swapping the collected slot queues a report even when the count stays unchanged", async () => {
   const { order, first, second, delivery, transit, reports } = await splitOrder();
   await poll([delivery, transit]);
@@ -201,6 +258,22 @@ test("swapping the collected slot queues a report even when the count stays unch
   const key = recipientKey(await recipient(order));
   assert.deepEqual((await state(order)).shipments.map((s) => s.collectedFor), [null, key]);
   assert.deepEqual(reports, [order.id, order.id]);
+});
+
+test("a structured partial return on 106 reverses only its own collection and persists", async () => {
+  const { order, first, second, delivery, transit, reports } = await splitOrder();
+  const key = recipientKey(await recipient(order));
+  await poll([delivery, transit]);
+  next();
+  await poll([row(first, 106, { PartialReturnGoods: [{}] }), row(second, 10, { Status: "Грошовий переказ відправлено." })]);
+  assert.deepEqual((await state(order)).shipments.map((item) => item.collectedFor), [null, key]);
+  next();
+  await poll([delivery, row(second)]);
+  const { shipments } = await state(order);
+  assert.deepEqual(shipments.map((item) => item.collectedFor), [null, key]);
+  assert.deepEqual(shipments.map((item) => item.carrier.stage), ["return", "delivered"]);
+  assert.deepEqual(reports, [order.id, order.id]);
+  assert.equal(await f.statusOf(order), SHIPPED);
 });
 
 test("an unregistered second slot blocks completion but not the first receipt", async () => {
@@ -553,7 +626,7 @@ test("partial collection and unsupported acceptance cannot ship or pay, and a pa
   for (const parcel of [
     row(ttn, 7, { Status: "Відправник створив накладну, але ще не надав до відправки" }),
     row(ttn, 9, { Status: "Відправлення отримано частково" }),
-    row(ttn, 106, { Status: "Часткове повернення товару" }), row(ttn, 9),
+    row(ttn, 106, { Status: "Часткове повернення товару", PartialReturnGoods: [{}] }), row(ttn, 9),
   ]) {
     assert.equal((await poll([parcel])).problem, 1);
     assert.equal(await f.statusOf(order), PROCESSING);
@@ -1200,7 +1273,7 @@ test("code 4 ships a direct parcel in a transit village without crediting collec
   await f.updateOrder(order, { address: "Київ", department: "Поштомат №12345" });
   await settle();
   const destination = { CityRecipient: "Київ", WarehouseRecipientNumber: "12345", WarehouseRecipient: "Поштомат №12345" };
-  await poll([row(ttn, 1, destination)]);
+  await poll([row(ttn, 1, { ...destination, Status: "Відправлення отримано" })]);
   assert.equal(await f.statusOf(order), PROCESSING);
   next();
   await poll([row(ttn, 4, { ...destination, Status: "Відправлення у с. Зелене" })]);
@@ -1208,7 +1281,21 @@ test("code 4 ships a direct parcel in a transit village without crediting collec
   assert.deepEqual(await progress(order), { total: 1, registered: 1, accepted: 1, delivered: 0, problem: null });
   assert.equal((await state(order)).shipments[0].collectedFor, null);
   assert.ok(!(await f.orderRow(order)).paid);
+  for (const [code, fields, accepted] of [
+    [4, { Status: "Нова пошта прийняла відправлення" }, 1],
+    [4, { Status: "Payment accepted" }, 1],
+    [4, { Status: "Відправлення отримано" }, 1],
+    [10, { Status: "Грошовий переказ відправлено.", RecipientDateTime: "" }, 0],
+    [11, { Status: "Грошовий переказ видано одержувачу.", OwnerDocumentType: "MoneyTransfer" }, 0],
+  ]) {
+    next();
+    await poll([row(ttn, code, { ...destination, ...fields })]);
+    assert.equal((await progress(order)).accepted, accepted);
+    assert.equal(await f.statusOf(order), SHIPPED);
+    assert.equal((await state(order)).shipments[0].collectedFor, null);
+    assert.ok(!(await f.orderRow(order)).paid);
+  }
   next();
-  await poll([row(ttn, 9, destination)]);
+  await poll([row(ttn, 9, { ...destination, Status: "Посилку отримано" })]);
   assert.equal(await f.statusOf(order), DONE);
 });

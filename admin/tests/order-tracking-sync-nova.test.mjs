@@ -46,7 +46,10 @@ test("only receipt codes with a timely recipient collection on a direct document
     assert.equal(assessWith({ ...noReceipt, StatusCode }).stage, "accepted");
   }
   assert.equal(assessWith({ ...noReceipt, StatusCode: 1 }).stage, "created");
-  for (const StatusCode of [2, 3, 12, 102, 103, 104, 105, 106, 111, 112, 500, "09", "9 ", [9], null]) {
+  assert.equal(assessWith({
+    ...noReceipt, StatusCode: "1", Status: "Відправник створив накладну, але ще не надав до відправки",
+  }).stage, "created");
+  for (const StatusCode of [2, 3, 12, 102, 103, 104, 105, 106, 111, 112, 500, "09", "9 ", "9.0", 9.1, [9], null, undefined]) {
     assert.ok(!["created", "accepted", "delivered"].includes(assessWith({ StatusCode }).stage));
   }
   for (const fields of [
@@ -68,29 +71,58 @@ test("only receipt codes with a timely recipient collection on a direct document
   }
 });
 
-test("only supported descriptions can corroborate a receipt or acceptance code", () => {
-  for (const Status of ["Відправлення отримано.", "Відправлення отримано 20.12.2026 12:00:00"]) {
-    assert.equal(assessWith({ Status }).stage, "delivered");
-  }
-  for (const Status of [
-    "Відправлення отримано частково", "Відправлення отримано. Не повністю",
-    "Відправлення отримано 19.12.2026", "Відправлення отримано невідомо ким",
-  ]) assert.notEqual(assessWith({ Status }).stage, "delivered");
-  const acceptance = { StatusCode: 7, RecipientDateTime: "" };
-  assert.equal(assessWith({ ...acceptance, Status: "Прибув на відділення" }).stage, "accepted");
-  for (const Status of ["Відправник створив накладну, але ще не надав до відправки",
-    "Відправлення отримано частково", "Невідомий стан", ""]) {
-    assert.notEqual(assessWith({ ...acceptance, Status }).stage, "accepted");
-  }
-  for (const Status of ["Часткове повернення товару", "Частину посилки повернено", "Відправлення частково повернуто"]) {
-    assert.equal(assessWith({ StatusCode: 106, Status }).stage, "return");
-  }
-});
-
 const arrival = "Відправлення у місті Київ, орієнтовна доставка до ВІДДІЛЕННЯ-42 21-12. " +
   "Очікуйте додаткове повідомлення про прибуття.";
 
-test("transit descriptions corroborate only their own codes and never a receipt", () => {
+test("direct codes keep their stage across carrier label changes and omissions", () => {
+  for (const [code, stage, ...variants] of [
+    [4, "accepted", "Відправлення у місті Київ.", "Відправлення у с. Зелене", "Нова пошта прийняла відправлення"],
+    [41, "accepted", "Відправлення у місті Київ.", "Відправлення у м. Київ."],
+    [5, "accepted", "Відправлення прямує до м. Дніпро.", "Відправлення прямує до м. Дніпро"],
+    [6, "accepted", arrival, "Відправлення у м. Чернівці. Очікуйте повідомлення про прибуття",
+      "Відправлення у місті Чернівці. Очікуйте повідомлення про прибуття"],
+    [7, "accepted", "Прибув у відділення", "Прибуло у відділення"],
+    [8, "accepted", "Прибув на відділення (завантажено в Поштомат)", "Завантажено в поштомат"],
+    [101, "accepted", "На шляху до одержувача", "Кур’єр прямує до одержувача"],
+    [9, "delivered", row.Status, "Посилку отримано", "Відправлення отримано 19.12.2026"],
+    [10, "delivered", row.Status, "Відправлення отримано 20.12.2026. Грошовий переказ відправлено."],
+    [11, "delivered", row.Status, "Відправлення отримано 20.12.2026. Грошовий переказ видано одержувачу."],
+  ]) {
+    const RecipientDateTime = stage === "delivered" ? row.RecipientDateTime : "";
+    for (const StatusCode of [code, String(code)]) {
+      for (const Status of [...variants, undefined, null, "  ", "Невідомий стан", "New update #2 • " + "…".repeat(300)]) {
+        const fields = { StatusCode, Status, RecipientDateTime };
+        assert.deepEqual(assessWith(fields), { stage, identity: "matched" }, `${code}: ${Status}`);
+        assert.equal(assessWith({ ...fields, RecipientDateTime: RecipientDateTime ? "" : row.RecipientDateTime }).stage, "unknown");
+      }
+      assert.equal(assessWith({ StatusCode, RecipientDateTime, Status: {} }).stage, "unknown");
+    }
+  }
+});
+
+test("an explicit contradiction withholds only the current receipt", () => {
+  for (const Status of [
+    "Відправлення отримано частково", "Відправлення отримано. Не повністю", "Частково отримано", "Отримано частково",
+    "Відправлення отримано невідомо ким", "Відправлення отримано після повернення",
+    "Відправлення отримано відправником", "Відправлення не отримано", "Не отримано відправником", "Не отримано",
+    "Відправлення у відділенні", "Відправлення не прийнято до відправки",
+    "Прибув на відділення", "Відправлення очікує на отримувача", "Відмовився від отримання",
+    "Відправлення не отримано одержувачем", "Відправлення у відділенні. Одержувач відмовився від отримання",
+    "Відправлення повернуто", "Оформлено накладну, очікуємо передачі відправлення",
+  ]) {
+    for (const StatusCode of [9, 10, 11]) {
+      const held = assessWith({ Status, StatusCode });
+      assert.ok(["linked", "unknown"].includes(held.stage), Status);
+      assert.deepEqual(assess(order, row, at, held), { stage: "delivered", identity: "matched" });
+    }
+  }
+  for (const Status of ["Часткове повернення товару", "Частину посилки повернено", "Відправлення частково повернуто"]) {
+    assert.equal(assessWith({ StatusCode: 106, Status }).stage, "linked");
+    assert.equal(assessWith({ StatusCode: 106, Status, PartialReturnGoods: [{}] }).stage, "return");
+  }
+});
+
+test("a different transit description neither changes acceptance nor supplies a missing receipt time", () => {
   for (const [StatusCode, Status] of [
     [4, "Відправлення у місті Київ."], ["41", "Відправлення у місті Київ."],
     [5, "Відправлення прямує до міста Київ."], [6, arrival],
@@ -102,14 +134,11 @@ test("transit descriptions corroborate only their own codes and never a receipt"
   ]) {
     const transit = { StatusCode, Status, RecipientDateTime: "" };
     assert.deepEqual(assessWith(transit), { stage: "accepted", identity: "matched" }, Status);
-    for (const other of [4, 5, 6, 7]) {
-      if (other === StatusCode || (other === 4 && StatusCode === "41")) continue;
-      assert.equal(assessWith({ ...transit, StatusCode: other }).stage, "unknown");
-    }
-    assert.equal(assessWith({ Status }).stage, "unknown");
+    for (const other of [4, 5, 6, 7]) assert.equal(assessWith({ ...transit, StatusCode: other }).stage, "accepted");
+    assert.equal(assessWith({ ...transit, StatusCode: 9 }).stage, "unknown");
     assert.equal(assessWith({ StatusCode, Status }).stage, "unknown");
-    assert.equal(assessWith({ ...transit, Status: Status + " Частково" }).stage, "linked");
-    assert.equal(assessWith({ ...transit, Status: Status + " Не передано" }).stage, "unknown");
+    assert.equal(assessWith({ ...transit, Status: Status + "; Відправлення отримано частково" }).stage, "linked");
+    assert.equal(assessWith({ ...transit, Status: Status + "; Не передано" }).stage, "linked");
     assert.equal(assessWith({ ...transit, PartialReturnGoods: [{}] }).stage, "return");
   }
 });
@@ -316,25 +345,42 @@ test("dropping a trustee conflict preserves a disputed recipient phone even with
   }
 });
 
-test("incomplete, contradictory and unverified descriptions cannot authorize a transition", () => {
+test("only a material conflict can veto a direct movement code", () => {
   for (const [StatusCode, Status] of [
-    [4, "Відправлення у місті Київ не прийнято."], [41, "Відправлення у місті."],
-    [4, "Відправлення у місті Не Прийнято."], [41, "Відправлення у місті Невідомо."],
+    [4, "Відправлення у місті Київ не прийнято."], [4, "Відправлення у місті Не Прийнято."],
     [5, "Відправлення прямує до міста Київ, але ще не надано до відправки."],
+    [5, "Відправлення прямує до м. Не Прийнято."], [6, arrival.replace("-42", "-43")],
+    [7, "Відправник створив накладну, але ще не надав до відправки"],
+    [7, "Відправлення отримано частково"], [101, "На шляху до одержувача лише частина відправлення"],
+  ]) assert.notEqual(assessWith({ StatusCode, Status, RecipientDateTime: "" }).stage, "accepted", Status);
+  for (const [StatusCode, Status] of [
+    [41, "Відправлення у місті."], [41, "Відправлення у місті Невідомо."],
     [5, "Відправлення не прямує до міста Київ."], [5, "Відправлення прямує до міста 123."],
-    [5, "Відправлення прямує до м. Не Прийнято."], [5, "Відправлення прямує до м. Дніпро"],
     [6, "Відправлення у м. Чернівці."], [6, "Відправлення у м. Невідомо. Очікуйте повідомлення про прибуття"],
-    [6, "Відправлення у місті Чернівці. Очікуйте повідомлення про прибуття"],
-    [6, arrival.replace("21-12", "32-13")], [6, arrival.replace("21-12", "31-02")],
-    [6, arrival.replace("-42", "-43")], [6, arrival.split(". ")[0]],
+    [6, arrival.replace("21-12", "32-13")], [6, arrival.replace("21-12", "31-02")], [6, arrival.split(". ")[0]],
     [7, "Не прибув у відділення"], [8, "Прибув на відділення (не завантажено в Поштомат)"],
-    [101, "На шляху до одержувача лише частина відправлення"],
-  ]) assert.equal(assessWith({ StatusCode, Status, RecipientDateTime: "" }).stage, "unknown", Status);
+  ]) assert.equal(assessWith({ StatusCode, Status, RecipientDateTime: "" }).stage, "accepted", Status);
+});
+
+test("a transfer note cannot replace recipient proof or clear a linked document", () => {
   for (const [StatusCode, Status] of [
     [10, "Відправлення отримано 20.12.2026. Протягом доби ви одержите SMS-повідомлення про надходження " +
       "грошового переказу та зможете отримати його в касі відділення «Нова пошта»."],
     [11, "Відправлення отримано 20.12.2026. Грошовий переказ видано одержувачу."],
-  ]) assert.equal(assessWith({ StatusCode, Status }).stage, "unknown");
+    [11, "Відправлення отримано. Грошовий переказ отримано відправником."],
+    [11, "Відправлення отримано. Переказ відправнику видано частково."],
+    [10, "Відправлення отримано. Платіж не прийнято."],
+    [9, "Відправлення отримано. Запит на повернення відхилено."],
+    [9, "Відправлення отримано. Зворотня доставка коштів"],
+  ]) {
+    const fields = { StatusCode, Status };
+    assert.deepEqual(assessWith(fields), { stage: "delivered", identity: "matched" });
+    assert.equal(assessWith({ ...fields, PhoneRecipient: "" }).identity, "missing");
+    assert.equal(assessWith({ ...fields, RecipientDateTime: "" }).stage, "unknown");
+    assert.equal(assessWith({ ...fields, Redelivery: 1 }).stage, "linked");
+    assert.equal(assessWith({ ...fields, OwnerDocumentType: "MoneyTransfer" }).stage, "linked");
+    assert.equal(assessWith({ ...fields, IsReturn: true }).stage, "return");
+  }
 });
 
 test("explicit regions and distinct name tokens must agree", () => {
@@ -428,15 +474,16 @@ test("an empty undelivery reasons list allows a proven receipt", () => {
 test("ambiguous links and failed attempts do not prove a return or a collection", () => {
   assert.deepEqual(assessWith({ StatusCode: 106 }), { stage: "linked" });
   assert.deepEqual(assessWith({ StatusCode: "106", IsReturn: true }), { stage: "return" });
-  assert.deepEqual(assessWith({ StatusCode: "106", Status: "Відправлення повернуто" }), { stage: "return" });
+  for (const Status of ["Відправлення повернуто", "Відмова від отримання", "Переадресовано"]) {
+    assert.deepEqual(assessWith({ StatusCode: "106", Status }), { stage: "linked" });
+  }
   for (const fields of [
     { Redelivery: 1 }, { RedeliveryNum: ttn }, { RedeliverySum: "500" }, { OwnerDocumentNumber: ttn },
     { LastCreatedOnTheBasisDocumentType: "MoneyTransfer" }, { LastCreatedOnTheBasisNumber: ttn },
     { CreatedOnTheBasis: ttn }, { UndeliveryReasons: "attempt" }, { UndeliveryReasonsSubtypeDescription: "absent" },
     { UndeliveryReasons: [{}] }, { UndeliveryReasons: ["x"] }, { UndeliveryReasons: [[]] },
     { UndeliveryReasons: [null] }, { UndeliveryReasons: { length: 0 } }, { UndeliveryReasons: "[]" },
-    { Status: "Відправлення отримано. Зворотня доставка коштів" }, { Status: "Не отримано" },
-    { Status: "Не отримано відправником" }, { IsReturn: "unknown" }, { LightReturnNumber: "pending" },
+    { IsReturn: "unknown" }, { LightReturnNumber: "pending" },
   ]) {
     for (const StatusCode of [7, 9, 10, 11]) {
       assert.deepEqual(assessWith({ StatusCode, ...fields }), { stage: "linked" });
@@ -444,8 +491,11 @@ test("ambiguous links and failed attempts do not prove a return or a collection"
   }
   for (const fields of [
     { IsReturn: true }, { ReturnNumber: ttn }, { LightReturnNumber: ttn }, { PartialReturnGoods: [{}] },
-    { Status: "Відправлення отримано відправником" }, { Status: "Відправлення повернуто" }, { StatusCode: 105 },
+    { StatusCode: 105 },
   ]) assert.equal(assessWith({ ...fields, Redelivery: 1 }).stage, "return");
+  for (const Status of ["Відправлення отримано відправником", "Відправлення повернуто", "Не отримано"]) {
+    assert.equal(assessWith({ Status, Redelivery: 1 }).stage, "linked");
+  }
   assert.equal(assessWith({ Redelivery: 1, PhoneRecipient: "380500000001" }).stage, "mismatch");
   assert.equal(assessWith({ RecipientFullName: "***" }).identity, "missing");
   assert.notEqual(assessWith({ CityRecipient: {} }).stage, "delivered");
@@ -558,22 +608,22 @@ test("code 4 accepts changing transit labels only on an eligible direct row", ()
     "Відправлення у с. новий старий майдан", "Посилку прийнято для подальшого перевезення",
     "Accepted for sending", "Прийнято", "Прийнято для доставки", "Parcel accepted for delivery",
     "Відправлення знаходиться в іншому населеному пункті", "Відправлення у с. Прибузьке", undefined,
+    "", "?", "nonsense", "Unknown", "Відправлення у с. Невідомо", "Відправлення у місті.",
+    "Відправлення у с. Зелене пошкоджено", "Accepted but damaged", "Пошкоджене відправлення прийнято",
+    "Відправлення у м. Київ, недоставлено", "Shipment accepted but undeliverable", "Shipment redirected",
+    "Відправлення у с. Повернення", "Відправлення у с. Відмовне", "Відправлення у с. Прибуткове",
   ]) {
     for (const StatusCode of ["4", 4]) {
       assert.deepEqual(assessWith({ ...transit, StatusCode, Status }), { stage: "accepted", identity: "matched" }, Status);
     }
   }
   for (const Status of [
-    {}, 4, "", "?", "nonsense", "Unknown", "Відправлення у с. Невідомо", "Відправлення у місті.",
-    "Відправлення у с. Зелене пошкоджено", "Відправлення у с. Зелене не передано",
+    {}, 4, "Відправлення у с. Зелене не передано", "Відправлення у місті Київ, неприйнято",
     "Оформлено накладну, очікуємо передачі відправлення", "Відправник створив накладну, але ще не надав до відправки",
-    "Відправлення отримано", "Відправлення передано кур’єру", "Відправлення у відділенні",
     "Прийнято лише частину відправлення", "Відправлення прийнято частково", "Не принято к отправке",
-    "Прибув на відділення", "Посилка в дорозі", "Відправлення повернуто", "Відмова від отримання",
-    "Переадресовано", "Not yet accepted", "Accepted but damaged", "Shipment received by recipient",
-    "Accepted in part", "Shipment redirected", "Parcel awaiting handover", "Shipment was not handed over",
-    "Прийнято, але накладну анульовано", "Пошкоджене відправлення прийнято",
-    "Відправлення у м. Київ, видано", "Прийнято до повернення", "Shipment accepted but undeliverable",
+    "Відправлення у місті Київ, відхилено", "Відправлення повернуто", "Відмова від отримання",
+    "Переадресовано", "Not yet accepted", "Accepted in part", "Parcel awaiting handover", "Shipment was not handed over",
+    "Прийнято, але накладну анульовано", "Прийнято до повернення",
   ]) assert.notEqual(assessWith({ ...transit, Status }).stage, "accepted", JSON.stringify(Status));
   for (const fields of [
     { StatusCode: "4x" }, { StatusCode: "04" }, { StatusCode: undefined }, { StatusCode: 1 },
@@ -583,14 +633,19 @@ test("code 4 accepts changing transit labels only on an eligible direct row", ()
   ]) assert.notEqual(assessWith({ ...transit, ...fields }).stage, "accepted");
 });
 
-test("code 4 rejects non-shipment acceptance and conflicting handoff recipients", () => {
+test("payment and receipt wording on code 4 cannot upgrade dispatch to collection or rescue invalid codes", () => {
   for (const Status of [
     "Shipment accepted by recipient", "Parcel accepted by consignee", "Відправлення прийнято адресатом",
-    "Посылка принята клиентом", "Відправлення у місті Київ, неприйнято", "Відправлення у м. Київ, недоставлено",
-    "Відправлення у місті Київ, відхилено", "Платіж прийнято", "Накладну прийнято", "Payment accepted",
+    "Посылка принята клиентом", "Платіж прийнято", "Накладну прийнято", "Payment accepted",
+    "Відправлення отримано", "Відправлення передано кур’єру", "Відправлення у відділенні",
+    "Прибув на відділення", "Посилка в дорозі", "Shipment received by recipient", "Відправлення у м. Київ, видано",
     "Accepted (", "Accepted .....", "abc accepted xyz", "Відправлення у с. Зелене)",
   ]) {
-    const stage = assessWith({ StatusCode: 4, Status, RecipientDateTime: "" }).stage;
-    assert.notEqual(stage, "accepted", Status);
+    const fields = { Status, RecipientDateTime: "" };
+    assert.equal(assessWith({ ...fields, StatusCode: 4 }).stage, "accepted", Status);
+    assert.equal(assessWith({ Status, StatusCode: 4 }).stage, "unknown", Status);
+    for (const StatusCode of [undefined, 3, "04", "4 ", 4.1, [4]]) {
+      assert.equal(assessWith({ ...fields, StatusCode }).stage, "unknown", Status);
+    }
   }
 });

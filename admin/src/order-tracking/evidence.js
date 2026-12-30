@@ -3,14 +3,10 @@
 const { destinationChecks, retiredPoint, words } = require("./destination");
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
-const {
-  spellingVariant, deliveryLabel, acceptanceLabel, consistentWithHandoff, isTransitCity, matchTransitLabel,
-  returnLabel, refusalLabel, redirectLabel, problemLabel,
-} = require("./uk");
+const { spellingVariant, redirectLabel, differentDeliveryBranch, statusConflict } = require("./uk");
 
 const ACCEPTED = new Set(["4", "41", "5", "6", "7", "8", "101"]);
 const RECEIVED = new Set(["9", "10", "11"]);
-const MAX_DAY = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const TERMINAL = new Set(["old", "return", "refused", "deleted"]);
 const BLOCKED = new Set(["mismatch", ...TERMINAL, "redirected"]);
 const REDIRECT_FIELDS = new Set([
@@ -112,48 +108,36 @@ const recipientChecks = (order, row) => {
   };
 };
 
-const corroboratesAcceptance = (branch, code, label) => {
-  if (code === "4") return consistentWithHandoff(label);
-  if (acceptanceLabel.test(label)) return true;
-  const match = matchTransitLabel(code, label);
-  if (!match) return false;
-  const [, place, number, day, month] = match;
-  if (place && !isTransitCity(place)) return false;
-  if (!number) return true;
-  return Number(day) > 0 && Number(day) <= MAX_DAY[Number(month)] && (!branch || number === branch);
-};
-
 const statusOf = (row) => {
   const code = typeof row.StatusCode === "string" || Number.isInteger(row.StatusCode) ? String(row.StatusCode) : "";
   const label = typeof row.Status === "string" ? row.Status.trim().replace(/\s+/g, " ") : "";
-  return { code, label, redirect: code === "104" || redirectLabel.test(label) };
+  return { code, label, redirect: code === "104" || (code !== "106" && redirectLabel.test(label)) };
 };
 
 const stageOf = (order, row, now, branch, { code, label, redirect }) => {
-  if (code === "102" || code === "103" || refusalLabel.test(label)) return "refused";
+  if (code === "102" || code === "103") return "refused";
   if (code === "2") return "deleted";
-  if (code === "105" || returned(row) || returnLabel.test(label)) return "return";
+  if (code === "105" || returned(row)) return "return";
   const created = carrierTime(row.DateCreated);
   const placed = order.createdAt ? new Date(order.createdAt).getTime() : NaN;
   if (created < Math.floor(placed / 1000) * 1000) return "old";
   const redirectLink = redirect && row.LastCreatedOnTheBasisDocumentType === "Redirecting";
-  if (code === "106" || indirect(row, redirectLink) || (!redirect && problemLabel.test(label))) return "linked";
+  if (code === "106" || indirect(row, redirectLink)) return "linked";
   if (!Number.isFinite(placed) || !Number.isFinite(created) || created > now ||
     row.OwnerDocumentType !== "" || (!redirectLink && row.LastCreatedOnTheBasisDocumentType !== "") ||
     (row.Status != null && typeof row.Status !== "string")) return "unknown";
   if (redirect) return "redirected";
-  if (RECEIVED.has(code)) {
+  const receipt = RECEIVED.has(code);
+  if (receipt) {
     const collected = carrierTime(row.RecipientDateTime);
     if (!(collected > created && collected <= now)) return "unknown";
-    const receipt = deliveryLabel.exec(label);
-    if (row.Status != null && !receipt) return "unknown";
-    if (receipt?.[1] && !row.RecipientDateTime.startsWith(receipt[1])) return "unknown";
-    return "delivered";
+  } else {
+    if (filled(row.RecipientDateTime)) return "unknown";
+    if (code === "1") return "created";
+    if (!ACCEPTED.has(code) || (code === "6" && differentDeliveryBranch(label, branch))) return "unknown";
   }
-  if (filled(row.RecipientDateTime) || deliveryLabel.test(label)) return "unknown";
-  if (code === "1") return "created";
-  return ACCEPTED.has(code) && (row.Status == null || corroboratesAcceptance(branch, code, label))
-    ? "accepted" : "unknown";
+  if (statusConflict(label, receipt)) return "linked";
+  return receipt ? "delivered" : "accepted";
 };
 
 const question = (address, key, previousPoint, verifyRecipient) => {

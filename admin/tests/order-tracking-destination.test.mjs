@@ -732,7 +732,7 @@ test("an approval is dormant on incomplete or indirect observations and survives
   for (const partial of [
     null, { CityRecipient: "" }, { CityRecipient: "Одеса" }, { WarehouseRecipient: "" },
     { WarehouseRecipient: "", WarehouseRecipientNumber: "" }, { OwnerDocumentNumber: "99999999999992" },
-    { DateCreated: null }, { Status: "Невідомо" }, { RecipientDateTime: "" },
+    { DateCreated: null }, { StatusCode: undefined }, { Status: {} }, { RecipientDateTime: "" },
   ]) {
     const next = poll(state, partial && { ...fields, ...partial });
     assert.equal(next.review, state.review);
@@ -740,7 +740,7 @@ test("an approval is dormant on incomplete or indirect observations and survives
     assert.notEqual(next.shipment.carrier.identity, "missing");
     state = next;
   }
-  const fresh = poll(state, { ...fields, CityRecipient: "м. Одеса, Одеської області" });
+  const fresh = poll(state, { ...fields, CityRecipient: "м. Одеса, Одеської області", Status: "Невідомо" });
   assert.equal(fresh.review, state.review);
   assert.equal(provenReceipt(fresh.shipment, key), true);
   assert.equal(provenReceipt(fresh.shipment, "other"), false);
@@ -944,7 +944,10 @@ test("a legacy conflict needs fresh evidence and a legacy trustee dispute is har
 });
 
 test("a redirect needs a known new point, then direct proof even after yes", () => {
-  for (const signal of [redirect, { ...redirect, StatusCode: "7" }, { ...redirect, Status: undefined }]) {
+  for (const signal of [
+    redirect, { ...redirect, StatusCode: "7" }, { ...redirect, Status: undefined },
+    { ...redirect, Status: "Updated routing information" }, { Status: "  ПЕРЕАДРЕСОВАНО  !  " },
+  ]) {
     const unknown = poll(initial, signal);
     assert.equal(unknown.review?.phase, "redirected");
     assert.equal(poll(unknown, {}).shipment.carrier.stage, "redirected");
@@ -958,6 +961,19 @@ test("a redirect needs a known new point, then direct proof even after yes", () 
     const fresh = poll(waiting, changed);
     assert.equal(provenReceipt(fresh.shipment, key), true);
     assert.equal(poll(fresh, { ...signal, WarehouseRecipientNumber: "6" }).review.phase, "pending");
+  }
+});
+
+test("negated and incidental mentions cannot create a redirect, refusal or return", () => {
+  for (const Status of [
+    "Відправлення не переадресовано", "Переадресовано раніше, пункт не змінено",
+    "Відмова від отримання відсутня", "Одержувач не відмовився від отримання",
+    "Відправлення не повернуто", "Повернення товару доступне", "Повернуто кошти за доставку",
+  ]) {
+    const fresh = poll(initial, { Status });
+    assert.equal(fresh.review, null, Status);
+    assert.equal(provenReceipt(fresh.shipment, key), true, Status);
+    assert.equal(provenReceipt(poll(fresh, {}).shipment, key), true);
   }
 });
 
@@ -1087,10 +1103,58 @@ test("status six checks the agreed branch and never uses a transit city or label
   const exact = { ...changed, ...transit(5) };
   const yes = approve(poll(initial, exact));
   assert.equal(poll(yes, exact).shipment.carrier.stage, "accepted");
+  const different = "Оновлення — доставка до відділення №5, час уточнюємо";
+  const absent = { ...transit(5), WarehouseRecipientNumber: "", Status: different };
+  assert.equal(poll(initial, absent).shipment.carrier.stage, "unknown");
+  assert.equal(poll(initial, { ...absent, StatusCode: 5 }).shipment.carrier.stage, "accepted");
+  assert.equal(poll(yes, { ...exact, Status: different }).shipment.carrier.stage, "accepted");
+  assert.equal(poll(yes, { ...exact, Status: "Виїхало з відділення-1" }).shipment.carrier.stage, "accepted");
   for (const fields of [{ ...changed, ...transit(1) }, { WarehouseRecipientNumber: "", ...transit(5) }]) {
     assert.notEqual(poll(initial, fields).review?.phase, "pending");
     assert.notEqual(poll(yes, fields).shipment.carrier.stage, "accepted");
   }
+});
+
+test("a new transit label allows a real address question and fresh proof at the approved point", () => {
+  const handoff = { StatusCode: 4, Status: "Нова пошта прийняла відправлення", RecipientDateTime: "" };
+  const pending = poll(initial, { ...hidden, ...handoff });
+  assert.equal(pending.review?.summary.verifyRecipient, true);
+  assert.equal(pending.review.destination.branch, "5");
+  assert.deepEqual(pending.review.disputed, ["branch"]);
+  assert.ok(!JSON.stringify(pending).includes(handoff.Status));
+  const yes = approve(pending);
+  assert.equal(provenReceipt(yes.shipment, key), false);
+  const transit = { StatusCode: 6, RecipientDateTime: "", Status: "Змінився час доставки до відділення-1!" };
+  for (const WarehouseRecipientNumber of ["5", ""]) {
+    const fields = { ...hidden, WarehouseRecipientNumber, ...transit };
+    assert.notEqual(poll(initial, fields).review?.phase, "pending");
+    const held = poll(yes, fields);
+    assert.equal(held.review, yes.review);
+    assert.notEqual(held.shipment.carrier.stage, "accepted");
+  }
+  const moving = poll(yes, { ...hidden, ...transit, Status: "Очікуйте оновлення від кур’єра" });
+  assert.equal(moving.shipment.carrier.stage, "accepted");
+  assert.equal(moving.shipment.carrier.destinationApproved, true);
+  assert.equal(provenReceipt(moving.shipment, key), false);
+  let current = poll(moving, { ...hidden, Status: "Посилку отримано" });
+  assert.equal(provenReceipt(current.shipment, key), true);
+  for (const fields of [
+    null, { Number: "99999999999992" }, { Status: "Відправлення отримано відправником" },
+    { Status: "Відправлення отримано частково" },
+    { Status: "Відправлення повернуто" }, { Status: "Відмовився від отримання" },
+    { StatusCode: 106, Status: "Часткове повернення товару" },
+  ]) {
+    current = poll(current, fields && { ...hidden, ...fields });
+    assert.equal(current.review, yes.review);
+    assert.equal(BLOCKED.has(current.shipment.carrier.stage), false);
+    assert.equal(provenReceipt(current.shipment, key), false);
+  }
+  const fresh = poll(current, { ...hidden, Status: "Відмова від отримання відсутня" });
+  assert.equal(provenReceipt(fresh.shipment, key), true);
+  const returned = poll(fresh, { ...hidden, StatusCode: 106, PartialReturnGoods: [{}] });
+  assert.equal(returned.review, null);
+  assert.equal(returned.shipment.carrier.stage, "return");
+  assert.equal(provenReceipt(poll(returned, hidden).shipment, key), false);
 });
 
 test("no known change leaves the existing missing-identity and spelling checks intact", () => {

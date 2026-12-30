@@ -284,58 +284,41 @@ const warehousePoint = (value, ordered, isOrderCity) => {
   }
   return { first, numbers, kind: !text || match ? kind : null, branch: match?.[1] };
 };
-const deliveryLabel = /^відправлення отримано(?: (\d{2}[.-]\d{2}[.-]\d{4}(?: \d{2}:\d{2}:\d{2})?))?\.?$/iu;
-const acceptanceLabel = /^(?:прибув на відділення|відправлення (?:прийнято|в дорозі|у відділенні|прибуло (?:до|у|на) відділення|передано кур’єру))\.?$/iu;
-const cityWord = /^(?!Не$|Невідомо$)[А-ЯІЇЄҐ][а-яіїєґ]+(?:[’'ʼ][а-яіїєґ]+)?$/u;
-const isTransitCity = (place) => {
-  const parts = place.split(/[ -]/);
-  return parts.length <= 2 && parts.every((part) => cityWord.test(part));
-};
-const inCity = /^відправлення у місті ([а-яіїєґ’'ʼ -]{2,80})\.?$/iu;
-const conflictingHandoff = [
-  /^(?:не$|ні$|нет$|невідом|неизвест|немає|очіку|ожида|створ|созда|оформ|надан|відсут|заборон|затрим)/iu,
-  /^(?:частин|частич|пошкод|повреж|втрач|утер|видален|удален|отказ|возврат|отмен|анул|переадрес)/iu,
-  /^(?:пряму|шляху|дорозі|пути|дороге|приб(?:ув|ул|утт|уд|ыл|ыт)|завантаж)/iu,
-  /^(?:відділен|отделени|поштомат|почтомат|кур[’'ʼ]?єр|курьер)/iu,
-  /^(?:отрим|одерж|получ|вручен|видан|доставл|адресат|клієнтом|клиентом|відхилен|отклон)/iu,
-  /^не(?:прийнят|принят|переда|відправ|отправ|надан|достав|отрим|вручен)/iu,
-  /^(?:not$|no$|never|unknown|unaccepted|missing|pend|await|wait|creat|part|damag|lost|cancel|reject|refus)/iu,
-  /^(?:return|redirect|rerout|delivered|undeliver|receiv|collect|arriv|transit|courier|destination)/iu,
-  /^(?:recipient|consignee|addressee|denied|payment|paid)$/iu,
-];
-const handoff = /^(?:прийнят[оеіа]|принят[оаы]?|прийняли|приняли|accepted)$/iu;
-const parcel = /^(?:відправлення|отправление|посилк[ау]|посылк[ау]|вантаж|груз|shipment|parcel|package|cargo)$/iu;
-const shipping = /^(?:перевез|перевоз|відправ|отправ|достав|перевіз|send|ship|deliver|carrier|dispatch)/iu;
-const consistentWithHandoff = (label) => {
-  if (label.length > 256 || !/^\p{L}[\p{L}’'ʼ .,()-]*$/u.test(label)) return false;
-  if (/[.,]{2}|[,. -]$/u.test(label.replace(/\.$/u, "")) || /[()]/u.test(label.replace(/\([^()]+\)/gu, ""))) return false;
-  const tokens = label.match(/[\p{L}’'ʼ]+/gu) ?? [];
-  if (tokens.some((word) => conflictingHandoff.some((conflict) => conflict.test(word)))) return false;
-  const shipment = tokens.some((word) => parcel.test(word));
-  if (tokens.some((word) => handoff.test(word))) {
-    return tokens.length === 1 || shipment || tokens.some((word) => shipping.test(word));
+
+const redirectLabel = /^переадресовано[ .!?…]*$/iu;
+const deliveryBranch = /(?<!\p{L})до відділення\s*[-–—№#]\s*([1-9]\d{0,5})(?![\p{L}\d])/giu;
+const differentDeliveryBranch = (label, branch) => {
+  if (!branch) return false;
+  for (const [, number] of label.matchAll(deliveryBranch)) {
+    if (number !== branch) return true;
   }
-  const last = tokens.at(-1);
-  return shipment && tokens.some((word) => /^(?:у|в|на|in|at)$/iu.test(word)) &&
-    last.length > 1 && !/^(?:місті|городе|селі|селе|селищі|місто|in|at)$/iu.test(last);
+  return false;
 };
-const transitLabels = {
-  41: inCity,
-  5: /^відправлення прямує до міста ([а-яіїєґ’'ʼ -]{2,80})\.?$/iu,
-  6: /^відправлення у місті ([а-яіїєґ’'ʼ -]{2,80}), орієнтовна доставка до відділення-([1-9]\d{0,5}) (\d{2})-(\d{2})\. очікуйте додаткове повідомлення про прибуття\.?$/iu,
-  7: /^прибув у відділення\.?$/iu,
-  8: /^прибув на відділення \(завантажено в поштомат\)\.?$/iu,
-  101: /^на шляху до одержувача\.?$/iu,
-};
-const shortTransitLabels = {
-  5: /^відправлення прямує до м\. ([а-яіїєґ’'ʼ -]{2,80})\.$/iu,
-  6: /^відправлення у м\. ([а-яіїєґ’'ʼ -]{2,80})\. очікуйте повідомлення про прибуття$/iu,
-};
-const matchTransitLabel = (code, label) => transitLabels[code]?.exec(label) ?? shortTransitLabels[code]?.exec(label);
-const returnLabel = /^повернення(?: відправнику)?\.?$|повернуто|повернено|повернення товару|часткове повернення|відправлення отримано (?:після повернення|відправником)/iu;
-const refusalLabel = /відмов(?:а від отримання|ився|илася|ивсь)/iu;
-const redirectLabel = /переадресовано/iu;
-const problemLabel = /повернен|поверну|відмов|не отриман|зворотн|переадрес|скасова|відправник(?:ом|у)|частков/iu;
+
+// Only complete contradictions can hold a poll. A separate transfer clause may describe a different recipient.
+const shipmentConflicts = [
+  /^(?:(?:відправлення|посилку)(?: .+)? )?(?:не ?прийнято(?: до відправки)?|не передано)$/iu,
+  /^(?:але )?(?:ще )?(?:не нада(?:в|но) до відправки|очікуємо передачі відправлення|накладну анульовано|відхилено)$/iu,
+  /^не принято к отправке$/iu,
+  /^(?:(?:shipment|parcel) (?:was )?)?(?:not (?:yet )?accepted|awaiting handover|not handed over|accepted in part)$/iu,
+  /^(?:(?:відправлення|посилку) )?(?:(?:отримано|прийнято) )?(?:частково|не повністю)$/iu,
+  /^(?:(?:відправлення|посилку) )?частково (?:отримано|прийнято)$/iu,
+  /(?:^| )лише частин[ау] відправлення$/iu,
+  /^(?:(?:одержувач|отримувач|клієнт) )?(?:відмов(?:ився|илася|ивсь)(?: від отримання)?|відмова від отримання)$/iu,
+  /^(?:(?:відправлення|посилку|частину посилки) )?(?:частково )?поверн(?:ено|уто)(?: відправнику)?$/iu,
+  /^(?:(?:часткове )?повернення(?: товару| відправнику)?|прийнято до повернення|відправлення отримано після повернення)$/iu,
+];
+const receiptConflicts = [
+  /^(?:(?:відправлення|посилку) )?не отримано(?: (?:відправником|одержувачем|отримувачем))?$/iu,
+  /^(?:(?:відправлення|посилку) )?отримано (?:відправником|невідомо ким)$/iu,
+  /^(?:прибув (?:у|на) відділення|відправлення у відділенні)$/iu,
+  /^(?:відправлення )?очікує (?:на )?(?:отримувача|одержувача|отримання|видачу)$/iu,
+];
+const statusConflict = (label, receipt) => label.split(/[,;!?…]+|(?<=\S\S)\.+/u).some((part) => {
+  const clause = part.trim();
+  return shipmentConflicts.some((rule) => rule.test(clause)) ||
+    (receipt && receiptConflicts.some((rule) => rule.test(clause)));
+});
 
 const aliases = { киев: "київ", kiev: "kyiv", иван: "іван" };
 const latin = {
@@ -405,6 +388,5 @@ const replies = {
 
 module.exports = {
   ttnLabel, resumeLayout, replies, positionList, novaName, cityPrefix, isCityLabel, regionName, regions,
-  warehousePoint, spellingVariant,
-  deliveryLabel, acceptanceLabel, consistentWithHandoff, isTransitCity, matchTransitLabel, returnLabel, refusalLabel, redirectLabel, problemLabel,
+  warehousePoint, spellingVariant, redirectLabel, differentDeliveryBranch, statusConflict,
 };

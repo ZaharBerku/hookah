@@ -1373,19 +1373,49 @@ test("exhaustion and expiry discard private work with a bounded redacted signal"
   assert.equal(await forMessage(failed).first(), undefined);
 });
 
+const waitForLock = async (table, count = 1) => {
+  const start = Date.now();
+  while (Date.now() - start < 3000) {
+    const rows = await f.db("pg_stat_activity").whereRaw("datname = current_database()")
+      .where({ wait_event_type: "Lock" }).whereILike("query", `%${table}%`);
+    if (rows.length >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(`Expected ${count} requests waiting for ${table}`);
+};
+
+test("an edit waiting for a payment leaves the post available to the locked order", {
+  skip: dialect !== "postgres" && "requires row locks",
+}, async (t) => {
+  const { order, bind, say, thread } = await discussion();
+  await bind();
+  const command = say("💳");
+  const correction = edit(command, "check again");
+  await interruptCommand(t, command);
+  const decision = await f.db.transaction();
+  const work = [];
+  try {
+    await f.orders().transacting(decision).where({ id: order.id }).forUpdate().first("id");
+    work.push(post(command));
+    await waitForLock("orders");
+    resetOrderTelegramHandler(strapi);
+    work.push(post(correction));
+    await waitForLock("order_incoming");
+    assert.ok(await decision("order_posts").where({ thread_message_id: thread }).forUpdate().noWait().first("id"));
+  } finally {
+    await decision.rollback();
+    for (const response of await Promise.all(work)) assert.equal(response.status, 200);
+  }
+  await delivered(command);
+  assert.equal(Boolean((await f.orderRow(order)).paid), true);
+  assert.equal((await readComment(command)).text, "check again");
+  assert.equal(reactions().length, 1);
+  assert.deepEqual(await forMessage(command), []);
+});
+
 test("registration and admission on the same post serialize in either lock order", {
   skip: dialect !== "postgres" && "requires row locks",
 }, async () => {
-  const waitForLock = async (count) => {
-    const start = Date.now();
-    while (Date.now() - start < 3000) {
-      const rows = await f.db("pg_stat_activity").whereRaw("datname = current_database()")
-        .where({ wait_event_type: "Lock" }).whereILike("query", "%order_posts%");
-      if (rows.length >= count) return;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    assert.fail("the post row was not locked by both requests");
-  };
   for (const registrationFirst of [true, false]) {
     const { order, bind, say, thread } = await discussion();
     const command = say("👌");
@@ -1395,9 +1425,9 @@ test("registration and admission on the same post serialize in either lock order
     try {
       await gate("order_posts").where({ thread_message_id: thread }).forUpdate().first();
       work.push(registrationFirst ? bind() : accept());
-      await waitForLock(1);
+      await waitForLock("order_posts");
       work.push(registrationFirst ? accept() : bind());
-      await waitForLock(2);
+      await waitForLock("order_posts", 2);
     } finally {
       await gate.rollback();
       await Promise.all(work);

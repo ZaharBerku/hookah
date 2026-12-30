@@ -17,6 +17,7 @@ const RETENTION_MS = 24 * 60 * 60_000;
 const LEASE_MS = 60_000;
 const BATCH = 20;
 const CLAIM_LOCK = 815_200_407;
+const ADMISSION_LOCK = 815_200_408;
 const EVENT_ORDER = ["event_at", "update_id", "message_id", "id"];
 
 const hash = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
@@ -136,6 +137,12 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const { described, thread, isEdit, updateId } = event;
     const { messageId, editedAt, sentAt, text } = described;
     const now = new Date();
+    // Serialize even the first insert. A command may hold the inbox while an order decision needs the post.
+    if (strapi.db.dialect.client === "postgres") {
+      await trx.raw("select pg_advisory_xact_lock(?, hashtext(?))", [ADMISSION_LOCK, `${scope}:${messageId}`]);
+    }
+    await jobs(trx).where({ scope, message_id: messageId }).whereNotNull("payload")
+      .orderBy(EVENT_ORDER).forUpdate().select("id");
     const found = await scopedPosts(trx).where(posts.columns.threadMessageId, thread)
       .forUpdate().select("id", posts.columns.channelMessageId).limit(2);
     if (found.length > 1) return { ambiguous: true };
@@ -148,11 +155,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const data = { ...event, channel };
     const eventKey = keyFor(post.id, data, revision);
     const { command, masked } = classifyComment(text);
-    if (isEdit) {
-      // Match the claim lock order. The decision holds its inbox row through the business commit.
-      await jobs(trx).where({ scope, post_id: post.id, message_id: messageId })
-        .whereNotNull("payload").orderBy(EVENT_ORDER).forUpdate().select("id");
-    } else if (command) {
+    if (!isEdit && command) {
       // The original can outlive both the correction and its retired row.
       const edit = await latestEdit(trx, post.id, messageId);
       if (command.type === "status") data.requiredEdit = revisionOf(edit);

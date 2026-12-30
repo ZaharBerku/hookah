@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { test } from "node:test";
 
+import { createHookRunner } from "./support/hook-runner.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 import { redirectOf } from "./support/next-store.mjs";
 
@@ -317,7 +318,12 @@ test("a page past the last page of 48 redirects to the last page", async () => {
   );
 });
 
-const loadPage = (name, sort, calls) => {
+const loadPage = (
+  name,
+  sort,
+  calls,
+  { react, page = () => 1, onCache } = {}
+) => {
   const search = new URLSearchParams(sort ? { sort } : {});
   const ProductSection = () => null;
   const WrapperProductWithFilter = () => null;
@@ -331,7 +337,8 @@ const loadPage = (name, sort, calls) => {
       useEffect: () => {},
       useLayoutEffect: () => {},
       useRef: (current) => ({ current }),
-      useCallback: (fn) => fn
+      useCallback: (fn) => fn,
+      ...react
     },
     "@/componets/atoms": { Typography: () => null },
     "@/componets/molecules": {
@@ -350,13 +357,16 @@ const loadPage = (name, sort, calls) => {
     "next/navigation": { useSearchParams: () => search },
     "@/hooks": {
       useGetAllSearchParams: () => ({}),
-      useProductListCache: () => ({
-        updateCache: () => {},
-        invalidateCache: () => {},
-        getCacheKey: () => ""
-      })
+      useProductListCache: (options) => {
+        onCache?.(options);
+        return {
+          updateCache: () => {},
+          invalidateCache: () => {},
+          getCacheKey: () => ""
+        };
+      }
     },
-    "@/hooks/useListPage": { useListPage: () => 1 },
+    "@/hooks/useListPage": { useListPage: page },
     "@/hooks/usePageHref": { usePageHref: () => () => "" },
     "@/hooks/useRunQuery": {
       useRunQuery: () => async (_query, variables) => {
@@ -461,6 +471,85 @@ for (const [name, category, brand] of [
       }
     });
   }
+}
+
+for (const [name, brand] of [
+  ["ProductsPage", undefined],
+  ["BrandPage", "yahya"]
+]) {
+  test(`${name} marks the page of the list it shows, whatever page it was rendered with`, async () => {
+    globalThis.window = { location: { search: "?page=6" }, scrollY: 0 };
+    try {
+      const runner = createHookRunner();
+      const rendered = { page: 6 };
+      let list;
+      const { Page, WrapperProductWithFilter, keyOf } = loadPage(
+        name,
+        undefined,
+        [],
+        {
+          react: {
+            useState: runner.react.useState,
+            useRef: runner.react.useRef
+          },
+          page: () => rendered.page,
+          onCache: (options) => (list = options)
+        }
+      );
+      const props = {
+        label: "List",
+        category: "coal",
+        slugBrand: brand,
+        list: null,
+        loading: false,
+        initialList: {
+          key: keyOf({ category: "coal", brandSlug: brand, urlFilters: {} }),
+          products: [],
+          pagination: { page: 6, pageSize: 48, pageCount: 12, total: 560 }
+        }
+      };
+      const wrapper = () =>
+        runner.render(() => findWrapper(Page(props), WrapperProductWithFilter))
+          .props;
+      const section = () => wrapper().children.props;
+      assert.equal(section().currentPage, 6);
+
+      globalThis.window.location.search = "";
+      rendered.page = 1;
+      assert.equal(
+        section().currentPage,
+        6,
+        "a changed filter took the page out of the address, and the list shown is still the old one"
+      );
+
+      rendered.page = 6;
+      await wrapper().fetchFilterProduct({});
+      assert.equal(
+        section().currentPage,
+        1,
+        "the new list came before the listing rendered the new address"
+      );
+
+      rendered.page = 1;
+      await section().fetchPaginationProduct();
+      assert.equal(section().paginationData.page, 2);
+      assert.equal(
+        section().currentPage,
+        1,
+        "a list that only grew is still on its first page"
+      );
+
+      rendered.page = 1;
+      await list.fetchFilterProduct({}, 3);
+      assert.equal(
+        section().currentPage,
+        3,
+        "a list fetched for a page of the history is on that page"
+      );
+    } finally {
+      delete globalThis.window;
+    }
+  });
 }
 
 test("a list stored in the session by an earlier release is ignored", () => {

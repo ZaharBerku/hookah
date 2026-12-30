@@ -14,17 +14,21 @@ export const mount = defineMount(({ root, signal }) => {
 
   const diagram = byId("model");
   const finder = find(".finder");
+  const buttons = Array.from(finder.querySelectorAll<HTMLElement>(".show"));
+  if (!buttons.length) throw new Error("The guide has no .finder .show");
+  if (root.querySelectorAll(".show").length !== buttons.length) {
+    throw new Error("The guide has a .show outside .finder");
+  }
+  const input = (button: HTMLElement, name: "mode" | "ball") => {
+    const id = button.dataset[name];
+    if (!id) throw new Error(`The guide has a .show without data-${name}`);
+    return find<HTMLInputElement>(`input#${CSS.escape(id)}`);
+  };
   const answers = new Map(
-    Array.from(
-      finder.querySelectorAll<HTMLElement>("button[data-mode]"),
-      (button) => [
-        button,
-        {
-          mode: byId<HTMLInputElement>(button.dataset.mode),
-          ball: byId<HTMLInputElement>(button.dataset.ball)
-        }
-      ]
-    )
+    buttons.map((button) => [
+      button,
+      { mode: input(button, "mode"), ball: input(button, "ball") }
+    ])
   );
   const links = Array.from(root.querySelectorAll<HTMLAnchorElement>(".toc a"));
   if (!links.length) throw new Error("The guide has no .toc a");
@@ -35,7 +39,7 @@ export const mount = defineMount(({ root, signal }) => {
     "click",
     (event) => {
       if (!(event.target instanceof Element)) return;
-      const button = event.target.closest<HTMLElement>("button[data-mode]");
+      const button = event.target.closest<HTMLElement>(".show");
       const answer = button && answers.get(button);
       if (!answer) return;
       answer.mode.checked = answer.ball.checked = true;

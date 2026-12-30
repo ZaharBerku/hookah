@@ -74,33 +74,39 @@ test("two mounts of one runtime do not share their cleanups", () => {
   assert.deepEqual(cleaned, ["first"]);
 });
 
-const purgeRoot = ({ sections = ["start", "symptoms"], symptoms = 1 } = {}) => {
+const purgeRoot = ({
+  sections = ["start", "symptoms"],
+  symptoms = 1,
+  strays = 0
+} = {}) => {
   const byId = new Map();
-  const add = (id, props) => {
+  const add = (id, props, tag = "") => {
     const element = new FakeElement({ id, ...props });
-    byId.set(`#${id}`, [element]);
+    byId.set(`${tag}#${id}`, [element]);
     return element;
   };
+  const show = (dataset) => new FakeElement({ matches: [".show"], dataset });
   const buttons = Array.from({ length: symptoms }, (_, index) => {
-    add(`mode-${index}`, { checked: false });
-    add(`ball-${index}`, { checked: false });
-    return new FakeElement({
-      matches: ["button[data-mode]"],
-      dataset: { mode: `mode-${index}`, ball: `ball-${index}` }
-    });
+    add(`mode-${index}`, { checked: false }, "input");
+    add(`ball-${index}`, { checked: false }, "input");
+    return show({ mode: `mode-${index}`, ball: `ball-${index}` });
   });
-  const finder = new FakeElement({
-    found: new Map([["button[data-mode]", buttons]])
-  });
+  const stray = Array.from({ length: strays }, () => show({}));
+  const finder = new FakeElement({ found: new Map([[".show", buttons]]) });
   const links = sections.map((id, index) => {
     add(id, { top: index * 1000 });
     return new FakeElement({ hash: `#${id}` });
   });
   add("model");
   const root = new FakeElement({
-    found: new Map([...byId, [".finder", [finder]], [".toc a", links]])
+    found: new Map([
+      ...byId,
+      [".finder", [finder]],
+      [".show", [...buttons, ...stray]],
+      [".toc a", links]
+    ])
   });
-  const at = (id) => byId.get(`#${id}`)[0];
+  const at = (id) => (byId.get(`#${id}`) ?? byId.get(`input#${id}`))[0];
   return { root, finder, buttons, links, at };
 };
 
@@ -155,4 +161,33 @@ test("a purge fragment is checked before the first listener, with the missing pa
 
   assert.throws(() => mountPurge(new FakeElement(), {}), /#model/);
   assert.equal(view.count(), 0);
+});
+
+test("a purge fragment whose revealed buttons cannot all work fails whole", () => {
+  const view = installPage();
+  const broken = (change, options) => {
+    const fragment = purgeRoot({ symptoms: 2, ...options });
+    change(fragment);
+    return fragment;
+  };
+  const cases = [
+    [broken(() => {}, { symptoms: 0 }), /no \.finder \.show/],
+    [broken(() => {}, { strays: 1 }), /\.show outside \.finder/],
+    [broken(({ buttons }) => delete buttons[1].dataset.mode), /data-mode/],
+    [broken(({ buttons }) => delete buttons[1].dataset.ball), /data-ball/],
+    [broken(({ buttons }) => (buttons[1].dataset.mode = "")), /data-mode/],
+    [
+      broken(({ buttons }) => (buttons[1].dataset.ball = "nothing")),
+      /input#nothing/
+    ],
+    [
+      broken(({ buttons }) => (buttons[1].dataset.mode = "symptoms")),
+      /input#symptoms/
+    ]
+  ];
+  for (const [{ root, finder }, message] of cases) {
+    assert.throws(() => mountPurge(root, {}), message);
+    assert.equal(view.count() + finder.count() + root.count(), 0);
+    assert.equal(root.classes.has("enhanced"), false);
+  }
 });

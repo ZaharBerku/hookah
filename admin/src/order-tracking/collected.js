@@ -17,6 +17,28 @@ async function lastReceipt(strapi, db, order, payments) {
   return typeof receipt === "string" ? JSON.parse(receipt) : receipt;
 }
 
+function latestAssignments(parcels) {
+  const owners = new Map();
+  let lastClaim = 0;
+  for (const { reference, positions, claim = 0 } of parcels) {
+    lastClaim = Math.max(lastClaim, claim);
+    for (const position of positions) {
+      const owner = owners.get(position);
+      if (!owner || claim > owner.claim) owners.set(position, { reference, claim });
+      else if (claim === owner.claim) owner.reference = null;
+    }
+  }
+  // Live lists are disjoint. Only a competing assignment needs a new sequence number.
+  for (const parcel of parcels) {
+    if (parcel.slot == null || parcel.unlisted) continue;
+    if (parcel.positions.some((position) => owners.get(position).reference !== parcel.reference)) {
+      parcel.claim = lastClaim + 1;
+      for (const position of parcel.positions) owners.set(position, parcel);
+    }
+  }
+  return owners;
+}
+
 function allocate(order, previous, shipments, complete, now) {
   const key = recipientKey(order);
   const prior = previous?.parcels ?? [];
@@ -55,31 +77,39 @@ function allocate(order, previous, shipments, complete, now) {
     const aliases = references.filter((ref) => !active.has(ref));
     if (aliases.length) next.aliases = aliases;
     else delete next.aliases;
-    const splitWithList = !received && references.length - aliases.length > 1 &&
-      references.some((ref) => active.get(ref)?.positions.length);
-    if (splitWithList || (current.positions.length && (!received || delivered.has(current.reference)))) {
+    if (current.positions.length && (!received || delivered.has(current.reference))) {
       next.positions = current.positions;
-    }
+      delete next.unlisted;
+    } else if (!received && next.positions.length) next.unlisted = true;
     if (!received && current.uncertain) next.uncertain = true;
     return next;
   }
 
   const known = prior.map((parcel) => follow(parcel, true));
-  const remaining = waiting.map((parcel) => follow(parcel, false));
+  const assigned = new Set(prior.flatMap((parcel) => parcel.positions));
+  const covered = new Set(previous?.positions?.filter((position) => !assigned.has(position)));
+  for (const parcel of known) for (const position of parcel.positions) covered.add(position);
+
+  const remaining = [...waiting.map((parcel) => follow(parcel, false)), ...unmatched.values()];
+  const owners = latestAssignments(remaining);
   const fresh = [];
   const pending = [];
-  for (const parcel of [...remaining, ...unmatched.values()]) {
+  for (const parcel of remaining) {
     if (delivered.has(parcel.reference)) {
+      // Resolve inherited goods only at delivery so a withdrawn assignment can reveal the previous one.
+      if (parcel.unlisted) {
+        parcel.positions = parcel.positions.filter((position) =>
+          !covered.has(position) && owners.get(position).reference === parcel.reference);
+        delete parcel.unlisted;
+      }
       delete parcel.uncertain;
       parcel.receivedAs = parcel.reference;
       fresh.push(parcel);
     } else pending.push(parcel);
   }
-  const assigned = new Set(prior.flatMap((parcel) => parcel.positions));
-  const covered = new Set(previous?.positions?.filter((position) => !assigned.has(position)));
-  for (const parcel of known) for (const position of parcel.positions) covered.add(position);
   const positions = new Set([...covered, ...fresh.flatMap((parcel) => parcel.positions)]);
-  return { known, pending, fresh, covered, positions };
+  const unreceived = [...owners.keys()].filter((position) => !positions.has(position));
+  return { known, pending, fresh, covered, positions, unreceived };
 }
 
 function receiptSnapshot({ known, pending, fresh, covered, positions }, defer = false) {

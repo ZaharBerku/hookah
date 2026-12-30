@@ -1349,6 +1349,180 @@ test("two active labels without lists count the last assignment once when both a
   await expectPartialCollection(sale, 115200, 160);
 });
 
+async function reassignment() {
+  const sale = await confirmed();
+  await sale.status(SHIPPED);
+  const add = async (slot, number, ...items) => {
+    const list = items.length ? ":" + items.map(sale.position) : "";
+    assert.equal((await sale.track(`${slot} ${number}${list}`)).outcome, "tracking");
+  };
+  return { ...sale, add, third: String(99000000000000 + ++serial) };
+}
+
+async function expectReassignment(sale, { before = [], amounts, due, margin, count = 2 }) {
+  const { id, read } = sale;
+  const delivered = Array(count).fill(9);
+  assert.deepEqual(await collections(sale), before);
+  assert.equal(await observe(id, delivered), "done");
+  assert.deepEqual(await collections(sale), amounts);
+  const { revision, money } = (await read()).body;
+  assert.deepEqual([money.dueKop, money.collectibleKop, money.awaitingPaymentVerification], [due, due, due > 0]);
+  const paid = 140200 - due;
+  assert.deepEqual([money.paidKop, money.paid], [paid, !due]);
+  const label = !paid ? "Перевірити" : due ? "Частково" : "Так";
+  assert.deepEqual(await reportFor(id)("G", "I", "W", "AE"), [1402, label, margin, paid / 100]);
+  assert.equal(await observe(id, delivered), "skipped");
+  assert.equal((await read()).body.revision, revision);
+  assert.deepEqual(await collections(sale), amounts);
+}
+
+for (const [code, afterRemoval] of [[105, false], [5, true]]) {
+  test(`reassigned goods cannot explain a removed unlisted shipment, carrier code ${code}, assigned after removal ${afterRemoval}`, async () => {
+    const sale = await reassignment();
+    const { id, numbers: [original, corrected], third, other, add, confirm } = sale;
+    await add("1/3", original, other);
+    await observe(id, [5]);
+    await confirm("replace 1/3 " + corrected);
+    await confirm("remove 1");
+    await add("1/3", corrected);
+    await add("2/3", third);
+    await add("3/3", original);
+    if (!afterRemoval) await add("1/3", corrected, other);
+    await observe(id, [5, 1, code]);
+    await confirm("total 2");
+    if (afterRemoval) await add("1/2", corrected, other);
+    await expectReassignment(sale, { amounts: [45000], due: 95200, margin: 78.5 });
+  });
+}
+
+for (const replace of [true, false]) {
+  test("reassigned goods leave the unlisted parcel free to deliver the balance, replacement " + replace, async () => {
+    const sale = await reassignment();
+    const { id, numbers: [original, next], other, add, confirm } = sale;
+    await add("1/2", original, other);
+    await observe(id, [5]);
+    if (replace) await confirm("replace 1/2 " + next);
+    await confirm("remove 1");
+    await add("1/2", next);
+    await add("2/2", original);
+    await add("1/2", next, other);
+    if (replace) await observe(id, [9, 5]);
+    await expectReassignment(sale, {
+      before: replace ? [45000] : [], amounts: replace ? [45000, 95200] : [140200], due: 0,
+    });
+  });
+}
+
+for (const corrected of [true, false]) {
+  test("reassigned goods on a restored parcel respect a later list, assignment withdrawn " + corrected, async () => {
+    const sale = await reassignment();
+    const { id, numbers: [original, next], other, pod, coal, position, add, confirm } = sale;
+    await (await paymentDesk(sale))("payment", 15025);
+    await add("1/2", original, other, pod);
+    await observe(id, [5]);
+    await confirm("remove 1");
+    await add("1/2", original);
+    await add("2/2", next, other);
+    if (corrected) await confirm(`2/2 ${next}:${position(coal)}`);
+    await observe(id, [5, 105]);
+    await confirm("total 1");
+    await expectReassignment(sale, corrected
+      ? { amounts: [54975], due: 70200, margin: 228.5, count: 1 }
+      : { amounts: [9975], due: 115200, margin: 150, count: 1 });
+  });
+}
+
+for (const [restore, repeat, amounts, due, margin] of [
+  ["original", false, [70200], 70000, 81.5],
+  ["original", true, [140200], 0, undefined],
+  ["middle", true, [], 140200, undefined],
+]) {
+  test(`reassigned goods follow the latest list after both labels are removed, restore ${restore}, repeated assignment ${repeat}`, async () => {
+    const sale = await reassignment();
+    const { id, numbers: [first, original], third, coal, other, add, confirm } = sale;
+    await add("1/2", first);
+    const assign = async (number, ...items) => {
+      await add("2/2", number, ...items);
+      assert.equal(await observe(id, [5, 5]), "waiting");
+      const { revision } = (await sale.read()).body;
+      assert.equal(await observe(id, [5, 5]), "waiting");
+      assert.equal((await sale.read()).body.revision, revision);
+      await confirm("remove 2");
+    };
+    await assign(original, coal, other);
+    await assign(third, other);
+    if (repeat) await assign(original, coal, other);
+    await add("2/2", restore === "original" ? original : third);
+    await expectReassignment(sale, { amounts, due, margin });
+  });
+}
+
+for (const conflict of [false, true]) {
+  test("reassigned goods on older receipts count only unambiguous items, conflicting history " + conflict, async () => {
+    const sale = await reassignment();
+    const { numbers: [first, original], third, other, pod, order, add, confirm } = sale;
+    await add("1/2", first);
+    await add("2/2", original, other);
+    await confirm("remove 2");
+    await add("2/2", third, conflict ? other : pod);
+    await confirm("remove 2");
+    const events = app.f.db("order_events").where({ order_document_id: order.documentId, kind: "parcelAllocation" });
+    const latest = await events.clone().orderBy("revision", "desc").first("id", "receipt");
+    const receipt = typeof latest.receipt === "string" ? JSON.parse(latest.receipt) : latest.receipt;
+    receipt.pending = receipt.pending.map(({ reference, slot, positions }) => ({ reference, slot, positions }));
+    await events.clone().where({ id: latest.id }).update({ receipt: JSON.stringify(receipt) });
+    await add("2/2", original);
+    await expectReassignment(sale, conflict
+      ? { amounts: [], due: 140200 }
+      : { amounts: [45000], due: 95200, margin: 78.5 });
+  });
+}
+
+test("reassigned goods stay with a removed parcel even before the first carrier scan", async () => {
+  const sale = await reassignment();
+  const { numbers: [first, original], third, coal, other, pod, add, confirm } = sale;
+  await add("1/2", first, pod);
+  await add("2/2", original, coal, other);
+  await confirm("remove 2");
+  await add("2/2", third);
+  await add("2/2", third, coal);
+  await confirm("remove 2");
+  await add("2/2", original);
+  await expectReassignment(sale, { amounts: [70000], due: 70200, margin: 228.5 });
+});
+
+test("reassigned goods withdrawn before receipt still require the previous holder to arrive", async () => {
+  const sale = await reassignment();
+  const { numbers: [first, original], third, other, pod, add, confirm, position } = sale;
+  await add("1/3", first);
+  await add("3/3", original, other);
+  await confirm("remove 3");
+  await add("3/3", original);
+  await add("2/3", third, other);
+  await confirm(`2/3 ${third}:${position(pod)}`);
+  await confirm("total 2");
+  await expectReassignment(sale, { amounts: [25000], due: 115200, margin: 150 });
+});
+
+for (const received of [true, false]) {
+  test("reassigned goods count automatically only when listed before delivery, already received " + received, async () => {
+    const sale = await reassignment();
+    const { id, numbers: [first, second], coal, other, position, add, confirm } = sale;
+    await add("1/2", first, coal);
+    await add("2/2", second, other);
+    await confirm("remove 2");
+    await add("2/2", second);
+    if (received) await observe(id, [9, 5]);
+    await confirm(`1/2 ${first}:${position(coal)},${position(other)}`);
+    assert.deepEqual(await collections(sale), received ? [70200] : []);
+    if (!received) await observe(id, [9, 5]);
+    const initial = received ? 70200 : 115200;
+    await expectReassignment(sale, {
+      before: [initial], amounts: [initial, 25000], due: received ? 45000 : 0, margin: received ? 310 : undefined,
+    });
+  });
+}
+
 test("two active labels after moving a receipt leave the original payment with its waybill", async () => {
   const sale = await confirmed();
   const { id, numbers, position, confirm, track, other, coal, pod, read } = sale;

@@ -1084,15 +1084,19 @@ refund or expense already made outside Strapi. It never moves funds.
   and adding a new number can leave the original shipment pending reconciliation.
   Specify the positions when moving a parcel. The service matches known numbers before
   using the slot. If the old and new numbers are both active, it tracks two parcels.
-  If you add the old number back without a list, it does not inherit the other
-  parcel's positions.
-  Correcting a number or an earlier receipt alone never records another payment.
+  When moving an item, list it on the new parcel. Adding the former number back
+  without a list preserves only the items still assigned to it. For example, if you
+  move item 2 out of a parcel containing items 2 and 3, receiving that parcel counts
+  only item 3. List item 2 on the original parcel again if you move it back.
+  Correct a mistaken list before delivery. Adding items to a recorded receipt leaves
+  any payment difference for staff to verify.
 - For cash on delivery, each parcel counts once, after allowing for advances and goods
   already received. If all labels list positions, only those goods count. Otherwise,
   delivery of all active parcels can cover the full order unless a missing shipment
-  casts doubt on what arrived. Check any removed parcel that was in transit or returned,
-  even after a recipient correction, outage or unknown status. Its earlier tracking
-  history cannot confirm delivery to the current recipient.
+  casts doubt on what arrived. If a parcel moved or returned without a list, check
+  its contents even if another parcel now lists all its previously assigned items.
+  This also applies after a recipient correction, outage or unknown status. Earlier
+  tracking history cannot confirm delivery to the current recipient.
 - You can discard an unused empty label. If you remove one of several labels with
   assigned goods, record where those goods went, even before the first scan. Only items
   still in the agreed order count. Check missing goods, reshipments and payment

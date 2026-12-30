@@ -62,8 +62,8 @@ async function recordReceipts(strapi, context, order, complete) {
   // Completing all active labels proves the whole basket only if no allocation contradicts it.
   if (complete && fresh.some((parcel) => !parcel.positions.length)) {
     const agreed = new Set(sale.quote.lines.map(({ lineId }) => lineId));
-    const missing = pending.some((parcel) => parcel.positions.length
-      ? parcel.positions.some((position) => agreed.has(position) && !positions.has(position)) : parcel.uncertain);
+    const missing = allocation.unreceived.some((position) => agreed.has(position)) ||
+      pending.some((parcel) => parcel.uncertain && (parcel.unlisted || !parcel.positions.length));
     if (!missing) for (const position of agreed) positions.add(position);
   }
   const receipt = receiptSnapshot(allocation);

@@ -9,6 +9,8 @@ import { APP_DIR } from "./support/strapi.mjs";
 const require = createRequire(import.meta.url);
 const {
   ORDER_CHANGE_UID,
+  ORDER_INCOMING_UID,
+  ORDER_REFRESH_UID,
   ORDER_COMMENT_UID,
   ORDER_POST_UID,
   ORDER_TELEGRAM_UIDS,
@@ -16,16 +18,21 @@ const {
 const postSchema = require("../src/api/order-post/content-types/order-post/schema.json");
 const commentSchema = require("../src/api/order-comment/content-types/order-comment/schema.json");
 const changeSchema = require("../src/api/order-change/content-types/order-change/schema.json");
+const orderSchema = require("../src/api/order/content-types/order/schema.json");
 const productSchema = require("../src/api/product/content-types/product/schema.json");
 
 test("the Telegram collections have stable UIDs", () => {
   assert.equal(ORDER_POST_UID, "api::order-post.order-post");
   assert.equal(ORDER_COMMENT_UID, "api::order-comment.order-comment");
+  assert.equal(ORDER_INCOMING_UID, "api::order-incoming.order-incoming");
+  assert.equal(ORDER_REFRESH_UID, "api::order-refresh.order-refresh");
   assert.equal(ORDER_CHANGE_UID, "api::order-change.order-change");
   assert.deepEqual(ORDER_TELEGRAM_UIDS, [
     ORDER_POST_UID,
     ORDER_COMMENT_UID,
     ORDER_CHANGE_UID,
+    ORDER_INCOMING_UID,
+    ORDER_REFRESH_UID,
   ]);
 });
 
@@ -39,10 +46,14 @@ test("an order post links to its order and holds one channel message", () => {
   const { attributes } = postSchema;
   assert.deepEqual(Object.keys(attributes).sort(), [
     "baseText",
+    "channelId",
     "channelMessageId",
+    "deliveryId",
     "header",
     "order",
     "part",
+    "snapshot",
+    "snapshotVersion",
     "text",
     "threadMessageId",
   ]);
@@ -52,6 +63,7 @@ test("an order post links to its order and holds one channel message", () => {
     target: "api::order.order",
     inversedBy: "posts",
   });
+  assert.equal(attributes.channelId.type, "biginteger");
   assert.equal(attributes.channelMessageId.type, "biginteger");
   assert.equal(attributes.channelMessageId.unique, true);
   assert.equal(attributes.threadMessageId.type, "biginteger");
@@ -59,6 +71,21 @@ test("an order post links to its order and holds one channel message", () => {
   assert.equal(attributes.text.type, "text");
   assert.equal(attributes.header.type, "string");
   assert.equal(attributes.baseText.type, "text");
+  assert.equal(attributes.snapshot.type, "json");
+  assert.equal(attributes.snapshotVersion.type, "integer");
+  assert.equal(attributes.deliveryId.type, "string");
+  assert.equal(orderSchema.attributes.notifyDelivery.type, "json");
+  for (const field of [
+    attributes.channelId,
+    attributes.snapshot,
+    attributes.snapshotVersion,
+    attributes.deliveryId,
+    orderSchema.attributes.notifyDelivery,
+  ]) {
+    assert.equal(field.private, true);
+    assert.equal(field.configurable, false);
+    assert.equal(field.pluginOptions["content-manager"].visible, false);
+  }
 });
 
 test("an order comment links to its order and holds one discussion message", () => {
@@ -67,6 +94,7 @@ test("an order comment links to its order and holds one discussion message", () 
     "anonymous",
     "authorId",
     "authorName",
+    "commandState",
     "editedAt",
     "link",
     "media",
@@ -94,6 +122,8 @@ test("an order comment links to its order and holds one discussion message", () 
   assert.equal(attributes.text.type, "text");
   assert.equal(attributes.sentAt.type, "datetime");
   assert.equal(attributes.editedAt.type, "datetime");
+  assert.equal(attributes.commandState.private, true);
+  assert.equal(attributes.commandState.pluginOptions["content-manager"].visible, false);
   assert.equal(commentSchema.config.settings.mainField, "summary");
   assert.equal(commentSchema.config.settings.defaultSortBy, "sentAt");
 });

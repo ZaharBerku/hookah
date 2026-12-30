@@ -69,6 +69,7 @@ export const createOrderFixtures = (strapi) => {
     name,
     ruName,
     price = 100,
+    purchasePrice,
     discount = 0,
     stock = 2,
     category = "coal",
@@ -79,6 +80,7 @@ export const createOrderFixtures = (strapi) => {
       name: localName,
       slug: nextSlug(name),
       price,
+      purchasePrice,
       discount: String(discount),
       numberOf: stock,
       likes: 0,
@@ -105,6 +107,18 @@ export const createOrderFixtures = (strapi) => {
       odId: row.od_id,
       name,
     };
+  };
+
+  const linkSupplier = async (product, adapter = "kalyanchik-opt", priority = 100) => {
+    const supplier = await strapi.documents("api::supplier.supplier").create({
+      data: { name: nextSlug(adapter), baseUrl: `https://${adapter}.example`, adapter, priority },
+    });
+    const item = await strapi.documents("api::supplier-item.supplier-item").create({
+      data: { supplier: supplier.documentId, externalId: randomUUID(), name: product.name },
+    });
+    await strapi.documents("api::supplier-link.supplier-link").create({
+      data: { product: product.documentId, supplierItem: item.documentId },
+    });
   };
 
   const catalog = {
@@ -141,6 +155,25 @@ export const createOrderFixtures = (strapi) => {
 
   const updateOrder = (order, data) =>
     strapi.documents(ORDER_UID).update({ documentId: order.documentId, data });
+
+  const createCostOrder = async (moreItems = [], extra = {}) => {
+    const { quotePromocode } = await import("../src/api/order/utils/order-pricing.js");
+    const { coal } = await sharedRecords();
+    const cost = await createProduct({ name: "Coal", price: 200, purchasePrice: 123.45, stock: 8 });
+    const fallback = await createProduct({ name: "Bowl", price: 100, discount: 10 });
+    const regular = await createProduct({ name: "Hose", category: "tobacco", price: 50, purchasePrice: 30 });
+    await linkSupplier(cost);
+    const { name } = await createPromocode({ categories: [coal.documentId], usePurchasePrice: true });
+    const items = [cost, fallback, regular].map(({ compositeId }, index) => ({ compositeId, quantity: index ? 1 : 2 }));
+    items.push(...moreItems);
+    const { quoteId } = await quotePromocode(strapi, { name, items });
+    const order = await createOrder([{ ...items[0], promoQuoteId: quoteId }, ...items.slice(1)], {
+      department: "Branch 1", ...extra, promocode: name,
+    });
+    const lines = await storedItems(order);
+    const positionOf = (product) => lines.findIndex((line) => line.compositeId === product.compositeId) + 1;
+    return { order, cost, fallback, regular, positionOf };
+  };
 
   const insertOrder = async (row) => {
     const documentId = randomUUID().replace(/-/g, "").slice(0, 24);
@@ -193,10 +226,12 @@ export const createOrderFixtures = (strapi) => {
     sharedRecords,
     rowsOf,
     createProduct,
+    linkSupplier,
     catalog,
     stock,
     setStock,
     createOrder,
+    createCostOrder,
     updateOrder,
     insertOrder,
     orderRow,

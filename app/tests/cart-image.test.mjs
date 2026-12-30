@@ -73,3 +73,28 @@ test("a cart line without an image shows the placeholder", () => {
     /<img [^>]*src="[^"]*product-placeholder\.svg"/
   );
 });
+
+test("quoted cards show the agreed unit and line amounts and identify a fallback at the product", () => {
+  const quoted = (status) =>
+    renderToStaticMarkup(
+      React.createElement(CartCard, {
+        compositeId: "101-x",
+        image: {},
+        name: "Bamboo",
+        price: 399,
+        discount: 10,
+        quantity: 2,
+        availabilityQuantity: 3,
+        line: {
+          status,
+          unitKop: 12345,
+          totalKop: status === "cost" ? 24690 : 24600
+        }
+      })
+    );
+  assert.match(quoted("cost"), /₴123,45.*₴246,90/);
+  assert.doesNotMatch(quoted("cost"), /399|359|fallback/);
+  assert.match(quoted("fallback"), /Bamboo.*fallback/);
+  assert.match(quoted("fallback"), /₴246</);
+  assert.doesNotMatch(quoted("regular"), /fallback/);
+});

@@ -1,12 +1,49 @@
 import type { DeliveryType } from "@/lib/delivery";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
+import { MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } from "@/utils/helpers/stock";
+
+import orderUk from "../../messages/order-uk.json";
+
+type PromoPricing = Readonly<{
+  status: "cost" | "fallback" | "regular";
+  packingKop: number;
+}>;
 
 export type StoredOrderItem = {
+  id?: number | null;
+  compositeId?: string | null;
+  odId?: number | null;
   name: string;
   price: number;
   discount: number;
   quantity: number;
+  promoPricing?: PromoPricing;
 };
+
+export type DisplayedLine = Readonly<
+  Required<Omit<StoredOrderItem, "promoPricing">> & {
+    position: number;
+    titleLine: number;
+    promoPricing?: PromoPricing;
+  }
+>;
+
+export type OrderPostSnapshot = Readonly<{
+  version: 1 | 2;
+  part: number;
+  total: number;
+  lines: readonly DisplayedLine[];
+  summary: Readonly<{
+    startLine: number;
+    totalsLine: number;
+    packingKop?: number;
+  }> | null;
+}>;
+
+export type RenderedOrderPost = Readonly<{
+  text: string;
+  snapshot?: OrderPostSnapshot;
+}>;
 
 export type OrderMessageInput = {
   orderId?: string;
@@ -56,7 +93,7 @@ export const escapeMessageText = (value: string | number) =>
 const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
-const STATUS_HEADER = "🔄 В обробці";
+const STATUS_HEADER = `🔄 ${orderUk.processing}`;
 const HEADER_RESERVE = 120;
 const ADMIN_LINK_LABEL = "Відкрити в адмінці";
 const ORDER_DATE_LABEL = "📅 Замовлення від";
@@ -76,18 +113,110 @@ const kyivDate = (value?: string) => {
   return `${part("day")}.${part("month")}.${part("year")}`;
 };
 
-export const calculateOrderAmounts = (items: StoredOrderItem[]) =>
-  items.reduce(
-    (total, { price, discount, quantity }) => ({
-      amount: total.amount + Math.floor(price * quantity),
-      amountWithDiscount:
-        total.amountWithDiscount +
-        Math.floor(calculeteAmountWithDiscount(price, discount) * quantity)
-    }),
-    { amount: 0, amountWithDiscount: 0 }
-  );
+const formatAmount = (amount: number) =>
+  Number.isInteger(amount) ? String(amount) : amount.toFixed(2);
+
+const costLineKop = (price: number, quantity: number) =>
+  Math.round(price * 100) * quantity;
+
+const validPromoPricing = (value: unknown): value is PromoPricing => {
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 2)
+    return false;
+  const { status, packingKop } = value as PromoPricing;
+  return status === "cost"
+    ? Number.isSafeInteger(packingKop) && packingKop >= 0
+    : (status === "fallback" || status === "regular") && packingKop === 0;
+};
+
+type AmountLine = Pick<StoredOrderItem, "price" | "discount" | "quantity"> & {
+  promoPricing?: unknown;
+};
+
+export const readOrderSummary = (items: AmountLine[]) => {
+  const costMode = items.some((item) => item.promoPricing !== undefined);
+  let packingKop = 0;
+  let gross = 0;
+  let net = 0;
+  for (const { price, discount, quantity, promoPricing } of items) {
+    const promo = validPromoPricing(promoPricing) ? promoPricing : undefined;
+    if (costMode && !promo) return null;
+    if (promo?.status === "cost") {
+      const unit = Math.round(price * 100);
+      if (
+        discount !== 0 ||
+        !Number.isSafeInteger(unit) ||
+        unit <= 0 ||
+        unit / 100 !== price
+      )
+        return null;
+      if (quantity > 0 && promo.packingKop) {
+        if (packingKop && packingKop !== promo.packingKop) return null;
+        packingKop = promo.packingKop;
+      }
+      const total = costLineKop(price, quantity);
+      gross += total;
+      net += total;
+    } else {
+      gross += Math.floor(price * quantity) * 100;
+      net +=
+        Math.floor(calculeteAmountWithDiscount(price, discount) * quantity) *
+        100;
+    }
+  }
+  gross += packingKop;
+  net += packingKop;
+  if (costMode && (!Number.isSafeInteger(gross) || !Number.isSafeInteger(net)))
+    return null;
+  return {
+    costMode,
+    packingKop,
+    amounts: { amount: gross / 100, amountWithDiscount: net / 100 }
+  };
+};
+
+export const calculateOrderAmounts = (items: StoredOrderItem[]) => {
+  const summary = readOrderSummary(items);
+  if (!summary) throw new Error("Invalid order pricing");
+  return summary.amounts;
+};
 
 export const TELEGRAM_MESSAGE_LIMIT = 4096;
+
+// Telegram counts the text a reader sees, without the markup.
+const visibleLength = (html: string) =>
+  html.replace(/<[^>]*>/g, "").replace(/&(?:amp|lt|gt|quot);/g, " ").length;
+
+const hasIdentifier = (item: StoredOrderItem) =>
+  Boolean(item.compositeId) || item.odId != null || item.id != null;
+
+const MAX_COMPOSITE_ID_LENGTH = 200;
+
+const validIdentifier = (value?: number | null) =>
+  value == null ||
+  (Number.isInteger(value) && value > 0 && value <= 2147483647);
+
+const validItem = (item: StoredOrderItem) =>
+  item.name.trim() !== "" &&
+  Number.isSafeInteger(item.quantity) &&
+  item.quantity > 0 &&
+  item.quantity <= MAX_ITEM_QUANTITY &&
+  Number.isFinite(item.price) &&
+  item.price >= 0 &&
+  item.price <= Number.MAX_SAFE_INTEGER &&
+  (item.discount == null || (item.discount >= 0 && item.discount <= 100));
+
+const validDisplayedItem = (item: StoredOrderItem) =>
+  hasIdentifier(item) &&
+  validIdentifier(item.id) &&
+  // The catalogue allows an odId of 0, which identifies nothing without the composite ID.
+  (validIdentifier(item.odId) ||
+    (item.odId === 0 && Boolean(item.compositeId))) &&
+  (item.compositeId == null ||
+    (typeof item.compositeId === "string" &&
+      item.compositeId.length <= MAX_COMPOSITE_ID_LENGTH &&
+      item.compositeId.trim() !== "")) &&
+  item.name.length <= TELEGRAM_MESSAGE_LIMIT &&
+  Number.isFinite(item.discount);
 
 const deliveryLines = (input: OrderMessageInput) => {
   if (input.deliveryType !== "courier") {
@@ -104,17 +233,48 @@ const deliveryLines = (input: OrderMessageInput) => {
     🏠 <b>Адреса:</b> ${escapeMessageText(address)}`;
 };
 
-export const buildOrderMessages = (input: OrderMessageInput) => {
-  const { amount, amountWithDiscount } = calculateOrderAmounts(input.items);
+export const buildOrderPosts = (
+  input: OrderMessageInput
+): RenderedOrderPost[] => {
+  if (
+    input.items.length === 0 ||
+    input.items.length > MAX_ORDER_ITEMS ||
+    !input.items.every(validItem)
+  ) {
+    throw new Error("Invalid order items");
+  }
+  const identified = input.items.some(hasIdentifier);
+  const pricing = readOrderSummary(input.items);
+  if (!pricing) throw new Error("Invalid order pricing");
+  const { costMode, packingKop, amounts } = pricing;
+  if (costMode && !identified) throw new Error("Invalid cost order items");
+  if (identified && !input.items.every(validDisplayedItem)) {
+    throw new Error("Invalid displayed order items");
+  }
+  const { amount, amountWithDiscount } = amounts;
+  if (
+    !costMode &&
+    identified &&
+    ![amount, amountWithDiscount].every(Number.isSafeInteger)
+  ) {
+    throw new Error("Invalid displayed order amounts");
+  }
   const blocks = input.items.map((product, index) => {
     const nubmerProduct = generateNumberEmoji(index + 1);
-    return `----------------------
+    const detail =
+      product.promoPricing?.status === "cost"
+        ? `<b>${orderUk.lineTotal}:</b> ${formatAmount(costLineKop(product.price, product.quantity) / 100)} ${orderUk.currency}`
+        : `<b>${orderUk.discount}:</b> ${product.discount || 0}%`;
+    const text = `----------------------
             ${nubmerProduct} <b>Назва:</b> ${escapeMessageText(product.name)}
                  <b>Кількість:</b> ${product.quantity}
                  <b>Ціна:</b>  ${product.price}грн
-                 <b>Знижка:</b> ${product.discount || 0}%
+                 ${detail}
                 ----------------------`;
+    return { text, product, position: index + 1 };
   });
+  const joinBlocks = (group: typeof blocks) =>
+    group.map(({ text }) => text).join(" ");
 
   const orderNumber = (partMark: string) => {
     const parts = [
@@ -147,42 +307,117 @@ ${orderNumber(partMark(part, total))}${dateLine}    🔔 <b>Нове замов�
   const continuation = (part: number, total: number) => `
 ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
         `;
+  const promoDetails = costMode
+    ? ` (${orderUk.costMode})\n      📦 <b>${orderUk.packing}:</b> ${formatAmount(packingKop / 100)} ${orderUk.currency}`
+    : `\n      <b>${orderUk.promoDiscount}:</b> ${input.promocodeDiscount || 0}%`;
   const summary = `      ----------------------
-      <b>Промокод:</b> ${input.promocode ? escapeMessageText(input.promocode) : "Відсутній"}
-      <b>Знижка промокода:</b> ${input.promocodeDiscount || 0}%
-      💵 <b>Загальна сума:</b> ${amount} грн
-      💵 <b>Загальна сума зі знижкою:</b> ${amountWithDiscount} грн${adminLink ? `\n${adminLink}` : "\n    "}`;
+      <b>${orderUk.promo}:</b> ${input.promocode ? escapeMessageText(input.promocode) : orderUk.noPromo}${promoDetails}
+      💵 <b>${orderUk.gross}:</b> ${formatAmount(amount)} ${orderUk.currency}
+      💵 <b>${costMode ? orderUk.payable : orderUk.discountedTotal}:</b> ${formatAmount(amountWithDiscount)} ${orderUk.currency}${adminLink ? `\n${adminLink}` : "\n    "}`;
   const tail = `\n${summary}`;
 
   const headerExtra = HEADER_RESERVE - STATUS_HEADER.length;
-  const whole = `${head(1, 1)}${blocks.join(" ")}${tail}`;
-  if (whole.length + headerExtra <= TELEGRAM_MESSAGE_LIMIT) return [whole];
+  const lineCount = (value: string) => value.split("\n").length;
+  const render = (
+    prefix: string,
+    group: typeof blocks,
+    part: number,
+    total: number,
+    footer: string
+  ) => {
+    const text = prefix + joinBlocks(group) + footer;
+    if (
+      (identified ? text.length : visibleLength(text)) > TELEGRAM_MESSAGE_LIMIT
+    ) {
+      throw new Error("Invalid order post length");
+    }
+    if (!identified) return { text };
+    let titleLine = lineCount(prefix);
+    const lines = group.map(({ text: block, product, position }) => {
+      const { id, compositeId, odId, name, quantity, price, discount } =
+        product;
+      const line = Object.freeze({
+        position,
+        titleLine,
+        id: id ?? null,
+        compositeId: compositeId || null,
+        odId: odId ?? null,
+        name,
+        quantity,
+        price,
+        discount,
+        ...(product.promoPricing && {
+          promoPricing: Object.freeze({ ...product.promoPricing })
+        })
+      });
+      titleLine += lineCount(block) - 1;
+      return line;
+    });
+    const snapshot = Object.freeze({
+      version: costMode ? (2 as const) : (1 as const),
+      part,
+      total,
+      lines: Object.freeze(lines),
+      summary: footer
+        ? Object.freeze({
+            startLine: lineCount(text) - lineCount(summary) + 1,
+            totalsLine: lineCount(text) - 3,
+            ...(costMode && { packingKop })
+          })
+        : null
+    });
+    return Object.freeze({ text, snapshot });
+  };
+  const first = head(1, 1);
+  if (
+    first.length + joinBlocks(blocks).length + tail.length + headerExtra <=
+    TELEGRAM_MESSAGE_LIMIT
+  ) {
+    return [render(first, blocks, 1, 1, tail)];
+  }
 
   const lead = (index: number, part: number, total: number) =>
     index === 0 ? head(part, total) : continuation(part, total);
   const leadSize = (index: number) =>
     lead(index, 99, 99).length + (index === 0 ? headerExtra : 0);
-  const groups: string[][] = [[]];
+  const groups: (typeof blocks)[] = [[]];
   for (const block of blocks) {
     const group = groups[groups.length - 1];
     const size =
-      leadSize(groups.length - 1) + [...group, block].join(" ").length;
+      leadSize(groups.length - 1) + joinBlocks([...group, block]).length;
     const mayStartPart = group.length > 0 || groups.length === 1;
     if (mayStartPart && size > TELEGRAM_MESSAGE_LIMIT) groups.push([block]);
     else group.push(block);
   }
   const lastIndex = groups.length - 1;
   const summaryAlone =
-    leadSize(lastIndex) + groups[lastIndex].join(" ").length + tail.length >
+    leadSize(lastIndex) + joinBlocks(groups[lastIndex]).length + tail.length >
     TELEGRAM_MESSAGE_LIMIT;
   const total = groups.length + (summaryAlone ? 1 : 0);
 
   const messages = groups.map((group, index) => {
     const isLast = index === lastIndex && !summaryAlone;
-    return `${lead(index, index + 1, total)}${group.join(" ")}${isLast ? tail : ""}`;
+    return render(
+      lead(index, index + 1, total),
+      group,
+      index + 1,
+      total,
+      isLast ? tail : ""
+    );
   });
   if (summaryAlone) {
-    messages.push(`\n${orderNumber(partMark(total, total))}${summary}`);
+    messages.push(
+      render(
+        `\n${orderNumber(partMark(total, total))}`,
+        [],
+        total,
+        total,
+        summary
+      )
+    );
   }
   return messages;
 };
+
+export const buildOrderMessages = (input: OrderMessageInput) =>
+  buildOrderPosts(input).map(({ text }) => text);

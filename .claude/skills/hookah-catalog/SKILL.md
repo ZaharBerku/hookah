@@ -5,7 +5,7 @@ description: Add products (single items or color variants) and new brands to the
 
 # Hookah store catalog: products and brands
 
-Prod Strapi is `https://hookah-v5.onrender.com` (Strapi 5, admin at `/admin`), reached through the
+Prod Strapi is `https://cms.hookahstore.com.ua` (Strapi 5, admin at `/admin`), reached through the
 `hookah-store` MCP server. The storefront is `app/` (Next.js), deployed on Vercel from `main`.
 
 ## Data model (read before creating anything)

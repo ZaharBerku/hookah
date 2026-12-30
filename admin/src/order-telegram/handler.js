@@ -1,23 +1,25 @@
 "use strict";
 
-const { errors } = require("@strapi/utils");
-const { ERROR_CODES, ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
-const { changeOrderItems, consumeOrderStock } = require("../api/order/utils/order-item-changes");
+const { ORDER_UID, REFUND, STATUS } = require("../api/order/utils/order-domain");
+const { runOrderCommand, verifyCommand } = require("../api/order/utils/order-commands");
 const { queueOrderReport } = require("../order-report/events");
 const { applyTracking } = require("../order-tracking/operations");
 const { refreshTracking } = require("../order-tracking/scheduler");
 const { replies: trackingReplies } = require("../order-tracking/uk");
 const { trackingConfig, trackingEvent } = require("../order-tracking/store");
-const { scrub } = require("../supplier-watch/telegram");
-const { describeMessage, saveComment } = require("./comments");
+const { createAdminCheck } = require("../telegram/admin-check");
+const { TelegramError, scrub } = require("../telegram/client");
+const { failureText, toSafeError } = require("../telegram/failure");
+const { describeMessage, hasDecision, itemChangeExists, refuseEditedCommand, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
-const { parseComment } = require("./commands");
-const { PostBodyError, refreshOrderHeader } = require("./header");
-const { findPostByThread, linesMatchPost, recordThread } = require("./posts");
+const { isShippingNote, parseComment } = require("./commands");
+const { confirmForward } = require("./delivery");
+const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header");
+const { createIncoming, LostClaim } = require("./incoming");
+const { linesMatchPost, recordThread } = require("./posts");
 const {
-  REASON,
+  PAYMENT_REPLIES,
   REPLIES,
-  STATUS,
   describeChange,
   describeProductProblems,
   describeProblems,
@@ -26,27 +28,16 @@ const {
   splitReply,
 } = require("./texts");
 
-const ADMIN_STATUSES = new Set(["creator", "administrator"]);
 const THUMBS_UP = [{ type: "emoji", emoji: "👍" }];
 
-const isClosed = (status) => status === STATUS.cancelled || status === STATUS.done;
-const isShippingNote = (command, text) => command?.status === STATUS.shipped && !/^📦\uFE0F?$/u.test(text.trim());
+const holdsMoney = (payment) =>
+  payment?.refund === REFUND.partial || (Boolean(payment?.paid) && payment.refund !== REFUND.full);
 
-const createUpdateHandler = (strapi, { client, config, now = () => new Date(), adminCacheMs = 300000 }) => {
-  const admins = new Map();
-  const queues = new Map();
+const createUpdateHandler = (strapi, { client, config, now = () => new Date(), adminCacheMs }) => {
+  const checkAdmin = createAdminCheck({ client, now, adminCacheMs });
 
-  const errorText = (error) => scrub(error?.message ?? error, config.botToken);
-
-  const serialize = (key, work) => {
-    const run = (queues.get(key) ?? Promise.resolve()).then(work);
-    const tail = run.catch(() => {});
-    queues.set(key, tail);
-    tail.then(() => {
-      if (queues.get(key) === tail) queues.delete(key);
-    });
-    return run;
-  };
+  const errorText = (error) => error?.code || error?.sql || error?.bindings
+    ? "Order operation failed" : error instanceof TelegramError ? failureText(error) : scrub(error?.message ?? error, config.botToken);
 
   const reply = async (messageId, text, { privateReply = false } = {}) => {
     for (const part of splitReply(text)) {
@@ -75,289 +66,279 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     }
   };
 
-  const isAdmin = async ({ anonymous, authorId }, refresh = false) => {
-    if (anonymous) return true;
-    if (authorId === null) return false;
-    const cached = admins.get(authorId);
-    if (!refresh && cached && now().getTime() - cached.at < adminCacheMs) return cached.admin;
-    const member = await client.call("getChatMember", { chat_id: config.groupId, user_id: authorId });
-    const admin = ADMIN_STATUSES.has(member?.status);
-    admins.set(authorId, { admin, at: now().getTime() });
+  const authorize = async ({ anonymous, authorId }, context, refresh) => {
+    if (context.denied) return false;
+    const admin = anonymous || await checkAdmin(config.groupId, authorId, context.refresh || refresh);
+    if (!admin) await context.deny();
     return admin;
   };
-
-  const markStatusSet = (commentId, status) =>
-    strapi.db.query(ORDER_COMMENT_UID).update({ where: { id: commentId }, data: { statusSet: status } });
 
   const statusSetOf = async (commentId) =>
     (await strapi.db.query(ORDER_COMMENT_UID).findOne({ where: { id: commentId }, select: ["statusSet"] }))
       ?.statusSet ?? null;
 
-  const refreshPosts = async (orderId) => {
+  // Runs after a committed change, so a failed read must not cost the report about that change.
+  const paymentWarning = async (orderId, applies, text) => {
     try {
-      await refreshOrderHeader(strapi, orderId);
-      return null;
+      const payment = await strapi.db.query(ORDER_UID).findOne({ where: { id: orderId }, select: ["paid", "refund"] });
+      return applies(payment) ? text : null;
     } catch (error) {
-      strapi.log.error(`Order ${orderId} posts were not refreshed in Telegram: ${errorText(error)}`);
-      return error;
+      strapi.log.error(`Order ${orderId} payment could not be read: ${errorText(error)}`);
+      return PAYMENT_REPLIES.unknown;
     }
   };
 
-  const statusChange = ({ status, cancelReason }, described) => ({
-    orderStatus: status,
-    cancelReason,
-    statusChangedBy: described.authorName,
-    statusChangedAt: now(),
-    statusCommentId: described.messageId,
-  });
+  const refreshPosts = async (orderId) => {
+    let timer;
+    const delivery = refreshOrderHeader(strapi, orderId).then(() => null, (error) => {
+      refreshFailure(strapi, orderId, error);
+      return error;
+    });
+    try {
+      return await Promise.race([
+        delivery,
+        new Promise((resolve) => { timer = setTimeout(() => resolve(null), 2500); }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
 
   const refreshStatus = async (orderId, messageId) => {
     const failure = await refreshPosts(orderId);
     if (failure) await reply(messageId, failure instanceof PostBodyError ? REPLIES.bodyFailed : REPLIES.headerFailed);
   };
 
-  const handleShippingNote = async (order, comment, described, command, isEdit) => {
-    const { messageId } = described;
-    if (!isEdit && !comment.created && await statusSetOf(comment.id)) return "duplicate";
-    const admin = await isAdmin(described);
-    const outcome = await runLockedOrder(strapi, order.id, async ({ row, orders }) => {
-      const stored = await strapi.db.query(ORDER_COMMENT_UID).findOne({
-        where: { id: comment.id }, select: ["statusSet", "text"],
-      });
-      if (!stored || stored.text !== comment.text) return "note";
-      // A second handler may have finished while this one was checking permissions.
-      if (!isEdit && stored.statusSet) return "duplicate";
-      const status = row[orders.columns.orderStatus];
-      const closed = isClosed(order.orderStatus) || isClosed(status);
-      if (isEdit) {
-        const current = await strapi.db.query(ORDER_UID).findOne({
-          where: { id: order.id }, select: ["statusCommentId"],
-        });
-        if (Number(current.statusCommentId) !== messageId || closed) return "note";
-      }
-      const rejected = !admin || closed;
-      if (!rejected && status !== STATUS.shipped) {
-        await strapi.documents(ORDER_UID).update({
-          documentId: order.documentId, data: statusChange(command, described),
-        });
-      }
-      if (!isEdit || !rejected) {
-        const saved = await markStatusSet(comment.id, rejected ? "rejected" : STATUS.shipped);
-        if (!saved) throw new Error("Missing shipping note");
-      }
-      if (rejected) return admin ? "rejected" : "denied";
-      return status === STATUS.shipped ? "same" : "changed";
-    }).catch(async (error) => {
-      const outOfStock = error?.details?.code === ERROR_CODES.outOfStock;
-      if (!outOfStock && !(error instanceof errors.ValidationError)) throw error;
-      if (!outOfStock) strapi.log.error("Order status change by shipping note failed validation");
-      if (comment.created || isEdit) {
-        await reply(messageId, outOfStock ? REPLIES.outOfStock : REPLIES.failed, { privateReply: true });
-      }
-      return "failed";
-    });
-    if (outcome === "denied" || outcome === "rejected") {
-      await reply(messageId, outcome === "denied" ? REPLIES.notAdmin : trackingReplies.closedNote, { privateReply: true });
-    } else if (outcome === "changed" || outcome === "same") {
-      await thumbsUp(messageId);
-      if (outcome === "changed") await refreshStatus(order.id, messageId);
-    }
-    return outcome ?? "ignored";
-  };
-
-  // A supplier cancel zeroes the stock instead of returning it, so the status update must find nothing reserved.
-  const updateStatus = async (order, data, consumesStock) => {
-    const update = () => strapi.documents(ORDER_UID).update({ documentId: order.documentId, data });
-    if (!consumesStock) {
-      await update();
-      return { unmatched: [], zeroed: [] };
-    }
-    return strapi.db.transaction(async () => {
-      const consumed = await consumeOrderStock(strapi, order.id, { at: data.statusChangedAt });
-      await update();
-      return consumed;
-    });
-  };
-
-  const handleStatus = async (order, comment, described, command, redelivered, { emptied = false } = {}) => {
-    const { messageId } = described;
-    const { status, cancelReason } = command;
-    if (redelivered && (await statusSetOf(comment.id))) return "duplicate";
-    const reasonChanged = status === STATUS.cancelled && order.cancelReason !== cancelReason;
-    if (status === order.orderStatus && !reasonChanged) {
-      await thumbsUp(messageId);
-      await markStatusSet(comment.id, status);
-      if (redelivered) await refreshPosts(order.id);
-      return "same";
-    }
-
-    const reasonOnly = status === order.orderStatus;
-    const data = reasonOnly ? { cancelReason } : statusChange(command, described);
-    const consumesStock = !reasonOnly && cancelReason === REASON.supplierOut;
-    let unmatched;
-    let zeroed;
-    try {
-      ({ unmatched, zeroed } = await updateStatus(order, data, consumesStock));
-    } catch (error) {
-      const outOfStock = error?.details?.code === ERROR_CODES.outOfStock;
-      if (!outOfStock) {
-        strapi.log.error(`Order ${order.id} status was not changed by comment ${messageId}: ${errorText(error)}`);
-      }
-      if (!redelivered) await reply(messageId, outOfStock ? REPLIES.outOfStock : REPLIES.failed);
-      return "failed";
-    }
-
+  const answerStatus = async (orderId, messageId, result) => {
     await thumbsUp(messageId);
-    await markStatusSet(comment.id, status);
+    if (result.outcome === "same") return;
+    const { reasonOnly, emptied, zeroed, unmatched, statusSet } = result;
     const zeroedText = describeZeroed(zeroed);
     const summary = emptied
       ? [REPLIES.emptied, zeroedText].filter(Boolean).join("\n")
-      : reasonOnly
-        ? REPLIES.reasonOnly
-        : zeroedText;
+      : reasonOnly ? REPLIES.reasonOnly : zeroedText;
     if (summary) await reply(messageId, summary);
+    if (statusSet === STATUS.cancelled && !reasonOnly) {
+      const warning = await paymentWarning(orderId, holdsMoney, PAYMENT_REPLIES.returnMoney);
+      if (warning) await reply(messageId, warning);
+    }
     if (unmatched.length) await reply(messageId, describeUnmatched(unmatched));
-    await refreshStatus(order.id, messageId);
-    return "changed";
+    await refreshStatus(orderId, messageId);
   };
 
-  const handleItems = async (order, comment, described, command, redelivered) => {
-    const { messageId } = described;
-    const answer = (text) => (redelivered ? undefined : reply(messageId, text));
-    if (redelivered && (await statusSetOf(comment.id))) return "duplicate";
-    if (command.lines.length === 0) {
-      await answer(REPLIES.noPositions);
-      return "rejected";
+  const answerPayment = async (orderId, messageId, command, result) => {
+    const { outcome, refusal, notice, total, itemsChanged, noStatus } = result;
+    if (outcome === "denied") return reply(messageId, PAYMENT_REPLIES.notAdmin);
+    if (refusal) {
+      const text = refusal === "tooMuch" ? PAYMENT_REPLIES.tooMuch(total) : PAYMENT_REPLIES[refusal];
+      return reply(messageId, text);
     }
-    if (!(await linesMatchPost(strapi, order))) {
-      await answer(REPLIES.itemsEdited);
-      return "rejected";
+    queueOrderReport(strapi, orderId);
+    if (outcome === "payment") {
+      await thumbsUp(messageId);
+      const answer = notice === "partial" ? PAYMENT_REPLIES.partial(command.amount, total)
+        : notice === "full" ? PAYMENT_REPLIES.full(total) : PAYMENT_REPLIES[notice];
+      const lines = [answer, itemsChanged && PAYMENT_REPLIES.itemsChanged, noStatus && PAYMENT_REPLIES.noStatus];
+      if (lines.some(Boolean)) await reply(messageId, lines.filter(Boolean).join("\n"));
     }
+    if (await refreshPosts(orderId) && outcome === "payment") await reply(messageId, PAYMENT_REPLIES.postFailed);
+  };
 
+  const answerItems = async (orderId, messageId, command, result) => {
+    queueOrderReport(strapi, orderId);
+    await thumbsUp(messageId);
+    const summary = describeChange({ ...result, kind: command.kind, reason: command.reason });
+    const warning = command.kind === "remove"
+      ? await paymentWarning(orderId, (payment) => payment?.refund === REFUND.partial, PAYMENT_REPLIES.itemsChanged)
+      : null;
+    await reply(messageId, [summary, warning].filter(Boolean).join("\n"));
+    if (await refreshPosts(orderId)) await reply(messageId, REPLIES.postFailed);
+  };
+
+  // The inbox has verified the outer COMMIT. A failed follow-up read cannot undo the saved decision.
+  const checkReceipt = (orderId, read) => read().catch(read).catch(() => {
+    strapi.log.warn(`Order ${orderId} command receipt could not be reread after commit`);
+    return "committed";
+  });
+
+  const handleCommand = async (orderId, comment, described, command, isEdit, shippingNote, context) => {
+    const { messageId, authorName, authorId } = described;
+    const payment = command.type === "payment";
+    const items = command.type === "items";
+    const failure = payment ? PAYMENT_REPLIES.failed : items ? REPLIES.itemsFailed : REPLIES.failed;
+    const { redelivered } = comment;
+    const admin = !comment.state?.outcome && await authorize(described, context, payment || !comment.created);
+    let refusingEdit = false;
     let result;
     try {
-      result = await changeOrderItems(
-        strapi,
-        order.id,
-        { kind: command.kind, reason: command.reason, lines: command.lines },
-        { authorName: described.authorName, authorId: described.authorId, commentMessageId: messageId, at: now() },
-      );
+      result = await context.commit(async (trx) => {
+        if (payment && admin && !hasDecision(comment) && await context.editedOnRetry(trx)) {
+          refusingEdit = true;
+          const refused = await refuseEditedCommand(strapi, trx, comment, admin);
+          return { outcome: "note", refusal: refused ? "edited" : null };
+        }
+        return runOrderCommand(strapi, orderId, {
+          comment, command, admin, isEdit, shippingNote,
+          author: { authorName, authorId, commentMessageId: messageId, at: now() },
+          matchesPost: (current) => linesMatchPost(strapi, current),
+        });
+      });
     } catch (error) {
-      const outOfStock = error?.details?.code === ERROR_CODES.outOfStock;
-      if (!outOfStock) {
-        strapi.log.error(`Order ${order.id} items were not changed by comment ${messageId}: ${errorText(error)}`);
-      }
-      const shortage = command.kind === "add" ? REPLIES.addShortage : REPLIES.restoreShortage;
-      await answer(outOfStock ? shortage : REPLIES.itemsFailed);
-      return "failed";
+      if (error instanceof LostClaim || shippingNote) throw error;
+      if (refusingEdit) throw new Error("Could not save the edited command refusal");
+      const action = items ? "items were" : payment ? "payment was" : "status was";
+      strapi.log.error(`Order ${orderId} ${action} not changed or confirmation failed for comment ${messageId}: ${errorText(error)}`);
+      if (await context.notify()) await reply(messageId, failure, { privateReply: true });
+      throw new Error("Could not process the order command");
+    }
+    const verified = await checkReceipt(orderId, () => verifyCommand(strapi, comment, result));
+    if (verified === "superseded") {
+      if (payment || items) queueOrderReport(strapi, orderId);
+      await refreshPosts(orderId);
+      return "note";
+    }
+    if (verified === "missing") {
+      if (!shippingNote && await context.notify()) await reply(messageId, failure, { privateReply: true });
+      throw new Error("The order command was not committed");
     }
 
-    switch (result.outcome) {
-      case "done-before":
-        await refreshPosts(order.id);
-        return "duplicate";
-      case "empties":
-        return handleStatus(
-          order,
-          comment,
-          described,
-          { status: STATUS.cancelled, cancelReason: command.reason },
-          redelivered,
-          { emptied: true },
-        );
-      case "changed": {
-        queueOrderReport(strapi, order.id);
-        await thumbsUp(messageId);
-        const summary = describeChange({ ...result, kind: command.kind, reason: command.reason });
-        await reply(messageId, summary);
-        if (await refreshPosts(order.id)) await reply(messageId, REPLIES.postFailed);
-        return "items";
+    const { outcome, repeated, refusal, problems, productProblems } = result;
+    if (payment && refusal === "edited") await reply(messageId, PAYMENT_REPLIES.edited);
+    if (outcome === "ignored" || outcome === "note") return outcome;
+    if (outcome === "stale") {
+      await reply(messageId, REPLIES.stale, { privateReply: shippingNote });
+    } else if (outcome === "failed") {
+      const shortage = items
+        ? command.kind === "add" ? REPLIES.addShortage : REPLIES.restoreShortage
+        : REPLIES.outOfStock;
+      if (!repeated) await reply(messageId, result.shortage ? shortage : REPLIES.invalid, { privateReply: shippingNote });
+    } else if (payment) {
+      await answerPayment(orderId, messageId, command, result);
+    } else if (outcome === "duplicate" || repeated) {
+      if (outcome === "duplicate" && items) await refreshPosts(orderId);
+    } else if (outcome === "denied") {
+      await reply(messageId, REPLIES.notAdmin, { privateReply: shippingNote });
+    } else if (outcome === "rejected") {
+      if (result.recovered) await refreshPosts(orderId);
+      else {
+        const text = shippingNote ? trackingReplies.closedNote : productProblems ? describeProductProblems(productProblems)
+          : problems?.length ? describeProblems(problems) : REPLIES[refusal] ?? REPLIES.noPositions;
+        await reply(messageId, text, { privateReply: shippingNote });
       }
-      case "cancelled":
-        if (redelivered) await refreshPosts(order.id);
-        await answer(REPLIES.orderCancelled);
-        return "rejected";
-      case "edited":
-        await answer(REPLIES.itemsEdited);
-        return "rejected";
-      case "rejected":
-        await answer(result.productProblems
-          ? describeProductProblems(result.productProblems)
-          : result.problems?.length ? describeProblems(result.problems) : REPLIES.noPositions);
-        return "rejected";
-      default:
-        strapi.log.error(`Order ${order.id} items change by comment ${messageId} ended as "${result.outcome}"`);
-        await answer(REPLIES.itemsFailed);
-        return "failed";
+    } else if (outcome === "items") {
+      await answerItems(orderId, messageId, command, result);
+    } else {
+      await answerStatus(orderId, messageId, result);
+      if (redelivered && outcome === "same") await refreshPosts(orderId);
     }
+    return outcome;
   };
 
-  const handleTracking = async (order, described, command, actor, isEdit) => {
+  // The edited text is never run, but a command saved before the edit may still miss its post and sheet row.
+  const handleEditedPayment = async (order, comment) => {
+    if (await statusSetOf(comment.id)) {
+      queueOrderReport(strapi, order.id);
+      await refreshPosts(order.id);
+    }
+    return "note";
+  };
+
+  const handleEditedOriginal = async (order, comment, described, command, context) => {
+    const { messageId } = described;
+    const payment = command.type === "payment";
+    const tracking = command.type === "tracking";
+    if (hasDecision(comment)) return payment ? handleEditedPayment(order, comment) : "note";
+    if (["items", "status"].includes(command.type) && Number(order.statusCommentId) === messageId) return "note";
+    if (command.type === "items" && await itemChangeExists(strapi, order.id, messageId)) return "note";
+    const admin = await authorize(described, context, true);
+    const refused = await context.commit((trx) => refuseEditedCommand(strapi, trx, comment, admin));
+    if (refused) {
+      const messages = payment ? PAYMENT_REPLIES : REPLIES;
+      const text = admin ? messages.edited : tracking ? trackingReplies.denied : messages.notAdmin;
+      await reply(messageId, text, { privateReply: true });
+    }
+    return "note";
+  };
+
+  const handleTracking = async (order, described, command, actor, isEdit, updateId, context) => {
     const { messageId } = described;
     try {
       const orderId = order.id;
-      if (!isEdit && command.positions && !isClosed(order.orderStatus) && !(await linesMatchPost(strapi, order))) {
-        const admin = await isAdmin(described, true);
-        await reply(messageId, admin ? REPLIES.itemsEdited : trackingReplies.denied, { privateReply: true });
-        return admin ? "rejected" : "denied";
+      const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" }, { updateId, check: context.check });
+      if (comment.ignored) return "ignored";
+      if (isEdit || hasDecision(comment)) return "note";
+      if (comment.outdated || context.editedBeforeClaim) {
+        return await handleEditedOriginal(order, comment, described, command, context);
       }
-      const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" });
-      if (isEdit || comment.outdated) return "note";
-      const admin = await isAdmin(described, true);
+      const admin = await authorize(described, context, true);
       const refreshed = admin && command.kind === "verify" ? await refreshTracking(strapi, orderId) : null;
       const unchecked = command.kind === "verify" && trackingConfig(strapi).mode === "live" &&
         !["waiting", "problem", "shipped", "done"].includes(refreshed?.outcome);
-      const result = await applyTracking(strapi, orderId, command, { messageId, actor, admin, now, unchecked });
-      if (result?.text) await reply(messageId, result.text, { privateReply: true });
-      return result?.outcome ?? "ignored";
-    } catch {
+      const result = await context.commit(() => applyTracking(strapi, orderId, command, {
+        messageId, comment, actor, admin, now, unchecked,
+        matchesPost: (current) => linesMatchPost(strapi, current), mismatch: REPLIES.itemsEdited,
+      }));
+      if (!result) return "ignored";
+      const verified = await checkReceipt(orderId, async () =>
+        await trackingEvent(strapi, messageId) ? "confirmed" : "missing");
+      if (verified === "missing") throw new Error("Missing tracking result");
+      if (result.text) await reply(messageId, result.text, { privateReply: true });
+      return result.outcome ?? "ignored";
+    } catch (error) {
+      if (error instanceof LostClaim) throw error;
       // Database errors can include the query and its bound tracking number.
       throw new Error("Could not process a tracking command");
     }
   };
 
-  const handleComment = async (orderId, described, isEdit, senderChatId) => {
+  const handleComment = async (orderId, event, context) => {
+    const { described, isEdit, senderChatId, updateId, expected, tracking } = event;
     const order = await strapi.db.query(ORDER_UID).findOne({
       where: { id: orderId },
-      select: ["id", "documentId", "orderStatus", "statusCommentId", "cancelReason", "order", "originalItems"],
+      select: ["id", "orderStatus", "statusCommentId", "statusChangedAt", "cancelReason"],
     });
     if (!order) return "ignored";
-    const incoming = parseComment(described.text);
+    const incoming = tracking ?? parseComment(described.text);
     if ((isEdit || incoming?.type === "tracking" || isShippingNote(incoming, described.text)) &&
       await trackingEvent(strapi, described.messageId)) {
       return isEdit ? "note" : "duplicate";
     }
     if (incoming?.type === "tracking") {
       const actor = described.anonymous ? `chat:${senderChatId}` : `user:${described.authorId}`;
-      return handleTracking(order, described, incoming, actor, isEdit);
+      return handleTracking(order, described, incoming, actor, isEdit, updateId, context);
     }
-    const comment = await saveComment(strapi, order.id, described);
+    const comment = await saveComment(strapi, order.id, described, { updateId, expected, check: context.check });
+    if (comment.ignored) return "ignored";
     const { messageId } = described;
     if (isEdit && (comment.outdated || Number(order.statusCommentId) !== messageId)) return "note";
     const command = comment.text === described.text ? incoming : parseComment(comment.text);
-    if (command?.type === "tracking") return "note";
-    if (!command || (isEdit && command.type === "items")) return "note";
-    if (isShippingNote(command, comment.text)) {
-      try {
-        return await handleShippingNote(order, comment, described, command, isEdit);
-      } catch {
-        throw new Error("Could not process a shipping note");
-      }
+    const editedStatus = incoming?.type === "status" &&
+      ((comment.outdated && command?.type !== "status") || !context.hasRequiredEdit(comment));
+    const editedCommand = ["items", "payment"].includes(incoming?.type) && (comment.outdated || context.editedBeforeClaim);
+    if (!isEdit && (editedStatus || editedCommand)) {
+      return handleEditedOriginal(order, comment, described, incoming, context);
     }
-
-    const redelivered = !comment.created && !isEdit;
-    if (!(await isAdmin(described))) {
-      if (!redelivered) await reply(messageId, REPLIES.notAdmin);
-      return "denied";
+    if (command?.type === "tracking" || (isEdit && command?.type !== "status")) return "note";
+    if (comment.text !== described.text && [incoming?.type, command?.type].includes("payment")) {
+      return handleEditedPayment(order, comment);
     }
-    return command.type === "items"
-      ? handleItems(order, comment, described, command, redelivered)
-      : handleStatus(order, comment, described, command, redelivered);
+    if (!command || (comment.outdated && (command.type !== "status" || incoming?.type !== "status"))) return "note";
+    const shippingNote = isShippingNote(command, comment.text);
+    try {
+      return await handleCommand(orderId, comment, described, command, isEdit, shippingNote, context);
+    } catch (error) {
+      if (shippingNote && !(error instanceof LostClaim)) throw new Error("Could not process a shipping note");
+      throw error;
+    }
   };
+
+  const incoming = createIncoming(strapi, config, handleComment,
+    (messageId) => reply(messageId, REPLIES.exhausted, { privateReply: true }));
 
   const handle = async (update) => {
     const message = update?.message ?? update?.edited_message;
-    if (!message || message.chat?.id !== config.groupId) return "ignored";
+    if (config.ready === false || !message || message.chat?.id !== config.groupId) return "ignored";
+    if (strapi.db.inTransaction()) throw new Error("Order updates require a committed transaction");
 
     if (message.is_automatic_forward) {
       const origin = message.forward_origin;
@@ -367,21 +348,37 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
           threadMessageId: message.message_id,
           text: message.text,
         });
-        if (post?.recovered) await refreshPosts(post.orderId);
+        if (!post && message.text) {
+          await confirmForward(strapi, { channelMessageId: origin.message_id, text: message.text });
+        }
       }
       return "thread";
     }
 
     const described = describeMessage(message, config.groupId, config.channelId);
     const botAuthor = message.from?.is_bot && !described.anonymous;
-    if (!message.message_thread_id || botAuthor || (!described.text && !described.media)) return "ignored";
+    if (botAuthor || (!described.text && !described.media)) return "ignored";
+    if (![message.message_thread_id, message.message_id].every((id) => Number.isSafeInteger(id) && id > 0)) {
+      return "ignored";
+    }
 
-    const post = await findPostByThread(strapi, message.message_thread_id);
-    if (!post?.orderId) return "ignored";
-    return serialize(post.orderId, () => handleComment(post.orderId, described, !update.message, message.sender_chat?.id));
+    return incoming.submit({
+      described, thread: message.message_thread_id, isEdit: !update.message,
+      senderChatId: message.sender_chat?.id, updateId: update.update_id,
+    });
   };
 
-  return { handle };
+  return {
+    recover: incoming.recover,
+    async handle(update) {
+      try {
+        return await handle(update);
+      } catch (error) {
+        const safe = error instanceof TelegramError ? toSafeError(error) : new Error(errorText(error));
+        throw Object.assign(safe, { retryable: true });
+      }
+    },
+  };
 };
 
 module.exports = { createUpdateHandler };

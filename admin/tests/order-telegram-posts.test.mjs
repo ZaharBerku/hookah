@@ -55,7 +55,10 @@ test("a retried continuation can recover from a late forward without trusting th
     created_at: staleAt,
     updated_at: staleAt,
   });
-  const retriedAt = await claimContinuation(strapi, order.id, part, `${title}\nNew total`);
+  assert.equal(await claimContinuation(strapi, order.id, part, `${title}\nNew total`), null);
+  const retriedAt = await claimContinuation(strapi, order.id, part, `${title}\nNew total`, {
+    retryMissing: { id: claim.id, claimedAt: staleAt },
+  });
   assert.ok(retriedAt);
 
   await releaseContinuation(strapi, order.id, part, staleAt);
@@ -269,12 +272,12 @@ test("a post already linked to another order is not taken over", async () => {
   await registerOrderPosts(strapi, owner.id, [{ messageId: shared, text: textOf(" owner") }]);
   await recordThread(strapi, { channelMessageId: shared, threadMessageId: 83 });
 
-  assert.equal(
-    await registerOrderPosts(strapi, other.id, [
+  await assert.rejects(
+    registerOrderPosts(strapi, other.id, [
       { messageId: shared, text: "🔄 В обробці (other)\nchanged" },
       { messageId: own, text: textOf(" other") },
     ]),
-    1
+    { name: "PostConflictError" }
   );
 
   const [row] = await postRows(shared);
@@ -285,18 +288,227 @@ test("a post already linked to another order is not taken over", async () => {
   const { name, joinColumn } = strapi.db.metadata.get(ORDER_POST_UID).attributes.order.joinTable;
   assert.equal((await strapi.db.connection(name).where(joinColumn.name, row.id)).length, 1);
   assert.equal((await findPostByThread(strapi, 83)).orderId, owner.id);
-  assert.equal((await postsOf(strapi, other.id))[0].channelMessageId, own);
-
-  const lone = await newOrder();
+  assert.deepEqual(await postRows(own), []);
+  assert.deepEqual(await postsOf(strapi, other.id), []);
   assert.equal(
-    await registerOrderPosts(strapi, lone.id, [{ messageId: shared, text: textOf(" lone") }]),
-    0
-  );
-  assert.equal(
-    (await strapi.db.query(ORDER_UID).findOne({ where: { id: lone.id } })).postedAt,
+    (await strapi.db.query(ORDER_UID).findOne({ where: { id: other.id } })).postedAt,
     null
   );
 });
+
+test("a repeated registration has to name every post of the copy and no other", async () => {
+  const order = await newOrder();
+  const [one, two, extra] = [messageId(), messageId(), messageId()];
+  const first = { messageId: one, text: textOf() };
+  const second = { messageId: two, text: "continued" };
+  await registerOrderPosts(strapi, order.id, [first, second]);
+  const stored = await postsOf(strapi, order.id);
+  for (const posts of [
+    [first, { messageId: extra, text: "continued" }], [first], [first, second, { messageId: extra, text: "continued" }],
+    [second, first], [{ messageId: extra, text: textOf() }, second],
+  ]) {
+    await assert.rejects(registerOrderPosts(strapi, order.id, posts), { name: "PostConflictError" });
+  }
+  await assert.rejects(registerOrderPosts(strapi, order.id, [second], { firstPart: 1 }), { name: "PostConflictError" });
+  assert.deepEqual(await postRows(extra), []);
+  assert.deepEqual(await postsOf(strapi, order.id), stored);
+  assert.equal(await registerOrderPosts(strapi, order.id, [first, second]), 2);
+});
+
+test("copies of an older sender and a copy without part 1 can be registered again", async () => {
+  const order = await newOrder();
+  const copies = [["a", "b"], ["c"], ["d", "e"]].map((texts) => texts.map((text) => ({ messageId: messageId(), text: textOf(` ${text}`) })));
+  for (const posts of copies) await registerOrderPosts(strapi, order.id, posts);
+  for (const posts of copies) assert.equal(await registerOrderPosts(strapi, order.id, posts), posts.length);
+
+  const other = await newOrder();
+  const continued = [{ messageId: messageId(), text: "continued" }];
+  await registerOrderPosts(strapi, other.id, continued, { firstPart: 2 });
+  assert.equal(await registerOrderPosts(strapi, other.id, continued, { firstPart: 2 }), 1);
+});
+
+const forgetDelivery = (...copies) =>
+  strapi.db.connection("order_posts").whereIn("channel_message_id", copies.flat().map((post) => post.messageId)).update({ delivery_id: null });
+const copyOf = (order, total, { ids, marked = true, note = "" } = {}) =>
+  Array.from({ length: total }, (_, index) => ({
+    messageId: ids?.[index] ?? messageId(),
+    text: `${index ? "" : HEADER}\n${marked ? `    № ${order.id}${total > 1 ? ` (${index + 1}/${total})` : ""}` : "Клієнт"}\n${note}`,
+  }));
+
+for (const old of [false, true]) {
+  test(`${old ? "old copies without an ID" : "copies"} of different sizes are repeated one by one and never mixed`, async () => {
+    const order = await newOrder();
+    const copies = [2, 1, 3, 2].map((total) => copyOf(order, total));
+    for (const copy of copies) await registerOrderPosts(strapi, order.id, copy);
+    const rows = await Promise.all(copies.flat().map(async (post) => (await postRows(post.messageId))[0]));
+    const groups = new Set(rows.map((row) => row.deliveryId));
+    assert.equal(groups.size, 4);
+    assert.ok(!groups.has(null));
+    if (old) await forgetDelivery(...copies);
+    const [a, single, c, d] = copies;
+    for (const mixed of [[a[0], d[1]], [d[0], a[1]], [single[0], a[1]], [c[0], c[1], d[1]], [a[0], c[1], c[2]], [a[0]], [...c, d[1]]]) {
+      await assert.rejects(registerOrderPosts(strapi, order.id, mixed), { name: "PostConflictError" });
+    }
+    for (const copy of copies) assert.equal(await registerOrderPosts(strapi, order.id, copy), copy.length);
+  });
+}
+
+test("a copy with an ID and an old one without it are never mixed", async () => {
+  const order = await newOrder();
+  const [old, fresh] = [copyOf(order, 2), copyOf(order, 2)];
+  await registerOrderPosts(strapi, order.id, old);
+  await forgetDelivery(old);
+  await registerOrderPosts(strapi, order.id, fresh);
+  for (const mixed of [[old[0], fresh[1]], [fresh[0], old[1]]]) {
+    await assert.rejects(registerOrderPosts(strapi, order.id, mixed), { name: "PostConflictError" });
+  }
+  for (const copy of [old, fresh]) assert.equal(await registerOrderPosts(strapi, order.id, copy), 2);
+});
+
+test("old copies that can be split in several ways are not confirmed, the ones around them are", async () => {
+  const order = await newOrder();
+  const [whole, crossed, twin] = [copyOf(order, 2), copyOf(order, 2, { ids: [9101, 9103] }), copyOf(order, 2, { ids: [9102, 9104] })];
+  const later = copyOf(order, 2, { ids: [9105, 9106] });
+  for (const copy of [whole, crossed, twin, later]) await registerOrderPosts(strapi, order.id, copy);
+  await forgetDelivery(whole, crossed, twin, later);
+  for (const copy of [crossed, twin, [crossed[0], twin[1]], [twin[0], crossed[1]]]) {
+    await assert.rejects(registerOrderPosts(strapi, order.id, copy), { name: "PostConflictError" });
+  }
+  for (const copy of [whole, later]) assert.equal(await registerOrderPosts(strapi, order.id, copy), 2);
+
+  const other = await newOrder();
+  const [single, pair] = [copyOf(other, 1, { marked: false }), copyOf(other, 2, { marked: false })];
+  for (const copy of [single, pair]) await registerOrderPosts(strapi, other.id, copy);
+  assert.equal(await registerOrderPosts(strapi, other.id, pair), 2);
+  await forgetDelivery(single, pair);
+  await assert.rejects(registerOrderPosts(strapi, other.id, [single[0], pair[1]]), { name: "PostConflictError" });
+});
+
+const markOf = (order, part = 1, total = 1) => `№ ${order.id}${total > 1 ? ` (${part}/${total})` : ""}`;
+const register = (order, posts, firstPart = 1) => registerOrderPosts(strapi, order.id, posts, { firstPart });
+const assertRefused = async (order, batches) => {
+  const stored = await postsOf(strapi, order.id);
+  for (const [posts, firstPart] of batches) {
+    await assert.rejects(register(order, posts, firstPart), { name: "PostConflictError" }, JSON.stringify(posts.map(({ messageId: id }) => id)));
+  }
+  assert.deepEqual(await postsOf(strapi, order.id), stored);
+};
+
+test("old posts without marks prove nothing, neither alone nor together", async () => {
+  const alone = await newOrder();
+  const singles = [copyOf(alone, 1, { marked: false }), copyOf(alone, 1, { marked: false })];
+  for (const copy of singles) await register(alone, copy);
+  for (const copy of singles) assert.equal(await register(alone, copy), 1);
+  await forgetDelivery(...singles);
+  await assertRefused(alone, [...singles.map((copy) => [copy]), [singles.flat()]]);
+
+  for (const [first, second] of [[9201, 9202], [9204, 9203]]) {
+    const order = await newOrder();
+    const [one, two] = [{ messageId: first, text: textOf() }, { messageId: second, text: "continued" }];
+    await register(order, [one]);
+    await register(order, [two], 2);
+    await assert.rejects(register(order, [one, two]), { name: "PostConflictError" });
+    await forgetDelivery([one, two]);
+    await assertRefused(order, [[[one, two]], [[one]], [[two], 2]]);
+  }
+});
+
+test("two old posts that each name the whole order are two registrations, not one copy", async () => {
+  const order = await newOrder();
+  const [one, two] = [messageId(), messageId()].map((id, index) => ({ messageId: id, text: `${index ? "" : HEADER}\n    ${markOf(order)}\nКлієнт` }));
+  await register(order, [one]);
+  await register(order, [two], 2);
+  await forgetDelivery([one, two]);
+  await assertRefused(order, [[[one, two]], [[two], 2], [[two]]]);
+  assert.equal(await register(order, [one]), 1);
+});
+
+/** Marks that do not say which part of which copy a post is, by the size of the copy and the index of the damaged part. */
+const BAD_MARKS = {
+  "1 of 1": [1, 0, {
+    "no number": () => "Клієнт",
+    "the number of another order": () => "№ 9999999",
+    "more digits": (mark) => `${mark}0`,
+    "a broken fraction": (mark) => `${mark} (1/x)`,
+    "a fraction of one part": (mark) => `${mark} (1/1)`,
+    "a fraction of a longer copy": (mark) => `${mark} (1/2)`,
+    "text after the number": (mark) => `${mark} Клієнт`,
+    "the number one line lower": (mark) => `\n    ${mark}`,
+    "another number and the right one further down": (mark) => `№ 9999999 (1/x)\n    ${mark}`,
+  }],
+  "1 of 2": [2, 0, {
+    "no mark": () => "Клієнт",
+    "a number without a fraction": (mark) => mark.replace(" (1/2)", ""),
+    "the mark of the other part": (mark) => mark.replace("1/2", "2/2"),
+    "the mark of a longer copy": (mark) => mark.replace("1/2", "1/3"),
+    "a padded fraction": (mark) => mark.replace("1/2", "01/2"),
+    "a broken fraction and the right one further down": (mark) => `${mark.replace("1/2", "1/x")}\n    ${mark}`,
+  }],
+  "2 of 2": [2, 1, {
+    "a number without a fraction": (mark) => mark.replace(" (2/2)", ""),
+    "the mark of the other part": (mark) => mark.replace("2/2", "1/2"),
+    "the number of another order": (mark) => mark.replace(/\d+/, "9999999"),
+    "the mark one line lower": (mark) => `\n    ${mark}`,
+  }],
+};
+for (const [name, [total, index, variants]] of Object.entries(BAD_MARKS)) {
+  for (const [damage, change] of Object.entries(variants)) {
+    test(`an old post ${name} with ${damage} is not confirmed, the same one with a known delivery is`, async () => {
+      const order = await newOrder();
+      const posts = copyOf(order, total);
+      const damaged = posts[index];
+      const mark = markOf(order, index + 1, total);
+      assert.ok(damaged.text.includes(mark));
+      damaged.text = damaged.text.replace(mark, change(mark));
+      await register(order, posts);
+      assert.equal(await register(order, posts), total);
+      await forgetDelivery(posts);
+      await assertRefused(order, [[posts]]);
+    });
+  }
+}
+
+test("a line the buyer typed is never taken for the mark of an old post", async () => {
+  const order = await newOrder();
+  for (const total of [1, 2]) {
+    const copy = copyOf(order, total, { note: `    № 9000000 (2/3)\n    ${markOf(order, 2, 3)}\nКлієнт` });
+    await register(order, copy);
+    await forgetDelivery(copy);
+    assert.equal(await register(order, copy), total);
+  }
+});
+
+/** Stores old posts one by one, each with the mark of its place, as "part/total" in the order they were sent. */
+const storeSequence = async (order, places) => {
+  const posts = places.map((place) => {
+    const [part, total] = place.split("/").map(Number);
+    return { messageId: messageId(), part, text: `${part === 1 ? HEADER : ""}\n    ${total ? markOf(order, part, total) : "Клієнт"}` };
+  });
+  for (const { part, ...post } of posts) await register(order, [post], part);
+  await forgetDelivery(posts);
+  return posts.map(({ messageId: id, text }) => ({ messageId: id, text }));
+};
+for (const [name, places, confirmed, refused] of [
+  ["a part more", ["1/2", "2/2", "2/2"], [], [[0, 1], [0, 2]]],
+  ["a first part more", ["1/2", "1/2", "2/2"], [], [[0, 2], [1, 2]]],
+  ["a last part missing", ["1/2", "2/2", "1/2"], [], [[0, 1], [2]]],
+  ["a first part missing", ["2/2", "1/2", "2/2"], [], [[1, 2], [1, 0], [0]]],
+  ["a middle part missing", ["1/3", "2/3", "1/3", "3/3"], [], [[0, 1, 3]]],
+  ["parts before their first one", ["2/2", "1/2"], [], [[1, 0], [0, 1]]],
+  ["a part without a mark", ["1/2", "2/2", "1/0"], [], [[0, 1], [2]]],
+  ["a whole order next to a part without a mark", ["1/1", "2/0"], [[0]], [[0, 1]]],
+  ["an unfinished copy of another size", ["1/3", "1/2", "2/3", "2/2"], [[1, 3]], [[0, 2], [0, 3], [1, 2]]],
+  ["two sizes that went out together", ["1/2", "1/3", "2/2", "2/3", "1/1", "3/3"], [[0, 2], [1, 3, 5], [4]], [[0, 3], [1, 2, 5], [0]]],
+  ["two copies of one size in turn", ["1/3", "2/3", "1/3", "3/3", "2/3", "3/3"], [[0, 1, 3], [2, 4, 5]], [[0, 1, 5], [2, 4, 3]]],
+]) {
+  test(`old posts with ${name}: only copies that cannot be divided in another way are confirmed`, async () => {
+    const order = await newOrder();
+    const posts = await storeSequence(order, places);
+    const pick = (indexes) => indexes.map((index) => posts[index]);
+    await assertRefused(order, refused.map((indexes) => [pick(indexes)]));
+    for (const indexes of confirmed) assert.equal(await register(order, pick(indexes)), indexes.length);
+  });
+}
 
 test("postsOf returns the earliest post of each part in part order", async () => {
   const order = await newOrder();

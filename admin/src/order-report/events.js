@@ -1,5 +1,6 @@
 "use strict";
 
+const { afterCommit } = require("../database/transaction");
 const { orderReportClient } = require("./settings");
 const { syncOrderToSheet } = require("./sheet-sync");
 
@@ -76,7 +77,7 @@ const queueOrderReport = (strapi, orderId) => {
         failed(error);
       }
     };
-    strapi.db.transaction(({ onCommit }) => onCommit(run)).catch(failed);
+    strapi.db.transaction((context) => afterCommit(context, run)).catch(failed);
   } catch (error) {
     failed(error);
   }

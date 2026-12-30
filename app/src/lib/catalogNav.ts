@@ -16,8 +16,13 @@ export const TYPE_ICONS: Record<string, string> = {
   "/accessory/shlangi": "/icons/categories/shlangi.svg"
 };
 
-// Sections that may be linked only as plain text: no tiles, icons or promo blocks.
+// These sections stay text-only outside the sidebar and never use CMS logos.
 export const TEXT_ONLY_SECTIONS: readonly string[] = ["/tobacco", "/pod"];
+
+export const SIDEBAR_ONLY_ICONS: Record<string, string> = {
+  "/tobacco": "/icons/categories/mixtures.svg",
+  "/pod": "/icons/categories/pod.svg"
+};
 
 export const QUICK_LINKS = [
   "/accessory/chasha",

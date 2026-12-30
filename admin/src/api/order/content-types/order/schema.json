@@ -22,6 +22,21 @@
         "edit": {
           "editable": false
         }
+      },
+      "paid": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "refund": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "refundAmount": {
+        "edit": {
+          "editable": false
+        }
       }
     }
   },
@@ -79,6 +94,14 @@
       "type": "integer",
       "default": 0
     },
+    "promoTerms": {
+      "type": "json",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
     "idempotencyKey": {
       "type": "string",
       "unique": true,
@@ -97,6 +120,14 @@
     },
     "notifyClaimedAt": {
       "type": "datetime"
+    },
+    "notifyDelivery": {
+      "type": "json",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
     },
     "statusChangedBy": {
       "type": "string"
@@ -119,6 +150,19 @@
     },
     "originalItems": {
       "type": "json"
+    },
+    "paid": {
+      "type": "boolean"
+    },
+    "refund": {
+      "type": "enumeration",
+      "enum": [
+        "full",
+        "partial"
+      ]
+    },
+    "refundAmount": {
+      "type": "integer"
     },
     "posts": {
       "type": "relation",

@@ -8,6 +8,7 @@ const { subtypeSlugMiddleware } = require("./api/subtype/utils/document-middlewa
 const { bongHeightMiddleware } = require("./api/bong/utils/document-middleware");
 const { podBucketMiddleware } = require("./api/pod/utils/document-middleware");
 const { promocodeCategoryMiddleware } = require("./api/promocode/utils/document-middleware");
+const { configurePromocodeEditor } = require("./api/promocode/utils/editor");
 const {
   supplierItemIgnoredByMiddleware,
   supplierItemUniqueMiddleware,
@@ -15,6 +16,7 @@ const {
 const {
   supplierApplyModeGuardMiddleware,
   supplierDeleteGuardMiddleware,
+  supplierRunFieldsMiddleware,
 } = require("./api/supplier/utils/document-middleware");
 const {
   productLinkCleanupMiddleware,
@@ -41,6 +43,7 @@ const { registerOrderTrackingRoutes } = require("./order-tracking/webhook");
 const { bootTrackingWhenListening, stopTracking } = require("./order-tracking/scheduler");
 const { ORDER_TELEGRAM_UIDS } = require("./order-telegram/content-types");
 const { REVIEW_UID } = require("./reviews/content-types");
+const { BOT_COMMAND_UID, BOT_CURSOR_UID } = require("./telegram/content-types");
 const { reviewDocumentMiddleware } = require("./reviews/document-middleware");
 const { reconcileProductRatings } = require("./reviews/rating");
 const { bootSupplierLinks } = require("./supplier-watch/migrate-links");
@@ -59,6 +62,7 @@ const { registerStorefrontCatalogRoutes } = require("./storefront/catalog-routes
 const {
   bootOrderTelegramWhenListening,
   registerOrderTelegramRoutes,
+  stopOrderTelegram,
 } = require("./order-telegram/webhook");
 const {
   bootOrderReportWhenListening,
@@ -125,6 +129,7 @@ module.exports = {
     strapi.documents.use(supplierItemIgnoredByMiddleware());
     strapi.documents.use(supplierDeleteGuardMiddleware(strapi));
     strapi.documents.use(supplierApplyModeGuardMiddleware(strapi));
+    strapi.documents.use(supplierRunFieldsMiddleware(strapi));
     strapi.documents.use(supplierLinkMiddleware(strapi));
     strapi.documents.use(supplierItemDeleteGuardMiddleware(strapi));
     strapi.documents.use(productLinkCleanupMiddleware(strapi));
@@ -143,6 +148,8 @@ module.exports = {
     for (const uid of SUPPLIER_WATCH_UIDS) extensionService.shadowCRUD(uid).disable();
     for (const uid of ORDER_TELEGRAM_UIDS) extensionService.shadowCRUD(uid).disable();
     extensionService.shadowCRUD(REVIEW_UID).disable();
+    extensionService.shadowCRUD(BOT_COMMAND_UID).disable();
+    extensionService.shadowCRUD(BOT_CURSOR_UID).disable();
     extensionService.use(require("./compatibility/graphql")(strapi));
     extensionService.use(require("./companions/graphql")(strapi));
     extensionService.use(require("./facets/graphql")(strapi));
@@ -184,6 +191,7 @@ module.exports = {
     registerEditorRoutes(strapi);
     registerCompanionRoutes(strapi);
     await configureCompanionEditor(strapi);
+    await configurePromocodeEditor(strapi);
     registerStorefrontCatalogRoutes(strapi);
     registerStorefrontOrderRoutes(strapi);
     registerReviewRoutes(strapi);
@@ -199,8 +207,8 @@ module.exports = {
     resumeStorefrontDelivery(strapi);
     await bootSupplierLinks(strapi);
     bootSupplierWatchWhenListening(strapi);
-    bootOrderTelegramWhenListening(strapi);
     if (process.env.NODE_ENV !== "test") {
+      bootOrderTelegramWhenListening(strapi);
       startActiveIndex(strapi);
       startOrderPins(strapi);
     }
@@ -209,6 +217,7 @@ module.exports = {
     ratingChecks.set(strapi, reconcileProductRatings(strapi));
   },
   async destroy({ strapi }) {
+    await stopOrderTelegram(strapi);
     await stopActiveIndex(strapi);
     await stopOrderPins(strapi);
     await stopTracking(strapi);

@@ -81,7 +81,12 @@ function loadCart(
   return new Cart({ localization: { locale: "uk" }, modal: {} });
 }
 
-function mountStrip({ fetchAnswer, narrow = true, page = false }) {
+function mountStrip({
+  fetchAnswer,
+  narrow = true,
+  page = false,
+  queryPublicGraphql
+}) {
   const sent = [];
   const timers = [];
   const slots = [];
@@ -183,7 +188,7 @@ function mountStrip({ fetchAnswer, narrow = true, page = false }) {
     "next/image": () => null,
     "next/link": () => null
   });
-  cart = loadCart();
+  cart = loadCart(queryPublicGraphql);
   const { CartCompanionStrip, CartPageCompanions } = load(
     resolve(src, "componets/molecules/CartCompanionStrip/index.tsx")
   );
@@ -286,6 +291,65 @@ test("adding removes the card", async () => {
     strip.sent.filter(([event]) => event === "view_item_list").length,
     1
   );
+});
+
+test("a companion addition waits for the checked price of the new line and retains its list context", async () => {
+  const strip = mountStrip({
+    fetchAnswer: { status: 200, body: { items } },
+    queryPublicGraphql: async ({ variables }) => ({
+      products: {
+        data: variables.compositeIds.map((compositeId) => ({
+          attributes: {
+            compositeId,
+            name: compositeId,
+            numberOf: 5,
+            price: 100,
+            discount: 10,
+            category: { data: { attributes: { name: "coal" } } }
+          }
+        }))
+      }
+    })
+  });
+  const tree = await strip.settle();
+  const { cart } = strip;
+  cart.addProductToCart(row("1-hookah", 100));
+  await cart.refetchProductsInTheCart();
+  const disconnect = cart.promo.connect();
+  globalThis.fetch = async (_, init) => {
+    const { items } = JSON.parse(init.body);
+    return Response.json({
+      name: "WINTER",
+      quoteId: "a".repeat(64),
+      mode: "cost",
+      lines: items.map((item) => ({
+        ...item,
+        status: "cost",
+        unitKop: 7654,
+        totalKop: 7654
+      })),
+      goodsKop: items.length * 7654,
+      regularKop: items.length * 9000,
+      packingKop: 0,
+      totalKop: items.length * 7654
+    });
+  };
+  cart.promo.edit("WINTER");
+  cart.promo.apply();
+  await setImmediate();
+  assert.equal(cart.amountWithDiscount, 76.54);
+  addButton(tree, "Вугілля").onClick();
+  const additions = () => strip.sent.filter(([name]) => name === "add_to_cart");
+  assert.equal(additions().length, 0);
+  await setImmediate();
+  assert.equal(additions().length, 1);
+  const [, event] = additions()[0];
+  assert.equal(event.value, 76.54);
+  assert.equal(event.items[0].price, 76.54);
+  assert.equal(event.items[0].index, 1);
+  assert.equal(event.item_list_id, "companions_cart");
+  assert.equal(event.add_surface, "mini_cart");
+  disconnect();
 });
 
 test("the scroller is a keyboard stop only where it scrolls", async () => {

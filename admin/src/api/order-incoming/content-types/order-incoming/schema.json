@@ -1,0 +1,35 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_incoming",
+  "info": {
+    "singularName": "order-incoming",
+    "pluralName": "order-incomings",
+    "displayName": "Incoming order comments"
+  },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "attributes": {
+    "eventKey": { "type": "string", "unique": true, "column": { "unique": true }, "private": true },
+    "scope": { "type": "string", "private": true },
+    "postId": { "type": "integer", "private": true },
+    "orderId": { "type": "integer", "private": true },
+    "messageId": { "type": "biginteger", "private": true },
+    "eventAt": { "type": "biginteger", "private": true },
+    "updateId": { "type": "biginteger", "private": true },
+    "isEdit": { "type": "boolean", "private": true },
+    "kind": { "type": "string", "private": true },
+    "positions": { "type": "json", "private": true },
+    "expected": { "type": "json", "private": true },
+    "payload": { "type": "text", "private": true },
+    "deferred": { "type": "boolean", "private": true },
+    "denied": { "type": "boolean", "private": true },
+    "notified": { "type": "boolean", "private": true },
+    "owner": { "type": "string", "private": true },
+    "attempts": { "type": "integer", "private": true },
+    "readyAt": { "type": "biginteger", "private": true },
+    "expiresAt": { "type": "biginteger", "private": true }
+  }
+}

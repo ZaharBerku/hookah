@@ -3,6 +3,8 @@ import cx from "clsx";
 import { FC, useId } from "react";
 import { NumberFormatBase, usePatternFormat } from "react-number-format";
 
+import { resolvePatternChange } from "@/lib/patternChange";
+
 import { FieldFormatProps } from "./index.types";
 
 const FieldFormat: FC<FieldFormatProps> = ({
@@ -20,8 +22,9 @@ const FieldFormat: FC<FieldFormatProps> = ({
   const patternProps = usePatternFormat(props);
   const removeFormatting: typeof patternProps.removeFormatting = (
     value,
-    changeMeta
+    caretMeta
   ) => {
+    const changeMeta = caretMeta && resolvePatternChange(value, caretMeta);
     const digits = patternProps.removeFormatting!(value, changeMeta);
     if (!normalizeDigits) return digits;
     const firstSlot = props.format.indexOf(props.patternChar ?? "#");

@@ -377,17 +377,57 @@ test("ordinary numbers survive in note text, captions and summaries without a re
     "✅ Не сьогодні, 031 000 00 00", "Оновлений телефон +380 (50) 123-45-67", "Контакт +380501234567",
     "📦 зателефонувати 0501234567", "📦 доставка 2026-12-28 14:30-18:00", "📦 дзвонити +380501234567",
     "Графік 28-12-2026 - 30-12-2026", "Вартість 12345,67 + 12345,67 грн",
+    "Передзвонити 0501234567 14:30", "відділення 25 0671234567", "0501234567 200 грн", "0501234567 1500 грн",
+    "Телефони 0501234567 0671234567", "Контакти 0501234567\n0671234567", "номери 050-123-45-67 067-123-45-67",
+    "Завтра 050 123 45 67 11:00", "замовлення 37 0501234567", "Змінив 0671234567 20.12.2026",
+    "+380501234567 12:00", "+38 050 123 45 67 12:00", "Номер 0671234567 11-12", "Ціна 550 0501234567",
+    "0501234567 20% знижка", "📦 зателефонувати +380 (50) 123-45-67 14:30", "📦 контакт 0501234567 1500 грн",
+    "📦 доставка 28.12.2026 14:30-18:00", "📦 доставка 28-12-2026 14:30, 067 123 45 67",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
       await delivered(update);
       const saved = await readComment(update);
       assert.equal(saved.text, text);
-      assert.ok(saved.summary.endsWith(text));
+      assert.ok(saved.summary.endsWith(text.replace(/\s+/g, " ")));
       assert.equal(saved.statusSet, null);
       assert.equal(saved.commandState.outcome, undefined);
     }
   }
   assert.deepEqual(await f.orderRow(order), before);
+  assert.deepEqual(client.calls, []);
+});
+
+test("fragmented waybills and attached confirmation codes stay private in notes and captions", async (t) => {
+  const { order, product, bind, say } = await discussion();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  await bind();
+  const before = await f.orderRow(order);
+  for (const text of [
+    "📦 2045,0000,0000,01 later", "📦 2045_0000_0000_01", "📦 2045\u200b0000\u200b0000\u200b01",
+    "📦 2045\u20600000\u20600000\u206001", "📦 2045/0000/0000/01 later", "📦 номер 2045–0000–0000–01",
+    "📦confirmab122234567f", "📦 confirmabcdefabcdef", "📦 confrim ab12_2234_567f", "📦 confirm 380123456789 later",
+    "📦 👍 000,071,334,852,190", "📦 2045 0671234567 помилка", "номер 2045 0671234567", "звір 2045 067 123 45 67",
+    "📦 2/3 2045 0671234567 later", "📦 2045 0671234567: 1 later", "📦 2045-00-00 000001 later",
+    "номер 2045,0000,0000,01", "пізніше confirmab122234567f", "перевір ab12_2234_567f",
+  ]) {
+    for (const update of [say(text), asCaption(say(text))]) {
+      await delivered(update);
+      await delivered(update);
+      const saved = await readComment(update);
+      assert.equal(saved.text, "[tracking]", text);
+      assert.ok(saved.summary.endsWith("[tracking]"));
+      assert.equal(saved.statusSet, null);
+      assert.equal(saved.commandState.outcome, undefined);
+      assert.equal(await trackingReceipt(update), undefined);
+      assert.deepEqual(await forMessage(update), []);
+      assert.doesNotMatch(JSON.stringify([saved, logs.logged, replies()]).replace(/[^a-z0-9]/gi, ""),
+        /20450000000001|20450671234567|ab122234567f|abcdefabcdef|380123456789|000071334852190/);
+    }
+  }
+  assert.deepEqual(await f.orderRow(order), before);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
   assert.deepEqual(client.calls, []);
 });
 
@@ -412,12 +452,13 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
   const { order, product, bind, say } = await discussion();
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
-  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012/;
+  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567/;
   const cases = [
     ["➖ 20450000000001", REPLIES.noPositions], ["➕ 20450000000001", REPLIES.noPositions],
     ["🚫 1, 20450000000001", REPLIES.noPositions], ["💳 20450000000001", PAYMENT_REPLIES.invalidPaid],
     ["💸 90 000 000 000 009", PAYMENT_REPLIES.invalidRefund], ["💸 20450000000001", PAYMENT_REPLIES.invalidRefund],
     ["➖ 000000000000001", REPLIES.noPositions], ["💸 000000000000001", PAYMENT_REPLIES.invalidRefund],
+    ["➖ 2045,0671234567", REPLIES.noPositions], ["💸 20,450,000,000,001", PAYMENT_REPLIES.invalidRefund],
     ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-%32%30%34%35%30%30%30%30%30%30%30%30%30%31", REPLIES.noPositions],
     ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-20450000000001", REPLIES.noPositions],
     ["звір 2045-0000-0000-01"], ["📦 confirm 123456789012 later"], ["💳 abc123ab456c"], ["✅ 2045 0000 0000 01"],
@@ -438,7 +479,7 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
     assert.ok(comment.summary.endsWith("[tracking]"));
     assert.equal(comment.commandState.outcome, answer ? "rejected" : undefined);
     assert.deepEqual(answersTo(update), answer ? [answer] : []);
-    assert.doesNotMatch(JSON.stringify([comment, replies(), logs.logged]).replace(/[ -]/g, ""), secrets);
+    assert.doesNotMatch(JSON.stringify([comment, replies(), logs.logged]).replace(/[ ,-]/g, ""), secrets);
   }
   assert.deepEqual(await f.orderRow(order), before);
   assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);

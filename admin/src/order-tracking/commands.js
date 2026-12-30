@@ -3,27 +3,34 @@
 const { ttnLabel, ttnAttemptLabel } = require("./uk");
 
 const operation = /^(?:replace|remove|resume|verify|total|confirm)(?:\s+|$)/;
-const proposalCode = /(?<![\p{L}\p{N}])(?=\d*[a-f])[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
-const brokenWaybill = /(?:\p{N}{4}[\s./\p{Pd}−]+){2}\p{N}{4}|\p{N}(?:\p{L}?\p{N}){12}/u;
-const numericGroup = /\p{N}+(?:(?:\s+|[\p{Pd}−])\p{N}+)*/gu;
-const datedTime = /^(?:\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4}) \d{1,2}$/;
+const proposalCode = /(?:confirm|(?<![\p{L}\p{N}])(?=\d{0,11}[a-f]))[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
+const hasLongNumber = (text) => /\p{N}{12}/u.test(text.replace(/[\s\p{Pd}−\p{Cf}_]/gu, ""));
+const groupedWaybill = /(?<![+\d])[1-9]\d{3}(?: ?\d){10}(?!\d)/;
+const phone = /(?<![\p{L}\p{N}]|\d-)(?:\+?38[ -]?)?(?:\(0\d\d\)|0[ -]?(?:\(\d\d\)|\d\d))[ -]?\d{3}[ -]?\d\d[ -]?\d\d(?!-?\d)/gu;
+const day = /(?:0[1-9]|[12]\d|3[01])/;
+const month = /(?:0[1-9]|1[0-2])/;
+const date = new RegExp("(?<!\\d[./-]?)(?:20\\d{2}-" + month.source + "-" + day.source +
+  "|" + day.source + "[./-]" + month.source + "[./-]20\\d{2})(?![./-]?\\d)", "g");
+const time = /(?<!\p{N})(?:[01]?\d|2[0-3]):[0-5]\d(?!\p{N})/gu;
+
 const containsTrackingData = (text, operand = false) => {
   if (proposalCode.test(text)) return true;
+  const note = operand ? text
+    : text.replace(/\p{Zs}/gu, " ").replace(/[\p{Pd}−]/gu, "-").replace(date, "|").replace(time, "|");
+  // A fourteen-digit waybill can end in a complete local phone number.
+  const groups = note.replace(/[\s\p{P}\p{Cf}−]+/gu, " ");
+  if (groupedWaybill.test(groups) || groupedWaybill.test(groups.replaceAll(" ", ""))) return true;
+  if (proposalCode.test(note.replace(/[\p{Cf}_./-]/gu, ""))) return true;
+  if (operand) return hasLongNumber(text);
+
   const box = text.indexOf("📦");
+  const rest = note.replace(phone, (value) => box !== -1 && value.startsWith("38") ? value : "|");
   if (box !== -1) {
     const input = text.slice(box + "📦".length).replace(/^[\uFE0E\uFE0F]?\s*/, "");
-    if (operation.test(input) || brokenWaybill.test(text)) return true;
+    return operation.test(input) || (rest.match(/\p{N}/gu)?.length ?? 0) >= 10 ||
+      /[a-f0-9]{12}/i.test(rest.replace(/[^\p{L}\p{N}]/gu, ""));
   }
-  for (const match of text.matchAll(numericGroup)) {
-    const [group] = match;
-    const digits = group.replace(/[^\p{N}]/gu, "");
-    if (digits.length >= 13) return true;
-    if (digits.length === 12) {
-      const phone = digits.startsWith("380") && (box === -1 || text[match.index - 1] === "+");
-      if (operand || !phone) return true;
-    } else if (box !== -1 && digits.length >= 10 && !/^0\d{9}$/.test(digits) && !datedTime.test(group)) return true;
-  }
-  return false;
+  return hasLongNumber(rest);
 };
 
 const parcel = /^(replace\s+)?(?:([1-9]\d?)\/([1-9]\d?)\s+)?([^:\r\n]+)(?::(.*))?$/;

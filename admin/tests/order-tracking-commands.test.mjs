@@ -3,7 +3,7 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { parseComment } = require("../src/order-telegram/commands");
+const { classifyComment, parseComment } = require("../src/order-telegram/commands");
 const { parseTracking } = require("../src/order-tracking/commands");
 const ttn = "20450000000001";
 
@@ -55,6 +55,38 @@ test("unsupported parcel labels get format guidance only for numeric attempts", 
     assert.deepEqual(parseComment(`📦 ${prefix}${ttn}`), { type: "tracking", kind: "invalid" });
     assert.equal(parseComment(`📦 ${prefix}${ttn} later`), null);
   }
+});
+
+test("a phone exception in notes never authorizes a private operand or hides a complete parcel command", () => {
+  for (const digits of ["0501234567 1500", "2045 0671234567", "380123456789", "2045,0671234567", "2045.0000.0000.01"]) {
+    const { command, masked } = classifyComment("➖ " + digits);
+    assert.equal(masked, true);
+    assert.deepEqual(command.lines, []);
+    assert.deepEqual(parseComment("💸 " + digits), { type: "payment", action: "invalid-refund", amount: null });
+  }
+  assert.deepEqual(parseComment("📦 2045 0671234567"),
+    { type: "tracking", kind: "add", slot: 1, total: 1, ttn: "20450671234567" });
+  assert.deepEqual(parseComment("📦 confirm 380123456789"), { type: "tracking", kind: "confirm", token: "380123456789" });
+});
+
+test("only ordinary contact details are exempt from masking beside numbers in a note", () => {
+  const notes = [
+    "25 0671234567", "550 0501234567", "0501234567 1500 грн", "050 123 45 67 11:00", "0501234567\n0671234567",
+    "📦 зв'язатися +38 050 123 45 67 12:00", "📦 зв'язатися 0501234567 20.12.2026",
+  ];
+  const sensitive = [
+    "📦 звір 380123456789", "📦 2045 0671234567 later", "2045 0671234567", "перевір 2045-067-123-45-67",
+    "📦 2045_0000_0000_01", "📦 2045\u200b0000\u200b0000\u200b01", "📦confirmab122234567f",
+    "📦 confirmabcdefabcdef", "📦 2045,0000,0000,01 later", "📦 👍 000,071,334,852,190",
+    "📦 2/3 2045 0671234567 later", "📦 2045 0671234567: 1 later", "📦 2045-00-00 000001 later",
+    "номер 2045.0000.0000.01", "номер 2045/0000/0000/01", "25 2045 0671234567", "2045 0671234567 20%",
+    "confirmabcdefabcdef", "перевір ab12_2234_567f", "📦 2045-01-06-993866 later",
+    "номер 204,5067,1234,567", "номер 20/45/06/71/23/45/67",
+  ];
+  for (const text of [...notes, ...sensitive]) assert.equal(parseComment(text), null, text);
+  const masked = (text) => classifyComment(text).masked;
+  assert.deepEqual(notes.filter(masked), []);
+  assert.deepEqual(sensitive.filter((text) => !masked(text)), []);
 });
 
 test("waybills accept optional position ranges and return unique sorted positions", () => {

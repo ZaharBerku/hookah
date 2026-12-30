@@ -751,10 +751,13 @@ function useOrder({
   };
 }
 
-function focusReview(element: HTMLDivElement | null) {
+function focusReview(
+  element: HTMLDivElement | null,
+  block: "center" | "start" = "center"
+) {
   if (!element) return;
   element.focus({ preventScroll: true });
-  element.scrollIntoView({ block: "center" });
+  element.scrollIntoView({ block });
 }
 
 function usePackingPreferences() {
@@ -983,12 +986,13 @@ function CheckoutForm({
                   onClick={(event) => {
                     const target = summary.current;
                     if (
-                      !buyer &&
                       target &&
                       !target.ownerDocument.hidden &&
-                      target.ownerDocument.activeElement === event.currentTarget
+                      event.currentTarget.parentElement?.contains(
+                        target.ownerDocument.activeElement
+                      )
                     )
-                      focusReview(target);
+                      focusReview(target, "start");
                     order.startNew();
                   }}
                 >

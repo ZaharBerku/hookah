@@ -1374,6 +1374,7 @@ function activeCheckout(t, { loading = false, basket, ...props } = {}) {
           reviewAccess: "access",
           reviewSession: "session",
           reviewGuest: "guest",
+          startNew: "startNew",
           continueGuest: "continueGuest"
         },
         ...page
@@ -3188,10 +3189,13 @@ async function chooseGuest(checkout) {
   assert.equal(checkout.requests.length, before);
 }
 
-test("choosing guest prices focuses the order summary and waits for separate confirmation", async (t) => {
+async function checkoutReview(t, signedIn = false) {
   const checkout = activeCheckout(t);
-  const { cart, customer, requests, answers, events } = checkout;
-  customer.status = "error";
+  const { cart, customer, helpers, answers } = checkout;
+  if (signedIn) {
+    helpers.savePendingOrderKey("v2." + "k".repeat(43));
+    answers.push(Response.json({ error: "ATTEMPT_CHANGED" }, { status: 409 }));
+  } else customer.status = "error";
   Object.assign(cart, {
     cart: [cart.selectedProducts.sku],
     amount: 200,
@@ -3211,12 +3215,21 @@ test("choosing guest prices focuses the order summary and waits for separate con
     walk(checkout.view(), (node) => {
       if (node.props && "handleCheckout" in node.props) props = node.props;
     });
-    return runner.render(() => OrderAmount(props)).props;
+    const panel = runner.render(() => OrderAmount(props));
+    let target;
+    walk(panel, (node) => {
+      if (node.props?.ref === props.summaryRef) target = node.props;
+    });
+    return target;
   };
   checkout.view();
   await checkout.submit();
   const choice = checkout.alert().children[1];
-  const ownerDocument = { activeElement: choice };
+  assert.equal(choice.props.type, "button");
+  assert.equal(choice.props.children, signedIn ? "startNew" : "continueGuest");
+  const alert = { contains: (node) => node === alert || node === button };
+  const button = { parentElement: alert };
+  const ownerDocument = { activeElement: button };
   const moves = [];
   const target = {
     ownerDocument,
@@ -3224,12 +3237,66 @@ test("choosing guest prices focuses the order summary and waits for separate con
     scrollIntoView: ({ block }) => moves.push(block)
   };
   const before = summary();
-  if (before.ref) before.ref.current = target;
-  assert.equal(choice.props.type, "button");
-  choice.props.onClick({ currentTarget: choice });
+  before.ref.current = target;
+  const choose = () => choice.props.onClick({ currentTarget: button });
+  return {
+    checkout,
+    choose,
+    alert,
+    summary,
+    before,
+    target,
+    ownerDocument,
+    moves
+  };
+}
+
+test("the checkout summary focus target excludes the promo field and order button", async (t) => {
+  const { before } = await checkoutReview(t);
+  const controls = [];
+  walk(before.children, ({ type }) => {
+    if (["input", "button", "a"].includes(type)) controls.push(type);
+  });
+  assert.deepEqual(controls, []);
+});
+
+for (const signedIn of [false, true]) {
+  const action = signedIn
+    ? "starting a new signed-in order"
+    : "choosing guest prices";
+  test(`${action} moves focus from the alert without submitting`, async (t) => {
+    const { checkout, alert, ownerDocument, target, choose } =
+      await checkoutReview(t, signedIn);
+    const count = checkout.requests.length;
+    ownerDocument.activeElement = alert;
+    choose();
+    assert.ok(!checkout.alert());
+    assert.equal(ownerDocument.activeElement, target);
+    assert.equal(checkout.requests.length, count);
+  });
+}
+
+for (const hidden of [false, true]) {
+  const location = hidden ? "a hidden document" : "another field";
+  test(`choosing guest prices leaves focus alone in ${location}`, async (t) => {
+    const { ownerDocument, alert, choose, moves } = await checkoutReview(t);
+    const current = hidden ? alert : {};
+    ownerDocument.activeElement = current;
+    ownerDocument.hidden = hidden;
+    choose();
+    assert.equal(ownerDocument.activeElement, current);
+    assert.deepEqual(moves, []);
+  });
+}
+
+test("choosing guest prices focuses the order summary and waits for separate confirmation", async (t) => {
+  const { checkout, choose, summary, before, target, ownerDocument, moves } =
+    await checkoutReview(t);
+  const { cart, requests, answers, events } = checkout;
+  choose();
   assert.ok(!checkout.alert());
   assert.equal(ownerDocument.activeElement, target);
-  assert.deepEqual(moves, ["center"]);
+  assert.deepEqual(moves, ["start"]);
   const after = summary();
   assert.equal(after.role, "group");
   assert.equal(after.tabIndex, -1);

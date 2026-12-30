@@ -118,15 +118,22 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     );
     if (failure && !hasPrices && !hasPendingOrder) return failure;
 
+    const heading = <Typography tag="h3" text={title} />;
     return (
-      <div
-        ref={summaryRef}
-        role={summaryRef ? "group" : undefined}
-        aria-label={summaryRef ? title : undefined}
-        tabIndex={summaryRef ? -1 : undefined}
-        className="ph-no-capture min-w-0 px-6 py-5 border-black border w-full border-opacity-10 flex flex-col gap-6 justify-between rounded-3xl flex-[40%] focus-visible:outline-offset-4"
-      >
-        <Typography tag="h3" text={title} />
+      <div className="ph-no-capture min-w-0 px-6 py-5 border-black border w-full border-opacity-10 flex flex-col gap-6 justify-between rounded-3xl flex-[40%]">
+        {summaryRef ? (
+          <div
+            ref={summaryRef}
+            role="group"
+            aria-label={title}
+            tabIndex={-1}
+            className="scroll-mt-28 focus-visible:outline-offset-4"
+          >
+            {heading}
+          </div>
+        ) : (
+          heading
+        )}
         {failure}
         {children}
         {hasPendingOrder && showItems && (

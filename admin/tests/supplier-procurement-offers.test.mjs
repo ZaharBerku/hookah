@@ -3507,6 +3507,56 @@ test("procurement offers end a hidden price at the end of its line, keep a word 
   assert.deepEqual(seen, expected);
 });
 
+test("procurement offers send the dealer no SKU where a hidden price leaves the last letters of its currency shown or its recommended price label holds a line, and keep a code whose word runs on past the letters of a currency", { skip: SKIP_REASON }, async () => {
+  const { whole, copy, withSku, turned, drafted, clean, review, kept, after, draft } = await hoseDrafts("procurement-currency-ends");
+  const part = "<span hidden>ціна 170 гр</span>н";
+  const lined = "8<span hidden>Р<br>РЦ 170</span>17";
+  const ended = "8<span hidden>РРЦ 170<br></span>17";
+  const word = "817<span hidden>ціна 170</span>UA<i hidden>H</i>test";
+  const plain = "817<span hidden>ціна 170</span>UAHtest";
+  const keptAs = (sku) => kept().map((field, index) => (index < 2 ? field.map((value) => (value === "817" ? sku : value)) : field));
+  const cells = {
+    "the last letter of a currency shown after a hidden price": [part, review()],
+    "the last letters of a currency shown after a hidden price": ["<span hidden>ціна 170 г</span>рн", review()],
+    "the last letter of a currency code shown after a hidden price": ["<span hidden>ціна 170 UA</span>H", review()],
+    "the first letters of a currency shown after a hidden price": ["<span hidden>ціна 170</span> гр<i hidden>н</i>", review()],
+    "a hidden price with its whole currency before the code": ["<span hidden>ціна 170 грн</span>817", kept()],
+    "the same currency in two hidden fragments": ["<span hidden>ціна 170 гр</span><i hidden>н</i>817", kept()],
+    "a hidden recommended price with a line inside its label and figures that run on": [lined, review()],
+    "the same price with no line": ["8<span hidden>РРЦ 170</span>17", review()],
+    "the same price with a line after its figures": [ended, kept()],
+    "a word of the code around a hidden letter that would end a currency": [word, keptAs("817UAtest")],
+  };
+  const expected = {};
+  const seen = {};
+  const check = async (label, piece, first, result) => {
+    seen[label] = await drafted(piece, first);
+    expected[label] = result;
+  };
+  for (const [name, order] of [["colour first", (piece) => piece], ["SKU first", turned]]) {
+    const first = order(whole);
+    await check(`${name}: the row whole`, null, first, clean());
+    for (const [label, [sku, result]] of Object.entries(cells)) await check(`${name}: ${label}`, null, order(withSku(whole, sku)), result);
+
+    // The word shown whole is sent as the cell shows it, beside a price that stays out of the sums.
+    assert.deepEqual(await after(null, order(withSku(whole, plain))), [null, null, "unknown", "817UAHtest", "verified"], `${name}: ${plain}`);
+    const plan = await draft();
+    assert.deepEqual([plan.dealerBlocks[0].items[0].sku, plan.lists[0].rows[0].offer.warnings, plan.totals.purchaseKop], ["817UAHtest", [], null], `${name}: ${plain}`);
+
+    // A copy of the card cut inside its table, behind the whole card that shows 817.
+    for (const [label, sku, beside] of [
+      ["the last letter of a currency shown after a hidden price", part, review()],
+      ["a line inside the label of a hidden recommended price", lined, review()],
+      ["a line after the figures of a hidden recommended price", ended, kept()],
+    ]) {
+      await check(`${name}: a cut row with ${label} beside its colour`, cutAfter(withSku(copy, sku), `<td>${sku}</td>`), first, beside);
+      await check(`${name}: a cut SKU cell with ${label}, without its colour`, cutAfter(turned(withSku(copy, sku)), `<td>${sku}</td>`), first, kept());
+    }
+  }
+  await check("the whole card alone again", null, whole, clean());
+  assert.deepEqual(seen, expected);
+});
+
 const STORM_SITE = "https://www.stormhookah.com.ua";
 const STORM_LISTING = `${STORM_SITE}/kaliany-uk?page=2`;
 const swapOnce = (text, from, to) => {

@@ -848,16 +848,23 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   the code `80`. The end of a hidden line or block ends the number before it whatever hidden figures follow:
   `8<div hidden>ціна 170</div><i hidden>7</i>0` and `8<span hidden>ціна 170<br></span><i hidden>7</i>0` are
   the code `80` with `price-unconfirmed`, while `8<span hidden>ціна 170</span><i hidden>7</i>0`, one line,
-  gives no SKU. A currency or a percent sign shown right after the figures of a hidden amount is the end of
-  that amount, as a plus shown before it is: `<span hidden>ціна 170</span> грн`,
+  gives no SKU. A line break inside the recommended price label leaves it that label, by the owner's decision
+  of 30 December 2026: `8<span hidden>Р<br>РЦ 170</span>0` gives no SKU, while
+  `8<span hidden>РРЦ 170<br></span>0` is the code `80`. A currency or a percent sign shown right after the
+  figures of a hidden amount is the end of that amount, as a plus shown before it is:
+  `<span hidden>ціна 170</span> грн`,
   `AB <span hidden>ціна 20</span> UAH` and `817 <span hidden>ціна 20</span>%` give no SKU
   (`color-sku-review`), and neither does the surcharge `817 <span hidden>ціна +20</span>%`
   (`variant-price-required`). The same holds where the currency shows in part or around hidden letters:
   `<span hidden>ціна 170</span> гр<i hidden>н</i>`, `<span hidden>ціна 170</span> UA<i hidden>H</i>` and
-  `<span hidden>ціна 170</span> гр<i hidden>x</i>н` give no SKU. A hidden amount that holds its own currency
-  leaves the code beside it (`817 <span hidden>ціна 20 грн</span>` is `817`), `AB<span hidden>1</span>%`,
+  `<span hidden>ціна 170</span> гр<i hidden>x</i>н` give no SKU, and so do `<span hidden>ціна 170 гр</span>н`,
+  `<span hidden>ціна 170 г</span>рн` and `<span hidden>ціна 170 UA</span>H`, where only the last letters of
+  the currency show. A hidden amount that holds its own currency leaves the code beside it (`817 <span hidden>ціна 20 грн</span>` is `817`), `AB<span hidden>1</span>%`,
   with no price mark, is the code `AB%`, and letters shown after hidden figures that only begin like a
   currency are a word of the code: `817<span hidden>old1</span>UAHtest` is `817UAHtest` with the card price.
+  A word that runs on past the letters of a currency is no currency, whichever of its letters show:
+  `817<span hidden>ціна 170</span>UA<i hidden>H</i>test` is the code `817UAtest` and
+  `817<span hidden>ціна 170</span>UAHtest` the code `817UAHtest`, both with `price-unconfirmed`.
 - A price word is read by all the letters it is written with, whichever of them show. Where the SKU cell
   shows some letters of a currency, a price word, the recommended price label or a word for a surcharge and
   hides the rest (`817 гр<span hidden>н</span>`, `817 г<span hidden>р</span>н`, `<span hidden>U</span>AH 817`,

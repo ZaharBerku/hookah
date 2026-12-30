@@ -47,10 +47,13 @@ const WORD = /\p{L}+/gu;
 const LETTER_FIRST = /^\p{L}/u;
 const LETTER_LAST = /\p{L}$/u;
 const CODE_LETTER = "\u01c2";
-// A currency name by its letters as written across the edges inside it, or as shown around what is not rendered.
+// A currency name by its letters as written across the edges inside it, or as shown around what is not rendered. It ends
+// where no letter follows and no letters shown after the next edge run on from those shown before it.
 const JOINT = `${CODE_LETTER}?${EDGE}${CODE_LETTER}?`;
 const UNSHOWN_PART = `${CODE_LETTER}${EDGE}[^${EDGE}]*${EDGE}${CODE_LETTER}`;
-const SPLIT_CURRENCY = worded((name) => `${name}(?!\\p{L})`, (name) => lettersOf(name, `(?:${MARK}|${UNSHOWN_PART}|${JOINT})*`));
+const SPLIT_CURRENCY = worded((name) => `${name}(?!\\p{L}|${EDGE}${CODE_LETTER})`, (name) => lettersOf(name, `(?:${MARK}|${UNSHOWN_PART}|${JOINT})*`));
+// The same name where its letters do not stand side by side: an edge inside it tells that the cell shows some of them.
+const PART_CURRENCY = `(?!${CODE_CURRENCY[0]})(?:${SPLIT_CURRENCY})`;
 const INLINE = /^(?:a|abbr|acronym|b|bdi|bdo|big|cite|code|data|dfn|em|font|i|kbd|mark|nobr|samp|small|span|strong|time|tt|u|var|wbr)$/;
 // The tags that stand in a line of their own and the `display` modes that give a tag such a line or take it away.
 const BLOCK = /^(?:address|article|aside|blockquote|caption|center|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|h[1-6]|header|hgroup|hr|li|main|menu|nav|ol|optgroup|option|p|pre|search|section|summary|table|tbody|td|tfoot|th|thead|tr|ul)$/;
@@ -76,8 +79,8 @@ const SURCHARGE_WORDS = new Set(namesOf("surcharge"));
 const PRICE_WORDS = new Set(namesOf("price"));
 const wordsOf = (kind) => `(?<!\\p{L})(?:${namesOf(kind).map(across).join("|")})`;
 const SURCHARGE = new RegExp(`${wordsOf("surcharge")}(?!\\p{L})`, "u");
-// The recommended price label stands for a price word too, however its letters are spaced.
-const RECOMMENDED_WORDS = LABELS.recommendedPrice.map((word) => [...word].map(escaped).join(GAP));
+// The recommended price label stands for a price word too, however its letters are spaced or parted between lines.
+const RECOMMENDED_WORDS = LABELS.recommendedPrice.map((word) => lettersOf(word, `[${BLANK}]*`));
 const PRICE_TERM = `(?<!\\p{L})(?:${[...namesOf("price").map(across), ...RECOMMENDED_WORDS].join("|")})`;
 // Whatever spaces, marks and signs part the term from its number, only a letter ends the search for it.
 const PRICED_NUMBER = new RegExp(`${PRICE_TERM}[^\\p{L}\\d]*\\d`, "u");
@@ -93,7 +96,7 @@ const amountsOf = (number, sign, gap, ends) => [
 const UNSHOWN_NUMBER =
   `(?<!${HIDDEN_DIGIT}|\\d[${MARK}${EDGE}]*[.,]${EDGE}?)${numberOf(HIDDEN_DIGIT)}` +
   `(?!${HIDDEN_DIGIT}|[${HIDDEN_DIGIT}\\s${MARK}.,]*(?:\\d|${EDGE}?[.,][${MARK}${EDGE}]*\\d)` +
-  `|[${HIDDEN_DIGIT}${BLANK}.,]*${EDGE}[${BLANK}${EDGE}]*(?:%|${SPLIT_CURRENCY}))`;
+  `|[${HIDDEN_DIGIT}${BLANK}.,]*(?:${EDGE}[${BLANK}${EDGE}]*(?:%|${SPLIT_CURRENCY})|${PART_CURRENCY}))`;
 const UNSHOWN_AMOUNTS = amountsOf(UNSHOWN_NUMBER, HIDDEN_SIGN, `[${BLANK}]*`, `${HIDDEN_DIGIT}${EDGE}`).map(
   (amount) => new RegExp(`(?<!${SIGN}[${BLANK}${EDGE}]*)${amount}`, "gu")
 );

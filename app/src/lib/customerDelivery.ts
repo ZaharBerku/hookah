@@ -36,7 +36,20 @@ export function warehouseOption(
   if (!record.Ref || !record.Description || warehouseUnavailable(record))
     return null;
   const label = (locale === "ru" && record.DescriptionRu) || record.Description;
-  return { label, value: record.Ref, orderLabel: record.Description };
+  return {
+    label,
+    value: record.Ref,
+    orderLabel: record.Description,
+    ...(record.WarehouseStatus === "Working" &&
+      record.SettlementRef &&
+      record.CityRef && {
+        verified: {
+          settlementRef: record.SettlementRef,
+          deliveryCityRef: record.CityRef,
+          warehouseRef: record.Ref
+        }
+      })
+  };
 }
 
 export async function resolveDefaultDelivery(
@@ -146,6 +159,16 @@ export async function resolveDefaultDelivery(
   };
 }
 
+function verifiedBranch({ selectedCity, selectedBranch }: CheckoutFormValues) {
+  const verified = selectedBranch?.verified;
+  return (
+    verified &&
+    verified.warehouseRef === selectedBranch.value &&
+    verified.settlementRef === selectedCity?.value &&
+    verified.deliveryCityRef === selectedCity.deliveryCity
+  );
+}
+
 export function toDefaultDelivery(
   values: CheckoutFormValues
 ): Profile["defaultDelivery"] {
@@ -154,6 +177,7 @@ export function toDefaultDelivery(
   if (
     !selectedCity?.value ||
     !selectedCity.deliveryCity ||
+    selectedCity.unverified ||
     city !== selectedCity.label
   )
     return null;
@@ -164,7 +188,11 @@ export function toDefaultDelivery(
     cityLabel: city
   };
   if (deliveryType === "warehouse") {
-    if (!selectedBranch?.value || selectedBranch.label !== warehouses)
+    if (
+      !selectedBranch?.value ||
+      selectedBranch.label !== warehouses ||
+      !verifiedBranch(values)
+    )
       return null;
     return {
       ...common,
@@ -292,20 +320,25 @@ export type OrderConfirmation = {
 export function deliveryErrors(
   values: CheckoutFormValues,
   required: string,
-  pick: string
+  pick: string,
+  reselect = pick
 ) {
   const errors: Partial<Record<keyof CheckoutFormValues, string>> = {};
   if (
-    !values.selectedCity?.deliveryCity ||
+    !values.selectedCity?.value ||
+    !values.selectedCity.deliveryCity ||
     values.selectedCity.label !== values.city
   )
     errors.city = pick;
+  else if (values.selectedCity.unverified) errors.city = reselect;
   if (values.deliveryType === "warehouse") {
     if (
       !values.selectedBranch?.value ||
       values.selectedBranch.label !== values.warehouses
     )
       errors.warehouses = pick;
+    else if (!errors.city && !verifiedBranch(values))
+      errors.warehouses = reselect;
   } else {
     if (!values.street.trim()) errors.street = required;
     if (!values.house.trim()) errors.house = required;

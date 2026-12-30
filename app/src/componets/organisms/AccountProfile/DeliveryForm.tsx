@@ -121,7 +121,12 @@ function Editor({
   const formik = useFormik({
     initialValues: initialCheckoutValues,
     validate: (values) =>
-      deliveryErrors(values, t("delivery.required"), t("delivery.pick")),
+      deliveryErrors(
+        values,
+        t("delivery.required"),
+        t("delivery.pick"),
+        t("delivery.reselect")
+      ),
     onSubmit: async (values) => {
       const delivery = toDefaultDelivery(values);
       if (delivery) await save(delivery);

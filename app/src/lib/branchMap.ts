@@ -27,6 +27,7 @@ export type City = {
   deliveryCity: string;
   name: string;
   area: string;
+  unverified?: true;
 };
 
 const clean = (value: unknown) =>
@@ -105,5 +106,7 @@ export function listedMapCity(city: City, matches: Settlement[]): City | null {
     )
   )
     return null;
-  return { ...city, label };
+  return exact.length
+    ? { ...city, label }
+    : { ...city, label, unverified: true };
 }

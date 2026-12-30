@@ -1004,6 +1004,10 @@ function CheckoutForm({
                 <SaveDefault
                   checked={save}
                   available={Boolean(patch.defaultDelivery)}
+                  unverified={Boolean(
+                    formik.values.selectedCity?.unverified ||
+                      formik.values.selectedBranch
+                  )}
                   onChange={setSave}
                 />
               </NextIntlClientProvider>

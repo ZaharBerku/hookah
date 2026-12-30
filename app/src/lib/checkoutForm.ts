@@ -13,7 +13,16 @@ export type CheckoutFormValues = {
   lastName: string;
   city: string;
   selectedCity: (City & { fromMap?: boolean }) | null;
-  selectedBranch: (OptionsType & { orderLabel?: string }) | null;
+  selectedBranch:
+    | (OptionsType & {
+        orderLabel?: string;
+        verified?: {
+          settlementRef: string;
+          deliveryCityRef: string;
+          warehouseRef: string;
+        };
+      })
+    | null;
   mapCheck: {
     ref: string;
     status: "checking" | "offline" | "unavailable";

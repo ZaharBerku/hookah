@@ -157,10 +157,12 @@ export function AccountCheckout({
 
 export function SaveDefault({
   available,
+  unverified,
   checked,
   onChange
 }: {
   available: boolean;
+  unverified: boolean;
   checked: boolean;
   onChange: Dispatch<boolean>;
 }) {
@@ -176,7 +178,13 @@ export function SaveDefault({
       />
       <span>
         <span className="block font-medium">{t("checkout.save")}</span>
-        {t(available ? "checkout.saveHint" : "checkout.needDelivery")}
+        {t(
+          available
+            ? "checkout.saveHint"
+            : unverified
+              ? "delivery.reselect"
+              : "checkout.needDelivery"
+        )}
       </span>
     </label>
   );

@@ -32,11 +32,6 @@ const profile = {
   defaultDelivery: saved,
   profileRevision: 3
 };
-const resolved = {
-  deliveryType: "warehouse",
-  selectedCity: kyiv,
-  selectedBranch: { label: "Branch 24", value: ref }
-};
 const branch = {
   Ref: ref,
   CityRef: kyiv.deliveryCity,
@@ -47,6 +42,11 @@ const branch = {
   Description: "Branch 24",
   DescriptionRu: "Отделение №24",
   WarehouseStatus: "Working"
+};
+const resolved = {
+  deliveryType: "warehouse",
+  selectedCity: kyiv,
+  selectedBranch: delivery().warehouseOption(branch, "uk")
 };
 const address = {
   Ref: kyiv.value,
@@ -111,6 +111,85 @@ test("switching back to courier restores the guest street, house and apartment",
     apartment: "12"
   });
   assert.equal(toOrderContact(values).warehouses, undefined);
+});
+
+for (const locale of ["uk", "ru"]) {
+  for (const source of ["map", "list"]) {
+    test(`${locale} ${source} needs exact working delivery for both saves, not for one-off checkout`, async () => {
+      const { toDefaultDelivery, orderDefaults, deliveryErrors } = delivery();
+      for (const change of [
+        { CityRef: kharkiv.deliveryCity },
+        { WarehouseStatus: undefined },
+        null
+      ]) {
+        const record = { ...branch, ...change };
+        const form = mountForm({ locale, privateLookup: true });
+        form.settlements.push(address);
+        if (source === "map") {
+          form.map.options.onSelect({
+            externalId: ref,
+            name: branch.Description
+          });
+          await form.answerLookup(record);
+        } else {
+          form.settlementBranches[kyiv.value] = [record];
+          await form.chooseCity(kyiv);
+          const field = form.view().warehouses;
+          field.handleOptionClick(field.options[0]);
+        }
+        const { values } = form.formik;
+        assert.equal(toOrderContact(values).warehouses, branch.Description);
+        assert.ok(!JSON.stringify(toOrderContact(values)).includes(ref));
+        const defaults = orderDefaults(
+          values,
+          { profile, sessionVersion: "one" },
+          true
+        );
+        const errors = deliveryErrors(values, "required", "pick", "reselect");
+        if (change) {
+          assert.equal(toDefaultDelivery(values), null);
+          assert.ok(Object.values(errors).includes("reselect"));
+          assert.equal(defaults.save, false);
+          assert.ok(!("defaultDelivery" in defaults.patch));
+        } else {
+          assert.deepEqual(errors, {});
+          assert.equal(defaults.save, true);
+          assert.equal(defaults.patch.defaultDelivery.warehouseRef, ref);
+          assert.equal(
+            defaults.patch.defaultDelivery.deliveryCityRef,
+            kyiv.deliveryCity
+          );
+          carrier(directory);
+          const hydrated = await delivery().resolveDefaultDelivery(
+            defaults.patch.defaultDelivery,
+            locale
+          );
+          assert.deepEqual(hydrated.selectedBranch, values.selectedBranch);
+        }
+      }
+    });
+  }
+}
+
+test("an unverified, swapped or relocated branch cannot become a default", () => {
+  const option = resolved.selectedBranch;
+  for (const selectedBranch of [
+    { label: option.label, value: ref },
+    { ...option, value: "swapped" },
+    delivery().warehouseOption(
+      { ...branch, SettlementRef: kharkiv.value },
+      "uk"
+    ),
+    delivery().warehouseOption({ ...branch, SettlementRef: undefined }, "uk")
+  ]) {
+    const { values } = mergeDefaults(
+      initialCheckoutValues,
+      new Set(),
+      profile,
+      { ...resolved, selectedBranch }
+    );
+    assert.equal(delivery().toDefaultDelivery(values), null);
+  }
 });
 
 test("neither map nor list can select a denied branch", async () => {

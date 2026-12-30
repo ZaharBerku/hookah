@@ -314,7 +314,9 @@ const receiptConflicts = [
   /^(?:прибув (?:у|на) відділення|відправлення у відділенні)$/iu,
   /^(?:відправлення )?очікує (?:на )?(?:отримувача|одержувача|отримання|видачу)$/iu,
 ];
-const statusConflict = (label, receipt) => label.split(/[,;!?…]+|(?<=\S\S)\.+/u).some((part) => {
+const statusDate = /(?:до )?(?:\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}-\d{1,2}-\d{4}|\d{4}-\d{2}-\d{2})(?: \d{1,2}:\d{2}(?::\d{2})?)?/u;
+const trailingTime = new RegExp(String.raw`(?: ${statusDate.source}| ?\( ?${statusDate.source} ?\)) ?(?=$|[.,;!?…])`, "giu");
+const statusConflict = (label, receipt) => label.replace(trailingTime, "").split(/[,;!?…]+|(?<=\S\S)\.+/u).some((part) => {
   const clause = part.trim();
   return shipmentConflicts.some((rule) => rule.test(clause)) ||
     (receipt && receiptConflicts.some((rule) => rule.test(clause)));

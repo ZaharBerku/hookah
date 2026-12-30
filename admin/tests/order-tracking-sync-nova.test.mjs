@@ -122,6 +122,39 @@ test("an explicit contradiction withholds only the current receipt", () => {
   }
 });
 
+test("a numeric date cannot hide a denial of handoff or provide a collection time", () => {
+  for (const StatusCode of [4, 41, 5, 6, 7, 8, 101]) {
+    const transit = { StatusCode, RecipientDateTime: "" };
+    for (const Status of [
+      "Відправлення не прийнято 20.12.2026", "Не передано 20.12.2026 12:13.",
+      "Відправник створив накладну, але ще не надав до відправки (20.12.2026 12:13:14)",
+    ]) {
+      const held = assessWith({ ...transit, Status });
+      assert.equal(held.stage, "linked", Status);
+      const fresh = { ...row, ...transit, Status: "Відправлення у с. Зелене 20.12.2026" };
+      assert.equal(assess(order, fresh, at, held).stage, "accepted");
+    }
+  }
+  const Status = "Відправлення отримано (20.12.2026 11:30:00)";
+  assert.equal(assessWith({ Status, RecipientDateTime: "" }).stage, "unknown");
+});
+
+test("a dated contradiction pauses a direct receipt until the next clean observation", () => {
+  for (const StatusCode of [9, 10, 11]) {
+    for (const Status of [
+      "Відправлення отримано частково (20.12.2026 12:13:14). Грошовий переказ відправлено.",
+      "Відправлення не отримано 20.12.2026", "Відправлення отримано відправником 20.12.2026 12:13",
+      "Одержувач відмовився від отримання 20-12-2026.", "Прибув на відділення 20.12.2026",
+      "Відправлення очікує на отримувача до 20.12.2026", "Відправлення повернуто (20.12.2026)",
+      "Відправлення не отримано(2026-12-20 12:13:14)",
+    ]) {
+      const held = assessWith({ StatusCode, Status });
+      assert.equal(held.stage, "linked", Status);
+      assert.equal(assess(order, { ...row, StatusCode }, at, held).stage, "delivered");
+    }
+  }
+});
+
 test("a different transit description neither changes acceptance nor supplies a missing receipt time", () => {
   for (const [StatusCode, Status] of [
     [4, "Відправлення у місті Київ."], ["41", "Відправлення у місті Київ."],
@@ -368,6 +401,9 @@ test("a transfer note cannot replace recipient proof or clear a linked document"
       "грошового переказу та зможете отримати його в касі відділення «Нова пошта»."],
     [11, "Відправлення отримано 20.12.2026. Грошовий переказ видано одержувачу."],
     [11, "Відправлення отримано. Грошовий переказ отримано відправником."],
+    [11, "Відправлення отримано. Грошовий переказ: отримано відправником (20.12.2026 12:13:14)."],
+    [10, "Відправлення отримано. Грошовий переказ — отримано відправником 20.12.2026."],
+    [9, "Одержувач не відмовився від отримання 20.12.2026."],
     [11, "Відправлення отримано. Переказ відправнику видано частково."],
     [10, "Відправлення отримано. Платіж не прийнято."],
     [9, "Відправлення отримано. Запит на повернення відхилено."],

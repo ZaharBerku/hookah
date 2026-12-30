@@ -1141,6 +1141,7 @@ test("a new transit label allows a real address question and fresh proof at the 
   for (const fields of [
     null, { Number: "99999999999992" }, { Status: "Відправлення отримано відправником" },
     { Status: "Відправлення отримано частково" },
+    { Status: "Відправлення отримано частково 20.12.2026" },
     { Status: "Відправлення повернуто" }, { Status: "Відмовився від отримання" },
     { StatusCode: 106, Status: "Часткове повернення товару" },
   ]) {

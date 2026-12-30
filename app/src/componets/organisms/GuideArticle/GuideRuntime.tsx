@@ -10,7 +10,7 @@ import {
   useSyncExternalStore
 } from "react";
 
-import { jumpSmoothly } from "@/utils/smoothJump";
+import { jumpInSteps } from "@/utils/smoothJump";
 
 const ENHANCED = "enhanced";
 const ENHANCE_SCRIPT = `document.currentScript.previousElementSibling.classList.add(${JSON.stringify(ENHANCED)})`;
@@ -27,7 +27,7 @@ interface GuideRuntimeProps {
 const GuideRuntime: FC<GuideRuntimeProps> = ({ id, html, strings }) => {
   const root = useRef<HTMLDivElement>(null);
   const latestStrings = useRef(strings);
-  const cancelJump = useRef<() => void>(undefined);
+  const endJump = useRef<() => void>(undefined);
   // A script created in the browser never runs, so only server markup has it.
   const isServerMarkup = useSyncExternalStore(
     subscribeToNothing,
@@ -58,7 +58,7 @@ const GuideRuntime: FC<GuideRuntimeProps> = ({ id, html, strings }) => {
     return () => {
       active = false;
       cleanup?.();
-      cancelJump.current?.();
+      endJump.current?.();
     };
   }, [id, html]);
 
@@ -89,10 +89,8 @@ const GuideRuntime: FC<GuideRuntimeProps> = ({ id, html, strings }) => {
   }, []);
 
   const jumpWithinGuide = (event: MouseEvent<HTMLElement>) => {
-    if (!(event.target instanceof Element)) return;
-    if (!event.target.closest('a[href^="#"]')) return;
-    cancelJump.current?.();
-    cancelJump.current = jumpSmoothly(event);
+    endJump.current?.();
+    endJump.current = jumpInSteps(event);
   };
 
   return (

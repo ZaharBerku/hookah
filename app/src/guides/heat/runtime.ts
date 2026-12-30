@@ -16,7 +16,8 @@ type Drag = {
 
 const clamp = (value: number) => Math.min(1, Math.max(0, value));
 
-export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
+export const mount = defineMount((guide) => {
+  const { root, strings, signal, onCleanup, bringIntoView } = guide;
   const find = <T extends Element>(selector: string): T => {
     const element = root.querySelector<T>(selector);
     if (!element) throw new Error(`The guide has no ${selector}`);
@@ -210,7 +211,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
         for (const input of inputs) input.checked = true;
         refresh();
         simulator.focus({ preventScroll: true });
-        simulator.scrollIntoView({
+        bringIntoView(simulator, {
           behavior: motion.matches ? "instant" : "smooth",
           block: window.innerWidth < 768 ? "start" : "center"
         });

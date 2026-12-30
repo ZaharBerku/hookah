@@ -189,7 +189,8 @@ const describe = (state: State, { titles, notes, reports }: Strings) => {
   return { grade, active, exposed, leak, clogged, ...report() };
 };
 
-export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
+export const mount = defineMount((guide) => {
+  const { root, strings, signal, onCleanup, bringIntoView } = guide;
   const select = <T extends Element>(selector: string, namespace: string) => {
     const found = Array.from(root.querySelectorAll<T>(selector));
     if (
@@ -600,7 +601,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   const reveal = (target: Element, force = false) => {
     const { top } = target.getBoundingClientRect();
     if (force || top < viewTop() || top > window.innerHeight * 0.62) {
-      target.scrollIntoView({
+      bringIntoView(target, {
         block: "start",
         behavior: reducedMotion.matches ? "instant" : "smooth"
       });

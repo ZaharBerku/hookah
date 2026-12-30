@@ -7,6 +7,7 @@ import { createLoader, src } from "./support/load-tsx.mjs";
 
 const load = createLoader({});
 const { defineMount } = load(resolve(src, "guides/mount.ts"));
+const { jumpInSteps } = load(resolve(src, "utils/smoothJump.ts"));
 const { mount: mountPurge } = load(resolve(src, "guides/purge/runtime.ts"));
 
 test("a setup that throws half way leaves no listener and has its cleanups run once", () => {
@@ -72,6 +73,371 @@ test("two mounts of one runtime do not share their cleanups", () => {
   mount(new FakeElement(), "second");
   first();
   assert.deepEqual(cleaned, ["first"]);
+});
+
+// A page that scrolls: frames run by hand, and a target lands at once unless the scroll is smooth.
+const scrollingPage = ({ smooth = true } = {}) => {
+  const view = installPage();
+  const frames = new Map();
+  let last = 0;
+  let clock = 0;
+  Object.assign(view, {
+    scrollX: 0,
+    scrollY: 100,
+    performance: { now: () => clock },
+    scrollTo: ({ left, top }) =>
+      Object.assign(view, { scrollX: left, scrollY: top }),
+    requestAnimationFrame: (run) => frames.set(++last, run) && last,
+    cancelAnimationFrame: (id) => frames.delete(id)
+  });
+  const frame = (ms = 16) => {
+    clock += ms;
+    for (const [id, run] of [...frames]) {
+      frames.delete(id);
+      run(clock);
+    }
+  };
+  const at = (top) =>
+    new FakeElement({
+      scrollIntoView(options) {
+        this.scrolledWith = options;
+        if (!smooth || options.behavior !== "smooth") view.scrollY = top;
+      }
+    });
+  return { view, frame, at, pending: () => frames.size };
+};
+const SMOOTH = { behavior: "smooth", block: "start" };
+
+const mountedGuide = () => {
+  let guide;
+  const cleanup = defineMount((given) => {
+    guide = given;
+  })(new FakeElement(), {});
+  return { guide, cleanup };
+};
+
+test("a guide scrolls through the helper: at once when asked, in steps when smooth, and leaves nothing", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const { guide } = mountedGuide();
+  const target = at(1000);
+
+  guide.bringIntoView(target, { behavior: "instant", block: "center" });
+  assert.deepEqual(target.scrolledWith, {
+    behavior: "instant",
+    block: "center"
+  });
+  assert.equal(view.scrollY, 1000);
+  assert.equal(pending() + view.count(), 0);
+
+  view.scrollY = 100;
+  guide.bringIntoView(target, SMOOTH);
+  assert.equal(target.scrolledWith.block, "start");
+  assert.equal(view.scrollY, 100);
+  assert.equal(pending(), 1);
+  frame();
+  const early = view.scrollY;
+  assert.ok(early > 100 && early < 1000, String(early));
+  frame();
+  assert.ok(view.scrollY > early && view.scrollY < 1000);
+  frame(2000);
+  assert.deepEqual([view.scrollX, view.scrollY], [0, 1000]);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a scroll in flight ends with the guide, and a guide that has gone scrolls nothing", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const { guide, cleanup } = mountedGuide();
+  const target = at(1000);
+
+  guide.bringIntoView(target, SMOOTH);
+  frame();
+  const reached = view.scrollY;
+  assert.ok(reached > 100 && reached < 1000, String(reached));
+  cleanup();
+  assert.equal(pending() + view.count(), 0);
+  frame();
+  assert.equal(view.scrollY, reached);
+
+  target.scrolledWith = null;
+  guide.bringIntoView(target, SMOOTH);
+  assert.equal(target.scrolledWith, null);
+  assert.equal(view.scrollY, reached);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a setup that throws after starting a scroll leaves the page where it was", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const failure = new Error("The fragment is broken");
+  const mount = defineMount(({ bringIntoView }) => {
+    bringIntoView(at(1000), SMOOTH);
+    throw failure;
+  });
+
+  assert.throws(() => mount(new FakeElement(), {}), failure);
+  assert.equal(pending() + view.count(), 0);
+  frame();
+  assert.equal(view.scrollY, 100);
+});
+
+test("a second scroll replaces the one in flight", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const { guide } = mountedGuide();
+
+  guide.bringIntoView(at(1000), SMOOTH);
+  frame();
+  const listeners = view.count();
+  guide.bringIntoView(at(400), SMOOTH);
+  assert.equal(pending(), 1);
+  assert.equal(view.count(), listeners);
+  frame(2000);
+  assert.equal(view.scrollY, 400);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("the reader's own input ends a scroll in flight", () => {
+  for (const input of ["wheel", "pointerdown", "keydown"]) {
+    const { view, frame, at, pending } = scrollingPage();
+    const { guide } = mountedGuide();
+
+    guide.bringIntoView(at(1000), SMOOTH);
+    frame();
+    const reached = view.scrollY;
+    view.emit(input);
+    assert.equal(pending() + view.count(), 0, input);
+    frame();
+    assert.equal(view.scrollY, reached, input);
+  }
+});
+
+test("a scroll in flight gives way to anything else that moves the page", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const { guide } = mountedGuide();
+
+  guide.bringIntoView(at(1000), SMOOTH);
+  frame();
+  view.scrollY = 3000;
+  frame();
+  assert.equal(view.scrollY, 3000);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a browser that jumps instead of scrolling smoothly is left alone", () => {
+  const { view, at, pending } = scrollingPage({ smooth: false });
+  const { guide } = mountedGuide();
+  const target = at(1000);
+
+  guide.bringIntoView(target, SMOOTH);
+  assert.deepEqual(target.scrolledWith, SMOOTH);
+  assert.equal(view.scrollY, 1000);
+  assert.equal(pending() + view.count(), 0);
+});
+
+const PLAIN_CLICK = {
+  button: 0,
+  altKey: false,
+  ctrlKey: false,
+  metaKey: false,
+  shiftKey: false,
+  defaultPrevented: false
+};
+
+// A page whose browser follows a fragment at once, as it does when a script assigns the address:
+// the history event of that navigation is over before the assignment returns.
+const linkedPage = ({ lands = 1000, reduced = false } = {}) => {
+  const page = scrollingPage();
+  const { view } = page;
+  const followed = [];
+  view.matchMedia = () => ({ matches: reduced });
+  view.location = {
+    assign(href) {
+      followed.push(href);
+      view.scrollY = lands;
+      view.emit("popstate");
+    }
+  };
+  const link = new FakeElement({ matches: ['a[href^="#"]'] });
+  link.setAttribute("href", "#questions");
+  const click = (overrides = {}) => {
+    const result = { prevented: false };
+    result.end = jumpInSteps({
+      ...PLAIN_CLICK,
+      target: link,
+      ...overrides,
+      preventDefault: () => (result.prevented = true)
+    });
+    return result;
+  };
+  return { ...page, link, followed, click };
+};
+
+test("a link of a guide is followed by the browser at once and the page gets there in steps", () => {
+  const { view, frame, pending, followed, click } = linkedPage();
+
+  assert.equal(click().prevented, true);
+  assert.deepEqual(followed, ["#questions"]);
+  assert.equal(view.scrollY, 100);
+  assert.equal(pending(), 1);
+  frame();
+  const early = view.scrollY;
+  assert.ok(early > 100 && early < 1000, String(early));
+  frame();
+  assert.ok(view.scrollY > early && view.scrollY < 1000);
+  frame(2000);
+  assert.deepEqual([view.scrollX, view.scrollY], [0, 1000]);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a click the browser should handle alone is left to it", () => {
+  const cases = {
+    "a pressed modifier": [{}, { metaKey: true }],
+    "another button": [{}, { button: 1 }],
+    "a click somebody has handled": [{}, { defaultPrevented: true }],
+    "a reader who asked for less motion": [{ reduced: true }, {}],
+    "a click outside a link": [{}, { target: new FakeElement() }],
+    "a click on something that is not an element": [{}, { target: {} }]
+  };
+  for (const [name, [options, overrides]] of Object.entries(cases)) {
+    const { view, pending, followed, click } = linkedPage(options);
+    const { prevented, end } = click(overrides);
+    assert.equal(prevented, false, name);
+    assert.deepEqual(followed, [], name);
+    assert.equal(view.scrollY, 100, name);
+    assert.equal(pending() + view.count(), 0, name);
+    end();
+  }
+
+  const elsewhere = linkedPage();
+  elsewhere.link.setAttribute("target", "_blank");
+  assert.equal(elsewhere.click().prevented, false);
+  assert.deepEqual(elsewhere.followed, []);
+});
+
+test("a link whose target is where the page stands changes the address and moves nothing", () => {
+  const { view, pending, followed, click } = linkedPage({ lands: 100 });
+
+  assert.equal(click().prevented, true);
+  assert.deepEqual(followed, ["#questions"]);
+  assert.equal(view.scrollY, 100);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a link jump in flight is ended by its starter, by the reader and by anything else that moves the page", () => {
+  const ends = {
+    "its starter": (page, jump) => jump.end(),
+    "a wheel": ({ view }) => view.emit("wheel"),
+    "a pointer": ({ view }) => view.emit("pointerdown"),
+    "a key": ({ view }) => view.emit("keydown")
+  };
+  for (const [name, stop] of Object.entries(ends)) {
+    const page = linkedPage();
+    const jump = page.click();
+    page.frame();
+    const reached = page.view.scrollY;
+    stop(page, jump);
+    assert.equal(page.pending() + page.view.count(), 0, name);
+    page.frame(2000);
+    assert.equal(page.view.scrollY, reached, name);
+    jump.end();
+  }
+
+  const moved = linkedPage();
+  moved.click();
+  moved.frame();
+  moved.view.scrollY = 5000;
+  moved.frame();
+  assert.equal(moved.view.scrollY, 5000);
+  assert.equal(moved.pending() + moved.view.count(), 0);
+});
+
+test("a link jump and a scroll of the guide replace each other", () => {
+  const first = linkedPage({ lands: 3000 });
+  const { guide } = mountedGuide();
+  guide.bringIntoView(first.at(1000), SMOOTH);
+  first.frame();
+  const listeners = first.view.count();
+  first.click();
+  assert.equal(first.pending(), 1);
+  assert.equal(first.view.count(), listeners);
+  first.frame(2000);
+  assert.equal(first.view.scrollY, 3000);
+  assert.equal(first.pending() + first.view.count(), 0);
+
+  const second = linkedPage({ lands: 3000 });
+  const other = mountedGuide();
+  second.click();
+  second.frame();
+  other.guide.bringIntoView(second.at(1000), SMOOTH);
+  assert.equal(second.pending(), 1);
+  assert.equal(second.view.count(), listeners);
+  second.frame(2000);
+  assert.equal(second.view.scrollY, 1000);
+  assert.equal(second.pending() + second.view.count(), 0);
+});
+
+// The browser tells the page about a move through history and then puts it where that entry was left.
+const goBack = ({ view }, restored = 100) => {
+  view.emit("popstate");
+  view.scrollY = restored;
+};
+const MOMENTS = {
+  "before the first step": () => {},
+  "after a step of 1 px": ({ view, frame }) => {
+    frame(8);
+    const moved = view.scrollY - 100;
+    assert.ok(moved > 0 && moved <= 1, String(moved));
+  },
+  "mid-way": ({ view, frame }) => {
+    frame();
+    frame(200);
+    assert.ok(view.scrollY > 300 && view.scrollY < 1000, String(view.scrollY));
+  }
+};
+
+for (const [moment, reach] of Object.entries(MOMENTS)) {
+  test(`a move through history ${moment} of a link jump ends it where the browser put the page`, () => {
+    const page = linkedPage();
+    page.click();
+    reach(page);
+    goBack(page);
+    page.frame();
+    page.frame(2000);
+    assert.equal(page.view.scrollY, 100);
+    assert.equal(page.pending() + page.view.count(), 0);
+  });
+
+  test(`a move through history ${moment} of a scroll of the guide ends it where the browser put the page`, () => {
+    const page = scrollingPage();
+    mountedGuide().guide.bringIntoView(page.at(1000), SMOOTH);
+    reach(page);
+    goBack(page);
+    page.frame();
+    page.frame(2000);
+    assert.equal(page.view.scrollY, 100);
+    assert.equal(page.pending() + page.view.count(), 0);
+  });
+}
+
+test("a move through history ends a movement at once, before the browser has put the page anywhere", () => {
+  const page = linkedPage();
+  page.click();
+  page.frame();
+  const reached = page.view.scrollY;
+  page.view.emit("popstate");
+  assert.equal(page.pending() + page.view.count(), 0);
+  page.frame(2000);
+  assert.equal(page.view.scrollY, reached);
+});
+
+test("a move through history after a movement has ended finds nothing listening", () => {
+  const page = linkedPage();
+  page.click();
+  page.frame(2000);
+  assert.equal(page.view.scrollY, 1000);
+  assert.equal(page.pending() + page.view.count(), 0);
+  goBack(page);
+  page.frame(2000);
+  assert.equal(page.view.scrollY, 100);
+  assert.equal(page.pending() + page.view.count(), 0);
 });
 
 const purgeRoot = ({

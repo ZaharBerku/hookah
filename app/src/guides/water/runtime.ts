@@ -120,7 +120,8 @@ const explain = (height: number, mode: Mode, depth: number): Explanation => {
   return { title: `covered${type}`, hint: `covered${type}Hint`, tone: "good" };
 };
 
-export const mount = defineMount(({ root, signal, onCleanup }) => {
+export const mount = defineMount((guide) => {
+  const { root, signal, onCleanup, bringIntoView } = guide;
   const find = <T extends Element>(selector: string): T => {
     const element = root.querySelector<T>(selector);
     if (!element) throw new Error(`The guide has no ${selector}`);
@@ -136,10 +137,16 @@ export const mount = defineMount(({ root, signal, onCleanup }) => {
     name: string,
     max = Infinity
   ) => {
-    if (!text || !/^\d+$/.test(text) || Number(text) > max) {
+    const value = Number(text);
+    if (
+      !text ||
+      !/^\d+$/.test(text) ||
+      !Number.isFinite(value) ||
+      value > max
+    ) {
       throw new Error(`The guide has no usable ${name}`);
     }
-    return Number(text);
+    return value;
   };
   const demand = (
     input: HTMLInputElement,
@@ -493,7 +500,7 @@ export const mount = defineMount(({ root, signal, onCleanup }) => {
         setHeight(height, true);
         level.focus({ preventScroll: true });
         const narrow = window.innerWidth <= NARROW_SCREEN_PX;
-        (narrow ? model : start).scrollIntoView({
+        bringIntoView(narrow ? model : start, {
           block: narrow ? "start" : "center",
           behavior: reduced.matches ? "instant" : "smooth"
         });

@@ -3,7 +3,13 @@ import { SORT_PARAM } from "./sort";
 export type ListFilters = Record<string, unknown>;
 
 export const PROMO_LIST_FILTER: ListFilters = {
-  numberOf: { gt: 0 }
+  numberOf: { gt: 0 },
+  category: { name: { notNull: true } }
+};
+
+export const DISCOUNT_LIST_FILTER: ListFilters = {
+  discount: { gt: 1 },
+  ...PROMO_LIST_FILTER
 };
 
 export interface InitialProductList {

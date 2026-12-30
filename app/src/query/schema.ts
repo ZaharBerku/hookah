@@ -105,7 +105,7 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
       locale: $locale
       sort: ["likes:desc", "createdAt:desc"]
       pagination: { limit: $limit }
-      filters: { numberOf: { gt: 0 } }
+      filters: { numberOf: { gt: 0 }, category: { name: { notNull: true } } }
     ) {
       data {
         ...ProductCard
@@ -115,7 +115,7 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
       locale: $locale
       sort: "createdAt:desc"
       pagination: { limit: $limit }
-      filters: { numberOf: { gt: 0 } }
+      filters: { numberOf: { gt: 0 }, category: { name: { notNull: true } } }
     ) {
       data {
         ...ProductCard
@@ -123,7 +123,11 @@ export const GET_ALL_PRODUCTS_QUERY = gql`
     }
     discountProducts: products_connection(
       locale: $locale
-      filters: { discount: { gt: $discountLimit }, numberOf: { gt: 0 } }
+      filters: {
+        discount: { gt: $discountLimit }
+        numberOf: { gt: 0 }
+        category: { name: { notNull: true } }
+      }
       sort: ["discount:desc", "createdAt:desc"]
       pagination: { limit: $limit }
     ) {

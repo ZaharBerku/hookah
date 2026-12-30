@@ -11,6 +11,7 @@ import { describeRejection, isRejectedQuery } from "@/lib/rejectedQuery";
 import { cachedQuery } from "@/lib/server";
 import { withTimeout } from "@/lib/withTimeout";
 import {
+  DISCOUNT_LIST_FILTER,
   PROMO_LIST_FILTER,
   type InitialProductList,
   type LandingFilter,
@@ -19,7 +20,8 @@ import {
   buildListFilters,
   listKey,
   parseFilterParams,
-  parseListPage
+  parseListPage,
+  sameFilters
 } from "@/utils/catalog/filters";
 import { lastPageHref } from "@/utils/catalog/pageHref";
 import {
@@ -111,15 +113,19 @@ export const ownsRoute = ({ defaultFilter = {}, landing }: InitialListRoute) =>
 const isPromoList = ({
   category,
   type,
+  subtype,
   brandSlug,
   landing,
   defaultFilter
 }: Omit<InitialProductListInput, "locale" | "searchParams">) =>
   !category &&
   !type &&
+  !subtype &&
   !brandSlug &&
   !landing &&
-  defaultFilter?.numberOf === PROMO_LIST_FILTER.numberOf;
+  defaultFilter &&
+  (sameFilters(defaultFilter, PROMO_LIST_FILTER) ||
+    sameFilters(defaultFilter, DISCOUNT_LIST_FILTER));
 
 export const getInitialProductList = async ({
   locale,

@@ -212,6 +212,14 @@ test("a list across categories tags its page with each product it shows", async 
     );
   const inPromo = [...shown, "catalog:lists", "catalog:lists:promo"];
   assert.deepEqual(await promo({}), inPromo);
+  assert.deepEqual(
+    await promo({}, structuredClone(PROMO_LIST_FILTER)),
+    inPromo
+  );
+  assert.deepEqual(
+    await promo({}, { ...PROMO_LIST_FILTER, price: { gt: 500 } }),
+    [...shown, ...UNNAMED]
+  );
   assert.deepEqual(await promo({}, {}), [...shown, ...UNNAMED]);
   assert.deepEqual(
     await promo({}, { discount: { gt: 1 }, ...PROMO_LIST_FILTER }),

@@ -67,3 +67,19 @@ test("a pod qualifies for a purchase-price quote with one packing charge", async
   assert.deepEqual(line.promoPricing, { status: "cost", packingKop: 2000 });
   assert.deepEqual(order.data.promoTerms.categoryIds, [pod.documentId]);
 });
+
+test("a pod keeps its own discount when it beats the purchase price", async () => {
+  const { quotePromocode } = await import("../src/api/order/utils/order-pricing.js");
+  const { pod } = await f.sharedRecords();
+  const promo = await f.createPromocode({ usePurchasePrice: true, categories: [pod.documentId] });
+  const product = await f.createProduct({ name: "Device", price: 600, category: "pod", discount: 20, purchasePrice: 500 });
+  await f.linkSupplier(product);
+  const items = [{ compositeId: product.compositeId, quantity: 1 }];
+  const quote = await quotePromocode(strapi, { name: promo.name, items });
+  assert.equal(quote.lines[0].status, "fallback");
+  assert.deepEqual([quote.goodsKop, quote.packingKop, quote.totalKop], [48000, 0, 48000]);
+  const order = await f.createOrder([{ ...items[0], promoQuoteId: quote.quoteId }], { promocode: promo.name });
+  const [line] = await f.storedItems(order);
+  assert.deepEqual([line.price, line.discount], [600, 20]);
+  assert.deepEqual(line.promoPricing, { status: "fallback", packingKop: 0 });
+});

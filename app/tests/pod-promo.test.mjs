@@ -5,32 +5,38 @@ import { test } from "node:test";
 
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
-const { print } = appRequire("graphql");
+const { getOperationAST, valueFromASTUntyped } = appRequire("graphql");
 const load = createLoader({});
 const { GET_ALL_PRODUCTS_QUERY } = load(resolve(src, "query/schema.ts"));
-const { PROMO_LIST_FILTER, buildListFilters } = load(
+const { PROMO_LIST_FILTER, DISCOUNT_LIST_FILTER, buildListFilters } = load(
   resolve(src, "utils/catalog/filters.ts")
 );
 const { cartLineDiscount, effectiveDiscount, promocodeEligibleAmount } = load(
   resolve(src, "utils/helpers/calculeteAmountWithDiscount.ts")
 );
 
-const aliasBlock = (query, alias) =>
-  query
-    .slice(query.indexOf(`${alias}: products_connection`))
-    .split("data {")[0];
-
-test("all three home lists include in-stock products across categories", () => {
-  const query = print(GET_ALL_PRODUCTS_QUERY);
-  for (const alias of ["topProducts", "newProducts", "discountProducts"]) {
-    const block = aliasBlock(query, alias);
-    assert.match(block, /numberOf: \{gt: 0\}/);
-    assert.doesNotMatch(block, /category:/);
-  }
-  assert.match(
-    aliasBlock(query, "discountProducts"),
-    /discount: \{gt: \$discountLimit\}/
+const matchingCategories = ({ category }) => {
+  const name = category?.name;
+  return ["coal", "pod", null].filter(
+    (value) =>
+      (!name?.notNull || value !== null) &&
+      (!name?.in || name.in.includes(value)) &&
+      !name?.notIn?.includes(value)
   );
+};
+
+test("all home lists include coal and pods and skip products without a category", () => {
+  const { selections } = getOperationAST(GET_ALL_PRODUCTS_QUERY).selectionSet;
+  for (const alias of ["topProducts", "newProducts", "discountProducts"]) {
+    const field = selections.find((field) => field.alias.value === alias);
+    const filters = valueFromASTUntyped(
+      field.arguments.find((arg) => arg.name.value === "filters").value,
+      { discountLimit: 1 }
+    );
+    assert.equal(filters.numberOf.gt, 0);
+    assert.deepEqual(matchingCategories(filters), ["coal", "pod"], alias);
+    if (alias === "discountProducts") assert.equal(filters.discount.gt, 1);
+  }
 });
 
 test("the new and top pages pass the shared promo list filter", () => {
@@ -44,7 +50,7 @@ test("the new and top pages pass the shared promo list filter", () => {
     assert.match(source, /defaultFilter=\{PROMO_LIST_FILTER\}/);
     assert.doesNotMatch(source, /const defaultFilter = \{ numberOf/);
   }
-  assert.deepEqual(PROMO_LIST_FILTER, { numberOf: { gt: 0 } });
+  assert.deepEqual(matchingCategories(PROMO_LIST_FILTER), ["coal", "pod"]);
 });
 
 test("a promo listing can be narrowed to pods", () => {
@@ -52,7 +58,7 @@ test("a promo listing can be narrowed to pods", () => {
     defaultFilter: PROMO_LIST_FILTER,
     urlFilters: { category: { name: { in: ["pod"] } } }
   });
-  assert.deepEqual(filters.category, { name: { in: ["pod"] } });
+  assert.deepEqual(matchingCategories(filters), ["pod"]);
   assert.deepEqual(filters.numberOf, { gt: 0 });
 });
 
@@ -108,7 +114,7 @@ test("load-more pagination builds filters through buildListFilters to preserve t
     urlFilters: {}
   });
   assert.deepEqual(filters.numberOf, { gt: 0 });
-  assert.equal(filters.category.name.notIn, undefined);
+  assert.deepEqual(matchingCategories(filters), ["coal", "pod"]);
 });
 
 test("the cart counts the full pod price toward the minimum before discounts", () => {
@@ -155,7 +161,12 @@ test("the discount page uses the shared filter and displays use the discount hel
     resolve(src, "app/[locale]/discount-products/page.tsx"),
     "utf8"
   );
-  assert.match(page, /\.\.\.PROMO_LIST_FILTER/);
+  assert.match(page, /defaultFilter: DISCOUNT_LIST_FILTER/);
+  assert.match(page, /defaultFilter=\{DISCOUNT_LIST_FILTER\}/);
+  assert.deepEqual(DISCOUNT_LIST_FILTER, {
+    ...PROMO_LIST_FILTER,
+    discount: { gt: 1 }
+  });
   for (const file of [
     "componets/organisms/Card/index.tsx",
     "componets/organisms/ProductOverview/index.tsx",

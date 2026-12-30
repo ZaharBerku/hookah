@@ -1196,6 +1196,23 @@ test("removal, restore and additions preserve the agreed scope, original prices 
   }
 });
 
+test("a pod added after the code gains its category gets the original percentage", async () => {
+  const { coal, pod } = await f.sharedRecords();
+  const product = await f.createProduct({ name: "Coal", price: 100 });
+  const promo = await f.createPromocode({ categories: [coal.documentId], discount: 20 });
+  const order = await f.createOrder([addLine(product)], { promocode: promo.name });
+  await strapi.documents("api::promocode.promocode").update({
+    documentId: promo.documentId, status: "published",
+    data: { categories: [coal.documentId, pod.documentId], discount: 50 },
+  });
+  const device = await f.createProduct({ name: "Device", category: "pod", price: 200, discount: 10 });
+  const result = await add(order, [addLine(device)]);
+  assert.equal(result.applied[0].amount, 160);
+  assert.deepEqual(result.totals, { amount: 300, amountWithDiscount: 240 });
+  const [original, added] = await f.storedItems(order);
+  assert.deepEqual([original.discount, added.discount], [20, 20]);
+});
+
 test("adding pods to a code later leaves earlier purchase-price orders in their original scope", async () => {
   const { order } = await f.createCostOrder();
   const { pod, coal } = await f.sharedRecords();

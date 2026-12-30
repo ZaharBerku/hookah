@@ -1285,6 +1285,40 @@ test("a branded carrier heading keeps its type without weakening the primary num
   assert.equal(provenReceipt(next.shipment, key), false);
 });
 
+test("a brand before the pickup type distinguishes equal numbers on either side", () => {
+  for (const brand of ["Нова Пошта", "«Нова Пошта»", '"Нова Пошта"', "'Нова Пошта'", "“Нова Пошта”", "НП"]) {
+    for (const [type, kind, other, otherKind] of [
+      ["Поштомат", "locker", "Відділення", "warehouse"], ["Відділення", "warehouse", "Поштомат", "locker"],
+    ]) {
+      const label = brand + " " + type + " №42";
+      const same = { ...order, department: type + " №42" };
+      const fields = { WarehouseRecipient: label, WarehouseRecipientNumber: "42" };
+      assert.equal(provenReceipt(poll(initial, fields, same).shipment, recipientKey(same)), true, label);
+      for (const [department, WarehouseRecipient, orderKind, carrierKind] of [
+        [label, other + " №42", kind, otherKind], [other + " №42", label, otherKind, kind],
+      ]) {
+        const recipient = { ...order, department };
+        const point = { ...fields, WarehouseRecipient };
+        const pending = poll(initial, point, recipient);
+        assert.equal(provenReceipt(pending.shipment, recipientKey(recipient)), false, label);
+        assert.deepEqual(pending.review?.disputed, ["kind"], label);
+        assert.equal(pending.review.summary.order.kind, orderKind, label);
+        assert.equal(pending.review.summary.carrier.kind, carrierKind, label);
+        assert.equal(provenReceipt(poll(approve(pending), point, recipient).shipment, recipientKey(recipient)), true);
+      }
+    }
+  }
+  const locker = "Київ, «Нова Пошта» Поштомат №42";
+  const pending = poll(initial, { WarehouseRecipient: locker, WarehouseRecipientNumber: "" });
+  assert.deepEqual(pending.review?.disputed, ["branch", "kind"]);
+  assert.equal(pending.review.destination.branch, "42");
+  for (const WarehouseRecipient of [locker, locker + "b", locker + ", відділення №1"]) {
+    const held = poll(initial, { WarehouseRecipient });
+    assert.equal(provenReceipt(held.shipment, key), false);
+    assert.equal(held.review, null);
+  }
+});
+
 test("street markers anywhere in either city field stay out of stored decisions without dropping comparison", () => {
   for (const address of [
     "Київ вулиця Соборна, 22", "Бульвар Шевченка, 19", "Площа Ринок, 15", "Киев улица Соборная, 22",

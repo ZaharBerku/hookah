@@ -264,13 +264,16 @@ const orderHeading = (description, isOrderCity) => {
 const warehouseLabel = /^(?:[\p{L}’'ʼ. -]+[,:]\s*)?(?:(?:нп|мобільне)\s+)?(відділення|отделение|поштомат|почтомат|пункт(?: видачі)?|нп|нова пошта)(?:\s*:)?\s*/iu;
 const lockerLabel = /поштомат|почтомат/iu;
 const branchLabel = /відділення|отделение/iu;
-const brandedHeading = new RegExp(
-  String.raw`^((?:[\p{L}’'ʼ. -]+[,:]\s*)?(?:відділення|отделение|поштомат|почтомат))\s+` +
-  String.raw`(?:${orderBrand.source}|(["'])${orderBrand.source}\2|«${orderBrand.source}»|“${orderBrand.source}”)(?=$|[\s:№#])`, "iu");
+const headingPrefix = String.raw`(?:[\p{L}’'ʼ. -]+[,:]\s*)?`;
+const headingType = `(?:${branchLabel.source}|${lockerLabel.source})`;
+const headingBrand = String.raw`(?:${orderBrand.source}|(?<quote>["'])${orderBrand.source}\k<quote>|«${orderBrand.source}»|“${orderBrand.source}”)`;
+const brandBeforeType = new RegExp(String.raw`^(${headingPrefix})${headingBrand}\s+(?=${headingType}(?:$|[\s:№#]))`, "iu");
+const brandAfterType = new RegExp(String.raw`^(${headingPrefix}${headingType})\s+${headingBrand}(?=$|[\s:№#])`, "iu");
 const warehousePoint = (value, ordered, isOrderCity) => {
-  const normalized = value.replace(/(["'])нова пошта\1|«нова пошта»/giu, " ")
+  const normalized = value.replace(brandBeforeType, "$1")
+    .replace(/(["'])нова пошта\1|«нова пошта»/giu, " ")
     .replace(/^(\d+)-ше\s+відділення(?=$|[\s:;,().])/iu, "Відділення №$1");
-  const parsed = ordered ? orderHeading(normalized, isOrderCity) : warehouseHeading(normalized.replace(brandedHeading, "$1"));
+  const parsed = ordered ? orderHeading(normalized, isOrderCity) : warehouseHeading(normalized.replace(brandAfterType, "$1"));
   if (parsed.uncertain) return parsed;
   const { heading, numbers, first } = parsed;
   const [prefix = "", label] = warehouseLabel.exec(heading) ?? [];

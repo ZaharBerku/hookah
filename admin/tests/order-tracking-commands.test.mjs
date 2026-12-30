@@ -89,6 +89,22 @@ test("only ordinary contact details are exempt from masking beside numbers in a 
   assert.deepEqual(sensitive.filter((text) => !masked(text)), []);
 });
 
+test("punctuation beside whitespace separates fields only in ordinary notes", () => {
+  const notes = [
+    "2501, 0671234567", "2501 ,0671234567", "2501;\n0671234567", "2501 (0671234567)",
+    "1250, 1300, 450, 990", "1250 — 1300 — 450 — 990", "14:30, 0671234567",
+  ];
+  const sensitive = [
+    "2045 0671234567", "2045,0671234567", "2045/0671234567", "📦 2045, 0671234567 later",
+    "ТТН 2045, 0000, 0000, 01", "звір ттн: 2045, 0671234567", "20450000000001, 0501234567",
+    "0501234567, 20450000000001", "2045 0671234567, 1500", "1500, 2045 0671234567",
+  ];
+  for (const text of [...notes, ...sensitive]) assert.equal(parseComment(text), null, text);
+  assert.deepEqual(notes.filter((text) => classifyComment(text).masked), []);
+  assert.deepEqual(sensitive.filter((text) => !classifyComment(text).masked), []);
+  assert.deepEqual(classifyComment("➖ 2045, 0671234567").command.lines, []);
+});
+
 test("waybills accept optional position ranges and return unique sorted positions", () => {
   assert.deepEqual(parseTracking("1/2 20451623812242: 1-4"),
     { type: "tracking", kind: "add", slot: 1, total: 2, ttn: "20451623812242", positions: [1, 2, 3, 4] });

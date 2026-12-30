@@ -1,6 +1,6 @@
 "use strict";
 
-const { ttnLabel, ttnAttemptLabel } = require("./uk");
+const { ttnLabel, ttnAttemptLabel, ttnWord } = require("./uk");
 
 const operation = /^(?:replace|remove|resume|verify|total|confirm)(?:\s+|$)/;
 const proposalCode = /(?:confirm|(?<![\p{L}\p{N}])(?=\d{0,11}[a-f]))[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
@@ -17,20 +17,22 @@ const containsTrackingData = (text, operand = false) => {
   if (proposalCode.test(text)) return true;
   const note = operand ? text
     : text.replace(/\p{Zs}/gu, " ").replace(/[\p{Pd}−]/gu, "-").replace(date, "|").replace(time, "|");
+  const box = text.indexOf("📦");
+  const strict = operand || box !== -1 || ttnWord.test(text);
+  const separateFields = (value) => strict ? value : value.replace(/\p{P}\s|\s\p{P}/gu, "|");
   // A fourteen-digit waybill can end in a complete local phone number.
-  const groups = note.replace(/[\s\p{P}\p{Cf}−]+/gu, " ");
+  const groups = separateFields(note).replace(/[\s\p{P}\p{Cf}−]+/gu, " ");
   if (groupedWaybill.test(groups) || groupedWaybill.test(groups.replaceAll(" ", ""))) return true;
   if (proposalCode.test(note.replace(/[\p{Cf}_./-]/gu, ""))) return true;
   if (operand) return hasLongNumber(text);
 
-  const box = text.indexOf("📦");
   const rest = note.replace(phone, (value) => box !== -1 && value.startsWith("38") ? value : "|");
   if (box !== -1) {
     const input = text.slice(box + "📦".length).replace(/^[\uFE0E\uFE0F]?\s*/, "");
     return operation.test(input) || (rest.match(/\p{N}/gu)?.length ?? 0) >= 10 ||
       /[a-f0-9]{12}/i.test(rest.replace(/[^\p{L}\p{N}]/gu, ""));
   }
-  return hasLongNumber(rest);
+  return hasLongNumber(separateFields(rest));
 };
 
 const parcel = /^(replace\s+)?(?:([1-9]\d?)\/([1-9]\d?)\s+)?([^:\r\n]+)(?::(.*))?$/;

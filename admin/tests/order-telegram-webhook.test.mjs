@@ -383,6 +383,10 @@ test("ordinary numbers survive in note text, captions and summaries without a re
     "+380501234567 12:00", "+38 050 123 45 67 12:00", "Номер 0671234567 11-12", "Ціна 550 0501234567",
     "0501234567 20% знижка", "📦 зателефонувати +380 (50) 123-45-67 14:30", "📦 контакт 0501234567 1500 грн",
     "📦 доставка 28.12.2026 14:30-18:00", "📦 доставка 28-12-2026 14:30, 067 123 45 67",
+    "НП 2501, 0671234567", "Передзвонити 28.12, 0671234567", "замовлення №1234 (0501234567)",
+    "Ціни 1250, 1300, 450, 990", "Замовлення 12, 13, 14, 15, 16, 17, 18", "Сума 1487; 0501234567",
+    "Заявка 1024 — 0501234567", "НП 2501, +380671234567", "Телефон 28.12, 067 123 45 67",
+    "Суми 3500, 4500, 1200, 65", "1. 1250\n2. 1300\n3. 450", "Ціни 1250 — 1300 — 450 — 990",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
       await delivered(update);
@@ -410,6 +414,8 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
     "📦 👍 000,071,334,852,190", "📦 2045 0671234567 помилка", "номер 2045 0671234567", "звір 2045 067 123 45 67",
     "📦 2/3 2045 0671234567 later", "📦 2045 0671234567: 1 later", "📦 2045-00-00 000001 later",
     "номер 2045,0000,0000,01", "пізніше confirmab122234567f", "перевір ab12_2234_567f",
+    "номер 2045,0671234567", "номер 20450000000001, 0671234567", "номер 0671234567, 20450000000001",
+    "📦 2045, 0671234567 later", "ТТН 2045, 0000, 0000, 01", "звір ттн: 2045, 0671234567",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
       await delivered(update);
@@ -459,6 +465,7 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
     ["💸 90 000 000 000 009", PAYMENT_REPLIES.invalidRefund], ["💸 20450000000001", PAYMENT_REPLIES.invalidRefund],
     ["➖ 000000000000001", REPLIES.noPositions], ["💸 000000000000001", PAYMENT_REPLIES.invalidRefund],
     ["➖ 2045,0671234567", REPLIES.noPositions], ["💸 20,450,000,000,001", PAYMENT_REPLIES.invalidRefund],
+    ["➖ 2045, 0671234567", REPLIES.noPositions],
     ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-%32%30%34%35%30%30%30%30%30%30%30%30%30%31", REPLIES.noPositions],
     ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-20450000000001", REPLIES.noPositions],
     ["звір 2045-0000-0000-01"], ["📦 confirm 123456789012 later"], ["💳 abc123ab456c"], ["✅ 2045 0000 0000 01"],

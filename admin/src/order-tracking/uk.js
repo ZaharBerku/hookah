@@ -2,6 +2,7 @@
 
 const ttnLabel = /^ТТН\s+/iu;
 const ttnAttemptLabel = /^(?:\d+\/\d+\s+)?ТТН(?=[\s:№#])/iu;
+const ttnWord = /(?<!\p{L})ТТН(?!\p{L})/iu;
 const novaName = "Нова пошта";
 const cityPrefix = /^(?:м|місто|г|город|с|село|смт|с-ще|сел|селище)(?:\.\s*|\s+)/iu;
 const cityLabel = /^(?!невідомо$|немає даних$|unknown$)[а-яіїєґa-z]+(?:[’'ʼ -][а-яіїєґa-z]+)*$/iu;
@@ -395,6 +396,6 @@ const replies = {
 };
 
 module.exports = {
-  ttnLabel, ttnAttemptLabel, replies, positionList, novaName, cityPrefix, isCityLabel, regionName, regions,
+  ttnLabel, ttnAttemptLabel, ttnWord, replies, positionList, novaName, cityPrefix, isCityLabel, regionName, regions,
   warehousePoint, spellingVariant, redirectLabel, differentDeliveryBranch, statusConflict,
 };

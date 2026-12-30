@@ -2,9 +2,8 @@
 
 const { getTable, tableOf } = require("../api/order/utils/order-tables");
 const { EVENT, hash } = require("../order-portal/types");
+const { uncertainContents } = require("./evidence");
 const { SHIPMENTS, recipientKey, trackingConfig } = require("./store");
-
-const UNCERTAIN_CONTENTS = new Set(["accepted", "delivered", "return", "refused", "redirected", "linked"]);
 
 async function lastReceipt(strapi, db, order, payments) {
   const last = payments.findLast(({ kind }) => kind === "collection");
@@ -18,43 +17,44 @@ async function lastReceipt(strapi, db, order, payments) {
   return typeof receipt === "string" ? JSON.parse(receipt) : receipt;
 }
 
-function allocate(order, previous, shipments, complete) {
+function allocate(order, previous, shipments, complete, now) {
   const key = recipientKey(order);
   const prior = previous?.parcels ?? [];
   const waiting = previous?.pending ?? [];
-  const byReference = new Map();
+  const reserved = new Set();
   for (const parcel of [...prior, ...waiting]) {
-    byReference.set(parcel.reference, parcel);
-    for (const alias of parcel.aliases ?? []) byReference.set(alias, parcel);
+    reserved.add(parcel.reference);
+    for (const alias of parcel.aliases ?? []) reserved.add(alias);
   }
 
-  // Reserve exact matches for both received and outstanding parcels before using a slot.
-  const matched = new Map();
-  const occupied = new Set();
-  const unmatched = new Map();
+  const active = new Map();
+  const slots = new Map();
   const delivered = new Set();
-  for (const { ttn, slot, positions, collectedFor, carrier } of shipments) {
+  for (const shipment of shipments) {
+    const { ttn, slot, positions, collectedFor } = shipment;
     const reference = hash(order.documentId + ":" + ttn);
     const current = { reference, slot, positions: positions ?? [] };
-    // A removed label can cast doubt on a whole-order receipt without proving handoff.
-    if (UNCERTAIN_CONTENTS.has(carrier?.lastVerified?.stage ?? carrier?.stage)) current.uncertain = true;
-    const parcel = byReference.get(reference);
-    occupied.add(slot);
-    if (!parcel) unmatched.set(slot, current);
-    else if (reference === parcel.reference || !matched.has(parcel)) matched.set(parcel, current);
+    if (shipment.carrier && uncertainContents(shipment, key, now)) current.uncertain = true;
+    active.set(reference, current);
+    slots.set(slot, current);
     if (collectedFor === key && (complete || positions?.length)) delivered.add(reference);
   }
 
+  const unmatched = new Map(active);
   function follow(parcel, received) {
-    const current = matched.get(parcel) ?? unmatched.get(parcel.slot);
+    const references = [parcel.reference, ...(parcel.aliases ?? [])];
+    // When corrected labels coexist, prefer the receipt itself, then the oldest active label.
+    const exact = active.get(parcel.receivedAs) ?? active.get(references.findLast((ref) => active.has(ref)));
+    const replacement = slots.get(parcel.slot);
+    const current = exact ?? (reserved.has(replacement?.reference) ? null : replacement);
     // A vacated slot can preserve a prior receipt, but cannot assign missing goods to a new label.
-    if (!current) return received && !occupied.has(parcel.slot) ? parcel : { ...parcel, slot: null };
-    unmatched.delete(current.slot);
-    const next = { ...parcel, slot: current.slot };
-    if (current.reference !== parcel.reference) {
-      next.reference = current.reference;
-      next.aliases = [parcel.reference, ...(parcel.aliases ?? []).filter((alias) => alias !== current.reference)];
+    if (!current || !unmatched.delete(current.reference)) {
+      return received && !slots.has(parcel.slot) ? parcel : { ...parcel, slot: null };
     }
+    const next = { ...parcel, reference: current.reference, slot: current.slot };
+    const aliases = references.filter((ref) => !active.has(ref));
+    if (aliases.length) next.aliases = aliases;
+    else delete next.aliases;
     if (current.positions.length && (!received || delivered.has(current.reference))) next.positions = current.positions;
     if (!received && current.uncertain) next.uncertain = true;
     return next;
@@ -67,6 +67,7 @@ function allocate(order, previous, shipments, complete) {
   for (const parcel of [...remaining, ...unmatched.values()]) {
     if (delivered.has(parcel.reference)) {
       delete parcel.uncertain;
+      parcel.receivedAs = parcel.reference;
       fresh.push(parcel);
     } else pending.push(parcel);
   }
@@ -85,10 +86,10 @@ function receiptSnapshot({ known, pending, fresh, covered, positions }, defer = 
   };
 }
 
-async function receiptAllocation(strapi, db, order, payments, { complete = false, before, defer = false } = {}) {
+async function receiptAllocation(strapi, db, order, payments, { complete = false, before, defer = false, now } = {}) {
   const previous = await lastReceipt(strapi, db, order, payments);
   // Capture sibling identities and their latest contents before a correction removes their rows.
-  const base = before ? receiptSnapshot(allocate(order, previous, before, false), defer) : previous;
+  const base = before ? receiptSnapshot(allocate(order, previous, before, false, now), defer) : previous;
   const rows = await db(SHIPMENTS).where({ order_id: order.id }).orderBy("slot")
     .select("slot", "ttn", "positions", "collected_for");
   const shipments = rows.map((row) => ({

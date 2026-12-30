@@ -1080,18 +1080,21 @@ refund or expense already made outside Strapi. It never moves funds.
   The buyer sees that payment is being checked until reconciliation. A verified carrier
   receipt counts automatically only for an explicit cash-on-delivery order. Transfers
   and orders with no payment method still require staff verification.
-- When moving a parcel to another slot, specify its positions. The service matches known
-  waybill numbers, including previous numbers of a corrected parcel, before treating a new
-  number in the same slot as a correction. Replacing a label or correcting the contents
-  of an earlier receipt cannot trigger another collection. Check reshipments and manual
-  payment differences against the actual receipts.
-- For cash on delivery, a new parcel counts only once, after allowing for advances and
-  goods already received. If all labels have positions, only those goods count. When some
-  contents are unspecified, completing all labels can cover the whole order unless a
-  missing parcel has assigned goods or carrier evidence suggesting a separate shipment.
-  An unused empty label can be discarded. A completed order can still need reconciliation.
-  Check the missing goods and payments before acting on a difference. Do not request
-  payment for undelivered goods.
+- To correct the number on the same parcel, use `📦 replace 2/3 <number>`. Using `remove`
+  and adding a new number can leave the original shipment pending reconciliation.
+  Specify the positions when moving a parcel. The service matches known numbers before
+  using the slot. If the old and new numbers are both active, it tracks two parcels.
+  Correcting a number or an earlier receipt alone never records another payment.
+- For cash on delivery, each parcel counts once, after allowing for advances and goods
+  already received. If all labels list positions, only those goods count. Otherwise,
+  delivery of all active parcels can cover the full order unless a missing shipment
+  casts doubt on what arrived. An outage or unknown status preserves earlier evidence
+  of transit. That evidence alone cannot confirm the recipient or delivery.
+- You can discard an unused empty label. If you remove one of several labels with
+  assigned goods, record where those goods went, even before the first scan. Only items
+  still in the agreed order count. Check missing goods, reshipments and payment
+  differences against the receipts, even on completed orders. Do not request payment
+  for undelivered goods.
 - The staff commands have cumulative semantics. 💳 confirms the unpaid part of an agreed
   sale, 💸 with a whole-UAH amount marks the cumulative refund, and 💸 alone returns the
   remaining money held. Repeating a mark leaves the ledger unchanged. A goods or packing

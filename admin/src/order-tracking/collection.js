@@ -24,16 +24,20 @@ function amountForReceipt(sale, { paidKop, adjustmentKop }, { covered, positions
   return portion.totalKop - Math.max(priorKop, paidKop - adjustmentKop);
 }
 
-async function correctReceipt(strapi, context, order, before) {
+async function correctReceipt(strapi, context, order, before, now) {
   const { row, orders: { columns: c }, trx } = context;
   const sale = await currentSale(strapi, context);
   if (!finalPrice(sale?.quote)) return false;
   const current = { ...order, documentId: row[c.documentId], revision: row[c.revision] };
   const entries = (await readPayments(strapi, [current])).get(current.documentId);
   const cod = row[c.paymentMethod] === "cod";
-  const allocation = await receiptAllocation(strapi, trx, current, entries, { before, defer: cod });
+  const allocation = await receiptAllocation(strapi, trx, current, entries, { before, defer: cod, now });
   const { previous, known, pending, fresh } = allocation;
-  if (!previous && !known.length && !fresh.length && !pending.some((parcel) => parcel.uncertain)) return false;
+  if (!previous && !known.length && !fresh.length) {
+    const partialRemoval = pending.some(({ slot }) => slot != null) &&
+      pending.some(({ slot, positions }) => slot == null && positions.length);
+    if (!partialRemoval && !pending.some((parcel) => parcel.uncertain)) return false;
+  }
   // Assigning contents after delivery cannot post cash or count an unpaid portion as settled.
   const defer = cod && fresh.length > 0 && amountForReceipt(sale, paymentTotals(entries), allocation) > 0;
   const receipt = receiptSnapshot(allocation, defer);
@@ -56,10 +60,11 @@ async function recordReceipts(strapi, context, order, complete) {
   const { previous, known, pending, fresh, positions } = allocation;
   if (!fresh.length && isDeepStrictEqual(previous?.parcels ?? [], known)) return;
   // Completing all active labels proves the whole basket only if no allocation contradicts it.
-  const missing = pending.some((parcel) => parcel.positions.length
-    ? parcel.positions.some((position) => !positions.has(position)) : parcel.uncertain);
-  if (complete && !missing && fresh.some((parcel) => !parcel.positions.length)) {
-    for (const { lineId } of sale.quote.lines) positions.add(lineId);
+  if (complete && fresh.some((parcel) => !parcel.positions.length)) {
+    const agreed = new Set(sale.quote.lines.map(({ lineId }) => lineId));
+    const missing = pending.some((parcel) => parcel.positions.length
+      ? parcel.positions.some((position) => agreed.has(position) && !positions.has(position)) : parcel.uncertain);
+    if (!missing) for (const position of agreed) positions.add(position);
   }
   const receipt = receiptSnapshot(allocation);
   const amountKop = row[c.paymentMethod] === "cod" && fresh.length ? amountForReceipt(sale, state.totals, allocation) : 0;

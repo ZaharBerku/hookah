@@ -209,6 +209,26 @@ const verifiedRecipient = ({ carrier, confirmedFor }, key) =>
 
 const dated = (at, now) => Number.isSafeInteger(at) && at > 0 && at <= now;
 const parcelKey = (shipment, key) => hash("sha256", key + ":" + shipment.ttn);
+const inTransit = (observation) => ["accepted", "delivered"].includes(observation?.stage) &&
+  ["matched", "missing"].includes(observation.identity);
+
+function movementAt(shipment, key, now) {
+  const { carrier } = shipment;
+  if (carrier?.recipientKey !== key || !dated(carrier.checkedAt, now)) return null;
+  if (inTransit(carrier)) return carrier.checkedAt;
+  const saved = carrier.earlierMovement ??
+    (carrier.stage === "retry" && inTransit(carrier.lastVerified) ? carrier.lastVerified : null);
+  return saved && dated(saved.checkedAt, carrier.checkedAt) && saved.parcelKey === parcelKey(shipment, key)
+    ? saved.checkedAt : null;
+}
+
+const uncertainContents = (shipment, key, now) => {
+  const { carrier } = shipment;
+  if (["return", "refused", "redirected", "linked"].includes(carrier?.stage)) {
+    return carrier.recipientKey === key && dated(carrier.checkedAt, now);
+  }
+  return movementAt(shipment, key, now) != null;
+};
 
 const buyerObservation = (shipment, key, now) => {
   const carrier = shipment?.carrier;
@@ -230,6 +250,11 @@ const observe = (shipment, order, rows, key, checkedAt) => {
   const confirmedFor = !BLOCKED.has(result.stage) && shipment.confirmedFor === key ? key : null;
   if (!row && result.stage === "mismatch") return { ...shipment, confirmedFor, carrier: result };
   const carrier = { ...result, identity: result.identity ?? null, recipientKey: key, checkedAt };
+  if (!BLOCKED.has(carrier.stage) && !inTransit(carrier)) {
+    // A discarded label may still have goods. This is never a display or handoff observation.
+    const earlier = movementAt(shipment, key, checkedAt);
+    if (earlier != null) carrier.earlierMovement = { parcelKey: parcelKey(shipment, key), checkedAt: earlier };
+  }
   if (result.stage === "retry") {
     const last = buyerObservation(shipment, key, checkedAt);
     if (SETTLED.has(last?.stage) && verifiedRecipient({ carrier: last, confirmedFor }, key)) {
@@ -245,4 +270,4 @@ const observe = (shipment, order, rows, key, checkedAt) => {
 const provenReceipt = (shipment, key) =>
   shipment.carrier.stage === "delivered" && verifiedRecipient(shipment, key);
 
-module.exports = { assess, observe, BLOCKED, SETTLED, buyerObservation, verifiedRecipient, provenReceipt };
+module.exports = { assess, observe, BLOCKED, SETTLED, buyerObservation, verifiedRecipient, provenReceipt, uncertainContents };

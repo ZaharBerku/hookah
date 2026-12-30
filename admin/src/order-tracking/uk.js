@@ -130,8 +130,9 @@ const afterQualifier = (text) => {
   if (/^\s*:/u.test(rest) || landmark.test(suffix) || !/\d/u.test(suffix)) return {};
   return { uncertain: true };
 };
-const typedAlternative = new RegExp(
-  String.raw`[/.]\s*(?=(?:${pickupNoun.source}\s*(?:[№#]|номер)?\s*\d|${orderNumber.source}\s+${pickupNoun.source}(?!\p{L})))`, "iu");
+const typedPickup = String.raw`(?:${pickupNoun.source}\s*(?:[№#]|номер)?\s*\d+|${orderNumber.source}\s+${pickupNoun.source}(?!\p{L}))`;
+const typedAlternative = new RegExp(String.raw`[/.]\s*(?=${typedPickup})`, "iu");
+const adjacentPickups = new RegExp(String.raw`(?<![\p{L}\d])(${typedPickup})\s*${typedAlternative.source}`, "giu");
 const separateDescribedPoint = (value, isOrderCity) => {
   const name = namedPickup.exec(value);
   if (!name) return;
@@ -244,7 +245,7 @@ const orderHeading = (description, isOrderCity) => {
   const described = separateDescribedPoint(unquoted, isOrderCity);
   if (described?.uncertain) return described;
   const numbered = normalizeNumberedPickup(described?.heading ?? unquoted);
-  const value = normalizeOrderPoints(numbered);
+  const value = normalizeOrderPoints(numbered.replace(adjacentPickups, "$1, "));
   let fallback = null;
   for (const { index, 1: label, 3: digits } of value.matchAll(branchNumber)) {
     const before = value.slice(0, index);

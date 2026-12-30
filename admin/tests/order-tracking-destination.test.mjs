@@ -1259,6 +1259,28 @@ test("a slash or sentence boundary introduces only a competing numbered pickup",
   checkDescribedPickup("5 відділення 9.00-18.00 / буд. №8", "5", "warehouse", "8", "9");
 });
 
+test("adjacent typed alternatives keep the first point for comparison without offering consent", () => {
+  for (const separator of [" / ", ". ", ", ", "/"]) {
+    for (const [first, second] of [
+      ["42 відділення", "8 відділення"], ["Відділення №42", "8 поштомат"], ["42 відділення", "Поштомат №8"],
+    ]) {
+      const department = first + separator + second;
+      const recipient = { ...order, department };
+      const primary = { WarehouseRecipientNumber: "42", WarehouseRecipient: "Відділення №42" };
+      assert.equal(provenReceipt(poll(initial, primary, recipient).shipment, recipientKey(recipient)), true, department);
+      for (const fields of [
+        { WarehouseRecipientNumber: "77" }, { WarehouseRecipientNumber: "8" }, { ...primary, WarehouseRecipient: "Поштомат №42" },
+      ]) {
+        const held = poll(initial, fields, recipient);
+        assert.equal(held.shipment.carrier.stage, "mismatch", department);
+        assert.equal(held.review, null, department);
+      }
+    }
+  }
+  checkDescribedPickup("42 відділення. 8 Березня 22", "42", "warehouse", "8", "22");
+  checkDescribedPickup("42 відділення / буд. 8", "42", "warehouse", "8");
+});
+
 test("a branded carrier heading keeps its type without weakening the primary number checks", () => {
   for (const brand of ["НП", "Нової Пошти", "«Новая почта»", "'Новой почты'", '"Нова Пошта"', "Нова пошта"]) {
     for (const [name, kind, opposite] of [["Поштомат", "locker", "Відділення"], ["Отделение", "warehouse", "Поштомат"]]) {

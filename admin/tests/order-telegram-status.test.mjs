@@ -110,3 +110,34 @@ test("formatHeader shows the payment marks between the status and its author", (
   );
   assert.equal(header({ paid: false, refund: null, refundAmount: null }), "👌 Підтверджено · Олег · 14.12 15:30");
 });
+
+test("formatHeader shows the delivery loss after the payment marks", () => {
+  const at = new Date("2026-12-14T13:30:00Z");
+  const loss = "\u21A9\uFE0F доставка назад 180 грн";
+  const header = (payment, extra = {}) => formatHeader({ status: "Скасовано", by: "Олег", at, payment, ...extra });
+  assert.equal(header({ deliveryLoss: 180 }), `❌ Скасовано · ${loss} · Олег · 14.12 15:30`);
+  assert.equal(
+    header({ paid: true, refund: "full", deliveryLoss: 180 }, { reason: "client_refused" }),
+    `❌ Скасовано · клієнт відмовився · 💸 гроші повернуто · ${loss} · Олег · 14.12 15:30`
+  );
+  assert.equal(
+    header({ paid: true, deliveryLoss: 180 }, { status: "Відправлено" }),
+    `📦 Відправлено · 💳 оплачено · ${loss} · Олег · 14.12 15:30`
+  );
+  assert.equal(formatHeader({ status: "Скасовано", payment: { deliveryLoss: 180 } }), `❌ Скасовано · ${loss}`);
+  for (const deliveryLoss of [null, undefined, 0]) {
+    assert.equal(header({ deliveryLoss }), "❌ Скасовано · Олег · 14.12 15:30");
+  }
+});
+
+test("formatHeader drops the author when the labels leave no room for a name", () => {
+  const at = new Date("2026-12-15T08:20:00Z");
+  const payment = { paid: true, refund: "partial", refundAmount: 99999, deliveryLoss: 10000 };
+  const labels = "❌ Скасовано · немає у постачальника · 💳 оплачено · 💸 повернено 99999 грн · \u21A9\uFE0F доставка назад 10000 грн";
+  const header = formatHeader({ status: "Скасовано", by: "Олег", at, reason: "supplier_out", payment });
+  assert.equal(header, `${labels} · 15.12 10:20`);
+  const cut = formatHeader({ status: "Скасовано", by: "x".repeat(50), reason: "supplier_out", payment });
+  assert.equal(cut, `${labels} · ${"x".repeat(HEADER_MAX - labels.length - 3)}`);
+  const roomy = formatHeader({ status: "Скасовано", by: "Олег", at, reason: "supplier_out", payment: { deliveryLoss: 10000 } });
+  assert.ok(roomy.length <= HEADER_MAX && roomy.includes(" · Олег · "), roomy);
+});

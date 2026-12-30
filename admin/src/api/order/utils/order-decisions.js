@@ -1,8 +1,9 @@
 "use strict";
 
-const { PAYMENT_SET, STATUS } = require("./order-uk");
+const { LOSS_SET, PAYMENT_SET, STATUS } = require("./order-uk");
 
 const PAYMENT_MARKS = Object.values(PAYMENT_SET);
+const LOSS_MARKS = Object.values(LOSS_SET);
 const STATUS_MARKS = Object.values(STATUS);
 const CANCELLATION_MARKS = [...STATUS_MARKS, ...PAYMENT_MARKS];
 
@@ -31,11 +32,14 @@ const laterThan = (comment, event, versionChanged = false) => {
   return versionChanged || newerMessage(comment.messageId, event.messageId);
 };
 
-const newerPaymentWhere = (orderId, messageId) => ({
+const newerMarkWhere = (marks) => (orderId, messageId) => ({
   order: { id: orderId },
   messageId: { $gt: messageId },
-  statusSet: { $in: PAYMENT_MARKS },
+  statusSet: { $in: marks },
 });
+
+const newerPaymentWhere = newerMarkWhere(PAYMENT_MARKS);
+const newerLossWhere = newerMarkWhere(LOSS_MARKS);
 
 const decisionQueries = (orderId, messageId, cancelling) => {
   const candidates = [{ statusSet: { $in: cancelling ? CANCELLATION_MARKS : STATUS_MARKS } }];
@@ -89,5 +93,6 @@ const hasNewerDecision = (order, event, expected, { cancelling, comments, change
 };
 
 module.exports = {
-  PAYMENT_MARKS, decisionQueries, hasNewerDecision, laterThan, messageKey, newerMessage, newerPaymentWhere, statusVersion,
+  PAYMENT_MARKS, decisionQueries, hasNewerDecision, laterThan, messageKey, newerLossWhere, newerMessage, newerPaymentWhere,
+  statusVersion,
 };

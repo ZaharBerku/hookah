@@ -17,6 +17,7 @@ const dropPaymentMarks = (data) => {
   delete data.paid;
   delete data.refund;
   delete data.refundAmount;
+  delete data.deliveryLoss;
 };
 
 const syncTracking = async (trx, orderId, previous, data) => {

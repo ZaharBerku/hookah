@@ -1,6 +1,6 @@
 const managed = new Set([
   "statusChangedAt", "statusChangedBy", "statusCommentId", "stockReserved", "originalItems",
-  "paid", "refund", "refundAmount", "notifyClaimedAt", "notifiedAt", "postedAt",
+  "paid", "refund", "refundAmount", "deliveryLoss", "notifyClaimedAt", "notifiedAt", "postedAt",
 ]);
 
 export function orderPatch(initial, data) {

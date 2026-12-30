@@ -45,6 +45,7 @@ const getOrderTable = (strapi) =>
     "paid",
     "refund",
     "refundAmount",
+    "deliveryLoss",
     "order",
     "stockReserved",
     "originalItems",

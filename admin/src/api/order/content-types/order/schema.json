@@ -37,6 +37,11 @@
         "edit": {
           "editable": false
         }
+      },
+      "deliveryLoss": {
+        "edit": {
+          "editable": false
+        }
       }
     }
   },
@@ -162,6 +167,9 @@
       ]
     },
     "refundAmount": {
+      "type": "integer"
+    },
+    "deliveryLoss": {
       "type": "integer"
     },
     "posts": {

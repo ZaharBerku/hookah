@@ -78,6 +78,23 @@ const PAYMENT_REPLIES = {
   postFailed: "Оплату записано, але пост не оновлено.",
 };
 
+const LOSS_EMOJI = "\u21A9";
+const LOSS_MARK = `${LOSS_EMOJI}\uFE0F`;
+const LOSS_HEADER = (amount) => `${LOSS_MARK} доставка назад ${amount} грн`;
+
+const LOSS_REPLIES = {
+  edited: "Доставку назад не змінено, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
+  notAdmin: "Доставку назад можуть записувати лише адміни групи.",
+  invalid:
+    `Не зрозумів команду. Заплатили за доставку неотриманої посилки: ${LOSS_MARK} 180 або ${LOSS_MARK} 180 грн (усе разом, цілі гривні). Зняти позначку: ${LOSS_MARK} ні. Примітку пиши після «грн», без інших чисел.`,
+  tooMuch: (limit) =>
+    `Не записано: сума більша за ${limit} грн. Якщо це номер ТТН чи телефону, напиши лише суму за доставку: ${LOSS_MARK} 180.`,
+  recorded: (amount) => `Записано: доставка назад ${amount} грн.`,
+  remind: `Якщо заплатили за доставку назад, напиши ${LOSS_MARK} і суму.`,
+  failed: retryWarning("запис доставки назад"),
+  postFailed: "Доставку назад записано, але пост не оновлено.",
+};
+
 const PROBLEM = {
   unknown: (n) => `позиції ${n} немає в замовленні`,
   gone: (n) => `позицію ${n} вже прибрано`,
@@ -210,6 +227,9 @@ module.exports = {
   PAYMENT_HEADER,
   PAYMENT_REPLIES,
   PAYMENT_SET,
+  LOSS_EMOJI,
+  LOSS_HEADER,
+  LOSS_REPLIES,
   REFUND,
   PROBLEM,
   describeProblems,

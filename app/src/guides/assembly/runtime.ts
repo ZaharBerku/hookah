@@ -97,12 +97,10 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   const challenge = find<HTMLButtonElement>("button#challenge");
   const reverse = find<HTMLButtonElement>("button#reverse-demo");
   const buttons = [build, quiz, auto, back, advance, stage, challenge, reverse];
-  const revealed = list<HTMLButtonElement>(
-    "button.interactive, .interactive button",
-    buttons.length
-  );
+  const buttonSelector = "button.interactive, .interactive button";
+  const revealed = list<HTMLButtonElement>(buttonSelector, buttons.length);
   if (buttons.some((button) => !revealed.includes(button)))
-    throw new Error("The guide has no matching interactive button");
+    throw new Error(`The guide has no matching ${buttonSelector}`);
 
   list(".piece", parts.length);
   list(".label", parts.length);
@@ -572,6 +570,16 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
       },
       { signal }
     );
+    // Chromium can start scrolling despite touch-action on an SVG group.
+    if (key !== "base") {
+      piece.addEventListener(
+        "touchmove",
+        (event) => {
+          if (drag?.node === piece && event.cancelable) event.preventDefault();
+        },
+        { passive: false, signal }
+      );
+    }
     piece.addEventListener(
       "pointermove",
       (e) => {

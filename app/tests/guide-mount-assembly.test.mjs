@@ -122,6 +122,13 @@ test("assembly validates all controls and their targets before enhancing the fra
       "interactive"
     ],
     [({ root }) => root.found.get(".progress i").pop(), ".progress i"],
+    [
+      ({ root }) => {
+        root.found.get("button.interactive, .interactive button")[0] =
+          new FakeElement();
+      },
+      "button.interactive, .interactive button"
+    ],
     [({ at }) => (at(".toc a").hash = ""), "href"],
     ...[".pin", ".leader", ".tag-button", "text"].map((selector) => [
       ({ labels }) => labels[4].found.delete(selector),
@@ -174,6 +181,38 @@ test("assembly preserves the build stage across a quiz and releases a live drag 
   cleanup();
   assert.equal(captured, null);
   assert.equal(count(), 0);
+});
+
+test("assembly prevents cancelable touch moves only on the piece being dragged", () => {
+  const { root, pieces, count } = fragment();
+  window.matchMedia = () => ({ matches: true });
+  const [shaft, tray] = pieces;
+  shaft.setPointerCapture = () => {};
+  shaft.hasPointerCapture = () => false;
+  const move = (piece, cancelable = true) => {
+    let prevented = false;
+    piece.emit("touchmove", {
+      cancelable,
+      preventDefault: () => (prevented = true)
+    });
+    return prevented;
+  };
+  const cleanup = mount(root, strings);
+  for (const piece of pieces.slice(0, 6))
+    assert.equal(piece.listeners.get("touchmove")?.size, 1);
+  const pointer = { pointerId: 7, isPrimary: true, button: 0 };
+  for (const end of ["pointercancel", "lostpointercapture", "pointerup"]) {
+    assert.equal(move(shaft), false);
+    shaft.emit("pointerdown", pointer);
+    assert.equal(move(shaft), true);
+    assert.equal(move(shaft, false), false);
+    assert.equal(move(tray), false);
+    shaft.emit(end, pointer);
+    assert.equal(move(shaft), false);
+  }
+  cleanup();
+  assert.equal(count(), 0);
+  assert.equal(move(shaft), false);
 });
 
 test("hiding the page pauses autoplay and cleanup cancels the resumed interval and frame", () => {

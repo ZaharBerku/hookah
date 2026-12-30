@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useIntl } from "react-intl";
 import { useDispatch } from "react-redux";
 import { styled } from "styled-components";
@@ -56,6 +56,9 @@ function Settlement({ documentId, revision }) {
   const view = loaded?.revision === revision ? loaded?.view : undefined;
   const [readStatus, setReadStatus] = useState("loading");
   const [refresh, setRefresh] = useState(0);
+  const latestRead = useRef();
+  const [verification, setVerification] = useState();
+  const [denied, setDenied] = useState(false);
   const [kind, setKind] = useState("payment");
   const [amount, setAmount] = useState("");
   const [packing, setPacking] = useState("");
@@ -66,48 +69,55 @@ function Settlement({ documentId, revision }) {
   const [review, setReview] = useState(null);
   const print = (kop) => kop == null ? t("unknown") : formatNumber(kop / 100, { style: "currency", currency: "UAH" });
 
-  useEffect(() => {
-    let active = true;
-    setReadStatus("loading");
+  const read = useCallback((checking = false) => {
+    if (denied) return;
+    const request = { documentId };
+    latestRead.current = request;
+    setReadStatus(checking ? "checking" : "loading");
     setEditing(false);
     setReview(null);
     setRefundKind(undefined);
     setPacking("");
     post(endpoint, { documentId }).then(
       ({ data }) => {
-        if (!active) return;
+        if (request !== latestRead.current) return;
         setLoaded({ revision, view: data.data });
         setReadStatus("ready");
         setNotice((previous) => previous === "saved" ? previous : null);
+        if (checking) setVerification(undefined);
       },
       (error) => {
-        if (!active) return;
+        if (latestRead.current?.documentId !== documentId) return;
         if (paymentIssue(error) === "hidden") {
-          setLoaded({ revision, view: null });
+          setLoaded(undefined);
+          setDenied(true);
           setNotice(null);
-        } else {
+        } else if (request === latestRead.current) {
           setLoaded(undefined);
           setReadStatus("failed");
         }
       }
     );
-    return () => { active = false; };
-  }, [post, documentId, revision, refresh]);
+  }, [post, documentId, revision, denied]);
 
-  if (view === null) return null;
+  useEffect(() => {
+    read();
+    return () => { latestRead.current = undefined; };
+  }, [read, refresh]);
+
+  if (denied) return null;
   const reload = () => {
     setReadStatus("loading");
     setLoaded(undefined);
     setRefresh((count) => count + 1);
   };
-  const verifyWrite = notice === "error" || notice === "stale";
-  if (!view) return (
+  if (!view || verification) return (
     <Flex direction="column" alignItems="stretch" gap={2}>
       {notice === "saved" && <Typography role="status" textColor="success700">{t("saved")}</Typography>}
-      {verifyWrite && <Typography role="alert" textColor="danger600">{t(notice)}</Typography>}
+      {verification && <Typography role="alert" textColor="danger600">{t(verification)}</Typography>}
       {readStatus === "failed" && <Typography role="alert" textColor="danger600">{t("readFailed")}</Typography>}
-      {readStatus === "failed" || (verifyWrite && readStatus !== "loading")
-        ? <Button variant="secondary" type="button" onClick={reload}>{t("reload")}</Button>
+      {readStatus === "failed" || (verification && readStatus !== "checking")
+        ? <Button variant="secondary" type="button" onClick={() => read(!!verification)}>{t("reload")}</Button>
         : <Typography role="status">{t("loading")}</Typography>}
     </Flex>
   );
@@ -153,9 +163,10 @@ function Settlement({ documentId, revision }) {
       const issue = paymentIssue(error);
       if (issue !== "invalid") {
         select("payment");
-        setLoaded(issue === "hidden" ? { revision, view: null } : undefined);
-      }
-      setNotice(issue);
+        setLoaded(undefined);
+        if (issue === "hidden") setDenied(true);
+        else setVerification(issue);
+      } else setNotice(issue);
       return;
     } finally {
       setReview(null);
@@ -241,7 +252,7 @@ function Settlement({ documentId, revision }) {
           <Button type="button" variant="tertiary" onClick={() => setReview(null)} disabled={busy}>{t("cancel")}</Button>
         </>
       ) : (
-        <Button type="button" variant="secondary" disabled={modified || !valid} onClick={() => setReview({
+        <Button type="button" variant="secondary" disabled={busy || modified || !valid} onClick={() => setReview({
           documentId, kind, expectedRevision: view.revision, actionId: crypto.randomUUID(),
           ...(!undo && { amountKop }), ...(kind === "refund" && { packingKop }), ...(choosing && { refundKind }),
         })}>{t("review")}</Button>

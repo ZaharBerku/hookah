@@ -14,6 +14,11 @@ const { outputText } = ts.transpileModule(readFileSync(file, "utf8"), {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 });
 
+const balances = (revision, paidKop = 0) => ({ data: { data: {
+  revision, packing: { personal: true, parcels: [] },
+  money: { collectibleKop: 81500 - paidKop, totalKop: 81500, paidKop, netReceivedKop: paidKop },
+} } });
+
 async function panel(t) {
   const runner = createHookRunner();
   t.after(runner.unmount);
@@ -39,7 +44,9 @@ async function panel(t) {
   };
   const exports = {};
   runInThisContext("(function(require,exports){" + outputText + "\n})")((id) => modules[id], exports);
-  const render = () => runner.render(() => {
+  let revision = 1;
+  const render = (nextRevision = revision) => runner.render(() => {
+    revision = nextRevision;
     const nodes = [];
     function walk(node) {
       if (Array.isArray(node)) return node.forEach(walk);
@@ -48,17 +55,150 @@ async function panel(t) {
       nodes.push({ ...node.props, type: node.type });
       walk(node.props.children);
     }
-    walk(exports.OrderMoney({ documentId: "one", revision: 1 }));
+    walk(exports.OrderMoney({ documentId: "one", revision }));
     return nodes;
   });
   render();
-  requests[0].resolve({ data: { data: {
-    revision: 1, packing: { personal: true }, money: { collectibleKop: 1000, totalKop: 1000, paidKop: 0 },
-  } } });
+  requests[0].resolve(balances(1));
   await flush();
   const submit = () => render().find(({ type }) => type === "packing").submit("checkContents");
-  return { requests, render, submit };
+  const pay = () => {
+    const input = render().find(({ type }) => type === "input");
+    assert.equal(input.disabled, false);
+    input.onChange({ target: { value: "65.25" } });
+    const review = render().find(({ children }) => children === "review");
+    assert.equal(review.disabled, false);
+    review.onClick();
+    return render().find(({ children }) => children === "confirm").onClick();
+  };
+  return { requests, render, submit, pay };
 }
+
+function assertVerification(nodes, issue, pending = false) {
+  assert.ok(nodes.some(({ children, role }) => children === issue && role === "alert"));
+  assert.equal(nodes.some(({ type, tag }) => type === "input" || type === "packing" || tag === "dd"), false);
+  const buttons = nodes.filter(({ type }) => type === "button");
+  assert.deepEqual(buttons.map(({ children }) => children), pending ? [] : ["reload"]);
+  assert.equal(nodes.some(({ children }) => children === "loading"), pending);
+  return buttons[0];
+}
+
+for (const [status, issue, readFirst] of [[503, "error", false], [409, "stale", true]]) {
+  test(`an automatic read finishing ${readFirst ? "before" : "after"} a ${status} write cannot verify it`, async (t) => {
+    const { requests, render, pay } = await panel(t);
+    const payment = pay();
+    render(2);
+    const automatic = requests[2];
+    assert.deepEqual(automatic.body, { documentId: "one" });
+    if (readFirst) {
+      automatic.resolve(balances(2, 6525));
+      await flush();
+      assert.equal(render().some(({ type, disabled }) => type === "button" && !disabled), false);
+    }
+    requests[1].reject({ response: { status } });
+    await payment;
+    if (!readFirst) {
+      automatic.resolve(balances(2, 6525));
+      await flush();
+    }
+    assertVerification(render(), issue);
+    render(3);
+    requests[3].resolve(balances(3, 6525));
+    await flush();
+    assertVerification(render(), issue).onClick();
+    assertVerification(render(), issue, true);
+    assert.deepEqual(requests[4].body, { documentId: "one" });
+    requests[4].reject({ status: 503 });
+    await flush();
+    const failed = render();
+    assert.ok(failed.some(({ children }) => children === "readFailed"));
+    assertVerification(failed, issue).onClick();
+    assertVerification(render(), issue, true);
+    assert.deepEqual(requests[5].body, { documentId: "one" });
+    requests[5].resolve(balances(3, 6525));
+    await flush();
+    assert.ok(render().some(({ tag, children }) => tag === "dd" && children === "749.75"));
+    const next = pay();
+    assert.equal(requests[6].body.expectedRevision, 3);
+    assert.equal(requests[6].body.amountKop, 6525);
+    assert.notEqual(requests[6].body.actionId, requests[1].body.actionId);
+    requests[6].resolve(balances(4, 13050));
+    await next;
+    assert.ok(render().some(({ children, role }) => children === "saved" && role === "status"));
+  });
+}
+
+test("a pending automatic read cannot delay or replace an explicit payment check", async (t) => {
+  const { requests, render, pay } = await panel(t);
+  const payment = pay();
+  render(2);
+  requests[1].reject(new Error("lost"));
+  await payment;
+  assertVerification(render(), "error").onClick();
+  assertVerification(render(), "error", true);
+  requests[2].resolve(balances(2));
+  await flush();
+  assertVerification(render(), "error", true);
+  render(3);
+  requests[3].resolve(balances(2));
+  requests[4].resolve(balances(3, 6525));
+  await flush();
+  assertVerification(render(), "error");
+  render(2);
+  requests[5].resolve(balances(3, 6525));
+  await flush();
+  assertVerification(render(), "error");
+});
+
+test("a denied automatic read hides a concurrent explicit check even if it succeeds", async (t) => {
+  const { requests, render, pay } = await panel(t);
+  const payment = pay();
+  render(2);
+  requests[1].reject({ status: 503 });
+  await payment;
+  assertVerification(render(), "error").onClick();
+  assertVerification(render(), "error", true);
+  requests[2].reject({ status: 404 });
+  await flush();
+  assert.deepEqual(render(), []);
+  requests[3].resolve(balances(2, 6525));
+  await flush();
+  assert.deepEqual(render(), []);
+});
+
+test("a denied write hides the panel even when a newer document read succeeds late", async (t) => {
+  const { requests, render, pay } = await panel(t);
+  const payment = pay();
+  render(2);
+  requests[1].reject({ status: 401 });
+  await payment;
+  assert.deepEqual(render(), []);
+  requests[2].resolve(balances(2));
+  await flush();
+  assert.deepEqual(render(), []);
+});
+
+test("a denied automatic read keeps a late payment acknowledgement hidden", async (t) => {
+  const { requests, render, pay } = await panel(t);
+  const payment = pay();
+  render(2);
+  requests[2].reject({ status: 403 });
+  await flush();
+  assert.deepEqual(render(), []);
+  requests[1].resolve(balances(2, 6525));
+  await payment;
+  assert.deepEqual(render(), []);
+});
+
+test("an invalid payment keeps the amount editable without reconciliation", async (t) => {
+  const { requests, render, pay } = await panel(t);
+  const payment = pay();
+  requests[1].reject({ status: 400 });
+  await payment;
+  const invalid = render();
+  assert.ok(invalid.some(({ children }) => children === "invalid"));
+  assert.ok(invalid.some(({ type, value, disabled }) => type === "input" && value === "65.25" && !disabled));
+});
 
 test("a confirmed record stays successful while rereading, a failed read offers only a read retry", async (t) => {
   const { requests, render, submit } = await panel(t);

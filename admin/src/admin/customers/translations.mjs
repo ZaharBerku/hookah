@@ -61,6 +61,7 @@ const en = {
   requests: "History requests",
   results: "Search results",
   none: "No customers found.",
+  activeNone: "No active customers found.",
   empty: "No open requests.",
   load: "Loading…",
   error: "Could not load the latest information. Try again.",
@@ -74,6 +75,7 @@ const en = {
   open: "Review",
   openOwner: "View owner of order #{number}",
   blocked: "Account blocked. You can only revoke access.",
+  unconfirmed: "Email unconfirmed. You can only revoke access.",
   backToRequest: "Back to request",
   back: "Back to list",
   noClaim: "No open history request for this customer.",
@@ -84,6 +86,7 @@ const en = {
   select: "Select only the purchases supported by the same evidence. Review flagged purchases one at a time.",
   selected: "Selected purchases",
   legacyNumber: "Order number for an old phone format",
+  legacyMissing: "No additional order with an old phone format found. Check the order number.",
   lookup: "Find order",
   reason: "Evidence or reason",
   choose: "Choose a reason",
@@ -108,6 +111,7 @@ const en = {
   name: "Check the buyer’s name",
   recipient: "Different recipient",
   owned: "Already assigned. Cannot approve.",
+  guest: "Guest access is active. Approval will end it.",
   revoked: "Access previously revoked",
   individual: "Review individually",
   accountCheck: "Check the sign-in email and buyer’s details before granting access.",
@@ -179,6 +183,7 @@ const uk = {
   requests: "Запити на історію",
   results: "Результати пошуку",
   none: "Клієнтів не знайдено.",
+  activeNone: "Активних клієнтів не знайдено.",
   empty: "Немає відкритих запитів.",
   load: "Завантаження…",
   error: "Не вдалося отримати актуальні дані. Спробуйте ще раз.",
@@ -192,6 +197,7 @@ const uk = {
   open: "Перевірити",
   openOwner: "Показати власника замовлення №{number}",
   blocked: "Акаунт заблоковано. Можна лише відкликати доступ.",
+  unconfirmed: "Пошту не підтверджено. Можна лише відкликати доступ.",
   backToRequest: "До запиту",
   back: "До списку",
   noClaim: "У цього клієнта немає відкритого запиту на історію.",
@@ -202,6 +208,7 @@ const uk = {
   select: "Виберіть лише покупки, які підтверджує той самий доказ. Позначені замовлення звіряйте окремо.",
   selected: "Вибрані покупки",
   legacyNumber: "Номер замовлення зі старим форматом телефону",
+  legacyMissing: "Серед замовлень зі старим форматом телефону немає такого, яке можна додати. Перевірте номер замовлення.",
   lookup: "Знайти замовлення",
   reason: "Підстава рішення",
   choose: "Виберіть підставу",
@@ -226,6 +233,7 @@ const uk = {
   name: "Звірте ім’я покупця",
   recipient: "Інший отримувач",
   owned: "Уже є власник. Погодити не можна.",
+  guest: "Є активний гостьовий доступ. Після погодження гість втратить доступ.",
   revoked: "Доступ раніше відкликали",
   individual: "Перевірити окремо",
   accountCheck: "Перед наданням доступу звірте пошту для входу й дані покупця.",
@@ -237,5 +245,8 @@ const uk = {
 const prefix = (messages) => Object.fromEntries(Object.entries(messages).map(([key, value]) => ["customers." + key, value]));
 export const translations = { en: prefix(en), uk: prefix(uk) };
 export const message = (key) => ({ id: "customers." + key, defaultMessage: en[key] });
-export const problem = (error) =>
-  ({ 403: "denied", 404: "disabled", 409: "changed" })[error?.status ?? error?.response?.status] || "error";
+export const problem = (error) => {
+  const status = error?.status ?? error?.response?.status;
+  if (status === 404 && error?.response?.data?.error?.code === "LEGACY_NOT_FOUND") return "legacyMissing";
+  return ({ 403: "denied", 404: "disabled", 409: "changed" })[status] || "error";
+};

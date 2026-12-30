@@ -76,7 +76,7 @@ test("a concrete old order needs individual review, without including arbitrary 
   const { claim } = await buyer.detail();
   assert.deepEqual(claim.orders.map((o) => o.number), [exact.id]);
   const lookup = (number) => app.admin("lookup", { claimId: claim.claimId, expectedRevision: claim.revision, number });
-  assert.equal((await lookup(other.id)).status, 409);
+  assert.equal((await lookup(other.id)).status, 404);
   assert.equal((await lookup(old.id)).status, 200);
   const latest = (await buyer.detail()).claim;
   assert.ok(latest.orders.find((o) => o.number === old.id).individual);
@@ -84,6 +84,121 @@ test("a concrete old order needs individual review, without including arbitrary 
   await app.staff("decide", decision(latest, [old], "approve", "cod_buyer"));
   assert.equal((await app.right(old)).access, "view");
   assert.equal((await app.right(exact)).customerId, null);
+});
+
+test("a legacy lookup miss preserves the current selection and differs from a stale review", async () => {
+  const { problem } = await import("../src/admin/customers/translations.mjs");
+  const reviewer = await role("Archive lookup", read, archive);
+  const buyer = await app.buyer("+380671005120");
+  const order = await app.legacy("+380671005120");
+  await buyer.review();
+  const { claim } = await buyer.detail();
+  const lookup = (expectedRevision) => app.admin("lookup", {
+    claimId: claim.claimId, expectedRevision, number: order.id + 1000,
+  }, reviewer);
+  const issue = ({ status, body }) => problem({ status, response: { data: body } });
+  const missing = await lookup(claim.revision);
+  assert.equal(missing.status, 404);
+  assert.equal(issue(missing), "legacyMissing");
+  assert.equal(issue(await lookup(claim.revision - 1)), "changed");
+  assert.deepEqual((await buyer.detail()).claim, claim);
+  assert.deepEqual((await buyer.read()).orders, []);
+  await app.staff("decide", decision(claim, [order]), reviewer);
+});
+
+test("a manually found owner disputes the whole same-name group until revocation, even after rejection", async () => {
+  const reviewer = await role("Mixed archive", read, archive);
+  const reader = await role("Mixed directory", read);
+  const owner = await app.buyer("+380671005121");
+  const old = await app.legacy("3800671005121");
+  const lookup = (claim) => app.staff("lookup", {
+    claimId: claim.claimId, expectedRevision: claim.revision, number: old.id,
+  }, reviewer);
+  await owner.review();
+  await lookup((await owner.detail()).claim);
+  await app.staff("decide", decision((await owner.detail()).claim, [old]), reviewer);
+  await owner.patch({ phone: "+380671005122" });
+  const phone = "+380671005123";
+  const exact = [await app.legacy(phone), await app.legacy(phone), await app.legacy(phone)];
+  const buyer = await app.buyer(phone);
+  assert.deepEqual((await buyer.review()).body, { accepted: true });
+  const baseline = await buyer.read();
+  const { customerId, claim: initial } = await buyer.detail();
+  const inspect = async () => (await app.staff("detail", { customerId }, reviewer)).claim;
+  const deny = async (claim, orders) => {
+    assert.equal((await app.admin("decide", decision(claim, orders), reviewer)).status, 409);
+  };
+  assert.ok(initial.orders.every((row) => !row.individual));
+  await lookup(initial);
+  const mixed = await inspect();
+  const disputed = mixed.orders.find((row) => row.number === old.id);
+  assert.equal(disputed.ownerId, (await owner.detail()).customerId);
+  assert.equal((await app.admin("detail", { customerId: disputed.ownerId }, reader)).status, 403);
+  await deny(initial, [exact[0]]);
+  await deny(mixed, [old]);
+  await deny(mixed, exact.slice(0, 2));
+  assert.deepEqual(await buyer.read(), baseline);
+  assert.ok(mixed.orders.every((row) => row.individual && row.conflicts.includes("shared")));
+  assert.deepEqual(mixed.orders.filter((row) => row.conflicts.includes("legacy")).map((row) => row.number), [old.id]);
+  await app.staff("decide", decision(mixed, [exact[0]]), reviewer);
+  await app.staff("decide", decision(await inspect(), [old], "reject", "conflict"), reviewer);
+  const remaining = await inspect();
+  assert.deepEqual(remaining.orders.map((row) => row.number), exact.slice(1).map((row) => row.id));
+  assert.ok(remaining.orders.every((row) => row.individual && row.conflicts.includes("shared")));
+  await deny(remaining, exact.slice(1));
+  await deny(remaining, [old]);
+  assert.deepEqual((await owner.read()).orders.map((row) => row.number), [old.id]);
+  assert.deepEqual((await buyer.read()).orders.map((row) => row.number), [exact[0].id]);
+  await app.staff("revoke", {
+    orderId: old.documentId, expectedRevision: (await app.right(old)).revision, reason: "wrong_owner",
+  }, reviewer);
+  await deny(remaining, [exact[1]]);
+  const clear = await inspect();
+  assert.ok(clear.orders.every((row) => !row.individual));
+  await app.staff("decide", decision(clear, exact.slice(1)), reviewer);
+  assert.deepEqual((await owner.read()).orders, []);
+  assert.equal((await app.right(old)).access, "revoked");
+  assert.equal((await buyer.read()).orders.length, 3);
+});
+
+test("a live guest grant is flagged individually and its expiry invalidates a pending decision", async () => {
+  const phone = "+380 67 100 51 24";
+  const attempt = await app.prepare({ phone });
+  const { ref } = await attempt.submit();
+  const buyer = await app.buyer(phone);
+  await buyer.review();
+  const { claim } = await buyer.detail();
+  assert.deepEqual(claim.orders[0].conflicts, ["guest"]);
+  assert.ok(claim.orders[0].individual);
+  assert.deepEqual((await buyer.read()).orders, []);
+  assert.equal((await buyer.read(attempt.guest)).eligible[0].ref, ref);
+  await app.f.db("order_sessions").where({ session_digest: attempt.guest }).update({ expires_at: Date.now() - 1 });
+  assert.equal((await app.admin("decide", decision(claim, claim.orders))).status, 409);
+  const latest = (await buyer.detail()).claim;
+  assert.deepEqual(latest.orders[0].conflicts, []);
+  assert.ok(latest.revision > claim.revision);
+  assert.deepEqual((await buyer.read(attempt.guest)).eligible, []);
+});
+
+test("missing surnames do not create a conflict but a different known surname survives partial review", async () => {
+  const phone = "+380671005125";
+  const buyer = await app.buyer(phone);
+  const first = await app.legacy(phone, { last_name: null });
+  const second = await app.legacy(phone);
+  await buyer.review();
+  const clean = (await buyer.detail()).claim;
+  assert.ok(clean.orders.every((row) => !row.individual));
+  await app.staff("decide", decision(clean, [first, second]));
+  const different = await app.legacy(phone, { last_name: "Other" });
+  await app.legacy(phone, { last_name: null });
+  await app.legacy(phone);
+  await buyer.review();
+  const mixed = (await buyer.detail()).claim;
+  assert.ok(mixed.orders.every((row) => row.conflicts.includes("name")));
+  await app.staff("decide", decision(mixed, [different], "reject", "insufficient"));
+  const remaining = (await buyer.detail()).claim;
+  assert.ok(remaining.orders.every((row) => row.conflicts.includes("name")));
+  assert.equal((await app.admin("decide", decision(remaining, remaining.orders))).status, 409);
 });
 
 test("conflicting names and a different recipient require separate decisions", async () => {
@@ -191,6 +306,27 @@ test("blocked owners remain reviewable for revocation only", async () => {
   assert.equal((await app.right(order)).access, "revoked");
   assert.equal((await users.findOne({ where: { email: owner.email } })).blocked, true);
   assert.equal((await app.admin("revoke", revoke, reviewer)).status, 409);
+});
+
+test("an unconfirmed owner can still lose a disputed grant without reopening the directory or approvals", async () => {
+  const phone = "+380671005126";
+  const order = await app.legacy(phone);
+  const pending = await app.legacy(phone);
+  const owner = await app.buyer(phone);
+  await owner.review();
+  await app.staff("decide", decision((await owner.detail()).claim, [order]));
+  const { customerId, claim } = await owner.detail();
+  const reviewer = await role("Unconfirmed disputes", read, archive);
+  await app.strapi.db.query(USER).update({ where: { email: owner.email }, data: { confirmed: false } });
+  assert.deepEqual((await app.staff("search", { query: phone }, reviewer)).customers, []);
+  assert.equal((await app.admin("decide", decision(claim, [pending]), reviewer)).status, 409);
+  const card = await app.staff("detail", { customerId }, reviewer);
+  assert.ok(card.customer.unconfirmed);
+  assert.equal(card.claim, null);
+  assert.equal((await owner.history("read")).status, 401);
+  await app.staff("revoke", { orderId: order.documentId, expectedRevision: card.orders[0].revision, reason: "dispute" }, reviewer);
+  assert.equal((await app.right(order)).access, "revoked");
+  assert.equal((await app.admin("detail", { customerId }, reviewer)).status, 409);
 });
 
 test("price permissions are independent, checked on both sides of a change and refreshed on every request", async () => {

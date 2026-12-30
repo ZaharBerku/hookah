@@ -25,6 +25,8 @@ function Decision({ claim, busy, save, openOwner }) {
   const [selection, setSelection] = useState([]);
   const [reason, setReason] = useState("");
   const [number, setNumber] = useState("");
+  const [missing, setMissing] = useState(false);
+  const validNumber = /^[1-9]\d*$/.test(number) && Number.isSafeInteger(Number(number));
   const selected = claim.orders.filter((row) => selection.includes(row.documentId));
   const individual = selected.some((row) => row.individual);
   const approve = proofs.includes(reason);
@@ -33,9 +35,12 @@ function Decision({ claim, busy, save, openOwner }) {
   const submit = () => save("decide", {
     ...version, orderIds: selection, decision: approve ? "approve" : "reject", reason,
   });
-  const lookup = (event) => {
+  const lookup = async (event) => {
     event.preventDefault();
-    if (/^[1-9]\d*$/.test(number)) save("lookup", { ...version, number: Number(number) });
+    if (!validNumber || busy) return;
+    setMissing(false);
+    const issue = await save("lookup", { ...version, number: Number(number) });
+    if (issue === "legacyMissing") setMissing(true);
   };
   return (
     <Flex direction="column" alignItems="stretch" gap={4} background="neutral0" padding={5} hasRadius>
@@ -89,13 +94,14 @@ function Decision({ claim, busy, save, openOwner }) {
       <form onSubmit={lookup}>
         <Flex alignItems="flex-end" gap={3} wrap="wrap">
           <Box style={{ flex: "1 1 24rem", minWidth: 0 }}>
-            <Field.Root name="legacyNumber">
+            <Field.Root name="legacyNumber" error={missing && t("legacyMissing")}>
               <Field.Label>{t("legacyNumber")}</Field.Label>
               <TextInput value={number} inputMode="numeric" autoComplete="off" disabled={busy}
-                onChange={(event) => setNumber(event.target.value.trim())} />
+                onChange={(event) => { setMissing(false); setNumber(event.target.value.trim()); }} />
+              <Field.Error role="alert" />
             </Field.Root>
           </Box>
-          <Button type="submit" size="L" variant="secondary" disabled={busy || !/^[1-9]\d*$/.test(number)}>{t("lookup")}</Button>
+          <Button type="submit" size="L" variant="secondary" disabled={busy || !validNumber}>{t("lookup")}</Button>
         </Flex>
       </form>
     </Flex>
@@ -142,7 +148,7 @@ export function ClaimsPanel({ result, busy, save, openOwner }) {
     <>
       {result.claim ? (
         <Decision claim={result.claim} busy={busy} save={save} openOwner={openOwner} />
-      ) : !result.customer.blocked && <Typography>{formatMessage(message("noClaim"))}</Typography>}
+      ) : !result.customer.blocked && !result.customer.unconfirmed && <Typography>{formatMessage(message("noClaim"))}</Typography>}
       <Granted orders={result.orders} busy={busy} save={save} />
     </>
   );

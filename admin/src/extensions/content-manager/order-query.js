@@ -31,14 +31,16 @@ function search(query, schema, fields) {
   if (!value) return;
   if (typeof value !== "string") deny();
   const conditions = [];
+  const numeric = Number.isFinite(Number(value));
   for (const key of fields) {
     const attribute = schema.attributes[key];
     if (!attribute || attribute.searchable === false) continue;
-    if (["string", "text", "enumeration", "uid", "email"].includes(attribute.type)) {
+    if (["string", "text", "enumeration", "uid", "email"].includes(attribute.type) ||
+      (numeric && ["integer", "biginteger", "decimal", "float"].includes(attribute.type))) {
       conditions.push({ [key]: { $containsi: value } });
     }
   }
-  if (/^\d+$/.test(value) && Number(value) <= 2147483647) conditions.push({ id: { $eq: Number(value) } });
+  if (/^\d+$/.test(value)) conditions.push({ id: { $containsi: value } });
   const clause = conditions.length ? { $or: conditions } : { id: { $eq: -1 } };
   query.filters = query.filters ? { $and: [query.filters, clause] } : clause;
 }

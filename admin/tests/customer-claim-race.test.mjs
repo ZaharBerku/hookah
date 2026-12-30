@@ -173,6 +173,30 @@ test("a newly owned exact match changes the review without extending the candida
   assert.deepEqual((await buyer.read()).orders, []);
 });
 
+test("an owner added to a legacy row invalidates a stale individual approval even on an already shared phone", async () => {
+  const phone = "+380671004315";
+  const old = await app.legacy("3800671004315");
+  const exact = await app.legacy(phone);
+  const first = await app.buyer(phone);
+  const other = await app.buyer(phone);
+  const review = async (customer) => {
+    await customer.review();
+    const { claim } = await customer.detail();
+    await app.staff("lookup", { claimId: claim.claimId, expectedRevision: claim.revision, number: old.id });
+    return (await customer.detail()).claim;
+  };
+  const pending = await review(first);
+  assert.ok(pending.orders.every((row) => row.conflicts.includes("shared")));
+  await app.staff("decide", decision(await review(other), [old]));
+  assert.equal((await app.admin("decide", decision(pending, [exact]))).status, 409);
+  assert.deepEqual((await first.read()).orders, []);
+  const refreshed = (await first.detail()).claim;
+  assert.ok(refreshed.revision > pending.revision);
+  await app.staff("decide", decision(refreshed, [exact]));
+  assert.deepEqual((await first.read()).orders.map((row) => row.number), [exact.id]);
+  assert.deepEqual((await other.read()).orders.map((row) => row.number), [old.id]);
+});
+
 test("a conflict on another candidate invalidates a stale single approval", async () => {
   const phone = "+380671004313";
   const order = await app.legacy(phone);

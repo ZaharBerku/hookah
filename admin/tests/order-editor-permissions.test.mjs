@@ -271,6 +271,17 @@ test("order search only matches fields the role may read across the list", async
   assert.ok((await search(clerk, PROCESSING)).includes(id));
 });
 
+test("numeric search keeps order number fragments and restricts amount matches to readable fields", async (t) => {
+  const number = 7354026;
+  await app.f.insertOrder({ id: number, name: "Buyer", status: DONE, order: [], refund_amount: 81293 });
+  t.after(() => app.f.orders().where({ id: number }).delete());
+  const search = async (actor, text) => (await request(actor, "GET", orders + "?_q=" + text)).results.map((row) => row.id);
+  const refunds = await staff("Refund review", [permission(ORDER_UID, "read", ["orderStatus", "refundAmount"])]);
+  assert.ok((await search(clerk, "5402")).includes(number));
+  assert.ok(!(await search(clerk, "8129")).includes(number));
+  assert.ok((await search(refunds, "8129")).includes(number));
+});
+
 test("order filters and sort respect visible fields including orders linked to a comment", async () => {
   const { id, documentId } = await checkout();
   const note = await app.strapi.documents(ORDER_COMMENT_UID).create({ data: { order: documentId, text: "Test note" } });

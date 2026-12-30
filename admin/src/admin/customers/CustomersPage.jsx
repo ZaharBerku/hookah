@@ -19,6 +19,7 @@ function Customer({ customer }) {
         {[customer.name, customer.lastName, customer.phone].filter(Boolean).join(" ")}
       </Typography>
       {customer.blocked && <Typography textColor="warning700">{formatMessage(message("blocked"))}</Typography>}
+      {customer.unconfirmed && <Typography textColor="warning700">{formatMessage(message("unconfirmed"))}</Typography>}
     </Flex>
   );
 }
@@ -63,15 +64,18 @@ function Directory({ canReview, canReviewProducts }) {
     setNotice(null);
     try {
       await post("/customers/" + operation, input);
-      show(filter, selected);
+      const lastGrant = operation === "revoke" && result.customer.unconfirmed && result.orders.length === 1;
+      show(filter, lastGrant ? selected.previous : selected);
       setNotice("saved");
     } catch (failure) {
-      if (problem(failure) === "changed" && (selected?.pricing || filter.products)) {
+      const issue = problem(failure);
+      if (operation === "lookup" && issue === "legacyMissing") return issue;
+      if (issue === "changed" && (selected?.pricing || filter.products)) {
         show(filter, selected);
         setNotice("priceChanged");
       } else {
         setResult(null);
-        setError(problem(failure));
+        setError(issue);
       }
     } finally {
       setSaving(false);
@@ -130,7 +134,7 @@ function Directory({ canReview, canReviewProducts }) {
       ) : (
         <Flex direction="column" alignItems="stretch" gap={3}>
           <Typography tag="h2" variant="beta">{t(filter.query ? "results" : "requests")}</Typography>
-          {!result.customers.length && <Typography>{t(filter.query ? "none" : "empty")}</Typography>}
+          {!result.customers.length && <Typography>{t(!filter.query ? "empty" : result.canReview ? "none" : "activeNone")}</Typography>}
           {result.customers.map((customer) => (
             <Flex key={customer.customerId} wrap="wrap" gap={3} justifyContent="space-between" background="neutral0" padding={4} hasRadius>
               <Customer customer={customer} />

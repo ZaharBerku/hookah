@@ -91,8 +91,12 @@ const ModalComponent: FC<ModalComponentType> = ({
         onClick={() => onClose && onClose()}
         className={clsx(
           sheet
-            ? "fixed inset-x-0 bottom-[var(--keyboard-inset,0px)] [--sheet-height:min(90dvh,var(--visible-height,90dvh))] flex justify-center items-end z-[1001] transition-[bottom,height] duration-200 ease-out motion-reduce:transition-none md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-full md:items-center md:px-4 md:-translate-x-1/2 md:-translate-y-1/2"
+            ? "fixed inset-x-0 bottom-[var(--keyboard-inset,0px)] [--sheet-height:min(90dvh,var(--visible-height,90dvh))] flex justify-center items-end z-[1001] transition-[bottom,top,height] duration-200 ease-out motion-reduce:transition-none md:inset-x-auto md:bottom-auto md:left-1/2 md:w-full md:items-center md:px-4 md:-translate-x-1/2 md:-translate-y-1/2"
             : "fixed left-1/2 top-1/2 w-full flex justify-center items-center px-4 -translate-x-1/2 -translate-y-1/2 z-[1001]",
+          sheet &&
+            (avoidKeyboard
+              ? "md:top-[calc(100dvh_-_var(--keyboard-inset,0px)_-_var(--visible-height,100dvh)_/_2)]"
+              : "md:top-1/2"),
           classes?.wrapper
         )}
       >

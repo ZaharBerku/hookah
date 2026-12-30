@@ -107,6 +107,7 @@ test("a sheet follows the keyboard only when it is open and asks for it", () => 
     wrapper.props.className,
     /bottom-\[var\(--keyboard-inset,0px\)\]/
   );
+  assert.doesNotMatch(wrapper.props.className, /md:top-1\/2/);
 
   assert.equal(loadModal()({ open: true }).call[1], false);
   assert.equal(
@@ -119,23 +120,20 @@ test("a sheet follows the keyboard only when it is open and asks for it", () => 
   );
 });
 
-const mountInset = ({ mobile = true } = {}) => {
+const mountInset = () => {
   const runner = createHookRunner();
   const { useKeyboardInset } = createLoader({ react: runner.react })(
     `${src}hooks/useKeyboardInset.ts`
   );
   const listeners = new Map();
-  const target = (name) => ({
-    addEventListener: (type, fn) => listeners.set(`${name}:${type}`, fn),
-    removeEventListener: (type) => listeners.delete(`${name}:${type}`)
-  });
   const viewport = {
     height: 699,
     offsetTop: 0,
     scale: 1,
-    ...target("viewport")
+    addEventListener: (type, fn) =>
+      listeners.set(type, (listeners.get(type) ?? new Set()).add(fn)),
+    removeEventListener: (type, fn) => listeners.get(type)?.delete(fn)
   };
-  const media = { matches: mobile, ...target("media") };
   const style = new Map();
   const ref = {
     current: {
@@ -146,18 +144,16 @@ const mountInset = ({ mobile = true } = {}) => {
     }
   };
   const previous = globalThis.window;
-  globalThis.window = {
-    innerHeight: 699,
-    visualViewport: viewport,
-    matchMedia: () => media
-  };
-  runner.render(() => useKeyboardInset(ref, true));
+  globalThis.window = { innerHeight: 699, visualViewport: viewport };
+  const render = (active) => runner.render(() => useKeyboardInset(ref, active));
+  render(true);
   return {
     viewport,
-    media,
     style,
-    listeners,
-    fire: (name) => listeners.get(name)(),
+    render,
+    listening: () =>
+      [...listeners.values()].reduce((count, set) => count + set.size, 0),
+    fire: (type) => listeners.get(type).forEach((fn) => fn()),
     unmount: () => {
       runner.unmount();
       globalThis.window = previous;
@@ -165,7 +161,7 @@ const mountInset = ({ mobile = true } = {}) => {
   };
 };
 
-test("the sheet wrapper gets the keyboard inset as the viewport changes and loses it on close", () => {
+test("the sheet wrapper gets the keyboard inset as the viewport changes", () => {
   const inset = mountInset();
   assert.deepEqual(Object.fromEntries(inset.style), {
     "--keyboard-inset": "0px",
@@ -173,27 +169,39 @@ test("the sheet wrapper gets the keyboard inset as the viewport changes and lose
   });
 
   inset.viewport.height = 369;
-  inset.fire("viewport:resize");
+  inset.fire("resize");
   assert.deepEqual(Object.fromEntries(inset.style), {
     "--keyboard-inset": "330px",
     "--visible-height": "369px"
   });
 
   inset.viewport.offsetTop = 30;
-  inset.fire("viewport:scroll");
+  inset.fire("scroll");
   assert.equal(inset.style.get("--keyboard-inset"), "300px");
 
-  inset.media.matches = false;
-  inset.fire("media:change");
+  inset.viewport.scale = 2;
+  inset.fire("resize");
   assert.equal(inset.style.size, 0);
 
-  inset.media.matches = true;
-  inset.fire("media:change");
-  assert.equal(inset.style.size, 2);
+  inset.unmount();
+});
+
+test("a closed sheet stops following the viewport and a reopened one follows it again", () => {
+  const inset = mountInset();
+  assert.equal(inset.listening(), 2);
+
+  inset.render(false);
+  assert.equal(inset.style.size, 0);
+  assert.equal(inset.listening(), 0);
+
+  inset.viewport.height = 369;
+  inset.render(true);
+  assert.equal(inset.style.get("--keyboard-inset"), "330px");
+  assert.equal(inset.listening(), 2);
 
   inset.unmount();
   assert.equal(inset.style.size, 0);
-  assert.equal(inset.listeners.size, 0);
+  assert.equal(inset.listening(), 0);
 });
 
 const { visibleArea } = createLoader({ react: {} })(
@@ -202,22 +210,17 @@ const { visibleArea } = createLoader({ react: {} })(
 
 test("the keyboard inset is the part of the layout hidden below the visible area", () => {
   const closed = { layoutHeight: 699, height: 699, offsetTop: 0, scale: 1 };
-  assert.deepEqual(visibleArea(closed, true), { inset: 0, height: 699 });
+  assert.deepEqual(visibleArea(closed), { inset: 0, height: 699 });
 
   const open = { ...closed, height: 369 };
-  assert.deepEqual(visibleArea(open, true), { inset: 330, height: 369 });
-  assert.deepEqual(visibleArea({ ...open, offsetTop: 100 }, true), {
+  assert.deepEqual(visibleArea(open), { inset: 330, height: 369 });
+  assert.deepEqual(visibleArea({ ...open, offsetTop: 100 }), {
     inset: 230,
     height: 369
   });
-  assert.deepEqual(visibleArea({ ...open, offsetTop: 400 }, true), {
+  assert.deepEqual(visibleArea({ ...open, offsetTop: 400 }), {
     inset: 0,
     height: 369
   });
-});
-
-test("a zoomed page or a desktop layout gets no keyboard inset", () => {
-  const open = { layoutHeight: 699, height: 369, offsetTop: 0, scale: 1 };
-  assert.equal(visibleArea({ ...open, scale: 2 }, true), null);
-  assert.equal(visibleArea(open, false), null);
+  assert.equal(visibleArea({ ...open, scale: 2 }), null);
 });

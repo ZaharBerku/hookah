@@ -1,0 +1,222 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { test } from "node:test";
+
+import { FakeElement, FakeTarget, installPage } from "./support/fake-dom.mjs";
+import { createLoader, src } from "./support/load-tsx.mjs";
+
+const { mount } = createLoader({})(resolve(src, "guides/assembly/runtime.ts"));
+const { strings } = JSON.parse(
+  readFileSync(resolve(src, "guides/assembly/uk.json"), "utf8")
+);
+
+const buttons = [
+  "button#build-mode",
+  "button#quiz-mode",
+  "button#auto",
+  "button#back",
+  "button#advance",
+  'button[data-stage="4"]',
+  "button#challenge",
+  "button#reverse-demo"
+];
+const parts = ["shaft", "tray", "hose", "mouth", "seal", "bowl", "base"];
+
+function fragment() {
+  const view = installPage();
+  globalThis.document = Object.assign(new FakeTarget(), {
+    fonts: { ready: Promise.resolve() }
+  });
+  const nodes = [view, document];
+  const element = () => {
+    const node = new FakeElement({
+      style: {},
+      textContent: "part",
+      getComputedTextLength: () => 50,
+      getBoundingClientRect: () => ({ top: 0, bottom: 1200, width: 640 })
+    });
+    node.classList.toggle = (name, active) =>
+      active ? node.classes.add(name) : node.classes.delete(name);
+    node.classList.remove = (name) => node.classes.delete(name);
+    nodes.push(node);
+    return node;
+  };
+  const root = element();
+  const add = (selector, parent = root) => {
+    const node = element();
+    parent.found.set(selector, [node]);
+    return node;
+  };
+  const at = (selector) => root.querySelector(selector);
+  for (const selector of [
+    "#model",
+    "#viewport",
+    "#axis",
+    "#goal",
+    "#goal .signal",
+    "#simulator",
+    ".hero",
+    "#message",
+    "#message span",
+    "#counter",
+    "#amount",
+    "#step-title",
+    "#step-description",
+    "#hint",
+    "#auto use",
+    "#auto span",
+    "symbol#play",
+    "symbol#pause",
+    "symbol#reset",
+    "#start",
+    ...buttons
+  ])
+    add(selector);
+  root.found.set("button.interactive, .interactive button", buttons.map(at));
+  add(".toc a").hash = "#start";
+  root.found.set(".progress i", Array.from({ length: 6 }, element));
+  root.found.set(".liquid", [element(), element()]);
+  const pieces = parts.map((key) => add(`.piece[data-piece="${key}"]`));
+  const labels = parts.map((key) => add(`.label[data-tag="${key}"]`));
+  root.found.set(".piece", pieces);
+  root.found.set(".label", labels);
+  root.found.set(
+    ".tag-button",
+    labels.map((tag) => {
+      add(".leader", tag);
+      add(".pin", tag);
+      add("text", tag);
+      return add(".tag-button", tag);
+    })
+  );
+  return {
+    root,
+    at,
+    pieces,
+    labels,
+    count: () => nodes.reduce((sum, node) => sum + node.count(), 0)
+  };
+}
+
+test("assembly validates all controls and their targets before enhancing the fragment", () => {
+  const cases = [
+    ...[
+      ...buttons,
+      "#viewport",
+      "#goal .signal",
+      "symbol#pause",
+      "#auto use",
+      "#auto span",
+      ".toc a",
+      "#start",
+      ".liquid",
+      '.piece[data-piece="shaft"]',
+      '.label[data-tag="tray"]'
+    ].map((selector) => [({ root }) => root.found.delete(selector), selector]),
+    [
+      ({ root }) =>
+        root.found
+          .get("button.interactive, .interactive button")
+          .push(new FakeElement()),
+      "interactive"
+    ],
+    [({ root }) => root.found.get(".progress i").pop(), ".progress i"],
+    [({ at }) => (at(".toc a").hash = ""), "href"],
+    ...[".pin", ".leader", ".tag-button", "text"].map((selector) => [
+      ({ labels }) => labels[4].found.delete(selector),
+      selector
+    ]),
+    [({ labels }) => labels.push(new FakeElement()), ".label"],
+    [({ pieces }) => pieces.push(new FakeElement()), ".piece"],
+    [
+      ({ root }) => root.found.get(".tag-button").push(new FakeElement()),
+      ".tag-button"
+    ]
+  ];
+  for (const [breakFragment, missing] of cases) {
+    const fixture = fragment();
+    breakFragment(fixture);
+    assert.throws(
+      () => mount(fixture.root, strings),
+      (error) =>
+        error.message.startsWith("The guide has no ") &&
+        error.message.includes(missing),
+      missing
+    );
+    assert.equal(fixture.count(), 0);
+    assert.equal(fixture.root.classes.has("enhanced"), false);
+  }
+});
+
+test("assembly preserves the build stage across a quiz and releases a live drag on cleanup", () => {
+  const { root, at, pieces, labels, count } = fragment();
+  window.matchMedia = (query) => ({
+    matches: query.includes("reduced-motion")
+  });
+  const cleanup = mount(root, strings);
+  assert.equal(root.classes.has("enhanced"), true);
+  assert.equal(at(".toc a").attributes.get("aria-current"), "location");
+  labels[0].emit("click");
+  assert.equal(at("#amount").textContent, "17%");
+  at("button#quiz-mode").emit("click");
+  assert.equal(at("#amount").textContent, "0%");
+  labels[1].emit("click");
+  assert.equal(at("#amount").textContent, "25%");
+  at("button#back").emit("click");
+  assert.equal(at("#amount").textContent, "17%");
+  let captured;
+  pieces[1].setPointerCapture = (id) => (captured = id);
+  pieces[1].hasPointerCapture = (id) => captured === id;
+  pieces[1].releasePointerCapture = () => (captured = null);
+  pieces[1].emit("pointerdown", { pointerId: 9, isPrimary: true, button: 0 });
+  assert.equal(captured, 9);
+  cleanup();
+  assert.equal(captured, null);
+  assert.equal(count(), 0);
+});
+
+test("hiding the page pauses autoplay and cleanup cancels the resumed interval and frame", () => {
+  const { root, at, count } = fragment();
+  const intervals = new Map();
+  const frames = new Map();
+  let id = 0;
+  window.setInterval = (tick, delay) => {
+    intervals.set(++id, { tick, delay });
+    return id;
+  };
+  window.clearInterval = (key) => intervals.delete(key);
+  globalThis.requestAnimationFrame = (callback) => {
+    frames.set(++id, callback);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (key) => frames.delete(key);
+  const cleanup = mount(root, strings);
+  try {
+    at("button#auto").emit("click");
+    assert.equal(at("#amount").textContent, "17%");
+    assert.equal(intervals.size, 1);
+    const [timer] = intervals.values();
+    assert.equal(timer.delay, 1630);
+    timer.tick();
+    assert.equal(at("#amount").textContent, "33%");
+    assert.equal(frames.size, 1);
+    document.hidden = true;
+    document.emit("visibilitychange");
+    assert.equal(intervals.size, 0);
+    assert.equal(at("#auto span").textContent, strings.resume);
+    document.hidden = false;
+    document.emit("visibilitychange");
+    assert.equal(intervals.size, 0);
+    at("button#auto").emit("click");
+    assert.equal(at("#amount").textContent, "50%");
+    assert.equal(intervals.size, 1);
+    assert.equal(frames.size, 1);
+    cleanup();
+    assert.equal(frames.size + intervals.size + count(), 0);
+  } finally {
+    cleanup();
+    delete globalThis.requestAnimationFrame;
+    delete globalThis.cancelAnimationFrame;
+  }
+});

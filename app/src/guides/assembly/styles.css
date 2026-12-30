@@ -136,6 +136,7 @@
 [data-guide="assembly"] #amount{color:var(--link)}
 [data-guide="assembly"] .progress{display:flex;gap:5px;margin-top:10px}
 [data-guide="assembly"] .progress i{flex:1;background:#e6e6e9;border-radius:6px;height:6px}
+[data-guide="assembly"] .progress i[hidden]{display:none}
 [data-guide="assembly"] .progress .full{background:var(--accent)}
 [data-guide="assembly"] .progress .pending{background:#ffcea0}
 [data-guide="assembly"] #state{min-height:132px}

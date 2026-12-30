@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { getEventListeners } from "node:events";
 import { resolve } from "node:path";
 import { afterEach, test } from "node:test";
 
@@ -3218,9 +3219,44 @@ async function checkoutReview(t, signedIn = false) {
   const folder = resolve(src, "componets/organisms/OrderAmount");
   const OrderAmount = amounts(resolve(folder, "index.tsx")).default;
   const { CustomerAmount } = amounts(resolve(folder, "CustomerAmount.tsx"));
+  const timers = new Set();
+  const view = Object.assign(new EventTarget(), {
+    setTimeout(callback, delay) {
+      const timer = setTimeout(() => {
+        timers.delete(timer);
+        callback();
+      }, delay);
+      timers.add(timer);
+      return timer;
+    },
+    clearTimeout(timer) {
+      timers.delete(timer);
+      clearTimeout(timer);
+    }
+  });
+  const checkCapture = (active) => {
+    for (const type of ["pointerdown", "click"])
+      assert.equal(getEventListeners(view, type).length, active ? 1 : 0);
+    assert.equal(timers.size, active ? 1 : 0);
+  };
+  const dispatch = (type, target, init) => {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    for (const [key, value] of Object.entries({ target, ...init }))
+      Object.defineProperty(event, key, { value });
+    view.dispatchEvent(event);
+    return event;
+  };
+  const pointerDown = (target, init) =>
+    dispatch("pointerdown", target, { isPrimary: true, button: 0, ...init });
+  const click = async (target, init) => {
+    const event = dispatch("click", target, { isPrimary: false, ...init });
+    if (!event.cancelBubble) await target.props.onClick?.(event);
+    return event;
+  };
   const renderSummary = () => {
-    let props;
+    let props, form;
     walk(checkout.view(), (node) => {
+      if (node.type === "form") form = node;
       if (node.props && "handleCheckout" in node.props) props = node.props;
     });
     const panel = runner.render(() => OrderAmount(props));
@@ -3230,15 +3266,7 @@ async function checkoutReview(t, signedIn = false) {
       if (node.props?.ref === props.submitButton) submit = node;
       if (node.type === CustomerAmount) prices = CustomerAmount(node.props);
     });
-    const click = async (target, init) => {
-      const event = new Event("click", { bubbles: true, cancelable: true });
-      for (const [key, value] of Object.entries({ target, ...init }))
-        Object.defineProperty(event, key, { value });
-      panel.props.onClickCapture?.(event);
-      if (!event.cancelBubble) await target.props.onClick?.(event);
-      return event;
-    };
-    return { target, submit, prices, click };
+    return { target, submit, prices, form, panel, click, pointerDown };
   };
   checkout.view();
   await checkout.submit();
@@ -3246,8 +3274,9 @@ async function checkoutReview(t, signedIn = false) {
   assert.equal(choice.props.type, "button");
   assert.equal(choice.props.children, signedIn ? "startNew" : "continueGuest");
   const alert = { contains: (node) => node === alert || node === button };
-  const button = { parentElement: alert };
-  const ownerDocument = { activeElement: button };
+  const ownerDocument = { defaultView: view };
+  const button = { parentElement: alert, ownerDocument };
+  ownerDocument.activeElement = button;
   const moves = [];
   const target = {
     ownerDocument,
@@ -3256,11 +3285,15 @@ async function checkoutReview(t, signedIn = false) {
   };
   const before = renderSummary().target;
   before.ref.current = target;
-  const choose = (event) =>
-    choice.props.onClick({ currentTarget: button, detail: 0, ...event });
+  const choose = (event) => {
+    const { onClick } = checkout.alert().children[1].props;
+    onClick({ currentTarget: button, detail: 0, ...event });
+  };
   return {
     checkout,
     choose,
+    view,
+    checkCapture,
     alert,
     summary: () => renderSummary().target,
     renderSummary,
@@ -3330,6 +3363,132 @@ for (const signedIn of [false, true]) {
   });
 }
 
+for (const surface of ["form", "disabled button"]) {
+  test(`restart repeats on the ${surface} during a slow refresh cannot place an order`, async (t) => {
+    const { checkout, choose, renderSummary } = await checkoutReview(t);
+    checkout.answers.push(Response.json({ ok: true, receipt: {} }));
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const start = { ...restartClick, clientX: 910, clientY: 483 };
+    choose(start);
+    checkout.cart.refreshing = true;
+    setTimeout(() => (checkout.cart.refreshing = false), 450);
+    const loading = renderSummary();
+    assert.equal(loading.submit.props.disabled, true);
+    const target = surface === "form" ? loading.form : loading.submit;
+    for (const timeStamp of [1190, 1380]) {
+      t.mock.timers.tick(190);
+      const event = loading.pointerDown(target, { ...start, timeStamp });
+      assert.ok(!event.defaultPrevented && !event.cancelBubble);
+      if (surface === "form")
+        await loading.click(target, { ...start, timeStamp });
+    }
+    t.mock.timers.tick(196);
+    const ready = renderSummary();
+    assert.ok(!ready.submit.props.disabled);
+    const repeat = { ...start, timeStamp: 1576 };
+    ready.pointerDown(ready.submit, repeat);
+    await ready.click(ready.submit, repeat);
+    assert.equal(checkout.requests.length, 0);
+    assert.equal(checkout.helpers.readPendingOrderKey(), null);
+  });
+}
+
+test("a restart repeat over the footer logo cannot follow its link during refresh", async (t) => {
+  const { checkout, choose, renderSummary } = await checkoutReview(t);
+  choose(restartClick);
+  checkout.cart.refreshing = true;
+  const { click } = renderSummary();
+  const logo = { type: "img", props: {}, parentElement: { href: "/uk" } };
+  const repeat = await click(logo, { ...restartClick, timeStamp: 1192 });
+  assert.ok(repeat.defaultPrevented && repeat.cancelBubble);
+  const later = await click(logo, { ...restartClick, timeStamp: 1692 });
+  assert.ok(!later.defaultPrevented && !later.cancelBubble);
+});
+
+test("an inert click away from the restart does not expose the order button", async (t) => {
+  const { checkout, choose, renderSummary } = await checkoutReview(t);
+  checkout.answers.push(Response.json({ ok: true, receipt: {} }));
+  const start = { ...restartClick, clientX: 910, clientY: 483 };
+  choose(start);
+  const { panel, click, submit } = renderSummary();
+  const aside = await click(panel, {
+    ...start,
+    clientX: 935,
+    clientY: 422,
+    timeStamp: 1190
+  });
+  assert.ok(!aside.defaultPrevented && !aside.cancelBubble);
+  await click(submit, { ...start, timeStamp: 1378 });
+  assert.equal(checkout.requests.length, 0);
+});
+
+test("only a nearby primary press or pointer click extends the restart interval", async (t) => {
+  const { checkout, choose, renderSummary, checkCapture } =
+    await checkoutReview(t);
+  checkout.answers.push(Response.json({ ok: true, receipt: {} }));
+  choose(restartClick);
+  const { submit, panel, pointerDown, click } = renderSummary();
+  await click(panel, { ...restartClick, detail: 0, timeStamp: 1250 });
+  const edge = { ...restartClick, clientX: 200, timeStamp: 1499 };
+  assert.ok((await click(submit, edge)).defaultPrevented);
+  const away = { ...edge, clientX: 233, timeStamp: 1600 };
+  pointerDown(panel, away);
+  assert.ok(!(await click(panel, away)).defaultPrevented);
+  pointerDown(panel, { ...restartClick, isPrimary: false, timeStamp: 1700 });
+  pointerDown(panel, { ...restartClick, button: 2, timeStamp: 1750 });
+  await click(panel, { ...restartClick, detail: 0, timeStamp: 1800 });
+  const next = { ...restartClick, timeStamp: 1999 };
+  pointerDown(submit, next);
+  checkCapture(false);
+  await click(submit, next);
+  assert.equal(checkout.requests.length, 2);
+});
+
+test("restart capture accommodates queued input and expires after inactivity", async (t) => {
+  const { choose, view, renderSummary, checkCapture } = await checkoutReview(t);
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const listen = t.mock.method(view, "addEventListener");
+  checkCapture(false);
+  choose(restartClick);
+  checkCapture(true);
+  for (const call of listen.mock.calls) {
+    const options = call.arguments[2];
+    assert.ok(options === true || options.capture);
+  }
+  const { form, click } = renderSummary();
+  t.mock.timers.tick(650);
+  const queued = await click(form, { ...restartClick, timeStamp: 1430 });
+  assert.ok(queued.defaultPrevented);
+  t.mock.timers.tick(350);
+  checkCapture(true);
+  t.mock.timers.tick(650);
+  checkCapture(false);
+});
+
+test("a new restart or form unmount removes the previous capture and timer", async (t) => {
+  const { checkout, choose, checkCapture } = await checkoutReview(t);
+  const reviewAgain = async () => {
+    checkout.view();
+    checkout.sessionAnswers.push(
+      Response.json({ error: "ORDER_ACCESS" }, { status: 403 })
+    );
+    await checkout.submit();
+  };
+  choose(restartClick);
+  checkCapture(true);
+  await reviewAgain();
+  choose({ ...restartClick, clientX: 300, timeStamp: 1100 });
+  checkCapture(true);
+  await reviewAgain();
+  choose();
+  checkCapture(false);
+  await reviewAgain();
+  choose({ ...restartClick, timeStamp: 1300 });
+  checkCapture(true);
+  checkout.switchBuyer();
+  checkCapture(false);
+});
+
 test("a burst of taps after choosing guest prices requires a pause before confirmation", async (t) => {
   const { checkout, choose, renderSummary } = await checkoutReview(t);
   checkout.answers.push(Response.json({ ok: true, receipt: {} }));
@@ -3397,6 +3556,8 @@ test("repeating a signed-in restart on the price label or radio keeps the person
     if (!event.defaultPrevented) radio.props.onChange();
     await flush();
   };
+  await select(label, 1100);
+  assert.equal(cart.personal.quote.totalKop, 87500);
   await select(text, 1205);
   assert.equal(cart.personal.quote.totalKop, 87500);
   await select(radio, 1400);

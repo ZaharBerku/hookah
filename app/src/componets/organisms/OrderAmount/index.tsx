@@ -7,7 +7,6 @@ import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
 import {
   FC,
-  type MouseEventHandler,
   PropsWithChildren,
   type Ref,
   useEffect,
@@ -24,7 +23,6 @@ import { CustomerAmount } from "./CustomerAmount";
 interface OrderAmountProps extends PropsWithChildren {
   title: string;
   handleCheckout: () => void;
-  onClickCapture?: MouseEventHandler<HTMLDivElement>;
   summaryRef?: Ref<HTMLDivElement>;
   submitButton?: Ref<HTMLButtonElement>;
   textButton: string;
@@ -49,7 +47,6 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     children,
     title,
     handleCheckout,
-    onClickCapture,
     summaryRef,
     submitButton,
     textButton,
@@ -123,10 +120,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
 
     const heading = <Typography tag="h3" text={title} />;
     return (
-      <div
-        onClickCapture={onClickCapture}
-        className="ph-no-capture min-w-0 px-6 py-5 border-black border w-full border-opacity-10 flex flex-col gap-6 justify-between rounded-3xl flex-[40%]"
-      >
+      <div className="ph-no-capture min-w-0 px-6 py-5 border-black border w-full border-opacity-10 flex flex-col gap-6 justify-between rounded-3xl flex-[40%]">
         {summaryRef ? (
           <div
             ref={summaryRef}

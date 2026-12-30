@@ -17,7 +17,13 @@ import {
   useTranslations
 } from "next-intl";
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState
+} from "react";
 import { toast } from "react-hot-toast";
 import { toFormikValidationSchema } from "zod-formik-adapter";
 
@@ -72,6 +78,8 @@ const ALREADY_ACCEPTED_TOAST_MS = 10_000;
 const UNCERTAIN_TOAST = "checkout-uncertain";
 const REPEAT_CLICK_MS = 500;
 const REPEAT_CLICK_RADIUS_PX = 44;
+// Allow queued input to arrive. Event timestamps decide when a gesture ends.
+const RESTART_CLEANUP_MS = 1000;
 // The server checks stock again when it places the order.
 const FRESH_STOCK_MS = 5 * 60_000;
 
@@ -762,6 +770,54 @@ function focusReview(
   element.scrollIntoView({ block });
 }
 
+function useRestartGuard() {
+  const stop = useRef<(() => void) | null>(null);
+  useEffect(() => () => stop.current?.(), []);
+
+  return (restart: ReactMouseEvent<HTMLButtonElement>) => {
+    stop.current?.();
+    if (!restart.detail) return;
+    const view = restart.currentTarget.ownerDocument.defaultView;
+    if (!view) return;
+    const { clientX, clientY } = restart;
+    let last = restart.timeStamp;
+    const clear = () => {
+      view.removeEventListener("pointerdown", onPointerDown, true);
+      view.removeEventListener("click", onClick, true);
+      view.clearTimeout(timer);
+      stop.current = null;
+    };
+    let timer = view.setTimeout(clear, RESTART_CLEANUP_MS);
+    const repeat = (event: MouseEvent) => {
+      if (event.timeStamp - last >= REPEAT_CLICK_MS) {
+        clear();
+        return false;
+      }
+      if (
+        Math.hypot(event.clientX - clientX, event.clientY - clientY) >
+        REPEAT_CLICK_RADIUS_PX
+      )
+        return false;
+      last = event.timeStamp;
+      view.clearTimeout(timer);
+      timer = view.setTimeout(clear, RESTART_CLEANUP_MS);
+      return true;
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.isPrimary && event.button === 0) repeat(event);
+    };
+    const onClick = (event: MouseEvent) => {
+      if (event.detail > 0 && repeat(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    };
+    view.addEventListener("pointerdown", onPointerDown, true);
+    view.addEventListener("click", onClick, true);
+    stop.current = clear;
+  };
+}
+
 function usePackingPreferences() {
   const [paymentMethod, setPaymentMethod] = useState<"cod" | "transfer">("cod");
   const [noCall, setNoCall] = useState(false);
@@ -831,9 +887,7 @@ function CheckoutForm({
   const preferences = usePackingPreferences();
   const summary = useRef<HTMLDivElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
-  const restartClick = useRef<{ x: number; y: number; time: number } | null>(
-    null
-  );
+  const guardRestart = useRestartGuard();
   const buyer = customer?.status === "ready" ? customer : null;
 
   const validationSchema = useMemo(
@@ -958,21 +1012,6 @@ function CheckoutForm({
         <OrderAmount
           showItems
           handleCheckout={formik.submitForm}
-          onClickCapture={(event) => {
-            const restart = restartClick.current;
-            if (!restart) return;
-            const { detail, timeStamp, clientX, clientY } = event;
-            if (
-              detail > 0 &&
-              timeStamp - restart.time < REPEAT_CLICK_MS &&
-              Math.hypot(clientX - restart.x, clientY - restart.y) <=
-                REPEAT_CLICK_RADIUS_PX
-            ) {
-              restart.time = timeStamp;
-              event.preventDefault();
-              event.stopPropagation();
-            } else restartClick.current = null;
-          }}
           summaryRef={summary}
           submitButton={submitButton}
           title={t("CheckOut.your-order")}
@@ -1004,11 +1043,7 @@ function CheckoutForm({
                   className="min-h-11 font-medium underline underline-offset-4 disabled:opacity-60"
                   disabled={sending || customer?.status === "loading"}
                   onClick={(event) => {
-                    const { detail, clientX, clientY, timeStamp } = event;
-                    restartClick.current =
-                      detail > 0
-                        ? { x: clientX, y: clientY, time: timeStamp }
-                        : null;
+                    guardRestart(event);
                     const target = summary.current;
                     if (
                       target &&

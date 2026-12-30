@@ -79,16 +79,20 @@ const amountsOf = (number, sign, gap, ends) => [
   `${sign}${gap}${number}${gap}%`,
   `(?:${PRICE_TERM}|${wordsOf("surcharge")})[^\\p{L}\\d${ends}]*${number}`,
 ];
-// An amount stands whole in what is not rendered when no sign shown before it and no figure shown across a decimal
-// separator is a part of it; any other amount of the cell is made with what the cell shows.
+// An amount stands whole in what is not rendered when no sign shown before it, no figure shown across a decimal
+// separator or right after the last of its figures and no currency or percent sign shown right after them, whatever
+// parts them, is a part of it; any other amount of the cell is made with what the cell shows.
 const UNSHOWN_NUMBER =
-  `(?<!${HIDDEN_DIGIT}|\\d[${MARK}${EDGE}]*[.,]${EDGE}?)${numberOf(HIDDEN_DIGIT)}` + `(?!${HIDDEN_DIGIT}|\\d|${EDGE}?[.,][${MARK}${EDGE}]*\\d)`;
+  `(?<!${HIDDEN_DIGIT}|\\d[${MARK}${EDGE}]*[.,]${EDGE}?)${numberOf(HIDDEN_DIGIT)}` +
+  `(?!${HIDDEN_DIGIT}|[${HIDDEN_DIGIT}\\s${MARK}.,]*` +
+  `(?:\\d|${EDGE}?[.,][${MARK}${EDGE}]*\\d|${EDGE}[\\s${MARK}${EDGE}]*(?:%|${CODE_CURRENCY[0]})))`;
 const UNSHOWN_AMOUNTS = amountsOf(UNSHOWN_NUMBER, HIDDEN_SIGN, GAP, `${HIDDEN_DIGIT}${EDGE}`).map(
   (amount) => new RegExp(`(?<!${SIGN}[\\s${MARK}${EDGE}]*)${amount}`, "gu")
 );
 const CELL_AMOUNTS = amountsOf(numberOf(`\\d${HIDDEN_DIGIT}`, EDGE), `(?:${SIGN}|${HIDDEN_SIGN})`, `[\\s${MARK}${EDGE}]*`, HIDDEN_DIGIT).map(
-  (amount) => new RegExp(amount, "u")
+  (amount) => new RegExp(amount, "gu")
 );
+const without = (amounts, text) => amounts.reduce((left, amount) => left.replace(amount, CODE_LETTER), text);
 const SIGNS = new RegExp(SIGN, "gu");
 const DECIMAL_JOINT = new RegExp(`\\d(?:[.,]${EDGE}|${EDGE}[.,])\\d`);
 const HIDDEN_DIGIT_LAST = new RegExp(`${HIDDEN_DIGIT}$`);
@@ -365,8 +369,18 @@ const writtenRuns = (nodes, skip = null, words = false) => {
   return runs;
 };
 
+// What follows a text up to the end of an amount that begins in the text: the two hold one amount. None begins there
+// after a sign or where a number left open before the text runs on into it, and none ends where a number goes on after it.
+const amountEnd = (before, text, after) => {
+  const [from, to] = [before.length, before.length + text.length];
+  const apart = !SIGN_LAST.test(before) && !(NUMBER_OPEN.test(before) && NUMBER_ON.test(text)) && !NUMBER_ON.test(after);
+  const found = apart ? [MONEY, SIGNED_PERCENT].flatMap((amount) => [...`${before}${text}${after}`.matchAll(amount)]) : [];
+  return after.slice(0, Math.max(0, ...found.map(({ 0: amount, index }) => (index >= from && index < to ? index + amount.length - to : 0))));
+};
+
 // The text as written without what is not rendered and names no part of an amount, even in the whole word around it.
-// `apart` holds it alone, whole and line by line, from the sign it follows unless a number shown after it takes that sign.
+// `apart` holds it alone, whole and line by line, from the sign it follows unless a number shown after it takes that sign,
+// to the end of the amount it begins.
 const markedText = (nodes, skip, words) => {
   const apart = [];
   const marked = (written) => {
@@ -387,8 +401,9 @@ const markedText = (nodes, skip, words) => {
       const taken = NUMBER_ON.test(after) && !DECIMAL_JOINT.test(`${text}${EDGE}${after}`);
       const open = !NUMBER_ON.test(after) && DECIMAL_JOINT.test(`${before}${EDGE}${text}`) ? before.match(NUMBER_LAST)[0] : "";
       const sign = `${taken ? "" : before.match(SIGN_LAST)?.[0] ?? ""}${open}`;
-      apart.push(stays ? `${sign}${text}` : split);
-      if (lines !== text) apart.push(`${sign}${lines}`);
+      const end = amountEnd(before, text, after);
+      apart.push(`${stays ? `${sign}${text}` : split}${end}`);
+      if (lines !== text) apart.push(`${sign}${lines}${end}`);
       return stays ? text : "";
     }).join("");
   };
@@ -415,12 +430,17 @@ const signalLevel = (nodes, skip) => {
     ]);
   };
   // A hint that names a part of an amount counts where it stands as text that is not rendered would, whatever names no
-  // amount there giving way to it: what the text makes with its hints and not without them adds to what is found.
-  const placed = (words, bare) => worst(nodes.map((node) => moneyLevel(hintedText(node, passedOver(node, words, true), words, skip, bare))));
-  const added = wordsFirst((words) => {
-    const [bare, hinted] = [true, false].map((without) => placed(words, without));
-    return worst([bare, hinted]) === bare ? "card" : hinted;
-  });
+  // amount there giving way to it, and then whatever holds no figure under it: what the text makes with its hints and
+  // not without them adds to what is found.
+  const placed = (words, bare, hints) => worst(nodes.map((node) => moneyLevel(hintedText(node, passedOver(node, words, true, hints), words, skip, bare))));
+  const added = wordsFirst((words) =>
+    worst(
+      [false, true].map((hints) => {
+        const [bare, hinted] = [true, false].map((without) => placed(words, without, hints));
+        return worst([bare, hinted]) === bare ? "card" : hinted;
+      })
+    )
+  );
   const found = worst([wordsFirst(level, () => moneyLevel(clean(nodes.map((node) => flatText(node, skip)).join(" ")))), added]);
   // Beside a surcharge a price term still names a number of its own where a hint, a tag that ends a code or an edge
   // between fragments that are not rendered sets it apart.
@@ -429,21 +449,21 @@ const signalLevel = (nodes, skip) => {
 };
 
 // The text of a cell as written, a mark at each edge of a fragment that is not rendered and a letter no label holds where
-// the letters of a code meet across one. `masked` marks off its digits, signs and edges and adds amount hints alone;
-// `whole` leaves out a hint that stands between the letters of one word.
-const writtenText = (cell, passed, words, masked = false, whole = false) => {
+// the letters of a code meet across one. `masked` marks off its digits, signs and edges and adds amount hints alone,
+// unless `bare`.
+const writtenText = (cell, passed, words, masked = false, bare = false) => {
   const runs = [[]];
   let [edge, added] = [false, 0];
-  const add = (data, own, hint = false) => {
+  const add = (data, own) => {
     const text = (own && masked ? data.replace(/\d/g, HIDDEN_DIGIT).replace(SIGNS, HIDDEN_SIGN) : data).replace(INVISIBLE, "");
     const pieces = runs[runs.length - 1];
     const last = pieces[pieces.length - 1];
     if (!text) return;
-    if (last && last.own === own && last.hint === hint && !(own && edge)) last.text += text;
-    else pieces.push({ text, own, hint });
+    if (last && last.own === own && !(own && edge)) last.text += text;
+    else pieces.push({ text, own });
     [edge, added] = [false, added + 1];
   };
-  const hint = (hints) => masked && amountHints(hints).forEach((text) => add(` ${text} `, true, true));
+  const hint = (hints) => masked && !bare && amountHints(hints).forEach((text) => add(` ${text} `, true));
   const walk = (node, own) => {
     if (node.type === "text") add(node.data, own);
     if (node.type !== "tag") return;
@@ -473,8 +493,7 @@ const writtenText = (cell, passed, words, masked = false, whole = false) => {
       }
       last = index;
     });
-    const inWord = (index) => whole && pieces[index].hint && LETTER_LAST.test(pieces[index - 1]?.text ?? "") && LETTER_FIRST.test(pieces[index + 1]?.text ?? "");
-    const kept = pieces.flatMap(({ own }, index) => (spaceBetween(pieces, index, (piece) => piece.own) || inWord(index) ? [] : [{ own, text: texts[index] }]));
+    const kept = pieces.flatMap(({ own }, index) => (spaceBetween(pieces, index, (piece) => piece.own) ? [] : [{ own, text: texts[index] }]));
     // Inside a code, where something shows before them, hidden figures run on into the figures shown right after them.
     const runsOn = (index) =>
       kept[index - 1].own && HIDDEN_DIGIT_LAST.test(kept[index - 1].text) && /^\d/.test(kept[index].text) && kept.slice(0, index - 1).some((piece) => !piece.own && piece.text.trim());
@@ -486,8 +505,9 @@ const writtenText = (cell, passed, words, masked = false, whole = false) => {
 
 // The fragments of a cell that are not rendered, name no part of an amount by their text, whole, line by line and with the
 // letters around them, and stand inside a number or after its sign, or hold no figure under a hint that names such a part;
-// `all` of those that name none, wherever they stand.
-const passedOver = (cell, words, all = false) => {
+// `all` of those that name none, wherever they stand. With `hints` the fragments under such a hint give way to it
+// whatever their letters name: the hint is read in their place beside the reading that keeps them.
+const passedOver = (cell, words, all = false, hints = false) => {
   const parts = [];
   const walk = (node) => {
     if (node.type === "text") parts.push({ text: node.data.replace(INVISIBLE, "") });
@@ -521,20 +541,22 @@ const passedOver = (cell, words, all = false) => {
   for (const [index, part] of parts.entries()) {
     if (part.node) part.named ||= amountPart(optionKey(wholeWord(sides(index)[0], part.text, sides(index)[1])));
   }
-  const passes = ({ node, named }) => Boolean(node) && !named;
+  const passes = ({ node, named, hinted }) => Boolean(node) && (!named || (hints && hinted));
   const around = (side) => side.map((part) => (passes(part) ? "" : part.text)).join("");
   const inside = (index) => NUMBER_OPEN.test(around(parts.slice(0, index))) && NUMBER_ON.test(around(parts.slice(index + 1)));
   return new Set(parts.flatMap((part, index) => (passes(part) && (all || part.hinted || inside(index)) ? [part.node] : [])));
 };
 
 // A SKU cell is read for an amount as it shows, with and without what conflicting styles may hide, as written, by each hint
-// and each amount that is not rendered alone, with the hints where they stand and with what is not rendered marked off.
+// and each amount that is not rendered alone, with the hints where they stand, beside and in place of what they stand on,
+// and with what is not rendered marked off.
 const skuLevel = (cell) =>
   wordsFirst((words) => {
     const { runs, unclear } = shownRuns(cell, false, null, [""], words);
-    const passed = passedOver(cell, words);
+    const [passed, hinted] = [false, true].map((hints) => passedOver(cell, words, false, hints));
     const texts = [runs, ...(unclear ? [shownRuns(cell, true, null, [""], words).runs] : []), textRuns(cell, [""], passed, words)].map((read) => read.join(" "));
-    const read = [...[...texts, ...hintTexts(cell), ...markedText([cell], null, words).apart].map(clean), hintedText(cell, passed, words), writtenText(cell, passed, words)];
+    const placed = [passed, hinted].map((over) => hintedText(cell, over, words));
+    const read = [...[...texts, ...hintTexts(cell), ...markedText([cell], null, words).apart].map(clean), ...placed, writtenText(cell, passed, words)];
     return worst(read.map((text) => moneyLevel(text, true)));
   });
 
@@ -597,14 +619,15 @@ const cellNames = (cell) => {
 };
 
 // Whether something a cell shows makes an amount with something it does not: the cell as written, without the amounts
-// that stand whole in what is not rendered, still names an amount, by its edges or by its words read whole across them.
+// that stand whole in what is not rendered, still names an amount. It is read by its edges, with the hints beside and in
+// place of what they stand on, and by its words whole across the edges: with the hints, and with none for the amounts
+// only such a word makes, so that no hint stands between a word and its number.
 const mixedAmount = (cell) => {
-  const passed = passedOver(cell, true);
-  return [false, true].some((whole) => {
-    const text = optionKey(writtenText(cell, passed, true, true, whole));
-    const rest = UNSHOWN_AMOUNTS.reduce((left, amount) => left.replace(amount, CODE_LETTER), text);
-    return CELL_AMOUNTS.some((amount) => amount.test(whole ? rest.replace(WORD_JOINT, "") : rest));
-  });
+  const [passed, hinted] = [false, true].map((hints) => passedOver(cell, true, false, hints));
+  const read = (over, bare) => without(UNSHOWN_AMOUNTS, optionKey(writtenText(cell, over, true, true, bare)));
+  const edges = [read(passed, false), read(hinted, false)];
+  const words = [edges[0], without(CELL_AMOUNTS, read(passed, true))].map((text) => text.replace(WORD_JOINT, ""));
+  return [...edges, ...words].some((text) => CELL_AMOUNTS.some((amount) => text.search(amount) >= 0));
 };
 
 const skuValues = (cell) => {

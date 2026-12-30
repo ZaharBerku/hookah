@@ -841,7 +841,17 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   after its figures (`8<span hidden>170 грн</span>17`, `8<span hidden>ціна 170<br>опт</span>17`,
   `8<div hidden>опт<br>ціна 170</div>17`), and so does one that stands before or after the whole code
   (`<span hidden>грн1</span>817`, `817<span hidden>грн1</span>`). Hidden figures beside no price mark
-  (`8<span hidden>1</span>17`) are no amount.
+  (`8<span hidden>1</span>17`) are no amount. A hidden number is read by all its figures, whatever parts
+  them: a fraction, a space between thousands and figures in the next hidden fragment run on the same way, so
+  `8<span hidden>ціна 170,5</span>0`, `8<span hidden>UAH 1 700</span>0` and
+  `8<span hidden>грн1</span><i hidden>7</i>0` give no SKU, while `8<span hidden>ціна 170,5<br></span>0` is
+  the code `80`. A currency or a percent sign shown right after the figures of a hidden amount is the end of
+  that amount, as a plus shown before it is: `<span hidden>ціна 170</span> грн`,
+  `AB <span hidden>ціна 20</span> UAH` and `817 <span hidden>ціна 20</span>%` give no SKU
+  (`color-sku-review`), and neither does the surcharge `817 <span hidden>ціна +20</span>%`
+  (`variant-price-required`). A hidden amount that holds its own currency leaves the code beside it
+  (`817 <span hidden>ціна 20 грн</span>` is `817`), and `AB<span hidden>1</span>%`, with no price mark, is
+  the code `AB%`.
 - A price word is read by all the letters it is written with, whichever of them show. Where the SKU cell
   shows some letters of a currency, a price word, the recommended price label or a word for a surcharge and
   hides the rest (`817 гр<span hidden>н</span>`, `817 г<span hidden>р</span>н`, `<span hidden>U</span>AH 817`,
@@ -849,7 +859,12 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   digits shown: the cell gives no SKU and the card price leaves the sums, with `variant-price-required` for
   the surcharge and `price-unconfirmed` for the rest. A `title` or an `alt` on such a tag leaves the word it
   stands in as it is written, whatever the hint names: `817 гр<span hidden title="грн">н</span>` and
-  `817 гр<span hidden title="Blue">н</span>` are read as the cell is with no hint.
+  `817 гр<span hidden title="Blue">н</span>` are read as the cell is with no hint. A hint that names a part
+  of an amount is read beside that too, in place of the hidden letters it stands on, and neither reading
+  takes the other's amount away: `817 <span hidden title="ціна">г</span>рн`,
+  `817 <span hidden title="170 грн">г</span>рн`, `ці<p hidden title="грн">на</p> 170` and
+  `гр<span hidden title="грн">н:</span>170` give no SKU with `price-unconfirmed`, while
+  `гр<span hidden title="Blue">н:</span>170` is the code `гр170` with the card price.
 - A `title` or an `alt` that names a part of an amount counts as text that is not rendered and stands where
   its tag stands, by the owner's decision of 29 December 2026: with the digits the cell shows it gives no
   price and no SKU (`817,<span hidden title="грн">x</span>170`, `817<span title="грн">170</span>`,
@@ -935,7 +950,12 @@ Every price says how it was taken, in `quality` (`confirmed`, `estimated`, `unkn
   `+20 грн <i hidden>old</i><span hidden>ціна 170</span>`, whatever other hint the fragment carries. One
   surcharge that names its price word (`ціна +20 грн`), a currency or a price word split by such a tag
   (`+20 г<ins>рн</ins>`) and a surcharge beside hidden letters that run on into the word inside one fragment
-  (`+20 грн <span hidden>oldціна 170</span>`) stay one surcharge.
+  (`+20 грн <span hidden>oldціна 170</span>`) stay one surcharge. A signed amount that a hidden fragment
+  begins and the currency or the percent sign shown after it ends is one surcharge as well, with another
+  hidden fragment before it or with none: `<span hidden>ціна +20</span> грн`, `<span hidden>ціна +20</span>%`
+  and `<i hidden>old</i><span hidden title="Blue">ціна +20,50</span> грн` are `variant-price-required`,
+  while `та 170 грн` or `РРЦ 170` beside any of them is an amount of its own (`price-unconfirmed`), and so is
+  a hidden price with no sign after a surcharge (`+20 грн <span hidden>ціна 170</span> грн`).
 - Text under `visibility: hidden` does not show, except the part a descendant with `visibility: visible`
   shows again; nothing under `display: none`, `hidden` or a `template` is shown again. This holds for names
   and amounts alike: a hidden `Blue Metallic` of which only `Blue` shows again is the row of Blue and is

@@ -21,12 +21,11 @@ const product = ({
 });
 
 test("pod is a catalog category with its own listing namespace", () => {
-  const { CATALOG_CATEGORIES, listingNamespace, NO_PROMO_CATEGORIES } = lib(
+  const { CATALOG_CATEGORIES, listingNamespace } = lib(
     "utils/catalog/categories.ts"
   );
   assert.ok(CATALOG_CATEGORIES.includes("pod"));
   assert.equal(listingNamespace("pod"), "Pod");
-  assert.deepEqual([...NO_PROMO_CATEGORIES], ["pod"]);
   assert.equal(lib("utils/types/enum.ts").Category.POD, "pod");
 });
 
@@ -78,11 +77,11 @@ test("pod filters parse numeric and boolean values", () => {
   );
 });
 
-test("the sale toggle is hidden for pod", () => {
+test("pods have the same stock and sale toggles as hookahs", () => {
   const { filterToggles } = lib("utils/catalog/filterFacets.ts");
   assert.deepEqual(
     filterToggles({ category: "pod" }).map(({ key }) => key),
-    ["inStock"]
+    ["inStock", "onSale"]
   );
   assert.deepEqual(
     filterToggles({ category: "hookah" }).map(({ key }) => key),

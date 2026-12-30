@@ -1,4 +1,5 @@
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { Head } from "@/componets/molecules/Head";
 import { SectionFAQ } from "@/componets/organisms/SectionFAQ";
 import { BrandPage } from "@/componets/pages/BrandPage";
 import { GET_BRAND_BY_SLUG_QUERY } from "@/query/brand";
@@ -29,6 +30,7 @@ import { getLocale } from "@/utils/helpers";
 import { buildAlternates } from "@/utils/seo/alternates";
 import { brandImages } from "@/utils/seo/brandImages";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { Category } from "@/utils/types";
 
 export const dynamic = "force-dynamic";
@@ -136,6 +138,7 @@ export default async function Brand(props: {
         filterMissing={filter.filterMissing}
         initialFilter={filter.initialFilter}
       />
+      <Head structuredData={productItemListJsonLd(locale, initialList)} />
       {brandTexts.hasFaq && !isLaterListPage(searchParams) && (
         <SectionFAQ
           nameTranslations={`Pod.Types.${params.type}.Brands.${params.brand}`}

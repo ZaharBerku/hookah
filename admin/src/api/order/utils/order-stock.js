@@ -14,7 +14,7 @@ const { ORDER_UID, STATUS } = require("./order-domain");
 const { statusIntent } = require("./order-status");
 const { getTable, tableOf } = require("./order-tables");
 const {
-  PRODUCT_UID, NO_PROMO_CATEGORIES, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
+  PRODUCT_UID, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
   toInteger, invalidOrder, validateColumnLimits, normalizeItems, parseOrderItems, describeItems, shortageError,
   priceAddedItems, prepareOrderData: priceOrderData,
 } = require("./order-pricing");
@@ -581,7 +581,6 @@ module.exports = {
   ORDER_UID,
   BUSY_ERROR_CODES,
   createLockWaitLimit,
-  NO_PROMO_CATEGORIES,
   LOCK_WAIT,
   RESERVATION_MAX_AGE_MS,
   RESERVATION_CLOCK,

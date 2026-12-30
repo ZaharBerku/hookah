@@ -148,7 +148,7 @@ test("an empty, unreadable or unlinkable list gives no structured data", () => {
   );
 });
 
-test("pods never enter the list, even with a discount set", (t) => {
+test("a mixed list keeps pods in order at their discounted price", (t) => {
   withBase(t);
   const pod = product({
     name: "Vaporesso XROS 4",
@@ -158,14 +158,15 @@ test("pods never enter the list, even with a discount set", (t) => {
     type: relation({ slugType: "pod-systemy" }),
     brand: relation({ name: "Vaporesso", slug: "vaporesso" })
   });
-  assert.equal(productItemListJsonLd("uk", list([pod])), undefined);
   const schema = productItemListJsonLd(
     "uk",
     list([pod, product({ discount: "10" })])
   );
-  assert.equal(schema.numberOfItems, 1);
-  assert.equal(schema.itemListElement[0].item.name, "Karma 0.2");
-  assert.equal(schema.itemListElement[0].item.offers.price, 3600);
+  assert.equal(schema.numberOfItems, 2);
+  assert.equal(schema.itemListElement[0].item.name, "Vaporesso XROS 4");
+  assert.equal(schema.itemListElement[0].item.offers.price, 3200);
+  assert.equal(schema.itemListElement[1].item.name, "Karma 0.2");
+  assert.equal(schema.itemListElement[1].item.offers.price, 3600);
 });
 
 test("city lists keep only routable card URLs in order without offers", (t) => {

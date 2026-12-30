@@ -38,7 +38,6 @@ import {
   landingPath,
   sameCityLandings
 } from "@/utils/catalog/catalogLandings";
-import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import {
   cityDeliveryBlock,
   cityReviewsHeading,
@@ -54,10 +53,7 @@ import {
   getBreadcrumbProps
 } from "@/utils/seo/breadcrumbs";
 import { faqPageJsonLd } from "@/utils/seo/faqJsonLd";
-import {
-  cityItemListJsonLd,
-  productItemListJsonLd
-} from "@/utils/seo/itemListJsonLd";
+import { productItemListJsonLd } from "@/utils/seo/itemListJsonLd";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
 
 export type CatalogLandingPageProps = {
@@ -173,24 +169,11 @@ async function listingContent(
       initialFilter={filter.initialFilter}
     />
   );
-  const promoted = !(NO_PROMO_CATEGORIES as readonly string[]).includes(
-    category
-  );
   return [
-    <Head
-      key="item-list"
-      structuredData={
-        !promoted && landing.city && initialList?.pagination.page === 1
-          ? cityItemListJsonLd(locale, initialList.products)
-          : undefined
-      }
-    />,
     content,
     <Head
       key="product-item-list"
-      structuredData={
-        promoted ? productItemListJsonLd(locale, initialList) : undefined
-      }
+      structuredData={productItemListJsonLd(locale, initialList)}
     />
   ];
 }

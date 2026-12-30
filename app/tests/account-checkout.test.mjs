@@ -1348,7 +1348,12 @@ function activeCheckout(t, { loading = false, basket, ...props } = {}) {
     "react-hot-toast": { toast: { error: (message) => events.push(message) } },
     formik: {
       useFormik: (options) =>
-        (form = { ...options, values, isSubmitting: false })
+        (form = {
+          ...options,
+          values,
+          isSubmitting: false,
+          submitForm: () => options.onSubmit(values)
+        })
     }
   })(resolve(src, "componets/pages/CheckoutPage.tsx"));
   const requests = [];
@@ -3184,7 +3189,7 @@ async function chooseGuest(checkout) {
   const [notice, consent] = checkout.alert().children;
   assert.equal(notice.props.children, "guest");
   assert.equal(consent.props.children, "continueGuest");
-  consent.props.onClick();
+  consent.props.onClick({ detail: 0 });
   assert.ok(!checkout.alert());
   assert.equal(checkout.requests.length, before);
 }
@@ -3210,17 +3215,18 @@ async function checkoutReview(t, signedIn = false) {
     "@/componets/organisms": { PromocodeField: "input" },
     "@/componets/atoms": { Typography: "h3", Button: "button" }
   })(resolve(src, "componets/organisms/OrderAmount/index.tsx")).default;
-  const summary = () => {
+  const renderSummary = () => {
     let props;
     walk(checkout.view(), (node) => {
       if (node.props && "handleCheckout" in node.props) props = node.props;
     });
     const panel = runner.render(() => OrderAmount(props));
-    let target;
+    let target, submit;
     walk(panel, (node) => {
       if (node.props?.ref === props.summaryRef) target = node.props;
+      if (node.props?.ref === props.submitButton) submit = node.props;
     });
-    return target;
+    return { target, submit };
   };
   checkout.view();
   await checkout.submit();
@@ -3236,14 +3242,16 @@ async function checkoutReview(t, signedIn = false) {
     focus: () => (ownerDocument.activeElement = target),
     scrollIntoView: ({ block }) => moves.push(block)
   };
-  const before = summary();
+  const before = renderSummary().target;
   before.ref.current = target;
-  const choose = () => choice.props.onClick({ currentTarget: button });
+  const choose = (event) =>
+    choice.props.onClick({ currentTarget: button, detail: 0, ...event });
   return {
     checkout,
     choose,
     alert,
-    summary,
+    summary: () => renderSummary().target,
+    submitButton: () => renderSummary().submit,
     before,
     target,
     ownerDocument,
@@ -3260,6 +3268,8 @@ test("the checkout summary focus target excludes the promo field and order butto
   assert.deepEqual(controls, []);
 });
 
+const restartClick = { detail: 1, clientX: 156, clientY: 452, timeStamp: 1000 };
+
 for (const signedIn of [false, true]) {
   const action = signedIn
     ? "starting a new signed-in order"
@@ -3273,6 +3283,55 @@ for (const signedIn of [false, true]) {
     assert.ok(!checkout.alert());
     assert.equal(ownerDocument.activeElement, target);
     assert.equal(checkout.requests.length, count);
+  });
+
+  test(`${action} ignores a rapid repeat on the order button after refresh`, async (t) => {
+    const { checkout, choose, submitButton } = await checkoutReview(
+      t,
+      signedIn
+    );
+    const { answers, cart, helpers, requests } = checkout;
+    const count = requests.length;
+    answers.push(Response.json({ ok: true, receipt: {} }));
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    choose(restartClick);
+    cart.refreshing = true;
+    assert.equal(submitButton().disabled, true);
+    cart.refreshing = false;
+    const button = submitButton();
+    assert.equal(button.type, "button");
+    assert.ok(!button.disabled);
+    await button.onClick({
+      ...restartClick,
+      clientX: signedIn ? 164 : 156,
+      timeStamp: 1226
+    });
+    t.mock.timers.tick(1000);
+    await flush();
+    assert.equal(requests.length, count);
+    assert.equal(helpers.readPendingOrderKey(), null);
+
+    await button.onClick({ ...restartClick, timeStamp: 2000 });
+    assert.equal(requests.length, count + 2);
+    assert.equal(requests[count].body.asGuest, !signedIn);
+  });
+}
+
+for (const [action, event] of [
+  ["an immediate click elsewhere on the order button", { clientX: 240 }],
+  ["immediate keyboard confirmation", { detail: 0 }]
+]) {
+  test(`choosing guest prices allows ${action}`, async (t) => {
+    const { checkout, choose, submitButton } = await checkoutReview(t);
+    choose(restartClick);
+    checkout.answers.push(Response.json({ ok: true, receipt: {} }));
+    await submitButton().onClick({
+      ...restartClick,
+      timeStamp: 1197,
+      ...event
+    });
+    assert.equal(checkout.requests.length, 2);
+    assert.equal(checkout.requests[0].body.asGuest, true);
   });
 }
 

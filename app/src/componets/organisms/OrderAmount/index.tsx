@@ -7,6 +7,7 @@ import { observer } from "mobx-react-lite";
 import { useTranslations } from "next-intl";
 import {
   FC,
+  type MouseEventHandler,
   PropsWithChildren,
   type Ref,
   useEffect,
@@ -22,7 +23,7 @@ import { CustomerAmount } from "./CustomerAmount";
 
 interface OrderAmountProps extends PropsWithChildren {
   title: string;
-  handleCheckout: () => void;
+  handleCheckout: MouseEventHandler<HTMLButtonElement>;
   summaryRef?: Ref<HTMLDivElement>;
   submitButton?: Ref<HTMLButtonElement>;
   textButton: string;

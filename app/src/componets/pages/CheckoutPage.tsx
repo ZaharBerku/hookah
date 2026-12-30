@@ -70,6 +70,8 @@ import { modalNames } from "@/utils/variables";
 
 const ALREADY_ACCEPTED_TOAST_MS = 10_000;
 const UNCERTAIN_TOAST = "checkout-uncertain";
+const REPEAT_CLICK_MS = 500;
+const REPEAT_CLICK_RADIUS_PX = 22;
 // The server checks stock again when it places the order.
 const FRESH_STOCK_MS = 5 * 60_000;
 
@@ -829,6 +831,9 @@ function CheckoutForm({
   const preferences = usePackingPreferences();
   const summary = useRef<HTMLDivElement>(null);
   const submitButton = useRef<HTMLButtonElement>(null);
+  const restartClick = useRef<{ x: number; y: number; time: number } | null>(
+    null
+  );
   const buyer = customer?.status === "ready" ? customer : null;
 
   const validationSchema = useMemo(
@@ -952,7 +957,19 @@ function CheckoutForm({
         </fieldset>
         <OrderAmount
           showItems
-          handleCheckout={formik.submitForm}
+          handleCheckout={({ detail, timeStamp, clientX, clientY }) => {
+            const restart = restartClick.current;
+            if (
+              restart &&
+              detail > 0 &&
+              timeStamp - restart.time < REPEAT_CLICK_MS &&
+              Math.hypot(clientX - restart.x, clientY - restart.y) <=
+                REPEAT_CLICK_RADIUS_PX
+            )
+              return;
+            restartClick.current = null;
+            return formik.submitForm();
+          }}
           summaryRef={summary}
           submitButton={submitButton}
           title={t("CheckOut.your-order")}
@@ -984,6 +1001,11 @@ function CheckoutForm({
                   className="min-h-11 font-medium underline underline-offset-4 disabled:opacity-60"
                   disabled={sending || customer?.status === "loading"}
                   onClick={(event) => {
+                    const { detail, clientX, clientY, timeStamp } = event;
+                    restartClick.current =
+                      detail > 0
+                        ? { x: clientX, y: clientY, time: timeStamp }
+                        : null;
                     const target = summary.current;
                     if (
                       target &&

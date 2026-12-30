@@ -155,6 +155,28 @@ test("a dated contradiction pauses a direct receipt until the next clean observa
   }
 });
 
+test("a comma in a carrier timestamp preserves explicit holds and ordinary transfer notes", () => {
+  const timestamp = " (20.12.2026, 11:01:02)";
+  const Status = "Переадресовано" + timestamp;
+  assert.equal(assessWith({ StatusCode: 106, Status }).stage, "linked");
+  assert.equal(assessWith({ StatusCode: 104, Status: "Оновлено" + timestamp }).stage, "redirected");
+  assert.equal(assessWith({ Status, PartialReturnGoods: [{}] }).stage, "return");
+  for (const label of ["Відправлення не отримано", "Отримано частково", "Відправлення не передано"]) {
+    const held = assessWith({ Status: label + timestamp });
+    assert.equal(held.stage, "linked", label);
+    assert.equal(assess(order, row, at, held).stage, "delivered");
+  }
+  for (const label of [
+    "Не переадресовано", "Переадресовано раніше", "Грошовий переказ переадресовано",
+    "Відправлення отримано. Грошовий переказ: отримано відправником", "Оновлено маршрут",
+  ]) {
+    const fields = { Status: label + timestamp };
+    assert.equal(assessWith({ ...fields, StatusCode: 4, RecipientDateTime: "" }).stage, "accepted", label);
+    assert.equal(assessWith({ ...fields, StatusCode: 11 }).stage, "delivered", label);
+    assert.equal(assessWith({ ...fields, RecipientDateTime: "" }).stage, "unknown", label);
+  }
+});
+
 test("a different transit description neither changes acceptance nor supplies a missing receipt time", () => {
   for (const [StatusCode, Status] of [
     [4, "Відправлення у місті Київ."], ["41", "Відправлення у місті Київ."],

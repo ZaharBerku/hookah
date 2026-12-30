@@ -3,7 +3,7 @@
 const { destinationChecks, retiredPoint, words } = require("./destination");
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
-const { spellingVariant, redirectLabel, differentDeliveryBranch, statusConflict } = require("./uk");
+const { spellingVariant, statusLabel, redirectLabel, differentDeliveryBranch, statusConflict } = require("./uk");
 
 const ACCEPTED = new Set(["4", "41", "5", "6", "7", "8", "101"]);
 const RECEIVED = new Set(["9", "10", "11"]);
@@ -110,7 +110,7 @@ const recipientChecks = (order, row) => {
 
 const statusOf = (row) => {
   const code = typeof row.StatusCode === "string" || Number.isInteger(row.StatusCode) ? String(row.StatusCode) : "";
-  const label = typeof row.Status === "string" ? row.Status.trim().replace(/\s+/g, " ") : "";
+  const label = statusLabel(row.Status);
   return { code, label, redirect: code === "104" || (code !== "106" && redirectLabel.test(label)) };
 };
 

@@ -11,8 +11,8 @@ const addressWords = [
   /^(?:бульв(?:ар)?|площа|площадь|алея|аллея|набережна|набережная|шосе|шоссе|узвіз|спуск)$/iu,
   /^(?:street|avenue|boulevard|square|alley|lane|road|embankment|prospect)$/iu,
 ];
-const abbreviatedStreet = /(?:^|\s)(?:пр-т|б-р)(?:\s|$)/iu;
-const compoundStreet = /(?:^|\s)(?:майдан|проїзд|тупик|мікрорайон)\s/iu;
+const abbreviatedStreet = /(?:^|\s)(?:пр-т|б-р|мкр)(?:\s|$)/iu;
+const compoundStreet = /(?:^|\s)(?:майдан|проїзд|тупик|мікрорайон)\s|\s(?:проїзд|мікрорайон)$/iu;
 const isCityLabel = (place) => cityLabel.test(place) && !abbreviatedStreet.test(place) && !compoundStreet.test(place) &&
   !place.split(/[ -]/u).some((word) => addressWords.some((pattern) => pattern.test(word)));
 const regionName = /^[а-яіїєґ-]{2,24}[сцз]ька$/iu;
@@ -72,8 +72,9 @@ const numberedPickup = new RegExp(
   String.raw`(?:(?:номер|н\.)\s*(?::\s*)?)?(?:[№#]\s*)?)(\d+${alternatives})`, "giu");
 const normalizeNumberedPickup = (value) => value.replace(numberedPickup, (raw, leading, noun, link, numbers, index) => {
   const introduced = /[№#\p{L}]/u.test(link);
-  if (!leading && !introduced && !/[(–—-]/u.test(link)) return raw;
   const tail = value.slice(index + raw.length);
+  const choices = firstAlternative.test(numbers) && /^\.?$/u.test(tail.trim());
+  if (!leading && !introduced && !choices && !/[(–—-]/u.test(link)) return raw;
   const candidate = numbers + tail;
   const marked = /[№#]|номер/iu.test(link);
   if (secondaryNumber(candidate, marked)) {
@@ -134,12 +135,14 @@ const afterQualifier = (text) => {
 const typedPickup = String.raw`(?:${pickupNoun.source}\s*(?:[№#]|номер)?\s*\d+|${orderNumber.source}\s+${pickupNoun.source}(?!\p{L}))`;
 const typedAlternative = new RegExp(String.raw`[/.]\s*(?=${typedPickup})`, "iu");
 const adjacentPickups = new RegExp(String.raw`(?<![\p{L}\d])(${typedPickup})\s*${typedAlternative.source}`, "giu");
+const followingPickup = new RegExp(String.raw`^(?:\s*[,;]|\s+${conjunction.source}\s)\s*${typedPickup}`, "iu");
 const separateDescribedPoint = (value, isOrderCity) => {
   const name = namedPickup.exec(value);
   if (!name) return;
   const left = value.slice(0, name.index);
   const noun = name[0];
-  const right = value.slice(name.index + noun.length).replace(detailPrefix, "");
+  const suffix = value.slice(name.index + noun.length);
+  const right = suffix.replace(detailPrefix, "");
   const detail = afterQualifier(right);
   const description = right.replace(/^\(?\s*/u, "");
   const unexplained = /^\p{L}/u.test(description) && /\d/u.test(description) &&
@@ -185,9 +188,12 @@ const separateDescribedPoint = (value, isOrderCity) => {
     }
     if (!detail && unexplained) return { uncertain: true };
   }
-  if (!description) {
-    if (!comma && !house && (afterPlace || (street && /\d$/u.test(place)))) {
-      return { heading: prefix + numbers + " " + noun };
+  const competing = followingPickup.test(suffix);
+  const nested = /^\s*:/u.test(suffix) && /^\p{L}/u.test(right) && !explicitNumber.test(right) && namedPickup.test(right);
+  if (!description || competing || nested) {
+    const located = afterPlace || (street && /\d$/u.test(place));
+    if (!comma && !house && (located || (competing && numberedBrand.test(numbers)))) {
+      return { heading: prefix + numbers + " " + noun + (competing ? suffix : "") };
     }
     if (!comma && (house || !anchored) && !separatedNumber) return { uncertain: true };
     return;
@@ -241,8 +247,9 @@ const warehouseHeading = (value, namedOrder = false) => {
   return { heading, numbers, first };
 };
 const orderHeading = (description, isOrderCity) => {
-  const unquoted = description.replace(/(?<!\p{L})(?:відд\.?|отд\.?|від\.)(?=\s*[\d№#(])/giu, "відділення ")
-    .replace(/(["'])новая почта\1|«новая почта»/giu, " ");
+  // Split typed pairs before a tight slash can look like hours, then again for headings exposed by normalization.
+  const unquoted = description.replace(/(["'])новая почта\1|«новая почта»/giu, " ")
+    .replace(adjacentPickups, "$1, ");
   const described = separateDescribedPoint(unquoted, isOrderCity);
   if (described?.uncertain) return described;
   const numbered = normalizeNumberedPickup(described?.heading ?? unquoted);
@@ -258,7 +265,14 @@ const orderHeading = (description, isOrderCity) => {
       continue;
     }
     const afterAddress = fallback || orderStreet.test(before) || numberedAddress.test(before);
-    if (label) return warehouseHeading(afterAddress ? value.slice(index) : value, true);
+    if (label) {
+      if (afterAddress) return warehouseHeading(value.slice(index), true);
+      const point = warehouseHeading(value, true);
+      if (point.numbers.length > 1 && !/\d/u.test(before) && isOrderCity?.(addressPrefix(before))) {
+        point.heading = point.heading.slice(index);
+      }
+      return point;
+    }
     if (!afterAddress) break;
     fallback = digits;
     break;
@@ -274,7 +288,8 @@ const headingBrand = String.raw`(?:${orderBrand.source}|(?<quote>["'])${orderBra
 const brandBeforeType = new RegExp(String.raw`^(${headingPrefix})${headingBrand}\s+(?=${headingType}(?:$|[\s:№#]))`, "iu");
 const brandAfterType = new RegExp(String.raw`^(${headingPrefix}${headingType})\s+${headingBrand}(?=$|[\s:№#])`, "iu");
 const warehousePoint = (value, ordered, isOrderCity) => {
-  const normalized = value.replace(brandBeforeType, "$1")
+  const expanded = ordered ? value.replace(/(?<!\p{L})(?:відд\.?|отд\.?|від\.)(?=\s*[\d№#(])/giu, "відділення ") : value;
+  const normalized = expanded.replace(brandBeforeType, "$1")
     .replace(/(["'])нова пошта\1|«нова пошта»/giu, " ")
     .replace(/^(\d+)-ше\s+відділення(?=$|[\s:;,().])/iu, "Відділення №$1");
   const parsed = ordered ? orderHeading(normalized, isOrderCity) : warehouseHeading(normalized.replace(brandAfterType, "$1"));
@@ -321,10 +336,11 @@ const receiptConflicts = [
   /^(?:прибув (?:у|на) відділення|відправлення у відділенні)$/iu,
   /^(?:відправлення )?очікує (?:на )?(?:отримувача|одержувача|отримання|видачу)$/iu,
 ];
-const statusDate = /(?:до )?(?:\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}-\d{1,2}-\d{4}|\d{4}-\d{2}-\d{2})(?: \d{1,2}:\d{2}(?::\d{2})?)?/u;
+const statusDate = /(?:до )?(?:\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}-\d{1,2}-\d{4}|\d{4}-\d{2}-\d{2})(?:,? \d{1,2}:\d{2}(?::\d{2})?)?/u;
 const trailingTime = new RegExp(
   String.raw`(?<=\p{L}) ?(?:${statusDate.source}|\( ?${statusDate.source} ?\)) ?(?=$|[.,;!?…])`, "giu");
-const statusConflict = (label, receipt) => label.replace(trailingTime, "").split(/[,;!?…]+|(?<=\S\S)\.+/u).some((part) => {
+const statusLabel = (value) => typeof value === "string" ? value.trim().replace(/\s+/gu, " ").replace(trailingTime, "") : "";
+const statusConflict = (label, receipt) => label.split(/[,;!?…]+|(?<=\S\S)\.+/u).some((part) => {
   const clause = part.trim();
   return shipmentConflicts.some((rule) => rule.test(clause)) ||
     (receipt && receiptConflicts.some((rule) => rule.test(clause)));
@@ -399,5 +415,5 @@ const replies = {
 
 module.exports = {
   ttnLabel, ttnAttemptLabel, ttnWord, replies, positionList, novaName, cityPrefix, isCityLabel, regionName, regions,
-  warehousePoint, spellingVariant, redirectLabel, differentDeliveryBranch, statusConflict,
+  warehousePoint, spellingVariant, statusLabel, redirectLabel, differentDeliveryBranch, statusConflict,
 };

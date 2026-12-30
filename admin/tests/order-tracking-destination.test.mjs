@@ -116,6 +116,7 @@ test("a street or a conflicting order label never authorizes a blind branch chan
     "Відділення номер 1b", "Поштомат Нової пошти 1a",
     "вул. Соборна 5, №1", "Відділення №1 або №2", "Відділення №1b",
     "вул. Соборна, буд. №5, відділення №1 або №2", "НП 5 Травня: відділення №1b",
+    "Київ (Київська обл.) 42: всередині відділення №8",
   ]) {
     const recipient = { ...order, department };
     const wrong = poll(initial, hidden, recipient);
@@ -964,6 +965,31 @@ test("a redirect needs a known new point, then direct proof even after yes", () 
   }
 });
 
+test("a dated standalone redirect still needs a fresh direct poll after approval", () => {
+  for (const signal of [
+    { StatusCode: 4, RecipientDateTime: "", Status: "Переадресовано 20.12.2026" },
+    { StatusCode: "7", RecipientDateTime: "", Status: "Переадресовано 20.12.2026 11:01:02" },
+    { StatusCode: 9, Status: "Переадресовано (20.12.2026, 11:01:02)" },
+    { StatusCode: "10", Status: "ПЕРЕАДРЕСОВАНО(2026-12-20 11:01:02)!" },
+    { StatusCode: 11, Status: "Переадресовано20-12-2026." },
+  ]) {
+    const unknown = poll(initial, signal);
+    assert.equal(unknown.shipment.carrier.stage, "redirected", signal.Status);
+    assert.equal(unknown.review?.phase, "redirected");
+    const fields = { ...signal, ...changed };
+    const pending = poll(unknown, fields);
+    assert.equal(pending.review?.destination?.branch, "5");
+    const yes = approve(pending);
+    const repeated = poll(yes, fields);
+    assert.equal(repeated.review, yes.review);
+    assert.equal(repeated.shipment.carrier.stage, "redirected");
+    assert.equal(provenReceipt(repeated.shipment, key), false);
+    assert.doesNotMatch(JSON.stringify(repeated), /Переадресовано|2026-|20[.-]12|11:01/iu);
+    assert.equal(poll(repeated, { ...fields, PhoneRecipient: "380500000001" }).review?.phase, "identity");
+    assert.equal(provenReceipt(poll(repeated, changed).shipment, key), true);
+  }
+});
+
 test("negated and incidental mentions cannot create a redirect, refusal or return", () => {
   for (const Status of [
     "Відправлення не переадресовано", "Переадресовано раніше, пункт не змінено",
@@ -1259,26 +1285,68 @@ test("a slash or sentence boundary introduces only a competing numbered pickup",
   checkDescribedPickup("5 відділення 9.00-18.00 / буд. №8", "5", "warehouse", "8", "9");
 });
 
+const checkCompetingPickups = (department) => {
+  const recipient = { ...order, department };
+  const currentKey = recipientKey(recipient);
+  const primary = { WarehouseRecipientNumber: "42" };
+  for (const fields of [primary, { ...primary, WarehouseRecipient: "Відділення №42" }]) {
+    assert.equal(provenReceipt(poll(initial, fields, recipient).shipment, currentKey), true, department);
+  }
+  for (const fields of [
+    { WarehouseRecipientNumber: "77" }, { WarehouseRecipientNumber: "8" }, { ...primary, WarehouseRecipient: "Поштомат №42" },
+  ]) {
+    const held = poll(initial, fields, recipient);
+    assert.equal(held.shipment.carrier.stage, "mismatch", department);
+    assert.equal(held.review, null, department);
+  }
+};
+
 test("adjacent typed alternatives keep the first point for comparison without offering consent", () => {
   for (const separator of [" / ", ". ", ", ", "/"]) {
     for (const [first, second] of [
       ["42 відділення", "8 відділення"], ["Відділення №42", "8 поштомат"], ["42 відділення", "Поштомат №8"],
-    ]) {
-      const department = first + separator + second;
-      const recipient = { ...order, department };
-      const primary = { WarehouseRecipientNumber: "42", WarehouseRecipient: "Відділення №42" };
-      assert.equal(provenReceipt(poll(initial, primary, recipient).shipment, recipientKey(recipient)), true, department);
-      for (const fields of [
-        { WarehouseRecipientNumber: "77" }, { WarehouseRecipientNumber: "8" }, { ...primary, WarehouseRecipient: "Поштомат №42" },
-      ]) {
-        const held = poll(initial, fields, recipient);
-        assert.equal(held.shipment.carrier.stage, "mismatch", department);
-        assert.equal(held.review, null, department);
-      }
-    }
+    ]) checkCompetingPickups(first + separator + second);
   }
   checkDescribedPickup("42 відділення. 8 Березня 22", "42", "warehouse", "8", "22");
   checkDescribedPickup("42 відділення / буд. 8", "42", "warehouse", "8");
+});
+
+test("a prefix or tight separator cannot promote the second named pickup", () => {
+  for (const department of [
+    "Київ НП 42 відділення / 8 відділення", "м. Київ НП 42 відділення. 8 відділення",
+    "Київ. НП 42 відділення, 8 відділення", "вул. Тестова, 22 НП 42 відділення / 8 відділення",
+    "Київ 42 відділення / 8 поштомат", "Київ НП 42 відділення або 8 відділення",
+    "Київ відділення №42 / 8 відділення", "Львів НП 42 відділення / 8 відділення",
+    "відділення номер 42/8 відділення", "вул. Тестова, 22 відділення номер 42/8 відділення",
+  ]) checkCompetingPickups(department);
+  checkDescribedPickup("Київ НП 42 відділення / 42 відділення", "42", "warehouse", "8");
+  checkDescribedPickup("Київ НП 42 поштомат: всередині відділення №8", "42", "locker", "8", "77");
+});
+
+test("an unmarked number alternative after a pickup noun prevents blind consent", () => {
+  for (const department of ["Нова Пошта відділення 42 або 8", "відділення 42 або 8", "відділення 42 чи 8."]) {
+    checkCompetingPickups(department);
+  }
+  checkDescribedPickup("відділення 42 або 42", "42", "warehouse", "8");
+  checkDescribedPickup("відділення 42 або 8 поверх", "42", "warehouse", "8");
+});
+
+test("a branded branch abbreviation requires consent for a locker with the same number", () => {
+  for (const brand of ["Нова Пошта", "«Нова Пошта»", '"Нова Пошта"']) {
+    const recipient = { ...order, department: brand + " відд. №42" };
+    const currentKey = recipientKey(recipient);
+    const branch = { WarehouseRecipientNumber: "42", WarehouseRecipient: "Відділення №42" };
+    assert.equal(provenReceipt(poll(initial, branch, recipient).shipment, currentKey), true, brand);
+    const locker = { ...branch, WarehouseRecipient: "Поштомат №42" };
+    const pending = poll(initial, locker, recipient);
+    assert.equal(provenReceipt(pending.shipment, currentKey), false, brand);
+    assert.deepEqual(pending.review?.disputed, ["kind"]);
+    assert.equal(pending.review.summary.order.kind, "warehouse");
+    assert.equal(pending.review.summary.carrier.kind, "locker");
+    const yes = approve(pending);
+    assert.equal(provenReceipt(poll(yes, { WarehouseRecipientNumber: "42" }, recipient).shipment, currentKey), false);
+    assert.equal(provenReceipt(poll(yes, locker, recipient).shipment, currentKey), true);
+  }
 });
 
 test("a branded carrier heading keeps its type without weakening the primary number checks", () => {
@@ -1347,7 +1415,7 @@ test("street markers anywhere in either city field stay out of stored decisions 
     "Набережна Перемоги, 12", "переулок Садовий, 12", "Київ провулок Садовий, 12",
     "Київ проспект Миру, 14", "Київ пр-т Миру, 14", "Київ алея Соборна, 22", "Киев площадь Мира, 22",
     "б-р Тестовий", "майдан Перемоги", "проїзд Тестовий", "тупик Тестовий", "мікрорайон Центральний",
-    "Київ б-р Тестовий", "Київ майдан Перемоги",
+    "Київ б-р Тестовий", "Київ майдан Перемоги", "Тестовий проїзд", "Центральний мікрорайон", "мкр Тестовий",
     "Central Street, 5", "Central Boulevard, 5", "Central Square, 5", "Central Avenue, 5", "Central Alley, 5",
   ]) {
     for (const [recipient, CityRecipient] of [[order, address], [{ ...order, address }, "Луцьк"]]) {
@@ -1361,7 +1429,7 @@ test("street markers anywhere in either city field stay out of stored decisions 
       assert.doesNotMatch(JSON.stringify(held), /Соборн|Шевченка|Ринок|Перемоги|Садовий|Мир[уа]|Тестовий|Центральний|Central/iu);
     }
   }
-  for (const city of ["Біла Церква", "Майдан", "Старий Майдан"]) {
+  for (const city of ["Біла Церква", "Майдан", "Старий Майдан", "Майдан-Вербецький"]) {
     assert.equal(poll(initial, { CityRecipient: city }).review?.summary?.carrier.city, city);
     assert.equal(poll(initial, {}, { ...order, address: "с. " + city }).review?.summary?.order.city, city);
   }

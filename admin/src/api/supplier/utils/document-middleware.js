@@ -6,8 +6,9 @@ const { toTime } = require("../../../supplier-watch/freshness");
 const { PRODUCT_UID, UPDATE, requestAbility } = require("../../../supplier-watch/permissions");
 
 const LOCK_FIELDS = ["runOwner", "runLeaseUntil"];
+const INTERNAL_FIELDS = [...LOCK_FIELDS, "dealerFullRunId"];
 const RUN_FIELDS = [
-  ...LOCK_FIELDS,
+  ...INTERNAL_FIELDS,
   "lastRunAt",
   "lastRunStatus",
   "lastRunSummary",
@@ -89,7 +90,7 @@ const supplierRunFieldsMiddleware = (strapi) => async (context, next) => {
     context.params = { ...params, data: { ...params.data, ...empty } };
   } else if (params?.data && ["create", "update"].includes(action)) {
     const data = { ...params.data };
-    for (const field of action === "update" ? RUN_FIELDS : LOCK_FIELDS) delete data[field];
+    for (const field of action === "update" ? RUN_FIELDS : INTERNAL_FIELDS) delete data[field];
     context.params = { ...params, data };
     if (action === "update" && params.data.lastScheduledRunAt === null) return saveEmptySchedule(strapi, params, data, next);
   }

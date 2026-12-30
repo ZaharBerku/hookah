@@ -18,8 +18,10 @@ const {
   resetInterruptedRuns,
   withSupplierLock,
 } = require("../src/supplier-watch/crawl.js");
+const { buildDealerEvidence } = require("../src/supplier-watch/dealer-evidence.js");
 const { verifyCosts } = require("../src/supplier-watch/kalyanchik-costs.js");
 const { formatMcpRunReport } = require("../src/supplier-watch/mcp-report.js");
+const { buildRunTool } = require("../src/supplier-watch/mcp-tools.js");
 const { formatRunReport } = require("../src/supplier-watch/report.js");
 const { loadSupplierWorkList } = require("../src/supplier-watch/work-list.js");
 const { applyChanges, planChanges } = require("../src/supplier-watch/apply.js");
@@ -185,6 +187,536 @@ describe("verifyCosts with dealer RRP", () => {
     assert.equal(listing.incomplete, true);
     assert.equal(result.verified.size, 0);
   });
+});
+
+// What the dealer listing gives for one hose card, with a colour switch and without one, and a check built from it.
+const hoseVariants = (inner) => {
+  const url = "https://opt.kalyanchik.ua/10253_shlang_hornet_silikon/";
+  const html = `
+    <a href="/logout/">Logout</a>
+    <main class="catalog-block__right"><div id="catalog-list">
+      <div class="productions-slider__card">
+        <a href="${url}"><span class="prod-name">Шланг Hornet</span></a>
+        ${inner}
+        <a class="btn-buy">Купить</a>
+      </div>
+    </div></main>`;
+  return readDealerListing(html, url, url).costs.map(({ variants }) => variants);
+};
+const hoseSwitch = () => hoseVariants(
+  '<div class="opt-cat"><div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div></div>'
+);
+const hosePlain = () => hoseVariants('<span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 120 грн</span></span>');
+const hoseEvidence = (fields) => buildDealerEvidence({
+  supplier: { documentId: "supplier", adapter: "kalyanchik-opt" },
+  runAt: "2026-12-27T03:00:00.000Z",
+  checkedAt: "2026-12-27T03:00:02.000Z",
+  externalId: "10253",
+  cost: null,
+  variants: null,
+  options: [],
+  stormSku: null,
+  ...fields,
+});
+
+test("dealer evidence keeps a colour choice whatever the price check says", () => {
+  const switchOnly = hoseSwitch();
+  const plain = hosePlain();
+  const evidence = hoseEvidence;
+  const read = ({ choice, priceScope, colors, runStatus }) => [choice, priceScope, colors, runStatus];
+
+  assert.deepEqual(read(evidence({ variants: switchOnly })), [true, "unknown", [], null], "a selector without a table or a price");
+  assert.deepEqual(read(evidence({ variants: switchOnly, cost: 120 })), [true, "card", [], null]);
+  assert.deepEqual(read(evidence({ variants: plain, cost: 120 })), [false, "variant", [], null]);
+  assert.deepEqual(read(evidence({ variants: plain })), [false, "unknown", [], null]);
+  assert.deepEqual(read(evidence({})), [null, "unknown", [], null], "a card the dealer view did not show says nothing");
+  assert.equal(evidence({ variants: switchOnly, checkedAt: null }).choice, null, "no dealer read, no signal");
+  assert.equal(evidence({ options: [{ name: "Синий", id: "7" }] }).choice, true, "listed colours are a choice");
+  assert.equal(evidence({ supplier: { documentId: "supplier", adapter: "stormhookah" }, cost: 120 }).choice, null);
+
+  const known = evidence({ variants: switchOnly, cost: 120 });
+  const unread = { checkedAt: null };
+  assert.equal(evidence({ ...unread, previous: known }).choice, true, "an unread dealer view does not take back a choice the dealer showed");
+  assert.equal(evidence({ previous: known }).choice, true, "nor does a dealer view that left the card out");
+  assert.equal(evidence({ ...unread, previous: evidence({ ...unread, previous: known }) }).choice, true, "the choice lasts through several unread visits");
+  assert.equal(evidence({ variants: plain, previous: known }).choice, false, "a dealer card read without a selector ends it");
+  assert.equal(evidence({ ...unread, previous: evidence({ variants: plain }) }).choice, null);
+  const kept = evidence({ ...unread, previous: { ...known, runStatus: "ok" } });
+  assert.deepEqual(read(kept), [true, "unknown", [], null], "nothing but the choice is kept");
+  assert.deepEqual([kept.checkedCostKop, kept.priceCheckedAt, kept.tableCheckedAt], [null, null, null]);
+  const others = [
+    { externalId: "10254" },
+    { supplier: { documentId: "other", adapter: "kalyanchik-opt" } },
+    { supplier: { documentId: "supplier", adapter: "kalyanchik-retail" } },
+  ];
+  for (const other of others) {
+    const foreign = evidence({ variants: switchOnly, ...other });
+    assert.equal(foreign.choice, true);
+    assert.equal(evidence({ ...unread, previous: foreign }).choice, null, "nothing passes from another card, supplier or adapter");
+  }
+  for (const previous of [null, undefined, "true", [], { choice: true }]) assert.equal(evidence({ ...unread, previous }).choice, null);
+});
+
+test("dealer evidence names the stamp its visit leaves on the cards, whichever side of the run start it falls on", () => {
+  const before = "2026-12-27T02:59:59.999Z";
+  assert.equal(hoseEvidence({ visitAt: new Date(before) }).visitAt, before);
+  assert.equal(hoseEvidence({ visitAt: before, checkedAt: null }).visitAt, before, "a visit that read no dealer view leaves it too");
+  assert.equal(hoseEvidence({ visitAt: "2026-12-27T03:00:01.000Z" }).runAt, "2026-12-27T03:00:00.000Z", "the run keeps its own start");
+  for (const visitAt of [undefined, null, "not a date"]) assert.equal("visitAt" in hoseEvidence({ visitAt }), false, String(visitAt));
+});
+
+test("dealer evidence lifts a known colour choice only through a confirmed read without one", () => {
+  const plain = hosePlain();
+  const unread = { checkedAt: null };
+  const stored = ({ choice, choiceBefore = null, runStatus }) => [choice, choiceBefore, runStatus];
+  const known = { ...hoseEvidence({ variants: hoseSwitch(), cost: 120 }), runStatus: "ok" };
+
+  const withoutChoice = hoseEvidence({ variants: plain, cost: 120, previous: known });
+  assert.deepEqual(stored(withoutChoice), [false, true, null], "the read carries the choice it would lift until its run is confirmed");
+  assert.deepEqual([withoutChoice.checkedCostKop, withoutChoice.priceScope, withoutChoice.colors], [12000, "variant", []], "what the read itself found is stored as read");
+  assert.equal("choiceBefore" in hoseEvidence({ variants: plain }), false, "a read with nothing to lift stores no such mark");
+
+  for (const runStatus of [null, undefined, "failed", "blocked", "running", "skipped", "OK", true]) {
+    const unconfirmed = { ...withoutChoice, runStatus };
+    assert.equal(hoseEvidence({ ...unread, previous: unconfirmed }).choice, true, `a read of a run that ended ${runStatus} lifts nothing`);
+    assert.equal(hoseEvidence({ previous: unconfirmed }).choice, true, "nor for a dealer view that left the card out");
+    assert.deepEqual(stored(hoseEvidence({ variants: plain, previous: unconfirmed })), [false, true, null], "a second unconfirmed read still carries the choice");
+  }
+  for (const runStatus of ["ok", "partial"]) {
+    const confirmed = { ...withoutChoice, runStatus };
+    assert.deepEqual(stored(hoseEvidence({ ...unread, previous: confirmed })), [null, null, null], `a read of a run that ended ${runStatus} lifts the choice`);
+    assert.deepEqual(stored(hoseEvidence({ variants: plain, previous: confirmed })), [false, null, null]);
+  }
+
+  let last = known;
+  for (const visit of [{ variants: plain }, { variants: plain }, unread, { variants: plain }, {}, { variants: plain }]) {
+    last = hoseEvidence({ ...visit, previous: last });
+  }
+  assert.deepEqual(stored(last), [false, true, null], "the choice outlives any number of unconfirmed visits");
+  assert.deepEqual(Object.keys(last).sort(), [...Object.keys(known), "choiceBefore"].sort(), "and nothing else is carried along");
+  assert.equal(hoseEvidence({ ...unread, previous: last }).choice, true);
+
+  const others = [
+    { externalId: "10254" },
+    { supplier: { documentId: "other", adapter: "kalyanchik-opt" } },
+    { supplier: { documentId: "supplier", adapter: "kalyanchik-retail" } },
+  ];
+  for (const other of others) {
+    assert.deepEqual(stored(hoseEvidence({ ...unread, ...other, previous: withoutChoice })), [null, null, null], "nothing passes to another card, supplier or adapter");
+    assert.deepEqual(stored(hoseEvidence({ variants: plain, ...other, previous: withoutChoice })), [false, null, null]);
+  }
+});
+
+test("dealer evidence remembers a dealer read without a colour choice only from a run that ended usable", () => {
+  const plain = hosePlain();
+  const unread = { checkedAt: null };
+  const checked = (fields) => hoseEvidence({ checked: true, ...fields });
+  const stored = ({ choice, choiceBefore = null, noChoiceBefore = null, runStatus }) => [choice, choiceBefore, noChoiceBefore, runStatus];
+  const read = checked({ variants: plain, cost: 120 });
+  assert.deepEqual(stored(read), [false, null, null, null], "a first read without a choice has nothing to remember yet");
+
+  for (const runStatus of ["ok", "partial"]) {
+    const confirmed = { ...read, runStatus };
+    assert.deepEqual(stored(checked({ ...unread, previous: confirmed })), [null, null, true, null], `a visit without the dealer view keeps what a run that ended ${runStatus} read`);
+    assert.deepEqual(stored(checked({ previous: confirmed })), [null, null, true, null], "and so does a dealer view that left the card out");
+    assert.deepEqual(stored(checked({ variants: plain, previous: confirmed })), [false, null, true, null], "a second read carries it whatever its own run ends with");
+  }
+  for (const runStatus of [null, undefined, "failed", "blocked", "running", "skipped", "OK", true]) {
+    const unconfirmed = { ...read, runStatus };
+    assert.deepEqual(stored(checked({ ...unread, previous: unconfirmed })), [null, null, null, null], `a read of a run that ended ${runStatus} proves nothing`);
+    assert.deepEqual(stored(checked({ variants: plain, previous: unconfirmed })), [false, null, null, null]);
+  }
+
+  let guestOnly = null;
+  for (const runStatus of ["ok", "partial", "ok"]) guestOnly = { ...checked({ ...unread, previous: guestOnly }), runStatus };
+  assert.deepEqual(stored(guestOnly), [null, null, null, "ok"], "any number of confirmed visits without the dealer view prove nothing");
+  for (const previous of [null, undefined, "false", [], { choice: false, runStatus: "ok" }, { noChoiceBefore: true }]) {
+    assert.equal("noChoiceBefore" in checked({ ...unread, previous }), false, "a stored value that names no card proves nothing");
+  }
+
+  let last = { ...read, runStatus: "ok" };
+  for (const [visit, runStatus] of [[unread, "ok"], [{}, null], [unread, "failed"], [{ variants: plain }, null], [unread, "blocked"]]) {
+    last = { ...checked({ ...visit, previous: last }), runStatus };
+  }
+  assert.deepEqual(stored(last), [null, null, true, "blocked"], "the memory outlives visits without the dealer view whatever their runs end with");
+  assert.deepEqual(Object.keys(last).sort(), [...Object.keys(read), "noChoiceBefore"].sort(), "and nothing else is carried along");
+  assert.deepEqual([last.checkedCostKop, last.priceCheckedAt, last.tableCheckedAt, last.priceScope], [null, null, null, "unknown"]);
+
+  const shown = checked({ variants: hoseSwitch(), previous: last });
+  assert.deepEqual(stored(shown), [true, null, null, null], "a choice the dealer card shows ends the memory");
+  assert.deepEqual(stored(checked({ ...unread, options: [{ name: "Синий", id: "7" }], previous: last })), [true, null, null, null], "and so do listed colours");
+  const after = checked({ variants: plain, previous: { ...shown, runStatus: "ok" } });
+  assert.deepEqual(stored(after), [false, true, null, null], "the read after it has a choice to lift, not a memory");
+  assert.deepEqual(stored(checked({ ...unread, previous: after })), [true, null, null, null], "which an unconfirmed read does not lift");
+  assert.deepEqual(stored(checked({ ...unread, previous: { ...after, runStatus: "ok" } })), [null, null, true, null], "and a confirmed one turns into a memory");
+
+  const others = [
+    { externalId: "10254" },
+    { supplier: { documentId: "other", adapter: "kalyanchik-opt" } },
+    { supplier: { documentId: "supplier", adapter: "kalyanchik-retail" } },
+  ];
+  for (const other of others) {
+    for (const previous of [last, { ...read, runStatus: "ok" }]) {
+      assert.deepEqual(stored(checked({ ...unread, ...other, previous })), [null, null, null, null], "nothing passes to another card, supplier or adapter");
+    }
+  }
+  assert.deepEqual(stored(hoseEvidence({ ...unread, previous: last })), [null, null, null, null], "a visit that did not check the item keeps no memory");
+  assert.deepEqual(stored(hoseEvidence({ ...unread, previous: { ...read, runStatus: "ok" } })), [null, null, null, null]);
+
+  const storm = { documentId: "supplier", adapter: "stormhookah" };
+  const stormCheck = { ...hoseEvidence({ supplier: storm, checked: true, cost: 120 }), choice: false, runStatus: "ok" };
+  assert.equal("noChoiceBefore" in hoseEvidence({ supplier: storm, checked: true, ...unread, previous: stormCheck }), false, "a supplier without colour cards has nothing to remember");
+});
+
+test("dealer evidence carries no read without a colour choice from a check whose run date cannot be read", () => {
+  const plain = hosePlain();
+  const unread = { checkedAt: null };
+  const checked = (fields) => hoseEvidence({ checked: true, ...fields });
+  const stored = ({ choice, choiceBefore = null, noChoiceBefore = null }) => [choice, choiceBefore, noChoiceBefore];
+  const read = { ...checked({ variants: plain, cost: 120 }), runStatus: "ok" };
+  const remembered = { ...checked({ ...unread, previous: read }), runStatus: "ok" };
+  assert.deepEqual([stored(read), stored(remembered)], [[false, null, null], [null, null, true]]);
+
+  for (const runAt of [null, undefined, "", "not-a-date", 1670000000000, new Date("2026-12-27T03:00:00.000Z"), {}, true]) {
+    for (const proof of [read, remembered]) {
+      const previous = { ...proof, runAt };
+      for (const visit of [unread, {}]) {
+        assert.deepEqual(stored(checked({ ...visit, previous })), [null, null, null], `a check dated ${String(runAt)} proves nothing to the visit after it`);
+      }
+      assert.deepEqual(stored(checked({ variants: plain, previous })), [false, null, null], "and a read after it starts from nothing");
+    }
+  }
+  assert.deepEqual(stored(checked({ ...unread, previous: { ...remembered, runStatus: "failed" } })), [null, null, true], "a dated memory outlives a failed run");
+
+  const known = { ...checked({ variants: hoseSwitch(), cost: 120 }), runStatus: "ok" };
+  for (const runAt of [null, "not-a-date", 1670000000000]) {
+    assert.deepEqual(stored(checked({ ...unread, previous: { ...known, runAt } })), [true, null, null], "a known choice is kept whatever the date of its check");
+    assert.deepEqual(stored(checked({ variants: plain, previous: { ...known, runAt } })), [false, true, null]);
+  }
+});
+
+test("dealer evidence takes a shown colour choice and nothing else from a card that was not read whole", () => {
+  const plain = hosePlain();
+  const checked = (fields) => hoseEvidence({ checked: true, ...fields });
+  const stored = ({ choice, choiceBefore = null, noChoiceBefore = null }) => [choice, choiceBefore, noChoiceBefore];
+  const read = ({ checkedCostKop, priceScope, tableCheckedAt, colors }) => [checkedCostKop, priceScope, tableCheckedAt, colors];
+  const none = [null, "unknown", null, []];
+
+  const seen = checked({ parts: hoseSwitch() });
+  assert.deepEqual([stored(seen), read(seen)], [[true, null, null], none], "a choice the part of a card showed is a choice, with no table or price");
+  assert.deepEqual(stored(checked({})), [null, null, null], "a part without a choice says nothing");
+
+  const plainBefore = { ...checked({ variants: plain, cost: 120 }), runStatus: "ok" };
+  const remembered = { ...checked({ checkedAt: null, previous: plainBefore }), runStatus: "ok" };
+  for (const previous of [plainBefore, remembered]) {
+    assert.deepEqual(stored(checked({ previous })), [null, null, true], "a part without a choice keeps what a whole read proved before");
+    assert.deepEqual(stored(checked({ parts: hoseSwitch(), previous })), [true, null, null], "a choice on a part ends that memory");
+  }
+  const known = { ...checked({ variants: hoseSwitch(), cost: 120 }), runStatus: "ok" };
+  assert.deepEqual(stored(checked({ previous: known })), [true, null, null], "a part without a choice takes no known choice back");
+
+  const both = checked({ variants: plain, cost: 120, parts: hoseSwitch(), previous: plainBefore });
+  assert.deepEqual(stored(both), [true, null, null], "a choice on a part stands beside a whole card without one");
+  assert.deepEqual([both.checkedCostKop, both.priceScope], [12000, "card"], "and the price of that whole card is then a card price");
+  assert.deepEqual(stored(checked({ variants: plain, cost: 120 })), [false, null, null]);
+
+  const storm = { documentId: "supplier", adapter: "stormhookah" };
+  assert.equal(hoseEvidence({ supplier: storm, checked: true, parts: hoseSwitch(), cost: 120 }).choice, null, "a supplier without colour cards has no choice to see");
+});
+
+test("dealer evidence lets a card that was not read whole dispute the SKU and the price of a whole card", () => {
+  const tableOf = (sku, note = "") => hoseVariants(`<div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 120 грн</span>
+    <div class="options-category">${note}<table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div></span></div>`);
+  const surcharge = "<span>Доплата +20 грн</span>";
+  const options = [{ id: "7", name: "Синий" }];
+  const checked = (fields) => hoseEvidence({ checked: true, cost: 120, options, ...fields });
+  const read = ({ checkedCostKop, priceScope, tableCheckedAt, colors, choice }) =>
+    [checkedCostKop, priceScope, tableCheckedAt !== null, colors.map(({ colorSku, skuStatus }) => [colorSku, skuStatus]), choice];
+  const whole = tableOf("817");
+  const verified = [12000, "card", true, [["817", "verified"]], true];
+
+  assert.deepEqual(read(checked({ variants: whole })), verified);
+  for (const parts of [null, [], tableOf("817"), [...tableOf("817"), ...tableOf("817")]]) {
+    assert.deepEqual(checked({ variants: whole, parts }), checked({ variants: whole }), "a part that shows the same leaves the whole card as it is");
+  }
+  assert.deepEqual(read(checked({ variants: whole, parts: tableOf("817", surcharge) })), [12000, "variantRequired", true, [["817", "verified"]], true], "a surcharge on a part takes the card price out of the sums, not the SKU");
+  assert.deepEqual(read(checked({ variants: whole, parts: tableOf("818") })), [12000, "card", true, [[null, "review"]], true], "another SKU on a part sends the SKU to a check, not the price");
+  assert.deepEqual(read(checked({ variants: whole, parts: tableOf("818", surcharge) })), [12000, "variantRequired", true, [[null, "review"]], true]);
+  assert.deepEqual(read(checked({ variants: tableOf("817", surcharge), parts: tableOf("817") })), [12000, "variantRequired", true, [["817", "verified"]], true], "a part without a price sign takes none off the whole card");
+
+  const unlabelled = [12000, "card", true, [[null, "missing"]], true];
+  assert.deepEqual(read(checked({ variants: tableOf("") })), unlabelled);
+  assert.deepEqual(read(checked({ variants: tableOf(""), parts: tableOf("817") })), unlabelled, "a part fills no SKU the whole card lacks");
+
+  const alone = [null, "unknown", false, [[null, "review"]], true];
+  assert.deepEqual(read(checked({ cost: null })), alone);
+  for (const parts of [tableOf("817"), tableOf("818", surcharge)]) {
+    assert.deepEqual(read(checked({ cost: null, parts })), alone, "parts alone give no SKU, no table check and no price scope");
+  }
+  assert.deepEqual(read(checked({ variants: hosePlain(), options: [], parts: hosePlain() })), [12000, "variant", true, [], false], "a part without a choice leaves a whole plain card plain");
+  assert.deepEqual(read(checked({ variants: hosePlain(), options: [], parts: tableOf("817") })), [12000, "card", true, [], true], "and a part with one adds the choice, never its colours");
+
+  const storm = { documentId: "supplier", adapter: "stormhookah" };
+  assert.deepEqual(read(hoseEvidence({ supplier: storm, checked: true, cost: 120, parts: tableOf("818", surcharge) })), [12000, "variant", false, [], null], "a supplier without colour cards has no parts to hear");
+});
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+// The release of a run on a real SQLite database; a row given as a function gets the mark of the run that holds the supplier.
+// `fullRunId` is the ID the supplier row holds at the start, `refuseItems` makes the database refuse every write of a card.
+const sqliteRelease = async (
+  adapter,
+  {
+    rows = [],
+    breakItems = false,
+    refuseItems = false,
+    statusFails = false,
+    client = "sqlite",
+    full = false,
+    status = "ok",
+    lost = false,
+    fullRunId = null,
+  } = {}
+) => {
+  const db = require("knex")({ client: "better-sqlite3", connection: { filename: ":memory:" }, useNullAsDefault: true });
+  const supplier = { id: 1, documentId: `confirm-${adapter}`, adapter };
+  const writes = [];
+  const writtenIds = [];
+  let storedId = fullRunId;
+  const errors = [];
+  const statements = [];
+  let transactions = 0;
+  try {
+    await db.schema.createTable("items", (table) => {
+      table.integer("id");
+      table.text("dealer_evidence");
+    });
+    await db.schema.createTable("items_supplier_lnk", (table) => {
+      table.integer("item_id");
+      table.integer("supplier_id");
+    });
+    const insertRows = async (runOwner) => {
+      for (const [id, supplierId, check] of rows) {
+        const evidence = typeof check === "function" ? check(runOwner) : check;
+        const stored = evidence === null || typeof evidence === "string" ? evidence : JSON.stringify(evidence);
+        await db("items").insert({ id, dealer_evidence: stored });
+        await db("items_supplier_lnk").insert({ item_id: id, supplier_id: supplierId });
+      }
+    };
+    if (breakItems) await db.schema.renameTable("items", "items_gone");
+    if (refuseItems) await db.raw("create trigger refuse_items before update on items begin select raise(abort, 'refused'); end");
+    db.on("query", ({ sql }) => /^update/i.test(sql) && statements.push(sql));
+    const strapi = {
+      log: { error: (message) => errors.push(message) },
+      db: {
+        dialect: { client },
+        metadata: {
+          get: () => ({
+            tableName: "items",
+            attributes: {
+              dealerEvidence: { columnName: "dealer_evidence" },
+              supplier: { joinTable: { name: "items_supplier_lnk", joinColumn: { name: "item_id" }, inverseJoinColumn: { name: "supplier_id" } } },
+            },
+          }),
+        },
+        transaction: (work) => {
+          transactions += 1;
+          return db.transaction((trx) => work({ trx }));
+        },
+        query: () => ({
+          updateMany: async ({ data }) => {
+            writes.push(data.lastRunStatus);
+            writtenIds.push(data.dealerFullRunId ?? null);
+            if (statusFails && data.lastRunStatus !== "running") throw new Error("database went away");
+            if (lost && data.lastRunStatus !== "running") return { count: 0 };
+            if (Object.hasOwn(data, "dealerFullRunId")) storedId = data.dealerFullRunId;
+            return { count: 1 };
+          },
+          findOne: async () => ({ dealerFullRunId: storedId }),
+        }),
+      },
+    };
+    const startedAt = new Date("2026-12-27T03:00:00.000Z");
+    let runOwner = null;
+    const outcome = await withSupplierLock({ strapi, supplier, startedAt, full }, async (ownership) => {
+      runOwner = ownership.token;
+      await insertRows(runOwner);
+      return { status };
+    });
+    assert.deepEqual(outcome, { locked: true, value: { status } });
+    const stored = breakItems ? [] : await db("items").select("id", "dealer_evidence").orderBy("id");
+    const checks = stored.map((row) => [row.id, row.dealer_evidence === null ? null : JSON.parse(row.dealer_evidence)]);
+    const statuses = Object.fromEntries(checks.map(([id, check]) => [id, check === null ? null : check.runStatus]));
+    const marked = checks.filter(([, check]) => check !== null && Object.hasOwn(check, "runOwner")).map(([id]) => id);
+    return {
+      writes,
+      writtenIds,
+      fullRunId: storedId,
+      errors,
+      statements,
+      transactions,
+      statuses,
+      marked,
+      checks: Object.fromEntries(checks),
+      supplier,
+      runOwner,
+      runAt: startedAt.toISOString(),
+    };
+  } finally {
+    await db.destroy();
+  }
+};
+
+test("dealer evidence of a run is confirmed in one statement on SQLite", async () => {
+  const runAt = "2026-12-27T03:00:00.000Z";
+  const check = (fields = {}) => (runOwner) =>
+    ({ supplierDocumentId: "confirm-kalyanchik-opt", adapter: "kalyanchik-opt", externalId: "1", runAt, colors: [], runOwner, runStatus: null, ...fields });
+  const rows = [
+    [1, 1, check()],
+    [2, 1, check({ externalId: "2" })],
+    [3, 1, check({ runAt: "2026-12-26T03:00:00.000Z" })],
+    [4, 2, check()],
+    [5, 1, check({ supplierDocumentId: "another" })],
+    [6, 1, null],
+    [7, 1, check({ runOwner: "another run of the same time" })],
+    [8, 1, check({ runOwner: undefined })],
+  ];
+  const { statuses, marked, statements, errors, writes, transactions } = await sqliteRelease("kalyanchik-opt", { rows });
+
+  assert.deepEqual(statuses, { 1: "ok", 2: "ok", 3: null, 4: null, 5: null, 6: null, 7: null, 8: null });
+  assert.deepEqual(marked, [3, 4, 5, 7], "a confirmed check no longer names a run, any other keeps its mark");
+  assert.deepEqual([statements.length, errors, writes, transactions], [1, [], ["running", "ok"], 1], "every card of the run in one statement");
+  assert.match(statements[0], /json_set/);
+});
+
+test("a usable full run of a dealer supplier stores a new full-run ID and puts it only on the checks it confirms", async () => {
+  const runAt = "2026-12-27T03:00:00.000Z";
+  const before = "11111111-1111-4111-8111-111111111111";
+  const named = { supplierDocumentId: "confirm-kalyanchik-opt", adapter: "kalyanchik-opt", externalId: "1", runAt, colors: [] };
+  const check = (fields = {}) => (runOwner) => ({ ...named, runOwner, runStatus: null, ...fields });
+  const earlier = { ...named, runAt: "2026-12-20T03:00:00.000Z", runStatus: "ok", checkedCostKop: 13000, fullRunId: before };
+  const sameTime = { ...named, runStatus: "partial", fullRunId: before };
+  const unfinished = { ...named, runStatus: null, fullRunId: before };
+  const rows = [
+    [1, 1, check({ fullRunId: before })],
+    [2, 1, earlier],
+    [3, 1, sameTime],
+    [4, 1, null],
+    [5, 1, "null"],
+    [6, 1, check({ runOwner: "another run of the same time", fullRunId: before })],
+    [7, 1, unfinished],
+    [8, 1, check()],
+    [9, 1, "[]"],
+    [10, 2, earlier],
+    [11, 2, null],
+  ];
+  const untouched = {
+    2: earlier,
+    3: sameTime,
+    4: null,
+    5: null,
+    6: { ...named, runOwner: "another run of the same time", runStatus: null, fullRunId: before },
+    7: unfinished,
+    9: [],
+    10: earlier,
+    11: null,
+  };
+  const unconfirmed = (run) => ({
+    ...untouched,
+    1: { ...named, runOwner: run.runOwner, runStatus: null, fullRunId: before },
+    8: { ...named, runOwner: run.runOwner, runStatus: null },
+  });
+  const confirmed = (runStatus, fullRunId) => {
+    const stamp = fullRunId === null ? {} : { fullRunId };
+    return { ...untouched, 1: { ...named, runStatus, ...stamp }, 8: { ...named, runStatus, ...stamp } };
+  };
+
+  const full = await sqliteRelease("kalyanchik-opt", { rows, full: true, fullRunId: before });
+  assert.match(full.fullRunId, UUID);
+  assert.ok(full.fullRunId !== before && full.fullRunId !== full.runOwner, "the ID is new and is not the mark of the run");
+  assert.deepEqual(full.checks, confirmed("ok", full.fullRunId), "no card the run did not check is rewritten");
+  assert.deepEqual(
+    [full.statements.length, full.errors, full.writes, full.writtenIds, full.transactions],
+    [1, [], ["running", "ok"], [null, full.fullRunId], 1],
+    "the status write carries the ID, one statement confirms"
+  );
+
+  const partial = await sqliteRelease("kalyanchik-opt", { rows, full: true, status: "partial", fullRunId: before });
+  assert.match(partial.fullRunId, UUID);
+  assert.notEqual(partial.fullRunId, full.fullRunId);
+  assert.deepEqual([partial.checks, partial.writtenIds], [confirmed("partial", partial.fullRunId), [null, partial.fullRunId]]);
+
+  const first = await sqliteRelease("kalyanchik-opt", { rows, full: true });
+  assert.match(first.fullRunId, UUID);
+  assert.deepEqual(first.checks, confirmed("ok", first.fullRunId), "the first full run that stores an ID");
+
+  const selective = await sqliteRelease("kalyanchik-opt", { rows, fullRunId: before });
+  assert.deepEqual(
+    [selective.checks, selective.writtenIds, selective.fullRunId, selective.statements.length],
+    [confirmed("ok", before), [null, null], before, 1],
+    "a run of some watches takes the ID the supplier holds and leaves it"
+  );
+
+  const legacy = await sqliteRelease("kalyanchik-opt", { rows });
+  assert.deepEqual([legacy.checks, legacy.writtenIds, legacy.fullRunId], [confirmed("ok", null), [null, null], null], "without a stored ID a confirmed check carries none");
+
+  const refused = await sqliteRelease("kalyanchik-opt", { rows, full: true, fullRunId: before, refuseItems: true });
+  assert.match(refused.fullRunId, UUID);
+  assert.notEqual(refused.fullRunId, before);
+  assert.deepEqual(
+    [refused.writes, refused.writtenIds, refused.transactions],
+    [["running", "ok", "ok"], [null, refused.fullRunId, refused.fullRunId], 1],
+    "the status saved alone carries the same new ID"
+  );
+  assert.deepEqual(refused.checks, unconfirmed(refused), "no check carries the ID of a run that could not confirm");
+  assert.deepEqual(refused.errors, ["Supplier watch: the dealer checks of confirm-kalyanchik-opt were not confirmed: the write to the database failed (SQLITE_CONSTRAINT_TRIGGER)"]);
+
+  const refusedSelective = await sqliteRelease("kalyanchik-opt", { rows, fullRunId: before, refuseItems: true });
+  assert.deepEqual(
+    [refusedSelective.checks, refusedSelective.writes, refusedSelective.writtenIds, refusedSelective.fullRunId],
+    [unconfirmed(refusedSelective), ["running", "ok", "ok"], [null, null, null], before]
+  );
+
+  for (const status of ["failed", "blocked"]) {
+    const unusable = await sqliteRelease("kalyanchik-opt", { rows, full: true, status, fullRunId: before });
+    assert.deepEqual(unusable.checks, unconfirmed(unusable), status);
+    assert.deepEqual([unusable.statements, unusable.transactions, unusable.writtenIds, unusable.fullRunId], [[], 0, [null, null], before], status);
+  }
+
+  const lost = await sqliteRelease("kalyanchik-opt", { rows, full: true, lost: true, fullRunId: before });
+  assert.deepEqual(lost.checks, unconfirmed(lost), "a run that lost the supplier confirms nothing");
+  assert.deepEqual([lost.statements, lost.errors, lost.fullRunId], [[], [], before], "and the supplier keeps its ID");
+
+  const retail = await sqliteRelease("kalyanchik-retail", { rows: rows.slice(1), full: true, fullRunId: before });
+  assert.deepEqual(
+    [retail.checks[2], retail.checks[4], retail.statements, retail.writtenIds, retail.fullRunId],
+    [earlier, null, [], [null, null], before],
+    "a supplier without dealer checks stores no ID"
+  );
+});
+
+test("dealer evidence that cannot be confirmed leaves the run status saved", async () => {
+  const failed = await sqliteRelease("kalyanchik-opt", { breakItems: true });
+  assert.deepEqual(failed.writes, ["running", "ok", "ok"], "the status is written again outside the failed transaction");
+  assert.deepEqual(failed.errors, ["Supplier watch: the dealer checks of confirm-kalyanchik-opt were not confirmed: the write to the database failed (SQLITE_ERROR)"]);
+  assert.match(failed.runOwner, /^[0-9a-f-]{36}$/, "the refused statement named the run, the log does not");
+
+  const confirmed = await sqliteRelease("stormhookah");
+  assert.deepEqual([confirmed.writes, confirmed.errors, confirmed.transactions], [["running", "ok"], [], 1]);
+
+  const unsaved = await sqliteRelease("kalyanchik-opt", { statusFails: true });
+  assert.deepEqual(unsaved.writes, ["running", "ok"], "a status that could not be written is not written twice");
+  assert.equal(unsaved.errors.length, 1);
+  assert.match(unsaved.errors[0], /run status of confirm-kalyanchik-opt was not saved: database went away/);
+
+  const retail = await sqliteRelease("kalyanchik-retail", { breakItems: true });
+  assert.deepEqual([retail.writes, retail.errors, retail.transactions], [["running", "ok"], [], 0], "a supplier without dealer checks has none to confirm");
+
+  const runAt = "2026-12-27T03:00:00.000Z";
+  const row = [1, 1, { supplierDocumentId: "confirm-kalyanchik-opt", adapter: "kalyanchik-opt", externalId: "1", runAt, runStatus: null }];
+  const unsupported = await sqliteRelease("kalyanchik-opt", { rows: [row], client: "mysql" });
+  assert.deepEqual([unsupported.writes, unsupported.statuses], [["running", "ok", "ok"], { 1: null }], "an unknown database confirms nothing and keeps the status");
+  assert.match(unsupported.errors[0], /dealer checks of confirm-kalyanchik-opt were not confirmed/);
 });
 
 describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
@@ -949,26 +1481,1296 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     </div>${next ? `<a class="next-pagination" href="${next}">Next</a>` : ""}</main>`;
 
   const setupDealerRun = async (urls, productPage, beforeDealerListing = async () => {}) => {
-    const { supplier } = await setup({ watches: urls.map((listingUrl) => ({ listingUrl })) });
+    const { supplier, watches } = await setup({ watches: urls.map((listingUrl) => ({ listingUrl })) });
     const guest = new Map();
     const dealer = new Map();
     const fetchText = async (url) => guest.has(url) ? { url, text: guest.get(url) } : productPage(url);
     const env = { KALYANCHIK_DEALER_LOGIN: "test-user", KALYANCHIK_DEALER_PASSWORD: "test-password" };
-    const run = ({ useDealer = true, crawlOnly = false, loginFailed = false } = {}) => {
+    // `within(crawl, startedAt, ownership)` is the whole task of a run that holds the supplier; `crawl` runs the crawl in it.
+    const depsOf = ({ useDealer = true, loginFailed = false } = {}) => {
       const sessionFetchText = async (url, options) => {
         if (options?.form && !loginFailed) return { url, text: "Account" };
         if (options?.form || url === `${dealerBase}login/`) return { url, text: fixture("kalyanchik-dealer-login.html") };
         await beforeDealerListing(url);
         return { url, text: dealer.get(url) };
       };
-      nextDay();
       const refresh = async () => ({ ok: true });
-      const deps = { fetchText, refresh, ...(useDealer ? { sessionFetchText, env } : {}) };
-      if (crawlOnly) return crawlSupplier({ strapi, supplier: supplier.documentId, now, ...deps });
-      return runSupplier({ strapi, supplier: supplier.documentId, now, deps });
+      return { fetchText, refresh, ...(useDealer ? { sessionFetchText, env } : {}) };
     };
-    return { supplier, guest, dealer, run };
+    const run = ({
+      useDealer = true,
+      crawlOnly = false,
+      loginFailed = false,
+      clock = now,
+      watchDocumentIds = null,
+      crawlOptions = {},
+      within = null,
+    } = {}) => {
+      nextDay();
+      const deps = depsOf({ useDealer, loginFailed });
+      const direct = (options) =>
+        crawlSupplier({ strapi, supplier: supplier.documentId, now: clock, watchDocumentIds, ...deps, ...crawlOptions, ...options });
+      if (within) {
+        const startedAt = clock();
+        return withSupplierLock({ strapi, supplier, startedAt }, (ownership) =>
+          within(() => direct({ ownership, supplierRunAt: startedAt }), startedAt, ownership));
+      }
+      if (crawlOnly) return direct();
+      return runSupplier({ strapi, supplier: supplier.documentId, now: clock, watchDocumentIds, deps });
+    };
+    return { supplier, watches, guest, dealer, run, depsOf };
   };
+
+  // Each reading is a second later, so the lock, the crawl and the dealer read get different times.
+  const tickingClock = () => {
+    clock += 1000;
+    return new Date(clock);
+  };
+  const colourPage = (id, url, retail, colours) => dealerPage(id, url, retail).replace(
+    '<input type="hidden" name="product_id"',
+    `<div class="one-card__color"><span>Вид</span><ul>${colours.map(([name, value]) =>
+      `<li><a href="javascript:void(0);" title="${name}"><input type="radio" name="option[1]" value="${value}"/></a></li>`
+    ).join("")}</ul></div><input type="hidden" name="product_id"`
+  );
+  const swap = (text, from, to) => {
+    assert.ok(text.includes(from), `fixture contains ${from}`);
+    return text.replace(from, to);
+  };
+  const evidenceOf = async (supplier, externalId) => {
+    const item = await itemOf(supplier, externalId);
+    return { ...item, costPrice: Number(item.costPrice), costChangedAt: new Date(item.costChangedAt).toISOString() };
+  };
+
+  const evidenceCards = [
+    [`${dealerBase}10252_pruzhina_hornet_dlya_shlanga_black/`, 55],
+    [`${dealerBase}10253_shlang_hornet_silikon/`, 220],
+    [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350],
+  ];
+  const counts = ({ result }) => {
+    const { created, updated, unchanged, costPricesRead } = result.crawl.watches[0].counts;
+    return { created, updated, unchanged, costPricesRead, changed: result.crawl.watches[0].changedItems.length };
+  };
+  // The live dealer listing with a spring, a one-colour hose and a second hose; `edit.next` runs once,
+  // while the crawl reads the dealer listing.
+  const setupEvidenceRun = async (listingUrl) => {
+    const edit = { next: null };
+    const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+      const [, retail] = evidenceCards.find(([cardUrl]) => url === cardUrl);
+      const id = new URL(url).pathname.slice(1).split("_")[0];
+      return { url, text: id === "10253" ? colourPage(id, url, retail, [["Синий", "7"]]) : dealerPage(id, url, retail) };
+    }, async () => {
+      const pending = edit.next;
+      edit.next = null;
+      await pending?.();
+    });
+    guest.set(listingUrl, dealerListing(evidenceCards));
+    const check = async (html, options = {}) => {
+      dealer.set(listingUrl, html);
+      const result = await run({ clock: tickingClock, ...options });
+      assert.equal(edit.next, null, "the edit ran during the crawl");
+      return result;
+    };
+    const monitor = async (html, options) => {
+      const result = await check(html, options);
+      return { result, hose: await evidenceOf(supplier, "10253"), spring: await evidenceOf(supplier, "10252") };
+    };
+    return { supplier, edit, check, monitor };
+  };
+
+  test("dealer evidence follows a completed run", async () => {
+    const { supplier, monitor } = await setupEvidenceRun(`${dealerBase}component/evidence-shlangi/`);
+    const live = fixture("kalyanchik-dealer-listing-live.html");
+
+    const { result: firstRun, hose: first, spring: firstSpring } = await monitor(live);
+    assert.equal(firstRun.status, "ok", JSON.stringify(firstRun.reason));
+    assert.notEqual(firstRun.crawl.startedAt, firstRun.startedAt, "the crawl clock is later than the lock");
+    const fullRunId = await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { id: supplier.id } });
+    assert.deepEqual(first.dealerEvidence, {
+      supplierDocumentId: supplier.documentId,
+      adapter: "kalyanchik-opt",
+      externalId: "10253",
+      runAt: firstRun.startedAt,
+      visitAt: firstRun.crawl.startedAt,
+      priceCheckedAt: first.dealerEvidence.priceCheckedAt,
+      checkedCostKop: 13000,
+      priceScope: "card",
+      tableCheckedAt: first.dealerEvidence.priceCheckedAt,
+      colors: [{ optionId: "7", name: "Синий", colorSku: "817", skuStatus: "verified" }],
+      stormSku: null,
+      choice: true,
+      fullRunId: fullRunId.dealerFullRunId,
+      runStatus: "ok",
+    });
+    assert.match(fullRunId.dealerFullRunId, UUID, "the full run stored its ID and put it on the check it confirmed");
+    assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) > Date.parse(firstRun.crawl.startedAt), "the dealer read is timed on its own");
+    assert.ok(Date.parse(first.dealerEvidence.priceCheckedAt) < Date.parse(firstRun.finishedAt));
+    assert.equal(first.costChangedAt, firstRun.crawl.startedAt, "the cost change keeps the crawl clock");
+    assert.equal(new Date(first.lastSeenAt).toISOString(), first.dealerEvidence.visitAt, "the check names the stamp its visit left on the card");
+    assert.deepEqual([firstSpring.dealerEvidence.priceScope, firstSpring.dealerEvidence.checkedCostKop, firstSpring.dealerEvidence.colors], ["variant", 1500, []]);
+    assert.equal(firstSpring.dealerEvidence.choice, false, "a dealer card without a selector has no choice");
+    assert.equal(firstSpring.dealerEvidence.tableCheckedAt, firstSpring.dealerEvidence.priceCheckedAt);
+    assert.deepEqual(counts({ result: firstRun }), { created: 3, updated: 0, unchanged: 0, costPricesRead: 3, changed: 0 });
+    assert.equal(JSON.stringify(firstRun).includes("dealerEvidence"), false);
+    assert.equal(formatMcpRunReport(firstRun).join("\n").includes("817"), false);
+    assert.deepEqual(first.options, [{ name: "Синий", id: "7" }]);
+
+    const { result: secondRun, hose: second } = await monitor(swap(live, "<td>817</td>", "<td>00817-B</td>"));
+    assert.equal(second.costChangedAt, first.costChangedAt);
+    assert.equal(second.dealerEvidence.runAt, secondRun.startedAt);
+    assert.ok(Date.parse(second.dealerEvidence.priceCheckedAt) > Date.parse(first.dealerEvidence.priceCheckedAt));
+    assert.ok(Date.parse(second.dealerEvidence.priceCheckedAt) > Date.parse(secondRun.startedAt));
+    assert.equal(second.dealerEvidence.checkedCostKop, 13000);
+    assert.deepEqual(counts({ result: secondRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 3, changed: 0 });
+    assert.deepEqual(secondRun.apply.changes, []);
+
+    const { hose: removed } = await monitor(swap(live, "<td>817</td>", "<td></td>"));
+    assert.deepEqual([first, second, removed].map((item) => item.dealerEvidence.colors[0].colorSku), ["817", "00817-B", null]);
+    assert.deepEqual(removed.dealerEvidence.colors, [{ optionId: "7", name: "Синий", colorSku: null, skuStatus: "missing" }]);
+    assert.equal(removed.dealerEvidence.priceScope, "card");
+    assert.equal(removed.dealerEvidence.checkedCostKop, 13000, "a missing SKU does not touch the price check");
+
+    const { hose: lostRow } = await monitor(swap(live, "<tr><td>Синий</td><td>817</td></tr>", "<tr><td>Красный</td><td>900</td></tr>"));
+    assert.deepEqual(lostRow.dealerEvidence.colors, [
+      { optionId: "7", name: "Синий", colorSku: null, skuStatus: "missing" },
+      { optionId: null, name: "Красный", colorSku: "900", skuStatus: "verified" },
+    ]);
+
+    const { hose: conflicting } = await monitor(swap(
+      live,
+      "<tr><td>Синий</td><td>817</td></tr>",
+      "<tr><td>Синий</td><td>817</td></tr><tr><td>Синий</td><td>818</td></tr>"
+    ));
+    assert.deepEqual(conflicting.dealerEvidence.colors, [{ optionId: "7", name: "Синий", colorSku: null, skuStatus: "review" }]);
+    assert.equal(JSON.stringify(conflicting.dealerEvidence.colors).includes("81"), false, "an ambiguous SKU is not stored at all");
+    assert.equal(conflicting.dealerEvidence.checkedCostKop, 13000);
+
+    const withColumn = (header, cell) => swap(swap(live, "<th>Артикул</th>", `<th>Артикул</th><th>${header}</th>`), "<td>817</td>", `<td>817</td><td>${cell}</td>`);
+    const surcharge = await monitor(withColumn("Доплата", "+20 грн"));
+    assert.deepEqual(
+      [surcharge.hose.dealerEvidence.priceScope, surcharge.hose.dealerEvidence.checkedCostKop, surcharge.hose.dealerEvidence.colors[0].colorSku],
+      ["variantRequired", 13000, "817"]
+    );
+    const unclear = await monitor(withColumn("", "140"));
+    assert.equal(unclear.hose.dealerEvidence.priceScope, "unknown");
+    assert.equal(unclear.hose.dealerEvidence.checkedCostKop, 13000);
+
+    const { result: incompleteRun, hose: unpriced, spring: confirmedSpring } = await monitor(
+      swap(live, '<span class="opt-price--close">ВАША ЦІНА: 130 грн</span>', "")
+    );
+    assert.deepEqual(incompleteRun.crawl.warnings.map(({ code }) => code), ["kalyanchik-dealer-listing-incomplete"]);
+    assert.deepEqual(
+      [unpriced.dealerEvidence.runAt, unpriced.dealerEvidence.priceCheckedAt, unpriced.dealerEvidence.checkedCostKop, unpriced.dealerEvidence.priceScope],
+      [incompleteRun.startedAt, null, null, "unknown"]
+    );
+    assert.equal(unpriced.costPrice, first.costPrice);
+    assert.equal(unpriced.costChangedAt, first.costChangedAt);
+    assert.deepEqual(unpriced.dealerEvidence.colors, first.dealerEvidence.colors, "the table read stands without the price");
+    assert.ok(Date.parse(unpriced.dealerEvidence.tableCheckedAt) > Date.parse(incompleteRun.startedAt));
+    assert.equal(confirmedSpring.dealerEvidence.runAt, incompleteRun.startedAt);
+    assert.equal(confirmedSpring.dealerEvidence.checkedCostKop, 1500);
+    assert.ok(Date.parse(confirmedSpring.dealerEvidence.priceCheckedAt) > Date.parse(incompleteRun.startedAt));
+    assert.equal(confirmedSpring.costChangedAt, firstSpring.costChangedAt);
+
+    const { result: failedRun, hose: failed, spring: failedSpring } = await monitor(live, { loginFailed: true });
+    assert.deepEqual(failedRun.crawl.warnings.map(({ code }) => code), ["dealer-login-failed"]);
+    assert.equal(failed.dealerEvidence.priceCheckedAt, null);
+    assert.equal(failed.costPrice, first.costPrice);
+    assert.deepEqual(failed.dealerEvidence, {
+      supplierDocumentId: supplier.documentId,
+      adapter: "kalyanchik-opt",
+      externalId: "10253",
+      runAt: failedRun.startedAt,
+      visitAt: failedRun.crawl.startedAt,
+      priceCheckedAt: null,
+      checkedCostKop: null,
+      priceScope: "unknown",
+      tableCheckedAt: null,
+      colors: [{ optionId: "7", name: "Синий", colorSku: null, skuStatus: "review" }],
+      stormSku: null,
+      choice: true,
+      fullRunId: (await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { id: supplier.id } })).dealerFullRunId,
+      runStatus: "ok",
+    });
+    assert.deepEqual([failedSpring.dealerEvidence.choice, failedSpring.dealerEvidence.runStatus], [null, "ok"], "no dealer read, no choice signal");
+    assert.deepEqual(
+      [failedSpring.dealerEvidence.priceCheckedAt, failedSpring.dealerEvidence.checkedCostKop, failedSpring.costPrice],
+      [null, null, firstSpring.costPrice]
+    );
+    assert.deepEqual(counts({ result: failedRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 0, changed: 0 });
+
+    const { hose: recovered } = await monitor(swap(live, "ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 120 грн"));
+    assert.deepEqual([recovered.costPrice, recovered.dealerEvidence.checkedCostKop, recovered.dealerEvidence.colors[0].colorSku], [120, 12000, "817"]);
+  });
+
+  test("dealer evidence confirms only the cost stored at the write", async () => {
+    const { edit, monitor } = await setupEvidenceRun(`${dealerBase}component/evidence-cost-edit/`);
+    const live = fixture("kalyanchik-dealer-listing-live.html");
+    const { hose: first } = await monitor(live);
+    assert.deepEqual([first.costPrice, first.dealerEvidence.checkedCostKop], [130, 13000]);
+    const setCost = (costPrice) => () => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: first.documentId, data: { costPrice } });
+
+    edit.next = setCost(120);
+    const { result: editedRun, hose: edited, spring } = await monitor(live);
+    assert.equal(edited.costPrice, 120, "the cost a person set during the crawl is kept");
+    assert.deepEqual(
+      [edited.dealerEvidence.runAt, edited.dealerEvidence.priceCheckedAt, edited.dealerEvidence.checkedCostKop, edited.dealerEvidence.priceScope],
+      [editedRun.startedAt, null, null, "unknown"],
+      "the dealer price of 130 is not a check of the stored 120"
+    );
+    assert.deepEqual(edited.dealerEvidence.colors, first.dealerEvidence.colors, "the table read stands without the price");
+    assert.ok(Date.parse(edited.dealerEvidence.tableCheckedAt) > Date.parse(editedRun.startedAt));
+    assert.deepEqual([spring.dealerEvidence.runAt, spring.dealerEvidence.checkedCostKop], [editedRun.startedAt, 1500]);
+    assert.deepEqual(counts({ result: editedRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 3, changed: 0 });
+
+    edit.next = setCost(110);
+    const { hose: rewritten } = await monitor(swap(live, "ВАША ЦІНА: 130 грн", "ВАША ЦІНА: 140 грн"));
+    assert.deepEqual([rewritten.costPrice, rewritten.dealerEvidence.checkedCostKop], [140, 14000], "a cost the crawl writes is the cost it confirms");
+  });
+
+  test("dealer evidence stays off an item that moved to another supplier during the crawl", async () => {
+    const { supplier, edit, check, monitor } = await setupEvidenceRun(`${dealerBase}component/evidence-moved/`);
+    const { supplier: other } = await setup({ watches: [] });
+    const live = fixture("kalyanchik-dealer-listing-live.html");
+    const { hose: first } = await monitor(live);
+    assert.equal(first.dealerEvidence.checkedCostKop, 13000);
+
+    edit.next = () => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: first.documentId, data: { supplier: other.documentId } });
+    const movedRun = await check(live);
+    const moved = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({
+      where: { documentId: first.documentId },
+      populate: { supplier: { select: ["documentId"] } },
+    });
+    assert.equal(movedRun.status, "ok", JSON.stringify(movedRun.reason));
+    assert.equal(moved.supplier.documentId, other.documentId);
+    const visit = {
+      supplierDocumentId: supplier.documentId,
+      adapter: "kalyanchik-opt",
+      externalId: "10253",
+      runAt: movedRun.startedAt,
+      visitAt: movedRun.crawl.startedAt,
+      priceCheckedAt: null,
+      checkedCostKop: null,
+      priceScope: "unknown",
+      tableCheckedAt: null,
+      colors: [],
+      stormSku: null,
+      choice: true,
+      runStatus: null,
+    };
+    const unconfirmed = ({ runOwner, ...check }) => {
+      assert.match(String(runOwner), /^[0-9a-f-]{36}$/, "a check no run confirmed keeps the mark of the run that made it");
+      return check;
+    };
+    assert.deepEqual(
+      unconfirmed(moved.dealerEvidence),
+      visit,
+      "the moved item carries no check of the old supplier, only the visit in its name, which that supplier's run cannot confirm"
+    );
+    const spring = await evidenceOf(supplier, "10252");
+    assert.deepEqual([spring.dealerEvidence.runAt, spring.dealerEvidence.checkedCostKop], [movedRun.startedAt, 1500]);
+    assert.deepEqual(counts({ result: movedRun }), { created: 0, updated: 0, unchanged: 3, costPricesRead: 3, changed: 0 });
+
+    const { supplier: third } = await setup({ watches: [] });
+    const spare = await evidenceOf(supplier, "10254");
+    await strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: spare.id }, data: { dealerEvidence: null } });
+    edit.next = () => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: spare.documentId, data: { supplier: third.documentId } });
+    const nextRun = await check(live);
+    const unchecked = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { documentId: spare.documentId } });
+    assert.deepEqual(
+      unconfirmed(unchecked.dealerEvidence),
+      { ...visit, externalId: "10254", runAt: nextRun.startedAt, visitAt: nextRun.crawl.startedAt, choice: null },
+      "an item that never had a check gets the same mark"
+    );
+  });
+
+  test("dealer evidence keeps a known colour choice until the dealer card is read without one", async () => {
+    const { supplier, sections, cards, dealer, run } = await setupSectionRuns("evidence-choice");
+    const [url] = cards[0];
+    const dealerCard = (inner) => `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          <div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн
+            <span class="opt-price--close">Ваша цена: 130 грн</span>
+            ${inner}
+            <a class="btn-buy">Купить</a>
+          </span></div>
+        </div>
+      </div></main>`;
+    const selector = '<div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div>';
+    const plainCard = `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          <span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 130 грн</span></span>
+          <a class="btn-buy">Купить</a>
+        </div>
+      </div></main>`;
+    const signedInWithoutCard = '<a href="/logout/">Logout</a><main class="catalog-block__right"><div id="catalog-list"></div></main>';
+    const visit = async (html, options = {}) => {
+      dealer.set(sections[0], html);
+      const result = await run({ clock: tickingClock, ...options });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      const { options: listed, dealerEvidence } = await itemOf(supplier, "10253");
+      return [listed, dealerEvidence.choice, dealerEvidence.checkedCostKop, dealerEvidence.priceScope, dealerEvidence.colors, dealerEvidence.runAt === result.startedAt];
+    };
+
+    assert.deepEqual(await visit(dealerCard(selector)), [[], true, 13000, "card", [], true], "only the dealer card shows the choice");
+    assert.deepEqual(await visit(dealerCard(selector), { loginFailed: true }), [[], true, null, "unknown", [], true], "a failed dealer login");
+    assert.deepEqual(await visit(signedInWithoutCard), [[], true, null, "unknown", [], true], "a dealer listing without the card");
+    assert.deepEqual(await visit(dealerCard(selector), { loginFailed: true }), [[], true, null, "unknown", [], true], "several unread visits in a row");
+    assert.deepEqual(await visit(plainCard), [[], false, 13000, "variant", [], true], "the dealer card read without a choice");
+    assert.deepEqual(await visit(plainCard, { loginFailed: true }), [[], null, null, "unknown", [], true], "nothing to keep after that");
+  });
+
+  // Two sections of one dealer with a card each; `edit.next` runs once, before the next dealer listing read.
+  const setupSectionRuns = async (name) => {
+    const sections = [`${dealerBase}component/${name}-a/`, `${dealerBase}component/${name}-b/`];
+    const cards = [[`${dealerBase}10253_shlang_hornet_silikon/`, 220], [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350]];
+    const edit = { next: null };
+    const { supplier, watches, guest, dealer, run } = await setupDealerRun(sections, async (url) => {
+      const [, retail] = cards.find(([cardUrl]) => url === cardUrl);
+      return { url, text: dealerPage(new URL(url).pathname.slice(1).split("_")[0], url, retail) };
+    }, async () => {
+      const pending = edit.next;
+      edit.next = null;
+      await pending?.();
+    });
+    const dealerSection = ([url], cost, sku) => `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          <div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн
+            <span class="opt-price--close">Ваша цена: ${cost} грн</span>
+            <div class="options-category"><table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div>
+            <a class="btn-buy">Купить</a>
+          </span></div>
+        </div>
+      </div></main>`;
+    sections.forEach((url, index) => guest.set(url, dealerListing([cards[index]])));
+    dealer.set(sections[0], dealerSection(cards[0], 130, "817"));
+    dealer.set(sections[1], dealerSection(cards[1], 171, "B-01"));
+    const supplierRow = () => strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } });
+    // A run whose lease ended: a restart marks it failed after its card writes, then its own process ends the crawl.
+    const interrupted = (options, afterWrites = async () => {}) => run({
+      ...options,
+      within: async (crawl, startedAt) => {
+        const result = await crawl();
+        await afterWrites(startedAt);
+        await strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { runLeaseUntil: new Date(Date.now() - 1000) } });
+        assert.ok((await resetInterruptedRuns(strapi)) >= 1);
+        return result;
+      },
+    });
+    return { supplier, watches, sections, cards, guest, dealer, edit, run, interrupted, dealerSection, supplierRow };
+  };
+
+  test("dealer evidence lifts a known colour choice only when the run that read the card without one ends usable", async () => {
+    const { supplier, watches, sections, cards, dealer, run, interrupted, supplierRow } = await setupSectionRuns("evidence-choice-lift");
+    const sectionA = [watches[0].documentId];
+    const [url] = cards[0];
+    const card = (inner) => `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          ${inner}
+        </div>
+      </div></main>`;
+    const price = 'РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 130 грн</span>';
+    const withChoice = card(`<div class="opt-cat"><span class="prod-price__opt">${price}
+      <div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div>
+      <a class="btn-buy">Купить</a></span></div>`);
+    const withoutChoice = card(`<span class="prod-price__opt">${price}</span><a class="btn-buy">Купить</a>`);
+    const stored = async () => {
+      const { options, dealerEvidence: check } = await itemOf(supplier, "10253");
+      return [options, check.choice, check.choiceBefore ?? null, check.runStatus, check.checkedCostKop, check.colors];
+    };
+    const visit = async (html, options = {}) => {
+      dealer.set(sections[0], html);
+      const result = await run({ clock: tickingClock, watchDocumentIds: sectionA, ...options });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      return stored();
+    };
+    const failing = (html) => {
+      dealer.set(sections[0], html);
+      return assert.rejects(
+        run({
+          clock: tickingClock,
+          watchDocumentIds: sectionA,
+          within: async (crawl) => {
+            assert.equal((await crawl()).status, "ok");
+            throw new Error("failed after the card write");
+          },
+        }),
+        /failed after the card write/
+      );
+    };
+
+    dealer.set(sections[0], withChoice);
+    const fullRun = await run({ clock: tickingClock });
+    assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+    assert.deepEqual(await stored(), [[], true, null, "ok", 13000, []], "only the dealer card shows the choice");
+
+    await failing(withoutChoice);
+    assert.deepEqual(await stored(), [[], false, true, null, 13000, []], "a failed run read the card without the choice");
+    assert.deepEqual(await visit(withChoice, { loginFailed: true }), [[], true, null, "ok", null, []], "an unread visit after it still knows the choice");
+
+    await failing(withoutChoice);
+    dealer.set(sections[0], withoutChoice);
+    const cutShort = await interrupted({ clock: tickingClock, watchDocumentIds: sectionA });
+    assert.deepEqual([cutShort.value.status, (await supplierRow()).lastRunStatus], ["ok", "failed"]);
+    assert.deepEqual(await stored(), [[], false, true, null, 13000, []], "an interrupted run after a failed one");
+    const blocked = await run({
+      clock: tickingClock,
+      watchDocumentIds: sectionA,
+      within: async (crawl) => ({ ...(await crawl()), status: "blocked" }),
+    });
+    assert.deepEqual([blocked.value.status, (await supplierRow()).lastRunStatus], ["blocked", "blocked"]);
+    assert.deepEqual(await stored(), [[], false, true, null, 13000, []], "and a blocked one after both");
+    assert.deepEqual(await visit(withChoice, { loginFailed: true }), [[], true, null, "ok", null, []], "no number of unconfirmed reads lifts the choice");
+    assert.deepEqual(await visit(withChoice, { loginFailed: true }), [[], true, null, "ok", null, []]);
+
+    assert.deepEqual(await visit(withoutChoice), [[], false, true, "ok", 13000, []], "a run that ends usable confirms the read without the choice");
+    assert.deepEqual(await visit(withChoice, { loginFailed: true }), [[], null, null, "ok", null, []], "and the next unread visit has nothing to keep");
+    assert.deepEqual(await visit(withoutChoice), [[], false, null, "ok", 13000, []]);
+  });
+
+  test("dealer evidence remembers a card read without a colour choice once a run that read it ends usable", async () => {
+    const { supplier, watches, sections, cards, dealer, run } = await setupSectionRuns("evidence-no-choice");
+    const sectionA = [watches[0].documentId];
+    const [url] = cards[0];
+    const card = (inner) => `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">
+        <div class="productions-slider__card">
+          <a href="${url}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          ${inner}
+        </div>
+      </div></main>`;
+    const price = 'РРЦ: 999 грн <span class="opt-price--close">Ваша цена: 130 грн</span>';
+    const withChoice = card(`<div class="opt-cat"><span class="prod-price__opt">${price}
+      <div class="options-category"><select name="option[1]"><option value="7">Blue</option><option value="8">Red</option></select></div>
+      <a class="btn-buy">Купить</a></span></div>`);
+    const plain = card(`<span class="prod-price__opt">${price}</span><a class="btn-buy">Купить</a>`);
+    const withoutCard = '<a href="/logout/">Logout</a><main class="catalog-block__right"><div id="catalog-list"></div></main>';
+    const stored = async () => {
+      const { options, dealerEvidence: check } = await itemOf(supplier, "10253");
+      return [options, check.choice, check.noChoiceBefore ?? null, check.choiceBefore ?? null, check.runStatus, check.checkedCostKop];
+    };
+    const visit = async (html, options = {}) => {
+      dealer.set(sections[0], html);
+      const result = await run({ clock: tickingClock, watchDocumentIds: sectionA, ...options });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      return stored();
+    };
+    const guestOnly = () => visit(plain, { loginFailed: true });
+    const failing = async (html) => {
+      dealer.set(sections[0], html);
+      await assert.rejects(
+        run({
+          clock: tickingClock,
+          watchDocumentIds: sectionA,
+          within: async (crawl) => {
+            assert.equal((await crawl()).status, "ok");
+            throw new Error("failed after the card write");
+          },
+        }),
+        /failed after the card write/
+      );
+      return stored();
+    };
+
+    dealer.set(sections[0], plain);
+    const firstRun = await run({ clock: tickingClock, loginFailed: true });
+    assert.deepEqual([firstRun.status, firstRun.crawl.warnings.map((warning) => warning.code)], ["ok", ["dealer-login-failed"]]);
+    assert.deepEqual(await stored(), [[], null, null, null, "ok", null], "a first full run without the dealer view saw no dealer card");
+    assert.deepEqual(await guestOnly(), [[], null, null, null, "ok", null], "and neither did the visit after it");
+
+    assert.deepEqual(await failing(plain), [[], false, null, null, null, 13000], "a failed run read the dealer card without a choice");
+    assert.deepEqual(await guestOnly(), [[], null, null, null, "ok", null], "which is no proof for the visit after it");
+
+    assert.deepEqual(await visit(plain), [[], false, null, null, "ok", 13000], "a run that ends usable read it without a choice");
+    assert.deepEqual(await guestOnly(), [[], null, true, null, "ok", null], "and the visit without the dealer view remembers that");
+    assert.deepEqual(await failing(plain), [[], false, true, null, null, 13000], "through a failed run");
+    assert.deepEqual(await guestOnly(), [[], null, true, null, "ok", null]);
+    assert.deepEqual(await visit(withoutCard), [[], null, true, null, "ok", null], "and a dealer listing that left the card out");
+    assert.deepEqual(await guestOnly(), [[], null, true, null, "ok", null], "however many visits follow");
+
+    assert.deepEqual(await visit(withChoice), [[], true, null, null, "ok", 13000], "a choice on the dealer card ends the memory");
+    assert.deepEqual(await guestOnly(), [[], true, null, null, "ok", null]);
+    assert.deepEqual(await failing(plain), [[], false, null, true, null, 13000], "a failed read without the choice lifts nothing");
+    assert.deepEqual(await guestOnly(), [[], true, null, null, "ok", null]);
+    assert.deepEqual(await visit(plain), [[], false, null, true, "ok", 13000], "a confirmed one does");
+    assert.deepEqual(await guestOnly(), [[], null, true, null, "ok", null], "and is remembered from then on");
+  });
+
+  test("dealer evidence takes no price, SKU or absence of a choice from a dealer card that was not read whole", async () => {
+    const { supplier, sections, cards, dealer, run } = await setupSectionRuns("evidence-cut-card");
+    const [url] = cards[0];
+    const page = (...cardsOf) => `
+      <a href="/logout/">Logout</a>
+      <main class="catalog-block__right"><div id="catalog-list">${cardsOf.join("")}
+      </div></main>`;
+    const card = (cardUrl, inner) => `
+        <div class="productions-slider__card">
+          <a href="${cardUrl}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          <div class="prod-name--wrap"><span>Hornet</span></div>
+          ${inner}
+          <a class="btn-buy">Купить</a>
+        </div>`;
+    const priced = (cost) => `<span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: ${cost} грн</span></span>`;
+    const withTable = (cost, sku) => `<div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: ${cost} грн</span>
+          <div class="options-category"><table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div></span></div>`;
+    // What is left of a page when the response ends right after `mark`.
+    const cutAfter = (html, mark) => {
+      assert.ok(html.includes(mark), mark);
+      return html.slice(0, html.indexOf(mark) + mark.length);
+    };
+    const plain = (cost) => page(card(url, priced(cost)));
+    const afterName = cutAfter(plain(130), "<span>Hornet</span></div>");
+    const afterPrice = (cost) => cutAfter(plain(cost), "грн</span></span>");
+    const afterChoice = cutAfter(page(card(url, withTable(130, "817"))), '<div class="opt-cat">');
+    const insideTable = cutAfter(page(card(url, withTable(130, "817"))), "<th>Артикул</th></tr>");
+    const stored = async () => {
+      const { costPrice, dealerEvidence: check } = await itemOf(supplier, "10253");
+      const colors = check.colors.map(({ colorSku, skuStatus }) => [colorSku, skuStatus]);
+      return [check.choice, check.noChoiceBefore ?? null, check.choiceBefore ?? null, check.checkedCostKop, check.priceScope, check.tableCheckedAt !== null, colors, costPrice];
+    };
+    const visit = async (html, { warnings = [], ...options } = {}) => {
+      dealer.set(sections[0], html);
+      const result = await run({ clock: tickingClock, ...options });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      assert.deepEqual(result.crawl.warnings.map((warning) => warning.code), warnings);
+      return stored();
+    };
+    const guestOnly = () => visit(plain(130), { loginFailed: true, warnings: ["dealer-login-failed"] });
+    const incomplete = { warnings: ["kalyanchik-dealer-listing-incomplete"] };
+
+    dealer.set(sections[0], plain(130));
+    const firstRun = await run({ clock: tickingClock, loginFailed: true });
+    assert.equal(firstRun.status, "ok", JSON.stringify(firstRun.reason));
+    assert.deepEqual(await stored(), [null, null, null, null, "unknown", false, [], null]);
+
+    assert.deepEqual(await visit(afterName, incomplete), [null, null, null, null, "unknown", false, [], null], "a card cut after its name shows no absence of a choice");
+    assert.deepEqual(await guestOnly(), [null, null, null, null, "unknown", false, [], null], "and the visit after it has nothing to remember");
+    assert.deepEqual(
+      await visit(afterPrice(130)),
+      [null, null, null, null, "unknown", false, [], 130],
+      "a card cut after its price gives the stored cost as before, but no check of it and no absence of a choice"
+    );
+    assert.deepEqual(await guestOnly(), [null, null, null, null, "unknown", false, [], 130]);
+
+    assert.deepEqual(await visit(afterChoice, incomplete), [true, null, null, null, "unknown", false, [], 130], "a choice shown before the cut is a choice");
+    assert.deepEqual(await visit(insideTable), [true, null, null, null, "unknown", false, [], 130], "a table cut short gives no SKU and no table check");
+    assert.deepEqual(await visit(afterPrice(130)), [true, null, null, null, "unknown", false, [], 130], "a cut card without the choice takes no known choice back");
+    assert.deepEqual(await guestOnly(), [true, null, null, null, "unknown", false, [], 130]);
+
+    assert.deepEqual(await visit(page(card(url, withTable(130, "817")))), [true, null, null, 13000, "card", true, [["817", "verified"]], 130], "the whole card with the table");
+    assert.deepEqual(await visit(plain(130)), [false, null, true, 13000, "variant", true, [], 130], "the whole card without a choice lifts it");
+    assert.deepEqual(await visit(afterPrice(125)), [null, true, null, null, "unknown", false, [], 125], "a cut card after that keeps the proven absence and checks no price");
+    assert.deepEqual(await guestOnly(), [null, true, null, null, "unknown", false, [], 125]);
+    assert.deepEqual(await visit(afterChoice, incomplete), [true, null, null, null, "unknown", false, [], 125], "a choice on a cut card ends the proven absence");
+    assert.deepEqual(await guestOnly(), [true, null, null, null, "unknown", false, [], 125]);
+
+    assert.deepEqual(await visit(plain(125)), [false, null, true, 12500, "variant", true, [], 125]);
+    const second = cards[1][0];
+    dealer.set(sections[1], page(card(second, priced(171)), cutAfter(card(url, priced(125)), "грн</span></span>")));
+    assert.deepEqual(await visit(plain(125)), [false, true, null, 12500, "variant", true, [], 125], "a whole card in one section counts beside a cut one in another");
+    dealer.set(sections[1], page(card(second, priced(171)), cutAfter(card(url, withTable(125, "817")), "<th>Артикул</th></tr>")));
+    assert.deepEqual(await visit(plain(125)), [true, null, null, 12500, "card", true, [], 125], "and a choice the cut one shows is not lost beside it");
+    const neighbour = (await itemOf(supplier, "10254")).dealerEvidence;
+    assert.deepEqual([neighbour.choice, neighbour.checkedCostKop, neighbour.priceScope], [false, 17100, "variant"], "the whole card before a cut one keeps its own check");
+  });
+
+  // One dealer card as the listing gives it; `end` is its own closing tag as far as the response carried it.
+  const hoseCard = (cardUrl, inner, end = "</div>") => `
+        <div class="productions-slider__card">
+          <a href="${cardUrl}"><span class="prod-name">Кальян Hornet ECO 01</span></a>
+          ${inner}
+          <a class="btn-buy">Купить</a>
+        ${end}`;
+  const hosePage = (...cardsOf) => `<a href="/logout/">Logout</a><main class="catalog-block__right"><div id="catalog-list">${cardsOf.join("")}`;
+  const hosePrice = (cost) => `<span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: ${cost} грн</span></span>`;
+  const hoseTable = (cost, sku, note = "") => `<div class="opt-cat"><span class="prod-price__opt">РРЦ: 999 грн <span class="opt-price--close">Ваша цена: ${cost} грн</span>
+          <div class="options-category">${note}<table><tr><th>Цвет</th><th>Артикул</th></tr><tr><td>Синий</td><td>${sku}</td></tr></table></div></span></div>`;
+  // The stored check and cost of the first card after a run on the given dealer pages that raised `warnings`.
+  const hoseVisits = async (name) => {
+    const { supplier, sections, cards, dealer, run } = await setupSectionRuns(name);
+    const stored = async (externalId = "10253") => {
+      const { costPrice, dealerEvidence: check } = await itemOf(supplier, externalId);
+      const colors = check.colors.map(({ colorSku, skuStatus }) => [colorSku, skuStatus]);
+      return [check.choice, check.noChoiceBefore ?? null, check.choiceBefore ?? null, check.checkedCostKop, check.priceScope, check.tableCheckedAt !== null, colors, costPrice];
+    };
+    const visit = async (first, second, warnings = []) => {
+      dealer.set(sections[0], first);
+      dealer.set(sections[1], second);
+      const result = await run({ clock: tickingClock });
+      assert.equal(result.status, "ok", JSON.stringify(result.reason));
+      assert.deepEqual(result.crawl.warnings.map((warning) => warning.code), warnings);
+      return stored();
+    };
+    return { urls: cards.map(([url]) => url), stored, visit };
+  };
+
+  test("dealer evidence takes a card whose closing tag has no bracket for a card that was not read whole", async () => {
+    const { urls: [url, second], stored, visit } = await hoseVisits("evidence-open-tag");
+    const neighbour = hosePage(hoseCard(second, hosePrice(171)));
+    const withChoice = hosePage(hoseCard(url, hoseTable(130, "817")));
+    const chosen = [true, null, null, 13000, "card", true, [["817", "verified"]], 130];
+    const plainRead = [false, null, true, 13000, "variant", true, [], 130];
+
+    for (const end of ["</div", "</div ", "</div\n", "</div\t", '</div <a href="/next/">next</a>']) {
+      assert.deepEqual(await visit(withChoice, neighbour), chosen);
+      assert.deepEqual(
+        await visit(hosePage(hoseCard(url, hosePrice(130), end)), neighbour),
+        [true, null, null, null, "unknown", false, [], 130],
+        `no absence of a choice and no checked price after ${JSON.stringify(end)}`
+      );
+    }
+    for (const end of ["</div>", "</div >", "</div \n>"]) {
+      assert.deepEqual(await visit(withChoice, neighbour), chosen);
+      assert.deepEqual(await visit(hosePage(hoseCard(url, hosePrice(130), end)), neighbour), plainRead, `the card is whole with ${JSON.stringify(end)}`);
+    }
+    assert.deepEqual(
+      await visit(hosePage(hoseCard(url, hosePrice(125), "</div ")), neighbour),
+      [null, true, null, null, "unknown", false, [], 125],
+      "after a proven absence such a card keeps it and checks no price; the stored cost follows the listing as before"
+    );
+    assert.deepEqual(
+      await visit(hosePage(hoseCard(second, hosePrice(171)), hoseCard(url, hosePrice(125), "</div ")), neighbour),
+      [null, true, null, null, "unknown", false, [], 125],
+      "behind a whole card of the same listing too"
+    );
+    assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole cards beside it keep their own check");
+  });
+
+  test("dealer evidence lets a cut copy of a card dispute its whole copy and add nothing to it", async () => {
+    const { urls: [url, second], stored, visit } = await hoseVisits("evidence-cut-copy");
+    const surcharge = "<span>Доплата +20 грн</span>";
+    const whole = hosePage(hoseCard(url, hoseTable(130, "817")));
+    const neighbour = hoseCard(second, hosePrice(171));
+    // The second section: a whole card and the copy of the first card as far as `mark`.
+    const copy = (inner, mark = "</table></div>") => {
+      const card = hoseCard(url, inner);
+      assert.ok(card.includes(mark), mark);
+      return hosePage(neighbour, card.slice(0, card.indexOf(mark) + mark.length));
+    };
+    const read = (scope, colors, cost = 13000) => [true, null, null, cost, scope, true, colors, 130];
+    const verified = read("card", [["817", "verified"]]);
+    const review = [[null, "review"]];
+
+    assert.deepEqual(await visit(whole, hosePage(neighbour)), verified);
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "817"))), verified, "a cut copy that shows the same changes nothing");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "817", surcharge))), read("variantRequired", [["817", "verified"]]), "a surcharge on the cut copy takes the card price out, not the SKU");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"))), read("card", review), "another SKU on the cut copy sends the SKU to a check, not the price");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "818", surcharge))), read("variantRequired", review), "both at once do both");
+    assert.deepEqual(await visit(whole, hosePage(neighbour)), verified, "without the copy the whole card stands as before");
+
+    for (const mark of ["<td>Синий</td><td>", "<td>Синий</td><td>8", "<td>Синий</td><td>818", "<td>Синий</td><td>818</td"]) {
+      assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"), mark)), verified, `a SKU cell cut after ${mark} is not read`);
+    }
+    for (const mark of ["<td>Синий</td><td>818</td>", "<td>818</td></tr>"]) {
+      assert.deepEqual(await visit(whole, copy(hoseTable(130, "818"), mark)), read("card", review), `a row with both cells closed is: ${mark}`);
+    }
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "817"), "<td>Синий</td><td>817</td>")), verified, "the same SKU in such a row disputes nothing");
+
+    // With the SKU column first a SKU alone names no colour and is no amount.
+    const turn = (html) =>
+      html.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>Синий<\/td><td>(\d*)<\/td>/, "<td>$1</td><td>Синий</td>");
+    const unclear = "<span>170 грн</span>";
+    for (const first of [whole, turn(whole)]) {
+      assert.deepEqual(await visit(first, hosePage(neighbour)), verified);
+      for (const [sku, mark] of [["817", "<td>817</td>"], ["817", "<td>81"], ["818", "<td>818</td>"], ["818", "<td>818</td><td>Син"]]) {
+        assert.deepEqual(await visit(first, copy(turn(hoseTable(130, sku)), mark)), verified, `a SKU without its colour changes nothing: ${mark}`);
+      }
+      for (const mark of ["<td>818</td><td>Синий</td>", "<td>Синий</td></tr>"]) {
+        assert.deepEqual(await visit(first, copy(turn(hoseTable(130, "818")), mark)), read("card", review), `another SKU beside its colour is a dispute: ${mark}`);
+      }
+      assert.deepEqual(
+        await visit(first, copy(turn(hoseTable(130, "817", surcharge)), "<td>817</td>")),
+        read("variantRequired", [["817", "verified"]]),
+        "a surcharge before the table asks for the price of the colour"
+      );
+      assert.deepEqual(
+        await visit(first, copy(turn(hoseTable(130, "817", unclear)), "<td>817</td>")),
+        read("unknown", [["817", "verified"]]),
+        "an unclear amount before the table leaves the price unconfirmed"
+      );
+    }
+    assert.deepEqual(await visit(whole, hosePage(neighbour)), verified);
+
+    const unlabelled = hosePage(hoseCard(url, hoseTable(130, "")));
+    assert.deepEqual(await visit(unlabelled, hosePage(neighbour)), read("card", [[null, "missing"]]));
+    assert.deepEqual(await visit(unlabelled, copy(hoseTable(130, "817"))), read("card", [[null, "missing"]]), "the cut copy fills no SKU the whole card lacks");
+    assert.deepEqual(await visit(hosePage(hoseCard(url, hosePrice(130))), copy(hoseTable(130, "817"))), read("card", []), "of a choice it shows only that there is one");
+
+    assert.deepEqual(
+      await visit(whole, copy(hoseTable(125, "817")), ["kalyanchik-dealer-listing-incomplete"]),
+      read("unknown", [["817", "verified"]], null),
+      "two dealer prices of one card confirm none, as before, and leave the SKU"
+    );
+    assert.deepEqual(await visit(whole, hosePage(neighbour)), verified);
+    assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole card beside the cut copy keeps its own check");
+  });
+
+  // The first card with two colours in either column order, and a copy of it cut after `mark` behind the whole neighbour.
+  const twoColourHose = async (name) => {
+    const { urls: [url, second], stored, visit } = await hoseVisits(name);
+    const neighbour = hosePage(hoseCard(second, hosePrice(171)));
+    const twoColours = (html) => html.replace("</tr></table>", "</tr><tr><td>Красный</td><td>900</td></tr></table>");
+    const turn = (html) =>
+      html.replace("<th>Цвет</th><th>Артикул</th>", "<th>Артикул</th><th>Цвет</th>").replace(/<td>(Синий|Красный)<\/td><td>(.*?)<\/td>/g, "<td>$2</td><td>$1</td>");
+    const asIs = (html) => html;
+    const page = (sku, order = asIs) => hosePage(hoseCard(url, order(twoColours(hoseTable(130, sku)))));
+    const copy = (inner, mark) => {
+      const card = hoseCard(url, inner);
+      assert.ok(card.includes(mark), mark);
+      return hosePage(hoseCard(second, hosePrice(171)), card.slice(0, card.indexOf(mark) + mark.length));
+    };
+    const read = (scope, colors) => [true, null, null, 13000, scope, true, colors, 130];
+    return { stored, visit, neighbour, turn, asIs, page, copy, read };
+  };
+
+  test("dealer evidence leaves out a SKU that shares its cell with an amount and keeps the card price out of the check", async () => {
+    const { stored, visit, neighbour, turn, asIs, page, copy, read } = await twoColourHose("evidence-mixed-sku");
+    const both = [["817", "verified"], ["900", "verified"]];
+    const left = [[null, "review"], ["900", "verified"]];
+    const charge = "<b>817</b><div>Доплата +20 грн</div>";
+    const amount = "<b>817</b><div>170 грн</div>";
+
+    for (const order of [asIs, turn]) {
+      assert.deepEqual(await visit(page("817", order), neighbour), read("card", both));
+      for (const [sku, scope] of [["817 Доплата +20 грн", "variantRequired"], [charge, "variantRequired"], ["817 170 грн", "unknown"], [amount, "unknown"]]) {
+        assert.deepEqual(await visit(page(sku, order), neighbour), read(scope, left), `the SKU of that colour alone is left out: ${sku}`);
+      }
+      for (const sku of ["00817-Z", "+50"]) {
+        assert.deepEqual(await visit(page(sku, order), neighbour), read("card", [[sku, "verified"], ["900", "verified"]]), `a code without an amount is a SKU: ${sku}`);
+      }
+    }
+
+    const whole = page("817");
+    assert.deepEqual(await visit(whole, copy(turn(hoseTable(130, "817")), "<td>817</td>")), read("card", both));
+    assert.deepEqual(
+      await visit(whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td>`)),
+      read("variantRequired", both),
+      "a surcharge in the SKU cell of a row left open takes the card price out and, without its colour, no SKU"
+    );
+    assert.deepEqual(await visit(whole, copy(turn(hoseTable(130, amount)), `<td>${amount}</td>`)), read("unknown", both), "an amount there leaves the price unconfirmed");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, charge), `<td>Синий</td><td>${charge}`)), read("variantRequired", both), "a SKU cell that was not closed disputes no SKU");
+    assert.deepEqual(await visit(whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td><td>Синий</td>`)), read("variantRequired", left), "beside its colour it takes the SKU out too");
+    assert.deepEqual(await visit(whole, copy(hoseTable(130, "817 170 грн"), "<td>817 170 грн</td>")), read("unknown", left));
+    assert.deepEqual(await visit(whole, neighbour), read("card", both), "without the copy the whole card stands as before");
+    assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole card beside it keeps its own check");
+  });
+
+  test("dealer evidence reads an amount in a SKU cell as the cell shows it and keeps a code that holds the letters of a currency", async () => {
+    const { stored, visit, neighbour, turn, asIs, page, copy, read } = await twoColourHose("evidence-shown-amount");
+    const both = [["817", "verified"], ["900", "verified"]];
+    const left = [[null, "review"], ["900", "verified"]];
+    const code = (sku) => [[sku, "verified"], ["900", "verified"]];
+    const charge = "817 <b>+20</b><span hidden>old</span> грн";
+    const amount = "817 170<span hidden>old</span>грн";
+    const whole = page("817");
+    const seen = {};
+    const expected = {};
+    const check = async (label, first, second, result) => {
+      seen[label] = await visit(first, second);
+      expected[label] = result;
+    };
+
+    for (const [name, order] of [["colour first", asIs], ["SKU first", turn]]) {
+      await check(`${name}: a number alone`, page("817", order), neighbour, read("card", both));
+      await check(`${name}: a surcharge shown across a fragment that is not rendered`, page(charge, order), neighbour, read("variantRequired", left));
+      await check(`${name}: an amount shown across such a fragment`, page(amount, order), neighbour, read("unknown", left));
+      await check(`${name}: a surcharge only the markup holds`, page("817<span hidden> +20 грн</span>", order), neighbour, read("variantRequired", both));
+      for (const sku of ["AQUAH2O-817", "817UAHtest", "00817-Z"]) await check(`${name}: the code ${sku}`, page(sku, order), neighbour, read("card", code(sku)));
+      await check(`${name}: a code across inline tags`, page("AQ<b>UAH</b>2O-817", order), neighbour, read("card", code("AQUAH2O-817")));
+      for (const sku of ["817 грн170", "817 170грн", "817 UAH170", "817 170UAH"]) await check(`${name}: the amount in ${sku}`, page(sku, order), neighbour, read("unknown", left));
+      await check(`${name}: the surcharge in 817 +20грн`, page("817 +20грн", order), neighbour, read("variantRequired", left));
+    }
+    await check("a cut SKU cell with the surcharge, without its colour", whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td>`), read("variantRequired", both));
+    await check("a cut SKU cell with the amount, without its colour", whole, copy(turn(hoseTable(130, amount)), `<td>${amount}</td>`), read("unknown", both));
+    await check("a SKU cell with the surcharge that was not closed", whole, copy(hoseTable(130, charge), `<td>Синий</td><td>${charge}`), read("variantRequired", both));
+    await check("the surcharge beside its colour in a row left open", whole, copy(turn(hoseTable(130, charge)), `<td>${charge}</td><td>Синий</td>`), read("variantRequired", left));
+    await check("the amount beside its colour in a row left open", whole, copy(hoseTable(130, amount), `<td>${amount}</td>`), read("unknown", left));
+    await check("a cut code that holds the letters of a currency", whole, copy(turn(hoseTable(130, "817UAHtest")), "<td>817UAHtest</td>"), read("card", both));
+    await check("without the copy", whole, neighbour, read("card", both));
+
+    assert.deepEqual(seen, expected);
+    assert.deepEqual((await stored("10254")).slice(0, 6), [false, true, null, 17100, "variant", true], "the whole card beside it keeps its own check");
+  });
+
+  test("dealer evidence marks a card without a check whose ID changed under the crawl", async (t) => {
+    const hoses = [[`${dealerBase}10253_shlang_hornet_silikon/`, 220], [`${dealerBase}10254_shlang_hornet_soft_touch/`, 350]];
+    const idOf = (url) => new URL(url).pathname.slice(1).split("_")[0];
+    // One section with two hoses; `edit.next` runs once inside the next crawl, after it loaded the stored items.
+    const setupHoses = async (name) => {
+      const listingUrl = `${dealerBase}component/${name}/`;
+      const edit = { next: null };
+      const editOnce = async () => {
+        const pending = edit.next;
+        edit.next = null;
+        await pending?.();
+      };
+      const { supplier, guest, dealer, run } = await setupDealerRun([listingUrl], async (url) => {
+        await editOnce();
+        return { url, text: dealerPage(idOf(url), url, hoses.find(([cardUrl]) => cardUrl === url)[1]) };
+      }, editOnce);
+      const list = (cards) => {
+        guest.set(listingUrl, dealerListing(cards));
+        dealer.set(listingUrl, dealerListing(cards.map(([url]) => [url, 130]), { signedIn: true }));
+      };
+      list(hoses);
+      const rowOf = (id) => strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { id } });
+      const renumber = (row, externalId) => () => strapi.documents(SUPPLIER_ITEM_UID).update({ documentId: row.documentId, data: { externalId } });
+      const withoutCheck = (row) => strapi.db.query(SUPPLIER_ITEM_UID).update({ where: { id: row.id }, data: { dealerEvidence: null } });
+      const crawled = async (options) => {
+        const result = await run({ clock: tickingClock, ...options });
+        assert.equal(result.status, "ok", JSON.stringify(result.reason));
+        assert.equal(edit.next, null, "the edit ran during the crawl");
+        return result;
+      };
+      return { supplier, edit, list, rowOf, renumber, withoutCheck, crawled };
+    };
+    // The visit of a full run that ended usable: confirmed with the ID that run stored on its supplier.
+    const visitOf = async (supplier, externalId, { startedAt: runAt, crawl }) => {
+      const { dealerFullRunId } = await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { id: supplier.id } });
+      assert.match(dealerFullRunId, UUID);
+      return {
+        supplierDocumentId: supplier.documentId,
+        adapter: "kalyanchik-opt",
+        externalId,
+        runAt,
+        visitAt: crawl.startedAt,
+        priceCheckedAt: null,
+        checkedCostKop: null,
+        priceScope: "unknown",
+        tableCheckedAt: null,
+        colors: [],
+        stormSku: null,
+        choice: null,
+        fullRunId: dealerFullRunId,
+        runStatus: "ok",
+      };
+    };
+    const kept = ({ costPrice, inStock, lastSeenAt, lastPageAt, missedRuns, state, url }) =>
+      [Number(costPrice), inStock, new Date(lastSeenAt).toISOString(), lastPageAt && new Date(lastPageAt).toISOString(), missedRuns, state, url];
+
+    await t.test("a dealer card the run lists", async () => {
+      const { supplier, edit, rowOf, renumber, withoutCheck, crawled } = await setupHoses("evidence-renumbered-listed");
+      await crawled();
+      const [first, second] = [await itemOf(supplier, "10253"), await itemOf(supplier, "10254")];
+      assert.deepEqual([first.dealerEvidence.checkedCostKop, second.dealerEvidence.checkedCostKop], [13000, 13000]);
+
+      await withoutCheck(first);
+      edit.next = renumber(first, "10255");
+      const run = await crawled();
+      const renumbered = await rowOf(first.id);
+      assert.equal(renumbered.externalId, "10255");
+      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run), "the visit names the ID the run read, not the new one");
+      assert.deepEqual(kept(renumbered), kept(first), "nothing else of the card is written");
+      assert.equal(run.crawl.watches[0].counts.writeErrors, 0);
+
+      const before = await rowOf(second.id);
+      assert.deepEqual([before.dealerEvidence.runAt, before.dealerEvidence.checkedCostKop], [run.startedAt, 13000]);
+      edit.next = renumber(second, "10256");
+      await crawled();
+      const checked = await rowOf(second.id);
+      assert.equal(checked.externalId, "10256");
+      assert.deepEqual(
+        checked.dealerEvidence,
+        before.dealerEvidence,
+        "a card that has a check keeps it unchanged: it already names the old ID"
+      );
+    });
+
+    await t.test("a dealer card the run no longer lists", async () => {
+      const { supplier, edit, list, rowOf, renumber, withoutCheck, crawled } = await setupHoses("evidence-renumbered-unlisted");
+      await crawled();
+      const first = await itemOf(supplier, "10253");
+      await withoutCheck(first);
+      list([hoses[1]]);
+      edit.next = renumber(first, "10255");
+      const run = await crawled();
+      const renumbered = await rowOf(first.id);
+      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run));
+      assert.deepEqual(kept(renumbered), kept(first), "the miss is still not counted for a card under another ID");
+    });
+
+    await t.test("a card of a crawl without the dealer view", async () => {
+      const { supplier, edit, list, rowOf, renumber, withoutCheck, crawled } = await setupHoses("evidence-renumbered-guest");
+      await crawled({ useDealer: false });
+      await linkProduct(supplier, "10254");
+      const first = await itemOf(supplier, "10253");
+      assert.equal(first.dealerEvidence.externalId, "10253", "a guest crawl of a dealer supplier still marks its visits");
+      await withoutCheck(first);
+      list([hoses[1]]);
+      edit.next = renumber(first, "10255");
+      const run = await crawled({ useDealer: false });
+      const renumbered = await rowOf(first.id);
+      assert.deepEqual(renumbered.dealerEvidence, await visitOf(supplier, "10253", run));
+      assert.equal(renumbered.missedRuns, 1, "the miss of such a crawl is counted as before");
+    });
+  });
+
+  test("dealer evidence accepts a newer targeted check", async () => {
+    const { supplier, watches, sections, cards, dealer, edit, run, dealerSection, supplierRow } = await setupSectionRuns("evidence-section");
+
+    const fullRun = await run({ clock: tickingClock });
+    assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+    const beforeTargeted = await supplierRow();
+    const checkedBefore = await evidenceOf(supplier, "10253");
+    const untouchedBefore = await evidenceOf(supplier, "10254");
+    assert.equal(new Date(beforeTargeted.lastFullRunAt).toISOString(), fullRun.startedAt);
+    assert.deepEqual([checkedBefore, untouchedBefore].map((item) => item.dealerEvidence.runAt), [fullRun.startedAt, fullRun.startedAt]);
+    assert.deepEqual([checkedBefore, untouchedBefore].map((item) => item.dealerEvidence.colors[0].colorSku), ["817", "B-01"]);
+
+    dealer.set(sections[0], dealerSection(cards[0], 120, "00817-B"));
+    dealer.set(sections[1], dealerSection(cards[1], 160, "B-02"));
+    const targetedRun = await run({ clock: tickingClock, watchDocumentIds: [watches[0].documentId] });
+    assert.equal(targetedRun.status, "ok", JSON.stringify(targetedRun.reason));
+    assert.equal(targetedRun.crawl.partialRun, true);
+    const afterTargeted = await supplierRow();
+    const targeted = await evidenceOf(supplier, "10253");
+    const untouchedAfter = await evidenceOf(supplier, "10254");
+
+    assert.equal(targeted.dealerEvidence.runAt, targetedRun.startedAt);
+    assert.equal(new Date(afterTargeted.lastFullRunAt).getTime(), new Date(beforeTargeted.lastFullRunAt).getTime());
+    assert.equal(new Date(afterTargeted.lastRunAt).toISOString(), targetedRun.startedAt);
+    assert.deepEqual(untouchedAfter.dealerEvidence, untouchedBefore.dealerEvidence);
+    assert.match(beforeTargeted.dealerFullRunId, UUID);
+    assert.deepEqual(
+      [checkedBefore.dealerEvidence.fullRunId, untouchedBefore.dealerEvidence.fullRunId, targeted.dealerEvidence.fullRunId, afterTargeted.dealerFullRunId],
+      Array(4).fill(beforeTargeted.dealerFullRunId),
+      "the full run puts its ID on its checks, the targeted check takes the same one and the supplier keeps it"
+    );
+    assert.deepEqual([untouchedAfter.costPrice, untouchedAfter.costChangedAt], [untouchedBefore.costPrice, untouchedBefore.costChangedAt]);
+    assert.deepEqual(
+      [targeted.costPrice, targeted.dealerEvidence.checkedCostKop, targeted.dealerEvidence.colors[0].colorSku],
+      [120, 12000, "00817-B"]
+    );
+    assert.ok(Date.parse(targeted.dealerEvidence.priceCheckedAt) > Date.parse(untouchedAfter.dealerEvidence.priceCheckedAt));
+    assert.ok(Date.parse(targeted.dealerEvidence.runAt) > Date.parse(new Date(afterTargeted.lastFullRunAt).toISOString()));
+
+    const storedMeanwhile = "5d0c9a4e-7b1f-4c62-8a3d-2e9f6b1c0d47";
+    edit.next = () => strapi.db.query(SUPPLIER_UID).update({ where: { id: supplier.id }, data: { dealerFullRunId: storedMeanwhile } });
+    const laterRun = await run({ clock: tickingClock, watchDocumentIds: [watches[0].documentId] });
+    assert.equal(laterRun.status, "ok", JSON.stringify(laterRun.reason));
+    assert.deepEqual(
+      [
+        (await evidenceOf(supplier, "10253")).dealerEvidence.fullRunId,
+        (await evidenceOf(supplier, "10254")).dealerEvidence.fullRunId,
+        (await supplierRow()).dealerFullRunId,
+      ],
+      [storedMeanwhile, beforeTargeted.dealerFullRunId, storedMeanwhile],
+      "a targeted check takes the ID stored when its run ends, not the one the run started with"
+    );
+  });
+
+  test("dealer evidence is confirmed only by the finished run that wrote it", async (t) => {
+    const { supplier, watches, sections, cards, guest, dealer, edit, run, interrupted, dealerSection, supplierRow } = await setupSectionRuns("evidence-confirm");
+    const [sectionA, sectionB] = watches.map((watch) => [watch.documentId]);
+    const state = async () => {
+      const read = async (externalId) => {
+        const { dealerEvidence } = await itemOf(supplier, externalId);
+        return [dealerEvidence.runAt, dealerEvidence.runStatus];
+      };
+      return { a: await read("10253"), b: await read("10254") };
+    };
+    const marks = async () => {
+      const read = async (externalId) => typeof (await itemOf(supplier, externalId)).dealerEvidence.runOwner;
+      return [await read("10253"), await read("10254")];
+    };
+    const confirmations = async (work) => {
+      const statements = [];
+      const listen = ({ sql }) => /jsonb_set/.test(sql) && statements.push(sql);
+      strapi.db.connection.client.on("query", listen);
+      try {
+        return { result: await work(), statements };
+      } finally {
+        strapi.db.connection.client.removeListener("query", listen);
+      }
+    };
+
+    const { result: fullRun, statements } = await confirmations(() => run({ clock: tickingClock }));
+    assert.equal(fullRun.status, "ok", JSON.stringify(fullRun.reason));
+    assert.deepEqual(await state(), { a: [fullRun.startedAt, "ok"], b: [fullRun.startedAt, "ok"] });
+    assert.equal(statements.length, 1, "one statement confirms every card of the run");
+    assert.deepEqual(await marks(), ["undefined", "undefined"], "a confirmed check no longer names a run");
+    let confirmed = await state();
+
+    await t.test("a run that fails after its card writes stays unconfirmed when another run starts and ends", async () => {
+      dealer.set(sections[0], dealerSection(cards[0], 120, "00817-B"));
+      dealer.set(sections[1], dealerSection(cards[1], 160, "B-02"));
+      let failedAt = null;
+      const failing = confirmations(() => run({
+        clock: tickingClock,
+        watchDocumentIds: sectionA,
+        within: async (crawl, startedAt) => {
+          failedAt = startedAt.toISOString();
+          assert.equal((await crawl()).status, "ok");
+          throw new Error("failed after the card write");
+        },
+      }));
+      await assert.rejects(failing, /failed after the card write/);
+      const written = await evidenceOf(supplier, "10253");
+      assert.deepEqual(
+        [written.costPrice, written.dealerEvidence.checkedCostKop, written.dealerEvidence.colors[0].colorSku],
+        [120, 12000, "00817-B"],
+        "the failed run did write the card"
+      );
+      assert.deepEqual(await state(), { a: [failedAt, null], b: confirmed.b });
+      assert.deepEqual(await marks(), ["string", "undefined"], "the check of the failed run still names it");
+      const afterFailure = await supplierRow();
+      assert.equal(afterFailure.lastRunStatus, "failed");
+      assert.match(afterFailure.dealerFullRunId, UUID);
+      assert.equal(written.dealerEvidence.fullRunId, afterFailure.dealerFullRunId, "the visit keeps the full run the card counted for");
+
+      let whileNextRuns = null;
+      edit.next = async () => {
+        whileNextRuns = await state();
+      };
+      const next = await run({ clock: tickingClock, watchDocumentIds: sectionB });
+      assert.equal(next.status, "ok", JSON.stringify(next.reason));
+      assert.deepEqual(whileNextRuns, { a: [failedAt, null], b: confirmed.b }, "the start of another run confirms nothing");
+      assert.deepEqual(await state(), { a: [failedAt, null], b: [next.startedAt, "ok"] }, "a run confirms only its own cards");
+
+      const again = await run({ clock: tickingClock, watchDocumentIds: sectionA });
+      assert.equal(again.status, "ok", JSON.stringify(again.reason));
+      confirmed = await state();
+      assert.deepEqual(confirmed, { a: [again.startedAt, "ok"], b: [next.startedAt, "ok"] }, "an earlier good check outlives a later one");
+    });
+
+    await t.test("a failed run stays unconfirmed when the next run starts at the very same time and ends usable", async () => {
+      let failedAt = null;
+      await assert.rejects(run({
+        clock: tickingClock,
+        watchDocumentIds: sectionA,
+        within: async (crawl, startedAt) => {
+          failedAt = startedAt;
+          assert.equal((await crawl()).status, "ok");
+          throw new Error("failed after the card write");
+        },
+      }), /failed after the card write/);
+      const sameTime = failedAt.toISOString();
+      assert.deepEqual(await state(), { a: [sameTime, null], b: confirmed.b });
+
+      const { result: next, statements: written } = await confirmations(() => run({ clock: () => new Date(failedAt), watchDocumentIds: sectionB }));
+      assert.deepEqual([next.status, next.startedAt], ["ok", sameTime], JSON.stringify(next.reason));
+      assert.equal(written.length, 1);
+      assert.deepEqual(await state(), { a: [sameTime, null], b: [sameTime, "ok"] }, "the same start time does not make the failed run's check this run's own");
+      confirmed = await state();
+    });
+
+    await t.test("a blocked run confirms nothing", async () => {
+      let blockedAt = null;
+      const { result: outcome, statements: written } = await confirmations(() => run({
+        clock: tickingClock,
+        watchDocumentIds: sectionA,
+        within: async (crawl, startedAt) => {
+          blockedAt = startedAt.toISOString();
+          return { ...(await crawl()), status: "blocked" };
+        },
+      }));
+      assert.deepEqual([outcome.locked, outcome.value.status], [true, "blocked"]);
+      assert.deepEqual(await state(), { a: [blockedAt, null], b: confirmed.b });
+      assert.equal((await supplierRow()).lastRunStatus, "blocked");
+      assert.deepEqual(written, []);
+    });
+
+    await t.test("a run that lost its lock to a takeover confirms nothing, and neither does the run that took it", async () => {
+      let lostAt = null;
+      let lostOwner = null;
+      let endTaker = null;
+      const outcome = await run({
+        clock: tickingClock,
+        watchDocumentIds: sectionA,
+        within: async (crawl, startedAt, ownership) => {
+          const result = await crawl();
+          lostAt = startedAt.toISOString();
+          lostOwner = ownership.token;
+          endTaker = await takeOver(strapi, supplier, { startedAt });
+          return result;
+        },
+      });
+      assert.equal(outcome.value.status, "ok");
+      assert.deepEqual(await state(), { a: [lostAt, null], b: confirmed.b });
+      const taken = await supplierRow();
+      assert.deepEqual([taken.lastRunStatus, new Date(taken.lastRunAt).toISOString()], ["running", lostAt], "the taker started at the very same time");
+      assert.ok(taken.runOwner && taken.runOwner !== lostOwner && new Date(taken.runLeaseUntil).getTime() > Date.now(), "the taker's lock is left alone");
+
+      const { statements: written } = await confirmations(endTaker);
+      assert.equal(written.length, 1, "the taker ends usable and confirms the checks of its own");
+      assert.equal((await supplierRow()).lastRunStatus, "ok");
+      assert.deepEqual(await state(), { a: [lostAt, null], b: confirmed.b }, "the taker's good end confirms nothing of the run it took over");
+      assert.equal((await itemOf(supplier, "10253")).dealerEvidence.runOwner, lostOwner);
+    });
+
+    await t.test("a run interrupted by a restart confirms nothing", async () => {
+      let startedAt = null;
+      const outcome = await interrupted({ clock: tickingClock, watchDocumentIds: sectionA }, async (at) => {
+        startedAt = at.toISOString();
+        assert.deepEqual(await state(), { a: [startedAt, null], b: confirmed.b });
+      });
+      assert.equal(outcome.value.status, "ok");
+      assert.deepEqual(await state(), { a: [startedAt, null], b: confirmed.b });
+      assert.equal((await supplierRow()).lastRunStatus, "failed", "the run that ended after the restart does not overwrite it");
+    });
+
+    await t.test("a partial run confirms the cards of its good sections", async () => {
+      const listing = guest.get(sections[1]);
+      guest.set(sections[1], "not a listing");
+      const partial = await run({ clock: tickingClock });
+      guest.set(sections[1], listing);
+      assert.equal(partial.status, "partial", JSON.stringify(partial.reason));
+      assert.deepEqual(await state(), { a: [partial.startedAt, "partial"], b: confirmed.b });
+      assert.equal((await supplierRow()).lastFullRunStatus, "partial");
+    });
+
+    await t.test("a crawl under its own lock confirms its cards", async () => {
+      const crawled = await run({ clock: tickingClock, crawlOnly: true });
+      assert.equal(crawled.status, "ok", JSON.stringify(crawled.reason));
+      assert.deepEqual(await state(), { a: [crawled.startedAt, "ok"], b: [crawled.startedAt, "ok"] });
+    });
+
+    await t.test("a check of the same run and time on another supplier's card or in another supplier's name stays unconfirmed", async () => {
+      const { supplier: other } = await setup({ watches: [] });
+      const strays = [];
+      let runAt = null;
+      let runOwner = null;
+      const full = await run({
+        clock: tickingClock,
+        within: async (crawl, startedAt, ownership) => {
+          runAt = startedAt.toISOString();
+          runOwner = ownership.token;
+          const stray = (owner, named, externalId) => strapi.documents(SUPPLIER_ITEM_UID).create({
+            data: {
+              supplier: owner.documentId,
+              externalId,
+              url: `${dealerBase}${externalId}_stray/`,
+              name: `Stray ${externalId}`,
+              dealerEvidence: { supplierDocumentId: named.documentId, adapter: "kalyanchik-opt", externalId, runAt, runOwner, runStatus: null },
+            },
+          });
+          strays.push(await stray(other, other, "99001"), await stray(supplier, other, "99002"), await stray(other, supplier, "99003"));
+          return crawl();
+        },
+      });
+      assert.deepEqual([full.locked, full.value.status], [true, "ok"], JSON.stringify(full.value?.reason));
+      assert.deepEqual(await state(), { a: [runAt, "ok"], b: [runAt, "ok"] });
+      for (const { documentId } of strays) {
+        const { dealerEvidence } = await strapi.db.query(SUPPLIER_ITEM_UID).findOne({ where: { documentId } });
+        assert.deepEqual([dealerEvidence.runAt, dealerEvidence.runOwner, dealerEvidence.runStatus], [runAt, runOwner, null]);
+      }
+    });
+  });
+
+  test("dealer evidence confirmation that the database refuses is rolled back and the run status is saved alone", async () => {
+    const { supplier, run, supplierRow } = await setupSectionRuns("evidence-rollback");
+    const state = async () => {
+      const rows = await Promise.all(["10253", "10254"].map((externalId) => itemOf(supplier, externalId)));
+      return rows.map(({ dealerEvidence }) => [dealerEvidence.runAt, dealerEvidence.runStatus]);
+    };
+    const stamps = async () => {
+      const rows = await Promise.all(["10253", "10254"].map((externalId) => itemOf(supplier, externalId)));
+      return rows.map(({ dealerEvidence }) => dealerEvidence.fullRunId);
+    };
+    const first = await run({ clock: tickingClock });
+    assert.equal(first.status, "ok", JSON.stringify(first.reason));
+    assert.deepEqual(await state(), [[first.startedAt, "ok"], [first.startedAt, "ok"]]);
+    const firstId = (await supplierRow()).dealerFullRunId;
+    assert.match(firstId, UUID);
+    assert.deepEqual(await stamps(), [firstId, firstId]);
+
+    const knex = strapi.db.connection;
+    const items = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+    const suppliers = strapi.db.metadata.get(SUPPLIER_UID);
+    const evidenceColumn = items.attributes.dealerEvidence.columnName;
+    const statusColumn = suppliers.attributes.lastRunStatus.columnName;
+    // The second card of the confirming statement is refused, and every committed final status is recorded.
+    await knex.raw("create table release_probe (status text)");
+    await knex.raw(`create function refuse_confirmation() returns trigger language plpgsql as $$ begin
+      if new."${evidenceColumn}"->>'runStatus' is not null and new."${evidenceColumn}"->>'externalId' = '10254' then
+        raise exception 'confirmation refused';
+      end if;
+      return new;
+    end $$`);
+    await knex.raw("create trigger refuse_confirmation before update on ?? for each row execute function refuse_confirmation()", [items.tableName]);
+    await knex.raw(`create function probe_status() returns trigger language plpgsql as $$ begin
+      insert into release_probe values (new."${statusColumn}");
+      return new;
+    end $$`);
+    await knex.raw(
+      `create trigger probe_status after update on ?? for each row when (new.id = ${Number(supplier.id)} and new."${statusColumn}" <> 'running') execute function probe_status()`,
+      [suppliers.tableName]
+    );
+    const dropProbes = async () => {
+      await knex.raw("drop trigger if exists refuse_confirmation on ??", [items.tableName]);
+      await knex.raw("drop trigger if exists probe_status on ??", [suppliers.tableName]);
+      await knex.raw("drop function if exists refuse_confirmation()");
+      await knex.raw("drop function if exists probe_status()");
+      await knex.raw("drop table if exists release_probe");
+    };
+
+    const errors = [];
+    const statements = [];
+    const logError = strapi.log.error;
+    const listen = ({ sql }) => {
+      if (/^rollback/i.test(sql)) statements.push("rollback");
+      else if (/jsonb_set/.test(sql)) statements.push("confirm");
+      else if (new RegExp(`^update (?:"[^"]+"\\.)?"${suppliers.tableName}" set "${statusColumn}"`).test(sql)) statements.push("status");
+    };
+    try {
+      strapi.log.error = (message) => errors.push(String(message));
+      strapi.db.connection.client.on("query", listen);
+      let refused;
+      try {
+        refused = await run({ clock: tickingClock });
+      } finally {
+        strapi.db.connection.client.removeListener("query", listen);
+        strapi.log.error = logError;
+      }
+      assert.equal(refused.status, "ok", JSON.stringify(refused.reason));
+      assert.deepEqual(
+        statements.slice(-4),
+        ["status", "confirm", "rollback", "status"],
+        "the status and the confirmation share one transaction, then the status is written alone"
+      );
+      assert.deepEqual(
+        (await knex("release_probe").select("status")).map(({ status }) => status),
+        ["ok"],
+        "the status write of the refused transaction was rolled back, the later one committed"
+      );
+      assert.deepEqual(await state(), [[refused.startedAt, null], [refused.startedAt, null]], "no card of the refused statement is confirmed");
+      const saved = await supplierRow();
+      assert.deepEqual(
+        [saved.lastRunStatus, new Date(saved.lastRunAt).toISOString(), saved.lastFullRunStatus, new Date(saved.lastFullRunAt).toISOString()],
+        ["ok", refused.startedAt, "ok", refused.startedAt]
+      );
+      assert.deepEqual(
+        errors,
+        [`Supplier watch: the dealer checks of ${supplier.documentId} were not confirmed: the write to the database failed (P0001)`],
+        "the log names the failure by its code, not by the statement that carries the run's mark"
+      );
+      assert.match(saved.dealerFullRunId, UUID);
+      assert.notEqual(saved.dealerFullRunId, firstId, "the status saved alone carries the ID of the full run that could not confirm");
+      assert.deepEqual(await stamps(), [firstId, firstId], "and no check carries that ID");
+    } finally {
+      await dropProbes();
+    }
+    const refusedId = (await supplierRow()).dealerFullRunId;
+
+    const recovered = await run({ clock: tickingClock });
+    assert.equal(recovered.status, "ok", JSON.stringify(recovered.reason));
+    assert.deepEqual(await state(), [[recovered.startedAt, "ok"], [recovered.startedAt, "ok"]], "the next run confirms its own checks as usual");
+    const recoveredId = (await supplierRow()).dealerFullRunId;
+    assert.ok(recoveredId !== refusedId && recoveredId !== firstId);
+    assert.deepEqual(await stamps(), [recoveredId, recoveredId]);
+  });
 
   test("rejects dealer costs at or above the same card's RRP and keeps previous costs", async () => {
     const listingUrl = `${dealerBase}component/shlangi-dlja-kaljana/`;
@@ -1240,13 +3042,17 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
     );
     guest.set(listingUrl, dealerListing([[productUrl, 1500]]));
     await run({ useDealer: false });
-    ({ documentId } = await itemOf(supplier, id));
+    const before = await itemOf(supplier, id);
+    ({ documentId } = before);
     dealer.set(listingUrl, dealerListing([[productUrl, 1200]], { signedIn: true }));
 
     const result = await run({ crawlOnly: true });
 
     assert.deepEqual([...result.confirmedCosts], []);
-    assert.equal((await itemOf(supplier, "10239")).costPrice, null);
+    const renumbered = await itemOf(supplier, "10239");
+    assert.equal(renumbered.costPrice, null);
+    assert.equal(before.dealerEvidence.externalId, id);
+    assert.deepEqual(renumbered.dealerEvidence, before.dealerEvidence);
   });
 
   test("holds both sale and cost when the item changes external ID before the work list read", async () => {
@@ -1321,6 +3127,86 @@ describe("supplier crawl on Strapi", { skip: SKIP_REASON }, () => {
       assert.deepEqual(applied.warnings.map(({ code }) => code), ["supplier-item-changed"]);
     });
   }
+
+  test("a refused write reaches the MCP result and the Telegram report without the words of the database", async () => {
+    const id = "10238";
+    const url = dealerProductUrl(id);
+    const listingUrl = `${dealerBase}write-refused-listing/`;
+    const { supplier, guest, dealer, run, depsOf } = await setupDealerRun([listingUrl], async (url) => ({ url, text: dealerPage(id) }));
+    guest.set(listingUrl, dealerListing([[url, 1500]]));
+    dealer.set(listingUrl, dealerListing([[url, 1100]], { signedIn: true }));
+    assert.equal((await run()).status, "ok");
+    const item = await itemOf(supplier, id);
+    assert.deepEqual([item.dealerEvidence.checkedCostKop, item.dealerEvidence.runStatus], [110000, "ok"]);
+    dealer.set(listingUrl, dealerListing([[url, 1234]], { signedIn: true }));
+
+    // Every update of the card is refused with the row it would write in the message, as SQLite words its errors.
+    const knex = strapi.db.connection;
+    const { tableName } = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+    const refusingTheCard = async (act) => {
+      await knex.raw(`create function echo_refused_row() returns trigger language plpgsql as
+        $$ begin raise exception 'refused %', row_to_json(new); end $$`);
+      await knex.raw(`create trigger echo_refused_row before update on ?? for each row when (new.id = ${Number(item.id)}) execute function echo_refused_row()`, [tableName]);
+      try {
+        return await act();
+      } finally {
+        await knex.raw("drop trigger echo_refused_row on ??", [tableName]);
+        await knex.raw("drop function echo_refused_row()");
+      }
+    };
+    const READ = "plugin::content-manager.explorer.read";
+    const callRunTool = async (readsCost) => {
+      const reports = [];
+      const owners = [];
+      const deps = depsOf();
+      const fetchText = async (...args) => {
+        owners.push((await strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } })).runOwner);
+        return deps.fetchText(...args);
+      };
+      const sendReport = async ({ result }) => {
+        reports.push(formatRunReport(result).join("\n"));
+        return { sent: true, reason: null, messages: 1 };
+      };
+      const context = { userAbility: { can: (action) => action !== READ || readsCost } };
+      const handler = buildRunTool(null, { ...deps, fetchText, sendReport }).createHandler(strapi, context);
+      const output = await refusingTheCard(() => handler({ args: { supplier: supplier.documentId } }));
+      assert.equal(reports.length, 1);
+      assert.match(owners[0], /^[0-9a-f-]{36}$/, "the run held the supplier under its own mark");
+      return { output, shown: [output.content[0].text, JSON.stringify(output.structuredContent), reports[0]], runOwner: owners[0] };
+    };
+    const assertNothingPrivate = ({ shown, runOwner }) => {
+      for (const text of shown) {
+        for (const secret of [runOwner, "runOwner", "checkedCostKop", "dealer_evidence", "123400", "110000", "refused {", tableName]) {
+          assert.equal(text.includes(secret), false, `${secret} is not shown: ${text.slice(0, 300)}`);
+        }
+      }
+    };
+    const refusedWrite = "the write to the database failed (P0001)";
+
+    const refused = await callRunTool(true);
+    const { status, reason, crawl } = refused.output.structuredContent;
+    assert.deepEqual([status, reason, refused.output.isError], ["ok", null, undefined]);
+    assert.deepEqual(crawl.watches[0].errors, [{ code: "write", url, externalId: id, itemState: "new", status: null, message: refusedWrite }]);
+    const { created, updated, unchanged, missed, writeErrors } = crawl.watches[0].counts;
+    assert.deepEqual({ created, updated, unchanged, missed, writeErrors }, { created: 0, updated: 0, unchanged: 0, missed: 0, writeErrors: 1 });
+    assert.ok(refused.shown[0].includes(`${url} — ${refusedWrite}`), refused.shown[0]);
+    assert.ok(refused.shown[2].includes(refusedWrite) && refused.shown[2].includes(url), refused.shown[2]);
+    assertNothingPrivate(refused);
+    const kept = await itemOf(supplier, id);
+    assert.deepEqual([Number(kept.costPrice), kept.dealerEvidence], [1100, item.dealerEvidence], "the refused card stays as it was");
+
+    await knex(tableName).where({ id: item.id }).update({ missed_runs: 1 });
+    const failed = await callRunTool(false);
+    const run2 = failed.output.structuredContent;
+    assert.deepEqual([run2.status, failed.output.isError], ["failed", true]);
+    assert.deepEqual(run2.reason, { code: "unexpected-error", status: null, message: refusedWrite });
+    assert.deepEqual(run2.crawl.reason, run2.reason);
+    assert.deepEqual(run2.crawl.watches[0].errors, [{ code: "write", url, externalId: id, itemState: "new", status: null, message: refusedWrite }]);
+    assert.equal(run2.crawl.watches[0].counts.writeErrors, 1);
+    assert.ok(failed.shown[0].includes(refusedWrite), failed.shown[0]);
+    assertNothingPrivate(failed);
+    assert.equal((await strapi.db.query(SUPPLIER_UID).findOne({ where: { id: supplier.id } })).lastRunStatus, "failed");
+  });
 
   for (const useDealer of [false, true]) {
     test(`keeps stored retail when an unlinked card is invalid (dealer: ${useDealer})`, async () => {

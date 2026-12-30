@@ -501,26 +501,65 @@ const hasItemCostSort = (sort) => [sort].flat().some((entry) =>
     : hasItemCostFilter(entry)
 );
 
+const isPlainObject = (value) => Boolean(value) && typeof value === "object" && !(value instanceof Date);
+
+// Finds and removes one internal field by its name in camel or snake case, as a key, a sort clause or a path.
+const internalField = (name) => {
+  const spelling = name.replace(/(?<=[a-z])(?=[A-Z])/g, "_?");
+  const atStart = new RegExp(`^${spelling}(?![a-z0-9])`, "i");
+  const anywhere = new RegExp(spelling, "i");
+  const names = (field) => atStart.test(String(field).trim());
+  const inKeys = (value) => {
+    if (Array.isArray(value)) return value.some(inKeys);
+    return isPlainObject(value) && Object.entries(value).some(([key, entry]) => names(key) || inKeys(entry));
+  };
+  const inSort = (sort) => [sort].flat(Infinity).some((entry) =>
+    typeof entry === "string" ? entry.split(",").some((clause) => names(clause.split(":")[0])) : inKeys(entry)
+  );
+  const without = (value) => {
+    if (Array.isArray(value)) return value.map(without);
+    if (!isPlainObject(value)) return value;
+    return Object.fromEntries(Object.entries(value).filter(([key]) => !names(key)).map(([key, entry]) => [key, without(entry)]));
+  };
+  return { inKeys, inSort, without, inText: (value) => anywhere.test(JSON.stringify(value ?? null)) };
+};
+
+const ITEM_TOOLS = ["list_supplier-item", "get_supplier-item", "create_supplier-item", "update_supplier-item", "delete_supplier-item"];
+const SUPPLIER_TOOLS = ["list_supplier", "get_supplier", "create_supplier", "update_supplier", "delete_supplier"];
+const INTERNAL_FIELDS = new Map([
+  ...ITEM_TOOLS.map((tool) => [tool, { field: internalField("dealerEvidence"), subject: "Supplier items", result: "supplier item", costs: true }]),
+  ...SUPPLIER_TOOLS.map((tool) => [tool, { field: internalField("dealerFullRunId"), subject: "Suppliers", result: "supplier", costs: false }]),
+]);
+
+// The dealer evidence of an item and the full-run ID of a supplier are internal for every role, the costs of an
+// item only for tokens without cost access.
 const restrictSupplierItemMcpCosts = (strapi) => {
   const mcp = strapi.ai?.mcp;
   if (!mcp?.isEnabled()) return;
   const register = mcp.registerTool.bind(mcp);
-  const itemTools = new Set(["list_supplier-item", "get_supplier-item", "create_supplier-item", "update_supplier-item", "delete_supplier-item"]);
   mcp.registerTool = (tool) => {
-    if (!itemTools.has(tool.name)) return register(tool);
+    const internal = INTERNAL_FIELDS.get(tool.name);
+    if (!internal) return register(tool);
+    const { field, subject, result: shownAs } = internal;
     return register({
       ...tool,
       createHandler(instance, context) {
         const handle = tool.createHandler(instance, context);
-        if (canReadCost(context)) return handle;
+        const costs = !internal.costs || canReadCost(context);
         return async (request) => {
-          const { filters, sort } = request.args ?? {};
-          if (hasItemCostFilter(filters) || hasItemCostSort(sort)) {
+          const { filters, sort, data } = request.args ?? {};
+          if (field.inKeys(filters) || field.inSort(sort) || field.inKeys(data)) {
+            return failure(`${subject} cannot be filtered, sorted or written by internal fields.`);
+          }
+          if (!costs && (hasItemCostFilter(filters) || hasItemCostSort(sort))) {
             return failure("Filtering or sorting by supplier item costs requires read access to product purchase prices.");
           }
           const result = await handle(request);
-          if (!result.structuredContent) return result;
-          const body = withoutCosts(result.structuredContent);
+          const inText = field.inText(result?.content);
+          if (!result?.structuredContent) return inText ? failure(`The ${shownAs} result could not be shown.`) : result;
+          if (costs && !inText && !field.inKeys(result.structuredContent)) return result;
+          const shown = field.without(result.structuredContent);
+          const body = costs ? shown : withoutCosts(shown);
           return { ...result, structuredContent: body, content: [{ type: "text", text: JSON.stringify(body) }] };
         };
       },

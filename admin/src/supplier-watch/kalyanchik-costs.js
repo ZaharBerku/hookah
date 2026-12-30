@@ -41,13 +41,29 @@ const collectRetail = (observations, externalIdFromUrl) => {
   return { idsByUrl, redirected, retail };
 };
 
-const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listingUrlOf) => {
+const confirmedId = ({ idsByUrl, redirected }, card) => {
+  const ids = idsByUrl.get(card.url) ?? [];
+  const id = card.externalId ?? (ids.length === 1 ? ids[0] : null);
+  return /^\d+$/.test(id ?? "") && !redirected.has(card.url) ? id : null;
+};
+
+// Guest cards carry no variants, so only cards read in the dealer view are grouped.
+const groupDealerCards = (evidence, costs) => {
+  const groups = new Map();
+  for (const card of costs) {
+    const id = card.variants ? confirmedId(evidence, card) : null;
+    if (id !== null) append(groups, String(id), card);
+  }
+  return groups;
+};
+
+const verifyCosts = (evidence, costs, incomplete, listingUrlOf) => {
+  const { retail } = evidence;
   const byId = new Map();
   for (const card of costs) {
     if (card.price === null && card.rrp == null && !card.rrpInvalid) continue;
-    const ids = idsByUrl.get(card.url) ?? [];
-    const id = card.externalId ?? (ids.length === 1 ? ids[0] : null);
-    if (/^\d+$/.test(id ?? "") && !redirected.has(card.url)) append(byId, id, card);
+    const id = confirmedId(evidence, card);
+    if (id !== null) append(byId, id, card);
     else incomplete.add(card.listingUrl);
   }
 
@@ -84,4 +100,4 @@ const verifyCosts = ({ idsByUrl, redirected, retail }, costs, incomplete, listin
   return { verified, rejectedRetailCosts, dealerRrpRejected };
 };
 
-module.exports = { append, collectRetail, verifyCosts };
+module.exports = { append, collectRetail, groupDealerCards, verifyCosts };

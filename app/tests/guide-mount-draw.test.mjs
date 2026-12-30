@@ -1013,3 +1013,77 @@ test("a draw fragment with anything marked as a target but not driven fails whol
     ]
   ]);
 });
+
+test("a changed part lights its own name, line, dot and mark and no other", () => {
+  const { root, at } = start();
+  const lit = (selector) =>
+    root
+      .querySelectorAll(selector)
+      .filter((node) => node.classes.has("lit"))
+      .map((node) => node.getAttribute("class").replace(/\s*focus$/, ""));
+  at('[data-part="bowl"]').click();
+  assert.equal(at('#settings input[name="bowl"]').checked, true);
+  assert.deepEqual(lit(".tag"), ["tag bowl-tag"]);
+  assert.deepEqual(lit(".leaders path, .leaders circle"), [
+    "bowl-tag",
+    "bowl-tag"
+  ]);
+  assert.equal(at('.focus[data-focus="bowl"]').classes.has("lit"), true);
+  assert.equal(root.querySelectorAll(".focus.lit").length, 1);
+});
+
+test("a draw fragment with one node where it drives two fails whole", async (t) => {
+  const leader = (kind, part) =>
+    new RegExp(`<${kind} class="${part}-tag"[^>]*>`);
+  const shape = /<ellipse data-part="valve"[^>]*>/;
+  const name = /<button type="button" data-change="valve"[^>]*>[^<]*<\/button>/;
+  const mark = /<g data-focus="valve" class="focus">[^]*?<\/g>/;
+  const dropped = (pattern, markup = html) => {
+    assert.match(markup, pattern);
+    return markup.replace(pattern, "");
+  };
+  const shared = (kind) =>
+    dropped(leader(kind, "valve"), html).replace(
+      `<${kind} class="bowl-tag"`,
+      `<${kind} class="bowl-tag valve-tag"`
+    );
+  // No markup gives one node two values of an attribute: there the lookup itself is redirected.
+  const answering = (selector, other) => (root) => {
+    const ask = root.querySelectorAll.bind(root);
+    root.querySelectorAll = (asked) => ask(asked === selector ? other : asked);
+  };
+  const twice = (node, selector) =>
+    `single use for its ${node} among ${selector}`;
+  const lines = ".leaders path, .leaders circle";
+  await failsWhole(t, [
+    [shared("path"), twice("path", lines)],
+    [shared("circle"), twice("circle", lines)],
+    [
+      dropped(leader("path", "hose"))
+        .replace('<g class="targets"', '<g class="targets leaders"')
+        .replace(
+          '<path data-part="hose"',
+          '<path class="hose-tag" data-part="hose"'
+        ),
+      twice("path", "[data-part]")
+    ],
+    [
+      dropped(shape),
+      twice("rect", "[data-part]"),
+      answering(target("valve"), target("bowl"))
+    ],
+    [
+      dropped(name),
+      twice("button", ".tag"),
+      answering('.tag[data-change="valve"]', '.tag[data-change="bowl"]')
+    ],
+    [
+      dropped(mark),
+      twice("g", ".focus"),
+      answering(
+        `${drawing} g.focus[data-focus="valve"]`,
+        `${drawing} g.focus[data-focus="bowl"]`
+      )
+    ]
+  ]);
+});

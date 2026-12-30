@@ -207,8 +207,17 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   const drawnAll = (selector: string) =>
     select<SVGElement>(`${DRAWING} ${selector}`, SVG);
   const drawn = (selector: string) => drawnAll(selector)[0];
-  // What the stylesheet marks as live has to be driven, all of it.
+  // What the stylesheet marks as live has to be driven, all of it, each node in one role.
+  const claimed = new Set<Element>();
   const only = (selector: string, driven: readonly Element[]) => {
+    for (const node of driven) {
+      if (claimed.has(node)) {
+        throw new Error(
+          `The guide has no single use for its ${node.localName} among ${selector}`
+        );
+      }
+      claimed.add(node);
+    }
     for (const node of root.querySelectorAll(selector)) {
       if (!driven.includes(node)) {
         throw new Error(

@@ -1,6 +1,8 @@
 import type { Dispatch } from "react";
 import { flushSync } from "react-dom";
 
+import { clearPurchaseAttempts } from "@/lib/purchaseAttempts";
+
 export type AccountChange = "login" | "logout" | "refresh" | "hide";
 type CheckoutChange = AccountChange | "guestLogout";
 type Page = Window & typeof globalThis;
@@ -17,7 +19,11 @@ const pages = new WeakMap<Page, ReturnType<typeof observe>>();
 export const applyAccountChange = (
   change: CheckoutChange,
   page: Page = window
-) => pages.get(page)?.listeners.forEach((listener) => listener(change));
+) => {
+  if (change === "login" || sessionChange(change) === "logout")
+    clearPurchaseAttempts(page);
+  pages.get(page)?.listeners.forEach((listener) => listener(change));
+};
 
 function observe(page: Page) {
   const listeners = new Set<Listener>();

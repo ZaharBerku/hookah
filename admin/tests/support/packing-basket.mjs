@@ -6,14 +6,17 @@ import { consent, priceFixture } from "./customer-pricing.mjs";
 export const portion = (lineId, quantity = 1) => ({ lineId, quantity });
 export const pack = (parcelId, costKop, allocations, paidBy = "store") => ({ parcelId, costKop, allocations, paidBy });
 
-export async function packingBasket(app, { floor = false, unknown = false, paymentMethod = "cod", usePromo = false, mixed = false } = {}) {
+export async function packingBasket(app, {
+  floor = false, unknown = false, paymentMethod = "cod", usePromo = false, mixed = false, ordinaryStart = false,
+} = {}) {
   const { f, strapi } = app;
   const fixture = await priceFixture(app);
   const { buyer, quoteFor, rule, coal, other, token } = fixture;
-  await rule("at_cost");
+  await rule("at_cost", ordinaryStart ? [{ documentId: fixture.accessory.documentId, name: "accessory" }] : []);
   await f.products().where({ document_id: coal.documentId }).update({ purchase_price: 300 });
   await f.products().where({ document_id: other.documentId }).update({ purchase_price: 200 });
   const items = fixture.items.slice(0, mixed ? 3 : 2);
+  if (ordinaryStart) items.pop();
   if (unknown) items.shift();
   if (floor) {
     const product = await f.createProduct({ name: "Low", ruName: "Low", price: 200, purchasePrice: 194.05, stock: 20 });

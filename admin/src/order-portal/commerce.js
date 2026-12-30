@@ -2,6 +2,7 @@
 
 const { STATUS } = require("../api/order/utils/order-domain");
 const { PRICING, withCustomerAccess } = require("../customer-account/types");
+const { readPricing } = require("../customer-account/pricing-snapshot");
 const { ACTION, EVENT, denied, hash, secret } = require("./types");
 const { finalPrice } = require("./settlement");
 const { lineAmountsKop, orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
@@ -34,13 +35,16 @@ const purchaseKey = (id) => hash(JSON.stringify(["purchase", id]));
 const deferred = (receipt) => ["estimated", "unknown"].includes(receipt?.packingState);
 const settled = (quote) => finalPrice(quote) && !quote.packingPending;
 
-async function settledPurchase(strapi, order, quote, sessionVersion) {
-  if (order.orderStatus === STATUS.cancelled || order.contentRevision <= 1 || !settled(quote)) return;
+async function settledPurchase(strapi, order, sale, sessionVersion, proposal) {
+  if (order.contentRevision <= 1) return;
   const receipt = await originalReceipt(strapi, order.documentId);
   if (!deferred(receipt) || !receipt.purchaseId) return;
   const prior = await strapi.db.query(ACTION).findOne({
-    where: { actionKey: purchaseKey(order.documentId) }, select: ["id"],
+    where: { actionKey: purchaseKey(order.documentId), orderDocumentId: order.documentId }, select: ["id"],
   });
+  if (!prior && (proposal || order.orderStatus === STATUS.cancelled || !settled(sale.quote))) return;
+  const initial = await readPricing(strapi, order.documentId, receipt.contentRevision);
+  if (initial?.privateTerms.ownerKey !== sale.privateTerms.ownerKey) return;
   return { purchaseId: receipt.purchaseId, sessionVersion, claimed: !!prior };
 }
 

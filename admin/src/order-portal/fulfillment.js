@@ -27,7 +27,7 @@ const latestProposal = (strapi, orderDocumentId) => withCustomerAccess(() => str
 
 const canFollowUp = (proposal, order, quote, money) => proposal?.state === "declined" &&
   proposal.payload.command.kind === "packing" && proposal.payload.decision === "decline" &&
-  quote?.packingPending && !finalPrice(quote) && money.paidKop === 0 &&
+  quote?.packingPending && money.paidKop === 0 &&
   order.stockReserved && !isBasketClosed(order.orderStatus);
 
 const blocksDispatch = (proposal) => proposal?.state === "pending" ||

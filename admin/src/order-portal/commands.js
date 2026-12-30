@@ -117,28 +117,34 @@ async function claimPurchase(strapi, session, command) {
         actor.sessionVersion !== sessionVersion || (actor.source === "guest" && session.customerSessionDigest)) throw denied();
     const orderDocumentId = order.documentId;
     const receipt = await originalReceipt(strapi, orderDocumentId);
-    if (!receipt || receipt.purchaseId !== purchaseId) throw denied();
-    let agreed;
+    if (!receipt || receipt.purchaseId !== purchaseId || receipt.transaction_id !== String(order.id)) throw denied();
+    const late = deferred(receipt);
+    let currentQuote;
     if (receipt.contentRevision) {
       const initial = await readPricing(strapi, orderDocumentId, receipt.contentRevision);
       const current = order.contentRevision === receipt.contentRevision
         ? initial : await readPricing(strapi, orderDocumentId, order.contentRevision);
-      if (!initial?.quote || !finalPrice(current?.quote) || initial.quote.totalKop !== receipt.totalKop) throw denied();
-      if (deferred(receipt)) {
-        const owner = checkoutOwnerKey(order, actor.customerId);
-        if (actor.source !== "checkout" || order.orderStatus === STATUS.cancelled || !settled(current.quote) ||
-            initial.quote.packingState !== receipt.packingState || initial.privateTerms.ownerKey !== owner ||
-            current.privateTerms.ownerKey !== owner || (await latestProposal(strapi, orderDocumentId))?.state === "pending") throw denied();
-        agreed = await firstSettlement(strapi, order, receipt);
-      } else if (!finalPrice(receipt) || !finalPrice(initial.quote)) throw denied();
-    }
-    const value = agreed?.value ?? receipt.value;
-    if (!Number.isFinite(value)) throw denied();
+      const owner = checkoutOwnerKey(order, actor.customerId);
+      if (actor.source !== "checkout" || !initial?.quote || !current?.quote ||
+          initial.quote.totalKop !== receipt.totalKop || initial.quote.packingState !== receipt.packingState ||
+          initial.privateTerms.ownerKey !== owner || current.privateTerms.ownerKey !== owner) throw denied();
+      if (!late && (!finalPrice(receipt) || !finalPrice(initial.quote))) throw denied();
+      currentQuote = current.quote;
+    } else if (late) throw denied();
     const actions = strapi.db.query(ACTION);
     const actionKey = purchaseKey(orderDocumentId);
     const fingerprint = hash(JSON.stringify([actionId, sessionVersion, session.sessionDigest]));
     const prior = await actions.findOne({ where: { actionKey } });
     if (prior && prior.fingerprint !== fingerprint) return { purchase: false };
+    if (!prior) {
+      if (order.orderStatus === STATUS.cancelled) throw denied();
+      if (currentQuote && (!settled(currentQuote) || (await latestProposal(strapi, orderDocumentId))?.state === "pending")) throw denied();
+    }
+    const agreed = late ? await firstSettlement(strapi, order, receipt) : null;
+    const value = agreed?.value ?? receipt.value;
+    if (!Number.isFinite(value)) throw denied();
+    if (prior && (prior.orderDocumentId !== orderDocumentId || prior.outcome.event !== "purchase" ||
+        prior.outcome.transaction_id !== purchaseId || prior.outcome.currency !== "UAH" || prior.outcome.value !== value)) throw denied();
     if (!prior) {
       const outcome = { event: "purchase", transaction_id: purchaseId, currency: "UAH", value };
       await actions.create({ data: { orderDocumentId, actionKey, fingerprint, outcome } });

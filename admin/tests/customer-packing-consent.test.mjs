@@ -791,6 +791,37 @@ for (const decision of ["change", "cancel"]) {
   });
 }
 
+for (const [amount, decision] of [[83500, "change"], [83500, "cancel"], [81500, "change"], [81500, "cancel"]]) {
+  test(`a refused increase after ${amount} unpaid still allows ${decision} after a contact edit`, async () => {
+    const { order, staff, record, read, decide, one, split, current, coal, ship } = await (await basket()).reserve();
+    if (amount === 83500) {
+      await record(1, split);
+      assert.equal((await decide((await read()).proposal)).status, 200);
+    } else await record(1, one(1500));
+    assert.equal((await read()).money.totalKop, amount);
+    await record((await read()).revision, one(4500));
+    const { proposal } = await read();
+    assert.equal(proposal.totalKop, 84500);
+    assert.equal((await decide(proposal, "decline")).status, 200);
+    const declined = await read();
+    assert.equal(declined.packing.followUp?.proposalId, proposal.proposalId);
+    await app.f.updateOrder(order, { lastName: "Corrected" });
+    const detail = await read();
+    assert.equal(detail.packing.followUp?.proposalId, proposal.proposalId);
+    assert.equal(detail.money.totalKop, amount);
+    assert.equal((await staff()).paymentHeld, true);
+    await assert.rejects(ship(), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+    const follow = { ...detail.packing.followUp, revision: detail.revision };
+    assert.equal((await decide({ ...follow, revision: declined.revision }, decision)).status, 409);
+    assert.equal((await decide(follow, decision, await app.account())).status, 403);
+    assert.equal((await decide(follow, "accept")).status, 409);
+    for (let i = 0; i < 2; i++) assert.equal((await decide(follow, decision)).status, 200);
+    assert.equal((await current()).revision, detail.revision + 1);
+    assert.equal((await read()).packing.followUp, undefined);
+    assert.deepEqual(await app.f.stock(coal), Array(4).fill(decision === "cancel" ? 20 : 18));
+  });
+}
+
 test("a refused amendment to a paid sale cannot revive cancellation after a contact edit", async () => {
   const { staff, order, record, read, decide, one, split } = await (await basket()).reserve();
   await record(1, one(1500));
@@ -802,7 +833,9 @@ test("a refused amendment to a paid sale cannot revive cancellation after a cont
   await app.f.updateOrder(order, { lastName: "Corrected" });
   const detail = await read();
   assert.equal(detail.packing.followUp, undefined);
-  assert.equal((await decide({ ...proposal, revision: detail.revision }, "cancel")).status, 409);
+  for (const decision of ["change", "cancel"]) {
+    assert.equal((await decide({ ...proposal, revision: detail.revision }, decision)).status, 409);
+  }
   assert.equal(detail.money.paidKop, 81500);
 });
 
@@ -858,6 +891,68 @@ for (const scenario of ["cancel", "decline", "revised", "unknown", "unmeasured"]
   });
 }
 
+for (const [scenario, expense] of [
+  ["estimated", 3500], ["unknown", 3500], ["unmeasured", null], ["free", 0], ["carrier", 0], ["remeasured", 2145],
+]) {
+  test("cancellation after a basket edit retains only the latest measured packing expense: " + scenario, async () => {
+    const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
+    const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+    const { buildReportAmounts } = await import("../src/order-report/model.js");
+    const { SHEET: { income, positions } } = await import("../src/order-report/layout.js");
+    const { id, documentId, order, record, split, one, read, decide, staff, current, snapshot, draft, receipt } =
+      await (await basket()).reserve();
+    const sheet = createPricedSheet(app.strapi);
+    const sync = () => syncOrderToSheet(app.strapi, sheet.client, id);
+    if (scenario !== "unmeasured") {
+      await record(1, split);
+      assert.equal((await decide((await read()).proposal)).status, 200);
+      await sync();
+      assert.equal(sheet.cell(income, "Z2"), 35);
+      if (scenario === "free") await record((await read()).revision, one(0));
+      if (scenario === "carrier") await record((await read()).revision, one(4900, "carrier"));
+    }
+    const a = split[0].allocations[0].lineId;
+    const b = split[1].allocations[1].lineId;
+    const remove = async () => {
+      const { proposal } = await changeOrderItems(app.strapi, id, {
+        kind: "remove", reason: "client_refused", lines: [{ position: a, quantity: 1 }],
+      });
+      assert.equal((await decide(proposal)).status, 200);
+    };
+    await remove();
+    if (scenario === "unknown") await remove();
+    const pending = await read();
+    assert.equal(pending.money.packingState, scenario === "unknown" ? "unknown" : "estimated");
+    assert.equal(pending.money.packingKop, scenario === "unknown" ? null : 2000);
+    assert.deepEqual((await staff()).packing.parcels, []);
+    assert.equal((await sync()).income, "deferred");
+    if (scenario === "remeasured") await record(pending.revision, [pack("new", 2145, [portion(a), portion(b)])]);
+    await app.f.updateOrder(order, { lastName: "Corrected" });
+    await app.f.updateOrder(order, { orderStatus: CANCELLED, cancelReason: "client_refused" });
+    const view = await read();
+    assert.deepEqual([view.money.totalKop, view.money.packingKop, view.money.paidKop], [null, null, 0]);
+    assert.doesNotMatch(JSON.stringify(view), /packingCost|parcelId|privateTerms|costKop/i);
+    const admin = await staff();
+    assert.equal(admin.packingCostKop, expense);
+    if (scenario !== "remeasured") assert.deepEqual(admin.packing.parcels, []);
+    const cancelled = await current();
+    const sale = await snapshot(cancelled.contentRevision);
+    assert.deepEqual(buildReportAmounts(cancelled, sale, null), {
+      revenueKop: 0, goodsCostKop: 0, packingCostKop: expense, netKop: expense === null ? null : 0 - expense,
+    });
+    await sync();
+    assert.deepEqual(["G", "Y", "Z", "AB"].map((col) => sheet.cell(income, col + "2") ?? ""), [
+      "", "", expense === null ? "" : expense / 100, expense === null ? "" : (0 - expense) / 100,
+    ]);
+    const row = sheet.findRow(positions, "M", documentId + ":packing");
+    if (row) assert.deepEqual(["F", "G", "O"].map((col) => sheet.cell(positions, col + row)), [0, 0, 0]);
+    const writes = sheet.writes().length;
+    assert.equal((await sync()).income, "unchanged");
+    assert.equal(sheet.writes().length, writes);
+    assert.deepEqual((await draft.submit()).receipt, receipt);
+  });
+}
+
 test("switching to ordinary terms clears the previous packing row but preserves actual expense", async () => {
   const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
   const { SHEET: { income, positions } } = await import("../src/order-report/layout.js");
@@ -875,5 +970,51 @@ test("switching to ordinary terms clears the previous packing row but preserves 
   await sync();
   assert.deepEqual(packing(), [0, 0, 0]);
   assert.deepEqual(["G", "Y", "Z", "AB"].map((key) => sheet.cell(income, key + "2")), [1187, 0, 400, -13]);
+  const fresh = createPricedSheet(app.strapi);
+  await syncOrderToSheet(app.strapi, fresh.client, id);
+  assert.equal(fresh.findRow(positions, "M", documentId + ":packing"), 0);
+  assert.deepEqual((await draft.submit()).receipt, receipt);
+});
+
+test("a packing fee added after an ordinary checkout clears on removal without touching manual cells", async () => {
+  const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
+  const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+  const { SHEET: { income, positions } } = await import("../src/order-report/layout.js");
+  const { id, documentId, receipt, draft, other, read, decide, record } = await (await basket({ ordinaryStart: true })).reserve();
+  const sheet = createPricedSheet(app.strapi);
+  const sync = () => syncOrderToSheet(app.strapi, sheet.client, id);
+  const row = () => sheet.findRow(positions, "M", documentId + ":packing");
+  await sync();
+  assert.equal(sheet.cell(income, "G2"), 758);
+  assert.equal(row(), 0);
+  const added = await changeOrderItems(app.strapi, id, {
+    kind: "add", lines: [{ compositeId: other.compositeId, odId: other.odId, quantity: 1 }],
+  });
+  assert.equal((await decide(added.proposal)).status, 200);
+  const { revision } = await read();
+  await record(revision, [pack("first", 3500, [portion(1, 2), portion(2)])]);
+  assert.equal((await decide((await read()).proposal)).status, 200);
+  await sync();
+  const packing = row();
+  assert.ok(packing > 0);
+  const cells = () => ["F", "G", "N", "O"].map((col) => sheet.cell(positions, col + packing));
+  assert.equal(sheet.cell(income, "G2"), 993);
+  assert.deepEqual(cells(), [1, 35, 35, 35]);
+  sheet.setCell(positions, "J" + packing, "manual");
+  sheet.setCell(income, "I2", "manual");
+  sheet.setCell(income, "U2", 18);
+  const removed = await changeOrderItems(app.strapi, id, {
+    kind: "remove", reason: "client_refused", lines: [{ position: 2, quantity: 1 }],
+  });
+  assert.equal((await decide(removed.proposal)).status, 200);
+  await sync();
+  assert.deepEqual(["G", "Y", "I", "U"].map((col) => sheet.cell(income, col + "2")), [758, 0, "manual", 18]);
+  assert.equal(row(), packing);
+  assert.deepEqual(cells(), [0, 0, 0, 0]);
+  assert.equal(sheet.cell(positions, "J" + packing), "manual");
+  assert.equal(sheet.cell(income, "AB2"), 140);
+  const writes = sheet.writes().length;
+  assert.equal((await sync()).positions, 0);
+  assert.equal(sheet.writes().length, writes);
   assert.deepEqual((await draft.submit()).receipt, receipt);
 });

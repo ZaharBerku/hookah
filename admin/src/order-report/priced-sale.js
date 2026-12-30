@@ -46,7 +46,7 @@ function positionValues(sale, entry, current, previous) {
   const margin = packing ? 100 : total && kop(line?.purchaseKop) && line.purchaseKop > 0
     ? (total - line.purchaseKop * line.quantity) * 100 / total : "";
   const manual = current !== "" && (previous === "" || current !== previous);
-  if (manual) sale.shares.set(entry.position, Number.isFinite(current) ? current : null);
+  if (manual && (!packing || total > 0)) sale.shares.set(entry.position, Number.isFinite(current) ? current : null);
   return { share: manual ? current : margin, values: [uah(unit), uah(total), manual ? previous : margin] };
 }
 
@@ -67,9 +67,10 @@ function saleValues(order, sale, collected, fee) {
   const report = (part) => buildReportAmounts(order, sale, part, payments, options);
   const received = sale.received && collected.length ? sale.received : quote.lines.filter(({ lineId }) => collected.includes(lineId));
   const partial = received.length ? uah(report(received).netKop) : "";
-  const expense = sale.privateTerms.parcels ? sale.portion.storePackingKop : totals.packingCostKop;
+  const whole = report(null);
+  const expense = sale.privateTerms.parcels || sale.money.totalKop === null ? whole.packingCostKop : totals.packingCostKop;
   return [partial, uah(totals.refundedKop), uah(sale.money.packingKop), uah(expense),
-    "sale-v1:" + order.contentRevision, uah(report(null).netKop), uah(totals.refundedGoodsKop),
+    "sale-v1:" + order.contentRevision, uah(whole.netKop), uah(totals.refundedGoodsKop),
     uah(totals.refundedPackingKop), uah(totals.paidKop), uah(totals.adjustmentKop)];
 }
 

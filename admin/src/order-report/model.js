@@ -1,7 +1,7 @@
 "use strict";
 
 const { paymentTotals, kop } = require("../order-portal/settlement");
-const { expense } = require("../order-portal/packing");
+const { measuredExpense } = require("../order-portal/packing");
 const { salePortion } = require("../order-portal/portion");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
 const { lineAmountsKop, orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
@@ -108,6 +108,19 @@ const incomeCells = (order) => {
   };
 };
 
+const packingRow = (order, rate, currentRate = rate) => ({
+  key: `${textOf(order.documentId)}:packing`,
+  position: "packing",
+  date: dateSerial(order.createdAt),
+  id: order.id,
+  name: PACKING,
+  productId: "",
+  category: "",
+  quantity: order.orderStatus !== STATUS.cancelled && currentRate > 0 ? 1 : 0,
+  price: rate / 100,
+  discount: 0,
+});
+
 const positionRows = (order, view, money) => {
   const original = parseOrderItems(order?.originalItems);
   const base = Array.isArray(original) ? original : linesOf(order?.order);
@@ -133,23 +146,8 @@ const positionRows = (order, view, money) => {
       ...(baseLine?.promoPricing && { promoPricing: baseLine.promoPricing }),
     };
   });
-  const originalRate = packingKopOf(base);
-  const rate = money ? money.packingKop ?? 0 : originalRate;
-  const cleared = money?.packingKop === 0 && base.some((line) => line?.packingPending);
-  if (rate || originalRate || cleared) {
-    rows.push({
-      key: `${textOf(order.documentId)}:packing`,
-      position: "packing",
-      date,
-      id: order.id,
-      name: PACKING,
-      productId: "",
-      category: "",
-      quantity: order.orderStatus !== STATUS.cancelled && (money ? rate : packingKopOf(current)) > 0 ? 1 : 0,
-      price: rate / 100,
-      discount: 0,
-    });
-  }
+  const rate = money ? money.packingKop : packingKopOf(base);
+  if (rate) rows.push(packingRow(order, rate, money ? rate : packingKopOf(current)));
   return rows;
 };
 
@@ -270,7 +268,7 @@ function reportPortion(order, sale, received) {
   const { quote, privateTerms } = sale;
   return {
     lines: quote.lines, totalKop: null, packingKop: null,
-    storePackingKop: privateTerms.parcels?.reduce((sum, parcel) => sum + expense(parcel), 0) ?? null,
+    storePackingKop: measuredExpense(privateTerms, true) ?? null,
   };
 }
 
@@ -319,6 +317,7 @@ module.exports = {
   dateSerial,
   dateTimeSerial,
   incomeCells,
+  packingRow,
   positionRows,
   shippedProductIds,
   changeRows,

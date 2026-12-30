@@ -36,6 +36,8 @@ function normalizeParcels(lines, parcels) {
 
 const atCost = (line) => line.benefitLabel === "at_cost";
 const expense = (parcel) => parcel.paidBy === "store" ? parcel.costKop : 0;
+const measuredExpense = ({ parcels, previousPackingCostKop }, cancelled = false) =>
+  parcels?.reduce((sum, parcel) => sum + expense(parcel), 0) ?? (cancelled ? previousPackingCostKop : undefined);
 
 function calculatePacking(lines, parcels, estimate) {
   const goodsKop = lines.reduce((total, line) => total + line.lineKop, 0);
@@ -60,4 +62,4 @@ function parcelCharges(lines, parcels) {
   }));
 }
 
-module.exports = { parcelCharges, atCost, expense, calculatePacking, normalizeParcels };
+module.exports = { parcelCharges, atCost, expense, measuredExpense, calculatePacking, normalizeParcels };

@@ -1,8 +1,8 @@
-import { tryBrowser } from "@/lib/analyticsStartup";
 import { trackPurchase } from "@/lib/cartAnalytics";
 import { requestOrder } from "@/lib/orderClient";
 import type { OrderReceipt } from "@/lib/orderReceipt";
 import type { OrderView } from "@/lib/orderView";
+import { purchaseAttempt } from "@/lib/purchaseAttempts";
 import { createIdempotencyKey } from "@/utils/helpers/createIdempotencyKey";
 
 async function requestClaim(
@@ -27,7 +27,7 @@ async function requestClaim(
     }>("action", { command }, signal);
     if (!current()) return;
     if (reply && "data" in reply) return reply.data;
-    if (reply && reply.error !== "failed") return { purchase: false };
+    if (reply && reply.error !== "failed") return;
   }
 }
 
@@ -41,8 +41,6 @@ export async function claimCheckoutPurchase(
   return reply?.purchase === true;
 }
 
-const pending = new Map<string, string>();
-
 export async function claimSettledPurchase(
   ref: string,
   {
@@ -52,23 +50,19 @@ export async function claimSettledPurchase(
   }: NonNullable<OrderView["settledPurchase"]>,
   current: () => boolean
 ) {
-  const key = "hookah.purchase.pending." + purchaseId;
-  const retry =
-    pending.get(key) ?? tryBrowser(() => window.sessionStorage.getItem(key));
-  if (claimed && !retry) return;
-  const action = retry ?? createIdempotencyKey();
-  pending.set(key, action);
-  tryBrowser(() => window.sessionStorage.setItem(key, action));
+  const attempt = purchaseAttempt(purchaseId, claimed);
+  if (!attempt) return;
   const reply = await requestClaim(
     ref,
     purchaseId,
     sessionVersion,
     current,
-    action
+    attempt.actionId
   );
   if (!reply || !current()) return;
-  if (reply.purchase === true && reply.receipt?.transaction_id === purchaseId)
+  if (reply.purchase === true) {
+    if (reply.receipt?.transaction_id !== purchaseId) return;
     trackPurchase(reply.receipt, { cart: [], selectedProducts: {} });
-  pending.delete(key);
-  tryBrowser(() => window.sessionStorage.removeItem(key));
+  }
+  attempt.finish();
 }

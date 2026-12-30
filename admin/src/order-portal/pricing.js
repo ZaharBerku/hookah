@@ -8,7 +8,7 @@ const { purchaseOf, costIssue } = require("../customer-account/purchase");
 const { withEligibilityAccess } = require("../customer-account/types");
 const { readOrderReportConfig } = require("../order-report/settings");
 const { kalyanchikDocuments } = require("../order-report/suppliers");
-const { calculatePacking, atCost } = require("./packing");
+const { calculatePacking, atCost, measuredExpense } = require("./packing");
 const { hash } = require("./types");
 
 function freezePromo(strapi, promo) {
@@ -225,7 +225,10 @@ function revisedPricing(sale, nextLines, additions, reason) {
   });
   const prices = minimumLost ? lines.map((line) => ({ ...line, ...line.withoutCode })) : lines;
   const value = summarize(order, prices);
-  if (["estimated", "unknown"].includes(value.packingState)) order[0].packingPending = true;
+  if (["estimated", "unknown"].includes(value.packingState)) {
+    order[0].packingPending = true;
+    if (parcels) privateTerms.previousPackingCostKop = measuredExpense(sale.privateTerms);
+  } else delete privateTerms.previousPackingCostKop;
   return {
     order, quote: { pricingVersion: 1, choice: quote.choice, minimumLost, ...value,
       ...((parcels || quote.requiresCheck) && { requiresCheck: true }) },

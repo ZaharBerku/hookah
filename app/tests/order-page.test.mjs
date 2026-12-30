@@ -14,14 +14,17 @@ const view = {
   trackingVersion: 10,
   active: true
 };
-function mount(t) {
+function mount(t, storage = new Map()) {
   const runner = createHookRunner();
   const requests = [];
   const events = [];
-  const storage = new Map();
   globalThis.window = Object.assign(new EventTarget(), {
     crypto: globalThis.crypto,
     sessionStorage: {
+      get length() {
+        return storage.size;
+      },
+      key: (index) => [...storage.keys()][index] ?? null,
       getItem: (key) => storage.get(key),
       setItem: (key, value) => storage.set(key, value),
       removeItem: (key) => storage.delete(key)
@@ -662,6 +665,81 @@ test("a fresh settled detail retries a lost registration using the same action a
   assert.equal(requests.length, 7);
   assert.equal(events.length, 1);
 });
+
+test("only the interrupted tab recovers a grant after two lost replies and later order changes", async (t) => {
+  const storage = new Map();
+  const pending = {
+    ...view,
+    revision: 4,
+    proposal: { totalKop: 84500 },
+    settledPurchase: { ...settledPurchase, claimed: true }
+  };
+  let command;
+  await t.test("both replies are lost", async (t) => {
+    const { requests, events } = mount(t, storage);
+    await requests[0].reply({ ...view, settledPurchase });
+    command = requests[1].body.command;
+    await requests[1].reply({}, 503);
+    assert.deepEqual(requests[2].body, { command });
+    await requests[2].reply({}, 503);
+    assert.deepEqual([...storage.values()], [command.actionId]);
+    assert.deepEqual(events, []);
+  });
+  await t.test("another tab has no action to replay", async (t) => {
+    const { requests, events } = mount(t);
+    await requests[0].reply(pending);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(events, []);
+  });
+  await t.test("a denial during the proposal retains the action", async (t) => {
+    const { requests, events } = mount(t, storage);
+    await requests[0].reply(pending);
+    assert.deepEqual(requests[1].body, { command });
+    await requests[1].reply({}, 403);
+    assert.deepEqual(events, []);
+    assert.deepEqual([...storage.values()], [command.actionId]);
+  });
+  await t.test(
+    "fresh cancelled detail recovers the first sale once",
+    async (t) => {
+      const { requests, events, render } = mount(t, storage);
+      const cancelled = {
+        ...pending,
+        proposal: undefined,
+        revision: 5,
+        active: false,
+        statusCode: "cancelled"
+      };
+      await requests[0].reply(cancelled);
+      assert.deepEqual(requests[1]?.body, { command });
+      await requests[1].reply({ purchase: true, receipt });
+      assert.deepEqual(events, [["purchase", receipt]]);
+      assert.equal(storage.size, 0);
+      render().reload();
+      await requests[2].reply(cancelled);
+      assert.equal(requests.length, 3);
+    }
+  );
+});
+
+for (const event of ["login", "logout"]) {
+  test("a pending purchase is forgotten on " + event, async (t) => {
+    const { requests, events, render, storage, change } = mount(t);
+    storage.set("pendingOrderKey", "unrelated");
+    await requests[0].reply({ ...view, settledPurchase });
+    assert.equal(storage.size, 2);
+    change(event);
+    await requests[1].reply({ purchase: true, receipt });
+    assert.deepEqual([...storage], [["pendingOrderKey", "unrelated"]]);
+    assert.deepEqual(events, []);
+    render().reload();
+    await requests[2].reply({
+      ...view,
+      settledPurchase: { ...settledPurchase, claimed: true }
+    });
+    assert.equal(requests.length, 3);
+  });
+}
 
 for (const reason of [
   "logout",

@@ -8,7 +8,7 @@ const { loadOrderView } = require("../api/order/utils/order-item-changes");
 const { ACTIVE } = require("../order-tracking/store");
 const { collectedPositions } = require("../order-tracking/collected");
 const {
-  dateSerial, incomeCells, marginPercent, positionRows, shippedProductIds, changeRows, markedPaid, paidDecision, packingDecision, partialCash,
+  dateSerial, incomeCells, marginPercent, packingRow, positionRows, shippedProductIds, changeRows, markedPaid, paidDecision, packingDecision, partialCash,
 } = require("./model");
 const { readOrderReportConfig } = require("./settings");
 const { shipsFromKalyanchik } = require("./suppliers");
@@ -239,13 +239,16 @@ const matchLegacy = (positions, legacy) => {
   return { matched, unmatched: legacy.filter(({ row }) => !used.has(row)).map(({ row }) => row) };
 };
 
-const locatePositions = (strapi, order, positions, rows) => {
+const locatePositions = (strapi, order, positions, rows, sale) => {
   const keyRows = new Map();
   rows.forEach((cells, index) => {
     const key = cellText(cells[POSITION.key]);
     if (key && !keyRows.has(key)) keyRows.set(key, index + 2);
   });
   const prefix = `${cellText(order.documentId)}:`;
+  if (sale && !sale.money.packingKop && keyRows.has(prefix + "packing")) {
+    positions = positions.concat(packingRow(order, 0));
+  }
   const hasKeys = [...keyRows.keys()].some((key) => key.startsWith(prefix));
   let adopted = [];
   if (!hasKeys) {
@@ -278,7 +281,7 @@ const syncLocked = async (strapi, client, {
   const cells = incomeCells(order);
   if (sale) cells.total = sale.money.totalKop === null ? "" : sale.money.totalKop / 100;
   const income = locateIncome(order, sheets[SHEET.income]);
-  const positions = locatePositions(strapi, order, entries, sheets[SHEET.positions]);
+  const positions = locatePositions(strapi, order, entries, sheets[SHEET.positions], sale);
 
   const incomeWrites = blockWrites(SHEET.income, income.row, income.current, incomeBlocks(cells, sale));
   const payment = { status: cells.status, paid: Boolean(order.paid), refund: order.refund };

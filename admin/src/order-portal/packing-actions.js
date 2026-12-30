@@ -9,7 +9,7 @@ const { queueOrderReport } = require("../order-report/events");
 const { commitPricing, proposeChange } = require("./changes");
 const { recordChange } = require("./events");
 const { basketRefusal, latestProposal } = require("./fulfillment");
-const { atCost, calculatePacking, expense, normalizeParcels } = require("./packing");
+const { atCost, calculatePacking, measuredExpense, normalizeParcels } = require("./packing");
 const { ordinaryPricing } = require("./pricing");
 const { transferWindow } = require("./delivery");
 const { finalPrice } = require("./settlement");
@@ -25,6 +25,7 @@ async function packingView(strapi, current, sale, context, money, dispatched = f
   const personal = quote.lines.some(atCost);
   const { parcels } = privateTerms;
   if (!personal && !parcels && !quote.requiresCheck && !optional) return {};
+  const packingCostKop = measuredExpense(privateTerms, current.orderStatus === STATUS.cancelled);
   const locked = await basketRefusal(strapi, context);
   const held = Boolean(latest?.state === "pending" || latest?.payload.missing?.length || quote.packingPending);
   return {
@@ -43,7 +44,7 @@ async function packingView(strapi, current, sale, context, money, dispatched = f
         (held || (!dispatched && current.checkedRevision !== current.contentRevision)))),
       proposedTotalKop: latest?.state === "pending" ? latest.payload.proposal.totalKop : null,
     },
-    ...(parcels && { packingCostKop: parcels.reduce((sum, parcel) => sum + expense(parcel), 0) }),
+    ...(packingCostKop !== undefined && { packingCostKop }),
   };
 }
 
@@ -75,6 +76,7 @@ async function recordPacking({ strapi, staffId }, context, sale, parcels, latest
   const confirmedAt = new Date().toISOString();
   const measured = allocation.map((parcel) => ({ ...parcel, confirmedAt, confirmedBy: String(staffId) }));
   const terms = { ...privateTerms, parcels: measured };
+  delete terms.previousPackingCostKop;
   const { packingPending, ...previous } = quote;
   const order = parseOrderItems(row[c.order]);
   if (!personal) {

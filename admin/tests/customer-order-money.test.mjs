@@ -610,9 +610,9 @@ for (const [scenario, value] of [
       assert.equal((await decide(proposal, scenario === "ordinary" ? "ordinary" : "accept")).status, 200);
     }
     await staff("checkContents", (await read()).revision);
-    const amend = async () => {
+    const amend = async (claimed = false) => {
       await record((await read()).revision, [split[0], { ...split[1], costKop: 1501 }]);
-      assert.equal((await read()).settledPurchase, undefined);
+      assert.deepEqual((await read()).settledPurchase, claimed ? { purchaseId, claimed, sessionVersion: buyer.sessionVersion } : undefined);
       assert.equal((await decide((await read()).proposal)).status, 200);
       await staff("checkContents", (await read()).revision);
       assert.equal((await read()).money.totalKop, 83501);
@@ -636,7 +636,7 @@ for (const [scenario, value] of [
     });
     assert.deepEqual((await read()).settledPurchase, { purchaseId, claimed: true, sessionVersion: buyer.sessionVersion });
     if (scenario === "split") {
-      await amend();
+      await amend(true);
       const move = async (kind, amountKop, packingKop) => staff(kind, (await read()).revision, { amountKop, packingKop });
       await move("payment", 83501);
       await move("refund", 5123, 1500);
@@ -653,6 +653,100 @@ for (const [scenario, value] of [
     assert.deepEqual((await draft.submit()).receipt, receipt);
   });
 }
+
+for (const granted of [true, false]) {
+  test("a pending increase and cancellation preserve only a committed purchase grant: " + granted, async () => {
+    const { ACTION } = await import("../src/order-portal/types.js");
+    const { revokeSession } = await import("../src/customer-account/sessions.js");
+    const { buyer, ref, token, receipt, read, record, one, split, decide, draft, documentId } =
+      await (await packingBasket(app)).reserve();
+    const { purchaseId } = receipt;
+    const command = { kind: "claimPurchase", ref, purchaseId, sessionVersion: buyer.sessionVersion, actionId: "lost-response" };
+    const claim = (fields, actor = buyer, guest = draft.guest) => app.post("action", {
+      sessionDigest: guest, customerSessionDigest: actor.sessionDigest, command: { ...command, ...fields },
+    }, token);
+    await record(1, split);
+    assert.equal((await decide((await read()).proposal)).status, 200);
+    const expected = { purchase: true, receipt: { transaction_id: purchaseId, currency: "UAH", value: 835, items: receipt.items } };
+    if (granted) assert.deepEqual((await claim()).body, expected);
+    await record((await read()).revision, one(4500));
+    const pending = await read();
+    assert.equal(pending.proposal.totalKop, 84500);
+    const verify = async (detail) => {
+      const retry = await claim();
+      if (granted) assert.deepEqual(retry.body, expected);
+      else assert.equal(retry.status, 403);
+      assert.deepEqual(detail.settledPurchase, granted ? { purchaseId, claimed: true, sessionVersion: buyer.sessionVersion } : undefined);
+      for (const other of [await claim({ actionId: "other-action" }), await claim({}, buyer, "0".repeat(64))]) {
+        if (granted) assert.deepEqual(other.body, { purchase: false });
+        else assert.equal(other.status, 403);
+      }
+      assert.equal((await claim({ purchaseId: "x".repeat(43) })).status, 403);
+      assert.equal((await claim({ sessionVersion: "expired" })).status, 403);
+    };
+    await verify(pending);
+    assert.equal((await decide(pending.proposal, "cancel")).status, 200);
+    await verify(await read());
+    const other = await app.buyer(draft.checkout.phone);
+    assert.equal((await claim({ sessionVersion: other.sessionVersion }, other)).status, 403);
+    const actions = await app.strapi.db.query(ACTION).findMany({ where: { orderDocumentId: documentId } });
+    assert.equal(actions.filter(({ outcome }) => outcome.event === "purchase").length, Number(granted));
+    assert.deepEqual((await draft.submit()).receipt, receipt);
+    await revokeSession(app.strapi, buyer.sessionDigest);
+    assert.equal((await claim()).status, 403);
+  });
+}
+
+for (const scenario of ["pending", "cancelled", "replay"]) {
+  test("an immediate purchase accepts only a committed grant after a change: " + scenario, async () => {
+    const { CANCELLED } = await import("./order-fixtures.mjs");
+    const { order, draft, token, buyer, q, coal, propose } = await saleFixture(app, true);
+    const { ref, receipt } = await draft.submit();
+    const claim = () => app.post("action", {
+      sessionDigest: draft.guest, customerSessionDigest: buyer.sessionDigest,
+      command: { kind: "claimPurchase", ref, purchaseId: receipt.purchaseId, actionId: "immediate-claim", sessionVersion: buyer.sessionVersion },
+    }, token);
+    if (scenario === "replay") assert.deepEqual((await claim()).body, { purchase: true });
+    const position = q.lines.find((line) => line.compositeId === coal.compositeId).lineId;
+    assert.ok((await propose("remove", [{ position, quantity: 1 }], "client_refused")).proposal);
+    if (scenario === "pending") return assert.equal((await claim()).status, 403);
+    if (scenario === "replay") assert.deepEqual((await claim()).body, { purchase: true });
+    await app.f.updateOrder(order, { orderStatus: CANCELLED });
+    if (scenario === "replay") assert.deepEqual((await claim()).body, { purchase: true });
+    else assert.equal((await claim()).status, 403);
+  });
+}
+
+test("a purchase replay after an item edit needs both ownership bindings and keeps the first basket", async () => {
+  const { PRICING } = await import("../src/customer-account/types.js");
+  const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
+  const { buyer, ref, token, receipt, read, record, one, split, decide, id, documentId } = await (await packingBasket(app)).reserve();
+  const claim = () => app.post("action", {
+    customerSessionDigest: buyer.sessionDigest,
+    command: { kind: "claimPurchase", ref, purchaseId: receipt.purchaseId, actionId: "original-action", sessionVersion: buyer.sessionVersion },
+  }, token);
+  await record(1, one(1500));
+  const original = await claim();
+  assert.equal(original.body.receipt.value, 815);
+  const { proposal } = await changeOrderItems(app.strapi, id, {
+    kind: "remove", reason: "client_refused", lines: [{ position: split[0].allocations[0].lineId, quantity: 1 }],
+  });
+  assert.equal((await decide(proposal)).status, 200);
+  const detail = await read();
+  assert.equal(detail.money.goodsKop, 50000);
+  assert.equal(detail.money.packingState, "estimated");
+  assert.deepEqual((await claim()).body, original.body);
+  assert.equal(detail.settledPurchase?.claimed, true);
+  const prices = app.strapi.db.query(PRICING);
+  for (const contentRevision of [1, detail.contentRevision]) {
+    const { id, privateTerms } = await prices.findOne({ where: { orderDocumentId: documentId, contentRevision } });
+    await prices.update({ where: { id }, data: { privateTerms: { ...privateTerms, ownerKey: "changed" } } });
+    assert.equal((await claim()).status, 403);
+    assert.equal((await read()).settledPurchase, undefined);
+    await prices.update({ where: { id }, data: { privateTerms } });
+  }
+  assert.deepEqual((await claim()).body, original.body);
+});
 
 test("a previously approved priced layout cannot write until the new headings and fingerprint agree", async () => {
   const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");

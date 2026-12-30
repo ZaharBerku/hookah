@@ -108,7 +108,7 @@ async function orderView(strapi, trx, actor, order) {
   const latest = snapshot.quote.requiresCheck && await latestProposal(strapi, order.documentId);
   const tracked = tracking.shipments.length || events.some(handoff);
   const transfer = transferWindow(strapi, order, snapshot.quote, view.money, tracked || blocksDispatch(latest));
-  const purchase = !proposal && await settledPurchase(strapi, order, snapshot.quote, actor.sessionVersion);
+  const purchase = await settledPurchase(strapi, order, snapshot, actor.sessionVersion, proposal);
   return {
     ...view,
     ...(purchase && { settledPurchase: purchase }),

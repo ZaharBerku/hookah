@@ -1,7 +1,11 @@
 import { type Dispatch, useCallback, useEffect, useRef, useState } from "react";
 
 import { subscribeAccountChange } from "@/lib/accountChanges";
-import { orderAccessKey, requestOrder } from "@/lib/orderClient";
+import {
+  observeOrderTab,
+  orderAccessKey,
+  requestOrder
+} from "@/lib/orderClient";
 import type { OrderFilter, OrderList, OrderView } from "@/lib/orderView";
 import { claimSettledPurchase } from "@/lib/purchaseClaim";
 
@@ -138,18 +142,6 @@ function useOrderRead<T extends Reading>(input: object | null) {
       }
       if (version?.active) timer = setTimeout(read, 60_000);
     }
-    let resuming = false;
-    function returnToPage(event: Event) {
-      if (document.visibilityState === "hidden") return clear();
-      if (event.type === "focus" && resuming) return;
-      resuming = event.type === "visibilitychange";
-      if (resuming)
-        queueMicrotask(() => {
-          resuming = false;
-        });
-      clear();
-      void read();
-    }
     controls.current = { read, deny: clear };
     show(current);
     if (!query) return;
@@ -157,16 +149,20 @@ function useOrderRead<T extends Reading>(input: object | null) {
       clear(event === "logout" || event === "login" ? "denied" : undefined);
       if (event === "refresh" || (!query.ref && event !== "hide")) void read();
     });
-    document.addEventListener("visibilitychange", returnToPage);
-    window.addEventListener("focus", returnToPage);
+    const stopTab = observeOrderTab(
+      () => pending,
+      () => {
+        clear();
+        void read();
+      }
+    );
     void read();
     return () => {
       controls.current = null;
       clearTimeout(timer);
       pending?.abort();
       stop();
-      document.removeEventListener("visibilitychange", returnToPage);
-      window.removeEventListener("focus", returnToPage);
+      stopTab();
     };
   }, [key]);
   return {

@@ -9,6 +9,7 @@ import {
   subscribeAccountChange
 } from "@/lib/accountChanges";
 import { requestAccount } from "@/lib/accountClient";
+import { observeOrderTab } from "@/lib/orderClient";
 
 type Purchase = { ref: string; number: number; createdAt: string | null };
 type History = {
@@ -21,7 +22,6 @@ type Notice =
   | "attached"
   | "changed"
   | "limited"
-  | "error"
   | "requestFailed";
 
 export function AccountHistory({
@@ -37,21 +37,24 @@ export function AccountHistory({
   const locale = useLocale();
   const [history, setHistory] = useState<History>();
   const [notice, setNotice] = useState<Notice>();
+  const [readError, setReadError] = useState<"limited" | "error">();
   const [busy, setBusy] = useState(false);
   const read = useRef<AbortController | null>(null);
   const write = useRef<AbortController | null>(null);
 
-  const failure = useCallback((error: string, fallback: Notice = "error") => {
+  const failure = useCallback((error: string, writing = false) => {
     if (error === "SIGNED_OUT" || error === "SESSION_CHANGED") {
       applyAccountChange(error === "SIGNED_OUT" ? "logout" : "refresh");
       return;
     }
+    if (!writing)
+      return setReadError(error === "RATE_LIMITED" ? "limited" : "error");
     setNotice(
       error === "RATE_LIMITED"
         ? "limited"
         : error === "HISTORY_CHANGED"
           ? "changed"
-          : fallback
+          : "requestFailed"
     );
   }, []);
 
@@ -66,15 +69,14 @@ export function AccountHistory({
       signal: request.signal
     }).then((answer) => {
       if (!answer || request.signal.aborted) return;
+      read.current = null;
       if ("error" in answer) {
         setHistory(undefined);
         failure(answer.error);
         return;
       }
       setHistory(answer);
-      setNotice((current) =>
-        current === "error" || current === "limited" ? undefined : current
-      );
+      setReadError(undefined);
     });
   }, [sessionVersion, failure, controlsOnly]);
 
@@ -86,6 +88,7 @@ export function AccountHistory({
       setBusy(false);
       setHistory(undefined);
       setNotice(undefined);
+      setReadError(undefined);
     };
     const unsubscribe = subscribeAccountChange(clear);
     const check = () => {
@@ -94,15 +97,13 @@ export function AccountHistory({
       else void reload();
     };
     void reload();
-    window.addEventListener("focus", check);
-    document.addEventListener("visibilitychange", check);
+    const stopTab = observeOrderTab(() => read.current, check);
     const timer = setInterval(reload, 60_000);
     return () => {
       read.current?.abort();
       write.current?.abort();
       clearInterval(timer);
-      window.removeEventListener("focus", check);
-      document.removeEventListener("visibilitychange", check);
+      stopTab();
       unsubscribe();
     };
   }, [reload]);
@@ -133,7 +134,7 @@ export function AccountHistory({
     write.current = null;
     setBusy(false);
     if ("error" in result) {
-      failure(result.error, "requestFailed");
+      failure(result.error, true);
       if (result.error === "SIGNED_OUT" || result.error === "SESSION_CHANGED")
         return;
     } else {
@@ -196,17 +197,25 @@ export function AccountHistory({
           </Button>
         </>
       ) : (
-        !notice && <p role="status">{t("loading")}</p>
+        !notice && !readError && <p role="status">{t("loading")}</p>
       )}
       {notice && (
         <p role="status" className="max-w-prose">
           {t(notice)}
         </p>
       )}
-      {(notice === "error" || notice === "limited") && (
-        <Button type="button" color="second" className="px-5" onClick={reload}>
-          {t("retry")}
-        </Button>
+      {readError && (
+        <>
+          {readError !== notice && <p role="alert">{t(readError)}</p>}
+          <Button
+            type="button"
+            color="second"
+            className="px-5"
+            onClick={reload}
+          >
+            {t("retry")}
+          </Button>
+        </>
       )}
     </div>
   );

@@ -258,6 +258,54 @@ test("a failed request stays visible after the next rights check", async (t) => 
   assert.doesNotMatch(page.rendered(), /requestFailed/);
 });
 
+for (const action of ["request", "attach"]) {
+  test(
+    action + " limit survives successful background reads until a new action",
+    async (t) => {
+      const page = mount(t);
+      const available = { ...empty, eligible: [card] };
+      await page.requests[0].reply(available);
+      page.press(action);
+      await page.requests[1].reply({ error: "RATE_LIMITED" }, 429);
+      assert.equal(page.requests[2].url, "/api/account/history/read");
+      await page.requests[2].reply(available);
+      assert.match(page.rendered(), /limited/);
+      window.dispatchEvent(new Event("focus"));
+      await page.requests[3].reply(available);
+      assert.match(page.rendered(), /limited/);
+      page.press(action);
+      assert.doesNotMatch(page.rendered(), /limited/);
+      await page.requests[4].reply({ accepted: true });
+      await page.requests[5].reply(empty);
+      assert.match(
+        page.rendered(),
+        action === "request" ? /requested/ : /attached/
+      );
+      page.changes.applyAccountChange("logout");
+      assert.doesNotMatch(page.rendered(), /requested|attached|17/);
+    }
+  );
+}
+
+test("history coalesces the pending tab return but a later focus rechecks rights", async (t) => {
+  const page = mount(t);
+  await page.requests[0].reply({ ...empty, eligible: [card] });
+  document.visibilityState = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.doesNotMatch(page.rendered(), /17/);
+  document.visibilityState = "visible";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await Promise.resolve();
+  window.dispatchEvent(new Event("focus"));
+  assert.equal(page.requests.length, 2);
+  window.dispatchEvent(new Event("blur"));
+  window.dispatchEvent(new Event("focus"));
+  assert.equal(page.requests[1].signal.aborted, true);
+  await page.requests[2].reply(empty);
+  await page.requests[1].reply({ ...empty, eligible: [card] });
+  assert.doesNotMatch(page.rendered(), /17/);
+});
+
 test("the overview can request guest attachment choices without copying every owned order", async () => {
   let sent;
   globalThis.fetch = async (url, init) => {

@@ -2,6 +2,33 @@ import type { OrderView } from "@/lib/orderView";
 
 type Operation = "query" | "action" | "delivery" | "session" | "restore";
 
+export function observeOrderTab(
+  pending: () => AbortController | null | undefined,
+  refresh: () => void
+) {
+  let resume: AbortController | null | undefined;
+  const visibility = () => {
+    refresh();
+    resume = document.visibilityState === "hidden" ? null : pending();
+  };
+  const blur = () => {
+    resume = null;
+  };
+  const focus = () => {
+    const paired = resume && resume === pending() && !resume.signal.aborted;
+    resume = null;
+    if (!paired) refresh();
+  };
+  document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("focus", focus);
+  window.addEventListener("blur", blur);
+  return () => {
+    document.removeEventListener("visibilitychange", visibility);
+    window.removeEventListener("focus", focus);
+    window.removeEventListener("blur", blur);
+  };
+}
+
 export const orderAccessKey = (order: OrderView) =>
   JSON.stringify([
     order.guest,

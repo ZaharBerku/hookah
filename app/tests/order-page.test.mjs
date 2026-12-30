@@ -300,6 +300,7 @@ test("hidden orders, old tabs and late successes never restore revoked access", 
   t.mock.timers.tick(60_000);
   assert.equal(requests.length, 2);
   visibility("visible");
+  await Promise.resolve();
   window.dispatchEvent(new Event("focus"));
   assert.equal(requests.length, 3);
   await requests[2].reply({}, 401);
@@ -310,6 +311,27 @@ test("hidden orders, old tabs and late successes never restore revoked access", 
   change("logout");
   await requests[3].reply();
   assert.equal(render().data, undefined);
+});
+
+test("a second tab return or new focus supersedes a slow resume and hides revoked data", async (t) => {
+  const { requests, render, visibility } = mount(t);
+  await requests[0].reply();
+  for (let i = 0; i < 2; i++) {
+    visibility("hidden");
+    visibility("visible");
+    await Promise.resolve();
+    window.dispatchEvent(new Event("focus"));
+    assert.equal(requests.length, i + 2);
+  }
+  assert.equal(requests[1].signal.aborted, true);
+  window.dispatchEvent(new Event("blur"));
+  window.dispatchEvent(new Event("focus"));
+  assert.equal(requests[2].signal.aborted, true);
+  await requests[3].reply({}, 403);
+  await requests[1].reply();
+  await requests[2].reply();
+  assert.equal(render().data, undefined);
+  assert.equal(render().error, "denied");
 });
 
 test("return to a tab requires fresh authorization and a new ref never sees the previous view", async (t) => {

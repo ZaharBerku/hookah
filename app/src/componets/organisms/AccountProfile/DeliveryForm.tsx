@@ -75,6 +75,7 @@ function Editor({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const form = useRef<HTMLFormElement>(null);
+  const submit = useRef<HTMLButtonElement>(null);
   const contested = !sameDelivery(
     initial.defaultDelivery,
     profile.defaultDelivery
@@ -125,14 +126,17 @@ function Editor({
   });
   const defaults = useCheckoutDefaults(initial, locale, formik.setFormikState);
   const { submitCount, isSubmitting, isValid } = formik;
+  const handled = useRef(submitCount);
   useEffect(() => {
-    if (submitCount && !isSubmitting && !isValid)
+    if (handled.current === submitCount || isSubmitting) return;
+    handled.current = submitCount;
+    if (!isValid && !formik.values.mapCheck)
       form.current
         ?.querySelector<HTMLElement>(
           "[aria-invalid=true],button[aria-describedby]"
         )
         ?.focus();
-  }, [submitCount, isSubmitting, isValid]);
+  }, [submitCount, isSubmitting, isValid, formik.values.mapCheck]);
   return (
     <form ref={form} onSubmit={formik.handleSubmit} className="space-y-4">
       <DeliveryStatus defaults={defaults} />
@@ -140,6 +144,7 @@ function Editor({
         <legend className="sr-only">{t("delivery.title")}</legend>
         <ContactForm
           deliveryOnly
+          submitButton={submit}
           formik={formik}
           onEdit={(field) => {
             clearNotice();
@@ -207,6 +212,7 @@ function Editor({
       ) : (
         <>
           <Button
+            ref={submit}
             type="submit"
             full
             aria-disabled={busy}

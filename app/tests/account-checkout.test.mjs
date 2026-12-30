@@ -1018,7 +1018,7 @@ function addressActions(t, save) {
     "../AccountAuth": { AccountAuth: "auth" },
     "../AccountAuth/actions": {},
     "@/hooks/useCheckoutDefaults": { useCheckoutDefaults: () => defaults },
-    formik: { useFormik: () => ({}) }
+    formik: { useFormik: () => ({ values: initialCheckoutValues }) }
   });
   const folder = resolve(src, "componets/organisms");
   const { DeliveryForm } = load(
@@ -1118,7 +1118,7 @@ test("a failed address removal focuses the error and keeps the existing address 
   assert.ok(result.get("delivery.save"));
 });
 
-function activeCheckout(t, loading = false, basket) {
+function activeCheckout(t, loading = false, basket, portal = true) {
   const runner = createHookRunner();
   let formRunner = createHookRunner();
   let activeRunner = runner;
@@ -1254,7 +1254,7 @@ function activeCheckout(t, loading = false, basket) {
           reviewAccess: "access",
           reviewSession: "session"
         },
-        portal: true,
+        portal,
         account: { authenticated: true, messages: {} }
       });
       while (typeof view.type === "function") {
@@ -1382,16 +1382,37 @@ const mapPick = {
 
 function mapCheckout(
   t,
-  { phone = false, guest = false, lastName = "Winter", pick = mapPick } = {}
+  {
+    phone = false,
+    guest = false,
+    legacy = false,
+    lastName = "Winter",
+    pick = mapPick
+  } = {}
 ) {
-  const checkout = activeCheckout(t);
+  const checkout = activeCheckout(t, false, undefined, !legacy);
   if (guest) {
     checkout.customer.status = "signedOut";
     checkout.view();
   }
   const { values, onSubmit, validationSchema } = checkout.form;
+  const submission = () => {
+    let contact, amount;
+    walk(checkout.view(), (node) => {
+      if (node.type === "contact") contact = node.props;
+      if (node.props && "handleCheckout" in node.props) amount = node.props;
+    });
+    assert.ok(contact.submitButton);
+    assert.equal(contact.submitButton, amount.submitButton);
+    return {
+      sending: contact.sending,
+      reviewPending: contact.reviewPending,
+      submitButton: contact.submitButton
+    };
+  };
   const form = mountForm({
     phone,
+    submission,
     privateLookup: !guest,
     locale: phone ? "ru" : "uk",
     checkout: {
@@ -1414,6 +1435,7 @@ function mapCheckout(
       onSubmit
     }
   });
+  submission().submitButton.current = form.submitButton.current;
   t.after(form.unmount);
   form.settlements.push(address);
   form.map.options.onSelect(pick);
@@ -1446,6 +1468,176 @@ function branchFocus(form, phone) {
   control().ref.current = target;
   return { ownerDocument, control, events, target };
 }
+
+for (const phone of [true, false]) {
+  for (const first of ["lookup", "carrier"]) {
+    for (const outcome of ["offline", "closed"]) {
+      test(`unresolved checkout reveals ${outcome} after ${first} answers first on ${phone ? "phone" : "desktop"}`, async (t) => {
+        const { form, submit, requests, answers, helpers, cart } = mapCheckout(
+          t,
+          { phone, guest: true, legacy: true }
+        );
+        const { ownerDocument, events, target, control } = branchFocus(
+          form,
+          phone
+        );
+        const key = "guest-pending";
+        helpers.savePendingOrderKey(key, { items: cart.orderItems });
+        const response = deferred();
+        answers.push(response.promise);
+        const checking = submit();
+        await flush();
+        form.view();
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].body.replayOnly, true);
+        const finishCarrier = () =>
+          outcome === "closed"
+            ? form.answerLookup({ ...branch, WarehouseStatus: "Closed" })
+            : form.failLookup();
+        if (first === "carrier") await finishCarrier();
+        assert.deepEqual(events, []);
+        response.resolve(
+          Response.json({ error: "ORDER_NOT_FOUND" }, { status: 409 })
+        );
+        await checking;
+        if (first === "lookup") {
+          assert.deepEqual(events, []);
+          await finishCarrier();
+        }
+        form.view();
+        assert.equal(ownerDocument.activeElement, target);
+        assert.deepEqual(events, [true, "center"]);
+        assert.equal(control()["aria-describedby"], form.view().mapStatus.id);
+        assert.equal(requests.length, 1);
+        assert.equal(helpers.readPendingOrderKey(), key);
+        answers.push(Response.json({ ok: true, receipt: {} }));
+        await submit();
+        assert.equal(requests.length, outcome === "offline" ? 2 : 1);
+        if (outcome === "offline") {
+          assert.equal(requests[1].body.idempotencyKey, key);
+          assert.equal(requests[1].body.replayOnly, undefined);
+        }
+      });
+    }
+  }
+}
+
+for (const outcome of ["typing", "accepted", "review"]) {
+  test(`an address reply after lookup leaves ${outcome} alone`, async (t) => {
+    const { form, submit, answers, helpers } = mapCheckout(t, { phone: true });
+    const { ownerDocument, events } = branchFocus(form, true);
+    helpers.savePendingOrderKey("v2." + "u".repeat(43));
+    const response = deferred();
+    answers.push(response.promise);
+    const checking = submit();
+    await flush();
+    form.view();
+    response.resolve(
+      outcome === "accepted"
+        ? Response.json({ ok: true, receipt: {}, replayed: true })
+        : Response.json(
+            {
+              error:
+                outcome === "review" ? "ATTEMPT_CHANGED" : "ORDER_NOT_FOUND"
+            },
+            { status: 409 }
+          )
+    );
+    await checking;
+    if (outcome === "typing") ownerDocument.activeElement = {};
+    await form.failLookup();
+    assert.deepEqual(events, []);
+  });
+}
+
+test("the first invalid contact label explains the error without opening a keyboard or a picker", async (t) => {
+  const { form, submit, requests } = mapCheckout(t, {
+    phone: true,
+    lastName: " "
+  });
+  const { ownerDocument, events, target } = branchFocus(form, true);
+  ownerDocument.activeElement = form.submitButton.current;
+  const pending = submit();
+  await pending;
+  const { label } = form.view().lastName;
+  assert.equal(label.props?.tabIndex, -1);
+  assert.match(label.props["aria-label"], /labels.lastName.*required/);
+  assert.deepEqual(events, []);
+  label.props.ref.current = target;
+  await form.answerLookup(branch);
+  await submit();
+  assert.deepEqual(events, [true, "center"]);
+  assert.deepEqual(requests, []);
+  ownerDocument.activeElement = {};
+  await submit();
+  assert.deepEqual(events, [true, "center"]);
+});
+
+test("a new invalid submission while the earlier lookup awaits a carrier still reveals the contact error", async (t) => {
+  const { form, submit, answers, helpers } = mapCheckout(t, { phone: true });
+  const { target, events } = branchFocus(form, true);
+  helpers.savePendingOrderKey("v2." + "u".repeat(43));
+  const response = deferred();
+  answers.push(response.promise);
+  const checking = submit();
+  await flush();
+  form.view();
+  response.resolve(
+    Response.json({ error: "ORDER_NOT_FOUND" }, { status: 409 })
+  );
+  await checking;
+  await form.formik.setFieldValue("lastName", " ");
+  form.view().lastName.label.props.ref.current = target;
+  await submit();
+  assert.deepEqual(events, [true, "center"]);
+  await form.failLookup();
+  assert.deepEqual(events, [true, "center"]);
+});
+
+test("a profile map outage explains why saving needs verification and links the retry", async () => {
+  const form = mountForm({ phone: true, deliveryOnly: true });
+  form.map.options.onSelect(mapPick);
+  await form.failLookup();
+  const fields = form.view();
+  assert.equal(fields.mapStatus.children, "branchMap.profileOffline");
+  assert.equal(fields.retry["aria-describedby"], fields.mapStatus.id);
+  assert.equal(fields.pickers.warehouses["aria-describedby"], undefined);
+  const { ownerDocument, target } = branchFocus(form, true);
+  fields.retry.ref.current = target;
+  ownerDocument.activeElement = form.submitButton.current;
+  Object.assign(form.formik, { submitCount: 1, isValid: false });
+  form.view();
+  assert.equal(ownerDocument.activeElement, target);
+});
+
+test("a late map outage is also explained beside an enabled manual retry while the buyer edits", async (t) => {
+  const checkout = activeCheckout(t, false, undefined, false);
+  checkout.customer.status = "signedOut";
+  checkout.view();
+  checkout.helpers.savePendingOrderKey("guest-pending", {
+    items: checkout.cart.orderItems
+  });
+  checkout.answers.push(
+    Response.json({ error: "ORDER_NOT_FOUND" }, { status: 409 })
+  );
+  await checkout.submit({ mapCheck: { ref, status: "checking" } });
+  checkout.form.values.mapCheck = { ref, status: "offline" };
+  let amount;
+  walk(checkout.view(), (node) => {
+    if (node.props && "handleCheckout" in node.props) amount = node.props;
+  });
+  assert.equal(amount.hasPendingOrder, true);
+  assert.equal(amount.lookupOnly, false);
+  assert.equal(amount.manualDeliveryHint, "ContactForm.branchMap.offline");
+});
+
+test("map validation includes a simultaneous edit made without validating on change", async (t) => {
+  const { form } = mapCheckout(t);
+  await form.formik.setFieldValue("lastName", "", false);
+  await form.answerLookup({ ...branch, WarehouseStatus: "Closed" });
+  assert.ok(form.formik.errors.lastName);
+  assert.ok(form.formik.errors.warehouses);
+});
 
 for (const phone of [false, true]) {
   const screen = phone ? "phone" : "desktop";

@@ -55,6 +55,7 @@ import { type WarehouseQuery, useWarehouses } from "./useWarehouses";
 interface ContactFormProps {
   formik: FormikValues;
   sending?: boolean;
+  reviewPending?: boolean;
   submitButton?: RefObject<HTMLButtonElement | null>;
   deliveryOnly?: boolean;
   privateLookup?: boolean;
@@ -94,6 +95,7 @@ const ADDRESS_AUTOCOMPLETE = {
 const ContactForm: FC<ContactFormProps> = ({
   formik,
   sending,
+  reviewPending,
   submitButton,
   deliveryOnly,
   privateLookup,
@@ -123,6 +125,8 @@ const ContactForm: FC<ContactFormProps> = ({
   const mapButton = useRef<HTMLButtonElement | null>(null);
   const cityField = useRef<HTMLButtonElement | null>(null);
   const branchField = useRef<HTMLButtonElement | null>(null);
+  const retryBranch = useRef<HTMLButtonElement | null>(null);
+  const errorLabel = useRef<HTMLSpanElement | null>(null);
   const mapStatusId = useId();
   const branchDescription = !deliveryOnly && mapCheck ? mapStatusId : undefined;
   const courierNoteId = useId();
@@ -406,24 +410,89 @@ const ContactForm: FC<ContactFormProps> = ({
     }
   }, [locked]);
 
-  const { submitCount, isValid } = formik;
+  const { submitCount, isValid, isSubmitting } = formik;
   const handledSubmit = useRef(submitCount);
-  const reviewBranch =
-    mapCheck?.status === "unavailable" ||
-    (mapCheck?.status === "checking" && isValid);
+  const lookingUp = useRef<{ submit: number; ref: string } | null>(null);
+  const invalidField =
+    !deliveryOnly && submitCount && !isValid
+      ? [
+          "name",
+          "lastName",
+          "phone",
+          "city",
+          "warehouses",
+          "street",
+          "house",
+          "apartment"
+        ].find((field) => formik.errors[field])
+      : undefined;
+  const fieldLabel = (field: string) => {
+    const label = t("labels." + field);
+    return field === invalidField ? (
+      <span
+        ref={errorLabel}
+        tabIndex={-1}
+        role="group"
+        aria-label={label + ". " + formik.errors[field]}
+      >
+        {label}
+      </span>
+    ) : (
+      label
+    );
+  };
   useEffect(() => {
-    if (deliveryOnly || handledSubmit.current === submitCount) return;
-    if (locked && !sending) return;
+    if (handledSubmit.current === submitCount) return;
+    if (sending) {
+      if (mapCheck?.status === "checking")
+        lookingUp.current = { submit: submitCount, ref: mapCheck.ref };
+      else handledSubmit.current = submitCount;
+      return;
+    }
+    if (isSubmitting) return;
+    const lookup =
+      lookingUp.current?.submit === submitCount ? lookingUp.current : null;
+    const unresolved = lookup && reviewPending && mapCheck?.ref === lookup.ref;
+    if (unresolved && mapCheck?.status === "checking") return;
     handledSubmit.current = submitCount;
-    if (sending || !reviewBranch) return;
-    const control = branchField.current ?? mapButton.current;
+    lookingUp.current = null;
+    if (lookup && !unresolved) return;
+    const branch = branchField.current ?? mapButton.current;
+    let control: HTMLElement | null = null;
+    if (deliveryOnly) {
+      if (!mapCheck || isValid) return;
+      control = retryBranch.current ?? branch;
+    } else if (invalidField && invalidField !== "warehouses") {
+      control =
+        invalidField === "city" && cityField.current
+          ? cityField.current
+          : errorLabel.current;
+    } else if (
+      unresolved ||
+      mapCheck?.status === "unavailable" ||
+      (mapCheck?.status === "checking" && isValid)
+    ) {
+      control = branch;
+    } else if (invalidField === "warehouses") {
+      control = branchField.current ?? errorLabel.current;
+    }
     if (!control) return;
     const { activeElement, body } = control.ownerDocument;
     if (activeElement !== body && activeElement !== submitButton?.current)
       return;
     control.focus({ preventScroll: true });
     control.scrollIntoView({ block: "center" });
-  }, [deliveryOnly, locked, sending, submitCount, reviewBranch, submitButton]);
+  }, [
+    deliveryOnly,
+    invalidField,
+    isSubmitting,
+    isValid,
+    mapCheck,
+    reviewPending,
+    sending,
+    submitCount,
+    submitButton
+  ]);
 
   useEffect(() => {
     const becamePhone = isPhone && !wasPhone.current;
@@ -506,7 +575,7 @@ const ContactForm: FC<ContactFormProps> = ({
       name={field}
       maxLength={ADDRESS_LIMITS[field]}
       placeholder={t(`placeholders.${field}`)}
-      label={t(`labels.${field}`)}
+      label={fieldLabel(field)}
       full
       isRequred={required}
       autoComplete={ADDRESS_AUTOCOMPLETE[field]}
@@ -636,7 +705,7 @@ const ContactForm: FC<ContactFormProps> = ({
               value={formik.values.name}
               autoComplete="given-name"
               placeholder={t("placeholders.name")}
-              label={t("labels.name")}
+              label={fieldLabel("name")}
               full
               isRequred
             />
@@ -647,7 +716,7 @@ const ContactForm: FC<ContactFormProps> = ({
               value={formik.values.lastName}
               autoComplete="family-name"
               placeholder={t("placeholders.lastName")}
-              label={t("labels.lastName")}
+              label={fieldLabel("lastName")}
               full
               isRequred
             />
@@ -662,7 +731,7 @@ const ContactForm: FC<ContactFormProps> = ({
               format={UA_PHONE_FORMAT}
               normalizeDigits={normalizeUaPhoneDigits}
               mask={"_"}
-              label={t("labels.phone")}
+              label={fieldLabel("phone")}
               full
               isRequred
             />
@@ -740,7 +809,7 @@ const ContactForm: FC<ContactFormProps> = ({
             name="city"
             autoComplete="off"
             placeholder={t("placeholders.city")}
-            label={t("labels.city")}
+            label={fieldLabel("city")}
             isLoading={list.isLoading}
             full
             options={cityOptions}
@@ -792,7 +861,7 @@ const ContactForm: FC<ContactFormProps> = ({
                 name="warehouses"
                 autoComplete="off"
                 placeholder={t("placeholders.warehouses")}
-                label={t("labels.warehouses")}
+                label={fieldLabel("warehouses")}
                 isLoading={warehouses.status === "loading"}
                 loadingText={t("warehouseStatus.loading")}
                 full
@@ -847,11 +916,17 @@ const ContactForm: FC<ContactFormProps> = ({
                 role={mapCheck.status === "unavailable" ? "alert" : "status"}
                 className="mt-2 text-sm md:mt-0"
               >
-                {t(`branchMap.${mapCheck.status}`)}
+                {t(
+                  deliveryOnly && mapCheck.status === "offline"
+                    ? "branchMap.profileOffline"
+                    : `branchMap.${mapCheck.status}`
+                )}
               </p>
             )}
             {mapCheck?.status === "offline" && (
               <button
+                ref={retryBranch}
+                aria-describedby={mapStatusId}
                 type="button"
                 className="min-h-11 self-start text-sm font-medium text-primary-text underline underline-offset-4"
                 onClick={() => void checkMapBranch(mapCheck.ref, mapBranch)}

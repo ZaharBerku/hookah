@@ -904,6 +904,7 @@ function CheckoutForm({
             key={defaults.generation}
             formik={formik}
             sending={sending}
+            reviewPending={hasPendingOrder && !order.review}
             submitButton={submitButton}
             privateLookup={Boolean(account)}
             onEdit={(field) => {
@@ -942,6 +943,11 @@ function CheckoutForm({
           isSubmitting={locked}
           hasPendingOrder={hasPendingOrder}
           lookupOnly={lookupOnly}
+          manualDeliveryHint={
+            formik.values?.mapCheck?.status === "offline"
+              ? t("ContactForm.branchMap.offline")
+              : undefined
+          }
           checkingAccount={customer?.status === "loading"}
         >
           {limitedUntil && <OrderLimitNotice time={limitedUntil} />}

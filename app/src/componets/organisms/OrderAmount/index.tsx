@@ -26,6 +26,7 @@ interface OrderAmountProps extends PropsWithChildren {
   submitButton?: Ref<HTMLButtonElement>;
   textButton: string;
   pendingText?: string;
+  manualDeliveryHint?: string;
   isSubmitting?: boolean;
   hasPendingOrder?: boolean;
   lookupOnly?: boolean;
@@ -48,6 +49,7 @@ const OrderAmount: FC<OrderAmountProps> = observer(
     submitButton,
     textButton,
     pendingText,
+    manualDeliveryHint,
     isSubmitting,
     hasPendingOrder,
     lookupOnly,
@@ -63,6 +65,8 @@ const OrderAmount: FC<OrderAmountProps> = observer(
       !hasPendingOrder &&
       (cart.hasUnavailableItems || personal?.error === "OUT_OF_STOCK");
     const stockMessage = useId();
+    const deliveryMessage = useId();
+    const reviewDelivery = hasPendingOrder && !lookup && manualDeliveryHint;
     const adjust = useRef<HTMLAnchorElement>(null);
     const retry = useRef<HTMLButtonElement>(null);
     const wasSubmitting = useRef(false);
@@ -258,8 +262,14 @@ const OrderAmount: FC<OrderAmountProps> = observer(
               {tCart("adjust")}
             </Button>
           )}
+        {reviewDelivery && (
+          <p id={deliveryMessage} className="text-sm">
+            {manualDeliveryHint}
+          </p>
+        )}
         <Button
           ref={submitButton}
+          aria-describedby={reviewDelivery ? deliveryMessage : undefined}
           className={"!min-h-11 md:!min-h-12"}
           type="button"
           onClick={handleCheckout}

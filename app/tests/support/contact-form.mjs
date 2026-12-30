@@ -14,6 +14,7 @@ export const mountForm = ({
   phone = false,
   onEdit,
   checkout,
+  submission,
   locale = "uk",
   privateLookup = false,
   deliveryOnly = false
@@ -145,10 +146,13 @@ export const mountForm = ({
           onEdit,
           privateLookup,
           deliveryOnly,
-          submitButton
+          submitButton,
+          ...submission?.()
         })
       ),
       (node) => {
+        if (node.type === "Field" || node.type === "FieldFormat")
+          fields[node.props.name] = node.props;
         if (node.type === "Autocomplete") fields[node.props.name] = node.props;
         if (node.type === "PickerField") {
           fields.pickers[node.props.label.split(".").at(-1)] = node.props;

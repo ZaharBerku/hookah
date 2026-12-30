@@ -17,8 +17,12 @@ const load = createLoader({
   "@/componets/organisms": { PromocodeField: () => null },
   "@/componets/atoms": {
     Typography: ({ text }) => React.createElement("h3", null, text),
-    Button: ({ children, disabled }) =>
-      React.createElement("button", { disabled }, children)
+    Button: ({ children, disabled, "aria-describedby": describedBy }) =>
+      React.createElement(
+        "button",
+        { disabled, "aria-describedby": describedBy },
+        children
+      )
   }
 });
 const OrderAmount = load(
@@ -63,6 +67,23 @@ test("a pending order can be resent even if it used up the stock itself", () => 
 test("a cart with available items is never blocked", () => {
   cart = cartWith(false);
   assert.match(render(), /<button>Order<\/button>/);
+});
+
+test("a manual checkout retry describes the outage on the order button after an uncertain lookup", () => {
+  cart = cartWith(false);
+  const props = {
+    showItems: true,
+    hasPendingOrder: true,
+    manualDeliveryHint: "Check this address"
+  };
+  const html = render(props);
+  const hint = html.match(/id="([^"]+)"[^>]*>Check this address/);
+  assert.ok(hint);
+  assert.ok(html.includes(`aria-describedby="${hint[1]}">Order`));
+  assert.doesNotMatch(
+    render({ ...props, lookupOnly: true }),
+    /Check this address/
+  );
 });
 
 test("a failed first cart refresh keeps the saved items and offers a retry", () => {

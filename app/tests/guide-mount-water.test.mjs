@@ -326,6 +326,7 @@ test("a water fragment whose parts cannot all work fails whole", () => {
     [({ at }) => (at(AMOUNT, 1).type = "text"), 'type="radio"'],
     [({ at }) => (at(AMOUNT, 1).value = "much"), "amount"],
     [({ at }) => (at(AMOUNT, 1).value = " "), "amount"],
+    [({ at }) => (at(AMOUNT, 1).value = "9".repeat(309)), "amount"],
     [({ at }) => (at(".toc a", 1).hash = ""), "hash"],
     [({ at }) => (at(AMOUNT, 1).checked = false), "amount"],
     [({ at }) => (at(".toc a", 1).hash = "#nowhere"), "#nowhere"],

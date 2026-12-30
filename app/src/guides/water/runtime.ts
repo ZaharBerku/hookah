@@ -137,10 +137,16 @@ export const mount = defineMount((guide) => {
     name: string,
     max = Infinity
   ) => {
-    if (!text || !/^\d+$/.test(text) || Number(text) > max) {
+    const value = Number(text);
+    if (
+      !text ||
+      !/^\d+$/.test(text) ||
+      !Number.isFinite(value) ||
+      value > max
+    ) {
       throw new Error(`The guide has no usable ${name}`);
     }
-    return Number(text);
+    return value;
   };
   const demand = (
     input: HTMLInputElement,

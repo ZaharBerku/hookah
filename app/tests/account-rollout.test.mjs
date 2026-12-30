@@ -149,7 +149,7 @@ test("stale archive controls receive a retryable pause and cannot ask an earlier
   }
 });
 
-test("a missing portal token keeps public checkout open and prompts a previous buyer to review guest prices", async () => {
+test("a missing portal or account token prompts only previous buyers to review guest prices", async () => {
   let signed = false;
   const loadPage = createLoader({
     "@/componets/molecules/Breadcrumb": { Breadcrumb: "nav" },
@@ -171,14 +171,19 @@ test("a missing portal token keeps public checkout open and prompts a previous b
   const render = async () =>
     (await page({ params: Promise.resolve({ locale: "uk" }) })).props
       .children[1].props;
-  delete process.env.ORDER_PORTAL_API_TOKEN;
-  const ordinary = await render();
-  assert.equal(ordinary.portal, false);
-  assert.equal(ordinary.account, undefined);
-  assert.equal(Boolean(ordinary.reviewGuest), false);
-  signed = true;
-  const previous = await render();
-  assert.equal(previous.account, undefined);
-  assert.equal(previous.reviewGuest, true);
-  assert.equal(JSON.stringify(previous).includes(session), false);
+  for (const [key, portal] of [
+    ["ORDER_PORTAL_API_TOKEN", false],
+    ["CUSTOMER_ACCOUNT_API_TOKEN", true]
+  ]) {
+    const token = process.env[key];
+    delete process.env[key];
+    for (signed of [false, true]) {
+      const checkout = await render();
+      assert.equal(checkout.portal, portal);
+      assert.equal(checkout.account, undefined);
+      assert.equal(checkout.reviewGuest, signed);
+      assert.equal(JSON.stringify(checkout).includes(session), false);
+    }
+    process.env[key] = token;
+  }
 });

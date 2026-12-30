@@ -180,8 +180,8 @@ function useOrder({
   );
   const [guestReview, setGuestReview] = useState<number | null>(null);
   const accountUnavailable = reviewGuest || customer?.status === "error";
-  const asGuest =
-    !buyer && guestReview !== null && guestReview === (session?.key ?? 0);
+  const asGuest = !buyer && guestReview === (session?.key ?? 0);
+  if (guestReview !== null && !asGuest) setGuestReview(null);
 
   const pricingVersion =
     buyer?.profile.benefit && portal ? buyer.sessionVersion : undefined;

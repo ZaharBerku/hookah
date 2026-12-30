@@ -1230,13 +1230,12 @@ test("a failed address removal focuses the error and keeps the existing address 
   assert.ok(result.get("delivery.save"));
 });
 
-function activeCheckout(
-  t,
-  loading = false,
-  basket,
-  portal = true,
-  authenticated = true
-) {
+function activeCheckout(t, { loading = false, basket, ...props } = {}) {
+  const page = {
+    portal: true,
+    account: { authenticated: true, messages: {} },
+    ...props
+  };
   const runner = createHookRunner();
   let formRunner = createHookRunner();
   let activeRunner = runner;
@@ -1258,6 +1257,7 @@ function activeCheckout(
   );
   const events = [];
   const answers = [];
+  const sessionAnswers = [];
   let form;
   let completion;
   const customer = {
@@ -1355,11 +1355,13 @@ function activeCheckout(
   globalThis.fetch = async (url, init) => {
     events.push(url);
     requests.push({ body: JSON.parse(init.body), headers: init.headers });
-    if (url === "/api/orders/session")
+    if (url === "/api/orders/session") {
+      if (sessionAnswers.length) return sessionAnswers.shift();
       return Response.json({
         expiresAt: Date.now() + 60000,
         idempotencyKey: "v2." + "p".repeat(43)
       });
+    }
     return answers.shift();
   };
   let alert;
@@ -1371,10 +1373,10 @@ function activeCheckout(
           reviewUnused: "unused",
           reviewAccess: "access",
           reviewSession: "session",
-          reviewGuest: "guest"
+          reviewGuest: "guest",
+          continueGuest: "continueGuest"
         },
-        portal,
-        account: { authenticated, messages: {} }
+        ...page
       });
       while (typeof view.type === "function") {
         if (view.key === undefined) view = view.type(view.props);
@@ -1402,14 +1404,17 @@ function activeCheckout(
     assert.equal(entries, 0);
     customer.status = "ready";
   }
-  assert.equal(render().checked, false);
-  render().onChange(true);
-  assert.equal(render().checked, true);
+  if (page.account) {
+    assert.equal(render().checked, false);
+    render().onChange(true);
+    assert.equal(render().checked, true);
+  } else render();
   return {
     cart,
     events,
     saveOffer: render,
     answers,
+    sessionAnswers,
     requests,
     customer,
     helpers,
@@ -1509,7 +1514,7 @@ function mapCheckout(
     pick = mapPick
   } = {}
 ) {
-  const checkout = activeCheckout(t, false, undefined, !legacy);
+  const checkout = activeCheckout(t, { portal: !legacy });
   if (guest) {
     checkout.customer.status = "signedOut";
     checkout.view();
@@ -1730,7 +1735,7 @@ test("a profile map outage explains why saving needs verification and links the 
 });
 
 test("a late map outage is also explained beside an enabled manual retry while the buyer edits", async (t) => {
-  const checkout = activeCheckout(t, false, undefined, false);
+  const checkout = activeCheckout(t, { portal: false });
   checkout.customer.status = "signedOut";
   checkout.view();
   checkout.helpers.savePendingOrderKey("guest-pending", {
@@ -2573,7 +2578,9 @@ test("a changed basket while opening a protected session cannot reserve the earl
 });
 
 function personalCheckout(t, authenticated = true) {
-  const checkout = activeCheckout(t, false, undefined, true, authenticated);
+  const checkout = activeCheckout(t, {
+    account: { authenticated, messages: {} }
+  });
   const { customer, cart } = checkout;
   customer.profile = {
     ...customer.profile,
@@ -2644,7 +2651,7 @@ async function agedCheckout(t, choice = "personal", promocode) {
   })(resolve(src, "stores/cart.ts"));
   const cart = new Cart({ localization: { locale: "uk" } });
   for (const product of products) cart.addProductToCart(product);
-  const checkout = activeCheckout(t, false, cart);
+  const checkout = activeCheckout(t, { basket: cart });
   await flush();
   const option = (choice, unitKop) => ({
     choice,
@@ -3117,7 +3124,7 @@ test("a typed code can correct a read-only lookup when the previous order exhaus
 });
 
 test("checkout waits for the buyer check before reporting the basket once", async (t) => {
-  const checkout = activeCheckout(t, true);
+  const checkout = activeCheckout(t, { loading: true });
   await flush();
   assert.equal(checkout.entries(), 1);
 });
@@ -3170,18 +3177,156 @@ test("a sign out while claiming a recovered purchase suppresses analytics", asyn
   assert.ok(!events.includes("purchase"));
 });
 
+async function chooseGuest(checkout) {
+  const before = checkout.requests.length;
+  await checkout.submit();
+  const [notice, consent] = checkout.alert().children;
+  assert.equal(notice.props.children, "guest");
+  assert.equal(consent.props.children, "continueGuest");
+  consent.props.onClick();
+  assert.ok(!checkout.alert());
+  assert.equal(checkout.requests.length, before);
+}
+
+for (const portal of [true, false]) {
+  const mode = portal ? "portal" : "legacy";
+  for (const reviewGuest of [true, false]) {
+    const buyer = reviewGuest
+      ? "a previous buyer after review"
+      : "a new guest directly";
+    test(`${mode} checkout submits for ${buyer} when accounts are off`, async (t) => {
+      const checkout = activeCheckout(t, {
+        account: undefined,
+        portal,
+        reviewGuest
+      });
+      const { answers, requests, events, helpers, submit } = checkout;
+      if (reviewGuest) {
+        await submit();
+        assert.equal(requests.length, 0);
+        await chooseGuest(checkout);
+        assert.equal(helpers.readPendingOrderKey(), null);
+      }
+      answers.push(Response.json({ ok: true, receipt: {} }));
+      await submit();
+      const order = requests.at(-1).body;
+      if (portal) {
+        const { checkout: draft, asGuest, sessionVersion } = requests[0].body;
+        assert.equal(asGuest, reviewGuest);
+        assert.equal(sessionVersion, undefined);
+        assert.equal(draft.expectedTotal, 200);
+        assert.equal(draft.quoteId, undefined);
+        assert.equal(order.version, 2);
+        assert.match(order.idempotencyKey, /^v2\./);
+      } else {
+        assert.equal(order.version, undefined);
+        assert.doesNotMatch(order.idempotencyKey, /^v2\./);
+      }
+      assert.deepEqual(events, [
+        ...(portal ? ["/api/orders/session"] : []),
+        "/api/sendOrder",
+        "purchase",
+        "clear",
+        "accepted"
+      ]);
+      assert.equal(helpers.readPendingOrderKey(), null);
+    });
+  }
+}
+
+async function restoredCheckout(t) {
+  const checkout = personalCheckout(t);
+  const { customer, cart } = checkout;
+  const price = cart.personal.quote;
+  const show = (status) => {
+    customer.status = status;
+    cart.personal.active = status === "ready";
+    cart.personal.quote = cart.personal.active ? price : null;
+    cart.amountWithDiscount = cart.personal.active ? 194.05 : 200;
+    checkout.view();
+  };
+  customer.retry = () => {
+    customer.status = "loading";
+  };
+  show("error");
+  await chooseGuest(checkout);
+  show("ready");
+  return { checkout, show };
+}
+
+test("restored personal prices require fresh guest consent on a second outage after SESSION_CHANGED", async (t) => {
+  const { checkout, show } = await restoredCheckout(t);
+  const { customer, sessionAnswers, requests, answers, submit, helpers } =
+    checkout;
+  sessionAnswers.push(
+    Response.json({ error: "SESSION_CHANGED" }, { status: 409 })
+  );
+  await submit();
+  assert.equal(requests[0].body.asGuest, false);
+  assert.equal(requests[0].body.sessionVersion, "one");
+  assert.equal(requests[0].body.checkout.expectedTotalKop, 19405);
+  assert.equal(customer.status, "loading");
+  show("error");
+  assert.equal(checkout.alert().children[0].props.children, "guest");
+  await submit();
+  assert.equal(requests.length, 1);
+  assert.equal(helpers.readPendingOrderKey(), null);
+  await chooseGuest(checkout);
+  answers.push(Response.json({ ok: true, receipt: {} }));
+  await submit();
+  assert.equal(requests[1].body.asGuest, true);
+  assert.equal(requests[1].body.sessionVersion, undefined);
+  assert.equal(requests[1].body.checkout.expectedTotal, 200);
+  assert.equal(requests[2].body.quoteId, undefined);
+  assert.deepEqual(checkout.events.slice(1), [
+    "/api/orders/session",
+    "/api/sendOrder",
+    "purchase",
+    "clear",
+    "accepted"
+  ]);
+});
+
+test("a pending personal order survives the second outage and replays without a guest submission", async (t) => {
+  const { checkout, show } = await restoredCheckout(t);
+  const { requests, answers, submit, helpers, events } = checkout;
+  answers.push(
+    Response.json({ error: "UPSTREAM_ERROR" }, { status: 503 }),
+    Response.json({ error: "SESSION_CHANGED" }, { status: 409 })
+  );
+  await submit();
+  const original = requests[1].body;
+  assert.equal(original.expectedTotalKop, 19405);
+  await submit();
+  assert.deepEqual(requests[2].body, { ...original, replayOnly: true });
+  assert.equal(helpers.readPendingOrderKey(), original.idempotencyKey);
+  show("error");
+  answers.push(Response.json({ ...lateSale, replayed: true }));
+  await submit();
+  assert.deepEqual(requests[3].body, {});
+  assert.deepEqual(requests[4].body, { ...original, replayOnly: true });
+  assert.equal(helpers.readPendingOrderKey(), null);
+  assert.equal(checkout.completion().orderRef, lateSale.ref);
+  assert.deepEqual(events, [
+    "/api/orders/session",
+    "/api/sendOrder",
+    "CheckOut.maybeAccepted",
+    "/api/sendOrder",
+    "/api/orders/session",
+    "/api/sendOrder",
+    "clear",
+    "accepted"
+  ]);
+});
+
 for (const signedInOnEntry of [false, true]) {
   test(`a buyer with an unavailable profile must review guest prices after signing in ${signedInOnEntry ? "before" : "during"} checkout`, async (t) => {
     const checkout = personalCheckout(t, signedInOnEntry);
     checkout.customer.status = "error";
     checkout.cart.personal.quote = null;
     checkout.view();
-    await checkout.submit();
+    await chooseGuest(checkout);
     assert.equal(checkout.requests.length, 0);
-    const [notice, consent] = checkout.alert().children;
-    assert.equal(notice.props.children, "guest");
-    consent.props.onClick();
-    checkout.view();
     checkout.answers.push(
       Response.json({ error: "TOTAL_CHANGED" }, { status: 409 })
     );

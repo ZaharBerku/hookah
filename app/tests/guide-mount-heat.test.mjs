@@ -27,7 +27,6 @@ function fragment() {
   view.cancelAnimationFrame = (callback) => frames.delete(callback);
 
   const root = new FakeElement({
-    ownerDocument: { scrollingElement: { scrollHeight: 3000 } },
     getBoundingClientRect: () => ({ bottom: 3000 })
   });
   const add = (selector, props) => {

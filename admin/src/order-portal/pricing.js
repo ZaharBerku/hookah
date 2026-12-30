@@ -225,13 +225,14 @@ function revisedPricing(sale, nextLines, additions, reason) {
   });
   const prices = minimumLost ? lines.map((line) => ({ ...line, ...line.withoutCode })) : lines;
   const value = summarize(order, prices);
+  const removedLastCostLine = quote.lines.some(atCost) && !value.lines.some(atCost);
   if (["estimated", "unknown"].includes(value.packingState)) {
     order[0].packingPending = true;
     if (parcels) privateTerms.previousPackingCostKop = measuredExpense(sale.privateTerms);
   } else delete privateTerms.previousPackingCostKop;
   return {
     order, quote: { pricingVersion: 1, choice: quote.choice, minimumLost, ...value,
-      ...((parcels || quote.requiresCheck) && { requiresCheck: true }) },
+      ...((parcels || quote.requiresCheck || removedLastCostLine) && { requiresCheck: true }) },
     privateTerms: { ...privateTerms, lines, minimumLost },
   };
 }

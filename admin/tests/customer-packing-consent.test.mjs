@@ -604,6 +604,48 @@ test("recovery with only a private attempt key retains the original transfer and
   assert.equal((await lookup({}, false)).status, 409);
 });
 
+for (const [stage, paymentMethod, unknown] of [
+  ["unmeasured", "transfer", false], ["unmeasured", "transfer", true],
+  ["unmeasured", "cod", false], ["unmeasured", "cod", true],
+  ["measured", "transfer", false], ["checked", "cod", false],
+]) {
+  test(`removing the final at-cost line requires a fresh check: ${stage}, ${paymentMethod}, unknown=${unknown}`, async (t) => {
+    const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
+    const checkout = await basket({ mixed: true, paymentMethod, unknown });
+    const { id, record, one, decide, staff, current, read, ship } = await checkout.reserve();
+    app.strapi.config.set("order-portal.paymentDetails", "TEST ACCOUNT");
+    t.after(() => app.strapi.config.set("order-portal.paymentDetails", ""));
+    if (stage !== "unmeasured") await record(1, one(1500));
+    if (stage === "checked") await staff("checkContents", 2);
+    const lines = checkout.quote.lines.filter((line) => line.benefitLabel === "at_cost")
+      .map(({ lineId, quantity }) => ({ position: lineId, quantity }));
+    const changes = paymentMethod === "cod" ? lines.map((line) => [line]) : [lines];
+    for (const group of changes) {
+      const { proposal } = await changeOrderItems(app.strapi, id, {
+        kind: "remove", reason: "client_refused", lines: group,
+      });
+      assert.equal((await decide(proposal)).status, 200);
+    }
+    const detail = await read();
+    assert.deepEqual([detail.money.totalKop, detail.money.packingKop, detail.transfer], [25000, 0, undefined]);
+    assert.equal((await current()).checkedRevision, null);
+    await assert.rejects(ship(), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+    const view = await staff();
+    assert.equal(view.packing.canCheck, true);
+    assert.equal(view.packing.personal, false);
+    assert.deepEqual(view.packing.parcels, []);
+    assert.equal(view.paymentHeld, true);
+    await staff("checkContents", (await current()).revision);
+    assert.equal((await staff()).paymentHeld, false);
+    if (paymentMethod === "transfer") {
+      assert.equal((await read()).transfer.amountKop, 25000);
+      await assert.rejects(ship(), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+      assert.equal((await staff("payment", (await current()).revision, { amountKop: 25000 })).money.paid, true);
+    }
+    await ship();
+  });
+}
+
 test("an unchecked sale remains held for staff after the last at-cost line is removed", async () => {
   const { changeOrderItems } = await import("../src/api/order/utils/order-item-changes.js");
   const { id, record, one, decide, split, staff, current } = await (await basket({ mixed: true })).reserve();

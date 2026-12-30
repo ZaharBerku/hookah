@@ -160,13 +160,16 @@ const evaluate = (order, row, now, previous, key, review) => {
   delete conflicts.trustee;
   for (const field of scoped?.disputed ?? []) conflicts[field] = key;
   const masked = new Set(previous?.masked);
-  const result = (carrier, next = null) => ({
-    carrier: masked.size ? { ...carrier, masked: [...masked] } : carrier,
-    review: next,
-  });
   const address = destinationChecks(order, row ?? {}, previousPoint?.destination);
   const status = statusOf(row ?? {});
   const stage = TERMINAL.has(previous?.stage) ? previous.stage : row ? stageOf(order, row, now, address.branch, status) : "retry";
+  // A poll can change the stage while the redirect still needs consent and direct proof.
+  const redirectOpen = status.redirect || previous?.stage === "redirected" || previous?.redirectOpen === true;
+  const result = (carrier, next = null) => {
+    if (redirectOpen && !carrier.destinationApproved && !TERMINAL.has(stage)) carrier.redirectOpen = true;
+    if (masked.size) carrier.masked = [...masked];
+    return { carrier, review: next };
+  };
   if (TERMINAL.has(stage)) return result({ stage }, ["old", "deleted"].includes(stage) ? notice(stage) : null);
 
   const direct = ["created", "accepted", "delivered"].includes(stage);
@@ -182,7 +185,7 @@ const evaluate = (order, row, now, previous, key, review) => {
   }
   const unresolved = Object.keys(conflicts);
   const identity = Object.keys(person).filter((field) => Object.hasOwn(conflicts, field));
-  const redirected = status.redirect || (!scoped && previous?.stage === "redirected");
+  const redirected = status.redirect || (!scoped && redirectOpen);
   const blocked = (next) => {
     const carrier = { stage: redirected ? "redirected" : "mismatch" };
     if (unresolved.length) carrier.conflicts = conflicts;

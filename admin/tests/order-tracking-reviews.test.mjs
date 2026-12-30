@@ -372,6 +372,45 @@ test("an approved redirect waits for direct proof and a new point or identity co
   assert.deepEqual(await collected(order), []);
 });
 
+for (const [gap, approved] of [[null, false], [106, true], [4, false]]) {
+  test(`an unresolved redirect survives ${gap ?? "a missing row"} and a phone edit until fresh consent and proof`, async () => {
+    const order = await makeOrder();
+    const ttn = number();
+    await add(order, ttn + ": 1");
+    const moving = { StatusCode: 4, RecipientDateTime: "" };
+    await poll(order, [row(ttn, "5", { ...moving, StatusCode: 104 })]);
+    const stale = await prompt(order);
+    if (approved) assert.equal((await decide(stale)).outcome, "approved");
+    await poll(order, gap ? [row(ttn, "5", { ...moving, StatusCode: gap })] : []);
+
+    const recipient = { PhoneRecipient: "380500000002" };
+    await f.updateOrder(order, { phoneNumber: recipient.PhoneRecipient });
+    assert.equal((await decide(stale)).outcome, "stale");
+    for (const fields of [moving, {}]) {
+      assert.equal(await poll(order, [row(ttn, "1", { ...recipient, ...fields })]), "problem");
+      assert.equal((await current(order)).orderStatus, PROCESSING);
+      assert.deepEqual(await collected(order), []);
+    }
+    const fresh = [row(ttn, "5", recipient)];
+    await poll(order, fresh);
+    assert.equal((await decide(await prompt(order))).outcome, "approved");
+    assert.deepEqual(await collected(order), []);
+    assert.equal(await poll(order, fresh), "done");
+    assert.deepEqual(await collected(order), [1]);
+  });
+}
+
+test("a resolved redirect does not survive a later correction of the order point", async () => {
+  const order = await makeOrder();
+  const ttn = number();
+  await add(order, ttn);
+  await poll(order, [row(ttn, "5", { StatusCode: 104, RecipientDateTime: "" })]);
+  await decide(await prompt(order));
+  assert.equal(await poll(order, [row(ttn, "5", { StatusCode: 4, RecipientDateTime: "" })]), "shipped");
+  await f.updateOrder(order, { department: "Відділення №5" });
+  assert.equal(await poll(order, [row(ttn, "5")]), "done");
+});
+
 test("dry-run and off create no questions or delivery work, while legacy rows use a registered root", async () => {
   const order = await makeOrder();
   const ttn = number();

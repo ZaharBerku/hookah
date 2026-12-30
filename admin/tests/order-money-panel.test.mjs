@@ -8,45 +8,75 @@ import { createHookRunner, deferred, flush } from "../../app/tests/support/hook-
 import * as form from "../src/admin/order-form.mjs";
 
 const require = createRequire(import.meta.url);
-const file = new URL("../src/admin/OrderMoney.jsx", import.meta.url);
-const { outputText } = ts.transpileModule(readFileSync(file, "utf8"), {
-  fileName: file.pathname,
-  compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
-});
+
+function compile(name) {
+  const file = new URL("../src/admin/" + name + ".jsx", import.meta.url);
+  const { outputText } = ts.transpileModule(readFileSync(file, "utf8"), {
+    fileName: file.pathname,
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
+  });
+  const load = runInThisContext("(function(require,exports){" + outputText + "\n})");
+  return (modules) => {
+    const exports = {};
+    load((id) => modules[id], exports);
+    return exports;
+  };
+}
+
+const loadMoney = compile("OrderMoney");
+const loadSave = compile("OrderSave");
 
 const balances = (revision, paidKop = 0) => ({ data: { data: {
   revision, packing: { personal: true, parcels: [] },
   money: { collectibleKop: 81500 - paidKop, totalKop: 81500, paidKop, netReceivedKop: paidKop },
 } } });
 
-async function panel(t) {
-  const runner = createHookRunner();
-  t.after(runner.unmount);
+const plainBalances = (revision, paidKop = 0) => ({ data: { data: {
+  revision, money: { collectibleKop: 75800 - paidKop, totalKop: 75800, paidKop, netReceivedKop: paidKop },
+} } });
+
+async function panel(t, initial = balances(1)) {
+  let mounted;
+  t.after(() => mounted?.runner.unmount());
   const requests = [];
   const post = (_, body) => {
     const reply = deferred();
     requests.push({ body, ...reply });
     return reply.promise;
   };
-  const jsx = (type, props) => ({ type, props });
+  const jsx = (type, props, key) => ({ type, props, key });
   const modules = {
-    react: runner.react, "react/jsx-runtime": { jsx, jsxs: jsx },
+    "react/jsx-runtime": { jsx, jsxs: jsx },
     "react-intl": { useIntl: () => ({ formatMessage: ({ id }) => id.slice("order.money.".length), formatNumber: String }) },
     "react-redux": { useDispatch: () => () => {} },
     "styled-components": { styled: () => () => "section" },
     "@strapi/design-system": { Flex: "div", Typography: "text", Button: "button", TextInput: "input", Field: {} },
     "@strapi/strapi/admin": {
       useFetchClient: () => ({ post }), useForm: () => false, useRBAC: () => ({ allowedActions: { canPayments: true } }),
-      adminApi: { util: { invalidateTags: () => [] } },
+      adminApi: { enhanceEndpoints() {}, util: { invalidateTags: () => [] } },
     },
+    "./OrderMoney": { OrderMoney: "money" },
     "./order-translations": require("../src/admin/order-translations.js"),
     "./order-form.mjs": form, "./OrderPacking": { OrderPacking: "packing" },
   };
-  const exports = {};
-  runInThisContext("(function(require,exports){" + outputText + "\n})")((id) => modules[id], exports);
+  let details;
+  const apis = { addDocumentAction() {}, addEditViewSidePanel([view]) { details = view; } };
+  loadSave(modules).installOrderSave({ getPlugin: () => ({ apis }) });
   let revision = 1;
-  const render = (nextRevision = revision) => runner.render(() => {
+  let documentId = "one";
+  const render = (nextRevision = revision, nextDocumentId = documentId) => {
     revision = nextRevision;
+    documentId = nextDocumentId;
+    const { content } = details({
+      model: "api::order.order", document: { documentId, revision, checkoutVersion: 2, order: [{ salePricing: {} }] },
+    });
+    const { key, props } = content.props.children.find(({ type }) => type === "money");
+    if (!mounted || mounted.key !== key) {
+      mounted?.runner.unmount();
+      const runner = createHookRunner();
+      const { OrderMoney } = loadMoney({ ...modules, react: runner.react });
+      mounted = { key, runner, OrderMoney };
+    }
     const nodes = [];
     function walk(node) {
       if (Array.isArray(node)) return node.forEach(walk);
@@ -55,11 +85,11 @@ async function panel(t) {
       nodes.push({ ...node.props, type: node.type });
       walk(node.props.children);
     }
-    walk(exports.OrderMoney({ documentId: "one", revision }));
+    mounted.runner.render(() => walk(mounted.OrderMoney(props)));
     return nodes;
-  });
+  };
   render();
-  requests[0].resolve(balances(1));
+  requests[0].resolve(initial);
   await flush();
   const submit = () => render().find(({ type }) => type === "packing").submit("checkContents");
   const pay = () => {
@@ -198,6 +228,65 @@ test("an invalid payment keeps the amount editable without reconciliation", asyn
   const invalid = render();
   assert.ok(invalid.some(({ children }) => children === "invalid"));
   assert.ok(invalid.some(({ type, value, disabled }) => type === "input" && value === "65.25" && !disabled));
+});
+
+test("a late successful payment without packing refreshes the current document revision", async (t) => {
+  const { requests, render, pay } = await panel(t, plainBalances(1));
+  const payment = pay();
+  render(2);
+  requests[2].resolve(plainBalances(2, 6525));
+  await flush();
+  assert.ok(render().some(({ tag, children }) => tag === "dd" && children === "692.75"));
+  requests[1].resolve(plainBalances(2, 6525));
+  await payment;
+  const pending = render();
+  assert.ok(pending.some(({ children, role }) => children === "saved" && role === "status"));
+  assert.deepEqual(requests[3]?.body, { documentId: "one" });
+  requests[3].resolve(plainBalances(2, 6525));
+  await flush();
+  const ready = render();
+  assert.ok(ready.some(({ tag, children }) => tag === "dd" && children === "692.75"));
+  assert.ok(ready.some(({ type, value, disabled }) => type === "input" && value === "" && !disabled));
+});
+
+test("a confirmed payment without packing offers a read-only retry if the refresh fails", async (t) => {
+  const { requests, render, pay } = await panel(t, plainBalances(1));
+  const payment = pay();
+  requests[1].resolve(plainBalances(2, 6525));
+  await payment;
+  const pending = render();
+  assert.equal(pending.some(({ type }) => type === "input"), false);
+  assert.deepEqual(requests[2]?.body, { documentId: "one" });
+  requests[2].reject({ status: 503 });
+  await flush();
+  const failed = render();
+  assert.ok(failed.some(({ children, role }) => children === "saved" && role === "status"));
+  assert.deepEqual(failed.filter(({ role }) => role === "alert").map(({ children }) => children), ["readFailed"]);
+  const actions = failed.filter(({ type }) => type === "button");
+  assert.deepEqual(actions.map(({ children }) => children), ["reload"]);
+  actions[0].onClick();
+  assert.deepEqual(requests[3].body, { documentId: "one" });
+  requests[3].resolve(plainBalances(2, 6525));
+  await flush();
+  assert.ok(render().some(({ tag, children }) => tag === "dd" && children === "692.75"));
+});
+
+test("switching documents isolates the next order from pending payment and read responses", async (t) => {
+  const { requests, render, pay } = await panel(t, plainBalances(1));
+  const payment = pay();
+  render(2);
+  render(2, "two");
+  assert.deepEqual(requests[3].body, { documentId: "two" });
+  requests[3].resolve(plainBalances(2, 10000));
+  await flush();
+  requests[2].resolve(plainBalances(2, 6525));
+  requests[1].resolve(plainBalances(2, 6525));
+  await payment;
+  const current = render();
+  assert.ok(current.some(({ tag, children }) => tag === "dd" && children === "658"));
+  assert.ok(current.some(({ type, value, disabled }) => type === "input" && value === "" && !disabled));
+  assert.equal(current.some(({ children }) => children === "saved" || children === "692.75"), false);
+  assert.equal(requests.length, 4);
 });
 
 test("a confirmed record stays successful while rereading, a failed read offers only a read retry", async (t) => {

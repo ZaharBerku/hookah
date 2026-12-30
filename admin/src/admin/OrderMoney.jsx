@@ -152,11 +152,9 @@ function Settlement({ documentId, revision }) {
     if (!command || busy || modified) return;
     setBusy(true);
     try {
-      const { data } = await post(endpoint, command);
-      if (view.packing || !data.data.money) {
-        setEditing(false);
-        reload();
-      } else setLoaded({ revision, view: data.data });
+      await post(endpoint, command);
+      setEditing(false);
+      reload();
       select("payment");
       setNotice("saved");
     } catch (error) {

@@ -300,6 +300,7 @@ test("config defaults and env names", () => {
   const env = (name, fallback) => (seen.push(name), fallback);
   env.int = (name, fallback) => (seen.push(name), fallback);
   assert.deepEqual(makeConfig({ env }), {
+    pricingLayout: "",
     sheetId: "",
     clientEmail: "",
     privateKey: "",
@@ -309,6 +310,7 @@ test("config defaults and env names", () => {
     packingFee: 20,
   });
   assert.deepEqual(seen, [
+    "ORDER_REPORT_PRICING_LAYOUT",
     "ORDER_REPORT_SHEET_ID",
     "ORDER_REPORT_CLIENT_EMAIL",
     "ORDER_REPORT_PRIVATE_KEY",

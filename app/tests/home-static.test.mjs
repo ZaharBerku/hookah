@@ -245,12 +245,13 @@ test("each listing route gives the server query and the component the same filte
   assert.equal(checked, 19);
 });
 
-test("request headers are only read by API helpers and the account pages", () => {
+test("only API helpers, account pages and checkout read request headers", () => {
   const readers = walk(src)
     .filter((path) => /\.(ts|tsx)$/.test(path))
     .filter((path) => /from "next\/headers"/.test(readFileSync(path, "utf8")))
     .map(rel);
   assert.deepEqual(readers.sort(), [
+    "app/[locale]/cart/checkout/page.tsx",
     "lib/accountPage.ts",
     "utils/helpers/getClientIp.ts"
   ]);

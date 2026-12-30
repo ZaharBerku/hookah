@@ -3162,7 +3162,7 @@ test("procurement offers read a hidden fragment line by line, keep an amount of 
   const expected = {
     "a hidden amount before a line break inside the code": [withSku('8<span hidden title="Blue">170 грн<br>опт</span>17'), noPrice("unknown", kept)],
     "a hidden amount in a block of its own inside the code": [withSku('8<span style="display:none" title="Blue"><div>170 грн</div><div>опт</div></span>17'), noPrice("unknown", kept)],
-    "a hidden price word after a line break inside the code": [withSku('8<span hidden title="Blue">опт<br>ціна 170</span>17'), noPrice("unknown", kept)],
+    "a hidden price word after a line break inside the code": [withSku('8<span hidden title="Blue">опт<br>ціна 170</span>17'), noPrice("unknown")],
     "a hidden amount before a block style inside the code": [withSku('8<span hidden>170 UAH<span style="display:block">label</span></span>17'), noPrice("unknown", kept)],
     "a hidden amount in a fragment of its own inside the code": [withSku("8<span hidden><u hidden>170 грн</u>z</span>17"), noPrice("unknown", kept)],
     "a hidden amount before a line break inside a surcharge": [withSku('817 +20<span hidden title="Blue">170 грн<br>опт</span>,50 грн'), noPrice("unknown")],
@@ -3311,6 +3311,60 @@ test("procurement offers send the dealer no SKU where a cell may show a part of 
 
     // A copy of the card cut inside its table, behind the whole card that shows 817.
     for (const [label, sku] of [["digits after a hidden currency", part], ["a hint of a currency", hint]]) {
+      await check(`${name}: a cut row with ${label} beside its colour`, cutAfter(withSku(copy, sku), `<td>${sku}</td>`), first, review());
+      await check(`${name}: a cut SKU cell with ${label}, without its colour`, cutAfter(turned(withSku(copy, sku)), `<td>${sku}</td>`), first, kept());
+    }
+  }
+  await check("the whole card alone again", null, whole, clean());
+  assert.deepEqual(seen, expected);
+});
+
+test("procurement offers send the dealer no SKU where a cell shows letters of a price word or figures a hidden amount runs on into, and let no hint part a word", { skip: SKIP_REASON }, async () => {
+  const { whole, copy, withSku, withNote, turned, drafted, clean, review, kept } = await hoseDrafts("procurement-price-words");
+  const surcharge = ["variantRequired", "variant-price-required"];
+  const letters = "817 гр<span hidden>н</span>";
+  const inside = "8<span hidden>грн1</span>17";
+  const cells = {
+    "the last letter of a currency hidden": [letters, review()],
+    "the same under a hint of the currency": ['817 гр<span hidden title="грн">н</span>', review()],
+    "the same under a hint that stands for a picture": ['817 гр<span hidden alt="грн">н</span>', review()],
+    "the first letter of a currency code hidden": ["<span hidden>U</span>AH 817", review()],
+    "the end of a price word hidden": ["ці<span hidden>на</span> 817", review()],
+    "the end of a word for a surcharge hidden": ["допл<span hidden>ата</span> 817", review(...surcharge)],
+    "a hidden currency and figure inside the code": [inside, review()],
+    "a hidden currency code and figure inside the code": ["8<span hidden>UAH1</span>17", review()],
+    "a hidden price after a line break inside the code": ["8<span hidden>опт<br>ціна 170</span>17", review()],
+    "a hidden amount with an end of its own inside the code": ["8<span hidden>170 грн<br>опт</span>17", kept()],
+    "a hidden recommended price before the code": ["<span hidden>РРЦ 170</span>817", kept()],
+    "a hidden amount after the code": ["817<span hidden>170 грн</span>", kept()],
+    "hidden words inside the code": ["8<span hidden>опис</span>17", clean()],
+    "a hidden word with a hint that names no amount among its letters": ['817<span hidden>UAH<b title="Blue">test</b></span>', clean()],
+    "the same with the hint that stands for a picture": ['817<span hidden>UAH<b alt="Blue">test</b></span>', clean()],
+    "a hidden currency beside a hidden letter": ["817,<span hidden>грн</span><i hidden>x</i>55", clean("817,55")],
+  };
+  const notes = {
+    "a hint of a currency on a hidden sign before the digits": ['за <span hidden title="грн">x</span>170', kept()],
+    "the same hint that stands for a picture": ['за <span hidden alt="грн">x</span>170', kept()],
+    "a hidden currency before the digits": ["за <span hidden>грн</span>170", kept()],
+    "a hint that names no amount on a hidden sign": ['за <span hidden title="Blue">x</span>170', clean()],
+    "a hidden price beside another hidden fragment after a surcharge": ["+20 грн <i hidden>old</i><span hidden>ціна 170</span>", kept()],
+    "the same under a hint that names no amount": ['+20 грн <i hidden>old</i><span hidden title="Blue">ціна 170</span>', kept()],
+    "one surcharge beside hidden words": ["+20 грн <i hidden>old</i><span hidden>опис</span>", kept(...surcharge)],
+  };
+  const expected = {};
+  const seen = {};
+  const check = async (label, piece, first, result) => {
+    seen[label] = await drafted(piece, first);
+    expected[label] = result;
+  };
+  for (const [name, order] of [["colour first", (piece) => piece], ["SKU first", turned]]) {
+    const first = order(whole);
+    await check(`${name}: the row whole`, null, first, clean());
+    for (const [label, [sku, result]] of Object.entries(cells)) await check(`${name}: ${label}`, null, order(withSku(whole, sku)), result);
+    for (const [label, [note, result]] of Object.entries(notes)) await check(`${name}: a note with ${label}`, null, order(withNote(whole, note)), result);
+
+    // A copy of the card cut inside its table, behind the whole card that shows 817.
+    for (const [label, sku] of [["letters of a currency", letters], ["hidden figures inside the code", inside]]) {
       await check(`${name}: a cut row with ${label} beside its colour`, cutAfter(withSku(copy, sku), `<td>${sku}</td>`), first, review());
       await check(`${name}: a cut SKU cell with ${label}, without its colour`, cutAfter(turned(withSku(copy, sku)), `<td>${sku}</td>`), first, kept());
     }

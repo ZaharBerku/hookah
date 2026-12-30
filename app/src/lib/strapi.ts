@@ -32,18 +32,24 @@ const strapiFetch = (
   });
 };
 
-const accountToken = (operation?: string) =>
-  process.env.CUSTOMER_ACCOUNT_ENABLED === "true" ||
-  operation === "auth/logout" ||
-  operation === "auth/logoutAll"
-    ? process.env.CUSTOMER_ACCOUNT_API_TOKEN?.trim()
-    : undefined;
+export const orderPortalEnabled = () =>
+  process.env.ORDER_PORTAL_ENABLED === "true" &&
+  Boolean(process.env.ORDER_PORTAL_API_TOKEN?.trim());
 
-export const accountEnabled = () => Boolean(accountToken());
+export const accountConfigured = () =>
+  process.env.CUSTOMER_ACCOUNT_ENABLED === "true" &&
+  Boolean(process.env.CUSTOMER_ACCOUNT_API_TOKEN?.trim());
+
+export const accountEnabled = () => accountConfigured() && orderPortalEnabled();
 
 export const strapiAccount = (operation: string, body: unknown) => {
-  const token = accountToken(operation);
-  if (!token || !/^[a-z]+(?:\/[a-zA-Z]+)*$/.test(operation)) {
+  const token = process.env.CUSTOMER_ACCOUNT_API_TOKEN?.trim();
+  const logout = operation === "auth/logout" || operation === "auth/logoutAll";
+  if (
+    !token ||
+    (!logout && !accountEnabled()) ||
+    !/^[a-z]+(?:\/[a-zA-Z]+)*$/.test(operation)
+  ) {
     throw new Error("Customer API unavailable");
   }
   return strapiFetch(
@@ -53,12 +59,6 @@ export const strapiAccount = (operation: string, body: unknown) => {
     token
   );
 };
-
-export const orderPortalRequested = () =>
-  process.env.ORDER_PORTAL_ENABLED === "true";
-
-export const orderPortalEnabled = () =>
-  orderPortalRequested() && Boolean(process.env.ORDER_PORTAL_API_TOKEN?.trim());
 
 export type OrderOperation =
   | "session"

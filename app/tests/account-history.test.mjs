@@ -27,7 +27,12 @@ const card = {
   number: 17,
   createdAt: "2026-12-26T21:00:00.000Z"
 };
-const empty = { phoneRevision: 8, orders: [], eligible: [] };
+const empty = {
+  claimsEnabled: true,
+  phoneRevision: 8,
+  orders: [],
+  eligible: []
+};
 const digest = (value) => createHash("sha256").update(value).digest("hex");
 
 beforeEach(() => Object.assign(process.env, env));
@@ -88,7 +93,10 @@ test("history only accepts server-bound sessions and actions without a supplied 
     status: 200,
     body: { accepted: true }
   });
-  assert.deepEqual(received[0].body.input, { sessionVersion: version });
+  assert.deepEqual(received[0].body.input, {
+    sessionVersion: version,
+    claimsVersion: 1
+  });
   assert.equal(received[0].body.guestDigest, undefined);
   const choice = { refs: [card.ref], phoneRevision: 8 };
   assert.deepEqual(await send("attach", choice), {
@@ -105,6 +113,7 @@ test("history only accepts server-bound sessions and actions without a supplied 
   assert.equal(received[1].body.guestDigest, digest(guest));
   assert.deepEqual(received[1].body.input, {
     sessionVersion: version,
+    claimsVersion: 1,
     ...choice
   });
   for (const key of ["CUSTOMER_ACCOUNT_ENABLED", "ORDER_PORTAL_ENABLED"]) {
@@ -346,4 +355,40 @@ test("the overview can request guest attachment choices without copying every ow
     400
   );
   assert.equal((await send("request", { eligibleOnly: true })).status, 400);
+});
+
+test("archive pause removes old transfer controls, preserves approved rows and recovers on a fresh read", async (t) => {
+  const page = mount(t);
+  const ready = { ...empty, claimsEnabled: true, eligible: [card] };
+  await page.requests[0].reply(ready);
+  page.press("request");
+  await page.requests[1].reply({ error: "CLAIMS_PAUSED" }, 409);
+  assert.doesNotMatch(page.rendered(), /"attach"|"request"/);
+  assert.match(page.rendered(), /"paused"/);
+  await page.requests[2].reply({
+    ...ready,
+    claimsEnabled: false,
+    orders: [{ ...card, number: 42 }]
+  });
+  assert.match(page.rendered(), /42/);
+  assert.doesNotMatch(page.rendered(), /17|"attach"|"request"/);
+  window.dispatchEvent(new Event("focus"));
+  await page.requests[3].reply(ready);
+  assert.match(page.rendered(), /"attach"/);
+  assert.doesNotMatch(page.rendered(), /"paused"/);
+});
+
+test("a paused action cannot restore cleared order cards in a hidden tab", async (t) => {
+  const page = mount(t);
+  await page.requests[0].reply({ ...empty, orders: [card] });
+  page.press("request");
+  document.visibilityState = "hidden";
+  document.dispatchEvent(new Event("visibilitychange"));
+  assert.doesNotMatch(page.rendered(), /17/);
+  await page.requests[1].reply({ error: "CLAIMS_PAUSED" }, 409);
+  assert.doesNotMatch(page.rendered(), /17/);
+  document.visibilityState = "visible";
+  document.dispatchEvent(new Event("visibilitychange"));
+  await page.requests[2].reply({ ...empty, claimsEnabled: false });
+  assert.match(page.rendered(), /"paused"/);
 });

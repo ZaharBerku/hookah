@@ -89,6 +89,7 @@ interface CheckoutPageProps {
   notices: typeof import("../../../messages/uk.json").CheckoutReview;
   ordersPaused?: boolean;
   portal?: boolean;
+  reviewGuest?: boolean;
   orderMessages?: AbstractIntlMessages;
   account?: Account;
 }
@@ -129,6 +130,7 @@ function useOrder({
   notices,
   ordersPaused = false,
   portal = false,
+  reviewGuest = false,
   orderMessages,
   account,
   customer,
@@ -177,6 +179,7 @@ function useOrder({
     null
   );
   const [guestReview, setGuestReview] = useState<number | null>(null);
+  const accountUnavailable = reviewGuest || customer?.status === "error";
   const asGuest =
     !buyer && guestReview !== null && guestReview === (session?.key ?? 0);
 
@@ -241,7 +244,8 @@ function useOrder({
         !pending &&
         !buyer &&
         !asGuest &&
-        (review === "session" ||
+        (accountUnavailable ||
+          review === "session" ||
           (customer?.status === "signedOut" && customer.expired))
       ) {
         setReview("session");
@@ -734,6 +738,15 @@ function useOrder({
     limitedUntil,
     sending,
     review,
+    reviewMessage:
+      review &&
+      {
+        unused: notices.reviewUnused,
+        session: accountUnavailable
+          ? notices.reviewGuest
+          : notices.reviewSession,
+        access: notices.reviewAccess
+      }[review],
     startNew
   };
 }
@@ -959,13 +972,7 @@ function CheckoutForm({
               tabIndex={-1}
               className="rounded-lg text-sm focus-visible:outline-offset-4"
             >
-              <p>
-                {order.review === "unused"
-                  ? notices.reviewUnused
-                  : order.review === "session"
-                    ? notices.reviewSession
-                    : notices.reviewAccess}
-              </p>
+              <p>{order.reviewMessage}</p>
               {order.review !== "unused" && (
                 <button
                   type="button"

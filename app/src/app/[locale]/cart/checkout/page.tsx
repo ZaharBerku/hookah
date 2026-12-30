@@ -10,7 +10,7 @@ import {
   pickClientMessages
 } from "@/lib/clientMessages";
 import { ordersPaused } from "@/lib/ordersPaused";
-import { accountEnabled, orderPortalRequested } from "@/lib/strapi";
+import { accountEnabled, orderPortalEnabled } from "@/lib/strapi";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
 export const dynamic = "force-dynamic";
@@ -25,9 +25,11 @@ export default async function Checkout(props: {
     locale: params.locale,
     namespace: "CheckoutReview"
   });
+  const portal = orderPortalEnabled();
+  const authenticated = Boolean(sessionDigest({ cookies: await cookies() }));
   const account = accountEnabled()
     ? {
-        authenticated: Boolean(sessionDigest({ cookies: await cookies() })),
+        authenticated,
         messages: pickClientMessages(
           await getMessages({ locale: params.locale }),
           ACCOUNT_MESSAGE_PATHS
@@ -49,14 +51,16 @@ export default async function Checkout(props: {
           cookiesRequired: review("cookiesRequired"),
           portalUnavailable: review("portalUnavailable"),
           reviewSession: review("reviewSession"),
+          reviewGuest: review("reviewGuest"),
           reviewAccess: review("reviewAccess"),
           reviewUnused: review("reviewUnused"),
           startNew: review("startNew"),
           continueGuest: review("continueGuest")
         }}
-        portal={orderPortalRequested()}
+        portal={portal}
+        reviewGuest={!account && authenticated}
         orderMessages={
-          !account && orderPortalRequested()
+          !account && portal
             ? pickClientMessages(
                 await getMessages({ locale: params.locale }),
                 ORDER_MESSAGE_PATHS

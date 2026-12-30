@@ -33,6 +33,8 @@ const second = {
 const environment = {
   CUSTOMER_ACCOUNT_ENABLED: "true",
   CUSTOMER_ACCOUNT_API_TOKEN: "dedicated",
+  ORDER_PORTAL_ENABLED: "true",
+  ORDER_PORTAL_API_TOKEN: "portal",
   STRAPI_URL: "http://127.0.0.1:1337"
 };
 const original = { ...process.env };

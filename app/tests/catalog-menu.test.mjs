@@ -48,18 +48,18 @@ for (const category of nav) {
   }
 }
 
-const passThrough =
-  (tag) =>
-  ({ children, ...props }) =>
-    React.createElement(tag, props, children);
+const passThrough = (tag, omit = []) =>
+  function Element({ children, ...props }) {
+    for (const key of omit) delete props[key];
+    return React.createElement(tag, props, children);
+  };
 const List = passThrough("ul");
 List.Item = passThrough("li");
 const stubs = {
   "@/componets/atoms": {
     List,
     Icon: () => null,
-    Button: ({ children, onClick, color, ...props }) =>
-      React.createElement("button", props, children)
+    Button: passThrough("button", ["onClick", "color"])
   },
   "next-intl": {
     useLocale: () => "uk",
@@ -69,7 +69,7 @@ const stubs = {
       })
   },
   "@/utils/navigation": {
-    Link: ({ children, ...props }) => React.createElement("a", props, children),
+    Link: passThrough("a", ["prefetch"]),
     usePathname: () => "/uk"
   },
   "@/hooks": { useMediaQuery: () => false }
@@ -185,10 +185,12 @@ test("the account opens from the header and the mobile menu only while accounts 
   process.env = {
     ...environment,
     CUSTOMER_ACCOUNT_ENABLED: "true",
-    CUSTOMER_ACCOUNT_API_TOKEN: "dedicated"
+    CUSTOMER_ACCOUNT_API_TOKEN: "dedicated",
+    ORDER_PORTAL_ENABLED: "true",
+    ORDER_PORTAL_API_TOKEN: "portal"
   };
   const { header, html } = await renderLayout();
-  assert.deepEqual(hrefs(header), ["/account"]);
+  assert.deepEqual(hrefs(header), ["/orders", "/account"]);
   assert.match(header, /<a href="\/account"[^>]*aria-label="account"/);
   const menu = html.slice(html.indexOf('id="mobile-menu"'));
   assert.equal(hrefs(menu).filter((link) => link === "/account").length, 1);
@@ -196,6 +198,12 @@ test("the account opens from the header and the mobile menu only while accounts 
   process.env.CUSTOMER_ACCOUNT_ENABLED = "false";
   const { html: closed } = await renderLayout();
   assert.equal(closed.includes('href="/account"'), false);
+  assert.equal(closed.includes('href="/orders"'), true);
+  process.env.CUSTOMER_ACCOUNT_ENABLED = "true";
+  delete process.env.ORDER_PORTAL_API_TOKEN;
+  const { html: incomplete } = await renderLayout();
+  assert.equal(incomplete.includes('href="/account"'), false);
+  assert.equal(incomplete.includes('href="/orders"'), false);
 });
 
 test("the menu links every category, type and subtype and the first children of each type", () => {

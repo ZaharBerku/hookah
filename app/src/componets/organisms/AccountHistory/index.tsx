@@ -13,6 +13,7 @@ import { observeOrderTab } from "@/lib/orderClient";
 
 type Purchase = { ref: string; number: number; createdAt: string | null };
 type History = {
+  claimsEnabled: boolean;
   phoneRevision: number;
   eligible: Purchase[];
   orders: Purchase[];
@@ -109,7 +110,7 @@ export function AccountHistory({
   }, [reload]);
 
   async function submit(action: "request" | "attach") {
-    if (write.current || !history) return;
+    if (write.current || history?.claimsEnabled !== true) return;
     read.current?.abort();
     const request = new AbortController();
     write.current = request;
@@ -134,6 +135,14 @@ export function AccountHistory({
     write.current = null;
     setBusy(false);
     if ("error" in result) {
+      if (result.error === "CLAIMS_PAUSED") {
+        setHistory(
+          (current) =>
+            current && { ...current, claimsEnabled: false, eligible: [] }
+        );
+        await reload();
+        return;
+      }
       failure(result.error, true);
       if (result.error === "SIGNED_OUT" || result.error === "SESSION_CHANGED")
         return;
@@ -170,7 +179,7 @@ export function AccountHistory({
               {history.orders.length ? list(history.orders) : t("noOrders")}
             </div>
           )}
-          {history.eligible.length > 0 && (
+          {history.claimsEnabled === true && history.eligible.length > 0 && (
             <div className="flex w-full flex-col gap-3 border-y border-secondary py-4">
               <h3 className="font-medium">{t("guest")}</h3>
               {list(history.eligible)}
@@ -185,16 +194,24 @@ export function AccountHistory({
               </Button>
             </div>
           )}
-          <p className="max-w-prose">{t("help")}</p>
-          <Button
-            type="button"
-            color="second"
-            className="px-5"
-            disabled={busy}
-            onClick={() => submit("request")}
-          >
-            {t("request")}
-          </Button>
+          {history.claimsEnabled === true ? (
+            <>
+              <p className="max-w-prose">{t("help")}</p>
+              <Button
+                type="button"
+                color="second"
+                className="px-5"
+                disabled={busy}
+                onClick={() => submit("request")}
+              >
+                {t("request")}
+              </Button>
+            </>
+          ) : (
+            <p role="status" className="max-w-prose">
+              {t("paused")}
+            </p>
+          )}
         </>
       ) : (
         !notice && !readError && <p role="status">{t("loading")}</p>

@@ -3,7 +3,6 @@ import { type NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import {
-  accountEnabled,
   accountError,
   privateJson,
   readAccountInput,
@@ -24,7 +23,11 @@ import {
 } from "@/lib/orderView";
 import { ordersPaused } from "@/lib/ordersPaused";
 import { promoQuoteId, promoRequest } from "@/lib/promoQuote";
-import { orderPortalEnabled, strapiOrderPortal } from "@/lib/strapi";
+import {
+  accountConfigured,
+  orderPortalEnabled,
+  strapiOrderPortal
+} from "@/lib/strapi";
 
 export const attemptKey = z.string().regex(/^v2\.[A-Za-z0-9_-]{43}$/);
 export const orderAmount = z
@@ -271,7 +274,7 @@ export function orderReadError(status: number, data: unknown) {
 
 export function orderCustomer(request: NextRequest) {
   const digest = sessionDigest(request);
-  if (digest && !accountEnabled()) return { accountCookiePresent: true };
+  if (digest && !accountConfigured()) return { accountCookiePresent: true };
   return { customerSessionDigest: digest };
 }
 

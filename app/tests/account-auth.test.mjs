@@ -25,6 +25,8 @@ beforeEach(() => {
   calls = [];
   process.env.CUSTOMER_ACCOUNT_ENABLED = "true";
   process.env.CUSTOMER_ACCOUNT_API_TOKEN = "dedicated";
+  process.env.ORDER_PORTAL_ENABLED = "true";
+  process.env.ORDER_PORTAL_API_TOKEN = "portal";
   process.env.API_TOKEN = "catalog";
   process.env.STRAPI_URL = "http://127.0.0.1:1337";
   globalThis.fetch = async (url, init) => {
@@ -47,6 +49,8 @@ afterEach(() => {
   for (const key of [
     "CUSTOMER_ACCOUNT_ENABLED",
     "CUSTOMER_ACCOUNT_API_TOKEN",
+    "ORDER_PORTAL_ENABLED",
+    "ORDER_PORTAL_API_TOKEN",
     "STRAPI_URL",
     "API_TOKEN"
   ]) {

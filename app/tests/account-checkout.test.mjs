@@ -1230,7 +1230,13 @@ test("a failed address removal focuses the error and keeps the existing address 
   assert.ok(result.get("delivery.save"));
 });
 
-function activeCheckout(t, loading = false, basket, portal = true) {
+function activeCheckout(
+  t,
+  loading = false,
+  basket,
+  portal = true,
+  authenticated = true
+) {
   const runner = createHookRunner();
   let formRunner = createHookRunner();
   let activeRunner = runner;
@@ -1364,10 +1370,11 @@ function activeCheckout(t, loading = false, basket, portal = true) {
         notices: {
           reviewUnused: "unused",
           reviewAccess: "access",
-          reviewSession: "session"
+          reviewSession: "session",
+          reviewGuest: "guest"
         },
         portal,
-        account: { authenticated: true, messages: {} }
+        account: { authenticated, messages: {} }
       });
       while (typeof view.type === "function") {
         if (view.key === undefined) view = view.type(view.props);
@@ -2565,8 +2572,8 @@ test("a changed basket while opening a protected session cannot reserve the earl
   assert.equal(events.includes("/api/sendOrder"), false);
 });
 
-function personalCheckout(t) {
-  const checkout = activeCheckout(t);
+function personalCheckout(t, authenticated = true) {
+  const checkout = activeCheckout(t, false, undefined, true, authenticated);
   const { customer, cart } = checkout;
   customer.profile = {
     ...customer.profile,
@@ -3162,3 +3169,24 @@ test("a sign out while claiming a recovered purchase suppresses analytics", asyn
   await flush();
   assert.ok(!events.includes("purchase"));
 });
+
+for (const signedInOnEntry of [false, true]) {
+  test(`a buyer with an unavailable profile must review guest prices after signing in ${signedInOnEntry ? "before" : "during"} checkout`, async (t) => {
+    const checkout = personalCheckout(t, signedInOnEntry);
+    checkout.customer.status = "error";
+    checkout.cart.personal.quote = null;
+    checkout.view();
+    await checkout.submit();
+    assert.equal(checkout.requests.length, 0);
+    const [notice, consent] = checkout.alert().children;
+    assert.equal(notice.props.children, "guest");
+    consent.props.onClick();
+    checkout.view();
+    checkout.answers.push(
+      Response.json({ error: "TOTAL_CHANGED" }, { status: 409 })
+    );
+    await checkout.submit();
+    assert.equal(checkout.requests[0].body.asGuest, true);
+    assert.equal(checkout.requests[0].body.sessionVersion, undefined);
+  });
+}

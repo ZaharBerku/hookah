@@ -1,9 +1,13 @@
 "use strict";
 
-const { getAdapter } = require("./adapters");
+const { randomUUID } = require("node:crypto");
+const { adapterHasDealerCosts, getAdapter } = require("./adapters");
 const { createHttpClient } = require("./http");
 const { scrubCredentials } = require("./html");
+const { runTransaction } = require("../database/transaction");
 const { SUPPLIER_ITEM_UID, SUPPLIER_UID, SUPPLIER_WATCH_SETTINGS_UID, SUPPLIER_WATCH_UID } = require("./content-types");
+const { buildDealerEvidence } = require("./dealer-evidence");
+const { FRESH_RUN_STATUSES } = require("./freshness");
 const {
   DATA_FIELDS,
   fieldsFromPage,
@@ -13,7 +17,7 @@ const {
   positivePrice,
   sameValue,
 } = require("./item-change");
-const { append, collectRetail, verifyCosts } = require("./kalyanchik-costs");
+const { append, collectRetail, groupDealerCards, verifyCosts } = require("./kalyanchik-costs");
 const { cents } = require("./price-rules");
 const { findBannedCategory, ineligibilityReasons, toList } = require("./rules");
 const { ownStockProducts, productsByItem } = require("./links");
@@ -115,6 +119,17 @@ const chunks = (values) => {
 
 const errorDetails = (error) => ({ status: error?.status ?? null, message: scrubCredentials(error?.message ?? error) });
 
+const DATABASE_ERROR_CODE = /^[A-Z0-9_]{2,40}$/;
+
+// A database error can name its statement and the values it carried, so outside the crawl a failed write is told
+// in these words and by the code of the error.
+const writeFailureText = (error) => {
+  const code = typeof error?.code === "string" && DATABASE_ERROR_CODE.test(error.code) ? ` (${error.code})` : "";
+  return `the write to the database failed${code}`;
+};
+
+const writeFailure = (error) => ({ ...errorDetails(error), safeMessage: writeFailureText(error) });
+
 const emptyCounts = () => ({
   listed: 0,
   listingPages: 0,
@@ -212,6 +227,8 @@ const createCrawlContext = async ({
   supplier,
   ownership,
   runAt,
+  supplierRunAt,
+  now,
   fetchText,
   sessionFetchText,
   env,
@@ -241,6 +258,12 @@ const createCrawlContext = async ({
     wholesaleCards: verifyDealerCosts ? [] : null,
     identityChanged: new Set(),
     runAt,
+    supplierRunAt,
+    now,
+    tracksDealerEvidence: typeof adapter.loadCosts === "function",
+    dealerCheckedAt: null,
+    dealerCostsById: new Map(),
+    dealerCards: new Map(),
     minListingShare,
     maxListingPages,
     items,
@@ -661,10 +684,14 @@ const loadCosts = async (ctx, runs) => {
       });
     }
     if (!costs) return;
+    ctx.dealerCheckedAt = ctx.now();
     if (ctx.wholesaleCards) return { costs, incompleteUrls };
     for (const obs of ctx.observations) {
       const key = dealerCostKey(costs, obs.card, obs);
-      if (key !== undefined) ctx.verifiedDealerCosts.set(obs, positivePrice(costs.get(key)));
+      if (key === undefined) continue;
+      const price = positivePrice(costs.get(key));
+      ctx.verifiedDealerCosts.set(obs, price);
+      if (key === String(obs.externalId)) ctx.dealerCostsById.set(obs, price);
     }
     ctx.dealerCostsRead = true;
   } catch (error) {
@@ -694,6 +721,7 @@ const verifyWholesaleCosts = (ctx, evidence, { costs, incompleteUrls }) => {
     });
   }
   ctx.verifiedDealerCosts = verified;
+  ctx.dealerCards = groupDealerCards(evidence, costs);
   ctx.rejectedRetailCosts = rejectedRetailCosts;
   ctx.dealerCostsRead = true;
 };
@@ -703,6 +731,50 @@ const observedCost = (ctx, obs) => {
     ctx.verifiedDealerCosts.get(ctx.wholesaleCards ? obs.externalId : obs) ?? null;
   return cost === null ? null : positivePrice(cents(cost));
 };
+
+// The dealer price counts as checked only when it was found under the item's own ID and is the price stored.
+// A listing card that was not read whole confirms nothing: it can only show a colour choice or dispute a whole card of the item.
+const dealerEvidenceOf = (ctx, obs, storedCost, options, previous = null, stamps = null) => {
+  const dealerCost = (ctx.wholesaleCards ? ctx.verifiedDealerCosts.get(obs.externalId) : ctx.dealerCostsById.get(obs)) ?? null;
+  const cards = ctx.dealerCards.get(obs.externalId) ?? [];
+  const whole = cards.filter((card) => !card.truncated);
+  const readWhole = !ctx.wholesaleCards || whole.some(({ price }) => price === dealerCost);
+  const confirmed = readWhole && dealerCost !== null && storedCost !== null && sameValue("price", cents(dealerCost), storedCost);
+  return buildDealerEvidence({
+    supplier: ctx.supplier,
+    runAt: ctx.supplierRunAt,
+    visitAt: ctx.runAt,
+    runOwner: ctx.ownership.token,
+    checkedAt: ctx.dealerCheckedAt,
+    externalId: obs.externalId,
+    cost: confirmed ? storedCost : null,
+    variants: whole.length > 0 ? whole.map(({ variants }) => variants) : null,
+    options,
+    stormSku: obs.page?.sku ?? null,
+    parts: cards.filter(({ truncated }) => truncated).map(({ variants }) => variants),
+    previous,
+    stamps,
+    checked: true,
+  });
+};
+
+// An item that changed its ID or supplier under the crawl gets no check, only the mark of this visit under the
+// ID and supplier the crawl saw: whatever was checked for it before no longer describes what is stored now.
+const uncheckedVisit = (ctx, externalId, previous = null, stamps = null) =>
+  buildDealerEvidence({
+    supplier: ctx.supplier,
+    runAt: ctx.supplierRunAt,
+    visitAt: ctx.runAt,
+    runOwner: ctx.ownership.token,
+    checkedAt: null,
+    externalId,
+    cost: null,
+    variants: null,
+    options: [],
+    stormSku: null,
+    previous,
+    stamps,
+  });
 
 // A function that writes an item inside a transaction returns the change of what the run remembers and counts.
 // The caller applies it after the COMMIT, so a refused write leaves no trace in the run.
@@ -732,6 +804,7 @@ const createItem = async (ctx, run, owner, obs, cost) => {
       reportedNewAt,
       lastPageError: null,
       lastPageAt: obs.retailInvalid ? null : ctx.runAt,
+      ...(ctx.tracksDealerEvidence ? { dealerEvidence: dealerEvidenceOf(ctx, obs, cost, fields.options) } : {}),
     },
   });
   return () => {
@@ -765,7 +838,7 @@ const keepGone = async (ctx, run, item, obs) => {
   };
 };
 
-const updateItem = async (ctx, run, owner, obs, cost) => {
+const updateItem = async (ctx, run, owner, obs, cost, stored) => {
   const { item, card, page, pageError, retailInvalid } = obs;
   const previousState = item.state;
   const { data, changes, changed, state, stateChanged, reasons, returned, reportNew, inStock } = planItemChange({
@@ -782,17 +855,29 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
   });
   const costKept = ctx.dealerCostsRead && cost === null && !ctx.rejectedRetailCosts.has(obs.externalId) &&
     item.costPrice !== null && inStock === true && isLinked(ctx, item);
+  const storedCost = Object.hasOwn(data, "costPrice") ? data.costPrice : stored.costPrice;
+  const options = Object.hasOwn(data, "options") ? data.options : item.options;
+  const evidence = !ctx.tracksDealerEvidence
+    ? null
+    : {
+        dealerEvidence: stored.checkedItem
+          ? dealerEvidenceOf(ctx, obs, storedCost, options, stored.dealerEvidence, stored.stamps)
+          : uncheckedVisit(ctx, obs.externalId, stored.dealerEvidence, stored.stamps),
+      };
   const writes = Object.keys(data).length > 0 || Boolean(ctx.wholesaleCards);
   if (writes) {
     await ctx.strapi.documents(SUPPLIER_ITEM_UID).update({
       documentId: item.documentId,
       data: {
         ...data,
+        ...evidence,
         lastSeenAt: ctx.runAt,
         missedRuns: 0,
         ...(ctx.wholesaleCards && page && !obs.retailInvalid ? { lastPageAt: ctx.runAt } : {}),
       },
     });
+  } else if (evidence) {
+    await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({ where: { id: item.id }, data: evidence });
   }
 
   return () => {
@@ -830,29 +915,47 @@ const updateItem = async (ctx, run, owner, obs, cost) => {
   };
 };
 
+// An item that changed its ID under the crawl and has no check gets the mark of this visit under the ID the
+// crawl loaded, so what is stored for that ID is not taken for the new one. A check it has names the old ID already.
+const markChangedIdentity = async (ctx, item, row) => {
+  if (!ctx.tracksDealerEvidence || (row.dealerEvidence ?? null) !== null) return;
+  await ctx.strapi.db.query(SUPPLIER_ITEM_UID).updateMany({
+    where: { id: item.id, dealerEvidence: { $null: true } },
+    data: { dealerEvidence: uncheckedVisit(ctx, item.externalId) },
+  });
+};
+
 // A person may ignore or unignore an item while the crawl runs, so its state is read again right before
-// the crawl decides on it. Returns false when the item was deleted meanwhile.
+// the crawl decides on it. Returns what is stored for the item now, null when it was deleted meanwhile.
 const rereadState = async (ctx, item) => {
   const row = await ctx.strapi.db.query(SUPPLIER_ITEM_UID).findOne({
-    select: ["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId"],
+    select: ["state", "ignoredBy", "stateBeforeGone", "externalId", "documentId", "costPrice", "dealerEvidence", "lastSeenAt", "lastPageAt"],
     where: { id: item.id },
   });
-  if (!row) return false;
-  if (ctx.wholesaleCards && (row.externalId !== item.externalId || row.documentId !== item.documentId)) {
+  if (!row) return null;
+  const sameItem = row.externalId === item.externalId && row.documentId === item.documentId;
+  if (!sameItem) await markChangedIdentity(ctx, item, row);
+  if (ctx.wholesaleCards && !sameItem) {
     ctx.identityChanged.add(item.id);
-    return false;
+    return null;
   }
   Object.assign(item, { state: row.state ?? "new", ignoredBy: row.ignoredBy ?? null, stateBeforeGone: row.stateBeforeGone ?? null });
-  return true;
+  const stamps = { lastSeenAt: row.lastSeenAt ?? null, lastPageAt: row.lastPageAt ?? null };
+  return { costPrice: positivePrice(row.costPrice), sameItem, dealerEvidence: row.dealerEvidence ?? null, stamps };
 };
+
+const belongsToSupplier = async (ctx, item) =>
+  (await ctx.strapi.db.query(SUPPLIER_ITEM_UID).count({ where: { id: item.id, supplier: { id: ctx.supplier.id } } })) === 1;
 
 const writeObservation = async (ctx, run, owner, obs) => {
   const { item } = obs;
-  if (item && !(await rereadState(ctx, item))) return null;
+  const stored = item ? await rereadState(ctx, item) : null;
+  if (item && !stored) return null;
   if (item?.state === "gone" && !obs.page) return keepGone(ctx, run, item, obs);
 
   const cost = observedCost(ctx, obs);
-  const remember = item ? await updateItem(ctx, run, owner, obs, cost) : await createItem(ctx, run, owner, obs, cost);
+  if (item) stored.checkedItem = ctx.tracksDealerEvidence && stored.sameItem && (await belongsToSupplier(ctx, item));
+  const remember = item ? await updateItem(ctx, run, owner, obs, cost, stored) : await createItem(ctx, run, owner, obs, cost);
   return () => {
     const saved = remember();
     return cost === null ? null : { item: saved, cost };
@@ -868,8 +971,8 @@ const writeObservations = async (ctx) => {
     const run = listers.find((candidate) => candidate.watch.id === owner.id) ?? listers[0];
     try {
       const remember = await ctx.ownership.write(async (trx) => {
-        if (ctx.wholesaleCards && obs.item) {
-          // Keep the identity checked by rereadState stable through the write.
+        if ((ctx.wholesaleCards || ctx.tracksDealerEvidence) && obs.item) {
+          // Keep the identity and cost read by rereadState stable through the write.
           const { tableName } = ctx.strapi.db.metadata.get(SUPPLIER_ITEM_UID);
           const row = ctx.strapi.db.getConnection(tableName).where({ id: obs.item.id }).transacting(trx);
           if (ctx.strapi.db.dialect.client === "postgres") row.forUpdate();
@@ -890,7 +993,7 @@ const writeObservations = async (ctx) => {
         url: obs.card.url,
         externalId: obs.externalId,
         itemState: obs.item?.state ?? null,
-        ...errorDetails(error),
+        ...writeFailure(error),
       });
     }
   }
@@ -956,7 +1059,7 @@ const recordMisses = async (ctx, { okRunsOnly = false } = {}) => {
     } catch (error) {
       if (error instanceof RunLostError) throw error;
       run.counts.writeErrors += 1;
-      run.errors.push({ code: "write", url: item.url, externalId: item.externalId, itemState: item.state, ...errorDetails(error) });
+      run.errors.push({ code: "write", url: item.url, externalId: item.externalId, itemState: item.state, ...writeFailure(error) });
     }
   }
 };
@@ -983,7 +1086,7 @@ const storeListedCounts = async (ctx, runs) => {
       await ctx.ownership.write(() => ctx.strapi.db.query(SUPPLIER_WATCH_UID).update({ where: { id: run.watch.id }, data }));
     } catch (error) {
       if (error instanceof RunLostError) throw error;
-      run.errors.push({ code: "write", url: withoutCredentials(run.watch.listingUrl), externalId: null, itemState: null, ...errorDetails(error) });
+      run.errors.push({ code: "write", url: withoutCredentials(run.watch.listingUrl), externalId: null, itemState: null, ...writeFailure(error) });
     }
   }
 };
@@ -1034,6 +1137,7 @@ const runCrawl = async (options) => {
   let productPages = false;
   let ctx = null;
   let missesCounted = false;
+  let writing = false;
   try {
     const adapter = options.adapter ?? getAdapter(supplier.adapter);
     productPages = adapter.productPageWatches === true;
@@ -1062,6 +1166,7 @@ const runCrawl = async (options) => {
       for (const run of runs) if (run.status === "ok") await observeWatch(ctx, run);
       await loadCosts(ctx, runs);
     }
+    writing = true;
     // With nothing to write, a lost run would otherwise pass for one that only could not read the site.
     await ctx.ownership.write(async () => {});
     await writeObservations(ctx);
@@ -1074,7 +1179,8 @@ const runCrawl = async (options) => {
     if (missesCounted) await recordMisses(ctx, { okRunsOnly: productPages });
     await storeListedCounts(ctx, runs);
   } catch (error) {
-    reason = { code: error instanceof RunLostError ? error.code : "unexpected-error", ...errorDetails(error) };
+    const lost = error instanceof RunLostError;
+    reason = { code: lost ? error.code : "unexpected-error", ...(writing && !lost ? writeFailure(error) : errorDetails(error)) };
   }
   return {
     supplier: supplierSummary(supplier),
@@ -1139,16 +1245,77 @@ const renewSupplierLock = (strapi, supplier, ownership) => {
   return timer;
 };
 
-// A run that lost the lock does not overwrite the status of the run that took it.
+// `confirm` sets the run status of a run's `own` checks, takes the run's mark off and stores the ID of the full run the
+// check counts for; `unnamed` does the same while the supplier has no such ID.
+const EVIDENCE_SQL = {
+  postgres: {
+    own: "??->>'runOwner' = ? and ??->>'runAt' = ? and ??->>'supplierDocumentId' = ?",
+    confirm: "jsonb_set(jsonb_set(??, '{runStatus}', to_jsonb(?::text)), '{fullRunId}', to_jsonb(?::text)) - 'runOwner'",
+    unnamed: "jsonb_set(??, '{runStatus}', to_jsonb(?::text)) - 'runOwner' - 'fullRunId'",
+  },
+  sqlite: {
+    own: "json_extract(??, '$.runOwner') = ? and json_extract(??, '$.runAt') = ? and json_extract(??, '$.supplierDocumentId') = ?",
+    confirm: "json_remove(json_set(??, '$.runStatus', ?, '$.fullRunId', ?), '$.runOwner')",
+    unnamed: "json_remove(json_set(??, '$.runStatus', ?), '$.runOwner', '$.fullRunId')",
+  },
+};
+
+// Confirms the dealer checks this very run wrote while it held the supplier, and only on items of this supplier.
+const confirmDealerEvidence = async (strapi, trx, supplier, ownership, startedAt, status, fullRunId) => {
+  const { client } = strapi.db.dialect;
+  const sql = EVIDENCE_SQL[client];
+  if (!sql) throw new Error(`dealer checks cannot be confirmed on a ${client} database`);
+  const meta = strapi.db.metadata.get(SUPPLIER_ITEM_UID);
+  const column = meta.attributes.dealerEvidence.columnName;
+  const link = meta.attributes.supplier.joinTable;
+  const schema = strapi.db.getSchemaName?.();
+  const from = (table) => (schema ? trx(table).withSchema(schema) : trx(table));
+  const confirmed = fullRunId === null ? trx.raw(sql.unnamed, [column, status]) : trx.raw(sql.confirm, [column, status, fullRunId]);
+  await from(meta.tableName)
+    .whereIn("id", from(link.name).where(link.inverseJoinColumn.name, supplier.id).select(link.joinColumn.name))
+    .whereRaw(sql.own, [column, ownership.token, column, startedAt.toISOString(), column, supplier.documentId])
+    .update({ [column]: confirmed });
+};
+
+// Read after the run's own status write locked the supplier row, so no other run can change it before the COMMIT.
+const storedFullRunId = async (strapi, supplier) => {
+  const row = await strapi.db.query(SUPPLIER_UID).findOne({ select: ["dealerFullRunId"], where: { id: supplier.id } });
+  return typeof row?.dealerFullRunId === "string" && row.dealerFullRunId !== "" ? row.dealerFullRunId : null;
+};
+
+// A run that lost the lock does not overwrite the status of the run that took it. A usable run of a dealer supplier confirms
+// its checks in the transaction that gives the supplier back; if only that fails, the status and a full run's ID are still saved.
 const releaseSupplierLock = async (strapi, supplier, ownership, startedAt, status, { full, scheduled }) => {
-  try {
-    await ownership.update({
+  const confirms = FRESH_RUN_STATUSES.has(status) && adapterHasDealerCosts(supplier.adapter);
+  const ownFullRunId = confirms && full ? randomUUID() : null;
+  const finish = () =>
+    ownership.update({
       lastRunStatus: status,
       runLeaseUntil: null,
       runOwner: null,
       ...(full ? { lastFullRunAt: startedAt, lastFullRunStatus: status } : {}),
       ...(full && scheduled ? { lastScheduledRunAt: startedAt, lastScheduledRunStatus: status } : {}),
+      ...(ownFullRunId ? { dealerFullRunId: ownFullRunId } : {}),
     });
+  try {
+    if (!confirms) {
+      await finish();
+      return;
+    }
+    let statusWritten = false;
+    try {
+      await runTransaction(strapi, async (trx) => {
+        const held = await finish();
+        statusWritten = true;
+        if (!held) return;
+        const fullRunId = ownFullRunId ?? (await storedFullRunId(strapi, supplier));
+        await confirmDealerEvidence(strapi, trx, supplier, ownership, startedAt, status, fullRunId);
+      });
+    } catch (error) {
+      if (!statusWritten) throw error;
+      strapi.log.error(`Supplier watch: the dealer checks of ${supplier.documentId} were not confirmed: ${writeFailureText(error)}`);
+      await finish();
+    }
   } catch (error) {
     strapi.log.error(`Supplier watch: the run status of ${supplier.documentId} was not saved: ${errorText(error)}`);
   } finally {
@@ -1260,6 +1427,7 @@ const crawlSupplier = async ({
   minListingShare = MIN_LISTING_SHARE,
   maxListingPages = MAX_LISTING_PAGES,
   ownership = null,
+  supplierRunAt = null,
 }) => {
   const startedAt = now();
   const { documentId, found: supplier } = await findSupplier(strapi, supplierRef);
@@ -1280,6 +1448,7 @@ const crawlSupplier = async ({
       supplier,
       ownership: held,
       runAt: startedAt,
+      supplierRunAt: supplierRunAt ?? startedAt,
       now,
       watches,
       allWatches,

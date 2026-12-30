@@ -25,6 +25,8 @@ const parsePrivateKey = (raw) =>
     .replace(/\\r|\r/g, "")
     .trim();
 
+const readPackingFee = (strapi) => integerOf(strapi, "packingFee", DEFAULT_PACKING_FEE, { min: 0, max: 10_000 });
+
 const readOrderReportConfig = (strapi) => {
   const sheetId = textOf(strapi, "sheetId");
   const clientEmail = textOf(strapi, "clientEmail");
@@ -37,7 +39,7 @@ const readOrderReportConfig = (strapi) => {
     timeoutMs,
     reconcileHour: integerOf(strapi, "reconcileHour", DEFAULT_RECONCILE_HOUR, { min: 0, max: 23 }),
     reconcileDays: integerOf(strapi, "reconcileDays", DEFAULT_RECONCILE_DAYS, { min: 1, max: 365 }),
-    packingFee: integerOf(strapi, "packingFee", DEFAULT_PACKING_FEE, { min: 0, max: 10_000 }),
+    packingFee: readPackingFee(strapi),
     ready: Boolean(sheetId && clientEmail && privateKey),
   };
 };
@@ -56,4 +58,4 @@ const orderReportClient = (strapi) => {
   return client;
 };
 
-module.exports = { orderReportClient, readOrderReportConfig };
+module.exports = { orderReportClient, readOrderReportConfig, readPackingFee };

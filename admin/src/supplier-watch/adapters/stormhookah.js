@@ -280,6 +280,11 @@ const brandOf = (product) => {
   return name || null;
 };
 
+const skuOf = (product) => {
+  const sku = typeof product.sku === "number" ? String(product.sku) : cleanText(product.sku);
+  return sku || null;
+};
+
 const priceOf = (offer, pageUrl) => {
   const raw = offer.price;
   const value = typeof raw === "number" ? raw : Number(String(raw ?? "").replace(/\s+/g, "").replace(",", "."));
@@ -362,6 +367,7 @@ const parseProduct = (html, pageUrl) => {
     name,
     brand: brandOf(product),
     model: model || null,
+    sku: skuOf(product),
     price: regular === undefined ? priceOf(offer, pageUrl) : regular,
     inStock: stockOf(offer, pageUrl),
     options: [],

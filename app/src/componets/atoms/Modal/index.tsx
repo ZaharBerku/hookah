@@ -11,6 +11,7 @@ import {
 } from "react";
 
 import { useDialogFocus } from "@/hooks/useDialogFocus";
+import { useKeyboardInset } from "@/hooks/useKeyboardInset";
 import { useSheetDrag } from "@/hooks/useSheetDrag";
 
 import { ModalBody } from "./ModalBody";
@@ -29,6 +30,7 @@ interface ModalComponentProps {
   isStopScroll?: boolean;
   labelledBy?: string;
   sheet?: boolean;
+  avoidKeyboard?: boolean;
 }
 
 interface ModalComponentType extends ModalComponentProps {
@@ -42,11 +44,14 @@ const ModalComponent: FC<ModalComponentType> = ({
   open,
   isStopScroll,
   labelledBy,
-  sheet = true
+  sheet = true,
+  avoidKeyboard = false
 }) => {
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocus(dialogRef, open, onClose);
   useSheetDrag(dialogRef, open, sheet && Boolean(onClose), onClose);
+  useKeyboardInset(wrapperRef, open && sheet && avoidKeyboard);
 
   const handleClick = (
     event: MouseEvent<HTMLDivElement> | TouchEvent<HTMLDivElement>
@@ -82,11 +87,16 @@ const ModalComponent: FC<ModalComponentType> = ({
         )}
       ></div>
       <div
+        ref={wrapperRef}
         onClick={() => onClose && onClose()}
         className={clsx(
           sheet
-            ? "fixed inset-x-0 bottom-0 flex justify-center items-end z-[1001] md:inset-x-auto md:bottom-auto md:left-1/2 md:top-1/2 md:w-full md:items-center md:px-4 md:-translate-x-1/2 md:-translate-y-1/2"
+            ? "fixed inset-x-0 bottom-[var(--keyboard-inset,0px)] [--sheet-height:min(90dvh,var(--visible-height,90dvh))] flex justify-center items-end z-[1001] transition-[bottom,top,height] duration-200 ease-out motion-reduce:transition-none md:inset-x-auto md:bottom-auto md:left-1/2 md:w-full md:items-center md:px-4 md:-translate-x-1/2 md:-translate-y-1/2"
             : "fixed left-1/2 top-1/2 w-full flex justify-center items-center px-4 -translate-x-1/2 -translate-y-1/2 z-[1001]",
+          sheet &&
+            (avoidKeyboard
+              ? "md:top-[calc(100dvh_-_var(--keyboard-inset,0px)_-_var(--visible-height,100dvh)_/_2)]"
+              : "md:top-1/2"),
           classes?.wrapper
         )}
       >
@@ -98,7 +108,7 @@ const ModalComponent: FC<ModalComponentType> = ({
           // onTouchStart={handleClick}
           className={clsx(
             sheet
-              ? "w-full max-h-[90dvh] pt-7 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] rounded-t-3xl overscroll-contain animate-sheet-up motion-reduce:animate-none md:animate-none md:max-h-11/12 md:px-12 md:py-8 md:rounded-3xl"
+              ? "w-full max-h-[var(--sheet-height)] pt-7 px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] rounded-t-3xl overscroll-contain animate-sheet-up motion-reduce:animate-none md:animate-none md:max-h-11/12 md:px-12 md:py-8 md:rounded-3xl"
               : "w-11/12 md:w-full max-h-11/12 py-6 px-8 md:px-12 md:py-8 rounded-3xl",
             "relative bg-white overflow-auto outline-none",
             classes?.container

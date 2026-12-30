@@ -3523,9 +3523,18 @@ export interface ApiSupplierItemSupplierItem
   };
   attributes: {
     brand: Schema.Attribute.String;
+    costChangedAt: Schema.Attribute.DateTime;
+    costPrice: Schema.Attribute.Decimal &
+      Schema.Attribute.SetMinMax<
+        {
+          min: 0;
+        },
+        number
+      >;
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    dealerEvidence: Schema.Attribute.JSON & Schema.Attribute.Private;
     externalId: Schema.Attribute.String;
     firstSeenAt: Schema.Attribute.DateTime;
     ignoredBy: Schema.Attribute.Enumeration<['rule', 'person']>;
@@ -3840,6 +3849,7 @@ export interface ApiSupplierSupplier extends Struct.CollectionTypeSchema {
     createdAt: Schema.Attribute.DateTime;
     createdBy: Schema.Attribute.Relation<'oneToOne', 'admin::user'> &
       Schema.Attribute.Private;
+    dealerFullRunId: Schema.Attribute.String & Schema.Attribute.Private;
     enabled: Schema.Attribute.Boolean & Schema.Attribute.DefaultTo<false>;
     intervalDays: Schema.Attribute.Integer &
       Schema.Attribute.SetMinMax<

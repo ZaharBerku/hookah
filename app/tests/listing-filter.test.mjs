@@ -359,7 +359,8 @@ const loadWrapper = () => {
   const SortSelect = () => null;
   const { WrapperProductWithFilter } = createLoader({
     "@/componets/molecules/SortControl": { SortSelect },
-    "@/componets/organisms": { Filter, StickyFilterBar }
+    "@/componets/organisms": { Filter, StickyFilterBar },
+    "@/hooks/useSavedPrice": { useSavedPrice() {} }
   })(resolve(src, "componets/organisms/WrapperProductWithFilter/index.tsx"));
   return { WrapperProductWithFilter, Filter, StickyFilterBar };
 };
@@ -413,6 +414,7 @@ test("the phone sheet gets the filter the server read", () => {
       Portal: ({ children }) => children
     },
     "@/componets/molecules/ListViewSheet": { ListViewButton: () => null },
+    "@/componets/molecules/PriceFilterChip": { PriceFilterChip: () => null },
     "@/componets/molecules/SortControl": { SortSheetButton: () => null },
     "../Filter": { Filter }
   })(resolve(src, "componets/organisms/StickyFilterBar/index.tsx"));

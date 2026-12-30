@@ -36,6 +36,16 @@
           "searchable": false,
           "sortable": false
         }
+      },
+      "dealerFullRunId": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
       }
     }
   },
@@ -155,6 +165,10 @@
       "relation": "oneToMany",
       "target": "api::supplier-watch.supplier-watch",
       "mappedBy": "supplier"
+    },
+    "dealerFullRunId": {
+      "type": "string",
+      "private": true
     }
   }
 }

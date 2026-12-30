@@ -116,6 +116,8 @@ const ProductList: FC<ProductsPageProps> = ({
   const runQuery = useRunQuery();
   const pageHref = usePageHref();
   const listPage = useListPage();
+  // The address drops its page before the list of a changed filter or sort arrives.
+  const [shownPage, setShownPage] = useState(listPage);
   const pendingScrollRef = useRef<number | null>(null);
   const latestRequest = useRef(0);
   const listCacheKey = useRef<string | undefined>(undefined);
@@ -195,6 +197,7 @@ const ProductList: FC<ProductsPageProps> = ({
         listCacheKey.current = cacheKey;
         setPaginationMeta(next.pagination);
         setProducts(next.products);
+        setShownPage(page);
       } catch (error) {
         if (request === latestRequest.current) {
           toast.error("Щось пішло не так! Спробуйте ще раз)");
@@ -257,7 +260,7 @@ const ProductList: FC<ProductsPageProps> = ({
             fetchPaginationProduct={fetchPaginationProduct}
             paginationData={paginationMeta}
             pageHref={pageHref}
-            currentPage={listPage}
+            currentPage={shownPage}
           />
         )}
       </WrapperProductWithFilter>

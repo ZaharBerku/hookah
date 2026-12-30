@@ -12,8 +12,14 @@ const { adapter } = appRequire("next/dist/server/web/adapter");
 const ts = appRequire("typescript");
 
 const load = createLoader({ "@/lib/server": {} });
-const { LISTING_QUERY_KEYS, PAGE_PARAM, hasListingQuery, parseFilterParams } =
-  load(join(src, "utils/catalog/filters.ts"));
+const {
+  LISTING_QUERY_KEYS,
+  PAGE_PARAM,
+  PRICE_BETWEEN,
+  PRICE_FROM,
+  hasListingQuery,
+  parseFilterParams
+} = load(join(src, "utils/catalog/filters.ts"));
 const { SORT_PARAM } = load(join(src, "utils/catalog/sort.ts"));
 const { canonicalListPage } = load(join(src, "lib/productList.ts"));
 const middleware = load(join(src, "middleware.ts")).default;
@@ -255,7 +261,7 @@ const DESTRUCTURED = new RegExp(
   "g"
 );
 const LITERAL = /^(?:"([^"]*)"|'([^']*)'|`([^`$]*)`)$/;
-const CONSTANTS = { PAGE_PARAM, SORT_PARAM };
+const CONSTANTS = { PAGE_PARAM, SORT_PARAM, PRICE_BETWEEN, PRICE_FROM };
 // Reads that never change a listing's server HTML, or that the scan cannot name.
 const ALLOWED_READS = new Map([
   [

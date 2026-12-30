@@ -1,8 +1,6 @@
 "use strict";
 
-const { ORDER_COMMENT_UID } = require("../api/order/utils/order-domain");
 const { getTable, tableOf } = require("../api/order/utils/order-stock");
-const { LOSS_SET } = require("../api/order/utils/order-uk");
 const { ACTIVE, TRACKING, trackingConfig } = require("../order-tracking/store");
 const { orderReportClient, readOrderReportConfig } = require("./settings");
 const { syncOrderToSheet } = require("./sheet-sync");
@@ -32,28 +30,17 @@ const kyivClock = (date) => {
   return { day: `${parts.year}-${parts.month}-${parts.day}`, hour: Number(parts.hour) };
 };
 
-// A delivery loss leaves the order's update time alone, so its command brings the order in.
-const ordersWithLossCommand = async (strapi, since) => {
-  const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({
-    where: { statusSet: { $in: Object.values(LOSS_SET) }, sentAt: { $gte: since } },
-    select: ["id"],
-    populate: { order: { select: ["id"] } },
-  });
-  return [...new Set(comments.map((comment) => comment.order?.id).filter((id) => id != null))];
-};
-
 const ordersToReconcile = async (strapi, since) => {
   const db = strapi.db.connection;
-  const orders = getTable(strapi, ORDER_UID, ["createdAt", "updatedAt", "orderStatus"]);
-  const { createdAt, updatedAt, orderStatus } = orders.columns;
-  const candidates = tableOf(db, orders)
-    .where((query) => query.where(createdAt, ">=", since).orWhere(updatedAt, ">=", since));
+  const orders = getTable(strapi, ORDER_UID, ["createdAt", "updatedAt", "orderStatus", "deliveryLossChangedAt"]);
+  const { createdAt, updatedAt, orderStatus, deliveryLossChangedAt } = orders.columns;
+  // A delivery loss keeps its own change time and leaves the order's update time alone.
+  const candidates = tableOf(db, orders).where((query) =>
+    query.where(createdAt, ">=", since).orWhere(updatedAt, ">=", since).orWhere(deliveryLossChangedAt, ">=", since));
   if (trackingConfig(strapi).mode === "live" && await db.schema.hasTable(TRACKING)) {
     const tracked = db(TRACKING).select("order_id");
     candidates.orWhere((query) => query.whereIn(orderStatus, ACTIVE).whereIn("id", tracked));
   }
-  const withLoss = await ordersWithLossCommand(strapi, since);
-  if (withLoss.length) candidates.orWhereIn("id", withLoss);
   const rows = await candidates.orderBy([
     { column: createdAt, order: "asc" },
     { column: "id", order: "asc" },

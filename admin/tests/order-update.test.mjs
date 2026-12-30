@@ -734,11 +734,13 @@ test("a matching stamp on a form echo or forged metadata cannot overwrite a newe
   assert.equal(await cancelReasonOf(order), "supplier_out");
   await f.updateOrder(order, {
     ...echo, statusChangedBy: "Fake", statusCommentId: 42, stockReserved: true, paid: true, deliveryLoss: 180,
+    deliveryLossChangedAt: "2026-01-01T00:00:00.000Z", deliveryLossMessageId: 42,
   });
   const after = await f.orderRow(order);
   assert.equal(after.cancel_reason, "supplier_out");
   for (const field of [
     "status_changed_at", "status_changed_by", "status_comment_id", "stock_reserved", "paid", "delivery_loss",
+    "delivery_loss_changed_at", "delivery_loss_message_id",
   ]) {
     assert.deepEqual(after[field], before[field], field);
   }

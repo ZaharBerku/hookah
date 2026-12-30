@@ -3,14 +3,15 @@
 const { randomUUID } = require("node:crypto");
 const { errors } = require("@strapi/utils");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_REFRESH_UID, REASON, STATUS, isClosed } = require("./order-domain");
-const { decisionQueries, hasNewerDecision, newerLossWhere, newerPaymentWhere } = require("./order-decisions");
+const { decisionQueries, hasNewerDecision, newerPaymentWhere } = require("./order-decisions");
 const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stock");
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
 const { updateOrderStatus } = require("./order-status");
 const { applyPayment } = require("./order-payment");
 const { applyDeliveryLoss, isDeliveryLoss } = require("./order-delivery-loss");
 
-const newerMark = (strapi, where) => strapi.db.query(ORDER_COMMENT_UID).findOne({ where, select: ["id"] });
+const newerPayment = (strapi, order, messageId) =>
+  strapi.db.query(ORDER_COMMENT_UID).findOne({ where: newerPaymentWhere(order.id, messageId), select: ["id"] });
 
 const newerDecision = async (strapi, order, event, expected, cancelling) => {
   const queries = decisionQueries(order.id, event.messageId, cancelling);
@@ -70,10 +71,9 @@ const applyCommand = async (strapi, context, order, input, state, event) => {
   }
   if (closed) return { outcome: "rejected", refusal: "closedNote", statusSet: "rejected" };
   if (command.type === "payment") {
-    const loss = isDeliveryLoss(command);
-    const newer = (loss ? newerLossWhere : newerPaymentWhere)(order.id, messageId);
-    if (await newerMark(strapi, newer)) return { outcome: "stale" };
-    return loss ? applyDeliveryLoss(context, order, command) : applyPayment(context, order, command);
+    if (isDeliveryLoss(command)) return applyDeliveryLoss(context, order, command, messageId);
+    if (await newerPayment(strapi, order, messageId)) return { outcome: "stale" };
+    return applyPayment(context, order, command);
   }
   const items = command.type === "items";
   if (items) {

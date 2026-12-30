@@ -2364,6 +2364,40 @@ test("an older ↩️ delivered after a newer one cannot move the amount back", 
   assert.equal(await lossOf(order), null);
 });
 
+test("an older ↩️ cannot move the amount back after the newer comment is deleted or unlinked", async () => {
+  const order = await postedOrder();
+  const early = { ...say(order, "↩️ 90"), update_id: 100004 };
+  const newer = { ...say(order, "↩️ 180"), update_id: 100005 };
+  assert.equal(await handle(newer), "payment");
+  await strapi.db.query(ORDER_COMMENT_UID).delete({ where: { messageId: messageOf(newer).message_id } });
+  await assertStaleOnce(early);
+  assert.equal(await lossOf(order), 180);
+
+  const late = { ...say(order, "↩️ 300"), update_id: 100006 };
+  const clear = { ...say(order, "↩️ ні"), update_id: 100007 };
+  assert.equal(await handle(clear), "payment");
+  await strapi.db.query(ORDER_COMMENT_UID).update({
+    where: { messageId: messageOf(clear).message_id }, data: { order: null },
+  });
+  await assertStaleOnce(late);
+  assert.equal(await lossOf(order), null);
+});
+
+test("↩️ and ↩️ ні stamp the order with their message and the time they ran, however old the message is", async () => {
+  const order = await postedOrder();
+  const sentLongAgo = Math.floor(Date.now() / 1000) - 60 * 24 * 60 * 60;
+  for (const [text, amount] of [["↩️ 180", 180], ["↩️ ні", null]]) {
+    const comment = commentOn(order, "admin-comment", { text, date: sentLongAgo });
+    const started = Date.now();
+    assert.equal(await handle(comment), "payment");
+    const row = await f.orderRow(order);
+    assert.equal(row.delivery_loss, amount);
+    assert.equal(Number(row.delivery_loss_message_id), messageOf(comment).message_id);
+    const changedAt = new Date(row.delivery_loss_changed_at).getTime();
+    assert.ok(changedAt >= started && changedAt <= Date.now(), `${text} ran at ${row.delivery_loss_changed_at}`);
+  }
+});
+
 test("a newer ↩️ does not block a delayed cancellation", async () => {
   const order = await itemOrder([1]);
   const cancel = { ...say(order, "❌"), update_id: 100004 };

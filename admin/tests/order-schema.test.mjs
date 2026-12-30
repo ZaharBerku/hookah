@@ -90,6 +90,12 @@ test("the order keeps its payment marks", () => {
   assert.deepEqual(attributes.deliveryLoss, { type: "integer" });
 });
 
+test("the order keeps which ↩️ command set its delivery loss and when, hidden from the API and the order form", () => {
+  const hidden = { private: true, configurable: false, pluginOptions: { "content-manager": { visible: false } } };
+  assert.deepEqual(orderSchema.attributes.deliveryLossChangedAt, { type: "datetime", ...hidden });
+  assert.deepEqual(orderSchema.attributes.deliveryLossMessageId, { type: "biginteger", ...hidden });
+});
+
 test("the item snapshot, the change log and the payment marks are read-only on the order form", () => {
   for (const name of ["originalItems", "changes", "paid", "refund", "refundAmount", "deliveryLoss"]) {
     assert.equal(orderSchema.config.metadatas[name].edit.editable, false, name);

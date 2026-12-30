@@ -172,6 +172,22 @@
     "deliveryLoss": {
       "type": "integer"
     },
+    "deliveryLossChangedAt": {
+      "type": "datetime",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
+    "deliveryLossMessageId": {
+      "type": "biginteger",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
     "posts": {
       "type": "relation",
       "relation": "oneToMany",

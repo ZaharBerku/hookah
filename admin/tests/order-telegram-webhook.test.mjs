@@ -416,6 +416,7 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
     "номер 2045,0000,0000,01", "пізніше confirmab122234567f", "перевір ab12_2234_567f",
     "номер 2045,0671234567", "номер 20450000000001, 0671234567", "номер 0671234567, 20450000000001",
     "📦 2045, 0671234567 later", "ТТН 2045, 0000, 0000, 01", "звір ттн: 2045, 0671234567",
+    "📦 2045+0671234567 later", "📦 20:45:06:71:23:45:67 later",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
       await delivered(update);

@@ -105,6 +105,21 @@ test("punctuation beside whitespace separates fields only in ordinary notes", ()
   assert.deepEqual(classifyComment("➖ 2045, 0671234567").command.lines, []);
 });
 
+test("internal plus signs and colons cannot turn a parcel identifier into a phone or clock", () => {
+  const sensitive = [
+    "📦 2045+0671234567 later", "📦 20:45:06:71:23:45:67 later", "📦 2045+067-123-45-67 later",
+    "📦 20:45:06:71:23:45 later", "ТТН 2045+0671234567", "20:45:06:71:23:45:67",
+  ];
+  for (const text of sensitive) assert.equal(parseComment(text), null, text);
+  assert.deepEqual(sensitive.filter((text) => !classifyComment(text).masked), []);
+  for (const text of ["📦 2045+0671234567", "📦 20:45:06:71:23:45:67"]) {
+    assert.deepEqual(classifyComment(text), { command: { type: "tracking", kind: "invalid" }, masked: true });
+  }
+  for (const text of ["📦 call +380671234567 14:30", "📦 call 14:30 0671234567", "📦 on 28.12.2026 14:30-18:00"]) {
+    assert.deepEqual(classifyComment(text), { command: null }, text);
+  }
+});
+
 test("waybills accept optional position ranges and return unique sorted positions", () => {
   assert.deepEqual(parseTracking("1/2 20451623812242: 1-4"),
     { type: "tracking", kind: "add", slot: 1, total: 2, ttn: "20451623812242", positions: [1, 2, 3, 4] });

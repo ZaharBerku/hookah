@@ -1,0 +1,253 @@
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, relative, resolve } from "node:path";
+import { test } from "node:test";
+
+import { createLoader, src } from "./support/load-tsx.mjs";
+
+const load = createLoader({});
+const { GUIDE_IDS } = load(resolve(src, "guides/ids.ts"));
+const { GUIDE_META, guideMeta } = load(resolve(src, "guides/meta.ts"));
+const { guideContent } = load(resolve(src, "guides/content.ts"));
+const { GUIDE_RUNTIMES } = load(resolve(src, "guides/runtimes.ts"));
+const { SEE_ALSO_LINKS } = load(resolve(src, "utils/seo/articleSeeAlso.ts"));
+
+const read = (...path) => readFileSync(resolve(src, ...path), "utf8");
+const sources = readdirSync(src, { recursive: true })
+  .filter((file) => /\.tsx?$/.test(file))
+  .map((file) => ({ file, code: read(file) }));
+
+const META = {
+  water: { topic: "hookah", seeAlso: ["hookah", "flasks"] },
+  purge: { topic: "hookah", seeAlso: ["hookah", "brushes"] },
+  heat: { topic: "coal", seeAlso: ["hookah", "kalouds", "coal"] },
+  assembly: { topic: "hookah", seeAlso: ["hookah", "flasks", "hoses"] },
+  draw: { topic: "hookah", seeAlso: ["hookah", "hoses", "brushes"] },
+  bong: { topic: "bong", seeAlso: ["bongs", "bongJoints", "bong"] }
+};
+const FAQ_LENGTH = {
+  water: 4,
+  purge: 4,
+  heat: 5,
+  assembly: 4,
+  draw: 4,
+  bong: 5
+};
+
+test("a guide resolves to its fragment, styles, FAQ and see-also keys", () => {
+  const water = guideContent("water", "uk");
+  assert.equal(water.id, "water");
+  assert.ok(water.html.includes('id="article-title"'));
+  assert.ok(water.css.includes('[data-guide="water"]'));
+  assert.equal(water.faq.length, 4);
+  assert.deepEqual(water.seeAlso, ["hookah", "flasks"]);
+  assert.deepEqual(Object.keys(water).sort(), [
+    "css",
+    "faq",
+    "html",
+    "id",
+    "seeAlso",
+    "strings"
+  ]);
+
+  for (const id of GUIDE_IDS) {
+    const content = guideContent(id, "uk");
+    assert.equal(content.id, id);
+    assert.equal(content.html, read("guides", id, "uk.html"));
+    assert.equal(content.faq.length, FAQ_LENGTH[id], id);
+    assert.deepEqual(
+      content.strings,
+      JSON.parse(read("guides", id, "uk.json")).strings
+    );
+    assert.deepEqual(content.seeAlso, META[id].seeAlso);
+  }
+});
+
+test("the styles of a guide are the shared layer followed by its own sheet", () => {
+  const shell = read("guides/shell.css");
+  for (const id of GUIDE_IDS) {
+    assert.deepEqual(
+      read("guides", id, "styles.inline-css").trim().split(/\s+/),
+      ["../shell.css", "./styles.css"],
+      id
+    );
+    const { css } = guideContent(id, "uk");
+    assert.ok(css.startsWith(shell), id);
+    assert.ok(css.endsWith(read("guides", id, "styles.css")), id);
+    for (const other of GUIDE_IDS) {
+      assert.equal(css.includes(`[data-guide="${other}"]`), other === id, id);
+    }
+  }
+});
+
+const topLevel = (list) => {
+  const parts = [""];
+  let depth = 0;
+  for (const char of list) {
+    if (char === "(") depth += 1;
+    if (char === ")") depth -= 1;
+    if (char === "," && depth === 0) parts.push("");
+    else parts[parts.length - 1] += char;
+  }
+  return parts.map((part) => part.trim());
+};
+
+test("the shared layer stays inside a guide and never resets a drawing", () => {
+  const shell = read("guides/shell.css");
+  assert.doesNotMatch(shell, /\p{Script=Cyrillic}/u);
+  const rules = [
+    ...shell.replace(/@media[^{]*\{/g, "").matchAll(/([^{}]+)\{([^{}]*)\}/g)
+  ].map(([, selectors, body]) => ({ selectors: topLevel(selectors), body }));
+  assert.ok(rules.length >= 8);
+  for (const { selectors, body } of rules) {
+    for (const selector of selectors) {
+      assert.match(selector, /^\[data-guide\]/, selector);
+      if (!/(^|[\s;])all\s*:/.test(body)) continue;
+      assert.ok(
+        selector === "[data-guide]" ||
+          selector.includes(":not(svg, svg *)") ||
+          /::(before|after)$/.test(selector),
+        selector
+      );
+    }
+  }
+  for (const id of GUIDE_IDS) {
+    assert.doesNotMatch(guideContent(id, "uk").css, /<\/style/i, id);
+  }
+});
+
+test("a sticky block of a guide stays below the site header", () => {
+  assert.ok(
+    read("guides/shell.css").includes(
+      "[data-guide] nav.toc {\n  top: calc(var(--guide-top) + 44px);"
+    )
+  );
+  for (const id of GUIDE_IDS) {
+    const sheet = read("guides", id, "styles.css");
+    const rules = [...sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+      ([, selectors, body]) => ({ selectors: topLevel(selectors), body })
+    );
+    const sticky = new Set(
+      rules
+        .filter(({ body }) => /position:sticky/.test(body))
+        .flatMap(({ selectors }) => selectors)
+    );
+    assert.ok(sticky.has(`[data-guide="${id}"] .toc`), id);
+    for (const { selectors, body } of rules) {
+      const top = body.match(/(?:^|;)top:(\d+)px/)?.[1];
+      for (const selector of selectors) {
+        if (!top || !sticky.has(selector)) continue;
+        if (selector === `[data-guide="${id}"] .toc`) assert.equal(top, "44");
+        else {
+          const lifted = `${selector}{top:calc(var(--guide-top) + ${top}px)}`;
+          assert.ok(sheet.includes(lifted), lifted);
+        }
+      }
+    }
+  }
+});
+
+test("an unknown guide or a locale without content resolves to nothing", () => {
+  for (const guide of [
+    null,
+    undefined,
+    "",
+    "unknown",
+    "constructor",
+    "Water"
+  ]) {
+    assert.equal(guideContent(guide, "uk"), null, String(guide));
+    assert.equal(guideMeta(guide), undefined, String(guide));
+  }
+  assert.equal(guideContent("water", "ru"), null);
+  assert.deepEqual(guideMeta("water"), GUIDE_META.water);
+});
+
+test("every guide has a topic and see-also keys that exist", () => {
+  assert.deepEqual(GUIDE_META, META);
+  assert.deepEqual(Object.keys(GUIDE_META), [...GUIDE_IDS]);
+  for (const [id, { seeAlso }] of Object.entries(GUIDE_META)) {
+    assert.ok(seeAlso.length >= 2 && seeAlso.length <= 5, id);
+    assert.equal(new Set(seeAlso).size, seeAlso.length, id);
+    for (const key of seeAlso) assert.ok(SEE_ALSO_LINKS.includes(key), key);
+  }
+  assert.doesNotMatch(read("guides/meta.ts"), /content|\.html|\.json|\.css/);
+});
+
+test("the guide content is imported by server modules only", () => {
+  const isClient = ({ file, code }) =>
+    /^\s*["']use client["']/.test(code) || file.includes("stores/");
+  const imports = (code, path) =>
+    new RegExp(`from\\s+["'][^"']*${path}["']`).test(code);
+  const importers = sources.filter(
+    ({ file, code }) =>
+      !file.startsWith("guides") && imports(code, "guides/content")
+  );
+  assert.deepEqual(importers.map(({ file }) => file).sort(), [
+    "app/[locale]/blog/[slug]/page.tsx",
+    "componets/organisms/GuideArticle/index.tsx",
+    "componets/pages/ArticlePage.tsx"
+  ]);
+  assert.deepEqual(importers.filter(isClient), []);
+  const rawImport =
+    /import\s+(?!type\s)[^;]*?from\s+["'](?:[^"']*guides|\.)\/[a-z]+\/(?:uk\.html|uk\.json|styles\.inline-css)["']/;
+  const raw = sources.filter(
+    ({ file, code }) =>
+      rawImport.test(code) &&
+      (file.startsWith("guides") || /guides\/[a-z]+\/(uk|styles)\./.test(code))
+  );
+  assert.deepEqual(
+    raw.map(({ file }) => file),
+    ["guides/content.ts"]
+  );
+  for (const { file, code } of sources.filter(isClient)) {
+    assert.ok(!imports(code, "/content"), file);
+  }
+});
+
+test("each guide has a runtime that mounts and gives a cleanup back", async () => {
+  assert.deepEqual(Object.keys(GUIDE_RUNTIMES), [...GUIDE_IDS]);
+  for (const id of GUIDE_IDS) {
+    const { mount } = await GUIDE_RUNTIMES[id]();
+    assert.equal(typeof mount, "function", id);
+    assert.equal(mount, load(resolve(src, "guides", id, "runtime.ts")).mount);
+  }
+});
+
+test("runtime code holds no page text and reaches nothing outside its guide", () => {
+  const files = [
+    "guides/runtimes.ts",
+    ...GUIDE_IDS.map((id) => join("guides", id, "runtime.ts"))
+  ];
+  const forbidden = [
+    "document.querySelector",
+    "document.getElementById",
+    "document.body",
+    "documentElement",
+    "eval(",
+    "new Function",
+    "atob(",
+    "fetch(",
+    "XMLHttpRequest",
+    "localStorage",
+    "sessionStorage",
+    "document.cookie",
+    "<script"
+  ];
+  for (const file of files) {
+    const code = read(file);
+    assert.doesNotMatch(code, /\p{Script=Cyrillic}/u, file);
+    for (const word of forbidden) {
+      assert.ok(!code.includes(word), `${word} in ${file}`);
+    }
+  }
+  assert.deepEqual(
+    sources
+      .map(({ file }) => file)
+      .filter((file) => /^guides\/[^/]+\/runtime\.ts$/.test(file))
+      .sort(),
+    GUIDE_IDS.map((id) =>
+      relative(src, resolve(src, "guides", id, "runtime.ts"))
+    ).sort()
+  );
+});

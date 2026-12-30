@@ -1,4 +1,6 @@
 import { ArticlePage } from "@/componets/pages/ArticlePage";
+import { guideContent } from "@/guides/content";
+import { guideSlugs, resolveGuideLinks } from "@/guides/links";
 import { unstable_setRequestLocale } from "next-intl/server";
 import { notFound } from "next/navigation";
 
@@ -33,15 +35,23 @@ export default async function BlogArticle(props: PageProps) {
   const article = await resolveArticle(locale, params.slug);
   const articles = await listArticles(locale);
   await confirmCatalogRender();
+  const content = guideContent(article.guide, locale);
+  const guide = content
+    ? {
+        content,
+        html: resolveGuideLinks(content.html, guideSlugs(articles), locale)
+      }
+    : undefined;
 
   return (
     <>
       <JsonLd data={articleJsonLd(locale, article)} />
-      <JsonLd data={articleFaqJsonLd(article.faq, locale)} />
+      <JsonLd data={articleFaqJsonLd(content?.faq ?? article.faq, locale)} />
       <ArticlePage
         locale={locale}
         article={article}
         related={pickRelated(articles, article)}
+        guide={guide}
       />
     </>
   );

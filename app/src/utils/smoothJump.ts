@@ -21,7 +21,7 @@ export const wantsSmoothJump = (click: Click, reducedMotion: boolean) =>
 
 // The browser still performs the anchor jump itself (URL, scroll margin, focus
 // starting point); smooth scrolling is switched on for this one jump only.
-export const jumpSmoothly = (event: MouseEvent<HTMLAnchorElement>) => {
+export const jumpSmoothly = (event: MouseEvent<HTMLElement>) => {
   const { defaultView: view, documentElement } =
     event.currentTarget.ownerDocument;
   if (!view) return;

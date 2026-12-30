@@ -2,7 +2,9 @@ import { PreloadCmsImage } from "@/componets/atoms/PreloadCmsImage";
 import { TextLinks } from "@/componets/atoms/TextLinks";
 import { ArticleCard } from "@/componets/molecules/ArticleCard";
 import { Breadcrumb } from "@/componets/molecules/Breadcrumb";
+import { GuideArticle } from "@/componets/organisms/GuideArticle";
 import { ProductList } from "@/componets/organisms/ProductList";
+import type { GuideContent } from "@/guides/content";
 import { getTranslations } from "next-intl/server";
 
 import { articleBrandHomes } from "@/lib/articleBrandHomes";
@@ -28,6 +30,7 @@ interface ArticlePageProps {
   locale: ArticleLocale;
   article: Article;
   related: ArticleCardData[];
+  guide?: { content: GuideContent; html: string };
 }
 
 const COVER_SIZES = IMAGE_SIZES.articleCover;
@@ -48,7 +51,8 @@ const renderFaqInline = (part: ArticleFaqInline, index: number) =>
 export async function ArticlePage({
   locale,
   article,
-  related
+  related,
+  guide
 }: ArticlePageProps) {
   const t = await getTranslations({ locale, namespace: "Blog" });
   const cover = article.cover?.data?.attributes;
@@ -62,7 +66,8 @@ export async function ArticlePage({
     )
   );
   const products = article.products.data;
-  const seeAlso = articleSeeAlso(article.slug, article.category);
+  const seeAlso =
+    guide?.content.seeAlso ?? articleSeeAlso(article.slug, article.category);
 
   return (
     <>
@@ -72,56 +77,60 @@ export async function ArticlePage({
           { slug: article.slug, name: article.title }
         ])}
       />
-      <article data-blog-article className="mx-auto max-w-3xl space-y-6">
-        <header className="space-y-3">
-          <h1 className="text-4xl font-bold">{article.title}</h1>
-          <time dateTime={article.publishedOn} className="text-sm text-muted">
-            {formatArticleDate(locale, article.publishedOn)}
-          </time>
-          {article.updatedAt.slice(0, 10) >
-            article.publishedOn.slice(0, 10) && (
-            <p className="text-sm text-muted">
-              <time dateTime={article.updatedAt}>
-                {t("updated", {
-                  date: formatArticleDate(locale, article.updatedAt)
-                })}
-              </time>
-            </p>
+      {guide ? (
+        <GuideArticle content={guide.content} html={guide.html} />
+      ) : (
+        <article data-blog-article className="mx-auto max-w-3xl space-y-6">
+          <header className="space-y-3">
+            <h1 className="text-4xl font-bold">{article.title}</h1>
+            <time dateTime={article.publishedOn} className="text-sm text-muted">
+              {formatArticleDate(locale, article.publishedOn)}
+            </time>
+            {article.updatedAt.slice(0, 10) >
+              article.publishedOn.slice(0, 10) && (
+              <p className="text-sm text-muted">
+                <time dateTime={article.updatedAt}>
+                  {t("updated", {
+                    date: formatArticleDate(locale, article.updatedAt)
+                  })}
+                </time>
+              </p>
+            )}
+          </header>
+          {coverSources && (
+            <PreloadCmsImage sources={coverSources} sizes={COVER_SIZES} />
           )}
-        </header>
-        {coverSources && (
-          <PreloadCmsImage sources={coverSources} sizes={COVER_SIZES} />
-        )}
-        {coverSources && (
-          <picture>
-            {coverSources.sources.map(({ type, srcSet }) => (
-              <source
-                key={type}
-                type={type}
-                srcSet={srcSet}
+          {coverSources && (
+            <picture>
+              {coverSources.sources.map(({ type, srcSet }) => (
+                <source
+                  key={type}
+                  type={type}
+                  srcSet={srcSet}
+                  sizes={COVER_SIZES}
+                />
+              ))}
+              <img
+                src={coverSources.src}
+                srcSet={coverSources.srcSet}
                 sizes={COVER_SIZES}
+                alt={article.title}
+                width={cover?.width || 1200}
+                height={cover?.height || 675}
+                fetchPriority="high"
+                decoding="async"
+                className="h-auto w-full rounded-lg"
               />
-            ))}
-            <img
-              src={coverSources.src}
-              srcSet={coverSources.srcSet}
-              sizes={COVER_SIZES}
-              alt={article.title}
-              width={cover?.width || 1200}
-              height={cover?.height || 675}
-              fetchPriority="high"
-              decoding="async"
-              className="h-auto w-full rounded-lg"
-            />
-          </picture>
-        )}
-        <div
-          className="markdown article"
-          dangerouslySetInnerHTML={{
-            __html: articleMarkdownToHtml(article.body)
-          }}
-        />
-      </article>
+            </picture>
+          )}
+          <div
+            className="markdown article"
+            dangerouslySetInnerHTML={{
+              __html: articleMarkdownToHtml(article.body)
+            }}
+          />
+        </article>
+      )}
       <section data-see-also className="mx-auto mt-16 max-w-3xl space-y-4">
         <h2 className="text-xl font-bold">{t("seeAlso.title")}</h2>
         <ul className="list-disc space-y-2 pl-6 leading-relaxed">
@@ -163,7 +172,7 @@ export async function ArticlePage({
           </ul>
         </section>
       )}
-      {article.faq.length > 0 && (
+      {!guide && article.faq.length > 0 && (
         <section className="mx-auto mt-16 max-w-3xl space-y-6">
           <h2 className="text-xl font-bold">{t("faq")}</h2>
           <div className="grid gap-6">

@@ -3,7 +3,14 @@
 import { Icon, Modal } from "@/componets/atoms";
 import { Price } from "@/componets/molecules/Price";
 import { useTranslations } from "next-intl";
-import { FormEvent, useEffect, useId, useRef, useState } from "react";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState
+} from "react";
 
 import {
   OPEN_SEARCH_EVENT,
@@ -29,7 +36,11 @@ const SearchSheet = () => {
   const tSearch = useTranslations("Home.Header.Search");
   const titleId = useId();
   const inputId = useId();
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const focusInput = useCallback((input: HTMLInputElement | null) => {
+    inputRef.current = input;
+    input?.focus({ preventScroll: true });
+  }, []);
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState("");
@@ -92,9 +103,10 @@ const SearchSheet = () => {
       open={open}
       onClose={close}
       labelledBy={titleId}
+      avoidKeyboard
       classes={{
         container:
-          "flex flex-col gap-4 w-full max-w-2xl !h-[90dvh] !max-h-[90dvh] !overflow-hidden"
+          "flex flex-col gap-4 w-full max-w-2xl !h-[var(--sheet-height)] !max-h-[var(--sheet-height)] !overflow-hidden"
       }}
     >
       <div className="flex items-center justify-between gap-3">
@@ -117,11 +129,10 @@ const SearchSheet = () => {
         <div className="relative flex-1">
           <input
             id={inputId}
-            ref={inputRef}
+            ref={focusInput}
             type="search"
             enterKeyHint="search"
             autoComplete="off"
-            autoFocus
             value={value}
             onChange={(event) => change(event.target.value)}
             placeholder={tSearch("placeholder")}

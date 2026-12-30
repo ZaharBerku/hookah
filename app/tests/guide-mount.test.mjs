@@ -74,6 +74,163 @@ test("two mounts of one runtime do not share their cleanups", () => {
   assert.deepEqual(cleaned, ["first"]);
 });
 
+// A page that scrolls: frames run by hand, and a target lands at once unless the scroll is smooth.
+const scrollingPage = ({ smooth = true } = {}) => {
+  const view = installPage();
+  const frames = new Map();
+  let last = 0;
+  let clock = 0;
+  Object.assign(view, {
+    scrollX: 0,
+    scrollY: 100,
+    performance: { now: () => clock },
+    scrollTo: ({ left, top }) =>
+      Object.assign(view, { scrollX: left, scrollY: top }),
+    requestAnimationFrame: (run) => frames.set(++last, run) && last,
+    cancelAnimationFrame: (id) => frames.delete(id)
+  });
+  const frame = (ms = 16) => {
+    clock += ms;
+    for (const [id, run] of [...frames]) {
+      frames.delete(id);
+      run(clock);
+    }
+  };
+  const at = (top) =>
+    new FakeElement({
+      scrollIntoView(options) {
+        this.scrolledWith = options;
+        if (!smooth || options.behavior !== "smooth") view.scrollY = top;
+      }
+    });
+  return { view, frame, at, pending: () => frames.size };
+};
+const SMOOTH = { behavior: "smooth", block: "start" };
+
+const mountedGuide = () => {
+  let guide;
+  const cleanup = defineMount((given) => {
+    guide = given;
+  })(new FakeElement(), {});
+  return { guide, cleanup };
+};
+
+test("a guide scrolls through the helper: at once when asked, in steps when smooth, and leaves nothing", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const { guide } = mountedGuide();
+  const target = at(1000);
+
+  guide.bringIntoView(target, { behavior: "instant", block: "center" });
+  assert.deepEqual(target.scrolledWith, {
+    behavior: "instant",
+    block: "center"
+  });
+  assert.equal(view.scrollY, 1000);
+  assert.equal(pending() + view.count(), 0);
+
+  view.scrollY = 100;
+  guide.bringIntoView(target, SMOOTH);
+  assert.equal(target.scrolledWith.block, "start");
+  assert.equal(view.scrollY, 100);
+  assert.equal(pending(), 1);
+  frame();
+  const early = view.scrollY;
+  assert.ok(early > 100 && early < 1000, String(early));
+  frame();
+  assert.ok(view.scrollY > early && view.scrollY < 1000);
+  frame(2000);
+  assert.deepEqual([view.scrollX, view.scrollY], [0, 1000]);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a scroll in flight ends with the guide, and a guide that has gone scrolls nothing", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const { guide, cleanup } = mountedGuide();
+  const target = at(1000);
+
+  guide.bringIntoView(target, SMOOTH);
+  frame();
+  const reached = view.scrollY;
+  assert.ok(reached > 100 && reached < 1000, String(reached));
+  cleanup();
+  assert.equal(pending() + view.count(), 0);
+  frame();
+  assert.equal(view.scrollY, reached);
+
+  target.scrolledWith = null;
+  guide.bringIntoView(target, SMOOTH);
+  assert.equal(target.scrolledWith, null);
+  assert.equal(view.scrollY, reached);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a setup that throws after starting a scroll leaves the page where it was", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const failure = new Error("The fragment is broken");
+  const mount = defineMount(({ bringIntoView }) => {
+    bringIntoView(at(1000), SMOOTH);
+    throw failure;
+  });
+
+  assert.throws(() => mount(new FakeElement(), {}), failure);
+  assert.equal(pending() + view.count(), 0);
+  frame();
+  assert.equal(view.scrollY, 100);
+});
+
+test("a second scroll replaces the one in flight", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const { guide } = mountedGuide();
+
+  guide.bringIntoView(at(1000), SMOOTH);
+  frame();
+  const listeners = view.count();
+  guide.bringIntoView(at(400), SMOOTH);
+  assert.equal(pending(), 1);
+  assert.equal(view.count(), listeners);
+  frame(2000);
+  assert.equal(view.scrollY, 400);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("the reader's own input ends a scroll in flight", () => {
+  for (const input of ["wheel", "pointerdown", "keydown"]) {
+    const { view, frame, at, pending } = scrollingPage();
+    const { guide } = mountedGuide();
+
+    guide.bringIntoView(at(1000), SMOOTH);
+    frame();
+    const reached = view.scrollY;
+    view.emit(input);
+    assert.equal(pending() + view.count(), 0, input);
+    frame();
+    assert.equal(view.scrollY, reached, input);
+  }
+});
+
+test("a scroll in flight gives way to anything else that moves the page", () => {
+  const { view, frame, at, pending } = scrollingPage();
+  const { guide } = mountedGuide();
+
+  guide.bringIntoView(at(1000), SMOOTH);
+  frame();
+  view.scrollY = 3000;
+  frame();
+  assert.equal(view.scrollY, 3000);
+  assert.equal(pending() + view.count(), 0);
+});
+
+test("a browser that jumps instead of scrolling smoothly is left alone", () => {
+  const { view, at, pending } = scrollingPage({ smooth: false });
+  const { guide } = mountedGuide();
+  const target = at(1000);
+
+  guide.bringIntoView(target, SMOOTH);
+  assert.deepEqual(target.scrolledWith, SMOOTH);
+  assert.equal(view.scrollY, 1000);
+  assert.equal(pending() + view.count(), 0);
+});
+
 const purgeRoot = ({
   sections = ["start", "symptoms"],
   symptoms = 1,

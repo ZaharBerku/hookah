@@ -3,7 +3,7 @@ import { defineMount } from "../mount";
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 const NARROW_SCREEN = "(max-width: 767px)";
 
-export const mount = defineMount(({ root, signal }) => {
+export const mount = defineMount(({ root, signal, bringIntoView }) => {
   const find = <T extends Element>(selector: string): T => {
     const element = root.querySelector<T>(selector);
     if (!element) throw new Error(`The guide has no ${selector}`);
@@ -44,7 +44,7 @@ export const mount = defineMount(({ root, signal }) => {
       if (!answer) return;
       answer.mode.checked = answer.ball.checked = true;
       answer.mode.focus({ preventScroll: true });
-      diagram.scrollIntoView({
+      bringIntoView(diagram, {
         behavior: reduced.matches ? "instant" : "smooth",
         block: window.matchMedia(NARROW_SCREEN).matches ? "start" : "center"
       });

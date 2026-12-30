@@ -272,3 +272,19 @@ test("runtime code holds no page text and reaches nothing outside its guide", ()
     ).sort()
   );
 });
+
+test("a runtime never scrolls the page itself", () => {
+  const scrolling = [
+    "scrollIntoView",
+    "scrollTo",
+    "scrollBy",
+    "scrollingElement"
+  ];
+  for (const id of GUIDE_IDS) {
+    const file = join("guides", id, "runtime.ts");
+    const code = read(file);
+    for (const word of scrolling) {
+      assert.ok(!code.includes(word), `${word} in ${file}`);
+    }
+  }
+});

@@ -776,7 +776,7 @@ function isKey(key: string | undefined): key is Key {
   return keys.some((item) => item === key);
 }
 
-export const mount = defineMount(({ root, strings, signal }) => {
+export const mount = defineMount(({ root, strings, signal, bringIntoView }) => {
   const missing = (name: string): never => {
     throw new Error("The guide has no " + name);
   };
@@ -914,7 +914,7 @@ export const mount = defineMount(({ root, strings, signal }) => {
     paused: reduced.matches
   };
   function shift(target: HTMLElement) {
-    target.scrollIntoView({
+    bringIntoView(target, {
       behavior: reduced.matches ? "instant" : "smooth",
       block: "start"
     });

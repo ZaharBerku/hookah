@@ -30,6 +30,11 @@ export class FakeElement extends FakeTarget {
   dataset = {};
   found = new Map();
   top = 0;
+  ownerDocument = {
+    get defaultView() {
+      return globalThis.window;
+    }
+  };
   classList = { add: (name) => this.classes.add(name) };
   constructor(props = {}) {
     super();

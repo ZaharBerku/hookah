@@ -50,7 +50,8 @@ const vectors = [
 ];
 const slots = [[1], [2], [3, 4], [6], [7], [8]];
 
-export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
+export const mount = defineMount((guide) => {
+  const { root, strings, signal, onCleanup, bringIntoView } = guide;
   const find = <T extends Element = HTMLElement>(
     selector: string,
     parent: Element = root
@@ -366,8 +367,8 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     pausedDirection = autoDirection;
     update();
   }
-  function scrollToStart(target: HTMLElement) {
-    target.scrollIntoView({
+  function moveToStart(target: HTMLElement) {
+    bringIntoView(target, {
       behavior: motion.matches ? "instant" : "smooth",
       block: "start"
     });
@@ -375,7 +376,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   function keepVisible() {
     const bounds = simulator.getBoundingClientRect();
     if (bounds.top < -10 && bounds.bottom > -230 && mobile.matches)
-      scrollToStart(simulator);
+      moveToStart(simulator);
   }
   function setStage(next: number, instant = false) {
     stop();
@@ -475,7 +476,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   );
   function focusModel() {
     simulator.focus({ preventScroll: true });
-    scrollToStart(mobile.matches ? simulator : hero);
+    moveToStart(mobile.matches ? simulator : hero);
   }
   challenge.addEventListener(
     "click",

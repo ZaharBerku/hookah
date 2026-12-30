@@ -195,7 +195,7 @@ export class CartPromo {
     let retained = added;
     const current = () =>
       retained > 0 &&
-      this.users > 0 &&
+      (!this.input || this.users > 0) &&
       this.revision === revision &&
       personal.sessionVersion === version &&
       !personal.error &&

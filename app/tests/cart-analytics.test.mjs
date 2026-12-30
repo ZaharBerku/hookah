@@ -1373,7 +1373,7 @@ function pricedLine(quantity, unitKop = 12345) {
   };
 }
 
-async function personalCounter(t, surface, promo = false) {
+async function personalCounter(t, surface, promo = false, connectPromo = true) {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const quotes = [];
   const code = Promise.withResolvers();
@@ -1408,7 +1408,7 @@ async function personalCounter(t, surface, promo = false) {
   window.addEventListener = window.removeEventListener = () => {};
   doc.buy(coal.attributes);
   await doc.cart.refetchProductsInTheCart();
-  openDocuments.push(doc.cart.promo.connect());
+  if (connectPromo) openDocuments.push(doc.cart.promo.connect());
   await setImmediate();
   const disconnect = doc.cart.personal.connect("buyer", null);
   openDocuments.push(disconnect);
@@ -1433,6 +1433,24 @@ async function personalCounter(t, surface, promo = false) {
     }
   };
 }
+
+test("personal additions without a code only need the personal price subscription", async (t) => {
+  const { counter, advance, quotes, events } = await personalCounter(
+    t,
+    "cart_page",
+    false,
+    false
+  );
+  counter().increase();
+  await advance(180);
+  assert.deepEqual(events(), []);
+  quotes[1]();
+  await setImmediate();
+  assert.deepEqual(
+    events().map(({ value }) => value),
+    [65.37]
+  );
+});
 
 for (const [surface, promo] of [
   ["cart_page", false],

@@ -200,16 +200,15 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     }
     return found;
   };
-  const findAll = <T extends HTMLElement = HTMLElement>(selector: string) =>
-    select<T>(selector, HTML);
-  const find = <T extends HTMLElement = HTMLElement>(selector: string) =>
-    findAll<T>(selector)[0];
-  const drawnAll = (selector: string) =>
-    select<SVGElement>(`${DRAWING} ${selector}`, SVG);
-  const drawn = (selector: string) => drawnAll(selector)[0];
-  // What the stylesheet marks as live has to be driven, all of it, each node in one role.
+  // A node the guide drives has one role: a second lookup that gives it stops the mount.
   const claimed = new Set<Element>();
-  const only = (selector: string, driven: readonly Element[]) => {
+  const drive = <T extends Element>(
+    selector: string,
+    namespace: string,
+    single = false
+  ) => {
+    const found = select<T>(selector, namespace);
+    const driven = single ? found.slice(0, 1) : found;
     for (const node of driven) {
       if (claimed.has(node)) {
         throw new Error(
@@ -218,6 +217,18 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
       }
       claimed.add(node);
     }
+    return driven;
+  };
+  const findAll = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    drive<T>(selector, HTML);
+  const find = <T extends HTMLElement = HTMLElement>(selector: string) =>
+    drive<T>(selector, HTML, true)[0];
+  const drawnAll = (selector: string) =>
+    drive<SVGElement>(`${DRAWING} ${selector}`, SVG);
+  const drawn = (selector: string) =>
+    drive<SVGElement>(`${DRAWING} ${selector}`, SVG, true)[0];
+  // What the stylesheet marks as live has to be driven, all of it.
+  const only = (selector: string, driven: readonly Element[]) => {
     for (const node of root.querySelectorAll(selector)) {
       if (!driven.includes(node)) {
         throw new Error(
@@ -303,7 +314,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   const diagnose = push(".modes #diagnose");
   const panel = find("#control-panel");
   const model = find('#model[tabindex="-1"]');
-  const [svg] = select<SVGSVGElement>(DRAWING, SVG);
+  const [svg] = drive<SVGSVGElement>(DRAWING, SVG);
   const airSummary = drawn("#air-desc");
   const waterHandle = drawn("#handle");
   const bubbles = drawn("#bubbles");
@@ -429,7 +440,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     if (hash.length < 2 || link.getAttribute("href") !== hash) {
       throw new Error('The guide has no href="#…" on a .toc a');
     }
-    return find(`#${CSS.escape(hash.slice(1))}`);
+    return select<HTMLElement>(`#${CSS.escape(hash.slice(1))}`, HTML)[0];
   });
 
   const texts = strings as Strings;

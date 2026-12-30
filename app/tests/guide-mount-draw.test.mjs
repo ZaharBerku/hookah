@@ -580,8 +580,8 @@ const swapped = (part, other) => {
 };
 
 const failsWhole = async (t, cases) => {
-  for (const [markup, expected, prepare] of cases) {
-    await t.test(String(expected), () => {
+  for (const [markup, expected, prepare, title = String(expected)] of cases) {
+    await t.test(title, () => {
       const { root, listeners } = open(markup);
       prepare?.(root);
       const before = registered;
@@ -1054,10 +1054,11 @@ test("a draw fragment with one node where it drives two fails whole", async (t) 
   };
   const twice = (node, selector) =>
     `single use for its ${node} among ${selector}`;
-  const lines = ".leaders path, .leaders circle";
   await failsWhole(t, [
-    [shared("path"), twice("path", lines)],
-    [shared("circle"), twice("circle", lines)],
+    ...["path", "circle"].map((kind) => [
+      shared(kind),
+      twice(kind, `${drawing} .leaders ${kind}.valve-tag`)
+    ]),
     [
       dropped(leader("path", "hose"))
         .replace('<g class="targets"', '<g class="targets leaders"')
@@ -1065,25 +1066,141 @@ test("a draw fragment with one node where it drives two fails whole", async (t) 
           '<path data-part="hose"',
           '<path class="hose-tag" data-part="hose"'
         ),
-      twice("path", "[data-part]")
+      twice("path", target("hose"))
     ],
     [
       dropped(shape),
-      twice("rect", "[data-part]"),
+      twice("rect", target("valve")),
       answering(target("valve"), target("bowl"))
     ],
     [
       dropped(name),
-      twice("button", ".tag"),
+      twice("button", '.tag[data-change="valve"]'),
       answering('.tag[data-change="valve"]', '.tag[data-change="bowl"]')
     ],
     [
       dropped(mark),
-      twice("g", ".focus"),
+      twice("g", `${drawing} g.focus[data-focus="valve"]`),
       answering(
         `${drawing} g.focus[data-focus="valve"]`,
         `${drawing} g.focus[data-focus="bowl"]`
       )
     ]
   ]);
+});
+
+test("a draw fragment with one element in two roles fails whole", async (t) => {
+  const give = (node, attributes) => {
+    for (const [name, value] of Object.entries(attributes)) {
+      node.attributes.set(name, value);
+      if (name === "id") node.id = value;
+      if (name === "class") node.classes.add(value);
+      if (name.startsWith("data-")) node.dataset[name.slice(5)] = value;
+    }
+  };
+  const one = (root, selector) => {
+    const node = root.querySelector(selector);
+    assert.ok(node, selector);
+    return node;
+  };
+  // The element at `kept` gets what makes it the other one too; the other one goes, or gives its place.
+  const both =
+    (kept, attributes, gone, place = false) =>
+    (root) => {
+      const node = one(root, kept);
+      const other = gone && one(root, gone);
+      if (place) {
+        node.remove();
+        const { parent } = other;
+        parent.children[parent.children.indexOf(other)] = node;
+        node.parent = parent;
+        other.parent = null;
+      } else other?.remove();
+      give(node, attributes);
+    };
+  const example = { class: "example", "data-case": "hose" };
+  const name = '.tag[data-change="bowl"]';
+  const twice = (node, selector) =>
+    `single use for its ${node} among ${selector}`;
+  const pairs = [
+    [
+      "a name of a part and a mode",
+      both(name, { id: "diagnose" }, "#diagnose", true),
+      twice("button", name)
+    ],
+    [
+      "a name of a part and a question button",
+      both(name, { id: "previous" }, "#previous", true),
+      twice("button", name)
+    ],
+    [
+      "a name of a part and an example",
+      both(name, example),
+      twice("button", ".example")
+    ],
+    [
+      "a mode and an example",
+      both("#simulate", example),
+      twice("button", ".example")
+    ],
+    [
+      "a question button and an example",
+      both("#try-it", example),
+      twice("button", ".example")
+    ],
+    [
+      "a switch and the pause",
+      both(
+        '#settings input[name="hose"]',
+        { id: "pause-motion" },
+        "#pause-motion"
+      ),
+      twice("input", "input#pause-motion")
+    ],
+    [
+      "the water marker and a mark",
+      both(
+        "#handle",
+        { class: "focus", "data-focus": "stem" },
+        '.focus[data-focus="stem"]'
+      ),
+      twice("g", `${drawing} g.focus[data-focus="stem"]`)
+    ],
+    [
+      "the air path of the flask and the path around the water",
+      both("#chamber", { class: "bypass-water" }),
+      twice("path", `${drawing} .bypass-water path`)
+    ],
+    [
+      "the valve ball and a leader dot",
+      both(".leaders circle.valve-tag", { class: "valve-ball" }, ".valve-ball"),
+      twice("circle", `${drawing} .leaders circle.valve-tag`)
+    ],
+    [
+      "the resistance word and a bar",
+      both(".bars i", { id: "resistance" }, "#resistance"),
+      twice("i", ".bars i")
+    ],
+    [
+      "the lab and the panel",
+      (root) => {
+        one(root, ".lab").classes.delete("lab");
+        give(one(root, "#control-panel"), { class: "lab" });
+      },
+      twice("div", "#control-panel")
+    ]
+  ];
+  await failsWhole(
+    t,
+    pairs.map(([title, prepare, expected]) => [html, expected, prepare, title])
+  );
+});
+
+test("a contents link may lead to an element the draw guide drives", () => {
+  const { root, at } = open(
+    swapped('<a href="#heat">', '<a href="#control-panel">')
+  );
+  mount(root, strings);
+  assert.equal(root.classes.has("enhanced"), true);
+  assert.ok(at('.toc a[href="#control-panel"]'));
 });

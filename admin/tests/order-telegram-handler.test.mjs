@@ -269,6 +269,7 @@ test("free notes with leading controls stay silent on captions, edits and redeli
   for (const text of [
     "📦 відправлено о 14:30", "📦 не відправлено", "✅ ще не отримано", "🚫 2шт", "🚫 нема нічого",
     "🚫 2 банки нема", "➖ 1 не видаляй", "💳 не оплачено", "💳 ні, чекаю", "💸 200 грн за колбу", "💸↩️ пізніше",
+    "➖ 1 клієнт відмовився", "🚫 1 нема",
     "❌ 3 дні не бере трубку", "👌 передзвоню", "🔄 чекаю", "✅ 💳", "📦 ✅", "➕ 1 завтра", "➖ 2\n✅",
   ]) {
     const note = commentOn(order, "photo-comment", { caption: text });
@@ -979,12 +980,21 @@ test("➖ 3 х1 returns one unit and ➕ 3 takes it back", async () => {
   );
 });
 
-for (const [receipt, metadata] of [
+for (const [receipt, metadata, control = "➖ 1", historicalText] of [
   ["current", false], ["missing flag", false], ["current", true], ["missing flag", true], ["missing decision", true],
+  ["missing flag", false, "➖ 1", "➖ 1 клієнт відмовився"],
+  ["missing flag", true, "➖ 1", "➖ 1 клієнт відмовився"],
+  ["missing decision", false, "➖ 1", "➖ 1 клієнт відмовився"],
+  ["missing decision", true, "➖ 1", " ➖️ №1️⃣ клієнт відмовився"],
+  ["missing flag", false, "🚫 1", "🚫 1 нема"],
+  ["missing flag", true, "🚫 1", "🚫 1 нема"],
+  ["missing decision", false, "🚫 1", "🚫 1 нема"],
+  ["missing decision", true, "🚫 1", "🚫️, #１ нема"],
 ]) {
-  test(`an edit of an item command that emptied the order cannot reopen it (${receipt}, metadata: ${metadata})`, async () => {
+  const source = historicalText ? `${control} with a note, ` : "";
+  test(`an edit of an item command that emptied the order cannot reopen it (${source}${receipt}, metadata: ${metadata})`, async () => {
     const order = await itemOrder([1]);
-    const original = say(order, "➖ 1");
+    const original = say(order, control);
     assert.equal(await handle(original), "changed");
     assert.equal(await f.statusOf(order), CANCELLED);
     const messageId = original.message.message_id;
@@ -994,8 +1004,10 @@ for (const [receipt, metadata] of [
     if (receipt !== "current") {
       if (receipt === "missing flag") delete commandState.decision.emptied;
       else delete commandState.decision;
-      await strapi.db.query(ORDER_COMMENT_UID).update({ where: { id }, data: { commandState } });
+      original.message.text = historicalText ?? control;
+      await strapi.db.query(ORDER_COMMENT_UID).update({ where: { id }, data: { commandState, text: original.message.text } });
     }
+    if (control === "🚫 1" && metadata) await f.setStock(order.at(1), 5);
     const before = await snapshotOf(order);
     client.calls.length = 0;
     orderUpdates.length = 0;
@@ -1012,6 +1024,24 @@ for (const [receipt, metadata] of [
     if (metadata) assert.deepEqual(saved.commandState.decision, decision);
     assert.deepEqual((await commentRow(messageId)).commandState.decision, decision);
     assert.deepEqual(replies(), []);
+  });
+}
+
+for (const control of ["❌", "🚫"]) {
+  test(`a legacy manual cancellation by ${control} still allows an authorized status correction`, async () => {
+    const order = await itemOrder([1]);
+    const original = say(order, control);
+    assert.equal(await handle(original), "changed");
+    assert.equal(await f.statusOf(order), CANCELLED);
+    if (control === "🚫") await f.setStock(order.at(1), 5);
+    const { id, commandState } = await commentRow(original.message.message_id);
+    delete commandState.decision;
+    await strapi.db.query(ORDER_COMMENT_UID).update({ where: { id }, data: { commandState } });
+    await handle(editOf(original, control, 100004, 1), makeHandler());
+    assert.equal(await handle(editOf(original, "🔄", 100005, 2), makeHandler()), "changed");
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.equal(await f.isReserved(order), true);
+    assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
   });
 }
 

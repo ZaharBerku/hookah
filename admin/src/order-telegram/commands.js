@@ -46,6 +46,17 @@ const asciiDigit = (char) => {
 const normalizeDigits = (text) =>
   text.replace(KEYCAP, "$1").replace(KEYCAP_TEN, "10").replace(UNICODE_DIGIT, asciiDigit);
 
+// Older item cancellations could include a note after the position. Only inspect committed receipts.
+const wasItemCancellation = (statusSet, text) => {
+  if (statusSet !== STATUS.cancelled || !text) return false;
+  const original = text.trimStart();
+  const emoji = [REMOVE_CLIENT, REMOVE_SUPPLIER].find((symbol) => original.startsWith(symbol));
+  if (!emoji) return false;
+  const rest = original.slice(emoji.length).replace(VARIATION_SELECTOR, "").replace(/^[\s,]+/, "");
+  const position = Number(POSITION.exec(normalizeDigits(rest))?.[1]);
+  return Number.isSafeInteger(position) && position > 0;
+};
+
 function productOf(url) {
   try {
     if (/\\|:\/\//.test(url.slice(url.indexOf("://") + 3))) return null;
@@ -168,4 +179,4 @@ const classifyComment = (text) => {
 const parseComment = (text) => classifyComment(text).command;
 const eventCommand = ({ tracking, rejection, described }) => tracking ?? rejection ?? parseComment(described.text);
 
-module.exports = { classifyComment, eventCommand, parseComment };
+module.exports = { classifyComment, eventCommand, parseComment, wasItemCancellation };

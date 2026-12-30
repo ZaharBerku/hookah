@@ -4,7 +4,7 @@ const { randomBytes, randomUUID } = require("node:crypto");
 const { senderOf } = require("../telegram/sender");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID } = require("./content-types");
 const { formatTime } = require("./status");
-const { parseComment } = require("./commands");
+const { parseComment, wasItemCancellation } = require("./commands");
 
 const MEDIA_KINDS = [
   "photo",
@@ -144,7 +144,9 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, unc
     const committedDecision = () => {
       if (!row[c.statusSet]) return saved?.decision;
       const decision = saved?.decision ?? { at: storedAt || new Date(row[c.sentAt]).getTime(), updateId: saved?.updateId };
-      if (!storedAt && !decision.emptied && parseComment(previousText)?.type === "items") decision.emptied = true;
+      if (!storedAt && decision.emptied == null && wasItemCancellation(row[c.statusSet], previousText)) {
+        decision.emptied = true;
+      }
       return decision;
     };
     const outdated = (incomingAt > 0 && saved?.outcome === "tracking") ||

@@ -86,8 +86,8 @@ const AMOUNT = 'input[name="amount"]';
 const DIFFUSER = 'input[name="mode"][value="diffuser"]';
 const TUBE = 'input[name="mode"][value="plain"]';
 
-const openPage = () => {
-  const view = installPage();
+const openPage = (page) => {
+  const view = installPage(page);
   const frames = new Map();
   let last = 0;
   view.innerWidth = 1440;
@@ -166,6 +166,17 @@ test("the water runtime starts from the level of the fragment", () => {
   assert.equal(at("#bubbles").children.length, 30);
   assert.equal(frames.size, 0);
   assert.equal(view.count(), 0);
+});
+
+test("water marks the section a contents link opened in a low window", () => {
+  openPage({ innerHeight: 300, guideTop: "80px" });
+  const { root, found, at } = waterRoot();
+  at("#guide").top = 110;
+  mount(root, {})();
+  assert.deepEqual(
+    found.get(".toc a").map((link) => link.attributes.has("aria-current")),
+    [false, true]
+  );
 });
 
 test("every depth has its own explanation", () => {

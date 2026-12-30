@@ -183,6 +183,20 @@ test("assembly preserves the build stage across a quiz and releases a live drag 
   assert.equal(count(), 0);
 });
 
+test("assembly marks the section a contents link opened in a low window", () => {
+  const { root } = fragment({ innerHeight: 360, guideTop: "80px" });
+  const next = new FakeElement({ hash: "#how" });
+  root.found.get(".toc a").push(next);
+  root.found.set("#how", [new FakeElement({ top: 110 })]);
+  const cleanup = mount(root, strings);
+  assert.equal(next.attributes.get("aria-current"), "location");
+  assert.equal(
+    root.querySelector(".toc a").attributes.has("aria-current"),
+    false
+  );
+  cleanup();
+});
+
 test("a step on a phone brings back a diagram whose top is under the site header", () => {
   for (const [top, guideTop, moved] of [
     [40, "80px", true],

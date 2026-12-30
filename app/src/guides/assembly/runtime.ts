@@ -632,10 +632,11 @@ export const mount = defineMount((guide) => {
       );
   }
   function highlight() {
+    const start = viewTop();
+    const line = start + (window.innerHeight - start) * 0.3;
     let current = menu[0];
     for (const item of menu)
-      if (item.section.getBoundingClientRect().top <= window.innerHeight * 0.3)
-        current = item;
+      if (item.section.getBoundingClientRect().top <= line) current = item;
     if (root.getBoundingClientRect().bottom < window.innerHeight + 3)
       current = menu[menu.length - 1];
     for (const item of menu) {

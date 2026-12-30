@@ -565,6 +565,30 @@ const purgeRoot = ({
   return { root, finder, buttons, links, at };
 };
 
+test("purge marks the section a contents link opened in a low window", () => {
+  installPage({ innerHeight: 320, guideTop: "80px" });
+  const { root, links, at } = purgeRoot();
+  at("symptoms").top = 110;
+  mountPurge(root, {})();
+  assert.deepEqual(
+    links.map((link) => link.attributes.has("aria-current")),
+    [false, true]
+  );
+});
+
+test("purge takes the next section 180 px below the site header at most", () => {
+  for (const [top, marked] of [
+    [260, true],
+    [261, false]
+  ]) {
+    installPage({ innerHeight: 1000, guideTop: "80px" });
+    const { root, links, at } = purgeRoot();
+    at("symptoms").top = top;
+    mountPurge(root, {})();
+    assert.equal(links[1].attributes.has("aria-current"), marked, `${top}`);
+  }
+});
+
 test("the purge runtime marks the section in view, answers a symptom and leaves nothing behind", () => {
   const view = installPage();
   const { root, finder, buttons, links, at } = purgeRoot();

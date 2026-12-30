@@ -74,7 +74,7 @@ function mount(t, storage = new Map(), screen = "detail") {
     }
   });
   const { useOrderView } = load(resolve(src, "hooks/useOrderView.ts"));
-  const render = (orderRef = ref) => {
+  const render = (orderRef = ref, sessionVersion = "v") => {
     if (screen === "detail")
       return runner.render(() => useOrderView(orderRef, "v"));
     const page = {};
@@ -84,7 +84,7 @@ function mount(t, storage = new Map(), screen = "detail") {
           const { OrderDialog } = load(
             resolve(src, "componets/organisms/OrderDialog/index.tsx")
           );
-          return OrderDialog({ orderRef, sessionVersion: "v" });
+          return OrderDialog({ orderRef, sessionVersion });
         }
         const { OrderHistory } = load(
           resolve(src, "componets/organisms/OrderHistory/index.tsx")
@@ -161,8 +161,8 @@ function mountBuyer(t) {
     "@/componets/atoms/Button": { Button: "button" }
   })(resolve(src, "componets/organisms/OrderDialog/OrderProposal.tsx"));
   const focus = [];
-  function render() {
-    const dialog = page.render();
+  function render(orderRef, sessionVersion) {
+    const dialog = page.render(orderRef, sessionVersion);
     const buttons = {};
     const messages = [];
     if (dialog.proposal)
@@ -246,6 +246,39 @@ for (const decision of ["accept", "cancel"]) {
       assert.equal(render().data, undefined);
     }
   );
+}
+
+for (const event of ["logout", "hide", "order", "session", 403, 429]) {
+  test("a pending decision receipt disappears on " + event, async (t) => {
+    const page = mountBuyer(t);
+    const { requests, render } = page;
+    await requests[0].reply(offered);
+    const done = render().buttons.acceptAmount();
+    await requests[1].reply({
+      outcome: { accepted: true },
+      view: { ref, revision: 4 }
+    });
+    await done;
+    await requests[2].reply({}, 503);
+    assert.deepEqual(render().messages, ["offerAccepted"]);
+    render().failure.retry();
+    const next = () =>
+      render(
+        event === "order" ? "B".repeat(43) : ref,
+        event === "session" ? "new" : "v"
+      );
+    if (typeof event === "number") await requests[3].reply({}, event);
+    if (event === "logout") page.change("logout");
+    if (event === "hide") page.visibility("hidden");
+    assert.equal(next().proposal, undefined);
+    if (typeof event === "string") {
+      assert.ok(requests[3].signal.aborted);
+      await requests[3].reply({ ...offered, revision: 4 });
+    }
+    assert.equal(next().data, undefined);
+    assert.deepEqual(next().messages, []);
+    assert.deepEqual(next().buttons, {});
+  });
 }
 
 test("an uncertain decision gets a fresh read without a success notice", async (t) => {

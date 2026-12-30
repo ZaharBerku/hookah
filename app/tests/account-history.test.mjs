@@ -260,6 +260,29 @@ test("a failed request stays visible after the next rights check", async (t) => 
 
 for (const action of ["request", "attach"]) {
   test(
+    action + " success and a failed refresh retry only the read",
+    async (t) => {
+      const page = mount(t);
+      const acknowledgement = action === "request" ? /requested/ : /attached/;
+      await page.requests[0].reply({ ...empty, eligible: [card] });
+      page.press(action);
+      await page.requests[1].reply({ accepted: true });
+      await page.requests[2].reply({ error: "UNAVAILABLE" }, 503);
+      assert.match(page.rendered(), acknowledgement);
+      assert.match(page.rendered(), /error/);
+      assert.doesNotMatch(page.rendered(), /17/);
+      page.press("retry");
+      assert.equal(page.requests[3].url, "/api/account/history/read");
+      await page.requests[3].reply(empty);
+      assert.match(page.rendered(), acknowledgement);
+      assert.doesNotMatch(page.rendered(), /error|17/);
+      assert.equal(page.requests.length, 4);
+      page.changes.applyAccountChange("logout");
+      assert.doesNotMatch(page.rendered(), acknowledgement);
+    }
+  );
+
+  test(
     action + " limit survives successful background reads until a new action",
     async (t) => {
       const page = mount(t);

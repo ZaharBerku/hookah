@@ -92,7 +92,7 @@ function registerCustomerRoutes(strapi) {
         ctx.set("Cache-Control", "private, no-store");
         const staffId = ctx.state.user?.id;
         if (!staffId) return ctx.forbidden();
-        if (!enabled(strapi) || !portalEnabled(strapi)) return ctx.notFound();
+        if (!portalEnabled(strapi) || (name !== "order-money" && !enabled(strapi))) return ctx.notFound();
         const ability = ctx.state.userAbility;
         const manager = {
           strapi, staffId, ability, canRead: ability.can(READ), canReview: ability.can(ARCHIVE),

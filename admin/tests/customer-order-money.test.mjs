@@ -137,6 +137,96 @@ test("only permitted managers can record exact partial payments, actual costs an
   assert.equal((await ledger(order)).length, 4);
 });
 
+for (const split of [false, true]) {
+  test("account shutdown preserves authorized fulfillment of the " + (split ? "split" : "fixed") + " sale", async () => {
+    const { adminClient } = await import("./support/strapi.mjs");
+    const { ORDER_UID } = await import("./order-fixtures.mjs");
+    const { strapi } = app;
+    const sale = split ? await (await packingBasket(app)).reserve() : await saleFixture(app, "cost");
+    const { order, buyer, token, draft } = sale;
+    const { documentId } = order;
+    const { receipt, ref } = await draft.submit();
+    const owner = await app.right(order);
+    const total = split ? 83500 : 132050;
+    const refund = split ? 3500 : 1223;
+    const fields = ["order", "orderStatus", "paid", "refund"];
+    const actor = async (name, readable, payments = true) => {
+      const roles = strapi.service("admin::role");
+      const role = await roles.create({ name: name + (split ? " split" : " fixed"), description: "" });
+      const grants = readable.length ? [{
+        subject: ORDER_UID, action: "plugin::content-manager.explorer.read", properties: { fields: readable }, conditions: [],
+      }] : [];
+      const action = payments ? "admin::customer-account.payments" : "admin::customer-account.read";
+      await roles.assignPermissions(role.id, [...grants, { action, subject: null, properties: {}, conditions: [] }]);
+      return adminClient(strapi, app.url, { role: role.id });
+    };
+    const manager = await actor("Payments", fields);
+    const restricted = [await actor("Directory", fields, false), await actor("No read permission", [])];
+    for (const missing of fields) {
+      restricted.push(await actor("Without " + missing, fields.filter((field) => field !== missing)));
+    }
+    const inspect = () => app.staff("order-money", { documentId }, manager);
+    if (split) {
+      await sale.record(1, sale.split);
+      assert.equal((await sale.decide((await sale.read()).proposal)).status, 200);
+    }
+    const accepted = await inspect();
+    assert.equal(accepted.money.totalKop, total);
+    const flags = ["customer-account.percentEnabled", "customer-account.atCostEnabled", "customer-account.enabled", "order-portal.enabled"];
+    const settings = flags.map((key) => strapi.config.get(key));
+    try {
+      for (const key of flags.slice(0, 2)) strapi.config.set(key, false);
+      assert.deepEqual((await inspect()).money, accepted.money);
+      strapi.config.set("customer-account.enabled", false);
+      const detail = await app.post("query", {
+        kind: "detail", ref, customerSessionDigest: buyer.sessionDigest, sessionVersion: buyer.sessionVersion,
+      }, token);
+      assert.equal(detail.status, 403);
+      assert.deepEqual(detail.body, { error: "ORDER_ACCESS" });
+      assert.equal((await app.admin("claims")).status, 404);
+      assert.equal((await app.admin("search", { query: buyer.email }, manager)).status, 403);
+      assert.deepEqual((await inspect()).money, accepted.money);
+      const payment = { documentId, actionId: "payment-off", expectedRevision: accepted.revision, kind: "payment", amountKop: total };
+      for (const who of restricted) {
+        for (const body of [{ documentId }, payment]) {
+          const denied = await app.admin("order-money", body, who);
+          assert.equal(denied.status, 403);
+          assert.ok(denied.body.data == null);
+        }
+      }
+      const legacy = await app.legacy("+380672310004");
+      assert.equal((await app.admin("order-money", { documentId: legacy.documentId }, manager)).status, 404);
+      if (split) await app.staff("order-money", {
+        documentId, actionId: "check-off", kind: "checkContents", expectedRevision: accepted.revision,
+      }, manager);
+      payment.expectedRevision = (await inspect()).revision;
+      const paid = await app.staff("order-money", payment, manager);
+      assert.equal(paid.money.paidKop, total);
+      const change = {
+        documentId, actionId: "return-off", expectedRevision: paid.revision, kind: "refund",
+        amountKop: refund, ...(split && { packingKop: refund }),
+      };
+      const result = await app.staff("order-money", change, manager);
+      assert.equal(result.money.refundedKop, refund);
+      assert.deepEqual(await app.staff("order-money", change, manager), result);
+      strapi.config.set("order-portal.enabled", false);
+      assert.equal((await app.admin("order-money", { documentId }, manager)).status, 404);
+      assert.equal((await app.admin("order-money", change, manager)).status, 404);
+    } finally {
+      flags.forEach((key, index) => strapi.config.set(key, settings[index]));
+    }
+    const view = await app.post("query", {
+      kind: "detail", ref, customerSessionDigest: buyer.sessionDigest, sessionVersion: buyer.sessionVersion,
+    }, token);
+    assert.equal(view.body.money.totalKop, total);
+    assert.equal(view.body.money.refundedKop, refund);
+    assert.equal(view.body.money.paidKop, total);
+    assert.deepEqual(await app.right(order), owner);
+    assert.deepEqual((await draft.submit()).receipt, receipt);
+    assert.equal((await ledger(order)).filter((entry) => entry.kind === "refund").length, 1);
+  });
+}
+
 test("unapproved prices stop dispatch, payment and final receipts without treating unknown as free", async () => {
   const { order, read } = await saleFixture(app);
   const db = app.strapi.db.query("api::order-pricing.order-pricing");

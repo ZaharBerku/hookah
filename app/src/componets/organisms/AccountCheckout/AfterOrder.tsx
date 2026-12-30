@@ -5,6 +5,7 @@ import { useTranslations } from "next-intl";
 import { type Dispatch, useEffect, useState } from "react";
 
 import { useCustomer } from "@/hooks/useCustomer";
+import { useRequestedFocus } from "@/hooks/useRequestedFocus";
 import {
   type OrderCompletion,
   type OrderDefaults,
@@ -27,6 +28,7 @@ export function AfterOrder({
   const t = useTranslations("Account");
   const [status, setStatus] = useState(result ? "saving" : "offer");
   const [entered, setEntered] = useState(Boolean(details.owner));
+  const focus = useRequestedFocus();
   useEffect(() => {
     if (!result) return;
     let current = true;
@@ -47,7 +49,10 @@ export function AfterOrder({
         type="button"
         full
         className="!text-base"
-        onClick={() => setStatus("review")}
+        onClick={() => {
+          focus.request("review");
+          setStatus("review");
+        }}
       >
         {t("checkout.keep")}
       </Button>
@@ -62,7 +67,13 @@ export function AfterOrder({
         </p>
       )}
       <div className="space-y-1 break-words">
-        <h3 className="font-bold">{t("checkout.review")}</h3>
+        <h3
+          ref={focus.target("review")}
+          tabIndex={-1}
+          className="scroll-mb-32 font-bold"
+        >
+          {t("checkout.review")}
+        </h3>
         <p>
           {patch.name} {patch.lastName}, {patch.phone}
         </p>

@@ -1006,6 +1006,44 @@ test("a late newer profile supersedes the written order defaults, without false 
   assert.equal(await saveOrderDefaults(intent, customer), "stale");
 });
 
+test("only a manual request to review after checkout focuses the new heading", async (t) => {
+  const runner = createHookRunner();
+  t.after(runner.unmount);
+  const { AfterOrder } = createLoader({
+    react: runner.react,
+    "next-intl": { useTranslations: () => (key) => key },
+    "@/componets/atoms/Button": { Button: "button" },
+    "@/hooks/useCustomer": {},
+    "../AccountAuth": { AccountAuth: "auth" }
+  })(resolve(src, "componets/organisms/AccountCheckout/AfterOrder.tsx"));
+  const details = delivery().orderDefaults(
+    { ...initialCheckoutValues, name: "Buyer" },
+    null
+  );
+  const render = (result) =>
+    runner.render(() => AfterOrder({ details, result }));
+  const offer = render();
+  assert.equal(offer.props.children, "checkout.keep");
+  offer.props.onClick();
+  const focused = [];
+  const visit = (node) => {
+    if (node.type === "h3") {
+      assert.equal(node.props.tabIndex, -1);
+      node.props.ref({
+        focus: () => focused.push(node.props.children),
+        scrollIntoView() {}
+      });
+    }
+  };
+  walk(render(), visit);
+  walk(render(), visit);
+  const failed = Promise.resolve("failed");
+  render(failed);
+  await flush();
+  walk(render(failed), visit);
+  assert.deepEqual(focused, ["checkout.review"]);
+});
+
 function addressActions(t, save) {
   const runner = createHookRunner();
   const customer = { status: "ready", profile, save };

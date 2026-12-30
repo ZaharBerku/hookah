@@ -91,13 +91,6 @@ def validate(spec):
                         fail(f"{where}.{loc}.{key} is required")
                 if variant[loc].get("descriptions"):
                     fail(f"{where}.{loc}.descriptions must stay empty; use descriptionMarkdown")
-            if spec["category"] == "pod":
-                try:
-                    discount = float(variant.get("discount") or 0)
-                except (TypeError, ValueError):
-                    fail(f"{where}.discount must be a number")
-                if discount != 0:
-                    fail(f"{where}: pod products cannot have a discount")
             slug = variant["uk"].get("slug")
             if not slug or slug in slugs:
                 fail(f"{where}.uk.slug missing or duplicated: {slug}")
@@ -185,7 +178,7 @@ def main():
             stock = int(variant.get("stock", 0))
             common = {
                 "likes": variant.get("likes") or random_likes(), "price": variant["price"],
-                "discount": "0" if category == "pod" else str(variant.get("discount", "0")),
+                "discount": str(variant.get("discount", "0")),
                 "numberOf": stock, "stockBase": stock, "country": variant.get("country", "Ukraine"),
                 "category": CATEGORIES[category], "brand": spec["brand"],
                 "previewImage": media[variant["previewImage"]],

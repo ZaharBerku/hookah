@@ -1,4 +1,3 @@
-import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import type { InitialProductList } from "@/utils/catalog/filters";
 import {
   calculeteAmountWithDiscount,
@@ -21,9 +20,6 @@ interface ListedProduct {
 const listedProduct = (locale: string, product: unknown) => {
   const attributes = (product as { attributes?: ListedProduct } | null)
     ?.attributes;
-  const category = attributes?.category?.data?.attributes?.name;
-  if ((NO_PROMO_CATEGORIES as readonly string[]).includes(category as string))
-    return null;
   const path = getProductPath(
     attributes as Parameters<typeof getProductPath>[0]
   );

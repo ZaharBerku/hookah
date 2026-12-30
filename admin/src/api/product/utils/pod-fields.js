@@ -7,7 +7,6 @@ const PRODUCT_UID = "api::product.product";
 const POD_CATEGORY = "pod";
 const DEVICE_TYPE = "pod-systemy";
 const CARTRIDGE_TYPE = "kartrydzhi";
-const DISCOUNT_MESSAGE = "Pod products cannot have a discount.";
 const DEVICE_MESSAGE = "Pod devices need battery, power and cartridge volume before publishing.";
 const CARTRIDGE_MESSAGE = "Pod cartridges need resistance, volume and a compatible series before publishing.";
 
@@ -18,7 +17,7 @@ const fail = (path, message) =>
 /** Runs after the publish inside its transaction, so throwing rolls the publish back. */
 const assertPodFields = async (strapi, documentId, locale) => {
   const rows = await strapi.db.query(PRODUCT_UID).findMany({
-    select: ["id", "discount"],
+    select: ["id"],
     where: { documentId, publishedAt: { $notNull: true }, ...localeWhere(locale) },
     populate: {
       category: { select: ["name"] },
@@ -32,7 +31,6 @@ const assertPodFields = async (strapi, documentId, locale) => {
   });
   for (const row of rows) {
     if (row.category?.name !== POD_CATEGORY) continue;
-    if ((Number(row.discount) || 0) !== 0) throw fail(["discount"], DISCOUNT_MESSAGE);
     const pod = row.currentProduct?.pod;
     const slug = row.type?.slugType;
     if (slug === DEVICE_TYPE && !["batteryMah", "powerW", "cartridgeMl"].every((key) => has(pod?.[key]))) {

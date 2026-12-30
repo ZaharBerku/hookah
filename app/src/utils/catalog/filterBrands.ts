@@ -1,10 +1,7 @@
-import { CATALOG_CATEGORIES, NO_PROMO_CATEGORIES } from "./categories";
+import { CATALOG_CATEGORIES } from "./categories";
 import { isUnbranded } from "./unbranded";
 
 const CATEGORIES: readonly string[] = CATALOG_CATEGORIES;
-const SHARED_PAGE_CATEGORIES = CATEGORIES.filter(
-  (category) => !(NO_PROMO_CATEGORIES as readonly string[]).includes(category)
-);
 export const BRAND_FIELD = "brand.slug.in";
 
 export interface FilterBrand {
@@ -45,7 +42,7 @@ export const brandFiltersForPage = (
   return {
     products: {
       category: {
-        name: category ? { eq: category } : { in: SHARED_PAGE_CATEGORIES }
+        name: category ? { eq: category } : { in: CATEGORIES }
       },
       ...(type ? { type: { slugType: { eq: type } } } : {}),
       ...(subtype ? { subtype: { slug: { eq: subtype } } } : {})

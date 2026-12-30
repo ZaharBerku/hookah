@@ -151,7 +151,7 @@ export const LISTS_PAGE_TAG = "catalog:lists";
 /** Listings across categories; a stock change can alter which products they show. */
 export const STOCK_LISTS_PAGE_TAG = "catalog:lists:stock";
 
-/** Lists of products in stock across the promo categories. */
+/** Home, top, new and discounted product lists. */
 export const PROMO_LISTS_PAGE_TAG = "catalog:lists:promo";
 
 export const PROMO_LIST_PAGE_TAGS = [LISTS_PAGE_TAG, PROMO_LISTS_PAGE_TAG];

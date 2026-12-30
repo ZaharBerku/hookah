@@ -2,7 +2,7 @@
 
 const { errors } = require("@strapi/utils");
 const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("./order-limits");
-const { NO_PROMO_CATEGORIES, costTerms, costOrderItems, costQuote } = require("./order-cost");
+const { costTerms, costOrderItems, costQuote } = require("./order-cost");
 
 const PRODUCT_UID = "api::product.product";
 const PROMOCODE_UID = "api::promocode.promocode";
@@ -305,10 +305,8 @@ const percentQuote = (promo) => ({
 
 const buildOrderItems = (items, promocode) =>
   items.map(({ product, quantity }) => {
-    const noPromo = NO_PROMO_CATEGORIES.has(product.category?.name);
-    const productDiscount = noPromo ? 0 : Number(product.discount) || 0;
-    const applyPromocode =
-      !noPromo && promocode && promocode.categories.has(product.category?.name);
+    const productDiscount = Number(product.discount) || 0;
+    const applyPromocode = promocode?.categories.has(product.category?.name);
     return {
       id: product.id,
       compositeId: product.compositeId,
@@ -397,10 +395,7 @@ const priceOrder = async (strapi, name, rawItems, { preview = false, trx, person
     if (shortages.length) throw outOfStockError(shortages);
   }
   const amount = items.reduce(
-    (sum, { product, quantity }) =>
-      NO_PROMO_CATEGORIES.has(product.category?.name)
-        ? sum
-        : sum + Math.floor(Number(product.price) * quantity),
+    (sum, { product, quantity }) => sum + Math.floor(Number(product.price) * quantity),
     0
   );
   const promo = personal && !name ? null : await resolvePromocode(strapi, name, amount, options);
@@ -440,7 +435,7 @@ const prepareOrderData = async (strapi, data, trx, pricing) => {
 };
 
 module.exports = {
-  PRODUCT_UID, NO_PROMO_CATEGORIES, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
+  PRODUCT_UID, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
   toInteger, invalidOrder, validateColumnLimits, normalizeItems, parseOrderItems, describeItems, shortageError,
   availableItems, priceAddedItems, prepareOrderData, quotePromocode, priceOrder, buildOrderItems,
 };

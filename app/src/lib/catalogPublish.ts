@@ -23,7 +23,6 @@ import { fetchCatalog } from "@/lib/catalogTransport";
 import { incrementalCacheOf } from "@/lib/nextStore";
 import { PublishError, publishErrorCode, purgePageTags } from "@/lib/pagePurge";
 import { invalidateSitemap } from "@/lib/sitemapSnapshot";
-import { NO_PROMO_CATEGORIES } from "@/utils/catalog/categories";
 import { parseOdId } from "@/utils/seo/productRoute";
 
 export { PublishError, publishErrorCode };
@@ -133,9 +132,6 @@ export const normalizeChange = (change: CatalogChange = {}): CatalogChange => {
   };
 };
 
-const inPromoLists = (key: string) =>
-  !(NO_PROMO_CATEGORIES as readonly string[]).includes(key.split(":")[0]);
-
 /** Public page tags affected by a change: the products and every page that shows one, listings they can enter or leave, pages derived from their group, or every catalog page. */
 export const pageTagsFor = (change: CatalogChange) => {
   if (change.all || !change.products) return ["catalog"];
@@ -144,8 +140,10 @@ export const pageTagsFor = (change: CatalogChange) => {
     const stock = change.stockLists ?? [];
     tags.clear();
     tags.add(UNBOUNDED_LISTS_PAGE_TAG);
-    if (stock.length) tags.add(STOCK_LISTS_PAGE_TAG);
-    if (stock.some(inPromoLists)) tags.add(PROMO_LISTS_PAGE_TAG);
+    if (stock.length) {
+      tags.add(STOCK_LISTS_PAGE_TAG);
+      tags.add(PROMO_LISTS_PAGE_TAG);
+    }
     for (const key of stock) tags.add(stockListPageTag(key));
     for (const odId of change.stockProducts ?? []) {
       tags.add(productNumberPageTag(odId));

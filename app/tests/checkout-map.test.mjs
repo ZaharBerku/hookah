@@ -122,6 +122,77 @@ test("a city the map picked is written the way the city list writes it", async (
   assert.equal(form.map.options.city.fromMap, true);
 });
 
+const listedVillage = {
+  Present: NOVE_KYIV.label,
+  MainDescription: NOVE_KYIV.name,
+  Area: NOVE_KYIV.area,
+  Ref: NOVE_KYIV.value,
+  DeliveryCity: LVIV.deliveryCity
+};
+
+for (const locale of ["uk", "ru"]) {
+  test(
+    "the map can use a unique settlement label without replacing the branch city in " +
+      locale,
+    async () => {
+      const form = mountForm({
+        locale,
+        phone: locale === "ru",
+        privateLookup: locale === "ru"
+      });
+      form.settlements.push(
+        { ...listedVillage, Ref: LVIV.value, Present: "Namesake" },
+        listedVillage
+      );
+      form.map.options.onSelect(noveDivision);
+      await form.answerLookup({
+        ...noveRecord,
+        Ref: NOVE_BRANCH,
+        Description: noveDivision.name
+      });
+      assert.equal(form.formik.values.city, NOVE_KYIV.label);
+      assert.equal(form.formik.values.selectedCity.value, NOVE_KYIV.value);
+      assert.equal(
+        form.formik.values.selectedCity.deliveryCity,
+        NOVE_KYIV.deliveryCity
+      );
+      assert.equal(form.formik.values.selectedBranch.value, NOVE_BRANCH);
+      assert.equal(form.estimate.cityRef, NOVE_KYIV.deliveryCity);
+      assert.equal(form.requests.at(-1).location, "uk");
+      assert.equal(form.methods.at(-1), locale === "ru" ? "POST" : "GET");
+    }
+  );
+}
+
+test("the map prefers an exact delivery city and leaves conflicting settlement labels unverified", async () => {
+  const form = mountForm();
+  form.settlements.push(listedVillage, {
+    ...listedVillage,
+    Present: "Other region"
+  });
+  form.map.options.onSelect(noveDivision);
+  const record = {
+    ...noveRecord,
+    Ref: NOVE_BRANCH,
+    Description: noveDivision.name
+  };
+  await form.answerLookup(record);
+  assert.equal(form.formik.values.selectedCity, null);
+  assert.equal(form.formik.values.selectedBranch, null);
+  assert.ok(form.view().retry);
+  form.settlements.push({
+    ...listedVillage,
+    DeliveryCity: NOVE_KYIV.deliveryCity
+  });
+  form.view().retry.onClick();
+  await form.answerLookup(record);
+  assert.equal(form.formik.values.city, NOVE_KYIV.label);
+  assert.equal(
+    form.formik.values.selectedCity.deliveryCity,
+    NOVE_KYIV.deliveryCity
+  );
+});
+
 test("a namesake in another region never keeps the previous city", async () => {
   const form = mountForm();
   await form.chooseCity(NOVE_KYIV);

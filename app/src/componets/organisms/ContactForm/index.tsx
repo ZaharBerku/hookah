@@ -281,14 +281,29 @@ const ContactForm: FC<ContactFormProps> = ({
 
   const listedCity = async (city: City, signal: AbortSignal) => {
     try {
-      const { data } = await readMapData({ cityName: city.name }, signal);
-      const addresses: Settlement[] | undefined = data?.[0]?.Addresses;
-      const listed = addresses?.find(
-        (address) =>
-          address.Ref === city.value &&
-          address.DeliveryCity === city.deliveryCity
+      const { data } = await readMapData(
+        { cityName: city.name, location: "uk" },
+        signal
       );
-      return listed?.Present ? { ...city, label: listed.Present } : city;
+      const addresses: Settlement[] | undefined = data?.[0]?.Addresses;
+      const settlement = addresses?.filter(
+        (address) => address.Ref === city.value && address.Present?.trim()
+      );
+      if (!settlement?.length) return city;
+      const exact = settlement.filter(
+        (address) => address.DeliveryCity === city.deliveryCity
+      );
+      const candidates = exact.length ? exact : settlement;
+      const [listed] = candidates;
+      if (candidates.some((address) => address.Present !== listed.Present))
+        return null;
+      if (
+        !exact.length &&
+        (listed.MainDescription !== city.name ||
+          (listed.Area && city.area && listed.Area !== city.area))
+      )
+        return null;
+      return { ...city, label: listed.Present };
     } catch {
       return city;
     }

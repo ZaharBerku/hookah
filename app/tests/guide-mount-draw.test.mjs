@@ -16,6 +16,7 @@ const VOID_TAGS = new Set(["br", "input"]);
 // A node of the real fragment: enough of a tree for the selectors and properties of the runtime.
 class Node extends FakeElement {
   children = [];
+  bottom = 10_000;
   text = "";
   properties = new Map();
   passive = new Map();
@@ -101,7 +102,7 @@ class Node extends FakeElement {
     return this.querySelectorAll(selector)[0] ?? null;
   }
   getBoundingClientRect() {
-    return { top: this.top, height: 555 };
+    return { top: this.top, bottom: this.bottom, height: 555 };
   }
   click() {
     this.emit("click");
@@ -153,13 +154,11 @@ const open = (markup = html, { reduced = false, header = "80px" } = {}) => {
   const motion = Object.assign(new FakeTarget(), { matches: reduced });
   view.matchMedia = (query) =>
     query.includes("reduced-motion") ? motion : { matches: false };
-  view.scrollY = 0;
   view.getComputedStyle = () => ({
     getPropertyValue: (name) => (name === "--guide-top" ? header : "")
   });
   globalThis.document = {
-    createElement: (tag) => new Node(tag),
-    scrollingElement: { scrollHeight: 10_000 }
+    createElement: (tag) => new Node(tag)
   };
   const root = parse(markup);
   const at = (selector) => {
@@ -218,13 +217,6 @@ test("the draw runtime starts with the usual draw and leaves nothing behind", ()
       "location"
     );
   }
-  view.scrollY = 9_200;
-  view.emit("scroll");
-  assert.equal(
-    at('.toc a[href="#questions"]').getAttribute("aria-current"),
-    "location"
-  );
-
   motion.emit("change", { matches: true });
   assert.equal(at("#pause-motion").checked, true);
 
@@ -240,6 +232,32 @@ test("the draw runtime starts with the usual draw and leaves nothing behind", ()
   cleanup();
   assert.equal(at("#handle").captured, undefined);
   assert.equal(listeners(), 0);
+});
+
+test("the end of the draw guide marks the last link though its heading is still low", () => {
+  const { root, view, at } = start();
+  for (const id of ["check", "tight", "leak", "splashes", "heat"]) {
+    at(`#${id}`).top = -500;
+  }
+  at("#questions").top = 400;
+  // The original marks it less than 3px before the end, in a window of 800 here.
+  for (const [bottom, marked] of [
+    [803, "#heat"],
+    [802, "#questions"],
+    [803, "#heat"],
+    [-100, "#questions"]
+  ]) {
+    root.bottom = bottom;
+    view.emit("scroll");
+    assert.deepEqual(
+      root
+        .querySelectorAll(".toc a")
+        .filter((link) => link.getAttribute("aria-current") !== null)
+        .map((link) => link.getAttribute("href")),
+      [marked],
+      String(bottom)
+    );
+  }
 });
 
 test("every way through the draw questions ends in a finding with its example", () => {

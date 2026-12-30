@@ -721,8 +721,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     links.forEach((link, index) => {
       if (sections[index].getBoundingClientRect().top <= line) current = link;
     });
-    const pageHeight = document.scrollingElement?.scrollHeight ?? Infinity;
-    if (window.innerHeight + window.scrollY > pageHeight - 3) {
+    if (root.getBoundingClientRect().bottom < window.innerHeight + 3) {
       current = links[links.length - 1];
     }
     for (const link of links) {

@@ -126,16 +126,22 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     return result;
   };
 
-  const waitForLockWaiter = async () => {
+  const backendPid = async (trx) => (await trx.raw("select pg_backend_pid() as pid")).rows[0].pid;
+
+  // Other sessions wait for locks as well, such as a storefront publication for the catalog state row.
+  const waitForLockWaiter = async (holderPid) => {
     const deadline = Date.now() + 5000;
     while (Date.now() < deadline) {
       const { rows } = await f.db.raw(
-        "select count(*)::int as waiting from pg_stat_activity where wait_event_type = 'Lock' and datname = current_database()"
+        `select count(*)::int as waiting from pg_stat_activity
+          where wait_event_type = 'Lock' and datname = current_database()
+            and query like '%"products"%for no key update%' and ? = any(pg_blocking_pids(pid))`,
+        [holderPid]
       );
       if (rows[0].waiting > 0) return;
       await new Promise((done) => setTimeout(done, 5));
     }
-    throw new Error("nothing waited for a row lock");
+    throw new Error("nothing waited for the product rows the transaction holds");
   };
 
   /** Runs `work` in a transaction that stays open until `then` has started and waits for its locks. */
@@ -144,8 +150,10 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     const started = new Promise((done) => (ready = done));
     let release;
     const gate = new Promise((done) => (release = done));
+    let holderPid;
     const holder = outcome(
-      strapi.db.transaction(async () => {
+      strapi.db.transaction(async ({ trx }) => {
+        holderPid = await backendPid(trx);
         const value = await work();
         ready();
         await gate;
@@ -155,7 +163,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     await started;
     const waiter = outcome(then());
     try {
-      await waitForLockWaiter();
+      await waitForLockWaiter(holderPid);
     } finally {
       release();
     }
@@ -530,8 +538,10 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     const started = new Promise((done) => (ready = done));
     let release;
     const gate = new Promise((done) => (release = done));
+    let holderPid;
     const holder = outcome(
-      strapi.db.transaction(async () => {
+      strapi.db.transaction(async ({ trx }) => {
+        holderPid = await backendPid(trx);
         await first();
         ready();
         await gate;
@@ -540,7 +550,7 @@ describe("one stock figure per product", { skip: SKIP_REASON }, () => {
     ).finally(() => ready());
     await started;
     const waiter = outcome(second());
-    await waitForLockWaiter();
+    await waitForLockWaiter(holderPid);
     release();
     return { holder: await holder, waiter: await waiter };
   };

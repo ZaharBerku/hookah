@@ -1415,6 +1415,104 @@ test("a conjunction touching punctuation still separates competing pickup number
   checkCompetingPickups("Київ НП 42 відділення;або 8 відділення");
 });
 
+const checkPickupComparison = (department, primary) => {
+  const recipient = { ...order, department, deliveryType: "warehouse" };
+  const currentKey = recipientKey(recipient);
+  for (const number of ["42", "8", "22", "77", "24", "7"]) {
+    for (const type of ["Відділення", "Поштомат", ""]) {
+      const matches = primary != null && number === "42" && (!type || type === primary);
+      for (const code of [4, 9]) {
+        const { shipment, review } = poll(initial, {
+          StatusCode: code, Status: "", RecipientDateTime: code === 9 ? row.RecipientDateTime : "",
+          WarehouseRecipientNumber: number, WarehouseRecipient: type && type + " №" + number,
+        }, recipient);
+        const context = [department, code, type, number].join(" ");
+        const stage = code === 9 ? "delivered" : "accepted";
+        assert.equal(shipment.carrier.stage, matches ? stage : "mismatch", context);
+        assert.equal(provenReceipt(shipment, currentKey), matches && code === 9, context);
+        assert.equal(review, null, context);
+      }
+    }
+  }
+  const numeric = destinationChecks(recipient, { ...row, WarehouseRecipientNumber: "42" });
+  assert.equal(numeric.original.branch, null, department);
+  assert.equal(numeric.destination.kind, null, department);
+};
+
+test("a numbered pickup after a house keeps its type when hours precede another point", () => {
+  for (const prefix of ["вул. Тестова 22а ", "вул. Тестова 22. ", "Соборна 22а, ", "Соборна 22 №"]) {
+    checkPickupComparison(prefix + "42 відділення, 24/7 8 поштомат", "Відділення");
+  }
+  checkPickupComparison("вул. Тестова 22а 42 поштомат, 24 / 7 8 відділення", "Поштомат");
+  checkPickupComparison("Соборна, 22 відд. 42, 8 поштомат", "Відділення");
+});
+
+test("the first pickup survives a colon, a trailing brand or a city after the alternative", () => {
+  for (const department of [
+    "відд.: 42 / 8 поштомат", "вул. Тестова 22, відд.: 42 / 8 поштомат",
+    "Відділення: 42 або 24/7 8 поштомат, Київ", "Київ НП 42 відділення НП або 24/7 8 поштомат",
+    "Київ НП 42 відділення / відділення НП №8",
+  ]) checkPickupComparison(department, "Відділення");
+  checkPickupComparison("Поштомат: 42 або 24/7 8 відділення, Київ", "Поштомат");
+});
+
+test("a marked pickup pair belongs to the heading even after a house number", () => {
+  for (const [noun, type] of [["відділення", "Відділення"], ["поштомат", "Поштомат"]]) {
+    for (const prefix of ["", "вул. Тестова, 22 ", "вул. Тестова 24/7 "]) {
+      checkPickupComparison(prefix + noun + " №42/8", type);
+    }
+  }
+  checkPickupComparison("вул. Тестова, 22 від. «Нова Пошта» №42/8", "Відділення");
+});
+
+test("a numbered alternative without a type cannot replace the first typed pickup", () => {
+  checkPickupComparison("Київ НП 42 відділення, або №8", "Відділення");
+  checkPickupComparison("Київ НП 42 відділення або №8", "Відділення");
+  checkPickupComparison("Київ НП 42 поштомат, або №8", "Поштомат");
+  checkPickupComparison("Соборна 22а, 42 відділення, або №8", "Відділення");
+});
+
+test("a single typed pickup keeps its own number across city, street and landmark details", () => {
+  for (const [noun, type] of [["відділення", "Відділення"], ["поштомат", "Поштомат"]]) {
+    for (const department of [
+      "Київ НП 42 " + noun + ", магазин №8", "Київ НП 42 " + noun + ", відділення банку №8",
+      "Київ " + noun + " №42", "вул. Тестова 22а 42 " + noun,
+      "Київ 42 " + noun + ", кв. 8", "Київ 42 " + noun + ": вул. Тестова 22",
+    ]) checkPickupComparison(department, type);
+  }
+  checkPickupComparison("Київ НП 42 поштомат (біля відділення №8)", "Поштомат");
+  checkPickupComparison("Київ НП 42 поштомат (біля відділення №42)", "Поштомат");
+  checkPickupComparison("вул. Тестова 22а 42 відділення, 2 відділення банку №8", "Відділення");
+  checkPickupComparison("Київ НП 42 відділення, банк №8", "Відділення");
+});
+
+test("a possible house or an unnumbered first pickup cannot authorize a later number", () => {
+  for (const department of [
+    "вул. Тестова, 22 відділення 42/8", "вул. Тестова, 42 відділення/8", "Соборна 22 відділення, магазин №8",
+    "Соборна 22 відділення, відділення банку №8", "Соборна 22 поштомат (біля відділення №8)",
+    "Київ, відділення, 8 поштомат",
+  ]) {
+    checkPickupComparison(department, null);
+    checkUncertainPickup(department);
+  }
+});
+
+test("a repeated point, a bank or a shop leaves a clear pickup available for a decision", () => {
+  for (const department of [
+    "Київ НП 42 відділення", "42 відділення, магазин №8", "Відділення №42, 2 відділення банку",
+    "Київ НП 42 відділення, 2 відділення банку №8", "Київ НП 42 відділення / відділення 24/7",
+    "вул. Тестова, 42 відділення, 2 відділення банку №8",
+    "Київ НП 42 відділення / 24 / 7 42 відділення", "Відділення №42: вул. Тестова 22а, магазин №8",
+  ]) checkDescribedPickup(department, "42", "warehouse", "8", "22");
+  checkDescribedPickup("Київ НП 42 поштомат", "42", "locker", "8");
+});
+
+test("a generic pickup keeps its display number and an unmarked fraction supplies none", () => {
+  const pending = poll(initial, changed, { ...order, department: "Пункт видачі №42: вул. Тестова 22" });
+  assert.deepEqual(pending.review?.summary.order, { city: "Київ", region: "Київська", branch: "42", kind: null });
+  assert.equal(destinationChecks({ ...order, department: "Поштомат Нової пошти 1/2" }, {}).branch, null);
+});
+
 test("a compound house number keeps a marked pickup ahead of a numbered landmark", () => {
   for (const department of [
     "вул. Тестова 24/7 №42 відділення, магазин №8", "вул. Тестова 24/7 №42, магазин №8",

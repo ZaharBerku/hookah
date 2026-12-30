@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { after, before, test } from "node:test";
+import { after, before, beforeEach, test } from "node:test";
+import { LIMIT } from "../src/customer-account/types.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING, PROMOCODE_UID } from "./order-fixtures.mjs";
 import { portalApp, EVENT, INDEX } from "./support/portal.mjs";
@@ -8,6 +9,7 @@ import { consent, priceFixture, saleFixture } from "./support/customer-pricing.m
 
 let app;
 before(async () => { app = await portalApp("customer_price_commit"); });
+beforeEach(() => app.strapi.db.query(LIMIT).deleteMany({ where: {} }));
 after(() => app?.stop());
 
 async function together(phone, drafts) {

@@ -135,6 +135,10 @@ class Node extends FakeElement {
   }
   within([compound, ...rest]) {
     if (!compound) return true;
+    if (compound === ">") {
+      const [parent, ...outer] = rest;
+      return Boolean(this.parent?.fits(parent) && this.parent.within(outer));
+    }
     for (let node = this.parent; node; node = node.parent) {
       if (node.fits(compound) && node.within(rest)) return true;
     }
@@ -555,6 +559,17 @@ test("a question under the site header is brought back into view", () => {
   assert.equal(scrolled(700, "80px"), true);
 });
 
+const drawing = "#model svg#airflow";
+const SHAPES = {
+  bowl: "rect",
+  valve: "ellipse",
+  seal: "rect",
+  diffuser: "rect",
+  hose: "path"
+};
+const target = (part) =>
+  `${drawing} > g > g.targets > ${SHAPES[part]}[data-part="${part}"]`;
+
 const without = (part) => {
   assert.ok(html.includes(part), part);
   return html.replace(part, "");
@@ -605,11 +620,8 @@ test("a draw fragment that lacks a part or has a control that cannot work fails 
       swapped(' aria-label="Чаша. Змінити прохідність отворів"', ""),
       /aria-label on the \.tag of bowl$/
     ],
-    [
-      swapped('data-part="hose"', 'data-part="mouth"'),
-      /\.tag for data-part="mouth"$/
-    ],
-    [html.replaceAll("data-part=", "data-other="), /\[data-part\]$/],
+    [swapped('data-part="hose"', 'data-part="mouth"'), target("hose")],
+    [html.replaceAll("data-part=", "data-other="), target("bowl")],
     [html.replaceAll('class="example ', 'class="'), /\.example$/],
     [without(' data-case="hose"'), /example for data-case="undefined"$/],
     [
@@ -629,7 +641,6 @@ test("a draw fragment that lacks a part or has a control that cannot work fails 
   await failsWhole(t, cases);
 });
 
-const drawing = "#model svg#airflow";
 const LEVEL =
   '<input type="range" id="level" min="0" max="5" step="0.5" value="2" aria-describedby="scale-note">';
 const level = (part, other) => {
@@ -736,14 +747,11 @@ test("a draw fragment with a field that would show or read a wrong state fails w
 test("a draw fragment with a broken binding fails whole", async (t) => {
   const button = 'button[type="button"] on';
   await failsWhole(t, [
-    ...["bowl", "valve", "seal", "diffuser", "hose"].map((part) => [
+    ...Object.keys(SHAPES).map((part) => [
       swapped(` data-part="${part}"`, ""),
-      `${drawing} .targets [data-part="${part}"]`
+      target(part)
     ]),
-    [
-      swapped('data-part="hose"', 'data-part="seal"'),
-      `${drawing} .targets [data-part="hose"]`
-    ],
+    [swapped('data-part="hose"', 'data-part="seal"'), target("hose")],
     [
       swapped('<circle class="hose-tag"', '<circle class="seal-tag"'),
       `${drawing} .leaders circle.hose-tag`
@@ -754,7 +762,7 @@ test("a draw fragment with a broken binding fails whole", async (t) => {
     ],
     [
       swapped('data-focus="mouth" ', ""),
-      `${drawing} .focus[data-focus="mouth"]`
+      `${drawing} g.focus[data-focus="mouth"]`
     ],
     [
       swapped("<i></i></span><strong", "</span><strong"),
@@ -877,27 +885,23 @@ test("a draw fragment without exactly one selected radio in a group fails whole"
 test("a draw fragment with another element in place of the one it drives fails whole", async (t) => {
   const hose = /<path data-part="hose"[^>]*>/;
   assert.match(html, hose);
-  const target = `${drawing} .targets [data-part`;
   const outside = (markup) =>
     swapped('<div class="finding"', `${markup}<div class="finding"`);
   await failsWhole(t, [
-    [
-      outside('<p data-part="hose"></p>').replace(hose, ""),
-      `${target}="hose"]`
-    ],
+    [outside('<p data-part="hose"></p>').replace(hose, ""), target("hose")],
     [
       html.replace(
         hose,
         '<foreignObject><p data-part="hose"></p></foreignObject>'
       ),
-      `${target}]`
+      target("hose")
     ],
     [
       swapped(
         '<desc id="air-desc"',
         '<desc data-part="hose" id="air-desc"'
       ).replace(hose, ""),
-      `${target}="hose"]`
+      target("hose")
     ],
     [
       outside('<p class="leaders"><i class="seal-tag"></i></p>').replaceAll(
@@ -936,6 +940,76 @@ test("a draw fragment with another element in place of the one it drives fails w
         '<button type="checkbox" id="pause-motion"></button>'
       ),
       "input#pause-motion"
+    ]
+  ]);
+});
+
+test("a draw fragment with anything marked as a target but not driven fails whole", async (t) => {
+  const [hose] = /<path data-part="hose"[^>]*>/.exec(html);
+  const [valve] = /<ellipse data-part="valve"[^>]*>/.exec(html);
+  const [mouth] = /<g data-focus="mouth" class="focus">/.exec(html);
+  const group = /<g( class="targets"[^]*?)<\/g>/;
+  assert.match(html, group);
+  const bare = hose.replace(' data-part="hose"', "");
+  const beside = (markup) =>
+    swapped('<g id="handle"', `${markup}<g id="handle"`);
+  const inside = (markup) => swapped(hose, `${hose}${markup}`);
+  const below = (markup) =>
+    swapped('<div class="finding"', `${markup}<div class="finding"`);
+  const extra = (node, selector) => `use for its ${node} among ${selector}`;
+  const lines = ".leaders path, .leaders circle";
+  await failsWhole(t, [
+    [
+      swapped(
+        hose,
+        `${bare.replace("/>", ">")}<title data-part="hose">?</title></path>`
+      ),
+      target("hose")
+    ],
+    [swapped(hose, `<g data-part="hose">${bare}</g>`), target("hose")],
+    [swapped(hose, `<defs>${hose}</defs>`), target("hose")],
+    [html.replace(group, "<defs$1</defs>"), target("bowl")],
+    [html.replace(group, "<defs><g$1</g></defs>"), target("bowl")],
+    [swapped(valve, valve.replace("<ellipse", "<rect")), target("valve")],
+    [beside(hose), extra("path", "[data-part]")],
+    [inside(hose), extra("path", "[data-part]")],
+    [inside('<rect data-part="water"/>'), extra("rect", "[data-part]")],
+    [inside('<rect data-part=""/>'), extra("rect", "[data-part]")],
+    [below('<p data-part="hose"></p>'), extra("p", "[data-part]")],
+    [below('<p data-part="mouth"></p>'), extra("p", "[data-part]")],
+    [
+      below('<span class="tag" data-change="hose">?</span>'),
+      extra("span", ".tag")
+    ],
+    [
+      swapped(
+        '<circle class="hose-tag"',
+        '<circle class="hose-tag"/><circle class="hose-tag"'
+      ),
+      extra("circle", lines)
+    ],
+    [
+      swapped(
+        '<circle class="hose-tag"',
+        '<path class="mouth-tag"/><circle class="hose-tag"'
+      ),
+      extra("path", lines)
+    ],
+    [
+      swapped(mouth, `<g data-focus="mouth" class="focus"/>${mouth}`),
+      extra("g", ".focus")
+    ],
+    [
+      swapped(mouth, `<g data-focus="?" class="focus"/>${mouth}`),
+      extra("g", ".focus")
+    ],
+    [below('<p data-focus="hose" class="focus"></p>'), extra("p", ".focus")],
+    [
+      swapped(
+        mouth,
+        `<title data-focus="mouth" class="focus"/>${mouth.replace('data-focus="mouth" class="focus"', "")}`
+      ),
+      `${drawing} g.focus[data-focus="mouth"]`
     ]
   ]);
 });

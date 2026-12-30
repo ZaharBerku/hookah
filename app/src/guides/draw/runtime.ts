@@ -7,7 +7,8 @@ type FindingId = keyof Strings["findings"];
 type StepId = QuestionId | FindingId;
 type Part = (typeof PARTS)[number];
 type Toggle = "hose" | "seal" | "bowl";
-type Changeable = Toggle | "diffuser" | "valve" | "water";
+type Target = Toggle | "diffuser" | "valve";
+type Changeable = Target | "water";
 
 interface State extends Record<Toggle, boolean> {
   level: number;
@@ -36,6 +37,13 @@ const PARTS = [
   "valve",
   "water"
 ] as const;
+const SHAPES: Record<Target, "rect" | "ellipse" | "path"> = {
+  bowl: "rect",
+  valve: "ellipse",
+  seal: "rect",
+  diffuser: "rect",
+  hose: "path"
+};
 const USUAL: State = {
   level: 2,
   diffuser: "off",
@@ -199,6 +207,16 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   const drawnAll = (selector: string) =>
     select<SVGElement>(`${DRAWING} ${selector}`, SVG);
   const drawn = (selector: string) => drawnAll(selector)[0];
+  // What the stylesheet marks as live has to be driven, all of it.
+  const only = (selector: string, driven: readonly Element[]) => {
+    for (const node of root.querySelectorAll(selector)) {
+      if (!driven.includes(node)) {
+        throw new Error(
+          `The guide has no use for its ${node.localName} among ${selector}`
+        );
+      }
+    }
+  };
   const demand = (node: Element, name: string, ...rules: string[]) => {
     for (const rule of rules) {
       if (!node.matches(rule)) {
@@ -288,7 +306,7 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
   ];
   const bypassPaths = drawnAll(".bypass-water path");
   const valveBall = drawn(".valve-ball");
-  const leader = (part: Changeable) => ({
+  const leader = (part: Target) => ({
     line: drawn(`.leaders path.${part}-tag`),
     dot: drawn(`.leaders circle.${part}-tag`)
   });
@@ -299,8 +317,12 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     hose: leader("hose"),
     diffuser: leader("diffuser")
   };
-  const marks = drawnAll(".focus");
-  for (const part of PARTS) drawn(`.focus[data-focus="${part}"]`);
+  only(
+    ".leaders path, .leaders circle",
+    Object.values(leaders).flatMap(({ line, dot }) => [line, dot])
+  );
+  const marks = PARTS.map((part) => drawn(`g.focus[data-focus="${part}"]`));
+  only(".focus", marks);
 
   const resetSelector = '#settings button[type="reset"]';
   const reset = owned(find<HTMLButtonElement>(resetSelector), resetSelector);
@@ -356,16 +378,15 @@ export const mount = defineMount(({ root, strings, signal, onCleanup }) => {
     button,
     pointers: hasKey(leaders, key) ? Object.values(leaders[key]) : []
   }));
-  const targets = drawnAll(".targets [data-part]").map((shape) => {
-    const { part } = shape.dataset;
-    if (!hasKey(tags, part)) {
-      throw new Error(`The guide has no .tag for data-part="${part}"`);
-    }
-    return { shape, trigger: tags[part] };
-  });
-  for (const part of Object.keys(leaders)) {
-    drawn(`.targets [data-part="${part}"]`);
-  }
+  only(".tag", Object.values(tags));
+  const targets = Object.entries(SHAPES).map(([part, kind]) => ({
+    shape: drawn(`> g > g.targets > ${kind}[data-part="${part}"]`),
+    trigger: tags[part as Target]
+  }));
+  only(
+    "[data-part]",
+    targets.map(({ shape }) => shape)
+  );
   const examples = findAll(".example").map((button) => {
     const id = button.dataset.case;
     if (!hasKey(FINDINGS, id)) {

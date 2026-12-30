@@ -34,6 +34,7 @@ const ORDER_REASON = {
   statusUnknown: "status-unknown",
   linesInvalid: "lines-invalid",
   noLines: "no-lines",
+  packingPending: "packing-pending",
   changed: "changed",
   confirmationUndated: "confirmation-undated",
 };
@@ -242,10 +243,14 @@ const readLines = (row, { columns }) => {
     });
   }
   if (!lines.length) return { problem: ORDER_REASON.noLines };
+  lines.sort((a, b) => a.position - b.position);
+  if (current.some((item) => item.packingPending === true && item.quantity > 0)) {
+    return { lines, problem: ORDER_REASON.packingPending };
+  }
   // What the buyer paid for packing is charged once for the order and is no revenue of a line.
   const buyerPackingKop = packingKopOf(current);
   if (!isKop(buyerPackingKop)) return invalid;
-  return { lines: lines.sort((a, b) => a.position - b.position), buyerPackingKop };
+  return { lines, buyerPackingKop };
 };
 
 const decide = (row, { columns }, problem) => {

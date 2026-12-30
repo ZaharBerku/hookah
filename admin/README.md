@@ -694,8 +694,9 @@ Exactly one of three selectors, and no other keys:
 
 - `orderId` is the order number from the admin panel. An order in «В обробці» is calculated with the warning
   «склад замовлення ще може змінитися». A cancelled, shipped or finished order and a full refund are skipped
-  with the reason. A partial refund, a registered shipment, an unknown status and unreadable lines give
-  `disposition: "review"` with the lines for a manual check and no plan, sum or dealer text.
+  with the reason. A partial refund, a registered shipment, an unknown status, unreadable lines or a pending
+  packing charge give `disposition: "review"`. The tool shows the items for a manual check when it can read
+  the full order. It omits plans, sums and dealer text.
 - `confirmedToday` lists the orders that are «Підтверджено» now and got that status today by Kyiv time, oldest
   confirmation first, five per page. Each order is its own draft. `nextCursor` goes back unchanged as
   `cursor`; after Kyiv midnight an old cursor is refused. The page always carries `undatedCount` and the
@@ -740,18 +741,25 @@ same in Ukrainian and is built from the structured answer alone.
   and «Артикул кольору не вказано» or «Артикул кольору потребує звірки» in the internal part. Names, codes,
   SKUs and links are given whole, each on one line; nothing is shortened.
 
-### Packing the buyer paid
+### The buyer's packing charge
 
-An order sold at the purchase price (see «Purchase-price promo codes») charges the buyer for packing once.
-The draft keeps that payment apart from the goods:
+For a personal at-cost reservation, `packing-pending` means the current basket has no agreed final total yet.
+The tool returns the items for review with `buyerPackingKop: null` while packing is unknown, estimated or
+awaiting the buyer's first approval. Even a zero fee in `packingUah` applies only to the shop's costs.
+
+Run the tool again once the total is final. Two parcels at 20 and 15 UAH give one charge of `3500` kopecks.
+Confirmed free packing gives `0`. If the shop proposes a higher charge for the same basket, the draft keeps
+the agreed amount until the buyer accepts the increase. A change of items can put the order back in review.
+
+Purchase-price promo codes keep their single fixed charge. The draft separates packing from goods in both cases.
 
 - Revenue and margin of a line, a row, a list and a plan are for the goods alone, after discounts, in the
   exact kopecks the buyer agreed to: lines at 50.10 and 120.11 UAH give `revenueKop: 17021`. The payment is
   in none of them.
-- `orders[].buyerPackingKop` is the payment for the whole order in kopecks: `2000` for 20 UAH, `0` when the
-  order has none, `null` for an order that is skipped or sent to review. It is read from the first line
-  still in the order that was sold at cost and carries a payment above zero, as the receipt and the order
-  report read it: lines with `packingKop` of `0` and `2000` give `2000`, and `2000` and `1500` give `2000`.
+- `orders[].buyerPackingKop` is the agreed charge for the whole order in kopecks. It is `2000` for 20 UAH,
+  `0` when there is no charge and `null` for an order that is skipped or sent to review. For promo codes
+  the draft, receipt and report all use the first remaining at-cost line with a positive charge.
+  Lines with `packingKop` of `0` and `2000` give `2000`, and `2000` and `1500` give `2000`.
   It stays while one such line is left and goes with the last of them.
 - A plan that covers every line counts it once:
   `afterPackingKop = marginKop + buyerPackingKop − packingKop`, where `packingKop` is what the shop pays for
@@ -785,7 +793,8 @@ The draft keeps that payment apart from the goods:
   list. A `price` or a `discount` that is `null`, missing or a text that is no number counts as zero, and
   `true` as one, as the checkout and the order report count them, and is not refused: a value that is no
   object and no list is not checked for being a number. The amounts of a removed line
-  (`quantity: 0`) are not read, whatever they hold, and a line not sold at cost carries no payment.
+  (`quantity: 0`) are not read, whatever they hold. Only lines sold at cost under a promo code contribute
+  to that code's packing charge.
 
 ### Estimates and unknown amounts
 
@@ -1131,6 +1140,8 @@ card was seen at or after `runAt` or carries exactly that stamp:
 
 ### How to verify
 
+- `node --test tests/supplier-procurement-packing.test.mjs` on local Postgres checks reservations, buyer
+  decisions, changes to the basket and stale drafts.
 - `node --test --test-name-pattern='procurement MCP' tests/supplier-procurement-mcp.test.mjs` on a local
   Postgres checks the access refusals, the control example, the dealer blocks, pagination, the recheck of
   changed orders and that no table changes. Tests boot Strapi with `NODE_ENV=test`, and

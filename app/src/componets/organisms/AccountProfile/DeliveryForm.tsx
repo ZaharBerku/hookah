@@ -1,10 +1,11 @@
 import { Button } from "@/componets/atoms/Button";
 import { useFormik } from "formik";
 import { useLocale, useTranslations } from "next-intl";
-import { type Dispatch, useEffect, useRef, useState } from "react";
+import { type Dispatch, useEffect, useId, useRef, useState } from "react";
 
 import { useCheckoutDefaults } from "@/hooks/useCheckoutDefaults";
 import type { ReadyCustomer } from "@/hooks/useCustomer";
+import { useRequestedFocus } from "@/hooks/useRequestedFocus";
 import { initialCheckoutValues } from "@/lib/checkoutForm";
 import {
   deliveryErrors,
@@ -24,6 +25,7 @@ export function DeliveryForm({ customer }: { customer: ReadyCustomer }) {
   const t = useTranslations("Account");
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState("");
+  const focus = useRequestedFocus();
   const reset = (message: string) => {
     setNotice(message);
     setVersion((value) => value + 1);
@@ -35,11 +37,17 @@ export function DeliveryForm({ customer }: { customer: ReadyCustomer }) {
       <Editor
         key={version}
         customer={customer}
+        focus={focus}
         reset={reset}
         clearNotice={() => setNotice("")}
       />
       {notice && (
-        <p role="status" className="text-sm">
+        <p
+          role="status"
+          tabIndex={-1}
+          ref={focus.target("notice")}
+          className="text-sm"
+        >
           {notice}
         </p>
       )}
@@ -49,10 +57,12 @@ export function DeliveryForm({ customer }: { customer: ReadyCustomer }) {
 
 function Editor({
   customer,
+  focus,
   reset,
   clearNotice
 }: {
   customer: ReadyCustomer;
+  focus: ReturnType<typeof useRequestedFocus>;
   reset: Dispatch<string>;
   clearNotice: () => void;
 }) {
@@ -61,6 +71,7 @@ function Editor({
   const { profile } = customer;
   const [initial] = useState(profile);
   const [removing, setRemoving] = useState(false);
+  const hint = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const form = useRef<HTMLFormElement>(null);
@@ -69,8 +80,12 @@ function Editor({
     profile.defaultDelivery
   );
 
-  const save = async (delivery: typeof profile.defaultDelivery) => {
+  const save = async (
+    delivery: typeof profile.defaultDelivery,
+    trigger?: HTMLElement
+  ) => {
     if (busy) return;
+    const origin = trigger ?? form.current?.querySelector(":focus");
     clearNotice();
     setBusy(true);
     setError("");
@@ -79,13 +94,16 @@ function Editor({
     });
     setBusy(false);
     if (!answer) return;
+    const stayed = origin && document.activeElement === origin;
     if (
       answer.profile &&
       sameDelivery(delivery, answer.profile.defaultDelivery)
     ) {
+      if (stayed) focus.request("notice");
       reset(t(delivery ? "delivery.saved" : "delivery.removed"));
       return;
     }
+    if (stayed) focus.request("error");
     setRemoving(false);
     setError(
       t(
@@ -147,28 +165,40 @@ function Editor({
         </div>
       )}
       {error && (
-        <p role="alert" className="text-sm text-accent-content">
+        <p
+          role="alert"
+          tabIndex={-1}
+          ref={focus.target("error")}
+          className="text-sm text-accent-content"
+        >
           {error}
         </p>
       )}
       {removing ? (
         <div className="space-y-2">
-          <p>{t("delivery.confirmRemove")}</p>
+          <p id={hint}>{t("delivery.confirmRemove")}</p>
           <DeliveryAddress delivery={profile.defaultDelivery} />
           <div className="flex flex-wrap gap-x-6">
             <button
               type="button"
               className={link}
-              disabled={busy}
-              onClick={() => setRemoving(false)}
+              ref={focus.target("cancel")}
+              aria-describedby={hint}
+              aria-disabled={busy}
+              onClick={() => {
+                if (busy) return;
+                focus.request("remove");
+                setRemoving(false);
+              }}
             >
               {t("delivery.cancel")}
             </button>
             <button
               type="button"
               className={link + " text-accent-content"}
-              disabled={busy}
-              onClick={() => save(null)}
+              aria-disabled={busy}
+              aria-describedby={hint}
+              onClick={(event) => save(null, event.currentTarget)}
             >
               {t("delivery.remove")}
             </button>
@@ -176,7 +206,12 @@ function Editor({
         </div>
       ) : (
         <>
-          <Button type="submit" full disabled={busy} className="!text-base">
+          <Button
+            type="submit"
+            full
+            aria-disabled={busy}
+            className="!text-base"
+          >
             {t(
               busy
                 ? "profile.saving"
@@ -191,7 +226,11 @@ function Editor({
                 type="button"
                 className={link + " text-accent-content"}
                 disabled={busy}
-                onClick={() => setRemoving(true)}
+                ref={focus.target("remove")}
+                onClick={() => {
+                  focus.request("cancel");
+                  setRemoving(true);
+                }}
               >
                 {t("delivery.remove")}
               </button>

@@ -1006,6 +1006,118 @@ test("a late newer profile supersedes the written order defaults, without false 
   assert.equal(await saveOrderDefaults(intent, customer), "stale");
 });
 
+function addressActions(t, save) {
+  const runner = createHookRunner();
+  const customer = { status: "ready", profile, save };
+  const defaults = { checking: false };
+  const load = createLoader({
+    react: runner.react,
+    "next-intl": { useLocale: () => "uk", useTranslations: () => (key) => key },
+    "@/componets/atoms/Button": { Button: "button" },
+    "../ContactForm": { ContactForm: "contact" },
+    "../AccountAuth": { AccountAuth: "auth" },
+    "../AccountAuth/actions": {},
+    "@/hooks/useCheckoutDefaults": { useCheckoutDefaults: () => defaults },
+    formik: { useFormik: () => ({}) }
+  });
+  const folder = resolve(src, "componets/organisms");
+  const { DeliveryForm } = load(
+    resolve(folder, "AccountProfile/DeliveryForm.tsx")
+  );
+  const { AccountCheckout } = load(
+    resolve(folder, "AccountCheckout/index.tsx")
+  );
+  let replaced = 0;
+  globalThis.document = { activeElement: null };
+  t.after(() => {
+    delete globalThis.document;
+    runner.unmount();
+  });
+  return () =>
+    runner.render(() => {
+      const buttons = new Map();
+      const descriptions = new Map();
+      const tree = save
+        ? DeliveryForm({ customer })
+        : AccountCheckout({ customer, defaults, onReplace: () => replaced++ });
+      const collect = ({ type, props }) => {
+        if (typeof type === "function" && type.name === "Editor")
+          return walk(type(props), collect);
+        if (props.id) descriptions.set(props.id, props.children);
+        if (type !== "button" && !props.role) return;
+        const control = {
+          ...props,
+          focus: () => (document.activeElement = control),
+          scrollIntoView() {},
+          click() {
+            control.focus();
+            return props.onClick({ currentTarget: control });
+          }
+        };
+        if (typeof props.ref === "function") props.ref(control);
+        buttons.set(props.children, control);
+      };
+      walk(tree, collect);
+      return { get: (key) => buttons.get(key), descriptions, replaced };
+    });
+}
+
+test("checkout replacement focuses the safe choice and returns to the original control", (t) => {
+  const render = addressActions(t);
+  for (const choice of ["delivery.cancel", "checkout.replace"]) {
+    render().get("checkout.fill").click();
+    const confirm = render();
+    const cancel = confirm.get("delivery.cancel");
+    assert.equal(document.activeElement, cancel);
+    assert.equal(
+      confirm.descriptions.get(cancel["aria-describedby"]),
+      "checkout.replaceHint"
+    );
+    confirm.get(choice).click();
+    const result = render();
+    assert.equal(document.activeElement, result.get("checkout.fill"));
+    assert.equal(result.replaced, choice === "delivery.cancel" ? 0 : 1);
+  }
+});
+
+for (const moved of [true, false]) {
+  test(`address removal keeps focus on ${moved ? "another field" : "the result"} after confirmation`, async (t) => {
+    const reply = deferred();
+    const render = addressActions(t, () => reply.promise);
+    const open = () => render().get("delivery.remove").click();
+    open();
+    const confirm = render();
+    const cancel = confirm.get("delivery.cancel");
+    assert.equal(document.activeElement, cancel);
+    assert.equal(
+      confirm.descriptions.get(cancel["aria-describedby"]),
+      "delivery.confirmRemove"
+    );
+    cancel.click();
+    const opener = render().get("delivery.remove");
+    assert.equal(document.activeElement, opener);
+    open();
+    const pending = render().get("delivery.remove").click();
+    const field = {};
+    if (moved) document.activeElement = field;
+    reply.resolve({ profile: { ...profile, defaultDelivery: null } });
+    await pending;
+    const result = render().get("delivery.removed");
+    assert.ok(result);
+    assert.equal(document.activeElement, moved ? field : result);
+  });
+}
+
+test("a failed address removal focuses the error and keeps the existing address editable", async (t) => {
+  const render = addressActions(t, async () => ({ error: "UNAVAILABLE" }));
+  render().get("delivery.remove").click();
+  await render().get("delivery.remove").click();
+  const result = render();
+  assert.equal(document.activeElement, result.get("errors.UNAVAILABLE"));
+  assert.ok(result.get("delivery.remove"));
+  assert.ok(result.get("delivery.save"));
+});
+
 function activeCheckout(t, loading = false, basket) {
   const runner = createHookRunner();
   let formRunner = createHookRunner();

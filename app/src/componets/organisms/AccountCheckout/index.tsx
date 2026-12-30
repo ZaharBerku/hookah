@@ -1,10 +1,11 @@
 "use client";
 
 import { useLocale, useTranslations } from "next-intl";
-import { type Dispatch, useRef, useState } from "react";
+import { type Dispatch, useId, useRef, useState } from "react";
 
 import type { CheckoutDefaults } from "@/hooks/useCheckoutDefaults";
 import type { UseCustomer } from "@/hooks/useCustomer";
+import { useRequestedFocus } from "@/hooks/useRequestedFocus";
 import {
   notifyAccountChange,
   subscribeAccountChange
@@ -32,6 +33,12 @@ export function AccountCheckout({
   const locale = useLocale();
   const [enter, setEnter] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const focus = useRequestedFocus();
+  const hint = useId();
+  const toggleConfirm = (open: boolean) => {
+    focus.request(open ? "cancel" : "fill");
+    setConfirm(open);
+  };
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const pending = useRef(false);
@@ -104,7 +111,8 @@ export function AccountCheckout({
             type="button"
             disabled={defaults.checking || busy}
             className={link + " text-primary-text"}
-            onClick={() => setConfirm(true)}
+            ref={focus.target("fill")}
+            onClick={() => toggleConfirm(true)}
           >
             {t("checkout.fill")}
           </button>
@@ -116,12 +124,14 @@ export function AccountCheckout({
       {failed && <p role="alert">{t("checkout.logoutError")}</p>}
       {confirm && (
         <div>
-          <p role="status">{t("checkout.replaceHint")}</p>
+          <p id={hint}>{t("checkout.replaceHint")}</p>
           <div className="flex gap-6">
             <button
               type="button"
               className={link}
-              onClick={() => setConfirm(false)}
+              ref={focus.target("cancel")}
+              aria-describedby={hint}
+              onClick={() => toggleConfirm(false)}
             >
               {t("delivery.cancel")}
             </button>
@@ -129,8 +139,9 @@ export function AccountCheckout({
               type="button"
               className={link + " text-primary-text"}
               disabled={defaults.checking || busy}
+              aria-describedby={hint}
               onClick={() => {
-                setConfirm(false);
+                toggleConfirm(false);
                 onReplace();
               }}
             >

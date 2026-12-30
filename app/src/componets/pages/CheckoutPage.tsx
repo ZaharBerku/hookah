@@ -71,7 +71,7 @@ import { modalNames } from "@/utils/variables";
 const ALREADY_ACCEPTED_TOAST_MS = 10_000;
 const UNCERTAIN_TOAST = "checkout-uncertain";
 const REPEAT_CLICK_MS = 500;
-const REPEAT_CLICK_RADIUS_PX = 22;
+const REPEAT_CLICK_RADIUS_PX = 44;
 // The server checks stock again when it places the order.
 const FRESH_STOCK_MS = 5 * 60_000;
 
@@ -957,18 +957,21 @@ function CheckoutForm({
         </fieldset>
         <OrderAmount
           showItems
-          handleCheckout={({ detail, timeStamp, clientX, clientY }) => {
+          handleCheckout={formik.submitForm}
+          onClickCapture={(event) => {
             const restart = restartClick.current;
+            if (!restart) return;
+            const { detail, timeStamp, clientX, clientY } = event;
             if (
-              restart &&
               detail > 0 &&
               timeStamp - restart.time < REPEAT_CLICK_MS &&
               Math.hypot(clientX - restart.x, clientY - restart.y) <=
                 REPEAT_CLICK_RADIUS_PX
-            )
-              return;
-            restartClick.current = null;
-            return formik.submitForm();
+            ) {
+              restart.time = timeStamp;
+              event.preventDefault();
+              event.stopPropagation();
+            } else restartClick.current = null;
           }}
           summaryRef={summary}
           submitButton={submitButton}

@@ -3207,26 +3207,38 @@ async function checkoutReview(t, signedIn = false) {
     missingItems: []
   });
   const runner = createHookRunner();
-  const OrderAmount = createLoader({
+  const amounts = createLoader({
     react: runner.react,
     "mobx-react-lite": { observer: (component) => component },
     "@/hooks": { useStores: () => ({ cart }) },
     "next-intl": { useTranslations: () => (key) => key, useLocale: () => "uk" },
     "@/componets/organisms": { PromocodeField: "input" },
     "@/componets/atoms": { Typography: "h3", Button: "button" }
-  })(resolve(src, "componets/organisms/OrderAmount/index.tsx")).default;
+  });
+  const folder = resolve(src, "componets/organisms/OrderAmount");
+  const OrderAmount = amounts(resolve(folder, "index.tsx")).default;
+  const { CustomerAmount } = amounts(resolve(folder, "CustomerAmount.tsx"));
   const renderSummary = () => {
     let props;
     walk(checkout.view(), (node) => {
       if (node.props && "handleCheckout" in node.props) props = node.props;
     });
     const panel = runner.render(() => OrderAmount(props));
-    let target, submit;
+    let target, submit, prices;
     walk(panel, (node) => {
       if (node.props?.ref === props.summaryRef) target = node.props;
-      if (node.props?.ref === props.submitButton) submit = node.props;
+      if (node.props?.ref === props.submitButton) submit = node;
+      if (node.type === CustomerAmount) prices = CustomerAmount(node.props);
     });
-    return { target, submit };
+    const click = async (target, init) => {
+      const event = new Event("click", { bubbles: true, cancelable: true });
+      for (const [key, value] of Object.entries({ target, ...init }))
+        Object.defineProperty(event, key, { value });
+      panel.props.onClickCapture?.(event);
+      if (!event.cancelBubble) await target.props.onClick?.(event);
+      return event;
+    };
+    return { target, submit, prices, click };
   };
   checkout.view();
   await checkout.submit();
@@ -3251,7 +3263,7 @@ async function checkoutReview(t, signedIn = false) {
     choose,
     alert,
     summary: () => renderSummary().target,
-    submitButton: () => renderSummary().submit,
+    renderSummary,
     before,
     target,
     ownerDocument,
@@ -3286,7 +3298,7 @@ for (const signedIn of [false, true]) {
   });
 
   test(`${action} ignores a rapid repeat on the order button after refresh`, async (t) => {
-    const { checkout, choose, submitButton } = await checkoutReview(
+    const { checkout, choose, renderSummary } = await checkoutReview(
       t,
       signedIn
     );
@@ -3296,36 +3308,114 @@ for (const signedIn of [false, true]) {
     t.mock.timers.enable({ apis: ["setTimeout"] });
     choose(restartClick);
     cart.refreshing = true;
-    assert.equal(submitButton().disabled, true);
+    assert.equal(renderSummary().submit.props.disabled, true);
     cart.refreshing = false;
-    const button = submitButton();
-    assert.equal(button.type, "button");
-    assert.ok(!button.disabled);
-    await button.onClick({
+    const { submit, click } = renderSummary();
+    assert.equal(submit.props.type, "button");
+    assert.ok(!submit.props.disabled);
+    await click(submit, {
       ...restartClick,
-      clientX: signedIn ? 164 : 156,
-      timeStamp: 1226
+      clientX: signedIn ? 164 : 188,
+      clientY: signedIn ? 452 : 457,
+      timeStamp: 1217
     });
     t.mock.timers.tick(1000);
     await flush();
     assert.equal(requests.length, count);
     assert.equal(helpers.readPendingOrderKey(), null);
 
-    await button.onClick({ ...restartClick, timeStamp: 2000 });
+    await click(submit, { ...restartClick, timeStamp: 2000 });
     assert.equal(requests.length, count + 2);
     assert.equal(requests[count].body.asGuest, !signedIn);
   });
 }
+
+test("a burst of taps after choosing guest prices requires a pause before confirmation", async (t) => {
+  const { checkout, choose, renderSummary } = await checkoutReview(t);
+  checkout.answers.push(Response.json({ ok: true, receipt: {} }));
+  choose(restartClick);
+  const { submit, click } = renderSummary();
+  for (const timeStamp of [1191, 1381, 1577, 2076])
+    await click(submit, { ...restartClick, timeStamp });
+  assert.equal(checkout.requests.length, 0);
+  assert.equal(checkout.helpers.readPendingOrderKey(), null);
+  await click(submit, { ...restartClick, timeStamp: 2576 });
+  assert.equal(checkout.requests.length, 2);
+});
+
+test("repeating a signed-in restart on the price label or radio keeps the personal price", async (t) => {
+  const { checkout, choose, renderSummary } = await checkoutReview(t, true);
+  const { cart, customer, answers } = checkout;
+  const { CartPricing } = loadTs(resolve(src, "stores/cartPricing.ts"));
+  cart.pricingContext = "basket";
+  cart.personal = new CartPricing(cart);
+  customer.profile.benefit = { mode: "percent", percent: 10 };
+  const option = (choice, totalKop) => ({
+    choice,
+    canSubmit: true,
+    goodsKop: totalKop,
+    totalKop,
+    packingKop: 0,
+    lines: [
+      {
+        lineId: 1,
+        compositeId: "sku",
+        quantity: 2,
+        unitKop: totalKop / 2,
+        lineKop: totalKop
+      }
+    ]
+  });
+  const personal = option("personal", 87500);
+  const ordinary = option("ordinary", 91000);
+  const quote = (selected, alternative) =>
+    Response.json({
+      ...selected,
+      alternatives: [alternative],
+      issuedAt: 0,
+      expiresAt: 600_000
+    });
+  answers.push(quote(personal, ordinary), quote(ordinary, personal));
+  choose(restartClick);
+  checkout.view();
+  await flush();
+  const { prices, click } = renderSummary();
+  let label;
+  walk(prices, (node) => {
+    if (
+      node.type === "label" &&
+      node.props.children[0].props.value === "ordinary"
+    )
+      label = node;
+  });
+  const [radio, text] = label.props.children;
+  const select = async (target, timeStamp) => {
+    const init = { ...restartClick, timeStamp };
+    let event = await click(target, init);
+    if (target !== radio && !event.defaultPrevented)
+      event = await click(radio, { ...init, detail: 0 });
+    if (!event.defaultPrevented) radio.props.onChange();
+    await flush();
+  };
+  await select(text, 1205);
+  assert.equal(cart.personal.quote.totalKop, 87500);
+  await select(radio, 1400);
+  assert.equal(cart.personal.quote.totalKop, 87500);
+  await select(text, 1900);
+  assert.equal(checkout.requests.at(-1).body.choice, "ordinary");
+  assert.equal(cart.personal.quote.totalKop, 91000);
+});
 
 for (const [action, event] of [
   ["an immediate click elsewhere on the order button", { clientX: 240 }],
   ["immediate keyboard confirmation", { detail: 0 }]
 ]) {
   test(`choosing guest prices allows ${action}`, async (t) => {
-    const { checkout, choose, submitButton } = await checkoutReview(t);
+    const { checkout, choose, renderSummary } = await checkoutReview(t);
     choose(restartClick);
     checkout.answers.push(Response.json({ ok: true, receipt: {} }));
-    await submitButton().onClick({
+    const { submit, click } = renderSummary();
+    await click(submit, {
       ...restartClick,
       timeStamp: 1197,
       ...event

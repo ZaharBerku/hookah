@@ -30,6 +30,8 @@ const REASON_LABEL = {
 const retryWarning = (change) =>
   `Не вдалося підтвердити ${change}. Бот може повторити спробу автоматично. Не надсилай команду ще раз. Зачекай і перевір замовлення в адмінці.`;
 
+const ARTICLE_EXAMPLE = "🛒 67001 ✖️ 1, 67002 ✖️ 1";
+
 const REPLIES = {
   edited: "Команду не виконано, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
   stale: "Команду не виконано. Є новіше рішення щодо замовлення. Перевір його й за потреби надішли нову команду.",
@@ -42,9 +44,13 @@ const REPLIES = {
   bodyFailed: "Статус змінено, але склад у пості не оновлено.",
   noPositions:
     "Щоб додати товар, напиши 🛒 67001 або 🛒 67001 ✖️ 2, 67002. Вкажи артикул — перше число в останній частині посилання. " +
+    `Якщо список схожий на номер ТТН, вкажи кількість для кожного товару, наприклад ${ARTICLE_EXAMPLE}. ` +
     `За раз можна додати до ${MAX_ORDER_ITEMS} позицій і до ${MAX_ITEM_QUANTITY} одиниць кожного товару. ` +
     "Для конкретного варіанта надішли ➕ і повне посилання. " +
     "Щоб відновити позицію, напиши ➕ 3, щоб прибрати — ➖ 3 або 🚫 2 ✖️ 1. Окремий 🚫 скасовує все замовлення.",
+  articleQuantities:
+    "Жодного товару не додано. Список схожий на номер ТТН. " +
+    `Надішли новий коментар за зразком і вкажи кількість для кожного товару.\n${ARTICLE_EXAMPLE}`,
   orderCancelled: "Замовлення скасоване. Спершу поверни статус (🔄), потім міняй склад.",
   itemsEdited: "Склад цього замовлення міняли в адмінці, команди для нього не працюють.",
   itemsFailed: retryWarning("зміну складу замовлення"),
@@ -101,6 +107,7 @@ const PRODUCT_PROBLEM = {
   "too-many": (ids) => `за раз можна додати до ${MAX_ITEM_QUANTITY} одиниць кожного товару (${ids})`,
   missing: (ids, articles) => `не знайдено товар за ${articles ? "артикулом" : "посиланням"} (${ids})`,
   unpublished: (ids) => `товар не опубліковано (${ids})`,
+  sharedKey: (ids) => `у кількох товарів збігається остання частина посилання (${ids}). Перевір дублікати в адмінці`,
   ambiguous: (ids, articles) => articles
     ? `за артикулом (${ids}) є кілька товарів. Надішли ➕ і повне посилання на потрібний варіант`
     : `посилання вказує на кілька товарів (${ids}), дай повне посилання на товар`,
@@ -109,7 +116,8 @@ const PRODUCT_PROBLEM = {
 const describeProductProblems = (problems) => {
   const articles = problems[0]?.odId !== undefined;
   const descriptions = Object.entries(PRODUCT_PROBLEM).flatMap(([code, describe]) => {
-    const ids = problems.filter((problem) => problem.code === code).map(({ compositeId, odId }) => compositeId ?? odId);
+    const ids = problems.filter((problem) => (problem.sharedKey ? "sharedKey" : problem.code) === code)
+      .map(({ compositeId, odId }) => compositeId ?? odId);
     return ids.length ? [describe(ids.join(", "), articles)] : [];
   });
   return `Нічого не змінено: ${descriptions.join("; ")}.`;

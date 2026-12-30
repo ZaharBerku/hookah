@@ -43,7 +43,9 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
 };
 
 const applyItems = async (strapi, order, command, author, matchesPost) => {
-  if (!command.lines.length) return { outcome: "rejected", refusal: "noPositions" };
+  if (!command.lines.length) {
+    return { outcome: "rejected", refusal: command.needsArticleQuantities ? "articleQuantities" : "noPositions" };
+  }
   if (order.orderStatus !== STATUS.cancelled && !(await matchesPost(order))) return { outcome: "rejected", refusal: "itemsEdited" };
   const result = await changeOrderItems(strapi, order.id, command, author);
   switch (result.outcome) {

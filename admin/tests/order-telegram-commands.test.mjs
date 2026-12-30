@@ -95,6 +95,17 @@ test("numeric article attempts cannot use or expose fragmented waybills and prop
   }
 });
 
+test("masked numeric article groups discard all operands and only request explicit quantities", () => {
+  for (const text of ["313, 650, 2055, 2303", "1234567,1234568", "67001, 67002, 7001", "2045, 1234, 5678, 90"]) {
+    assert.deepEqual(classifyComment("🛒 " + text), {
+      command: { type: "items", kind: "add", lines: [], needsArticleQuantities: true }, masked: true,
+    }, text);
+  }
+  assert.deepEqual(classifyComment("🛒 2045, 0671234567"), {
+    command: { type: "items", kind: "add", lines: [] }, masked: true,
+  });
+});
+
 test("parseComment accepts storefront URLs in any locale and reads each quantity", () => {
   const uk = "https://hookahstore.com.ua/uk/accessory/kalaudi/kaloud/313-lotus?view=1#details";
   const ru = "https://www.hookahstore.com.ua/ru/coal/coconut/brand/77-coal";

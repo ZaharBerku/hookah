@@ -326,11 +326,13 @@ const matchArticles = async (strapi, requested) => {
     const candidates = rows.filter((row) => row.odId === item.odId);
     const published = candidates.filter((row) => row.publishedAt);
     if (!published.length) return { item, unpublished: candidates.length > 0 };
-    const [first] = published;
-    if (published.some((row) => row.documentId !== first.documentId || row.compositeId !== first.compositeId)) {
-      return { item, ambiguous: true };
+    const owners = new Map();
+    for (const { compositeId, documentId } of published) {
+      if (owners.has(compositeId) && owners.get(compositeId) !== documentId) return { item, sharedKey: true };
+      owners.set(compositeId, documentId);
     }
-    return { item, product: pickCanonicalRows(published).get(first.compositeId) };
+    if (owners.size > 1) return { item, ambiguous: true };
+    return { item, product: pickCanonicalRows(published).get(published[0].compositeId) };
   });
   return { rows, matches };
 };
@@ -345,13 +347,17 @@ const checkAddedItems = async (strapi, rows, matches, { articles, reserved }) =>
     : rows;
   const totals = new Map();
   const productProblems = [];
-  for (const { item, product, unpublished, ambiguous } of matches) {
+  for (const { item, product, unpublished, ambiguous, sharedKey } of matches) {
     const key = articles ? { odId: item.odId } : { compositeId: item.compositeId };
-    const shared = product && stockRows.some((row) =>
-      row.compositeId === product.compositeId && row.documentId !== product.documentId);
-    if (!product || shared || product.odId !== item.odId) {
-      const code = unpublished ? "unpublished" : ambiguous || shared ? "ambiguous" : "missing";
-      productProblems.push({ ...key, code });
+    if (sharedKey || (product && stockRows.some((row) =>
+      row.compositeId === product.compositeId && row.documentId !== product.documentId))) {
+      productProblems.push({ ...key, code: "ambiguous", sharedKey: true });
+      continue;
+    }
+    const legacyLink = !articles && product?.odId == null && product?.compositeId === item.compositeId &&
+      !rows.some((row) => row.compositeId === item.compositeId && row.odId != null);
+    if (!product || (!legacyLink && product.odId !== item.odId)) {
+      productProblems.push({ ...key, code: unpublished ? "unpublished" : ambiguous ? "ambiguous" : "missing" });
       continue;
     }
     const quantity = (totals.get(product.compositeId)?.quantity ?? 0) + item.quantity;

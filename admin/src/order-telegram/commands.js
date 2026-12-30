@@ -1,6 +1,7 @@
 "use strict";
 
 const { containsTrackingData, parseTracking } = require("../order-tracking/commands");
+const { ttnWord } = require("../order-tracking/uk");
 const {
   PAYMENT_EMOJI, PAYMENT_INPUT, PAYMENT_UNDO, REFUND_AMOUNT, REASON, STATUS, STATUS_BY_EMOJI,
 } = require("./texts");
@@ -188,6 +189,15 @@ function parseCommand(text) {
   return { type: "items", kind: "remove", reason, lines };
 }
 
+const hasPrivateCartOperand = (text) => {
+  const compact = text.replace(/(?<=\d)[\p{P}\s]+(?=\d)/gu, "");
+  // Only the leading operand is numeric input. A marked waybill or a legacy code can occur inside a note.
+  const [operand] = compact.split(/(?![x\u0445])\p{L}/iu, 1);
+  if (containsTrackingData(ttnWord.test(text) ? compact : operand, true)) return true;
+  const codes = compact.match(/(?<![\p{L}\p{N}])(?:confirm\s*)?[\da-f+:\p{Cf}_./-]+(?![\p{L}\p{N}])/giu) ?? [];
+  return codes.some((code) => /[a-f]/i.test(code) && containsTrackingData(code, true));
+};
+
 const classifyComment = (text) => {
   const command = parseCommand(text);
   if (command?.type === "tracking") return { command, masked: true };
@@ -198,10 +208,14 @@ const classifyComment = (text) => {
   }
   const privateProduct = command?.kind === "add" &&
     command.lines.some(({ compositeId }) => compositeId && containsTrackingData(compositeId, true));
-  const malformedCart = digits.trimStart().startsWith(CART) && !command?.lines?.length;
-  const privateCart = malformedCart && containsTrackingData(digits.replace(/(?<=\d)[\p{P}\s]+(?=\d)/gu, ""), true);
+  const cart = digits.trimStart().startsWith(CART);
+  const privateCart = cart && !command?.lines?.length && hasPrivateCartOperand(digits);
   if (!privateProduct && !privateCart && !containsTrackingData(digits, Boolean(command))) return { command };
-  if (command?.type === "items") return { command: { ...command, lines: [] }, masked: true };
+  if (command?.type === "items") {
+    const rejected = { ...command, lines: [] };
+    if (cart && command.lines.length) rejected.needsArticleQuantities = true;
+    return { command: rejected, masked: true };
+  }
   if (command?.action === "refund") {
     return { command: { type: "payment", action: "invalid-refund", amount: null }, masked: true };
   }

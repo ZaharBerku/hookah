@@ -390,6 +390,9 @@ test("ordinary numbers survive in note text, captions and summaries without a re
     "Сума 1250+1300+1450=4000 грн", "500+500+500+500=2000", "Оплата 1200+2900+1450+1900",
     "НП 25:0671234567", "Телефон 1:+380501234567", "Телефон 1:380501234567", "Телефони 0501234567+0671234567",
     "1250 + 1300 + 450 + 990", "НП 25: +380671234567",
+    "🛒 додати 67001, 67002, 67003", "🛒 клієнт просить передзвонити +380671234567",
+    "🛒 Доставка 28.12.2026 14:30-18:00", "🛒 Ціни 1250, 1300, 450, 990", "🛒 Сума 1487; 0501234567",
+    "🛒 67001 передзвонити +380501234567", "🛒 Телефон 1:380501234567", "🛒 add 67001, 67002, 67003",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
       await delivered(update);
@@ -427,6 +430,10 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
     "500+20:45:06:71:23:45:67", "20:45:06:71:23:45:67:1", "20:45:06:71:23:45:67+500", "1:20:45:06:71:23:45:67",
     "confirm 380501234567", "confirm 3801:2345:6789", "confirm 380501234567+500", "1250+1300+450+990",
     "Сума 1250+1300+1450=4000 грн, 20450000000001",
+    "🛒 номер 20450000000001", "🛒 ТТН 2045, 0000, 0000, 01", "🛒 перевір confirmab122234567f",
+    "🛒 2045, 0671234567 later", "🛒 2 х 000,071,334,852,190 later", "🛒 confirm 3801,2345,6789",
+    "🛒 перевір ab12, 2234, 567f", "🛒 1234,56ab789a", "🛒 ТТН 000,071,334,852,190",
+    "🛒 перевір ab_12,2234,567f", "🛒 ab-12,2234,567f",
   ]) {
     for (const update of [say(text), asCaption(say(text))]) {
       await delivered(update);
@@ -439,7 +446,7 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
       assert.equal(await trackingReceipt(update), undefined);
       assert.deepEqual(await forMessage(update), []);
       assert.doesNotMatch(JSON.stringify([saved, logs.logged, replies()]).replace(/[^a-z0-9]/gi, ""),
-        /20450000000001|20450671234567|ab122234567f|abcdefabcdef|380123456789|000071334852190|380501234567|12501300450990/);
+        /20450000000001|20450671234567|ab122234567f|abcdefabcdef|380123456789|000071334852190|380501234567|12501300450990|123456ab789a/);
     }
   }
   assert.deepEqual(await f.orderRow(order), before);
@@ -472,7 +479,7 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
   const { order, product, bind, say } = await discussion();
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
-  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567|1250\+?1300\+?1450|000071334852190/;
+  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567|1250\+?1300\+?1450|000071334852190|31365020552303|20451234567890/;
   const cases = [
     ["➖ 20450000000001", REPLIES.noPositions], ["➕ 20450000000001", REPLIES.noPositions],
     ["🚫 1, 20450000000001", REPLIES.noPositions], ["💳 20450000000001", PAYMENT_REPLIES.invalidPaid],
@@ -488,6 +495,7 @@ test("other commands cannot expose waybills in the queue, receipts, logs or repl
     ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-20450000000001", REPLIES.noPositions],
     ["звір 2045-0000-0000-01"], ["📦 confirm 123456789012 later"], ["💳 abc123ab456c"], ["✅ 2045 0000 0000 01"],
     ["➖ 1250+1300+1450", REPLIES.noPositions], ["💸 1250+1300+1450", PAYMENT_REPLIES.invalidRefund],
+    ["🛒 313, 650, 2055, 2303", REPLIES.articleQuantities], ["🛒 2045, 1234, 5678, 90", REPLIES.articleQuantities],
   ].map(([text, answer], index) => [index % 2 ? asCaption(say(text)) : say(text), answer]);
   for (const [update] of cases) {
     await delivered(update);

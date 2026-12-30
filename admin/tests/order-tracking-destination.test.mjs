@@ -1324,6 +1324,8 @@ test("street markers anywhere in either city field stay out of stored decisions 
     "Київ вулиця Соборна, 22", "Бульвар Шевченка, 19", "Площа Ринок, 15", "Киев улица Соборная, 22",
     "Набережна Перемоги, 12", "переулок Садовий, 12", "Київ провулок Садовий, 12",
     "Київ проспект Миру, 14", "Київ пр-т Миру, 14", "Київ алея Соборна, 22", "Киев площадь Мира, 22",
+    "б-р Тестовий", "майдан Перемоги", "проїзд Тестовий", "тупик Тестовий", "мікрорайон Центральний",
+    "Київ б-р Тестовий", "Київ майдан Перемоги",
     "Central Street, 5", "Central Boulevard, 5", "Central Square, 5", "Central Avenue, 5", "Central Alley, 5",
   ]) {
     for (const [recipient, CityRecipient] of [[order, address], [{ ...order, address }, "Луцьк"]]) {
@@ -1334,10 +1336,13 @@ test("street markers anywhere in either city field stay out of stored decisions 
       const held = poll(initial, { ...changed, CityRecipient }, recipient);
       assert.equal(provenReceipt(held.shipment, recipientKey(recipient)), false, address);
       assert.notEqual(held.review?.phase, "pending");
-      assert.doesNotMatch(JSON.stringify(held), /Соборн|Шевченка|Ринок|Перемоги|Садовий|Мир[уа]|Central/iu);
+      assert.doesNotMatch(JSON.stringify(held), /Соборн|Шевченка|Ринок|Перемоги|Садовий|Мир[уа]|Тестовий|Центральний|Central/iu);
     }
   }
-  assert.equal(poll(initial, { CityRecipient: "Біла Церква" }).review?.summary?.carrier.city, "Біла Церква");
+  for (const city of ["Біла Церква", "Майдан", "Старий Майдан"]) {
+    assert.equal(poll(initial, { CityRecipient: city }).review?.summary?.carrier.city, city);
+    assert.equal(poll(initial, {}, { ...order, address: "с. " + city }).review?.summary?.order.city, city);
+  }
 });
 
 test("only a proven direct difference can raise an incomplete destination notice", () => {

@@ -1445,8 +1445,13 @@ Clearing the secret disables notifications and makes the route return HTTP 503. 
 
 The storefront posts the orders and needs `ORDER_TELEGRAM_BOT_TOKEN` and `ORDER_TELEGRAM_CHANNEL_ID` with the same values. Without them orders are still accepted and are sent once the variables are set.
 
-The storefront's Strapi token needs order lookup and the Order `claimNotification` permission
-for both claims and receipts. Keep `markNotified` for older senders that still register batches.
+The existing storefront `API_TOKEN` must be a **Custom** Strapi token. For V2 orders, both
+`GET /api/cron/notify-orders` and `POST /api/cron/repost-orders` require `api::order.order.find`
+and `api::order.order.claimNotification` for the GraphQL lookup. Full access tokens cannot
+retrieve these orders. Senders use `claimNotification` for claims and receipts at
+`POST /api/orders/:id/claim-notification`. Keep `api::order.order.markNotified` for older
+senders that still register batches at `POST /api/orders/:id/mark-notified`.
+Check [both delivery paths](CUSTOMER_ACCOUNT.md#open-in-stages) before enabling the portal.
 The scheduled `/api/cron/notify-orders` sweep runs at 06:00 UTC.
 Check its counts and storefront logs. A failed sweep returns HTTP 502. Check for missing credentials
 or a skipped sweep even if the request succeeded.

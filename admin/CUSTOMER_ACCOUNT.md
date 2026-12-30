@@ -25,7 +25,7 @@ Use three distinct server tokens. For the two new **Custom** tokens, append each
 | --- | --- |
 | `CUSTOMER_ACCOUNT_API_TOKEN` | POST under `/api/customer/`, prefix `api::customer.customer.` with `authenticate`, `quoteCart`, `readProfile`, `updateProfile`, `readHistory`, `requestHistory`, `attachHistory`, `readAvatar`, `putAvatar`, `removeAvatar`. |
 | `ORDER_PORTAL_API_TOKEN` | POST under `/api/orders/portal/`, prefix `api::order.order.` with `portalSession`, `portalSubmit`, `portalQuery`, `portalAction`, `portalRestore`. |
-| Existing `API_TOKEN` | Retain required catalog GraphQL reads including `api::product.product.find`, legacy `api::order.order.create` and `api::order.order.find`, plus `api::promocode.promocode.find` for public quotes. Keep [notification permissions](README.md#storefront-settings) for active senders. |
+| Existing `API_TOKEN` | Use **Custom**. Keep catalog GraphQL reads including `api::product.product.find`, legacy `api::order.order.create` and `api::promocode.promocode.find` for public quotes. Scheduled retries and reposts both require `api::order.order.find` and `api::order.order.claimNotification`. See [notification permissions](README.md#storefront-settings) for older senders. |
 
 ## Check identities and the order index
 
@@ -38,6 +38,8 @@ Use three distinct server tokens. For the two new **Custom** tokens, append each
 To rotate the index key, pause claims and drain old writers. Replace the index secret and increment its version together across Strapi and jobs. Keep the account secret. Repeat the backfill after any overlapping writes. Verify counts, resume claims and refresh pending reviews.
 
 ## Open in stages
+
+Before enabling `ORDER_PORTAL_ENABLED` on the live site, verify the storefront token type and permissions. A Full access token cannot see V2 orders in the retry and repost lookups. A successful first post can hide this problem. In isolation, leave a synthetic eligible V2 order unposted for each route. Verify that the [scheduled retry](README.md#storefront-settings) and [repost](README.md#recover-a-delivery) each find their order and deliver exactly once to a test destination. Repeat both runs and confirm there are no duplicates.
 
 1. Start Strapi first with all switches off. Drain **every** old CMS instance. Follow the [sender upgrade sequence](README.md#sender-protocol-and-deployment). Check guest checkout, public promos, stock, retry and notification receipts with the old and new storefronts. Keep discounts and codes relying on new category rules off until both services agree.
 2. Enable `ORDER_PORTAL_ENABLED` on Strapi, check health, then enable it on Next.js. Rehearse guest checkout, reload, transfer and lost response. Expect one order and one reservation per purchase.

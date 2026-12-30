@@ -36,6 +36,7 @@ const {
   SUPPLIER_WATCH_UID,
 } = require("../src/supplier-watch/content-types.js");
 const { TRACKING, SHIPMENTS } = require("../src/order-tracking/store.js");
+const { PROPOSAL } = require("../src/customer-account/types.js");
 
 const TOOL = "prepare_supplier_order";
 const READ = "plugin::content-manager.explorer.read";
@@ -1256,6 +1257,31 @@ test("procurement MCP separates copy blocks", { skip: SKIP_REASON }, async (t) =
     const valid = await draftOf(await insertOrder([lineOf(one, 0, 2 ** 52), lineOf(two, 10, 1)]));
     assert.deepEqual([valid.order.disposition, valid.order.primary.lists[0].demand.map((entry) => entry.quantity)], ["draft", [2 ** 52 + 1]]);
   });
+});
+
+test("procurement MCP keeps a pending composition notice out of dealer blocks and the undated list", { skip: SKIP_REASON }, async (t) => {
+  const { order } = await controlExample();
+  const row = () => f.orders().where("id", order.id);
+  t.after(() => row().delete());
+  await row().update({ status: PROCESSING, checkout_version: 2, revision: 3, status_changed_at: null });
+  const { order: original } = await draftOf(order);
+  assert.deepEqual(original.warnings, ["composition-may-change"]);
+  assert.ok(original.primary.dealerBlocks.length && original.alternative.dealerBlocks.length);
+  await strapi.db.query(PROPOSAL).create({ data: {
+    proposalId: "PRIVATE-PROPOSAL", orderDocumentId: order.documentId, state: "pending", revision: 3,
+    payload: { command: { kind: "restore" }, proposal: { lines: [{ name: "PRIVATE-ITEM" }] } },
+  } });
+  const current = await draftOf(order);
+  assert.deepEqual(current.order, { ...original, warnings: ["composition-pending"] });
+  assert.equal(linesWith(current.text, /змін[аи] складу.*погоджен/iu).length, 1);
+  assert.doesNotMatch(current.text, /composition-pending/);
+  await row().update({ status: CONFIRMED });
+  const list = await prepared({ confirmedUndated: true });
+  assert.deepEqual(list.structuredContent.undated.find(({ orderId }) => orderId === order.id),
+    { orderId: order.id, status: CONFIRMED, reason: "confirmation-undated" });
+  assert.doesNotMatch(JSON.stringify(list), /composition-pending|змін[аи] складу/iu);
+  await row().update({ status: PROCESSING, revision: 4 });
+  assert.deepEqual((await draftOf(order)).order, original);
 });
 
 test("procurement MCP omits obsolete Storm codes", { skip: SKIP_REASON }, async () => {

@@ -61,7 +61,11 @@ const values = {
   warehouses: "Branch 1"
 };
 
+const openDocuments = [];
+
 afterEach(() => {
+  // A page left mounted keeps its timers, and its late promo check would reach the next test's fetch.
+  for (const unmount of openDocuments.splice(0)) unmount();
   delete globalThis.window;
   delete globalThis.localStorage;
   delete globalThis.fetch;
@@ -81,6 +85,16 @@ function openDocument({
 } = {}) {
   const sent = [];
   const effects = [];
+  const cleanups = [];
+  const runEffects = (mounted) => {
+    for (const effect of mounted) {
+      const cleanup = effect();
+      if (typeof cleanup === "function") cleanups.push(cleanup);
+    }
+  };
+  openDocuments.push(() => {
+    for (const cleanup of cleanups.splice(0)) cleanup();
+  });
   const toasts = [];
   const toastIds = [];
   const notify = (message, options) => {
@@ -337,8 +351,8 @@ function openDocument({
       effects.length = 0;
       renderToStaticMarkup(React.createElement(CheckoutPage, {}));
       const mounted = effects.splice(0);
-      for (const effect of mounted) effect();
-      if (strictMode) for (const effect of mounted) effect();
+      runEffects(mounted);
+      if (strictMode) runEffects(mounted);
       await setImmediate();
     },
     submit: (overrides) => formik.onSubmit({ ...values, ...overrides }),
@@ -358,8 +372,8 @@ function openDocument({
             refSlots = undefined;
           }
           const mounted = effects.splice(0);
-          for (const effect of mounted) effect();
-          if (strictMode) for (const effect of mounted) effect();
+          runEffects(mounted);
+          if (strictMode) runEffects(mounted);
         }
       };
     },

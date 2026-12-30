@@ -61,6 +61,8 @@ const readBack = async (file) => sharp(file.filepath, { animated: true }).metada
 
 before(() => {
   directory = mkdtempSync(join(tmpdir(), "webp-conversion-"));
+  // Deferred AVIF copies go to os.tmpdir(), where a spec file running beside this one keeps its own.
+  process.env.TMPDIR = directory;
 });
 
 after(() => {

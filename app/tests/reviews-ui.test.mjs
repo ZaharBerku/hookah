@@ -1045,18 +1045,51 @@ test("both header links jump with the same smooth-scroll helper", () => {
   assert.equal(form.props.onClick, jumpSmoothly);
 });
 
+const plainClick = {
+  button: 0,
+  altKey: false,
+  ctrlKey: false,
+  metaKey: false,
+  shiftKey: false,
+  defaultPrevented: false
+};
+
+const jumpPage = (jumpSmoothly, { reduced = false } = {}) => {
+  const view = new Target();
+  view.timers = [];
+  view.queries = [];
+  view.matchMedia = (query) => {
+    view.queries.push(query);
+    return { matches: reduced };
+  };
+  view.setTimeout = (callback, delay) => {
+    view.timers.push({ callback, delay, cleared: false });
+    return view.timers.length;
+  };
+  view.clearTimeout = (id) => {
+    if (view.timers[id - 1]) view.timers[id - 1].cleared = true;
+  };
+  const style = { scrollBehavior: "" };
+  const jump = (overrides = {}) => {
+    const result = { prevented: false };
+    result.cancel = jumpSmoothly({
+      ...plainClick,
+      ...overrides,
+      currentTarget: {
+        ownerDocument: { defaultView: view, documentElement: { style } }
+      },
+      preventDefault: () => (result.prevented = true)
+    });
+    return result;
+  };
+  return { view, style, jump, click: (overrides) => jump(overrides).prevented };
+};
+
 test("a smooth jump happens only on a plain click without reduced motion and keeps the native anchor jump", () => {
   const { wantsSmoothJump, jumpSmoothly } = createLoader({})(
     resolve(src, "utils/smoothJump.ts")
   );
-  const plain = {
-    button: 0,
-    altKey: false,
-    ctrlKey: false,
-    metaKey: false,
-    shiftKey: false,
-    defaultPrevented: false
-  };
+  const plain = plainClick;
   assert.equal(wantsSmoothJump(plain, false), true);
   assert.equal(wantsSmoothJump(plain, true), false);
   assert.equal(wantsSmoothJump({ ...plain, button: 1 }, false), false);
@@ -1069,36 +1102,7 @@ test("a smooth jump happens only on a plain click without reduced motion and kee
   ])
     assert.equal(wantsSmoothJump({ ...plain, [key]: true }, false), false, key);
 
-  const page = ({ reduced = false } = {}) => {
-    const view = new Target();
-    view.timers = [];
-    view.queries = [];
-    view.matchMedia = (query) => {
-      view.queries.push(query);
-      return { matches: reduced };
-    };
-    view.setTimeout = (callback, delay) => {
-      view.timers.push({ callback, delay, cleared: false });
-      return view.timers.length;
-    };
-    view.clearTimeout = (id) => {
-      if (view.timers[id - 1]) view.timers[id - 1].cleared = true;
-    };
-    const style = { scrollBehavior: "" };
-    const click = (overrides = {}) => {
-      let prevented = false;
-      jumpSmoothly({
-        ...plain,
-        ...overrides,
-        currentTarget: {
-          ownerDocument: { defaultView: view, documentElement: { style } }
-        },
-        preventDefault: () => (prevented = true)
-      });
-      return prevented;
-    };
-    return { view, style, click };
-  };
+  const page = (options) => jumpPage(jumpSmoothly, options);
 
   const scrolled = page();
   assert.equal(scrolled.click(), false);
@@ -1145,4 +1149,46 @@ test("a smooth jump happens only on a plain click without reduced motion and kee
   assert.equal(modified.click({ metaKey: true }), false);
   assert.equal(modified.style.scrollBehavior, "");
   assert.equal(modified.view.count() + modified.view.timers.length, 0);
+});
+
+test("the one who started a smooth jump can cancel it, and a late cancel touches nothing", () => {
+  const { jumpSmoothly } = createLoader({})(
+    resolve(src, "utils/smoothJump.ts")
+  );
+  const page = (options) => jumpPage(jumpSmoothly, options);
+
+  const left = page();
+  const { cancel } = left.jump();
+  assert.equal(left.style.scrollBehavior, "smooth");
+  assert.equal(left.view.count(), 3);
+  cancel();
+  assert.equal(left.style.scrollBehavior, "");
+  assert.equal(left.view.count(), 0);
+  assert.equal(left.view.timers[0].cleared, true);
+
+  const again = left.jump();
+  assert.equal(left.style.scrollBehavior, "smooth");
+  cancel();
+  assert.equal(left.style.scrollBehavior, "smooth");
+  assert.equal(left.view.count(), 3);
+  assert.equal(left.view.timers[1].cleared, false);
+  again.cancel();
+  again.cancel();
+  assert.equal(left.style.scrollBehavior, "");
+  assert.equal(left.view.count(), 0);
+
+  const ended = page();
+  const finished = ended.jump();
+  ended.view.emit("scrollend");
+  ended.style.scrollBehavior = "auto";
+  finished.cancel();
+  assert.equal(ended.style.scrollBehavior, "auto");
+
+  for (const idle of [
+    page({ reduced: true }).jump(),
+    page().jump({ metaKey: true })
+  ]) {
+    assert.equal(typeof idle.cancel, "function");
+    idle.cancel();
+  }
 });

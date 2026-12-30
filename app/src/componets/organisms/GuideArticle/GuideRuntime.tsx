@@ -18,11 +18,6 @@ const HEADER_HEIGHT = "--site-header-height";
 
 const subscribeToNothing = () => () => {};
 
-const jumpWithinGuide = (event: MouseEvent<HTMLElement>) => {
-  if (!(event.target instanceof Element)) return;
-  if (event.target.closest('a[href^="#"]')) jumpSmoothly(event);
-};
-
 interface GuideRuntimeProps {
   id: GuideId;
   html: string;
@@ -32,6 +27,7 @@ interface GuideRuntimeProps {
 const GuideRuntime: FC<GuideRuntimeProps> = ({ id, html, strings }) => {
   const root = useRef<HTMLDivElement>(null);
   const latestStrings = useRef(strings);
+  const cancelJump = useRef<() => void>(undefined);
   // A script created in the browser never runs, so only server markup has it.
   const isServerMarkup = useSyncExternalStore(
     subscribeToNothing,
@@ -62,6 +58,7 @@ const GuideRuntime: FC<GuideRuntimeProps> = ({ id, html, strings }) => {
     return () => {
       active = false;
       cleanup?.();
+      cancelJump.current?.();
     };
   }, [id, html]);
 
@@ -90,6 +87,13 @@ const GuideRuntime: FC<GuideRuntimeProps> = ({ id, html, strings }) => {
       style.scrollPaddingTop = scrollPadding;
     };
   }, []);
+
+  const jumpWithinGuide = (event: MouseEvent<HTMLElement>) => {
+    if (!(event.target instanceof Element)) return;
+    if (!event.target.closest('a[href^="#"]')) return;
+    cancelJump.current?.();
+    cancelJump.current = jumpSmoothly(event);
+  };
 
   return (
     <>

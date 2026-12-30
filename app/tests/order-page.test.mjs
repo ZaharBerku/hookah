@@ -94,7 +94,7 @@ function mount(t, storage = new Map(), screen = "detail") {
           sessionVersion: screen === "overview" ? "v" : undefined
         });
       }),
-      ({ type, props }) => {
+      ({ type, props, key }) => {
         if (props.order) page.data = props.order;
         if (type?.name === "OrderProposal") page.proposal = props;
         if (type?.name === "TransferDetails") page.transfer = props;
@@ -103,7 +103,10 @@ function mount(t, storage = new Map(), screen = "detail") {
         if (props.role === "status" && typeof props.children === "string")
           page.notice = props.children;
         if (props.children === "checking") page.busy = props;
-        if (type?.name === "OrderActions") page.actions = true;
+        if (type?.name === "OrderActions") {
+          page.actions = true;
+          page.actionKey = key;
+        }
         if (type === "a" && props.href.startsWith("/account"))
           page.link = props;
         if (props["aria-haspopup"] === "dialog") page.open = props.onClick;
@@ -683,7 +686,7 @@ test("restore associates an error with the editable code and clears it when corr
   assert.ok(!render().input["aria-invalid"]);
 });
 
-test("only a live transfer offers cancellation and its actions keep keyboard feedback", async (t) => {
+function mountGuestActions(t) {
   const runner = createHookRunner();
   const original = globalThis.fetch;
   const sent = [];
@@ -709,16 +712,19 @@ test("only a live transfer offers cancellation and its actions keep keyboard fee
     allowedActions: ["issueTransferCode", "cancelTransfer"]
   };
   const focus = [];
-  function render() {
+  function render(current = order, sessionVersion) {
     const actions = {};
     walk(
-      runner.render(() => OrderActions({ order, reload() {} })),
+      runner.render(() =>
+        OrderActions({ order: current, sessionVersion, reload() {} })
+      ),
       ({ type, props }) => {
         const target = {
           focus: () => focus.push(props.role || props.children),
           scrollIntoView() {}
         };
         if (typeof props.ref === "function") props.ref(target);
+        if (type === "code") actions.code = props.children;
         if (type === "button")
           actions[props.children] = {
             ...props,
@@ -731,6 +737,28 @@ test("only a live transfer offers cancellation and its actions keep keyboard fee
     );
     return actions;
   }
+  async function issue(patch = {}) {
+    const issued = {
+      code: "A".repeat(43),
+      expiresAt: Date.now() + 120000,
+      transferVersion: crypto.randomUUID(),
+      ...patch
+    };
+    const pending = render().issueCode.press();
+    sent.at(-1).resolve(Response.json(issued));
+    await pending;
+    const current = {
+      ...order,
+      transferActive: true,
+      transferVersion: issued.transferVersion
+    };
+    return { issued, current };
+  }
+  return { order, render, focus, sent, issue };
+}
+
+test("only a live transfer offers cancellation and its actions keep keyboard feedback", async (t) => {
+  const { order, render, focus, sent } = mountGuestActions(t);
   assert.equal(render().cancelCode, undefined);
   order.transferActive = true;
   assert.ok(render().cancelCode);
@@ -752,6 +780,86 @@ test("only a live transfer offers cancellation and its actions keep keyboard fee
     sent.map(({ command }) => command.kind),
     ["issueTransferCode", "cancelTransfer"]
   );
+});
+
+test("a guest keeps the locally issued code across an unrelated order revision only for the same issue", async (t) => {
+  const { render, issue, sent } = mountGuestActions(t);
+  const { issued, current } = await issue();
+  assert.equal(render().code, issued.code);
+  const edited = { ...current, revision: 4, contentRevision: 3 };
+  assert.equal(render(edited).code, issued.code);
+  const renewed = render({ ...edited, transferVersion: crypto.randomUUID() });
+  assert.equal(renewed.code, undefined);
+  assert.ok(renewed.newCode && renewed.cancelCode);
+  assert.equal(render(edited).code, undefined);
+  assert.equal(sent.length, 1);
+});
+
+test("the guest transfer panel stays mounted across content edits but resets on an access change", async (t) => {
+  const { render, requests } = mount(t, undefined, "dialog");
+  const guest = {
+    ...offered,
+    guest: true,
+    allowedActions: ["issueTransferCode", "cancelTransfer"]
+  };
+  await requests[0].reply(guest);
+  const initial = render();
+  initial.reload();
+  await requests[1].reply({
+    ...guest,
+    revision: 4,
+    contentRevision: 3,
+    transferActive: true,
+    transferVersion: crypto.randomUUID()
+  });
+  const edited = render();
+  assert.equal(edited.actionKey, initial.actionKey);
+  edited.reload();
+  await requests[2].reply({
+    ...offered,
+    revision: 5,
+    contentRevision: 3,
+    guest: false
+  });
+  assert.notEqual(render().actionKey, edited.actionKey);
+});
+
+for (const [reason, update, session] of [
+  ["a cancelled transfer", { transferActive: undefined }],
+  ["a replacement on another device", { transferVersion: crypto.randomUUID() }],
+  ["a missing version", { transferVersion: undefined }],
+  ["a different order", { ref: "R".repeat(43) }],
+  ["a different owner", { guest: false, archived: true }],
+  ["a session change", {}, "next"]
+]) {
+  test("a fresh read hides the guest code after " + reason, async (t) => {
+    const { render, issue } = mountGuestActions(t);
+    const { issued, current } = await issue();
+    assert.equal(render().code, issued.code);
+    assert.equal(render({ ...current, ...update }, session).code, undefined);
+    assert.equal(render(current).code, undefined);
+  });
+}
+
+test("a legacy guest code remains usable immediately but a boolean cannot confirm its identity", async (t) => {
+  const { render, issue } = mountGuestActions(t);
+  const { issued, current } = await issue({ transferVersion: undefined });
+  assert.equal(render().code, issued.code);
+  assert.equal(render(current).code, undefined);
+  assert.ok(render(current).cancelCode);
+});
+
+test("an expired guest code disappears without waiting for the next read or overflowing a long timer", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  const { render, issue } = mountGuestActions(t);
+  const lifetime = 30 * 86400000;
+  const { issued, current } = await issue({ expiresAt: Date.now() + lifetime });
+  assert.equal(render(current).code, issued.code);
+  t.mock.timers.tick(2147483647);
+  assert.equal(render(current).code, issued.code);
+  t.mock.timers.tick(lifetime - 2147483647);
+  assert.equal(render(current).code, undefined);
+  assert.ok(render(current).issueCode);
 });
 
 test("closing a deep order restores a visible row or the heading after revocation", async (t) => {

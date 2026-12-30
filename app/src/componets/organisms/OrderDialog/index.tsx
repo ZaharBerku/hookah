@@ -391,7 +391,11 @@ export function OrderDialog({
             )}
             <Timeline events={order.timeline} />
             <OrderActions
-              key={order.contentRevision + ":" + orderAccessKey(order)}
+              key={
+                (order.guest ? order.ref : order.contentRevision) +
+                ":" +
+                orderAccessKey(order)
+              }
               order={order}
               sessionVersion={sessionVersion}
               deny={deny}

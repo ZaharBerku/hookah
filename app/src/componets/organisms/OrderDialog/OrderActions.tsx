@@ -9,7 +9,12 @@ import type { DeliveryPreview } from "@/lib/resolveOrderDelivery";
 
 import { linkClass, OrderTime } from "../OrderHistory/OrderFacts";
 
-type Issue = { code: string; expiresAt: number };
+type Issue = { code: string; expiresAt: number; transferVersion?: string };
+type LocalTransfer = {
+  order: OrderView;
+  sessionVersion?: string;
+  issue?: Issue;
+};
 type Action = "issueTransferCode" | "cancelTransfer" | "preview" | "save";
 type Focus = "preview" | "review" | "notice" | "code";
 type Notice =
@@ -31,17 +36,41 @@ export function OrderActions({
   reload: () => void;
 }) {
   const t = useTranslations("Orders");
-  const [issued, setIssue] = useState<
-    Issue & { revision: OrderView["revision"] }
-  >();
+  const [local, setLocal] = useState<LocalTransfer>();
   const [preview, setPreview] = useState<DeliveryPreview>();
   const [notice, setNotice] = useState<Notice>();
   const [busy, setBusy] = useState(false);
   const write = useRef<AbortController | null>(null);
   useEffect(() => () => write.current?.abort(), []);
   const { ref, allowedActions, revision } = order;
-  const issue = issued && issued.revision === revision ? issued : undefined;
-  const hasCode = issue || (order.transferActive && notice !== "cancelledCode");
+  // A write supersedes its original snapshot. Each later read must confirm the same issue.
+  const current = local?.order === order;
+  const valid =
+    local &&
+    local.order.ref === ref &&
+    local.sessionVersion === sessionVersion &&
+    order.guest &&
+    !order.archived &&
+    allowedActions.includes("issueTransferCode") &&
+    (current ||
+      (order.transferActive &&
+        order.transferVersion &&
+        order.transferVersion === local.issue?.transferVersion));
+  if (local && !valid) setLocal(undefined);
+  const issue = valid ? local.issue : undefined;
+  const hasCode = issue || (!current && order.transferActive);
+
+  useEffect(() => {
+    if (!issue) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const expire = () => {
+      const remaining = issue.expiresAt - Date.now();
+      if (remaining <= 0) setLocal({ order, sessionVersion });
+      else timer = setTimeout(expire, Math.min(remaining, 2_147_483_647));
+    };
+    expire();
+    return () => clearTimeout(timer);
+  }, [issue, order, sessionVersion]);
 
   const focus = useRef<Focus | undefined>(undefined);
   const focusOnMount = (target: Focus) => (node: HTMLElement | null) => {
@@ -58,7 +87,7 @@ export function OrderActions({
     write.current = request;
     setBusy(true);
     setNotice(undefined);
-    if (kind === "issueTransferCode") setIssue(undefined);
+    if (kind === "issueTransferCode") setLocal(undefined);
     const result =
       kind === "preview" || kind === "save"
         ? await requestOrder<DeliveryPreview | { saved: true }>(
@@ -107,9 +136,13 @@ export function OrderActions({
       return;
     }
     const { data } = result;
-    if ("code" in data) setIssue({ ...data, revision });
+    if ("code" in data) {
+      if (data.expiresAt > Date.now())
+        setLocal({ order, sessionVersion, issue: data });
+      else setNotice("actionFailed");
+    }
     if ("outcome" in data) {
-      setIssue(undefined);
+      setLocal({ order, sessionVersion });
       setNotice("cancelledCode");
       reload();
     }
@@ -154,7 +187,7 @@ export function OrderActions({
             <div className="flex flex-wrap gap-x-5 gap-y-2">
               <Button
                 type="button"
-                className="px-5"
+                className="px-5 aria-disabled:opacity-60"
                 aria-disabled={busy}
                 onClick={(event) => submit("save", event.currentTarget)}
               >
@@ -179,7 +212,7 @@ export function OrderActions({
             <Button
               type="button"
               color="second"
-              className="px-5"
+              className="px-5 aria-disabled:opacity-60"
               ref={focusOnMount("preview")}
               aria-disabled={busy}
               onClick={(event) => submit("preview", event.currentTarget)}
@@ -212,7 +245,7 @@ export function OrderActions({
               <Button
                 color="second"
                 type="button"
-                className="px-5"
+                className="px-5 aria-disabled:opacity-60"
                 aria-disabled={busy}
                 onClick={(event) =>
                   submit("issueTransferCode", event.currentTarget)
@@ -225,7 +258,7 @@ export function OrderActions({
               <button
                 type="button"
                 aria-disabled={busy}
-                className={linkClass}
+                className={linkClass + " aria-disabled:opacity-60"}
                 onClick={(event) =>
                   submit("cancelTransfer", event.currentTarget)
                 }

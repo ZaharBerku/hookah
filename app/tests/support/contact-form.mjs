@@ -15,6 +15,7 @@ export const mountForm = ({
   onEdit,
   checkout,
   submission,
+  settlementLookup,
   locale = "uk",
   privateLookup = false,
   deliveryOnly = false
@@ -69,7 +70,9 @@ export const mountForm = ({
     }
     if (params.cityName) {
       return {
-        data: { success: true, data: [{ Addresses: settlements }] }
+        data: settlementLookup
+          ? await settlementLookup(params, signal)
+          : { success: true, data: [{ Addresses: settlements }] }
       };
     }
     return {

@@ -1971,6 +1971,25 @@ test("a map pick without a branch reference remains a text-only guest address", 
   assert.equal(requests[1].body.city, "Kyiv");
 });
 
+test("a missing map settlement keeps the explicit one-order guest option without a saved address", async (t) => {
+  const { form, submit, requests, answers } = mapCheckout(t, {
+    guest: true,
+    phone: true
+  });
+  form.settlements.length = 0;
+  await submit();
+  await form.answerLookup(branch);
+  assert.equal(requests.length, 0);
+  assert.equal(delivery().toDefaultDelivery(form.formik.values), null);
+  assert.ok(form.view().retry);
+  assert.equal(form.view().mapStatus.children, "branchMap.offline");
+  answers.push(Response.json({ ok: true, receipt: {} }));
+  await submit();
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].body.city, "Kyiv");
+  assert.equal(requests[1].body.warehouses, mapPick.name);
+});
+
 test("a timed out map check leaves a guest text address available only for manual confirmation", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { form, submit, requests, answers } = mapCheckout(t, {

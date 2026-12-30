@@ -36,6 +36,13 @@ const LVIV_RECORD = {
   SettlementAreaDescription: "Львівська",
   CityRef: LVIV.deliveryCity
 };
+const LVIV_LISTING = {
+  Ref: LVIV.value,
+  DeliveryCity: LVIV.deliveryCity,
+  MainDescription: LVIV.name,
+  Area: LVIV.area,
+  Present: "місто Львів, Львівська область"
+};
 
 const labels = (options) => options.map((option) => option.label);
 const buttons = (node) => {
@@ -344,6 +351,7 @@ test("a branch and a city that were picked stay when the screen becomes a phone"
   assert.equal(view.pickers.warehouses.value, first.label);
 
   const mapped = mountForm();
+  mapped.settlements.push(LVIV_LISTING);
   mapped.map.options.onSelect(LVIV_DIVISION);
   await flush();
   mapped.screen.phone = true;
@@ -417,6 +425,7 @@ test("a failed city search shows an error with a retry, not the last results", (
 
 test("a branch sheet opened while the map's city is looked up fills once it is confirmed", async () => {
   const form = phoneForm();
+  form.settlements.push(LVIV_LISTING);
   form.map.options.onSelect(LVIV_DIVISION);
   await flush();
   form.view().pickers.warehouses.onOpen();
@@ -449,6 +458,7 @@ test("opening a picker gives up a map that has not opened yet", async () => {
 
 test("a map city picked again from the list under its listed name survives two turns of the screen", async () => {
   const form = phoneForm();
+  form.settlements.push(LVIV_LISTING);
   form.map.options.onSelect(LVIV_DIVISION);
   await flush();
   await form.answerLookup(LVIV_RECORD);

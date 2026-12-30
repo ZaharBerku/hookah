@@ -82,3 +82,25 @@ export const cityOf = (settlement: Settlement): City => ({
   name: settlement.MainDescription,
   area: settlement.Area
 });
+
+const areaName = (area: string) =>
+  clean(area)
+    .replace(/\s+\u043e\u0431\u043b(?:\.|\u0430\u0441\u0442\u044c)$/iu, "")
+    .toLowerCase();
+
+export function listedMapCity(city: City, matches: Settlement[]): City | null {
+  const exact = matches.filter((row) => row.DeliveryCity === city.deliveryCity);
+  const candidates = exact.length ? exact : matches;
+  const label = clean(candidates[0]?.Present);
+  if (
+    !label ||
+    candidates.some(
+      (row) =>
+        clean(row.Present) !== label ||
+        (!exact.length && clean(row.MainDescription) !== city.name) ||
+        (row.Area && city.area && areaName(row.Area) !== areaName(city.area))
+    )
+  )
+    return null;
+  return { ...city, label };
+}

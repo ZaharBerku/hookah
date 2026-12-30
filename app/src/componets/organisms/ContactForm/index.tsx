@@ -25,9 +25,14 @@ import {
   branchLabel,
   branchRef,
   cityOf,
+  listedMapCity,
   settlementCity
 } from "@/lib/branchMap";
-import { LOOKUP_TEXT_LIMIT } from "@/lib/carrierLookup";
+import {
+  LOOKUP_LAST_PAGE,
+  LOOKUP_PAGE_SIZE,
+  LOOKUP_TEXT_LIMIT
+} from "@/lib/carrierLookup";
 import type { CheckoutField, CheckoutFormValues } from "@/lib/checkoutForm";
 import { warehouseOption, warehouseUnavailable } from "@/lib/customerDelivery";
 import {
@@ -270,44 +275,57 @@ const ContactForm: FC<ContactFormProps> = ({
 
   const isCourier = formik.values.deliveryType === "courier";
 
-  const readMapData = (query: Record<string, string>, signal: AbortSignal) =>
+  const readMapData = <T,>(
+    signal: AbortSignal,
+    read: Parameters<typeof withReadDeadline<T>>[0]
+  ) =>
     withReadDeadline(
-      (request) =>
-        fetchNovaPoshta({ location: currentLocation, ...query }, request),
+      read,
       MAP_READ_TIMEOUT_MS,
       "Carrier lookup timed out",
       signal
-    );
+    ).catch(() => null);
 
-  const listedCity = async (city: City, signal: AbortSignal) => {
-    try {
-      const { data } = await readMapData(
-        { cityName: city.name, location: "uk" },
-        signal
-      );
-      const addresses: Settlement[] | undefined = data?.[0]?.Addresses;
-      const settlement = addresses?.filter(
-        (address) => address.Ref === city.value && address.Present?.trim()
-      );
-      if (!settlement?.length) return city;
-      const exact = settlement.filter(
-        (address) => address.DeliveryCity === city.deliveryCity
-      );
-      const candidates = exact.length ? exact : settlement;
-      const [listed] = candidates;
-      if (candidates.some((address) => address.Present !== listed.Present))
-        return null;
-      if (
-        !exact.length &&
-        (listed.MainDescription !== city.name ||
-          (listed.Area && city.area && listed.Area !== city.area))
-      )
-        return null;
-      return { ...city, label: listed.Present };
-    } catch {
-      return city;
-    }
-  };
+  const listedCity = (city: City, signal: AbortSignal) =>
+    readMapData(signal, async (request) => {
+      const matches: Settlement[] = [];
+      const seen = new Set<string>();
+      let total: number | undefined;
+      for (let page = 1; page <= LOOKUP_LAST_PAGE; page++) {
+        request.throwIfAborted();
+        const response = await fetchNovaPoshta(
+          { cityName: city.name, location: "uk", page: String(page) },
+          request
+        );
+        const result = response?.success ? response.data?.[0] : undefined;
+        if (!Array.isArray(result?.Addresses)) return null;
+        if (result.TotalCount != null) {
+          const count = Number(result.TotalCount);
+          if (
+            !Number.isSafeInteger(count) ||
+            count < 0 ||
+            (total !== undefined && total !== count)
+          )
+            return null;
+          total = count;
+        }
+        const before = seen.size;
+        for (const row of result.Addresses) {
+          if (!row?.Ref) return null;
+          seen.add(JSON.stringify([row.Ref, row.DeliveryCity, row.Present]));
+          if (row.Ref === city.value) matches.push(row);
+        }
+        if (
+          total === undefined
+            ? result.Addresses.length < LOOKUP_PAGE_SIZE
+            : seen.size === total
+        )
+          return listedMapCity(city, matches);
+        if (seen.size === before || (total !== undefined && seen.size > total))
+          break;
+      }
+      return null;
+    });
 
   const updateMapAddress = (patch: Partial<CheckoutFormValues>) => {
     // Formik's setValues callback reads the last render, before batched edits.
@@ -325,10 +343,16 @@ const ContactForm: FC<ContactFormProps> = ({
     cityLookup.current = lookup;
     const { signal } = lookup;
     formik.setFieldValue("mapCheck", { ref, status: "checking" }, false);
-    const response = await readMapData(
-      { method: "getWarehouses", warehouseRef: ref },
-      signal
-    ).catch(() => null);
+    const response = await readMapData(signal, (request) =>
+      fetchNovaPoshta(
+        {
+          method: "getWarehouses",
+          location: currentLocation,
+          warehouseRef: ref
+        },
+        request
+      )
+    );
     if (signal.aborted) return;
     const records: Record<string, string>[] | null =
       response?.success && Array.isArray(response.data) ? response.data : null;

@@ -1679,6 +1679,10 @@ header or formula for that order. Existing orders without snapshots keep the rul
 
 ## Order report in Google Sheets
 
+The report covers all orders. Orders with a price snapshot require an approved
+layout. If packing is still awaiting its first final total, sync waits for that
+total or cancellation.
+
 Strapi writes only its own report cells. People and formulas control the rest.
 The rules below describe orders without a price snapshot. For priced orders apply the
 [approved layout and settlement rules](#approving-a-report-layout-for-agreed-prices),

@@ -1,6 +1,6 @@
 "use strict";
 
-const { buildOrderItems, NO_PROMO_CATEGORIES } = require("../api/order/utils/order-pricing");
+const { buildOrderItems } = require("../api/order/utils/order-pricing");
 const { costTerms, costOrderItems } = require("../api/order/utils/order-cost");
 const { lineAmountsKop, packingKopOf } = require("../api/order/utils/order-amounts");
 const { readProducts, isEligible } = require("../customer-account/eligibility");
@@ -84,7 +84,7 @@ function priceLines(items, promo, rule, eligibility, offset = 0) {
     const { product } = items[i];
     const state = eligibility[i];
     const lineId = offset + i + 1;
-    const applies = promo && !costs && !NO_PROMO_CATEGORIES.has(base.category) &&
+    const applies = promo && !costs &&
       promo.categories.some(({ name, documentId }) => name === base.category && product.category?.documentId === documentId);
     const discounted = applies ? buildOrderItems([items[i]], { discount: promo.discount, categories: new Set([base.category]) })[0] : null;
     const selected = selectLine(base, discounted, rule, { ...state, code: costs ? state.code : null });
@@ -206,7 +206,7 @@ function revisedPricing(sale, nextLines, additions, reason) {
   const lines = privateTerms.lines.concat(additions);
   const applicable = nextLines.reduce((total, line) => {
     const terms = lines[line.lineId - 1];
-    return NO_PROMO_CATEGORIES.has(terms.category.name) ? total : total + Math.floor(terms.originalPrice * line.quantity);
+    return total + Math.floor(terms.originalPrice * line.quantity);
   }, 0);
   const minimumLost = Boolean(privateTerms.promo && applicable < privateTerms.promo.minAmount &&
     (privateTerms.minimumLost || reason === "client_refused"));

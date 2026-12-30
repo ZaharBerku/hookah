@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING } from "./order-fixtures.mjs";
+import { CANCELLED, CONFIRMED, DONE, ORDER_UID, PROCESSING, PROMOCODE_UID } from "./order-fixtures.mjs";
 import { portalApp, EVENT, INDEX } from "./support/portal.mjs";
 import { consent, priceFixture, saleFixture } from "./support/customer-pricing.mjs";
 
@@ -473,6 +473,42 @@ test("explicit changes use frozen prices for restored units and current approval
   assert.equal((await decide(next.proposal)).status, 409);
   assert.equal((await read()).body.proposal, undefined);
   assert.deepEqual(await f.stock(coal), Array(4).fill(17));
+});
+
+test("a buyer removal counts every frozen base price at the exact code minimum", async () => {
+  const { f, strapi } = app;
+  const { propose, accept, snapshot, draft, q, other, pod } = await changeFixture("cost");
+  const original = await snapshot(1);
+  const { receipt } = await draft.submit();
+  await strapi.documents(PROMOCODE_UID).update({
+    documentId: original.privateTerms.promo.documentId, status: "published",
+    data: { categories: [(await f.sharedRecords()).pod.documentId], minAmount: 1 },
+  });
+  const extra = await f.createProduct({
+    name: "Extra", ruName: "Extra", category: "pod", price: 250.99, discount: 15, purchasePrice: 100,
+  });
+  const added = await propose("add", [{ compositeId: extra.compositeId, odId: extra.odId, quantity: 1 }]);
+  assert.equal(added.proposal.totalKop, 153350);
+  await accept(added.proposal);
+  const remove = (sku) => propose("remove", [{
+    position: q.lines.find((line) => line.compositeId === sku.compositeId).lineId, quantity: 1,
+  }], "client_refused");
+  const exact = await remove(other);
+  assert.equal(exact.proposal.minimumLost, false);
+  assert.equal(exact.proposal.totalKop, 108350);
+  assert.equal(exact.proposal.packingKop, 2000);
+  await accept(exact.proposal);
+  const below = await remove(pod);
+  assert.equal(below.proposal.minimumLost, true);
+  assert.equal(below.proposal.totalKop, 93100);
+  assert.equal(below.proposal.packingKop, 0);
+  assert.equal((await snapshot(3)).quote.totalKop, 108350);
+  assert.deepEqual(await f.stock(pod), Array(4).fill(19));
+  await accept(below.proposal);
+  assert.equal((await snapshot(4)).quote.totalKop, 93100);
+  assert.deepEqual(await f.stock(pod), Array(4).fill(20));
+  assert.deepEqual(await snapshot(1), original);
+  assert.deepEqual((await draft.submit()).receipt, receipt);
 });
 
 test("a customer reduction loses the minimum explicitly, a shortage keeps it and holds stock", async () => {

@@ -18,11 +18,94 @@ test("quotes require the current session and only take public line and delivery 
   }
   assert.equal((await quoteFor({ promocode: promo }, other)).goodsKop, 143700);
   assert.equal((await quoteFor({ promocode: promo })).goodsKop, 140200);
-  const excess = await app.f.createPromocode({ minAmount: 1299 });
+  const excess = await app.f.createPromocode({ minAmount: 1549 });
   assert.equal((await request({ promocode: excess.name })).body.error, "PROMOCODE_MIN_AMOUNT");
   assert.equal((await request({ promocode: "missing" })).body.error, "PROMOCODE_INVALID");
   await app.f.setStock(coal, 0);
   assert.equal((await request({})).body.error, "OUT_OF_STOCK");
+});
+
+async function mixedCart() {
+  const { quoteFor, buyer, rule, coal, category, accessory } = await priceFixture(app);
+  const { pod } = await app.f.sharedRecords();
+  const device = await app.f.createProduct({
+    name: "Device", ruName: "Device", category: "pod", price: 251.75, discount: 15, purchasePrice: 150.25, stock: 20,
+  });
+  const items = [{ compositeId: coal.compositeId, quantity: 1 }, { compositeId: device.compositeId, quantity: 2 }];
+  const quote = (promocode, choice) => quoteFor({ lines: items, promocode, choice });
+  const prepare = (q, promocode) => app.prepare({ items, expectedTotal: undefined, ...consent(q), promocode }, undefined, buyer);
+  return { items, device, coal, category, accessory, podCategory: pod.documentId, quote, prepare, rule };
+}
+
+test("a public percentage on pods leaves personal pricing limited to approved items", async () => {
+  const { quote, prepare, rule, items, device, coal, podCategory, accessory } = await mixedCart();
+  const percent = async (category) => (await app.f.createPromocode({
+    categories: [category], discount: 20, minAmount: 902,
+  })).name;
+  const promocode = await percent(podCategory);
+  await rule(22);
+  const plain = await quote();
+  assert.equal(plain.totalKop, 73700);
+  assert.equal(plain.alternatives.find((a) => a.choice === "ordinary").totalKop, 80500);
+  const outside = await quote(await percent(accessory.documentId));
+  assert.deepEqual(outside.lines, plain.lines);
+  const signed = await quote(promocode);
+  assert.equal(signed.totalKop, 71300);
+  assert.equal(signed.personalSavingsKop, 6800);
+  const line = signed.lines.find((l) => l.compositeId === device.compositeId);
+  assert.deepEqual([line.unitKop, line.lineKop, line.benefitLabel], [20100, 40200, "promo"]);
+  const ordinary = await quote(promocode, "ordinary");
+  assert.equal(ordinary.totalKop, 78100);
+  assert.doesNotMatch(JSON.stringify(signed), /purchasePrice|purchaseKop|supplier|eligib|privateTerms|customerId|margin/i);
+
+  const draft = await prepare(signed, promocode);
+  const { receipt } = await draft.submit();
+  assert.equal(receipt.value, 713);
+  assert.equal(receipt.items.find((item) => item.item_id === device.compositeId).price, 201);
+  const guest = await app.prepare({ items, promocode, expectedTotal: 781 });
+  const publicReceipt = (await guest.submit()).receipt;
+  assert.equal(publicReceipt.value, 781);
+  const alternative = await (await prepare(ordinary, promocode)).submit();
+  assert.deepEqual(alternative.receipt.items, publicReceipt.items);
+  assert.equal(alternative.receipt.value, 781);
+  const stale = await prepare(await quote(promocode), promocode);
+  await rule(0);
+  await assert.rejects(stale.submit(), /TOTAL_CHANGED/);
+  assert.deepEqual((await draft.submit()).receipt, receipt);
+  const standard = await quote(promocode);
+  assert.deepEqual(standard.lines, ordinary.lines);
+  const saved = await (await prepare(standard, promocode)).submit();
+  assert.deepEqual(saved.receipt.items, publicReceipt.items);
+  assert.equal(saved.receipt.value, 781);
+  assert.deepEqual(await app.f.stock(device), Array(4).fill(12));
+  assert.deepEqual(await app.f.stock(coal), Array(4).fill(16));
+});
+
+test("public cost on both categories charges once and keeps maximum pricing separate", async () => {
+  const { quotePromocode } = await import("../src/api/order/utils/order-pricing.js");
+  const { quote, prepare, rule, items, device, category, podCategory } = await mixedCart();
+  await app.f.linkSupplier(device);
+  const { name: promocode } = await app.f.createPromocode({
+    categories: [category.documentId, podCategory], usePurchasePrice: true, minAmount: 902,
+  });
+  const combined = await quote(promocode);
+  assert.deepEqual([combined.goodsKop, combined.packingKop, combined.totalKop, combined.personalSavingsKop],
+    [60075, 2000, 62075, 0]);
+  await rule("at_cost");
+  const maximum = await quote(promocode);
+  assert.equal(maximum.excludesCostCode, true);
+  assert.equal(maximum.packingState, "estimated");
+  assert.equal(maximum.totalKop, 74625);
+  assert.equal(maximum.lines.find((l) => l.compositeId === device.compositeId).benefitLabel, "product");
+  const code = await quote(promocode, "code");
+  assert.equal(code.packingState, "fixed");
+  assert.equal(code.totalKop, 62075);
+  const { quoteId } = await quotePromocode(app.strapi, { name: promocode, items });
+  const guest = await app.prepare({ items, promocode, expectedTotal: 620.75, promoQuoteId: quoteId });
+  const { receipt } = await (await prepare(code, promocode)).submit();
+  assert.deepEqual([receipt.value, receipt.packing], [620.75, 20]);
+  assert.deepEqual(receipt.items, (await guest.submit()).receipt.items);
+  assert.deepEqual(await app.f.stock(device), Array(4).fill(16));
 });
 
 test("the agreement version is stable per session and changes with scope or delivery at the same total", async () => {

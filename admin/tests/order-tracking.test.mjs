@@ -48,7 +48,7 @@ const state = (order) => readTracking(f.db, order.id);
 const replies = () => client.calls.filter(({ method }) => method === "sendMessage").map(({ params }) => params.text);
 const propose = async (order, input) => {
   assert.equal(await send(order, input), "pending");
-  return replies().at(-1).match(/confirm [a-f0-9]{12}$/)[0];
+  return replies().at(-1).match(/\n📦(👍 \d{15})$/u)[1];
 };
 const carrier = async (order, identity) => {
   const row = await strapi.db.query(ORDER_UID).findOne({ where: { id: order.id } });
@@ -84,6 +84,73 @@ test("tracks out of order without shipping or copying numbers to comments, repli
   const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({ where: { order: { id: order.id } } });
   assert.equal(comments.length, 6);
   assert.doesNotMatch(JSON.stringify([comments, replies(), await f.orderRow(order)]), new RegExp(first + "|" + second));
+});
+
+test("shipment shortcut guidance separates registration, replacement, count and recipient checks", async () => {
+  const order = await postedOrder();
+  const first = number();
+  const next = number();
+  assert.equal(await send(order, "123"), "rejected");
+  assert.match(replies().at(-1), /14.*📦.*1\/2/u);
+  assert.equal(await send(order, `1/2 ${first}`), "tracking");
+  assert.match(replies().at(-1), /Зареєстровано ТТН: 1\/2.*окреме 📦.*Відправлено/u);
+  assert.equal(await send(order, `1/2 ${next}`), "rejected");
+  assert.match(replies().at(-1), /📦🔁 1\/2 номер/u);
+  assert.equal(await send(order, next), "rejected");
+  assert.match(replies().at(-1), /📦🔢/u);
+  assert.equal(await send(order, `🔍 2 ${first}`), "rejected");
+  assert.equal(replies().at(-1), trackingReplies.absent);
+  assert.equal(await send(order, `🔍 1 ${next}`), "rejected");
+  assert.equal(replies().at(-1), trackingReplies.absent);
+  assert.deepEqual((await state(order)).shipments.map(({ ttn }) => ttn), [first]);
+  assert.doesNotMatch(JSON.stringify(replies()), new RegExp(first + "|" + next));
+});
+
+test("numeric confirmation preserves the stored token, admin, order, expiry and one-time use", async () => {
+  const order = await postedOrder();
+  assert.equal(await send(order, number()), "tracking");
+  const proposal = message(order, "🔢 3");
+  assert.equal(await handler.handle({ message: proposal }), "pending");
+  const receipt = () => f.db(COMMANDS).where({ message_id: proposal.message_id }).first("token", "proposal");
+  const pending = await receipt();
+  assert.match(pending.token, /^[a-f0-9]{12}$/);
+  const last = replies().at(-1).split("\n").at(-1);
+  assert.equal(last, "📦👍 " + BigInt("0x" + pending.token).toString().padStart(15, "0"));
+  const confirmation = { ...message(order, ""), text: last };
+  const confirm = (message) => handler.handle({ message });
+  assert.equal(await confirm({ ...message(order, "", 503), text: last }), "rejected");
+  assert.equal(await confirm({ ...message(await postedOrder(), ""), text: last }), "rejected");
+  for (const text of [last.slice(-15), "👍", last + " later", "📦👍", last + " 📦"]) {
+    assert.equal(await confirm({ ...message(order, ""), text }), "note");
+  }
+  assert.deepEqual(await receipt(), pending);
+  assert.equal((await state(order)).total, 1);
+  time += 599999;
+  assert.equal(await confirm(confirmation), "tracking");
+  assert.deepEqual(await receipt(), { token: null, proposal: null });
+  assert.equal(await makeHandler().handle({ message: confirmation }), "duplicate");
+  assert.equal(await confirm({ ...message(order, ""), text: last }), "rejected");
+  assert.equal(await send(order, "confirm " + pending.token), "rejected");
+  assert.equal((await state(order)).total, 3);
+  const expired = await propose(order, "➖ 1");
+  time += 600000;
+  assert.equal(await send(order, expired), "rejected");
+  assert.equal((await state(order)).version, 2);
+});
+
+test("legacy confirmation codes issued before the shortcut still expire at ten minutes", async () => {
+  const order = await postedOrder();
+  assert.equal(await send(order, number()), "tracking");
+  for (const [total, elapsed, outcome] of [[2, 599999, "tracking"], [3, 600000, "rejected"]]) {
+    const original = message(order, "total " + total);
+    assert.equal(await handler.handle({ message: original }), "pending");
+    const { token } = await f.db(COMMANDS).where({ message_id: original.message_id }).first("token");
+    assert.match(token, /^[a-f0-9]{12}$/);
+    time += elapsed;
+    assert.equal(await send(order, "confirm " + token), outcome);
+    assert.equal(await send(order, "confirm " + token), "rejected");
+    assert.equal((await state(order)).total, 2);
+  }
 });
 
 const parcelOrder = async (lines = [{ quantity: 2 }, { quantity: 1 }], original = null) => {
@@ -176,7 +243,8 @@ test("changing positions requires confirmation and rechecks the current order li
   const ttn = number();
   assert.equal(await send(order, ttn + ": 1"), "tracking");
   const approval = await propose(order, ttn + ": 2");
-  assert.equal(replies().at(-1), trackingReplies.confirm(trackingReplies.changePositions(1, [1], [2]), approval.split(" ")[1]));
+  const { token } = await f.db(COMMANDS).where({ order_id: order.id }).whereNotNull("token").first("token");
+  assert.equal(replies().at(-1), trackingReplies.confirm(trackingReplies.changePositions(1, [1], [2]), token));
   assert.deepEqual(await parcelPositions(order), [[1]]);
   assert.equal(await send(order, approval), "tracking");
   assert.equal(replies().at(-1), trackingReplies.progress(1, 1) + trackingReplies.withPositions([2]));
@@ -199,7 +267,7 @@ test("replacement preserves positions unless the confirmed command supplies a ne
   assert.equal(replies().at(-1), trackingReplies.progress(1, 1) + trackingReplies.withPositions([1]));
   assert.deepEqual(await parcelPositions(order), [[1]]);
   const next = number();
-  const approval = await propose(order, `replace 1/1 ${next}: 2`);
+  const approval = await propose(order, `🔁 1/1 ${next}: 2`);
   assert.deepEqual(await parcelPositions(order), [[1]]);
   assert.equal(await send(order, approval), "tracking");
   assert.equal(replies().at(-1), trackingReplies.progress(1, 1) + trackingReplies.withPositions([2]));
@@ -316,7 +384,7 @@ test("removal keeps missing slots open until the last number is released and inv
   assert.equal(await send(other, number(), 502), "denied");
   assert.equal(replies().at(-1), denied);
   assert.equal(await send(other, first), "rejected");
-  assert.match(replies().at(-1), /📦 remove N/);
+  assert.match(replies().at(-1), /📦➖ 1/u);
   assert.equal(await send(order, approval, 503), "rejected");
   assert.equal(await send(other, approval), "rejected");
   assert.deepEqual(await state(order), before);
@@ -356,7 +424,7 @@ test("cancelled orders only release a link with fresh approval and leave order, 
     assert.equal(await send(order, input), "rejected", input);
   }
   const approval = await propose(order, "remove 1");
-  assert.equal(await send(order, approval.replace("confirm", "confrim")), "note");
+  assert.equal(await send(order, approval.replace("👍", "confrim")), "note");
   assert.equal((await state(order)).shipments[0].ttn, ttn);
   members[501] = "member";
   assert.equal(await send(order, approval), "denied");
@@ -543,7 +611,7 @@ test("anonymous confirmations belong to the originating chat, separate from user
   } });
   assert.equal(await anonymous(number(), config.groupId), "tracking");
   assert.equal(await anonymous("total 2", config.groupId), "pending");
-  const approval = replies().at(-1).match(/confirm [a-f0-9]+$/)[0];
+  const approval = replies().at(-1).match(/\n📦(👍 \d{15})$/u)[1];
   assert.equal(await anonymous(approval, config.channelId), "rejected");
   assert.equal(await send(order, approval), "rejected");
   assert.equal(await anonymous(approval, config.groupId), "tracking");

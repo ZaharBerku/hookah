@@ -87,7 +87,7 @@ const add = async (order, input, id) => assert.equal((await command(order, input
 const propose = async (order, input, id) => {
   const result = await command(order, input, id);
   assert.equal(result.outcome, "pending", input);
-  return result.text.match(/confirm [a-f0-9]+$/)[0];
+  return result.text.match(/\n📦(👍 \d{15})$/u)[1];
 };
 const confirm = async (order, input, id) => add(order, await propose(order, input, id));
 const row = (Number, branch = "5", fields = {}) => ({
@@ -297,7 +297,7 @@ test("confirmed replacement remembers the proposal discussion and rejects supers
   const old = await prompt(order);
   const proposed = ++sequence;
   const other = number();
-  await confirm(order, "replace 1/1 " + other, proposed);
+  await confirm(order, "🔁 1/1 " + other, proposed);
   assert.equal((await decide(old)).outcome, "stale");
   await poll(order, [row(other)]);
   const next = await read(order);

@@ -5,6 +5,7 @@ import { test } from "node:test";
 const require = createRequire(import.meta.url);
 const { classifyComment, parseComment } = require("../src/order-telegram/commands");
 const { parseTracking } = require("../src/order-tracking/commands");
+const { replies } = require("../src/order-tracking/uk");
 const ttn = "20450000000001";
 
 test("parcel commands use one explicit slot or default to one of one", () => {
@@ -21,6 +22,79 @@ test("parcel commands use one explicit slot or default to one of one", () => {
   assert.deepEqual(parseComment(`📦 verify 1 ${ttn}`), { type: "tracking", kind: "verify", slot: 1, ttn });
   assert.deepEqual(parseComment("📦 confirm abcdef123456"), { type: "tracking", kind: "confirm", token: "abcdef123456" });
   assert.equal(parseComment("📦").type, "status");
+});
+
+test("shipment shortcuts keep the exact operations, slot bounds and position lists", () => {
+  const commands = [
+    ["🔁", " 1/1 20450000000002", { kind: "replace", slot: 1, total: 1, ttn: "20450000000002" }],
+    ["🔁", ` 2/3 ${ttn}: 1-3, 7`, { kind: "replace", slot: 2, total: 3, ttn, positions: [1, 2, 3, 7] }],
+    ["➖", " 1", { kind: "remove", slot: 1 }],
+    ["🔢", " 3", { kind: "total", total: 3 }],
+    ["🔍", ` 1 ${ttn}`, { kind: "verify", slot: 1, ttn }],
+    ["▶", "", { kind: "resume" }],
+    ["👍", " 000000000000123", { kind: "confirm", token: "00000000007b" }],
+  ];
+  for (const [symbol, args, operation] of commands) {
+    for (const text of [`📦${symbol}${args}`, `📦️  ${symbol}︎${args}`, ` 📦︎${symbol}️${args} `]) {
+      assert.deepEqual(classifyComment(text), { command: { type: "tracking", ...operation }, masked: true }, text);
+      for (const extra of [" later", " 📦", "\n✅"]) assert.equal(parseComment(text + extra), null, text + extra);
+    }
+  }
+  assert.deepEqual(parseComment(`📦${ttn}`), { type: "tracking", kind: "add", slot: 1, total: 1, ttn });
+  assert.deepEqual(parseComment(`📦 2/3 ${ttn}: 1-3, 7`),
+    { type: "tracking", kind: "add", slot: 2, total: 3, ttn, positions: [1, 2, 3, 7] });
+  assert.deepEqual(parseTracking("🔁 99/99 ТТН 2045 0000 0000 01"),
+    { type: "tracking", kind: "replace", slot: 99, total: 99, ttn });
+  for (const input of [
+    `🔁 ${ttn}`, `🔁 2/1 ${ttn}`, `🔁 1/2 ${ttn}0`, `🔁 1/2 ${ttn}: 1,0`, `🔁 1/2 ${ttn}: 2,`,
+    "➖ 0", "➖ 01", "➖ 1 2", "🔢 100", "🔢 1.5", "🔍 1", `🔍 1 ${ttn}0`, `🔍 0 ${ttn}`, "▶️ 1",
+    "🔁", "➖", "🔢", "🔍", "🔢 ➖ 1", "🔢 2 🔢 3", "▶️️", "🔁 replace 1/1 " + ttn,
+  ]) {
+    const command = parseComment("📦" + input);
+    assert.ok(!command || command.kind === "invalid", input);
+  }
+});
+
+test("numeric confirmation converts exactly one complete line at both unsigned 48-bit limits", () => {
+  for (const [token, digits] of [
+    ["000000000000", "000000000000000"], ["00000000007b", "000000000000123"],
+    ["800000000000", "140737488355328"], ["ffffffffffff", "281474976710655"],
+  ]) {
+    const prompt = replies.confirm("Check", token);
+    const command = prompt.split("\n").at(-1);
+    assert.equal(command, "📦👍 " + digits);
+    assert.match(prompt, /10 хвилин/);
+    assert.equal(parseComment(prompt), null);
+    assert.deepEqual(parseComment(command), { type: "tracking", kind: "confirm", token });
+  }
+});
+
+test("numeric confirmation cannot consume a waybill, partial token, free note or second command", () => {
+  for (const text of [
+    "👍", "📦👍", "👍 000000000000123", "000000000000123", "📦👍 abcdef123456",
+    "📦👍 000000000000123 later", "📦👍 000000000000123 📦▶️", "📦👍 000000000000123\n✅",
+    "📦👍🏽 000000000000123", "📦👍️️ 000000000000123", "📦👍 confirm 00000000007b",
+  ]) assert.equal(parseComment(text), null, text);
+  for (const text of [
+    "📦👍 123", "📦👍 000000000123", "📦👍 20450000000001", "📦👍 0000000000000123",
+    "📦👍 281474976710656", "📦👍 999999999999999", "📦👍 +000000000000123", "📦👍 0000000 00000123",
+    "📦👍 000000000000123.", "📦 confirm 000000000000123", "📦 000000000000123",
+  ]) {
+    const { command, masked } = classifyComment(text);
+    assert.ok(!command || command.kind === "invalid", text);
+    assert.equal(masked, true, text);
+  }
+});
+
+test("shipment shortcut typos keep short operands private without turning prose into commands", () => {
+  for (const text of [
+    "📦👍 12345 later", "📦️ 🔍︎ 1 0501234567 later", "📦🔁 1/2 1234 check", "📦👍1234 later",
+    "📦👍 000,071,334,852,190", "see 📦👍 000000000000123", "📦👍 000000000000123!",
+    "📦👍🏽 00000 0501234567", "📦👍️️ 00000 0501234567", "📦️️ 👍 00000 0501234567",
+  ]) assert.deepEqual(classifyComment(text), { command: null, masked: true }, text);
+  for (const text of ["📦 👍", "📦👍 дякую", "📦 відправлено о 14:30", "📦👍 дзвонити 0501234567"]) {
+    assert.deepEqual(classifyComment(text), { command: null }, text);
+  }
 });
 
 test("free notes about parcels never set a status or guess a command", () => {

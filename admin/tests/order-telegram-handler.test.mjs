@@ -1725,8 +1725,11 @@ const checkMaskedArticleRetry = async (t, articles, text, correction) => {
   const hint = replies()[0].text;
   assert.match(hint, /не додано/i);
   assert.match(hint.split("🛒")[0], /✖️/u);
-  assert.match(hint, /🛒 \d+ ✖️ 1, \d+ ✖️ 1(?!\d)/u);
+  const example = hint.split("\n").at(-1);
+  assert.match(example, /^Наприклад, 🛒 67001 ✖️ 1, 67002 ✖️ 1$/u);
   assert.doesNotMatch(hint, /313|650|2055|2303|1072|1180|2260|🚫|➕|➖|📦|❌/u);
+  assert.equal(await handle(say(order, example)), "note");
+  await assertUntouched(order, before);
 
   const corrected = say(order, correction);
   assert.equal(await handle(corrected), "items");
@@ -2786,7 +2789,7 @@ for (const [outcome, failures] of [["tracking", 1], ["tracking", 2], ["pending",
       assert.equal(await handle(parcel), "tracking");
       client.calls.length = 0;
     }
-    const update = outcome === "pending" ? say(order, "📦 remove 1") : parcel;
+    const update = outcome === "pending" ? say(order, "📦➖ 1") : parcel;
     const messageId = update.message.message_id;
     const warnings = [];
     t.mock.method(strapi.log, "warn", (...args) => warnings.push(args));
@@ -2812,7 +2815,10 @@ for (const [outcome, failures] of [["tracking", 1], ["tracking", 2], ["pending",
       assert.match(receipt.token, /^[a-f0-9]{12}$/);
       assertReply(messageId, trackingReplies.confirm(trackingReplies.remove(1, number.slice(-4)), receipt.token));
       assert.ok(!JSON.stringify(warnings).includes(receipt.token));
-      assert.equal(await handle(say(order, `📦 confirm ${receipt.token}`)), "tracking");
+      const approval = replies()[0].text.split("\n").at(-1);
+      assert.match(approval, /^📦👍 \d{15}$/u);
+      assert.ok(!JSON.stringify(warnings).includes(approval.slice(-15)));
+      assert.equal(await handle(say(order, approval)), "tracking");
       assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
     } else {
       assertReply(messageId, trackingReplies.progress(1, 1));
@@ -3558,7 +3564,8 @@ for (const [slot, removals] of [
         await send(proposal);
         const { token } = await f.db(COMMANDS).where({ message_id: proposal.message.message_id }).first();
         assert.ok(token);
-        text = `📦 confirm ${token}`;
+        text = answers(proposal)[0].split("\n").at(-1);
+        assert.match(text, /^📦👍 \d{15}$/u);
       }
       const before = removals.map((removal) => say(order, removal));
       before[0].message.from.id = 503;

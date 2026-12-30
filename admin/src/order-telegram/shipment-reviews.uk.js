@@ -41,7 +41,7 @@ const question = ({ summary, disputed }) => {
 };
 
 const notice = ({ phase, disputed }, position) => {
-  const replace = "Щоб замінити ТТН, напишіть 📦 replace " + position + " номер";
+  const replace = "Щоб замінити ТТН, напишіть 📦🔁 " + position + " номер";
   if (phase === "identity") {
     const fields = [
       disputed.includes("phone") && "телефон",

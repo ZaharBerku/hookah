@@ -2,6 +2,9 @@
 
 const { ttnLabel, ttnAttemptLabel, ttnWord } = require("./uk");
 
+const shortcuts = { "🔁": "replace", "➖": "remove", "🔢": "total", "🔍": "verify", "▶": "resume" };
+const shortcut = /^(\p{Extended_Pictographic})[\uFE0E\uFE0F]?(?=\s|$)/u;
+const shortcutOperand = /📦[\s\p{M}\p{Cf}\p{Emoji_Modifier}]*[🔁➖🔢🔍▶👍][\s\p{M}\p{Cf}\p{Emoji_Modifier}\p{P}+−]*\p{N}/u;
 const operation = /^(?:replace|remove|resume|verify|total|confirm)(?:\s+|$)/;
 const proposalCode = /(?:confirm|(?<![\p{L}\p{N}])(?=\d{0,11}[a-f]))[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
 const numericProposalCode = /(?<![\p{L}\p{N}])confirm\s*\d(?:[+:]*\d){11}(?![\p{L}\p{N}])/iu;
@@ -17,7 +20,7 @@ const date = new RegExp("(?<!\\d[./-]?)(?:20\\d{2}-" + month.source + "-" + day.
 const time = /(?<!\p{N})(?:[01]?\d|2[0-3]):[0-5]\d(?!\p{N})/gu;
 
 const containsTrackingData = (text, operand = false) => {
-  if (proposalCode.test(text) || numericProposalCode.test(text)) return true;
+  if (proposalCode.test(text) || numericProposalCode.test(text) || shortcutOperand.test(text)) return true;
   const box = text.indexOf("📦");
   const strict = operand || box !== -1 || ttnWord.test(text);
   if (text.match(compactNumber)?.some((number) =>
@@ -45,6 +48,7 @@ const remove = /^remove\s+([1-9]\d?)$/;
 const verify = /^verify\s+([1-9]\d?)\s+([1-9]\d{13})$/;
 const total = /^total\s+([1-9]\d?)$/;
 const confirm = /^confirm\s+([a-f0-9]{12})$/;
+const decimalConfirm = /^👍[\uFE0E\uFE0F]?\s+(\d+)$/u;
 
 const parsePositions = (list) => {
   const positions = new Set();
@@ -61,9 +65,15 @@ const parsePositions = (list) => {
 };
 
 const parseTracking = (rest) => {
-  const text = rest.trim();
+  const text = rest.trim().replace(shortcut, (match, symbol) => shortcuts[symbol] ?? match);
   if (/[\r\n\u2028\u2029]/.test(text)) return null;
   if (text === "resume") return { type: "tracking", kind: "resume" };
+  const code = decimalConfirm.exec(text)?.[1];
+  if (code) {
+    const value = Number(code);
+    if (code.length !== 15 || value >= 2 ** 48) return { type: "tracking", kind: "invalid" };
+    return { type: "tracking", kind: "confirm", token: value.toString(16).padStart(12, "0") };
+  }
   const shipment = parcel.exec(text);
   if (shipment) {
     const [, replace, position, count, input, list] = shipment;

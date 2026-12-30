@@ -37,6 +37,11 @@ const reviews = () => f.db(strapi.db.metadata.get(ORDER_SHIPMENT_REVIEW_UID).tab
 const current = async ({ id, slot = 1 }) => (await readReviews(strapi, f.db, [id])).get(id)?.get(slot);
 const calls = (method) => client.calls.filter((entry) => entry.method === method).map((entry) => entry.params);
 const warnings = () => calls("sendMessage").filter((entry) => entry.text.startsWith("⚠️"));
+const confirmationLine = () => {
+  const line = calls("sendMessage").at(-1).text.split("\n").at(-1);
+  assert.match(line, /^📦👍 \d{15}$/u);
+  return line;
+};
 const edits = () => calls("editMessageText").filter((entry) => entry.chat_id === groupId);
 const buttons = () => edits().filter((entry) => entry.reply_markup?.inline_keyboard.length);
 const answers = () => calls("answerCallbackQuery");
@@ -262,10 +267,12 @@ test("only the current administrator of the verified discussion can use the save
 test("the replacement proposal anchors the next warning and a different administrator can request a new parcel", async () => {
   const first = await openReviewInDiscussion({ slot: 2, total: 3 });
   const ttn = number();
-  const proposal = await first.say("📦 replace 2/3 " + ttn);
-  const code = calls("sendMessage").at(-1).text.match(/📦 confirm [a-f0-9]{12}$/)[0];
+  const proposal = await first.say("📦🔁 2/3 " + ttn);
+  const code = confirmationLine();
   await first.say(code, 102);
   assert.equal(requests.length, 1);
+  assert.equal((await current(first)).decision, null);
+  assert.equal((await readTracking(f.db, first.id)).shipments[0].ttn, first.ttn);
   await first.say(code);
   const second = await opened(first, 1);
   assert.equal(second.prompt.reply_parameters.message_id, proposal);
@@ -843,8 +850,8 @@ test("an in-flight rejection uses the corrected shipment count in the replacemen
   try {
     await click(flow, "no");
     assert.match(await terminal(flow), /📦 2\/3 номер/);
-    await flow.say("📦 total 2");
-    const code = calls("sendMessage").at(-1).text.match(/📦 confirm [a-f0-9]{12}$/)[0];
+    await flow.say("📦🔢 2");
+    const code = confirmationLine();
     await flow.say(code);
     assert.equal((await readTracking(f.db, flow.id)).total, 2);
   } finally {
@@ -931,7 +938,7 @@ test("identity conflicts and terminal documents give private replacement instruc
     assert.equal(notice.reply_parameters.message_id, flow.commentId);
     assert.equal(notice.reply_markup, undefined);
     assert.match(notice.text, reason);
-    assert.match(notice.text, /📦 replace 2\/3 номер/);
+    assert.match(notice.text, /📦🔁 2\/3 номер/u);
     if (fields.PhoneRecipient) assert.match(notice.text, /Strapi/);
     assert.ok(!notice.text.includes(flow.ttn));
     assert.doesNotMatch(notice.text, /38050000000|Андрій|Шевчук|Галицька/);
@@ -995,7 +1002,10 @@ test("free notes, captions and replays leave a pending address decision actionab
   const before = await f.orderRow(flow);
   const tracked = await readTracking(f.db, flow.id);
   const callCount = client.calls.length;
-  for (const text of ["📦 відправлено о 14:30", "✅ ще не отримано", "🚫 1шт", "💳 не оплачено", "📦 ✅"]) {
+  for (const text of [
+    "📦 відправлено о 14:30", "✅ ще не отримано", "🚫 1шт", "💳 не оплачено", "📦 ✅",
+    "👍", "📦👍", "000000000000123", "📦👍 000000000000123 later",
+  ]) {
     const message_id = next();
     const message = { message_id, message_thread_id: flow.thread, chat, date, from: user(101), caption: text, photo: [] };
     await post({ message });
@@ -1003,6 +1013,8 @@ test("free notes, captions and replays leave a pending address decision actionab
     await post({ message });
   }
   assert.equal(client.calls.length, callCount);
+  await flow.say("📦👍 000000000000123");
+  await flow.say("📦👍 " + review.token);
   assert.deepEqual(await f.orderRow(flow), before);
   assert.deepEqual(await readTracking(f.db, flow.id), tracked);
   assert.deepEqual(await current(flow), review);
@@ -1319,8 +1331,8 @@ test("repeated permission and rate limit errors back off with bounded private wa
 });
 
 const confirmTotal = async (flow, total) => {
-  await flow.say("📦 total " + total);
-  const code = calls("sendMessage").at(-1).text.match(/📦 confirm [a-f0-9]{12}$/)[0];
+  await flow.say("📦🔢 " + total);
+  const code = confirmationLine();
   await flow.say(code);
   await idle();
   assert.equal((await readTracking(f.db, flow.id)).total, total);

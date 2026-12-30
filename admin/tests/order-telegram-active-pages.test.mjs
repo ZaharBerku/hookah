@@ -43,7 +43,7 @@ test("only safe fields appear, with actionable problems first and no arrival cla
   const labels = {
     refused: /Відмова/, return: /Повернення/, redirected: /Переадрес/, deleted: /видалено/,
     old: /Стара/, mismatch: /не збігаються/, linked: /Уточнити статус у НП/, slots: /ТТН/,
-    verify: /Перевірити одержувача/, manual: /Пауза.*📦 resume/, unknown: /Невідомий/,
+    verify: /Перевірити одержувача.*📦🔍/u, manual: /Пауза.*📦▶️/u, unknown: /Невідомий/,
     stale: /Застарілі/, retry: /Повтор/, transition: /Не вдалося змінити статус/,
   };
   for (const [index, code] of PROBLEM_PRIORITY.entries()) {

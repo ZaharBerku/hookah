@@ -72,7 +72,7 @@ const command = (order, text, messageId = ++id) => applyTracking(strapi, order.i
 const propose = async (order, text, messageId) => {
   const result = await command(order, text, messageId);
   assert.equal(result.outcome, "pending");
-  return result.text.match(/confirm [a-f0-9]+$/)[0];
+  return result.text.match(/\n📦(👍 \d{15})$/u)[1];
 };
 const confirm = async (order, text) => {
   const result = await command(order, await propose(order, text));
@@ -758,7 +758,7 @@ test("an unseen backstep or reopen pauses tracking even after a later forward co
   await poll([row(ttn)]);
   assert.equal((await progress(order)).problem, "manual");
   assert.equal(await f.statusOf(order), SHIPPED);
-  assert.equal(await send("📦 resume", 502), "denied");
+  assert.equal(await send("📦▶️", 502), "denied");
   const stale = await propose(order, "resume");
   assert.equal(await send("✅"), "changed");
   assert.equal(await send("📦 resume"), "rejected");
@@ -769,9 +769,9 @@ test("an unseen backstep or reopen pauses tracking even after a later forward co
   await poll([row(ttn)]);
   assert.equal((await progress(order)).problem, "manual");
   assert.equal(await f.statusOf(order), SHIPPED);
-  assert.equal(await send("📦 resume"), "pending");
+  assert.equal(await send("📦▶️"), "pending");
   const approval = telegram.calls.filter(({ method }) => method === "sendMessage").at(-1).params.text;
-  assert.equal(await send(approval.match(/📦 confirm [a-f0-9]+$/u)[0]), "tracking");
+  assert.equal(await send(approval.split("\n").at(-1)), "tracking");
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.equal(await send("📦 resume"), "rejected");
   assert.equal((await poll([row(ttn)])).done, 1);
@@ -1133,15 +1133,15 @@ test("a recipient confirmation asks the carrier first, so a daily-swept parcel c
   await scheduler.tick();
   assert.equal(requests, 0);
   const send = await threadFor(order);
-  assert.equal(await send(`📦 verify 1 ${ttn}`), "pending");
+  assert.equal(await send(`📦🔍 1 ${ttn}`), "pending");
   assert.equal(requests, 1);
-  const approval = telegram.calls.at(-1).params.text.match(/confirm [a-f0-9]+/)[0];
+  const approval = telegram.calls.at(-1).params.text.split("\n").at(-1);
   interrupted = true;
-  assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
+  assert.equal(await send(`📦🔍 1 ${ttn}`), "rejected");
   assert.equal(requests, 2);
   await stopTracking(strapi);
   assert.equal(await send(`📦 verify 1 ${ttn}`), "rejected");
-  assert.equal(await send("📦 " + approval), "tracking");
+  assert.equal(await send(approval), "tracking");
   assert.equal(requests, 2);
   assert.equal((await state(order)).shipments[0].confirmedFor, recipientKey(await recipient(order)));
 });

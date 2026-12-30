@@ -353,6 +353,11 @@ const replies = () => client.calls.filter(({ method }) => method === "sendMessag
 const answersTo = (update) => client.calls
   .filter(({ method, params }) => method === "sendMessage" && params.reply_parameters?.message_id === update.message.message_id)
   .map(({ params }) => params.text);
+const confirmationFor = (update) => {
+  const line = answersTo(update)[0].split("\n").at(-1);
+  assert.match(line, /^📦👍 \d{15}$/u);
+  return line;
+};
 const storedBoolean = (value) => dialect === "sqlite" ? Number(value) : value;
 const readComment = (update) => strapi.db.query(ORDER_COMMENT_UID).findOne({
   where: { messageId: update.message.message_id },
@@ -424,6 +429,8 @@ test("fragmented waybills and attached confirmation codes stay private in notes 
     "📦 2045\u20600000\u20600000\u206001", "📦 2045/0000/0000/01 later", "📦 номер 2045–0000–0000–01",
     "📦confirmab122234567f", "📦 confirmabcdefabcdef", "📦 confrim ab12_2234_567f", "📦 confirm 380123456789 later",
     "📦 👍 000,071,334,852,190", "📦 2045 0671234567 помилка", "номер 2045 0671234567", "звір 2045 067 123 45 67",
+    "📦👍 000071334852190 later", "📦👍 71334 later", "📦 🔍️ 1 0501234567 later", "📦🔁 1/2 1234 later",
+    "📦👍🏽 00000 0501234567", "📦👍️️ 00000 0501234567",
     "📦 2/3 2045 0671234567 later", "📦 2045 0671234567: 1 later", "📦 2045-00-00 000001 later",
     "номер 2045,0000,0000,01", "пізніше confirmab122234567f", "перевір ab12_2234_567f",
     "номер 2045,0671234567", "номер 20450000000001, 0671234567", "номер 0671234567, 20450000000001",
@@ -1108,10 +1115,11 @@ test("an edit during the original rights check cannot consume a tracking proposa
   const { order, bind, say } = await discussion();
   await bind();
   await delivered(say("📦 20450000003144"));
-  const removal = say("📦 remove 1");
+  const removal = say("📦➖ 1");
   await delivered(removal);
   const { token } = await trackingReceipt(removal);
-  const approval = say("📦 confirm " + token);
+  const line = confirmationFor(removal);
+  const approval = say(line);
   const correction = edit(approval, "hold");
   await editDuringAuthorization(approval, correction);
   await delivered(approval);
@@ -1120,7 +1128,7 @@ test("an edit during the original rights check cannot consume a tracking proposa
   assert.equal(await trackingReceipt(approval), undefined);
   assert.deepEqual(answersTo(approval), [REPLIES.edited]);
   assert.equal((await readTracking(f.db, order.id)).shipments.length, 1);
-  await delivered(say("📦 confirm " + token));
+  await delivered(say(line));
   assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
 });
 
@@ -2748,7 +2756,7 @@ for (const action of ["verify", "total", "resume"]) {
       await bind();
       const number = String(20450000000000 + newId());
       const add = say(`📦 1/2 ${number}`);
-      const input = { verify: `verify 1 ${number}`, total: "total 3", resume: "resume" }[action];
+      const input = { verify: `🔍 1 ${number}`, total: "🔢 3", resume: "▶️" }[action];
       const change = say(`📦 ${input}`);
       const logs = delayed ? await interruptCommand(t, add) : null;
       if (!delayed) await delivered(add);
@@ -2775,7 +2783,7 @@ for (const action of ["verify", "total", "resume"]) {
       assert.deepEqual(await tracking(), { total: 2, version: 1 });
       if (action === "total") {
         assert.match(token, /^[a-f0-9]{12}$/);
-        await delivered(say(`📦 confirm ${token}`));
+        await delivered(say(confirmationFor(change)));
         assert.deepEqual(await tracking(), { total: 3, version: 2 });
       } else assert.deepEqual([token, proposal], [null, null]);
       assert.doesNotMatch(JSON.stringify([logs?.logged, replies(), await readComment(change)]), new RegExp(number));
@@ -2887,7 +2895,7 @@ for (const action of ["remove", "replace"]) {
       const [first, other, replacement, rival] = numbers;
       const add = say(`📦 1/2 ${first}`);
       const second = say(`📦 2/2 ${other}`);
-      const change = say(action === "remove" ? "📦 remove 1" : `📦 replace 1/2 ${replacement}`);
+      const change = say(action === "remove" ? "📦➖ 1" : `📦🔁 1/2 ${replacement}`);
       const competing = say(`📦 1/2 ${rival}`);
       const shipments = () => f.db("order_tracking_shipments").where({ order_id: order.id }).orderBy("slot").pluck("ttn");
       const logs = delayed ? await interruptCommand(t, add) : null;
@@ -2908,12 +2916,19 @@ for (const action of ["remove", "replace"]) {
       const summary = action === "remove" ? trackingReplies.remove(1, first.slice(-4))
         : trackingReplies.replace(1, first.slice(-4), replacement.slice(-4));
       assert.deepEqual(answersTo(change), [trackingReplies.confirm(summary, token)]);
-      const confirm = say(`📦 confirm ${token}`);
+      const line = confirmationFor(change);
+      const confirm = asCaption(say(line));
       await delivered(confirm);
       resetOrderTelegramHandler(strapi);
       for (const event of [add, change, competing, confirm]) await delivered(event);
       assert.deepEqual(await shipments(), action === "remove" ? [other] : [replacement, other]);
       assert.equal(answersTo(change).length, 1);
+      assert.equal(answersTo(confirm).length, 1);
+      const saved = await readComment(confirm);
+      assert.equal(saved.text, "[tracking]");
+      assert.ok(saved.summary.endsWith("[tracking]"));
+      const diagnostics = JSON.stringify([logs?.logged, saved, answersTo(confirm), await trackingReceipt(confirm)]);
+      for (const secret of [token, line.slice(-15)]) assert.ok(!diagnostics.includes(secret));
       assert.doesNotMatch(JSON.stringify([logs?.logged, replies(), await readComment(change)]), new RegExp(numbers.join("|")));
     });
   }
@@ -3757,11 +3772,14 @@ for (const [denied, expired, answer] of [[502, false, "cleared"], [501, false, "
     const { token, question } = await propose("remove 1");
     const before = say("✅");
     before.message.from.id = 502;
-    const confirm = say(`📦 confirm ${token}`);
-    await interruptCommand(t, before);
+    const line = confirmationFor(question);
+    const confirm = say(line);
+    const logs = await interruptCommand(t, before);
     await delivered(confirm);
     assert.deepEqual(answersTo(confirm), []);
     assert.equal(await trackingReceipt(confirm), undefined);
+    const queued = await forMessage(confirm).first();
+    assert.ok(queued?.payload);
     if (expired) {
       const proposal = JSON.parse((await trackingReceipt(question)).proposal);
       await f.db("order_tracking_commands").where({ message_id: question.message.message_id })
@@ -3774,6 +3792,8 @@ for (const [denied, expired, answer] of [[502, false, "cleared"], [501, false, "
     await delivered(confirm);
     assert.equal(await f.statusOf(order), denied === 502 ? PROCESSING : DONE);
     assert.deepEqual(answersTo(confirm), [trackingReplies[answer]]);
+    const diagnostics = JSON.stringify([queued, logs.logged, await readComment(confirm), answersTo(confirm)]);
+    for (const secret of [token, line.slice(-15)]) assert.ok(!diagnostics.includes(secret));
     assert.deepEqual(await registered(), answer === "cleared" ? [] : ["first"]);
     assert.equal((await tracking()).version, answer === "cleared" ? 2 : 1);
   });
@@ -3816,8 +3836,10 @@ for (const [action, prior, outcome] of [
       assert.equal((await tracking()).version, 1);
       return;
     }
-    assert.ok(token && answersTo(question)[0].includes(token));
-    const confirm = say(`📦 confirm ${token}`);
+    assert.match(token, /^[a-f0-9]{12}$/);
+    const line = confirmationFor(question);
+    assert.equal(line, "📦👍 " + BigInt("0x" + token).toString().padStart(15, "0"));
+    const confirm = say(line);
     await delivered(confirm);
     await delivered(confirm);
     const changed = split ? trackingReplies.progress(1, 2) : trackingReplies.progress(1, 1) + trackingReplies.withPositions([2]);

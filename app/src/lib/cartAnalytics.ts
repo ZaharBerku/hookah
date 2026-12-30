@@ -105,9 +105,17 @@ function lineOf(
     return null;
   }
   if (cart.personal?.blocked) return null;
-  const quoted = (cart.personal?.quote ?? cart.promo?.cost)?.lines.find(
-    (line) => line.compositeId === compositeId
-  );
+  const quoted = (
+    cart.personal?.active ? cart.personal.quote : cart.promo?.cost
+  )?.lines.find((line) => line.compositeId === compositeId);
+  if (
+    cart.personal?.active &&
+    (!quoted ||
+      quoted.quantity !== quantityOf(cart, compositeId) ||
+      !Number.isSafeInteger(quoted.unitKop) ||
+      quoted.unitKop < 0)
+  )
+    return null;
   const price = quoted
     ? quoted.unitKop / 100
     : calculeteAmountWithDiscount(listPrice, discount);

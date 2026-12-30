@@ -63,6 +63,10 @@ export class CartPricing {
     return this.session !== null;
   }
 
+  get sessionVersion() {
+    return this.session?.version;
+  }
+
   get needsChoice() {
     return Boolean(
       this.quote?.excludesCostCode &&

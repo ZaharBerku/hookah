@@ -8,6 +8,7 @@ import { load } from "./helpers/load-ts.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const React = appRequire("react");
+const pricingStore = load(resolve(src, "stores/cartPricing.ts"));
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 
 const product = (compositeId, name, category, price, discount, numberOf) => ({
@@ -150,6 +151,7 @@ function openDocument({
   });
   const List = Object.assign(stubComponent(), { Item: stubComponent() });
   const load = createLoader({
+    "./cartPricing": pricingStore,
     react: {
       ...React,
       useEffect: (effect) => effects.push(effect),
@@ -1369,6 +1371,132 @@ function pricedLine(quantity, unitKop = 12345) {
     goodsKop: totalKop,
     totalKop: totalKop + 2000
   };
+}
+
+async function personalCounter(t, surface, promo = false) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const quotes = [];
+  const code = Promise.withResolvers();
+  let first = true;
+  const doc = openDocument({
+    promoCookie: promo ? "WINTER" : "",
+    preview() {
+      if (!first) return code.promise;
+      first = false;
+      return Response.json(ordinary());
+    },
+    place({ lines }) {
+      const answer = Promise.withResolvers();
+      quotes.push((status = 200, items = lines) =>
+        answer.resolve({
+          status,
+          body: {
+            issuedAt: 1,
+            expiresAt: 60001,
+            canSubmit: true,
+            lines: items.map((line) => ({
+              ...line,
+              unitKop: 6537,
+              lineKop: line.quantity * 6537
+            }))
+          }
+        })
+      );
+      return answer.promise;
+    }
+  });
+  window.addEventListener = window.removeEventListener = () => {};
+  doc.buy(coal.attributes);
+  await doc.cart.refetchProductsInTheCart();
+  openDocuments.push(doc.cart.promo.connect());
+  await setImmediate();
+  const disconnect = doc.cart.personal.connect("buyer", null);
+  openDocuments.push(disconnect);
+  await setImmediate();
+  quotes[0]();
+  await setImmediate();
+  assert.equal(doc.cart.personal.blocked, false);
+  doc.sent.length = 0;
+  return {
+    doc,
+    quotes,
+    disconnect,
+    counter: () => doc.counter("202-coco", surface),
+    events: () => doc.events("add_to_cart"),
+    async advance(ms) {
+      t.mock.timers.tick(ms);
+      await setImmediate();
+    },
+    async confirmPromo() {
+      code.resolve(Response.json(ordinary()));
+      await setImmediate();
+    }
+  };
+}
+
+for (const [surface, promo] of [
+  ["cart_page", false],
+  ["mini_cart", true]
+]) {
+  for (const edits of ["++", "+-+"]) {
+    test(`personal additions on ${surface} retain ${edits} at the current price`, async (t) => {
+      const { quotes, counter, events, advance, confirmPromo } =
+        await personalCounter(t, surface, promo);
+      for (const edit of edits) {
+        if (edit === "+") counter().increase();
+        else counter().decrease();
+      }
+      await advance(300);
+      if (promo) await confirmPromo();
+      assert.deepEqual(events(), []);
+      assert.equal(quotes.length, 2);
+      quotes[1]();
+      await setImmediate();
+      assert.deepEqual(
+        events().map(({ items, value, add_surface }) => [
+          items[0].quantity,
+          items[0].price,
+          value,
+          add_surface
+        ]),
+        Array(edits === "++" ? 2 : 1).fill([1, 65.37, 65.37, surface])
+      );
+    });
+  }
+}
+
+for (const change of [
+  "logout",
+  "switch",
+  "reset",
+  "error",
+  "missing",
+  "late"
+]) {
+  test(`personal additions are discarded on ${change}`, async (t) => {
+    const { doc, quotes, counter, events, advance, confirmPromo, disconnect } =
+      await personalCounter(t, "cart_page", change === "late");
+    counter().increase();
+    await advance(4000);
+    if (change === "late") {
+      await confirmPromo();
+      await advance(3001);
+    }
+    assert.equal(quotes.length, 2);
+    if (change === "logout") disconnect();
+    if (change === "switch")
+      openDocuments.push(doc.cart.personal.connect("another", null));
+    if (change === "reset") doc.cart.clearCart({ keepPromo: true });
+    if (change === "error") {
+      quotes[1](503);
+      await setImmediate();
+      doc.cart.personal.retry();
+    }
+    await advance(180);
+    quotes.at(-1)(200, change === "missing" ? [] : undefined);
+    await setImmediate();
+    assert.deepEqual(events(), []);
+  });
 }
 
 async function counterWithPromo(first = pricedLine(1), product = tobacco) {

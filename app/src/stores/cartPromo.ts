@@ -182,12 +182,14 @@ export class CartPromo {
     added: number,
     onReady: (quantity: number) => void
   ) {
-    if (!this.blocked) {
+    const { personal } = this.cart;
+    if (!this.blocked && !personal.blocked) {
       if (this.cookie === savedCode()) onReady(added);
       return;
     }
-    if (!this.name || !this.users || this.error) return;
+    if (this.blocked && !this.name) return;
     const revision = this.revision;
+    const version = personal.sessionVersion;
     const line = this.cart.selectedProducts[compositeId];
     const before = line.quantity - added;
     let retained = added;
@@ -195,6 +197,8 @@ export class CartPromo {
       retained > 0 &&
       this.users > 0 &&
       this.revision === revision &&
+      personal.sessionVersion === version &&
+      !personal.error &&
       this.cart.selectedProducts[compositeId] === line &&
       !this.cart.refreshFailed &&
       !this.error;
@@ -202,10 +206,10 @@ export class CartPromo {
       () => {
         // A later increase gets its own event, even after a partial undo.
         retained = Math.min(retained, line.quantity - before);
-        return !current() || this.quote !== null;
+        return !current() || (!this.blocked && !personal.blocked);
       },
       () => {
-        if (current() && this.quote) onReady(retained);
+        if (current() && this.cookie === savedCode()) onReady(retained);
       },
       { timeout: 7000, onError: () => undefined }
     );

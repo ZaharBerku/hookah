@@ -90,11 +90,12 @@ test("the order keeps its payment marks", () => {
   assert.deepEqual(attributes.deliveryLoss, { type: "integer" });
 });
 
-test("the order keeps which ↩️ command set its delivery loss and when, hidden from the API and the order form", () => {
+test("the order keeps which ↩️ command set its delivery loss and when, hidden from the API, the order form and the order list", () => {
   const hidden = { private: true, configurable: false, pluginOptions: { "content-manager": { visible: false } } };
   assert.deepEqual(orderSchema.attributes.deliveryLossChangedAt, { type: "datetime", ...hidden });
-  assert.deepEqual(orderSchema.attributes.deliveryLossMessageId, { type: "biginteger", ...hidden });
+  assert.deepEqual(orderSchema.attributes.deliveryLossMessageId, { type: "biginteger", searchable: false, ...hidden });
   for (const name of ["deliveryLossChangedAt", "deliveryLossMessageId"]) {
+    assert.deepEqual(orderSchema.config.attributes[name], { hidden: true }, name);
     assert.deepEqual(orderSchema.config.metadatas[name], {
       edit: { visible: false, editable: false },
       list: { searchable: false, sortable: false },

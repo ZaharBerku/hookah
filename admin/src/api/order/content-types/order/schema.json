@@ -12,6 +12,10 @@
   },
   "pluginOptions": {},
   "config": {
+    "attributes": {
+      "deliveryLossChangedAt": { "hidden": true },
+      "deliveryLossMessageId": { "hidden": true }
+    },
     "metadatas": {
       "originalItems": {
         "edit": {
@@ -190,6 +194,7 @@
     },
     "deliveryLossMessageId": {
       "type": "biginteger",
+      "searchable": false,
       "private": true,
       "configurable": false,
       "pluginOptions": {

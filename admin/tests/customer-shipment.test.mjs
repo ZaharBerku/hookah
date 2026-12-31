@@ -574,6 +574,106 @@ test("a numeric article proposes the quoted checkout price and reserves only onc
 const translationOf = (product) => app.f.products().where({ document_id: product.documentId, locale: "ru" })
   .whereNotNull("published_at");
 
+async function duringRepublish(product, commit, action) {
+  const uid = "api::product.product";
+  const table = app.strapi.db.metadata.get(uid).tableName;
+  const previous = await translationOf(product).first();
+  return behindRowLock(async (trx) => {
+    await app.strapi.documents(uid).publish({ documentId: product.documentId, locale: "ru" });
+    const current = translationOf(product).transacting(trx);
+    assert.notEqual((await current.clone().first()).id, previous.id);
+    assert.equal(await current.update({ od_id: previous.od_id, number_of: previous.number_of }), 1);
+  }, action, commit, table);
+}
+
+for (const commit of [true, false]) {
+  for (const mode of ["article", "link", "restore"]) {
+    test(`buyer approval during translation republish: ${mode}, commit ${commit}`, rowLocks, async (t) => {
+      const { order, other, coal, read, decide, accept, position, remove, staff } = await confirmed(false);
+      const send = await staffInbox(t, order);
+      const restoring = mode === "restore";
+      const product = restoring ? coal : other;
+      if (restoring) {
+        await accept((await remove(coal)).proposal);
+        await app.strapi.db.settleTransactionHooks();
+      } else {
+        assert.equal(await translationOf(other).update({ od_id: null }), 1);
+      }
+      const commands = {
+        article: "🛒 " + other.odId + " ✖️ 2",
+        link: "➕ https://hookahstore.com.ua/uk/accessory/type/brand/" + other.compositeId + " ✖️ 2",
+        restore: "➕ " + position(coal) + " x1",
+      };
+      assert.match(await send(commands[mode]), /пропозицію/);
+      const { revision, proposal } = (await read()).body;
+      assert.equal(proposal.totalKop, restoring ? 141800 : 238800);
+      const response = await duringRepublish(product, commit, () => decide(proposal));
+      if (commit) {
+        assert.equal(response.status, 503);
+        assert.equal(response.body.error, "STOCK_BUSY");
+        const pending = (await read()).body;
+        assert.equal(pending.revision, revision);
+        assert.deepEqual(pending.proposal, proposal);
+        assert.equal(await staff(), "pending");
+        assert.deepEqual(await app.f.stock(product), Array(4).fill(19));
+        await accept(proposal);
+      } else {
+        assert.equal(response.status, 200);
+        assert.equal(response.body.outcome.accepted, true);
+      }
+      await accept(proposal);
+      const after = (await read()).body;
+      assert.equal(after.revision, revision + 1);
+      assert.equal(after.proposal, undefined);
+      assert.equal(after.money.totalKop, proposal.totalKop);
+      assert.equal(await app.f.statusOf(order), CONFIRMED);
+      assert.deepEqual(await app.f.stock(product), Array(4).fill(restoring ? 18 : 17));
+    });
+  }
+}
+
+test("retrying after translation republish rechecks the buyer, price and available quantity", rowLocks, async () => {
+  const { other, read, propose, decide, snapshot } = await confirmed(false);
+  const { proposal } = await propose("add", [{ odId: other.odId, quantity: 2 }]);
+  assert.equal(proposal.totalKop, 231800);
+  const busy = await duringRepublish(other, true, () => decide(proposal));
+  assert.equal(busy.body.error, "STOCK_BUSY");
+  assert.equal((await decide(proposal, "accept", await app.account())).status, 403);
+  await app.f.products().where({ document_id: other.documentId }).update({ price: 600 });
+  await stale(decide(proposal));
+  const repriced = (await read()).body.proposal;
+  assert.equal(repriced.revision, proposal.revision + 1);
+  assert.notEqual(repriced.proposalId, proposal.proposalId);
+  assert.equal(repriced.unavailable, false);
+  assert.equal(repriced.totalKop, 249800);
+  await stale(decide(proposal));
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+  await app.f.setStock(other, 1);
+  await stale(decide(repriced));
+  const blocked = (await read()).body.proposal;
+  assert.equal(blocked.unavailable, true);
+  assert.equal(blocked.revision, repriced.revision + 1);
+  assert.equal(await snapshot(2), null);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(1));
+});
+
+test("reopening during translation republish can retry the original reservation", rowLocks, async () => {
+  const { order, coal, other, status, read } = await confirmed(false);
+  await status(CANCELLED);
+  const { revision } = (await read()).body;
+  const reopen = () => status(CONFIRMED);
+  await assert.rejects(duringRepublish(coal, true, reopen), { details: { code: "STOCK_BUSY" } });
+  assert.equal((await read()).body.revision, revision);
+  assert.equal(await app.f.statusOf(order), CANCELLED);
+  assert.equal(await app.f.isReserved(order), false);
+  for (const product of [coal, other]) assert.deepEqual(await app.f.stock(product), Array(4).fill(20));
+  await reopen();
+  assert.equal((await read()).body.revision, revision + 1);
+  assert.equal(await app.f.isReserved(order), true);
+  assert.deepEqual(await app.f.stock(coal), Array(4).fill(18));
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+});
+
 test("a numeric article keeps the translated variant through removal and restoration", async (t) => {
   const { order, other, read, accept, propose } = await confirmed(false);
   const send = await staffInbox(t, order);

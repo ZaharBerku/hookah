@@ -104,6 +104,10 @@ const getStockItems = (order) => readStockItems(order).items;
 class StockShortage extends Error {}
 class StockRowsChanged extends Error {}
 
+function assertStableCatalog(problems) {
+  if (problems.some(({ code }) => code === "catalogChanged")) throw new StockRowsChanged();
+}
+
 const stockRows = (trx, table, column, value) =>
   tableOf(trx, table).where(column, value);
 
@@ -490,9 +494,12 @@ async function verifyReservation(strapi, context, sale) {
     const agreed = active.get(line?.lineId);
     return agreed && agreed.compositeId === line.compositeId && agreed.quantity === line.quantity && active.delete(line.lineId);
   });
-  if (!matches || (await restorationProblems(strapi, context, sale, lines, { checkStock: false })).length) {
-    throw invalidOrder("The agreed items have changed or are unavailable. Create a new order with the buyer's approval.");
+  if (matches) {
+    const problems = await restorationProblems(strapi, context, sale, lines, { checkStock: false });
+    assertStableCatalog(problems);
+    if (!problems.length) return;
   }
+  throw invalidOrder("The agreed items have changed or are unavailable. Create a new order with the buyer's approval.");
 }
 
 const syncOrderUpdate = async (strapi, where, data, onTrackingChange, onRefresh) => {
@@ -650,6 +657,7 @@ module.exports = {
   MAX_ITEM_QUANTITY,
   MAX_COMPOSITE_ID_LENGTH,
   StockRowsChanged,
+  assertStableCatalog,
   toInteger,
   normalizeItems,
   getStockItems,

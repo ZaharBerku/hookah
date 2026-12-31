@@ -14,8 +14,8 @@ const hasLongNumber = (text) => /\p{N}{12}/u.test(text.replace(/[\s\p{Pd}−\p{C
 const compactNumber = /\p{N}(?:[+:]*\p{N}){11,}/gu;
 const compactWaybill = /(?<!\d)[1-9](?:[+:]*\d){13}(?!\d)/;
 const groupedWaybill = /(?<![+\d])[1-9]\d{3}(?: ?\d){10}(?!\d)/;
-const labelledWaybill = new RegExp(ttnWord.source +
-  String.raw`[\s\p{P}\p{Cf}№]*[1-9](?:[\s\p{P}\p{Sm}\p{Cf}№]*\d){13}(?!\d)`, "iu");
+const waybillGap = String.raw`[\s\p{P}\p{Sm}\p{Cf}№]*`;
+const labelledWaybill = new RegExp(ttnWord.source + String.raw`${waybillGap}[1-9](?:${waybillGap}\d){13}(?!\d)`, "iu");
 const phone = /(?<![\p{L}\p{N}]|\d-)(?:\+?38[ -]?)?(?:\(0\d\d\)|0[ -]?(?:\(\d\d\)|\d\d))[ -]?\d{3}[ -]?\d\d[ -]?\d\d(?!-?\d)/gu;
 const day = /(?:0[1-9]|[12]\d|3[01])/;
 const month = /(?:0[1-9]|1[0-2])/;

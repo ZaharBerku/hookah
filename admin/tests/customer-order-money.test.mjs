@@ -973,6 +973,69 @@ test("loss and packing require independent approved columns and a fresh cash for
   assert.equal(sheet.writes().length, writes);
 });
 
+async function splitReport() {
+  const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+  const { createPricedSheet } = await import("./support/priced-sheet.mjs");
+  const { SHEET: { income } } = await import("../src/order-report/layout.js");
+  const { order, record, split, decide, read, staff } = await (await packingBasket(app)).reserve();
+  await record(1, split);
+  assert.equal((await decide((await read()).proposal)).status, 200);
+  const sheet = createPricedSheet(app.strapi);
+  const sync = (target) => syncOrderToSheet(app.strapi, sheet.client, target.id);
+  return { order, read, staff, sheet, income, sync };
+}
+
+test("a legacy loss follows its sorted row without changing frozen cash or the priced order", async () => {
+  const { PAID } = await import("../src/order-report/model.js");
+  const { order, sheet, income, sync } = await splitReport();
+  const product = await app.f.catalog.coal(10);
+  const legacy = await app.f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]);
+  await marker(legacy, "↩️ 180");
+  await marker(order, "↩️ 225");
+  assert.equal((await sync(legacy)).income, "created");
+  assert.equal((await sync(order)).income, "created");
+  assert.equal(sheet.cell(income, "Y2"), 180);
+  for (const [cell, value] of [["I2", PAID.partial], ["T2", PAID.partial], ["W2", 17.85], ["J2", 101.13], ["M2", "Keep note"]]) {
+    sheet.setCell(income, cell, value);
+  }
+  sheet.sortRows(income, (a, b) => a[1] - b[1]);
+  assert.equal(sheet.findRow(income, "B", legacy.id), 3);
+  await marker(legacy, "↩️ 221");
+  assert.equal((await sync(legacy)).income, "updated");
+  assert.equal((await sync(legacy)).income, "unchanged");
+  assert.deepEqual(sheet.rowsOf(income).slice(1).map((row) => row[1]), [order.id, legacy.id]);
+  assert.deepEqual(["Y3", "W3", "J3", "M3"].map((cell) => sheet.cell(income, cell)), [221, 17.85, 101.13, "Keep note"]);
+  assert.deepEqual(["G2", "AG2", "Y2"].map((cell) => sheet.cell(income, cell)), [835, 35, 225]);
+});
+
+test("nightly reconciliation repairs a priced row once when only the delivery loss changed recently", async () => {
+  const { reconcileOrders } = await import("../src/order-report/reconcile.js");
+  const { order, staff, read, sheet, income, sync } = await splitReport();
+  await staff("checkContents", (await read()).revision);
+  await staff("payment", (await read()).revision, { amountKop: 83500 });
+  await staff("refund", (await read()).revision, { amountKop: 4050, packingKop: 1100 });
+  await marker(order, "↩️ 315");
+  assert.equal((await sync(order)).income, "created");
+  await marker(order, "↩️ ні");
+
+  const now = new Date();
+  now.setUTCFullYear(now.getUTCFullYear() + 2);
+  const nightly = () => reconcileOrders(app.strapi, { now, client: sheet.client, pauseMs: 0 });
+  assert.equal((await nightly()).total, 0);
+  assert.equal(sheet.cell(income, "Y2"), 315);
+  await app.f.orders().where({ id: order.id }).update({ delivery_loss_changed_at: now });
+  const writes = sheet.writes().length;
+  const repaired = await nightly();
+  assert.deepEqual([repaired.total, repaired.synced, repaired.failed], [1, 1, 0]);
+  assert.equal(sheet.cell(income, "Y2"), undefined);
+  assert.deepEqual(sheet.writes().at(-1).data.map(({ range }) => range), ["'" + income + "'!Y2:Y2"]);
+  const replay = await nightly();
+  assert.deepEqual([replay.total, replay.unchanged, replay.failed], [1, 1, 0]);
+  assert.equal(sheet.writes().length, writes + 1);
+  assert.deepEqual(["G2", "AG2", "Z2", "X2", "AB2", "AC2", "AD2", "AE2", "AF2"].map((cell) => sheet.cell(income, cell)),
+    [835, 35, 35, 40.5, -40.5, 29.5, 11, 835, 0]);
+});
+
 test("a rolled-back late purchase claim leaves the same checkout eligible for retry", async () => {
   const { ACTION } = await import("../src/order-portal/types.js");
   const { executeOrderAction } = await import("../src/order-portal/commands.js");

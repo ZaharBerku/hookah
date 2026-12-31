@@ -2,7 +2,7 @@
 
 const { botIdOf, isTransient, TelegramError } = require("../telegram/client");
 const { failureText } = require("../telegram/failure");
-const { canRetryReply, claimReview, dueReviews, finishReview } = require("../order-tracking/reviews");
+const { canRetryReply, claimReview, dueReviews, finishReview, releaseUnsentReview } = require("../order-tracking/reviews");
 const { trackingConfig } = require("../order-tracking/store");
 const { workers } = require("./refresh-queue");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
@@ -86,9 +86,10 @@ const deliver = async (strapi, id, signal) => {
   for (let pass = 0; pass < 5 && !signal?.aborted; pass++) {
     const job = await claimReview(strapi, id);
     if (!job) return;
+    if (signal?.aborted) return releaseUnsentReview(strapi, job);
     const config = readOrderTelegramConfig(strapi);
     const client = orderTelegramClient(strapi);
-    if (signal?.aborted || !client || job.leaseUntil <= Date.now() || !currentConfig(strapi, config) ||
+    if (!client || job.leaseUntil <= Date.now() || !currentConfig(strapi, config) ||
       job.scope.groupId !== config.groupId || job.scope.channelId !== config.channelId) return;
     const warn = (reason) => strapi.log.warn(`Order ${job.orderId} shipment review ${job.kind}: ${reason}`);
     let result;

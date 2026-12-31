@@ -11,7 +11,7 @@ const { ORDER_COMMENT_UID, ORDER_SHIPMENT_REVIEW_UID } = require("../src/order-t
 const { registerOrderPosts } = require("../src/order-telegram/posts");
 const { startOrderRefreshes, stopOrderRefreshes } = require("../src/order-telegram/refresh-worker");
 const { resetOrderTelegramHandler } = require("../src/order-telegram/webhook");
-const { readReviews } = require("../src/order-tracking/reviews");
+const { claimReview, readReviews, releaseUnsentReview } = require("../src/order-tracking/reviews");
 const { startTracking, stopTracking, refreshTracking } = require("../src/order-tracking/scheduler");
 const { readTracking, SHIPMENTS, TRACKING } = require("../src/order-tracking/store");
 const { TelegramError, TIMED_OUT } = require("../src/telegram/client");
@@ -670,6 +670,73 @@ test("repeatedly deleted keyboards stop after one replacement and leave the evid
   assert.equal(saved.evidence.phase, "pending");
   assert.equal(saved.decision, null);
   assert.equal(await f.statusOf(flow), PROCESSING);
+});
+
+test("shutdown during a replacement claim leaves the unsent prompt ready on restart", async () => {
+  client.intercept = (method, params) => {
+    if (method === "editMessageText" && params.chat_id === groupId && buttons().length === 1) throw deleted();
+  };
+  let stopping;
+  const stopOnClaim = ({ sql, bindings }) => {
+    if (buttons().length !== 1 || warnings().length !== 1 || !/update .*order_shipment_reviews.*lease_until/i.test(sql) ||
+      !bindings.some((value) => Number(value) > Date.now())) return;
+    f.db.off("query", stopOnClaim);
+    stopping = stopOrderRefreshes(strapi);
+  };
+  f.db.on("query", stopOnClaim);
+  let flow;
+  try {
+    flow = await register();
+    await waitFor(() => !!stopping, "shutdown during replacement claim");
+    await stopping;
+  } finally {
+    f.db.off("query", stopOnClaim);
+  }
+  const unsent = await current(flow);
+  assert.deepEqual(targets(), [flow.commentId]);
+  assert.equal(unsent.delivery, "prompt");
+  assert.equal(unsent.scope.missingMessageId, buttons()[0].message_id);
+  assert.equal(unsent.messageId, null);
+  assert.equal(unsent.owner, null);
+  assert.equal(unsent.leaseUntil, 0);
+  assert.equal(unsent.attempts, 0);
+  await startOrderRefreshes(strapi).tick();
+  const saved = await opened(flow, 1);
+  const sent = await current(flow);
+  assert.deepEqual(targets(), [flow.commentId, flow.commentId]);
+  assert.equal(buttons().length, 2);
+  assert.notEqual(sent.messageId, unsent.scope.missingMessageId);
+  assert.equal(sent.messageId, saved.prompt.message_id);
+  assert.equal(sent.token, unsent.token);
+  assert.equal(sent.decision, null);
+});
+
+test("returning an unsent edit preserves retries and cannot release a newer owner or decision", async () => {
+  client.intercept = (method, params) => {
+    if (method === "editMessageText" && params.chat_id === groupId) throw new TelegramError(TIMED_OUT);
+  };
+  const flow = await register();
+  await paused(flow);
+  await stopOrderRefreshes(strapi);
+  await dueNow(flow);
+  const before = await current(flow);
+  assert.equal(before.attempts, 1);
+  assert.equal(before.scope.keyboardRepair, "needed");
+  const now = Date.now();
+  const first = await claimReview(strapi, before.id, now);
+  assert.equal(first.kind, "buttons");
+  assert.equal(await releaseUnsentReview(strapi, first), true);
+  assert.deepEqual(await current(flow), before);
+  const nextOwner = await claimReview(strapi, before.id, now);
+  assert.notEqual(nextOwner.owner, first.owner);
+  const claimed = await current(flow);
+  assert.equal(await releaseUnsentReview(strapi, first), false);
+  assert.deepEqual(await current(flow), claimed);
+  await click({ ...flow, prompt: buttons()[0] }, "no");
+  const decided = await current(flow);
+  assert.equal(decided.decision.action, "no");
+  assert.equal(await releaseUnsentReview(strapi, nextOwner), false);
+  assert.deepEqual(await current(flow), decided);
 });
 
 test("a late missing keyboard cannot disturb a decision or replace its final edit", async () => {

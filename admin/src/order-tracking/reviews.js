@@ -229,12 +229,23 @@ const claimReview = async (strapi, id, now = Date.now()) => {
     await saveReview(strapi, trx, { id, total, scope, attempts, owner, leaseUntil });
     const commentId = entry.origin?.threadId === scope.threadId ? entry.origin.commentId : null;
     return {
-      id, owner, leaseUntil, orderId, slot, total, suffix, kind, scope, messageId, commentId, current, warnOnRetry,
+      id, owner, leaseUntil, attempts, orderId, slot, total, suffix, kind, scope, messageId, commentId, current, warnOnRetry,
       phase: evidence.phase, summary: evidence.summary, disputed: evidence.disputed,
       token: kind === "buttons" ? entry.token : null,
     };
   });
 };
+
+const releaseUnsentReview = (strapi, job) => runLockedOrder(strapi, job.orderId, async ({ trx }) => {
+  const t = table(strapi);
+  const entry = unpack(t.columns, await tableOf(trx, t).where({ id: job.id }).forUpdate().first());
+  if (!entry || entry.orderId !== job.orderId || entry.slot !== job.slot || entry.delivery !== job.kind ||
+    entry.owner !== job.owner || entry.leaseUntil !== job.leaseUntil || entry.leaseUntil <= Date.now() ||
+    entry.messageId !== job.messageId || entry.attempts !== job.attempts ||
+    (job.kind === "buttons" && entry.token !== job.token)) return false;
+  await saveReview(strapi, trx, { id: entry.id, ...released, attempts: entry.attempts - 1 });
+  return true;
+});
 
 const canRetryReply = (strapi, job) => runLockedOrder(strapi, job.orderId, async (context) => {
   const { trx } = context;
@@ -313,6 +324,6 @@ const finishReview = async (strapi, job, result = {}) => {
 };
 
 module.exports = {
-  binding, canRetryReply, claimReview, dueReviews, finishReview, matchesBinding, readReviews, reserved, resetReviews,
+  binding, canRetryReply, claimReview, dueReviews, finishReview, matchesBinding, readReviews, releaseUnsentReview, reserved, resetReviews,
   retireReview, reviewForToken, reviewWarning, saveReview, schedule, updateEvidence, verifiedScope, waybillKey,
 };

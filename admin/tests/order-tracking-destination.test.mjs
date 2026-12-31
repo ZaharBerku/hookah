@@ -1456,6 +1456,17 @@ test("a direction to a numbered pickup keeps its type before building and weight
   checkDescribedPickup("Київ, Оболонь 5 відділення 2-й поверх", "5", "warehouse", "2");
 });
 
+test("a direction after an unmarked civic number cannot turn a landmark into a pickup", () => {
+  for (const direction of ["на 42 відділення", "у 42 поштомат", "в 42 відділення"]) {
+    const department = "Соборна 22, " + direction + ", магазин №8";
+    checkPickupComparison(department, null);
+    checkUncertainPickup(department);
+  }
+  checkPickupComparison("Соборна 22,на 42 відділення, магазин №8", null);
+  checkPickupComparison("Соборна,на 42 відділення, магазин №8", null);
+  checkPickupComparison("вул. Соборна 22, на 42 відділення, магазин №8", "Відділення");
+});
+
 test("a time, a bank or an unmarked house before hours or building details supplies no pickup", () => {
   for (const department of [
     "після 18 на 5 відділення", "на 42 відділення банку, поштомат №5", "Соборна 22 відділення, корпус 2",

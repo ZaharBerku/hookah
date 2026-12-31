@@ -220,7 +220,9 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const brand = numberedBrand.test(place);
   const city = isOrderCity?.(address);
   const afterPlace = numberedAddress.test(place) || city;
-  const directed = kind && !comma && !bankBranch.test(right) && !/\d/u.test(place) && /(?:^|\s)(?:у|в|на)$/iu.test(place);
+  const direction = kind && !comma && !bankBranch.test(right) && /(?:^|[\s,;])(?:у|в|на)$/iu.test(place);
+  const directed = direction && !/\d|[,;]\S+$/u.test(place);
+  if (match && direction && !directed && !street && !brand) return { uncertain: true };
   const anchored = !place || multiple || !/^\d/u.test(numbers) || street || brand || afterPlace || directed;
   const markedPickup = /^[№#]/u.test(numbers) && afterPlace;
   const separated = comma && place && beforeAccess && !numberedBrand.test(numbers) && !markedPickup;

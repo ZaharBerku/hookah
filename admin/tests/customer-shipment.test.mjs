@@ -498,8 +498,12 @@ async function staffInbox(t, order) {
   });
   resetOrderTelegramHandler(strapi);
   const thread = await staffThread(order);
-  const send = async (text, { from = 501, rejected = false, expectedReplies = 1, threadId = thread } = {}) => {
+  const send = async (text, { from = 501, asChat, rejected = false, expectedReplies = 1, threadId = thread } = {}) => {
     const body = staffUpdate(threadId, text, from);
+    if (asChat) {
+      body.message.from = { id: 1087968824, is_bot: true, first_name: "Admin" };
+      body.message.sender_chat = { type: asChat, id: asChat === "channel" ? -1001000000001 : body.message.chat.id };
+    }
     const offset = client.calls.length;
     for (let i = 0; i < 2; i++) {
       await deliverStaffUpdate(body);
@@ -2412,6 +2416,54 @@ for (const channel of ["admin", "telegram"]) {
     }
   }
 }
+
+for (const historical of [false, true]) {
+  test("anonymous senders cannot " + (historical ? "use an outstanding refund choice" : "create a refund choice"), async (t) => {
+    const { randomBytes } = await import("node:crypto");
+    const { ACTION, hash } = await import("../src/order-portal/types.js");
+    const { withCustomerAccess } = await import("../src/customer-account/types.js");
+    const sale = await confirmed();
+    const { order, id, read } = sale;
+    const send = await staffInbox(t, order);
+    await (await paymentDesk(sale))("payment", 45000);
+    await assignParcels(sale);
+    await observe(id, [9, 5], "", { fields: { Redelivery: 1 } });
+    const { money, revision } = (await read()).body;
+    const where = { orderDocumentId: order.documentId };
+    const token = randomBytes(8).toString("hex");
+    if (historical) {
+      const outcome = { revision, amountKop: 20000, messageId: ++serial };
+      const actionKey = hash(JSON.stringify(["refund", order.documentId, null, token]));
+      await withCustomerAccess(() => app.strapi.db.query(ACTION).create({
+        data: { ...where, actionKey, fingerprint: hash(JSON.stringify(outcome)), outcome },
+      }));
+    }
+    const actions = () => withCustomerAccess(() => app.strapi.db.query(ACTION).count({ where }));
+    const count = await actions();
+    const choices = ["💸 goods #" + token, "💸💳 " + BigInt("0x" + token).toString().padStart(20, "0")];
+    for (const asChat of ["supergroup", "channel"]) {
+      for (const command of historical ? choices : ["💸 200"]) {
+        const reply = await send(command, { asChat });
+        assert.deepEqual((await read()).body.money, money);
+        assert.equal(await actions(), count);
+        assert.ok(/особист/iu.test(reply) && !/\d{20}|#[a-f\d]{16}/iu.test(reply));
+      }
+    }
+    if (historical) await send(choices[0], { rejected: true });
+    assert.equal(await app.strapi.db.query("api::order-payment-entry.order-payment-entry").count({
+      where: { ...where, kind: "refund" },
+    }), 0);
+  });
+}
+
+test("anonymous administrators can still record payments and single-step refunds", async (t) => {
+  const { order, read } = await confirmed();
+  const send = await staffInbox(t, order);
+  await send("💳", { asChat: "channel", expectedReplies: 0 });
+  await send("💸 200", { asChat: "supergroup" });
+  const { money } = (await read()).body;
+  assert.deepEqual([money.paidKop, money.refundedKop], [140200, 20000]);
+});
 
 test("a private refund choice survives a restart and binds one administrator, order and original message", async (t) => {
   const { resetOrderTelegramHandler, recoverIncomingOrders } = await import("../src/order-telegram/webhook.js");

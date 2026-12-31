@@ -1686,8 +1686,10 @@ The sidebar records payments, refunds and expenses made outside Strapi. It never
   held. If a choice is needed, the bot shows the two balances without posting a
   refund. Copy the line starting with `💸🛒` for goods or `💸💳` for an advance.
   Keep the space and all 20 digits, including leading zeroes. Send the line alone
-  in the same discussion from the same account. Older prompts with `💸 goods #…`
-  or `💸 advance #…` still work until the order revision changes.
+  in the same discussion from the personal admin account that requested the refund.
+  If you posted as the group or channel, repeat the original 💸 command from your
+  personal account. Older prompts with `💸 goods #…` or `💸 advance #…` still work
+  for their original personal account until the order revision changes.
   To correct a mistake, `💸↩️` reverses all refund records. Re-enter each actual
   refund in the sidebar. The ledger keeps the original choice and the reversal.
 - Completing an order manually (✅) records its status only. Check the actual receipts

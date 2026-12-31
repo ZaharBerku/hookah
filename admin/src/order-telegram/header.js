@@ -106,7 +106,10 @@ const readProjection = async (strapi, orderId, trx) => {
   if (strapi.db.dialect.client === "postgres") await trx.raw("set transaction isolation level repeatable read");
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
-    select: ["id", "order", "originalItems", "orderStatus", "statusChangedBy", "statusChangedAt", "cancelReason", "paid", "refund", "refundAmount"],
+    select: [
+      "id", "order", "originalItems", "orderStatus", "statusChangedBy", "statusChangedAt", "cancelReason",
+      "paid", "refund", "refundAmount", "deliveryLoss",
+    ],
   });
   if (!order) return "gone";
   if (!Object.hasOwn(EMOJI_BY_STATUS, order.orderStatus ?? "")) return "unchanged";

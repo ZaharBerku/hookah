@@ -28,6 +28,7 @@ const ORDER_FIELDS = [
   "paid",
   "refund",
   "refundAmount",
+  "deliveryLoss",
 ];
 
 const cellText = (value) => (value === undefined || value === null ? "" : String(value).trim());
@@ -115,6 +116,7 @@ const incomeBlocks = (cells) => [
   { column: "P", offset: 15, values: [cells.documentId] },
   { column: "S", offset: 18, values: [cells.cancelReason] },
   { column: "X", offset: 23, values: [cells.refunded] },
+  { column: "Y", offset: 24, values: [cells.deliveryLoss] },
 ];
 
 const positionBlocks = (entry) => [
@@ -141,7 +143,7 @@ const changeValues = (entry) => [
 ];
 
 const SCANNED_BLOCKS = {
-  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "X"]],
+  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "Y"]],
   [SHEET.positions]: [["A", "H"], ["J", "J"], ["M", "M"]],
   [SHEET.changes]: [["A", "K"]],
 };

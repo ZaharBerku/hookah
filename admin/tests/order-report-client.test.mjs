@@ -383,6 +383,11 @@ test("numeric settings fall back to defaults when out of range", () => {
   assert.deepEqual([custom.timeoutMs, custom.reconcileHour, custom.reconcileDays], [2500, 0, 3]);
 });
 
+test("the reconcile window is never shorter than two days, so two nightly runs always overlap", () => {
+  const days = (value) => readOrderReportConfig(strapiWith({ "order-report.reconcileDays": value })).reconcileDays;
+  assert.deepEqual([1, 2, 365, 366].map(days), [7, 2, 365, 7]);
+});
+
 test("orderReportClient prefers the injected client and is null when not ready", () => {
   const injected = { fake: true };
   assert.equal(orderReportClient(strapiWith({}, { orderReportClient: injected })), injected);

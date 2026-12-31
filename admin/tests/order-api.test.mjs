@@ -1345,6 +1345,62 @@ describe("admin edits through the Content Manager and MCP", () => {
     assert.deepEqual(await f.stock(bamboo), [4, 4, 4, 4]);
   });
 
+  test("the order form shows the delivery loss read-only and has no control for the stamps of its last command", async () => {
+    const form = await request(`/content-manager/content-types/${ORDER_UID}/configuration`, { token: adminToken, method: "GET" });
+    assert.equal(form.status, 200, form.text);
+    const { metadatas, layouts } = form.body.data.contentType;
+    const inForm = layouts.edit.flat().map(({ name }) => name);
+    assert.deepEqual([metadatas.deliveryLoss.edit.visible, metadatas.deliveryLoss.edit.editable], [true, false]);
+    assert.equal(inForm.includes("deliveryLoss"), true);
+    for (const field of ["deliveryLossChangedAt", "deliveryLossMessageId"]) {
+      assert.deepEqual([metadatas[field].edit.visible, metadatas[field].edit.editable], [false, false], field);
+      assert.deepEqual([metadatas[field].list.searchable, metadatas[field].list.sortable], [false, false], field);
+      assert.equal(inForm.includes(field), false, field);
+      assert.equal(layouts.list.includes(field), false, field);
+    }
+  });
+
+  test("an order list saved with two columns gains the delivery loss on upgrade and no stamp of its last command", async () => {
+    const service = strapi.plugin("content-manager").service("content-types");
+    const contentType = service.findContentType(ORDER_UID);
+    const { settings, metadatas, layouts } = await service.findConfiguration(contentType);
+    const added = ["deliveryLoss", "deliveryLossChangedAt", "deliveryLossMessageId"];
+    try {
+      await service.updateConfiguration(contentType, {
+        settings,
+        metadatas: Object.fromEntries(Object.entries(metadatas).filter(([name]) => !added.includes(name))),
+        layouts: {
+          list: ["id", "name"],
+          edit: layouts.edit.map((row) => row.filter(({ name }) => !added.includes(name))).filter((row) => row.length > 0),
+        },
+      });
+      const saved = await service.findConfiguration(contentType);
+      assert.deepEqual(added.filter((name) => name in saved.metadatas), []);
+      await service.syncConfigurations();
+      const upgraded = await service.findConfiguration(contentType);
+      assert.deepEqual(upgraded.layouts.list, ["id", "name", "deliveryLoss"]);
+      const inForm = upgraded.layouts.edit.flat().map(({ name }) => name);
+      assert.deepEqual(added.filter((name) => inForm.includes(name)), ["deliveryLoss"]);
+    } finally {
+      await service.updateConfiguration(contentType, { settings, metadatas, layouts });
+    }
+  });
+
+  test("a number searched in the order list finds an order by its delivery loss, never by the message of its last ↩️", async () => {
+    const coal = await f.catalog.coal();
+    const order = await f.createOrder([{ compositeId: coal.compositeId, quantity: 1 }], { name: `Searched ${randomUUID()}` });
+    await f.orders().where("id", order.id).update({ delivery_loss: 7391, delivery_loss_message_id: "4928156043" });
+    const finds = async (query) => {
+      const list = await request(
+        `/content-manager/collection-types/${ORDER_UID}?page=1&pageSize=100&_q=${query}`,
+        { token: adminToken, method: "GET" }
+      );
+      assert.equal(list.status, 200, list.text);
+      return list.body.results.some((row) => row.documentId === order.documentId);
+    };
+    assert.deepEqual([await finds("7391"), await finds("4928156043"), await finds("92815604")], [true, false, false]);
+  });
+
   test("the Content Manager shows, sorts and filters the order status", async () => {
     const coal = await f.catalog.coal();
     const order = await f.createOrder(

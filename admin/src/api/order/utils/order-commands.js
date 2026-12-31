@@ -8,6 +8,7 @@ const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stoc
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
 const { updateOrderStatus } = require("./order-status");
 const { applyPayment } = require("./order-payment");
+const { applyDeliveryLoss, isDeliveryLoss } = require("./order-delivery-loss");
 
 const newerPayment = (strapi, order, messageId) =>
   strapi.db.query(ORDER_COMMENT_UID).findOne({ where: newerPaymentWhere(order.id, messageId), select: ["id"] });
@@ -38,7 +39,8 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
     throw new Error("The order status was not saved");
   }
   const reasonStamp = reasonOnly ? { reason: saved.cancelReason, updated: new Date(saved.updatedAt).getTime() } : undefined;
-  return { outcome: "changed", statusSet: status, reasonOnly, reasonStamp, ...stock };
+  const remindLoss = status === STATUS.cancelled && order.orderStatus === STATUS.shipped && !order.deliveryLoss;
+  return { outcome: "changed", statusSet: status, reasonOnly, reasonStamp, remindLoss, ...stock };
 };
 
 const applyItems = async (strapi, order, command, author, matchesPost) => {
@@ -69,6 +71,7 @@ const applyCommand = async (strapi, context, order, input, state, event) => {
   }
   if (closed) return { outcome: "rejected", refusal: "closedNote", statusSet: "rejected" };
   if (command.type === "payment") {
+    if (isDeliveryLoss(command)) return applyDeliveryLoss(context, order, command, messageId);
     if (await newerPayment(strapi, order, messageId)) return { outcome: "stale" };
     return applyPayment(context, order, command);
   }

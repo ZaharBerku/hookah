@@ -224,3 +224,36 @@ test("💳 marks the order paid, 💸 marks a refund and ні takes the mark bac
   for (const [text, expected] of cases) assert.deepEqual(parseComment(text), expected, text);
   assert.equal(parseComment("Оплачено 💳"), null);
 });
+
+test("↩️ records the delivery of an uncollected parcel and ні takes it back", () => {
+  const loss = (action, amount = null) => ({ type: "payment", action, amount });
+  const cases = [
+    ["↩️ 180", loss("loss", 180)],
+    ["↩️180 грн", loss("loss", 180)],
+    ["↩️ 1 500 ₴", loss("loss", 1500)],
+    ["↩️ 180 грн не забрав посилку", loss("loss", 180)],
+    ["↩️ 180 гривень, відмова на відділенні", loss("loss", 180)],
+    ["\u21A9 180", loss("loss", 180)],
+    ["\u21A9\uFE0E 180", loss("loss", 180)],
+    ["  ↩️ 180.", loss("loss", 180)],
+    ["↩️ 1️⃣8️⃣0️⃣", loss("loss", 180)],
+    ["↩️ 20451623784535", loss("loss", 20451623784535)],
+    ["↩️ ні", loss("unloss")],
+    ["↩️ Ні, забрав", loss("unloss")],
+    ["↩️", loss("invalid-loss")],
+    ["↩️ не забрав", loss("invalid-loss")],
+    ["↩️ 180 не забрав", loss("invalid-loss")],
+    ["↩️ 180.50", loss("invalid-loss")],
+    ["↩️ 0", loss("invalid-loss")],
+    ["↩️ 180 грн + 70", loss("invalid-loss")],
+    ["↩️ 180 грн за 2 посилки", loss("invalid-loss")],
+    ["↩️ ні 180", loss("invalid-loss")],
+    ["↩️ -180", loss("invalid-loss")],
+    ["↩️ 2 посилки", loss("invalid-loss")],
+    ["↩️ ніж 180", loss("invalid-loss")],
+    ["↩️ 99999999999999999999", loss("invalid-loss")],
+  ];
+  for (const [text, expected] of cases) assert.deepEqual(parseComment(text), expected, text);
+  assert.equal(parseComment("не забрав ↩️ 180"), null);
+  assert.equal(parseComment("\u21AA\uFE0F 180"), null);
+});

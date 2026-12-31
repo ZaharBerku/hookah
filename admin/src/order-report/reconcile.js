@@ -32,10 +32,11 @@ const kyivClock = (date) => {
 
 const ordersToReconcile = async (strapi, since) => {
   const db = strapi.db.connection;
-  const orders = getTable(strapi, ORDER_UID, ["createdAt", "updatedAt", "orderStatus"]);
-  const { createdAt, updatedAt, orderStatus } = orders.columns;
-  const candidates = tableOf(db, orders)
-    .where((query) => query.where(createdAt, ">=", since).orWhere(updatedAt, ">=", since));
+  const orders = getTable(strapi, ORDER_UID, ["createdAt", "updatedAt", "orderStatus", "deliveryLossChangedAt"]);
+  const { createdAt, updatedAt, orderStatus, deliveryLossChangedAt } = orders.columns;
+  // A delivery loss keeps its own change time and leaves the order's update time alone.
+  const candidates = tableOf(db, orders).where((query) =>
+    query.where(createdAt, ">=", since).orWhere(updatedAt, ">=", since).orWhere(deliveryLossChangedAt, ">=", since));
   if (trackingConfig(strapi).mode === "live" && await db.schema.hasTable(TRACKING)) {
     const tracked = db(TRACKING).select("order_id");
     candidates.orWhere((query) => query.whereIn(orderStatus, ACTIVE).whereIn("id", tracked));

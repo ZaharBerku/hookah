@@ -1343,6 +1343,8 @@ Preserve the private `order_telegram_pins` table across restarts. It records the
 
 Only group administrators can run commands. Send one complete command in a new comment or media caption. Surrounding whitespace, a presentation selector and one skin tone on `👌` are allowed. Extra words, a second command or another line of text make the message a note. The bot gives notes no reaction or reply. Editing a note cannot turn it into a command. Send a fresh comment instead. A malformed number, position or quantity can trigger an error reply.
 
+Drain and stop all older Telegram command workers before using the new shortcuts. An older worker can mark an order as paid on `💳↩️` or record a full refund on `💸↩️`.
+
 After an upgrade, saved and queued notes stay notes even if their text now matches a command.
 
 Use the position numbers on the original order posts. `№` and `#` are optional. Keycaps (`1️⃣0️⃣` or `🔟` for 10) and other decimal digits work too. Separate up to 20 positions with spaces or commas. To limit a position to two units, use `➖ 3 ✖️ 2`. The bot also accepts `×`, `*` and Latin or Cyrillic `x` in either case. A zero, a missing quantity after a multiplier, a quantity over two digits, a stray separator or extra punctuation invalidates the entire list.
@@ -1454,6 +1456,8 @@ Any current administrator of the linked group can answer on the original bot mes
 A conflicting phone or name blocks address approval even after an earlier agreement. The bot names the conflicting fields without displaying their values. Replace a wrong waybill, or correct the recipient in Strapi and wait for fresh direct evidence covering the conflicting fields. Hiding a field or sending a later match for an unchanged recipient cannot clear the conflict. Deleted waybills and those created before the order get a replacement notice without buttons.
 
 Keep the private `order_shipment_reviews` table across restarts. The refresh worker retries failed sends and edits with backoff. A lost reply from Telegram can leave an extra message without buttons. The bot adds buttons only after verifying the sender, group and either the order thread or the exact reply target. Only the saved message can accept a decision. If that message disappears before the keyboard is attached, the bot tries one replacement. A second disappearance or a contradictory send receipt stops that delivery and leaves the problem unresolved. Check the discussion and the pinned list. A missing final edit target is retired. After a keyboard edit with an uncertain result, including a timeout or server error, the worker can reapply the saved result after a minute, with up to three repair attempts. Stale buttons cannot change a decision.
+
+Before rolling back to a CMS version without the shipment review content type, pause tracking and command processing. Back up the private `order_shipment_reviews` table and reconcile open questions, saved decisions and reserved replacement slots with the affected orders. Strapi can drop the table when the older version starts.
 
 #### Recipient verification and automatic status changes
 

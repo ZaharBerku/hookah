@@ -95,7 +95,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
         rules: rules.map(([kind, list]) => ({ kind, products: picks(list.map((p) => p.documentId)) })),
       },
     });
-  const query = async (source, locale, key = token.accessKey, request = null) => {
+  const postQuery = (source, locale, key = token.accessKey, request = null) => {
     const body = {
       query: `query($id: String!, $locale: I18NLocaleCode!) {
         companionProducts(compositeId: $id, locale: $locale) {
@@ -105,13 +105,13 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
       variables: { id: source.compositeId, locale },
     };
     if (request) return request("POST", "/graphql", body);
-    const response = await fetch(url + "/graphql", {
+    return fetch(url + "/graphql", {
       method: "POST",
       headers: { "content-type": "application/json", ...(key && { authorization: "Bearer " + key }) },
       body: JSON.stringify(body),
     });
-    return response.json();
   };
+  const query = async (source, locale, key) => (await postQuery(source, locale, key)).json();
   const names = async (source, locale = "uk") => {
     const result = await query(source, locale);
     assert.equal(result.errors, undefined);
@@ -253,12 +253,12 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.equal((await names(source)).length, 6);
   });
 
-  test("rejects tokenless and admin callers", async () => {
+  test("rejects tokenless and admin callers", async (t) => {
     const source = await createProduct("Кальян Private", "hookah");
     const a = await createProduct("Private A");
     await publishRules([["hookah-full", [a]]]);
     assert.equal((await query(source, "uk", "")).errors?.[0].extensions.code, "UNAUTHORIZED");
-    const viaAdmin = await query(source, "uk", null, admin);
+    const viaAdmin = await postQuery(source, "uk", null, admin);
     assert.ok(viaAdmin.status >= 400 || viaAdmin.body.errors, JSON.stringify(viaAdmin.body));
     assert.deepEqual(await names(source), ["Private A"]);
     const headers = { authorization: "Bearer " + token.accessKey, "content-type": "application/json" };
@@ -277,9 +277,28 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     });
     const jwt = await strapi.plugin("users-permissions").service("jwt").issue({ id: user.id });
     assert.equal((await query(source, "uk", jwt)).errors?.[0].extensions.code, "UNAUTHORIZED");
-    // Past the gate the resolver still refuses a user on its own.
     getRegistry(strapi).accept(jwt);
-    assert.match(JSON.stringify(await query(source, "uk", jwt)), /Forbidden/);
+    const response = await postQuery(source, "uk", jwt);
+    assert.equal(response.status, 401);
+    const { data, error } = await response.json();
+    assert.equal(data, null);
+    assert.equal(error.status, 401);
+    assert.equal(error.name, "UnauthorizedError");
+
+    await t.test("the companion resolver forbids a registered user with product read access", async () => {
+      const ctx = {
+        request: { header: { authorization: "Bearer " + jwt } },
+        state: { route: { info: { type: "content-api" } } },
+      };
+      await strapi.auth.authenticate(ctx, () => {});
+      assert.equal(ctx.state.auth.strategy.name, "users-permissions");
+      assert.equal(ctx.state.auth.credentials.id, user.id);
+      assert.equal(ctx.state.auth.ability.can("api::product.product.find"), true);
+      const plugin = strapi.plugin("graphql");
+      const { resolvers } = plugin.service("extension").generate({ typeRegistry: plugin.service("type-registry").new() });
+      const args = { compositeId: source.compositeId, locale: "uk" };
+      assert.throws(() => resolvers.Query.companionProducts(null, args, ctx), { name: "ForbiddenError" });
+    });
   });
 
   test("rejects more than 6 products or a repeated kind on save", async () => {
@@ -545,7 +564,7 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
         "a pick that is the page's own product still offers its kind"
       );
       await publishRules([["hookah-full", [gone, tongs]]]);
-      const withSoldOut = await query(source, "uk", token.accessKey, (_method, _path, body) =>
+      const withSoldOut = await postQuery(source, "uk", token.accessKey, (_method, _path, body) =>
         fetch(url + "/graphql", {
           method: "POST",
           headers: { "content-type": "application/json", authorization: "Bearer " + token.accessKey },

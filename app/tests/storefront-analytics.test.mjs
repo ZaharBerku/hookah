@@ -398,7 +398,7 @@ test("commerce snapshots its payload and preceding click before differently orde
   const promo = {
     promotion_id: "home_hookah_gift",
     promotion_name: "HOOKAH gift",
-    creative_slot: "hero_1"
+    creative_slot: "hero_2"
   };
   assert.deepEqual(tab.events("purchase"), [
     {
@@ -1070,7 +1070,7 @@ test("PostHog receives banner clicks", async () => {
       banner_id: "home_unltd",
       promotion_id: "home_unltd",
       promotion_name: "UNLTD bowls",
-      creative_slot: "hero_3"
+      creative_slot: "hero_4"
     }
   ]);
 });
@@ -1540,7 +1540,7 @@ test("a banner lookup waits for the GA marker and holds later events in order", 
       banner_id: "home_hookah",
       promotion_id: "home_hookah",
       promotion_name: "Hookahs",
-      creative_slot: "hero_4"
+      creative_slot: "hero_5"
     }
   ]);
 });

@@ -837,7 +837,7 @@ const itemOrder = async (quantities = [1, 3, 2], text = null, data) => {
   for (const _ of quantities) {
     itemSequence += 1;
     created.push(
-      await f.createProduct({ name: `Handler item ${itemSequence}`, ruName: `Товар ${itemSequence}`, stock: 5 }),
+      await f.createProduct({ name: `Handler item ${itemSequence} sample`, ruName: `Товар ${itemSequence}`, stock: 5 }),
     );
   }
   return postItemOrder(created, quantities, text, data);

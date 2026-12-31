@@ -119,6 +119,17 @@ test("parseComment accepts storefront URLs in any locale and reads each quantity
   });
 });
 
+test("product links mask long numeric groups but accept a word separating the counters", () => {
+  const link = "➕ https://hookahstore.com.ua/uk/coal/coconut/brand/";
+  assert.deepEqual(classifyComment(link + "1-handler-item-251-12345-1001"), {
+    command: { type: "items", kind: "add", lines: [] }, masked: true,
+  });
+  const compositeId = "1-handler-item-251-sample-12345-1001";
+  assert.deepEqual(classifyComment(link + compositeId), {
+    command: { type: "items", kind: "add", lines: [{ compositeId, odId: 1, quantity: 1 }] },
+  });
+});
+
 test("parseComment rejects malformed additions as a whole", () => {
   const url = "https://hookahstore.com.ua/accessory/tongs/brand/85-tongs";
   const rejected = { type: "items", kind: "add", lines: [] };

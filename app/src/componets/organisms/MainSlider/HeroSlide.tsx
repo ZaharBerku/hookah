@@ -1,4 +1,4 @@
-import type { FC } from "react";
+import type { FC, ReactNode } from "react";
 
 import { trackPromotionClick, type BannerId } from "@/lib/storefrontAnalytics";
 import { DESKTOP_MEDIA, MOBILE_MEDIA } from "@/utils/breakpoints";
@@ -12,6 +12,7 @@ interface HeroSlideProps {
   alt: string;
   priority?: boolean;
   deferred?: boolean;
+  children?: ReactNode;
 }
 
 const HeroSlide: FC<HeroSlideProps> = ({
@@ -21,7 +22,8 @@ const HeroSlide: FC<HeroSlideProps> = ({
   mobileSrc,
   alt,
   priority = false,
-  deferred = false
+  deferred = false,
+  children
 }) => {
   return (
     <Link
@@ -69,6 +71,7 @@ const HeroSlide: FC<HeroSlideProps> = ({
           />
         </picture>
       )}
+      {!deferred && children}
     </Link>
   );
 };

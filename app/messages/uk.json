@@ -396,6 +396,13 @@
     "Main": {
       "Hero": {
         "goToSlide": "Перейти до слайда {slide}",
+        "swipeSale": "Новорічна знижка −10% на суміші Swipe до 31 січня (18+)",
+        "saleEndsIn": "До кінця знижки",
+        "choose": "Обрати",
+        "unitDays": "дн",
+        "unitHours": "год",
+        "unitMinutes": "хв",
+        "unitSeconds": "с",
         "hookahs": "Кальяни в Hookah Store — новорічна добірка",
         "hookahGift": "Подаруй кальян: HOOKAH Orbit і HOOKAH X Reverse від 3 550 грн (18+)",
         "gingerLemonade": "Безнікотинова суміш Swipe Ginger Lemonade — імбирний лимонад, 50, 100 і 250 г (18+)",

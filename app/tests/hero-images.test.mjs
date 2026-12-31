@@ -15,6 +15,7 @@ test("desktop hero slides stay under 200 KB", () => {
   for (const name of [
     "slide-1.webp",
     "slide-7.webp",
+    "slide-8.webp",
     "slide-4.webp",
     "slide-5.webp"
   ]) {
@@ -26,6 +27,7 @@ test("mobile hero slides exist and stay under 60 KB", () => {
   for (const name of [
     "slide-1-mobile.webp",
     "slide-7-mobile.webp",
+    "slide-8-mobile.webp",
     "slide-4-mobile.webp",
     "slide-5-mobile.webp"
   ]) {

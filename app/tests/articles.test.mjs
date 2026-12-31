@@ -874,3 +874,84 @@ test("two pod articles show each other and borrow nothing", () => {
     ["elf-bar-elfx-kartrydzhi"]
   );
 });
+
+test("an article that shows the bong guide joins the bong topic whatever its category", () => {
+  const { pickRelated } = setup();
+  const guide = card("any-address", {
+    category: "general",
+    guide: "bong",
+    publishedOn: "2026-12-30"
+  });
+  const rows = [...allArticles, guide];
+  const topics = { ...topicOf, [guide.slug]: "bong" };
+
+  const own = pickRelated(rows, guide).map(({ slug }) => slug);
+  assert.equal(own.length, 3);
+  for (const slug of own) assert.equal(topics[slug], "bong", slug);
+
+  const showing = TOPICS.bong.filter((slug) =>
+    pickRelated(rows, bySlug(slug)).includes(guide)
+  );
+  assert.ok(showing.length > 0, "no bong article shows the guide");
+  for (const row of allArticles) {
+    if (topicOf[row.slug] === "bong") continue;
+    assert.ok(!pickRelated(rows, row).includes(guide), row.slug);
+  }
+
+  const pair = [bySlug("rozmir-shlifa-bonha"), guide, bySlug("budova-kalianu")];
+  assert.deepEqual(pickRelated(pair, pair[0]), [guide]);
+  assert.deepEqual(pickRelated(pair, guide), [pair[0]]);
+});
+
+test("an article that shows the heat guide is a coal article whatever its slug", () => {
+  const { pickRelated } = setup();
+  const slug = "yak-zibraty-kalian";
+  const rows = allArticles.map((row) =>
+    row.slug === slug ? { ...row, guide: "heat" } : row
+  );
+  const guide = rows.find((row) => row.slug === slug);
+  const related = (current) =>
+    pickRelated(rows, current).map((row) => row.slug);
+
+  assert.deepEqual(related(guide).sort(), [...TOPICS.coal].sort());
+  for (const coal of TOPICS.coal) {
+    assert.deepEqual(
+      related(rows.find((row) => row.slug === coal)).sort(),
+      [slug, ...TOPICS.coal.filter((other) => other !== coal)].sort()
+    );
+  }
+  for (const hookah of TOPICS.hookah) {
+    if (hookah === slug) continue;
+    const shown = related(rows.find((row) => row.slug === hookah));
+    assert.ok(!shown.includes(slug), hookah);
+    assert.ok(
+      shown.every((other) => topicOf[other] === "hookah"),
+      hookah
+    );
+  }
+});
+
+test("an unknown guide id leaves the slug and category rules as they are", () => {
+  const { pickRelated } = setup();
+  for (const guide of ["nonsense", "constructor", "Bong", ""]) {
+    const fresh = card("new-article", { category: "coal", guide });
+    assert.deepEqual(
+      pickRelated([...allArticles, fresh], fresh),
+      pickRelated([...allArticles, fresh], { ...fresh, guide: null }),
+      guide
+    );
+    for (const row of allArticles) {
+      assert.deepEqual(
+        pickRelated(allArticles, { ...row, guide }),
+        pickRelated(allArticles, row),
+        `${row.slug} ${guide}`
+      );
+    }
+    const rows = allArticles.map((row) => ({ ...row, guide }));
+    assert.deepEqual(
+      pickRelated(rows, rows[0]).map(({ slug }) => slug),
+      pickRelated(allArticles, allArticles[0]).map(({ slug }) => slug),
+      guide
+    );
+  }
+});

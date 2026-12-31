@@ -1518,6 +1518,49 @@ test("punctuation and initials cannot turn a house before opening hours into a p
   }
 });
 
+test("unrecognized numeric prefixes cannot leave only an unnumbered pickup type", () => {
+  for (const department of [
+    "42е відділення", "42 поштове відділення", "42 НП відділення", "42 - відділення",
+    "42. відділення", "42відділення", "42/відділення", "42е поштомат",
+  ]) {
+    checkPickupComparison(department, null, "99");
+    checkUncertainPickup(department);
+  }
+});
+
+test("unexpected punctuation before a pickup cannot discard its number even before opening hours", () => {
+  for (const prefix of ["Київ —", "Київ –", "Київ +", "Київ 📦", "ТЦ «Глобус»,", "вул. Соборна, 22 —"]) {
+    for (const suffix of ["", " 9:00-18:00"]) {
+      checkPickupComparison(prefix + " 42 відділення" + suffix, null, "99", "9", "18");
+    }
+  }
+  checkDescribedPickup("Київ - 42 відділення", "42", "warehouse", "99");
+});
+
+test("an unexplained number in a warehouse field cannot authorize an arbitrary destination", () => {
+  for (const department of [
+    "віділення 42", "склад 42", "НП-42", "відділення «42»",
+    "вул. Соборна 22, відділення «42»", "відділення «42»: вул. Соборна, 22",
+  ]) {
+    checkPickupComparison(department, null, "99");
+    checkUncertainPickup(department);
+  }
+});
+
+test("street and courier addresses and weight limits do not supply a pickup number", () => {
+  for (const [department, deliveryType] of [
+    ["вул. 8 Березня 22", "warehouse"], ["8 Березня, відділення", "warehouse"],
+    ["вул. 8 Березня, відділення", "warehouse"], ["до 30 кг", "warehouse"],
+    ["Соборна 22", "courier"], ["", "courier"],
+  ]) {
+    const recipient = { ...order, department, deliveryType };
+    assert.equal(destinationChecks(recipient, {}).branch, null, department);
+    const result = poll(initial, { WarehouseRecipientNumber: "99", WarehouseRecipient: "Відділення №99" }, recipient);
+    assert.equal(provenReceipt(result.shipment, recipientKey(recipient)), true, department);
+    assert.equal(result.review, null, department);
+  }
+});
+
 test("a time, a bank or an unmarked house before hours or building details supplies no pickup", () => {
   for (const department of [
     "після 18 на 5 відділення", "на 42 відділення банку, поштомат №5", "Соборна 22 відділення, корпус 2",

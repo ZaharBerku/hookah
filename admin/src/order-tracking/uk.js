@@ -300,7 +300,12 @@ const separateDescribedPoint = (value, isOrderCity) => {
     if (numberedAccess.test(right) && pickupBeforeAccess(right)) return;
     if (detail?.uncertain) return detail;
     if (detail?.marker) return { heading: pickupLabel(noun) + " " + detail.marker };
-    if (detail || !right || landmark.test(right)) return { heading: pickupLabel(noun) };
+    if (detail || !right || landmark.test(right)) {
+      if (/\d/u.test(left) && !house && !compoundHouse && !trailingHours.test(left) && !secondaryNumber(left)) {
+        return { uncertain: true };
+      }
+      return { heading: pickupLabel(noun) };
+    }
     if (unexplained) return { uncertain: true };
     return fallback;
   }
@@ -440,7 +445,12 @@ const orderTitle = (value, isOrderCity) => {
   const place = addressPrefix(hours[1]).trim();
   return !place || isOrderCity?.(place) ? rest : expanded;
 };
-const warehousePoint = (value, ordered, isOrderCity) => {
+const unexplainedPickupNumber = (heading) => {
+  const start = namedPickup.exec(heading)?.index ?? 0;
+  const [label] = heading.slice(start).split(orderStreet, 1);
+  return /\d/u.test(label) && !landmark.test(label) && qualifier(label)?.trim() !== "";
+};
+const warehousePoint = (value, ordered, isOrderCity, deliveryType) => {
   const title = ordered ? orderTitle(value, isOrderCity) : value;
   if (title === undefined) return { uncertain: true };
   const normalized = title.replace(brandBeforeType, "$1")
@@ -449,6 +459,9 @@ const warehousePoint = (value, ordered, isOrderCity) => {
   const parsed = ordered ? orderHeading(normalized, isOrderCity) : warehouseHeading(normalized.replace(brandAfterType, "$1"));
   if (parsed.uncertain) return parsed;
   const { heading, numbers, first, bound } = parsed;
+  if (ordered && deliveryType !== "courier" && !first && !bound && unexplainedPickupNumber(heading)) {
+    return { uncertain: true };
+  }
   if (ordered && title && !first && allDay.test(value)) {
     const labels = title.replace(pickupNames, (noun) => pickupLabel(noun));
     if (mixedPickupTypes(labels) || !namedPickup.test(title)) return { uncertain: true };

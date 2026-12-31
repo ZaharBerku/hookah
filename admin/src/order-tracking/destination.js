@@ -6,9 +6,9 @@ const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu,
 const title = (value) => value.toLowerCase().replace(/(^|[ -])\p{L}/gu, (letter) => letter.toUpperCase());
 const scalar = (value) => typeof value === "string" || Number.isInteger(value);
 
-const branchEvidence = (department, { number, ordered, isOrderCity }) => {
+const branchEvidence = (department, { number, ordered, isOrderCity, deliveryType }) => {
   const description = scalar(department) ? String(department).trim() : "";
-  const point = warehousePoint(description, ordered, isOrderCity);
+  const point = warehousePoint(description, ordered, isOrderCity, deliveryType);
   if (point.uncertain) return point;
   const supplied = number && number !== "0";
   const numeric = supplied && scalar(number) ? String(number) : null;
@@ -88,7 +88,7 @@ const destinationChecks = (order, row, previous) => {
     const city = cityOf(typeof order.address === "string" ? order.address : "");
     return isCityLabel(city) && compareCity(city, cityOf(prefix.split(",").at(-1))) !== "mismatch";
   };
-  const point = branchEvidence(order.department, { ordered: true, isOrderCity });
+  const point = branchEvidence(order.department, { ordered: true, isOrderCity, deliveryType: order.deliveryType });
   const ordered = location(order.address, point, contacts);
   const recipient = branchEvidence(row.WarehouseRecipient, { number: row.WarehouseRecipientNumber });
   const actual = location(row.CityRecipient, recipient, contacts);

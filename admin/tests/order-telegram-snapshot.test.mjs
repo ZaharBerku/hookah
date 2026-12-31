@@ -53,7 +53,8 @@ const makeOrder = async () => {
   const order = await f.createOrder(products.map(({ compositeId }) => ({ compositeId, quantity: 2 })));
   const items = await f.storedItems(order);
   assert.notEqual(items[0].compositeId, items[1].compositeId);
-  return { ...order, items, products };
+  const byPosition = items.map((item) => products.find((product) => product.compositeId === item.compositeId));
+  return { ...order, items, products: byPosition };
 };
 
 const render = (items, { split = false, padding = "", translated = false, orderId } = {}) => {
@@ -378,6 +379,7 @@ test("a single unmarked historical layout still supports position changes", asyn
   assert.equal(await matches(order), true);
   assert.equal(await handle(thread, "➖ 2 x1"), "items");
   assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), [2, 1]);
+  assert.deepEqual(await f.stock(order.products[0]), [4, 4, 4, 4]);
   assert.deepEqual(await f.stock(order.products[1]), [5, 5, 5, 5]);
   assert.match((await postsOf(strapi, order.id))[1].text, /1 \(було 2,/);
 });
@@ -535,6 +537,7 @@ test("display snapshot ID repairs after an item change work for tracking, stock 
   assert.deepEqual((await readTracking(f.db, order.id)).shipments[0].positions, [1]);
   assert.equal(await handle(thread, "➖ 1 x1"), "items");
   assert.deepEqual(await f.stock(order.products[0]), [6, 6, 6, 6]);
+  assert.deepEqual(await f.stock(order.products[1]), [4, 4, 4, 4]);
   assert.match((await postsOf(strapi, order.id))[0].text, /1️⃣ <s>/);
   assert.equal(await handle(thread, "➕ 1"), "items");
   assert.equal((await f.storedItems(order))[0].compositeId, target.compositeId);

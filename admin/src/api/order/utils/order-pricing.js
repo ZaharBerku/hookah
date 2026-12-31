@@ -370,6 +370,7 @@ const checkAddedItems = async (strapi, rows, matches, { articles, reserved }) =>
 };
 
 const attachedQuantity = /[x\u0445][._-]*(?:\d+(?:[._-]+\d+)*\p{L}*)?$/iu;
+const attachedQuantityWithUnit = /[x\u0445]\d+(?:[._-]+\d+)*[._-]+\p{L}+$/iu;
 
 const priceAddedItems = async (strapi, requested, row, orders, trx, reserved) => {
   const terms = parseOrderItems(row[orders.columns.promoTerms]);
@@ -377,7 +378,7 @@ const priceAddedItems = async (strapi, requested, row, orders, trx, reserved) =>
   const { rows, matches } = articles
     ? await matchArticles(strapi, requested)
     : await matchItems(strapi, requested, {
-      canUseOdId: ({ compositeId }) => !attachedQuantity.test(compositeId),
+      canUseOdId: ({ compositeId }) => !attachedQuantity.test(compositeId) && !attachedQuantityWithUnit.test(compositeId),
       lock: Boolean(terms),
     });
   const productProblems = await checkAddedItems(strapi, rows, matches, { articles, reserved });

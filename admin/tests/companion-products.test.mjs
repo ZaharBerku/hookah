@@ -259,7 +259,8 @@ describe("companion products on PostgreSQL", { skip: SKIP_REASON }, () => {
     await publishRules([["hookah-full", [a]]]);
     assert.equal((await query(source, "uk", "")).errors?.[0].extensions.code, "UNAUTHORIZED");
     const viaAdmin = await postQuery(source, "uk", null, admin);
-    assert.ok(viaAdmin.status >= 400 || viaAdmin.body.errors, JSON.stringify(viaAdmin.body));
+    assert.equal(viaAdmin.status, 401, JSON.stringify(viaAdmin.body));
+    assert.equal(viaAdmin.body.errors?.[0].extensions.code, "UNAUTHORIZED");
     assert.deepEqual(await names(source), ["Private A"]);
     const headers = { authorization: "Bearer " + token.accessKey, "content-type": "application/json" };
     const generated = await fetch(url + "/graphql", {

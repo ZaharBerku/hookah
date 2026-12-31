@@ -94,7 +94,6 @@ const validate = async (trx, state, command, recipient, now, order, unchecked) =
     return { summary: replies.changePositions(slot, current.positions, command.positions) };
   }
   if (kind === "replace" && !current) return reject(replies.absent);
-  if (state.reservations.some((entry) => entry.ttnKey === waybillKey(ttn))) return reject(replies.rejectedNumber);
   if (await trx(SHIPMENTS).where({ ttn }).first("slot")) return reject(replies.used);
   if (kind === "add") return current ? reject(replies.occupied) : {};
   const summary = replies.replace(slot, suffix(current.ttn), suffix(ttn));
@@ -214,7 +213,11 @@ const applyTracking = (strapi, orderId, command, {
     let origin = {
       commentId: messageId, threadId, groupId: groupId ?? config.groupId, channelId: channelId ?? config.channelId,
     };
-    const stamp = JSON.stringify([state.version, recipient, order.orderStatus, order.statusChangedAt]);
+    const packedReservation = state.reservations.some((entry) => entry.decision.parcel);
+    const stamp = JSON.stringify([
+      state.version, recipient, order.orderStatus, order.statusChangedAt,
+      ...(packedReservation ? [row[orders.columns.contentRevision]] : []),
+    ]);
     const confirming = command.kind === "confirm";
     if (confirming) {
       const pending = trx(COMMANDS).where({ order_id: orderId, token: command.token });
@@ -239,26 +242,30 @@ const applyTracking = (strapi, orderId, command, {
     }
     const assigning = ["add", "replace", "positions", "total"].includes(command.kind);
     const sale = assigning ? await currentSale(strapi, context) : null;
-    const parcels = sale?.privateTerms.parcels;
-    let assignment;
-    if (parcels) {
-      assignment = await packingAssignment(strapi, context, state, command, parcels);
-      if (!assignment) return reject(replies.packing);
-    }
+    const packed = sale?.privateTerms.parcels || packedReservation;
     if (command.positions) {
       if (matchesPost && !(await matchesPost({
         id: orderId, orderStatus: status, order: row[orders.columns.order], originalItems: row[orders.columns.originalItems],
       }))) return reject(mismatch);
-      const problem = !parcels && validatePositions(activePositions(row, orders.columns), [...state.shipments, ...state.reservations], command);
+      const problem = !packed && validatePositions(activePositions(row, orders.columns), [...state.shipments, ...state.reservations], command);
       if (problem) return problem;
       if (state.shipments.some(({ slot, ttn }) => slot === command.slot && ttn === command.ttn)) {
         command = { ...command, kind: "positions" };
       }
     }
-    if (["add", "replace"].includes(command.kind) && await dispatchHeld(strapi, context, sale)) {
-      return reject(status === STATUS.shipped ? replies.shippedHold : REPLIES.dispatchHeld);
+    if (["add", "replace"].includes(command.kind)) {
+      if (state.reservations.some((entry) => entry.ttnKey === waybillKey(command.ttn))) return reject(replies.rejectedNumber);
+      if (await dispatchHeld(strapi, context, sale)) {
+        return reject(status === STATUS.shipped ? replies.shippedHold : REPLIES.dispatchHeld);
+      }
     }
-    if (assignment) command = { ...command, positions: assignment.positions };
+    let assignment;
+    if (assigning && packed) {
+      assignment = await packingAssignment(strapi, context, state, command, sale);
+      if (!assignment) return reject(replies.packing);
+      if (assignment.releaseSlot) return reject(replies.repacked(assignment.releaseSlot));
+      command = { ...command, positions: assignment.positions };
+    }
     const check = await validate(trx, state, command, recipient, now, order, unchecked);
     if (check.outcome) return check;
     if (check.summary && !confirming) {

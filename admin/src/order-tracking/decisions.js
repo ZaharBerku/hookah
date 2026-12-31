@@ -42,7 +42,7 @@ const decideReview = async (strapi, { token, action, actorId, groupId, channelId
     } else {
       const sale = await currentSale(strapi, context);
       if (sale?.privateTerms.parcels) {
-        const parcel = await reservedParcel(strapi, context, sale.privateTerms.parcels, shipment.ttn);
+        const parcel = await reservedParcel(strapi, context, sale, shipment.ttn);
         if (!parcel) return stale;
         changes.decision.parcel = parcel;
       }

@@ -62,7 +62,10 @@ const articleOf = (digits) => {
   return Number.isInteger(odId) && odId > 0 && odId <= 2147483647 ? { odId } : null;
 };
 
-function productOf(url) {
+const quantityTail = /x[.\s_+-]*\d+(?:[.,_-]\d+)*$/iu;
+const campaignSize = /[?&]utm_[a-z_]+=\d+x\d+$/iu;
+
+function productOf(url, hasQuantity) {
   try {
     if (/\\|:\/\//.test(url.slice(url.indexOf("://") + 3))) return null;
     const decoded = decodeURIComponent(url);
@@ -70,6 +73,10 @@ function productOf(url) {
     const link = new URL(url);
     if (!["http:", "https:"].includes(link.protocol) ||
       !STOREFRONT_HOSTS.has(link.hostname) || link.port || link.username || link.password) return null;
+    if (!hasQuantity) {
+      const tail = normalizeDigits(decodeURIComponent(link.hash || link.search));
+      if (quantityTail.test(tail) && (link.hash || !campaignSize.test(tail))) return null;
+    }
     const path = link.pathname.replace(/\/$/, "").slice(1).split("/").map(decodeURIComponent);
     if (path[0] === "uk" || path[0] === "ru") path.shift();
     if (PRODUCT_DEPTH.get(path[0]) !== path.length ||
@@ -102,7 +109,7 @@ const LINE_FORMATS = {
   link: {
     token: /^https?:\/\/[^\s,;]+/i,
     separator: /^(?:\s*[,;]\s*|\s+)/,
-    read: ([url]) => productOf(url),
+    read: ([url], multiplier) => productOf(url, !!multiplier),
   },
 };
 
@@ -114,10 +121,10 @@ function parseLines(rest, format) {
   while (remaining) {
     const match = token.exec(remaining);
     if (!match || lines.length === MAX_ORDER_ITEMS) return [];
-    const item = read(match);
-    if (!item) return [];
     remaining = remaining.slice(match[0].length);
     const multiplier = QUANTITY.exec(remaining);
+    const item = read(match, multiplier);
+    if (!item) return [];
     let quantity = format === "position" ? null : 1;
     if (multiplier) {
       const digits = normalizeDigits(multiplier[2]);

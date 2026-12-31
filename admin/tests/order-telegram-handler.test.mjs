@@ -1889,6 +1889,16 @@ test("product URLs with a wrong route, foreign host, or glued quantity move no s
   }
 });
 
+test("an attached quantity in a link fragment cannot silently add one unit", async () => {
+  const order = await itemOrder([1, 1]);
+  const before = await snapshotOf(order);
+  const links = linkTo(order.at(1)) + "?utm_content=300x250, " + linkTo(order.at(2)) + "#detailsx2";
+  assert.equal(await handle(say(order, "➕ " + links)), "rejected");
+  await assertUntouched(order, before);
+  assert.equal(await handle(say(order, "➕ " + links + " x2")), "items");
+  assert.deepEqual((await f.storedItems(order)).slice(2).map((item) => item.quantity), [1, 2]);
+});
+
 test("an addition accepts exact product slugs that end in a Latin x and digits", async () => {
   const order = await itemOrder([1]);
   const hookah = await f.createProduct({ name: "Yahya hookah", category: null });

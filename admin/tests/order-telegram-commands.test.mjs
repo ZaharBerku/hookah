@@ -119,6 +119,22 @@ test("parseComment accepts storefront URLs in any locale and reads each quantity
   });
 });
 
+test("an ambiguous quantity at the decoded end of a link rejects every operand", () => {
+  const link = "https://hookahstore.com.ua/uk/coal/coconut/brand/77-coal";
+  for (const suffix of ["?view=1#detailsx2", "#detailsx0", "#detailsx21", "#detailsX2.5", "#details%782",
+    "?view=1%58%32", "?view=1x2"]) {
+    const request = "➕ " + link + suffix;
+    assert.deepEqual(parseComment(request).lines, []);
+    assert.deepEqual(classifyComment(request + ", " + link).command.lines, []);
+    assert.deepEqual(parseComment("➕ " + link + " ✖️ 2; " + link + suffix).lines, []);
+    assert.equal(parseComment(request + " x1").lines[0].quantity, 1);
+    assert.equal(parseComment(request + " ✖️ 2").lines[0].quantity, 2);
+  }
+  for (const suffix of ["-x2", "#reviews", "?view=1x2#details", "?ref=inbox", "?utm_content=300x250", "?x=2"]) {
+    assert.equal(parseComment("➕ " + link + suffix).lines[0].quantity, 1, suffix);
+  }
+});
+
 test("product links mask long numeric groups but accept a word separating the counters", () => {
   const link = "➕ https://hookahstore.com.ua/uk/coal/coconut/brand/";
   assert.deepEqual(classifyComment(link + "1-handler-item-251-12345-1001"), {

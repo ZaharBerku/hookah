@@ -3,7 +3,7 @@
 const { ACTIVE, STATUS, advancesTracking, isClosed } = require("../api/order/utils/order-domain");
 const { hasNewerDecision, laterThan, messageKey, newerMessage, statusVersion } = require("../api/order/utils/order-decisions");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-pricing");
-const { eventCommand } = require("./commands");
+const { eventCommand, syntaxAllows } = require("./commands");
 
 const PAYMENT_KINDS = ["payment", "partial-refund"];
 
@@ -20,6 +20,7 @@ const commandFacts = (input) => {
   const { described, priorEdit, updateId } = input;
   if (priorEdit) return { changesItems: false, priorEdit };
   const command = eventCommand(input);
+  if (!command) return { changesItems: false };
   if (command?.type === "tracking") {
     const { kind, slot, positions, token } = command;
     return { kind, slot, positions, token };
@@ -130,7 +131,7 @@ const pendingStatus = (saved, command, { order, comments }) => {
   if (current && current !== saved && current.statusSet === order.orderStatus && current.commandState?.decision) {
     if (laterThan(current, savedEvent(saved))) return;
   }
-  return saved.editedAt ? commandFacts({ described: saved }) : command;
+  return saved.editedAt ? commandFacts({ described: saved, syntax: saved.commandState?.syntax }) : command;
 };
 
 const rememberStatus = (saved, command, pending, dependencies) => {
@@ -157,6 +158,7 @@ const remember = (row, command, pending, dependencies) => {
   if (row.denied) return;
   const { comments, activePositions } = dependencies;
   const saved = !row.is_edit && comments?.get(messageKey(row.message_id));
+  if (saved && !syntaxAllows(saved.commandState?.syntax, command?.extended)) return;
   if (saved?.statusSet || saved?.commandState?.settled || saved?.commandState?.outcome) return;
   if (row.kind === "status") return rememberStatus(saved, command, pending, dependencies);
   if (row.kind === "items" || row.kind === "addition") {

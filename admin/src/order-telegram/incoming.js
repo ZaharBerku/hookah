@@ -8,7 +8,7 @@ const { decisionQueries, messageKey, newerMessage, newerPaymentWhere, statusVers
 const { COMMANDS, SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("../order-tracking/store");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { inPostChannel } = require("./post-tables");
-const { classifyComment } = require("./commands");
+const { COMMAND_SYNTAX, addedSyntax, classifyComment } = require("./commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
 const { exhaustedAttempts, nextAttempt, retryAt } = require("./incoming-retries");
 const { readOrderTelegramConfig } = require("./settings");
@@ -178,7 +178,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     if (!channel) return;
     const orderId = (await links(trx).where(postKey, post.id).first(orderKey))?.[orderKey] ?? null;
     const revision = isEdit ? [editedAt?.getTime(), updateId ?? hash(text)] : null;
-    const data = { ...event, channel };
+    const data = { ...event, channel, syntax: COMMAND_SYNTAX, extended: addedSyntax.test(text) };
     const eventKey = keyFor(post.id, data, revision);
     const { command, masked } = classifyComment(text);
     if (command) {
@@ -235,7 +235,9 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       const events = await jobs(trx).whereIn("id", ids).select("id", "event_key", "payload", "expected", "order_id", "created_at");
       for (const event of events) {
         try {
-          const command = commandFacts(open(event));
+          const input = open(event);
+          const command = commandFacts(input);
+          if (input.extended) command.extended = true;
           if (command.removals) {
             if (event.order_id) command.expected = expectedVersion(event);
             else command.receivedAt = event.created_at;
@@ -275,7 +277,10 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       if (latest) dependencies.latestPaymentId = latest.messageId;
     }
     const hasStatus = rows.some((row) => row.kind === "status");
-    if (!needsItems && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
+    const waiting = rows.filter((row) => !row.is_edit && row.ready_at > now &&
+      (row.kind === "status" || commands.get(row.id)?.changesItems || commands.get(row.id)?.extended))
+      .map((row) => row.message_id);
+    if (!waiting.length && !needsItems && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
     const query = tableOf(trx, dependencyFields).where({ id: orderId });
     if (hasStatus && rows.some((row) => commands.get(row.id)?.kind === "resume")) {
       query.leftJoin(TRACKING, `${TRACKING}.order_id`, `${dependencyFields.name}.id`).select({
@@ -284,9 +289,6 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     }
     const order = await query.first(dependencyFields.columns);
     dependencies.trackingPaused = order?.trackingTotal > 0 && order.trackingStamp !== statusStamp(order);
-    const waiting = rows.filter((row) => !row.is_edit && row.ready_at > now &&
-      (row.kind === "status" || commands.get(row.id)?.changesItems))
-      .map((row) => row.message_id);
     if (waiting.length) {
       if (order?.statusCommentId) waiting.push(order.statusCommentId);
       const saved = await comments(trx).where({ order: { id: orderId }, messageId: { $in: waiting } })

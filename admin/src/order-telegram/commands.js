@@ -225,6 +225,12 @@ const classifyComment = (text) => {
 };
 
 const parseComment = (text) => classifyComment(text).command;
-const eventCommand = ({ tracking, rejection, described }) => tracking ?? rejection ?? parseComment(described.text);
 
-module.exports = { classifyComment, eventCommand, parseComment, wasItemCancellation };
+// Before strict commands these forms were notes or meant a different operation.
+const COMMAND_SYNTAX = 2;
+const addedSyntax = /🛒|↩|✖|📦[\uFE0E\uFE0F]?\s*[🔁➖🔢🔍▶👍]/u;
+const syntaxAllows = (version, extended) => version === COMMAND_SYNTAX || !extended;
+const eventCommand = (event) => syntaxAllows(event.syntax, event.extended ?? addedSyntax.test(event.described.text))
+  ? event.tracking ?? event.rejection ?? parseComment(event.described.text) : null;
+
+module.exports = { COMMAND_SYNTAX, addedSyntax, classifyComment, eventCommand, parseComment, syntaxAllows, wasItemCancellation };

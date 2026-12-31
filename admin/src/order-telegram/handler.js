@@ -12,7 +12,7 @@ const { TelegramError, scrub } = require("../telegram/client");
 const { failureText, toSafeError } = require("../telegram/failure");
 const { describeMessage, hasDecision, itemChangeExists, refuseEditedCommand, saveComment } = require("./comments");
 const { ORDER_COMMENT_UID } = require("./content-types");
-const { eventCommand, parseComment } = require("./commands");
+const { eventCommand, syntaxAllows } = require("./commands");
 const { confirmForward } = require("./delivery");
 const { PostBodyError, refreshFailure, refreshOrderHeader } = require("./header");
 const { createIncoming, LostClaim } = require("./incoming");
@@ -258,13 +258,16 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
     return "note";
   };
 
-  const handleTracking = async (order, { described, thread, isEdit, updateId }, command, actor, context) => {
+  const handleTracking = async (order, event, command, actor, context) => {
+    const { described, thread, isEdit, updateId, syntax } = event;
     const { messageId } = described;
     try {
       const orderId = order.id;
-      const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" }, { updateId, check: context.check });
+      const comment = await saveComment(strapi, orderId, { ...described, text: "[tracking]" }, {
+        updateId, syntax, check: context.check,
+      });
       if (comment.ignored) return "ignored";
-      if (isEdit || hasDecision(comment)) return "note";
+      if (isEdit || hasDecision(comment) || !syntaxAllows(comment.state?.syntax, event.extended)) return "note";
       if (comment.outdated || context.editedBeforeClaim) {
         return await handleEditedOriginal(order, comment, described, command, context);
       }
@@ -307,14 +310,15 @@ const createUpdateHandler = (strapi, { client, config, now = () => new Date(), a
       return handleTracking(order, event, incoming, actor, context);
     }
     const comment = await saveComment(strapi, order.id, described, {
-      updateId, expected, unchangedStatus: event.unchangedStatus, check: context.check,
+      updateId, expected, unchangedStatus: event.unchangedStatus, syntax: event.syntax, check: context.check,
     });
     if (comment.ignored) return "ignored";
     const { messageId } = described;
-    if (!incoming || (isEdit && (event.unchangedStatus || comment.outdated || comment.state?.decision?.emptied ||
-      Number(order.statusCommentId) !== messageId))) return "note";
+    if (!incoming || !syntaxAllows(comment.state?.syntax, event.extended)) return "note";
+    if (isEdit && (event.unchangedStatus || comment.outdated || comment.state?.decision?.emptied ||
+      Number(order.statusCommentId) !== messageId)) return "note";
     const sameText = comment.text === described.text;
-    const command = sameText ? incoming : parseComment(comment.text);
+    const command = sameText ? incoming : eventCommand({ described: comment, syntax: comment.state?.syntax });
     const unverifiedRepeat = sameText && !comment.state?.unchangedStatus && !hasDecision(comment);
     const editedStatus = incoming?.type === "status" &&
       ((comment.outdated && (command?.type !== "status" || unverifiedRepeat)) || !context.hasRequiredEdit(comment));

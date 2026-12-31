@@ -132,7 +132,7 @@ const runOrderCommand = async (strapi, orderId, input) => {
       where: { id: comment.id },
       data: {
         commandState: {
-          revision: state.revision, updateId: state.updateId, settled: true, outcome: decision.outcome, receipt,
+          revision: state.revision, updateId: state.updateId, syntax: state.syntax, settled: true, outcome: decision.outcome, receipt,
           decision: applied ? {
             at: event.at, updateId: event.updateId, ...decision.reasonStamp, ...(decision.emptied && { emptied: true }),
           } : state.decision,

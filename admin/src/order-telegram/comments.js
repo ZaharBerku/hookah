@@ -85,11 +85,11 @@ const getCommentTables = (strapi) => {
   };
 };
 
-const saveComment = async (strapi, orderId, described, { updateId, expected, unchangedStatus, check } = {}) => {
+const saveComment = async (strapi, orderId, described, { updateId, expected, unchangedStatus, syntax, check } = {}) => {
   const t = getCommentTables(strapi);
   const c = t.columns;
   const now = new Date();
-  const state = { revision: randomUUID(), updateId, expected, unchangedStatus };
+  const state = { revision: randomUUID(), updateId, expected, unchangedStatus, syntax };
   const changes = {
     [c.text]: described.text,
     [c.commandState]: JSON.stringify(state),
@@ -175,6 +175,8 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, unc
         state: saved, statusSet: row[c.statusSet], editedAt: outdated ? storedAt : incomingAt,
       };
     }
+    // A metadata edit or redelivery cannot upgrade the original admission.
+    state.syntax = saved?.syntax;
     if (interrupted) state.statusInterrupted = true;
     if (saved?.settled) state.settled = true;
     if (!row[c.statusSet] && saved?.settled && ["rejected", "denied"].includes(saved.outcome)) {

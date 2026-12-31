@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createCipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -8,6 +9,7 @@ import { adminClient, dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { LOCK_WAIT } = require("../src/api/order/utils/order-stock.js");
+const { describeMessage, saveComment } = require("../src/order-telegram/comments.js");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
 const { pruneIncoming } = require("../src/order-telegram/incoming.js");
 const { registerOrderPosts } = require("../src/order-telegram/posts.js");
@@ -1213,6 +1215,156 @@ test("one write failure reply follows a failed permissions lookup across repeate
 
 const pending = () => f.db("order_incoming");
 const forMessage = (update) => pending().where({ message_id: update.message.message_id });
+
+// Use the old envelope format on a real, unbound inbox row, independent of today's parser.
+const enqueueLegacy = async ({ messageId: channel }, update, kind, tracking) => {
+  await delivered(update);
+  const message = update.message ?? update.edited_message;
+  const job = () => pending().where({ message_id: message.message_id, update_id: update.update_id });
+  const { event_key } = await job().first();
+  const described = describeMessage(message, GROUP_ID, CHANNEL_ID);
+  if (tracking) described.text = "[tracking]";
+  const event = { described, channel, thread: message.message_thread_id, updateId: update.update_id,
+    isEdit: Boolean(update.edited_message), tracking };
+  const secret = strapi.config.get("admin.secrets.encryptionKey") || strapi.config.get("server.app.keys")[0];
+  const key = hkdfSync("sha256", secret, "", "order-telegram-incoming-v1", 32);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(event_key));
+  const body = Buffer.concat([cipher.update(JSON.stringify(event)), cipher.final()]);
+  const payload = Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64");
+  assert.equal(await job().update({ payload, kind }), 1);
+};
+
+for (const [kind, label, text] of [
+  ["note", "cart text", "🛒 ARTICLE"], ["note", "cart caption", "🛒 ARTICLE"],
+  ["payment", "payment", "💳↩️"], ["payment", "refund", "💸↩️"],
+  ["items", "client removal", "➖ 1 ✖️ 1"], ["items", "supplier removal", "🚫 1 ✖ 1"],
+  ["items", "link", "➕ https://hookahstore.com.ua/uk/coal/coconut/brand/LINK ✖️ 2"],
+]) {
+  test(`legacy admission of ${label} cannot gain a new effect on recovery or replay`, async () => {
+    const flow = await discussion();
+    const { product, order, bind, say } = flow;
+    const original = say(text.replace("ARTICLE", product.odId).replace("LINK", product.compositeId));
+    if (label === "cart caption") asCaption(original);
+    await enqueueLegacy(flow, original, kind);
+    await bind({ offline: true });
+    if (kind === "payment") await f.orders().where({ id: order.id }).update({ paid: true, refund: "full" });
+    const before = await f.orderRow(order);
+    resetOrderTelegramHandler(strapi);
+    await recoverIncomingOrders(strapi, order.id);
+    assert.deepEqual(await forMessage(original), []);
+    assert.deepEqual(await f.orderRow(order), before);
+    for (const update of [original, metadataUpdate(original), original]) await delivered(update);
+    assert.deepEqual(await f.orderRow(order), before);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.equal((await readComment(original)).commandState.outcome, undefined);
+    assert.deepEqual(client.calls, []);
+  });
+}
+
+test("legacy admission of a parcel shortcut cannot resume a paused shipment or replace a pending status", async () => {
+  const flow = await discussion();
+  const { order, bind, say } = flow;
+  const ttn = String(20450000000000 + newId());
+  const register = say("📦 " + ttn);
+  await enqueueLegacy(flow, say("📦"), "status");
+  await enqueueLegacy(flow, register, "tracking", { type: "tracking", kind: "add", slot: 1, total: 1, ttn });
+  await enqueueLegacy(flow, say("👌"), "status");
+  const resume = say("📦▶️");
+  await enqueueLegacy(flow, resume, "status");
+  const original = say("👌");
+  await enqueueLegacy(flow, original, "status");
+  await enqueueLegacy(flow, edit(original, "📦▶️"), "status");
+  await enqueueLegacy(flow, edit(original, "❌"), "status");
+  await bind({ offline: true });
+  resetOrderTelegramHandler(strapi);
+  await recoverIncomingOrders(strapi, order.id);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal((await readComment(original)).commandState.outcome, "rejected");
+  assert.equal((await readComment(register)).text, "[tracking]");
+  assert.equal((await readTracking(f.db, order.id)).shipments[0].ttn, ttn);
+  assert.equal(await trackingReceipt(resume), undefined);
+  await delivered(resume);
+  assert.equal(await trackingReceipt(resume), undefined);
+  assert.deepEqual(answersTo(resume), []);
+  const current = say("📦▶️");
+  await delivered(current);
+  assert.ok((await trackingReceipt(current)).proposal);
+});
+
+test("a saved legacy note stays inert on the first replay and after a metadata edit", async () => {
+  const { product, order, bind, say } = await discussion();
+  await bind();
+  const before = await f.orderRow(order);
+  for (const editFirst of [false, true]) {
+    const note = say("🛒 " + product.odId);
+    await saveComment(strapi, order.id, describeMessage(note.message, GROUP_ID, CHANNEL_ID));
+    if (editFirst) await delivered(metadataUpdate(note));
+    resetOrderTelegramHandler(strapi);
+    await delivered(note);
+    assert.deepEqual(await f.orderRow(order), before);
+    await delivered(note);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.deepEqual(client.calls, []);
+  }
+});
+
+test("a saved legacy note awaiting replay cannot block a later addition", async () => {
+  const { order, product, say, bind } = await discussion();
+  const note = say("🛒 " + product.odId);
+  await delivered(note);
+  await bind({ offline: true });
+  await saveComment(strapi, order.id, describeMessage(note.message, GROUP_ID, CHANNEL_ID));
+  await forMessage(note).update({ ready_at: Date.now() + 60000 });
+  const fresh = say("🛒 " + product.odId + " ✖️ 2");
+  await delivered(fresh);
+  assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+  await resumeCommand(order, note);
+  assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+  assert.deepEqual(answersTo(note), []);
+});
+
+test("a masked legacy tracking attempt cannot become a shortcut after a retry", async () => {
+  const flow = await discussion();
+  const { order, bind, say } = flow;
+  const attempt = say("📦🔁 1/1 20450000003641");
+  await enqueueLegacy(flow, attempt, "tracking", { type: "tracking", kind: "invalid" });
+  const saved = say("📦🔁 1/1 20450000003642");
+  await bind({ offline: true });
+  const message = describeMessage(saved.message, GROUP_ID, CHANNEL_ID);
+  await saveComment(strapi, order.id, { ...message, text: "[tracking]" });
+  resetOrderTelegramHandler(strapi);
+  await recoverIncomingOrders(strapi, order.id);
+  for (const update of [saved, attempt, saved, attempt]) await delivered(update);
+  assert.equal(await trackingReceipt(saved), undefined);
+  assert.equal((await trackingReceipt(attempt)).proposal, null);
+  assert.equal((await readComment(attempt)).text, "[tracking]");
+  assert.deepEqual(answersTo(saved), []);
+  assert.deepEqual(answersTo(attempt), [trackingReplies.invalid]);
+});
+
+test("legacy links and fresh cart captions recover once across interrupted authorization", async (t) => {
+  for (const legacy of [true, false]) {
+    const flow = await discussion();
+    const { product, order, bind, say } = flow;
+    const command = legacy ? say("➕ https://hookahstore.com.ua/uk/coal/coconut/brand/" + product.compositeId + " x2")
+      : asCaption(say("🛒 " + product.odId + " ✖️ 2"));
+    if (legacy) {
+      await enqueueLegacy(flow, command, "addition");
+      await bind({ offline: true });
+    } else await bind();
+    await interruptCommand(t, command);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    await resumeCommand(order, command);
+    const receipt = (await readComment(command)).commandState.receipt;
+    assert.ok(receipt);
+    await delivered(command);
+    assert.equal((await readComment(command)).commandState.receipt, receipt);
+    assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+    assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), [2, 2]);
+  }
+});
 
 const rejectOrderWrites = async (order, work) => {
   await f.db.raw(`create function reject_order_write() returns trigger language plpgsql as

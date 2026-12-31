@@ -76,10 +76,14 @@ const ListCartCard: FC<ListCartCardProps> = observer(
                         ? cartLineDiscount(product, cart.promocode)
                         : effectiveDiscount(product)
                     }
-                    line={cart.promo.cost?.lines.find(
+                    line={(cart.personal?.active
+                      ? cart.personal.quote
+                      : cart.promo.cost
+                    )?.lines.find(
                       (line) => line.compositeId === product.compositeId
                     )}
                     hidePrice={
+                      (cart.personal?.active && !cart.personal.quote) ||
                       cart.promo.blocked ||
                       cart.refreshing ||
                       cart.refreshFailed

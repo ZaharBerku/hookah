@@ -16,7 +16,7 @@ export const otherProcess = () => {
 };
 
 /** Ends the lease of the run in progress and lets another process start its own. Resolves with what ends that run. */
-export const takeOver = async (strapi, { id, documentId, adapter }) => {
+export const takeOver = async (strapi, { id, documentId, adapter }, { startedAt } = {}) => {
   await strapi.db.query(SUPPLIER_UID).update({ where: { id }, data: { runLeaseUntil: new Date(Date.now() - 1000) } });
   let end;
   let run;
@@ -25,7 +25,7 @@ export const takeOver = async (strapi, { id, documentId, adapter }) => {
       resolve();
       return new Promise((done) => (end = () => done({ status: "ok" })));
     };
-    run = otherProcess().withSupplierLock({ strapi, supplier: { id, documentId, adapter } }, task);
+    run = otherProcess().withSupplierLock({ strapi, supplier: { id, documentId, adapter }, ...(startedAt ? { startedAt } : {}) }, task);
     run.then(({ locked }) => locked || reject(new Error("the lock was not free")), reject);
   });
   return async () => {

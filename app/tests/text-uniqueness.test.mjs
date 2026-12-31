@@ -221,10 +221,30 @@ const bodyTexts = (node, path = [], body = false) => {
     bodyTexts(
       value,
       [...path, key],
-      body || ["items", "paragraphs", "subtitle"].includes(key)
+      body ||
+        key === "paragraphs" ||
+        key === "subtitle" ||
+        (key === "items" && value !== null && typeof value === "object")
     )
   );
 };
+
+test("body texts include items collections but skip UI labels", () => {
+  const texts = bodyTexts({
+    dialog: { items: "Order contents" },
+    section: { items: ["List entry", { items: "Nested entry" }] },
+    details: { items: { first: "Named entry" } },
+    paragraphs: ["Paragraph"],
+    faq: [{ subtitle: "Answer" }]
+  });
+  assert.deepEqual(texts, [
+    { key: "section.items.0", text: "List entry" },
+    { key: "section.items.1.items", text: "Nested entry" },
+    { key: "details.items.first", text: "Named entry" },
+    { key: "paragraphs.0", text: "Paragraph" },
+    { key: "faq.0.subtitle", text: "Answer" }
+  ]);
+});
 
 test("every written paragraph and answer is on a compared page", () => {
   for (const locale of LOCALES) {

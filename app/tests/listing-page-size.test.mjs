@@ -165,7 +165,7 @@ test("a plain listing asks Strapi for 48 cards and counts pages of 48", async ()
 test("top, new and discounted products pass 48 to their own document", async () => {
   const { list, calls } = await serverList(catalogOf(60), {
     query: TOP,
-    defaultFilter: { category: { name: { notIn: ["pod"] } } }
+    defaultFilter: { numberOf: { gt: 0 } }
   });
   assert.deepEqual(shapeOf(calls), [[TOP, 1, 48]]);
   assert.equal(list.pagination.pageCount, 2);

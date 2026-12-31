@@ -1839,3 +1839,53 @@ describe("copies and rendered data", () => {
     assert.deepEqual(await state(largest), FINISHED);
   });
 });
+
+describe("recovery of a system-confirmed reservation", () => {
+  const confirmed = async (extra = {}) => {
+    const order = await shortOrder();
+    await f.orders().where("id", order.id).update({
+      status: CONFIRMED, status_changed_by: "system", status_changed_at: new Date(),
+      checkout_version: 2, contact_mode: "noCall", ...extra,
+    });
+    return order;
+  };
+
+  test("an unclaimed noCall reservation reaches one concurrent sweep before the candidate limit", async () => {
+    for (const extra of [
+      { checkout_version: null }, { contact_mode: "call" }, { status_changed_by: "Manager" },
+      { stock_reserved: false }, { status: SHIPPED }, { status: DONE }, { status: CANCELLED },
+    ]) {
+      const closed = await confirmed(extra);
+      assert.equal((await deliver(closed)).outcome, "skipped");
+      assert.equal((await call(closed, "claim-notification")).body.data.claimed, false);
+    }
+    const order = await confirmed();
+    const run = () => sweep({ limit: 1, candidates: 1 });
+    await Promise.all([run(), run()]);
+    assert.equal(telegram.messages.length, 1);
+    assert.match(telegram.messages[0].text, /^👌 Підтверджено/);
+    assert.deepEqual(await state(order), FINISHED);
+    assert.equal((await run()).found, 0);
+  });
+
+  test("a previously claimed noCall reservation resumes on sweep after an expired lease", async () => {
+    const order = await confirmed();
+    await expireLease(order);
+    assert.equal((await sweep()).sent, 1);
+    assert.deepEqual(await state(order), FINISHED);
+    assert.equal((await sweep()).sent, 0);
+    assert.equal(telegram.messages.length, 1);
+  });
+
+  test("an explicit noCall repost survives a lost answer and never reopens staff-confirmed sales", async () => {
+    const closed = await confirmed({ status_changed_by: "Manager" });
+    assert.equal((await repost(closed)).reason, "NOT_OPEN");
+    const order = await confirmed();
+    cms.lose.claim = [true];
+    assert.equal((await repost(order)).outcome, "sent");
+    assert.equal((await repost(order)).reason, "ALREADY_POSTED");
+    assert.equal(telegram.messages.length, 1);
+    assert.match(telegram.messages[0].text, /^👌 Підтверджено/);
+    assert.deepEqual(await state(order), FINISHED);
+  });
+});

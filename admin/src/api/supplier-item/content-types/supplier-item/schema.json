@@ -26,6 +26,16 @@
           "searchable": false,
           "sortable": false
         }
+      },
+      "dealerEvidence": {
+        "edit": {
+          "visible": false,
+          "editable": false
+        },
+        "list": {
+          "searchable": false,
+          "sortable": false
+        }
       }
     }
   },
@@ -124,6 +134,10 @@
     },
     "supplierKey": {
       "type": "string",
+      "private": true
+    },
+    "dealerEvidence": {
+      "type": "json",
       "private": true
     }
   },

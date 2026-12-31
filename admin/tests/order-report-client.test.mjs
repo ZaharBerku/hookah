@@ -300,6 +300,7 @@ test("config defaults and env names", () => {
   const env = (name, fallback) => (seen.push(name), fallback);
   env.int = (name, fallback) => (seen.push(name), fallback);
   assert.deepEqual(makeConfig({ env }), {
+    pricingLayout: "",
     sheetId: "",
     clientEmail: "",
     privateKey: "",
@@ -309,6 +310,7 @@ test("config defaults and env names", () => {
     packingFee: 20,
   });
   assert.deepEqual(seen, [
+    "ORDER_REPORT_PRICING_LAYOUT",
     "ORDER_REPORT_SHEET_ID",
     "ORDER_REPORT_CLIENT_EMAIL",
     "ORDER_REPORT_PRIVATE_KEY",
@@ -381,6 +383,11 @@ test("numeric settings fall back to defaults when out of range", () => {
     strapiWith({ "order-report.timeoutMs": 2500, "order-report.reconcileHour": 0, "order-report.reconcileDays": 3 }),
   );
   assert.deepEqual([custom.timeoutMs, custom.reconcileHour, custom.reconcileDays], [2500, 0, 3]);
+});
+
+test("the reconcile window is never shorter than two days, so two nightly runs always overlap", () => {
+  const days = (value) => readOrderReportConfig(strapiWith({ "order-report.reconcileDays": value })).reconcileDays;
+  assert.deepEqual([1, 2, 365, 366].map(days), [7, 2, 365, 7]);
 });
 
 test("orderReportClient prefers the injected client and is null when not ready", () => {

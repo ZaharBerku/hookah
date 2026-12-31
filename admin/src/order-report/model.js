@@ -1,5 +1,8 @@
 "use strict";
 
+const { paymentTotals, kop } = require("../order-portal/settlement");
+const { measuredExpense } = require("../order-portal/packing");
+const { salePortion } = require("../order-portal/portion");
 const { parseOrderItems, toInteger } = require("../api/order/utils/order-stock");
 const { lineAmountsKop, orderAmounts, packingKopOf } = require("../api/order/utils/order-amounts");
 const { ACTIVE, STATUS, REFUND } = require("../api/order/utils/order-domain");
@@ -90,6 +93,7 @@ const incomeCells = (order) => {
     status === STATUS.cancelled && Object.hasOwn(REASON_HEADER, order?.cancelReason ?? "")
       ? REASON_HEADER[order.cancelReason]
       : "";
+  const deliveryLoss = toInteger(order?.deliveryLoss);
   return {
     date: dateSerial(order?.createdAt),
     id: order?.id,
@@ -102,10 +106,24 @@ const incomeCells = (order) => {
     cancelReason,
     refunded:
       order?.refund === REFUND.partial && status !== STATUS.cancelled ? toInteger(order.refundAmount) ?? "" : "",
+    deliveryLoss: deliveryLoss > 0 ? deliveryLoss : "",
   };
 };
 
-const positionRows = (order, view) => {
+const packingRow = (order, rate, currentRate = rate) => ({
+  key: `${textOf(order.documentId)}:packing`,
+  position: "packing",
+  date: dateSerial(order.createdAt),
+  id: order.id,
+  name: PACKING,
+  productId: "",
+  category: "",
+  quantity: order.orderStatus !== STATUS.cancelled && currentRate > 0 ? 1 : 0,
+  price: rate / 100,
+  discount: 0,
+});
+
+const positionRows = (order, view, money) => {
   const original = parseOrderItems(order?.originalItems);
   const base = Array.isArray(original) ? original : linesOf(order?.order);
   const current = linesOf(order?.order);
@@ -125,26 +143,13 @@ const positionRows = (order, view) => {
       productId: odId ?? "",
       category: categoryLabel(baseLine?.category),
       quantity: entry.quantity,
-      price: entry.price,
-      discount: entry.discount,
+      price: now?.salePricing ? now.price : entry.price,
+      discount: now?.salePricing ? now.discount : entry.discount,
       ...(baseLine?.promoPricing && { promoPricing: baseLine.promoPricing }),
     };
   });
-  const rate = packingKopOf(base);
-  if (rate) {
-    rows.push({
-      key: `${textOf(order.documentId)}:packing`,
-      position: "packing",
-      date,
-      id: order.id,
-      name: PACKING,
-      productId: "",
-      category: "",
-      quantity: order.orderStatus !== STATUS.cancelled && packingKopOf(current) > 0 ? 1 : 0,
-      price: rate / 100,
-      discount: 0,
-    });
-  }
+  const rate = money ? money.packingKop : packingKopOf(base);
+  if (rate) rows.push(packingRow(order, rate, money ? rate : packingKopOf(current)));
   return rows;
 };
 
@@ -243,12 +248,78 @@ const packingDecision = ({ status, fee, cell, lastWritten }) => {
   return { write: owned && (current !== textOf(value) || last !== textOf(value)), value };
 };
 
+function awaitingPacking({ quote, privateTerms }) {
+  if (!kop(quote.goodsKop) || !quote.lines?.length) return false;
+  const terms = new Map(privateTerms.lines.map((line) => [line.lineId, line.compositeId]));
+  let total = 0;
+  for (const { lineId, compositeId, quantity, lineKop } of quote.lines) {
+    if (!kop(lineKop) || !kop(quantity) || !quantity || terms.get(lineId) !== compositeId || !terms.delete(lineId)) return false;
+    total += lineKop;
+  }
+  if (total !== quote.goodsKop) return false;
+  if (quote.packingState === "unknown") return quote.packingKop === null && quote.totalKop === null;
+  return quote.packingState === "estimated" && kop(quote.packingKop) && kop(quote.totalKop) &&
+    quote.totalKop === total + quote.packingKop;
+}
+
+function reportPortion(order, sale, received) {
+  const portion = salePortion(sale, received);
+  if (portion) return portion;
+  if (!awaitingPacking(sale)) throw new Error("Order price is pending approval");
+  if (order.orderStatus !== STATUS.cancelled) return null;
+  const { quote, privateTerms } = sale;
+  return {
+    lines: quote.lines, totalKop: null, packingKop: null,
+    storePackingKop: measuredExpense(privateTerms, true) ?? null,
+  };
+}
+
+function buildReportAmounts(order, snapshot, received, payments = [], overrides = {}) {
+  const part = reportPortion(order, snapshot, received);
+  const paid = paymentTotals(payments);
+  const pending = { revenueKop: null, goodsCostKop: null, packingCostKop: paid.packingCostKop, netKop: null };
+  if (!part) return pending;
+  const cancelled = order.orderStatus === STATUS.cancelled;
+  if (cancelled && part.totalKop === null) {
+    const packingCostKop = part.storePackingKop ?? paid.packingCostKop;
+    return { revenueKop: 0, goodsCostKop: 0, packingCostKop, netKop: packingCostKop === null ? null : 0 - packingCostKop };
+  }
+  const goodsCostKop = cancelled ? 0 : part.lines.reduce((sum, line) =>
+    sum === null || !kop(line.purchaseKop) || !line.purchaseKop ? null : sum + line.purchaseKop * line.quantity, 0);
+  const charged = received == null || part.storePackingKop || part.packingKop;
+  const packingCostKop = snapshot.privateTerms.parcels ? part.storePackingKop :
+    charged ? paid.packingCostKop ?? (cancelled ? 0 : overrides.packingKop ?? part.storePackingKop) : 0;
+  // A return made before a price cut can already cover part of the difference.
+  const creditKop = Math.max(paid.adjustmentKop, paid.paidKop - snapshot.quote.totalKop);
+  const returnsKop = Math.max(0, paid.refundedKop - creditKop);
+  const revenueKop = cancelled ? 0 : part.totalKop - returnsKop;
+  let netKop = goodsCostKop === null ? null : revenueKop - goodsCostKop - packingCostKop;
+  if (!cancelled && overrides.shares?.size) {
+    const margin = part.lines.reduce((sum, line) => {
+      if (sum === null) return null;
+      if (overrides.shares.has(line.lineId)) {
+        const manual = overrides.shares.get(line.lineId);
+        return manual === null ? null : sum + Math.round(line.lineKop * manual / 100);
+      }
+      return line.purchaseKop > 0 ? sum + line.lineKop - line.quantity * line.purchaseKop : null;
+    }, 0);
+    const packing = overrides.shares.has("packing") ? overrides.shares.get("packing") : 100;
+    netKop = margin === null || packing === null ? null
+      : margin + Math.round(part.packingKop * packing / 100) - returnsKop - packingCostKop;
+  }
+  return { revenueKop, goodsCostKop, packingCostKop, netKop };
+}
+
 module.exports = {
+  PAID,
+  reportPortion,
+  buildReportAmounts,
   marginPercent,
   CATEGORY_LABELS,
   dateSerial,
   dateTimeSerial,
   incomeCells,
+  packingRow,
   positionRows,
   shippedProductIds,
   changeRows,

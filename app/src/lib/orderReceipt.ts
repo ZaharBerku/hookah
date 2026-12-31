@@ -1,4 +1,4 @@
-import { readOrderSummary } from "@/lib/orderMessage";
+import { readOrderSummary, type SalePricing } from "@/lib/orderMessage";
 import { calculeteAmountWithDiscount } from "@/utils/helpers/calculeteAmountWithDiscount";
 import { parseOdId } from "@/utils/seo/productRoute";
 
@@ -21,6 +21,7 @@ export type OrderReceipt = {
 type ReceiptLine = OrderReceiptItem & {
   discount: number;
   promoPricing?: unknown;
+  salePricing?: SalePricing;
 };
 
 const nonEmptyString = (value: unknown): value is string =>
@@ -71,6 +72,7 @@ const readLine = (item: unknown): ReceiptLine | null => {
     price: listPrice,
     quantity,
     discount,
+    salePricing: line.salePricing as SalePricing | undefined,
     promoPricing: line.promoPricing
   };
 };
@@ -86,7 +88,8 @@ const parseOrder = (order: unknown): unknown => {
 
 export const buildOrderReceipt = (
   orderId: unknown,
-  storedOrder: unknown
+  storedOrder: unknown,
+  originalItems?: unknown
 ): OrderReceipt | null => {
   const transactionId =
     typeof orderId === "number" && Number.isFinite(orderId)
@@ -94,7 +97,11 @@ export const buildOrderReceipt = (
       : nonEmptyString(orderId)
         ? orderId
         : null;
-  const parsed = parseOrder(storedOrder);
+  const original = parseOrder(originalItems);
+  const parsed =
+    Array.isArray(original) && original.length
+      ? original.filter((item) => item?.added !== true)
+      : parseOrder(storedOrder);
   if (transactionId === null || !Array.isArray(parsed) || !parsed.length) {
     return null;
   }
@@ -111,11 +118,21 @@ export const buildOrderReceipt = (
     value: amounts.amountWithDiscount,
     ...(packingKop > 0 && { packing: packingKop / 100 }),
     items: valid.map(
-      ({ item_id, item_name, item_category, price, discount, quantity }) => ({
+      ({
+        item_id,
+        item_name,
+        item_category,
+        price,
+        discount,
+        quantity,
+        salePricing
+      }) => ({
         item_id,
         item_name,
         ...(item_category !== undefined && { item_category }),
-        price: calculeteAmountWithDiscount(price, discount),
+        price: salePricing
+          ? salePricing.unitKop / 100
+          : calculeteAmountWithDiscount(price, discount),
         quantity
       })
     )

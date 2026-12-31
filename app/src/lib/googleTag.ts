@@ -4,6 +4,7 @@ import {
   observeEarlyPages,
   tryBrowser
 } from "@/lib/analyticsStartup";
+import { isPrivatePage } from "@/lib/privatePages";
 
 export const measurementId =
   process.env.NEXT_PUBLIC_NODE_ENV === "dev"
@@ -104,11 +105,16 @@ export function setupGoogleTag() {
 type PendingEvent = { send?: () => void };
 const pending: PendingEvent[] = [];
 
+const eventPage = () =>
+  loaded && !isPrivatePage(window.location.href ?? "")
+    ? undefined
+    : currentPage();
+
 // Reserve the event's place before a title or promotion lookup can delay it.
 export function prepareGoogleEvent(
   tag: GoogleTag,
   name: string,
-  page = loaded ? undefined : currentPage()
+  page = eventPage()
 ) {
   const title =
     page && !page.titleReady ? tryBrowser(() => document.title) : undefined;

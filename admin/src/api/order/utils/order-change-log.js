@@ -55,7 +55,7 @@ const getChangeTables = (strapi) => {
   };
 };
 
-const readChanges = async (db, changes, orderId) => {
+const readChanges = async (db, changes, orderId, { timeline = false } = {}) => {
   const c = changes.columns;
   const ids = tableOf(db, changes.link)
     .where(changes.link.order, orderId)
@@ -64,6 +64,7 @@ const readChanges = async (db, changes, orderId) => {
     .whereIn("id", ids)
     .orderBy("id")
     .select(
+      ...(timeline ? ["id", c.changedAt] : []),
       c.position,
       c.action,
       c.reason,
@@ -77,6 +78,7 @@ const readChanges = async (db, changes, orderId) => {
       c.commentMessageId
     );
   return rows.map((row) => ({
+    ...(timeline && { id: row.id, changedAt: row[c.changedAt] }),
     position: toInteger(row[c.position]),
     action: row[c.action],
     reason: row[c.reason],

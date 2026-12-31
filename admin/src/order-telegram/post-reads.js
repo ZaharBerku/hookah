@@ -18,7 +18,7 @@ const withRightTotals = (display) => {
 
 const readOrderDisplay = (posts, firstPart = 1) => withRightTotals(readPostDisplay(posts, firstPart));
 
-const hasPricing = (items) => Array.isArray(items) && items.some((item) => item?.promoPricing !== undefined);
+const hasPricing = (items) => Array.isArray(items) && items.some((item) => item?.promoPricing !== undefined || item?.salePricing !== undefined);
 
 const matchesOrderPricing = (display, baseItems) => {
   if (display === null) return false;
@@ -27,7 +27,7 @@ const matchesOrderPricing = (display, baseItems) => {
 };
 
 const checkPostPricing = (parts, baseItems) => {
-  if (!hasPricing(baseItems) && !parts.some((part) => part.snapshot?.version === 2)) return true;
+  if (!hasPricing(baseItems) && !parts.some((part) => [2, 3].includes(part.snapshot?.version))) return true;
   const posts = parts.map((part, index) => ({ ...part, messageId: part.messageId ?? index + 1 }));
   return matchesOrderPricing(readOrderDisplay(posts), baseItems);
 };

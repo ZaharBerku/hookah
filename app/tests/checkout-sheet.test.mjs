@@ -36,6 +36,13 @@ const LVIV_RECORD = {
   SettlementAreaDescription: "Львівська",
   CityRef: LVIV.deliveryCity
 };
+const LVIV_LISTING = {
+  Ref: LVIV.value,
+  DeliveryCity: LVIV.deliveryCity,
+  MainDescription: LVIV.name,
+  Area: LVIV.area,
+  Present: "місто Львів, Львівська область"
+};
 
 const labels = (options) => options.map((option) => option.label);
 const buttons = (node) => {
@@ -297,6 +304,21 @@ test("a phone shows the map's loading and error under the branch field", () => {
   assert.deepEqual(form.view().alerts, ["branchMap.error"]);
 });
 
+test("typing on the phone protects the active city or branch search from late account defaults", () => {
+  const edited = [];
+  const form = mountForm({
+    phone: true,
+    onEdit: (field) => edited.push(field)
+  });
+  form.view().pickers.city.onOpen();
+  form.view().sheet.onSearch("Lvi");
+  assert.deepEqual(edited, ["city"]);
+  form.view().sheet.onSelect(LVIV);
+  form.view().sheet.onSearch("Plas");
+  assert.equal(edited.at(-1), "warehouses");
+  form.view().sheet.onSearch("");
+});
+
 test("text typed in a dropdown without a pick is not the phone's chosen value", async () => {
   const branch = mountForm();
   branch.settlementBranches[LVIV.value] = LVIV_BRANCHES;
@@ -329,6 +351,7 @@ test("a branch and a city that were picked stay when the screen becomes a phone"
   assert.equal(view.pickers.warehouses.value, first.label);
 
   const mapped = mountForm();
+  mapped.settlements.push(LVIV_LISTING);
   mapped.map.options.onSelect(LVIV_DIVISION);
   await flush();
   mapped.screen.phone = true;
@@ -337,6 +360,14 @@ test("a branch and a city that were picked stay when the screen becomes a phone"
   assert.equal(view.pickers.warehouses.value, LVIV_DIVISION.name);
   assert.equal(view.pickers.city.value, mapped.formik.values.city);
   assert.notEqual(view.pickers.city.value, "");
+  await mapped.answerLookup({
+    ...LVIV_RECORD,
+    Ref: LVIV_DIVISION.externalId,
+    WarehouseStatus: "Working",
+    Description: LVIV_DIVISION.name
+  });
+  assert.equal(mapped.view().pickers.warehouses.value, LVIV_DIVISION.name);
+  assert.equal(mapped.estimate.cityRef, LVIV.deliveryCity);
 });
 
 test("a chosen branch outlives a search the buyer gave up", async (t) => {
@@ -394,6 +425,7 @@ test("a failed city search shows an error with a retry, not the last results", (
 
 test("a branch sheet opened while the map's city is looked up fills once it is confirmed", async () => {
   const form = phoneForm();
+  form.settlements.push(LVIV_LISTING);
   form.map.options.onSelect(LVIV_DIVISION);
   await flush();
   form.view().pickers.warehouses.onOpen();
@@ -426,6 +458,7 @@ test("opening a picker gives up a map that has not opened yet", async () => {
 
 test("a map city picked again from the list under its listed name survives two turns of the screen", async () => {
   const form = phoneForm();
+  form.settlements.push(LVIV_LISTING);
   form.map.options.onSelect(LVIV_DIVISION);
   await flush();
   await form.answerLookup(LVIV_RECORD);

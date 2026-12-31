@@ -8,6 +8,7 @@ import { load } from "./helpers/load-ts.mjs";
 import { appRequire, createLoader, src } from "./support/load-tsx.mjs";
 
 const React = appRequire("react");
+const pricingStore = load(resolve(src, "stores/cartPricing.ts"));
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 
 const product = (compositeId, name, category, price, discount, numberOf) => ({
@@ -61,7 +62,11 @@ const values = {
   warehouses: "Branch 1"
 };
 
+const openDocuments = [];
+
 afterEach(() => {
+  // A page left mounted keeps its timers, and its late promo check would reach the next test's fetch.
+  for (const unmount of openDocuments.splice(0)) unmount();
   delete globalThis.window;
   delete globalThis.localStorage;
   delete globalThis.fetch;
@@ -81,6 +86,16 @@ function openDocument({
 } = {}) {
   const sent = [];
   const effects = [];
+  const cleanups = [];
+  const runEffects = (mounted) => {
+    for (const effect of mounted) {
+      const cleanup = effect();
+      if (typeof cleanup === "function") cleanups.push(cleanup);
+    }
+  };
+  openDocuments.push(() => {
+    for (const cleanup of cleanups.splice(0)) cleanup();
+  });
   const toasts = [];
   const toastIds = [];
   const notify = (message, options) => {
@@ -122,7 +137,10 @@ function openDocument({
     opened: [],
     showSpinner: () => {},
     hideSpinner: () => {},
-    openModal: (name) => modal.opened.push(name)
+    openModal: (name, data) => {
+      modal.opened.push(name);
+      if (name === "completed") modal.data = { completed: data };
+    }
   };
   let cart;
   const Button = stubComponent();
@@ -133,6 +151,7 @@ function openDocument({
   });
   const List = Object.assign(stubComponent(), { Item: stubComponent() });
   const load = createLoader({
+    "./cartPricing": pricingStore,
     react: {
       ...React,
       useEffect: (effect) => effects.push(effect),
@@ -213,6 +232,7 @@ function openDocument({
     "next-intl": {
       useLocale: () => locale,
       useTranslations: () => (key, params) => {
+        if (key === "CheckOut.unavailable") return params.names;
         if (key !== "CheckOut.earlierOrder") return key;
         return appRequire(`./messages/${locale}.json`)
           .CheckOut.earlierOrder.replace("{orderId}", params.orderId)
@@ -245,6 +265,9 @@ function openDocument({
   return {
     cart,
     cookie: () => promoCookie,
+    changeCookie(name) {
+      promoCookie = name;
+    },
     expireCookie() {
       promoCookie = "";
     },
@@ -330,15 +353,20 @@ function openDocument({
         "CartCard"
       )(props);
     },
-    async openCheckout({ strictMode = false } = {}) {
+    async openCheckout({ strictMode = false, portal = false } = {}) {
       const { CheckoutPage } = load(
         resolve(src, "componets/pages/CheckoutPage.tsx")
       );
       effects.length = 0;
-      renderToStaticMarkup(React.createElement(CheckoutPage, {}));
+      renderToStaticMarkup(
+        React.createElement(CheckoutPage, {
+          portal,
+          notices: appRequire(`./messages/${locale}.json`).CheckoutReview
+        })
+      );
       const mounted = effects.splice(0);
-      for (const effect of mounted) effect();
-      if (strictMode) for (const effect of mounted) effect();
+      runEffects(mounted);
+      if (strictMode) runEffects(mounted);
       await setImmediate();
     },
     submit: (overrides) => formik.onSubmit({ ...values, ...overrides }),
@@ -358,8 +386,8 @@ function openDocument({
             refSlots = undefined;
           }
           const mounted = effects.splice(0);
-          for (const effect of mounted) effect();
-          if (strictMode) for (const effect of mounted) effect();
+          runEffects(mounted);
+          if (strictMode) runEffects(mounted);
         }
       };
     },
@@ -847,6 +875,25 @@ test("a lost response, a UI retry and a reload replay report one purchase", asyn
   );
 });
 
+test("checkout can recover an order in memory when browser storage is blocked from the start", async () => {
+  const denied = () => {
+    throw new Error("Storage denied");
+  };
+  const storage = { getItem: denied, setItem: denied, removeItem: denied };
+  const doc = await checkoutWithBasket({ storage });
+  window.sessionStorage = storage;
+  doc.answers.push(new TypeError("Lost response"), {
+    status: 200,
+    body: { ok: true, receipt }
+  });
+  await doc.submit();
+  await doc.submit();
+  assert.equal(doc.modal.opened.at(-1), "completed");
+  assert.equal(doc.requests.length, 2);
+  assert.equal(doc.requests[0].idempotencyKey, doc.requests[1].idempotencyKey);
+  assert.deepEqual(doc.cart.selectedProducts, {});
+});
+
 test("without storage a document still remembers its purchases and completes the order", async () => {
   const blocked = {
     getItem() {
@@ -859,6 +906,8 @@ test("without storage a document still remembers its purchases and completes the
   };
   const doc = await checkoutWithBasket({ storage: memoryStorage() });
   globalThis.window.localStorage = blocked;
+  globalThis.localStorage = blocked;
+  globalThis.window.sessionStorage = blocked;
   for (let i = 0; i < 2; i++) {
     if (i) {
       addMixedBasket(doc);
@@ -1144,10 +1193,14 @@ test("a mounted product page sends view_item once per product across re-renders"
   );
 });
 
+const cartRow = ({ attributes }) => {
+  const row = { ...attributes };
+  delete row.additionalInfo;
+  delete row.product;
+  return { attributes: row };
+};
+
 test("brand and variant follow a product from add_to_cart through begin_checkout to purchase", async () => {
-  const cartRow = ({ attributes: { additionalInfo, product, ...rest } }) => ({
-    attributes: rest
-  });
   const doc = openDocument({
     products: [blackHookah, brandedTobacco].map(cartRow)
   });
@@ -1220,6 +1273,49 @@ test("brand and variant follow a product from add_to_cart through begin_checkout
   assert.deepEqual(fields(purchase.items), expected);
 });
 
+test("a delayed purchase claim keeps the submitted brand and variant after the cart clears", async () => {
+  const doc = openDocument({ products: [cartRow(blackHookah)] });
+  doc.buy(blackHookah.attributes, "product_page");
+  await doc.openCheckout({ portal: true });
+  const purchaseId = "p".repeat(43);
+  const claim = Promise.withResolvers();
+  doc.answers.push(
+    { status: 200, body: { idempotencyKey: "v2." + "k".repeat(43) } },
+    {
+      status: 200,
+      body: {
+        ok: true,
+        ref: "r".repeat(43),
+        receipt: {
+          transaction_id: "92",
+          purchaseId,
+          currency: "UAH",
+          value: 8550,
+          items: [
+            {
+              item_id: "303-alpha-black",
+              item_name: "Alpha X",
+              price: 8550,
+              quantity: 1
+            }
+          ]
+        }
+      }
+    },
+    { status: 200, body: claim.promise }
+  );
+  await doc.submit();
+  assert.equal(doc.requests.at(-1).command.kind, "claimPurchase");
+  assert.deepEqual(doc.cart.orderItems, []);
+  assert.deepEqual(doc.events("purchase"), []);
+  claim.resolve({ purchase: true });
+  await setImmediate();
+  const [purchase] = doc.events("purchase");
+  assert.equal(purchase.transaction_id, purchaseId);
+  assert.equal(purchase.items[0].item_brand, "Alpha Hookah");
+  assert.equal(purchase.items[0].item_variant, "Black");
+});
+
 const offer = (quoteId = "a".repeat(64)) => ({
   name: "WINTER",
   quoteId,
@@ -1275,6 +1371,150 @@ function pricedLine(quantity, unitKop = 12345) {
     goodsKop: totalKop,
     totalKop: totalKop + 2000
   };
+}
+
+async function personalCounter(t, surface, promo = false, connectPromo = true) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const quotes = [];
+  const code = Promise.withResolvers();
+  let first = true;
+  const doc = openDocument({
+    promoCookie: promo ? "WINTER" : "",
+    preview() {
+      if (!first) return code.promise;
+      first = false;
+      return Response.json(ordinary());
+    },
+    place({ lines }) {
+      const answer = Promise.withResolvers();
+      quotes.push((status = 200, items = lines) =>
+        answer.resolve({
+          status,
+          body: {
+            issuedAt: 1,
+            expiresAt: 60001,
+            canSubmit: true,
+            lines: items.map((line) => ({
+              ...line,
+              unitKop: 6537,
+              lineKop: line.quantity * 6537
+            }))
+          }
+        })
+      );
+      return answer.promise;
+    }
+  });
+  window.addEventListener = window.removeEventListener = () => {};
+  doc.buy(coal.attributes);
+  await doc.cart.refetchProductsInTheCart();
+  if (connectPromo) openDocuments.push(doc.cart.promo.connect());
+  await setImmediate();
+  const disconnect = doc.cart.personal.connect("buyer", null);
+  openDocuments.push(disconnect);
+  await setImmediate();
+  quotes[0]();
+  await setImmediate();
+  assert.equal(doc.cart.personal.blocked, false);
+  doc.sent.length = 0;
+  return {
+    doc,
+    quotes,
+    disconnect,
+    counter: () => doc.counter("202-coco", surface),
+    events: () => doc.events("add_to_cart"),
+    async advance(ms) {
+      t.mock.timers.tick(ms);
+      await setImmediate();
+    },
+    async confirmPromo() {
+      code.resolve(Response.json(ordinary()));
+      await setImmediate();
+    }
+  };
+}
+
+test("personal additions without a code only need the personal price subscription", async (t) => {
+  const { counter, advance, quotes, events } = await personalCounter(
+    t,
+    "cart_page",
+    false,
+    false
+  );
+  counter().increase();
+  await advance(180);
+  assert.deepEqual(events(), []);
+  quotes[1]();
+  await setImmediate();
+  assert.deepEqual(
+    events().map(({ value }) => value),
+    [65.37]
+  );
+});
+
+for (const [surface, promo] of [
+  ["cart_page", false],
+  ["mini_cart", true]
+]) {
+  for (const edits of ["++", "+-+"]) {
+    test(`personal additions on ${surface} retain ${edits} at the current price`, async (t) => {
+      const { quotes, counter, events, advance, confirmPromo } =
+        await personalCounter(t, surface, promo);
+      for (const edit of edits) {
+        if (edit === "+") counter().increase();
+        else counter().decrease();
+      }
+      await advance(300);
+      if (promo) await confirmPromo();
+      assert.deepEqual(events(), []);
+      assert.equal(quotes.length, 2);
+      quotes[1]();
+      await setImmediate();
+      assert.deepEqual(
+        events().map(({ items, value, add_surface }) => [
+          items[0].quantity,
+          items[0].price,
+          value,
+          add_surface
+        ]),
+        Array(edits === "++" ? 2 : 1).fill([1, 65.37, 65.37, surface])
+      );
+    });
+  }
+}
+
+for (const change of [
+  "logout",
+  "switch",
+  "reset",
+  "error",
+  "missing",
+  "late"
+]) {
+  test(`personal additions are discarded on ${change}`, async (t) => {
+    const { doc, quotes, counter, events, advance, confirmPromo, disconnect } =
+      await personalCounter(t, "cart_page", change === "late");
+    counter().increase();
+    await advance(4000);
+    if (change === "late") {
+      await confirmPromo();
+      await advance(3001);
+    }
+    assert.equal(quotes.length, 2);
+    if (change === "logout") disconnect();
+    if (change === "switch")
+      openDocuments.push(doc.cart.personal.connect("another", null));
+    if (change === "reset") doc.cart.clearCart({ keepPromo: true });
+    if (change === "error") {
+      quotes[1](503);
+      await setImmediate();
+      doc.cart.personal.retry();
+    }
+    await advance(180);
+    quotes.at(-1)(200, change === "missing" ? [] : undefined);
+    await setImmediate();
+    assert.deepEqual(events(), []);
+  });
 }
 
 async function counterWithPromo(first = pricedLine(1), product = tobacco) {
@@ -1591,6 +1831,139 @@ const missingOrder = { status: 409, body: { error: "ORDER_NOT_FOUND" } };
 const pendingOrder = () =>
   JSON.parse(window.sessionStorage.getItem("pendingOrderKey"));
 
+for (const portal of [false, true]) {
+  for (const cookie of ["WINTER", "", "FRESH"]) {
+    test(`a delayed acceptance with an emptied basket keeps only a new code (${portal ? "V2" : "V1"}, ${cookie || "removed"})`, async () => {
+      const storage = memoryStorage();
+      const doc = openDocument({
+        storage,
+        promoCookie: "WINTER",
+        preview: () => Response.json(ordinary())
+      });
+      addMixedBasket(doc);
+      await doc.openCheckout({ portal });
+      if (portal)
+        doc.answers.push({
+          status: 200,
+          body: { idempotencyKey: "v2." + "p".repeat(43) }
+        });
+      const reply = Promise.withResolvers();
+      doc.answers.push({ status: 200, body: reply.promise });
+      const submitting = doc.submit();
+      await setImmediate();
+      assert.equal(doc.requests.at(-1).promocode, "WINTER");
+      storage.setItem("cart", "{}");
+      doc.changeCookie(cookie);
+      reply.resolve({ ok: true, receipt });
+      await submitting;
+      assert.deepEqual(doc.cart.orderItems, []);
+      const expected = cookie === "FRESH" ? cookie : "";
+      assert.equal(doc.cookie(), expected);
+      assert.equal(doc.cart.promo.input, expected);
+      assert.equal(pendingOrder(), null);
+    });
+  }
+
+  test(`a delayed acceptance keeps a different basket and code from another tab (${portal ? "V2" : "V1"})`, async () => {
+    const storage = memoryStorage();
+    const doc = openDocument({
+      storage,
+      preview: () => Response.json(ordinary())
+    });
+    addMixedBasket(doc);
+    await doc.openCheckout({ portal });
+    if (portal)
+      doc.answers.push({
+        status: 200,
+        body: { idempotencyKey: "v2." + "p".repeat(43) }
+      });
+    const reply = Promise.withResolvers();
+    doc.answers.push({ status: 200, body: reply.promise });
+    const submitting = doc.submit();
+    await setImmediate();
+    assert.equal(doc.requests.at(-1).items.length, 2);
+    const changed = { "202-coco": { ...coal, quantity: 3 } };
+    storage.setItem("cart", JSON.stringify(changed));
+    doc.changeCookie("WINTER");
+    await doc.cart.refetchProductsInTheCart();
+    reply.resolve({ ok: true, receipt });
+    await submitting;
+    assert.deepEqual(JSON.parse(storage.getItem("cart")), changed);
+    assert.deepEqual(doc.cart.orderItems, [
+      { compositeId: "202-coco", quantity: 3 }
+    ]);
+    assert.equal(doc.cookie(), "WINTER");
+    assert.equal(doc.modal.data.completed.basketChanged, true);
+    assert.equal(doc.events("purchase").length, 1);
+    assert.equal(pendingOrder(), null);
+  });
+
+  for (const change of ["unchanged", "edited", "replaced"]) {
+    test(`a delayed stock refusal removes all missing lines only from the submitted selection (${portal ? "V2" : "V1"}, ${change})`, async () => {
+      const bowl = product("303-bowl", "Bowl", "accessory", 150, 0, 5);
+      const hose = product("404-hose", "Hose", "accessory", 80, 0, 5);
+      const products = [...structuredClone(catalog), bowl, hose];
+      const doc = openDocument({ products });
+      addMixedBasket(doc);
+      doc.cart.addProductToCart(bowl);
+      doc.cart.addProductToCart(hose);
+      await doc.openCheckout({ portal });
+      if (portal)
+        doc.answers.push({
+          status: 200,
+          body: {
+            idempotencyKey: "v2." + "p".repeat(43),
+            expiresAt: Date.now() + 60000
+          }
+        });
+      const reply = Promise.withResolvers();
+      doc.answers.push({ status: 409, body: reply.promise });
+      const original = doc.cart.orderItems;
+      const submitting = doc.submit();
+      await setImmediate();
+      assert.equal(doc.requests.at(-1).version, portal ? 2 : undefined);
+      assert.deepEqual(doc.requests.at(-1).items, original);
+      if (change === "edited")
+        doc.cart.incrementNumberOfProductInCart("303-bowl");
+      if (change === "replaced") {
+        doc.cart.removeProductFromCart("404-hose");
+        doc.cart.addProductToCart({
+          ...hose,
+          attributes: { ...hose.attributes, name: "New hose" }
+        });
+        assert.deepEqual(doc.cart.orderItems, original);
+      }
+      const current = doc.cart.orderItems;
+      products.splice(2);
+      products[0].attributes.numberOf = 1;
+      reply.resolve({
+        error: "OUT_OF_STOCK",
+        items: [
+          { compositeId: "101-blend", available: 1 },
+          { compositeId: "303-bowl", available: 0, missing: true },
+          { compositeId: "404-hose", available: 0, missing: true }
+        ]
+      });
+      await submitting;
+      const retained = [
+        { compositeId: "202-coco", quantity: 1 },
+        { compositeId: "101-blend", quantity: 2 }
+      ];
+      assert.deepEqual(
+        doc.cart.orderItems,
+        change === "unchanged" ? retained : current
+      );
+      assert.equal(
+        doc.cart.missingItems.length,
+        change === "unchanged" ? 0 : 2
+      );
+      assert.equal(doc.toasts.at(-1), `${tobacco.attributes.name}, Bowl, Hose`);
+      assert.equal(pendingOrder(), null);
+      assert.deepEqual(doc.events("purchase"), []);
+    });
+  }
+}
+
 async function quotedTimeout(storage) {
   const doc = await checkoutWithBasket({
     storage,
@@ -1601,6 +1974,141 @@ async function quotedTimeout(storage) {
   await doc.submit();
   assert.equal(doc.requests[0].promoQuoteId, offer().quoteId);
   return doc;
+}
+
+const checkingBranch = {
+  mapCheck: { ref: "branch-22", status: "checking" },
+  warehouses: "Map branch 22"
+};
+
+for (const [reason, reply] of [
+  ["not found", missingOrder],
+  ["unavailable", timedOut],
+  ["interrupted", new TypeError("Failed to fetch")]
+]) {
+  test(`a guest can explicitly retry the same order after a temporary map lookup (${reason})`, async (t) => {
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    const doc = await checkoutWithBasket();
+    doc.answers.push(timedOut, reply);
+    await doc.submit();
+    const original = pendingOrder();
+    t.mock.timers.tick(10_000);
+    await doc.submit(checkingBranch);
+    assert.equal(doc.requests.length, 2);
+    assert.deepEqual(doc.requests[1], {
+      ...doc.requests[0],
+      warehouses: checkingBranch.warehouses,
+      replayOnly: true
+    });
+    const afterLookup = pendingOrder();
+    assert.deepEqual(doc.events("purchase"), []);
+
+    doc.answers.push({ status: 200, body: { ok: true, receipt } });
+    await doc.submit({ warehouses: "Branch 22" });
+    assert.deepEqual(doc.requests[2], {
+      ...doc.requests[0],
+      warehouses: "Branch 22"
+    });
+    assert.deepEqual(afterLookup, original);
+    assert.equal(doc.events("purchase").length, 1);
+    assert.equal(pendingOrder(), null);
+  });
+}
+
+test("a temporary map lookup reports a prior sale at a different address and leaves the cart intact", async () => {
+  const doc = await checkoutWithBasket();
+  const items = doc.cart.orderItems;
+  doc.answers.push(timedOut, {
+    status: 409,
+    body: { error: "IDEMPOTENCY_CONFLICT", orderId: 74 }
+  });
+  await doc.submit();
+  await doc.submit(checkingBranch);
+  assert.equal(doc.requests.length, 2);
+  assert.equal(doc.requests[1].idempotencyKey, doc.requests[0].idempotencyKey);
+  assert.equal(doc.requests[1].replayOnly, true);
+  assert.equal(doc.toasts.at(-1), "CheckOut.alreadyAccepted");
+  assert.deepEqual(doc.cart.orderItems, items);
+  assert.deepEqual(doc.events("purchase"), []);
+  assert.equal(pendingOrder(), null);
+});
+
+test("a temporary map lookup preserves the original reservation window even while awaiting the response", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const doc = await quotedTimeout();
+  const original = pendingOrder();
+  const lookup = Promise.withResolvers();
+  doc.answers.push({ status: 409, body: lookup.promise }, missingOrder);
+  t.mock.timers.tick(120_000);
+  const checking = doc.submit(checkingBranch);
+  await setImmediate();
+  const inFlight = pendingOrder();
+  t.mock.timers.tick(1);
+  lookup.resolve(missingOrder.body);
+  await checking;
+  assert.deepEqual(inFlight, original);
+  assert.deepEqual(pendingOrder(), original);
+  await doc.submit(checkingBranch);
+  assert.equal(pendingOrder(), null);
+  assert.equal(doc.requests.length, 3);
+  for (const request of doc.requests.slice(1)) {
+    assert.equal(request.replayOnly, true);
+    assert.equal(request.idempotencyKey, original.key);
+    assert.equal(request.promoQuoteId, original.identity.promoQuoteId);
+  }
+});
+
+for (const reason of [
+  "quantity",
+  "code",
+  "stock",
+  "prior refusal",
+  "rate",
+  "pause"
+]) {
+  test(`map verification preserves a separate lookup requirement (${reason})`, async () => {
+    const products = structuredClone(catalog);
+    const doc = await checkoutWithBasket({ products });
+    doc.answers.push(timedOut);
+    await doc.submit();
+    const original = pendingOrder();
+    if (reason === "quantity")
+      doc.cart.decrementNumberOfProductInCart("101-blend");
+    if (reason === "code") doc.cart.promo.edit("UNCONFIRMED");
+    if (reason === "stock") {
+      products[0].attributes.numberOf = 0;
+      await doc.cart.refetchProductsInTheCart();
+    }
+    if (reason === "prior refusal") {
+      doc.answers.push(
+        { status: 409, body: { error: "OUT_OF_STOCK" } },
+        missingOrder
+      );
+      await doc.submit();
+    }
+    const reply =
+      reason === "rate"
+        ? { status: 429, body: { error: "RATE_LIMITED" } }
+        : reason === "pause"
+          ? { status: 503, body: { error: "ORDERS_PAUSED" } }
+          : missingOrder;
+    doc.answers.push(reply, missingOrder);
+    await doc.submit(checkingBranch);
+    assert.equal(doc.requests.at(-1).replayOnly, true);
+    assert.deepEqual(pendingOrder(), { ...original, replayOnly: true });
+    if (reason === "quantity")
+      doc.cart.incrementNumberOfProductInCart("101-blend");
+    if (reason === "code") doc.cart.promo.edit("");
+    if (reason === "stock") {
+      products[0].attributes.numberOf = 3;
+      await doc.cart.refetchProductsInTheCart();
+    }
+    await doc.submit();
+    assert.deepEqual(doc.requests.at(-1), {
+      ...doc.requests[0],
+      replayOnly: true
+    });
+  });
 }
 
 function delayedOrder(refusal, status) {
@@ -2020,9 +2528,12 @@ test("a legacy key-only entry stays lookup-only with a frozen basket across relo
   const session = window.sessionStorage;
   const key = "old-key-only";
   session.setItem("pendingOrderKey", JSON.stringify({ key }));
-  doc.answers.push(missingOrder);
+  doc.answers.push(missingOrder, missingOrder);
+  await doc.submit({ mapCheck: checkingBranch.mapCheck });
+  assert.equal(pendingOrder().replayOnly, true);
   await doc.submit();
   const first = doc.requests[0];
+  assert.deepEqual(doc.requests[1], first);
   assert.equal(first.idempotencyKey, key);
   assert.equal(first.replayOnly, true);
   assert.equal(doc.toasts.at(-1), "CheckOut.maybeAccepted");
@@ -2243,6 +2754,21 @@ test("a stale stock refresh waits for the matching unchanged percentage or cost 
   }
 });
 
+test("the checkout route supplies its own form and retry notices for both locales", async () => {
+  for (const locale of ["uk", "ru"]) {
+    const doc = await checkoutWithBasket({ locale });
+    const notices = appRequire(`./messages/${locale}.json`).CheckoutReview;
+    assert.ok(notices.invalidContact && notices.rateLimited);
+    doc.answers.push(
+      { status: 400, body: { error: "INVALID_ORDER", fields: ["phone"] } },
+      { status: 429, body: { error: "RATE_LIMITED" } }
+    );
+    await doc.submit();
+    await doc.submit();
+    assert.deepEqual(doc.toasts, [notices.invalidContact, notices.rateLimited]);
+  }
+});
+
 test("a stale stock refresh cannot accept changed terms, an error or a superseding check", async () => {
   for (const [before, after, mutate] of [
     [ordinary(), ordinary(10)],
@@ -2302,4 +2828,44 @@ test("a stale stock refresh stops waiting for a stalled check and ignores its la
     appRequire("./messages/checkout-read.json").uk.promocode
   );
   assert.equal(window.sessionStorage.getItem("pendingOrderKey"), null);
+});
+
+test("confirmed customer lines use actual UAH once without sending private terms or approximating unknown packing", () => {
+  const events = [];
+  const { trackCheckoutEntry } = createLoader({
+    "@/lib/storefrontAnalytics": {
+      trackCommerceEvent: (type, fields) => events.push({ type, fields })
+    }
+  })(resolve(src, "lib/cartAnalytics.ts"));
+  const cart = {
+    selectedProducts: { "202-coco": { quantity: 2 } },
+    cart: [coal],
+    personal: { active: true, blocked: true, quote: null }
+  };
+  trackCheckoutEntry(cart, "direct");
+  assert.equal(events.length, 0);
+  cart.personal.quote = {
+    lines: [
+      {
+        compositeId: "202-coco",
+        unitKop: 9005,
+        lineKop: 18010,
+        quantity: 2,
+        benefitLabel: "personal"
+      }
+    ],
+    totalKop: null,
+    quoteId: "secret"
+  };
+  trackCheckoutEntry(cart, "direct");
+  assert.equal(events.length, 0);
+  cart.personal.blocked = false;
+  cart.personal.quote.totalKop = 20010;
+  trackCheckoutEntry(cart, "direct");
+  assert.equal(events[0].fields.value, 200.1);
+  assert.equal(events[0].fields.items[0].price, 90.05);
+  assert.doesNotMatch(
+    JSON.stringify(events[0]),
+    /secret|benefit|personal|quote/
+  );
 });

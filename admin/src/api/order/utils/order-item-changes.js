@@ -1,5 +1,9 @@
 "use strict";
 
+const { basketRefusal, currentSale } = require("../../../order-portal/fulfillment");
+const { proposeChange, commitPricing, sameOffer, missingStock, saveMissingStock, applyShortages } = require("../../../order-portal/changes");
+const { revisedPricing, restorationProblems } = require("../../../order-portal/pricing");
+const { recordChange } = require("../../../order-portal/events");
 const { isDeepStrictEqual } = require("node:util");
 const { lineAmountsKop, orderAmounts } = require("./order-amounts");
 const {
@@ -96,7 +100,7 @@ const isProductIdRepair = (strapi, db, line, source) =>
     trx: db, products: getProductTable(strapi), limitLockWait: async () => {},
   });
 
-const readPositions = async (context, stacks, log) => {
+const readPositions = async (context, stacks, log, sale) => {
   const { row, orders } = context;
   const current = listOf(row[orders.columns.order]);
   const original = listOf(row[orders.columns.originalItems]);
@@ -126,7 +130,10 @@ const readPositions = async (context, stacks, log) => {
     const expected = quantityOf(source) - removedTotal(stacks.get(position));
     if (quantityOf(line) !== expected) return { edited: true };
     if (!line) continue;
-    if (!samePricing(line, source) || !isDeepStrictEqual(line.promoPricing, source.promoPricing)) return { edited: true };
+    if (sale) {
+      const agreed = sale.quote.lines.find((item) => item.lineId === position);
+      if (!agreed || line.lineId !== position || lineAmountsKop(line).totalKop !== agreed.lineKop) return { edited: true };
+    } else if (!samePricing(line, source) || !isDeepStrictEqual(line.promoPricing, source.promoPricing)) return { edited: true };
     if (!sameIdentity(line, source) && (addition || !(await matchesStockProduct(line, source, context, true)))) {
       return { edited: true };
     }
@@ -460,7 +467,8 @@ const changeOrderItems = async (
   strapi,
   orderId,
   { kind, reason, lines },
-  { authorName = null, authorId = null, commentMessageId = null, at } = {}
+  { authorName = null, authorId = null, commentMessageId = null, at } = {},
+  approval
 ) => {
   if (!KINDS.has(kind)) throw new TypeError(`Unknown item change "${kind}"`);
   if (kind === "remove" && !REASONS.has(reason)) {
@@ -501,14 +509,24 @@ const changeOrderItems = async (
         return done({ outcome: "stale" });
       }
       const stacks = outstandingRemovals(log);
-      const state = await readPositions(context, stacks, log);
+      const c = orders.columns;
+      const sale = await currentSale(strapi, context);
+      const refusal = sale && await basketRefusal(strapi, context);
+      if (refusal) return done({ outcome: "rejected", refusal });
+      if (approval && !sale) return done({ outcome: "stale" });
+      const state = await readPositions(context, stacks, log, sale);
       if (state.edited) return done({ outcome: "edited" });
       const reserved = isStockReserved(row, orders);
       let records;
       let moves;
       let nextLines;
-      let missingPromocode;
+      let missingPromocode, nextSale;
+      let additions = [];
       let nextBase = state.original === null ? state.base : null;
+      const missing = sale ? await missingStock(strapi, row[c.documentId]) : [];
+      const unavailable = async (productProblems) => done(approval
+        ? await proposeChange(strapi, context, sale, approval.payload.next, { kind, reason, lines }, author, missing, true)
+        : { outcome: "rejected", productProblems });
       if (kind === "add") {
         if (!lines?.length || lines.length > MAX_ORDER_ITEMS) {
           return done({ outcome: "rejected" });
@@ -520,8 +538,9 @@ const changeOrderItems = async (
         )) {
           throw new TypeError("Invalid product or quantity for an order addition");
         }
-        const priced = await priceAddedItems(strapi, lines, row, orders, trx);
-        if (priced.productProblems) return done({ outcome: "rejected", productProblems: priced.productProblems });
+        const priced = await priceAddedItems(strapi, lines, row, orders, trx, sale);
+        additions = priced.decisions ?? [];
+        if (priced.productProblems) return unavailable(priced.productProblems);
         const { items } = priced;
         missingPromocode = priced.missingPromocode;
         records = addRecords(items, state.base.length, reserved);
@@ -542,7 +561,46 @@ const changeOrderItems = async (
           moves = await prepareDelayedRemoval(context, stockMoves(records), relevant, hold, empty);
           if (!moves) return done({ outcome: "stale" });
         }
-        if (empty) return done({ outcome: "empties" });
+        if (empty && !sale) return done({ outcome: "empties" });
+      }
+      if (sale) {
+        if (kind === "restore") {
+          const requested = records.map(({ line, quantity, position }) => ({ ...stockItemOf(line, quantity), lineId: position }));
+          const replaced = await restorationProblems(strapi, context, sale, requested);
+          if (replaced.length) return unavailable(replaced);
+          if (reserved) for (const record of records) Object.assign(record, { stockEffect: "reserved", move: "reserve" });
+        }
+        const shortage = reason === REASON.supplierOut && kind === "remove";
+        if (shortage) {
+          for (const { position, line, quantity } of records) {
+            const previous = missing.find((item) => item.position === position);
+            if (previous) previous.quantity = Math.max(previous.quantity, quantity);
+            else missing.push({ position, compositeId: line.compositeId, quantity });
+          }
+        }
+        const remaining = structuredClone(missing);
+        const effective = kind === "remove" ? applyShortages(records, remaining) : records;
+        const removedByBuyer = effective.some((entry) => entry.action === "removed" && entry.reason === REASON.clientRefused);
+        nextSale = revisedPricing(sale, nextLines, additions, removedByBuyer ? REASON.clientRefused : undefined);
+        nextLines = nextSale.order;
+        if (!approval || !sameOffer(approval, nextSale, sale.privateTerms.lines.length)) {
+          if (shortage && !approval) {
+            const { moved } = await moveRecordStock(moves ?? stockMoves(records), context, hold);
+            await publishStockMove(strapi, { trx, onCommit, reason: PUBLICATION_REASON, products: moved, limitLockWait, orderId });
+          }
+          return done(await proposeChange(strapi, context, sale, nextSale, { kind, reason, lines }, author, missing));
+        }
+        if (kind === "remove" && missing.length) {
+          records = effective;
+          moves = stockMoves(records);
+          await saveMissingStock(strapi, approval, remaining.filter((item) => item.quantity > 0));
+        }
+        if (kind === "add") {
+          for (const record of records) {
+            record.line = lineAt(nextLines, record.position);
+            nextBase[record.position - 1] = { ...record.line, added: true };
+          }
+        }
       }
       const { moved, shortages } = await moveRecordStock(
         moves ?? stockMoves(records),
@@ -559,8 +617,12 @@ const changeOrderItems = async (
             [orders.columns.originalItems]: JSON.stringify(nextBase),
           }),
         });
+      if (nextSale) await commitPricing(strapi, context, nextSale);
       await insertRecords(trx, changes, orderId, records, author);
-      await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
+      await recordChange(strapi, context, "items", "command", { content: true, accepting: Boolean(approval) });
+      const refresh = strapi.service(ORDER_REFRESH_UID);
+      if (approval) await refresh.schedule(context, orderId, { proposal: true });
+      else await refresh.record(trx, orderId);
       await publishStockMove(strapi, {
         trx, onCommit,
         reason: PUBLICATION_REASON,
@@ -601,6 +663,8 @@ const consumeOrderStock = async (strapi, orderId, { at } = {}) => {
     if (row[orders.columns.orderStatus] === CANCELLED_STATUS) {
       return { unmatched: [], zeroed: [] };
     }
+    const refusal = await currentSale(strapi, context) && await basketRefusal(strapi, context);
+    if (refusal) return { refusal };
     const lines = listOf(row[orders.columns.order]) ?? [];
     const outcomes = new Map();
     const items = lines
@@ -647,7 +711,7 @@ const consumeOrderStock = async (strapi, orderId, { at } = {}) => {
     return { unmatched, zeroed };
   });
   if (result === null) throw new Error(`Order ${orderId} was not found`);
-  return { unmatched: result.unmatched, zeroed: result.zeroed };
+  return result;
 };
 
 const loadOrderView = async (strapi, orderId, db = strapi.db.connection) => {
@@ -678,6 +742,11 @@ const orderViewOf = async (strapi, { id, order, originalItems }, db) => {
       price: Number(line?.price) || 0,
       discount: Number(line?.discount) || 0,
       ...(line?.promoPricing && { promoPricing: line.promoPricing }),
+      ...(line?.salePricing && { salePricing: line.salePricing }),
+      ...(now?.packingPending && { packingPending: true }),
+      ...(now?.salePricing && { currentPricing: {
+        price: now.price, discount: now.discount, salePricing: now.salePricing, promoPricing: now.promoPricing,
+      } }),
       originalQuantity: quantityOf(line),
       quantity: quantityOf(now),
       removed,

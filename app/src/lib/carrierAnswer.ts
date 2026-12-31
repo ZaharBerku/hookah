@@ -21,7 +21,7 @@ export const createCarrierAnswer = (cacheControl: string) => {
     windowMs: 10 * 60 * 1000
   });
 
-  return async (lookup: CarrierLookup) => {
+  return async (lookup: CarrierLookup, cache = cacheControl) => {
     const limit = rateLimiter.check(await getClientIp());
     if (!limit.allowed) {
       return NextResponse.json(
@@ -49,7 +49,7 @@ export const createCarrierAnswer = (cacheControl: string) => {
       // The carrier reports its own failures with status 200.
       if (answer?.success === true) {
         return NextResponse.json(answer, {
-          headers: { "Cache-Control": cacheControl }
+          headers: { "Cache-Control": cache }
         });
       }
       console.error(

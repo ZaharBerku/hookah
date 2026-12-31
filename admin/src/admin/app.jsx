@@ -1,7 +1,9 @@
+import { orderTranslations } from "./order-translations";
 import { installOrderSave } from "./OrderSave";
 import { installVersionedActions } from "./compatibility/VersionedActions";
 import { UsagePanel, installOwnerReview } from "./compatibility/UsagePanel";
-import { ArrowClockwise } from "@strapi/icons";
+import { ArrowClockwise, User } from "@strapi/icons";
+import { message as customerMessage, translations as customerTranslations } from "./customers/translations.mjs";
 import { StorefrontPanel } from "./storefront/StorefrontPanel";
 import { OwnStockPanel } from "./supplier-watch/OwnStockPanel";
 import { PriceRulePanel } from "./supplier-watch/PriceRulePanel";
@@ -15,9 +17,11 @@ const translations = Object.fromEntries(
     locale,
     {
       ...messages,
+      ...orderTranslations[locale],
       ...warmTranslations[locale],
       ...ownStockTranslations[locale],
       ...priceRuleTranslations[locale],
+      ...customerTranslations[locale],
     },
   ])
 );
@@ -28,6 +32,13 @@ export default {
     translations,
   },
   register(app) {
+    app.addMenuLink({
+      to: "customers",
+      icon: User,
+      intlLabel: customerMessage("title"),
+      permissions: [{ action: "admin::customer-account.read" }],
+      Component: () => import("./customers/CustomersPage"),
+    });
     app.customFields.register({
       name: "document-picker",
       type: "string",

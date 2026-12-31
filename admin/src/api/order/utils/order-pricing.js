@@ -2,7 +2,7 @@
 
 const { errors } = require("@strapi/utils");
 const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("./order-limits");
-const { NO_PROMO_CATEGORIES, costTerms, costOrderItems, costQuote } = require("./order-cost");
+const { costTerms, costOrderItems, costQuote } = require("./order-cost");
 
 const PRODUCT_UID = "api::product.product";
 const PROMOCODE_UID = "api::promocode.promocode";
@@ -27,6 +27,7 @@ const ERROR_CODES = {
   promocodeMinimum: "PROMOCODE_MIN_AMOUNT",
   promocodeChanged: "PROMOCODE_CHANGED",
   stockBusy: "STOCK_BUSY",
+  dispatchBlocked: "ORDER_DISPATCH_BLOCKED",
   orderLimit: "ORDER_LIMIT",
 };
 
@@ -304,10 +305,8 @@ const percentQuote = (promo) => ({
 
 const buildOrderItems = (items, promocode) =>
   items.map(({ product, quantity }) => {
-    const noPromo = NO_PROMO_CATEGORIES.has(product.category?.name);
-    const productDiscount = noPromo ? 0 : Number(product.discount) || 0;
-    const applyPromocode =
-      !noPromo && promocode && promocode.categories.has(product.category?.name);
+    const productDiscount = Number(product.discount) || 0;
+    const applyPromocode = promocode?.categories.has(product.category?.name);
     return {
       id: product.id,
       compositeId: product.compositeId,
@@ -320,14 +319,14 @@ const buildOrderItems = (items, promocode) =>
     };
   });
 
-const priceAddedItems = async (strapi, requested, row, orders, trx) => {
+const availableItems = async (strapi, requested, row, orders, sale, { checkStock = true } = {}) => {
   const terms = parseOrderItems(row[orders.columns.promoTerms]);
   const { rows, matches } = await matchItems(strapi, requested, {
-    canUseOdId: ({ compositeId }) => !/x\d+$/i.test(compositeId),
-    lock: Boolean(terms),
+    canUseOdId: ({ compositeId }) => !sale && !/x\d+$/i.test(compositeId),
+    lock: Boolean(terms || sale),
   });
   const productProblems = matches
-    .filter(({ product }) => !product)
+    .filter(({ product, item }) => !product || (sale && product.odId !== item.odId))
     .map(({ item, unpublished, ambiguous }) => ({
       compositeId: item.compositeId,
       code: unpublished ? "unpublished" : ambiguous ? "ambiguous" : "missing",
@@ -335,6 +334,25 @@ const priceAddedItems = async (strapi, requested, row, orders, trx) => {
   if (productProblems.length) return { productProblems };
 
   const products = matches.map(({ product, item }) => ({ product, quantity: item.quantity }));
+  if (sale && checkStock) {
+    const totals = new Map();
+    for (const { product, quantity } of products) {
+      const count = (totals.get(product.compositeId)?.quantity ?? 0) + quantity;
+      totals.set(product.compositeId, { product, quantity: count });
+    }
+    const short = findShortItems(rows, [...totals.values()]);
+    if (short.length) return { productProblems: short.map(({ compositeId }) => ({ compositeId, code: "short" })) };
+  }
+  return { rows, products, terms };
+};
+
+const priceAddedItems = async (strapi, requested, row, orders, trx, sale) => {
+  const { rows, products, terms, productProblems } = await availableItems(strapi, requested, row, orders, sale);
+  if (productProblems) return { productProblems };
+  if (sale) {
+    const { addedPricing } = require("../../../order-portal/pricing");
+    return addedPricing(strapi, trx, products, rows, sale);
+  }
   if (terms) {
     const items = await costOrderItems(strapi, trx, products, rows, buildOrderItems(products), terms);
     return { items };
@@ -369,34 +387,37 @@ const shortageError = (shortages, message) =>
     message
   );
 
-const priceOrder = async (strapi, name, rawItems, { preview = false, trx } = {}) => {
+const priceOrder = async (strapi, name, rawItems, { preview = false, trx, personal = false } = {}) => {
   const options = { preview, lock: Boolean(trx), confirming: !preview && rawItems?.[0]?.promoQuoteId !== undefined };
-  const { items, rows } = await resolveItems(strapi, rawItems, options);
+  const { items, rows } = await resolveItems(strapi, rawItems, personal && trx ? { ...options, preview: false } : options);
+  if (personal && trx) {
+    const shortages = findShortItems(rows, items);
+    if (shortages.length) throw outOfStockError(shortages);
+  }
   const amount = items.reduce(
-    (sum, { product, quantity }) =>
-      NO_PROMO_CATEGORIES.has(product.category?.name)
-        ? sum
-        : sum + Math.floor(Number(product.price) * quantity),
+    (sum, { product, quantity }) => sum + Math.floor(Number(product.price) * quantity),
     0
   );
-  const promo = await resolvePromocode(strapi, name, amount, options);
+  const promo = personal && !name ? null : await resolvePromocode(strapi, name, amount, options);
+  if (personal) return { items, rows, promo };
   if (!promo?.usePurchasePrice) {
     const discount = Number(promo?.discount) || 0;
     const order = buildOrderItems(items, promo && { discount, categories: promocodeCategories(promo) });
-    return { order, discount, quote: promo ? percentQuote(promo) : null };
+    return { order, discount, promo, quote: promo ? percentQuote(promo) : null };
   }
   const regular = buildOrderItems(items);
   const terms = costTerms(strapi, promo);
   const order = await costOrderItems(strapi, trx ?? strapi.db.connection, items, rows, regular, terms);
-  return { order, terms, discount: 0, quote: costQuote(promo, terms, items, regular, order) };
+  return { order, terms, promo, discount: 0, quote: costQuote(promo, terms, items, regular, order) };
 };
 
 const quotePromocode = async (strapi, input) =>
   (await priceOrder(strapi, input?.name, input?.items, { preview: true })).quote;
 
-const prepareOrderData = async (strapi, data, trx) => {
+const prepareOrderData = async (strapi, data, trx, pricing) => {
   validateFields(data);
-  const { quote, order, terms, discount } = await priceOrder(strapi, data.promocode, data.order, { trx });
+  if (pricing) return pricing(data, trx);
+  const { quote, order, terms, discount, promo } = await priceOrder(strapi, data.promocode, data.order, { trx });
   if (data.order[0].promoQuoteId !== quote?.quoteId || data.order.slice(1).some((item) => item.promoQuoteId !== undefined)) {
     throw changedPromocode();
   }
@@ -404,11 +425,17 @@ const prepareOrderData = async (strapi, data, trx) => {
   data.promocode = data.promocode || null;
   data.promocodeDiscount = discount;
   data.promoTerms = terms ?? null;
+  if (data.checkoutVersion === 2 && promo) {
+    data.promocodeSnapshot = {
+      name: promo.name, minAmount: Number(promo.minAmount || 0), discount,
+      categories: [...promocodeCategories(promo)], ...(terms && { quoteId: quote.quoteId }),
+    };
+  }
   data.stockReserved = false;
 };
 
 module.exports = {
-  PRODUCT_UID, NO_PROMO_CATEGORIES, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
+  PRODUCT_UID, MAX_ORDER_ITEMS, MAX_ITEM_QUANTITY, MAX_COMPOSITE_ID_LENGTH, ERROR_CODES,
   toInteger, invalidOrder, validateColumnLimits, normalizeItems, parseOrderItems, describeItems, shortageError,
-  priceAddedItems, prepareOrderData, quotePromocode,
+  availableItems, priceAddedItems, prepareOrderData, quotePromocode, priceOrder, buildOrderItems,
 };

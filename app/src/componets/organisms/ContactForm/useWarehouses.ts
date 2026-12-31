@@ -1,7 +1,6 @@
 "use client";
 
-import debounce from "debounce";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { OptionsType } from "@/utils/types";
 
@@ -22,17 +21,25 @@ const IDLE: WarehouseState = { status: "idle", options: [], query: null };
 export const WAREHOUSE_SEARCH_DELAY = 400;
 
 const useWarehouses = (
-  fetchWarehouses: (query: WarehouseQuery) => Promise<OptionsType[]>
+  fetchWarehouses: (
+    query: WarehouseQuery,
+    signal: AbortSignal
+  ) => Promise<OptionsType[]>
 ) => {
   const [state, setState] = useState<WarehouseState>(IDLE);
   const latest = useRef(0);
+  const pending = useRef<AbortController | null>(null);
+  const timeout = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastQuery = useRef<WarehouseQuery | null>(null);
   const fetcher = useRef(fetchWarehouses);
-  fetcher.current = fetchWarehouses;
+  useEffect(() => {
+    fetcher.current = fetchWarehouses;
+  }, [fetchWarehouses]);
 
   const run = useCallback(async (query: WarehouseQuery, id: number) => {
     try {
-      const options = await fetcher.current(query);
+      pending.current = new AbortController();
+      const options = await fetcher.current(query, pending.current.signal);
       if (id === latest.current) setState({ status: "ready", options, query });
     } catch {
       if (id === latest.current) {
@@ -41,14 +48,18 @@ const useWarehouses = (
     }
   }, []);
 
-  const runLater = useMemo(() => debounce(run, WAREHOUSE_SEARCH_DELAY), [run]);
+  const cancel = useCallback(() => {
+    pending.current?.abort();
+    if (timeout.current !== null) clearTimeout(timeout.current);
+    timeout.current = null;
+  }, []);
 
   useEffect(
     () => () => {
       latest.current += 1;
-      runLater.clear();
+      cancel();
     },
-    [runLater]
+    [cancel]
   );
 
   const load = useCallback(
@@ -56,24 +67,28 @@ const useWarehouses = (
       const query = { settlementRef, search: search.trim() };
       const id = ++latest.current;
       lastQuery.current = query;
-      runLater.clear();
+      cancel();
       setState((previous) => ({
         status: "loading",
         options: previous.options,
         query
       }));
-      if (query.search) runLater(query, id);
+      if (query.search)
+        timeout.current = setTimeout(
+          () => void run(query, id),
+          WAREHOUSE_SEARCH_DELAY
+        );
       else void run(query, id);
     },
-    [run, runLater]
+    [run, cancel]
   );
 
   const reset = useCallback(() => {
     latest.current += 1;
     lastQuery.current = null;
-    runLater.clear();
+    cancel();
     setState(IDLE);
-  }, [runLater]);
+  }, [cancel]);
 
   const retry = useCallback(() => {
     const query = lastQuery.current;

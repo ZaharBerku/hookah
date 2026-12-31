@@ -6,7 +6,6 @@ const PRODUCT = "api::product.product";
 const POD = "api::pod.pod";
 const DEVICE_MESSAGE = "Pod devices need battery, power and cartridge volume before publishing.";
 const CARTRIDGE_MESSAGE = "Pod cartridges need resistance, volume and a compatible series before publishing.";
-const DISCOUNT_MESSAGE = "Pod products cannot have a discount.";
 
 const refusedWith = (message, path) => (error) => {
   assert.equal(error.name, "ValidationError", error.stack);
@@ -152,23 +151,17 @@ describe("pod products on PostgreSQL", { skip: SKIP_REASON }, () => {
     assert.equal((await publishedRows(draft.documentId)).length, 1);
   });
 
-  test("a pod product cannot carry a discount", async () => {
+  test("a pod product can be published with a discount", async () => {
     const full = await createPod({ name: "Discount pod", batteryMah: 800, powerW: 15, cartridgeMl: 2 });
     const discounted = { pod: full.documentId, discount: "10" };
 
-    await assert.rejects(
-      createProduct("Discounted pod", discounted, "published"),
-      refusedWith(DISCOUNT_MESSAGE, ["discount"])
-    );
-    assert.equal(await strapi.db.query(PRODUCT).count({ where: { name: "Discounted pod" } }), 0);
+    const created = await createProduct("Discounted pod", discounted, "published");
+    assert.equal(Number((await publishedRows(created.documentId))[0].discount), 10);
 
     const draft = await createProduct("Later discounted pod", { pod: full.documentId });
     await products().update({ documentId: draft.documentId, locale: "uk", data: { discount: "10" } });
-    await assert.rejects(
-      products().publish({ documentId: draft.documentId, locale: "uk" }),
-      refusedWith(DISCOUNT_MESSAGE, ["discount"])
-    );
-    assert.deepEqual(await publishedRows(draft.documentId), []);
+    await products().publish({ documentId: draft.documentId, locale: "uk" });
+    assert.equal(Number((await publishedRows(draft.documentId))[0].discount), 10);
 
     const hookah = await createProduct(
       "Discounted hookah",

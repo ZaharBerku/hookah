@@ -8,13 +8,26 @@ import { useStores } from "@/hooks";
 import { useCheckoutReadMessages } from "@/hooks/useCheckoutReadMessages";
 
 export const PromocodeField = observer(
-  ({ disabled = false }: { disabled?: boolean }) => {
+  ({
+    disabled = false,
+    lookup = false
+  }: {
+    disabled?: boolean;
+    lookup?: boolean;
+  }) => {
     const { cart } = useStores();
     const { promo } = cart;
     const t = useTranslations("Button.Promocode");
     const tCheckout = useTranslations("CheckOut");
     const messages = useCheckoutReadMessages();
     const active = Boolean(promo.quote);
+    const price = cart.personal?.quote;
+    const excluded =
+      promo.cost &&
+      price &&
+      (price.choice === "ordinary" ||
+        (price.choice === "personal" &&
+          (price.excludesCostCode || !price.canSubmit)));
     const stock = promo.error === "OUT_OF_STOCK";
     const error =
       promo.error === "PROMOCODE_INVALID"
@@ -35,7 +48,7 @@ export const PromocodeField = observer(
       !cart.hasUnavailableItems;
 
     return (
-      <div className="flex flex-col gap-2">
+      <div className="ph-no-capture flex flex-col gap-2">
         <Field
           value={promo.input}
           onChange={(event) => promo.edit(event.target.value)}
@@ -48,8 +61,8 @@ export const PromocodeField = observer(
           autoComplete="off"
           maxLength={100}
           disabled={disabled}
-          isError={Boolean(error)}
-          helperText={error}
+          isError={!lookup && Boolean(error)}
+          helperText={lookup ? "" : error}
           placeholder={t("placeholder")}
           classes={{
             containerInput: clsx("gap-3 pr-0 !rounded-md", {
@@ -80,15 +93,19 @@ export const PromocodeField = observer(
           <div className="flex flex-wrap items-center justify-between gap-x-3 text-sm">
             <span
               role="status"
-              className={active ? "text-sour-text" : "text-black"}
+              className={active && !excluded ? "text-sour-text" : "text-black"}
             >
-              {active
-                ? t("activated")
-                : stock
-                  ? messages.stock
-                  : promo.checking || cart.refreshing
-                    ? messages.checking
-                    : !error && messages.applyOrRemove}
+              {lookup
+                ? null
+                : excluded
+                  ? messages.inactiveCode
+                  : active
+                    ? t("activated")
+                    : stock
+                      ? messages.stock
+                      : promo.checking || cart.refreshing
+                        ? messages.checking
+                        : !error && messages.applyOrRemove}
             </span>
             <Button
               type="button"

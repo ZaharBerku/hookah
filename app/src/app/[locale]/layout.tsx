@@ -23,6 +23,7 @@ import { CategoryLogosProvider } from "@/lib/categoryLogosContext";
 import { ApolloWrapper } from "@/lib/client";
 import { pickClientMessages } from "@/lib/clientMessages";
 import { LIST_VIEW_SCRIPT } from "@/lib/listView";
+import { accountEnabled, orderPortalEnabled } from "@/lib/strapi";
 import { getLocale } from "@/utils/helpers";
 import { locales } from "@/utils/navigation";
 import { SITE_NAME, SITE_OPEN_GRAPH_IMAGES } from "@/utils/seo/openGraph";
@@ -60,13 +61,17 @@ export default async function RootLayout(
                   <RootHeader isCloseBanner={isCloseBanner} />
                   <RootMain>{children}</RootMain>
                   <CatalogPanel />
-                  <SidebarPanel isCloseBanner={isCloseBanner} />
+                  <SidebarPanel
+                    isCloseBanner={isCloseBanner}
+                    account={accountEnabled()}
+                    orders={orderPortalEnabled()}
+                  />
                 </MenuOpenProvider>
               </CategoryLogosProvider>
               <RootFooter params={params} />
               <BottomNav />
               <SearchSheet />
-              <Modals />
+              <Modals account={accountEnabled() && orderPortalEnabled()} />
               <Toaster />
             </div>
           </ApolloWrapper>

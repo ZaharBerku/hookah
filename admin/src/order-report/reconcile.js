@@ -32,10 +32,11 @@ const kyivClock = (date) => {
 
 const ordersToReconcile = async (strapi, since) => {
   const db = strapi.db.connection;
-  const orders = getTable(strapi, ORDER_UID, ["createdAt", "updatedAt", "orderStatus"]);
-  const { createdAt, updatedAt, orderStatus } = orders.columns;
-  const candidates = tableOf(db, orders)
-    .where((query) => query.where(createdAt, ">=", since).orWhere(updatedAt, ">=", since));
+  const orders = getTable(strapi, ORDER_UID, ["createdAt", "updatedAt", "orderStatus", "deliveryLossChangedAt"]);
+  const { createdAt, updatedAt, orderStatus, deliveryLossChangedAt } = orders.columns;
+  // A delivery loss keeps its own change time and leaves the order's update time alone.
+  const candidates = tableOf(db, orders).where((query) =>
+    query.where(createdAt, ">=", since).orWhere(updatedAt, ">=", since).orWhere(deliveryLossChangedAt, ">=", since));
   if (trackingConfig(strapi).mode === "live" && await db.schema.hasTable(TRACKING)) {
     const tracked = db(TRACKING).select("order_id");
     candidates.orWhere((query) => query.whereIn(orderStatus, ACTIVE).whereIn("id", tracked));
@@ -79,11 +80,15 @@ const reconcileOrders = async (
     if (index > 0 && pauseMs > 0) await sleep(pauseMs);
     try {
       const result = await syncOrderToSheet(strapi, client, id);
+      if (result.income === "deferred") {
+        summary.deferred = (summary.deferred ?? 0) + 1;
+        continue;
+      }
       summary[changed(result) ? "synced" : "unchanged"] += 1;
       failedInRow = 0;
     } catch (error) {
       summary.failed += 1;
-      failedInRow += 1;
+      if (error?.code !== "REPORT_LAYOUT") failedInRow += 1;
       strapi.log.error(`Order report reconcile: order ${id} failed: ${errorMessage(error)}`);
       if (failedInRow >= MAX_CONSECUTIVE_FAILURES) {
         strapi.log.error(`Order report reconcile stopped after ${failedInRow} failed orders in a row`);

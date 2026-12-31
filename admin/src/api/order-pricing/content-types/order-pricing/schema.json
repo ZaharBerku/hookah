@@ -1,0 +1,18 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_pricings",
+  "info": { "singularName": "order-pricing", "pluralName": "order-pricings", "displayName": "Order Pricing" },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "indexes": [{ "name": "order_pricings_order_document_id_idx", "columns": ["order_document_id"] }],
+  "attributes": {
+    "saleKey": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "orderDocumentId": {"type": "string", "required": true, "private": true},
+    "contentRevision": {"type": "integer", "required": true, "private": true},
+    "quote": {"type": "json", "required": true, "private": true},
+    "privateTerms": {"type": "json", "required": true, "private": true}
+  }
+}

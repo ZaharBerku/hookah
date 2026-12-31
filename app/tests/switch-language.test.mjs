@@ -4,7 +4,10 @@ import { test } from "node:test";
 
 import { createLoader, src } from "./support/load-tsx.mjs";
 
-const switchToRu = (t, { alternate, blog = false, pathname, search = "" }) => {
+const switchToRu = (
+  t,
+  { alternate, blog = false, pathname, search = "", variant }
+) => {
   const calls = [];
   const originalDocument = globalThis.document;
   const originalWindow = globalThis.window;
@@ -36,9 +39,10 @@ const switchToRu = (t, { alternate, blog = false, pathname, search = "" }) => {
       useRouter: () => ({ replace: (...args) => calls.push(args) })
     }
   })(join(src, "componets/molecules/SwitchLanguage/index.tsx"));
-  const buttons = SwitchLanguage({}).props.children.props.children.props
-    .children;
-  buttons.find(({ props }) => props.lang === "ru").props.onClick();
+  const view = SwitchLanguage({ variant });
+  const group =
+    variant === "segmented" ? view : view.props.children.props.children;
+  group.props.children.find(({ props }) => props.lang === "ru").props.onClick();
   return calls;
 };
 
@@ -85,5 +89,30 @@ test("a search with square brackets is dropped so the pathname compiler cannot f
       search: "?filter[brand]=x"
     }),
     [["/hookah/brand", { locale: "ru" }]]
+  );
+});
+
+test("the sign-in page keeps only a checked way back in the other language", (t) => {
+  for (const variant of ["inline", "segmented"])
+    for (const [search, address] of [
+      ["?returnTo=/uk/cart/checkout", "/account?returnTo=%2Fcart%2Fcheckout"],
+      [
+        "?email=a%40example.test&returnTo=%2Fuk%2Fhookah%3Ffilter%5Bbrand%5D%3Dx%26page%3D2",
+        "/account?returnTo=%2Fhookah%3Ffilter%255Bbrand%255D%3Dx%26page%3D2"
+      ],
+      ["?email=a%40example.test", "/account"],
+      ["?returnTo=//evil.test", "/account"],
+      ["?returnTo=//", "/account"],
+      ["?returnTo=/uk/cart&returnTo=/uk", "/account"],
+      ["", "/account"]
+    ])
+      assert.deepEqual(
+        switchToRu(t, { pathname: "/account", search, variant }),
+        [[address, { locale: "ru" }]],
+        variant + search
+      );
+  assert.deepEqual(
+    switchToRu(t, { pathname: "/account/profile", search: "?returnTo=/uk" }),
+    [["/account/profile", { locale: "ru" }]]
   );
 });

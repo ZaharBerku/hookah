@@ -7,7 +7,9 @@ const { decisionQueries, hasNewerDecision, newerPaymentWhere } = require("./orde
 const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stock");
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
 const { updateOrderStatus } = require("./order-status");
+const { recordChange } = require("../../../order-portal/events");
 const { applyPayment } = require("./order-payment");
+const { applyDeliveryLoss, isDeliveryLoss } = require("./order-delivery-loss");
 
 const newerPayment = (strapi, order, messageId) =>
   strapi.db.query(ORDER_COMMENT_UID).findOne({ where: newerPaymentWhere(order.id, messageId), select: ["id"] });
@@ -27,6 +29,7 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
   const stock = !reasonOnly && cancelReason === REASON.supplierOut
     ? await consumeOrderStock(strapi, order.id, { at: author.at })
     : { unmatched: [], zeroed: [] };
+  if (stock.refusal) return { outcome: "rejected", refusal: stock.refusal };
   const saved = await updateOrderStatus(strapi, order, reasonOnly ? { cancelReason } : {
     orderStatus: status,
     cancelReason,
@@ -38,7 +41,8 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
     throw new Error("The order status was not saved");
   }
   const reasonStamp = reasonOnly ? { reason: saved.cancelReason, updated: new Date(saved.updatedAt).getTime() } : undefined;
-  return { outcome: "changed", statusSet: status, reasonOnly, reasonStamp, ...stock };
+  const remindLoss = status === STATUS.cancelled && order.orderStatus === STATUS.shipped && !order.deliveryLoss;
+  return { outcome: "changed", statusSet: status, reasonOnly, reasonStamp, remindLoss, ...stock };
 };
 
 const applyItems = async (strapi, order, command, author, matchesPost) => {
@@ -51,6 +55,7 @@ const applyItems = async (strapi, order, command, author, matchesPost) => {
       outcome: "rejected", refusal: "orderCancelled", recovered: Number(order.statusCommentId) === author.commentMessageId,
     };
     case "edited": return { outcome: "rejected", refusal: "itemsEdited" };
+    case "proposed": return { outcome: "proposed" };
     case "stale":
     case "empties":
     case "rejected": return result;
@@ -69,8 +74,9 @@ const applyCommand = async (strapi, context, order, input, state, event) => {
   }
   if (closed) return { outcome: "rejected", refusal: "closedNote", statusSet: "rejected" };
   if (command.type === "payment") {
+    if (isDeliveryLoss(command)) return applyDeliveryLoss(context, order, command, messageId);
     if (await newerPayment(strapi, order, messageId)) return { outcome: "stale" };
-    return applyPayment(context, order, command);
+    return applyPayment(strapi, context, order, command, messageId, author.authorId);
   }
   const items = command.type === "items";
   if (items) {
@@ -117,9 +123,14 @@ const runOrderCommand = async (strapi, orderId, input) => {
     } catch (error) {
       const shortage = error?.details?.code === ERROR_CODES.outOfStock;
       if (!shortage && !(error instanceof errors.ValidationError)) throw error;
-      decision = { outcome: "failed", shortage };
+      decision = error.details?.code === ERROR_CODES.dispatchBlocked
+        ? { outcome: "rejected", refusal: "dispatchHeld", statusSet: "rejected" }
+        : { outcome: "failed", shortage };
     }
-    if (decision.outcome === "payment") await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
+    if (decision.outcome === "payment") {
+      if (!isDeliveryLoss(input.command)) await recordChange(strapi, context, "payment", "command");
+      await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
+    }
     const receipt = randomUUID();
     const applied = ["changed", "same", "items", "payment"].includes(decision.outcome);
     const marked = await strapi.db.query(ORDER_COMMENT_UID).update({

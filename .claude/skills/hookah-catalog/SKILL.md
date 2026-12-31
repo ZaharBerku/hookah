@@ -184,7 +184,7 @@ cancelled after the watch zeroed a product returns its units to stock until the 
   anodized-aluminum, polyacetal, plastic, wood, `diffuser` true if the kit has a diffuser.
 - Tobacco entity: `strength` light/medium/heavy, `tasteChart` `{sour, spicy, freshness, sweetness}`,
   `tastes` and `weights` relations. Coal entity: `type`, `size`, `weight`, `quantity` enums.
-- `country` enum: Ukraine, China, USA, Germany, Turkey, Indonesia. `discount` "0".
+- `country` enum: Ukraine, China, USA, Germany, Turkey, Indonesia. The variant’s `discount` defaults to `"0"`.
 - `likes`: every new product gets a random 1–40, the same number in uk and ru. Most land in single digits
   and 40 is very rare (well under 1%). `import_products.py` draws it as `min(40, 1 + int(expovariate(1/8)))`
   unless the variant sets `likes`. When adding products by hand or with another script, use the same rule,
@@ -277,7 +277,7 @@ A single product is the same with one variant and `"color": null`. For coal/acce
   types `pod-systemy` `l8h0z0f3iulovdam8crr7hp4`, `kartrydzhi` `wse1gjpxak9cv7r4f1nyxb3s`). Entity and component: `pod`
   (`products.pod` / `currentProduct.pod`). Spec `type` (documentId) is required: `pod-systemy` (devices) or `kartrydzhi`
   (cartridges). One spec per type: also set `typeSlug` to `pod-systemy` or `kartrydzhi`; `--check` rejects a spec whose
-  entities do not match it, or an invalid enum value or discount.
+  entities do not match it or contain an invalid enum value.
 - Brands: `elf-bar`, `lost-vape`, `vaporesso`. Create a missing brand by checklist A and connect it to the `pod`
   category AND to the `pod-systemy` / `kartrydzhi` types it sells, otherwise its brand page returns 404. Brand texts
   come from the `Pod.Types.<type>.Brands` template, so no per-brand message keys are needed.
@@ -296,11 +296,10 @@ A single product is the same with one variant and `"color": null`. For coal/acce
   50 characters in uk and 51 in ru. Transliteration (`pod`, `pod-sistema`) goes in the text and the slug only.
 - Color variants work as for hookahs: one entity per model, one product per color with `additionalInfo.color`.
   A cartridge has a single variant, `"color": null`.
-- **Discount is always 0.** The script rejects `discount` ≠ 0 for `pod` and writes `"0"`. Pods are never added to
-  promocodes, banners or «Разом купують».
+- Keep pods out of banners and «Разом купують».
 - Photos go on a square canvas (same as other catalog images),
   uploaded under a new name per fix, as in the pitfalls
   above.
 - `descriptionMarkdown` is technical and neutral: no calls to buy, no "best"/"hit", no discounts or promos, no health or
   harm claims, no flavours. Ukrainian law bans promoting e-cigarettes.
-- After import check that no `pod` product has `discount ≠ 0`, then `refresh_storefront`.
+- After import, run `refresh_storefront`.

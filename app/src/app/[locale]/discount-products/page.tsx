@@ -8,7 +8,7 @@ import {
   type ListSearchParams,
   getInitialProductList
 } from "@/lib/productList";
-import { PROMO_LIST_FILTER } from "@/utils/catalog/filters";
+import { DISCOUNT_LIST_FILTER } from "@/utils/catalog/filters";
 import { getLocale } from "@/utils/helpers";
 import { getBreadcrumbProps } from "@/utils/seo/breadcrumbs";
 
@@ -26,13 +26,12 @@ export default async function DiscountProducts(props: {
     namespace: "DiscountProducts"
   });
 
-  const defaultFilter = { discount: { gt: 1 }, ...PROMO_LIST_FILTER };
   const initialList = await getInitialProductList({
     locale: params.locale,
     searchParams,
     query: GET_DISCOUNT_PRODUCTS_QUERY,
     path: "discount-products",
-    defaultFilter
+    defaultFilter: DISCOUNT_LIST_FILTER
   });
 
   const breadcrumbs = await getBreadcrumbProps(params.locale, [
@@ -50,7 +49,7 @@ export default async function DiscountProducts(props: {
           breadcrumbs
         )}
         quary={GET_DISCOUNT_PRODUCTS_QUERY}
-        defaultFilter={defaultFilter}
+        defaultFilter={DISCOUNT_LIST_FILTER}
         initialList={initialList}
         defaultPageFilter="category"
       />

@@ -1,6 +1,7 @@
 import createMiddleware from "next-intl/middleware";
 import { type NextRequest, NextResponse } from "next/server";
 
+import { forwardAnalytics } from "@/lib/analyticsForwarding";
 import { articleRedirect } from "@/lib/articleRedirect";
 import { isCachedListingPath, serveCachedListing } from "@/lib/cachedListing";
 import { headRequest } from "@/lib/headRequest";
@@ -27,6 +28,7 @@ export default async function middleware(request: NextRequest) {
     return new NextResponse(null, { status: 404 });
   }
   return (
+    forwardAnalytics(request) ??
     selectionRedirect(request) ??
     removedCatalog(request) ??
     (await productRedirect(request)) ??
@@ -37,6 +39,12 @@ export default async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // Internationalized pathnames, and direct requests for cached copies under any locale
-  matcher: ["/", "/(ru|uk)/:path*", "/:locale/cached-listing/:path*"]
+  // Internationalized pathnames, direct requests for cached copies under any locale,
+  // and the analytics rewrites, which ignore the letter case unlike a matcher
+  matcher: [
+    "/",
+    "/(ru|uk)/:path*",
+    "/:locale/cached-listing/:path*",
+    "/([iI][nN][gG][eE][sS][tT])/:path*"
+  ]
 };

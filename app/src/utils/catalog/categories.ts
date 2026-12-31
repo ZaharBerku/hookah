@@ -7,8 +7,6 @@ export const CATALOG_CATEGORIES = [
   "pod"
 ] as const;
 
-export const NO_PROMO_CATEGORIES = ["pod"] as const;
-
 export type CatalogCategory = (typeof CATALOG_CATEGORIES)[number];
 
 export type ListingNamespace = "Coal" | "Accessory" | "Bong" | "Pod";

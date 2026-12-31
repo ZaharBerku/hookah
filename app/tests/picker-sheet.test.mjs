@@ -13,7 +13,7 @@ const loadPicker = (file) => {
     ...runner.react,
     forwardRef: (render) => (props) => render(props, null)
   };
-  const module = createLoader({
+  const picker = createLoader({
     react,
     "react/jsx-runtime": { jsx: element, jsxs: element, Fragment: "Fragment" },
     "next-intl": { useTranslations: () => (key) => key },
@@ -27,7 +27,7 @@ const loadPicker = (file) => {
   return (name, props) => {
     const nodes = [];
     walk(
-      runner.render(() => module[name](props)),
+      runner.render(() => picker[name](props)),
       (node) => nodes.push(node)
     );
     return nodes;
@@ -66,6 +66,7 @@ test("the sheet is a labelled dialog with the leading row above the options", ()
   const [title] = of(nodes, "h2");
   assert.equal(modal.props.open, true);
   assert.equal(modal.props.labelledBy, title.props.id);
+  assert.match(modal.props.classes.wrapper, /\bph-no-capture\b/);
 
   const rows = of(nodes, "button").filter(
     (button) => !button.props["aria-label"]
@@ -177,4 +178,20 @@ test("the field button is named by its label and value and opens the sheet", () 
   assert.match(others[0].props.className, /\bh-11 w-11\b/);
   others[0].props.onClick();
   assert.deepEqual(calls, ["open", "clear"]);
+});
+
+test("the branch button describes both the required field and the map result", () => {
+  const render = loadPicker("PickerField.tsx");
+  const nodes = render("PickerField", {
+    label: "Branch",
+    value: "",
+    helperText: "Required",
+    "aria-describedby": "map-result"
+  });
+  const [button] = of(nodes, "button");
+  const helper = of(nodes, "span").at(-1);
+  assert.deepEqual(button.props["aria-describedby"].split(" "), [
+    helper.props.id,
+    "map-result"
+  ]);
 });

@@ -4,6 +4,11 @@ const {
   reserveStockForOrder,
   syncOrderUpdate,
 } = require("../../utils/order-stock");
+const { protectedFields } = require("../../../../order-portal/events");
+const { orderAmounts } = require("../../utils/order-amounts");
+const { indexOrder } = require("../../../../customer-account/order-index");
+const { enabled, portalCall, submission, PortalError } = require("../../../../order-portal/types");
+const { invalidOrder } = require("../../utils/order-pricing");
 const { enforceOrderLimit } = require("../../utils/order-limit");
 const { commandWillRefresh } = require("../../utils/order-status");
 const { ORDER_REFRESH_UID } = require("../../utils/order-domain");
@@ -17,6 +22,9 @@ const dropPaymentMarks = (data) => {
   delete data.paid;
   delete data.refund;
   delete data.refundAmount;
+  delete data.deliveryLoss;
+  delete data.deliveryLossChangedAt;
+  delete data.deliveryLossMessageId;
 };
 
 const syncTracking = async (trx, orderId, previous, data) => {
@@ -33,13 +41,25 @@ module.exports = {
   async beforeCreate(event) {
     const { data } = event.params;
     if (data) {
+      if (!submission.getStore()) {
+        for (const field of protectedFields) delete data[field];
+        if (data.idempotencyKey?.startsWith("v2.") || data.requestHash?.startsWith("v2.")) throw invalidOrder();
+      }
       delete data.originalItems;
       delete data.notifyDelivery;
       delete data.cancelReason;
       dropPaymentMarks(data);
     }
-    await prepareOrderData(strapi, data);
-    await enforceOrderLimit(strapi, data);
+    await portalCall.run(true, () => enforceOrderLimit(strapi, data));
+    const context = submission.getStore();
+    await prepareOrderData(strapi, data, context?.pricing);
+    const checkout = context?.checkout;
+    if (checkout && !context.pricing) {
+      const { amountWithDiscount } = orderAmounts(data.order);
+      if (amountWithDiscount !== checkout.expectedTotal) {
+        throw new PortalError(409, "TOTAL_CHANGED", { expectedTotal: amountWithDiscount });
+      }
+    }
   },
   async afterCreate(event) {
     const { result } = event;
@@ -59,15 +79,22 @@ module.exports = {
       }
       throw error;
     }
+    if (!submission.getStore() && enabled(strapi)) {
+      await strapi.db.savepoint(() => indexOrder(result, strapi)).catch(() =>
+        strapi.log.warn("Order search index update deferred")
+      );
+    }
     queueOrderReport(strapi, result.id);
     queueActiveRefresh(strapi);
   },
   async beforeUpdate(event) {
     const { where, data } = event.params;
     if (!data) return;
+    for (const field of protectedFields) delete data[field];
+    delete data.idempotencyKey;
+    delete data.requestHash;
     delete data.stockReserved;
     delete data.originalItems;
-    delete data.promoTerms;
     delete data.notifyClaimedAt;
     delete data.notifyDelivery;
     dropPaymentMarks(data);

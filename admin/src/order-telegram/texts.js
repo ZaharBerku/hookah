@@ -30,6 +30,15 @@ const retryWarning = (change) =>
   `Не вдалося підтвердити ${change}. Бот може повторити спробу автоматично. Не надсилай команду ще раз. Зачекай і перевір замовлення в адмінці.`;
 
 const REPLIES = {
+  dispatchHeld:
+    "Перевір пакування, згоду, комплектацію й оплату в картці. До передачі зніми помилкову ТТН. " +
+    "Якщо посилку вже передали, звір відправлення з менеджером.\n" +
+    "До передачі й без ТТН зв’яжися з покупцем. Помилкову пропозицію він може відхилити в кабінеті. " +
+    "Відмова не усуває нестачу. Погодь із покупцем пропозицію без відсутніх позицій.",
+  basketTracked: "До замовлення вже додано ТТН. Якщо вона помилкова й посилку ще не передали, зніми ТТН і запропонуй зміну знову.",
+  basketDispatched: "Після відправлення склад і залишки не змінюємо. Звір замовлення з менеджером.",
+  orderDone: "Замовлення вже виконано. Склад і залишки не змінено. Питання щодо повернення узгодь із менеджером.",
+  proposed: "Покупець побачить пропозицію в кабінеті. Склад замовлення зміниться після його згоди.",
   edited: "Команду не виконано, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
   stale: "Команду не виконано. Є новіше рішення щодо замовлення. Перевір його й за потреби надішли нову команду.",
   notAdmin: "Статус можуть міняти лише адміни групи.",
@@ -52,13 +61,69 @@ const REPLIES = {
 };
 
 const PAYMENT_EMOJI = { paid: "💳", refund: "💸" };
+const PROPOSAL_LABELS = {
+  pending: "Чекаємо згоди",
+  reconcile: "Звір відправлення",
+  declined: "Зміну відхилено",
+  changeRequested: "Покупець просить змінити замовлення",
+  accepted: "Зміну погоджено",
+  superseded: "Пропозиція застаріла",
+  unavailable: "Зміна недоступна",
+};
+for (const [state, label] of Object.entries(PROPOSAL_LABELS)) {
+  PROPOSAL_LABELS[state + "Shortage"] = label + " · бракує товару";
+}
+const proposalLabel = (state, compact = false) => {
+  const label = Object.hasOwn(PROPOSAL_LABELS, state) ? PROPOSAL_LABELS[state] : null;
+  return compact ? label?.replace(PROPOSAL_LABELS.changeRequested, "Запит на зміну") : label;
+};
+
+const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+(?:\.\d{1,2})?) грн/g;
+const DISCOUNTED_AMOUNT_LINE =
+  /💵 <b>Загальна сума зі знижкою:<\/b> (\d+(?:\.\d{1,2})?) грн/g;
+
 const PAYMENT_HEADER = {
+  verify: "звір оплату",
+  received: (amount) => `💳 ${amount} грн`,
+  refundDue: (amount) => `повернути ${amount} грн`,
+  due: (amount) => `доплата ${amount} грн`,
+  pending: "суму не погоджено",
+  packingAction: "перевір пакування в картці",
+  noCall: "без дзвінка",
+  contents: "перевір комплектацію",
   paid: `${PAYMENT_EMOJI.paid} оплачено`,
   full: `${PAYMENT_EMOJI.refund} гроші повернуто`,
   partial: (amount) => `${PAYMENT_EMOJI.refund} повернено ${amount} грн`,
 };
 
 const PAYMENT_REPLIES = {
+  verify: (amount) => `Звір оплату. Немає підтвердження на ${amount} грн. Якщо отримали всю суму, напиши 💳. Часткове надходження запиши в картці замовлення.`,
+  verifyFailed: "Не вдалося звірити оплату. Перевір надходження в картці замовлення.",
+  cancelledPayment: "Замовлення скасоване. Оплату не записано.",
+  noPayment: "Для цього замовлення немає запису про оплату. Перевір надходження в картці замовлення.",
+  abovePayment: (total) => `Отримано ${total} грн. Загальна сума повернень не може бути більшою.`,
+  returnBalance: (amount) => `Поверни клієнту решту ${amount} грн. Після повернення напиши 💸.`,
+  pricePending: "Суму ще не погоджено. Оплату не записано.",
+  undoRefundFirst: "Перевір повернення у картці замовлення. Щоб виправити помилкову позначку повернення, напиши 💸 ні.",
+  staleRefund: "Запис не змінено. Надішли суму повернення ще раз у потрібному замовленні й вибери нову команду.",
+  chooseRefund: ({ token, amountKop, dueKop }) => [
+    `Повернення ${amountKop / 100} грн ще не записано. Перевізник не підтвердив рух посилки. Надішли одну команду в цьому обговоренні.`,
+    `За товар. Залишиться отримати ${dueKop / 100} грн.`,
+    `💸 goods #${token}`,
+    `Повернення авансу. Залишиться отримати ${(dueKop + amountKop) / 100} грн.`,
+    `💸 advance #${token}`,
+    "Частину за пакування можна вказати в картці замовлення.",
+  ].join("\n"),
+  returned: ({ returnedKop, adjustmentKop, packingKop, advance, money, refundKind }) => {
+    const goodsKop = returnedKop - adjustmentKop - packingKop;
+    const parts = [
+      adjustmentKop && `${advance ? "аванс" : "переплата"} ${adjustmentKop / 100} грн`,
+      goodsKop && `за товар ${goodsKop / 100} грн`,
+      packingKop && `за пакування ${packingKop / 100} грн`,
+    ];
+    const summary = `Повернено ${returnedKop / 100} грн (${parts.filter(Boolean).join(", ")}). Загалом повернено ${money.refundedKop / 100} грн.`;
+    return refundKind ? summary + ` Залишилось отримати ${money.collectibleKop / 100} грн. Для виправлення напиши 💸 ні, щоб скасувати всі записи повернень, і внеси їх знову.` : summary;
+  },
   edited: "Оплату й повернення не змінено, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
   notAdmin: "Оплату можуть відмічати лише адміни групи.",
   invalidPaid: "Не зрозумів команду. Оплачено повністю: 💳. Зняти позначку: 💳 ні. Часткової передоплати бот не веде. Примітка не може починатися з числа чи містити «не», «немає».",
@@ -78,6 +143,25 @@ const PAYMENT_REPLIES = {
   postFailed: "Оплату записано, але пост не оновлено.",
 };
 
+const LOSS_EMOJI = "\u21A9";
+const LOSS_MARK = `${LOSS_EMOJI}\uFE0F`;
+const LOSS_HEADER = (amount, compact = false) =>
+  compact ? `${LOSS_MARK} ${amount} грн` : `${LOSS_MARK} доставка назад ${amount} грн`;
+
+const LOSS_REPLIES = {
+  edited: "Доставку назад не змінено, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
+  notAdmin: "Доставку назад можуть записувати лише адміни групи.",
+  invalid:
+    `Не зрозумів команду. Заплатили за доставку неотриманої посилки: ${LOSS_MARK} 180 або ${LOSS_MARK} 180 грн (усе разом, цілі гривні). Зняти позначку: ${LOSS_MARK} ні. Примітку пиши після «грн», без інших чисел.`,
+  tooMuch: (limit) =>
+    `Не записано: сума більша за ${limit} грн. Якщо це номер ТТН чи телефону, напиши лише суму за доставку: ${LOSS_MARK} 180.`,
+  recorded: (amount) => `Записано: доставка назад ${amount} грн.`,
+  remind: `Якщо заплатили за доставку назад, напиши ${LOSS_MARK} і суму.`,
+  failed: retryWarning("запис доставки назад"),
+  postFailed: "Доставку назад записано, але пост не оновлено.",
+  clearFailed: "Позначку про доставку назад знято, але пост не оновлено.",
+};
+
 const PROBLEM = {
   unknown: (n) => `позиції ${n} немає в замовленні`,
   gone: (n) => `позицію ${n} вже прибрано`,
@@ -90,6 +174,8 @@ const describeProblems = (problems) =>
   `Нічого не змінено: ${problems.map(({ position, code }) => PROBLEM[code](position)).join("; ")}.`;
 
 const PRODUCT_PROBLEM = {
+  short: (ids) => `недостатньо товару в наявності (${ids})`,
+  changed: () => "товар змінився. Запропонуй його як нову позицію",
   missing: (ids) => `не знайдено товар за посиланням (${ids})`,
   unpublished: (ids) => `товар не опубліковано (${ids})`,
   ambiguous: (ids) => `посилання вказує на кілька товарів (${ids}), дай повне посилання на товар`,
@@ -193,6 +279,7 @@ const ACTIVE_LIST = {
 };
 
 module.exports = {
+  proposalLabel,
   ACTIVE_LIST,
   TEXT_MAX,
   continuationTitle,
@@ -207,9 +294,13 @@ module.exports = {
   ITEM_LABELS,
   REPLIES,
   PAYMENT_EMOJI,
+  AMOUNT_LINE, DISCOUNTED_AMOUNT_LINE,
   PAYMENT_HEADER,
   PAYMENT_REPLIES,
   PAYMENT_SET,
+  LOSS_EMOJI,
+  LOSS_HEADER,
+  LOSS_REPLIES,
   REFUND,
   PROBLEM,
   describeProblems,

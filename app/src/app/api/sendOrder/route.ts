@@ -2,13 +2,16 @@ import { CREATE_ORDER_MUTATION } from "@/query/order";
 import { waitUntil } from "@vercel/functions";
 import { NextRequest, NextResponse } from "next/server";
 
+import { accountError, privateJson } from "@/lib/accountApi";
+import { sessionDigest } from "@/lib/accountSession";
 import { publishAfterOrder } from "@/lib/catalogPublish";
+import { submitCheckout } from "@/lib/checkoutV2";
 import { deliveryDeps } from "@/lib/orderDelivery";
 import { ordersPaused } from "@/lib/ordersPaused";
-import { placeOrder } from "@/lib/placeOrder";
+import { isPrivateOrder, placeOrder } from "@/lib/placeOrder";
 import { createRateLimiter } from "@/lib/rateLimit";
 import { readLimitedBody } from "@/lib/readLimitedBody";
-import { MIN_MUTATION_MS, strapiGraphql } from "@/lib/strapi";
+import { accountEnabled, MIN_MUTATION_MS, strapiGraphql } from "@/lib/strapi";
 import { getClientIp } from "@/utils/helpers/getClientIp";
 
 export const maxDuration = 20;
@@ -32,11 +35,10 @@ const orderAttemptLimiter = createRateLimiter({
 
 export async function POST(request: NextRequest) {
   const startedAt = Date.now();
-  if (ordersPaused()) {
-    return NextResponse.json({ error: "ORDERS_PAUSED" }, { status: 503 });
-  }
-  const tooLarge = () =>
-    NextResponse.json({ error: "PAYLOAD_TOO_LARGE" }, { status: 413 });
+  const privateRequest = request.headers.get("x-customer-action") === "1";
+  if (ordersPaused() && !privateRequest)
+    return accountError(503, "ORDERS_PAUSED");
+  const tooLarge = () => accountError(413, "PAYLOAD_TOO_LARGE");
   const declaredLength = Number(request.headers.get("content-length"));
   if (declaredLength > MAX_BODY_BYTES) return tooLarge();
   const rawBody = await readLimitedBody(request, MAX_BODY_BYTES);
@@ -46,12 +48,10 @@ export async function POST(request: NextRequest) {
   try {
     body = JSON.parse(rawBody);
   } catch {
-    return NextResponse.json(
-      { error: "INVALID_ORDER", fields: [] },
-      { status: 400 }
-    );
+    return privateJson({ error: "INVALID_ORDER", fields: [] }, 400);
   }
 
+  const isPrivate = privateRequest || isPrivateOrder(body);
   const deliveryDeadline = startedAt + DELIVERY_BUDGET_MS;
   const strapiDeadline = Math.min(
     Date.now() + STRAPI_BUDGET_MS,
@@ -62,6 +62,20 @@ export async function POST(request: NextRequest) {
   // A replay of an order accepted by an earlier request moved no stock, so it refreshes nothing.
   let createAttempted = false;
   const clientIp = await getClientIp();
+  const common = {
+    delivery: deliveryDeps(STRAPI_NOTIFICATION_TIMEOUT_MS, deliveryDeadline),
+    rateLimit: () => orderRateLimiter.check(clientIp),
+    attemptLimit: () => orderAttemptLimiter.check(clientIp),
+    canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,
+    defer: waitUntil
+  };
+  if (isPrivate)
+    return submitCheckout(request, body, clientIp, {
+      ...common,
+      graphql: (query, variables) =>
+        strapiGraphql(query, variables, STRAPI_CALL_TIMEOUT_MS),
+      onOrderAccepted: publishAfterOrder
+    });
   const {
     status,
     body: result,
@@ -94,14 +108,12 @@ export async function POST(request: NextRequest) {
         }
       );
     },
-    delivery: deliveryDeps(STRAPI_NOTIFICATION_TIMEOUT_MS, deliveryDeadline),
-    rateLimit: () => orderRateLimiter.check(clientIp),
-    attemptLimit: () => orderAttemptLimiter.check(clientIp),
-    canSweep: () => Date.now() - startedAt < SWEEP_START_LIMIT_MS,
-    defer: waitUntil,
-    onOrderAccepted: (products, orderId) => {
-      if (createAttempted) publishAfterOrder(products, orderId);
-    }
+    ...common,
+    recoveryOnly:
+      request.headers.get("x-order-recovery") === "1" ||
+      Boolean(sessionDigest(request) && accountEnabled()),
+    onOrderAccepted: (products, orderId) =>
+      createAttempted ? publishAfterOrder(products, orderId) : Promise.resolve()
   });
   return NextResponse.json(result, {
     status,

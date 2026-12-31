@@ -1,7 +1,11 @@
 "use strict";
 
+const { readPricing } = require("../customer-account/pricing-snapshot");
+const { agreedMoney, readPayments } = require("../order-portal/settlement");
 const { ORDER_UID } = require("../api/order/utils/order-stock");
+const { AUTO_CONFIRMED } = require("../api/order/utils/order-domain");
 const { orderViewOf } = require("../api/order/utils/order-item-changes");
+const { staffProposalStates } = require("../order-portal/changes");
 const { TelegramError } = require("../telegram/client");
 const {
   claimRefresh, finishRefresh, prepareRequest, recordOrderRefresh, saveEdit, Superseded, workers,
@@ -11,7 +15,7 @@ const { readPostedOrder } = require("./post-reads");
 const { claimContinuation, displayMatchesOrder, finishContinuation, releaseContinuation } = require("./posts");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 const { formatHeader, replaceHeader } = require("./status");
-const { EMOJI_BY_STATUS, TEXT_MAX, continuationTitle } = require("./texts");
+const { EMOJI_BY_STATUS, TEXT_MAX, continuationTitle, STATUS } = require("./texts");
 
 class PostBodyError extends Error {
   constructor(message, options) {
@@ -49,6 +53,10 @@ const partAt = (posts, index) => posts[index]?.part ?? posts.at(-1).part + index
 
 const planTexts = async (strapi, { posts, display, reference }, header, order, db) => {
   const view = await orderViewOf(strapi, order, db);
+  if (order.orderStatus === STATUS.cancelled && view?.positions.some((line) => line.salePricing)) {
+    view.cancelled = true;
+    view.changed = true;
+  }
   const bases = posts.map((post) => post.baseText ?? post.text ?? "");
   if (reference === null ||
       (reference && view?.changed && !(await displayMatchesOrder(strapi, reference, order, { view, db })))) {
@@ -106,22 +114,28 @@ const readProjection = async (strapi, orderId, trx) => {
   if (strapi.db.dialect.client === "postgres") await trx.raw("set transaction isolation level repeatable read");
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
-    select: [
-      "id", "order", "originalItems", "orderStatus", "statusChangedBy", "statusChangedAt", "cancelReason",
-      "paid", "refund", "refundAmount", "deliveryLoss",
-    ],
+    select: ["id", "documentId", "checkoutVersion", "revision", "contentRevision", "checkedRevision", "order", "originalItems", "orderStatus",
+      "statusChangedBy", "statusChangedAt", "statusCommentId", "contactMode", "cancelReason", "paid", "refund", "refundAmount", "deliveryLoss"],
   });
   if (!order) return "gone";
   if (!Object.hasOwn(EMOJI_BY_STATUS, order.orderStatus ?? "")) return "unchanged";
   const posted = await readPostedOrder(strapi, order.id);
   const { posts } = posted;
   if (posts.length === 0) return "no-post";
+  const sale = order.checkoutVersion === 2 && await readPricing(strapi, order.documentId, order.contentRevision);
+  const payment = sale ? agreedMoney(order, sale.quote, (await readPayments(strapi, [order])).get(order.documentId)) : order;
+  if (sale && sale.quote.requiresCheck && !sale.quote.packingPending &&
+      order.contentRevision !== order.checkedRevision && order.orderStatus === STATUS.confirmed) {
+    payment.needsCheck = true;
+  }
   const header = formatHeader({
     status: order.orderStatus,
-    by: order.statusChangedBy,
+    proposalState: (await staffProposalStates(strapi, [order])).get(order.documentId),
+    noCall: Object.entries(AUTO_CONFIRMED).every(([field, value]) => order[field] === value),
+    by: sale && order.statusChangedBy === "system" ? null : order.statusChangedBy,
     at: order.statusChangedAt ? new Date(order.statusChangedAt) : null,
     reason: order.cancelReason,
-    payment: order,
+    payment: sale ? { ...payment, deliveryLoss: order.deliveryLoss } : payment,
   });
   const plan = await planTexts(strapi, posted, header, order, trx);
   return { posts, header, plan };

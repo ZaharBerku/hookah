@@ -2,6 +2,7 @@
 
 const { createHash, randomUUID } = require("node:crypto");
 const { setTimeout: delay } = require("node:timers/promises");
+const { withOrderAccess } = require("../order-portal/types");
 const { buildActivePages, loadActiveOrders, navigationTargets } = require("./active-pages");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
 const { ACTIVE_LIST, TEXT_MAX } = require("./texts");
@@ -184,7 +185,7 @@ const refreshActiveIndex = async (strapi, { now = Date.now, pause = delay, signa
     return client.call(method, { chat_id: channelId, ...params });
   };
   try {
-    const orders = await loadActiveOrders(strapi, now());
+    const orders = await withOrderAccess(() => loadActiveOrders(strapi, now()));
     return await publish(lease, buildActivePages(channelId, orders), {
       call, now, full: () => calls >= BATCH_CALLS, log: strapi.log, signal,
     });

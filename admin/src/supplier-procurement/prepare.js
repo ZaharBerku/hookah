@@ -20,7 +20,7 @@ const GOODS_SUMS = ["revenueKop", "purchaseKop", "costKop", "marginKop", "margin
 const PLAN_SUMS = [...GOODS_SUMS, "packingKop", "afterPackingKop"];
 
 const NOTICE = { manualUntracked: "manual-purchases-untracked", undated: "undated-confirmations" };
-const ORDER_NOTICE = { compositionMayChange: "composition-may-change" };
+const ORDER_NOTICE = { compositionMayChange: "composition-may-change", compositionPending: "composition-pending" };
 const OFFER_NOTICE = {
   colorSkuMissing: "color-sku-missing",
   colorSkuReview: "color-sku-review",
@@ -350,7 +350,9 @@ const orderView = ({ order, resolved, plans }, catalog) => {
     primary: planView(plans.primary, context),
     alternative: planView(plans.alternative, context),
     comparison: comparisonView(plans.comparison),
-    warnings: order.reason === ORDER_REASON.processing ? [ORDER_NOTICE.compositionMayChange] : [],
+    warnings: order.compositionPending
+      ? [ORDER_NOTICE.compositionPending]
+      : order.reason === ORDER_REASON.processing ? [ORDER_NOTICE.compositionMayChange] : [],
   };
 };
 

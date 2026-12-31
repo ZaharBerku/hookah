@@ -37,3 +37,19 @@ test("every order selection that feeds a post asks for the document id", () => {
     assert.match(print(document), /attributes\s*\{\s*documentId\b/);
   }
 });
+
+test("staff recovery requests the original checkout lines without exposing financial terms", () => {
+  for (const query of [
+    GET_ORDER_BY_KEY_QUERY,
+    GET_UNNOTIFIED_ORDERS_QUERY,
+    GET_ORDER_BY_DOCUMENT_ID_QUERY
+  ]) {
+    const text = print(query);
+    assert.equal(
+      text.match(/\boriginalItems\b/g)?.length,
+      text.match(/\borders_connection\b/g).length
+    );
+    assert.doesNotMatch(text, /privateTerms|purchaseKop|orderPaymentEntries/);
+    assert.equal(isAllowedGraphqlRequest(text, {}), false);
+  }
+});

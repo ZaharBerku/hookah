@@ -3,9 +3,11 @@ import {
   GET_ORDER_BY_KEY_QUERY,
   GET_ORDER_PRODUCTS_QUERY
 } from "@/query/order";
+import type { waitUntil } from "@vercel/functions";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
+import type { publishAfterOrder } from "@/lib/catalogPublish";
 import { ADDRESS_LIMITS } from "@/lib/delivery";
 import {
   describeAnswer,
@@ -104,11 +106,12 @@ const OrderRequestSchema = z.preprocess(
 );
 
 export type OrderDeps = NotifierDeps & {
+  recoveryOnly?: boolean;
   rateLimit?: () => RateLimitResult;
   attemptLimit?: () => RateLimitResult;
   // Keeps the sweep of older unnotified orders running after the answer is sent.
-  defer?: (work: Promise<unknown>) => void;
-  onOrderAccepted?: (products: AcceptedProduct[], orderId: string) => void;
+  defer?: typeof waitUntil;
+  onOrderAccepted?: typeof publishAfterOrder;
   now?: () => Date;
 };
 
@@ -144,12 +147,19 @@ const isForbidden = (error: StrapiGraphqlError) =>
 
 const accepted = (
   notified: boolean,
-  order?: { id: unknown; attributes: { order?: unknown } }
+  order?: {
+    id: unknown;
+    attributes: { order?: unknown; originalItems?: unknown };
+  }
 ): PlaceOrderResult => {
   let receipt = null;
   if (order) {
     try {
-      receipt = buildOrderReceipt(order.id, order.attributes.order);
+      receipt = buildOrderReceipt(
+        order.id,
+        order.attributes.order,
+        order.attributes.originalItems
+      );
     } catch (error) {
       console.error(
         `Order ${order.id}: receipt could not be built`,
@@ -176,7 +186,7 @@ const orderLimited = (retryAfter: unknown): PlaceOrderResult => {
   };
 };
 
-const acceptedProducts = (order: unknown): AcceptedProduct[] => {
+export const acceptedProducts = (order: unknown): AcceptedProduct[] => {
   try {
     const parsed = typeof order === "string" ? JSON.parse(order) : order;
     return (Array.isArray(parsed) ? parsed : []).flatMap((item: any) =>
@@ -194,10 +204,39 @@ const acceptedProducts = (order: unknown): AcceptedProduct[] => {
   }
 };
 
+export const isPrivateOrder = (input: unknown) =>
+  !!input &&
+  typeof input === "object" &&
+  ([
+    "version",
+    "checkoutVersion",
+    "customerSessionDigest",
+    "sessionDigest",
+    "expectedTotal",
+    "pricingVersion",
+    "quoteId",
+    "expectedGoodsKop",
+    "expectedTotalKop",
+    "packingState",
+    "packingKop",
+    "sessionVersion",
+    "customerId",
+    "contactMode",
+    "otherRecipient",
+    "terms",
+    "paymentMethod",
+    "telegramIntent",
+    "comment"
+  ].some((field) => Object.hasOwn(input, field)) ||
+    (typeof (input as { idempotencyKey?: unknown }).idempotencyKey ===
+      "string" &&
+      (input as { idempotencyKey: string }).idempotencyKey.startsWith("v2.")));
+
 export const placeOrder = async (
   input: unknown,
   deps: OrderDeps
 ): Promise<PlaceOrderResult> => {
+  if (isPrivateOrder(input)) return invalidOrder(["version"]);
   const parsed = OrderRequestSchema.safeParse(input);
   if (!parsed.success) {
     const fields = parsed.error.issues.map((issue) => String(issue.path[0]));
@@ -299,6 +338,8 @@ export const placeOrder = async (
       status,
       createdAt
     } = existing.attributes;
+    if (typeof storedHash === "string" && storedHash.startsWith("v2."))
+      return fail(403, "ORDER_ACCESS");
     if (CANCELLED_STATUSES.has(status)) return fail(409, "ORDER_CANCELLED");
     if (COMPLETED_STATUSES.has(status)) {
       return fail(409, "ORDER_COMPLETED", { orderId: String(existing.id) });
@@ -491,6 +532,7 @@ export const placeOrder = async (
     const existing = await findExistingOrder();
     if (existing === null) {
       if (request.replayOnly) return fail(409, "ORDER_NOT_FOUND");
+      if (deps.recoveryOnly) return fail(409, "ATTEMPT_CHANGED");
       slot = deps.rateLimit?.();
       if (slot && !slot.allowed) return rateLimited(slot);
     }

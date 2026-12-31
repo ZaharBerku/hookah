@@ -20,6 +20,14 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-optimization) to automatically optimize and load Inter, a custom Google Font.
 
+## Customer accounts and guest orders
+
+Follow the [operator guide](../admin/CUSTOMER_ACCOUNT.md) for server-only tokens, rollout and recovery.
+Enable the Strapi portal before the Next.js portal. Keep guest checkout available during an account pause.
+Signed-in price quotes use `/api/account/quote` and `quoteId`. For `v2.` attempts on `/api/sendOrder`,
+follow [portal recovery](../admin/CUSTOMER_ACCOUNT.md#checkout-and-lost-responses).
+The two-minute lookup rule below applies only to legacy keys.
+
 ## Promocodes in the cart and checkout
 
 Deploy the CMS changes before this storefront. Set `STRAPI_URL` and the server-only `API_TOKEN` on Next.js. The token needs Order create and Promocode find for previews, plus the existing Order find permission for checkout retries. Publish a code in Strapi with an exact name, valid dates, a positive number of uses, any minimum in UAH and its chosen categories. The number of uses is checked but never decremented. A value of one does not make the code single-use.
@@ -32,13 +40,13 @@ The browser posts only `name` and `items` with `compositeId` and `quantity` to `
 
 Changing a quantity clears the previous quote immediately. The cart checks again 300 ms after the last quantity edit. In the cart and mini-cart, `add_to_cart` waits up to seven seconds for a matching promo price and counts only the added units still in the basket. A failed check or a code change drops the pending event. Catalog, search and product pages report the price shown on the product card even when the browser remembers a code.
 
-For a pending order, tab session storage keeps the key, product IDs and quantities, code, opaque confirmation ID and time of the last submission that could have created the order. An unchanged checkout can retry with the same key. If that retry fails a price, code, stock or validation check, checkout immediately looks up the original order without placing another. A changed checkout or a legacy tab with only a key goes straight to lookup. The tab remembers lookup-only mode across reloads.
+For a pending legacy order, tab session storage keeps the key, product IDs and quantities, code, opaque confirmation ID and time of the last submission that could have created the order. An unchanged checkout can retry with the same key. If that retry fails a price, code, stock or validation check, checkout immediately looks up the original order without placing another. A changed checkout or a legacy tab with only a key goes straight to lookup. The tab remembers lookup-only mode across reloads.
 
 An empty lookup can mean the first submission is still committing. Only a successful empty lookup started more than two minutes after the last possible write rules out a missing order. A later attempt then needs a fresh click. Older keys without a timestamp start that window on the first lookup. Lookups and confirmed refusals never extend it. Rate limits, a pause or a busy stock lock on the first attempt keep a reusable key without freezing the basket. None of them cancels an earlier uncertain attempt.
 
 After five minutes, checkout refreshes stock before placing a new order. It waits up to seven seconds for the matching promo check and continues only if the cart, code and terms still match the buyer's confirmation. A failed or superseded check stops the submission.
 
-Only a purchase-price order sends `promoQuoteId` to `/api/sendOrder`. If the first attempt returns `PROMOCODE_CHANGED`, review the refreshed amount and confirm again. A recovered order shows the original number and payable amount when a valid receipt is available. The same products and quantities clear regardless of order. A different basket stays on screen for separate confirmation. The accepted receipt's `value` already includes packing. Analytics uses that value and the sold products, with no separate packing item. Keep the legacy `CheckPromocode` GraphQL document available to tabs opened before the rollout.
+For public quotes, only a purchase-price code sends `promoQuoteId` to `/api/sendOrder`. If the first attempt returns `PROMOCODE_CHANGED`, review the refreshed amount and confirm again. A recovered order shows the original number and payable amount when a valid receipt is available. The same products and quantities clear regardless of order. A different basket stays on screen for separate confirmation. The accepted receipt's `value` already includes packing. Analytics uses that value and the sold products, with no separate packing item. Keep the legacy `CheckPromocode` GraphQL document available to tabs opened before the rollout.
 
 ## GraphQL documents from the previous deployment
 

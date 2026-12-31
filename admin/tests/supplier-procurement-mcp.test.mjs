@@ -36,6 +36,7 @@ const {
   SUPPLIER_WATCH_UID,
 } = require("../src/supplier-watch/content-types.js");
 const { TRACKING, SHIPMENTS } = require("../src/order-tracking/store.js");
+const { PROPOSAL } = require("../src/customer-account/types.js");
 
 const TOOL = "prepare_supplier_order";
 const READ = "plugin::content-manager.explorer.read";
@@ -865,7 +866,7 @@ const PACKING_WORDS = /грн|пакуван|покуп|виторг|марж|PR
 const paidLines = (text) => linesWith(text, /^Плата покупця за пакування: /);
 const sumsOf = ({ totals: t }) => [t.revenueKop, t.purchaseKop, t.marginKop, t.packingKop, t.afterPackingKop];
 
-test("procurement MCP shows the packing the buyer paid once for the order", { skip: SKIP_REASON }, async (t) => {
+test("procurement MCP shows the agreed packing charge once per order", { skip: SKIP_REASON }, async (t) => {
   const { lineAmountsKop, orderAmounts, packingKopOf } = require("../src/api/order/utils/order-amounts.js");
   const { changeOrderItems } = require("../src/api/order/utils/order-item-changes.js");
   const { REASON: REMOVAL } = require("../src/order-telegram/texts.js");
@@ -905,7 +906,7 @@ test("procurement MCP shows the packing the buyer paid once for the order", { sk
       assert.equal(primary.totals.uncoveredRevenueKop, 0);
       assert.deepEqual(primary.totals.details.afterPackingKop, { quality: "confirmed", knownKop: goodsKop - 140000, missing: [] });
 
-      // The payment is in no goods line, list or dealer text, and adds no row, unit or dispatch.
+      // The charge stays out of goods and dealer lists and adds no row, unit or dispatch.
       assert.deepEqual(primary.lists.map((list) => [list.source, list.packing, list.totals.revenueKop]), [
         ["kalyanchik", { amountKop: 2000, origin: "input" }, goodsKop],
       ]);
@@ -943,7 +944,7 @@ test("procurement MCP shows the packing the buyer paid once for the order", { sk
       assert.doesNotMatch(text, /не включено/);
       assert.doesNotMatch(text, UNTRANSLATED);
 
-      await sold.test("another dealer and an unknown fee keep the payment", async () => {
+      await sold.test("the agreed charge survives a dealer change or an unknown fee", async () => {
         await setInStock([cards.kHose, cards.kFlask], false);
         const { order: storm, text: stormText } = await draftOf(order);
         assert.deepEqual([storm.buyerPackingKop, storm.alternative, storm.comparison], [2000, null, null]);
@@ -964,7 +965,7 @@ test("procurement MCP shows the packing the buyer paid once for the order", { sk
         await setInStock([cards.kHose, cards.kFlask], true);
       });
 
-      await sold.test("a partial result leaves the payment out and shows it for the order", async () => {
+      await sold.test("a partial plan excludes the charge but still shows it on the order", async () => {
         await setInStock([cards.kHose, cards.sHose, cards.sFlask], false);
         const { order: partial, text: partialText } = await draftOf(order);
         assert.deepEqual([partial.buyerPackingKop, partial.manual.map((line) => [line.position, line.revenueKop, line.reason])], [
@@ -997,7 +998,7 @@ test("procurement MCP shows the packing the buyer paid once for the order", { sk
         await setInStock(Object.values(cards), true);
       });
 
-      await sold.test("a removed line leaves the payment of the line that is left", async () => {
+      await sold.test("removing a line preserves the remaining line's charge", async () => {
         const removal = await changeOrderItems(
           strapi,
           order.id,
@@ -1016,7 +1017,7 @@ test("procurement MCP shows the packing the buyer paid once for the order", { sk
     });
   }
 
-  await t.test("a repeated product and a line at the usual price share one payment", async () => {
+  await t.test("an order with a repeated product and a regular-price line has one packing charge", async () => {
     const { hose, flask, order: plain } = await controlExample();
     const atCost = { promoPricing: { status: "cost", packingKop: 2000 } };
     const order = await insertOrder([lineOf(hose, 120, 1, atCost), lineOf(hose, 120, 1, atCost), lineOf(flask, 800, 2, { discount: 10 })]);
@@ -1256,6 +1257,31 @@ test("procurement MCP separates copy blocks", { skip: SKIP_REASON }, async (t) =
     const valid = await draftOf(await insertOrder([lineOf(one, 0, 2 ** 52), lineOf(two, 10, 1)]));
     assert.deepEqual([valid.order.disposition, valid.order.primary.lists[0].demand.map((entry) => entry.quantity)], ["draft", [2 ** 52 + 1]]);
   });
+});
+
+test("procurement MCP keeps a pending composition notice out of dealer blocks and the undated list", { skip: SKIP_REASON }, async (t) => {
+  const { order } = await controlExample();
+  const row = () => f.orders().where("id", order.id);
+  t.after(() => row().delete());
+  await row().update({ status: PROCESSING, checkout_version: 2, revision: 3, status_changed_at: null });
+  const { order: original } = await draftOf(order);
+  assert.deepEqual(original.warnings, ["composition-may-change"]);
+  assert.ok(original.primary.dealerBlocks.length && original.alternative.dealerBlocks.length);
+  await strapi.db.query(PROPOSAL).create({ data: {
+    proposalId: "PRIVATE-PROPOSAL", orderDocumentId: order.documentId, state: "pending", revision: 3,
+    payload: { command: { kind: "restore" }, proposal: { lines: [{ name: "PRIVATE-ITEM" }] } },
+  } });
+  const current = await draftOf(order);
+  assert.deepEqual(current.order, { ...original, warnings: ["composition-pending"] });
+  assert.equal(linesWith(current.text, /зміну складу.*не погоджено.*менеджером/iu).length, 1);
+  assert.doesNotMatch(current.text, /composition-pending/);
+  await row().update({ status: CONFIRMED });
+  const list = await prepared({ confirmedUndated: true });
+  assert.deepEqual(list.structuredContent.undated.find(({ orderId }) => orderId === order.id),
+    { orderId: order.id, status: CONFIRMED, reason: "confirmation-undated" });
+  assert.doesNotMatch(JSON.stringify(list), /composition-pending|змін[аиу] складу/iu);
+  await row().update({ status: PROCESSING, revision: 4 });
+  assert.deepEqual((await draftOf(order)).order, original);
 });
 
 test("procurement MCP omits obsolete Storm codes", { skip: SKIP_REASON }, async () => {

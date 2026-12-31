@@ -26,7 +26,10 @@ const LOSS_SET = { loss: "Доставка назад", unloss: "Без дост
 
 const ADMIN_PANEL = "адмінка";
 const PACKING = "Пакування";
-const PRICE_LABELS = { price: "Ціна", discount: "Знижка", total: "Сума", currency: "грн", before: "було" };
+const PRICE_LABELS = {
+  agreed: "Погоджено", goods: "Товари",
+  packing: PACKING, pendingPacking: "Пакування уточнюється, враховано", reservedGoods: "Зарезервовані товари", payable: "До сплати",
+  price: "Ціна", discount: "Знижка", total: "Сума", currency: "грн", before: "було" };
 
 const timeFormat = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Europe/Kyiv",

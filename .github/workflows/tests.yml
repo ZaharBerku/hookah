@@ -47,7 +47,7 @@ jobs:
 
   admin:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40
     defaults:
       run:
         working-directory: admin

@@ -16,6 +16,14 @@ import { markCheckoutEntry } from "@/lib/cartAnalytics";
 import { unresolvedOrder } from "@/utils/helpers/pendingOrder";
 import { useRouter } from "@/utils/navigation";
 
+const CartAccount = dynamic(
+  () =>
+    import("../organisms/OrderAmount/CartAccount").then(
+      (module) => module.CartAccount
+    ),
+  { ssr: false }
+);
+
 const ListCartCard = dynamic(() => import("../organisms/ListCartCard"), {
   ssr: false,
   loading: () => <ListCartCardSkeleton />
@@ -26,7 +34,7 @@ const OrderAmount = dynamic(() => import("../organisms/OrderAmount"), {
   loading: () => <OrderAmountSkeleton />
 });
 
-const CartPage = observer(() => {
+const CartPage = observer(({ account }: { account?: boolean }) => {
   const { cart } = useStores();
   const { loading, refetchProductsInTheCart } = cart;
 
@@ -37,7 +45,10 @@ const CartPage = observer(() => {
   const handleCheckout = () => {
     if (
       !hasPendingOrder &&
-      (cart.promo.syncCookie() || cart.promo.blocked || cart.refreshing)
+      (cart.promo.syncCookie() ||
+        cart.promo.blocked ||
+        cart.personal?.blocked ||
+        cart.refreshing)
     )
       return;
     markCheckoutEntry("cart_page");
@@ -52,6 +63,7 @@ const CartPage = observer(() => {
 
   return (
     <section className="relative flex flex-col gap-4 w-full">
+      {account && <CartAccount />}
       <Typography tag="h1" text={t("Breadcrumb.cart")} />
       {loading ? (
         <div className="flex gap-5 flex-col lg:flex-row">

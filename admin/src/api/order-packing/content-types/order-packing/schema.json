@@ -1,0 +1,23 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_packings",
+  "info": { "singularName": "order-packing", "pluralName": "order-packings", "displayName": "Order Packing" },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "indexes": [{ "name": "order_packings_sale_idx", "columns": ["order_document_id", "content_revision"] }],
+  "attributes": {
+    "packingKey": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "orderDocumentId": {"type": "string", "required": true, "private": true},
+    "contentRevision": {"type": "integer", "required": true, "private": true},
+    "parcelId": {"type": "string", "required": true, "private": true},
+    "slot": {"type": "integer", "required": true, "private": true},
+    "allocations": {"type": "json", "required": true, "private": true},
+    "costKop": {"type": "biginteger", "required": true, "private": true},
+    "paidBy": {"type": "string", "required": true, "private": true},
+    "confirmedBy": {"type": "string", "required": true, "private": true},
+    "confirmedAt": {"type": "datetime", "required": true, "private": true}
+  }
+}

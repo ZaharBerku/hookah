@@ -4281,6 +4281,13 @@
     yup "0.32.9"
     zod "4.4.3"
 
+"@strapi/provider-email-nodemailer@5.63.0":
+  version "5.63.0"
+  resolved "https://registry.yarnpkg.com/@strapi/provider-email-nodemailer/-/provider-email-nodemailer-5.63.0.tgz#f63585315898ee6123351153ced68100a92b386a"
+  integrity sha512-XVSgHb9ZzSgHDH6fM45bzmyPwPsg3ErcGgFh91HRVZftSbVvRaJ5V4lMkmpIZ5OwoSzXnNdgqiTndIk9sH+PNA==
+  dependencies:
+    nodemailer "10.1.4"
+
 "@strapi/provider-email-sendmail@5.63.0":
   version "5.63.0"
   resolved "https://registry.yarnpkg.com/@strapi/provider-email-sendmail/-/provider-email-sendmail-5.63.0.tgz#4e05b47ea76879812b1014fffb3be1495b4156a8"

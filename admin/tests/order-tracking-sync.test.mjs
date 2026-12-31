@@ -17,11 +17,12 @@ const { collectedPositions } = require("../src/order-tracking/collected");
 const { parseTracking } = require("../src/order-tracking/commands");
 const { applyTracking } = require("../src/order-tracking/operations");
 const { readTrackingProgress } = require("../src/order-tracking/progress");
+const { parcelView } = require("../src/order-portal/parcels");
 const { startTracking, stopTracking } = require("../src/order-tracking/scheduler");
 const {
   TRACKING, SHIPMENTS, PUSH, COMMANDS, POLL_MS, SWEEP_MS, readTracking, recipientKey, expireProposals,
 } = require("../src/order-tracking/store");
-const { syncTracking } = require("../src/order-tracking/sync");
+const { syncOrder, syncTracking } = require("../src/order-tracking/sync");
 
 const phone = "380500000000";
 const placed = new Date("2026-12-18T09:00:00Z");
@@ -191,6 +192,85 @@ test("a partial receipt queues one report and survives missing, linked and repea
   await poll([row(first, 103), transit]);
   assert.equal((await state(order)).shipments[0].collectedFor, null);
   assert.deepEqual(reports, [order.id, order.id]);
+});
+
+test("repeated carrier outages keep one dated buyer observation without restoring operational evidence", async () => {
+  const { order, first, second, delivery, transit, reports } = await splitOrder();
+  const read = async () => parcelView({ ...await recipient(order), tracking: await state(order) }, time);
+  const outage = async () => {
+    next();
+    const result = await syncOrder(strapi, order.id, { now, fetchImpl: async () => new Response(null, { status: 503 }) });
+    await settle();
+    assert.equal(result.outcome, "problem");
+  };
+  await poll([delivery, transit]);
+  const proven = await read();
+  let previous;
+  for (let i = 0; i < 2; i++) {
+    await outage();
+    const detail = await read();
+    assert.deepEqual(detail.progress, { total: 2, delivered: 1, problem: "pending" });
+    assert.deepEqual(detail.parcels, proven.parcels);
+    assert.equal(detail.trackingCheckedAt, proven.trackingCheckedAt);
+    const listed = (await readTrackingProgress(strapi, [order.id], time, { project: parcelView })).get(order.id);
+    assert.deepEqual(listed.progress, detail.progress);
+    assert.equal(listed.trackingCheckedAt, proven.trackingCheckedAt);
+    const staff = await progress(order);
+    assert.equal(staff.delivered, 0);
+    assert.equal(staff.problem, "retry");
+    assert.equal((await command(order, "verify 1 " + first)).outcome, "rejected");
+    assert.equal(await f.statusOf(order), SHIPPED);
+    assert.deepEqual(reports, [order.id]);
+    const { shipments } = await state(order);
+    const carrier = shipments[0].carrier;
+    assert.doesNotMatch(JSON.stringify(carrier), new RegExp([first, phone].join("|")));
+    if (previous) assert.deepEqual({ ...carrier, checkedAt: previous.checkedAt }, previous);
+    previous = carrier;
+    const replacement = { ...shipments[0], ttn: number() };
+    const swapped = parcelView({ ...await recipient(order), tracking: { shipments: [replacement], total: 1 } }, time);
+    assert.deepEqual(swapped.parcels, [{ slot: 1, stage: "pending", checkedAt: null }]);
+  }
+  next();
+  await poll([delivery, row(second, 9, direct)]);
+  assert.equal((await read()).progress.delivered, 2);
+  assert.equal(await f.statusOf(order), DONE);
+});
+
+test("a retry never borrows a receipt from an earlier recipient or an unverified or blocked observation", async () => {
+  const { order, first, second, delivery, transit } = await splitOrder();
+  const read = async () => parcelView({ ...await recipient(order), tracking: await state(order) }, time);
+  const retry = async () => { next(); await poll([]); };
+  await retry();
+  assert.equal((await read()).trackingCheckedAt, null);
+  next();
+  await poll([delivery, transit]);
+  await retry();
+  assert.equal((await read()).progress.delivered, 1);
+  await f.orders().where({ id: order.id }).update({ phone_number: "380500000111" });
+  assert.equal((await read()).trackingCheckedAt, null);
+  await retry();
+  await f.orders().where({ id: order.id }).update({ phone_number: phone });
+  await retry();
+  assert.equal((await read()).parcels.some((p) => p.ttn), false);
+  next();
+  await poll([delivery, transit]);
+  next();
+  await poll([{ ...delivery, PhoneRecipient: "" }, row(second, 106)]);
+  await retry();
+  assert.equal((await read()).parcels.some((p) => p.ttn), false);
+  next();
+  await poll([delivery, transit]);
+  next();
+  await poll([row(first, 103), { ...transit, PhoneRecipient: "380500000111" }]);
+  const refusedAt = new Date(time).toISOString();
+  await retry();
+  const blocked = await read();
+  assert.equal(blocked.progress.problem, "refused");
+  assert.equal(blocked.parcels.some((p) => p.ttn), false);
+  assert.equal(blocked.parcels[0].checkedAt, refusedAt);
+  await f.orders().where({ id: order.id }).update({ phone_number: "380500000111" });
+  await retry();
+  assert.equal((await read()).progress.problem, "pending");
 });
 
 test("swapping the collected slot queues a report even when the count stays unchanged", async () => {
@@ -1193,4 +1273,34 @@ test("a rejected tracking commit does not announce a delivery", { skip: dialect 
     await f.db.raw("drop trigger reject_tracking on order_refreshes");
     await f.db.raw("drop function reject_tracking()");
   }
+});
+
+test("other recipient, two parcels use that phone, name and evidence across sync and progress", async () => {
+  const { order, first, second } = await splitOrder();
+  const who = { name: "Alex", lastName: "Reed", phone: "+380 67 333 22 11" };
+  await f.orders().where({ id: order.id }).update({ other_recipient: JSON.stringify(who) });
+  const observed = [];
+  const rows = (code) => [first, second].map((n, i) =>
+    row(n, i ? code : 9, { ...direct, PhoneRecipient: "380673332211", RecipientFullName: "Reed Alex" }));
+  await poll(rows(5), (_, { body }) => observed.push(...JSON.parse(body).methodProperties.Documents));
+  assert.deepEqual(observed.map((doc) => doc.Phone), ["380673332211", "380673332211"]);
+  assert.equal((await progress(order)).delivered, 1);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  await f.orders().where({ id: order.id }).update({ phone_number: "380670000001" });
+  assert.equal((await progress(order)).delivered, 1);
+  await f.orders().where({ id: order.id }).update({ other_recipient: null });
+  assert.equal((await progress(order)).delivered, 0);
+  await f.orders().where({ id: order.id }).update({ other_recipient: JSON.stringify(who) });
+  next();
+  await poll(rows(9));
+  assert.equal(await f.statusOf(order), DONE);
+});
+
+test("legacy recipient key remains identical without a distinct recipient", async () => {
+  const { createHash } = await import("node:crypto");
+  const buyer = { name: "Buyer", lastName: null, phoneNumber: phone, address: "City", department: "Branch 1" };
+  const before = createHash("sha256").update(JSON.stringify(["Buyer", null, phone, "City", "Branch 1", null, null, null, null])).digest("hex");
+  assert.equal(recipientKey(buyer), before);
+  assert.equal(recipientKey({ ...buyer, otherRecipient: null }), before);
+  assert.notEqual(recipientKey({ ...buyer, otherRecipient: { name: "Ben", phone } }), before);
 });

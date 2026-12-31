@@ -786,8 +786,8 @@ test("procurement money marks estimates", async (suite) => {
   });
 });
 
-test("procurement money counts the packing the buyer paid once for the order", async (suite) => {
-  // Two lines sold at cost, 120 and 180, bought for 900 and 500: goods revenue 300, the buyer paid 20 for packing.
+test("procurement money counts the agreed packing charge once per order", async (suite) => {
+  // Goods revenue is 300 across two lines. The agreed packing charge is 20.
   const hose = () => group("hose", [[1, 1, 12000]], [dealer("kalyanchik", 90000), dealer("storm", 80000)]);
   const bowl = () => group("bowl", [[2, 1, 18000]], [dealer("kalyanchik", 50000), dealer("storm", 70000)]);
   const fees = packingFees(strapiWith(), { kalyanchik: 20, storm: 15 });
@@ -812,7 +812,7 @@ test("procurement money counts the packing the buyer paid once for the order", a
     assert.deepEqual(summarizePlan(assignments(), fees, [], 0), plain);
   });
 
-  await suite.test("every dealer the order is bought from leaves the same payment", () => {
+  await suite.test("the agreed packing charge stays the same across dealers", () => {
     const [one, other] = [hose(), bowl()];
     const split = summarizePlan([assign(one, 1), assign(other)], fees, [], 2000);
     const storm = summarizePlan([assign(one, 1), assign(other, 1)], fees, [], 2000);
@@ -851,7 +851,7 @@ test("procurement money counts the packing the buyer paid once for the order", a
     assert.deepEqual([estimated.totals.afterPackingKop, estimated.totals.details.afterPackingKop.quality], [-110000, "estimated"]);
   });
 
-  await suite.test("a sum the payment takes out of range is not given", () => {
+  await suite.test("the result is null when the agreed charge takes it beyond the safe integer range", () => {
     const top = Number.MAX_SAFE_INTEGER;
     const rich = group("rich", [[1, 1, top]], [stock(0)]);
     const plan = summarizePlan([assign(rich)], { own: fee(0) }, [], 2000);
@@ -859,7 +859,7 @@ test("procurement money counts the packing the buyer paid once for the order", a
     assert.deepEqual(plan.totals.details.afterPackingKop, beyond(null));
   });
 
-  await suite.test("only whole kopecks from zero up are a payment", () => {
+  await suite.test("the packing charge must be a nonnegative integer in kopecks", () => {
     const [one, other] = [hose(), bowl()];
     for (const amount of [-1, 0.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1, "2000", null]) {
       assert.throws(() => summarizePlan([assign(one), assign(other)], fees, [], amount), TypeError, String(amount));

@@ -9,6 +9,12 @@ type PromoPricing = Readonly<{
   packingKop: number;
 }>;
 
+export type SalePricing = Readonly<{
+  exact: boolean;
+  unitKop: number;
+  baseKop: number;
+}>;
+
 export type StoredOrderItem = {
   id?: number | null;
   compositeId?: string | null;
@@ -18,10 +24,12 @@ export type StoredOrderItem = {
   discount: number;
   quantity: number;
   promoPricing?: PromoPricing;
+  salePricing?: SalePricing;
 };
 
 export type DisplayedLine = Readonly<
-  Required<Omit<StoredOrderItem, "promoPricing">> & {
+  Required<Omit<StoredOrderItem, "promoPricing" | "salePricing">> & {
+    salePricing?: SalePricing;
     position: number;
     titleLine: number;
     promoPricing?: PromoPricing;
@@ -29,7 +37,7 @@ export type DisplayedLine = Readonly<
 >;
 
 export type OrderPostSnapshot = Readonly<{
-  version: 1 | 2;
+  version: 1 | 2 | 3;
   part: number;
   total: number;
   lines: readonly DisplayedLine[];
@@ -46,6 +54,8 @@ export type RenderedOrderPost = Readonly<{
 }>;
 
 export type OrderMessageInput = {
+  confirmed?: boolean;
+  pendingPacking?: boolean;
   orderId?: string;
   firstName: string;
   lastName: string;
@@ -93,7 +103,6 @@ export const escapeMessageText = (value: string | number) =>
 const escapeAttribute = (value: string) =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
 
-const STATUS_HEADER = `🔄 ${orderUk.processing}`;
 const HEADER_RESERVE = 120;
 const ADMIN_LINK_LABEL = "Відкрити в адмінці";
 const ORDER_DATE_LABEL = "📅 Замовлення від";
@@ -130,17 +139,56 @@ const validPromoPricing = (value: unknown): value is PromoPricing => {
 
 type AmountLine = Pick<StoredOrderItem, "price" | "discount" | "quantity"> & {
   promoPricing?: unknown;
+  salePricing?: unknown;
 };
 
+const validSalePricing = (value: unknown): value is SalePricing => {
+  if (!value || typeof value !== "object" || Object.keys(value).length !== 3)
+    return false;
+  const { exact, unitKop, baseKop } = value as SalePricing;
+  return (
+    typeof exact === "boolean" &&
+    Number.isSafeInteger(unitKop) &&
+    unitKop >= 0 &&
+    Number.isSafeInteger(baseKop) &&
+    baseKop >= 0
+  );
+};
+
+const saleLineKop = ({ exact, unitKop }: SalePricing, quantity: number) =>
+  exact ? unitKop * quantity : Math.floor((unitKop / 100) * quantity) * 100;
+
 export const readOrderSummary = (items: AmountLine[]) => {
+  const priced = items.some((item) => item.salePricing !== undefined);
   const costMode = items.some((item) => item.promoPricing !== undefined);
   let packingKop = 0;
   let gross = 0;
   let net = 0;
-  for (const { price, discount, quantity, promoPricing } of items) {
+  for (const {
+    price,
+    discount,
+    quantity,
+    promoPricing,
+    salePricing
+  } of items) {
     const promo = validPromoPricing(promoPricing) ? promoPricing : undefined;
     if (costMode && !promo) return null;
-    if (promo?.status === "cost") {
+    if (priced) {
+      if (!validSalePricing(salePricing)) return null;
+      if (
+        promo?.status === "cost" &&
+        (!salePricing.exact ||
+          salePricing.unitKop / 100 !== price ||
+          discount !== 0)
+      )
+        return null;
+      if (quantity > 0 && promo?.packingKop) {
+        if (packingKop && packingKop !== promo.packingKop) return null;
+        packingKop = promo.packingKop;
+      }
+      gross += Math.floor((salePricing.baseKop / 100) * quantity) * 100;
+      net += saleLineKop(salePricing, quantity);
+    } else if (promo?.status === "cost") {
       const unit = Math.round(price * 100);
       if (
         discount !== 0 ||
@@ -165,10 +213,14 @@ export const readOrderSummary = (items: AmountLine[]) => {
   }
   gross += packingKop;
   net += packingKop;
-  if (costMode && (!Number.isSafeInteger(gross) || !Number.isSafeInteger(net)))
+  if (
+    (costMode || priced) &&
+    (!Number.isSafeInteger(gross) || !Number.isSafeInteger(net))
+  )
     return null;
   return {
     costMode,
+    priced,
     packingKop,
     amounts: { amount: gross / 100, amountWithDiscount: net / 100 }
   };
@@ -246,14 +298,16 @@ export const buildOrderPosts = (
   const identified = input.items.some(hasIdentifier);
   const pricing = readOrderSummary(input.items);
   if (!pricing) throw new Error("Invalid order pricing");
-  const { costMode, packingKop, amounts } = pricing;
-  if (costMode && !identified) throw new Error("Invalid cost order items");
+  const { priced, costMode, packingKop, amounts } = pricing;
+  if ((costMode || priced) && !identified)
+    throw new Error("Invalid cost order items");
   if (identified && !input.items.every(validDisplayedItem)) {
     throw new Error("Invalid displayed order items");
   }
   const { amount, amountWithDiscount } = amounts;
   if (
     !costMode &&
+    !priced &&
     identified &&
     ![amount, amountWithDiscount].every(Number.isSafeInteger)
   ) {
@@ -261,14 +315,15 @@ export const buildOrderPosts = (
   }
   const blocks = input.items.map((product, index) => {
     const nubmerProduct = generateNumberEmoji(index + 1);
-    const detail =
-      product.promoPricing?.status === "cost"
+    const detail = product.salePricing
+      ? `<b>${orderUk.discount}:</b> ${product.discount}% · <b>${orderUk.lineTotal}:</b> ${formatAmount(saleLineKop(product.salePricing, product.quantity) / 100)} ${orderUk.currency}`
+      : product.promoPricing?.status === "cost"
         ? `<b>${orderUk.lineTotal}:</b> ${formatAmount(costLineKop(product.price, product.quantity) / 100)} ${orderUk.currency}`
         : `<b>${orderUk.discount}:</b> ${product.discount || 0}%`;
     const text = `----------------------
             ${nubmerProduct} <b>Назва:</b> ${escapeMessageText(product.name)}
                  <b>Кількість:</b> ${product.quantity}
-                 <b>Ціна:</b>  ${product.price}грн
+                 <b>${orderUk.price}:</b>  ${product.salePricing ? formatAmount(product.salePricing.unitKop / 100) + " " : product.price}${orderUk.currency}
                  ${detail}
                 ----------------------`;
     return { text, product, position: index + 1 };
@@ -294,7 +349,13 @@ export const buildOrderPosts = (
     ? `<a href="${escapeAttribute(input.adminUrl)}">${ADMIN_LINK_LABEL}</a>`
     : "";
 
-  const head = (part: number, total: number) => `${STATUS_HEADER}
+  const status = input.confirmed
+    ? `👌 ${orderUk.confirmed} · ${orderUk.noCall}`
+    : `🔄 ${orderUk.processing}`;
+  const header = input.pendingPacking
+    ? `${status} · ${orderUk.packingAction}`
+    : status;
+  const head = (part: number, total: number) => `${header}
 ${orderNumber(partMark(part, total))}${dateLine}    🔔 <b>Нове замовлення</b>
 
     👤 <b>Ім'я:</b> ${escapeMessageText(input.firstName)} ${escapeMessageText(input.lastName)}
@@ -307,16 +368,18 @@ ${orderNumber(partMark(part, total))}${dateLine}    🔔 <b>Нове замов�
   const continuation = (part: number, total: number) => `
 ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
         `;
-  const promoDetails = costMode
-    ? ` (${orderUk.costMode})\n      📦 <b>${orderUk.packing}:</b> ${formatAmount(packingKop / 100)} ${orderUk.currency}`
-    : `\n      <b>${orderUk.promoDiscount}:</b> ${input.promocodeDiscount || 0}%`;
+  const promoDetails = priced
+    ? `\n      📦 <b>${input.pendingPacking ? orderUk.pendingPacking : orderUk.packing}:</b> ${formatAmount(packingKop / 100)} ${orderUk.currency}`
+    : costMode
+      ? ` (${orderUk.costMode})\n      📦 <b>${input.pendingPacking ? orderUk.pendingPacking : orderUk.packing}:</b> ${formatAmount(packingKop / 100)} ${orderUk.currency}`
+      : `\n      <b>${orderUk.promoDiscount}:</b> ${input.promocodeDiscount || 0}%`;
   const summary = `      ----------------------
       <b>${orderUk.promo}:</b> ${input.promocode ? escapeMessageText(input.promocode) : orderUk.noPromo}${promoDetails}
       💵 <b>${orderUk.gross}:</b> ${formatAmount(amount)} ${orderUk.currency}
-      💵 <b>${costMode ? orderUk.payable : orderUk.discountedTotal}:</b> ${formatAmount(amountWithDiscount)} ${orderUk.currency}${adminLink ? `\n${adminLink}` : "\n    "}`;
+      💵 <b>${input.pendingPacking ? orderUk.reservedGoods : costMode || priced ? orderUk.payable : orderUk.discountedTotal}:</b> ${formatAmount(amountWithDiscount)} ${orderUk.currency}${adminLink ? `\n${adminLink}` : "\n    "}`;
   const tail = `\n${summary}`;
 
-  const headerExtra = HEADER_RESERVE - STATUS_HEADER.length;
+  const headerExtra = HEADER_RESERVE - header.length;
   const lineCount = (value: string) => value.split("\n").length;
   const render = (
     prefix: string,
@@ -346,6 +409,9 @@ ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
         quantity,
         price,
         discount,
+        ...(product.salePricing && {
+          salePricing: Object.freeze({ ...product.salePricing })
+        }),
         ...(product.promoPricing && {
           promoPricing: Object.freeze({ ...product.promoPricing })
         })
@@ -354,7 +420,7 @@ ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
       return line;
     });
     const snapshot = Object.freeze({
-      version: costMode ? (2 as const) : (1 as const),
+      version: priced ? (3 as const) : costMode ? (2 as const) : (1 as const),
       part,
       total,
       lines: Object.freeze(lines),
@@ -362,7 +428,7 @@ ${orderNumber(partMark(part, total))}    🛒 <b>Замовлення:</b>
         ? Object.freeze({
             startLine: lineCount(text) - lineCount(summary) + 1,
             totalsLine: lineCount(text) - 3,
-            ...(costMode && { packingKop })
+            ...((costMode || priced) && { packingKop })
           })
         : null
     });

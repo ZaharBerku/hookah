@@ -3,6 +3,7 @@
 const { hasBearerSecret } = require("./catalog-routes");
 const { getStockItems } = require("../api/order/utils/order-stock");
 const { ORDER_UID } = require("../api/order/utils/order-domain");
+const { withOrderAccess } = require("../order-portal/types");
 const { readCatalogState, stockChangeOfProducts } = require("./catalog-state");
 const { publishOrderIntents } = require("./delivery");
 const { deliverStorefront } = require("./refresh");
@@ -24,7 +25,9 @@ const orderListings = async (strapi, orderId) => {
         await trx.raw(`set local lock_timeout = ${LISTINGS_TIMEOUT_MS}`);
         await trx.raw(`set local statement_timeout = ${LISTINGS_TIMEOUT_MS}`);
       }
-      const order = await strapi.db.query(ORDER_UID).findOne({ select: ["order"], where: { id: orderId } });
+      const order = await withOrderAccess(() =>
+        strapi.db.query(ORDER_UID).findOne({ select: ["order"], where: { id: orderId } })
+      );
       const items = getStockItems(order?.order);
       if (!items.length) return {};
       const { products, lists, stockLists, stockProducts } = await stockChangeOfProducts(strapi, trx, items, {

@@ -190,8 +190,7 @@ const present = (variant, backups) => {
   };
 };
 
-// `groups` and `manual` come from `resolveOffers` for one order, `fees` from `packingFees`. `buyerPackingKop` is what
-// the buyer paid for packing of that order: it is in the sums after packing and in no choice between the variants.
+// The agreed charge adds the same amount to afterPackingKop for every complete plan.
 const allocate = ({ groups, manual, buyerPackingKop = 0 }, fees) => {
   if (groups.length === 0) return nothing();
   const bits = new Map();

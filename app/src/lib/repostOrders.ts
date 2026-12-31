@@ -29,9 +29,9 @@ export type RepostDeps = {
   sleep: (ms: number) => Promise<void>;
 };
 
-const closedReason = ({ status, stockReserved }: any) => {
-  if (!isOpenOrder(status)) return "NOT_OPEN";
-  return stockReserved === false ? "NOT_RESERVED" : null;
+const closedReason = (attributes: any) => {
+  if (!isOpenOrder(attributes)) return "NOT_OPEN";
+  return attributes.stockReserved === false ? "NOT_RESERVED" : null;
 };
 
 export const repostOrders = async (

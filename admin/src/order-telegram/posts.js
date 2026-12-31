@@ -3,6 +3,8 @@
 const { randomBytes } = require("node:crypto");
 const { withTransaction } = require("../database/transaction");
 const { ORDER_REFRESH_UID } = require("./content-types");
+const { readPricing } = require("../customer-account/pricing-snapshot");
+const { lineAmountsKop } = require("../api/order/utils/order-amounts");
 const { parseOrderItems } = require("../api/order/utils/order-stock");
 const { isProductIdRepair, loadOrderView } = require("../api/order/utils/order-item-changes");
 const { postMatchesItems } = require("./post-body");
@@ -132,6 +134,14 @@ const displayMatchesOrder = async (strapi, display, order, { view, db = strapi.d
   if (!matchesDisplay(display, original)) return false;
   view ??= await loadOrderView(strapi, order.id, db);
   if (!view?.changed || view.positions.length !== original.length) return false;
+  let sale;
+  if (original.some((line) => line?.salePricing)) {
+    const identity = order.contentRevision && order.documentId ? order : await strapi.db.query("api::order.order")
+      .findOne({ where: { id: order.id }, select: ["documentId", "contentRevision"] });
+    if (!identity) return false;
+    sale = await readPricing(strapi, identity.documentId, identity.contentRevision);
+    if (!sale || sale.quote.lines.length !== current.length) return false;
+  }
   let active = 0;
   for (const [index, source] of original.entries()) {
     const position = view.positions[index];
@@ -141,7 +151,17 @@ const displayMatchesOrder = async (strapi, display, order, { view, db = strapi.d
     if (!expected) continue;
     const item = current[active++];
     if (item?.position !== index + 1 || Number(item.quantity) !== expected) return false;
-    if (!samePricing(source, item)) return false;
+    if (sale) {
+      const quoted = sale.quote.lines.find((line) => line.lineId === index + 1);
+      const terms = sale.privateTerms.lines[index];
+      const prices = sale.quote.minimumLost ? terms?.withoutCode : terms?.withCode;
+      const agreed = prices ?? source;
+      const expectedPrice = sale.quote.packingState === "final" && active === 1
+        ? { ...agreed, salePricing: { ...agreed.salePricing, packingKop: sale.quote.packingKop } } : agreed;
+      if (!quoted || quoted.lineId !== item.lineId || quoted.compositeId !== item.compositeId ||
+          quoted.quantity !== item.quantity || quoted.unitKop !== item.salePricing?.unitKop ||
+          quoted.lineKop !== lineAmountsKop(item).totalKop || !samePricing(expectedPrice, item)) return false;
+    } else if (!samePricing(source, item)) return false;
     if (sameIdentifiers(source, item)) {
       if (source.added && source.name !== item.name) return false;
     } else if (!(await isProductIdRepair(strapi, db, item, source))) return false;

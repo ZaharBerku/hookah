@@ -58,6 +58,20 @@
     }
   },
   "attributes": {
+    "checkoutVersion": {"type": "integer", "private": true, "configurable": false, "visible": false},
+    "revision": {"type": "integer", "private": true, "configurable": false, "visible": false},
+    "contentRevision": {"type": "integer", "private": true, "configurable": false, "visible": false},
+    "otherRecipient": {"type": "json", "private": true, "configurable": false, "visible": false},
+    "paymentMethod": {"type": "string", "private": true, "configurable": false, "visible": false},
+    "contactMode": {"type": "string", "private": true, "configurable": false, "visible": false},
+    "comment": {"type": "text", "private": true, "configurable": false, "visible": false},
+    "termsSnapshot": {"type": "json", "private": true, "configurable": false, "visible": false},
+    "promocodeSnapshot": {"type": "json", "private": true, "configurable": false, "visible": false},
+    "takenAt": {"type": "datetime", "private": true, "configurable": false, "visible": false},
+    "takenBy": {"type": "string", "private": true, "configurable": false, "visible": false},
+    "checkedRevision": {"type": "integer", "private": true, "configurable": false, "visible": false},
+    "checkedAt": {"type": "datetime", "private": true, "configurable": false, "visible": false},
+    "checkedBy": {"type": "string", "private": true, "configurable": false, "visible": false},
     "name": {
       "type": "string"
     },
@@ -115,6 +129,7 @@
       "type": "json",
       "private": true,
       "configurable": false,
+      "visible": false,
       "pluginOptions": {
         "content-manager": { "visible": false }
       }
@@ -142,9 +157,7 @@
       "type": "json",
       "private": true,
       "configurable": false,
-      "pluginOptions": {
-        "content-manager": { "visible": false }
-      }
+      "visible": false
     },
     "statusChangedBy": {
       "type": "string"

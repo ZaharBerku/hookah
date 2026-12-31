@@ -15,6 +15,23 @@ const resolveFile = (base) =>
     existsSync
   );
 
+const compiled = new Map();
+const compile = (filename) => {
+  if (!compiled.has(filename))
+    compiled.set(
+      filename,
+      ts.transpileModule(readFileSync(filename, "utf8"), {
+        fileName: filename,
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          jsx: ts.JsxEmit.ReactJSX,
+          esModuleInterop: true
+        }
+      }).outputText
+    );
+  return compiled.get(filename);
+};
+
 // A stub for a component layer also answers direct imports of its modules.
 const COMPONENT_LAYER = /^(@\/componets\/[^/]+)\//;
 
@@ -46,15 +63,7 @@ export const createLoader = (
       }
       return appRequire(specifier);
     };
-    const { outputText } = ts.transpileModule(readFileSync(filename, "utf8"), {
-      fileName: filename,
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        jsx: ts.JsxEmit.ReactJSX,
-        esModuleInterop: true
-      }
-    });
-    evaluate(`(function(require,module,exports){${outputText}\n})`, {
+    evaluate(`(function(require,module,exports){${compile(filename)}\n})`, {
       filename
     })(localRequire, module, module.exports);
     return module.exports;

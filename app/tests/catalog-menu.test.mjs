@@ -48,18 +48,18 @@ for (const category of nav) {
   }
 }
 
-const passThrough =
-  (tag) =>
-  ({ children, ...props }) =>
-    React.createElement(tag, props, children);
+const passThrough = (tag, omit = []) =>
+  function Element({ children, ...props }) {
+    for (const key of omit) delete props[key];
+    return React.createElement(tag, props, children);
+  };
 const List = passThrough("ul");
 List.Item = passThrough("li");
 const stubs = {
   "@/componets/atoms": {
     List,
     Icon: () => null,
-    Button: ({ children, onClick, color, ...props }) =>
-      React.createElement("button", props, children)
+    Button: passThrough("button", ["onClick", "color"])
   },
   "next-intl": {
     useLocale: () => "uk",
@@ -69,7 +69,7 @@ const stubs = {
       })
   },
   "@/utils/navigation": {
-    Link: ({ children, ...props }) => React.createElement("a", props, children),
+    Link: passThrough("a", ["prefetch"]),
     usePathname: () => "/uk"
   },
   "@/hooks": { useMediaQuery: () => false }
@@ -91,7 +91,7 @@ const hrefs = (html) =>
 
 const sorted = (links) => [...new Set(links)].sort();
 
-test("the header controls both menus and their links render once after main", async () => {
+async function renderLayout() {
   const empty = () => null;
   const pass = ({ children }) => children;
   const layoutStubs = {
@@ -138,6 +138,9 @@ test("the header controls both menus and their links render once after main", as
     resolve(src, "componets/molecules/Sidebar/index.tsx")
   );
   layoutStubs["@/componets/molecules/Sidebar"] = sidebar;
+  layoutStubs["@/componets/molecules/AccountLink"] = loadLayout(
+    resolve(src, "componets/molecules/AccountLink/index.tsx")
+  );
   const { default: Layout } = loadLayout(
     resolve(src, "app/[locale]/layout.tsx")
   );
@@ -145,6 +148,11 @@ test("the header controls both menus and their links render once after main", as
     await Layout({ params: { locale: "uk" }, children: "Listing" })
   );
   const header = html.match(/<header[^>]*>(.*?)<\/header>/s)[1];
+  return { catalog, header, html, loadLayout, sidebar };
+}
+
+test("the header controls both menus and their links render once after main", async () => {
+  const { catalog, header, html, loadLayout, sidebar } = await renderLayout();
   const controls = [
     ...header.matchAll(
       /<button[^>]*aria-expanded="false"[^>]*aria-controls="([^"]+)"/g
@@ -166,6 +174,36 @@ test("the header controls both menus and their links render once after main", as
     )
   );
   assert.deepEqual(hrefs(header), []);
+  assert.equal(html.includes('href="/account"'), false);
+});
+
+test("the account opens from the header and the mobile menu only while accounts are enabled", async (t) => {
+  const environment = { ...process.env };
+  t.after(() => {
+    process.env = environment;
+  });
+  process.env = {
+    ...environment,
+    CUSTOMER_ACCOUNT_ENABLED: "true",
+    CUSTOMER_ACCOUNT_API_TOKEN: "dedicated",
+    ORDER_PORTAL_ENABLED: "true",
+    ORDER_PORTAL_API_TOKEN: "portal"
+  };
+  const { header, html } = await renderLayout();
+  assert.deepEqual(hrefs(header), ["/orders", "/account"]);
+  assert.match(header, /<a href="\/account"[^>]*aria-label="account"/);
+  const menu = html.slice(html.indexOf('id="mobile-menu"'));
+  assert.equal(hrefs(menu).filter((link) => link === "/account").length, 1);
+  assert.equal(html.includes("dedicated"), false);
+  process.env.CUSTOMER_ACCOUNT_ENABLED = "false";
+  const { html: closed } = await renderLayout();
+  assert.equal(closed.includes('href="/account"'), false);
+  assert.equal(closed.includes('href="/orders"'), true);
+  process.env.CUSTOMER_ACCOUNT_ENABLED = "true";
+  delete process.env.ORDER_PORTAL_API_TOKEN;
+  const { html: incomplete } = await renderLayout();
+  assert.equal(incomplete.includes('href="/account"'), false);
+  assert.equal(incomplete.includes('href="/orders"'), false);
 });
 
 test("the menu links every category, type and subtype and the first children of each type", () => {

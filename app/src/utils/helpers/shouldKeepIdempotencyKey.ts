@@ -26,10 +26,21 @@ export const shouldKeepIdempotencyKey = (
   recovering = false
 ) => {
   if (status >= 200 && status < 300) return false;
+  if (
+    error &&
+    [
+      "ORDER_IN_PROGRESS",
+      "ORDERS_PAUSED",
+      "SESSION_CHANGED",
+      "ATTEMPT_CHANGED",
+      "ORDER_ACCESS",
+      "COOKIES_REQUIRED"
+    ].includes(error)
+  )
+    return true;
   if (status === 409 && error === "ORDER_NOT_FOUND")
     return ageAtLookupMs <= RESERVATION_WINDOW_MS;
   if (recovering)
     return status !== 409 || !RESOLVED_ORDERS.includes(error ?? "");
-  if (error === "ORDER_IN_PROGRESS" || error === "ORDERS_PAUSED") return true;
   return !DEFINITIVE_STATUSES.includes(status);
 };

@@ -1,3 +1,5 @@
+import { publicAddress } from "@/lib/privatePages";
+
 const interactions = ["pointerdown", "keydown", "touchstart", "wheel"];
 export const INTERACTION_SCRIPT = `(c=>{window.hookahInput=c;for(let e of ${JSON.stringify(interactions)})window.addEventListener(e,()=>c.abort(),{capture:true,passive:true,signal:c.signal})})(new AbortController)`;
 
@@ -107,12 +109,13 @@ export function tryBrowser<T>(read: () => T): T | undefined {
 }
 
 export function currentPage(navigation?: Navigation) {
-  const href = window.location.href ?? "";
+  const href = publicAddress(window.location.href ?? "");
   if (!page || page.href.split("#")[0] !== href.split("#")[0]) {
     if (page?.titleReady) page.title = tryBrowser(() => document.title) ?? "";
     const next: AnalyticsPage = {
       href,
-      referrer: page?.href ?? tryBrowser(() => document.referrer) ?? "",
+      referrer:
+        page?.href ?? publicAddress(tryBrowser(() => document.referrer) ?? ""),
       title: tryBrowser(() => document.title) ?? "",
       at: new Date(),
       navigation

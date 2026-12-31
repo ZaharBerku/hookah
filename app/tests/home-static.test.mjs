@@ -245,12 +245,24 @@ test("each listing route gives the server query and the component the same filte
   assert.equal(checked, 19);
 });
 
-test("request headers are only read by API helpers", () => {
+test("only API helpers, account pages and checkout read request headers", () => {
   const readers = walk(src)
     .filter((path) => /\.(ts|tsx)$/.test(path))
     .filter((path) => /from "next\/headers"/.test(readFileSync(path, "utf8")))
     .map(rel);
-  assert.deepEqual(readers, ["utils/helpers/getClientIp.ts"]);
+  assert.deepEqual(readers.sort(), [
+    "app/[locale]/cart/checkout/page.tsx",
+    "lib/accountPage.ts",
+    "utils/helpers/getClientIp.ts"
+  ]);
+  const importers = walk(src)
+    .filter((path) => /\.(ts|tsx)$/.test(path))
+    .filter((path) => readFileSync(path, "utf8").includes("lib/accountPage"))
+    .map(rel);
+  assert.deepEqual(importers.sort(), [
+    "app/[locale]/account/page.tsx",
+    "app/[locale]/account/profile/page.tsx"
+  ]);
 });
 
 test("the catalog client asks Strapi without the fetch Data Cache", async () => {

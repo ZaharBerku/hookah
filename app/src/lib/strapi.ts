@@ -17,10 +17,10 @@ export type StrapiGraphqlResponse<T = any> = {
 const strapiFetch = (
   path: string,
   init: NonNullable<Parameters<typeof fetch>[1]>,
-  timeoutMs: number
+  timeoutMs: number,
+  token = process.env.API_TOKEN
 ) => {
   const strapiUrl = process.env.STRAPI_URL || "http://127.0.0.1:1337";
-  const token = process.env.API_TOKEN;
   return fetch(`${strapiUrl}${path}`, {
     ...init,
     cache: "no-store",
@@ -30,6 +30,56 @@ const strapiFetch = (
       ...(token ? { Authorization: `Bearer ${token}` } : {})
     }
   });
+};
+
+export const orderPortalEnabled = () =>
+  process.env.ORDER_PORTAL_ENABLED === "true" &&
+  Boolean(process.env.ORDER_PORTAL_API_TOKEN?.trim());
+
+export const accountConfigured = () =>
+  process.env.CUSTOMER_ACCOUNT_ENABLED === "true" &&
+  Boolean(process.env.CUSTOMER_ACCOUNT_API_TOKEN?.trim());
+
+export const accountEnabled = () => accountConfigured() && orderPortalEnabled();
+
+export const strapiAccount = (operation: string, body: unknown) => {
+  const token = process.env.CUSTOMER_ACCOUNT_API_TOKEN?.trim();
+  const logout = operation === "auth/logout" || operation === "auth/logoutAll";
+  if (
+    !token ||
+    (!logout && !accountEnabled()) ||
+    !/^[a-z]+(?:\/[a-zA-Z]+)*$/.test(operation)
+  ) {
+    throw new Error("Customer API unavailable");
+  }
+  return strapiFetch(
+    `/api/customer/${operation}`,
+    { method: "POST", body: JSON.stringify(body), redirect: "error" },
+    10_000,
+    token
+  );
+};
+
+export type OrderOperation =
+  | "session"
+  | "query"
+  | "action"
+  | "restore"
+  | "submit";
+
+export const strapiOrderPortal = (operation: OrderOperation, body: unknown) => {
+  const token = process.env.ORDER_PORTAL_API_TOKEN?.trim();
+  if (
+    !token ||
+    !["session", "query", "action", "restore", "submit"].includes(operation)
+  )
+    throw new Error("Order API unavailable");
+  return strapiFetch(
+    "/api/orders/portal/" + operation,
+    { method: "POST", body: JSON.stringify(body), redirect: "error" },
+    5500,
+    token
+  );
 };
 
 const MAX_BUSY_RETRIES = 2;

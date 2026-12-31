@@ -244,6 +244,42 @@ test("a cart refreshed moments ago goes straight to the order without another st
   assert.equal(reads, mountReads + 1);
 });
 
+test("the checkout and every message above it stay out of session recordings", async () => {
+  assert.match(render({}), /^<section class="ph-no-capture /);
+  const errors = [
+    [503, { error: "ORDERS_PAUSED" }],
+    [409, { error: "OUT_OF_STOCK", items: [{ name: "Blend" }] }],
+    [400, { error: "PROMOCODE_INVALID" }],
+    [400, { error: "INVALID_ORDER", fields: ["phone"] }],
+    [429, { error: "ORDER_LIMIT", retryAfterSeconds: 1500 }],
+    [429, { error: "RATE_LIMITED" }],
+    [409, { error: "ORDER_CANCELLED" }],
+    [409, { error: "ORDER_COMPLETED", orderId: 1842 }],
+    [409, { error: "ORDER_ALREADY_ACCEPTED", orderId: 1842 }],
+    [409, { error: "ORDER_FAILED" }],
+    [409, { error: "IDEMPOTENCY_CONFLICT", orderId: 1842 }],
+    [409, { error: "STOCK_BUSY" }],
+    [500, {}]
+  ];
+  cart.setPromocode = () => {};
+  for (const [status, body] of errors) {
+    toasts = [];
+    answers.push({ status, body });
+    await formik.onSubmit(values);
+    assert.deepEqual(
+      toasts.map(({ options }) => options.className),
+      ["ph-no-capture"],
+      body.error
+    );
+  }
+  toasts = [];
+  globalThis.fetch = async () => {
+    throw new Error("offline");
+  };
+  await formik.onSubmit(values);
+  assert.equal(toasts[0].options.className, "ph-no-capture");
+});
+
 test("a stock check cannot submit a quantity that changed after confirmation", async () => {
   let finish;
   cart.refetchProductsInTheCart = () =>

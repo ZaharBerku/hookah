@@ -1,4 +1,4 @@
-import type { PostHog } from "posthog-js";
+import type { CaptureResult, PostHog } from "posthog-js";
 
 import {
   type AnalyticsPage,
@@ -8,6 +8,11 @@ import {
   tryBrowser
 } from "@/lib/analyticsStartup";
 import { isAnalyticsHost } from "@/lib/googleTag";
+import {
+  isPrivatePage,
+  publicAddress,
+  publicRequest
+} from "@/lib/privatePages";
 
 const posthogKey = process.env.NEXT_PUBLIC_POSTHOG_KEY?.trim() || "";
 const campaignKeys = [
@@ -43,6 +48,8 @@ let client: PostHog | undefined;
 let exhausted = false;
 let firstVisibility: Promise<void> | undefined;
 let stopPages: (() => void) | undefined;
+let renderedPath = "";
+let syncRecording = () => {};
 const pending: [string, Record<string, unknown>, AnalyticsPage, Date][] = [];
 
 export const isPostHogEnabled = () =>
@@ -111,6 +118,15 @@ function restoreEntry(posthog: PostHog, landing: AnalyticsPage) {
     r: (landing.referrer || "$direct").slice(0, 1000)
   };
   posthog.register_once({ $initial_person_info: props });
+  posthog.sessionPersistence?.register_once(
+    {
+      $referrer: props.r,
+      $referring_domain: landing.referrer
+        ? new URL(landing.referrer).host
+        : "$direct"
+    },
+    undefined
+  );
   const session = posthog.sessionManager?.checkAndGetSessionAndWindowId(
     false,
     landing.at.getTime()
@@ -122,6 +138,114 @@ function restoreEntry(posthog: PostHog, landing: AnalyticsPage) {
   }
   const params = campaign(new URL(landing.href));
   if (params) posthog.sessionPersistence?.register(params);
+}
+
+type Properties = CaptureResult["properties"];
+
+const cleanValue = (value: unknown): unknown => {
+  if (typeof value === "string") return publicAddress(value);
+  if (Array.isArray(value)) return value.map(cleanValue);
+  return value && typeof value === "object"
+    ? cleanAddresses(value as Properties)
+    : value;
+};
+
+const cleanAddresses = (properties: Properties): Properties =>
+  Object.fromEntries(
+    Object.entries(properties).map(([key, value]) => [
+      publicAddress(key),
+      cleanValue(value)
+    ])
+  );
+
+const storedAddresses = [
+  "$initial_person_info",
+  "$client_session_props",
+  "$referrer"
+];
+
+/** The SDK stores the raw address of the page on which it starts a session. This cleans it before it reaches the disk. */
+function cleanStorage(posthog: PostHog) {
+  posthog.onSessionId(() => {
+    for (const storage of [posthog.persistence, posthog.sessionPersistence]) {
+      const addresses = Object.entries(storage?.props ?? {}).filter(([key]) =>
+        storedAddresses.includes(key)
+      );
+      storage?.register(cleanAddresses(Object.fromEntries(addresses)));
+    }
+  });
+}
+
+// The SDK derives these from the address on which the session or the visitor was first seen.
+const entries = [
+  ["$session_entry_", "$session_entry_url"],
+  ["$initial_", "$initial_current_url"]
+];
+
+const cleanProperties = (properties: Properties) =>
+  cleanAddresses(
+    Object.fromEntries(
+      Object.entries(properties).filter(
+        ([key]) =>
+          !entries.some(
+            ([prefix, address]) =>
+              key.startsWith(prefix) &&
+              campaignKeys.includes(key.slice(prefix.length)) &&
+              isPrivatePage(String(properties[address]))
+          )
+      )
+    )
+  );
+
+const pageEvents = ["$pageview", "$pageleave"];
+
+// After Back the address is already public while the private page is still on the screen.
+const isPrivateView = () =>
+  [renderedPath, window.location.href].some(isPrivatePage);
+
+function withoutPrivateData(event: CaptureResult): CaptureResult | null {
+  // The recorder never runs on a private page, so its last batch belongs to the public one before it.
+  if (event.event === "$snapshot") return event;
+  const automatic =
+    event.event.startsWith("$") && !pageEvents.includes(event.event);
+  if (
+    automatic &&
+    (isPrivateView() || isPrivatePage(String(event.properties.$current_url)))
+  )
+    return null;
+  const { properties, $set, $set_once: $setOnce } = event;
+  return {
+    ...event,
+    properties: cleanProperties(properties),
+    ...($set && { $set: cleanProperties($set) }),
+    ...($setOnce && { $set_once: cleanProperties($setOnce) })
+  };
+}
+
+function followPages(posthog: PostHog) {
+  let recording = false;
+  syncRecording = () => {
+    const allowed = !isPrivateView();
+    if (recording === allowed) return;
+    recording = allowed;
+    try {
+      if (recording) posthog.startSessionRecording();
+      else posthog.stopSessionRecording();
+    } catch {
+      // A recorder that fails must not drop the events behind it.
+    }
+  };
+  observeEarlyPages(({ href }) => {
+    syncRecording();
+    const params = campaign(new URL(href));
+    if (params) tryBrowser(() => posthog.sessionPersistence?.register(params));
+  });
+}
+
+/** Tells which page is on the screen: the address changes before the page does. */
+export function showPostHogPage(path: string) {
+  renderedPath = path;
+  syncRecording();
 }
 
 function loadPostHog(failed: () => void) {
@@ -139,6 +263,16 @@ function loadPostHog(failed: () => void) {
         person_profiles: "identified_only",
         disable_surveys: true,
         disable_session_recording: true,
+        session_recording: {
+          recordBody: false,
+          maskCapturedNetworkRequestFn: (request) => ({
+            ...request,
+            name: publicRequest(request.name)
+          })
+        },
+        // The SDK would take them from the raw addresses of private pages.
+        save_campaign_params: false,
+        save_referrer: false,
         capture_pageview: false,
         before_send(event) {
           if (replay && event?.event === "$pageview") {
@@ -148,7 +282,7 @@ function loadPostHog(failed: () => void) {
                 replay.referrer
               ).pathname;
           }
-          return event;
+          return event && withoutPrivateData(event);
         }
       });
       client = posthog;
@@ -158,11 +292,8 @@ function loadPostHog(failed: () => void) {
       } catch {
         // Storage can be blocked even when capture is available.
       }
-      try {
-        posthog.startSessionRecording();
-      } catch {
-        // A recorder that fails to start must not drop the events behind it.
-      }
+      tryBrowser(() => cleanStorage(posthog));
+      followPages(posthog);
       for (const [event, properties, page, timestamp] of pending.splice(0)) {
         const url = new URL(page.href);
         replay = page;

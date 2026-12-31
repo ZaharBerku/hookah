@@ -639,7 +639,7 @@ test("procurement allocation handles incomplete costs", async (suite) => {
   });
 });
 
-test("procurement allocation leaves the packing the buyer paid out of the choice", async (suite) => {
+test("the agreed packing charge does not affect supplier selection", async (suite) => {
   const sold = () => [group("hose", [[1, 1, 12000]], [kalyanchik(900), storm(800)]), group("bowl", [[2, 1, 18000]], [kalyanchik(500), storm(700)])];
   const paid = (groups, packingUah = KNOWN_FEES, manual = [], buyerPackingKop = 2000) =>
     allocate({ groups, manual, buyerPackingKop }, feesOf(packingUah));

@@ -159,8 +159,8 @@ const fixture = ({
   const refresh = cart.refetchProductsInTheCart();
   assert.ok(cart.promo, "cart must own the promo decision");
   const disconnect = cart.promo.connect();
-  const render = () =>
-    renderToStaticMarkup(React.createElement(PromocodeField));
+  const render = (props) =>
+    renderToStaticMarkup(React.createElement(PromocodeField, props));
   return {
     cart,
     previews,
@@ -665,5 +665,18 @@ test("a promo preview that no longer belongs to this tab cannot overwrite the co
   assert.equal(f.cart.promo.quote, null);
   assert.equal(f.cookie(), "SECOND");
   assert.equal(f.previews.at(-1).body.name, "SECOND");
+  f.disconnect();
+});
+
+test("pending lookup suppresses contradictory stock and code guidance while allowing correction", async () => {
+  const f = fixture();
+  const messages = appRequire("./messages/checkout-read.json").uk;
+  f.refreshes[0].answer([row("101-x", 399, 1)]);
+  await f.refresh;
+  assert.ok(f.render().includes(messages.stock));
+  assert.ok(!f.render({ lookup: true }).includes(messages.stock));
+  f.edit("LAST");
+  assert.ok(!f.render({ lookup: true }).includes(messages.applyOrRemove));
+  assert.equal(f.field().disabled, false);
   f.disconnect();
 });

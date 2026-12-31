@@ -1,19 +1,19 @@
 "use strict";
 
+const { SHIPPING_FIELDS } = require("../order-portal/recipient");
+
 const { ORDER_UID } = require("../api/order/utils/order-stock");
-const { BLOCKED, verifiedRecipient, provenReceipt } = require("./evidence");
+const { BLOCKED, SETTLED, verifiedRecipient, provenReceipt } = require("./evidence");
 const { MAX_DOCUMENTS } = require("./nova");
 const { notifiedCodes } = require("./push");
 const {
-  TRACKING, RECIPIENT_FIELDS, POLL_MS, SWEEP_MS, freshEvidence, recipientKey, statusStamp, trackingRows,
+  TRACKING, POLL_MS, SWEEP_MS, freshEvidence, recipientKey, statusStamp, trackingRows,
 } = require("./store");
 
 const PROBLEM_PRIORITY = Object.freeze([
   "refused", "return", "redirected", "deleted", "old", "mismatch", "linked",
   "slots", "verify", "manual", "transition", "unknown", "stale", "retry",
 ]);
-
-const SETTLED = new Set(["created", "accepted", "delivered"]);
 
 const settledEvidence = (shipments, key) => shipments.length > 0 &&
   shipments.every(({ carrier }) => carrier?.recipientKey === key && SETTLED.has(carrier.stage));
@@ -48,12 +48,12 @@ const progressOf = ({ total, shipments, daily }, key, now, manual = false) => {
   return result;
 };
 
-const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
+const readTrackingProgress = async (strapi, orderIds, now = Date.now(), { project } = {}) => {
   const result = new Map();
   for (let i = 0; i < orderIds.length; i += 200) {
     const ids = orderIds.slice(i, i + 200);
     const orders = await strapi.db.query(ORDER_UID).findMany({
-      where: { id: { $in: ids } }, select: ["id", "orderStatus", "statusChangedAt", ...RECIPIENT_FIELDS],
+      where: { id: { $in: ids } }, select: ["id", "orderStatus", "statusChangedAt", ...SHIPPING_FIELDS],
     });
     const rows = await trackingRows(strapi.db.connection).clearSelect()
       .select(TRACKING + ".order_id", "status_stamp", "failed_for", "settled_at", "total", "slot", "ttn", "carrier", "confirmed_for")
@@ -66,18 +66,23 @@ const readTrackingProgress = async (strapi, orderIds, now = Date.now()) => {
       const total = group[0]?.total ?? 0;
       const parcels = group.filter((row) => row.slot != null);
       const shipments = parcels.map((row) => ({
-        slot: row.slot, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
+        slot: row.slot, ttn: row.ttn, carrier: JSON.parse(row.carrier), confirmedFor: row.confirmed_for,
       }));
-      const manual = group[0]?.status_stamp !== statusStamp(order);
       const key = recipientKey(order);
       const daily = group[0]?.settled_at != null && settledEvidence(shipments, key) &&
         parcels.every((row) => notified.has(row.ttn));
-      const progress = progressOf({ total, shipments, daily }, key, now, manual);
-      if (!manual && group[0]?.failed_for === key) progress.problem = "transition";
+      const tracking = { total, shipments, daily, stamp: group[0]?.status_stamp, failedFor: group[0]?.failed_for };
+      if (project) {
+        result.set(order.id, project({ ...order, tracking }, now));
+        continue;
+      }
+      const manual = tracking.stamp !== statusStamp(order);
+      const progress = progressOf(tracking, key, now, manual);
+      if (!manual && tracking.failedFor === key) progress.problem = "transition";
       result.set(order.id, progress);
     }
   }
   return result;
 };
 
-module.exports = { PROBLEM_PRIORITY, progressOf, readTrackingProgress, settledEvidence };
+module.exports = { PROBLEM_PRIORITY, SETTLED, progressOf, readTrackingProgress, settledEvidence };

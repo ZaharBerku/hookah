@@ -1,0 +1,22 @@
+{
+  "kind": "collectionType",
+  "collectionName": "customer_auth_limits",
+  "info": {
+    "singularName": "customer-auth-limit",
+    "pluralName": "customer-auth-limits",
+    "displayName": "Customer Auth Limit"
+  },
+  "options": { "draftAndPublish": false },
+  "pluginOptions": {
+    "content-manager": { "visible": false },
+    "content-type-builder": { "visible": false }
+  },
+  "indexes": [
+    { "name": "customer_auth_limits_expires_at_idx", "columns": ["expires_at"] }
+  ],
+  "attributes": {
+    "bucket": { "type": "string", "required": true, "unique": true, "column": { "unique": true }, "private": true },
+    "hits": { "type": "integer", "required": true, "private": true },
+    "expiresAt": { "type": "biginteger", "required": true, "private": true }
+  }
+}

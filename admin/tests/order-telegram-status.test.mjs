@@ -26,6 +26,13 @@ test("formatHeader escapes HTML in the author name", () => {
   assert.equal(header, "✅ Виконано · A&amp;B &lt;i&gt; · 14.12 15:30");
 });
 
+test("a completed COD header asks for verification without declaring extra debt", () => {
+  const payment = { paidKop: 5105, collectibleKop: 135095, awaitingPaymentVerification: true };
+  const header = formatHeader({ status: "Виконано", payment });
+  assert.match(header, /51\.05 грн.*звір.*оплат/iu);
+  assert.doesNotMatch(header, /доплата/iu);
+});
+
 test("formatHeader keeps a long name within HEADER_MAX", () => {
   for (const name of ["x".repeat(200), "<".repeat(200)]) {
     const header = formatHeader({ status: "Відправлено", by: name, at: new Date() });
@@ -95,6 +102,18 @@ test("formatHeader shortens a long author, not the reason, within HEADER_MAX", (
   }
 });
 
+test("formatHeader keeps a proposal decision visible alongside payment and cancellation", () => {
+  const input = {
+    status: "Скасовано", reason: "supplier_out", by: "&".repeat(300), at: new Date("2026-12-15T08:20:00Z"),
+    payment: { paid: true, refund: "partial", refundAmount: 999999999.99 },
+  };
+  const header = formatHeader({ ...input, proposalState: "superseded" });
+  assert.match(header, /немає у постачальника.*оплачено.*999999999.99 грн.*Пропозиція застаріла/);
+  assert.ok(header.length <= HEADER_MAX, header);
+  assert.doesNotMatch(header, / ·  · /);
+  assert.equal(formatHeader({ ...input, proposalState: "<ignored>" }), formatHeader(input));
+});
+
 test("formatHeader shows the payment marks between the status and its author", () => {
   const at = new Date("2026-12-14T13:30:00Z");
   const header = (payment, extra = {}) => formatHeader({ status: "Підтверджено", by: "Олег", at, payment, ...extra });
@@ -109,6 +128,37 @@ test("formatHeader shows the payment marks between the status and its author", (
     "❌ Скасовано · клієнт відмовився · 💸 гроші повернуто · Олег · 14.12 15:30"
   );
   assert.equal(header({ paid: false, refund: null, refundAmount: null }), "👌 Підтверджено · Олег · 14.12 15:30");
+});
+
+test("an exact refund and an outstanding balance leave room for a shortage status", () => {
+  const header = formatHeader({
+    status: "Підтверджено", proposalState: "acceptedShortage",
+    payment: { paidKop: 110000000001, refundedKop: 2000000001, refundDueKop: 98000000001 },
+    by: "A".repeat(100), at: new Date(),
+  });
+  assert.ok(header.length <= HEADER_MAX);
+  assert.match(header, /бракує товару/);
+  assert.match(header, /980000000\.01/);
+});
+
+test("a delivery loss keeps the no-call, shortage and settlement instructions within the escaped limit", () => {
+  for (const [details, label] of [
+    [{ collectibleKop: null }, /суму не погоджено/],
+    [{ needsCheck: true }, /перевір комплектацію/],
+    [{ awaitingPaymentVerification: true }, /звір оплату/],
+    [{ refundDueKop: 98000000001 }, /повернути 980000000\.01 грн/],
+    [{ refundDueKop: Number.MAX_SAFE_INTEGER }, /повернути 90071992547409\.91 грн/],
+  ]) {
+    const header = formatHeader({
+      status: "Підтверджено", noCall: true, proposalState: "changeRequestedShortage",
+      payment: { paidKop: 110000000001, refundedKop: 2000000001, deliveryLoss: 10000, ...details },
+      by: "<&>".repeat(100), at: new Date(),
+    });
+    assert.ok(header.length <= HEADER_MAX, header);
+    assert.match(header, /без дзвінка.*↩️.*10000.*бракує товару/);
+    assert.match(header, label);
+    assert.doesNotMatch(header, /[<>&]/);
+  }
 });
 
 test("formatHeader shows the delivery loss after the payment marks", () => {

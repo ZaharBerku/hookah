@@ -466,3 +466,11 @@ test("an added line after the original positions escapes its name and preserves 
   assert.match(text, /3480 грн \(було 3390\)/);
   assert.equal(postMatchesItems(messages, [...input.items, added]), true);
 });
+
+test("legacy money labels accept whole decimal amounts and reject extra precision", () => {
+  const messages = fixtures["three-items"].messages.map((text) => text
+    .replace(/Загальна сума:<\/b> [\d.]+ грн/, "Загальна сума:</b> 1250.50 грн")
+    .replace(/сума зі знижкою:<\/b> [\d.]+ грн/, "сума зі знижкою:</b> 1132.05 грн"));
+  assert.deepEqual(readTextDisplay(messages)?.totals, [1250.5, 1132.05]);
+  assert.equal(readTextDisplay(messages.map((line) => line.replace("1132.05 грн", "1132.054 грн"))), null);
+});

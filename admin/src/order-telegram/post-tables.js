@@ -1,6 +1,7 @@
 "use strict";
 
 const { ORDER_UID, parseOrderItems } = require("../api/order/utils/order-stock");
+const { AUTO_CONFIRMED } = require("../api/order/utils/order-domain");
 const { ORDER_POST_UID } = require("./content-types");
 const { readOrderTelegramConfig } = require("./settings");
 
@@ -40,7 +41,7 @@ const getPostTables = (strapi) => {
       position: link.inverseOrderColumnName,
     },
     order: Object.fromEntries(
-      ["orderStatus", "stockReserved", "notifiedAt", "notifyClaimedAt", "postedAt", "notifyDelivery", "order", "originalItems"].map(
+      [...Object.keys(AUTO_CONFIRMED), "stockReserved", "notifiedAt", "notifyClaimedAt", "postedAt", "notifyDelivery", "order", "originalItems"].map(
         (attribute) => [attribute, orderMeta.attributes[attribute].columnName]
       )
     ),

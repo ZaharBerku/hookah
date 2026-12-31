@@ -1,0 +1,38 @@
+{
+  "kind": "collectionType",
+  "collectionName": "order_events",
+  "info": {
+    "singularName": "order-event",
+    "pluralName": "order-events",
+    "displayName": "Order Event"
+  },
+  "options": {
+    "draftAndPublish": false
+  },
+  "pluginOptions": {
+    "content-manager": {
+      "visible": false
+    },
+    "content-type-builder": {
+      "visible": false
+    }
+  },
+  "indexes": [
+    {
+      "name": "order_events_order_document_id_idx",
+      "columns": [
+        "order_document_id"
+      ]
+    }
+  ],
+  "attributes": {
+    "orderDocumentId": {"type": "string", "required": true, "private": true},
+    "eventKey": {"type": "string", "required": true, "unique": true, "column": {"unique": true}, "private": true},
+    "kind": {"type": "string", "required": true, "private": true},
+    "actor": {"type": "string", "required": true, "private": true},
+    "orderStatus": {"type": "string", "private": true},
+    "revision": {"type": "integer", "required": true, "private": true},
+    "contentRevision": {"type": "integer", "required": true, "private": true},
+    "receipt": {"type": "json", "private": true}
+  }
+}

@@ -18,6 +18,7 @@ import SettingIcon from "./setting.svg";
 import SortIcon from "./sort.svg";
 import SpinnerIcon from "./spinner.svg";
 import TruckIcon from "./truck.svg";
+import UserIcon from "./user.svg";
 import WalletIcon from "./wallet.svg";
 
 export default {
@@ -41,5 +42,6 @@ export default {
   TruckIcon,
   WalletIcon,
   ReturnIcon,
-  MapPinIcon
+  MapPinIcon,
+  UserIcon
 };

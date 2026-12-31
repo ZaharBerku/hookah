@@ -1343,6 +1343,8 @@ Preserve the private `order_telegram_pins` table across restarts. It records the
 
 Only group administrators can run commands. Send one complete command in a new comment or media caption. Surrounding whitespace, a presentation selector and one skin tone on `👌` are allowed. Extra words, a second command or another line of text make the message a note. The bot gives notes no reaction or reply. Editing a note cannot turn it into a command. Send a fresh comment instead. A malformed number, position or quantity can trigger an error reply.
 
+After an upgrade, saved and queued notes stay notes even if their text now matches a command.
+
 Use the position numbers on the original order posts. `№` and `#` are optional. Keycaps (`1️⃣0️⃣` or `🔟` for 10) and other decimal digits work too. Separate up to 20 positions with spaces or commas. To limit a position to two units, use `➖ 3 ✖️ 2`. The bot also accepts `×`, `*` and Latin or Cyrillic `x` in either case. A zero, a missing quantity after a multiplier, a quantity over two digits, a stray separator or extra punctuation invalidates the entire list.
 
 | Comment | What it does | Stock |
@@ -1439,6 +1441,8 @@ To list the order positions in a parcel, append a colon and the numbers from the
 #### Address checks in the order discussion
 
 `Зареєстровано ТТН` confirms that the number was saved. Registration alone does not ship the order. Automatic shipping requires fresh carrier evidence of acceptance or collection for every parcel, with the recipient and destination checks satisfied and tracking active. Automatic completion requires full collection. In live mode a new or replaced number gets a carrier check immediately after commit. Scheduled checks and carrier notifications also cover older numbers. The bot compares the recipient's town, region and branch or locker with the order. A transit location or a missing field alone cannot establish a change. If the carrier confirms a difference but the delivery point is incomplete, the bot sends one warning without buttons. It asks for a decision once it can show the disputed details.
+
+If only the pinned list shows a delivery mismatch and the order's pickup point is unclear, correct `department` in Strapi and wait for the next direct check from Nova Poshta.
 
 For a different delivery point, the bot replies to the tracking comment or replacement proposal. For an older number without a comment, or if Telegram reports the comment missing, it uses the verified root of the same order discussion. Without a verified discussion it waits. The question gives the order, parcel, last four digits of the waybill and the known delivery points. It omits street addresses, names and phone numbers. Check the recipient with the sender if Nova Poshta has hidden any details.
 

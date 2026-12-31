@@ -484,7 +484,8 @@ test("masked parcel label mistakes and broken operands get one format hint and n
   const { order, bind, say } = await discussion();
   await bind();
   const labels = ["№", "#", "ТТН: ", "ТТН №"].map((label) => asCaption(say("📦 " + label + "20450000000001")));
-  for (const update of [...labels, say("📦 confirm 1234+5678+9012"), asCaption(say("📦 00000:71334:85219"))]) {
+  const missingSlot = say("📦🔁 20450000000001");
+  for (const update of [...labels, missingSlot, say("📦 confirm 1234+5678+9012"), asCaption(say("📦 00000:71334:85219"))]) {
     await delivered(update);
     await delivered(update);
     assert.deepEqual(answersTo(update), [trackingReplies.invalid]);
@@ -495,6 +496,7 @@ test("masked parcel label mistakes and broken operands get one format hint and n
     assert.doesNotMatch(JSON.stringify([comment, replies(), await trackingReceipt(update)]).replace(/[+:]/g, ""),
       /20450000000001|123456789012|000007133485219/);
   }
+  assert.match(answersTo(missingSlot)[0], /📦🔁 1\/2 номер/u);
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
   assert.deepEqual(reactions(), []);

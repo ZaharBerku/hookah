@@ -72,7 +72,13 @@ const MainSlider = () => {
   }, [carousel, restShown]);
 
   useEffect(() => {
-    if (restShown) carousel?.plugins().autoplay?.play();
+    if (!carousel || !restShown) return;
+    const play = () => carousel.plugins().autoplay?.play();
+    play();
+    carousel.on("reInit", play);
+    return () => {
+      carousel.off("reInit", play);
+    };
   }, [carousel, restShown]);
 
   useEffect(() => {
@@ -109,7 +115,7 @@ const MainSlider = () => {
                   priority={index === 0}
                   deferred={index > 0 && !restShown}
                 >
-                  {slide.saleEndsAt && (
+                  {slide.saleEndsAt !== undefined && (
                     <HeroSale endsAt={slide.saleEndsAt} onEnd={endSale} />
                   )}
                 </HeroSlide>

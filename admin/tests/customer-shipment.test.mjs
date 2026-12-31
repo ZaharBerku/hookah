@@ -42,7 +42,7 @@ async function confirmed(promo = true, paymentMethod) {
   const confirm = async (text) => {
     const result = await track(text);
     assert.equal(result.outcome, "pending");
-    assert.equal((await track(result.text.match(/confirm [a-f0-9]+$/)[0])).outcome, "tracking");
+    assert.equal((await track(result.text.match(/📦(👍 \d{15})$/u)[1])).outcome, "tracking");
   };
   const numbers = [String(99000000000000 + ++serial), String(99000000000000 + ++serial)];
   const overlap = async () => {
@@ -148,7 +148,7 @@ test("a replacement confirmation issued before a proposal cannot bypass the hold
   const { order, remove, track, overlap, decide } = await confirmed();
   await overlap();
   const result = await track("replace 1/2 99000000000002");
-  const token = result.text.match(/confirm [a-f0-9]+$/)[0];
+  const token = result.text.match(/📦(👍 \d{15})$/u)[1];
   const parcels = app.f.db(SHIPMENTS).where({ order_id: order.id });
   const original = await parcels.clone();
   await parcels.clone().delete();
@@ -390,12 +390,12 @@ test("a buyer waiting on a real carrier update cannot accept an inherited propos
   assert.equal((await read()).body.money.totalKop, 140200);
 });
 
-async function behindOrderLock(first, second, commit) {
+async function behindRowLock(first, second, commit, table = "orders") {
   const ready = Promise.withResolvers();
   const release = Promise.withResolvers();
   const abort = new Error("Roll back first writer");
-  const leader = app.strapi.db.transaction(async () => {
-    await first();
+  const leader = app.strapi.db.transaction(async ({ trx }) => {
+    await first(trx);
     ready.resolve();
     await release.promise;
     if (!commit) throw abort;
@@ -409,7 +409,7 @@ async function behindOrderLock(first, second, commit) {
   try {
     await ready.promise;
     follower = second();
-    await waitForLock('%"orders"%for update%');
+    await waitForLock(`%"${table}"%for update%`);
   } finally {
     release.resolve();
     await leader;
@@ -422,7 +422,7 @@ test("tracking and shortage writers recheck the winner after a real row wait or 
     const { id, track, numbers, shortage, other, read } = await confirmed();
     const add = () => track("1/2 " + numbers[0]);
     const [first, second] = trackFirst ? [add, shortage] : [shortage, add];
-    const follower = await behindOrderLock(async () => {
+    const follower = await behindRowLock(async () => {
       assert.equal((await first()).outcome, trackFirst ? "tracking" : "proposed");
     }, second, commit);
     const tracked = trackFirst === commit;
@@ -438,22 +438,51 @@ test("manual dispatch and a staff proposal cannot both commit after a row wait",
     const { order, status, remove, read } = await confirmed();
     const ship = () => status(SHIPPED);
     if (shipFirst) {
-      assert.equal((await behindOrderLock(ship, remove, true)).outcome, "rejected");
+      assert.equal((await behindRowLock(ship, remove, true)).outcome, "rejected");
     } else {
-      await assert.rejects(behindOrderLock(remove, ship, true), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+      await assert.rejects(behindRowLock(() => remove(), ship, true), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
     }
     assert.equal(await app.f.statusOf(order), shipFirst ? SHIPPED : CONFIRMED);
     assert.equal((await read()).body.proposal?.totalKop, shipFirst ? undefined : 105900);
   }
 });
 
-async function staffInbox(t, order) {
+async function staffThread(order) {
+  const { strapi } = app;
+  const { registerOrderPosts, recordThread } = await import("../src/order-telegram/posts.js");
   const { load, SRC } = await import("./support/storefront-modules.mjs");
   const { buildStoredOrderPosts } = load(join(SRC, "lib/orderNotifier.ts"));
+  const channelMessageId = ++serial;
+  const threadMessageId = ++serial;
+  const [post] = buildStoredOrderPosts(order, order.id);
+  await registerOrderPosts(strapi, order.id, [{ ...post, messageId: channelMessageId }]);
+  await recordThread(strapi, { channelMessageId, threadMessageId });
+  await strapi.db.settleTransactionHooks();
+  return threadMessageId;
+}
+
+function staffUpdate(thread, text, from = 501) {
+  return {
+    update_id: ++serial, message: {
+      message_id: ++serial, message_thread_id: thread, date: Math.floor(Date.now() / 1000),
+      chat: { id: -1001000000002, type: "supergroup" }, from: { id: from, first_name: "Staff", is_bot: false }, text,
+    },
+  };
+}
+
+async function deliverStaffUpdate(update, status = 200) {
+  const response = await fetch(app.url + "/api/order-telegram/webhook", {
+    method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-secret" },
+    body: JSON.stringify(update),
+  });
+  assert.equal(response.status, status);
+  await app.strapi.db.settleTransactionHooks();
+}
+
+async function staffInbox(t, order) {
   const { resetOrderTelegramHandler } = await import("../src/order-telegram/webhook.js");
-  const { registerOrderPosts, recordThread } = await import("../src/order-telegram/posts.js");
   const { strapi } = app;
-  const client = fakeClient();
+  const client = fakeClient({ 501: "administrator", 502: "member", 503: "administrator" });
   const previous = strapi.config.get("order-telegram");
   const saved = strapi.orderTelegramClient;
   t.after(async () => {
@@ -468,26 +497,16 @@ async function staffInbox(t, order) {
     groupId: "-1001000000002", publicUrl: "https://admin.example.test", timeoutMs: 1000,
   });
   resetOrderTelegramHandler(strapi);
-  const channelMessageId = ++serial;
-  const threadMessageId = ++serial;
-  const [post] = buildStoredOrderPosts(order, order.id);
-  await registerOrderPosts(strapi, order.id, [{ ...post, messageId: channelMessageId }]);
-  await recordThread(strapi, { channelMessageId, threadMessageId });
-  await strapi.db.settleTransactionHooks();
-  return async (text, { from = 501, rejected = false, expectedReplies = 1 } = {}) => {
-    const body = JSON.stringify({
-      update_id: ++serial, message: {
-        message_id: ++serial, message_thread_id: threadMessageId, date: Math.floor(Date.now() / 1000),
-        chat: { id: -1001000000002, type: "supergroup" }, from: { id: from, first_name: "Staff", is_bot: false }, text,
-      },
-    });
+  const thread = await staffThread(order);
+  const send = async (text, { from = 501, asChat, rejected = false, expectedReplies = 1, threadId = thread } = {}) => {
+    const body = staffUpdate(threadId, text, from);
+    if (asChat) {
+      body.message.from = { id: 1087968824, is_bot: true, first_name: "Admin" };
+      body.message.sender_chat = { type: asChat, id: asChat === "channel" ? -1001000000001 : body.message.chat.id };
+    }
     const offset = client.calls.length;
     for (let i = 0; i < 2; i++) {
-      const response = await fetch(app.url + "/api/order-telegram/webhook", {
-        method: "POST", headers: { "content-type": "application/json", "x-telegram-bot-api-secret-token": "test-secret" }, body,
-      });
-      assert.equal(response.status, 200);
-      await strapi.db.settleTransactionHooks();
+      await deliverStaffUpdate(body);
     }
     const calls = client.calls.slice(offset);
     if (rejected) assert.ok(calls.every(({ method }) => ["getChatMember", "sendMessage"].includes(method)));
@@ -495,6 +514,7 @@ async function staffInbox(t, order) {
     assert.equal(replies.length, expectedReplies);
     return replies[0]?.params.text;
   };
+  return Object.assign(send, { client, thread });
 }
 
 for (const mode of ["add", "restore", "changed"]) {
@@ -531,12 +551,219 @@ for (const mode of ["add", "restore", "changed"]) {
   });
 }
 
+test("a numeric article proposes the quoted checkout price and reserves only once after acceptance", async (t) => {
+  const { order, other, read, accept } = await confirmed(false);
+  const send = await staffInbox(t, order);
+  const command = "🛒 " + other.odId + " ✖️ 2";
+  await send(command, { from: 502, rejected: true });
+  assert.equal((await read()).body.proposal, undefined);
+  assert.match(await send(command), /пропозицію/);
+  const { proposal } = (await read()).body;
+  assert.equal(proposal.totalKop, 231800);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+  await accept(proposal);
+  await accept(proposal);
+  const lines = await app.f.storedItems(order);
+  assert.equal(lines.at(-1).quantity, 2);
+  assert.equal(lines.at(-1).compositeId, other.compositeId);
+  assert.equal(lines.at(-1).price, 500);
+  assert.equal(lines.at(-1).discount, 10);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(17));
+});
+
+const translationOf = (product) => app.f.products().where({ document_id: product.documentId, locale: "ru" })
+  .whereNotNull("published_at");
+
+async function duringRepublish(product, commit, action) {
+  const uid = "api::product.product";
+  const table = app.strapi.db.metadata.get(uid).tableName;
+  const previous = await translationOf(product).first();
+  return behindRowLock(async (trx) => {
+    await app.strapi.documents(uid).publish({ documentId: product.documentId, locale: "ru" });
+    const current = translationOf(product).transacting(trx);
+    assert.notEqual((await current.clone().first()).id, previous.id);
+    assert.equal(await current.update({ od_id: previous.od_id, number_of: previous.number_of }), 1);
+  }, action, commit, table);
+}
+
+for (const commit of [true, false]) {
+  for (const mode of ["article", "link", "restore"]) {
+    test(`buyer approval during translation republish: ${mode}, commit ${commit}`, rowLocks, async (t) => {
+      const { order, other, coal, read, decide, accept, position, remove, staff } = await confirmed(false);
+      const send = await staffInbox(t, order);
+      const restoring = mode === "restore";
+      const product = restoring ? coal : other;
+      if (restoring) {
+        await accept((await remove(coal)).proposal);
+        await app.strapi.db.settleTransactionHooks();
+      } else {
+        assert.equal(await translationOf(other).update({ od_id: null }), 1);
+      }
+      const commands = {
+        article: "🛒 " + other.odId + " ✖️ 2",
+        link: "➕ https://hookahstore.com.ua/uk/accessory/type/brand/" + other.compositeId + " ✖️ 2",
+        restore: "➕ " + position(coal) + " x1",
+      };
+      assert.match(await send(commands[mode]), /пропозицію/);
+      const { revision, proposal } = (await read()).body;
+      assert.equal(proposal.totalKop, restoring ? 141800 : 238800);
+      const response = await duringRepublish(product, commit, () => decide(proposal));
+      if (commit) {
+        assert.equal(response.status, 503);
+        assert.equal(response.body.error, "STOCK_BUSY");
+        const pending = (await read()).body;
+        assert.equal(pending.revision, revision);
+        assert.deepEqual(pending.proposal, proposal);
+        assert.equal(await staff(), "pending");
+        assert.deepEqual(await app.f.stock(product), Array(4).fill(19));
+        await accept(proposal);
+      } else {
+        assert.equal(response.status, 200);
+        assert.equal(response.body.outcome.accepted, true);
+      }
+      await accept(proposal);
+      const after = (await read()).body;
+      assert.equal(after.revision, revision + 1);
+      assert.equal(after.proposal, undefined);
+      assert.equal(after.money.totalKop, proposal.totalKop);
+      assert.equal(await app.f.statusOf(order), CONFIRMED);
+      assert.deepEqual(await app.f.stock(product), Array(4).fill(restoring ? 18 : 17));
+    });
+  }
+}
+
+test("retrying after translation republish rechecks the buyer, price and available quantity", rowLocks, async () => {
+  const { other, read, propose, decide, snapshot } = await confirmed(false);
+  const { proposal } = await propose("add", [{ odId: other.odId, quantity: 2 }]);
+  assert.equal(proposal.totalKop, 231800);
+  const busy = await duringRepublish(other, true, () => decide(proposal));
+  assert.equal(busy.body.error, "STOCK_BUSY");
+  assert.equal((await decide(proposal, "accept", await app.account())).status, 403);
+  await app.f.products().where({ document_id: other.documentId }).update({ price: 600 });
+  await stale(decide(proposal));
+  const repriced = (await read()).body.proposal;
+  assert.equal(repriced.revision, proposal.revision + 1);
+  assert.notEqual(repriced.proposalId, proposal.proposalId);
+  assert.equal(repriced.unavailable, false);
+  assert.equal(repriced.totalKop, 249800);
+  await stale(decide(proposal));
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+  await app.f.setStock(other, 1);
+  await stale(decide(repriced));
+  const blocked = (await read()).body.proposal;
+  assert.equal(blocked.unavailable, true);
+  assert.equal(blocked.revision, repriced.revision + 1);
+  assert.equal(await snapshot(2), null);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(1));
+});
+
+test("reopening during translation republish can retry the original reservation", rowLocks, async () => {
+  const { order, coal, other, status, read } = await confirmed(false);
+  await status(CANCELLED);
+  const { revision } = (await read()).body;
+  const reopen = () => status(CONFIRMED);
+  await assert.rejects(duringRepublish(coal, true, reopen), { details: { code: "STOCK_BUSY" } });
+  assert.equal((await read()).body.revision, revision);
+  assert.equal(await app.f.statusOf(order), CANCELLED);
+  assert.equal(await app.f.isReserved(order), false);
+  for (const product of [coal, other]) assert.deepEqual(await app.f.stock(product), Array(4).fill(20));
+  await reopen();
+  assert.equal((await read()).body.revision, revision + 1);
+  assert.equal(await app.f.isReserved(order), true);
+  assert.deepEqual(await app.f.stock(coal), Array(4).fill(18));
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+});
+
+test("a numeric article keeps the translated variant through removal and restoration", async (t) => {
+  const { order, other, read, accept, propose } = await confirmed(false);
+  const send = await staffInbox(t, order);
+  assert.equal(await translationOf(other).update({ od_id: null }), 1);
+  assert.match(await send("🛒 " + other.odId + " ✖️ 2"), /пропозицію/);
+  const { proposal } = (await read()).body;
+  assert.equal(proposal.totalKop, 238800);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+  await accept(proposal);
+  await accept(proposal);
+  const position = (await app.f.storedItems(order)).at(-1).lineId;
+  const lines = [{ position, quantity: 2 }];
+  await accept((await propose("remove", lines, "client_refused")).proposal);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+  const restored = await propose("restore", lines);
+  assert.equal(restored.outcome, "proposed");
+  await accept(restored.proposal);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(17));
+});
+
+for (const republish of [false, true]) {
+  test("a numeric article waits for a translation without an article, republish " + republish, rowLocks, async (t) => {
+    const { order, other, read } = await confirmed(false);
+    const send = await staffInbox(t, order);
+    const uid = "api::product.product";
+    const table = app.strapi.db.metadata.get(uid).tableName;
+    const { id } = await translationOf(other).first();
+    assert.equal(await translationOf(other).update({ od_id: null }), 1);
+    const reply = await behindRowLock(async (trx) => {
+      if (republish) {
+        await app.strapi.documents(uid).publish({ documentId: other.documentId, locale: "ru" });
+        assert.notEqual((await translationOf(other).transacting(trx).first()).id, id);
+      }
+      assert.equal(await translationOf(other).transacting(trx).update({ od_id: null, number_of: 0 }), 1);
+    }, () => send("🛒 " + other.odId), true, table);
+    assert.match(reply, /недостатньо|повтори/iu);
+    assert.equal((await read()).body.proposal, undefined);
+    assert.deepEqual((await app.f.stock(other)).sort(), [0, 19, 19, 19]);
+  });
+}
+
+test("an article cannot switch to a different owner during a row wait", rowLocks, async (t) => {
+  const { order, other, coal, read } = await confirmed(false);
+  const send = await staffInbox(t, order);
+  const table = app.strapi.db.metadata.get("api::product.product").tableName;
+  const reply = await behindRowLock(async (trx) => {
+    await trx(table).where({ document_id: other.documentId }).update({ od_id: null });
+    await trx(table).where({ document_id: coal.documentId }).update({ od_id: other.odId });
+  }, () => send("🛒 " + other.odId), true, table);
+  assert.match(reply, /повтори/iu);
+  assert.equal((await read()).body.proposal, undefined);
+  assert.deepEqual(await app.f.stock(coal), Array(4).fill(18));
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+});
+
+test("a changed variant cannot consume stock using an earlier numeric article approval", async (t) => {
+  const { order, other, read, approve, decide, snapshot } = await confirmed(false);
+  const send = await staffInbox(t, order);
+  assert.match(await send("🛒 " + other.odId), /пропозицію/);
+  const { proposal } = (await read()).body;
+  await app.f.products().where({ document_id: other.documentId, locale: "ru" }).update({ name: "Different variant" });
+  await approve(other);
+  assert.equal((await decide(proposal)).status, 409);
+  assert.notEqual((await read()).body.proposal.proposalId, proposal.proposalId);
+  assert.equal(await snapshot(2), null);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+});
+
+test("reopening restores agreed quantities even when separate additions exceed one command limit", async (t) => {
+  const { order, other, read, accept, status } = await confirmed(false);
+  const send = await staffInbox(t, order);
+  await app.f.setStock(other, 25);
+  assert.match(await send("🛒 " + other.odId + " ✖️ 20"), /пропозицію/);
+  await accept((await read()).body.proposal);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(5));
+  await status(CANCELLED);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(26));
+  await status(CONFIRMED);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(5));
+});
+
 test("staff HTTP refuses manual shipment or completion without editing the post", async (t) => {
   const { order, remove, read, numbers } = await confirmed();
   const send = await staffInbox(t, order);
   const { proposal } = await remove();
   await app.strapi.db.settleTransactionHooks();
-  for (const command of ["📦", "📦 sent", "✅", "📦 " + numbers[0]]) {
+  await send("📦 sent", { rejected: true, expectedReplies: 0 });
+  assert.equal(await app.f.statusOf(order), CONFIRMED);
+  assert.equal((await read()).body.proposal.proposalId, proposal.proposalId);
+  for (const command of ["📦", "✅", "📦 " + numbers[0]]) {
     const reply = await send(command, { rejected: true });
     assert.match(reply, /погод|пропозиці/iu);
     assert.match(reply, /помилков.*відхил/iu);
@@ -2234,6 +2461,44 @@ test("reconfirming the same credited parcel with a more expensive line cannot ad
   assert.deepEqual(await reportFor(id)("W", "AE"), [78.5, 250]);
 });
 
+function refundChoices(prompt) {
+  const lines = prompt.split("\n").filter((line) => line.startsWith("💸"));
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /^💸🛒 \d{20}$/u);
+  assert.match(lines[1], /^💸💳 \d{20}$/u);
+  assert.equal(lines[0].split(" ")[1], lines[1].split(" ")[1]);
+  return lines;
+}
+
+test("an arrival conflict holds new COD credit and preserves an earlier collection", async () => {
+  const sale = await confirmed();
+  const { id, read, order } = sale;
+  await assignParcels(sale);
+  const conflict = () => observe(id, [9, 9], undefined, {
+    fields: { Status: "Прибув на відділення (завантажено в Поштомат) 20.12.2026" },
+  });
+  assert.equal(await conflict(), "problem");
+  assert.equal(await app.f.statusOf(order), CONFIRMED);
+  assert.equal((await read()).body.money.paidKop, 0);
+  assert.equal(await observe(id, [9, 4], undefined, { fields: { Status: "Відправлення у с. Зелене" } }), "shipped");
+  const credited = await app.f.db(SHIPMENTS).where({ order_id: id }).orderBy("slot").pluck("collected_for");
+  assert.ok(credited[0] && !credited[1]);
+  assert.equal(await conflict(), "problem");
+  assert.deepEqual(await app.f.db(SHIPMENTS).where({ order_id: id }).orderBy("slot").pluck("collected_for"), credited);
+  assert.equal((await read()).body.money.paidKop, 45000);
+  assert.equal(await observe(id, [9, 9]), "done");
+  assert.equal((await read()).body.money.paidKop, 140200);
+});
+
+test("neutral wording leaves direct dated carrier handoff and collection intact", async () => {
+  const sale = await confirmed();
+  await assignParcels(sale);
+  await observe(sale.id, [9, 5], undefined, { fields: { Status: "Unfamiliar status" } });
+  assert.equal((await sale.read()).body.statusCode, "shipped");
+  assert.equal(await sale.handoffs(), 1);
+  assert.ok((await sale.read()).body.money.paidKop > 0);
+});
+
 for (const channel of ["admin", "telegram"]) {
   for (const refundKind of ["advance", "goods"]) {
     for (const paymentMethod of ["cod", "transfer"]) {
@@ -2249,7 +2514,7 @@ for (const channel of ["admin", "telegram"]) {
         await assignParcels(sale);
         const original = (await read()).body;
         const stock = await app.f.stock(coal);
-        const fields = refundKind === "goods" ? { Redelivery: 1 } : { Status: "Unfamiliar status" };
+        const fields = refundKind === "goods" ? { Redelivery: 1 } : { LastCreatedOnTheBasisDocumentNumber: "20450000000001" };
         await observe(id, [9, 5], "", { fields });
         const seen = (await read()).body;
         assert.deepEqual(seen.money, original.money);
@@ -2276,12 +2541,14 @@ for (const channel of ["admin", "telegram"]) {
           const prompt = await send(refundKind === "goods" ? "💸 450" : "💸");
           assert.match(prompt, /952 грн/);
           assert.match(prompt, /1402 грн/);
-          const choice = prompt.split("\n").find((line) => line.startsWith("💸 " + refundKind + " #"));
-          assert.ok(choice, prompt);
-          await send(choice.replace(refundKind, "other"), { rejected: true });
+          const choice = refundChoices(prompt)[refundKind === "goods" ? 0 : 1];
+          await send(choice.slice(0, -1), { rejected: true });
+          await send(choice + " note", { rejected: true, expectedReplies: 0 });
+          await send("💸 other #" + BigInt(choice.split(" ")[1]).toString(16).padStart(16, "0"), { rejected: true });
           await send(choice, { from: 502, rejected: true });
           assert.equal((await read()).body.money.refundedKop, 0);
-          const reply = await send(choice);
+          const legacy = "💸 " + refundKind + " #" + BigInt(choice.split(" ")[1]).toString(16).padStart(16, "0");
+          const reply = await send(paymentMethod === "cod" ? choice : legacy);
           assert.match(reply, refundKind === "goods" ? /за товар/iu : /аванс/iu);
           await send(choice, { rejected: true });
         }
@@ -2308,6 +2575,105 @@ for (const channel of ["admin", "telegram"]) {
   }
 }
 
+for (const historical of [false, true]) {
+  test("anonymous senders cannot " + (historical ? "use an outstanding refund choice" : "create a refund choice"), async (t) => {
+    const { randomBytes } = await import("node:crypto");
+    const { ACTION, hash } = await import("../src/order-portal/types.js");
+    const { withCustomerAccess } = await import("../src/customer-account/types.js");
+    const sale = await confirmed();
+    const { order, id, read } = sale;
+    const send = await staffInbox(t, order);
+    await (await paymentDesk(sale))("payment", 45000);
+    await assignParcels(sale);
+    await observe(id, [9, 5], "", { fields: { Redelivery: 1 } });
+    const { money, revision } = (await read()).body;
+    const where = { orderDocumentId: order.documentId };
+    const token = randomBytes(8).toString("hex");
+    if (historical) {
+      const outcome = { revision, amountKop: 20000, messageId: ++serial };
+      const actionKey = hash(JSON.stringify(["refund", order.documentId, null, token]));
+      await withCustomerAccess(() => app.strapi.db.query(ACTION).create({
+        data: { ...where, actionKey, fingerprint: hash(JSON.stringify(outcome)), outcome },
+      }));
+    }
+    const actions = () => withCustomerAccess(() => app.strapi.db.query(ACTION).count({ where }));
+    const count = await actions();
+    const choices = ["💸 goods #" + token, "💸💳 " + BigInt("0x" + token).toString().padStart(20, "0")];
+    for (const asChat of ["supergroup", "channel"]) {
+      for (const command of historical ? choices : ["💸 200"]) {
+        const reply = await send(command, { asChat });
+        assert.deepEqual((await read()).body.money, money);
+        assert.equal(await actions(), count);
+        assert.ok(/особист/iu.test(reply) && !/\d{20}|#[a-f\d]{16}/iu.test(reply));
+      }
+    }
+    if (historical) await send(choices[0], { rejected: true });
+    assert.equal(await app.strapi.db.query("api::order-payment-entry.order-payment-entry").count({
+      where: { ...where, kind: "refund" },
+    }), 0);
+  });
+}
+
+test("anonymous administrators can still record payments and single-step refunds", async (t) => {
+  const { order, read } = await confirmed();
+  const send = await staffInbox(t, order);
+  await send("💳", { asChat: "channel", expectedReplies: 0 });
+  await send("💸 200", { asChat: "supergroup" });
+  const { money } = (await read()).body;
+  assert.deepEqual([money.paidKop, money.refundedKop], [140200, 20000]);
+});
+
+test("a private refund choice survives a restart and binds one administrator, order and original message", async (t) => {
+  const { resetOrderTelegramHandler, recoverIncomingOrders } = await import("../src/order-telegram/webhook.js");
+  const { ORDER_COMMENT_UID } = await import("../src/order-telegram/content-types.js");
+  const { strapi, f } = app;
+  const sale = await confirmed();
+  const other = await confirmed();
+  const send = await staffInbox(t, sale.order);
+  const otherThread = await staffThread(other.order);
+  for (const target of [sale, other]) {
+    await (await paymentDesk(target))("payment", 45000);
+    await assignParcels(target);
+    await observe(target.id, [9, 5], undefined, { fields: { Redelivery: 1 } });
+  }
+  const [goods, advance] = refundChoices(await send("💸 200"));
+  const digits = goods.split(" ")[1];
+  const hex = BigInt(digits).toString(16).padStart(16, "0");
+  const legacy = "💸 advance #" + hex;
+  const start = serial;
+  await send(goods, { from: 503, rejected: true });
+  await send(legacy, { threadId: otherThread, rejected: true });
+  await send(legacy + " later", { expectedReplies: 0 });
+  const { message } = staffUpdate(send.thread, "note");
+  await deliverStaffUpdate({ update_id: ++serial, message });
+  await deliverStaffUpdate({ update_id: ++serial, edited_message: { ...message, text: advance, edit_date: message.date + 1 } });
+  assert.equal((await other.read()).body.money.refundedKop, 0);
+  const original = staffUpdate(send.thread, goods);
+  const jobs = () => f.db("order_incoming").where({ message_id: original.message.message_id });
+  send.client.fail("getChatMember", new Error("Temporary permissions failure"));
+  await deliverStaffUpdate(original, 500);
+  const { payload } = await jobs().first();
+  assert.ok(payload && !payload.includes(digits) && !payload.includes(hex));
+  assert.equal((await sale.read()).body.money.refundedKop, 0);
+  send.client.fail("getChatMember", null);
+  resetOrderTelegramHandler(strapi);
+  await jobs().update({ ready_at: 0 });
+  for (let i = 0; i < 2; i++) await recoverIncomingOrders(strapi, sale.id);
+  assert.equal((await sale.read()).body.money.refundedGoodsKop, 20000);
+  assert.deepEqual(await jobs(), []);
+  await deliverStaffUpdate(original);
+  await send(legacy, { rejected: true });
+  const detail = (await sale.read()).body;
+  assert.equal(detail.money.refundedKop, 20000);
+  const comments = await strapi.db.query(ORDER_COMMENT_UID).findMany({
+    where: { messageId: { $gt: start } }, select: ["messageId", "commandState", "text"],
+  });
+  assert.equal(comments.length, 6);
+  assert.ok(comments.every(({ text }) => text === "[tracking]"));
+  const persisted = JSON.stringify({ detail, comments });
+  assert.ok(!persisted.includes(digits) && !persisted.includes(hex));
+});
+
 test("a verified handoff invalidates both ambiguous parcel refund choices without recording money", async (t) => {
   const sale = await confirmed();
   const { order, id, read } = sale;
@@ -2315,7 +2681,7 @@ test("a verified handoff invalidates both ambiguous parcel refund choices withou
   await (await paymentDesk(sale))("payment", 45000);
   await assignParcels(sale);
   await observe(id, [9, 5], undefined, { fields: { Redelivery: 1 } });
-  const choices = (await send("💸 200")).split("\n").filter((line) => line.startsWith("💸 "));
+  const choices = refundChoices(await send("💸 200"));
   assert.equal(choices.length, 2);
   await observe(id, [5, 5]);
   for (const choice of choices) await send(choice, { rejected: true });

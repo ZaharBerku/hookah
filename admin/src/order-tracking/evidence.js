@@ -1,19 +1,19 @@
 "use strict";
 
+const { destinationChecks, retiredPoint, words } = require("./destination");
 const { hash } = require("node:crypto");
 const { deliveryRecipient } = require("../order-portal/recipient");
 const { phoneOf } = require("./nova");
 const { recipientKey } = require("./store");
-const {
-  cityPrefix, region, branchNumber, spellingVariant, deliveryLabel, acceptanceLabel, isTransitCity, matchTransitLabel,
-  returnLabel, refusalLabel, redirectLabel, problemLabel,
-} = require("./uk");
+const { spellingVariant, statusLabel, redirectLabel, differentDeliveryBranch, statusConflict } = require("./uk");
 
 const ACCEPTED = new Set(["4", "41", "5", "6", "7", "8", "101"]);
 const RECEIVED = new Set(["9", "10", "11"]);
-const MAX_DAY = [0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-const BLOCKED = new Set(["mismatch", "old", "return", "refused", "deleted", "redirected"]);
-const permanent = (stage) => BLOCKED.has(stage) && stage !== "mismatch";
+const TERMINAL = new Set(["old", "return", "refused", "deleted"]);
+const BLOCKED = new Set(["mismatch", ...TERMINAL, "redirected"]);
+const REDIRECT_FIELDS = new Set([
+  "LastCreatedOnTheBasisDocumentType", "LastCreatedOnTheBasisDateTime", "LastCreatedOnTheBasisPayerType",
+]);
 const SETTLED = new Set(["created", "accepted", "delivered"]);
 const kyiv = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Kyiv", dateStyle: "short", timeStyle: "medium" });
 
@@ -34,19 +34,15 @@ const returned = (row) =>
   [row.LightReturnNumber, row.ReturnNumber].some((value) => typeof value === "string" && /^[1-9]\d{13}$/.test(value)) ||
   [row.IsLightReturn, row.IsReturn, row.PartialReturnGoods].some(positive) ||
   (Array.isArray(row.PartialReturnGoods) && row.PartialReturnGoods.length > 0);
-const indirect = (row) => [
+const indirect = (row, redirectLink) => [
   row.LightReturnNumber, row.ReturnNumber, row.IsLightReturn, row.IsReturn,
   Array.isArray(row.PartialReturnGoods) ? row.PartialReturnGoods.length : row.PartialReturnGoods,
 ].some(filled) || Object.entries(row).some(([field, value]) => {
+  if (redirectLink && REDIRECT_FIELDS.has(field) && typeof value !== "object") return false;
   if (field === "CreatedOnTheBasis") return !Array.isArray(value) || value.length !== 0;
   if (field === "UndeliveryReasons" && Array.isArray(value)) return value.length !== 0;
   return /^(?:OwnerDocument|CreatedOnTheBasis|LastCreatedOnTheBasis|Redelivery|UndeliveryReasons)/.test(field) && filled(value);
 });
-
-const words = (value) => String(value ?? "").toLowerCase().replace(/[’'ʼ]/gu, "").match(/[\p{L}\p{N}]+/gu) ?? [];
-const city = (value) => words(String(value ?? "").split(/[,(]/)[0].trim().replace(cityPrefix, ""));
-const branch = (value) => branchNumber.exec(value)?.[1];
-const recipientBranches = (row) => [row.WarehouseRecipientNumber, branch(row.WarehouseRecipient)].filter(filled);
 
 const comparePhone = (phone, value) => {
   if (value == null || value === "") return "missing";
@@ -57,20 +53,6 @@ const comparePhone = (phone, value) => {
     return "mismatch";
   }
   return phone && phoneOf(value) === phone ? "matched" : "mismatch";
-};
-
-const compareCity = (expected, value) => {
-  if (!expected.length || value == null || value === "") return "missing";
-  if (typeof value !== "string") return "mismatch";
-  const actual = city(value);
-  if (expected.length !== actual.length) return "mismatch";
-  let result = "matched";
-  for (const [index, word] of expected.entries()) {
-    if (actual[index] === word) continue;
-    if (!spellingVariant(word, actual[index])) return "mismatch";
-    result = "variant";
-  }
-  return result;
 };
 
 const compatibleMask = (word, token) => {
@@ -122,91 +104,134 @@ const compareName = (expected, value) => {
 const recipientChecks = (order, row) => {
   const phone = phoneOf(order.phoneNumber);
   const name = [...words(order.name), ...words(order.lastName)];
-  const number = branch(order.department);
-  const branches = recipientBranches(row);
-  const expectedRegion = region(order.address);
-  const actualRegion = region(row.CityRecipient);
   return {
     phone: comparePhone(phone, row.PhoneRecipient),
     name: compareName(name, row.RecipientFullName),
     nameEW: compareName(name, row.RecipientFullNameEW),
-    city: compareCity(city(order.address), row.CityRecipient),
-    region: !expectedRegion || !actualRegion ? "missing" : expectedRegion === actualRegion ? "matched" : "mismatch",
-    branch: !number || !branches.length ? "missing" :
-      branches.every((value) => number === String(value)) ? "matched" : "mismatch",
   };
 };
 
-const corroboratesAcceptance = (order, row, code, label) => {
-  if (acceptanceLabel.test(label)) return true;
-  const match = matchTransitLabel(code, label);
-  if (!match) return false;
-  const [, place, number, day, month] = match;
-  if (place && !isTransitCity(place)) return false;
-  if (!number) return true;
-  const branches = [branch(order.department), ...recipientBranches(row)].filter(filled);
-  return Number(day) > 0 && Number(day) <= MAX_DAY[Number(month)] && branches.every((value) => number === String(value));
+const statusOf = (row) => {
+  const code = typeof row.StatusCode === "string" || Number.isInteger(row.StatusCode) ? String(row.StatusCode) : "";
+  const label = statusLabel(row.Status);
+  return { code, label, redirect: code === "104" || (code !== "106" && redirectLabel.test(label)) };
 };
 
-const stageOf = (order, row, now) => {
-  const code = typeof row.StatusCode === "string" || Number.isInteger(row.StatusCode) ? String(row.StatusCode) : "";
-  const label = typeof row.Status === "string" ? row.Status.trim().replace(/\s+/g, " ") : "";
-  if (code === "102" || code === "103" || refusalLabel.test(label)) return "refused";
+const stageOf = (order, row, now, branch, { code, label, redirect }) => {
+  if (code === "102" || code === "103") return "refused";
   if (code === "2") return "deleted";
-  if (code === "104" || redirectLabel.test(label)) return "redirected";
-  if (code === "105" || returned(row) || returnLabel.test(label)) return "return";
+  if (code === "105" || returned(row)) return "return";
   const created = carrierTime(row.DateCreated);
   const placed = order.createdAt ? new Date(order.createdAt).getTime() : NaN;
   if (created < Math.floor(placed / 1000) * 1000) return "old";
-  if (code === "106" || indirect(row) || problemLabel.test(label)) return "linked";
+  const redirectLink = redirect && row.LastCreatedOnTheBasisDocumentType === "Redirecting";
+  if (code === "106" || indirect(row, redirectLink)) return "linked";
   if (!Number.isFinite(placed) || !Number.isFinite(created) || created > now ||
-    row.OwnerDocumentType !== "" || row.LastCreatedOnTheBasisDocumentType !== "" ||
+    row.OwnerDocumentType !== "" || (!redirectLink && row.LastCreatedOnTheBasisDocumentType !== "") ||
     (row.Status != null && typeof row.Status !== "string")) return "unknown";
-  if (RECEIVED.has(code)) {
+  if (redirect) return "redirected";
+  const receipt = RECEIVED.has(code);
+  if (receipt) {
     const collected = carrierTime(row.RecipientDateTime);
     if (!(collected > created && collected <= now)) return "unknown";
-    const receipt = deliveryLabel.exec(label);
-    if (row.Status != null && !receipt) return "unknown";
-    if (receipt?.[1] && !row.RecipientDateTime.startsWith(receipt[1])) return "unknown";
-    return "delivered";
+  } else {
+    if (filled(row.RecipientDateTime)) return "unknown";
+    if (code === "1") return "created";
+    if (!ACCEPTED.has(code) || (code === "6" && differentDeliveryBranch(label, branch))) return "unknown";
   }
-  if (filled(row.RecipientDateTime) || deliveryLabel.test(label)) return "unknown";
-  if (code === "1") return "created";
-  return ACCEPTED.has(code) && (row.Status == null || corroboratesAcceptance(order, row, code, label))
-    ? "accepted" : "unknown";
+  if (statusConflict(label, receipt)) return "linked";
+  return receipt ? "delivered" : "accepted";
 };
 
-const assess = (order, row, now, previous, key = recipientKey(order)) => {
-  const mismatch = previous?.stage === "mismatch";
-  const conflicts = mismatch ? { ...(previous.conflicts ?? { phone: previous.recipientKey }) } : {};
+const question = (address, key, previousPoint, verifyRecipient) => {
+  const { original, destination, disputed, changed } = address;
+  const summary = { order: original, carrier: destination, verifyRecipient };
+  if (previousPoint && changed) summary.previous = previousPoint;
+  return { phase: "pending", recipientKey: key, destination, disputed, summary };
+};
+
+const evaluate = (order, row, now, previous, key, review) => {
+  const scoped = ["pending", "approved"].includes(review?.phase) && Array.isArray(review.disputed) && review.disputed.length &&
+    review.disputed.every((field) => review.destination?.[field]) ? review : null;
+  const previousPoint = scoped ? { phase: scoped.phase, destination: scoped.destination } :
+    previous?.recipientKey === key ? previous.previousPoint : null;
+  const notice = (phase, disputed = []) =>
+    review?.phase === phase && review.disputed?.join() === disputed.join() ? review :
+      { phase, recipientKey: key, disputed, destination: null, summary: null };
+  const conflicts = { ...(previous?.conflicts ?? (previous?.stage === "mismatch" ? { phone: previous.recipientKey } : {})) };
   // A trustee phone is never recipient evidence, even in previously stored conflicts.
   delete conflicts.trustee;
+  for (const field of scoped?.disputed ?? []) conflicts[field] = key;
   const masked = new Set(previous?.masked);
-  const withMasks = (result) => masked.size ? { ...result, masked: [...masked] } : result;
-  if (!row) return Object.keys(conflicts).length ? { ...previous, conflicts } : withMasks({ stage: "retry" });
-  const stage = stageOf(order, row, now);
-  if (BLOCKED.has(stage)) return { stage };
+  const address = destinationChecks(order, row ?? {}, previousPoint?.destination);
+  const status = statusOf(row ?? {});
+  const stage = TERMINAL.has(previous?.stage) ? previous.stage : row ? stageOf(order, row, now, address.branch, status) : "retry";
+  // A poll can change the stage while the redirect still needs consent and direct proof.
+  const redirectOpen = status.redirect || previous?.stage === "redirected" || previous?.redirectOpen === true;
+  const result = (carrier, next = null) => {
+    if (redirectOpen && !carrier.destinationApproved && !TERMINAL.has(stage)) carrier.redirectOpen = true;
+    if (masked.size) carrier.masked = [...masked];
+    return { carrier, review: next };
+  };
+  if (TERMINAL.has(stage)) return result({ stage }, ["old", "deleted"].includes(stage) ? notice(stage) : null);
+
   const direct = SETTLED.has(stage);
-  const checks = recipientChecks(deliveryRecipient(order), row);
-  for (const [field, result] of Object.entries(checks)) {
-    if (result === "mismatch") conflicts[field] = key;
-    if (result === "masked") masked.add(field);
-    if (direct && result === "matched") masked.delete(field);
+  const person = recipientChecks(deliveryRecipient(order), row ?? {});
+  const checks = { ...person, ...address.checks };
+  for (const [field, check] of Object.entries(checks)) {
+    if (check === "mismatch") conflicts[field] = key;
+    if (check === "masked") masked.add(field);
+    if (direct && check === "matched") masked.delete(field);
     // Only new, direct evidence for the disputed field can clear a conflict after a recipient edit.
-    const compatible = result === "matched" || (result === "variant" && checks.phone === "matched");
+    const compatible = check === "matched" || (check === "variant" && person.phone === "matched");
     if (direct && compatible && conflicts[field] !== key) delete conflicts[field];
   }
-  if (Object.keys(conflicts).length) return withMasks({ stage: "mismatch", identity: "mismatch", conflicts });
-  if (!direct) return withMasks({ stage });
+  const unresolved = Object.keys(conflicts);
+  const identity = Object.keys(person).filter((field) => Object.hasOwn(conflicts, field));
+  const redirected = status.redirect || (!scoped && redirectOpen);
+  const blocked = (next) => {
+    const carrier = { stage: redirected ? "redirected" : "mismatch" };
+    if (unresolved.length) carrier.conflicts = conflicts;
+    if (!redirected || identity.length) carrier.identity = "mismatch";
+    if (!next && previousPoint) carrier.previousPoint = scoped ? retiredPoint(scoped) : previousPoint;
+    if (next) return result(carrier, next);
+    if (redirected) return result(carrier, notice("redirected"));
+    const partial = direct && address.confirmedChange && !address.canAsk;
+    return result(carrier, partial || review?.phase === "mismatch" ? notice("mismatch") : null);
+  };
+  if (identity.length) return blocked(notice("identity", identity));
+
   const variant = Object.values(checks).includes("variant");
-  if (Object.values(checks).includes("unknown") || (variant && checks.phone !== "matched")) {
-    return withMasks({ stage: "unknown" });
+  const unknownName = Object.values(person).includes("unknown");
+  const incompleteLegacy = !previousPoint && unresolved.some((field) => !address.destination[field]) &&
+    address.disputed.every((field) => previous?.conflicts?.[field]);
+  let next = address.changed ? null : scoped;
+  if (!next && address.canAsk && !incompleteLegacy && (direct || stage === "redirected")) {
+    const verifyRecipient = person.phone !== "matched" || variant || unknownName || masked.size > 0 ||
+      (person.name === "missing" && person.nameEW === "missing");
+    next = question(address, key, previousPoint, verifyRecipient);
   }
-  return withMasks({ stage, identity: variant || masked.size ? "missing" : checks.phone });
+  const approved = next?.phase === "approved";
+  if (redirected || (unresolved.length && !approved)) return blocked(next);
+  if (approved && (!direct || !address.exact || unknownName)) {
+    // A retry cannot establish a new receipt or revoke an independently proven one.
+    return result({ stage: direct ? "unknown" : stage, conflicts }, next);
+  }
+  if (!direct) return result({ stage });
+  if (!approved && (unknownName || (variant && person.phone !== "matched"))) return result({ stage: "unknown" });
+  const evidence = { stage, identity: variant || masked.size ? "missing" : person.phone };
+  if (approved) evidence.destinationApproved = true;
+  return result(evidence, next);
 };
 
-const verifiedRecipient = ({ carrier, confirmedFor }, key) =>
-  carrier.identity === "matched" || (carrier.identity === "missing" && confirmedFor === key);
+const assess = (order, row, now, previous, key = recipientKey(order)) =>
+  evaluate(order, row, now, previous, key, null).carrier;
+
+const verifiedRecipient = ({ carrier, confirmedFor }, key) => {
+  if (carrier.destinationApproved && carrier.recipientKey !== key) return false;
+  return carrier.identity === "matched" ||
+    (carrier.identity === "missing" && (confirmedFor === key || carrier.destinationApproved === true));
+};
 
 const dated = (at, now) => Number.isSafeInteger(at) && at > 0 && at <= now;
 const parcelKey = (shipment, key) => hash("sha256", key + ":" + shipment.ttn);
@@ -243,15 +268,16 @@ const buyerObservation = (shipment, key, now) => {
   return saved;
 };
 
-const observe = (shipment, order, rows, key, checkedAt) => {
-  const previous = shipment.carrier;
-  if (permanent(previous?.stage)) return { ...shipment, confirmedFor: null };
+const reviewObservation = (shipment, order, rows, key, checkedAt, review) => {
   const row = rows?.get(shipment.ttn);
-  const result = assess(order, row, checkedAt, previous, key);
+  const { carrier: result, review: next } = evaluate(order, row?.Number === shipment.ttn ? row : null,
+    checkedAt, shipment.carrier, key, review?.recipientKey === key ? review : null);
   const confirmedFor = !BLOCKED.has(result.stage) && shipment.confirmedFor === key ? key : null;
-  if (!row && result.stage === "mismatch") return { ...shipment, confirmedFor, carrier: result };
+  if (TERMINAL.has(shipment.carrier?.stage) || (!row && BLOCKED.has(result.stage) && shipment.carrier?.stage === result.stage)) {
+    return { shipment: { ...shipment, confirmedFor }, review: next };
+  }
   const carrier = { ...result, identity: result.identity ?? null, recipientKey: key, checkedAt };
-  if (!permanent(carrier.stage) && !inTransit(carrier)) {
+  if (!TERMINAL.has(carrier.stage) && !inTransit(carrier)) {
     const earlier = movementAt(shipment, checkedAt);
     if (earlier != null) carrier.earlierMovement = { parcelKey: parcelKey(shipment, key), checkedAt: earlier };
   }
@@ -261,11 +287,15 @@ const observe = (shipment, order, rows, key, checkedAt) => {
       // Keep one dated display fact. Only the top-level observation can drive a transition.
       carrier.lastVerified = {
         parcelKey: parcelKey(shipment, key), stage: last.stage, identity: last.identity, checkedAt: last.checkedAt,
+        ...(last.destinationApproved && { destinationApproved: true, recipientKey: key }),
       };
     }
   }
-  return { ...shipment, confirmedFor, carrier };
+  return { shipment: { ...shipment, confirmedFor, carrier }, review: next };
 };
+
+const observe = (shipment, order, rows, key, checkedAt) =>
+  reviewObservation(shipment, order, rows, key, checkedAt, null).shipment;
 
 function uncertainMovement({ ttn, carrier }, order, rows, now) {
   if (!["linked", "unknown"].includes(carrier.stage)) return false;
@@ -280,4 +310,4 @@ function uncertainMovement({ ttn, carrier }, order, rows, now) {
 const provenReceipt = (shipment, key) =>
   shipment.carrier.stage === "delivered" && verifiedRecipient(shipment, key);
 
-module.exports = { assess, observe, BLOCKED, SETTLED, buyerObservation, verifiedRecipient, provenReceipt, uncertainContents, uncertainMovement };
+module.exports = { assess, observe, reviewObservation, BLOCKED, SETTLED, buyerObservation, verifiedRecipient, provenReceipt, uncertainContents, uncertainMovement };

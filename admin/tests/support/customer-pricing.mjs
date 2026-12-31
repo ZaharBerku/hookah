@@ -26,7 +26,7 @@ export async function priceFixture(app) {
   const accessory = await strapi.documents(CATEGORY_UID).findFirst({ filters: { name: "accessory" }, status: "published" }) ??
     await strapi.documents(CATEGORY_UID).create({ data: { name: "accessory" }, status: "published" });
   const data = () => ({
-    name: "Other", price: 500, discount: "3", purchasePrice: 371.5, numberOf: 20, slug: randomUUID(),
+    name: "Other", price: 500, discount: "3", purchasePrice: 371.5, numberOf: 20, slug: "item-" + randomUUID().slice(0, 8),
     category: accessory.documentId, previewImage: image.id, product: [{ __component: "products.accessory" }],
   });
   const service = strapi.documents(PRODUCT_UID);

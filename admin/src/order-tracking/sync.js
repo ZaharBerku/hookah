@@ -7,11 +7,14 @@ const { SHIPPING_FIELDS, deliveryRecipient } = require("../order-portal/recipien
 const { isDeepStrictEqual } = require("node:util");
 const { ORDER_UID, runLockedOrder } = require("../api/order/utils/order-stock");
 const { updateOrderStatus } = require("../api/order/utils/order-status");
+const { afterCommit } = require("../database/transaction");
 const { queueOrderReport } = require("../order-report/events");
 const { repairTrackingHeaders } = require("../order-telegram/refresh-worker");
+const { wakeShipmentReviews } = require("../order-telegram/shipment-reviews");
 const { queueActiveRefresh } = require("../order-telegram/active-scheduler");
 const { STATUS } = require("../api/order/utils/order-domain");
-const { BLOCKED, observe, provenReceipt, uncertainMovement } = require("./evidence");
+const { BLOCKED, reviewObservation, provenReceipt, uncertainMovement } = require("./evidence");
+const { binding, readReviews, reserved, updateEvidence, waybillKey } = require("./reviews");
 const { getDocuments } = require("./nova");
 const { PROBLEM_PRIORITY, progressOf, settledEvidence } = require("./progress");
 const { notifiedCodes } = require("./push");
@@ -44,13 +47,15 @@ const claim = (strapi, id, at, { live, onDemand }) => runLockedOrder(strapi, id,
   const order = await orderOf(strapi, id);
   if (!ACTIVE.includes(order.orderStatus)) return null;
   const state = await readTracking(trx, id);
+  if (!state.shipments.length) return null;
   if (live && !onDemand && row.sweep_at != null &&
     Number(row.sweep_at) >= at - at % await sweepInterval(strapi, trx, row, state, recipientKey(order))) return null;
+  const pollId = Math.max(at, Number(row.poll_at) + 1);
   if (live) {
-    const claimTimes = onDemand ? { poll_at: at, settled_at: null } : { poll_at: at, sweep_at: at, settled_at: null };
+    const claimTimes = { poll_at: pollId, settled_at: null, ...(!onDemand && { sweep_at: at }) };
     await trx(TRACKING).where({ order_id: id }).update(claimTimes);
   }
-  return { order, state, at, stamp: row.status_stamp };
+  return { order, state, at, pollId, stamp: row.status_stamp };
 });
 
 const counters = (keys) => Object.fromEntries(keys.map((key) => [key, 0]));
@@ -70,7 +75,7 @@ const withCurrentPoll = (strapi, snapshot, { now, live, signal }, work) => {
     const { trx } = context;
     const tracking = trx(TRACKING).where({ order_id: id });
     const current = await tracking.clone().first();
-    if (!current || (live && Number(current.poll_at) !== at) ||
+    if (!current || (live && (Number(current.poll_at) !== snapshot.pollId || trackingConfig(strapi).mode !== "live")) ||
       current.status_stamp !== snapshot.stamp || !isDeepStrictEqual(await orderOf(strapi, id), order) ||
       !isDeepStrictEqual(await readTracking(trx, id), state)) return "stale";
 
@@ -92,7 +97,7 @@ const saveShipments = async (trx, id, shipments, key, recoverySnapshot) => {
     const collected = collectionKey(shipment, key);
     if ((collectedFor === key) !== (collected === key)) collectionChanged = true;
     const fields = { collected_for: collected };
-    if (!recoverySnapshot || (recoverySnapshot[index].carrier?.stage === "mismatch" && carrier.stage !== "mismatch")) {
+    if (!recoverySnapshot || (BLOCKED.has(recoverySnapshot[index].carrier?.stage) && !BLOCKED.has(carrier.stage))) {
       fields.carrier = JSON.stringify(carrier);
     }
     if (!recoverySnapshot) fields.confirmed_for = confirmedFor;
@@ -108,7 +113,18 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
   const key = recipientKey(order);
   let transition;
   return withCurrentPoll(strapi, snapshot, options, async ({ context, trx, tracking, current, checkedAt }) => {
-    const shipments = state.shipments.map((shipment) => observe(shipment, order, rows, key, checkedAt));
+    const reviews = options.live && (await readReviews(strapi, trx, [id])).get(id);
+    const changes = [];
+    const shipments = state.shipments.map((shipment) => {
+      const entry = reviews && reviews.get(shipment.slot);
+      const bound = entry && !reserved(entry) && entry.ttnKey === waybillKey(shipment.ttn);
+      const prior = bound ? entry.evidence : null;
+      const result = reviewObservation(shipment, order, rows, key, checkedAt, prior);
+      if (result.review !== prior || (entry && !bound)) {
+        changes.push({ entry, next: binding(id, shipment, state.total, bound ? entry.origin : null), evidence: result.review });
+      }
+      return result.shipment;
+    });
     const manual = snapshot.stamp !== statusStamp(order);
     const { total, problem, accepted, delivered } = progressOf({ ...state, shipments }, key, checkedAt, manual);
     const complete = total > 0 && !manual && !problem && rows?.size === total;
@@ -120,7 +136,9 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
       return outcome;
     }
 
-    if (done || ship) transition = { shipments, done };
+    if (done || ship) transition = { shipments, changes, done };
+    for (const { entry, next, evidence } of changes) await updateEvidence(strapi, trx, entry, next, evidence);
+    if (changes.length) afterCommit(context, () => wakeShipmentReviews(strapi, id));
     const collectionChanged = await saveShipments(trx, id, shipments, key);
     await recordCarrierProgress(strapi, context, {
       verified: accepted > 0 || verifiedHandoff(state.shipments, key, checkedAt),
@@ -152,6 +170,11 @@ const reconcile = (strapi, snapshot, rows, options, summary) => {
     if (!transition) throw error;
     // The rollback released the order lock. A newer poll or manual edit may already have won.
     await withCurrentPoll(strapi, snapshot, options, async ({ context, trx, tracking }) => {
+      const reviews = (await readReviews(strapi, trx, [id])).get(id);
+      for (const { next, evidence } of transition.changes) {
+        await updateEvidence(strapi, trx, reviews?.get(next.slot), next, evidence);
+      }
+      if (transition.changes.length) afterCommit(context, () => wakeShipmentReviews(strapi, id));
       const collectionChanged = await saveShipments(trx, id, transition.shipments, key, state.shipments);
       await recordCarrierProgress(strapi, context, { verified: true });
       if (collectionChanged || transition.done) await recordReceipts(strapi, context, order, transition.done);

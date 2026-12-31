@@ -4,6 +4,7 @@ const { randomBytes, randomUUID } = require("node:crypto");
 const { senderOf } = require("../telegram/sender");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID } = require("./content-types");
 const { formatTime } = require("./status");
+const { parseComment, wasItemCancellation } = require("./commands");
 
 const MEDIA_KINDS = [
   "photo",
@@ -84,11 +85,11 @@ const getCommentTables = (strapi) => {
   };
 };
 
-const saveComment = async (strapi, orderId, described, { updateId, expected, check } = {}) => {
+const saveComment = async (strapi, orderId, described, { updateId, expected, unchangedStatus, syntax, check } = {}) => {
   const t = getCommentTables(strapi);
   const c = t.columns;
   const now = new Date();
-  const state = { revision: randomUUID(), updateId, expected };
+  const state = { revision: randomUUID(), updateId, expected, unchangedStatus, syntax };
   const changes = {
     [c.text]: described.text,
     [c.commandState]: JSON.stringify(state),
@@ -139,29 +140,49 @@ const saveComment = async (strapi, orderId, described, { updateId, expected, che
     const saved = typeof raw === "string" ? JSON.parse(raw) : raw;
     const storedAt = row[c.editedAt] == null ? 0 : new Date(row[c.editedAt]).getTime();
     const incomingAt = described.editedAt?.getTime() ?? 0;
+    // Older receipts rely on the original text and timestamp, even for a metadata-only edit.
+    const committedDecision = () => {
+      if (!row[c.statusSet]) return saved?.decision;
+      const decision = saved?.decision ?? { at: storedAt || new Date(row[c.sentAt]).getTime(), updateId: saved?.updateId };
+      if (!storedAt && decision.emptied == null && wasItemCancellation(row[c.statusSet], previousText)) {
+        decision.emptied = true;
+      }
+      return decision;
+    };
     const outdated = (incomingAt > 0 && saved?.outcome === "tracking") ||
       incomingAt < storedAt || (incomingAt === storedAt && storedAt > 0 &&
       updateId != null && saved?.updateId != null && updateId < saved.updateId);
-    if (outdated || (incomingAt === storedAt && (previousText === described.text || !incomingAt))) {
+    const pendingEdits = storedAt && incomingAt && !hasDecision({ state: saved, statusSet: row[c.statusSet] });
+    const interrupted = pendingEdits && (saved?.statusInterrupted ||
+      parseComment(previousText)?.type !== "status" || parseComment(described.text)?.type !== "status");
+    const unchangedDecision = incomingAt && saved?.settled && saved.outcome && previousText === described.text;
+    if (outdated || unchangedDecision || (incomingAt === storedAt && (previousText === described.text || !incomingAt))) {
       const redelivered = !incomingAt || updateId == null || updateId === saved?.updateId;
-      if (!outdated && incomingAt && updateId != null && saved && updateId !== saved.updateId) {
-        saved.updateId = updateId;
+      if (outdated && interrupted && saved && !saved.statusInterrupted) {
+        // A late edit can break the chain of status corrections without replacing the latest text.
+        saved.statusInterrupted = true;
         await t.comments(trx).where("id", row.id).update({ [c.commandState]: JSON.stringify(saved) });
+      } else if (!outdated && incomingAt && saved && (incomingAt > storedAt || (updateId != null && updateId !== saved.updateId))) {
+        saved.decision = committedDecision();
+        saved.updateId = updateId;
+        if (!saved.settled) saved.unchangedStatus = unchangedStatus;
+        await t.comments(trx).where("id", row.id).update({
+          [c.commandState]: JSON.stringify(saved), [c.editedAt]: described.editedAt,
+        });
       }
       return {
         id: row.id, created: false, previousText, text: previousText ?? "", outdated, redelivered,
-        state: saved, statusSet: row[c.statusSet], editedAt: storedAt,
+        state: saved, statusSet: row[c.statusSet], editedAt: outdated ? storedAt : incomingAt,
       };
     }
+    // A metadata edit or redelivery cannot upgrade the original admission.
+    state.syntax = saved?.syntax;
+    if (interrupted) state.statusInterrupted = true;
     if (saved?.settled) state.settled = true;
     if (!row[c.statusSet] && saved?.settled && ["rejected", "denied"].includes(saved.outcome)) {
       state.outcome = saved.outcome;
     }
-    // Editing the text does not supersede the last committed decision.
-    state.decision = saved?.decision;
-    if (!state.decision && row[c.statusSet]) {
-      state.decision = { at: storedAt || new Date(row[c.sentAt]).getTime(), updateId: saved?.updateId };
-    }
+    state.decision = committedDecision();
     changes[c.commandState] = JSON.stringify(state);
     await t.comments(trx).where("id", row.id).update(changes);
     return { id: row.id, created: false, previousText, text: described.text, state };

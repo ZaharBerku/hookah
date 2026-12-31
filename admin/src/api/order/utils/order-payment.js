@@ -50,9 +50,11 @@ async function applyMarker(strapi, context, sale, { action, amount, refundKind, 
   if (action === "invalid-paid") return reject("invalidPaid");
   if (action === "invalid-refund") return reject("invalidRefund");
   const kind = { paid: "payment", unpaid: "undoPayment", refund: "refund", unrefund: "undoRefund" }[action];
+  const personal = Number.isSafeInteger(authorId) && authorId > 0;
   let targetKop = amount == null ? paidKop : amount * 100;
   let prompt;
   if (refundKind) {
+    if (!personal) return reject("personalRefund");
     const actionKey = refundKey(state.order, authorId, token);
     prompt = await withCustomerAccess(() => strapi.db.query(ACTION).findOne({ where: { actionKey }, select: ["outcome"] }));
     if (prompt?.outcome.revision !== state.order.revision) return reject("staleRefund");
@@ -64,7 +66,10 @@ async function applyMarker(strapi, context, sale, { action, amount, refundKind, 
   if (kind === "refund" && targetKop < refundedKop) return reject("undoRefundFirst");
   const amountKop = kind === "refund" ? targetKop - refundedKop : undefined;
   const change = movement(state, { kind, amountKop, refundKind });
-  if (change?.refusal === "chooseRefund") return promptRefund(strapi, state, amountKop, messageId, authorId);
+  if (change?.refusal === "chooseRefund") {
+    if (!personal) return reject("personalRefund");
+    return promptRefund(strapi, state, amountKop, messageId, authorId);
+  }
   if (change?.refusal) return reject(change.refusal);
   if (!change) return { outcome: "same", statusSet: PAYMENT_SET[action] };
   const { money } = await appendPayment(strapi, context, state, change, {

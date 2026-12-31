@@ -2,7 +2,8 @@
 
 const { randomUUID } = require("node:crypto");
 const { errors } = require("@strapi/utils");
-const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_REFRESH_UID, REASON, STATUS, isClosed } = require("./order-domain");
+const { reviewWarning } = require("../../../order-tracking/reviews");
+const { ACTIVE, ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_REFRESH_UID, REASON, STATUS, isClosed } = require("./order-domain");
 const { decisionQueries, hasNewerDecision, newerPaymentWhere } = require("./order-decisions");
 const { ERROR_CODES, getTable, runLockedOrder, tableOf } = require("./order-stock");
 const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
@@ -46,7 +47,9 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
 };
 
 const applyItems = async (strapi, order, command, author, matchesPost) => {
-  if (!command.lines.length) return { outcome: "rejected", refusal: "noPositions" };
+  if (!command.lines.length) {
+    return { outcome: "rejected", refusal: command.needsArticleQuantities ? "articleQuantities" : "noPositions" };
+  }
   if (order.orderStatus !== STATUS.cancelled && !(await matchesPost(order))) return { outcome: "rejected", refusal: "itemsEdited" };
   const result = await changeOrderItems(strapi, order.id, command, author);
   switch (result.outcome) {
@@ -65,14 +68,12 @@ const applyItems = async (strapi, order, command, author, matchesPost) => {
 };
 
 const applyCommand = async (strapi, context, order, input, state, event) => {
-  const { command, author, admin, isEdit, shippingNote, matchesPost } = input;
+  const { command, author, admin, isEdit, matchesPost } = input;
   const messageId = author.commentMessageId;
-  const closed = shippingNote && (isClosed(state.expected?.status) || isClosed(order.orderStatus));
-  if (isEdit && (Number(order.statusCommentId) !== messageId || closed)) return { outcome: "note" };
+  if (isEdit && Number(order.statusCommentId) !== messageId) return { outcome: "note" };
   if (!admin) {
-    return { outcome: "denied", statusSet: !isEdit && (shippingNote || command.type === "payment") ? "rejected" : undefined };
+    return { outcome: "denied", statusSet: !isEdit && command.type === "payment" ? "rejected" : undefined };
   }
-  if (closed) return { outcome: "rejected", refusal: "closedNote", statusSet: "rejected" };
   if (command.type === "payment") {
     if (isDeliveryLoss(command)) return applyDeliveryLoss(context, order, command, messageId);
     if (await newerPayment(strapi, order, messageId)) return { outcome: "stale" };
@@ -87,17 +88,21 @@ const applyCommand = async (strapi, context, order, input, state, event) => {
   if (await newerDecision(strapi, order, event, state.expected, transition.status === STATUS.cancelled)) {
     return { outcome: "stale" };
   }
-  return { ...await applyStatus(strapi, order, transition, author), emptied: items };
+  // Closing the order retires the review, so read its reason under the same lock first.
+  const reopening = isClosed(order.orderStatus) && transition.status === STATUS.shipped;
+  const manualStatus = ACTIVE.includes(order.orderStatus) && [STATUS.shipped, STATUS.done].includes(transition.status);
+  const shipmentWarning = reopening || manualStatus ? await reviewWarning(strapi, context.trx, order.id) : null;
+  return { ...await applyStatus(strapi, order, transition, author), emptied: items, shipmentWarning };
 };
 
 const repeatOutcome = (state, input) => {
   if (state.outcome === "failed") return "failed";
-  if (state.outcome === "denied" && !input.shippingNote && input.command.type !== "payment") return "denied";
+  if (state.outcome === "denied" && input.command.type !== "payment") return "denied";
   return "duplicate";
 };
 
 const runOrderCommand = async (strapi, orderId, input) => {
-  const { comment, isEdit } = input;
+  const { comment, isEdit, submission } = input;
   const result = await runLockedOrder(strapi, orderId, async (context) => {
     const { trx, row, orders } = context;
     const order = { id: orderId };
@@ -112,10 +117,11 @@ const runOrderCommand = async (strapi, orderId, input) => {
     if (state.outcome || (!isEdit && (state.settled || saved[c.statusSet]))) {
       return { outcome: repeatOutcome(state, input), repeated: true };
     }
+    if (submission) state.expected = submission.expected;
     const event = {
       messageId: input.author.commentMessageId,
-      at: new Date(saved[c.editedAt] ?? saved[c.sentAt]).getTime(),
-      updateId: state.updateId,
+      at: submission?.at ?? new Date(saved[c.editedAt] ?? saved[c.sentAt]).getTime(),
+      updateId: submission ? submission.updateId : state.updateId,
     };
     let decision;
     try {
@@ -137,8 +143,10 @@ const runOrderCommand = async (strapi, orderId, input) => {
       where: { id: comment.id },
       data: {
         commandState: {
-          revision: state.revision, updateId: state.updateId, settled: true, outcome: decision.outcome, receipt,
-          decision: applied ? { at: event.at, updateId: event.updateId, ...decision.reasonStamp } : state.decision,
+          revision: state.revision, updateId: state.updateId, syntax: state.syntax, settled: true, outcome: decision.outcome, receipt,
+          decision: applied ? {
+            at: event.at, updateId: event.updateId, ...decision.reasonStamp, ...(decision.emptied && { emptied: true }),
+          } : state.decision,
         },
         ...(decision.statusSet && { statusSet: decision.statusSet }),
       },

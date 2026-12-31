@@ -13,6 +13,7 @@ const {
   MAX_ITEM_QUANTITY,
   MAX_COMPOSITE_ID_LENGTH,
   StockRowsChanged,
+  assertStableCatalog,
   getTable,
   getProductTable,
   tableOf,
@@ -524,21 +525,24 @@ const changeOrderItems = async (
       let additions = [];
       let nextBase = state.original === null ? state.base : null;
       const missing = sale ? await missingStock(strapi, row[c.documentId]) : [];
-      const unavailable = async (productProblems) => done(approval
-        ? await proposeChange(strapi, context, sale, approval.payload.next, { kind, reason, lines }, author, missing, true)
-        : { outcome: "rejected", productProblems });
+      const unavailable = async (productProblems) => {
+        if (!approval) return done({ outcome: "rejected", productProblems });
+        assertStableCatalog(productProblems);
+        return done(await proposeChange(strapi, context, sale, approval.payload.next, { kind, reason, lines }, author, missing, true));
+      };
       if (kind === "add") {
         if (!lines?.length || lines.length > MAX_ORDER_ITEMS) {
           return done({ outcome: "rejected" });
         }
+        const articles = lines.every(({ compositeId }) => compositeId === undefined);
         if (lines.some(({ compositeId, odId, quantity }) =>
-          typeof compositeId !== "string" || !compositeId || compositeId.length > MAX_COMPOSITE_ID_LENGTH ||
+          (!articles && (typeof compositeId !== "string" || !compositeId || compositeId.length > MAX_COMPOSITE_ID_LENGTH)) ||
           !Number.isInteger(odId) || odId < 1 || odId > 2147483647 ||
           !Number.isInteger(quantity) || quantity < 1 || quantity > MAX_ITEM_QUANTITY
         )) {
           throw new TypeError("Invalid product or quantity for an order addition");
         }
-        const priced = await priceAddedItems(strapi, lines, row, orders, trx, sale);
+        const priced = await priceAddedItems(strapi, lines, row, orders, trx, sale, reserved);
         additions = priced.decisions ?? [];
         if (priced.productProblems) return unavailable(priced.productProblems);
         const { items } = priced;

@@ -8,7 +8,7 @@ const { decisionQueries, messageKey, newerMessage, newerPaymentWhere, statusVers
 const { COMMANDS, SHIPMENTS, TRACKING, statusStamp, trackingConfig } = require("../order-tracking/store");
 const { ORDER_CHANGE_UID, ORDER_COMMENT_UID, ORDER_INCOMING_UID, ORDER_POST_UID } = require("./content-types");
 const { inPostChannel } = require("./post-tables");
-const { parseComment } = require("./commands");
+const { COMMAND_SYNTAX, requiredSyntax, classifyComment } = require("./commands");
 const { PAYMENT_KINDS, kindOf, commandFacts, orderPositions, selectNext, editedBeforeClaim } = require("./incoming-policy");
 const { exhaustedAttempts, nextAttempt, retryAt } = require("./incoming-retries");
 const { readOrderTelegramConfig } = require("./settings");
@@ -17,10 +17,31 @@ const RETENTION_MS = 24 * 60 * 60_000;
 const LEASE_MS = 60_000;
 const BATCH = 20;
 const CLAIM_LOCK = 815_200_407;
+const ADMISSION_LOCK = 815_200_408;
+const EVENT_ORDER = ["event_at", "update_id", "message_id", "id"];
 
 const hash = (data) => createHash("sha256").update(JSON.stringify(data)).digest("hex");
 const scopeOf = ({ botToken, channelId, groupId }) =>
   hash([/^(\d+):/.exec(botToken)?.[1] ?? botToken, channelId, groupId]);
+
+const commandKey = (message, { anonymous, authorId, media, sentAt }, command) => {
+  const sender = anonymous ? message.sender_chat?.id : authorId;
+  if (!Number.isSafeInteger(sender) || !sentAt) return;
+  const content = media && message[media];
+  const attachment = Array.isArray(content) ? content.at(-1) : content;
+  const file = attachment?.file_unique_id ?? attachment?.file_id;
+  if (media && !file) return;
+  return hash([message.from?.id, message.sender_chat?.id, anonymous, sentAt, media, file,
+    message.text, message.caption, command]);
+};
+
+function maskCommand(event, command) {
+  event.minimum = requiredSyntax(event);
+  event.described = { ...event.described, text: "[tracking]" };
+  if (command?.type === "tracking") event.tracking = command;
+  else if (command?.refundKind) event.refundChoice = command;
+  else if (command) event.rejection = command;
+}
 
 const codec = (strapi) => {
   const secret = strapi.config.get("admin.secrets.encryptionKey") || strapi.config.get("server.app.keys")?.[0];
@@ -101,8 +122,26 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
   const keyFor = (postId, { channel, thread, described }, edit) =>
     hash([scope, postId, channel, thread, described.messageId, edit]);
 
-  const hasRequiredEdit = (postId, event, { editedAt, state, text }) => {
-    const edit = event.requiredEdit;
+  // An older edit can interrupt a pending status even if its payload has already expired.
+  const latestEdit = (trx, postId, messageId) => jobs(trx)
+    .where({ scope, post_id: postId, message_id: messageId, is_edit: true })
+    .orderBy("event_at", "desc").orderBy("update_id", "desc").orderBy("id", "desc")
+    .first("id", "event_at", "update_id", "event_key", "expires_at", trx.raw("payload is not null as live"),
+      trx.raw("max(case when kind = 'status' then 0 else 1 end) over () as interrupted"));
+
+  const revisionOf = (edit) => edit && ({
+    id: edit.id, at: Number(edit.event_at), updateId: edit.update_id == null ? null : Number(edit.update_id),
+    key: edit.update_id == null ? edit.event_key : undefined,
+  });
+
+  const requiredRevision = (original, latest) => {
+    if (!original || latest?.at > original.at) return latest;
+    if (!latest || latest.at < original.at) return original;
+    if (latest.updateId != null && original.updateId != null) return latest.updateId > original.updateId ? latest : original;
+    return latest.id > original.id ? latest : original;
+  };
+
+  const hasRequiredEdit = (postId, event, { editedAt, state, text }, edit) => {
     if (!edit) return true;
     if (editedAt !== edit.at) return editedAt > edit.at;
     if (edit.updateId == null) return keyFor(postId, event, [editedAt, hash(text)]) === edit.key;
@@ -115,10 +154,29 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     return JSON.stringify(statusVersion(order, receivedAt));
   };
 
-  const admit = (event) => db.transaction(async (trx) => {
+  const matchesOriginal = async (trx, postId, orderId, event, key) => {
+    if (!key) return false;
+    const row = await jobs(trx).where({ event_key: keyFor(postId, event, null), is_edit: false })
+      .whereNotNull("payload").where("expires_at", ">", Date.now()).first("order_id", "event_key", "payload");
+    if (!row || (row.order_id && row.order_id !== orderId)) return false;
+    try {
+      const original = open(row);
+      return !original.priorEdit && !original.requiredEdit && original.commandKey === key;
+    } catch {
+      return false;
+    }
+  };
+
+  const admit = (event, message) => db.transaction(async (trx) => {
     const { described, thread, isEdit, updateId } = event;
     const { messageId, editedAt, sentAt, text } = described;
     const now = new Date();
+    // Serialize even the first insert. A command may hold the inbox while an order decision needs the post.
+    if (strapi.db.dialect.client === "postgres") {
+      await trx.raw("select pg_advisory_xact_lock(?, hashtext(?))", [ADMISSION_LOCK, `${scope}:${messageId}`]);
+    }
+    await jobs(trx).where({ scope, message_id: messageId }).whereNotNull("payload")
+      .orderBy(EVENT_ORDER).forUpdate().select("id");
     const found = await scopedPosts(trx).where(posts.columns.threadMessageId, thread)
       .forUpdate().select("id", posts.columns.channelMessageId).limit(2);
     if (found.length > 1) return { ambiguous: true };
@@ -128,29 +186,26 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     if (!channel) return;
     const orderId = (await links(trx).where(postKey, post.id).first(orderKey))?.[orderKey] ?? null;
     const revision = isEdit ? [editedAt?.getTime(), updateId ?? hash(text)] : null;
-    const data = { ...event, channel };
+    const data = { ...event, channel, syntax: COMMAND_SYNTAX, minimum: requiredSyntax(event) };
     const eventKey = keyFor(post.id, data, revision);
-    if (isEdit) {
-      // Serialize admission with the retry's final check for edits.
-      await jobs(trx).where({ event_key: keyFor(post.id, data, null) })
-        .whereIn("kind", PAYMENT_KINDS).forUpdate().first("id");
+    const { command, masked } = classifyComment(text);
+    if (command) {
+      const key = commandKey(message, described, command);
+      const edit = await latestEdit(trx, post.id, messageId);
+      if (isEdit) {
+        if (await matchesOriginal(trx, post.id, orderId, data, key)) {
+          // Keep the edit order for correctable statuses without advancing the business decision.
+          if (command.type === "status") data.unchangedStatus = true;
+          else if (!edit) return { orderId };
+        }
+      } else {
+        // The original can outlive both the correction and its retired row.
+        data.commandKey = key;
+        if (command.type === "status" && !edit?.interrupted) data.requiredEdit = revisionOf(edit);
+        else if (edit) data.priorEdit = true;
+      }
     }
-    const command = parseComment(text);
-    if (!isEdit && command) {
-      // The original can outlive both the correction and its retired row.
-      const edits = jobs(trx).where({ scope, post_id: post.id, message_id: messageId, is_edit: true });
-      if (command.type === "status") {
-        const edit = await edits.orderBy("event_at", "desc").orderBy("update_id", "desc").orderBy("id", "desc")
-          .first("event_at", "update_id", "event_key");
-        if (edit) data.requiredEdit = {
-          at: Number(edit.event_at), updateId: edit.update_id, key: edit.update_id == null ? edit.event_key : undefined,
-        };
-      } else if (await edits.first("id")) data.priorEdit = true;
-    }
-    if (command?.type === "tracking") {
-      data.described = { ...described, text: "[tracking]" };
-      data.tracking = command;
-    }
+    if (masked) maskCommand(data, command);
     const positions = !isEdit && command?.type === "items" && command.kind !== "add"
       ? command.lines.map(({ position }) => position) : [];
     const [inserted] = await jobs(trx).insert({
@@ -184,7 +239,9 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       const events = await jobs(trx).whereIn("id", ids).select("id", "event_key", "payload", "expected", "order_id", "created_at");
       for (const event of events) {
         try {
-          const command = commandFacts(open(event));
+          const input = open(event);
+          const command = commandFacts(input);
+          command.minimum = requiredSyntax(input);
           if (command.removals) {
             if (event.order_id) command.expected = expectedVersion(event);
             else command.receivedAt = event.created_at;
@@ -224,7 +281,10 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       if (latest) dependencies.latestPaymentId = latest.messageId;
     }
     const hasStatus = rows.some((row) => row.kind === "status");
-    if (!needsItems && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
+    const waiting = rows.filter((row) => !row.is_edit && row.ready_at > now &&
+      (row.kind === "status" || commands.get(row.id)?.changesItems || commands.get(row.id)?.minimum > 1))
+      .map((row) => row.message_id);
+    if (!waiting.length && !needsItems && !hasStatus && !rows.some((row) => row.kind === "addition")) return dependencies;
     const query = tableOf(trx, dependencyFields).where({ id: orderId });
     if (hasStatus && rows.some((row) => commands.get(row.id)?.kind === "resume")) {
       query.leftJoin(TRACKING, `${TRACKING}.order_id`, `${dependencyFields.name}.id`).select({
@@ -233,9 +293,6 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     }
     const order = await query.first(dependencyFields.columns);
     dependencies.trackingPaused = order?.trackingTotal > 0 && order.trackingStamp !== statusStamp(order);
-    const waiting = rows.filter((row) => !row.is_edit && row.ready_at > now &&
-      (row.kind === "status" || commands.get(row.id)?.changesItems))
-      .map((row) => row.message_id);
     if (waiting.length) {
       if (order?.statusCommentId) waiting.push(order.statusCommentId);
       const saved = await comments(trx).where({ order: { id: orderId }, messageId: { $in: waiting } })
@@ -265,7 +322,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       .whereIn("post_id", links(trx).where(orderKey, orderId).select(postKey))
       .where((q) => q.whereNull("order_id").orWhere("order_id", orderId));
     const rows = await pending().where("expires_at", ">", now).forUpdate()
-      .orderBy(["event_at", "update_id", "message_id", "id"])
+      .orderBy(EVENT_ORDER)
       .select("id", "kind", "positions", "owner", "message_id", "is_edit", "deferred", "ready_at", "denied");
     if (visit && rows.length) {
       // Move visited orders behind unvisited work even when every due row is blocked.
@@ -293,7 +350,8 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     };
     if (!row.order_id) changes.expected = await version(trx, orderId, row.created_at);
     await jobs(trx).where({ id: row.id }).update(changes);
-    return { ...row, ...changes, scheduledAt, editedBeforeClaim: editedBeforeClaim(row, rows) };
+    const edit = !row.is_edit && row.kind !== "note" && await latestEdit(trx, row.post_id, row.message_id);
+    return { ...row, ...changes, scheduledAt, edit };
   });
 
   const currentScope = () => {
@@ -320,6 +378,10 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const { id, owner, order_id: orderId } = row;
     const owned = (trx) => jobs(trx).where({ id, owner });
     const event = open(row);
+    if (event.syntax !== COMMAND_SYNTAX && !event.tracking && !event.rejection) {
+      const { command, masked } = classifyComment(event.described.text);
+      if (masked) maskCommand(event, command);
+    }
     event.expected = expectedVersion(row);
     const check = async (trx) => {
       if (!currentScope()) throw new LostClaim();
@@ -327,14 +389,31 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
       if (!live || live.ready_at <= Date.now() || live.expires_at <= Date.now()) throw new LostClaim();
       if (!await boundPost(trx, row, event)) throw new UnlinkedPost();
     };
+    const finish = (trx, outcome) => {
+      // Without update ids, a replay of a superseded same-second status looks like a fresh edit.
+      if (row.is_edit && row.kind === "status" && row.update_id == null && outcome === "note") {
+        return owned(trx).update(retired());
+      }
+      return owned(trx).delete();
+    };
     let committed = false;
     const commit = async (work) => {
       let transaction;
       const result = await strapi.db.transaction(async ({ trx }) => {
         transaction = trx;
         await check(trx);
-        const result = await work(trx);
-        await owned(trx).delete();
+        const edit = await latestEdit(trx, row.post_id, row.message_id);
+        const pendingCorrection = edit && row.kind === "status" &&
+          (edit.interrupted !== row.edit?.interrupted || (edit.live && edit.expires_at > Date.now()));
+        if (!row.is_edit && edit && (edit.id !== row.edit?.id || pendingCorrection)) {
+          // A revision arrived during authorization. Yield to it without spending a retry.
+          await owned(trx).update({
+            owner: null, deferred: true, ready_at: 0, attempts: row.attempts - (row.scheduledAt ? 0 : 1),
+          });
+          return;
+        }
+        const result = row.is_edit && edit?.id !== id ? { outcome: "note" } : await work(trx);
+        await finish(trx, result?.outcome);
         return result;
       });
       await transaction.executionPromise;
@@ -343,10 +422,9 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     };
     const context = {
       check, commit, refresh: row.deferred, denied: row.denied,
-      editedBeforeClaim: row.editedBeforeClaim || event.priorEdit === true,
-      hasRequiredEdit: (comment) => hasRequiredEdit(row.post_id, event, comment),
-      editedOnRetry: async (trx) => row.deferred && Boolean(await jobs(trx)
-        .where({ scope, post_id: row.post_id, message_id: row.message_id, is_edit: true }).first("id")),
+      editedBeforeClaim: Boolean(row.edit) || event.priorEdit === true,
+      hasRequiredEdit: (comment) => !event.priorEdit && !row.edit?.interrupted && !comment.state?.statusInterrupted &&
+        hasRequiredEdit(row.post_id, event, comment, requiredRevision(event.requiredEdit, revisionOf(row.edit))),
       async deny() {
         if (!(await owned().where("ready_at", ">", Date.now()).update({ denied: true }))) throw new LostClaim();
       },
@@ -360,12 +438,7 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
     const { described } = event;
     for (const key of ["sentAt", "editedAt"]) if (described[key]) described[key] = new Date(described[key]);
     const outcome = await processComment(orderId, event, context);
-    if (!committed) {
-      // Without update ids, a replay of a superseded same-second status looks like a fresh edit.
-      if (row.is_edit && row.kind === "status" && row.update_id == null && outcome === "note") {
-        await owned().update(retired());
-      } else await owned().delete();
-    }
+    if (!committed) await finish(db, outcome);
     return outcome;
   };
 
@@ -412,8 +485,8 @@ const createIncoming = (strapi, config, processComment, notifyExhausted) => {
   };
 
   return {
-    async submit(event) {
-      const receipt = await admit(event).catch(() => { throw ingressError(); });
+    async submit(event, message) {
+      const receipt = await admit(event, message).catch(() => { throw ingressError(); });
       if (receipt?.ambiguous) strapi.log.warn(`Order discussion ${event.thread} matches multiple posts`);
       if (!receipt || receipt.ambiguous) return "ignored";
       if (!receipt.orderId) return receipt.inserted ? "queued" : "duplicate";

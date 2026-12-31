@@ -11,12 +11,13 @@ const { enabled, portalCall, submission, PortalError } = require("../../../../or
 const { invalidOrder } = require("../../utils/order-pricing");
 const { enforceOrderLimit } = require("../../utils/order-limit");
 const { commandWillRefresh } = require("../../utils/order-status");
-const { ORDER_REFRESH_UID } = require("../../utils/order-domain");
+const { ACTIVE, ORDER_REFRESH_UID } = require("../../utils/order-domain");
 const { queueActiveRefresh } = require("../../../../order-telegram/active-scheduler");
 const { queueOrderPin } = require("../../../../order-telegram/pins");
 const { queueOrderReport } = require("../../../../order-report/events");
 const { linesMatchPost } = require("../../../../order-telegram/posts");
-const { trackStatusChange } = require("../../../../order-tracking/store");
+const { TRACKING, trackStatusChange, invalidatePoll } = require("../../../../order-tracking/store");
+const { resetReviews } = require("../../../../order-tracking/reviews");
 
 const dropPaymentMarks = (data) => {
   delete data.paid;
@@ -27,14 +28,22 @@ const dropPaymentMarks = (data) => {
   delete data.deliveryLossMessageId;
 };
 
-const syncTracking = async (trx, orderId, previous, data) => {
+const syncTracking = async (trx, orderId, previous, data, recipientChanged) => {
   const checkPost = () => linesMatchPost(strapi, { ...previous, id: orderId, orderStatus: data.orderStatus });
-  await trackStatusChange(trx, orderId, previous, data, () =>
-    strapi.db.savepoint(checkPost).catch((error) => {
-      strapi.log.warn(`Post lookup failed, clearing parcel positions (${error?.code ?? error?.name ?? "unknown"})`);
-      throw error;
-    })
-  );
+  const matchesPost = () => strapi.db.savepoint(checkPost).catch((error) => {
+    strapi.log.warn(`Post lookup failed, clearing parcel positions (${error?.code ?? error?.name ?? "unknown"})`);
+    throw error;
+  });
+  const tracked = data.orderStatus === previous.orderStatus
+    ? await trx(TRACKING).where({ order_id: orderId }).where("total", ">", 0).first("total")
+    : await trackStatusChange(trx, orderId, previous, data, matchesPost);
+  if (!tracked) return false;
+  if (recipientChanged) await invalidatePoll(trx, orderId);
+  const active = ACTIVE.includes(data.orderStatus);
+  if (recipientChanged || !ACTIVE.includes(previous.orderStatus) || !active) {
+    await resetReviews(strapi, trx, orderId, { active, clearPositions: tracked.keepPositions === false });
+  }
+  return true;
 };
 
 module.exports = {

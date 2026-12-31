@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createCipheriv, hkdfSync, randomBytes } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -8,7 +9,8 @@ import { adminClient, dialect, startStrapi } from "./support/strapi.mjs";
 
 const require = createRequire(import.meta.url);
 const { LOCK_WAIT } = require("../src/api/order/utils/order-stock.js");
-const { ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
+const { describeMessage, saveComment } = require("../src/order-telegram/comments.js");
+const { ORDER_CHANGE_UID, ORDER_COMMENT_UID } = require("../src/order-telegram/content-types.js");
 const { pruneIncoming } = require("../src/order-telegram/incoming.js");
 const { registerOrderPosts } = require("../src/order-telegram/posts.js");
 const { PAYMENT_HEADER, PAYMENT_REPLIES, REPLIES } = require("../src/order-telegram/texts.js");
@@ -105,12 +107,12 @@ const postedOrder = async () => {
   return { order, thread, copy, coal };
 };
 
-const unreservedShippingNote = async () => {
+const unreservedShipment = async () => {
   const { order, thread, copy, coal } = await postedOrder();
   assert.equal((await post(copy)).status, 200);
   await f.orders().where({ id: order.id }).update({ stock_reserved: false });
   const note = fixture("admin-reply");
-  Object.assign(note.message, { message_id: newId(), message_thread_id: thread, text: "📦 ok" });
+  Object.assign(note.message, { message_id: newId(), message_thread_id: thread, text: "📦" });
   return { order, coal, note };
 };
 
@@ -119,8 +121,8 @@ const decision = async (note) => (await strapi.db.query(ORDER_COMMENT_UID).findO
 })).statusSet;
 
 for (const [failure, expected] of [["a stock shortage", REPLIES.outOfStock], ["invalid items", REPLIES.invalid]]) {
-  test(`a shipping note with ${failure} rolls back and replies once without a 500`, async (t) => {
-    const { order, coal, note } = await unreservedShippingNote();
+  test(`a shipping command with ${failure} rolls back and replies once without a 500`, async (t) => {
+    const { order, coal, note } = await unreservedShipment();
     const items = [];
     if (expected === REPLIES.outOfStock) {
       const unavailable = await f.catalog.coal(0);
@@ -147,14 +149,14 @@ for (const [failure, expected] of [["a stock shortage", REPLIES.outOfStock], ["i
         reply_parameters: { message_id: note.message.message_id },
       },
     }]);
-    assert.doesNotMatch(JSON.stringify(logs.logged), /private reply details|not enough stock|order items|📦 ok/i);
+    assert.doesNotMatch(JSON.stringify(logs.logged), /private reply details|not enough stock|order items|📦/i);
   });
 }
 
-test("a busy shipping note retries through the webhook and ships only once", {
+test("a busy shipping command retries through the webhook and ships only once", {
   skip: dialect !== "postgres" && "requires concurrent row locks",
 }, async (t) => {
-  const { order, coal, note } = await unreservedShippingNote();
+  const { order, coal, note } = await unreservedShipment();
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   const budget = LOCK_WAIT.budgetMs;
@@ -170,14 +172,16 @@ test("a busy shipping note retries through the webhook and ships only once", {
   assert.equal(await decision(note), null);
   assert.equal(await f.statusOf(order), PROCESSING);
   assert.equal(await f.isReserved(order), false);
-  assert.deepEqual(logs.logged, [["Telegram update was not handled: Could not process a shipping note"]]);
+  assert.match(logs.logged[0][0], /status was not changed or confirmation failed for comment/);
+  assert.deepEqual(logs.logged.at(-1), ["Telegram update was not handled: Could not process the order command"]);
+  assert.doesNotMatch(JSON.stringify(logs.logged), /📦|test-token/);
   assert.equal((await post(note)).status, 200);
   assert.equal((await post(note)).status, 200);
   assert.equal(await decision(note), SHIPPED);
   assert.equal(await f.statusOf(order), SHIPPED);
   assert.equal(await f.isReserved(order), true);
   assert.equal(client.calls.filter(({ method }) => method === "setMessageReaction").length, 1);
-  assert.equal(client.calls.filter(({ method }) => method === "sendMessage").length, 0);
+  assert.deepEqual(answersTo(note), [REPLIES.failed]);
 });
 
 test("the webhook answers 503 while the bot is not configured", async () => {
@@ -254,7 +258,7 @@ test("boot registers the webhook once with the three parameters", async () => {
       params: {
         url: "https://admin.example.test/api/order-telegram/webhook",
         secret_token: SECRET,
-        allowed_updates: ["message", "edited_message"],
+        allowed_updates: ["message", "edited_message", "callback_query"],
       },
     },
   ]);
@@ -351,8 +355,215 @@ const replies = () => client.calls.filter(({ method }) => method === "sendMessag
 const answersTo = (update) => client.calls
   .filter(({ method, params }) => method === "sendMessage" && params.reply_parameters?.message_id === update.message.message_id)
   .map(({ params }) => params.text);
+const confirmationFor = (update) => {
+  const line = answersTo(update)[0].split("\n").at(-1);
+  assert.match(line, /^📦👍 \d{15}$/u);
+  return line;
+};
+const storedBoolean = (value) => dialect === "sqlite" ? Number(value) : value;
 const readComment = (update) => strapi.db.query(ORDER_COMMENT_UID).findOne({
   where: { messageId: update.message.message_id },
+});
+
+const asCaption = (update) => {
+  const message = update.message ?? update.edited_message;
+  message.photo = [{ file_id: "photo" }];
+  message.caption = message.text;
+  delete message.text;
+  return update;
+};
+
+test("ordinary numbers survive in note text, captions and summaries without a reply", async () => {
+  const { order, product, bind, say } = await discussion();
+  await bind();
+  const before = await f.orderRow(order);
+  for (const text of [
+    "Передзвонити 0501234567", "❌ 3 дні не бере трубку 0501234567", "Доставка 28.12.2026 14:30-18:00",
+    "Замовлення 12, 13, 14, 15, 16", "Кількості 112, 322, 343, 544, 6", "Ціна 1 234,50, знижка 125.75",
+    "Звірка о 08:35, 10:00, 12:00 та 12:15", "На 29.12.2026 19:00 ще чекаю", "Зателефонувати 050-123-45-67",
+    "✅ Не сьогодні, 031 000 00 00", "Оновлений телефон +380 (50) 123-45-67", "Контакт +380501234567",
+    "📦 зателефонувати 0501234567", "📦 доставка 2026-12-28 14:30-18:00", "📦 дзвонити +380501234567",
+    "📦👍 2 коробки передав водію", "📦👍 14:30 забрав кур’єр", "📦 ➖ 500 грн доставка", "📦👍 3 пакунки",
+    "📦🔍 №2 перевірено", "📦👍 ✅ 14:30 забрав кур’єр", "📦👍 ~500 грн доставка", "📦 ➖ 500₴ доставка",
+    "📦➖ №2 повернули", "📦👍 - 2 коробки передав", "📦👍 1 код 12345 0501234567",
+    "📦🔍 1 артикул 67001 телефон 0501234567", "ТТН 1200 грн, 0501234567", "ТТН 1500₴ | 0501234567",
+    "📦 вартість 1500 грн, телефон 0501234567", "📦 2/3 перевірено", "ТТН №1 перевірю о 14:30",
+    "📦👍 1 номер 12345 0501234567", "📦👍 1 замовлення 12345 0501234567", "📦 2045 грн | 0501234567",
+    "📦🔍 3 коробки перевірено", "📦➖ 2 пізніше", "📦🔢 2 завтра", "📦🔢2 завтра", "📦👍 2 коробки, тел. 0501234567",
+    "Графік 28-12-2026 - 30-12-2026", "Вартість 12345,67 + 12345,67 грн",
+    "Передзвонити 0501234567 14:30", "відділення 25 0671234567", "0501234567 200 грн", "0501234567 1500 грн",
+    "Телефони 0501234567 0671234567", "Контакти 0501234567\n0671234567", "номери 050-123-45-67 067-123-45-67",
+    "Завтра 050 123 45 67 11:00", "замовлення 37 0501234567", "Змінив 0671234567 20.12.2026",
+    "+380501234567 12:00", "+38 050 123 45 67 12:00", "Номер 0671234567 11-12", "Ціна 550 0501234567",
+    "0501234567 20% знижка", "📦 зателефонувати +380 (50) 123-45-67 14:30", "📦 контакт 0501234567 1500 грн",
+    "📦 доставка 28.12.2026 14:30-18:00", "📦 доставка 28-12-2026 14:30, 067 123 45 67",
+    "НП 2501, 0671234567", "Передзвонити 28.12, 0671234567", "замовлення №1234 (0501234567)",
+    "Ціни 1250, 1300, 450, 990", "Замовлення 12, 13, 14, 15, 16, 17, 18", "Сума 1487; 0501234567",
+    "Заявка 1024 — 0501234567", "НП 2501, +380671234567", "Телефон 28.12, 067 123 45 67",
+    "Суми 3500, 4500, 1200, 65", "1. 1250\n2. 1300\n3. 450", "Ціни 1250 — 1300 — 450 — 990",
+    "Сума 1250+1300+1450=4000 грн", "500+500+500+500=2000", "Оплата 1200+2900+1450+1900",
+    "НП 25:0671234567", "Телефон 1:+380501234567", "Телефон 1:380501234567", "Телефони 0501234567+0671234567",
+    "1250 + 1300 + 450 + 990", "НП 25: +380671234567",
+    "🛒 додати 67001, 67002, 67003", "🛒 клієнт просить передзвонити +380671234567",
+    "🛒 Доставка 28.12.2026 14:30-18:00", "🛒 Ціни 1250, 1300, 450, 990", "🛒 Сума 1487; 0501234567",
+    "🛒 67001 передзвонити +380501234567", "🛒 Телефон 1:380501234567", "🛒 add 67001, 67002, 67003",
+    "🛒 додати 67001, 67002, 67003 і зробити нову ТТН", "🛒 ТТН ще немає, клієнт просить передзвонити +380671234567",
+    "🛒 Доставка 28.12.2026 14:30-18:00, ТТН потім", "🛒 ттн очікую. Звірка о 08:35, 10:00, 12:00 та 12:15",
+    "🛒 Стара ТТН неактуальна, передзвонити +380671234567, нова Ттн пізніше",
+  ]) {
+    for (const update of [say(text), asCaption(say(text))]) {
+      await delivered(update);
+      await delivered(update);
+      const saved = await readComment(update);
+      assert.equal(saved.text, text);
+      assert.ok(saved.summary.endsWith(text.replace(/\s+/g, " ")));
+      assert.equal(saved.statusSet, null);
+      assert.equal(saved.commandState.outcome, undefined);
+    }
+  }
+  assert.deepEqual(await f.orderRow(order), before);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+  assert.deepEqual(client.calls, []);
+});
+
+test("fragmented waybills and attached confirmation codes stay private in notes and captions", async (t) => {
+  const { order, product, bind, say } = await discussion();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  await bind();
+  const before = await f.orderRow(order);
+  for (const text of [
+    "📦 2045,0000,0000,01 later", "📦 2045_0000_0000_01", "📦 2045\u200b0000\u200b0000\u200b01",
+    "📦 2045\u20600000\u20600000\u206001", "📦 2045/0000/0000/01 later", "📦 номер 2045–0000–0000–01",
+    "📦confirmab122234567f", "📦 confirmabcdefabcdef", "📦 confrim ab12_2234_567f", "📦 confirm 380123456789 later",
+    "📦 👍 000,071,334,852,190", "📦 2045 0671234567 помилка", "номер 2045 0671234567", "звір 2045 067 123 45 67",
+    "📦👍 000071334852190 later", "📦👍 71334 later", "📦 🔍️ 1 0501234567 later", "📦🔁 1/2 1234 later",
+    "📦👍🏽 00000 0501234567", "📦👍️️ 00000 0501234567",
+    "📦👍 № 12345 0501234567", "📦👍 №1234 5 0501234567", "📦👍 №1234.5 0501234567",
+    "📦🔁 №1/2 204-5_0501234567", "📦👍 № 12345-0501234567", "📦👍 12345 0501234567",
+    "📦🔍 1 ТТН 2045|0501234567", "📦🔍 1 ТТН 20:45|0501234567", "📦🔍 №2 ТТН 20|4№5＋0501234567",
+    "📦🔍 №2 ттн 2045№0501234567", "📦🔍 №2 ТТН 2045＋0501234567", "📦👍 1 код 123450501234567",
+    "📦🔍 №2 ТТН | 20:45＋0501234567", "📦🔍 1 ТТН＋2045|0501234567",
+    ...["📦 ", "📦 1/2 ", "ТТН №1 ", "📦 ТТН 1/2 "].flatMap((prefix) =>
+      ["|", "=", "＋"].map((separator) => prefix + "2045" + separator + "0501234567")),
+    "📦 1/2 20|4№5＋0501234567", "ТТН №1 20.4501.2345.6789", "📦 2/3 2045 | 0501234567",
+    "📦️ 12/13 20:45=0501234567", "ттн №2 / 3 20:45 | 0501234567",
+    "📦👍1234 later", "📦👍 №12", "📦👍🏽2", "📦️️ 👍 00000 0501234567",
+    "📦 2/3 2045 0671234567 later", "📦 2045 0671234567: 1 later", "📦 2045-00-00 000001 later",
+    "номер 2045,0000,0000,01", "пізніше confirmab122234567f", "перевір ab12_2234_567f",
+    "номер 2045,0671234567", "номер 20450000000001, 0671234567", "номер 0671234567, 20450000000001",
+    "📦 2045, 0671234567 later", "ТТН 2045, 0000, 0000, 01", "звір ттн: 2045, 0671234567",
+    "📦 2045+0671234567 later", "📦 20:45:06:71:23:45:67 later",
+    "номер 20450+671234567", "номер 2045+067-123-45-67", "номер 2045+067 1234567", "номер 2045+0671234567:1",
+    "500+20:45:06:71:23:45:67", "20:45:06:71:23:45:67:1", "20:45:06:71:23:45:67+500", "1:20:45:06:71:23:45:67",
+    "confirm 380501234567", "confirm 3801:2345:6789", "confirm 380501234567+500", "1250+1300+450+990",
+    "Сума 1250+1300+1450=4000 грн, 20450000000001",
+    "🛒 номер 20450000000001", "🛒 ТТН 2045, 0000, 0000, 01", "🛒 перевір confirmab122234567f",
+    "🛒 2045, 0671234567 later", "🛒 2 х 000,071,334,852,190 later", "🛒 confirm 3801,2345,6789",
+    "🛒 перевір ab12, 2234, 567f", "🛒 1234,56ab789a", "🛒 ТТН 000,071,334,852,190",
+    "🛒 перевір ab_12,2234,567f", "🛒 ab-12,2234,567f",
+    "🛒 000,071,334,852,190 текст ТТН", "🛒 Нова ТТН потім, стара ттн: 000,071,334,852,190",
+    "🛒 Стара Ттн №000,071,334,852,190, нова ТТН пізніше", "🛒 ТТН пізніше, перевір confirmab12,2234,567f",
+    "🛒 ТТН ще немає, код confirm 3801,2345,6789", "🛒 Доставка 28.12.2026, ТТН 2045.0000.0000.01",
+  ]) {
+    for (const update of [say(text), asCaption(say(text))]) {
+      await delivered(update);
+      await delivered(update);
+      const saved = await readComment(update);
+      assert.equal(saved.text, "[tracking]", text);
+      assert.ok(saved.summary.endsWith("[tracking]"));
+      assert.equal(saved.statusSet, null);
+      assert.equal(saved.commandState.outcome, undefined);
+      assert.equal(await trackingReceipt(update), undefined);
+      assert.deepEqual(await forMessage(update), []);
+      assert.doesNotMatch(JSON.stringify([saved, logs.logged, replies()]).replace(/[^a-z0-9]/gi, ""),
+        /20450000000001|20450671234567|20450123456789|0501234567|ab122234567f|abcdefabcdef|380123456789|000071334852190|380501234567|12501300450990|123456ab789a/);
+    }
+  }
+  assert.deepEqual(await f.orderRow(order), before);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+  assert.deepEqual(client.calls, []);
+});
+
+test("masked parcel label mistakes and broken operands get one format hint and never register", async () => {
+  const { order, bind, say } = await discussion();
+  await bind();
+  const labels = ["№", "#", "ТТН: ", "ТТН №"].map((label) => asCaption(say("📦 " + label + "20450000000001")));
+  const missingSlot = say("📦🔁 20450000000001");
+  for (const update of [...labels, missingSlot, say("📦 confirm 1234+5678+9012"), asCaption(say("📦 00000:71334:85219"))]) {
+    await delivered(update);
+    await delivered(update);
+    assert.deepEqual(answersTo(update), [trackingReplies.invalid]);
+    const comment = await readComment(update);
+    assert.equal(comment.text, "[tracking]");
+    assert.ok(comment.summary.endsWith("[tracking]"));
+    assert.equal(comment.statusSet, null);
+    assert.doesNotMatch(JSON.stringify([comment, replies(), await trackingReceipt(update)]).replace(/[+:]/g, ""),
+      /20450000000001|123456789012|000007133485219/);
+  }
+  assert.match(answersTo(missingSlot)[0], /📦🔁 1\/2 номер/u);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+  assert.deepEqual(reactions(), []);
+});
+
+test("other commands cannot expose waybills in the queue, receipts, logs or replies", async (t) => {
+  const { order, product, bind, say } = await discussion();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  const secrets = /20450000000001|90000000000009|000000000000001|abc123ab456c|123456789012|20450671234567|1250\+?1300\+?1450|000071334852190|31365020552303|20451234567890|1072\*1/;
+  const cases = [
+    ["➖ 20450000000001", REPLIES.noPositions], ["➕ 20450000000001", REPLIES.noPositions],
+    ["🚫 1, 20450000000001", REPLIES.noPositions], ["💳 20450000000001", PAYMENT_REPLIES.invalidPaid],
+    ["💸 90 000 000 000 009", PAYMENT_REPLIES.invalidRefund], ["💸 20450000000001", PAYMENT_REPLIES.invalidRefund],
+    ["➖ 000000000000001", REPLIES.noPositions], ["💸 000000000000001", PAYMENT_REPLIES.invalidRefund],
+    ["➖ 2045,0671234567", REPLIES.noPositions], ["💸 20,450,000,000,001", PAYMENT_REPLIES.invalidRefund],
+    ["➖ 2045, 0671234567", REPLIES.noPositions],
+    ["🛒 20450000000001", REPLIES.noPositions], ["🛒 2045, 0671234567", REPLIES.noPositions],
+    ["🛒 2045, 0671234567 later"], ["🛒 123456789012 ✖️ 2", REPLIES.noPositions],
+    ["🛒 1250+1300+1450", REPLIES.noPositions], ["🛒 confirm 123456789012 later"],
+    ["🛒 000,071,334,852,190", REPLIES.noPositions], ["🛒 00000,71334,85219 later"],
+    ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-%32%30%34%35%30%30%30%30%30%30%30%30%30%31", REPLIES.noPositions],
+    ["➕ https://hookahstore.com.ua/uk/coal/coconut/brand/77-20450000000001", REPLIES.noPositions],
+    ["звір 2045-0000-0000-01"], ["📦 confirm 123456789012 later"], ["💳 abc123ab456c"], ["✅ 2045 0000 0000 01"],
+    ["➖ 1250+1300+1450", REPLIES.noPositions], ["💸 1250+1300+1450", PAYMENT_REPLIES.invalidRefund],
+    ["🛒 313, 650, 2055, 2303", REPLIES.articleQuantities], ["🛒 2045, 1234, 5678, 90", REPLIES.articleQuantities],
+    ["🛒 1072*1, 1180*1, 2260*1", REPLIES.articleQuantities],
+  ].map(([text, answer], index) => [index % 2 ? asCaption(say(text)) : say(text), answer]);
+  for (const [update] of cases) {
+    await delivered(update);
+    const queued = await forMessage(update).first();
+    assert.equal(queued.positions, null);
+    assert.doesNotMatch(JSON.stringify(queued), secrets);
+  }
+  await bind({ offline: true });
+  const before = await f.orderRow(order);
+  await recoverIncomingOrders(strapi, order.id);
+  for (const [update, answer] of cases) {
+    await delivered(update);
+    const comment = await readComment(update);
+    assert.equal(comment.text, "[tracking]");
+    assert.ok(comment.summary.endsWith("[tracking]"));
+    assert.equal(comment.commandState.outcome, answer ? "rejected" : undefined);
+    assert.deepEqual(answersTo(update), answer ? [answer] : []);
+    assert.doesNotMatch(JSON.stringify([comment, replies(), logs.logged]).replace(/[ ,-]/g, ""), secrets);
+  }
+  assert.deepEqual(await f.orderRow(order), before);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual(reactions(), []);
+});
+
+test("a failed payment format hint never logs the private operand", async (t) => {
+  const { bind, say } = await discussion();
+  await bind();
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  client.failures.set("sendMessage", new Error("private 20450000000001"));
+  await delivered(say("💳 20450000000001"));
+  assert.equal(replies().length, 1);
+  assert.doesNotMatch(JSON.stringify(logs.logged), /20450000000001/);
 });
 
 test("early duplicate decrements run before the first bound command and never move stock twice", async () => {
@@ -386,11 +597,11 @@ test("early status and its same-second edits keep event order before a bound not
   assert.equal(comment.commandState.updateId, latest.update_id);
   assert.equal(new Date(comment.editedAt).getTime(), latest.edited_message.edit_date * 1000);
   assert.equal(Number(comment.authorId), 501);
-  assert.equal(reactions().length, 3);
+  assert.equal(reactions().length, 1);
   await delivered(firstEdit);
   await delivered(original);
   assert.equal(await f.statusOf(order), SHIPPED);
-  assert.equal(reactions().length, 3);
+  assert.equal(reactions().length, 1);
 });
 
 for (const [action, text, refusal] of [
@@ -445,13 +656,7 @@ test("early cancellation is denied after a demotion and never reopens", async ()
   assert.deepEqual(replies(), [REPLIES.notAdmin]);
 });
 
-test("a second worker accepts an edit during the original rights check without losing either", {
-  timeout: 12000,
-}, async () => {
-  const { product, order, bind, say } = await discussion();
-  await bind();
-  const original = say("👌");
-  const correction = edit(original, "❌");
+const editDuringAuthorization = async (original, ...edits) => {
   const checking = Promise.withResolvers();
   const resume = Promise.withResolvers();
   const call = client.call.bind(client);
@@ -470,19 +675,482 @@ test("a second worker accepts an edit during the original rights check without l
   await checking.promise;
   try {
     resetOrderTelegramHandler(strapi);
-    await delivered(correction);
+    for (const correction of edits) await delivered(correction);
   } finally {
     resume.resolve();
     await initial;
   }
-  assert.equal(await f.statusOf(order), CANCELLED);
-  assert.equal(reactions().length, 2);
-  await delivered(original);
-  await delivered(correction);
-  assert.equal(await f.statusOf(order), CANCELLED);
-  assert.equal(reactions().length, 2);
-  assert.deepEqual(await f.stock(product), [6, 6, 6, 6]);
   assert.equal(transactionStates.includes(true), false);
+  client.call = call;
+};
+
+const metadataUpdate = ({ message }) => ({
+  update_id: newId(),
+  edited_message: { ...message, edit_date: message.date, has_protected_content: true },
+});
+
+for (const format of ["text", "caption"]) {
+  test(`a queued numeric article in a ${format} survives metadata only and refuses a real edit`, async () => {
+    const { product, order, say, bind } = await discussion();
+    const message = `🛒 ${product.odId} ✖️ 2`;
+    const original = say(message);
+    const changed = say(message);
+    const correction = edit(changed, `🛒 ${product.odId}`);
+    if (format === "caption") [original, changed, correction].forEach(asCaption);
+    const metadata = metadataUpdate(original);
+    for (const event of [changed, correction, original, metadata, metadata]) await delivered(event);
+    const queued = await forMessage(original).first();
+    assert.equal(queued.kind, "addition");
+    assert.equal(queued.positions, null);
+    await bind({ offline: true });
+    await recoverIncomingOrders(strapi, order.id);
+    const receipt = (await readComment(original)).commandState.receipt;
+    assert.ok(receipt);
+    resetOrderTelegramHandler(strapi);
+    for (const event of [original, changed, metadata, correction, original]) await delivered(event);
+    const saved = await readComment(original);
+    assert.equal(saved.text, message);
+    assert.equal(saved.commandState.outcome, "items");
+    assert.equal(saved.commandState.receipt, receipt);
+    assert.equal((await readComment(changed)).commandState.outcome, "rejected");
+    assert.deepEqual(answersTo(changed), [REPLIES.edited]);
+    const journal = await strapi.db.query(ORDER_CHANGE_UID).findMany({ where: { order: { id: order.id } } });
+    assert.deepEqual(journal.map(({ commentMessageId }) => Number(commentMessageId)), [original.message.message_id]);
+    assert.deepEqual((await f.storedItems(order)).map(({ position, quantity }) => [position, quantity]), [[1, 2], [2, 2]]);
+    assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+    assert.equal(reactions().length, 1);
+    assert.deepEqual(await forMessage(original), []);
+    assert.deepEqual(await forMessage(changed), []);
+  });
+}
+
+for (const [kind, text] of [["items", "➖ 1 x1"], ["payment", "💳"], ["tracking", "📦 20450000003456"]]) {
+  for (const timing of ["authorization", "backoff"]) {
+    test(`unchanged metadata preserves ${kind} during ${timing}`, { timeout: 12000 }, async (t) => {
+      const { product, order, say, bind } = await discussion();
+      await bind();
+      const ttn = String(20450000000000 + newId());
+      const original = say(kind === "tracking" ? "📦 " + ttn : text);
+      if (kind === "payment") asCaption(original);
+      const metadata = metadataUpdate(original);
+      if (timing === "authorization") {
+        await editDuringAuthorization(original, metadata, metadata);
+      } else {
+        await interruptCommand(t, original);
+        metadata.edited_message.edit_date += 1;
+        await delivered(metadata);
+        await resumeCommand(order, original);
+      }
+      const saved = await readComment(original);
+      assert.equal(saved.commandState.outcome, kind);
+      assert.deepEqual(await forMessage(original), []);
+      resetOrderTelegramHandler(strapi);
+      for (const update of [metadata, original, metadata, original]) await delivered(update);
+      const replayed = await readComment(original);
+      assert.equal(replayed.commandState.outcome, kind);
+      assert.equal(replayed.commandState.receipt, saved.commandState.receipt);
+      assert.deepEqual(replayed.commandState.decision, saved.commandState.decision);
+      assert.equal(Boolean((await f.orderRow(order)).paid), kind === "payment");
+      assert.equal((await f.storedItems(order))[0].quantity, kind === "items" ? 1 : 2);
+      assert.deepEqual(await f.stock(product), Array(4).fill(kind === "items" ? 5 : 4));
+      const { shipments } = await readTracking(f.db, order.id);
+      assert.deepEqual(shipments.map(({ ttn }) => ttn), kind === "tracking" ? [ttn] : []);
+      assert.equal(reactions().length, kind === "tracking" ? 0 : 1);
+      assert.equal(answersTo(original).length, kind === "payment" ? 0 : 1);
+      assert.doesNotMatch(JSON.stringify([saved, replayed, replies()]), new RegExp(ttn));
+    });
+  }
+
+  test(`returning to the original ${kind} after a real edit cannot revive it`, async () => {
+    const { order, say, bind } = await discussion();
+    const original = say(text);
+    const change = edit(original, kind === "tracking" ? "📦 20450000003457" : "stop");
+    const back = metadataUpdate(original);
+    for (const event of [original, change, back, back]) await delivered(event);
+    await bind({ offline: true });
+    const before = await f.orderRow(order);
+    await recoverIncomingOrders(strapi, order.id);
+    for (const event of [original, change, back]) await delivered(event);
+    assert.deepEqual(await f.orderRow(order), before);
+    assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+    assert.equal((await readComment(original)).commandState.outcome, "rejected");
+    assert.deepEqual(replies(), [kind === "payment" ? PAYMENT_REPLIES.edited : REPLIES.edited]);
+    assert.doesNotMatch(JSON.stringify([await readComment(original), replies()]), /2045000000345/);
+  });
+}
+
+test("matching text without proof of the same submitted command still needs a fresh message", async () => {
+  const { order, say, bind } = await discussion();
+  const early = say("💳");
+  await delivered(metadataUpdate(early));
+  await delivered(early);
+  const otherAuthor = say("💳");
+  const otherPhoto = asCaption(say("💳"));
+  const otherSource = say("💳");
+  const otherTime = say("💳");
+  const newFormat = say("📦 20450000003458");
+  for (const [original, changes] of [
+    [otherAuthor, { from: { id: 502, first_name: "Member" } }],
+    [otherPhoto, { photo: [{ file_id: "another" }] }],
+    [otherSource, { text: undefined, caption: "💳", photo: [{ file_id: "photo" }] }],
+    [otherTime, { date: otherTime.message.date - 1 }],
+    [newFormat, { text: "📦 2045 0000 0034 58" }],
+  ]) {
+    await delivered(original);
+    const update = metadataUpdate(original);
+    Object.assign(update.edited_message, changes);
+    await delivered(update);
+  }
+  await bind();
+  await recoverIncomingOrders(strapi, order.id);
+  for (const original of [early, otherAuthor, otherPhoto, otherSource, otherTime, newFormat]) {
+    await delivered(original);
+    assert.equal((await readComment(original)).commandState.outcome, "rejected");
+    assert.equal(answersTo(original).length, 1);
+  }
+  assert.equal(Boolean((await f.orderRow(order)).paid), false);
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+  assert.deepEqual(reactions(), []);
+});
+
+test("unchanged metadata in an unlinked discussion preserves the original sender and checks current rights", async () => {
+  const { order, say, bind } = await discussion();
+  const payment = asCaption(say("💳"));
+  const remove = say("➖ 1 x1");
+  remove.message.from.id = 502;
+  for (const command of [payment, remove]) {
+    await delivered(command);
+    await delivered(metadataUpdate(command));
+  }
+  client.member = (id) => id === 501 ? nonAdmin(id) : { status: "administrator", user: { id } };
+  await bind();
+  await recoverIncomingOrders(strapi, order.id);
+  client.member = (id) => ({ status: "administrator", user: { id } });
+  await delivered(payment);
+  assert.equal(Boolean((await f.orderRow(order)).paid), false);
+  assert.deepEqual(answersTo(payment), [PAYMENT_REPLIES.notAdmin]);
+  assert.equal((await f.storedItems(order))[0].quantity, 1);
+  assert.deepEqual(reactions().map(({ params }) => params.message_id), [remove.message.message_id]);
+});
+
+test("unchanged metadata cannot move a pending cancellation past a newer decision", async (t) => {
+  const { order, say, bind, product } = await discussion();
+  await bind();
+  const original = say("🚫");
+  await interruptCommand(t, original);
+  await delivered(say("👌"));
+  const metadata = metadataUpdate(original);
+  metadata.edited_message.edit_date += 1;
+  await delivered(metadata);
+  await resumeCommand(order, original);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual(answersTo(original), [REPLIES.stale]);
+});
+
+test("matching text without proof cannot validate a pending cancellation", async () => {
+  const { order, product, say, bind } = await discussion();
+  const early = say("🚫");
+  const otherAuthor = say("🚫");
+  const changed = metadataUpdate(otherAuthor);
+  changed.edited_message.from = { id: 502, first_name: "Member" };
+  for (const event of [metadataUpdate(early), early, otherAuthor, changed]) await delivered(event);
+  await bind();
+  await recoverIncomingOrders(strapi, order.id);
+  for (const original of [early, otherAuthor]) {
+    await delivered(original);
+    assert.deepEqual(answersTo(original), [REPLIES.edited]);
+  }
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual(reactions(), []);
+});
+
+test("unchanged metadata keeps the committed status receipt and fences a delayed same-second edit", async () => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  const original = say("👌");
+  await delivered(original);
+  const receipt = (await readComment(original)).commandState;
+  const delayed = edit(original, "❌");
+  const metadata = metadataUpdate(original);
+  for (const event of [metadata, delayed, original, metadata]) await delivered(event);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal(reactions().length, 1);
+  const saved = (await readComment(original)).commandState;
+  assert.equal(saved.receipt, receipt.receipt);
+  assert.deepEqual(saved.decision, receipt.decision);
+  await delivered(edit(original, "📦"));
+  assert.equal(await f.statusOf(order), SHIPPED);
+});
+
+for (const late of [true, false]) {
+  test(`unchanged metadata during authorization fences an older status edit ${late ? "after" : "before"} commit`, async () => {
+    const { order, say, bind, product } = await discussion();
+    await bind();
+    const original = say("👌");
+    const delayed = edit(original, "🚫");
+    const metadata = metadataUpdate(original);
+    await editDuringAuthorization(original, metadata, ...(late ? [] : [delayed]));
+    await recoverIncomingOrders(strapi, order.id);
+    await delivered(delayed);
+    assert.equal(await f.statusOf(order), CONFIRMED);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.equal(reactions().length, 1);
+    assert.equal((await readComment(original)).commandState.decision.updateId, original.update_id);
+  });
+}
+
+for (const [name, first, replacement] of [
+  ["supplier cancellation", "🚫", "waiting"], ["shipping", "📦", "📦 не відправлено"],
+  ["caption", "✅", "later"], ["undated edit", "🚫", "waiting"],
+  ["payment", "💳", "💸"], ["decrement", "➖ 1 x1", "➖ 1 x2"],
+  ["supplier removal", "🚫 1", "waiting"], ["addition", null, "do not add"],
+  ["registration", "📦 20450000003141", "📦 20450000003142"],
+  ["status to payment", "🚫", "💳"], ["status to item", "🚫", "➖ 1"], ["status to parcel", "🚫", "📦 20450000003143"],
+]) {
+  test(`an edit during the original rights check prevents a stale ${name}`, { timeout: 12000 }, async () => {
+    const { product, order, bind, say } = await discussion({ twoLines: true });
+    await bind();
+    const original = say(first ?? `➕ https://hookahstore.com.ua/uk/coal/coconut/brand/${product.compositeId}`);
+    const correction = edit(original, replacement);
+    if (name === "undated edit") delete correction.edited_message.edit_date;
+    if (name === "caption") {
+      for (const message of [original.message, correction.edited_message]) {
+        message.photo = [{ file_id: "photo" }];
+        message.caption = message.text;
+        delete message.text;
+      }
+    }
+    const before = await f.orderRow(order);
+    await editDuringAuthorization(original, correction);
+    resetOrderTelegramHandler(strapi);
+    for (const update of [original, correction, original]) await delivered(update);
+    await recoverIncomingOrders(strapi, order.id);
+    assert.deepEqual(await f.orderRow(order), before);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.deepEqual(await f.db("order_tracking_shipments").where({ order_id: order.id }), []);
+    assert.deepEqual(await forMessage(original), []);
+    const comment = await readComment(original);
+    assert.equal(comment.commandState.outcome, "rejected");
+    assert.equal(comment.commandState.updateId, correction.update_id);
+    assert.equal(comment.statusSet, null);
+    assert.deepEqual(reactions(), []);
+    assert.deepEqual(replies(), [first === "💳" ? PAYMENT_REPLIES.edited : REPLIES.edited]);
+    assert.doesNotMatch(JSON.stringify([comment, replies()]), /2045000000314/);
+  });
+}
+
+for (const timing of ["authorization", "backoff"]) {
+  for (const [replacement, status] of [["👌", CONFIRMED], ["📦", SHIPPED], ["📦 ready", PROCESSING]]) {
+    test(`only the latest status correction takes effect during ${timing} (${replacement})`, { timeout: 12000 }, async (t) => {
+      const { product, order, bind, say } = await discussion();
+      await bind();
+      const original = say("🚫");
+      const obsolete = edit(original, "❌");
+      const correction = edit(original, replacement);
+      if (timing === "authorization") await editDuringAuthorization(original, correction, obsolete);
+      else {
+        await interruptCommand(t, original);
+        await delivered(correction);
+        await delivered(obsolete);
+        await resumeCommand(order, original);
+      }
+      resetOrderTelegramHandler(strapi);
+      for (const event of [obsolete, original, correction, original]) await delivered(event);
+      assert.equal(await f.statusOf(order), status);
+      assert.equal(await f.isReserved(order), true);
+      assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+      assert.equal((await readComment(original)).text, replacement);
+      assert.equal(reactions().length, status === PROCESSING ? 0 : 1);
+      assert.deepEqual(replies(), status === PROCESSING ? [REPLIES.edited] : []);
+      assert.deepEqual(await forMessage(original), []);
+    });
+  }
+}
+
+for (const timing of ["authorization", "backoff"]) {
+  for (const [interruption, first, last, reversed, description] of [
+    ["call back", "🚫", "🚫", false, "a note replaces a supplier cancellation"],
+    ["💳", "❌", "❌", false, "a payment replaces a cancellation"],
+    ["call back", "📦", "📦", true, "a delayed note interrupts a caption"],
+    ["💳", "🚫", "🚫", true, "a delayed payment interrupts a supplier cancellation"],
+    ["➖ 1", "👌", "🚫", false, "a removal precedes another status"],
+    ["📦 20450000003991", "📦", "❌", true, "a delayed waybill interrupts a correction"],
+  ]) {
+    test(`a pending status stays inert after ${description} during ${timing}`, {
+      timeout: 12000,
+    }, async (t) => {
+      const { product, order, bind, say } = await discussion();
+      await bind();
+      const original = say(first);
+      const change = edit(original, interruption);
+      const back = edit(original, last);
+      for (const update of [change, back]) update.edited_message.edit_date += 1;
+      if (first === "📦") {
+        for (const update of [original, change, back]) asCaption(update);
+      }
+      const revisions = reversed ? [back, change] : [change, back];
+      const before = await f.orderRow(order);
+      if (timing === "authorization") {
+        await editDuringAuthorization(original, ...revisions);
+      } else {
+        await interruptCommand(t, original);
+        for (const revision of revisions) {
+          resetOrderTelegramHandler(strapi);
+          await delivered(revision);
+        }
+      }
+      await resumeCommand(order, original);
+      resetOrderTelegramHandler(strapi);
+      for (const update of [original, back, change, original]) await delivered(update);
+      assert.deepEqual(await f.orderRow(order), before);
+      assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+      assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
+      assert.equal(await trackingReceipt(original), undefined);
+      assert.deepEqual(await forMessage(original), []);
+      const saved = await readComment(original);
+      assert.equal(saved.text, last);
+      assert.equal(saved.commandState.updateId, back.update_id);
+      assert.equal(saved.commandState.outcome, "rejected");
+      assert.equal(saved.statusSet, null);
+      assert.deepEqual(reactions(), []);
+      assert.deepEqual(replies(), [REPLIES.edited]);
+      assert.doesNotMatch(JSON.stringify([saved, replies()]), /20450000003991|call back/);
+    });
+  }
+}
+
+for (const loss of ["already saved", "purged after admission", "retired before recovery"]) {
+  test(`a late status cannot skip a nonstatus edit that was ${loss}`, async (t) => {
+    const { product, order, bind, say } = await discussion();
+    const original = say("👌");
+    const interruption = edit(original, "call back");
+    const correction = edit(original, "🚫");
+    const logs = captureErrorLogs(strapi);
+    t.after(logs.restore);
+    if (loss === "already saved") await bind();
+    if (loss === "retired before recovery") await delivered(original);
+    await delivered(correction);
+    await delivered(interruption);
+    if (loss !== "retired before recovery") await delivered(original);
+    if (loss !== "already saved") {
+      const prior = () => forMessage(original).where({ update_id: interruption.update_id });
+      assert.equal(await prior().update({ expires_at: 0 }), 1);
+      await pruneIncoming(strapi);
+      if (loss === "purged after admission") {
+        await prior().update({ expires_at: 0 });
+        await pruneIncoming(strapi);
+        assert.deepEqual(await prior(), []);
+      }
+      await bind({ offline: true });
+    }
+    resetOrderTelegramHandler(strapi);
+    await recoverIncomingOrders(strapi, order.id);
+    await delivered(original);
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.equal((await readComment(original)).text, "🚫");
+    assert.deepEqual(reactions(), []);
+    assert.deepEqual(replies(), [REPLIES.edited]);
+  });
+}
+
+test("an interrupted pending completion cannot delay a separate refund", async (t) => {
+  const { order, say, bind } = await discussion();
+  await bind();
+  const original = say("✅");
+  await interruptCommand(t, original);
+  await delivered(edit(original, "wait"));
+  await delivered(metadataUpdate(original));
+  const refund = say("💸 10");
+  await delivered(refund);
+  assert.deepEqual(answersTo(refund), [PAYMENT_REPLIES.notPaid]);
+  await resumeCommand(order, original);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(answersTo(original), [REPLIES.edited]);
+});
+
+test("a delayed note during authorization still interrupts a later status saved without an update id", {
+  timeout: 12000,
+}, async () => {
+  const { order, product, say, bind } = await discussion();
+  await bind();
+  const original = say("👌");
+  const note = edit(original, "call back");
+  const latest = edit(original, "🚫");
+  note.edited_message.edit_date += 1;
+  latest.edited_message.edit_date += 2;
+  delete latest.update_id;
+  await delivered(latest);
+  await editDuringAuthorization(original, note);
+  await resumeCommand(order, original);
+  assert.equal(await f.statusOf(order), PROCESSING);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.equal((await readComment(original)).text, "🚫");
+  assert.deepEqual(replies(), [REPLIES.edited]);
+  assert.deepEqual(reactions(), []);
+});
+
+test("a same-second correction without update ids can supersede one received before the original", async () => {
+  const { order, product, say, bind } = await discussion();
+  const original = say("🚫");
+  const obsolete = edit(original, "❌");
+  const latest = edit(original, "📦");
+  for (const update of [obsolete, original, latest]) {
+    delete update.update_id;
+    await delivered(update);
+  }
+  await bind();
+  await recoverIncomingOrders(strapi, order.id);
+  for (const update of [original, obsolete, latest]) await delivered(update);
+  assert.equal(await f.statusOf(order), SHIPPED);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.equal(reactions().length, 1);
+  assert.deepEqual(replies(), []);
+});
+
+test("a new note during authorization supersedes an active status correction even on replay", { timeout: 12000 }, async () => {
+  const { order, product, say, bind } = await discussion();
+  await bind();
+  const original = say("👌");
+  await delivered(original);
+  const correction = edit(original, "🚫");
+  const latest = edit(original, "wait");
+  delete correction.update_id;
+  delete latest.update_id;
+  resetOrderTelegramHandler(strapi);
+  await editDuringAuthorization(correction, latest);
+  await recoverIncomingOrders(strapi, order.id);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal((await readComment(original)).text, "wait");
+  resetOrderTelegramHandler(strapi);
+  for (const update of [correction, original, latest]) await delivered(update);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.equal(reactions().length, 1);
+  assert.deepEqual(replies(), []);
+});
+
+test("an edit during the original rights check cannot consume a tracking proposal", { timeout: 12000 }, async () => {
+  const { order, bind, say } = await discussion();
+  await bind();
+  await delivered(say("📦 20450000003144"));
+  const removal = say("📦➖ 1");
+  await delivered(removal);
+  const { token } = await trackingReceipt(removal);
+  const line = confirmationFor(removal);
+  const approval = say(line);
+  const correction = edit(approval, "hold");
+  await editDuringAuthorization(approval, correction);
+  await delivered(approval);
+  await delivered(correction);
+  assert.equal((await trackingReceipt(removal)).token, token);
+  assert.equal(await trackingReceipt(approval), undefined);
+  assert.deepEqual(answersTo(approval), [REPLIES.edited]);
+  assert.equal((await readTracking(f.db, order.id)).shipments.length, 1);
+  await delivered(say(line));
+  assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
 });
 
 test("a late original waits for an already claimed status edit before saving its comment", {
@@ -561,6 +1229,184 @@ test("one write failure reply follows a failed permissions lookup across repeate
 
 const pending = () => f.db("order_incoming");
 const forMessage = (update) => pending().where({ message_id: update.message.message_id });
+
+// Use the old envelope format on a real, unbound inbox row, independent of today's parser.
+const enqueueLegacy = async ({ messageId: channel }, update, kind, tracking, syntax) => {
+  await delivered(update);
+  const message = update.message ?? update.edited_message;
+  const job = () => pending().where({ message_id: message.message_id, update_id: update.update_id });
+  const { event_key } = await job().first();
+  const described = describeMessage(message, GROUP_ID, CHANNEL_ID);
+  if (tracking) described.text = "[tracking]";
+  const event = { described, channel, thread: message.message_thread_id, updateId: update.update_id,
+    isEdit: Boolean(update.edited_message), tracking, syntax };
+  const secret = strapi.config.get("admin.secrets.encryptionKey") || strapi.config.get("server.app.keys")[0];
+  const key = hkdfSync("sha256", secret, "", "order-telegram-incoming-v1", 32);
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(event_key));
+  const body = Buffer.concat([cipher.update(JSON.stringify(event)), cipher.final()]);
+  const payload = Buffer.concat([iv, cipher.getAuthTag(), body]).toString("base64");
+  assert.equal(await job().update({ payload, kind }), 1);
+};
+
+for (const [kind, label, text] of [
+  ["note", "delivery cost", "↩️ 180"], ["note", "delivery reversal", "↩️↩️"],
+  ["note", "refund choice", "💸💳 00000000000000000001"],
+  ["note", "cart text", "🛒 ARTICLE"], ["note", "cart caption", "🛒 ARTICLE"],
+  ["payment", "payment", "💳↩️"], ["payment", "refund", "💸↩️"],
+  ["items", "client removal", "➖ 1 ✖️ 1"], ["items", "supplier removal", "🚫 1 ✖ 1"],
+  ["items", "link", "➕ https://hookahstore.com.ua/uk/coal/coconut/brand/LINK ✖️ 2"],
+]) {
+  test(`legacy admission of ${label} cannot gain a new effect on recovery or replay`, async () => {
+    const flow = await discussion();
+    const { product, order, bind, say } = flow;
+    const original = say(text.replace("ARTICLE", product.odId).replace("LINK", product.compositeId));
+    if (label === "cart caption") asCaption(original);
+    await enqueueLegacy(flow, original, kind);
+    await bind({ offline: true });
+    if (label === "delivery reversal") await f.orders().where({ id: order.id }).update({ delivery_loss: 180 });
+    if (kind === "payment") await f.orders().where({ id: order.id }).update({ paid: true, refund: "full" });
+    const before = await f.orderRow(order);
+    resetOrderTelegramHandler(strapi);
+    await recoverIncomingOrders(strapi, order.id);
+    assert.deepEqual(await forMessage(original), []);
+    if (label === "refund choice") assert.equal((await readComment(original)).text, "[tracking]");
+    assert.deepEqual(await f.orderRow(order), before);
+    for (const update of [original, metadataUpdate(original), original]) await delivered(update);
+    assert.deepEqual(await f.orderRow(order), before);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.equal((await readComment(original)).commandState.outcome, undefined);
+    assert.deepEqual(client.calls, []);
+  });
+}
+
+test("earlier strict captions remain notes while current loss commands recover independently", async () => {
+  const flow = await discussion();
+  const { product, order, bind, say } = flow;
+  const caption = asCaption(say("↩️ 180"));
+  const saved = say("↩️↩️");
+  const cart = say("🛒 " + product.odId);
+  await enqueueLegacy(flow, caption, "note", undefined, 2);
+  await enqueueLegacy(flow, cart, "addition", undefined, 2);
+  await bind({ offline: true });
+  await saveComment(strapi, order.id, describeMessage(saved.message, GROUP_ID, CHANNEL_ID), { syntax: 2 });
+  resetOrderTelegramHandler(strapi);
+  await recoverIncomingOrders(strapi, order.id);
+  assert.equal((await f.orderRow(order)).delivery_loss, null);
+  assert.deepEqual(await f.stock(product), [3, 3, 3, 3]);
+  const current = asCaption(say("↩️ 250"));
+  await delivered(current);
+  for (const update of [caption, metadataUpdate(saved), saved, caption]) await delivered(update);
+  assert.equal((await f.orderRow(order)).delivery_loss, 250);
+  assert.deepEqual(answersTo(saved), []);
+  assert.deepEqual(answersTo(caption), []);
+  await delivered(say("↩️↩️"));
+  assert.equal((await f.orderRow(order)).delivery_loss, null);
+});
+
+test("legacy admission of a parcel shortcut cannot resume a paused shipment or replace a pending status", async () => {
+  const flow = await discussion();
+  const { order, bind, say } = flow;
+  const ttn = String(20450000000000 + newId());
+  const register = say("📦 " + ttn);
+  await enqueueLegacy(flow, say("📦"), "status");
+  await enqueueLegacy(flow, register, "tracking", { type: "tracking", kind: "add", slot: 1, total: 1, ttn });
+  await enqueueLegacy(flow, say("👌"), "status");
+  const resume = say("📦▶️");
+  await enqueueLegacy(flow, resume, "status");
+  const original = say("👌");
+  await enqueueLegacy(flow, original, "status");
+  await enqueueLegacy(flow, edit(original, "📦▶️"), "status");
+  await enqueueLegacy(flow, edit(original, "❌"), "status");
+  await bind({ offline: true });
+  resetOrderTelegramHandler(strapi);
+  await recoverIncomingOrders(strapi, order.id);
+  assert.equal(await f.statusOf(order), CONFIRMED);
+  assert.equal((await readComment(original)).commandState.outcome, "rejected");
+  assert.equal((await readComment(register)).text, "[tracking]");
+  assert.equal((await readTracking(f.db, order.id)).shipments[0].ttn, ttn);
+  assert.equal(await trackingReceipt(resume), undefined);
+  await delivered(resume);
+  assert.equal(await trackingReceipt(resume), undefined);
+  assert.deepEqual(answersTo(resume), []);
+  const current = say("📦▶️");
+  await delivered(current);
+  assert.ok((await trackingReceipt(current)).proposal);
+});
+
+test("a saved legacy note stays inert on the first replay and after a metadata edit", async () => {
+  const { product, order, bind, say } = await discussion();
+  await bind();
+  const before = await f.orderRow(order);
+  for (const editFirst of [false, true]) {
+    const note = say("🛒 " + product.odId);
+    await saveComment(strapi, order.id, describeMessage(note.message, GROUP_ID, CHANNEL_ID));
+    if (editFirst) await delivered(metadataUpdate(note));
+    resetOrderTelegramHandler(strapi);
+    await delivered(note);
+    assert.deepEqual(await f.orderRow(order), before);
+    await delivered(note);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    assert.deepEqual(client.calls, []);
+  }
+});
+
+test("a saved legacy note awaiting replay cannot block a later addition", async () => {
+  const { order, product, say, bind } = await discussion();
+  const note = say("🛒 " + product.odId);
+  await delivered(note);
+  await bind({ offline: true });
+  await saveComment(strapi, order.id, describeMessage(note.message, GROUP_ID, CHANNEL_ID));
+  await forMessage(note).update({ ready_at: Date.now() + 60000 });
+  const fresh = say("🛒 " + product.odId + " ✖️ 2");
+  await delivered(fresh);
+  assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+  await resumeCommand(order, note);
+  assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+  assert.deepEqual(answersTo(note), []);
+});
+
+test("a masked legacy tracking attempt cannot become a shortcut after a retry", async () => {
+  const flow = await discussion();
+  const { order, bind, say } = flow;
+  const attempt = say("📦🔁 1/1 20450000003641");
+  await enqueueLegacy(flow, attempt, "tracking", { type: "tracking", kind: "invalid" });
+  const saved = say("📦🔁 1/1 20450000003642");
+  await bind({ offline: true });
+  const message = describeMessage(saved.message, GROUP_ID, CHANNEL_ID);
+  await saveComment(strapi, order.id, { ...message, text: "[tracking]" });
+  resetOrderTelegramHandler(strapi);
+  await recoverIncomingOrders(strapi, order.id);
+  for (const update of [saved, attempt, saved, attempt]) await delivered(update);
+  assert.equal(await trackingReceipt(saved), undefined);
+  assert.equal((await trackingReceipt(attempt)).proposal, null);
+  assert.equal((await readComment(attempt)).text, "[tracking]");
+  assert.deepEqual(answersTo(saved), []);
+  assert.deepEqual(answersTo(attempt), [trackingReplies.invalid]);
+});
+
+test("legacy links and fresh cart captions recover once across interrupted authorization", async (t) => {
+  for (const legacy of [true, false]) {
+    const flow = await discussion();
+    const { product, order, bind, say } = flow;
+    const command = legacy ? say("➕ https://hookahstore.com.ua/uk/coal/coconut/brand/" + product.compositeId + " x2")
+      : asCaption(say("🛒 " + product.odId + " ✖️ 2"));
+    if (legacy) {
+      await enqueueLegacy(flow, command, "addition");
+      await bind({ offline: true });
+    } else await bind();
+    await interruptCommand(t, command);
+    assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+    await resumeCommand(order, command);
+    const receipt = (await readComment(command)).commandState.receipt;
+    assert.ok(receipt);
+    await delivered(command);
+    assert.equal((await readComment(command)).commandState.receipt, receipt);
+    assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+    assert.deepEqual((await f.storedItems(order)).map((item) => item.quantity), [2, 2]);
+  }
+});
 
 const rejectOrderWrites = async (order, work) => {
   await f.db.raw(`create function reject_order_write() returns trigger language plpgsql as
@@ -816,10 +1662,11 @@ for (const changed of [false, true]) {
   });
 }
 
-test("a shipping note stays private through a failed final write", deferredWrites, async (t) => {
+test("a shipping command keeps delivery errors private through a failed final write", deferredWrites, async (t) => {
   const { order, bind, say } = await discussion();
   await bind();
-  const update = say("📦 private note");
+  const update = say("📦");
+  client.failures.set("sendMessage", new Error("private note"));
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   await rejectOrderWrites(order, async () => {
@@ -828,7 +1675,7 @@ test("a shipping note stays private through a failed final write", deferredWrite
     await retryComment(order, update);
   });
   assert.equal((await forMessage(update).first()).payload, null);
-  assert.deepEqual(answersTo(update), []);
+  assert.deepEqual(answersTo(update), [REPLIES.failed, REPLIES.exhausted]);
   assert.doesNotMatch(JSON.stringify(logs.logged), /private note/);
   assert.equal(await f.statusOf(order), PROCESSING);
 });
@@ -987,7 +1834,8 @@ test("a rejected inbox commit cannot acknowledge an early comment or leak the pa
   skip: dialect !== "postgres" && "requires deferred triggers",
 }, async (t) => {
   const { bind, order, say } = await discussion();
-  const cancel = say("❌ rejected-incoming-body");
+  const cancel = say("❌");
+  cancel.message.from.first_name = "rejected-incoming-body";
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   assert.equal(await f.db.schema.hasTable("order_incoming"), true);
@@ -1043,7 +1891,7 @@ test("an abandoned lease fences the old permission result and recovery keeps the
   assert.deepEqual(replies(), [REPLIES.notAdmin]);
 });
 
-test("restart retries a timed-out original before the dependent edit but lets a note through", async (t) => {
+test("restart retries the corrected status and lets an independent note through", async (t) => {
   const { bind, order, say } = await discussion();
   const original = say("👌");
   const correction = edit(original, "📦");
@@ -1057,18 +1905,18 @@ test("restart retries a timed-out original before the dependent edit but lets a 
   const note = say("check address");
   await delivered(note);
   assert.equal((await readComment(note)).text, "check address");
-  assert.equal((await readComment(original)).text, "👌");
+  assert.equal((await readComment(original)).text, "📦");
   assert.equal(await f.statusOf(order), PROCESSING);
   client.failures.clear();
   resetOrderTelegramHandler(strapi);
   await forMessage(original).update({ ready_at: 0 });
   await recoverIncomingOrders(strapi);
   assert.equal(await f.statusOf(order), SHIPPED);
-  assert.equal(reactions().length, 2);
+  assert.equal(reactions().length, 1);
   assert.deepEqual(await forMessage(original), []);
 });
 
-test("an item edit waits through retries of its early original without applying the edited quantity", async (t) => {
+test("an item edit in the unbound queue refuses both quantities through retries", async (t) => {
   const { bind, order, product, say } = await discussion();
   const remove = say("➖ 1 x1");
   const correction = edit(remove, "➖ 1 x2");
@@ -1085,17 +1933,19 @@ test("an item edit waits through retries of its early original without applying 
   resetOrderTelegramHandler(strapi);
   await forMessage(remove).where({ is_edit: false }).update({ ready_at: 0 });
   await recoverIncomingOrders(strapi, order.id);
-  assert.equal((await f.storedItems(order))[0].quantity, 1);
+  assert.equal((await f.storedItems(order))[0].quantity, 2);
   assert.equal((await readComment(remove)).text, "➖ 1 x2");
   await delivered(remove);
   await delivered(correction);
   assert.equal(await f.statusOf(order), PROCESSING);
-  assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
-  assert.equal(reactions().length, 1);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+  assert.deepEqual(reactions(), []);
+  assert.deepEqual(replies(), [REPLIES.edited]);
+  assert.equal((await readComment(remove)).commandState.outcome, "rejected");
   assert.deepEqual(await forMessage(remove), []);
 });
 
-test("a bound tracking edit cannot erase the pending original or register a different parcel", async (t) => {
+test("a bound tracking edit in backoff refuses both parcel registrations", async (t) => {
   const { bind, order, say } = await discussion();
   await bind();
   const original = say("📦 20450000003752");
@@ -1111,17 +1961,19 @@ test("a bound tracking edit cannot erase the pending original or register a diff
   await delivered(original);
   await delivered(correction);
   await delivered(original);
-  assert.deepEqual(await f.db("order_tracking_shipments").where({ order_id: order.id }).pluck("ttn"), ["20450000003752"]);
-  assert.equal((await readComment(original)).commandState.outcome, "tracking");
-  assert.equal(replies().length, 1);
+  assert.deepEqual(await f.db("order_tracking_shipments").where({ order_id: order.id }).pluck("ttn"), []);
+  assert.equal((await readComment(original)).commandState.outcome, "rejected");
+  assert.deepEqual(replies(), [REPLIES.edited]);
   assert.doesNotMatch(JSON.stringify([logs.logged, await readComment(original), replies()]), /2045000000375[23]/);
   assert.deepEqual(await forMessage(original), []);
 });
 
 test("exhaustion and expiry discard private work with a bounded redacted signal", async (t) => {
   const { order, bind, say } = await discussion();
-  const expired = say("❌ expired-private");
-  const failed = say("❌ exhausted-private");
+  const expired = say("❌");
+  expired.message.from.first_name = "expired-private";
+  const failed = say("❌");
+  failed.message.from.first_name = "exhausted-private";
   const logs = captureErrorLogs(strapi);
   t.after(logs.restore);
   await delivered(expired);
@@ -1150,19 +2002,49 @@ test("exhaustion and expiry discard private work with a bounded redacted signal"
   assert.equal(await forMessage(failed).first(), undefined);
 });
 
+const waitForLock = async (table, count = 1) => {
+  const start = Date.now();
+  while (Date.now() - start < 3000) {
+    const rows = await f.db("pg_stat_activity").whereRaw("datname = current_database()")
+      .where({ wait_event_type: "Lock" }).whereILike("query", `%${table}%`);
+    if (rows.length >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.fail(`Expected ${count} requests waiting for ${table}`);
+};
+
+test("an edit waiting for a payment leaves the post available to the locked order", {
+  skip: dialect !== "postgres" && "requires row locks",
+}, async (t) => {
+  const { order, bind, say, thread } = await discussion();
+  await bind();
+  const command = say("💳");
+  const correction = edit(command, "check again");
+  await interruptCommand(t, command);
+  const decision = await f.db.transaction();
+  const work = [];
+  try {
+    await f.orders().transacting(decision).where({ id: order.id }).forUpdate().first("id");
+    work.push(post(command));
+    await waitForLock("orders");
+    resetOrderTelegramHandler(strapi);
+    work.push(post(correction));
+    await waitForLock("order_incoming");
+    assert.ok(await decision("order_posts").where({ thread_message_id: thread }).forUpdate().noWait().first("id"));
+  } finally {
+    await decision.rollback();
+    for (const response of await Promise.all(work)) assert.equal(response.status, 200);
+  }
+  await delivered(command);
+  assert.equal(Boolean((await f.orderRow(order)).paid), true);
+  assert.equal((await readComment(command)).text, "check again");
+  assert.equal(reactions().length, 1);
+  assert.deepEqual(await forMessage(command), []);
+});
+
 test("registration and admission on the same post serialize in either lock order", {
   skip: dialect !== "postgres" && "requires row locks",
 }, async () => {
-  const waitForLock = async (count) => {
-    const start = Date.now();
-    while (Date.now() - start < 3000) {
-      const rows = await f.db("pg_stat_activity").whereRaw("datname = current_database()")
-        .where({ wait_event_type: "Lock" }).whereILike("query", "%order_posts%");
-      if (rows.length >= count) return;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    assert.fail("the post row was not locked by both requests");
-  };
   for (const registrationFirst of [true, false]) {
     const { order, bind, say, thread } = await discussion();
     const command = say("👌");
@@ -1172,9 +2054,9 @@ test("registration and admission on the same post serialize in either lock order
     try {
       await gate("order_posts").where({ thread_message_id: thread }).forUpdate().first();
       work.push(registrationFirst ? bind() : accept());
-      await waitForLock(1);
+      await waitForLock("order_posts");
       work.push(registrationFirst ? accept() : bind());
-      await waitForLock(2);
+      await waitForLock("order_posts", 2);
     } finally {
       await gate.rollback();
       await Promise.all(work);
@@ -1237,12 +2119,13 @@ test("a failed receipt cannot turn a terminal refusal into a cancellation after 
   });
   try {
     await recoverIncomingOrders(strapi, order.id);
-    assert.equal((await forMessage(cancel).first()).denied, true);
+    assert.equal((await forMessage(cancel).first()).denied, storedBoolean(true));
   } finally {
     unsubscribe();
     client.call = call;
   }
   resetOrderTelegramHandler(strapi);
+  await delivered(metadataUpdate(cancel));
   await delivered(cancel);
   await delivered(cancel);
   assert.equal((await readComment(cancel)).commandState.outcome, "denied");
@@ -1540,7 +2423,7 @@ for (const [loss, late, prune] of [
 
 for (const bound of [true, false]) {
   for (const [initial, replacement, shipped, tracking] of [
-    ["🚫", "📦", true], ["🚫", "ready", false], ["✅", "📦", true], ["🚫", "📦 ready", true],
+    ["🚫", "📦", true], ["🚫", "ready", false], ["✅", "📦", true], ["🚫", "📦 ready", false],
     ["✅", "💳", false], ["✅", "➖ 1", false], ["✅", "📦 20450000003766", false, true],
   ]) {
     const revision = tracking ? "tracking" : replacement;
@@ -1786,7 +2669,7 @@ test("an edited refund waiting for payment cannot run either amount on its first
   resetOrderTelegramHandler(strapi);
   for (const update of [refund, correction, paid]) await delivered(update);
   const saved = await f.orderRow(order);
-  assert.deepEqual([saved.paid, saved.refund, saved.refund_amount], [true, null, null]);
+  assert.deepEqual([saved.paid, saved.refund, saved.refund_amount], [storedBoolean(true), null, null]);
   assert.deepEqual(reactions().map(({ params }) => params.message_id), [paid.message.message_id]);
   assert.deepEqual(replies(), [PAYMENT_REPLIES.edited]);
   assert.equal((await readComment(refund)).commandState.settled, true);
@@ -1868,7 +2751,7 @@ for (const resetEarly of [true, false]) {
       await delivered(say("💸 ні"));
     }
     const saved = await f.orderRow(order);
-    assert.deepEqual([saved.paid, saved.refund, saved.refund_amount], [true, null, null]);
+    assert.deepEqual([saved.paid, saved.refund, saved.refund_amount], [storedBoolean(true), null, null]);
   });
 }
 
@@ -1908,7 +2791,7 @@ test("a superseded payment cannot delay a later refund", async (t) => {
   await resumeCommand(order, payment);
   assert.equal((await readComment(payment)).commandState.outcome, "stale");
   const saved = await f.orderRow(order);
-  assert.deepEqual([saved.paid, saved.refund], [false, "full"]);
+  assert.deepEqual([saved.paid, saved.refund], [storedBoolean(false), "full"]);
 });
 
 test("a denied payment reset cannot release a refund before payment", async (t) => {
@@ -1928,7 +2811,7 @@ test("a denied payment reset cannot release a refund before payment", async (t) 
   assert.equal(await readComment(refund), null);
   await resumeCommand(order, payment);
   const saved = await f.orderRow(order);
-  assert.deepEqual([saved.paid, saved.refund, saved.refund_amount], [true, "partial", 10]);
+  assert.deepEqual([saved.paid, saved.refund, saved.refund_amount], [storedBoolean(true), "partial", 10]);
 });
 
 test("a missing active status cannot match a neighboring bigint comment id", {
@@ -1991,10 +2874,15 @@ test("a delayed shipping note cannot reopen a cancelled order or delay an item r
   await bind();
   await delivered(say("❌"));
   const note = say("📦 ok");
-  await interruptCommand(t, note);
+  const logs = captureErrorLogs(strapi);
+  t.after(logs.restore);
+  failNextOrderRead(t, order);
+  assert.equal((await post(note)).status, 500);
   await delivered(say("➖ 1 x1"));
   assert.deepEqual(replies(), [REPLIES.orderCancelled]);
   await resumeCommand(order, note);
+  assert.deepEqual(answersTo(note), []);
+  assert.equal((await readComment(note)).statusSet, null);
   assert.equal(await f.statusOf(order), CANCELLED);
 });
 
@@ -2067,7 +2955,7 @@ for (const action of ["verify", "total", "resume"]) {
       await bind();
       const number = String(20450000000000 + newId());
       const add = say(`📦 1/2 ${number}`);
-      const input = { verify: `verify 1 ${number}`, total: "total 3", resume: "resume" }[action];
+      const input = { verify: `🔍 1 ${number}`, total: "🔢 3", resume: "▶️" }[action];
       const change = say(`📦 ${input}`);
       const logs = delayed ? await interruptCommand(t, add) : null;
       if (!delayed) await delivered(add);
@@ -2094,7 +2982,7 @@ for (const action of ["verify", "total", "resume"]) {
       assert.deepEqual(await tracking(), { total: 2, version: 1 });
       if (action === "total") {
         assert.match(token, /^[a-f0-9]{12}$/);
-        await delivered(say(`📦 confirm ${token}`));
+        await delivered(say(confirmationFor(change)));
         assert.deepEqual(await tracking(), { total: 3, version: 2 });
       } else assert.deepEqual([token, proposal], [null, null]);
       assert.doesNotMatch(JSON.stringify([logs?.logged, replies(), await readComment(change)]), new RegExp(number));
@@ -2206,7 +3094,7 @@ for (const action of ["remove", "replace"]) {
       const [first, other, replacement, rival] = numbers;
       const add = say(`📦 1/2 ${first}`);
       const second = say(`📦 2/2 ${other}`);
-      const change = say(action === "remove" ? "📦 remove 1" : `📦 replace 1/2 ${replacement}`);
+      const change = say(action === "remove" ? "📦➖ 1" : `📦🔁 1/2 ${replacement}`);
       const competing = say(`📦 1/2 ${rival}`);
       const shipments = () => f.db("order_tracking_shipments").where({ order_id: order.id }).orderBy("slot").pluck("ttn");
       const logs = delayed ? await interruptCommand(t, add) : null;
@@ -2227,12 +3115,19 @@ for (const action of ["remove", "replace"]) {
       const summary = action === "remove" ? trackingReplies.remove(1, first.slice(-4))
         : trackingReplies.replace(1, first.slice(-4), replacement.slice(-4));
       assert.deepEqual(answersTo(change), [trackingReplies.confirm(summary, token)]);
-      const confirm = say(`📦 confirm ${token}`);
+      const line = confirmationFor(change);
+      const confirm = asCaption(say(line));
       await delivered(confirm);
       resetOrderTelegramHandler(strapi);
       for (const event of [add, change, competing, confirm]) await delivered(event);
       assert.deepEqual(await shipments(), action === "remove" ? [other] : [replacement, other]);
       assert.equal(answersTo(change).length, 1);
+      assert.equal(answersTo(confirm).length, 1);
+      const saved = await readComment(confirm);
+      assert.equal(saved.text, "[tracking]");
+      assert.ok(saved.summary.endsWith("[tracking]"));
+      const diagnostics = JSON.stringify([logs?.logged, saved, answersTo(confirm), await trackingReceipt(confirm)]);
+      for (const secret of [token, line.slice(-15)]) assert.ok(!diagnostics.includes(secret));
       assert.doesNotMatch(JSON.stringify([logs?.logged, replies(), await readComment(change)]), new RegExp(numbers.join("|")));
     });
   }
@@ -2383,6 +3278,8 @@ test("shutdown waits for a binding wake and leaves subsequent work for the next 
   const correction = edit(confirm, "📦");
   await delivered(confirm);
   await delivered(correction);
+  const later = say("independent");
+  await delivered(later);
   await bind({ offline: true });
   const checking = Promise.withResolvers();
   const resume = Promise.withResolvers();
@@ -2406,10 +3303,11 @@ test("shutdown waits for a binding wake and leaves subsequent work for the next 
     resume.resolve();
     await Promise.all([wake, stop]);
   }
-  assert.equal(await f.statusOf(order), CONFIRMED);
-  assert.equal((await forMessage(confirm).first()).is_edit, true);
-  await recoverIncomingOrders(strapi);
   assert.equal(await f.statusOf(order), SHIPPED);
+  assert.deepEqual(await forMessage(confirm), []);
+  assert.equal(await readComment(later), null);
+  await recoverIncomingOrders(strapi);
+  assert.equal((await readComment(later)).text, "independent");
 });
 
 test("a burst of redeliveries cannot consume or postpone scheduled payment recovery", async (t) => {
@@ -2641,7 +3539,10 @@ test("parcel resume skips a superseded shipment and a later shipping note saved 
   note.message.date += 1;
   const forward = say("👌");
   forward.message.date += 2;
-  await interruptCommand(t, ship, note, forward);
+  await interruptCommand(t, ship);
+  failNextOrderRead(t, order);
+  assert.equal((await post(note)).status, 500);
+  await interruptCommand(t, forward);
   await delivered(say("🔄"));
   await delivered(say(`📦 ${20450000000000 + newId()}`));
   const resume = say("📦 resume");
@@ -2652,7 +3553,7 @@ test("parcel resume skips a superseded shipment and a later shipping note saved 
   await resumeCommand(order, note);
   await resumeCommand(order, forward);
   assert.deepEqual(answersTo(ship), [REPLIES.stale]);
-  assert.deepEqual(answersTo(note), [trackingReplies.closedNote]);
+  assert.deepEqual(answersTo(note), []);
   assert.equal(await f.statusOf(order), CONFIRMED);
 });
 
@@ -2808,9 +3709,9 @@ for (const route of ["direct", "legacy", "partial", "forward"]) {
     assert.equal(await f.statusOf(order), SHIPPED);
     assert.equal((await readComment(original)).text, "📦");
     assert.equal((await f.db("order_posts").where({ channel_message_id: messageId }).first()).header.startsWith("📦"), true);
-    assert.equal(reactions().length, 2);
+    assert.equal(reactions().length, 1);
     await delivered(original);
-    assert.equal(reactions().length, 2);
+    assert.equal(reactions().length, 1);
   });
 }
 
@@ -2873,7 +3774,8 @@ test("ambiguous discussions stop before admission and identify only the thread i
   await f.db("order_posts").where({ thread_message_id: other.thread }).update({ thread_message_id: thread });
   const warnings = [];
   t.mock.method(strapi.log, "warn", (message) => warnings.push(message));
-  const command = say("❌ private comment");
+  const command = say("❌");
+  command.message.from.first_name = "private comment";
   await delivered(command);
   assert.equal(await forMessage(command).first(), undefined);
   assert.equal(await readComment(command), null);
@@ -2989,6 +3891,36 @@ const trackedDiscussion = async ({ paused = false, split = false, positioned = f
   return { order, say, add, first, second, tracking, shipments, registered, propose };
 };
 
+test("compact shipment shortcuts still require a separate confirmation from the proposing admin", async () => {
+  const { say, second, registered, tracking } = await trackedDiscussion();
+  const request = asCaption(say(`📦🔁1/1 ${second}`));
+  await delivered(request);
+  assert.equal(answersTo(request).length, 1);
+  const approval = confirmationFor(request).replace(" ", "");
+  const other = say(approval);
+  other.message.from.id = 502;
+  await delivered(other);
+  assert.deepEqual(answersTo(other), [trackingReplies.stale]);
+  const notes = [say(approval + " later"), asCaption(say(approval.slice(0, -10) + " " + approval.slice(-10)))];
+  for (const note of notes) {
+    await delivered(note);
+    assert.deepEqual(answersTo(note), []);
+  }
+  assert.deepEqual(await registered(), ["first"]);
+  const confirm = say(approval);
+  await delivered(confirm);
+  await delivered(confirm);
+  assert.deepEqual(await registered(), ["second"]);
+  assert.equal((await tracking()).version, 2);
+  assert.equal(answersTo(confirm).length, 1);
+  assert.equal((await trackingReceipt(request)).token, null);
+  for (const update of [request, other, ...notes, confirm]) {
+    const saved = await readComment(update);
+    assert.equal(saved.text, "[tracking]");
+    assert.ok(saved.summary.endsWith("[tracking]"));
+  }
+});
+
 for (const [name, action, prior, status, answer, active] of [
   ["completion", "remove", "✅", DONE, "closed", false],
   ["forward status", "remove", "👌", CONFIRMED, "stale", true],
@@ -3069,11 +4001,14 @@ for (const [denied, expired, answer] of [[502, false, "cleared"], [501, false, "
     const { token, question } = await propose("remove 1");
     const before = say("✅");
     before.message.from.id = 502;
-    const confirm = say(`📦 confirm ${token}`);
-    await interruptCommand(t, before);
+    const line = confirmationFor(question);
+    const confirm = say(line);
+    const logs = await interruptCommand(t, before);
     await delivered(confirm);
     assert.deepEqual(answersTo(confirm), []);
     assert.equal(await trackingReceipt(confirm), undefined);
+    const queued = await forMessage(confirm).first();
+    assert.ok(queued?.payload);
     if (expired) {
       const proposal = JSON.parse((await trackingReceipt(question)).proposal);
       await f.db("order_tracking_commands").where({ message_id: question.message.message_id })
@@ -3086,6 +4021,8 @@ for (const [denied, expired, answer] of [[502, false, "cleared"], [501, false, "
     await delivered(confirm);
     assert.equal(await f.statusOf(order), denied === 502 ? PROCESSING : DONE);
     assert.deepEqual(answersTo(confirm), [trackingReplies[answer]]);
+    const diagnostics = JSON.stringify([queued, logs.logged, await readComment(confirm), answersTo(confirm)]);
+    for (const secret of [token, line.slice(-15)]) assert.ok(!diagnostics.includes(secret));
     assert.deepEqual(await registered(), answer === "cleared" ? [] : ["first"]);
     assert.equal((await tracking()).version, answer === "cleared" ? 2 : 1);
   });
@@ -3128,8 +4065,10 @@ for (const [action, prior, outcome] of [
       assert.equal((await tracking()).version, 1);
       return;
     }
-    assert.ok(token && answersTo(question)[0].includes(token));
-    const confirm = say(`📦 confirm ${token}`);
+    assert.match(token, /^[a-f0-9]{12}$/);
+    const line = confirmationFor(question);
+    assert.equal(line, "📦👍 " + BigInt("0x" + token).toString().padStart(15, "0"));
+    const confirm = say(line);
     await delivered(confirm);
     await delivered(confirm);
     const changed = split ? trackingReplies.progress(1, 2) : trackingReplies.progress(1, 1) + trackingReplies.withPositions([2]);

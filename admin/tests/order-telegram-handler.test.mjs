@@ -213,7 +213,7 @@ test("an automatic copy of another channel's post links nothing", async () => {
   assert.equal(await findPostByThread(strapi, messageOf(update).message_id), null);
 });
 
-test("a comment ✅ ТТН 123 from an admin sets Виконано", async () => {
+test("a standalone completion command from an admin completes the order", async () => {
   const order = await postedOrder();
   const update = commentOn(order, "admin-comment");
   const { message_id: messageId, date } = messageOf(update);
@@ -230,7 +230,7 @@ test("a comment ✅ ТТН 123 from an admin sets Виконано", async () =>
   const comment = await commentRow(messageId);
   assert.equal(comment.order.id, order.id);
   assert.equal(comment.statusSet, DONE);
-  assert.equal(comment.text, "✅ ТТН 123");
+  assert.equal(comment.text, "✅");
   assert.equal(Number(comment.authorId), 501);
   assert.equal(comment.authorName, "Олег");
   assert.equal(comment.anonymous, false);
@@ -238,7 +238,7 @@ test("a comment ✅ ТТН 123 from an admin sets Виконано", async () =>
   assert.equal(comment.link, `https://t.me/c/1000000002/${messageId}?thread=${order.thread}`);
   assert.equal(new Date(comment.sentAt).getTime(), date * 1000);
   assert.equal(comment.editedAt, null);
-  assert.equal(comment.summary, "14.12 15:30 Олег: ✅ ТТН 123");
+  assert.equal(comment.summary, "14.12 15:30 Олег: ✅");
   assert.ok(comment.publishedAt);
 
   assert.deepEqual(callsOf("getChatMember").map((call) => call.params), [
@@ -259,16 +259,39 @@ test("a reply to a comment with 📦 changes the status by its thread", async ()
   assert.equal((await commentRow(messageOf(update).message_id)).statusSet, SHIPPED);
 });
 
-test("a shipping note with a time marks the order shipped", async () => {
-  const order = await postedOrder();
-  assert.equal(await handle(say(order, "📦 відправлено о 14:30")), "changed");
-  assert.equal(await f.statusOf(order), SHIPPED);
+test("free notes with leading controls stay silent on captions, edits and redelivery", async () => {
+  const order = await itemOrder([2, 2]);
+  await handle(say(order, "💳"));
+  await handle(say(order, "💸 10"));
+  const before = await snapshotOf(order);
+  client.calls.length = 0;
+  orderUpdates.length = 0;
+  for (const text of [
+    "📦 відправлено о 14:30", "📦 не відправлено", "✅ ще не отримано", "🚫 2шт", "🚫 нема нічого",
+    "🚫 2 банки нема", "➖ 1 не видаляй", "💳 не оплачено", "💳 ні, чекаю", "💸 200 грн за колбу", "💸↩️ пізніше",
+    "➖ 1 клієнт відмовився", "🚫 1 нема",
+    "❌ 3 дні не бере трубку", "👌 передзвоню", "🔄 чекаю", "✅ 💳", "📦 ✅", "➕ 1 завтра", "➖ 2\n✅",
+  ]) {
+    const note = commentOn(order, "photo-comment", { caption: text });
+    const id = note.message.message_id;
+    assert.equal(await handle(note), "note", text);
+    const saved = await commentRow(id);
+    assert.equal(saved.text, text);
+    assert.equal(saved.statusSet, null);
+    assert.equal(saved.commandState.outcome, undefined);
+    const correction = { ...note.message, edit_date: note.message.date + 1, caption: "🚫" };
+    assert.equal(await handle({ edited_message: correction }), "note");
+    assert.equal(await handle(note, makeHandler()), "note");
+    assert.equal((await commentRow(id)).statusSet, null);
+  }
+  await assertUntouched(order, before);
+  assert.deepEqual(client.calls, []);
 });
 
 test("a 👌 comment confirms the order and keeps its stock reserved", async () => {
   const order = await postedOrder();
   const reserved = await f.stock(order.coal);
-  const update = commentOn(order, "admin-comment", { text: "👌 клієнт підтвердив" });
+  const update = commentOn(order, "admin-comment", { text: "👌" });
 
   assert.equal(await handle(update), "changed");
 
@@ -293,7 +316,7 @@ test("a plain comment is stored as a note without Telegram calls", async () => {
   assert.deepEqual(orderUpdates, []);
 });
 
-test("a photo with caption ❌ відмова cancels the order and returns its stock", async () => {
+test("a photo with a standalone cancellation caption cancels the order and returns its stock", async () => {
   const order = await postedOrder();
   const reserved = await f.stock(order.coal);
   const update = commentOn(order, "photo-comment");
@@ -304,7 +327,7 @@ test("a photo with caption ❌ відмова cancels the order and returns its 
   assert.deepEqual(await f.stock(order.coal), reserved.map((count) => count + 1));
   const comment = await commentRow(messageOf(update).message_id);
   assert.equal(comment.media, "photo");
-  assert.equal(comment.text, "❌ відмова");
+  assert.equal(comment.text, "❌");
   assert.equal(comment.statusSet, CANCELLED);
 });
 
@@ -366,7 +389,7 @@ test("a non-admin with ✅ is told off and the status stays", async () => {
   assertReply(messageId, REPLIES.notAdmin);
   const comment = await commentRow(messageId);
   assert.equal(comment.statusSet, null);
-  assert.equal(comment.text, "✅ готово");
+  assert.equal(comment.text, "✅");
   assert.deepEqual(orderUpdates, []);
   assert.deepEqual(callsOf("setMessageReaction"), []);
 });
@@ -409,7 +432,7 @@ test("the same failed update twice replies once", async () => {
   await settle();
   client.calls.length = 0;
   orderUpdates.length = 0;
-  const update = commentOn(order, "admin-comment", { text: "🔄 повертаємо" });
+  const update = commentOn(order, "admin-comment", { text: "🔄" });
   const messageId = messageOf(update).message_id;
 
   assert.equal(await handle(update), "failed");
@@ -479,12 +502,12 @@ test("an edit of an older comment only updates its text; removing the emoji keep
   const editOfOlder = withMessage("comment-edit", {
     message_id: olderId,
     message_thread_id: order.thread,
-    text: "❌ не той",
+    text: "❌",
   });
   assert.equal(await handle(editOfOlder), "note");
   assert.equal(await f.statusOf(order), SHIPPED);
   const olderRow = await commentRow(olderId);
-  assert.equal(olderRow.text, "❌ не той");
+  assert.equal(olderRow.text, "❌");
   assert.equal(new Date(olderRow.editedAt).getTime(), messageOf(editOfOlder).edit_date * 1000);
   assert.equal(olderRow.statusSet, DONE);
 
@@ -506,7 +529,7 @@ test("an edit of an older comment only updates its text; removing the emoji keep
 
 test("a comment with the current status only gets 👍", async () => {
   const order = await postedOrder();
-  const update = commentOn(order, "admin-comment", { text: "🔄 чекаємо оплату" });
+  const update = commentOn(order, "admin-comment", { text: "🔄" });
   const messageId = messageOf(update).message_id;
   assert.equal(await handle(update), "same");
   const row = await orderRow(order);
@@ -528,6 +551,7 @@ test("only a bare parcel edit can reopen a completed order for shipping", async 
   client.calls.length = 0;
 
   const edit = withMessage("comment-edit", { message_id: messageId, message_thread_id: order.thread });
+  edit.edited_message.text = "📦 ТТН 123, ще в дорозі";
   assert.equal(await handle(edit), "note");
   assert.equal(await f.statusOf(order), DONE);
   assert.deepEqual(headerEdits(), []);
@@ -564,7 +588,7 @@ test("🔄 on a cancelled order whose stock is gone keeps it cancelled", async (
   await f.setStock(order.coal, 0);
   await settle();
   client.calls.length = 0;
-  const update = commentOn(order, "admin-comment", { text: "🔄 клієнт передумав" });
+  const update = commentOn(order, "admin-comment", { text: "🔄" });
   const messageId = messageOf(update).message_id;
 
   assert.equal(await handle(update), "failed");
@@ -710,7 +734,7 @@ test("describeMessage reads the author, media and link", () => {
     authorId: null,
     authorName: "анонімний адмін",
     anonymous: true,
-    text: "📦 відправили",
+    text: "📦",
     media: null,
     link: "https://t.me/c/1000000002/15?thread=10",
     sentAt: new Date(anonymous.date * 1000),
@@ -720,7 +744,7 @@ test("describeMessage reads the author, media and link", () => {
   const photo = messageOf(fixture("photo-comment"));
   const described = describeMessage({ ...photo, document: { file_id: "doc" } }, GROUP_ID);
   assert.equal(described.media, "photo");
-  assert.equal(described.text, "❌ відмова");
+  assert.equal(described.text, "❌");
   assert.equal(described.authorId, 501);
   assert.equal(describeMessage({ ...photo, photo: undefined, caption: undefined, voice: {} }, GROUP_ID).text, "");
   assert.equal(describeMessage({ ...photo, photo: undefined, voice: {} }, GROUP_ID).media, "voice");
@@ -813,7 +837,7 @@ const itemOrder = async (quantities = [1, 3, 2], text = null, data) => {
   for (const _ of quantities) {
     itemSequence += 1;
     created.push(
-      await f.createProduct({ name: `Handler item ${itemSequence}`, ruName: `Товар ${itemSequence}`, stock: 5 }),
+      await f.createProduct({ name: `Handler item ${itemSequence} sample`, ruName: `Товар ${itemSequence}`, stock: 5 }),
     );
   }
   return postItemOrder(created, quantities, text, data);
@@ -956,14 +980,70 @@ test("➖ 3 х1 returns one unit and ➕ 3 takes it back", async () => {
   );
 });
 
-test("🚫 2 with a note names position 2 and its product", async () => {
-  const order = await itemOrder();
-  const update = say(order, "🚫 2 банки нема");
-  assert.equal(await handle(update), "items");
-  const [{ text }] = replies();
-  assert.ok(text.includes(`2. ${order.items[1].name} × 3`), text);
-  assert.ok((await f.stock(order.at(2))).every((count) => count === 0));
-});
+for (const [receipt, metadata, control = "➖ 1", historicalText] of [
+  ["current", false], ["missing flag", false], ["current", true], ["missing flag", true], ["missing decision", true],
+  ["missing flag", false, "➖ 1", "➖ 1 клієнт відмовився"],
+  ["missing flag", true, "➖ 1", "➖ 1 клієнт відмовився"],
+  ["missing decision", false, "➖ 1", "➖ 1 клієнт відмовився"],
+  ["missing decision", true, "➖ 1", " ➖️ №1️⃣ клієнт відмовився"],
+  ["missing flag", false, "🚫 1", "🚫 1 нема"],
+  ["missing flag", true, "🚫 1", "🚫 1 нема"],
+  ["missing decision", false, "🚫 1", "🚫 1 нема"],
+  ["missing decision", true, "🚫 1", "🚫️, #１ нема"],
+]) {
+  const source = historicalText ? `${control} with a note, ` : "";
+  test(`an edit of an item command that emptied the order cannot reopen it (${source}${receipt}, metadata: ${metadata})`, async () => {
+    const order = await itemOrder([1]);
+    const original = say(order, control);
+    assert.equal(await handle(original), "changed");
+    assert.equal(await f.statusOf(order), CANCELLED);
+    const messageId = original.message.message_id;
+    const { id, commandState } = await commentRow(messageId);
+    const decision = { at: original.message.date * 1000, updateId: original.update_id, emptied: true };
+    assert.deepEqual(commandState.decision, decision);
+    if (receipt !== "current") {
+      if (receipt === "missing flag") delete commandState.decision.emptied;
+      else delete commandState.decision;
+      original.message.text = historicalText ?? control;
+      await strapi.db.query(ORDER_COMMENT_UID).update({ where: { id }, data: { commandState, text: original.message.text } });
+    }
+    if (control === "🚫 1" && metadata) await f.setStock(order.at(1), 5);
+    const before = await snapshotOf(order);
+    client.calls.length = 0;
+    orderUpdates.length = 0;
+    if (metadata) {
+      const update = editOf(original, original.message.text, 100004, 1);
+      update.edited_message.has_protected_content = true;
+      await handle(update, makeHandler());
+    }
+    const saved = await commentRow(messageId);
+    await handle(editOf(original, "🔄", 100005, 2), makeHandler());
+    await handle(editOf(original, "📦", 100006, 3), makeHandler());
+    await handle(original, makeHandler());
+    await assertUntouched(order, before);
+    if (metadata) assert.deepEqual(saved.commandState.decision, decision);
+    assert.deepEqual((await commentRow(messageId)).commandState.decision, decision);
+    assert.deepEqual(replies(), []);
+  });
+}
+
+for (const control of ["❌", "🚫"]) {
+  test(`a legacy manual cancellation by ${control} still allows an authorized status correction`, async () => {
+    const order = await itemOrder([1]);
+    const original = say(order, control);
+    assert.equal(await handle(original), "changed");
+    assert.equal(await f.statusOf(order), CANCELLED);
+    if (control === "🚫") await f.setStock(order.at(1), 5);
+    const { id, commandState } = await commentRow(original.message.message_id);
+    delete commandState.decision;
+    await strapi.db.query(ORDER_COMMENT_UID).update({ where: { id }, data: { commandState } });
+    await handle(editOf(original, control, 100004, 1), makeHandler());
+    assert.equal(await handle(editOf(original, "🔄", 100005, 2), makeHandler()), "changed");
+    assert.equal(await f.statusOf(order), PROCESSING);
+    assert.equal(await f.isReserved(order), true);
+    assert.deepEqual(await f.stock(order.at(1)), [4, 4, 4, 4]);
+  });
+}
 
 test("a command with a wrong position lists the problems and changes nothing", async () => {
   const order = await itemOrder();
@@ -1047,7 +1127,7 @@ test("describeZeroed lists only the products that had stock", () => {
 test("a command without a position asks for one", async () => {
   const order = await itemOrder();
   const before = await snapshotOf(order);
-  for (const text of ["➖", "🚫 х5", "➕ позицію"]) {
+  for (const text of ["➖", "🚫 х5", "➕", "➖ 2 0 3", "🚫 10-12", "➕ 1 ✖️"]) {
     client.calls.length = 0;
     const update = say(order, text);
     assert.equal(await handle(update), "rejected", text);
@@ -1055,10 +1135,6 @@ test("a command without a position asks for one", async () => {
     assert.deepEqual(callsOf("setMessageReaction"), [], text);
     assert.deepEqual(postEdits(), [], text);
   }
-  assert.equal(
-    REPLIES.noPositions,
-    "Не зрозумів команду. Додати товар: ➕ посилання на товар. Прибрати позицію: ➖ 3 або 🚫 2 х1. Скасувати все замовлення: 🚫 без цифр у коментарі.",
-  );
   client.calls.length = 0;
   await assertUntouched(order, before);
 });
@@ -1075,7 +1151,7 @@ test("a non-admin item command is denied and changes nothing", async () => {
 test("an edit that turns a comment into an item command changes nothing", async () => {
   const order = await itemOrder();
   const note = say(order, "дзвонили клієнту");
-  const status = say(order, "📦 ТТН 1");
+  const status = say(order, "📦");
   assert.equal(await handle(note), "note");
   assert.equal(await handle(status), "changed");
   client.calls.length = 0;
@@ -1192,7 +1268,7 @@ test("🚫 2 on the last line left cancels the order and says so", async () => {
   const order = await itemOrder([1, 3]);
   assert.equal(await handle(say(order, "➖ 1")), "items");
   client.calls.length = 0;
-  const update = say(order, "🚫 2 банки нема");
+  const update = say(order, "🚫 2");
   assert.equal(await handle(update), "changed");
   assert.equal(await f.statusOf(order), CANCELLED);
   assert.deepEqual(await f.stock(order.at(1)), [5, 5, 5, 5]);
@@ -1205,7 +1281,7 @@ test("🚫 2 on the last line left cancels the order and says so", async () => {
 
 test("🚫 without positions cancels the order and zeroes every product", async () => {
   const order = await itemOrder();
-  const update = say(order, "🚫 постачальник підвів");
+  const update = say(order, "🚫");
   const messageId = messageOf(update).message_id;
 
   assert.equal(await handle(update), "changed");
@@ -1267,13 +1343,13 @@ test("a failed cancel update rolls back the zeroed stock", async () => {
 
 test("❌ cancels as a client refusal and 🔄 clears the reason", async () => {
   const order = await itemOrder();
-  assert.equal(await handle(say(order, "❌ відмова")), "changed");
+  assert.equal(await handle(say(order, "❌")), "changed");
   let row = await orderRow(order);
   assert.equal(row.orderStatus, CANCELLED);
   assert.equal(row.cancelReason, REASON.clientRefused);
   assert.deepEqual(await f.stock(order.at(2)), [5, 5, 5, 5]);
 
-  assert.equal(await handle(say(order, "🔄 передумав")), "changed");
+  assert.equal(await handle(say(order, "🔄")), "changed");
   row = await orderRow(order);
   assert.equal(row.orderStatus, PROCESSING);
   assert.equal(row.cancelReason, null);
@@ -1307,11 +1383,11 @@ test("🚫 on a cancelled order only changes the reason", async () => {
   assert.deepEqual(headerEdits(), [`❌ ${CANCELLED} · немає у постачальника · Олег · 14.12 15:30`]);
 
   client.calls.length = 0;
-  assert.equal(await handle(say(order, "🚫 знову")), "same");
+  assert.equal(await handle(say(order, "🚫")), "same");
   assert.deepEqual(headerEdits(), []);
   assert.deepEqual(replies(), []);
 
-  const back = say(order, "❌ переплутали");
+  const back = say(order, "❌");
   assert.equal(await handle(back), "changed");
   assert.equal((await orderRow(order)).cancelReason, REASON.clientRefused);
   assertReply(messageOf(back).message_id, REPLIES.reasonOnly);
@@ -1402,7 +1478,7 @@ test("an unexpected item change error is logged and answered once", async () => 
   const order = await itemOrder();
   const meta = strapi.db.metadata.get(ORDER_CHANGE_UID);
   const tableName = meta.tableName;
-  const update = say(order, "➖ 2 test-token");
+  const update = say(order, "➖ 2");
   const logs = captureErrorLogs(strapi);
   meta.tableName = "missing_order_changes";
   try {
@@ -1543,10 +1619,213 @@ test("a redelivered cancel comment after a crash refreshes the header", async ()
 
 const linkTo = (product) => `https://hookahstore.com.ua/uk/coal/coconut/brand/${product.compositeId}`;
 
+const catalogKey = async (t, product, odId, compositeId) => {
+  const rows = () => f.products().where("document_id", product.documentId);
+  t.after(async () => {
+    await rows().update({ od_id: product.odId, composite_id: product.compositeId });
+  });
+  await rows().update({ od_id: odId, composite_id: compositeId });
+};
+
+test("numeric article lists reserve canonical products once and keep prices on positional restore", async (t) => {
+  const { tobacco } = await f.sharedRecords();
+  const promo = await f.createPromocode({ categories: [tobacco.documentId] });
+  const order = await itemOrder([1], null, { promocode: promo.name });
+  const first = await f.catalog.bamboo();
+  const second = await f.catalog.coal(3);
+  const third = await f.catalog.ukOnly();
+  const draft = await f.createProduct({ name: "Unpublished variant", publish: false });
+  await catalogKey(t, first, 67001, "67001-bamboo");
+  await catalogKey(t, second, 67002, "67002-coal");
+  await catalogKey(t, third, 67003, "67003");
+  await catalogKey(t, draft, 67001, "67001-draft");
+  const canonical = (await f.rowsOf(first.documentId)).find((row) => row.locale === "uk" && row.published_at);
+  const update = say(order, "🛒 67001 ✖️ 2, 67002, 67003");
+  assert.equal(await handle(update), "items");
+  const added = (await f.storedItems(order)).slice(1);
+  assert.deepEqual(added.map(({ position, compositeId, odId, name, quantity, price, discount }) =>
+    [position, compositeId, odId, name, quantity, price, discount]), [
+    [2, "67001-bamboo", 67001, "Bamboo", 2, 300, 20],
+    [3, "67002-coal", 67002, "Coal", 1, 100, 0],
+    [4, "67003", 67003, "Uk only", 1, 100, 0],
+  ]);
+  assert.equal(added[0].id, canonical.id);
+  assert.deepEqual((await orderRow(order)).originalItems.slice(1), added.map((item) => ({ ...item, added: true })));
+  assert.match(replies()[0].text, /780 грн/);
+  assert.match(postEdits()[0].text, /2️⃣ .*Bamboo.*➕/);
+  assert.equal(await handle(update), "duplicate");
+  assert.deepEqual((await changesOf(order)).map((row) =>
+    [row.position, row.action, row.compositeId, row.quantity, Number(row.price), row.discount, row.stockEffect]), [
+    [2, "added", "67001-bamboo", 2, 300, 20, "reserved"],
+    [3, "added", "67002-coal", 1, 100, 0, "reserved"],
+    [4, "added", "67003", 1, 100, 0, "reserved"],
+  ]);
+  assert.deepEqual(await f.stock(first), [3, 3, 3, 3]);
+  assert.deepEqual(await f.stock(second), [2, 2, 2, 2]);
+  assert.deepEqual(await f.stock(third), [3, 3]);
+  assert.deepEqual(await f.stock(draft), [2]);
+  assert.equal(await handle(say(order, "➖ 2")), "items");
+  assert.deepEqual(await f.stock(first), [5, 5, 5, 5]);
+  await f.products().where("document_id", first.documentId).update({ price: 400 });
+  assert.equal(await handle(say(order, "➕ 2")), "items");
+  assert.deepEqual((await f.storedItems(order)).slice(1), added);
+  assert.deepEqual(await f.stock(first), [3, 3, 3, 3]);
+});
+
+test("numeric article refusals preserve the complete order, journal and stock on replay", async () => {
+  const order = await itemOrder([1, 1]);
+  const draft = await f.createProduct({ name: "Draft article", publish: false });
+  const first = order.at(1).odId;
+  const second = order.at(2).odId;
+  const refused = async (update, outcome, expected) => {
+    const before = await snapshotOf(order);
+    client.calls.length = 0;
+    assert.equal(await handle(update), outcome);
+    await handle(update);
+    await assertUntouched(order, before);
+    assert.equal(replies().length, 1);
+    assert.match(replies()[0].text, expected);
+  };
+  await refused(say(order, `🛒 ${first}`, "member-comment"), "denied", /адміни/);
+  await refused(say(order, `🛒 ${first}, ${second} ✖️`), "rejected", /🛒.*артикул/);
+  await refused(say(order, `🛒 ${first}, 2147483647`), "rejected", /артикул.*2147483647/);
+  await refused(say(order, `🛒 ${first}, ${draft.odId}`), "rejected", /не опубліковано/);
+  assert.deepEqual(await f.stock(draft), [2]);
+  await refused(say(order, `🛒 ${first}, ${second} ✖️ 5`), "failed", /бракує товару/);
+  await f.setStock(order.at(2), 0);
+  const empty = say(order, `🛒 ${first}, ${second}`);
+  await refused(empty, "failed", /бракує товару/);
+  await f.setStock(order.at(2), 4);
+  const replenished = await snapshotOf(order);
+  await handle(empty);
+  await assertUntouched(order, replenished);
+  await f.orders().where("id", order.id).update({ order: JSON.stringify(order.items.slice(1)) });
+  await refused(say(order, `🛒 ${first}`), "rejected", /міняли в адмінці/);
+});
+
+const checkMaskedArticleRetry = async (t, articles, text, correction) => {
+  const order = await itemOrder([1]);
+  const products = [];
+  for (const id of articles) products.push(await f.createProduct({ name: `Coal ${id}`, stock: 4 }));
+  for (const [index, id] of articles.entries()) await catalogKey(t, products[index], id, `${id}-coal`);
+  const before = await snapshotOf(order);
+  const denied = say(order, text, "member-comment");
+  assert.equal(await handle(denied), "denied");
+  assertReply(messageOf(denied).message_id, REPLIES.notAdmin);
+  client.calls.length = 0;
+  const update = say(order, text);
+  assert.equal(await handle(update), "rejected");
+  assert.equal(await handle(update), "duplicate");
+  await assertUntouched(order, before);
+  for (const product of products) assert.deepEqual(await f.stock(product), [4, 4]);
+  const saved = await commentRow(messageOf(update).message_id);
+  assert.equal(saved.text, "[tracking]");
+  assert.equal(saved.commandState.outcome, "rejected");
+  assert.equal(replies().length, 1);
+  const hint = replies()[0].text;
+  assert.match(hint, /не додано/i);
+  assert.match(hint.split("🛒")[0], /✖️/u);
+  const example = hint.split("\n").at(-1);
+  assert.match(example, /^Наприклад, 🛒 67001 ✖️ 1, 67002 ✖️ 1$/u);
+  assert.doesNotMatch(hint, /313|650|2055|2303|1072|1180|2260|🚫|➕|➖|📦|❌/u);
+  assert.equal(await handle(say(order, example)), "note");
+  await assertUntouched(order, before);
+
+  const corrected = say(order, correction);
+  assert.equal(await handle(corrected), "items");
+  assert.equal(await handle(corrected), "duplicate");
+  const added = (await f.storedItems(order)).slice(1);
+  assert.deepEqual(added.map(({ odId, quantity }) => [odId, quantity]), articles.map((id) => [id, 1]));
+  assert.equal((await changesOf(order)).length, articles.length);
+  for (const product of products) assert.deepEqual(await f.stock(product), [3, 3]);
+};
+
+test("masked numeric article lists get one quantity example and can be resubmitted explicitly", async (t) => {
+  await checkMaskedArticleRetry(t, [313, 650, 2055, 2303], "🛒 313, 650, 2055, 2303",
+    "🛒 313 ✖️ 1, 650 ✖️ 1, 2055 ✖️ 1, 2303 ✖️ 1");
+});
+
+test("masked numeric article lists with asterisks explain which multiplier to use", async (t) => {
+  await checkMaskedArticleRetry(t, [1072, 1180, 2260], "🛒 1072*1, 1180*1, 2260*1",
+    "🛒 1072 ✖️ 1, 1180 ✖️ 1, 2260 ✖️ 1");
+});
+
+test("numeric article ambiguity includes bare numeric keys and identical keys on different documents", async (t) => {
+  const order = await itemOrder([1, 1]);
+  const first = order.at(1);
+  const other = await f.catalog.ukOnly();
+  for (const [odId, key] of [
+    [first.odId, String(first.odId)], [first.odId, first.compositeId], [other.odId, first.compositeId],
+  ]) {
+    await catalogKey(t, other, odId, key);
+    const before = await snapshotOf(order);
+    const commands = [`🛒 ${order.at(2).odId}, ${first.odId}`];
+    if (key === first.compositeId) commands.push(`➕ ${linkTo(first)}`);
+    for (const text of commands) {
+      client.calls.length = 0;
+      const update = say(order, text);
+      assert.equal(await handle(update), "rejected");
+      assert.equal(await handle(update), "duplicate");
+      assert.equal(replies().length, 1);
+      const hint = replies()[0].text;
+      if (key === first.compositeId) {
+        assert.match(hint, /адмінці|дубл/i);
+        assert.doesNotMatch(hint, /➕|повне посилання/iu);
+      } else {
+        assert.match(hint, /артикул.*➕.*посилання/i);
+      }
+      await assertUntouched(order, before);
+      assert.deepEqual(await f.stock(other), [4, 4]);
+    }
+  }
+  await catalogKey(t, other, first.odId, String(first.odId));
+  assert.equal(await handle(say(order, `➕ ${linkTo(first)}`)), "items");
+  assert.deepEqual(await f.stock(first), [3, 3, 3, 3]);
+  assert.deepEqual(await f.stock(other), [4, 4]);
+});
+
+test("only an exact published product link can add a legacy product without an article", async (t) => {
+  const order = await itemOrder([1]);
+  const legacy = await f.createProduct({ name: "Legacy", ruName: "Alternate", price: 62, stock: 4 });
+  const draft = await f.createProduct({ name: "Draft", publish: false });
+  const link = `➕ ${linkTo(legacy)}`;
+  const before = await snapshotOf(order);
+  const refuse = async (text) => {
+    const update = say(order, text);
+    assert.equal(await handle(update), "rejected", text);
+    assert.equal(await handle(update), "duplicate");
+    await assertUntouched(order, before);
+    assert.deepEqual(await f.stock(legacy), [4, 4, 4, 4]);
+    assert.deepEqual(await f.stock(draft), [2]);
+  };
+  await catalogKey(t, legacy, 2147483640, legacy.compositeId);
+  await refuse(link);
+  await f.products().where({ document_id: legacy.documentId, locale: "uk" }).update({ od_id: null });
+  await refuse(link);
+  await catalogKey(t, legacy, null, legacy.compositeId);
+  await catalogKey(t, draft, null, draft.compositeId);
+  await refuse(`🛒 ${legacy.odId}`);
+  await refuse(link + "-other");
+  await refuse(`➕ ${linkTo(draft)}`);
+  await catalogKey(t, draft, null, legacy.compositeId);
+  await refuse(link);
+  await catalogKey(t, draft, null, draft.compositeId);
+
+  const update = say(order, link + " ✖️ 2");
+  assert.equal(await handle(update), "items");
+  assert.equal(await handle(update), "duplicate");
+  const [, added] = await f.storedItems(order);
+  assert.deepEqual([added.compositeId, added.odId, added.name, added.price, added.quantity],
+    [legacy.compositeId, null, "Legacy", 62, 2]);
+  assert.deepEqual(await f.stock(legacy), [2, 2, 2, 2]);
+  assert.deepEqual((await changesOf(order)).map(({ compositeId, odId, stockEffect }) =>
+    [compositeId, odId, stockEffect]), [[legacy.compositeId, null, "reserved"]]);
+});
+
 test("an admin can add a product by URL and a later position command can remove it", async () => {
   const order = await itemOrder([1, 2]);
   const product = order.at(1);
-  const update = say(order, `➕ ${linkTo(product)} х2`);
+  const update = say(order, `➕ ${linkTo(product)} ✖️ 2`);
   assert.equal(await handle(update), "items");
   assertReply(messageOf(update).message_id, `Додано:\n3. ${product.name} × 2 — 200 грн\nНова сума: 520 грн`);
   assert.equal(callsOf("setMessageReaction").length, 1);
@@ -1600,7 +1879,7 @@ test("product URLs with a wrong route, foreign host, or glued quantity move no s
   for (const url of [
     `https://hookahstore.com.ua/uk/blog/${product.odId}-guide`,
     `${linkTo(product)},https://example.org/uk/coal/coconut/brand/${product.compositeId}`,
-    `${linkTo(product)}×2`,
+    `${linkTo(product)}×2`, `${linkTo(product)}✖️2`, `${linkTo(product)}✖2`, `${linkTo(product)} ✖️ 2?`,
   ]) {
     const update = say(order, `➕ ${url}`);
     assert.equal(await handle(update), "rejected");
@@ -1608,6 +1887,16 @@ test("product URLs with a wrong route, foreign host, or glued quantity move no s
     await assertUntouched(order, before);
     client.calls.length = 0;
   }
+});
+
+test("an attached quantity in a link fragment cannot silently add one unit", async () => {
+  const order = await itemOrder([1, 1]);
+  const before = await snapshotOf(order);
+  const links = linkTo(order.at(1)) + "?utm_content=300x250, " + linkTo(order.at(2)) + "#detailsx2";
+  assert.equal(await handle(say(order, "➕ " + links)), "rejected");
+  await assertUntouched(order, before);
+  assert.equal(await handle(say(order, "➕ " + links + " x2")), "items");
+  assert.deepEqual((await f.storedItems(order)).slice(2).map((item) => item.quantity), [1, 2]);
 });
 
 test("an addition accepts exact product slugs that end in a Latin x and digits", async () => {
@@ -1629,17 +1918,85 @@ test("an addition accepts exact product slugs that end in a Latin x and digits",
   assert.deepEqual(await f.stock(seal), [1, 1]);
 });
 
-test("a missing Latin x suffix match cannot add the product by odId", async () => {
+test("an unmatched product slug with a glued quantity or dangling multiplier cannot fall back to odId", async () => {
   const order = await itemOrder([1]);
   const lotus = await f.createProduct({ name: "Lotus", category: null });
   await f.products().where("document_id", lotus.documentId).update({ composite_id: "313-lotus", od_id: 313 });
   const before = await snapshotOf(order);
-  const update = say(order, "➕ https://hookahstore.com.ua/uk/accessory/kalaudi/kaloud/313-lotusx2");
-
-  assert.equal(await handle(update), "rejected");
-  assertReply(messageOf(update).message_id, "Нічого не змінено: не знайдено товар за посиланням (313-lotusx2).");
-  await assertUntouched(order, before);
+  for (const suffix of ["x2", "x", "Х"]) {
+    const id = `313-lotus${suffix}`;
+    const update = say(order, `➕ https://hookahstore.com.ua/uk/accessory/kalaudi/kaloud/${id}`);
+    assert.equal(await handle(update), "rejected", id);
+    assertReply(messageOf(update).message_id, `Нічого не змінено: не знайдено товар за посиланням (${id}).`);
+    await assertUntouched(order, before);
+    client.calls.length = 0;
+  }
   assert.deepEqual(await f.stock(lotus), [2, 2]);
+});
+
+const quantitiesWithUnits = ["x2-шт", "x2_шт", "x2-pcs", "X2-шт"];
+
+test("a malformed attached quantity rejects every link unless the complete slug is published", async (t) => {
+  const order = await itemOrder([1]);
+  const product = await f.catalog.coal(5);
+  const before = await snapshotOf(order);
+  for (const suffix of ["x2.5", "X-2", "x2шт", "x_2", "x2-5", ...quantitiesWithUnits, "X2.5-PCS"]) {
+    const url = linkTo(product) + suffix;
+    const update = say(order, `➕ ${linkTo(order.at(1))} ${url}`);
+    assert.equal(await handle(update), "rejected", suffix);
+    assert.equal(await handle(update), "duplicate");
+    await assertUntouched(order, before);
+    assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+    client.calls.length = 0;
+  }
+  const exact = product.compositeId + "x2.5";
+  await catalogKey(t, product, product.odId, exact);
+  assert.equal(await handle(say(order, `➕ ${linkTo({ compositeId: exact })} ✖️ 2`)), "items");
+  const [, added] = await f.storedItems(order);
+  assert.deepEqual([added.compositeId, added.quantity], [exact, 2]);
+  assert.deepEqual(await f.stock(product), [3, 3, 3, 3]);
+});
+
+test("stale links cannot lose a quantity with a unit but a weight after a word can still match", async () => {
+  const order = await itemOrder([1]);
+  const product = await f.catalog.coal(5);
+  const stale = linkTo({ compositeId: product.odId + "-old" });
+  const before = await snapshotOf(order);
+  for (const suffix of quantitiesWithUnits) {
+    const update = say(order, `➕ ${stale}${suffix}`);
+    assert.equal(await handle(update), "rejected", suffix);
+    assert.equal(await handle(update), "duplicate");
+    await assertUntouched(order, before);
+    client.calls.length = 0;
+  }
+  assert.equal(await handle(say(order, `➕ ${linkTo(order.at(1))}\n${stale}x2-pcs`)), "note");
+  await assertUntouched(order, before);
+  assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+  const weight = linkTo({ compositeId: product.odId + "-mix-50-g" });
+  assert.equal(await handle(say(order, `➕ ${weight}`)), "items");
+  const [, added] = await f.storedItems(order);
+  assert.deepEqual([added.compositeId, added.quantity], [product.compositeId, 1]);
+  assert.deepEqual(await f.stock(product), [4, 4, 4, 4]);
+});
+
+test("exact published slugs with quantity units use only the separately specified quantity", async (t) => {
+  const order = await itemOrder([1]);
+  const ids = [];
+  for (const suffix of quantitiesWithUnits) {
+    const product = await f.catalog.coal(5);
+    const compositeId = product.odId + "-coal-" + suffix;
+    await catalogKey(t, product, product.odId, compositeId);
+    ids.push(compositeId);
+  }
+  const update = say(order, "➕ " + ids.map((compositeId) => linkTo({ compositeId })).join(", ") + " ✖️ 3");
+  assert.equal(await handle(update), "items");
+  assert.equal(await handle(update), "duplicate");
+  const added = (await f.storedItems(order)).slice(1);
+  assert.deepEqual(added.map((item) => item.compositeId), ids);
+  assert.deepEqual(added.map((item) => item.quantity), [1, 1, 1, 3]);
+  for (const [index, id] of ids.entries()) {
+    assert.deepEqual(await f.stock(id), index === 3 ? [2, 2, 2, 2] : [4, 4, 4, 4]);
+  }
 });
 
 test("ambiguous and unpublished product URLs produce distinct replies without moving stock", async () => {
@@ -1700,7 +2057,7 @@ test("a long product rejection is sent as bounded replies to the same comment", 
   await f.products().where("document_id", duplicate.documentId).update({ od_id: odId });
   const before = await snapshotOf(order);
   const absent = Array.from({ length: 19 }, (_, index) => `${900000 + index}-${"x".repeat(193)}`);
-  const ambiguous = (odId + "-").padEnd(200, "x");
+  const ambiguous = (odId + "-").padEnd(200, "z");
   const update = say(order, `➕ ${[...absent, ambiguous].map((compositeId) => linkTo({ compositeId })).join(" ")}`);
   assert.equal(await handle(update), "rejected");
   assert.equal(replies().length, 2);
@@ -1786,7 +2143,7 @@ test("💳 marks the order paid and leaves its status, stock and items alone", a
   await f.orders().where("id", order.id).update({ updated_at: new Date("2026-01-01T00:00:00Z") });
   const before = await f.orderRow(order);
   const stock = await f.stock(order.coal);
-  const comment = say(order, "💳 на рахунок");
+  const comment = say(order, "💳");
 
   assert.equal(await handle(comment), "payment");
 
@@ -1825,18 +2182,18 @@ test("💸 refunds a completed order in full or in part, the last amount wins", 
   assert.equal(await f.statusOf(order), DONE);
 });
 
-test("💳 replaces an earlier refund and 💳 ні clears every mark", async () => {
+test("standalone controls undo a refund or clear both payment marks", async () => {
   const order = await postedOrder();
   await handle(say(order, "💳"));
   await handle(say(order, "💸"));
   assert.deepEqual(await paymentOf(order), { ...PAID, refund: "full" });
-  await handle(say(order, "💸 ні"));
+  await handle(say(order, "💸↩️"));
   assert.deepEqual(await paymentOf(order), PAID);
   await handle(say(order, "💸 10"));
   await handle(say(order, "💳"));
   assert.deepEqual(await paymentOf(order), PAID);
   await handle(say(order, "💸 10"));
-  await handle(say(order, "💳 ні"));
+  await handle(say(order, "💳↩️"));
   assert.deepEqual(await paymentOf(order), UNMARKED);
 });
 
@@ -1853,7 +2210,8 @@ test("a payment command that makes no sense is explained and changes nothing", a
   };
   await refused("💸 10", PAYMENT_REPLIES.notPaid);
   await refused("💳 10", PAYMENT_REPLIES.invalidPaid);
-  await refused("💸 2 колби", PAYMENT_REPLIES.invalidRefund);
+  await refused("💸 2.50 грн", PAYMENT_REPLIES.invalidRefund);
+  await refused("💸 0", PAYMENT_REPLIES.invalidRefund);
   await handle(say(order, "💳"));
   await refused(`💸 ${total + 1}`, PAYMENT_REPLIES.tooMuch(total));
   await handle(say(order, "❌"));
@@ -2213,7 +2571,7 @@ test("↩️ records the delivery of an uncollected parcel and leaves the order 
   const before = await f.orderRow(order);
   const stock = await f.stock(order.coal);
   client.calls.length = 0;
-  const comment = say(order, "↩️ 180 грн не забрав");
+  const comment = say(order, "↩️ 180 грн");
 
   assert.equal(await handle(comment), "payment");
 
@@ -2304,8 +2662,14 @@ test("a ↩️ command that makes no sense is explained and changes nothing", as
     assert.equal((await commentRow(messageOf(update).message_id)).statusSet, "rejected");
   };
   await refused("↩️", LOSS_REPLIES.invalid);
-  await refused("↩️ не забрав", LOSS_REPLIES.invalid);
-  await refused("↩️ 180 не забрав", LOSS_REPLIES.invalid);
+  await refused("↩️ 0", LOSS_REPLIES.invalid);
+  await refused("↩️ -180", LOSS_REPLIES.invalid);
+  for (const note of ["↩️ не забрав", "↩️ 180 не забрав", "↩️ 260 грн ще не витратили", "↩️ Ні, забрав"]) {
+    client.calls.length = 0;
+    assert.equal(await handle(say(order, note)), "note");
+    assert.equal(await lossOf(order), 180);
+    assert.deepEqual(client.calls, []);
+  }
   await refused("↩️ 20451623784535", LOSS_REPLIES.tooMuch(10000));
   await refused("↩️ 10001", LOSS_REPLIES.tooMuch(10000));
   assert.equal(await handle(say(order, "↩️ 10000")), "payment");
@@ -2831,7 +3195,7 @@ for (const [outcome, failures] of [["tracking", 1], ["tracking", 2], ["pending",
       assert.equal(await handle(parcel), "tracking");
       client.calls.length = 0;
     }
-    const update = outcome === "pending" ? say(order, "📦 remove 1") : parcel;
+    const update = outcome === "pending" ? say(order, "📦➖ 1") : parcel;
     const messageId = update.message.message_id;
     const warnings = [];
     t.mock.method(strapi.log, "warn", (...args) => warnings.push(args));
@@ -2857,7 +3221,10 @@ for (const [outcome, failures] of [["tracking", 1], ["tracking", 2], ["pending",
       assert.match(receipt.token, /^[a-f0-9]{12}$/);
       assertReply(messageId, trackingReplies.confirm(trackingReplies.remove(1, number.slice(-4)), receipt.token));
       assert.ok(!JSON.stringify(warnings).includes(receipt.token));
-      assert.equal(await handle(say(order, `📦 confirm ${receipt.token}`)), "tracking");
+      const approval = replies()[0].text.split("\n").at(-1);
+      assert.match(approval, /^📦👍 \d{15}$/u);
+      assert.ok(!JSON.stringify(warnings).includes(approval.slice(-15)));
+      assert.equal(await handle(say(order, approval)), "tracking");
       assert.deepEqual((await readTracking(f.db, order.id)).shipments, []);
     } else {
       assertReply(messageId, trackingReplies.progress(1, 1));
@@ -3603,7 +3970,8 @@ for (const [slot, removals] of [
         await send(proposal);
         const { token } = await f.db(COMMANDS).where({ message_id: proposal.message.message_id }).first();
         assert.ok(token);
-        text = `📦 confirm ${token}`;
+        text = answers(proposal)[0].split("\n").at(-1);
+        assert.match(text, /^📦👍 \d{15}$/u);
       }
       const before = removals.map((removal) => say(order, removal));
       before[0].message.from.id = 503;

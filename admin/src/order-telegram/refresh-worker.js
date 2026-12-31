@@ -5,6 +5,7 @@ const { TRACKING } = require("../order-tracking/store");
 const { wakeOrderRefresh } = require("./header");
 const { adoptTrackingRefresh, dueRefreshes, workers } = require("./refresh-queue");
 const { orderTelegramClient, readOrderTelegramConfig } = require("./settings");
+const { recoverShipmentReviews } = require("./shipment-reviews");
 
 const repairTrackingHeaders = async (strapi, signal) => {
   if (strapi.db.inTransaction()) throw new Error("Tracking refresh requires committed orders");
@@ -47,13 +48,16 @@ const startOrderRefreshes = (strapi, { intervalMs = 30_000 } = {}) => {
   if (existing && !existing.signal.aborted) return existing;
   const controller = new AbortController();
   const server = strapi.server?.httpServer;
-  let timer, running;
+  let timer, headers, reviews;
   const tick = () => {
     if (controller.signal.aborted) return;
-    running ??= recoverOrderRefreshes(strapi)
+    headers ??= recoverOrderRefreshes(strapi)
       .catch(() => strapi.log.error("Order post recovery deferred"))
-      .finally(() => { running = null; });
-    return running;
+      .finally(() => { headers = null; });
+    reviews ??= recoverShipmentReviews(strapi, { signal: controller.signal })
+      .catch(() => strapi.log.error("Shipment review recovery deferred"))
+      .finally(() => { reviews = null; });
+    return Promise.all([headers, reviews]);
   };
   const listen = () => {
     timer = setInterval(tick, intervalMs);
@@ -68,7 +72,8 @@ const startOrderRefreshes = (strapi, { intervalMs = 30_000 } = {}) => {
       controller.abort();
       server?.off("listening", listen);
       clearInterval(timer);
-      await waitForWork([running, ...worker.active], () => strapi.log.warn("Order post recovery still running at shutdown"));
+      await waitForWork([headers, reviews, ...worker.active], () =>
+        strapi.log.warn("Order post recovery still running at shutdown"));
     },
   };
   workers.set(strapi, worker);

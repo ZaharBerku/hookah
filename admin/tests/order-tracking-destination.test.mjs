@@ -2021,6 +2021,79 @@ test("a generic pickup keeps its display number and an unmarked fraction supplie
   assert.equal(destinationChecks({ ...order, department: "Поштомат Нової пошти 1/2" }, {}).branch, null);
 });
 
+test("compound directory headings keep the declared number and only the known pickup type", () => {
+  for (const [department, kind] of [
+    ["Пункт приймання-видачі №42", null],
+    ["Пункт приймання-видачі №42 (до 30 кг): пл. Соборна, 3", null],
+    ["Пункт приймання-видачі 30 кг №42", null],
+    ["Пункт приема-выдачи 42", null],
+    ["Поштомат ПриватБанк №42: пл. Соборна, 3", "locker"],
+    ["Поштомат ПриватБанк №42: вул. Миру, 41", "locker"],
+    ["Поштомат «ПриватБанк» №42", "locker"],
+  ]) {
+    checkPickupEvidence(department, kind);
+    const recipient = { ...order, department, deliveryType: "warehouse" };
+    const changed = poll(initial, { WarehouseRecipient: "Поштомат №77", WarehouseRecipientNumber: "77" }, recipient);
+    assert.deepEqual(changed.review?.summary.order, { city: "Київ", region: "Київська", branch: "42", kind }, department);
+    for (const code of [4, 9]) {
+      const fields = {
+        StatusCode: code, Status: "", RecipientDateTime: code === 9 ? row.RecipientDateTime : "",
+        WarehouseRecipient: department,
+      };
+      for (const number of ["42", ""]) {
+        const same = poll(initial, { ...fields, WarehouseRecipientNumber: number }, recipient);
+        assert.equal(same.shipment.carrier.stage, code === 9 ? "delivered" : "accepted", department);
+        assert.equal(provenReceipt(same.shipment, recipientKey(recipient)), code === 9, department);
+      }
+      const conflict = poll(initial, { ...fields, WarehouseRecipientNumber: "1" });
+      assert.equal(conflict.shipment.carrier.stage, "mismatch", department);
+      assert.equal(provenReceipt(conflict.shipment, key), false, department);
+      assert.equal(conflict.review, null, department);
+    }
+  }
+});
+
+test("a branded locker in the carrier response conflicts with a branch of the same number", () => {
+  for (const detail of ["пл. Соборна, 3", "вул. Миру, 41"]) {
+    const result = poll(initial, { WarehouseRecipient: "Поштомат ПриватБанк №1: " + detail });
+    assert.equal(provenReceipt(result.shipment, key), false);
+    assert.deepEqual(result.review?.disputed, ["kind"]);
+    assert.equal(result.review.destination.kind, "locker");
+  }
+});
+
+test("an unnumbered directory heading supplies neither capacity nor street number as a pickup", () => {
+  for (const [department, kind] of [
+    ["Пункт приймання-видачі (до 30 кг): вул. Миру, 41", null],
+    ["Пункт приймання-видачі: пл. Соборна, 3", null],
+    ["Пункт приймання-видачі 30 кг", null],
+    ["Пункт приймання-видачі: 30 кг", null],
+    ["Поштомат ПриватБанк: вул. Миру, буд. №41", "locker"],
+    ["Поштомат ПриватБанк (до 30 кг): пл. Соборна, 3", "locker"],
+  ]) {
+    checkPickupEvidence(department, kind, null);
+    const recipient = { ...order, department, deliveryType: "warehouse" };
+    const absent = destinationChecks(recipient, { ...row, WarehouseRecipientNumber: "", WarehouseRecipient: department });
+    assert.equal(absent.branch, null, department);
+    assert.equal(absent.destination.kind, kind, department);
+    const actual = poll(initial, { WarehouseRecipientNumber: "42", WarehouseRecipient: department }, recipient);
+    assert.equal(provenReceipt(actual.shipment, recipientKey(recipient)), true, department);
+    assert.equal(actual.review, null, department);
+  }
+});
+
+test("an unknown locker site and competing directory numbers cannot authorize a second point", () => {
+  checkUncertainPickup("Поштомат Невідомий магазин №42");
+  for (const suffix of ["невідомий магазин №42", "(до 30 кг): магазин «АТБ» №42", ": вул. Миру, 41, №42"]) {
+    const department = "Пункт приймання-видачі " + suffix;
+    checkUncertainPickup(department);
+    const result = poll(initial, { WarehouseRecipientNumber: "", WarehouseRecipient: department });
+    assert.equal(provenReceipt(result.shipment, key), false, department);
+    assert.equal(result.review, null, department);
+  }
+  checkPickupComparison("Поштомат ПриватБанк №42, відділення №8", "Поштомат");
+});
+
 test("a compound house number keeps a marked pickup ahead of a numbered landmark", () => {
   for (const department of [
     "вул. Тестова 24/7 №42 відділення, магазин №8", "вул. Тестова 24/7 №42, магазин №8",

@@ -532,7 +532,23 @@ const unexplainedPickupNumber = (value, { heading, first }) => {
   const [label] = heading.slice(start).split(orderStreet, 1);
   return unexplainedNumber(label) || unexplainedStreetNumber(heading);
 };
-const warehousePoint = (value, ordered, isOrderCity, deliveryType) => {
+const pickupOffice = /^(пункт)\s+(?:приймання[-–— ]видачі|при[её]ма[-–— ]выдачи)(?=$|[\s:№#(])/iu;
+const bankLocker = /^(поштомат|почтомат)\s+(?:приватбанк|«приватбанк»|“приватбанк”|(["'])приватбанк\2)(?=$|[\s:№#(])/iu;
+const directoryTitle = (value) => {
+  const match = pickupOffice.exec(value) ?? bankLocker.exec(value);
+  if (!match) return value;
+  const [label, noun] = match;
+  const suffix = value.slice(label.length).trimStart().replace(/^:\s*/u, "");
+  const rest = (qualifier(suffix) ?? suffix).trimStart();
+  if (!rest) return noun;
+  if (headingNumber.test(rest)) return noun + " " + rest;
+  const address = rest.replace(/^:\s*/u, "").replace(/^пл\.\s*/iu, "площа ");
+  if (orderStreet.exec(address)?.index === 0 && !namedPickup.test(address) && !numberedBrand.test(address) &&
+    !/\d[\s,;]+[№#]/u.test(address) && !unexplainedStreetNumber(address)) return noun;
+};
+const warehousePoint = (description, ordered, isOrderCity, deliveryType) => {
+  const value = directoryTitle(description);
+  if (value === undefined) return { uncertain: true };
   const title = ordered ? orderTitle(value, isOrderCity) : value;
   if (title === undefined) return { uncertain: true };
   const normalized = title.replace(brandBeforeType, "$1")

@@ -10,7 +10,7 @@ const scalar = (value) => typeof value === "string" || Number.isInteger(value);
 const branchEvidence = (department, { number, ordered, isOrderCity, deliveryType }) => {
   const description = scalar(department) ? String(department).trim() : "";
   const point = warehousePoint(description, ordered, isOrderCity, deliveryType);
-  if (point.uncertain) return point;
+  if (point.uncertain) return ordered ? point : { invalid: true };
   const supplied = number && number !== "0";
   const numeric = supplied && scalar(number) ? String(number) : null;
   const branch = numeric ?? point.branch ?? point.numbers[0] ?? null;

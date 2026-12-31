@@ -9,6 +9,7 @@ const { changeOrderItems, consumeOrderStock } = require("./order-item-changes");
 const { updateOrderStatus } = require("./order-status");
 const { recordChange } = require("../../../order-portal/events");
 const { applyPayment } = require("./order-payment");
+const { applyDeliveryLoss, isDeliveryLoss } = require("./order-delivery-loss");
 
 const newerPayment = (strapi, order, messageId) =>
   strapi.db.query(ORDER_COMMENT_UID).findOne({ where: newerPaymentWhere(order.id, messageId), select: ["id"] });
@@ -40,7 +41,8 @@ const applyStatus = async (strapi, order, { status, cancelReason }, author) => {
     throw new Error("The order status was not saved");
   }
   const reasonStamp = reasonOnly ? { reason: saved.cancelReason, updated: new Date(saved.updatedAt).getTime() } : undefined;
-  return { outcome: "changed", statusSet: status, reasonOnly, reasonStamp, ...stock };
+  const remindLoss = status === STATUS.cancelled && order.orderStatus === STATUS.shipped && !order.deliveryLoss;
+  return { outcome: "changed", statusSet: status, reasonOnly, reasonStamp, remindLoss, ...stock };
 };
 
 const applyItems = async (strapi, order, command, author, matchesPost) => {
@@ -72,6 +74,7 @@ const applyCommand = async (strapi, context, order, input, state, event) => {
   }
   if (closed) return { outcome: "rejected", refusal: "closedNote", statusSet: "rejected" };
   if (command.type === "payment") {
+    if (isDeliveryLoss(command)) return applyDeliveryLoss(context, order, command, messageId);
     if (await newerPayment(strapi, order, messageId)) return { outcome: "stale" };
     return applyPayment(strapi, context, order, command, messageId, author.authorId);
   }
@@ -125,7 +128,7 @@ const runOrderCommand = async (strapi, orderId, input) => {
         : { outcome: "failed", shortage };
     }
     if (decision.outcome === "payment") {
-      await recordChange(strapi, context, "payment", "command");
+      if (!isDeliveryLoss(input.command)) await recordChange(strapi, context, "payment", "command");
       await strapi.service(ORDER_REFRESH_UID).record(trx, orderId);
     }
     const receipt = randomUUID();

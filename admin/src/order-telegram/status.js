@@ -1,6 +1,6 @@
 "use strict";
 
-const { EMOJI_BY_STATUS, PAYMENT_HEADER, REASON_HEADER, REFUND, STATUS, proposalLabel } = require("./texts");
+const { EMOJI_BY_STATUS, LOSS_HEADER, PAYMENT_HEADER, REASON_HEADER, REFUND, STATUS, proposalLabel } = require("./texts");
 const { formatTime } = require("../api/order/utils/order-uk");
 
 const HEADER_MAX = 120;
@@ -44,15 +44,23 @@ function formatHeader({ status, by = null, at = null, reason = null, payment, pr
   if (payment?.collectibleKop === null && !proposalState && [STATUS.processing, STATUS.confirmed].includes(status)) {
     labels.push(PAYMENT_HEADER.packingAction);
   }
-  const compose = () => [`${EMOJI_BY_STATUS[status]} ${status}`, noCall && PAYMENT_HEADER.noCall,
-    reasonLabel(status, reason), ...labels, proposalLabel(proposalState)]
+  const compose = (compact = false, showReason = true) => [
+    `${EMOJI_BY_STATUS[status]} ${status}`, noCall && PAYMENT_HEADER.noCall,
+    showReason && reasonLabel(status, reason), ...labels,
+    payment?.deliveryLoss > 0 && LOSS_HEADER(payment.deliveryLoss, compact), proposalLabel(proposalState, compact),
+  ]
     .filter(Boolean)
     .join(SEPARATOR);
-  let head = compose();
+  const fit = () => {
+    const full = compose();
+    return full.length <= HEADER_MAX ? full : compose(true);
+  };
+  let head = fit();
   while (head.length > HEADER_MAX && labels.length > 1) {
     labels.shift();
-    head = compose();
+    head = fit();
   }
+  if (head.length > HEADER_MAX) head = compose(true, false);
   if (!by && !at) return head;
   const time = at ? `${SEPARATOR}${formatTime(at)}` : "";
   if (head.length + time.length > HEADER_MAX) return head;

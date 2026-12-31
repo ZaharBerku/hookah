@@ -26,11 +26,11 @@ const ledger = (order) => app.strapi.db.query("api::order-payment-entry.order-pa
 });
 
 let messageId = 100;
-async function marker(order, text) {
+async function marker(order, text, id = ++messageId) {
   const { saveComment, describeMessage } = await import("../src/order-telegram/comments.js");
   const { runOrderCommand } = await import("../src/api/order/utils/order-commands.js");
   const { parseComment } = await import("../src/order-telegram/commands.js");
-  const message = { message_id: ++messageId, date: Math.floor(Date.now() / 1000), from: { id: 42, first_name: "Staff" }, text };
+  const message = { message_id: id, date: Math.floor(Date.now() / 1000), from: { id: 42, first_name: "Staff" }, text };
   const comment = await saveComment(app.strapi, order.id, describeMessage(message, -1009876543210));
   const run = () => runOrderCommand(app.strapi, order.id, {
     comment, author: { commentMessageId: message.message_id }, admin: true, command: parseComment(text),
@@ -434,7 +434,7 @@ test("a mixed code sheet separates fixed packing, payment, returned fee and hist
   const run = () => syncOrderToSheet(app.strapi, sheet.client, order.id);
   const values = (...columns) => columns.map((key) => sheet.cell(income, key + "2"));
   await run();
-  assert.deepEqual(values("G", "U", "Y", "Z", "AB"), [1320.5, 20, 20, undefined, 228.5]);
+  assert.deepEqual(values("G", "U", "AG", "Z", "AB"), [1320.5, 20, 20, undefined, 228.5]);
   const position = q.lines.find((line) => line.compositeId === coal.compositeId).lineId;
   const coalRow = sheet.findRow(positions, "M", order.documentId + ":" + position);
   assert.equal(sheet.cell(positions, "N" + coalRow), 300.25);
@@ -446,11 +446,11 @@ test("a mixed code sheet separates fixed packing, payment, returned fee and hist
     });
   }
   await run();
-  assert.deepEqual(values("X", "Y", "Z", "AB", "AC", "AD", "AE"), [67.25, 20, 9.31, 171.94, 51.2, 16.05, 1320.5]);
+  assert.deepEqual(values("X", "AG", "Z", "AB", "AC", "AD", "AE"), [67.25, 20, 9.31, 171.94, 51.2, 16.05, 1320.5]);
   const { proposal } = await propose("remove", [{ position, quantity: 1 }], "client_refused");
   await accept(proposal);
   await run();
-  assert.deepEqual(values("G", "Y", "Z"), [1059, 0, 9.31]);
+  assert.deepEqual(values("G", "AG", "Z"), [1059, 0, 9.31]);
   assert.equal(sheet.cell(positions, "N" + coalRow), 359);
   assert.equal(sheet.cell(positions, "O" + coalRow), 359);
   assert.equal(sheet.cell(positions, "O5"), 0);
@@ -618,7 +618,7 @@ test("an ordinary choice preserves the agreed sale across delivery edits and dis
   assert.deepEqual((await draft.submit()).receipt, receipt);
   const sheet = createPricedSheet(app.strapi);
   await syncOrderToSheet(app.strapi, sheet.client, order.id);
-  assert.deepEqual(["G", "Y", "AA", "AE"].map((column) => sheet.cell(income, column + "2")), [1493, 0, "sale-v1:2", 1493]);
+  assert.deepEqual(["G", "AG", "AA", "AE"].map((column) => sheet.cell(income, column + "2")), [1493, 0, "sale-v1:2", 1493]);
 });
 
 test("a missing versioned sale cannot fall back to legacy payment or dispatch", async () => {
@@ -630,9 +630,55 @@ test("a missing versioned sale cannot fall back to legacy payment or dispatch", 
   assert.equal((await ledger(order)).length, 0);
 });
 
+for (const decision of ["accept", "cancel"]) {
+  test("delivery loss before a first agreement uses a single approved row through " + decision, async () => {
+    const { syncOrderToSheet, ensureLayout } = await import("../src/order-report/sheet-sync.js");
+    const { createPricedSheet } = await import("./support/priced-sheet.mjs");
+    const { SHEET: { income, positions } } = await import("../src/order-report/layout.js");
+    const { order, record, read, split, decide } = await (await packingBasket(app)).reserve();
+    const sheet = createPricedSheet(app.strapi);
+    const sync = () => syncOrderToSheet(app.strapi, sheet.client, order.id);
+    const cells = (...columns) => columns.map((col) => sheet.cell(income, col + "2"));
+    await record(1, split);
+    const { proposal } = await read();
+    assert.equal((await sync()).income, "deferred");
+    assert.equal(sheet.calls.length, 0);
+    await marker(order, "↩️ 180");
+    app.strapi.config.set("order-report.pricingLayout", "");
+    await assert.rejects(sync(), { code: "REPORT_LAYOUT" });
+    assert.equal(sheet.writes().length, 0);
+    app.strapi.config.set("order-report.pricingLayout", sheet.approval);
+    await ensureLayout(sheet.client);
+    const lossHeading = sheet.cell(income, "Y1");
+    sheet.setCell(income, "Y1", sheet.cell(income, "AG1"));
+    await assert.rejects(sync(), { code: "REPORT_LAYOUT" });
+    await assert.rejects(ensureLayout(sheet.client), /Y1/);
+    assert.equal(sheet.writes().length, 0);
+    sheet.setCell(income, "Y1", lossHeading);
+    assert.equal((await sync()).income, "created");
+    assert.deepEqual(cells("B", "P", "Y"), [order.id, order.documentId, 180]);
+    assert.deepEqual(sheet.rowValues(income, 2).filter((value) => value !== undefined),
+      [sheet.cell(income, "A2"), order.id, order.documentId, 180]);
+    assert.equal(sheet.rowsOf(positions).length, 1);
+    assert.equal((await sync()).income, "unchanged");
+    await marker(order, "↩️ ні");
+    assert.equal((await sync()).income, "updated");
+    assert.equal(sheet.cell(income, "Y2"), undefined);
+    await marker(order, "↩️ 75");
+    await sync();
+    assert.equal((await decide(proposal, decision)).status, 200);
+    assert.equal((await sync()).income, "updated");
+    assert.equal(sheet.rowsOf(income).length, 2);
+    assert.deepEqual(cells("G", "Y", "Z", "AB", "AG"), decision === "accept"
+      ? [835, 75, 35, 0, 35] : [undefined, 75, 35, -35, undefined]);
+    assert.equal((await sync()).income, "unchanged");
+  });
+}
+
 test("835 across all views from one split quantity and two actual fees", async () => {
   const { buildReportAmounts } = await import("../src/order-report/model.js");
   const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+  const { parseRange } = await import("./support/fake-sheet.mjs");
   const { createPricedSheet } = await import("./support/priced-sheet.mjs");
   const { SHEET: { income, positions } } = await import("../src/order-report/layout.js");
   const { read, staff, record, split, decide, draft, receipt, current, snapshot, coal } = await (await packingBasket(app)).reserve();
@@ -659,8 +705,27 @@ test("835 across all views from one split quantity and two actual fees", async (
   const sync = () => syncOrderToSheet(app.strapi, sheet.client, order.id);
   const cells = (...cols) => cols.map((col) => sheet.cell(income, col + "2"));
   await app.f.products().where({ document_id: coal.documentId }).update({ purchase_price: 123.45 });
+  const checked = await current();
+  assert.equal(checked.checkedRevision, checked.contentRevision);
+  const stale = ++messageId;
+  await marker(order, "↩️ 180");
+  assert.equal((await marker(order, "↩️ 230", stale)).outcome, "stale");
+  const marked = await current();
+  for (const key of ["revision", "contentRevision", "checkedRevision", "checkedAt", "checkedBy", "updatedAt"]) {
+    assert.equal(marked[key], checked[key], key);
+  }
   await sync();
-  assert.deepEqual(cells("G", "Y", "Z", "AB", "AE"), [835, 35, 35, 0, 835]);
+  assert.deepEqual(cells("G", "Y", "AG", "Z", "AB", "AE"), [835, 180, 35, 35, 0, 835]);
+  const written = new Set();
+  for (const { range } of sheet.writes()[0].data) {
+    const { sheet: tab, startColumn, endColumn } = parseRange(range);
+    if (tab !== income) continue;
+    for (let col = startColumn; col <= endColumn; col++) {
+      assert.ok(!written.has(col), range);
+      written.add(col);
+    }
+  }
+  assert.equal((await sync()).income, "unchanged");
   const row = sheet.findRow(positions, "M", order.documentId + ":" + split[0].allocations[0].lineId);
   assert.deepEqual(["F", "N", "O", "J"].map((col) => sheet.cell(positions, col + row)), [2, 300, 600, 0]);
   const packingRow = sheet.findRow(positions, "M", order.documentId + ":packing");
@@ -670,7 +735,12 @@ test("835 across all views from one split quantity and two actual fees", async (
   }
   assert.equal((await read()).money.netReceivedKop, 76876);
   await sync();
-  assert.deepEqual(cells("G", "Y", "Z", "AB", "AC", "AD", "AE"), [835, 35, 35, -66.24, 46.23, 20.01, 835]);
+  assert.deepEqual(cells("G", "Y", "AG", "Z", "X", "AB", "AC", "AD", "AE"), [835, 180, 35, 35, 66.24, -66.24, 46.23, 20.01, 835]);
+  sheet.setCell(income, "J2", 121);
+  await marker(order, "↩️ ні");
+  await sync();
+  assert.deepEqual(cells("Y", "AG", "J", "AB"), [undefined, 35, 121, -66.24]);
+  assert.deepEqual(sheet.writes().at(-1).data.map(({ range }) => range), ["'" + income + "'!Y2:Y2"]);
   assert.equal((await sync()).income, "unchanged");
   assert.deepEqual((await draft.submit()).receipt, receipt);
 });
@@ -854,7 +924,7 @@ test("a previously approved priced layout cannot write until the new headings an
     for (const col of Object.keys(old)) sheet.setCell(SHEET.income, col + "1", titles[col]);
   };
   replace(old);
-  const ranges = Object.values(SHEET).map((tab, i) => quoteSheet(tab) + "!A1:" + ["AF", "P", "K"][i] + "1");
+  const ranges = Object.values(SHEET).map((tab, i) => quoteSheet(tab) + "!A1:" + ["AG", "P", "K"][i] + "1");
   const prior = layoutFingerprint(await sheet.client.batchGet(ranges), await sheet.client.batchGet(ranges, { render: "FORMULA" }));
   strapi.config.set("order-report.pricingLayout", prior);
   await assert.rejects(sync(), { code: "REPORT_LAYOUT" });
@@ -868,6 +938,39 @@ test("a previously approved priced layout cannot write until the new headings an
   const legacy = await app.f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]);
   assert.equal((await syncOrderToSheet(strapi, sheet.client, legacy.id)).income, "created");
   assert.equal(sheet.cell(SHEET.income, "W1"), PRICING_HEADERS[SHEET.income].W);
+});
+
+test("loss and packing require independent approved columns and a fresh cash formula", async () => {
+  const { syncOrderToSheet } = await import("../src/order-report/sheet-sync.js");
+  const { createPricedSheet } = await import("./support/priced-sheet.mjs");
+  const { SHEET: { income } } = await import("../src/order-report/layout.js");
+  const { order } = await saleFixture(app, "cost");
+  const sheet = createPricedSheet(app.strapi);
+  const sync = () => syncOrderToSheet(app.strapi, sheet.client, order.id);
+  assert.equal((await sync()).income, "created");
+  const writes = sheet.writes().length;
+  await marker(order, "↩️ 180");
+  const refuse = async () => {
+    await assert.rejects(sync(), { code: "REPORT_LAYOUT" });
+    assert.equal(sheet.writes().length, writes);
+  };
+  const approved = sheet.formulas[income].N;
+  sheet.formulas[income].N = '=ARRAYFORMULA(IF(I2:I="Частково",W2:W,IF(I2:I="Так",AB2:AB,0)))';
+  await refuse();
+  sheet.formulas[income].N = approved;
+  const charge = sheet.cell(income, "AG1");
+  sheet.setCell(income, "AG1", "Notes");
+  await refuse();
+  sheet.setCell(income, "AG1", charge);
+  sheet.sheets.get(income).columnCount = 32;
+  await refuse();
+  sheet.sheets.get(income).columnCount = 33;
+  sheet.setCell(income, "Y1", charge);
+  await refuse();
+  const product = await app.f.catalog.coal(10);
+  const legacy = await app.f.createOrder([{ compositeId: product.compositeId, quantity: 1 }]);
+  await assert.rejects(syncOrderToSheet(app.strapi, sheet.client, legacy.id), /Y1/);
+  assert.equal(sheet.writes().length, writes);
 });
 
 test("a rolled-back late purchase claim leaves the same checkout eligible for retry", async () => {
@@ -921,7 +1024,7 @@ for (const paidBy of ["store", "carrier"]) {
     assert.deepEqual(staff.money, result.body.view.money);
     const sheet = createPricedSheet(app.strapi);
     await syncOrderToSheet(app.strapi, sheet.client, order.id);
-    assert.deepEqual(["G", "Y", "Z", "AB"].map((col) => sheet.cell(income, col + "2")),
+    assert.deepEqual(["G", "AG", "Z", "AB"].map((col) => sheet.cell(income, col + "2")),
       [(132350 + fee) / 100, fee / 100, (1000 + fee) / 100, 241.5]);
     assert.deepEqual((await draft.submit()).receipt, receipt);
   });

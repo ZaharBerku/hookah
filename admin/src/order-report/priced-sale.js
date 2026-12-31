@@ -69,9 +69,13 @@ function saleValues(order, sale, collected, fee) {
   const partial = received.length ? uah(report(received).netKop) : "";
   const whole = report(null);
   const expense = sale.privateTerms.parcels || sale.money.totalKop === null ? whole.packingCostKop : totals.packingCostKop;
-  return [partial, uah(totals.refundedKop), uah(sale.money.packingKop), uah(expense),
-    "sale-v1:" + order.contentRevision, uah(whole.netKop), uah(totals.refundedGoodsKop),
-    uah(totals.refundedPackingKop), uah(totals.paidKop), uah(totals.adjustmentKop)];
+  return {
+    settlement: [partial, uah(totals.refundedKop)],
+    pricing: [
+      uah(expense), "sale-v1:" + order.contentRevision, uah(whole.netKop), uah(totals.refundedGoodsKop),
+      uah(totals.refundedPackingKop), uah(totals.paidKop), uah(totals.adjustmentKop), uah(sale.money.packingKop),
+    ],
+  };
 }
 
 module.exports = { reportSale, positionValues, salePayment, saleValues };

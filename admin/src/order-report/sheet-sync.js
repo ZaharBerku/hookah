@@ -32,6 +32,8 @@ const ORDER_FIELDS = [
   "paid",
   "refund",
   "refundAmount",
+  "deliveryLoss",
+  "deliveryLossChangedAt",
 ];
 
 const cellText = (value) => (value === undefined || value === null ? "" : String(value).trim());
@@ -113,10 +115,15 @@ const blockWrites = (sheet, row, current, blocks) =>
     .filter(({ offset, values }) => !sameCells(current.slice(offset), values))
     .map(({ column, values }) => ({ range: writeRange(sheet, column, row, values.length), values: [values] }));
 
-const incomeBlocks = (cells, sale) => [
+const lossBlocks = (cells) => [
   { column: "A", offset: 0, values: [cells.date, cells.id] },
-  { column: "D", offset: 3, values: [cells.client, cells.items, cells.units, cells.total, cells.status] },
   { column: "P", offset: 15, values: [cells.documentId] },
+  { column: "Y", offset: columnIndex("Y"), values: [cells.deliveryLoss] },
+];
+
+const incomeBlocks = (cells, sale) => [
+  ...lossBlocks(cells),
+  { column: "D", offset: 3, values: [cells.client, cells.items, cells.units, cells.total, cells.status] },
   { column: "S", offset: 18, values: [cells.cancelReason] },
   ...(!sale ? [{ column: "X", offset: 23, values: [cells.refunded] }] : []),
 ];
@@ -145,7 +152,7 @@ const changeValues = (entry) => [
 ];
 
 const SCANNED_BLOCKS = {
-  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "X"]],
+  [SHEET.income]: [["A", "B"], ["D", "M"], ["P", "P"], ["S", "Y"]],
   [SHEET.positions]: [["A", "H"], ["J", "J"], ["M", "M"]],
   [SHEET.changes]: [["A", "K"]],
 };
@@ -155,7 +162,8 @@ const readSheets = async (client, grids, sale) => {
   const requests = [];
   for (const [sheet, blocks] of Object.entries(SCANNED_BLOCKS)) {
     if (grids.get(sheet).rowCount < 2) continue;
-    const extra = sale && sheet === SHEET.income ? [["Y", "AF"]] : sale && sheet === SHEET.positions ? [["N", "P"]] : [];
+    if (sale?.deferred && sheet !== SHEET.income) continue;
+    const extra = sale && sheet === SHEET.income ? [["Z", "AG"]] : sale && sheet === SHEET.positions ? [["N", "P"]] : [];
     for (const [start, end] of [...blocks, ...extra]) {
       requests.push({ sheet, start: columnIndex(start), range: `${quoteSheet(sheet)}!${start}2:${end}` });
     }
@@ -279,8 +287,17 @@ const syncLocked = async (strapi, client, {
   const sheets = await readSheets(client, grids, sale);
 
   const cells = incomeCells(order);
-  if (sale) cells.total = sale.money.totalKop === null ? "" : sale.money.totalKop / 100;
   const income = locateIncome(order, sheets[SHEET.income]);
+  if (sale?.deferred) {
+    if (income.created && !cells.deliveryLoss) return { income: "deferred" };
+    const writes = blockWrites(SHEET.income, income.row, income.current, lossBlocks(cells));
+    if (writes.length) {
+      await ensureRows(client, grids, SHEET.income, income.row);
+      await client.batchUpdate(writes);
+    }
+    return { income: income.created ? "created" : writes.length ? "updated" : "unchanged", positions: 0, changes: 0 };
+  }
+  if (sale) cells.total = sale.money.totalKop === null ? "" : sale.money.totalKop / 100;
   const positions = locatePositions(strapi, order, entries, sheets[SHEET.positions], sale);
 
   const incomeWrites = blockWrites(SHEET.income, income.row, income.current, incomeBlocks(cells, sale));
@@ -324,8 +341,10 @@ const syncLocked = async (strapi, client, {
     const cash = partial && !sale ? partialCash({
       rows: cashRows, collected, packing: chargePacking && Number.isFinite(fee) ? fee : 0,
     }) : "";
+    const amounts = sale && saleValues(order, sale, partial ? collected : [], fee);
     incomeWrites.push(...blockWrites(SHEET.income, income.row, income.current, [
-      { column: "W", offset: columnIndex("W"), values: sale ? saleValues(order, sale, partial ? collected : [], fee) : [cash] },
+      { column: "W", offset: columnIndex("W"), values: sale ? amounts.settlement : [cash] },
+      ...(sale ? [{ column: "Z", offset: columnIndex("Z"), values: amounts.pricing }] : []),
     ]));
   }
 
@@ -360,7 +379,14 @@ const syncOrderToSheet = (strapi, client, orderId) =>
     const order = await loadOrder(strapi, db, orderId);
     if (!order) return { income: "missing" };
     const sale = await reportSale(strapi, db, order);
-    if (sale?.deferred) return { income: "deferred" };
+    const sync = (details) => syncLocked(strapi, client, { order, sale, ...details }).catch((error) => {
+      forgetLayout(client);
+      throw error;
+    });
+    if (sale?.deferred) {
+      if (!order.deliveryLoss && !order.deliveryLossChangedAt) return { income: "deferred" };
+      return sync();
+    }
     const view = await loadOrderView(strapi, order.id, db);
     const changes = await loadChanges(strapi, db, order.id);
     const entries = positionRows(order, view, sale?.money);
@@ -376,14 +402,7 @@ const syncOrderToSheet = (strapi, client, orderId) =>
       ? products.filter((entry) => entry.quantity > 0 && confirmed.has(entry.position)) : [];
     const collected = received.map((entry) => entry.position);
     const chargePacking = !sale && await shipsFromKalyanchik(strapi, db, received.map((entry) => entry.productId));
-    try {
-      return await syncLocked(strapi, client, {
-        order, entries, changes, sale, purchasePrices, packingFee, live, collected, chargePacking,
-      });
-    } catch (error) {
-      forgetLayout(client);
-      throw error;
-    }
+    return sync({ entries, changes, purchasePrices, packingFee, live, collected, chargePacking });
   });
 
 module.exports = { SHEET_LOCK_KEY: LOCK_KEY, syncOrderToSheet, ensureLayout };

@@ -623,6 +623,46 @@ function reportFor(id) {
   };
 }
 
+test("staff delivery loss and its reversal leave an outstanding proposal and buyer history intact", async (t) => {
+  const { order, remove, read, accept } = await confirmed("cost");
+  const send = await staffInbox(t, order);
+  const { proposal } = await remove();
+  await app.strapi.db.settleTransactionHooks();
+  const buyer = (await read()).body;
+  assert.equal(buyer.proposal.proposalId, proposal.proposalId);
+  const rows = (uid) => app.strapi.db.query(uid).findMany({ where: { orderDocumentId: order.documentId }, orderBy: { id: "asc" } });
+  const state = async () => [
+    await rows(EVENT), await rows(PROPOSAL), await rows("api::order-payment-entry.order-payment-entry"),
+    (await read()).body,
+  ];
+  const before = await state();
+  assert.match(await send("↩️ 180"), /180 грн/);
+  const saved = await app.f.orderRow(order);
+  assert.equal(saved.delivery_loss, 180);
+  assert.ok(saved.delivery_loss_changed_at);
+  assert.deepEqual(await state(), before);
+  await send("↩️ ні", { expectedReplies: 0 });
+  assert.equal((await app.f.orderRow(order)).delivery_loss, null);
+  assert.deepEqual(await state(), before);
+  await accept(proposal);
+  assert.equal((await read()).body.money.totalKop, 105900);
+});
+
+test("staff delivery loss shares the post with exact payments, returns and cancellation reminders", async (t) => {
+  const { postsOf } = await import("../src/order-telegram/posts.js");
+  const sale = await confirmed();
+  const send = await staffInbox(t, sale.order);
+  const header = async () => (await postsOf(app.strapi, sale.id))[0].header;
+  await payPart(sale);
+  await send("📦", { expectedReplies: 0 });
+  assert.match(await send("❌"), /51\.05 грн.*↩️/su);
+  await send("↩️ 180");
+  assert.match(await header(), /повернути 51\.05 грн.*↩️.*180 грн/u);
+  assert.match(await send("💸"), /51\.05 грн/);
+  assert.match(await header(), /повернено 51\.05 грн.*↩️.*180 грн/u);
+  assert.equal((await sale.read()).body.money.netReceivedKop, 0);
+});
+
 test("cancelling after a partial payment warns staff about the precise amount still held", async (t) => {
   const sale = await confirmed();
   const send = await staffInbox(t, sale.order);
@@ -2300,19 +2340,21 @@ test("discarded or unreliable responses do not trigger an ambiguous parcel refun
   assert.equal((await record("refund", 45000)).collectibleKop, 140200);
 });
 
-test("partial transfer with all parcels delivered separates margin, gross cash and the unpaid balance", async () => {
+test("partial transfer with all parcels delivered separates margin, gross cash and the unpaid balance", async (t) => {
   const sale = await confirmed(true, "transfer");
   const { id, read } = sale;
+  const send = await staffInbox(t, sale.order);
   await (await paymentDesk(sale))("payment", 45000);
   await assignParcels(sale);
   assert.equal(await observe(id, [9, 9]), "done");
+  await send("↩️ 180");
   const { money } = (await read()).body;
   assert.deepEqual([money.netReceivedKop, money.collectibleKop, money.awaitingPaymentVerification], [45000, 95200, true]);
   assert.deepEqual(await collections(sale), []);
   const sheet = createPricedSheet(app.strapi);
   await syncOrderToSheet(app.strapi, sheet.client, id);
-  assert.deepEqual(["G", "I", "W", "X", "AE", "AF"].map((col) => sheet.cell(SHEET.income, col + "2")),
-    [1402, "Частково", 310, 0, 450, 0]);
+  assert.deepEqual(["G", "I", "W", "X", "Y", "AB", "AE", "AF"].map((col) => sheet.cell(SHEET.income, col + "2")),
+    [1402, "Частково", 310, 0, 180, 310, 450, 0]);
   assert.match(sheet.cell(SHEET.income, "W1"), /маржа/iu);
   assert.match(sheet.cell(SHEET.income, "AF1"), /аванс/iu);
 });

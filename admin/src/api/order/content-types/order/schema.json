@@ -12,6 +12,10 @@
   },
   "pluginOptions": {},
   "config": {
+    "attributes": {
+      "deliveryLossChangedAt": { "hidden": true },
+      "deliveryLossMessageId": { "hidden": true }
+    },
     "metadatas": {
       "originalItems": {
         "edit": {
@@ -37,6 +41,19 @@
         "edit": {
           "editable": false
         }
+      },
+      "deliveryLoss": {
+        "edit": {
+          "editable": false
+        }
+      },
+      "deliveryLossChangedAt": {
+        "edit": { "visible": false, "editable": false },
+        "list": { "searchable": false, "sortable": false }
+      },
+      "deliveryLossMessageId": {
+        "edit": { "visible": false, "editable": false },
+        "list": { "searchable": false, "sortable": false }
       }
     }
   },
@@ -176,6 +193,26 @@
     },
     "refundAmount": {
       "type": "integer"
+    },
+    "deliveryLoss": {
+      "type": "integer"
+    },
+    "deliveryLossChangedAt": {
+      "type": "datetime",
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
+    },
+    "deliveryLossMessageId": {
+      "type": "biginteger",
+      "searchable": false,
+      "private": true,
+      "configurable": false,
+      "pluginOptions": {
+        "content-manager": { "visible": false }
+      }
     },
     "posts": {
       "type": "relation",

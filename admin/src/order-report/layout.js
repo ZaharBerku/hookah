@@ -12,7 +12,7 @@ const SHEET = {
 const PRICING_HEADERS = { [SHEET.income]: pricingHeaders.income, [SHEET.positions]: pricingHeaders.positions };
 
 const OWNED_COLUMNS = {
-  [SHEET.income]: new Set(["A", "B", "D", "E", "F", "G", "H", "I", "P", "S", "T", "U", "V", "W", "X", ...Object.keys(PRICING_HEADERS[SHEET.income])]),
+  [SHEET.income]: new Set(["A", "B", "D", "E", "F", "G", "H", "I", "P", "S", "T", "U", "V", "W", "X", "Y", ...Object.keys(PRICING_HEADERS[SHEET.income])]),
   [SHEET.positions]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "J", "M", ...Object.keys(PRICING_HEADERS[SHEET.positions])]),
   [SHEET.changes]: new Set(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K"]),
 };
@@ -30,6 +30,7 @@ const ADDED_HEADERS = {
     V: "Пакування від Strapi",
     W: "Каса за отримані посилки, грн",
     X: "Повернено клієнту, грн",
+    Y: "Втрати на доставці, грн",
   },
   [SHEET.positions]: { M: "Ключ Strapi" },
 };
@@ -79,7 +80,7 @@ const writeRange = (sheet, startColumn, row, width) => {
 const cellText = (value) => (value === undefined || value === null ? "" : String(value).trim());
 
 const REQUIRED_COLUMNS = {
-  [SHEET.income]: columnIndex("X") + 1,
+  [SHEET.income]: columnIndex("Y") + 1,
   [SHEET.positions]: columnIndex("M") + 1,
   [SHEET.changes]: CHANGE_HEADERS.length,
 };
@@ -107,7 +108,7 @@ async function pricingLayout(client, approval) {
   if (!approval) throw layoutError();
   const grids = await readGrids(client);
   const ranges = Object.values(SHEET).map((tab, index) => {
-    const end = ["AF", "P", "K"][index];
+    const end = ["AG", "P", "K"][index];
     if (!(grids.get(tab)?.columnCount > columnIndex(end))) throw layoutError();
     return quoteSheet(tab) + "!A1:" + end + "1";
   });

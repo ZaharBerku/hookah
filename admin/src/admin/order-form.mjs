@@ -1,7 +1,8 @@
 export const managedOrderFields = new Set([
   "idempotencyKey", "requestHash", "notifyDelivery",
   "statusChangedAt", "statusChangedBy", "statusCommentId", "stockReserved", "originalItems",
-  "paid", "refund", "refundAmount", "notifyClaimedAt", "notifiedAt", "postedAt",
+  "paid", "refund", "refundAmount", "deliveryLoss", "deliveryLossChangedAt", "deliveryLossMessageId",
+  "notifyClaimedAt", "notifiedAt", "postedAt",
 ]);
 
 export function orderPatch(initial, data, document) {

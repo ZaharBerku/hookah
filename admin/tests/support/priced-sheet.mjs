@@ -4,7 +4,7 @@ import { createFakeSheet, columnIndex, parseRange } from "./fake-sheet.mjs";
 export function createPricedSheet(strapi, options = {}) {
   const { SHEET: { income, positions }, CHANGE_HEADERS, ADDED_HEADERS, PRICING_HEADERS, layoutFingerprint } = layout;
   const sheet = createFakeSheet({
-    grids: { [income]: { columnCount: 32 }, [positions]: { columnCount: 16 } },
+    grids: { [income]: { columnCount: 33 }, [positions]: { columnCount: 16 } },
     changes: [CHANGE_HEADERS], ...options,
   });
   for (const tab of [income, positions]) {
@@ -14,8 +14,10 @@ export function createPricedSheet(strapi, options = {}) {
   }
   const formulas = {
     [income]: {
-      N: '=ARRAYFORMULA(IF(I2:I="Частково",W2:W,IF(I2:I="Так",AB2:AB,0)))',
-      Q: '=ARRAYFORMULA(IF(AA2:AA<>"",AB2:AB,""))',
+      N: '={"У касі, грн";ARRAYFORMULA(IF(B2:B="","",IF((I2:I="Так")+(I2:I="Частково"),' +
+        'IF(ISNUMBER(J2:J),J2:J,IF(I2:I="Частково",N(W2:W),N(Q2:Q))-IF(AA2:AA="",N(X2:X),0)),0)-N(Y2:Y)))}',
+      Q: '={"Наш дохід з %, грн";ARRAYFORMULA(IF(B2:B="","",IF(AA2:AA<>"",IF(AB2:AB="","",AB2:AB),' +
+        'SUMIF(Позиції!B2:B,B2:B,Позиції!K2:K)-N(U2:U))))}',
     },
     [positions]: {
       I: '=ARRAYFORMULA(IF(N2:N<>"",O2:O,F2:F*INT(G2:G*(1-H2:H/100))))',

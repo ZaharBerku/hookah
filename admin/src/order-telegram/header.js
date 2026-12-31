@@ -115,7 +115,7 @@ const readProjection = async (strapi, orderId, trx) => {
   const order = await strapi.db.query(ORDER_UID).findOne({
     where: { id: orderId },
     select: ["id", "documentId", "checkoutVersion", "revision", "contentRevision", "checkedRevision", "order", "originalItems", "orderStatus",
-      "statusChangedBy", "statusChangedAt", "statusCommentId", "contactMode", "cancelReason", "paid", "refund", "refundAmount"],
+      "statusChangedBy", "statusChangedAt", "statusCommentId", "contactMode", "cancelReason", "paid", "refund", "refundAmount", "deliveryLoss"],
   });
   if (!order) return "gone";
   if (!Object.hasOwn(EMOJI_BY_STATUS, order.orderStatus ?? "")) return "unchanged";
@@ -135,7 +135,7 @@ const readProjection = async (strapi, orderId, trx) => {
     by: sale && order.statusChangedBy === "system" ? null : order.statusChangedBy,
     at: order.statusChangedAt ? new Date(order.statusChangedAt) : null,
     reason: order.cancelReason,
-    payment,
+    payment: sale ? { ...payment, deliveryLoss: order.deliveryLoss } : payment,
   });
   const plan = await planTexts(strapi, posted, header, order, trx);
   return { posts, header, plan };

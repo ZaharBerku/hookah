@@ -93,6 +93,7 @@ const incomeCells = (order) => {
     status === STATUS.cancelled && Object.hasOwn(REASON_HEADER, order?.cancelReason ?? "")
       ? REASON_HEADER[order.cancelReason]
       : "";
+  const deliveryLoss = toInteger(order?.deliveryLoss);
   return {
     date: dateSerial(order?.createdAt),
     id: order?.id,
@@ -105,6 +106,7 @@ const incomeCells = (order) => {
     cancelReason,
     refunded:
       order?.refund === REFUND.partial && status !== STATUS.cancelled ? toInteger(order.refundAmount) ?? "" : "",
+    deliveryLoss: deliveryLoss > 0 ? deliveryLoss : "",
   };
 };
 

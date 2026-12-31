@@ -1025,10 +1025,17 @@ test("payment marks sent by a client are not stored on create", async () => {
   const coal = await f.catalog.coal();
   const order = await f.createOrder(
     [{ compositeId: coal.compositeId, quantity: 1 }],
-    { paid: true, refund: "partial", refundAmount: 5 }
+    {
+      paid: true, refund: "partial", refundAmount: 5, deliveryLoss: 180,
+      deliveryLossChangedAt: "2026-01-01T00:00:00.000Z", deliveryLossMessageId: 7,
+    }
   );
   const row = await f.orderRow(order);
-  assert.deepEqual([row.paid, row.refund, row.refund_amount], [null, null, null]);
+  for (const column of [
+    "paid", "refund", "refund_amount", "delivery_loss", "delivery_loss_changed_at", "delivery_loss_message_id",
+  ]) {
+    assert.equal(row[column], null, column);
+  }
 });
 
 test("placement rejects missing or outdated cost confirmations before creating an order or reserving stock", async () => {

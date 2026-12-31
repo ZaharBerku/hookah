@@ -1354,8 +1354,11 @@ Only group administrators can run commands; anyone else gets a reply and nothing
 | `➕ 3`, `➕ 3 х1` | Restores what was removed from position 3, latest removal first. | Reserves the restored units again when they had been returned; nothing is restored without enough stock. |
 | `💳` | Marks the order as paid in full and clears any refund. `💳 ні` clears both marks. | Unchanged. |
 | `💸`, `💸 200` | Records that all the money, or 200 UAH in total, went back to the client. A new amount replaces the earlier one. `💸 ні` clears the refund. | Unchanged. |
+| `↩️ 180` | Records that the shop paid 180 UAH in total for the delivery of a parcel the client did not collect. A new amount replaces the earlier one. `↩️ ні` clears it. | Unchanged. |
 
 Payment commands never change the status, the items or the tracking. Text after them is a free note, but `💳` followed by a number is refused because partial prepayments are not tracked, and `💸` accepts one amount in whole hryvnias (`200`, `200 грн`, `1 500 ₴`) and no other number in the note. A note with a negation (`не`, `ні`, `немає`) is refused as unclear, except a command that starts with `ні` and a bare `💳 не оплачено`, which works like `💳 ні`. A partial refund needs an order that is paid, completed or already refunded, and not cancelled, and cannot exceed the total; an amount equal to the total is a full refund. A full refund works in any status. Editing a comment never runs a payment command. The first line of the post shows `💳 оплачено`, `💸 гроші повернуто` or `💸 повернено 200 грн`. Cancelling a paid order gets a reminder to return the money. The marks live in `paid`, `refund` and `refundAmount` of the order, are read-only in the admin panel and are dropped from every create or update request.
+
+`↩️` records a delivery loss: what the shop paid in total for the delivery of a parcel the client did not collect. Only a group admin can record it. The amount is private to staff and leaves buyer payments, history, contents checks and proposals unchanged. It never changes the status, the items or the tracking, works in every status, and an edited comment never runs it. It takes one amount in whole hryvnias (`180`, `180 грн`, `1 500 ₴`). A note goes after the currency word and holds no other number: `↩️ 180 грн не забрав` works, `↩️ 180 не забрав` is refused with a reply that shows the format. An amount above 10 000 UAH is refused, which catches a waybill or a phone number typed by mistake. The amount is one total for the order, so a second parcel needs the sum of both. An older `↩️` that Telegram delivers after a newer one is ignored. `↩️` and the `💳` and `💸` marks do not change each other, and a later `↩️` does not stop a delayed `❌`. The first line of the post shows `↩️ доставка назад 180 грн` after the payment marks. A long header can shorten this to `↩️ 180 грн` and omit older payment details to keep the current action and proposal visible. The header can shorten or omit the author and omit the time. Cancelling an order that was `Відправлено` gets a reminder to write `↩️` with the amount, unless one is already recorded. The amount lives in `deliveryLoss` of the order, is read-only in the admin panel, is dropped from every create or update request and stays through later status changes. The order also keeps the message of the last `↩️` applied and the time it ran, in `deliveryLossMessageId` and `deliveryLossChangedAt`. The order form has no control and the order list has no column for either, the admin search does not look into them, the public REST and GraphQL API leave both out, and both are dropped from every create or update request. A read with admin rights (the Content Manager API, MCP) still returns them. The first decides which of two `↩️` commands is newer and keeps a `↩️` that arrives a second time from being applied again, the second brings the order into the nightly reconcile, so neither depends on the comment rows.
 
 Several positions fit in one comment (`➖ 1 3 х2`). A command is all or nothing: if any position is unknown, already removed or asks for more than is left, nothing changes and the reply lists the problems. A removal of everything that is left cancels the order instead, as `❌` for `➖` and as `🚫` for `🚫`, and the reply says so. `❌` or `🚫` on an order that is already cancelled only changes its reason; stock does not move, and the reply says so. Item commands need an order that is not cancelled. A successful item command gets 👍 and a reply with the changed positions and the new total; the order posts strike out removed positions, show reduced quantities and the new totals. Every item change is stored as an `order-change` record with the position, quantity, reason, author, comment and stock effect (a removal that empties the order becomes a cancel and writes none), and the original items are kept in `originalItems`. When `🚫` sets a product to 0, its line in the reply ends with "(на сайті було N)" when the product had N > 0 on the site, and the `order-change` record keeps that number in `stockBefore`, so the stock can be put back by hand if the command was a mistake. When no product matches a line, its stock is not changed and the reply names the line so stock can be fixed by hand. Edits of a comment never run an item command, and a redelivered comment is applied once.
 
@@ -1639,9 +1642,9 @@ The sidebar records payments, refunds and expenses made outside Strapi. It never
   trigger a deduplicated event. A later price change leaves that amount and opaque
   transaction ID intact. Refunds have separate internal event IDs. Keep customer,
   staff and procurement data out of events. Reconcile against orders and payments.
-- On cancellation before agreement, G and Y stay blank. Z retains any recorded
-  store expense and AB shows the loss. Both stay blank when the cost is unknown.
-  If the buyer had agreed to a price, G and Y keep that agreement even when a
+- On cancellation before agreement, G and AG stay blank. Z retains any recorded
+  packing expense and AB shows its effect on margin. Both stay blank when the cost is unknown.
+  If the buyer had agreed to a price, G and AG keep that agreement even when a
   later packing proposal was still open. Cancellation creates no receipt of funds.
   After removal of the last personal at-cost item, [check for a missing shop expense](CUSTOMER_ACCOUNT.md#reconcile-the-report).
 
@@ -1651,14 +1654,16 @@ Leave `ORDER_REPORT_PRICING_LAYOUT` unset until the owner has reviewed a separat
 The sync refuses to write a priced order without approval. It never installs a new tab,
 header or formula for that order. Existing orders without snapshots keep the rules below.
 
-1. Verify that the new columns are free, including rows below the headers. Compare the
-   headers to `src/order-report/pricing-uk.js`. Keep the income, position and change tabs
-   in the structure defined in `src/order-report/layout.js`. On a copy of a previously
-   approved priced sheet, update the titles in W, AB, AE and AF. Review the formulas
-   again and obtain a fresh fingerprint. The old approval cannot authorize this
-   layout. Legacy rows can share the sheet with the updated W heading.
-2. Income G already includes the buyer's packing charge. Y is that charge, Z the actual
-   shop expense when recorded, AA the `sale-v1` revision, AB the net margin, AC and AD
+1. Check the entire destination columns for unrelated data. Keep the three tabs and
+   base headers in `src/order-report/layout.js`. Reserve income Y for delivery loss
+   (`Втрати на доставці, грн`) in every layout. Compare the other headers with
+   `src/order-report/pricing-uk.js`. On an old test copy with packing charges in Y,
+   first preserve those amounts in a free AG (`Компенсація пакування, грн`) by order.
+   Reconcile Y against actual delivery losses before changing its heading. Never
+   relabel existing amounts as losses. Leave Z through AF in place and check the
+   current titles in W, AB, AE and AF. Legacy rows can share the new W heading.
+2. Income G already includes the buyer's packing charge in AG. Z holds the actual
+   shop packing expense when recorded, AA the `sale-v1` revision, AB the net margin, AC and AD
    returned goods and packing amounts, AE gross receipts and AF the amounts returned
    for price reductions, cancellations and advances before dispatch. X includes all returns.
    I/T and U/V track the last automatic status and fee so manual overrides survive. Z takes
@@ -1672,21 +1677,28 @@ header or formula for that order. Existing orders without snapshots keep the rul
    the remaining UAH 952 against the bank before confirming payment.
 3. Position N and O hold the exact unit and line amounts. P tracks the last automatic
    share in J. Check position formulas I, K and L against O and the manual share. Check
-   income formulas Q and N against AB for priced rows and W for partial collections.
-   Keep manual cash overrides, the legacy formula branches and blank margins for unknown
-   costs. AB and W already account for returns and expense. Never subtract X or U again.
-4. Read the three header ranges in order (income A1:AF1, positions A1:P1, changes A1:K1)
+   income Q against AB when AA contains a sale revision. Keep unknown margins blank.
+   Both AB and W include packing expense and returns. Keep Y out of both margins.
+   Verify the [cash formula](#cash-formula-in-income-n1) and both kinds of row on
+   the copy before asking the owner to approve the headers and formulas.
+4. Read the three header ranges in order (income A1:AG1, positions A1:P1, changes A1:K1)
    with `client.batchGet`, first with default rendering, then with `{ render: "FORMULA" }`.
    Review both results and use `layoutFingerprint(headers, raw)` from the layout module
-   for the approved environment value. Each sync checks both results afresh. A mismatch
-   requires inspection and repair or another review before retrying reconciliation.
+   for the approved environment value. Use the fingerprint of the exact destination
+   reviewed by the owner. The previous A1:AF1 approval cannot authorize writes.
+   Every priced sync checks the grid size, headings and both reads before writing.
+   A mismatch stops the write. Inspect the destination and restore the approved
+   layout or repeat the review before retrying reconciliation.
    The in-memory fixture in `tests/support/priced-sheet.mjs` is for tests only.
 
 ## Order report in Google Sheets
 
 The report covers all orders. Orders with a price snapshot require an approved
-layout. If packing is still awaiting its first final total, sync waits for that
-total or cancellation.
+layout. While the buyer's first final total is pending, sync defers the sale.
+A delivery loss during that wait needs only the date in A, order number in B,
+document ID in P and loss in Y on the approved layout. Clearing the loss clears Y.
+Agreement or cancellation fills in the same row. Without a loss command, a pending
+sale makes no sheet requests.
 
 Strapi writes only its own report cells. People and formulas control the rest.
 The rules below describe orders without a price snapshot. For priced orders apply the
@@ -1695,7 +1707,7 @@ including the separate treatment of margins and receipts. Code lives in `src/ord
 
 What is written where:
 
-- `Доходи`, one row per order: A order date (a date serial), B order number (the numeric `id`), D client, E items as `Name ×Q; Name ×Q`, F units, G total, H status, I paid (see below), P `documentId`, S cancel reason (`клієнт відмовився`, `немає у постачальника` or empty), T the paid value Strapi last wrote, U the Kalyanchik packing fee, V the fee Strapi last wrote, W cash for collected parcels (`Каса за отримані посилки, грн`) and X a partial refund (`Повернено клієнту, грн`). E, F and G show the current items and total after Telegram commands, the same numbers as the order post.
+- `Доходи`, one row per order: A order date (a date serial), B order number (the numeric `id`), D client, E items as `Name ×Q; Name ×Q`, F units, G total, H status, I paid (see below), P `documentId`, S cancel reason (`клієнт відмовився`, `немає у постачальника` or empty), T the paid value Strapi last wrote, U the Kalyanchik packing fee, V the fee Strapi last wrote, W cash for collected parcels (`Каса за отримані посилки, грн`), X a partial refund (`Повернено клієнту, грн`) and Y the delivery loss (`Втрати на доставці, грн`). E, F and G show the current items and total after Telegram commands, the same numbers as the order post.
 - `Позиції`, one row per position of the order: A order date, B order number, C product name, D product id (`odId`), E category in Ukrainian, F quantity, G price, H discount %, M row key `<documentId>:<position>`. Positions follow the original items when the order has `originalItems`, so their numbers never shift.
 - `Зміни складу`, one row per item change made in Telegram: A date and time, B order number, C position, D product, E product id, F action (`прибрано` / `повернено`), G reason, H quantity, I author, J stock on the site before `🚫` set it to 0, K the `order-change` id. Rows are only appended.
 
@@ -1723,18 +1735,37 @@ position. This uses the frozen line rate independently of the current supplier a
 
 The paid rule sets I to `Так` for `Виконано` and `Ні` for `Скасовано` in every mode. In `live` mode an active order (`В обробці`, `Підтверджено` or `Відправлено`) gets `Частково` if at least one collected position still has a positive quantity. Otherwise the default is `Перевірити`. Strapi writes it only when I is empty or still holds the value in T, and then updates T too. A value a person typed (for example `Так` for a prepayment, `Повернення` or `Тест`) is left alone until the person sets I back to the value in T. Rows of the old import have an empty T, so a filled I there is never touched.
 
-Payment commands in Telegram come first, in every mode. A full refund (`💸`) sets I to `Повернення`, even for a cancelled order. `💳` or a partial refund sets it to `Так` until the order is cancelled. Such a mark replaces a value typed by a person once, when T does not hold it yet; what a person types afterwards stays. W is empty while a mark is in force. X holds the amount of a partial refund and is empty after a full refund or a cancellation.
+Payment commands in Telegram come first, in every mode. A full refund (`💸`) sets I to `Повернення`, even for a cancelled order. `💳` or a partial refund sets it to `Так` until the order is cancelled. Such a mark replaces a value typed by a person once, when T does not hold it yet; what a person types afterwards stays. W is empty while a mark is in force. X holds the amount of a partial refund and is empty after a full refund or a cancellation. Y holds the amount recorded with `↩️` in every status, `Скасовано` included, and is empty when none is recorded.
 
 In `live` mode Strapi calculates W independently of manual edits to I. For each collected position it multiplies the current quantity by the discounted unit price rounded down (the exact agreed price for at-cost items), then multiplies by the numeric share in `Позиції` J divided by 100. A blank J uses the share written in the same sync. A missing or nonnumeric share contributes zero. Strapi rounds the total after packing to two decimal places. It clears W when no collected positions remain or the order closes. In `off` and `dry-run`, an active row with `Частково` in T keeps I, T and W unchanged.
 
-The owner maintains the cash formula in `Доходи` N1. It must include a `Частково` branch that uses numeric W or zero, and subtract a numeric X from Q or W. For both `Так` and `Частково`, a value in `Отримано фактично` (J) takes precedence and is final, without subtracting X. Strapi never edits N1.
+### Cash formula in income N1
+
+The owner maintains N1 in `Доходи`. Strapi never edits it. For each row with an
+order number in B, select the amount before delivery loss, then subtract numeric
+Y once. A blank Y counts as zero. Keep this subtraction outside every branch,
+including the manual override. A negative result is valid.
+
+| Payment status in I | Amount before subtracting Y |
+| --- | --- |
+| `Так` or `Частково` with a numeric J, including zero | J. Enter the override before delivery loss and after any returns. |
+| `Так` without an override | Q. For a priced row Q uses AB. For a legacy row subtract numeric X from Q. |
+| `Частково` without an override | Numeric W or zero. Subtract numeric X only on a legacy row. |
+| Any other value, including `Ні`, `Повернення` and blank | Zero. |
+
+A sale revision in AA identifies a priced row. X and U have already been accounted
+for in its margins. For example, with Y = 180, a priced partial row with W = 310
+gives N = 130. A manual J = 121 gives N = −59. A cancelled row with I = `Ні`
+gives N = −180. Clearing the loss restores each value before the subtraction.
+
+### Report operations
 
 Removed positions: a position removed with `➖` or `🚫` keeps its row in `Позиції` with quantity 0, a partly removed one shows what is left, and `➕` brings the quantity back. The removal itself is a row in `Зміни складу`.
 
 When it runs:
 
-- After every committed change of an order: creation, an admin edit, a status command or an item command in Telegram. The write runs after the commit, so a Sheets failure never blocks or rolls back the order, the admin save or the bot reply; it is only logged, without secrets.
-- Once a night: from `ORDER_REPORT_RECONCILE_HOUR` (Kyiv time) a check that runs every 15 minutes syncs every order created or updated in the last `ORDER_REPORT_RECONCILE_DAYS` days. In `live` tracking mode it also checks every active order with a tracking row, even after the last waybill is removed. It processes each order once, oldest first, one at a time with a 1.5 s pause between orders (a service account may make about 60 reads a minute). It runs once per Kyiv day; the day is kept in memory, so a restart after the hour runs it again about a minute after the start. That is harmless because a sync only writes what differs. It stops early on shutdown and after three failed orders in a row (usually wrong sheet headers), and logs one line with the counts at the end. Only the process that serves HTTP runs it.
+- After creation, an admin edit or a committed Telegram change to status, items, payment, refund or delivery loss. The write runs after the commit, so a Sheets failure never blocks or rolls back the order, the admin save or the bot reply; it is only logged, without secrets.
+- Once a night: from `ORDER_REPORT_RECONCILE_HOUR` (Kyiv time) a check that runs every 15 minutes syncs every order created or updated in the last `ORDER_REPORT_RECONCILE_DAYS` days, and every order whose delivery loss was recorded or cleared in those days: `↩️` leaves the order's update time as it is and keeps its own change time. The window is never shorter than two days, so two runs in a row overlap: a change saved while one run was reading the orders, whose own write to the sheet failed, is still inside the window of the next run. In `live` tracking mode it also checks every active order with a tracking row, even after the last waybill is removed. It processes each order once, oldest first, one at a time with a 1.5 s pause between orders (a service account may make about 60 reads a minute). It runs once per Kyiv day; the day is kept in memory, so a restart after the hour runs it again about a minute after the start. That is harmless because a sync only writes what differs. It stops early on shutdown or after three failures without a successful sync. Layout rejections count as failed orders in the summary but do not advance the stop counter, so other orders can still sync. Deferred sales also leave the counter unchanged. The job logs a summary at the end. Only the process that serves HTTP runs it.
 - By hand: a restart after the reconcile hour runs it once. Or open `npm run strapi -- console` on the server and run `await require("./src/order-report/reconcile").reconcileOrders(strapi)`; it prints `{ total, synced, unchanged, failed, stopped }`.
 
 Environment variables (the feature is off until the first three are set):
@@ -1744,7 +1775,8 @@ Environment variables (the feature is off until the first three are set):
 - `ORDER_REPORT_PRIVATE_KEY`: the service account's private key (`private_key` from its JSON key file).
 - `ORDER_REPORT_TIMEOUT_MS`: optional Google API timeout in milliseconds, 1000–120000, 10000 by default.
 - `ORDER_REPORT_RECONCILE_HOUR`: optional hour (0–23, Kyiv time) from which the nightly reconcile runs, 4 by default.
-- `ORDER_REPORT_RECONCILE_DAYS`: optional window of the nightly reconcile in days, 1–365, 7 by default.
+- `ORDER_REPORT_RECONCILE_DAYS`: optional window of the nightly reconcile in days, 2–365, 7 by default.
+- `ORDER_REPORT_PRICING_LAYOUT` holds the [approved fingerprint](#approving-a-report-layout-for-agreed-prices) for priced orders only.
 - `ORDER_REPORT_PACKING_FEE`: optional Kalyanchik packing fee per order in UAH, 0–10000, 20 by default; 0 turns the fee off.
 
 A numeric value outside its range falls back to the default.
@@ -1755,7 +1787,7 @@ Setup:
 2. Share the spreadsheet with the service account's e-mail (`client_email` in the JSON file) as an editor.
 3. Put `ORDER_REPORT_SHEET_ID`, `ORDER_REPORT_CLIENT_EMAIL` and `ORDER_REPORT_PRIVATE_KEY` into the environment. For the key, paste the `private_key` value from the JSON file without the surrounding quotes, keeping its `\n` sequences; Strapi turns them into line breaks. A key pasted with its quotes, with real line breaks or with Windows line endings (`\r\n`) works too. Changing an environment variable on the host restarts the service.
 
-The first sync checks the headers of `Доходи` and `Позиції` and adds `Причина скасування` in `Доходи` S, `Оплачено від Strapi` in `Доходи` T, `Пакування Кальянчика, грн` in `Доходи` U, `Пакування від Strapi` in `Доходи` V, `Каса за отримані посилки, грн` in `Доходи` W, `Повернено клієнту, грн` in `Доходи` X, `Ключ Strapi` in `Позиції` M and the sheet `Зміни складу` with its headers when they are missing. Rows of the old import are adopted, not duplicated:
+For an order without a price snapshot, the first sync checks the headers of `Доходи` and `Позиції` and adds `Причина скасування` in `Доходи` S, `Оплачено від Strapi` in `Доходи` T, `Пакування Кальянчика, грн` in `Доходи` U, `Пакування від Strapi` in `Доходи` V, `Каса за отримані посилки, грн` in `Доходи` W, `Повернено клієнту, грн` in `Доходи` X, `Втрати на доставці, грн` in `Доходи` Y, `Ключ Strapi` in `Позиції` M and the sheet `Зміни складу` with its headers when they are missing. A sheet that ends before one of these columns gets the column appended. If one of these header cells in `Доходи` or `Позиції` already holds another text, the check fails, the log names the cell, and the sync stops. Verify the column contents before restoring its expected heading. The priced W heading is also accepted. The check runs on the first sync after a start and again after a sync that failed while it was reading or writing the sheet, so a header changed later is noticed only then. Rows of the old import are adopted, not duplicated:
 
 - A `Доходи` row is found by `documentId` in P; a row with an empty P is adopted when its order number in B and its date in A match the order, and the sync fills P.
 - Rows in `Позиції` have no key: the first sync of an order adopts them by the order number and the product (product id, or the name when the id is empty) and writes the key. A filled `Наш %` stays as it is; an empty one is filled when the product has a purchase price. Positions without a matching row are appended. Rows of the order that match no position are left as they are and named in a warning in the log, for a person to remove.
@@ -1763,7 +1795,7 @@ The first sync checks the headers of `Доходи` and `Позиції` and add
 
 Known limits:
 
-- Do not delete or move columns P, M, T, S, U, V, W or X, and do not rename `Доходи`, `Позиції` or `Зміни складу`. The sync checks the headers and stops when they are wrong, but a lost key column can also make it add the column again and append duplicate rows, and a renamed or deleted `Зміни складу` is created again, empty.
+- Keep columns P, M, T, S, U, V, W, X and Y in place. On a priced layout also preserve income Z through AG and positions N through P. Do not rename `Доходи`, `Позиції` or `Зміни складу`. The sync checks the headers and stops when they are wrong, but a lost key column can also make it add the column again and append duplicate rows, and a renamed or deleted `Зміни складу` is created again, empty.
 - A person who sorts or inserts rows in the second between the sync's read and its write can make one update land in the wrong row.
 - A position removed completely keeps the product id of the original line.
 - Outside the reconcile window, only active orders with a tracking row get another nightly check, and only in `live` tracking mode.

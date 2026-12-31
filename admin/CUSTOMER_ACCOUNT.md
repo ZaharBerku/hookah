@@ -134,9 +134,14 @@ For cancelled orders with a price snapshot, reopening reserves the agreed varian
 
 Orders and the payment ledger are authoritative. [Procurement drafts](README.md#the-buyers-packing-charge) use agreed charges. Analytics are best effort. A lost response followed by a guest session change can lose an event. Never repeat a sale or bypass access checks for analytics.
 
-Keep `ORDER_REPORT_PRICING_LAYOUT` unset until [layout and formulas are approved](README.md#approving-a-report-layout-for-agreed-prices) on a private copy. Verify rejection of the old layout and reconcile [rows](README.md#order-report-in-google-sheets) by document and revision. Active orders awaiting their first final total defer reporting. Cancellation before any agreement leaves G and Y blank. G includes the charge Y once. Z is shop packing expense. AB and W are margins. AE minus X is retained cash.
+Keep `ORDER_REPORT_PRICING_LAYOUT` unset until the owner has [approved the layout and formulas](README.md#approving-a-report-layout-for-agreed-prices) on a private copy. Check both rendered headers and formulas through income AG, positions P and changes K. Verify rejection of the old layout, then reconcile [rows](README.md#order-report-in-google-sheets) by document and revision.
 
-Removing the last personal at-cost item can restore an ordinary basket and clear the packing charge. Check the ledger and Z. After cancellation, **G / Y / Z / AB** can show **758 / 0 / blank / 0**. If the shop spent 15 and no parcel or expense record covers it, choose **Set packing expense**, enter 15 as **Total packing expense, UAH**, then **Review operation** and **Confirm record**. This replaces the expense total. Verify **758 / 0 / 15 / -15** and unchanged buyer receipts. Preserve manual I, U, position J and formulas.
+- For an uncollected parcel, enter the shop's total delivery loss in the staff thread with `↩️ 180`. A new amount replaces the total. Use `↩️ ні` to clear it. Check Y and the staff post. Leave the buyer's payments and refunds alone.
+- Before the first agreement, a loss can create a row containing only A, B, P and Y. Check that agreement or cancellation fills in the same row. Cancellation without an agreement leaves G and AG blank.
+- G includes the agreed packing charge in AG once. Z is the shop's packing expense. For goods at 800 with two charges of 20 and 15, verify G = 835, AG = 35, Z = 35 and AB = 0 before delivery loss. AE minus X is the amount retained from the buyer.
+- AB and W show margins before delivery loss. The owner's [N1 formula](README.md#cash-formula-in-income-n1) subtracts Y once after any manual override, even on a cancelled order. With Y = 180 and a paid sale at zero margin, N is −180. Clearing Y restores N to zero.
+
+Removing the last personal at-cost item can restore an ordinary basket and clear the packing charge. Check the ledger and Z. After cancellation, **G / AG / Z / AB** can show **758 / 0 / blank / 0**. If the shop spent 15 and no parcel or expense record covers it, choose **Set packing expense**, enter 15 as **Total packing expense, UAH**, then **Review operation** and **Confirm record**. This replaces the expense total. Verify **758 / 0 / 15 / -15** and unchanged buyer receipts. Preserve manual income I, J and U, position J and all formulas.
 
 ## Pause and recover
 

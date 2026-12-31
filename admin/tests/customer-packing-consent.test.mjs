@@ -441,7 +441,7 @@ for (const [issued, firstKop, secondKop] of [[1, 32000, 51500], [2, 51500, 32000
     const { SHEET: { income } } = await import("../src/order-report/layout.js");
     const sheet = createPricedSheet(app.strapi);
     await syncOrderToSheet(app.strapi, sheet.client, sale.id);
-    assert.deepEqual(["G", "I", "W", "Y", "Z", "AB", "AE", "AF"].map((key) => sheet.cell(income, key + "2")),
+    assert.deepEqual(["G", "I", "W", "AG", "Z", "AB", "AE", "AF"].map((key) => sheet.cell(income, key + "2")),
       [835, "Частково", 0, 35, 35, 0, firstKop / 100, 0]);
     await correct("replace " + issued + "/2 " + third);
     await observe(issued === 1 ? [9, 5] : [5, 9]);
@@ -930,7 +930,7 @@ for (const scenario of ["cancel", "decline", "revised", "unknown", "unmeasured"]
     assert.equal(admin.packingCostKop, expense);
     assert.equal(admin.packing.state, null);
     assert.equal((await sync()).income, "created");
-    assert.deepEqual(cells("G", "Y", "Z", "AB", "AE"), [
+    assert.deepEqual(cells("G", "AG", "Z", "AB", "AE"), [
       agreed ? 835 : "", agreed ? 35 : "", expense == null ? "" : expense / 100, expense == null ? "" : (0 - expense) / 100, 0,
     ]);
     const cancelled = await current();
@@ -997,7 +997,7 @@ for (const [scenario, expense] of [
       revenueKop: 0, goodsCostKop: 0, packingCostKop: expense, netKop: expense === null ? null : 0 - expense,
     });
     await sync();
-    assert.deepEqual(["G", "Y", "Z", "AB"].map((col) => sheet.cell(income, col + "2") ?? ""), [
+    assert.deepEqual(["G", "AG", "Z", "AB"].map((col) => sheet.cell(income, col + "2") ?? ""), [
       "", "", expense === null ? "" : expense / 100, expense === null ? "" : (0 - expense) / 100,
     ]);
     const row = sheet.findRow(positions, "M", documentId + ":packing");
@@ -1025,7 +1025,7 @@ test("switching to ordinary terms clears the previous packing row but preserves 
   assert.equal((await decide((await read()).proposal, "ordinary")).status, 200);
   await sync();
   assert.deepEqual(packing(), [0, 0, 0]);
-  assert.deepEqual(["G", "Y", "Z", "AB"].map((key) => sheet.cell(income, key + "2")), [1187, 0, 400, -13]);
+  assert.deepEqual(["G", "AG", "Z", "AB"].map((key) => sheet.cell(income, key + "2")), [1187, 0, 400, -13]);
   const fresh = createPricedSheet(app.strapi);
   await syncOrderToSheet(app.strapi, fresh.client, id);
   assert.equal(fresh.findRow(positions, "M", documentId + ":packing"), 0);
@@ -1064,7 +1064,7 @@ test("a packing fee added after an ordinary checkout clears on removal without t
   });
   assert.equal((await decide(removed.proposal)).status, 200);
   await sync();
-  assert.deepEqual(["G", "Y", "I", "U"].map((col) => sheet.cell(income, col + "2")), [758, 0, "manual", 18]);
+  assert.deepEqual(["G", "AG", "I", "U"].map((col) => sheet.cell(income, col + "2")), [758, 0, "manual", 18]);
   assert.equal(row(), packing);
   assert.deepEqual(cells(), [0, 0, 0, 0]);
   assert.equal(sheet.cell(positions, "J" + packing), "manual");

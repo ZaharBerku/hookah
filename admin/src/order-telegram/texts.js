@@ -73,7 +73,10 @@ const PROPOSAL_LABELS = {
 for (const [state, label] of Object.entries(PROPOSAL_LABELS)) {
   PROPOSAL_LABELS[state + "Shortage"] = label + " · бракує товару";
 }
-const proposalLabel = (state) => Object.hasOwn(PROPOSAL_LABELS, state) ? PROPOSAL_LABELS[state] : null;
+const proposalLabel = (state, compact = false) => {
+  const label = Object.hasOwn(PROPOSAL_LABELS, state) ? PROPOSAL_LABELS[state] : null;
+  return compact ? label?.replace(PROPOSAL_LABELS.changeRequested, "Запит на зміну") : label;
+};
 
 const AMOUNT_LINE = /💵 <b>Загальна сума:<\/b> (\d+(?:\.\d{1,2})?) грн/g;
 const DISCOUNTED_AMOUNT_LINE =
@@ -138,6 +141,25 @@ const PAYMENT_REPLIES = {
   unknown: "Не вдалося перевірити оплату: якщо замовлення оплачене, звір повернення грошей вручну.",
   failed: retryWarning("зміну позначки оплати чи повернення"),
   postFailed: "Оплату записано, але пост не оновлено.",
+};
+
+const LOSS_EMOJI = "\u21A9";
+const LOSS_MARK = `${LOSS_EMOJI}\uFE0F`;
+const LOSS_HEADER = (amount, compact = false) =>
+  compact ? `${LOSS_MARK} ${amount} грн` : `${LOSS_MARK} доставка назад ${amount} грн`;
+
+const LOSS_REPLIES = {
+  edited: "Доставку назад не змінено, бо коментар відредагували. Надішли потрібну команду новим повідомленням.",
+  notAdmin: "Доставку назад можуть записувати лише адміни групи.",
+  invalid:
+    `Не зрозумів команду. Заплатили за доставку неотриманої посилки: ${LOSS_MARK} 180 або ${LOSS_MARK} 180 грн (усе разом, цілі гривні). Зняти позначку: ${LOSS_MARK} ні. Примітку пиши після «грн», без інших чисел.`,
+  tooMuch: (limit) =>
+    `Не записано: сума більша за ${limit} грн. Якщо це номер ТТН чи телефону, напиши лише суму за доставку: ${LOSS_MARK} 180.`,
+  recorded: (amount) => `Записано: доставка назад ${amount} грн.`,
+  remind: `Якщо заплатили за доставку назад, напиши ${LOSS_MARK} і суму.`,
+  failed: retryWarning("запис доставки назад"),
+  postFailed: "Доставку назад записано, але пост не оновлено.",
+  clearFailed: "Позначку про доставку назад знято, але пост не оновлено.",
 };
 
 const PROBLEM = {
@@ -276,6 +298,9 @@ module.exports = {
   PAYMENT_HEADER,
   PAYMENT_REPLIES,
   PAYMENT_SET,
+  LOSS_EMOJI,
+  LOSS_HEADER,
+  LOSS_REPLIES,
   REFUND,
   PROBLEM,
   describeProblems,

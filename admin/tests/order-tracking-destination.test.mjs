@@ -1439,6 +1439,35 @@ const checkPickupComparison = (department, primary, first = "42") => {
   assert.equal(numeric.destination.kind, null, department);
 };
 
+test("a marked carrier number in parentheses belongs to the preceding pickup type", () => {
+  for (const brand of ["НП", "Нова Пошта"]) {
+    checkDescribedPickup("Київ 42 відділення (" + brand + " №8)", "8", "warehouse", "42");
+    checkDescribedPickup("Київ 42 поштомат (" + brand + " №8)", "8", "locker", "42");
+    checkDescribedPickup("Соборна 22 відділення (" + brand + " №5)", "5", "warehouse", "22");
+  }
+  checkDescribedPickup("Київ 42 відділення (№8)", "8", "warehouse", "42");
+  checkDescribedPickup("Київ 42 відділення (НП№8)", "8", "warehouse", "42");
+});
+
+test("a direction to a numbered pickup keeps its type before building and weight details", () => {
+  checkDescribedPickup("у 42 поштомат, під'їзд 5", "42", "locker", "5");
+  checkDescribedPickup("на 42 відділення до 30 кг", "42", "warehouse", "30");
+  checkDescribedPickup("Київ, Оболонь №42 відділення, корпус 2", "42", "warehouse", "2");
+  checkDescribedPickup("Київ, Оболонь 5 відділення 2-й поверх", "5", "warehouse", "2");
+});
+
+test("a time, a bank or an unmarked house before hours or building details supplies no pickup", () => {
+  for (const department of [
+    "після 18 на 5 відділення", "на 42 відділення банку, поштомат №5", "Соборна 22 відділення, корпус 2",
+    "Соборна 22 відділення, корпус 2, поштомат №8", "Київ, Соборна 22 відділення, корпус 2",
+    "Київ, Оболонь 42 відділення, корпус 2", "Соборна 22 відділення 24/7", "Соборна 22 відділення 9:00-18:00",
+    "Київ, Соборна 22 відділення 24/7",
+  ]) {
+    checkPickupComparison(department, null);
+    checkUncertainPickup(department);
+  }
+});
+
 test("the type immediately after an unmarked number following a colon identifies the pickup", () => {
   for (const ending of ["", ", Київ", " 24/7"]) {
     checkPickupComparison("Відділення: 8 поштомат" + ending, "Поштомат", "8");

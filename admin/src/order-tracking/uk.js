@@ -100,7 +100,7 @@ const competingPoint = new RegExp(
   String.raw`(?:${orderNumber.source}\s+)?${pickupNoun.source}(?!\p{L}))`, "iu");
 const namedPickup = new RegExp(String.raw`(?<!\p{L})${pickupNoun.source}(?!\p{L})`, "iu");
 const pickupNames = new RegExp(namedPickup, "giu");
-const detailPrefix = new RegExp(String.raw`^[\s,;:–—-]*(?:${orderBrand.source}[\s,;:–—-]+)?`, "iu");
+const detailPrefix = new RegExp(String.raw`^[\s,;:–—-]*(?:${orderBrand.source}(?:[\s,;:–—-]+|(?=[№#])))?`, "iu");
 const numberMarker = /(?:[№#]|н\.|номер\s*:?)/iu;
 const explicitNumber = new RegExp(String.raw`^${numberMarker.source}\s*\d`, "iu");
 const addressComponent = /(?:^|[\s,;])(?:кв(?:артира)?|буд(?:инок)?|оф(?:іс)?|корпус|поверх|[эе]таж|під[’'ʼ]?їзд|подъезд)\.?\s*$/iu;
@@ -190,7 +190,7 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const kind = pickupKind(pickupLabel(noun));
   const detail = afterQualifier(right, competing);
   const description = right.replace(/^\(?\s*/u, "");
-  const marked = explicitNumber.test(description);
+  const marked = explicitNumber.test(description.replace(detailPrefix, ""));
   const unexplained = /^\p{L}/u.test(description) && /\d/u.test(description) &&
     !marked && !orderStreet.test(description);
   const match = !trailingHours.test(left) && precedingNumber.exec(left);
@@ -206,7 +206,8 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const brand = numberedBrand.test(place);
   const city = isOrderCity?.(address);
   const afterPlace = numberedAddress.test(place) || city;
-  const anchored = !place || multiple || !/^\d/u.test(numbers) || street || brand || afterPlace;
+  const directed = kind && !comma && !bankBranch.test(right) && !/\d/u.test(place) && /(?:^|\s)(?:у|в|на)$/iu.test(place);
+  const anchored = !place || multiple || !/^\d/u.test(numbers) || street || brand || afterPlace || directed;
   const markedPickup = /^[№#]/u.test(numbers) && afterPlace;
   const separated = comma && place && beforeAccess && !numberedBrand.test(numbers) && !markedPickup;
   const house = !multiple && (separated || awaitsHouse(place) || addressComponent.test(place) ||
@@ -216,6 +217,8 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const civic = !allDay.test(place) && civicNumber.exec(place.trimEnd());
   const afterCivic = civic && (separatedNumber || civic[1]);
   const possibleHouse = house || (!anchored && !afterCivic);
+  if (match && possibleHouse && !comma && !separatedNumber && !detail?.marker &&
+    openingHours.test(description) && (!/[,()]/u.test(place) || allDay.test(description))) return { uncertain: true };
   const earlier = brand || /[№#]\s*\d/u.test(place) || (!street && /\d/u.test(place) && !civic);
   const numberedPlace = !marked && /^(\D+?)(?:[№#]\s*|\s)\d/u.exec(description);
   const locationDetail = nextPoint?.landmark || landmark.test(right) || nearby.test(description) ||

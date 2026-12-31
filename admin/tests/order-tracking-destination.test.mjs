@@ -338,11 +338,15 @@ test("consecutive descriptions cannot turn a floor or entrance into a pickup num
 });
 
 test("compound locations preserve the pickup number and type before a description", () => {
-  for (const place of ["Київ, Оболонь", "Київська обл., м. Бровари", "Київ (Оболонь)", "Київ, 3-й мікрорайон"]) {
+  const qualified = ["Київська обл., м. Бровари", "Київ (Оболонь)", "Київ, 3-й мікрорайон"];
+  for (const place of ["Київ, Оболонь", ...qualified]) {
     checkDescribedPickup(place + " 5 відділення 2-й поверх", "5", "warehouse", "2", "77");
-    checkDescribedPickup(place + " 5 відділення 9:00-18:00", "5", "warehouse", "9", "77");
     checkDescribedPickup(place + " НП №5 поштомат (1 поверх 24/7)", "5", "locker", "1", "77");
   }
+  for (const place of [...qualified, "Київ, Оболонський район", "Київська обл., місто Бровари"]) {
+    checkDescribedPickup(place + " 5 відділення 9:00-18:00", "5", "warehouse", "9", "77");
+  }
+  checkDescribedPickup("Київ, Оболонь №5 відділення 9:00-18:00", "5", "warehouse", "9", "77");
   checkDescribedPickup("Київ (мікрорайон №3) 5 відділення 2-й поверх", "5", "warehouse", "3", "2");
   checkDescribedPickup("Київ, Оболонь,5 відділення 2 поверх", "5", "warehouse", "2");
 });
@@ -1415,10 +1419,10 @@ test("a conjunction touching punctuation still separates competing pickup number
   checkCompetingPickups("Київ НП 42 відділення;або 8 відділення");
 });
 
-const checkPickupComparison = (department, primary, first = "42") => {
+const checkPickupComparison = (department, primary, first = "42", ...others) => {
   const recipient = { ...order, department, deliveryType: "warehouse" };
   const currentKey = recipientKey(recipient);
-  for (const number of new Set([first, "42", "8", "22", "77", "24", "7"])) {
+  for (const number of new Set([first, "42", "8", "22", "77", "24", "7", ...others])) {
     for (const type of ["Відділення", "Поштомат", ""]) {
       const matches = primary != null && number === first && (!type || type === primary);
       for (const code of [4, 9]) {
@@ -1465,6 +1469,17 @@ test("a direction after an unmarked civic number cannot turn a landmark into a p
   checkPickupComparison("Соборна 22,на 42 відділення, магазин №8", null);
   checkPickupComparison("Соборна,на 42 відділення, магазин №8", null);
   checkPickupComparison("вул. Соборна 22, на 42 відділення, магазин №8", "Відділення");
+});
+
+test("a bare name after a city cannot verify a possible house number before opening hours", () => {
+  for (const [department, number] of [
+    ["Київ, Соборна 22 відділення 9:00-18:00", "22"],
+    ["Київ, Оболонь 5 відділення 9:00-18:00", "5"],
+    ["Київ, Нова Соборна 22 поштомат (9.00–18.00)", "22"],
+  ]) {
+    checkPickupComparison(department, null, number, "9", "18");
+    checkUncertainPickup(department);
+  }
 });
 
 test("a time, a bank or an unmarked house before hours or building details supplies no pickup", () => {

@@ -117,6 +117,10 @@ const hoursBeforePickup = String.raw`${unmarkedHours.source}[\s,;]+`;
 const trailingHours = new RegExp(`${hoursBeforePickup}$`, "iu");
 const pickupAfterHours = new RegExp(String.raw`(${hoursBeforePickup})(${pickupNoun.source})(?!\p{L})`, "giu");
 const openingHours = new RegExp(String.raw`^(?:${allDay.source}|\d{1,2}[.:]\d{2}\s*[-–—]\s*\d{1,2}[.:]\d{2}(?!\d))`, "u");
+const bareLocation = (place) => {
+  const name = place.slice(place.lastIndexOf(",") + 1).trim();
+  return cityLabel.test(name) && !cityPrefix.test(name) && !/(?:^|\s)(?:(?:мікро)?район|р-н|мкр(?:-н)?)(?:\s|$)/iu.test(name);
+};
 const weight = /^(?:до\s*)?\d+\s*(?:кг|kg)(?!\p{L})/iu;
 const entrance = /^(?:вхід|вход)\s+(?:збоку|(?:з|із|зі|с|со|через|від|от)\s+[\p{L}’'ʼ-]+)(?!\p{L})/iu;
 const component = new RegExp(String.raw`^${accessUnit.source}\s+(?:[№#]\s*)?(?:\d+|\p{L})(?![\p{L}\d])`, "iu");
@@ -234,7 +238,9 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const afterCivic = civic && (separatedNumber || civic[1]);
   const possibleHouse = house || (!anchored && !afterCivic);
   if (match && possibleHouse && !comma && !separatedNumber && !detail?.marker &&
-    openingHours.test(description) && (!/[,()]/u.test(place) || allDay.test(description))) return { uncertain: true };
+    openingHours.test(description) && (!/[,()]/u.test(place) || bareLocation(place) || allDay.test(description))) {
+    return { uncertain: true };
+  }
   const earlier = brand || /[№#]\s*\d/u.test(place) || (!street && /\d/u.test(place) && !civic);
   const numberedPlace = !marked && /^(\D+?)(?:[№#]\s*|\s)\d/u.exec(description);
   const landmarkName = numberedPlace && numberedPlace[1].replace(/\p{Quotation_Mark}/gu, "").replace(/\.\s*$/u, "");

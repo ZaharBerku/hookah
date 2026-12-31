@@ -306,16 +306,17 @@ const textOf = (html) =>
     .replace(/<span aria-hidden="true"[^>]*>[^<]*<\/span>/g, "")
     .replace(/<[^>]+>/g, "");
 
-test("the filter panel title is a second-level heading", () => {
-  for (const isDesktop of [true, false]) {
-    const { html } = renderFilter({
-      props: { isDesktopFilter: isDesktop },
-      isDesktop
-    });
-    assert.deepEqual(
-      Array.from(html.matchAll(/<(h[1-6])[\s>]/g), ([, tag]) => tag),
-      ["h2"]
-    );
+test("the filter title names its panel without being a heading", () => {
+  for (const [props, role] of [
+    [{ isDesktopFilter: true }, "region"],
+    [{ isMobile: true, open: false, onClose() {} }, "dialog"],
+    [{ isMobile: true, open: true, onClose() {} }, "dialog"]
+  ]) {
+    const { html } = renderFilter({ props, isDesktop: role === "region" });
+    assert.doesNotMatch(html, /<h[1-6][\s>]|role="heading"/);
+    const [panel] = html.match(new RegExp(`<div[^>]* role="${role}"[^>]*>`));
+    const [, id] = panel.match(/aria-labelledby="([^"]+)"/);
+    assert.ok(html.includes(`<p id="${id}" class="!text-base-lg">`));
   }
 });
 

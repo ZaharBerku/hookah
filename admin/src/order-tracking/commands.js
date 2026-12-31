@@ -6,7 +6,7 @@ const shortcuts = { "🔁": "replace", "➖": "remove", "🔢": "total", "🔍":
 const attachedNumber = /^([🔁➖🔢🔍👍][\uFE0E\uFE0F]?)(?=\d)/u;
 const shortcut = /^(\p{Extended_Pictographic})[\uFE0E\uFE0F]?(?=\s|$)/u;
 const shortcutOperand = /📦[\s\p{M}\p{Cf}\p{Emoji_Modifier}]*[🔁➖🔢🔍▶👍][\uFE0E\uFE0F]?([^\p{L}📦]*)(\p{L}?)/gu;
-const shortNoteNumber = /^\s*(?:\d{1,3}(?:[.,]\d{1,2})?|\d{1,2}:\d{2})[\s\p{P}]*$/u;
+const shortNoteNumber = /^\P{N}*(?:\d{1,3}(?:[.,]\d{1,2})?|\d{1,2}:\d{2})\P{N}*$/u;
 const operation = /^(?:replace|remove|resume|verify|total|confirm)(?:\s+|$)/;
 const proposalCode = /(?:confirm|(?<![\p{L}\p{N}])(?=\d{0,11}[a-f]))[a-f0-9]{12}(?![\p{L}\p{N}])/iu;
 const numericProposalCode = /(?<![\p{L}\p{N}])confirm\s*\d(?:[+:]*\d){11}(?![\p{L}\p{N}])/iu;
@@ -14,6 +14,8 @@ const hasLongNumber = (text) => /\p{N}{12}/u.test(text.replace(/[\s\p{Pd}−\p{C
 const compactNumber = /\p{N}(?:[+:]*\p{N}){11,}/gu;
 const compactWaybill = /(?<!\d)[1-9](?:[+:]*\d){13}(?!\d)/;
 const groupedWaybill = /(?<![+\d])[1-9]\d{3}(?: ?\d){10}(?!\d)/;
+const labelledWaybill = new RegExp(ttnWord.source +
+  String.raw`[\s\p{P}\p{Cf}№]*[1-9](?:[\s\p{P}\p{Sm}\p{Cf}№]*\d){13}(?!\d)`, "iu");
 const phone = /(?<![\p{L}\p{N}]|\d-)(?:\+?38[ -]?)?(?:\(0\d\d\)|0[ -]?(?:\(\d\d\)|\d\d))[ -]?\d{3}[ -]?\d\d[ -]?\d\d(?!-?\d)/gu;
 const day = /(?:0[1-9]|[12]\d|3[01])/;
 const month = /(?:0[1-9]|1[0-2])/;
@@ -22,7 +24,7 @@ const date = new RegExp("(?<!\\d[./-]?)(?:20\\d{2}-" + month.source + "-" + day.
 const time = /(?<!\p{N})(?:[01]?\d|2[0-3]):[0-5]\d(?!\p{N})/gu;
 
 const containsTrackingData = (text, operand = false) => {
-  if (proposalCode.test(text) || numericProposalCode.test(text)) return true;
+  if (proposalCode.test(text) || numericProposalCode.test(text) || labelledWaybill.test(text)) return true;
   for (const [, prefix, letter] of text.matchAll(shortcutOperand)) {
     if (letter && shortNoteNumber.test(prefix)) continue;
     if (/\p{N}/u.test(prefix)) return true;

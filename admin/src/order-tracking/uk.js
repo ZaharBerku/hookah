@@ -578,7 +578,8 @@ const directoryAddress = (address, separated) => {
   const house = directoryHouse.exec(address);
   if (!house || !directoryHousePrefix(house[1], house[2])) return false;
   const [attached, ...details] = address.slice(house[0].length).split(/[,;]/u).map((part) => part.trim());
-  return (!attached || directoryUnit(attached)) && details.every(directoryDetail);
+  return (!attached || (!/[№#]/u.test(attached) && directoryUnit(attached))) &&
+    details.every((detail) => directoryDetail(detail) && (street || orderStreet.exec(detail)?.index !== 0));
 };
 const directoryTitle = (value) => {
   const match = pickupOffice.exec(value) ?? bankLocker.exec(value);

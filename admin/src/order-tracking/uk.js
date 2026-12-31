@@ -43,8 +43,9 @@ const accessUnit = /(?:поверх|[эе]таж|під[’'ʼ]?їзд|подъ�
 const numberedAccess = new RegExp(String.raw`^\d+(?:-?(?:й|ій|ий|ой|го))?\s*${accessUnit.source}`, "iu");
 const numberedComponent = new RegExp(String.raw`^${accessUnit.source}\s+(?=(?:[№#]\s*)?\d)`, "iu");
 const accessDirection = /^(?:(?:вхід|вход)\s+(?:збоку(?!\p{L})|(?:з|із|зі|с|со|через|від|от)\s+\p{L})|корпус\s+\p{L}(?![\p{L}\d]))/iu;
-const dateOrMeasure = (text) => calendarStreet.test(text) || /^\d{1,2}[.:/]\d/u.test(text) ||
-  /^\d+[- ](?:річчя|летия|років|лет)(?!\p{L})/iu.test(text) ||
+const streetAnniversary = String.raw`\d+[- ](?:річчя|летия|років|лет)(?!\p{L})`;
+const anniversary = new RegExp("^" + streetAnniversary, "iu");
+const dateOrMeasure = (text) => calendarStreet.test(text) || /^\d{1,2}[.:/]\d/u.test(text) || anniversary.test(text) ||
   /^\d+\s*(?:(?:кг|kg|хв)(?!\p{L})|м(?:\s*(?:$|[,;)])|\s+(?:від|до|от)\s+))/iu.test(text);
 const accessClause = (text) => {
   while (!accessDirection.test(text)) {
@@ -537,11 +538,17 @@ const pickupOffice = /^(пункт)\s+(?:приймання[-–— ]видач�
 const bankLocker = /^(поштомат|почтомат)\s+(?:приватбанк|«приватбанк»|“приватбанк”|(["'])приватбанк\2)(?=$|[\s:№#(])/iu;
 const directoryMarker = new RegExp(
   String.raw`(?<!\p{L})(?:${headingBrand}|${alternativeMarker}|номер|н\.)[\s,;:–—-]*(?:[№#]\s*)?\d`, "iu");
-const buildingLabel = /(?:^|[\s,;])(?:буд(?:инок)?|д(?:ім|ом)?)\.?\s*$/iu;
+const building = String.raw`(?:буд(?:инок)?|д(?:ім|ом)?)\.?\s*`;
+const buildingLabel = new RegExp(String.raw`(?:^|[\s,;])${building}$`, "iu");
 const directoryDate = new RegExp(String.raw`^(${orderStreet.source}\s*)(?=${streetDate})\d+(?:-го)?\s+`, "iu");
+const directoryOrdinal = String.raw`(?:\d+-го|(?:\p{L}+\s+)?\d+-ї)\s+(?!${orderBrand.source}(?!\p{L}))\p{L}`;
+const numberedStreet = new RegExp(
+  String.raw`^(?=\p{L})(?!буд)${orderStreet.source}\s*(?:${streetAnniversary}|${directoryOrdinal})` +
+  String.raw`[\p{L}’'ʼ.\s-]*,\s*(?:${building})?(?:[№#]\s*)?\d`, "iu");
 const directoryHouse = /^([\p{L}’'ʼ.,;\s-]+)([№#]\s*)?\d+(?:(?:\s*\/\s*|-)\d+)?(?:[- ]?\p{L})?\.?(?=$|[\s,;])/u;
 const directoryHousePrefix = (prefix, marked) => {
   if (buildingLabel.test(prefix)) return true;
+  if (marked && (orderStreet.exec(prefix)?.index !== 0 || /[,;]\s*\S/u.test(prefix))) return false;
   const parts = prefix.trimEnd().split(/[,;]/u);
   const inline = parts.at(-1).trim();
   const street = (inline || parts.at(-2) || "").replace(/\.\s*/gu, " ").trim();
@@ -555,21 +562,23 @@ const directoryUnit = (text) => {
   const label = /^(\p{L}+\.?)\s*(?:[№#]\s*)?\d+\p{L}?$/u.exec(text)?.[1];
   return label && addressComponent.test(label) && !buildingLabel.test(label);
 };
+const directoryDetail = (text) => !/[\d№#]/u.test(text) || directoryUnit(text);
 const directoryAddress = (address, separated) => {
   if (namedPickup.test(address) || directoryMarker.test(address)) return false;
   const note = separated && /\s*\(([^()]*)\)$/u.exec(address);
   if (note) {
-    if (/\d/u.test(note[1]) && !directoryUnit(note[1].trim())) return false;
+    if (!directoryDetail(note[1].trim())) return false;
     address = address.slice(0, note.index);
   }
   const street = orderStreet.exec(address)?.index === 0;
   if (!separated && !street) return false;
-  address = address.replace(directoryDate, "$1");
+  if (directoryDate.test(address)) address = address.replace(directoryDate, "$1");
+  else if (numberedStreet.test(address)) address = address.replace(/\d+[- ]/u, "");
   if (!/[\d№#]/u.test(address)) return street;
   const house = directoryHouse.exec(address);
   if (!house || !directoryHousePrefix(house[1], house[2])) return false;
-  const rest = address.slice(house[0].length).replace(/^\s*[,;]?\s*/u, "");
-  return !rest || rest.split(/[,;]/u).every((detail) => directoryUnit(detail.trim()));
+  const [attached, ...details] = address.slice(house[0].length).split(/[,;]/u).map((part) => part.trim());
+  return (!attached || directoryUnit(attached)) && details.every(directoryDetail);
 };
 const directoryTitle = (value) => {
   const match = pickupOffice.exec(value) ?? bankLocker.exec(value);

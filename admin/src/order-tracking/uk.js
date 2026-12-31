@@ -102,7 +102,7 @@ const competingPoint = new RegExp(
   String.raw`(?:${orderNumber.source}\s+)?${pickupNoun.source}(?!\p{L}))`, "iu");
 const namedPickup = new RegExp(String.raw`(?<!\p{L})${pickupNoun.source}(?!\p{L})`, "iu");
 const pickupNames = new RegExp(namedPickup, "giu");
-const detailPrefix = new RegExp(String.raw`^[\s,;:–—-]*(?:${headingBrand}(?:[\s,;:–—-]+|(?=[№#])))?`, "iu");
+const detailPrefix = new RegExp(String.raw`^[\s,;:–—-]*(?:${headingBrand}(?:[\s,;:–—-]+|(?=[№#])|$))?`, "iu");
 const numberMarker = /(?:[№#]|н\.|номер\s*:?)/iu;
 const explicitNumber = new RegExp(String.raw`^${numberMarker.source}\s*\d`, "iu");
 const addressComponent = /(?:^|[\s,;])(?:кв(?:артира)?|буд(?:инок)?|оф(?:іс)?|корпус|поверх|[эе]таж|під[’'ʼ]?їзд|подъезд)\.?\s*$/iu;
@@ -120,14 +120,14 @@ const openingHours = new RegExp(String.raw`^(?:${allDay.source}|\d{1,2}[.:]\d{2}
 const qualifiedLocation = (place) => {
   const parts = place.split(",");
   const name = parts.pop().trim();
-  if (/\([^()]+\)$/u.test(name)) return true;
   if (!parts.length) return false;
   if (/(?:^|\s)(?:(?:мікро)?район|р-н|мкр(?:-н)?)\.?$/iu.test(name)) return true;
-  // A single initial after a city can start a street name.
-  return cityPrefix.test(name) && (!/^\p{L}[.\s]/u.test(name) || regions(parts.at(-1)).size === 1);
+  // A capital initial can start a street name even after a region.
+  return cityPrefix.test(name) && (!/^\p{L}[.\s]/u.test(name) ||
+    (/^\p{Ll}/u.test(name) && regions(parts.at(-1)).size === 1));
 };
 const weight = /^(?:до\s*)?\d+\s*(?:кг|kg)(?!\p{L})/iu;
-const entrance = /^(?:вхід|вход)\s+(?:збоку|(?:з|із|зі|с|со|через|від|от)\s+[\p{L}’'ʼ-]+)(?!\p{L})/iu;
+const entrance = /^(?:вхід|вход)\s+(?:збоку|через\s+арку|(?:з|із|зі|с|со|через|від|от)\s+(?<place>[\p{L}’'ʼ-]+))(?!\p{L})/iu;
 const component = new RegExp(String.raw`^${accessUnit.source}\s+(?:[№#]\s*)?(?:\d+|\p{L})(?![\p{L}\d])`, "iu");
 const qualifiers = [openingHours, weight, entrance, component, numberedAccess];
 const nearby = /^(?:біля|поруч|около|возле)\s+\p{L}/iu;
@@ -151,7 +151,10 @@ const afterQualifier = (text, competing) => {
   const rest = qualifier(text);
   if (rest == null) return;
   const suffix = rest.replace(/^\s*[,;:.–—-]?\s*/u, "");
-  if (!competing && explicitNumber.test(suffix)) return { marker: suffix };
+  if (!competing && explicitNumber.test(suffix)) {
+    if (rest.trimStart() === suffix && entrance.exec(text)?.groups.place) return { uncertain: true };
+    return { marker: suffix };
+  }
   if (/^\s*:/u.test(rest) || landmark.test(suffix) || !/\d/u.test(suffix)) return {};
   return { uncertain: true };
 };
@@ -200,6 +203,10 @@ const adjacentPickup = (tail, kind) => {
   if (bankBranch.test(rest) || explicitNumber.test(rest) || (/^\d/u.test(rest) && !secondaryNumber(rest))) return;
   return match[1];
 };
+const numberBeforePickup = (left) => {
+  const part = left.split(/[,;]/u).at(-1).trim();
+  return /\d/u.test(part) && !trailingHours.test(left) && qualifier(part)?.trim() !== "";
+};
 const separateDescribedPoint = (value, isOrderCity) => {
   const name = namedPickup.exec(value);
   if (!name) return;
@@ -227,7 +234,7 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const address = addressPrefix(place).trim();
   const street = orderStreet.test(place);
   const brand = numberedBrand.test(place);
-  const city = isOrderCity?.(address) && (!address.includes("(") || address.endsWith(")"));
+  const city = isOrderCity?.(address) && (!address.includes("(") || /^[^()]*\([^()]+\)[^\p{L}\d()]*$/u.test(address));
   const afterPlace = numberedAddress.test(place) || city;
   const direction = kind && !comma && !bankBranch.test(right) && /(?:^|[\s,;])(?:у|в|на)$/iu.test(place);
   const directed = direction && !/\d|[,;]\S+$/u.test(place);
@@ -294,6 +301,9 @@ const separateDescribedPoint = (value, isOrderCity) => {
   }
   const fallback = own && { bound: { first: own, kind, numbers: [] }, landmark: locationDetail };
   if (!match) {
+    if (!house && numberBeforePickup(left) && (detail || locationDetail || !/\d/u.test(right))) {
+      return { uncertain: true };
+    }
     const compoundHouse = orderStreet.test(left) && /\d+(?:\p{L}|\/\d+)[,;]\s*$/u.test(left);
     if (numberedBrand.test(left.replace(unmarkedHours, " ")) || (!compoundHouse && /[№#]\s*\d/u.test(left))) return;
     if (competing) return fallback || { uncertain: true };
@@ -445,10 +455,29 @@ const orderTitle = (value, isOrderCity) => {
   const place = addressPrefix(hours[1]).trim();
   return !place || isOrderCity?.(place) ? rest : expanded;
 };
-const unexplainedPickupNumber = (heading) => {
-  const start = namedPickup.exec(heading)?.index ?? 0;
-  const [label] = heading.slice(start).split(orderStreet, 1);
+const unexplainedNumber = (part) => {
+  const label = part.trim();
   return /\d/u.test(label) && !landmark.test(label) && qualifier(label)?.trim() !== "";
+};
+const unexplainedStreetNumber = (value) => {
+  const street = orderStreet.exec(value);
+  if (!street) return false;
+  const [address, ...details] = value.slice(street.index + street[0].length).split(/[,;–—]/u);
+  const house = /\p{L}\s+(?:[№#]\s*)?\d+(?:[- ]?\p{L}|\s*\/\s*\d+)?\s+/u.exec(address);
+  if (house) details.push(address.slice(house.index + house[0].length));
+  return details.some((part) => {
+    const [label] = part.split(branchNumber, 1);
+    const name = label.replace(/\d+\p{L}?\s*$/u, "");
+    return /\p{L}/u.test(name) && !addressComponent.test(name) && unexplainedNumber(label);
+  });
+};
+const unexplainedPickupNumber = (value, { heading, first }) => {
+  // A later marker can hide the address prefix when the heading is normalized.
+  if (first) return !namedPickup.test(value) && unexplainedStreetNumber(value);
+  const start = namedPickup.exec(heading)?.index ?? 0;
+  if (numberBeforePickup(heading.slice(0, start))) return true;
+  const [label] = heading.slice(start).split(orderStreet, 1);
+  return unexplainedNumber(label) || unexplainedStreetNumber(heading);
 };
 const warehousePoint = (value, ordered, isOrderCity, deliveryType) => {
   const title = ordered ? orderTitle(value, isOrderCity) : value;
@@ -459,7 +488,7 @@ const warehousePoint = (value, ordered, isOrderCity, deliveryType) => {
   const parsed = ordered ? orderHeading(normalized, isOrderCity) : warehouseHeading(normalized.replace(brandAfterType, "$1"));
   if (parsed.uncertain) return parsed;
   const { heading, numbers, first, bound } = parsed;
-  if (ordered && deliveryType !== "courier" && !first && !bound && unexplainedPickupNumber(heading)) {
+  if (ordered && deliveryType !== "courier" && !bound && unexplainedPickupNumber(normalized, parsed)) {
     return { uncertain: true };
   }
   if (ordered && title && !first && allDay.test(value)) {

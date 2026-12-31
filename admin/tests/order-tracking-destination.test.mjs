@@ -1518,6 +1518,84 @@ test("punctuation and initials cannot turn a house before opening hours into a p
   }
 });
 
+test("a matching city keeps its pickup across punctuation after a parenthesized district", () => {
+  for (const separator of ["-", "/", "."]) {
+    for (const [noun, kind] of [["відділення", "warehouse"], ["поштомат", "locker"]]) {
+      const heading = "Київ (Оболонь) " + separator + " 42 " + noun;
+      for (const department of [heading, heading + " Нової пошти"]) {
+        checkDescribedPickup(department, "42", kind, "99");
+        const result = poll(initial, {
+          StatusCode: 4, Status: "", RecipientDateTime: "", WarehouseRecipientNumber: "99", WarehouseRecipient: noun + " №99",
+        }, { ...order, department, deliveryType: "warehouse" });
+        assert.equal(result.shipment.carrier.stage, "mismatch", department);
+        assert.equal(result.review?.summary.order.branch, "42", department);
+        assert.equal(result.review.summary.order.kind, kind, department);
+      }
+    }
+  }
+});
+
+test("a regional prefix or a parenthesized street cannot verify a house before hours", () => {
+  for (const place of [
+    "Київська обл., М. Грушевського", "Київська обл., С. Бандери", "Київська обл., Г. Сковороди",
+    "Київ, Соборна (центр)", "Київ (центр) Соборна (кут)",
+  ]) {
+    const department = place + " 22 відділення 9:00-18:00";
+    checkPickupComparison(department, null, "22", "9", "18", "99");
+    checkUncertainPickup(department);
+  }
+});
+
+test("a trailing description cannot erase an unresolved number before the pickup type", () => {
+  for (const department of [
+    "Київ — 42 відділення Нової пошти", "Київ, Оболонь 42 відділення Нової пошти",
+    "Київ, Оболонь 42 відділення на площі", "Київ — 42 відділення 200 м від метро",
+    "Київ — 42 поштомат біля парку", "Соборна 22 — НП 42 відділення, магазин №8",
+    "Київ — 42 відділення, школа №8", "42е відділення, вхід з магазину №8",
+    "42е поштомат, 2 поверх, №8", "42е відділення 9:00-18:00 №8",
+  ]) {
+    checkPickupComparison(department, null, "8", "99", "200");
+    checkUncertainPickup(department);
+  }
+});
+
+test("a calendar street explains only its own number before a pickup", () => {
+  for (const department of [
+    "8 Березня, 42е відділення", "8 Березня, 42е поштомат Нової пошти",
+    "8 Березня 42е відділення 2 поверх", "вул. 8 Березня, 42е відділення, магазин №8",
+  ]) checkPickupComparison(department, null, "8", "99");
+});
+
+test("an unsupported numeric label after a street cannot disappear with the address", () => {
+  for (const label of ["НП-42", "склад 42", "віділення 42"]) {
+    for (const separator of [", ", "; ", " — ", " "]) {
+      checkPickupComparison("вул. Соборна 22" + separator + label, null, "99");
+    }
+  }
+  checkPickupComparison("вул. Соборна №22, НП-42", null, "22", "99");
+  checkPickupComparison("вул. Соборна 22а склад 42", null, "99");
+  checkPickupComparison("вул. Соборна 22/3 НП-42", null, "99");
+  checkPickupComparison("відділення вул. Соборна 22, склад 42", null, "99");
+});
+
+test("a numbered landmark cannot replace an unsupported numeric label after a street", () => {
+  checkPickupComparison("вул. Соборна 22, склад 42, магазин №8", null, "8", "99");
+  checkPickupComparison("вул. 8 Березня 22, НП-42, вхід з магазину №8", null, "8", "99");
+});
+
+test("a marker attached to a landmark at the entrance cannot supply the pickup number", () => {
+  for (const department of [
+    "вул. Соборна 22, відділення, вхід з магазину №8", "поштомат вхід з магазину #8",
+    "Київ, відділення вхід з аптеки №8", "відділення вхід через магазин №8",
+  ]) {
+    checkPickupComparison(department, null, "8", "99");
+    checkUncertainPickup(department);
+  }
+  checkDescribedPickup("відділення вхід з магазину, №42", "42", "warehouse", "8");
+  checkDescribedPickup("поштомат вхід через арку #42", "42", "locker", "8");
+  checkDescribedPickup("відділення №42, вхід з магазину №8", "42", "warehouse", "8");
+});
+
 test("unrecognized numeric prefixes cannot leave only an unnumbered pickup type", () => {
   for (const department of [
     "42е відділення", "42 поштове відділення", "42 НП відділення", "42 - відділення",
@@ -1551,6 +1629,8 @@ test("street and courier addresses and weight limits do not supply a pickup numb
   for (const [department, deliveryType] of [
     ["вул. 8 Березня 22", "warehouse"], ["8 Березня, відділення", "warehouse"],
     ["вул. 8 Березня, відділення", "warehouse"], ["до 30 кг", "warehouse"],
+    ["вул. Соборна, 22а", "warehouse"], ["вул. Соборна 22, кв. 3", "warehouse"],
+    ["вул. Соборна 22, корпус 3", "warehouse"], ["вул. Соборна 22, оф. 3", "warehouse"],
     ["Соборна 22", "courier"], ["", "courier"],
   ]) {
     const recipient = { ...order, department, deliveryType };

@@ -1418,7 +1418,7 @@ test("a conjunction touching punctuation still separates competing pickup number
 const checkPickupComparison = (department, primary, first = "42") => {
   const recipient = { ...order, department, deliveryType: "warehouse" };
   const currentKey = recipientKey(recipient);
-  for (const number of ["42", "8", "22", "77", "24", "7"]) {
+  for (const number of new Set([first, "42", "8", "22", "77", "24", "7"])) {
     for (const type of ["Відділення", "Поштомат", ""]) {
       const matches = primary != null && number === first && (!type || type === primary);
       for (const code of [4, 9]) {
@@ -1495,6 +1495,7 @@ test("a bank, generic label or independently numbered point cannot override a ty
   checkPickupComparison("Київ, відділення: 8 поштомат №42", "Відділення", "8");
   checkPickupComparison("Відділення НП: 8 поштомат 42", "Відділення", "8");
   checkPickupComparison("Відділення НП: 8 поштомат (НП №42)", "Відділення", "8");
+  checkPickupComparison("Відділення НП: 8 поштомат «НП» №42", "Відділення", "8");
 });
 
 test("a spaced slash before a floor, schedule or weight preserves the displayed pickup", () => {
@@ -1531,6 +1532,45 @@ test("a number attached to a separate landmark cannot displace the city's typed 
   checkPickupComparison("Київ НП 42 поштомат (всередині відділення 42)", "Поштомат");
   checkDescribedPickup("Київ 42 поштомат - 8", "8", "locker", "42");
   checkDescribedPickup("42 відділення №8", "8", "warehouse", "42");
+});
+
+test("quoted and abbreviated landmarks cannot supply a later pickup number", () => {
+  for (const detail of ["магазин «Тест» №8", 'магазин "Тест" №8', "магазин 'Тест' №8", "шк. №8"]) {
+    checkPickupComparison("Київ 42 відділення, " + detail, "Відділення");
+    checkPickupComparison("Київ 42 поштомат, " + detail, "Поштомат");
+    checkPickupComparison("Соборна 22 відділення, " + detail, null);
+  }
+});
+
+test("a second carrier or alternative number constrains only the first typed pickup", () => {
+  for (const noun of ["Відділення", "Поштомат"]) {
+    for (const alternative of ["НП №8", "Нова Пошта №8", "«НП» №8", "інший №8", "НП 8"]) {
+      checkPickupComparison("Київ НП 42 " + noun + ", " + alternative, noun);
+      checkPickupComparison("Київ 42 " + noun + ", " + alternative, noun);
+      checkPickupComparison(noun + " №42, " + alternative, noun);
+    }
+    checkPickupComparison("Соборна 22 " + noun + ", НП №8", null);
+  }
+});
+
+test("a compound house and punctuation cannot detach a pickup from its own type", () => {
+  for (const noun of ["Відділення", "Поштомат"]) {
+    for (const house of ["22а", "22/5"]) {
+      const prefix = "Соборна " + house + ", ";
+      checkPickupComparison(prefix + noun + " 42", noun);
+      checkPickupComparison(prefix + "(" + noun + " №5)", noun, "5");
+      checkPickupComparison(prefix + noun + " (НП №42)", noun);
+    }
+    checkPickupComparison(noun + ", №42", noun);
+    checkPickupComparison("вул. Соборна 22, " + noun + ", №42", noun);
+  }
+});
+
+test("an unnumbered heading and a conflicting pickup across a separator stay unresolved", () => {
+  for (const department of [
+    "вул. Соборна 22, відділення / №42 поштомат", "вул. Соборна 22, відділення / 42 поштомат",
+    "відділення - 42 поштомат",
+  ]) checkPickupComparison(department, null);
 });
 
 test("a compound civic number leaves the pickup type bound to its own number on either side", () => {

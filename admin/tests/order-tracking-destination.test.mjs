@@ -1471,6 +1471,31 @@ test("a direction after an unmarked civic number cannot turn a landmark into a p
   checkPickupComparison("вул. Соборна 22, на 42 відділення, магазин №8", "Відділення");
 });
 
+test("a later landmark cannot resolve two unmarked numbers separated by free text", () => {
+  for (const link of ["до", "з", "від", "біля", "забрати з", "самовивіз"]) {
+    const department = "Соборна 22, " + link + " 42 відділення, магазин №8";
+    checkPickupComparison(department, null, "8", "99");
+    checkUncertainPickup(department);
+  }
+  checkPickupComparison("Соборна 22, самовивіз 42 поштомат, магазин #8", null, "8");
+  checkPickupComparison("Соборна 22, Київ 42 відділення, магазин №8", null, "8");
+});
+
+test("a single marked direction after a civic number identifies its own pickup", () => {
+  for (const marker of ["№", "#"]) {
+    const department = "Соборна 22, на " + marker + "42 відділення";
+    checkDescribedPickup(department, "42", "warehouse", "22", "99");
+    checkDescribedPickup("Соборна 22, у " + marker + "42 поштомат", "42", "locker", "22", "99");
+    const accepted = poll(initial, {
+      StatusCode: 4, Status: "", RecipientDateTime: "", WarehouseRecipientNumber: "42", WarehouseRecipient: "Відділення №42",
+    }, { ...order, department, deliveryType: "warehouse" });
+    assert.equal(accepted.shipment.carrier.stage, "accepted", department);
+    assert.equal(accepted.review, null, department);
+  }
+  checkPickupComparison("Соборна 22, на №42 відділення, поштомат №8", null);
+  checkPickupComparison("Соборна 22, на №42 або №8 відділення", null);
+});
+
 test("a bare name after a city cannot verify a possible house number before opening hours", () => {
   for (const [department, number] of [
     ["Київ, Соборна 22 відділення 9:00-18:00", "22"],

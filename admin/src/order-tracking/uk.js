@@ -231,7 +231,13 @@ const separateDescribedPoint = (value, isOrderCity) => {
   const afterPlace = numberedAddress.test(place) || city;
   const direction = kind && !comma && !bankBranch.test(right) && /(?:^|[\s,;])(?:у|в|на)$/iu.test(place);
   const directed = direction && !/\d|[,;]\S+$/u.test(place);
-  if (match && direction && !directed && !street && !brand) return { uncertain: true };
+  if (match && direction && !directed && !street && !brand) {
+    const civicPrefix = /^\D*\p{L}[\s,]+\d+[,;]\s*\p{L}+$/u.test(place);
+    if (civicPrefix && /^[№#]\s*\d+$/u.test(numbers) && !/\d/u.test(right) && !namedPickup.test(right)) {
+      return { heading: pickupLabel(noun, numbers) };
+    }
+    return { uncertain: true };
+  }
   const anchored = !place || multiple || !/^\d/u.test(numbers) || street || brand || afterPlace || directed;
   const markedPickup = /^[№#]/u.test(numbers) && afterPlace;
   const separated = comma && place && beforeAccess && !numberedBrand.test(numbers) && !markedPickup;
@@ -246,11 +252,15 @@ const separateDescribedPoint = (value, isOrderCity) => {
     openingHours.test(description) && (!qualifiedLocation(place) || allDay.test(description))) {
     return { uncertain: true };
   }
-  const earlier = brand || /[№#]\s*\d/u.test(place) || (!street && /\d/u.test(place) && !civic);
+  const unboundNumber = !street && !brand && !civic && /\d/u.test(place);
+  const earlier = brand || /[№#]\s*\d/u.test(place) || unboundNumber;
   const numberedPlace = !marked && /^(\D+?)(?:[№#]\s*|\s)\d/u.exec(description);
   const landmarkName = numberedPlace && numberedPlace[1].replace(/\p{Quotation_Mark}/gu, "").replace(/\.\s*$/u, "");
   const locationDetail = nextPoint?.landmark || landmark.test(right) || nearby.test(description) ||
     bankBranch.test(right.replace(namedPickup, "")) || (landmarkName && locationNumberPrefix.test(landmarkName));
+  if (match && kind && !comma && unboundNumber && !/[№#]/u.test(numbers) && locationDetail && /\d/u.test(right)) {
+    return { uncertain: true };
+  }
   const single = kind && !earlier && !multiple;
   const dash = single && !match && /^\s*[–—-]\s*\d+(?=\s)/u.exec(suffix);
   if (dash && adjacentPickup(suffix.slice(dash[0].length), kind)) return { uncertain: true };

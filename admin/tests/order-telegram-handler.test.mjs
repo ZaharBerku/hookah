@@ -1924,6 +1924,27 @@ test("an unmatched product slug with a glued quantity or dangling multiplier can
   assert.deepEqual(await f.stock(lotus), [2, 2]);
 });
 
+test("a malformed attached quantity rejects every link unless the complete slug is published", async (t) => {
+  const order = await itemOrder([1]);
+  const product = await f.catalog.coal(5);
+  const before = await snapshotOf(order);
+  for (const suffix of ["x2.5", "X-2", "x2шт", "x_2", "x2-5"]) {
+    const url = linkTo(product) + suffix;
+    const update = say(order, `➕ ${linkTo(order.at(1))} ${url}`);
+    assert.equal(await handle(update), "rejected", suffix);
+    assert.equal(await handle(update), "duplicate");
+    await assertUntouched(order, before);
+    assert.deepEqual(await f.stock(product), [5, 5, 5, 5]);
+    client.calls.length = 0;
+  }
+  const exact = product.compositeId + "x2.5";
+  await catalogKey(t, product, product.odId, exact);
+  assert.equal(await handle(say(order, `➕ ${linkTo({ compositeId: exact })} ✖️ 2`)), "items");
+  const [, added] = await f.storedItems(order);
+  assert.deepEqual([added.compositeId, added.quantity], [exact, 2]);
+  assert.deepEqual(await f.stock(product), [3, 3, 3, 3]);
+});
+
 test("ambiguous and unpublished product URLs produce distinct replies without moving stock", async () => {
   const order = await itemOrder([1, 1]);
   const product = order.at(1);

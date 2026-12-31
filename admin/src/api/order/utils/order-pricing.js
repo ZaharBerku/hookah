@@ -369,13 +369,15 @@ const checkAddedItems = async (strapi, rows, matches, { articles, reserved }) =>
   return productProblems;
 };
 
+const attachedQuantity = /[x\u0445][._-]*(?:\d+(?:[._-]+\d+)*\p{L}*)?$/iu;
+
 const priceAddedItems = async (strapi, requested, row, orders, trx, reserved) => {
   const terms = parseOrderItems(row[orders.columns.promoTerms]);
   const articles = requested[0].compositeId === undefined;
   const { rows, matches } = articles
     ? await matchArticles(strapi, requested)
     : await matchItems(strapi, requested, {
-      canUseOdId: ({ compositeId }) => !/[x\u0445]\d*$/iu.test(compositeId),
+      canUseOdId: ({ compositeId }) => !attachedQuantity.test(compositeId),
       lock: Boolean(terms),
     });
   const productProblems = await checkAddedItems(strapi, rows, matches, { articles, reserved });

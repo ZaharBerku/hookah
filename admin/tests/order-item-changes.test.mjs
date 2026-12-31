@@ -1200,6 +1200,21 @@ test("a numeric article and its link cannot reserve another document under a sha
   }
 });
 
+test("article and link use the same frozen cost fallback when one translation has no article", async () => {
+  const { order } = await f.createCostOrder();
+  const product = await f.createProduct({ name: "Local", ruName: "Local", price: 100, purchasePrice: 50, stock: 4 });
+  await f.linkSupplier(product);
+  assert.equal(await f.products().where({ document_id: product.documentId, locale: "ru" })
+    .whereNotNull("published_at").update({ od_id: null }), 1);
+  for (const request of [addLine(product), { odId: product.odId, quantity: 1 }]) {
+    assert.equal((await add(order, [request])).outcome, "changed");
+    const { price, promoPricing } = (await f.storedItems(order)).at(-1);
+    assert.equal(price, 100);
+    assert.deepEqual(promoPricing, { status: "fallback", packingKop: 0 });
+  }
+  assert.deepEqual(await f.stock(product), [2, 2, 2, 2]);
+});
+
 test("numeric article additions use the agreed cost terms after promo deletion and keep the snapshot", async () => {
   const { order, cost } = await f.createCostOrder();
   const [promo] = await strapi.db.query("api::promocode.promocode").findMany({ where: { name: order.data.promocode } });

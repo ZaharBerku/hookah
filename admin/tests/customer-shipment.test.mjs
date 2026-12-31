@@ -390,12 +390,12 @@ test("a buyer waiting on a real carrier update cannot accept an inherited propos
   assert.equal((await read()).body.money.totalKop, 140200);
 });
 
-async function behindOrderLock(first, second, commit) {
+async function behindRowLock(first, second, commit, table = "orders") {
   const ready = Promise.withResolvers();
   const release = Promise.withResolvers();
   const abort = new Error("Roll back first writer");
-  const leader = app.strapi.db.transaction(async () => {
-    await first();
+  const leader = app.strapi.db.transaction(async ({ trx }) => {
+    await first(trx);
     ready.resolve();
     await release.promise;
     if (!commit) throw abort;
@@ -409,7 +409,7 @@ async function behindOrderLock(first, second, commit) {
   try {
     await ready.promise;
     follower = second();
-    await waitForLock('%"orders"%for update%');
+    await waitForLock(`%"${table}"%for update%`);
   } finally {
     release.resolve();
     await leader;
@@ -422,7 +422,7 @@ test("tracking and shortage writers recheck the winner after a real row wait or 
     const { id, track, numbers, shortage, other, read } = await confirmed();
     const add = () => track("1/2 " + numbers[0]);
     const [first, second] = trackFirst ? [add, shortage] : [shortage, add];
-    const follower = await behindOrderLock(async () => {
+    const follower = await behindRowLock(async () => {
       assert.equal((await first()).outcome, trackFirst ? "tracking" : "proposed");
     }, second, commit);
     const tracked = trackFirst === commit;
@@ -438,9 +438,9 @@ test("manual dispatch and a staff proposal cannot both commit after a row wait",
     const { order, status, remove, read } = await confirmed();
     const ship = () => status(SHIPPED);
     if (shipFirst) {
-      assert.equal((await behindOrderLock(ship, remove, true)).outcome, "rejected");
+      assert.equal((await behindRowLock(ship, remove, true)).outcome, "rejected");
     } else {
-      await assert.rejects(behindOrderLock(remove, ship, true), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
+      await assert.rejects(behindRowLock(() => remove(), ship, true), { details: { code: "ORDER_DISPATCH_BLOCKED" } });
     }
     assert.equal(await app.f.statusOf(order), shipFirst ? SHIPPED : CONFIRMED);
     assert.equal((await read()).body.proposal?.totalKop, shipFirst ? undefined : 105900);
@@ -569,6 +569,64 @@ test("a numeric article proposes the quoted checkout price and reserves only onc
   assert.equal(lines.at(-1).price, 500);
   assert.equal(lines.at(-1).discount, 10);
   assert.deepEqual(await app.f.stock(other), Array(4).fill(17));
+});
+
+const translationOf = (product) => app.f.products().where({ document_id: product.documentId, locale: "ru" })
+  .whereNotNull("published_at");
+
+test("a numeric article keeps the translated variant through removal and restoration", async (t) => {
+  const { order, other, read, accept, propose } = await confirmed(false);
+  const send = await staffInbox(t, order);
+  assert.equal(await translationOf(other).update({ od_id: null }), 1);
+  assert.match(await send("🛒 " + other.odId + " ✖️ 2"), /пропозицію/);
+  const { proposal } = (await read()).body;
+  assert.equal(proposal.totalKop, 238800);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+  await accept(proposal);
+  await accept(proposal);
+  const position = (await app.f.storedItems(order)).at(-1).lineId;
+  const lines = [{ position, quantity: 2 }];
+  await accept((await propose("remove", lines, "client_refused")).proposal);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
+  const restored = await propose("restore", lines);
+  assert.equal(restored.outcome, "proposed");
+  await accept(restored.proposal);
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(17));
+});
+
+for (const republish of [false, true]) {
+  test("a numeric article waits for a translation without an article, republish " + republish, rowLocks, async (t) => {
+    const { order, other, read } = await confirmed(false);
+    const send = await staffInbox(t, order);
+    const uid = "api::product.product";
+    const table = app.strapi.db.metadata.get(uid).tableName;
+    const { id } = await translationOf(other).first();
+    assert.equal(await translationOf(other).update({ od_id: null }), 1);
+    const reply = await behindRowLock(async (trx) => {
+      if (republish) {
+        await app.strapi.documents(uid).publish({ documentId: other.documentId, locale: "ru" });
+        assert.notEqual((await translationOf(other).transacting(trx).first()).id, id);
+      }
+      assert.equal(await translationOf(other).transacting(trx).update({ od_id: null, number_of: 0 }), 1);
+    }, () => send("🛒 " + other.odId), true, table);
+    assert.match(reply, /недостатньо|повтори/iu);
+    assert.equal((await read()).body.proposal, undefined);
+    assert.deepEqual((await app.f.stock(other)).sort(), [0, 19, 19, 19]);
+  });
+}
+
+test("an article cannot switch to a different owner during a row wait", rowLocks, async (t) => {
+  const { order, other, coal, read } = await confirmed(false);
+  const send = await staffInbox(t, order);
+  const table = app.strapi.db.metadata.get("api::product.product").tableName;
+  const reply = await behindRowLock(async (trx) => {
+    await trx(table).where({ document_id: other.documentId }).update({ od_id: null });
+    await trx(table).where({ document_id: coal.documentId }).update({ od_id: other.odId });
+  }, () => send("🛒 " + other.odId), true, table);
+  assert.match(reply, /повтори/iu);
+  assert.equal((await read()).body.proposal, undefined);
+  assert.deepEqual(await app.f.stock(coal), Array(4).fill(18));
+  assert.deepEqual(await app.f.stock(other), Array(4).fill(19));
 });
 
 test("a changed variant cannot consume stock using an earlier numeric article approval", async (t) => {

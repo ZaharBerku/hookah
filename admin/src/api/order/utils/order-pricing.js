@@ -1,5 +1,6 @@
 "use strict";
 
+const { isDeepStrictEqual } = require("node:util");
 const { errors } = require("@strapi/utils");
 const { MAX_COMPOSITE_ID_LENGTH, MAX_ITEM_QUANTITY, MAX_ORDER_ITEMS } = require("./order-limits");
 const { costTerms, costOrderItems, costQuote } = require("./order-cost");
@@ -124,23 +125,41 @@ const pricingRows = async (strapi, uid, params, lock) => {
   return strapi.db.query(uid).findMany(params);
 };
 
-const loadProductRows = async (strapi, items, lock) => {
-  const compositeIds = items.flatMap((item) => item.compositeId ?? []);
-  const odIds = items.flatMap((item) => item.odId ?? []);
+const productOrder = [{ compositeId: "asc" }, { id: "asc" }];
+
+const productWhere = (items, candidates = []) => {
+  const compositeIds = [...new Set([...items, ...candidates].flatMap((item) => item.compositeId ?? []))];
+  const odIds = [...new Set(items.flatMap((item) => item.odId ?? []))];
+  const documentIds = [...new Set(candidates.map(({ documentId }) => documentId))];
   const conditions = [];
   if (compositeIds.length) {
     conditions.push({ compositeId: { $in: compositeIds } });
   }
   if (odIds.length) conditions.push({ odId: { $in: odIds } });
-  return pricingRows(strapi, PRODUCT_UID, {
-    where: { $or: conditions },
-    populate: { category: true },
-    ...(lock && { orderBy: [{ compositeId: "asc" }, { id: "asc" }] }),
-  }, lock);
+  if (documentIds.length) conditions.push({ documentId: { $in: documentIds } });
+  return { $or: conditions };
 };
 
-const matchItems = async (strapi, requested, { lock, canUseOdId = () => true } = {}) => {
-  const rows = await loadProductRows(strapi, requested, lock);
+const lockChangeProducts = async (strapi, requested) => {
+  const products = strapi.db.query(PRODUCT_UID);
+  const candidates = await products.findMany({
+    select: ["id", "documentId", "compositeId", "odId", "locale", "publishedAt"],
+    where: productWhere(requested), orderBy: productOrder,
+  });
+  // Lock the whole batch in one order, including translations and drafts with no article.
+  const where = productWhere(requested, candidates);
+  const locked = await strapi.db.queryBuilder(PRODUCT_UID).select("id").where(where)
+    .orderBy(productOrder).forUpdate().execute();
+  const rows = await products.findMany({ where, orderBy: productOrder, populate: { category: true } });
+  if (locked.length !== rows.length || locked.some(({ id }, i) => id !== rows[i].id)) return null;
+  const direct = rows.filter((row) => requested.some((item) =>
+    (item.odId != null && item.odId === row.odId) || (item.compositeId != null && item.compositeId === row.compositeId)));
+  const identity = ({ id, documentId, compositeId, odId, locale, publishedAt }) =>
+    [id, documentId, compositeId, odId, locale, Boolean(publishedAt)];
+  return isDeepStrictEqual(candidates.map(identity), direct.map(identity)) ? rows : null;
+};
+
+const matchItems = (rows, requested, canUseOdId = () => true) => {
   const byCompositeId = pickCanonicalRows(rows);
   const knownCompositeIds = new Set(rows.map(({ compositeId }) => compositeId));
   const byOdId = new Map();
@@ -154,7 +173,7 @@ const matchItems = async (strapi, requested, { lock, canUseOdId = () => true } =
     byOdId.set(row.odId, byCompositeId.get(row.compositeId));
   }
 
-  const matches = requested.map((item) => {
+  return requested.map((item) => {
     const exact = byCompositeId.get(item.compositeId);
     const unpublished = !exact && knownCompositeIds.has(item.compositeId);
     const useOdId = !exact && !unpublished && canUseOdId(item);
@@ -162,11 +181,14 @@ const matchItems = async (strapi, requested, { lock, canUseOdId = () => true } =
     const product = exact ?? (useOdId && !ambiguous ? byOdId.get(item.odId) : undefined);
     return { item, product, ambiguous, unpublished };
   });
-  return { rows, matches };
 };
 
 const resolveItems = async (strapi, rawItems, { preview, lock }) => {
-  const { rows, matches } = await matchItems(strapi, normalizeItems(rawItems, preview), { lock });
+  const requested = normalizeItems(rawItems, preview);
+  const rows = await pricingRows(strapi, PRODUCT_UID, {
+    where: productWhere(requested), populate: { category: true }, ...(lock && { orderBy: productOrder }),
+  }, lock);
+  const matches = matchItems(rows, requested);
   const merged = new Map();
   const missing = [];
   for (const { item, product, ambiguous } of matches) {
@@ -319,9 +341,9 @@ const buildOrderItems = (items, promocode) =>
     };
   });
 
-const matchArticles = async (strapi, requested) => {
-  const rows = await loadProductRows(strapi, requested, true);
-  const matches = requested.map((item) => {
+const matchArticles = (rows, requested) => {
+  const byCompositeId = pickCanonicalRows(rows);
+  return requested.map((item) => {
     const candidates = rows.filter((row) => row.odId === item.odId);
     const published = candidates.filter((row) => row.publishedAt);
     if (!published.length) return { item, unpublished: candidates.length > 0 };
@@ -331,24 +353,16 @@ const matchArticles = async (strapi, requested) => {
       owners.set(compositeId, documentId);
     }
     if (owners.size > 1) return { item, ambiguous: true };
-    return { item, product: pickCanonicalRows(published).get(published[0].compositeId) };
+    return { item, product: byCompositeId.get(published[0].compositeId) };
   });
-  return { rows, matches };
 };
 
-const checkAvailability = async (strapi, rows, matches, { articles, adding, reserved, sale, checkStock }) => {
-  // Stock moves by compositeId across all locales and drafts, including rows outside an odId lookup.
-  const stockRows = matches.some(({ product, item }) => product && product.compositeId !== item.compositeId)
-    ? await strapi.db.query(PRODUCT_UID).findMany({
-      where: { compositeId: { $in: matches.flatMap(({ product }) => product?.compositeId ?? []) } },
-      select: ["compositeId", "documentId"],
-    })
-    : rows;
+const checkAvailability = (rows, matches, { articles, adding, reserved, sale, checkStock }) => {
   const totals = new Map();
   const productProblems = [];
   for (const { item, product, unpublished, ambiguous, sharedKey } of matches) {
     const key = articles ? { odId: item.odId } : { compositeId: item.compositeId };
-    if (sharedKey || (product && stockRows.some((row) =>
+    if (sharedKey || (product && rows.some((row) =>
       row.compositeId === product.compositeId && row.documentId !== product.documentId))) {
       productProblems.push({ ...key, code: "ambiguous", sharedKey: true });
       continue;
@@ -378,13 +392,12 @@ const availableItems = async (strapi, requested, row, orders, sale, options = {}
   const { checkStock = true, adding = false, reserved } = options;
   const terms = parseOrderItems(row[orders.columns.promoTerms]);
   const articles = adding && requested[0]?.compositeId === undefined;
-  const { rows, matches } = articles
-    ? await matchArticles(strapi, requested)
-    : await matchItems(strapi, requested, {
-      canUseOdId: ({ compositeId }) => !sale && !attachedQuantity.test(compositeId) && !attachedQuantityWithUnit.test(compositeId),
-      lock: Boolean(terms || sale),
-    });
-  const productProblems = await checkAvailability(strapi, rows, matches, { articles, adding, reserved, sale, checkStock });
+  const rows = await lockChangeProducts(strapi, requested);
+  if (!rows) return { productProblems: [{ code: "catalogChanged" }] };
+  const canUseOdId = ({ compositeId }) =>
+    !sale && !attachedQuantity.test(compositeId) && !attachedQuantityWithUnit.test(compositeId);
+  const matches = articles ? matchArticles(rows, requested) : matchItems(rows, requested, canUseOdId);
+  const productProblems = checkAvailability(rows, matches, { articles, adding, reserved, sale, checkStock });
   if (productProblems.length) return { productProblems };
   const products = matches.map(({ product, item }) => ({ product, quantity: item.quantity }));
   return { rows, products, terms };

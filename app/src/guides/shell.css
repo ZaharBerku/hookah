@@ -1,0 +1,49 @@
+[data-guide] {
+  all: initial;
+  display: block;
+  --guide-top: var(--site-header-height, 81px);
+}
+
+@media (min-width: 768px) {
+  [data-guide] {
+    --guide-top: var(--site-header-height, 80px);
+  }
+}
+
+[data-guide] :where(:not(svg, svg *)),
+[data-guide] ::before,
+[data-guide] ::after {
+  all: revert;
+}
+
+[data-guide] :where(svg, svg *) {
+  box-sizing: revert;
+  border: revert;
+  display: revert;
+  vertical-align: revert;
+}
+
+[data-guide] div.wrap {
+  width: 100%;
+}
+
+[data-guide] .tail div.wrap {
+  padding-inline: clamp(16px, 2vw, 24px);
+}
+
+[data-guide] nav.toc {
+  top: calc(var(--guide-top) + 44px);
+  /* A window lower than the list scrolls it in its own box. The padding is the room a focus outline
+     takes, and the box sticks that much higher, so the links stay where they were. */
+  --guide-top: calc(var(--site-header-height, 80px) - 8px);
+  box-sizing: border-box;
+  max-height: calc(100vh - var(--guide-top) - 44px);
+  margin: -8px;
+  padding: 8px;
+  overflow-y: auto;
+  scroll-padding: 8px;
+}
+
+[data-guide]:not(.enhanced) :target {
+  scroll-margin-top: calc(var(--guide-top) + 30px) !important;
+}

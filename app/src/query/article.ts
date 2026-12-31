@@ -36,6 +36,7 @@ export const GET_ARTICLES_QUERY = gql`
           category
           publishedOn
           updatedAt
+          guide
         }
       }
       meta {
@@ -80,6 +81,7 @@ export const GET_ARTICLE_BY_SLUG_QUERY = gql`
           category
           publishedOn
           updatedAt
+          guide
           brands: brands_connection(pagination: { limit: 250 }) {
             data {
               attributes {

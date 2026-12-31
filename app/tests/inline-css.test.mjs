@@ -1,5 +1,15 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -78,6 +88,36 @@ test("stylesheets are imported only through the inline sheet", () => {
   assert.deepEqual(imports, [
     "lib/lightbox.ts -> photoswipe/dist/photoswipe.css"
   ]);
+});
+
+test("a word in the code of a guide adds no rule to the sheet of every page", async () => {
+  const tree = mkdtempSync(join(tmpdir(), "content-"));
+  const cwd = process.cwd();
+  try {
+    for (const [file, word] of [
+      ["src/guides/any/runtime.ts", "underline"],
+      ["src/guides/mount.ts", "uppercase"],
+      ["src/utils/any.ts", "italic"]
+    ]) {
+      mkdirSync(dirname(join(tree, file)), { recursive: true });
+      writeFileSync(join(tree, file), `export const ${word} = 1;\n`);
+    }
+    // The paths the config scans are relative to the working directory.
+    process.chdir(tree);
+    const tailwind = appRequire("tailwindcss")({
+      config: join(appRoot, "tailwind.config.ts")
+    });
+    const { css } = await appRequire("postcss")([tailwind]).process(
+      "@tailwind utilities;",
+      { from: join(tree, "sheet.css") }
+    );
+    assert.match(css, /\.italic\s*\{/);
+    assert.doesNotMatch(css, /\.underline\s*\{/);
+    assert.doesNotMatch(css, /\.uppercase\s*\{/);
+  } finally {
+    process.chdir(cwd);
+    rmSync(tree, { recursive: true, force: true });
+  }
 });
 
 test("pages carry one inline style in <head> and no stylesheet link", (t) => {

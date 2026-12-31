@@ -591,11 +591,12 @@ const receiptConflicts = [
   /^(?:(?:відправлення|посилку) )?не отримано(?: (?:відправником|одержувачем|отримувачем))?$/iu,
   /^(?:(?:відправлення|посилку) )?отримано (?:відправником|невідомо ким)$/iu,
   /^(?:прибув (?:у|на) відділення|відправлення у відділенні)$/iu,
+  /^(?:прибуло у відділення|прибув на відділення \(завантажено в поштомат\))$/iu,
   /^(?:відправлення )?очікує (?:на )?(?:отримувача|одержувача|отримання|видачу)$/iu,
 ];
 const statusDate = /(?:до )?(?:\d{1,2}\.\d{1,2}\.\d{4}|\d{1,2}-\d{1,2}-\d{4}|\d{4}-\d{2}-\d{2})(?:,? \d{1,2}:\d{2}(?::\d{2})?)?/u;
 const trailingTime = new RegExp(
-  String.raw`(?<=\p{L}) ?(?:${statusDate.source}|\( ?${statusDate.source} ?\)) ?(?=$|[.,;!?…])`, "giu");
+  String.raw`(?<=[\p{L})]) ?(?:${statusDate.source}|\( ?${statusDate.source} ?\)) ?(?=$|[.,;!?…])`, "giu");
 const statusLabel = (value) => typeof value === "string" ? value.trim().replace(/\s+/gu, " ").replace(trailingTime, "") : "";
 const statusConflict = (label, receipt) => label.split(/[,;!?…]+|(?<=\S\S)\.+/u).some((part) => {
   const clause = part.trim();

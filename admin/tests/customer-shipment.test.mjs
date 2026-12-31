@@ -2308,6 +2308,26 @@ function refundChoices(prompt) {
   return lines;
 }
 
+test("an arrival conflict holds new COD credit and preserves an earlier collection", async () => {
+  const sale = await confirmed();
+  const { id, read, order } = sale;
+  await assignParcels(sale);
+  const conflict = () => observe(id, [9, 9], undefined, {
+    fields: { Status: "Прибув на відділення (завантажено в Поштомат) 20.12.2026" },
+  });
+  assert.equal(await conflict(), "problem");
+  assert.equal(await app.f.statusOf(order), CONFIRMED);
+  assert.equal((await read()).body.money.paidKop, 0);
+  assert.equal(await observe(id, [9, 4], undefined, { fields: { Status: "Відправлення у с. Зелене" } }), "shipped");
+  const credited = await app.f.db(SHIPMENTS).where({ order_id: id }).orderBy("slot").pluck("collected_for");
+  assert.ok(credited[0] && !credited[1]);
+  assert.equal(await conflict(), "problem");
+  assert.deepEqual(await app.f.db(SHIPMENTS).where({ order_id: id }).orderBy("slot").pluck("collected_for"), credited);
+  assert.equal((await read()).body.money.paidKop, 45000);
+  assert.equal(await observe(id, [9, 9]), "done");
+  assert.equal((await read()).body.money.paidKop, 140200);
+});
+
 test("neutral wording leaves direct dated carrier handoff and collection intact", async () => {
   const sale = await confirmed();
   await assignParcels(sale);

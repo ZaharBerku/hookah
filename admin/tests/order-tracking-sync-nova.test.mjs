@@ -155,6 +155,21 @@ test("a dated contradiction pauses a direct receipt until the next clean observa
   }
 });
 
+test("arrival notices only contradict receipt codes even with a trailing date", () => {
+  for (const label of ["Прибуло у відділення", "Прибув на відділення (завантажено в Поштомат)"]) {
+    for (const Status of [label, label + " 20.12.2026 11:01:02", label + " (20.12.2026, 11:01)"]) {
+      for (const StatusCode of [4, 7, 8]) {
+        assert.equal(assessWith({ StatusCode, Status, RecipientDateTime: "" }).stage, "accepted");
+      }
+      for (const StatusCode of [9, 10, 11]) {
+        const held = assessWith({ StatusCode, Status });
+        assert.equal(held.stage, "linked", Status);
+        assert.equal(assess(order, { ...row, StatusCode, Status: undefined }, at, held).stage, "delivered");
+      }
+    }
+  }
+});
+
 test("a comma in a carrier timestamp preserves explicit holds and ordinary transfer notes", () => {
   const timestamp = " (20.12.2026, 11:01:02)";
   const Status = "Переадресовано" + timestamp;

@@ -155,8 +155,7 @@ html:not([data-adult]) body[data-age-gate] {
   height: 28px;
   height: clamp(26px, 8.2cqw, 36px);
   margin-top: 2px;
-  padding: 0 14px;
-  padding: 0 clamp(12px, 4.6cqw, 20px);
+  padding: 0 1.3em;
   border-radius: 8px;
   background: linear-gradient(95deg, theme("colors.primary"), #ff9b2f);
   color: theme("colors.primary-content");
@@ -214,10 +213,8 @@ html:not([data-adult]) body[data-age-gate] {
   .hero-sale__cta {
     height: 40px;
     height: clamp(36px, 4.8cqw, 52px);
-    margin-top: 4px;
-    margin-top: 0.4cqw;
-    padding: 0 22px;
-    padding: 0 clamp(18px, 3.4cqw, 36px);
+    margin-top: 0.25em;
+    padding: 0 1.9em;
     border-radius: clamp(8px, 1cqw, 12px);
     font-size: 14px;
     font-size: clamp(13px, 1.7cqw, 18px);
